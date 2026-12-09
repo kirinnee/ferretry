@@ -13,19 +13,25 @@ import { BoardDbFile } from '../../../contract/board-db.ts';
 export const BOARD_DB_WORKER_URL = new URL('./board-db.worker.ts', import.meta.url);
 
 /** The part of the worker database the board's store uses. */
-export type BoardDb = Pick<WorkerDb, 'read' | 'mutate'>;
+export type BoardDb = Pick<WorkerDb, 'read' | 'page' | 'mutate' | 'claim' | 'complete' | 'release'>;
 
 export interface LazyBoardDb extends BoardDb {
   /** Closes the worker when it was ever opened. */
   close(): Promise<void>;
 }
 
+/** How long a failed open is answered again without trying the file again. */
+const RETRY_OPEN_MS = 5_000;
+
 export function lazyBoardDb(ports: {
   readonly workers: WorkersPort;
   readonly clock: Pick<Clock, 'nowMs' | 'after' | 'sleep'>;
 }): LazyBoardDb {
   let opening: Promise<WorkerDb> | undefined;
+  let failed: { readonly at: number; readonly result: DbResult<never> } | undefined;
   const open = async (): Promise<DbResult<WorkerDb>> => {
+    // A failed open is remembered for a few seconds, so a damaged file is not re-opened (a new worker) on every call.
+    if (failed !== undefined && ports.clock.nowMs() - failed.at < RETRY_OPEN_MS) return failed.result;
     opening ??= openWorkerDb({
       workers: ports.workers,
       url: BOARD_DB_WORKER_URL,
@@ -33,20 +39,40 @@ export function lazyBoardDb(ports: {
       clock: ports.clock,
     });
     try {
-      return { ok: true, value: await opening };
+      const value = await opening;
+      failed = undefined;
+      return { ok: true, value };
     } catch (error) {
       opening = undefined;
-      return err(
+      const result = err(
         error instanceof StoreDamagedError
-          ? { kind: 'damaged', damage: error.damage }
-          : { kind: 'failed', message: error instanceof Error ? error.message : String(error) },
+          ? ({ kind: 'damaged', damage: error.damage } as const)
+          : ({ kind: 'failed', message: error instanceof Error ? error.message : String(error) } as const),
       );
+      failed = { at: ports.clock.nowMs(), result };
+      return result;
     }
   };
   return {
     read: async (sql, params, options) => {
       const db = await open();
       return db.ok ? await db.value.read(sql, params, options) : db;
+    },
+    page: async (sql, params, options) => {
+      const db = await open();
+      return db.ok ? await db.value.page(sql, params, options) : db;
+    },
+    claim: async (limit, leaseMs, options) => {
+      const db = await open();
+      return db.ok ? await db.value.claim(limit, leaseMs, options) : db;
+    },
+    complete: async (effectId, leaseToken, options) => {
+      const db = await open();
+      return db.ok ? await db.value.complete(effectId, leaseToken, options) : db;
+    },
+    release: async (effectId, leaseToken, retryAt, options) => {
+      const db = await open();
+      return db.ok ? await db.value.release(effectId, leaseToken, retryAt, options) : db;
     },
     mutate: async (mutation, options) => {
       const db = await open();

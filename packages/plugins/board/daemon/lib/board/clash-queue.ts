@@ -209,7 +209,7 @@ type NewEvent = TaskEvent extends infer E ? (E extends TaskEvent ? Omit<E, 'seq'
 
 const appended = (task: Task, event: NewEvent, at: string, actor: TaskActor): Task => ({
   ...task,
-  history: [...task.history, { ...event, seq: task.history.length + 1, at, actor } as TaskEvent],
+  history: [...task.history, { ...event, seq: (task.history.at(-1)?.seq ?? 0) + 1, at, actor } as TaskEvent],
 });
 
 /** The facts a queue write needs: the board as read in the dependency section, and the time. */

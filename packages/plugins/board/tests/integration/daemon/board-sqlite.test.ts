@@ -349,12 +349,12 @@ describe('reads', () => {
     await service.act('F1', move('todo'), { kind: 'owner' } as never).catch(() => undefined);
 
     // Act
-    const newest = await rig.store.events('F1' as TaskId, { limit: 1 });
-    const older = await rig.store.events('F1' as TaskId, { limit: 5, beforeSeq: newest[0]?.seq ?? 0 });
+    const newest = await rig.store.cardEvents('F1' as TaskId, { limit: 1 });
+    const older = await rig.store.cardEvents('F1' as TaskId, { limit: 5, before: newest.events[0]?.seq ?? 0 });
 
     // Assert
-    should(newest[0]?.seq).be.above(older[0]?.seq ?? 0);
-    should(older.at(-1)?.kind).equal('created');
+    should(newest.events[0]?.seq).be.above(older.events[0]?.seq ?? 0);
+    should(older.events.at(-1)?.type).equal('created');
   });
 });
 
@@ -375,9 +375,9 @@ describe('at 100 000 cards', () => {
         statements: [
           {
             sql: `WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 100100)
-                  INSERT INTO tasks (id, idk, project, category, lane, ord_key, visibility, owner, assignee, parent, dropped, title,
+                  INSERT INTO tasks (id, idk, project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, title,
                                      summary, created_at, updated_at, archived_at, version, body)
-                  SELECT 'F' || i, 'F' || printf('%09d', i), ?, 'closed', 'closed', 2147483647, 'private', 'lead', NULL, NULL, 0, 'seeded',
+                  SELECT 'F' || i, 'F' || printf('%09d', i), ?, 'closed', 'closed', 2147483647, 'private', 'lead', NULL, 'lead', NULL, 0, 'seeded',
                          '', ?, ?, ?, 1, replace(?, '"id":"F1"', '"id":"F' || i || '"')
                   FROM n`,
             params: [
@@ -391,8 +391,8 @@ describe('at 100 000 cards', () => {
           },
           {
             sql: `WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i + 1 FROM n WHERE i < 100100)
-                  INSERT INTO card_events (card_id, seq, at, who, kind, text, data)
-                  SELECT 'F' || i, 1, ?, 'lead', 'created', '', ? FROM n`,
+                  INSERT INTO card_events (card_id, seq, at, who, kind, bulk, text, data)
+                  SELECT 'F' || i, 1, ?, 'lead', 'created', 0, '', ? FROM n`,
             params: [template.createdAt, created],
             expectChanges: 100_001,
           },

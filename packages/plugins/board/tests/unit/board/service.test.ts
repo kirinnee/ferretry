@@ -1976,9 +1976,11 @@ describe('what follows a write', () => {
       'could not focus lead on &F1: config is read-only',
       'could not publish board.changed for &F1: journal closed',
       'could not publish board.changed for &F1: journal closed',
-      'could not deliver the reopen of &F1: nobody to tell',
+      // The messages ride the outbox: a delivery that fails is reported and tried again by the next drain.
+      'could not deliver board-reopen-F1-3: nobody to tell',
       'could not publish board.changed for &F1: journal closed',
-      'could not tell the ferret &F1 is done: nobody to tell',
+      'could not deliver board-reopen-F1-3: nobody to tell',
+      'could not deliver board-done-F1-4: nobody to tell',
     ]);
   });
 
@@ -2541,7 +2543,7 @@ describe('creating a card for a thread (--thread)', () => {
   it('links nothing when the create fails, so no thread points at a card that was never made', async () => {
     linked.length = 0;
     const store = new MemoryBoardStore();
-    store.write = async () => {
+    store.create = async () => {
       throw new Error('the board is unwritable');
     };
     const { service } = serviceWith([], {

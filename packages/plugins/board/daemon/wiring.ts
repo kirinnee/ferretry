@@ -482,8 +482,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     watcher: {
       board: {
-        snapshot: async () => await service.snapshot(),
-        recordPullRequests: async (id, update) => await service.recordPullRequests(id, update),
+        snapshot: async scope => await service.snapshot(scope),
+        recordPullRequests: async (id, update, seen) => await service.recordPullRequests(id, update, seen),
         act: async (id, request, caller) => await service.act(id, request, caller),
       },
       gh: new GhSpawnRunner(kernel.spawn, kernel.clock),

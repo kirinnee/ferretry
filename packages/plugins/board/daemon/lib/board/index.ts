@@ -6,6 +6,7 @@ export * from './task-actions.ts';
 export * from './task-title.ts';
 export * from './derive.ts';
 export * from './done-delivery.ts';
+export * from './effect-ids.ts';
 export * from './duplicate-sweep.ts';
 export * from './errors.ts';
 export * from './gate-tasks.ts';

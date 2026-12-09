@@ -46,10 +46,17 @@ export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
         calls.push(sql);
         return lazy.read(sql, params, options);
       },
+      page: (sql, params, options) => {
+        calls.push(sql);
+        return lazy.page(sql, params, options);
+      },
       mutate: (mutation, options) => {
         calls.push(mutation.statements.map(statement => statement.sql).join(' ; '));
         return lazy.mutate(mutation, options);
       },
+      claim: (limit, leaseMs, options) => lazy.claim(limit, leaseMs, options),
+      complete: (effectId, token, options) => lazy.complete(effectId, token, options),
+      release: (effectId, token, retryAt, options) => lazy.release(effectId, token, retryAt, options),
     };
     const diagnostics: BoardDiagnostics = { warn: message => void warnings.push(message) };
     const store = new SqliteTaskStore({

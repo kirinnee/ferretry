@@ -587,11 +587,17 @@ const refineTask = (value: TaskCoherence, context: z.RefinementCtx): void => {
   if (new Set(value.files).size !== value.files.length) {
     context.addIssue({ code: 'custom', message: 'each file is listed once', path: ['files'] });
   }
-  if (value.history.some((event, index) => event.seq !== index + 1)) {
-    context.addIssue({ code: 'custom', message: 'history seq runs 1, 2, 3… with no gap', path: ['history'] });
+  // `history` is a WINDOW of the card's events (its structural events and its newest few; the rest is a child page,
+  // `card_events`), so its `seq` only has to rise. It opens with the one `created` event exactly when it starts at 1.
+  if (value.history.some((event, index) => index > 0 && event.seq <= (value.history[index - 1]?.seq ?? 0))) {
+    context.addIssue({ code: 'custom', message: 'history seq must rise', path: ['history'] });
   }
-  if (value.history[0]?.type !== 'created' || value.history.slice(1).some(event => event.type === 'created')) {
+  const first = value.history[0];
+  if (first === undefined || (first.seq === 1) !== (first.type === 'created')) {
     context.addIssue({ code: 'custom', message: 'history opens with its one created event', path: ['history'] });
+  }
+  if (value.history.slice(1).some(event => event.type === 'created')) {
+    context.addIssue({ code: 'custom', message: 'history holds one created event', path: ['history'] });
   }
 };
 
@@ -652,6 +658,12 @@ export type Rollup = z.infer<typeof RollupSchema>;
 
 const TaskViewShape = {
   ...TaskShape,
+  /**
+   * One card's read only: the oldest `seq` of the newest events `history` carries. Events before it that the window
+   * left out (notes, clarifications) are the card's child page (`BoardStore.cardEvents`; its route is B3's); absent when
+   * `history` holds nothing older than it.
+   */
+  historyBefore: PositiveIntegerSchema.optional(),
   /** The latest real activity on the task or any descendant; `null` when there has been none. */
   lastTouchedAt: InstantSchema.nullable(),
   touchedBy: FerretRefSchema.nullable(),

@@ -125,7 +125,7 @@ export const withEvent = (task: Task, event: NewEvent, context: Pick<TaskContext
   ...task,
   history: [
     ...task.history,
-    { ...event, seq: task.history.length + 1, at: context.now, actor: context.actor } as TaskEvent,
+    { ...event, seq: (task.history.at(-1)?.seq ?? 0) + 1, at: context.now, actor: context.actor } as TaskEvent,
   ],
 });
 

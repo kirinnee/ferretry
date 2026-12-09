@@ -461,7 +461,15 @@ describe('GitHubWatcher: a transcript is read only when it moved', () => {
     const subject = rigWith({ worker: 'a:1:1' });
     await subject.watcher.tick();
     subject.store.cards.delete('F1');
-    subject.store.cards.set('F1', withLinks([], { assignee: 'worker' }));
+    // A later revision of the task (a note): the same poll is a new edge once the card has moved on.
+    const base = boardTask();
+    subject.store.cards.set(
+      'F1',
+      withLinks([], {
+        assignee: 'worker',
+        history: [...base.history, { seq: 2, at: NOW, actor: base.createdBy, type: 'note', text: 'again' }],
+      }),
+    );
     await subject.watcher.tick();
     should(subject.stored().links.prs.map(pr => pr.number)).deepEqual([970]);
     should(subject.asked.tails).equal(1);

@@ -93,7 +93,8 @@ export default implementDaemon(manifest, {
       ids: () => service.ids(),
       mergeGate: (pr: string) => service.mergeGate(pr),
       card: (id: Task['id']) => service.card(id),
-      create: (request: Parameters<typeof service.create>[0], caller: BoardCaller) => service.create(request, caller),
+      create: (request: Parameters<typeof service.create>[0], caller: BoardCaller, requestId?: string) =>
+        service.create(request, caller, requestId),
       act: async (id: Task['id'], request: TaskActionRequest, caller: BoardCaller, requestId?: string) =>
         await service.act(id, request, caller, undefined, requestId),
       skip: (request: Parameters<typeof service.skip>[0], caller: BoardCaller) => service.skip(request, caller),

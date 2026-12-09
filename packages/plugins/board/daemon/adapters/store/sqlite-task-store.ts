@@ -3,23 +3,32 @@
  *
  * - **Nothing is held in memory.** Boot reads no card; every read is one indexed query, or a scan in pages that are
  *   dropped as it goes. A card is its row (the task without its history), its history rows and its link rows.
+ * - **A card's history is never read whole.** Every task read carries a WINDOW of the history: the structural events
+ *   (`bulk = 0`: moves, links, dependencies, claims…, newest {@link Window.structural}) and the newest
+ *   {@link Window.tail} events of any kind. The pile of notes behind it is the card's child page ({@link cardEvents}).
+ *   Each events read is one `page` (256 KiB): over it the read is split by card, then the window halves; a card that
+ *   still does not fit is quarantined for that read instead of failing the board.
  * - **One task write = ONE mutation**: the card row guarded on `version` (`expectChanges: 1`), one row per NEW history
- *   entry (a move is one), the link rows only when they changed, a `changes` mark and the request row — committed
- *   together or not at all. A write that lost a race is `version-conflict` and nothing is stored.
+ *   entry (a move is one), the link rows only when they changed, a `changes` mark, the request row and the effects the
+ *   write causes (the outbox) — committed together or not at all. A write that lost a race is `version-conflict`.
  * - **Exactly once** (PLAN §4): a write that carries a {@link WriteStamp} whose caller, id and digest were already
- *   answered returns the stored result BEFORE `decide` runs, so a retry repeats no hook and no side effect. Another
- *   digest under the same id is refused. A write with no stamp is the daemon's own and is not replayable.
+ *   answered returns BEFORE `decide` runs, so a retry repeats no hook and no side effect. Another digest under the
+ *   same id is refused. A create's stamp covers the id allocation too: the probe comes first, then the counter and the
+ *   insert are one mutation. A write with no stamp is the daemon's own: its request id is deterministic (the card and
+ *   the version it moves from), never random. The stored answer is small: the card id and the version it reached.
  * - **Writes are serialized per task** (the keyed serial), so two writes to one task never interleave and writes to
  *   different tasks never wait on each other.
  * - **A card that no longer parses is quarantined**, never fatal: left where it is, excluded from reads, reported in
  *   each scan's `quarantined`, and refused by {@link write}, since overwriting it would replace the evidence.
- * - **Ids are never reused**: the counter lives in the same file and is bumped in one guarded mutation.
+ * - **Ids are never reused**: the counter lives in the same file and moves in a guarded mutation.
  */
 import {
   type LaneCategory,
   type BoardQuarantinedTask,
+  CardEventSchema,
   CardSchema,
   type Task,
+  type TaskEvent,
   type TaskId,
   type TaskKind,
   TASK_KIND_PREFIX,
@@ -27,13 +36,18 @@ import {
 import { type DbFailure, type DbResult, requestDigest, SELF_CALLER } from '@ferretry/kernel/worker-db';
 import type { BoardDb } from './lazy-db.ts';
 import {
+  type BoardCreated,
   type BoardDiagnostics,
+  type BoardEffect,
+  type BoardEventsPage,
   type BoardScope,
   type BoardSnapshot,
   type BoardStore,
   BoardUnavailableError,
   type BoardWrite,
   BoardError,
+  type ClosedCountScope,
+  type LeasedBoardEffect,
   type WriteStamp,
 } from '../../lib/board/index.ts';
 import type { SerialRun } from '../../lib/lanes/serial.ts';
@@ -55,14 +69,29 @@ class CardQuarantinedError extends BoardUnavailableError {}
 const MAX_COUNTER = 999_999_999;
 /** Cards one scan call reads; a call that answers `too-large` is retried with half. */
 const SCAN_PAGE = 25;
-/** Ids one `IN (…)` read names. */
-const IN_CHUNK = 100;
+/** Ids one `IN (…)` read names (and cards whose events one read joins); halved on `too-large`. */
+const IN_CHUNK = 25;
 /** Ancestors one walk follows (a loop in `parent` is cut by the seen set anyway). */
 const MAX_DEPTH = 64;
 /** Cards a neighbourhood gathers at most: a card with more live descendants than this is not drawn whole. */
 const MAX_NEIGHBOURS = 5_000;
-/** A stored answer above this is kept as `null`: the service never reads a replayed answer, only that it was one. */
-const ANSWER_BYTES = 192 * 1024;
+/** Events one child page holds at most (it is also capped by bytes: a page that is too large is halved). */
+const MAX_EVENTS_PAGE = 100;
+/** The newest events of any kind a task read carries beside its structural ones, by default. */
+const DEFAULT_TAIL = 5;
+
+/** What a task read takes of a card's history. */
+export interface Window {
+  /** The newest this many structural (non-bulk) events. */
+  readonly structural: number;
+  /** The newest this many events of any kind. */
+  readonly tail: number;
+}
+
+/** A scan of the open set: the structural events the derivations walk and the newest few. */
+const OPEN_WINDOW: Window = { structural: 60, tail: DEFAULT_TAIL };
+/** A scan of every card (closed ones included): the same structural events, and only the newest one besides. */
+const ALL_WINDOW: Window = { structural: 60, tail: 1 };
 
 interface StoredCard extends CardRow {
   readonly version: number;
@@ -74,6 +103,7 @@ const PLACEHOLDERS = CARD_COLUMNS.map(() => '?').join(', ');
 const UPDATE_COLUMNS = CARD_COLUMNS.filter(column => column !== 'id')
   .map(column => `${column} = ?`)
   .join(', ');
+const OPEN_WHERE = "archived_at IS NULL AND dropped = 0 AND (category IS NULL OR category <> 'closed')";
 
 /** A lane page's statement: the lane index in order, then the keyset step past the last row of the page before. */
 export const lanePageSql = (keyed: boolean, limit: number): string =>
@@ -83,7 +113,31 @@ export const lanePageSql = (keyed: boolean, limit: number): string =>
       : ''
   } ORDER BY ord_key, updated_at DESC, idk LIMIT ${limit}`;
 
+/** A whole-board scan's statement: paged on an index (`tasks_open` for the open set, `tasks_idk` for every card). */
+export const scanSql = (scope: BoardScope, limit: number): string =>
+  `${SELECT_CARD} WHERE ${scope === 'open' ? `${OPEN_WHERE} AND ` : ''}idk > ? ORDER BY idk LIMIT ${limit}`;
+
 const marks = (count: number): string => Array.from({ length: count }, () => '?').join(', ');
+
+/**
+ * The events of these cards that a window takes, in one statement: per card, its newest `structural` structural events
+ * and its newest `tail` events of any kind (each a bounded index read), joined with `UNION ALL`.
+ */
+const windowSql = (count: number, window: Window): string =>
+  Array.from({ length: count }, () =>
+    [
+      ...(window.structural > 0
+        ? [
+            `SELECT * FROM (SELECT card_id, seq, data FROM card_events WHERE card_id = ? AND bulk = 0 ORDER BY seq DESC LIMIT ${window.structural})`,
+          ]
+        : []),
+      ...(window.tail > 0
+        ? [
+            `SELECT * FROM (SELECT card_id, seq, data FROM card_events WHERE card_id = ? ORDER BY seq DESC LIMIT ${window.tail})`,
+          ]
+        : []),
+    ].join(' UNION ALL '),
+  ).join(' UNION ALL ');
 
 /** What the store needs besides the database. */
 export interface SqliteTaskStoreOptions {
@@ -99,6 +153,7 @@ export interface SqliteTaskStoreOptions {
 interface Loaded {
   readonly task: Task;
   readonly version: number;
+  readonly closedAt: string | null;
 }
 
 export class SqliteTaskStore implements BoardStore {
@@ -113,29 +168,57 @@ export class SqliteTaskStore implements BoardStore {
   async allocateId(kind: TaskKind): Promise<TaskId> {
     const prefix = TASK_KIND_PREFIX[kind];
     return await this.options.serial.run('board:counters', async () => {
-      const answer = this.unwrap(
+      const next = await this.nextOf(prefix);
+      this.unwrap(
         await this.db.mutate({
-          request: self(`counter:${prefix}`, crypto.randomUUID()),
-          statements: [
-            {
-              sql: 'INSERT INTO counters (prefix, next) VALUES (?, 2) ON CONFLICT (prefix) DO UPDATE SET next = next + 1 RETURNING next',
-              params: [prefix],
-              returning: true,
-              expectChanges: 1,
-            },
-          ],
+          request: self(`counter:${prefix}:${next}`),
+          statements: [counterStatement(prefix, next)],
         }),
       );
-      const next = (answer.statements[0]?.rows?.[0] as { next: number } | undefined)?.next ?? 0;
-      const allocated = next - 1;
-      if (allocated < 1 || allocated > MAX_COUNTER)
-        throw new BoardUnavailableError(`the ${prefix} id counter is exhausted`);
-      return `${prefix}${allocated}` as TaskId;
+      return `${prefix}${next}` as TaskId;
     });
   }
 
-  async get(id: TaskId): Promise<Task | undefined> {
-    const loaded = await this.load(id);
+  async create<T>(
+    kind: TaskKind,
+    make: (id: TaskId) => Promise<BoardWrite<T>>,
+    stamp?: WriteStamp,
+  ): Promise<BoardCreated<T>> {
+    const prefix = TASK_KIND_PREFIX[kind];
+    return await this.options.serial.run('board:counters', async () => {
+      if (stamp !== undefined) {
+        const seen = await this.replayOf(stamp);
+        if (seen !== undefined) return { id: seen.id as TaskId, replayed: true, result: undefined };
+      }
+      const next = await this.nextOf(prefix);
+      const id = `${prefix}${next}` as TaskId;
+      const decision = await make(id);
+      if (decision.task === null) throw new BoardUnavailableError(`a create of ${id} stored nothing`);
+      if (decision.task.id !== id)
+        throw new BoardUnavailableError(`a create of ${id} tried to store ${decision.task.id}`);
+      const task = CardSchema.parse(decision.task);
+      const category = await this.options.categoryOf(task);
+      const request = stamp === undefined ? self(`create:${id}`) : stampOf(stamp, { id, version: 1 });
+      const answer = this.unwrap(
+        await this.db.mutate({
+          request,
+          statements: [
+            counterStatement(prefix, next),
+            ...this.cardStatements(task, undefined, category),
+            ...task.history.map(eventStatement(id)),
+            ...linkStatements(id, linkRows(task, this.local)).slice(1),
+          ],
+          changes: [{ entity: 'card', id, tombstone: false }],
+          outbox: outboxOf(decision.effects),
+        }),
+      );
+      if (answer.replayed) throw staleError();
+      return { id, replayed: false, result: decision.result };
+    });
+  }
+
+  async get(id: TaskId, options: { readonly tail?: number } = {}): Promise<Task | undefined> {
+    const loaded = await this.load(id, options.tail ?? DEFAULT_TAIL);
     return loaded?.task;
   }
 
@@ -143,18 +226,14 @@ export class SqliteTaskStore implements BoardStore {
     const found: Task[] = [];
     const wanted = [...new Set(ids)];
     for (let at = 0; at < wanted.length; at += IN_CHUNK) {
-      const chunk = wanted.slice(at, at + IN_CHUNK);
-      const rows = this.unwrap(
-        await this.db.read<StoredCard>(`${SELECT_CARD} WHERE id IN (${marks(chunk.length)})`, chunk),
-      );
-      const { tasks } = await this.join(rows);
+      const { tasks } = await this.joinRows(await this.rowsOf(wanted.slice(at, at + IN_CHUNK)), OPEN_WINDOW);
       found.push(...tasks);
     }
     return found;
   }
 
-  async neighbourhood(id: TaskId): Promise<readonly Task[]> {
-    const card = await this.get(id).catch((error: unknown) => {
+  async neighbourhood(id: TaskId, options: { readonly tail?: number } = {}): Promise<readonly Task[]> {
+    const card = await this.get(id, options).catch((error: unknown) => {
       if (error instanceof CardQuarantinedError)
         throw new BoardError('not-found', `task &${id} is quarantined: its task is damaged and kept as evidence`);
       throw error;
@@ -173,8 +252,8 @@ export class SqliteTaskStore implements BoardStore {
     let level: readonly TaskId[] = [id];
     while (level.length > 0 && seen.size < MAX_NEIGHBOURS) {
       const next: TaskId[] = [];
-      for (let at = 0; at < level.length; at += IN_CHUNK) {
-        const chunk = level.slice(at, at + IN_CHUNK);
+      for (let at = 0; at < level.length; at += 100) {
+        const chunk = level.slice(at, at + 100);
         const rows = this.unwrap(
           await this.db.read<{ id: string }>(
             `SELECT id FROM tasks WHERE parent IN (${marks(chunk.length)}) AND dropped = 0 LIMIT ${MAX_NEIGHBOURS}`,
@@ -204,18 +283,38 @@ export class SqliteTaskStore implements BoardStore {
     return [...seen.values()];
   }
 
+  async childrenOf(ids: readonly TaskId[]): Promise<readonly Task[]> {
+    const found: Task[] = [];
+    for (let at = 0; at < ids.length; at += 100) {
+      const chunk = ids.slice(at, at + 100);
+      let after = '';
+      for (;;) {
+        const rows = await this.rowsPage(
+          `${SELECT_CARD} WHERE parent IN (${marks(chunk.length)}) AND dropped = 0 AND idk > ? ORDER BY idk LIMIT`,
+          [...chunk, after],
+        );
+        if (rows.length === 0) break;
+        found.push(...(await this.joinRows(rows, ALL_WINDOW)).tasks);
+        after = rows[rows.length - 1]?.idk ?? after;
+        if (rows.length < SCAN_PAGE) break;
+      }
+    }
+    return found;
+  }
+
+  async answered(stamp: WriteStamp): Promise<TaskId | undefined> {
+    const seen = await this.replayOf(stamp);
+    return seen === undefined || seen.id === '' ? undefined : (seen.id as TaskId);
+  }
+
   async read(scope: BoardScope = 'all'): Promise<BoardSnapshot> {
-    const where =
-      scope === 'open' ? "archived_at IS NULL AND dropped = 0 AND (category IS NULL OR category <> 'closed')" : '1 = 1';
+    const window = scope === 'open' ? OPEN_WINDOW : ALL_WINDOW;
     const cards: Task[] = [];
     const quarantined: BoardQuarantinedTask[] = [];
     let after = '';
     let page = SCAN_PAGE;
     for (;;) {
-      const rows = await this.db.read<StoredCard>(
-        `${SELECT_CARD} WHERE ${where} AND idk > ? ORDER BY idk LIMIT ${page}`,
-        [after],
-      );
+      const rows = await this.db.read<StoredCard>(scanSql(scope, page), [after]);
       if (!rows.ok) {
         if (rows.error.kind === 'too-large' && page > 1) {
           page = Math.max(1, Math.floor(page / 2));
@@ -225,7 +324,7 @@ export class SqliteTaskStore implements BoardStore {
       }
       const batch = rows.ok ? rows.value : [];
       if (batch.length === 0) break;
-      const joined = await this.join(batch);
+      const joined = await this.joinRows(batch, window);
       cards.push(...joined.tasks);
       quarantined.push(...joined.unreadable);
       after = batch[batch.length - 1]?.idk ?? after;
@@ -241,20 +340,13 @@ export class SqliteTaskStore implements BoardStore {
   ): Promise<T> {
     return await this.options.serial.run(`board:card:${id}`, async () => {
       if (stamp !== undefined) {
-        const seen = this.unwrap(
-          await this.db.read<{ digest: string; result: string }>(
-            'SELECT digest, result FROM requests WHERE caller = ? AND request_id = ? LIMIT 1',
-            [stamp.caller, stamp.requestId],
-          ),
-        )[0];
+        const seen = await this.replayOf(stamp);
         if (seen !== undefined) {
-          if (seen.digest !== stamp.digest)
-            throw new BoardError('invalid', `request ${stamp.requestId} was already used for another request`);
           stamp.onReplay?.();
-          return JSON.parse(seen.result) as T;
+          return undefined as T;
         }
       }
-      const loaded = await this.load(id);
+      const loaded = await this.load(id, DEFAULT_TAIL);
       const decision = await decide(loaded?.task);
       if (decision.task === null) return decision.result;
       if (decision.task.id !== id)
@@ -266,42 +358,58 @@ export class SqliteTaskStore implements BoardStore {
         known.some((event, index) => JSON.stringify(event) !== JSON.stringify(task.history[index]))
       )
         throw new BoardUnavailableError(`a write to ${id} rewrote history that was already stored`);
-      const row = cardRow(task, await this.options.categoryOf(task), this.local);
+      const category = await this.options.categoryOf(task);
       const links = linkRows(task, this.local);
       const linksChanged =
         loaded === undefined || JSON.stringify(linkRows(loaded.task, this.local)) !== JSON.stringify(links);
-      const request = stamp === undefined ? self(`write:${id}`, crypto.randomUUID()) : stampOf(stamp, decision.result);
-      this.unwrap(
+      const version = (loaded?.version ?? 0) + 1;
+      // The daemon's own write is named by the card and the version it moves from: deterministic, never random.
+      const request = stamp === undefined ? self(`write:${id}:v${version}`) : stampOf(stamp, { id, version });
+      const answer = this.unwrap(
         await this.db.mutate({
           request,
           statements: [
-            loaded === undefined
-              ? {
-                  sql: `INSERT INTO tasks (${COLUMN_LIST}, version) VALUES (${PLACEHOLDERS}, 1)`,
-                  params: cardParams(row),
-                  expectChanges: 1,
-                }
-              : {
-                  sql: `UPDATE tasks SET ${UPDATE_COLUMNS}, version = version + 1 WHERE id = ? AND version = ?`,
-                  params: [...cardParams(row).slice(1), id, loaded.version],
-                  expectChanges: 1,
-                },
-            ...task.history.slice(known.length).map(event => ({
-              sql: 'INSERT INTO card_events (card_id, seq, at, who, kind, text, data) VALUES (?, ?, ?, ?, ?, ?, ?)',
-              params: eventParams(id, event),
-              expectChanges: 1,
-            })),
+            ...this.cardStatements(task, loaded, category),
+            ...task.history.slice(known.length).map(eventStatement(id)),
             ...(linksChanged ? linkStatements(id, links) : []),
           ],
           changes: [{ entity: 'card', id, tombstone: false }],
+          outbox: outboxOf(decision.effects),
         }),
       );
+      // The request was already answered (a stamp raced its own probe): nothing was written, and none of it is ours to report.
+      if (answer.replayed) throw staleError();
       return decision.result;
     });
   }
 
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  // reads beyond the port: the primitives the lane pages and the card's child pages are built on
+  // the outbox: effects written with a change, leased to a drainer
+  // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  async claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]> {
+    const claimed = this.unwrap(await this.db.claim(limit, leaseMs));
+    return claimed.effects.map(effect => ({
+      effectId: effect.effectId,
+      kind: effect.kind,
+      payload: JSON.parse(effect.payload) as unknown,
+      token: effect.attempts,
+    }));
+  }
+
+  async completeEffect(effect: LeasedBoardEffect): Promise<void> {
+    const done = await this.db.complete(effect.effectId, effect.token);
+    // `lease-lost`: another holder took the effect; whichever finishes it, the receiver dedupes on the effect id.
+    if (!done.ok && done.error.kind !== 'lease-lost') this.unwrap(done);
+  }
+
+  async releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<void> {
+    const released = await this.db.release(effect.effectId, effect.token, retryAtMs);
+    if (!released.ok && released.error.kind !== 'lease-lost') this.unwrap(released);
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  // reads beyond the scans: the primitives the lane pages, the child pages and the header counts are built on
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
@@ -325,7 +433,7 @@ export class SqliteTaskStore implements BoardStore {
       ]),
     );
     const shown = rows.slice(0, limit);
-    const { tasks } = await this.join(shown);
+    const { tasks } = await this.joinRows(shown, ALL_WINDOW);
     const last = shown.at(-1);
     return {
       cards: tasks,
@@ -336,63 +444,194 @@ export class SqliteTaskStore implements BoardStore {
     };
   }
 
-  /** A card's events, newest first: its last `limit`, or the `limit` before `beforeSeq`. The child page of its history. */
-  async events(
-    id: TaskId,
-    page: { readonly limit: number; readonly beforeSeq?: number },
-  ): Promise<
-    readonly {
-      readonly seq: number;
-      readonly at: string;
-      readonly who: string;
-      readonly kind: string;
-      readonly text: string;
-    }[]
-  > {
-    return this.unwrap(
-      await this.db.read<{ seq: number; at: string; who: string; kind: string; text: string }>(
-        `SELECT seq, at, who, kind, text FROM card_events WHERE card_id = ?${page.beforeSeq === undefined ? '' : ' AND seq < ?'} ORDER BY seq DESC LIMIT ${Math.max(1, Math.min(page.limit, 100))}`,
-        page.beforeSeq === undefined ? [id] : [id, page.beforeSeq],
-      ),
-    );
+  /** A card's history, newest first: the `limit` events before `before` (a `seq`), or its last `limit`. 256 KiB a page at most. */
+  async cardEvents(id: TaskId, page: { readonly before?: number; readonly limit: number }): Promise<BoardEventsPage> {
+    let limit = Math.max(1, Math.min(page.limit, MAX_EVENTS_PAGE));
+    for (;;) {
+      const rows = await this.db.page<{ seq: number; data: string }>(
+        `SELECT seq, data FROM card_events WHERE card_id = ?${page.before === undefined ? '' : ' AND seq < ?'} ORDER BY seq DESC LIMIT ${limit + 1}`,
+        page.before === undefined ? [id] : [id, page.before],
+      );
+      if (!rows.ok && rows.error.kind === 'too-large' && limit > 1) {
+        limit = Math.max(1, Math.floor(limit / 2));
+        continue;
+      }
+      const found = this.unwrap(rows);
+      const shown = found.slice(0, limit);
+      const events: TaskEvent[] = [];
+      for (const row of shown) {
+        const event = parseEvent(row.data);
+        if (event === undefined) throw new BoardUnavailableError(`event ${row.seq} of ${id} does not parse`);
+        events.push(event);
+      }
+      const last = shown.at(-1);
+      return { events, before: found.length > limit && last !== undefined ? last.seq : null };
+    }
+  }
+
+  /** How many closed cards the scope holds (not dropped, not archived): one indexed count, nothing read. */
+  async closedCount(scope: ClosedCountScope): Promise<number> {
+    const where = [
+      "category = 'closed'",
+      'dropped = 0',
+      'archived_at IS NULL',
+      ...(scope.project === undefined ? [] : ['project = ?']),
+      ...(scope.visibility === undefined ? [] : ['visibility = ?']),
+      ...(scope.ferret === undefined ? [] : ['(owner = ? OR assignee = ?)']),
+      ...(scope.kind === undefined ? [] : ['substr(id, 1, 1) = ?']),
+    ];
+    const params = [
+      ...(scope.project === undefined ? [] : [scope.project]),
+      ...(scope.visibility === undefined ? [] : [scope.visibility]),
+      ...(scope.ferret === undefined ? [] : [scope.ferret, scope.ferret]),
+      ...(scope.kind === undefined ? [] : [TASK_KIND_PREFIX[scope.kind]]),
+    ];
+    const row = this.unwrap(
+      await this.db.read<{ n: number }>(`SELECT count(*) AS n FROM tasks WHERE ${where.join(' AND ')} LIMIT 1`, params),
+    )[0];
+    return row?.n ?? 0;
   }
 
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** The card and its whole history, or `undefined`; a card that does not parse is refused loudly (never overwritten). */
-  private async load(id: TaskId): Promise<Loaded | undefined> {
-    const row = this.unwrap(await this.db.read<StoredCard>(`${SELECT_CARD} WHERE id = ? LIMIT 1`, [id]))[0];
-    if (row === undefined) return undefined;
-    const joined = await this.join([row]);
-    const task = joined.tasks[0];
-    if (task === undefined)
-      throw new CardQuarantinedError(`task ${id} is quarantined; refusing to overwrite the damaged task`);
-    return { task, version: row.version };
+  /** The next number of a counter (1 for a counter never used). */
+  private async nextOf(prefix: string): Promise<number> {
+    const row = this.unwrap(
+      await this.db.read<{ next: number }>('SELECT next FROM counters WHERE prefix = ? LIMIT 1', [prefix]),
+    )[0];
+    const next = row?.next ?? 1;
+    if (next < 1 || next > MAX_COUNTER) throw new BoardUnavailableError(`the ${prefix} id counter is exhausted`);
+    return next;
   }
 
-  /** Reads the history of these rows and joins each into its task; one that does not parse is reported, not thrown. */
-  private async join(rows: readonly StoredCard[]): Promise<{
-    readonly tasks: readonly Task[];
-    readonly unreadable: readonly BoardQuarantinedTask[];
-  }> {
-    if (rows.length === 0) return { tasks: [], unreadable: [] };
-    const events = new Map<string, string[]>();
-    for (const row of rows) events.set(row.id, []);
-    const ids = rows.map(row => row.id);
-    for (let at = 0; at < ids.length; at += 10) {
-      const chunk = ids.slice(at, at + 10);
-      const found = this.unwrap(
-        await this.db.read<{ card_id: string; data: string }>(
-          `SELECT card_id, data FROM card_events WHERE card_id IN (${marks(chunk.length)}) ORDER BY card_id, seq`,
-          chunk,
-        ),
+  /** The answer stored for this stamp, or `undefined` when it was never answered; another digest under its id is refused. */
+  private async replayOf(stamp: WriteStamp): Promise<{ readonly id: string } | undefined> {
+    const seen = this.unwrap(
+      await this.db.read<{ digest: string; result: string }>(
+        'SELECT digest, result FROM requests WHERE caller = ? AND request_id = ? LIMIT 1',
+        [stamp.caller, stamp.requestId],
+      ),
+    )[0];
+    if (seen === undefined) return undefined;
+    if (seen.digest !== stamp.digest)
+      throw new BoardError('invalid', `request ${stamp.requestId} was already used for another request`);
+    const answered = JSON.parse(seen.result) as { id?: unknown } | null;
+    return { id: typeof answered?.id === 'string' ? answered.id : '' };
+  }
+
+  /** The statements that store a card's row: an insert for a new one, else the update guarded on the version it was read at. */
+  private cardStatements(task: Task, loaded: Loaded | undefined, category: LaneCategory | undefined) {
+    const row = cardRow(task, category, this.local, loaded?.closedAt ?? null);
+    return [
+      loaded === undefined
+        ? {
+            sql: `INSERT INTO tasks (${COLUMN_LIST}, version) VALUES (${PLACEHOLDERS}, 1)`,
+            params: cardParams(row),
+            expectChanges: 1,
+          }
+        : {
+            sql: `UPDATE tasks SET ${UPDATE_COLUMNS}, version = version + 1 WHERE id = ? AND version = ?`,
+            params: [...cardParams(row).slice(1), task.id, loaded.version],
+            expectChanges: 1,
+          },
+    ];
+  }
+
+  /** The card with a window of its history (its structural events and its newest `tail`), or `undefined`; a card that does not parse is refused loudly. */
+  private async load(id: TaskId, tail: number): Promise<Loaded | undefined> {
+    const row = this.unwrap(await this.db.read<StoredCard>(`${SELECT_CARD} WHERE id = ? LIMIT 1`, [id]))[0];
+    if (row === undefined) return undefined;
+    const joined = await this.joinRows([row], { structural: OPEN_WINDOW.structural, tail });
+    const task = joined.tasks[0];
+    if (task === undefined)
+      throw new CardQuarantinedError(
+        `task ${id} is quarantined (${joined.unreadable[0]?.reason ?? 'it cannot be read'}); refusing to overwrite the damaged task`,
       );
-      for (const event of found) events.get(event.card_id)?.push(event.data);
+    return { task, version: row.version, closedAt: row.closed_at };
+  }
+
+  /** A page of rows (the statement ends in `LIMIT`; the page size is appended); a read that answers `too-large` is halved. */
+  private async rowsPage(sqlWithoutLimit: string, params: readonly unknown[]): Promise<readonly StoredCard[]> {
+    let size = SCAN_PAGE;
+    for (;;) {
+      const rows = await this.db.read<StoredCard>(`${sqlWithoutLimit} ${size}`, params);
+      if (!rows.ok && rows.error.kind === 'too-large' && size > 1) {
+        size = Math.max(1, Math.floor(size / 2));
+        continue;
+      }
+      return this.unwrap(rows);
     }
+  }
+
+  /** These cards' rows, `IN_CHUNK` at a time; a read that answers `too-large` is split. */
+  private async rowsOf(ids: readonly string[]): Promise<readonly StoredCard[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db.read<StoredCard>(`${SELECT_CARD} WHERE id IN (${marks(ids.length)})`, ids);
+    if (!rows.ok && rows.error.kind === 'too-large' && ids.length > 1) {
+      const half = Math.ceil(ids.length / 2);
+      return [...(await this.rowsOf(ids.slice(0, half))), ...(await this.rowsOf(ids.slice(half)))];
+    }
+    return this.unwrap(rows);
+  }
+
+  /**
+   * The window of each of these cards' history, as the stored event JSON in `seq` order. A card whose events do not fit
+   * one page is read with a smaller window; one that still does not fit is `undefined` (unreadable for this read).
+   */
+  private async eventsOf(ids: readonly string[], window: Window): Promise<Map<string, readonly string[] | undefined>> {
+    const found = new Map<string, readonly string[] | undefined>();
+    if (ids.length === 0) return found;
+    const params = ids.flatMap(id => [...(window.structural > 0 ? [id] : []), ...(window.tail > 0 ? [id] : [])]);
+    const rows = await this.db.page<{ card_id: string; seq: number; data: string }>(
+      windowSql(ids.length, window),
+      params,
+    );
+    if (!rows.ok && rows.error.kind === 'too-large') {
+      if (ids.length > 1) {
+        const half = Math.ceil(ids.length / 2);
+        for (const part of [ids.slice(0, half), ids.slice(half)])
+          for (const [id, events] of await this.eventsOf(part, window)) found.set(id, events);
+        return found;
+      }
+      if (window.structural > 1 || window.tail > 1)
+        return await this.eventsOf(ids, {
+          structural: Math.floor(window.structural / 2),
+          tail: Math.max(1, Math.floor(window.tail / 2)),
+        });
+      found.set(ids[0] ?? '', undefined);
+      return found;
+    }
+    const byCard = new Map<string, Map<number, string>>(ids.map(id => [id, new Map()]));
+    for (const row of this.unwrap(rows)) byCard.get(row.card_id)?.set(row.seq, row.data);
+    for (const [id, events] of byCard)
+      found.set(
+        id,
+        [...events.entries()].sort(([left], [right]) => left - right).map(([, data]) => data),
+      );
+    return found;
+  }
+
+  /** Reads the history window of these rows and joins each into its task; one that does not parse is reported, not thrown. */
+  private async joinRows(
+    rows: readonly StoredCard[],
+    window: Window,
+  ): Promise<{ readonly tasks: readonly Task[]; readonly unreadable: readonly BoardQuarantinedTask[] }> {
+    if (rows.length === 0) return { tasks: [], unreadable: [] };
+    const events = new Map<string, readonly string[] | undefined>();
+    for (let at = 0; at < rows.length; at += IN_CHUNK)
+      for (const [id, found] of await this.eventsOf(
+        rows.slice(at, at + IN_CHUNK).map(row => row.id),
+        window,
+      ))
+        events.set(id, found);
     const tasks: Task[] = [];
     const unreadable: BoardQuarantinedTask[] = [];
     for (const row of rows) {
-      const joined = joinTask(row.id, row.body, events.get(row.id) ?? []);
+      const read = events.get(row.id);
+      const joined =
+        read === undefined
+          ? ({ ok: false, reason: 'its history is too large to read' } as const)
+          : joinTask(row.id, row.body, read);
       if (joined.ok) tasks.push(joined.task);
       else {
         unreadable.push({ id: row.id as TaskId, reason: joined.reason });
@@ -402,7 +641,7 @@ export class SqliteTaskStore implements BoardStore {
     return { tasks, unreadable };
   }
 
-  /** A typed failure becomes the board's own refusal: a lost race says so; anything else is "cannot be written now". */
+  /** A typed failure becomes the board's own refusal: a lost race says so; anything else is a sentence naming what failed. */
   private unwrap<V>(result: DbResult<V>): V {
     if (result.ok) return result.value;
     throw refusalOf(result.error);
@@ -416,25 +655,58 @@ export interface LanePageCursor {
   readonly idk: string;
 }
 
-const bytesOf = (text: string): number => Buffer.byteLength(text, 'utf8');
-
-/** The request row of a stamped write: its stored answer (a replay returns it), or `null` when it is over the cap. */
-const stampOf = (stamp: WriteStamp, result: unknown) => {
-  const answer = JSON.stringify(result ?? null);
-  return {
-    caller: stamp.caller,
-    requestId: stamp.requestId,
-    digest: stamp.digest,
-    result: bytesOf(answer) > ANSWER_BYTES ? 'null' : answer,
-  };
+const parseEvent = (data: string): TaskEvent | undefined => {
+  try {
+    const parsed = CardEventSchema.safeParse(JSON.parse(data));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
 };
 
-/** A request the store makes for itself: not replayable, its answer is nothing (a unique id, so no two collide). */
-const self = (key: string, nonce: string) => ({
+/** The request row of a stamped write: its small answer (the card id and the version it reached), never the card. */
+const stampOf = (stamp: WriteStamp, answer: { readonly id: string; readonly version: number }) => ({
+  caller: stamp.caller,
+  requestId: stamp.requestId,
+  digest: stamp.digest,
+  result: JSON.stringify(answer),
+});
+
+/** A request the store makes for itself: its id is deterministic (what it does, to which card, from which version). */
+const self = (key: string) => ({
   caller: SELF_CALLER,
-  requestId: `${key}:${nonce}`,
-  digest: requestDigest({ key, nonce }),
+  requestId: key,
+  digest: requestDigest({ key }),
   result: 'null',
+});
+
+const staleError = (): BoardError =>
+  new BoardError(
+    'version-conflict',
+    'the task changed while you were writing it; read it again and retry (nothing was written)',
+  );
+
+const outboxOf = (effects: readonly BoardEffect[] | undefined) =>
+  (effects ?? []).map(effect => ({
+    effectId: effect.effectId,
+    kind: effect.kind,
+    payload: JSON.stringify(effect.payload ?? null),
+  }));
+
+/** Takes the counter's next number: the row is created at 2 for the first id, else moved on from the number just read. */
+const counterStatement = (prefix: string, next: number) =>
+  next === 1
+    ? { sql: 'INSERT INTO counters (prefix, next) VALUES (?, 2)', params: [prefix], expectChanges: 1 }
+    : {
+        sql: 'UPDATE counters SET next = next + 1 WHERE prefix = ? AND next = ?',
+        params: [prefix, next],
+        expectChanges: 1,
+      };
+
+const eventStatement = (id: string) => (event: TaskEvent) => ({
+  sql: 'INSERT INTO card_events (card_id, seq, at, who, kind, bulk, text, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  params: eventParams(id, event),
+  expectChanges: 1,
 });
 
 const linkStatements = (id: string, rows: readonly LinkRow[]) => [
@@ -448,10 +720,7 @@ const linkStatements = (id: string, rows: readonly LinkRow[]) => [
 function refusalOf(failure: DbFailure): Error {
   switch (failure.kind) {
     case 'stale':
-      return new BoardError(
-        'version-conflict',
-        'the task changed while you were writing it; read it again and retry (nothing was written)',
-      );
+      return staleError();
     case 'conflict':
       return new BoardError('invalid', `request ${failure.requestId} was already used for another request`);
     case 'busy':
@@ -462,7 +731,9 @@ function refusalOf(failure: DbFailure): Error {
       return new BoardUnavailableError(`a board read or write was ${failure.bytes} bytes, over the ${failure.cap} cap`);
     case 'damaged':
       return new BoardUnavailableError(failure.damage.sentence);
-    default:
-      return new BoardUnavailableError(failure.kind === 'failed' ? failure.message : failure.kind);
+    case 'lease-lost':
+      return new BoardUnavailableError(`the lease on effect ${failure.effectId} is no longer held`);
+    case 'failed':
+      return new BoardUnavailableError(failure.message);
   }
 }

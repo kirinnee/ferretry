@@ -604,7 +604,20 @@ row per task (without its history), a `card_events` row per history entry, `card
 commits, docs, dependency edges, file claims) and the id counter; the lane sets stay under `<home>/board/lanes`.
 Nothing is held in memory and booting reads no task. A write is ONE mutation (the task row guarded on its `version`,
 the new history rows, a change mark and the request row); a retry that carries the same `x-fy-request-id` and body
-answers the first write and decides nothing twice, and a stale write is a `version-conflict` that stores nothing.
+answers the first write and decides nothing twice (a create included: its stamp covers the id, so a retry makes no
+second task), and a stale write is a `version-conflict` that stores nothing. The daemon's own writes are named by the
+event that caused them (a watcher edge, a gate entry, a sweep tick and the task), so the same event applied twice is one
+write. The messages a write sends to a ferret (a reopen, a done) are outbox rows written in the same mutation and
+delivered after it, leased and retried, with the receiver's idempotency key as the effect id; **declared GAP:** the
+watcher's and the sweep's nudges and the gate asks are still sent inline (their routing and dedupe live outside this
+file until the asks train merges).
+
+A task's history is **never read whole**. A read carries a window of it — the structural events (moves, links,
+dependencies, claims…) and the newest few — and the notes behind it are the task's child page (`card_events` by
+`seq`, at most 256 KiB a page); a task that cannot be read within the caps is quarantined for that read, never fatal
+for the board. The default board page reads the open set from its index, and counts the closed tasks it hides in SQL.
+The schema is frozen by its hash (no migrations): it already holds the columns and indexes the archive and the steps
+read by (`closed_at`, `ferret`, `(category, closed_at)`, `(ferret)`, `(parent)`).
 Reads return the **view**, the stored fields plus the ones the daemon derives.
 
 | Field                   | Meaning                                                                          |

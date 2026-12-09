@@ -82,8 +82,12 @@ import type {
   BoardChangeSink,
   BoardClock,
   BoardDiagnostics,
+  BoardEffect,
+  BoardEventsPage,
   BoardOptIn,
+  BoardScope,
   BoardStore,
+  LeasedBoardEffect,
   WriteStamp,
   BoardThreads,
   BoardWrite,
@@ -104,7 +108,16 @@ import { doneLane, doneMove, doneNote } from './signal-done.ts';
 import { helperCloseReason } from './sub-task-close.ts';
 import { defaultVisibility, visibilityVerdict } from './visibility.ts';
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
-import { namedByAction, namedByCreate, readsOpenBoard, workingIndex, writeStamp } from './working-index.ts';
+import {
+  daemonStamp,
+  namedByAction,
+  namedByCreate,
+  openWorking,
+  readsOpenBoard,
+  workingIndex,
+  writeStamp,
+} from './working-index.ts';
+import { doneEffectId, reopenEffectId } from './effect-ids.ts';
 
 /** Runs work one at a time per key; work under different keys runs together (the kernel's keyed serial). */
 interface BoardSerial {
@@ -211,6 +224,30 @@ export interface SignalDoneOutcome {
 
 /** The serial key every dependency write shares. */
 export const DEPENDENCY_SECTION = 'board:dependencies';
+
+/** What a new task is made from besides the request. */
+interface NewTaskFacts {
+  readonly machineId: string;
+  readonly caller: BoardCaller;
+  readonly owner: string;
+  readonly projectId: BoardProjectId;
+  readonly laneSet: LaneSet;
+  readonly index: BoardIndex;
+  /** The owner's Yes the task rests on, when that is what let a ferret make it. */
+  readonly approval?: AskRef;
+}
+
+/** How many of a card's newest events its view carries; the rest are the child page. */
+const VIEW_EVENTS = 50;
+const REOPEN_EFFECT = 'board.reopen';
+const DONE_EFFECT = 'board.done';
+/** Effects one drain leases. */
+const EFFECT_BATCH = 25;
+/** How long a leased effect is held before another drain may take it. */
+const EFFECT_LEASE_MS = 60_000;
+/** The first retry of a failed effect; it doubles per try up to {@link EFFECT_RETRY_MAX_MS}. */
+const EFFECT_RETRY_MS = 5_000;
+const EFFECT_RETRY_MAX_MS = 15 * 60_000;
 
 /** The line a reopened task's ferret is told (§2.9): a plain sentence, with no tag around it. */
 export const reopenMessage = (task: Pick<Task, 'id'>, by: TaskActor, reason: string): string =>
@@ -376,7 +413,10 @@ export class BoardService {
 
   /** One page of a board, or of every board. Closed and dropped tasks only when the query asks. */
   async board(query: BoardQuery): Promise<BoardResponse> {
-    const snapshot = await this.ports.store.read();
+    // The default page (state `open`) reads the open set from its index, with the closed children and dependencies the
+    // views derive from, and counts the closed cards it hides in SQL; any other state reads every card.
+    const open = query.state === 'open' && query.query === undefined;
+    const snapshot = open ? await openWorking(this.ports.store) : await this.ports.store.read();
     const laneSets = await this.laneSetsOf([
       ...snapshot.cards.map(task => task.projectId),
       ...(query.project === undefined ? [] : [query.project]),
@@ -390,11 +430,24 @@ export class BoardService {
       query,
       scoped.filter(entry => passesFilters(query, entry)).map(entry => entry.view),
     );
+    const counts = countsOf(query, scoped);
     return {
       projectId: query.project ?? null,
       laneSet: query.project === undefined ? null : (laneSets.get(query.project) ?? null),
       cards: [...page.cards],
-      counts: countsOf(query, scoped),
+      counts: open
+        ? {
+            ...counts,
+            closedHidden: await this.ports.store.closedCount({
+              ...(query.project === undefined ? {} : { project: query.project }),
+              ...(query.ferret === undefined ? {} : { ferret: query.ferret }),
+              ...(query.kind === undefined ? {} : { kind: query.kind }),
+              ...(query.visibility === 'public' || query.visibility === 'private'
+                ? { visibility: query.visibility }
+                : {}),
+            }),
+          }
+        : counts,
       nextCursor: page.nextCursor,
       quarantined: [...snapshot.quarantined],
     };
@@ -404,8 +457,8 @@ export class BoardService {
    * Every readable task, as stored, with the lanes of each board they are on: what the daemon's own
    * automation reasons over. Nothing is derived, so it costs one store read and one lane read per board.
    */
-  async snapshot(): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }> {
-    const { cards: tasks } = await this.ports.store.read();
+  async snapshot(scope: BoardScope = 'all'): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }> {
+    const { cards: tasks } = await this.ports.store.read(scope);
     return { cards: tasks, laneSets: await this.laneSetsOf(tasks.map(task => task.projectId)) };
   }
 
@@ -414,7 +467,8 @@ export class BoardService {
     signal?: AbortSignal,
     scope: SweepScope = 'open',
   ): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets }> {
-    const { cards } = await this.ports.store.read();
+    // A sweep of the open set reads it from its index (with what its views derive from); one ferret's cards read every card.
+    const { cards } = scope === 'open' ? await openWorking(this.ports.store) : await this.ports.store.read();
     const laneSets = await this.laneSetsOf(cards.map(task => task.projectId));
     const index = new BoardIndex(cards, this.ports.machineId() ?? '');
     return { views: await sweepViews(cards, index, laneSets, scope, this.ports, signal), laneSets };
@@ -439,15 +493,22 @@ export class BoardService {
    * the daemon with the reason "helper finished". Judged again inside the task's write, so a task that gained a PR
    * or moved since the sweep read it is left alone. `true` when it closed.
    */
-  async closeEndedHelper(id: TaskId): Promise<boolean> {
+  async closeEndedHelper(id: TaskId, cause?: string): Promise<boolean> {
     const caller: BoardCaller = { kind: 'daemon' };
-    const closed = await this.write(id, async current => {
-      if (current === undefined) return { task: null, result: null };
-      const context = await this.context(current, caller);
-      const reason = helperCloseReason(current, context.laneSet);
-      const task = reason === null ? null : closeAsDaemon(current, reason, context);
-      return { task: task === null ? null : requireValidTask(task), result: task };
-    });
+    // `cause` (the sweep tick) names the write, so the same tick closing the same helper twice is one close.
+    const closed = await this.daemonWrite(
+      id,
+      cause === undefined ? undefined : `ended-helper:${id}:${cause}`,
+      null,
+      null,
+      async current => {
+        if (current === undefined) return { task: null, result: null };
+        const context = await this.context(current, caller);
+        const reason = helperCloseReason(current, context.laneSet);
+        const task = reason === null ? null : closeAsDaemon(current, reason, context);
+        return { task: task === null ? null : requireValidTask(task), result: task };
+      },
+    );
     if (closed === null) return false;
     await this.afterWrite(caller, closed, [closed.projectId]);
     return true;
@@ -467,24 +528,33 @@ export class BoardService {
     reason: string,
   ): Promise<boolean> {
     const caller: BoardCaller = { kind: 'daemon' };
-    const closed = await this.write(id, async current => {
-      if (current === undefined) return { task: null, result: null };
-      if (current.laneId !== expect.laneId || gateEntry(current) !== expect.entry) return { task: null, result: null };
-      const context = await this.context(current, caller);
-      const lane = context.laneSet.lanes.find(candidate => candidate.id === current.laneId);
-      // A lane this board does not know offers no options: no try-it, so the verdict asks and nothing closes.
-      const verdict = tryItVerdict(
-        {
-          ...current,
-          blockedBy: blockedBy(current, context.index, context.laneSets),
-          building: stillBuilding(current, context.index, context.laneSets),
-        },
-        { options: lane === undefined ? [] : [...stageGateLanes.options(lane)] },
-      );
-      if (verdict.kind !== 'nothing' || nothingToTryReason(verdict.why) !== reason) return { task: null, result: null };
-      const task = closeNothingToTry(current, reason, context);
-      return { task: task === null ? null : requireValidTask(task), result: task };
-    });
+    // Named by the gate entry it closes: the same entry, closed twice, is one close.
+    const closed = await this.daemonWrite(
+      id,
+      `nothing-to-try:${id}:${expect.laneId}:${expect.entry}`,
+      null,
+      null,
+      async current => {
+        if (current === undefined) return { task: null, result: null };
+        if (current.laneId !== expect.laneId || gateEntry(current) !== expect.entry)
+          return { task: null, result: null };
+        const context = await this.context(current, caller);
+        const lane = context.laneSet.lanes.find(candidate => candidate.id === current.laneId);
+        // A lane this board does not know offers no options: no try-it, so the verdict asks and nothing closes.
+        const verdict = tryItVerdict(
+          {
+            ...current,
+            blockedBy: blockedBy(current, context.index, context.laneSets),
+            building: stillBuilding(current, context.index, context.laneSets),
+          },
+          { options: lane === undefined ? [] : [...stageGateLanes.options(lane)] },
+        );
+        if (verdict.kind !== 'nothing' || nothingToTryReason(verdict.why) !== reason)
+          return { task: null, result: null };
+        const task = closeNothingToTry(current, reason, context);
+        return { task: task === null ? null : requireValidTask(task), result: task };
+      },
+    );
     if (closed === null) return false;
     await this.afterWrite(caller, closed, [closed.projectId]);
     return true;
@@ -504,21 +574,28 @@ export class BoardService {
     id: TaskId,
     plan: { readonly lead: string; readonly from: string },
     settle: <T>(work: (fresh: FerretRoster) => Promise<T>) => Promise<T>,
+    cause?: string,
   ): Promise<boolean> {
     const caller: BoardCaller = { kind: 'daemon' };
     const returned = await settle(
       async fresh =>
-        await this.write(id, async current => {
-          if (current === undefined || current.dropped !== null || effectiveAssignee(current) !== plan.from) {
-            return { task: null, result: null };
-          }
-          const context = await this.context(current, caller);
-          const category = categoryOf(context.laneSet, current.laneId);
-          const lead = returnLead(current, category.ok ? category.value : undefined, fresh);
-          if (lead !== plan.lead) return { task: null, result: null };
-          const task = requireValidTask(returnTask(current, plan.lead, plan.from, context));
-          return { task, result: task };
-        }),
+        await this.daemonWrite(
+          id,
+          cause === undefined ? undefined : `return-to-lead:${id}:${plan.from}>${plan.lead}:${cause}`,
+          null,
+          null,
+          async current => {
+            if (current === undefined || current.dropped !== null || effectiveAssignee(current) !== plan.from) {
+              return { task: null, result: null };
+            }
+            const context = await this.context(current, caller);
+            const category = categoryOf(context.laneSet, current.laneId);
+            const lead = returnLead(current, category.ok ? category.value : undefined, fresh);
+            if (lead !== plan.lead) return { task: null, result: null };
+            const task = requireValidTask(returnTask(current, plan.lead, plan.from, context));
+            return { task, result: task };
+          },
+        ),
     );
     if (returned === null) return false;
     await this.afterWrite(caller, returned, [returned.projectId]);
@@ -550,6 +627,13 @@ export class BoardService {
     return await this.view(id);
   }
 
+  /** A card's history, newest first, `before` a `seq`: the child page behind the window its view carries. */
+  async cardEvents(id: TaskId, page: { readonly before?: number; readonly limit: number }): Promise<BoardEventsPage> {
+    if ((await this.ports.store.get(id)) === undefined)
+      throw new BoardError('not-found', `there is no task &${id} on this machine`);
+    return await this.ports.store.cardEvents(id, page);
+  }
+
   // -------------------------------------------------------------------------------------------------
   // Writes
   // -------------------------------------------------------------------------------------------------
@@ -558,17 +642,25 @@ export class BoardService {
    * A new task (§3.1): a counter id, the caller as owner (or the assignee the owner named), the board of
    * the caller's project unless one is named, and the variant's first backlog lane unless one is named.
    */
-  async create(request: TaskCreateRequest, caller: BoardCaller): Promise<TaskResponse> {
+  async create(request: TaskCreateRequest, caller: BoardCaller, requestId?: string): Promise<TaskResponse> {
     await this.refuseSubFerret(caller, 'create tasks');
+    // A retried create (the same request id and body) answers the first one's task before anything is judged again.
+    const stamp = requestId === undefined ? undefined : writeStamp(caller, requestId, { create: request });
+    const made = stamp === undefined ? undefined : await this.ports.store.answered(stamp);
+    if (made !== undefined) return await this.view(made);
     // One Yes makes one task: two creates on the same approval are decided one after the other.
     if (caller.kind === 'ferret' && request.approval !== undefined) {
       const key = `board:approval:${caller.ferret}:${request.approval}`;
-      return await this.ports.serial.run(key, async () => await this.createLicensed(request, caller));
+      return await this.ports.serial.run(key, async () => await this.createLicensed(request, caller, stamp));
     }
-    return await this.createLicensed(request, caller);
+    return await this.createLicensed(request, caller, stamp);
   }
 
-  private async createLicensed(request: TaskCreateRequest, caller: BoardCaller): Promise<TaskResponse> {
+  private async createLicensed(
+    request: TaskCreateRequest,
+    caller: BoardCaller,
+    stamp: WriteStamp | undefined,
+  ): Promise<TaskResponse> {
     const machineId = this.requireMachine();
     const owner = ferretOf(caller) ?? request.assignee;
     if (owner === undefined || owner === null) {
@@ -585,16 +677,29 @@ export class BoardService {
       cards: async () => (await this.ports.store.read()).cards,
     });
     const thread = await this.requireThread(caller, request.thread);
-    const id = await this.ports.store.allocateId(request.kind);
-    const task = await this.insert(id, request, {
-      machineId,
-      caller,
-      owner,
-      projectId,
-      laneSet,
-      index,
-      approval,
-    });
+    // The counter and the insert are ONE mutation under the request's stamp, so a retry makes no second task and burns
+    // no second id. A task born with file claims queues behind the clashes inside the dependency section.
+    const build = async () =>
+      await this.ports.store.create(
+        request.kind,
+        async newId => {
+          const ready = await this.prepare(newId, request, {
+            machineId,
+            caller,
+            owner,
+            projectId,
+            laneSet,
+            index,
+            approval,
+          });
+          return { task: ready, result: ready };
+        },
+        stamp,
+      );
+    const created = request.files.length > 0 ? await this.ports.serial.run(DEPENDENCY_SECTION, build) : await build();
+    const id = created.id;
+    if (created.replayed || created.result === undefined) return await this.view(id);
+    const task = created.result;
     // After the insert: a failed create never leaves a thread linked to a task that does not exist.
     const unlinked = await this.linkThread(thread, { id, machineId }).then(
       () => undefined,
@@ -804,10 +909,11 @@ export class BoardService {
             throw new BoardError('invalid', `${formatTaskRef(task)} has moved on from the gate the answer was about`);
           }
           const outcome = await this.decide(task, request, caller, hold);
-          return {
-            task: outcome.task === null ? null : requireValidTask(outcome.task),
-            result: { card: task, outcome },
-          };
+          const next = outcome.task === null ? null : requireValidTask(outcome.task);
+          // What the write tells a ferret is written WITH it (the outbox) and delivered after: a crash between the
+          // two loses nothing, and the effect id is the receiver's idempotency key.
+          const effects = next === null ? [] : await this.effectsOf(caller, request, task, next, outcome);
+          return { task: next, result: { card: task, outcome }, effects };
         },
         stamp,
       );
@@ -830,8 +936,7 @@ export class BoardService {
     }
     if (outcome.task !== null) {
       await this.afterWrite(caller, outcome.task, [...new Set([task.projectId, outcome.task.projectId])]);
-      await this.deliverReopen(caller, outcome, outcome.task);
-      await this.deliverDone(caller, request, task, outcome.task);
+      await this.drainEffects();
     }
     return await this.view(id);
   }
@@ -859,16 +964,22 @@ export class BoardService {
   async trigger(
     id: TaskId,
     trigger: LaneTrigger,
-    options: { readonly ferret?: string; readonly reason?: string } = {},
+    options: { readonly ferret?: string; readonly reason?: string; readonly cause?: string } = {},
   ): Promise<TaskResponse | null> {
     const caller: BoardCaller =
       options.ferret === undefined ? { kind: 'daemon' } : { kind: 'daemon', ferret: options.ferret };
-    const moved = await this.write(id, async current => {
-      const task = this.requireCard(current, id);
-      const context = await this.context(task, caller);
-      const next = triggerMove(task, trigger, options.reason, context);
-      return { task: next === null ? null : requireValidTask(next), result: next };
-    });
+    const moved = await this.daemonWrite(
+      id,
+      options.cause === undefined ? undefined : `trigger:${id}:${trigger}:${options.cause}`,
+      null,
+      null,
+      async current => {
+        const task = this.requireCard(current, id);
+        const context = await this.context(task, caller);
+        const next = triggerMove(task, trigger, options.reason, context);
+        return { task: next === null ? null : requireValidTask(next), result: next };
+      },
+    );
     if (moved === null) return null;
     await this.afterWrite(caller, moved, [moved.projectId]);
     return await this.view(id);
@@ -879,14 +990,22 @@ export class BoardService {
    * notes and the moves they trigger, as ONE daemon write. The nudges are handed back for the watcher to
    * send, because who hears them is not the board's to decide.
    */
-  async recordPullRequests(id: TaskId, update: PrUpdate): Promise<PrUpdateOutcome> {
+  async recordPullRequests(id: TaskId, update: PrUpdate, seen?: number): Promise<PrUpdateOutcome> {
     const caller: BoardCaller = { kind: 'daemon' };
-    const outcome = await this.write(id, async current => {
-      const boardTask = this.requireCard(current, id);
-      const applied = applyPrUpdate(boardTask, update, await this.context(boardTask, caller));
-      const task = applied.task === null ? null : requireValidTask(applied.task);
-      return { task, result: { ...applied, task } };
-    });
+    // The edge is the update the watcher built from the task as it read it (`seen`: that task's revision): the same
+    // update from the same read, applied twice, is one write.
+    const outcome = await this.daemonWrite(
+      id,
+      seen === undefined ? undefined : `pr-update:${id}:r${seen}`,
+      update,
+      { task: null, nudges: [] },
+      async current => {
+        const boardTask = this.requireCard(current, id);
+        const applied = applyPrUpdate(boardTask, update, await this.context(boardTask, caller));
+        const task = applied.task === null ? null : requireValidTask(applied.task);
+        return { task, result: { ...applied, task } };
+      },
+    );
     if (outcome.task !== null) await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
     return outcome;
   }
@@ -986,20 +1105,24 @@ export class BoardService {
     });
   }
 
-  private async insert(
-    id: TaskId,
-    request: TaskCreateRequest,
-    facts: {
-      readonly machineId: string;
-      readonly caller: BoardCaller;
-      readonly owner: string;
-      readonly projectId: BoardProjectId;
-      readonly laneSet: LaneSet;
-      readonly index: BoardIndex;
-      /** The owner's Yes the task rests on, when that is what let a ferret make it. */
-      readonly approval?: AskRef;
-    },
-  ): Promise<Task> {
+  /** A new task under a reserved id: prepared, then stored (a start names the id in the brief before it exists). */
+  private async insert(id: TaskId, request: TaskCreateRequest, facts: NewTaskFacts): Promise<Task> {
+    const persist = async (): Promise<Task> => {
+      const ready = await this.prepare(id, request, facts);
+      await this.write(id, async current => {
+        if (current !== undefined)
+          throw new BoardUnavailableError(`the counter issued ${id}, which a task already holds`);
+        return { task: ready, result: undefined };
+      });
+      return ready;
+    };
+    // A task born with claims is queued behind the open tasks whose claims clash (docs/design/clash-queue.md), judged
+    // and stored inside the dependency section, so a claim landing meanwhile is seen.
+    return request.files.length === 0 ? await persist() : await this.ports.serial.run(DEPENDENCY_SECTION, persist);
+  }
+
+  /** The task a request makes, ready to store: its lane, its asker, its visibility and its place in the clash queue. */
+  private async prepare(id: TaskId, request: TaskCreateRequest, facts: NewTaskFacts): Promise<Task> {
     const made = newTask(request, {
       id,
       machineId: facts.machineId,
@@ -1032,27 +1155,11 @@ export class BoardService {
       visibilitySource,
       ...(facts.approval === undefined ? {} : { approval: facts.approval }),
     });
-    const persist = async (ready: Task): Promise<Task> => {
-      await this.write(id, async current => {
-        if (current !== undefined)
-          throw new BoardUnavailableError(`the counter issued ${id}, which a task already holds`);
-        return { task: ready, result: undefined };
-      });
-      return ready;
-    };
-    if (task.files.length === 0) return await persist(task);
-    // A task born with claims is queued behind the open tasks whose claims clash (docs/design/clash-queue.md). The
-    // board is read again inside the dependency section, so a claim landing meanwhile is seen.
-    return await this.ports.serial.run(DEPENDENCY_SECTION, async () => {
-      const index = new BoardIndex((await this.ports.store.read()).cards, facts.machineId);
-      const laneSets: LaneSets = new Map([[facts.projectId, facts.laneSet]]);
-      const queued = queueBehindClashes(task, task.files, {
-        index,
-        laneSets,
-        now: task.createdAt,
-      });
-      return await persist(requireValidTask(queued));
-    });
+    if (task.files.length === 0) return task;
+    // The open board is read here, under the caller's dependency section, so a claim landing meanwhile is seen.
+    const open = new BoardIndex((await this.ports.store.read('open')).cards, facts.machineId);
+    const laneSets: LaneSets = new Map([[facts.projectId, facts.laneSet]]);
+    return requireValidTask(queueBehindClashes(task, task.files, { index: open, laneSets, now: task.createdAt }));
   }
 
   /**
@@ -1525,14 +1632,22 @@ export class BoardService {
 
   private async view(id: TaskId): Promise<TaskResponse> {
     // One indexed read of the card and what its view derives from; never the whole board.
-    const around = await this.ports.store.neighbourhood(id);
+    const around = await this.ports.store.neighbourhood(id, { tail: VIEW_EVENTS });
     const task = around.find(candidate => candidate.id === id);
     if (task === undefined) throw new BoardError('not-found', `there is no task &${id} on this machine`);
     const laneSets = await this.laneSetsOf(around.map(entry => entry.projectId));
     const index = new BoardIndex(around, this.ports.machineId() ?? '');
     // One task derives only what its view reads, never the whole board.
     const derivation = await gatherDerivation(neighbourhoodOf(task, index), index, laneSets, this.ports);
-    return { card: deriveView(task, derivation), laneSet: laneSets.get(task.projectId) ?? null };
+    // The view carries the card's newest events and the cursor of the rest, never the whole history.
+    const oldest = task.history.length >= VIEW_EVENTS ? task.history.at(-VIEW_EVENTS)?.seq : task.history[0]?.seq;
+    return {
+      card: {
+        ...deriveView(task, derivation),
+        ...(oldest !== undefined && oldest > 1 ? { historyBefore: oldest } : {}),
+      },
+      laneSet: laneSets.get(task.projectId) ?? null,
+    };
   }
 
   /**
@@ -1562,28 +1677,117 @@ export class BoardService {
       .catch((error: unknown) => this.warn(`could not bring the gate item of ${formatTaskRef(task)} in line`, error));
   }
 
-  /** Tells the task's ferret it was sent back — unless the ferret doing it is who sent it. */
-  private async deliverReopen(caller: BoardCaller, outcome: TaskOutcome, task: Task): Promise<void> {
+  /**
+   * The messages a write sends to ferrets, as outbox effects: a task sent back with words is told to its ferret (unless
+   * the ferret doing it is who sent it), and the owner's move into a closed lane from an open one tells its ferret it is
+   * done. Each effect's id is the key the receiver dedupes on (`board-reopen-<id>-<seq>`, `board-done-<id>-<seq>`).
+   */
+  private async effectsOf(
+    caller: BoardCaller,
+    request: TaskActionRequest,
+    before: Task,
+    after: Task,
+    outcome: TaskOutcome,
+  ): Promise<readonly BoardEffect[]> {
+    const seq = after.history.at(-1)?.seq ?? 0;
+    const effects: BoardEffect[] = [];
     const reopened = outcome.reopened;
-    if (reopened === undefined) return;
-    if (caller.kind === 'ferret' && caller.ferret === effectiveAssignee(task)) return;
-    await this.ports.reopen
-      .reopened({
-        task,
-        ...reopened,
-        by: await actorOf(caller, this.ports.names),
-      })
-      .catch((error: unknown) => this.warn(`could not deliver the reopen of ${formatTaskRef(task)}`, error));
+    if (reopened !== undefined && !(caller.kind === 'ferret' && caller.ferret === effectiveAssignee(after))) {
+      effects.push({
+        effectId: reopenEffectId(after.id, seq),
+        kind: REOPEN_EFFECT,
+        payload: { id: after.id, seq, ...reopened, by: await actorOf(caller, this.ports.names) },
+      });
+    }
+    if (caller.kind === 'owner' && request.action === 'move') {
+      const laneSets = await this.laneSetsOf([after.projectId]);
+      if (taskCategory(after, laneSets) === 'closed' && taskCategory(before, laneSets) !== 'closed') {
+        effects.push({
+          effectId: doneEffectId([{ task: after.id, seq }]),
+          kind: DONE_EFFECT,
+          payload: { id: after.id, seq, by: caller.via === 'admin-token' ? 'admin-token' : 'owner' },
+        });
+      }
+    }
+    return effects;
   }
 
-  /** Tells the task's ferret the owner closed it: only the owner's move into a closed lane from an open one. */
-  private async deliverDone(caller: BoardCaller, request: TaskActionRequest, before: Task, after: Task): Promise<void> {
-    if (caller.kind !== 'owner' || request.action !== 'move') return;
-    const laneSets = await this.laneSetsOf([after.projectId]);
-    if (taskCategory(after, laneSets) !== 'closed' || taskCategory(before, laneSets) === 'closed') return;
-    await this.ports.done
-      .done([{ task: after, by: caller.via === 'admin-token' ? 'admin-token' : 'owner' }])
-      .catch((error: unknown) => this.warn(`could not tell the ferret ${formatTaskRef(after)} is done`, error));
+  /**
+   * Delivers the effects that are due: each is leased, handed to its receiver and completed, or released to be tried
+   * again later (backing off) when the receiver threw. One in flight per effect id (the lease), and the receiver
+   * dedupes on the id, so a crash, a lost lease or a second drain never tells a ferret twice. Called after a write and
+   * on every sweep tick. Never throws: what it could not do is reported and left for the next drain.
+   */
+  async drainEffects(): Promise<number> {
+    let delivered = 0;
+    try {
+      for (const effect of await this.ports.store.claimEffects(EFFECT_BATCH, EFFECT_LEASE_MS)) {
+        try {
+          await this.deliverEffect(effect);
+          await this.ports.store.completeEffect(effect);
+          delivered += 1;
+        } catch (error) {
+          this.warn(`could not deliver ${effect.effectId}`, error);
+          const wait = Math.min(EFFECT_RETRY_MAX_MS, EFFECT_RETRY_MS * 2 ** Math.max(0, effect.token - 1));
+          await this.ports.store
+            .releaseEffect(effect, Date.parse(this.ports.clock.now()) + wait)
+            .catch((failure: unknown) => this.warn(`could not release ${effect.effectId}`, failure));
+        }
+      }
+    } catch (error) {
+      this.warn('could not drain the board outbox', error);
+    }
+    return delivered;
+  }
+
+  private async deliverEffect(effect: LeasedBoardEffect): Promise<void> {
+    const payload = effect.payload as {
+      readonly id: TaskId;
+      readonly seq: number;
+      readonly from?: string;
+      readonly to?: string;
+      readonly reason?: string;
+      readonly by: TaskActor | 'owner' | 'admin-token';
+      readonly attachments?: BoardReopenAttachments;
+    };
+    // The task as it is now: a receiver names its ferrets from the holder at delivery time; the key stays the write's.
+    const task = await this.ports.store.get(payload.id);
+    if (task === undefined) return;
+    if (effect.kind === REOPEN_EFFECT) {
+      await this.ports.reopen.reopened({
+        task,
+        seq: payload.seq,
+        from: payload.from ?? '',
+        to: payload.to ?? '',
+        reason: payload.reason ?? '',
+        by: payload.by as TaskActor,
+        ...(payload.attachments === undefined ? {} : { attachments: payload.attachments }),
+      });
+    } else if (effect.kind === DONE_EFFECT) {
+      await this.ports.done.done([{ task, seq: payload.seq, by: payload.by as 'owner' | 'admin-token' }]);
+    } else throw new Error(`an effect of an unknown kind: ${effect.kind}`);
+  }
+
+  /**
+   * A write the daemon makes on its own. With a `key` (named by the event that caused it) the same event applied twice is
+   * ONE write: the second answers `ifReplayed` ("nothing changed") and decides nothing. Without
+   * one the write is the daemon's own and stamped by the store with the card and the version it moves from.
+   */
+  private async daemonWrite<T>(
+    id: TaskId,
+    key: string | undefined,
+    asked: unknown,
+    ifReplayed: T,
+    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+  ): Promise<T> {
+    if (key === undefined) return await this.write(id, decide);
+    let replayed = false;
+    const result = await this.write(
+      id,
+      decide,
+      daemonStamp(key, asked, () => (replayed = true)),
+    );
+    return replayed ? ifReplayed : result;
   }
 
   private warn(what: string, error: unknown): void {

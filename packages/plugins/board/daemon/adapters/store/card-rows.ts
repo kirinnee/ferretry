@@ -41,12 +41,16 @@ export interface CardRow {
   readonly visibility: 'public' | 'private';
   readonly owner: string;
   readonly assignee: string | null;
+  /** The ferret doing it: `assignee ?? owner`. A step is archived with it. */
+  readonly ferret: string;
   readonly parent: string | null;
   readonly dropped: 0 | 1;
   readonly title: string;
   readonly summary: string;
   readonly created_at: string;
   readonly updated_at: string;
+  /** When the card entered a closed lane or was dropped; `null` while it is open. */
+  readonly closed_at: string | null;
   readonly body: string;
 }
 
@@ -60,19 +64,34 @@ export const CARD_COLUMNS = [
   'visibility',
   'owner',
   'assignee',
+  'ferret',
   'parent',
   'dropped',
   'title',
   'summary',
   'created_at',
   'updated_at',
+  'closed_at',
   'body',
 ] as const satisfies readonly (keyof CardRow)[];
 
 /** What `localParent` needs to tell a parent on this machine from one on another. */
 export type Locality = (machineId: string | undefined) => boolean;
 
-export function cardRow(task: Task, category: LaneCategory | undefined, local: Locality): CardRow {
+/** Whether a card is out of play: dropped, or in a closed lane. */
+const isClosed = (task: Task, category: LaneCategory | undefined): boolean =>
+  task.dropped !== null || category === 'closed';
+
+/**
+ * The `tasks` row. `closedAt` is the instant the card was first seen closed (the caller keeps it across later writes
+ * while the card stays closed); this function stamps the card's last event when it has none yet.
+ */
+export function cardRow(
+  task: Task,
+  category: LaneCategory | undefined,
+  local: Locality,
+  closedBefore: string | null = null,
+): CardRow {
   const { history: _history, ...rest } = task;
   return {
     id: task.id,
@@ -84,12 +103,14 @@ export function cardRow(task: Task, category: LaneCategory | undefined, local: L
     visibility: taskVisibility(task),
     owner: task.owner,
     assignee: task.assignee,
+    ferret: task.assignee ?? task.owner,
     parent: task.parent !== null && local(task.parent.machineId) ? task.parent.id : null,
     dropped: task.dropped === null ? 0 : 1,
     title: task.title,
     summary: clipBytes(task.summary, SUMMARY_BYTES),
     created_at: task.createdAt,
     updated_at: instantOf(task),
+    closed_at: isClosed(task, category) ? (closedBefore ?? task.dropped?.at ?? instantOf(task)) : null,
     body: JSON.stringify(rest),
   };
 }
@@ -103,13 +124,21 @@ const textOf = (event: TaskEvent): string => {
   return clipBytes(said, EVENT_TEXT_BYTES);
 };
 
-/** One `card_events` row's parameters: `(card_id, seq, at, who, kind, text, data)`. */
+/**
+ * Event kinds that carry free text and can pile up by the thousand on one card. A list or snapshot read takes a card's
+ * other events and only its newest few of these (`card_events.bulk`).
+ */
+const BULK_KINDS: ReadonlySet<string> = new Set(['note', 'clarified']);
+const isBulk = (event: TaskEvent): boolean => BULK_KINDS.has(event.type);
+
+/** One `card_events` row's parameters: `(card_id, seq, at, who, kind, bulk, text, data)`. */
 export const eventParams = (id: string, event: TaskEvent): readonly unknown[] => [
   id,
   event.seq,
   event.at,
   whoOf(event),
   event.type,
+  isBulk(event) ? 1 : 0,
   textOf(event),
   JSON.stringify(event),
 ];
@@ -130,7 +159,10 @@ export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
   return rows;
 }
 
-/** Joins a `tasks` body with its events into the task, or says why it cannot. */
+/**
+ * Joins a `tasks` body with the events read for it (a WINDOW of the history: its structural events and its newest few,
+ * in `seq` order; never the pile) into the task, or says why it cannot.
+ */
 export function joinTask(
   id: string,
   body: string,

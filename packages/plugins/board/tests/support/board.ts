@@ -13,6 +13,7 @@ import {
   type LaneTemplateName,
   type TaskKind,
   type TaskRef,
+  TASK_KIND_PREFIX,
   WorkflowSchema,
   taskIdPrefix,
 } from '../../contract/index.ts';
@@ -23,6 +24,12 @@ import {
   type BoardServiceDependencies,
   type BoardSnapshot,
   type BoardScope,
+  BoardUnavailableError,
+  type BoardCreated,
+  type BoardEventsPage,
+  type BoardEffect,
+  type ClosedCountScope,
+  type LeasedBoardEffect,
   BoardError,
   type BoardStore,
   type WriteStamp,
@@ -274,27 +281,106 @@ export class MemoryBoardStore implements BoardStore {
     return `${prefix}${next}`;
   }
 
-  /** The requests answered, by caller and id: a replay returns the first answer and decides nothing (the real contract). */
-  private readonly answered = new Map<string, { readonly digest: string; readonly result: unknown }>();
+  /** The requests answered, by caller and id: a replay answers the first one's id and decides nothing (the real contract). */
+  private readonly requests = new Map<string, { readonly digest: string; readonly id: TaskId }>();
+
+  /** The effects written with changes and not yet completed (the real outbox, without leases' clock). */
+  readonly outbox: { readonly effect: BoardEffect; attempts: number; dueAt: number; dead: boolean }[] = [];
+
+  async childrenOf(ids: readonly TaskId[]): Promise<readonly Task[]> {
+    return [...this.cards.values()].filter(
+      task => task.dropped === null && task.parent !== null && ids.includes(task.parent.id),
+    );
+  }
+
+  async cardEvents(id: TaskId, page: { readonly before?: number; readonly limit: number }): Promise<BoardEventsPage> {
+    const found = (this.cards.get(id)?.history ?? [])
+      .filter(event => page.before === undefined || event.seq < page.before)
+      .reverse();
+    const shown = found.slice(0, page.limit);
+    return { events: shown, before: found.length > shown.length ? (shown.at(-1)?.seq ?? null) : null };
+  }
+
+  /** Closed here means a card in a lane called `closed` (the memory store knows no lane sets). */
+  async closedCount(scope: ClosedCountScope): Promise<number> {
+    return [...this.cards.values()].filter(
+      task =>
+        task.laneId === 'closed' &&
+        task.dropped === null &&
+        (scope.project === undefined || task.projectId === scope.project) &&
+        (scope.ferret === undefined || task.owner === scope.ferret || task.assignee === scope.ferret) &&
+        (scope.kind === undefined || task.id.startsWith(TASK_KIND_PREFIX[scope.kind])),
+    ).length;
+  }
+
+  async answered(stamp: WriteStamp): Promise<TaskId | undefined> {
+    const seen = this.requests.get(`${stamp.caller}/${stamp.requestId}`);
+    if (seen === undefined) return undefined;
+    if (seen.digest !== stamp.digest) throw new Error('request id reused for another request');
+    return seen.id;
+  }
+
+  async create<T>(
+    kind: TaskKind,
+    make: (id: TaskId) => Promise<BoardWrite<T>>,
+    stamp?: WriteStamp,
+  ): Promise<BoardCreated<T>> {
+    const seen = stamp === undefined ? undefined : await this.answered(stamp);
+    if (seen !== undefined) return { id: seen, replayed: true, result: undefined };
+    const id = await this.allocateId(kind);
+    if (this.cards.has(id)) throw new BoardUnavailableError(`the counter issued ${id}, which a task already holds`);
+    const decision = await make(id);
+    if (decision.task === null) throw new Error('a create stored nothing');
+    this.cards.set(id, decision.task);
+    this.writes.push(decision.task);
+    this.enqueue(decision.effects);
+    if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
+    return { id, replayed: false, result: decision.result };
+  }
+
+  private enqueue(effects: readonly BoardEffect[] | undefined): void {
+    for (const effect of effects ?? [])
+      if (!this.outbox.some(entry => entry.effect.effectId === effect.effectId))
+        this.outbox.push({ effect, attempts: 0, dueAt: 0, dead: false });
+  }
+
+  async claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]> {
+    const now = Date.now();
+    const due = this.outbox.filter(entry => !entry.dead && entry.dueAt <= now).slice(0, limit);
+    for (const entry of due) {
+      entry.attempts += 1;
+      entry.dueAt = now + leaseMs;
+    }
+    return due.map(entry => ({ ...entry.effect, token: entry.attempts }));
+  }
+
+  async completeEffect(effect: LeasedBoardEffect): Promise<void> {
+    const at = this.outbox.findIndex(
+      entry => entry.effect.effectId === effect.effectId && entry.attempts === effect.token,
+    );
+    if (at >= 0) this.outbox.splice(at, 1);
+  }
+
+  async releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<void> {
+    const entry = this.outbox.find(each => each.effect.effectId === effect.effectId && each.attempts === effect.token);
+    if (entry !== undefined) entry.dueAt = retryAtMs;
+  }
 
   async write<T>(
     id: TaskId,
     decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
   ): Promise<T> {
-    const key = stamp === undefined ? undefined : `${stamp.caller}/${stamp.requestId}`;
-    const seen = key === undefined ? undefined : this.answered.get(key);
-    if (seen !== undefined) {
-      if (seen.digest !== stamp?.digest) throw new Error('request id reused for another request');
-      stamp?.onReplay?.();
-      return seen.result as T;
+    if (stamp !== undefined && (await this.answered(stamp)) !== undefined) {
+      stamp.onReplay?.();
+      return undefined as T;
     }
     const decision = await decide(this.cards.get(id));
-    if (key !== undefined && stamp !== undefined)
-      this.answered.set(key, { digest: stamp.digest, result: decision.result });
+    if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
     if (decision.task !== null) {
       this.cards.set(id, decision.task);
       this.writes.push(decision.task);
+      this.enqueue(decision.effects);
     }
     return decision.result;
   }

@@ -10,7 +10,38 @@ import type { TaskActionRequest, Task, TaskCreateRequest, TaskId } from '../../.
 import { requestDigest } from '@ferretry/kernel/worker-db';
 import type { BoardCaller } from './authority.ts';
 import { BoardIndex } from './graph.ts';
-import type { BoardStore, WriteStamp } from './ports.ts';
+import type { BoardSnapshot, BoardStore, WriteStamp } from './ports.ts';
+
+/** The cards a card's derivations name beyond itself: its parent and what it depends on. */
+const referencedBy = (tasks: Iterable<Task>): readonly TaskId[] => [
+  ...new Set(
+    [...tasks].flatMap(task => [
+      ...(task.parent === null ? [] : [task.parent.id]),
+      ...task.dependsOn.map(dependency => dependency.task.id),
+    ]),
+  ),
+];
+
+/**
+ * The open board as the whole-board derivations read it, from the index instead of every card ever: the open cards,
+ * the closed or dropped children of any card here (a parent's roll-up counts them) and the cards they name (parents,
+ * dependencies; a closed blocker still resolves). Nothing else is read.
+ */
+export async function openWorking(store: Pick<BoardStore, 'read' | 'many' | 'childrenOf'>): Promise<BoardSnapshot> {
+  const snapshot = await store.read('open');
+  const cards = new Map<TaskId, Task>(snapshot.cards.map(task => [task.id, task]));
+  for (let level: readonly TaskId[] = [...cards.keys()]; level.length > 0; ) {
+    const fresh = (await store.childrenOf(level)).filter(task => !cards.has(task.id));
+    for (const task of fresh) cards.set(task.id, task);
+    level = fresh.map(task => task.id);
+  }
+  for (let wanted = referencedBy(cards.values()).filter(id => !cards.has(id)); wanted.length > 0; ) {
+    const fetched = await store.many(wanted);
+    for (const task of fetched) cards.set(task.id, task);
+    wanted = referencedBy(fetched).filter(id => !cards.has(id));
+  }
+  return { cards: [...cards.values()], quarantined: snapshot.quarantined };
+}
 
 export async function workingIndex(
   store: Pick<BoardStore, 'read' | 'neighbourhood' | 'many'>,
@@ -46,7 +77,7 @@ export const writeStamp = (
   caller: BoardCaller,
   requestId: string,
   asked: unknown,
-  onReplay: () => void,
+  onReplay?: () => void,
 ): WriteStamp => ({
   caller:
     caller.kind === 'ferret'
@@ -55,6 +86,17 @@ export const writeStamp = (
         ? `owner:${caller.via ?? 'app'}`
         : 'daemon',
   requestId,
+  digest: requestDigest(asked ?? null),
+  ...(onReplay === undefined ? {} : { onReplay }),
+});
+
+/**
+ * The stamp of a write the DAEMON makes on its own: its request id is named by the event that caused it (a watcher
+ * edge, a gate entry, a sweep tick and the card), so the same event applied twice is one write.
+ */
+export const daemonStamp = (key: string, asked: unknown, onReplay: () => void): WriteStamp => ({
+  caller: 'daemon',
+  requestId: key,
   digest: requestDigest(asked ?? null),
   onReplay,
 });

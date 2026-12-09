@@ -25,7 +25,7 @@ describe('a card as rows', () => {
     const joined = joinTask(
       'F7',
       row.body,
-      task.history.map(event => eventParams('F7', event)[6] as string),
+      task.history.map(event => eventParams('F7', event)[7] as string),
     );
 
     // Assert
@@ -37,7 +37,9 @@ describe('a card as rows', () => {
       lane: 'todo',
       ord_key: 3,
       parent: 'F2',
+      ferret: 'helper',
       dropped: 0,
+      closed_at: null,
     });
     should(cardParams(row)).have.length(CARD_COLUMNS.length);
     should(joined.ok && joined.task).eql(task);
@@ -80,7 +82,7 @@ describe('a card as rows', () => {
   it('should keep the first 4 KiB of an event text, whole characters only', () => {
     // Arrange
     const long = 'é'.repeat(5000);
-    const [, , , , , text, data] = eventParams('F1', {
+    const [, , , , , , text, data] = eventParams('F1', {
       seq: 2,
       at: boardTask().createdAt,
       actor: boardTask().createdBy,

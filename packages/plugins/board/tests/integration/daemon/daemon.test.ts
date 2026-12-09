@@ -257,8 +257,8 @@ describe('board daemon half', () => {
       request: { caller: 'test', requestId: 'break', digest: 'd', result: 'null' },
       statements: [
         {
-          sql: `INSERT INTO tasks (id, idk, project, category, lane, ord_key, visibility, owner, assignee, parent, dropped, title, summary, created_at, updated_at, version, body)
-                VALUES ('F77', 'F000000077', 'unfiled', NULL, 'todo', 2147483647, 'private', 'lead', NULL, NULL, 0, 'broken', '', '', '', 1, '{ this is not a card')`,
+          sql: `INSERT INTO tasks (id, idk, project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, title, summary, created_at, updated_at, version, body)
+                VALUES ('F77', 'F000000077', 'unfiled', NULL, 'todo', 2147483647, 'private', 'lead', NULL, 'lead', NULL, 0, 'broken', '', '', '', 1, '{ this is not a card')`,
           expectChanges: 1,
         },
       ],

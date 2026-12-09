@@ -413,7 +413,7 @@ export class FerretTasks {
    * aside, still the lead's to give (nobody else is on it) — so a delegation reuses it rather than twinning it.
    */
   private async twinOf(lead: string, projectId: BoardProjectId, title: string): Promise<Task | undefined> {
-    const { cards: tasks, laneSets } = await this.ports.board.snapshot();
+    const { cards: tasks, laneSets } = await this.ports.board.snapshot('open');
     const wanted = normalisedTitle(title);
     return tasks.find(task => {
       if (task.owner !== lead || task.projectId !== projectId || task.dropped !== null) return false;
@@ -514,6 +514,7 @@ export class FerretTasks {
       const moved = await this.ports.board.trigger(task.id, 'work.started', {
         ferret,
         reason: 'the session started on it',
+        cause: `start:${ferret}`,
       });
       return moved === null ? task : moved.card;
     } catch (error) {
