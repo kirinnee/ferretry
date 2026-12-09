@@ -313,10 +313,10 @@ const credentialOf = (runtime: FleetRuntimeView, facts: PackFleetFacts): FleetCr
 function poolRefusal(own: FleetRuntimeView, target: FleetRuntimeView, facts: PackFleetFacts): string | undefined {
   const from = credentialOf(own, facts)?.pool;
   const to = credentialOf(target, facts)?.pool;
-  if (from === undefined)
-    return `the ferret's own login (${own.credential.id}) names no pool (personal or work), so nothing is moved off it`;
   if (to === undefined) return `its login (${target.credential.id}) names no pool (personal or work)`;
-  if (from !== to) return `it is in the ${to} pool and the ferret's login is in the ${from} pool; pools never mix`;
+  // A source with no pool never matches a target's pool, so it fails closed here too (callers refuse it earlier, with its own sentence).
+  if (from !== to)
+    return `it is in the ${to} pool and the ferret's login is in the ${from ?? 'no'} pool; pools never mix`;
   return undefined;
 }
 

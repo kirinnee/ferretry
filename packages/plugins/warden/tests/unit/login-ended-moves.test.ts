@@ -101,6 +101,9 @@ function rig(
     move?: (rig: Rig) => void | Promise<void>;
     ownerHold?: (sessionId: string) => Promise<string | undefined>;
     jobs?: readonly { pid: number; command: string }[];
+    resume?: (sessionId: string) => Promise<void>;
+    agentOf?: (sessionId: string) => Promise<string | undefined>;
+    journal?: (kind: string, data: unknown) => void;
   } = {},
 ): Rig {
   const state: Rig = {
@@ -126,9 +129,10 @@ function rig(
       state.agents.set(sessionId, request.agent);
     },
     resume: async sessionId => {
+      await options.resume?.(sessionId);
       state.resumed.push(sessionId);
     },
-    agentOf: async sessionId => state.agents.get(sessionId),
+    agentOf: async sessionId => (options.agentOf ? await options.agentOf(sessionId) : state.agents.get(sessionId)),
     ledger: {
       read: async () => state.ledger,
       write: async memory => {
@@ -139,7 +143,7 @@ function rig(
       state.notices.push({ sessionId: notice.sessionId, trigger: notice.trigger, title: notice.title });
     },
     emit: async () => undefined,
-    journal: { record: () => undefined },
+    journal: { record: (kind: string, data: unknown) => options.journal?.(kind, data) },
   });
   return Object.assign(state, { service });
 }
@@ -588,6 +592,71 @@ describe('a login that is signed in again', () => {
     // Assert
     should(r.resumed).deepEqual([]);
     should(ends(r)).deepEqual({});
+  });
+
+  it('should list a resume that did not start as failed, and forget the parked record', async () => {
+    // Arrange
+    const r = rig(world({ dead: { ended: undefined, pool: 'work' } }), onDead(['f0']), {
+      ledger: parkedLedger(ENDED.signIn, ['f0']),
+      resume: async () => {
+        throw new Error('the pane is gone');
+      },
+    });
+
+    // Act
+    const result = await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+    // Assert
+    should([...result.resumed]).deepEqual([]);
+    should(result.actions.map(action => [action.action, action.outcome])).deepEqual([['resume', 'failed']]);
+    should(result.actions[0]?.detail).containEql('the pane is gone');
+    should(ends(r)).deepEqual({});
+  });
+
+  it('should journal a parked ferret it could not read, and keep it parked for the next sweep', async () => {
+    // Arrange
+    const journal: { kind: string; data: unknown }[] = [];
+    const r = rig(world({ dead: { ended: undefined, pool: 'work' } }), onDead(['f0']), {
+      ledger: parkedLedger(ENDED.signIn, ['f0']),
+      agentOf: async () => {
+        throw new Error('the session store is busy');
+      },
+      journal: (kind, data) => journal.push({ kind, data }),
+    });
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+    // Assert
+    should(r.resumed).deepEqual([]);
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
+    should(journal.map(entry => entry.kind)).containEql('fleet.warden_auto_move_failed');
+  });
+
+  it('should leave an intent as it is when its ferret cannot be read, and read it again next sweep', async () => {
+    // Arrange
+    const key = endKey('f0', 'claude-4-login', ENDED.signIn);
+    const intent: LoginEndRecord = {
+      ferret: 'f0',
+      login: 'claude-4-login',
+      signIn: ENDED.signIn,
+      agent: 'claude-4-wrapper',
+      phase: 'intent',
+      to: 'claude-3-wrapper',
+      at: new Date(NOW - 60_000).toISOString(),
+    };
+    const r = rig(world({ dead: { ended: undefined, pool: 'work' } }), onDead(['f0']), {
+      ledger: { sessions: {}, ends: { [key]: intent } },
+      agentOf: async () => {
+        throw new Error('unreadable');
+      },
+    });
+
+    // Act
+    await r.service.run({ fleet: [ferret('f0', 'claude-4-wrapper')], config: config(), nowMs: NOW });
+
+    // Assert
+    should(ends(r)[key]?.phase).equal('intent');
   });
 });
 

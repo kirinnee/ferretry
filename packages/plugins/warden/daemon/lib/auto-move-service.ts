@@ -994,10 +994,9 @@ export class WardenAutoMoveService {
       title,
       ...fitOwnerNotice({
         subject: detail,
+        // Only a quota trigger is told per ferret: a `login_ended` ferret is parked and listed (P5), never told here.
         why:
-          (subject.trigger === 'login_ended'
-            ? 'The Warden moves a personal-pool ferret whose login ended to another personal login, as warden.yaml (autoMove) allows. '
-            : 'The Warden moves a ferret whose login hit a limit to another login, as warden.yaml (autoMove) allows. ') +
+          'The Warden moves a ferret whose login hit a limit to another login, as warden.yaml (autoMove) allows. ' +
           `Move it yourself with: fy move ${subject.id} -a <runtime>.`,
       }),
     });
