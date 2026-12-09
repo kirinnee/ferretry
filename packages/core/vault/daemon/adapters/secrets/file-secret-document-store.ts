@@ -31,7 +31,14 @@ export const SECRETS_KEY = 'vault.key';
  * answers `undefined`.
  */
 export class FileSecretDocumentStore implements SecretDocumentStore {
+  /** Counted around every write (before it starts and after it settles, however it ends), so nothing derived from a half-written document is kept. */
+  private writes = 0;
+
   constructor(private readonly files: SealedFiles) {}
+
+  version(): number {
+    return this.writes;
+  }
 
   async read(): Promise<SecretVaultDocument | undefined> {
     const raw = await this.files.readText('vault');
@@ -46,7 +53,12 @@ export class FileSecretDocumentStore implements SecretDocumentStore {
 
   async write(document: SecretVaultDocument): Promise<void> {
     // The kernel writes a `secret` file atomically and `0600` (today's `writeTextAtomic` + `setMode`).
-    await this.files.writeText('vault', `${JSON.stringify(document, undefined, 2)}\n`);
+    this.writes += 1;
+    try {
+      await this.files.writeText('vault', `${JSON.stringify(document, undefined, 2)}\n`);
+    } finally {
+      this.writes += 1;
+    }
   }
 }
 

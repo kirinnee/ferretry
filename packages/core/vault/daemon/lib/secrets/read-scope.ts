@@ -2,9 +2,10 @@
  * The kernel-bound `Redaction` (§7.3): today's `SecretRedactor.batch` as the one read-scoped redactor every reader
  * shares, owner and ferret alike.
  *
- * ONE OPEN PER READ (S20). `read(fn)` opens the values once, hands `fn` a {@link RedactionScope} over them and
- * revokes it when `fn` settles, so the plaintext lives exactly as long as that one read. Nothing is cached between
- * reads and there is no state on this object.
+ * ONE OPEN PER READ. `read(fn)` opens the masks once, hands `fn` a {@link RedactionScope} over them and revokes it
+ * when `fn` settles. The VAULT's values are never among what it opens: they are matched by the vault's shared keyed
+ * matcher (digests only, one per vault version). What the read does hold as plaintext — contributed logins and 2FA
+ * seeds, typed values — lives exactly as long as that one read (S20 for those). There is no state on this object.
  *
  * IT FAILS CLOSED (S19). A source that cannot open rejects before `fn` runs, so the read refuses (a stream closes)
  * rather than serving unmasked text. A scope used after its read returned throws rather than masking with values
@@ -23,42 +24,59 @@
 
 import type { CellGrid, Redaction, RedactionScope } from '@ferretry/kernel/contract';
 import { coverageOf, mergeRanges, type TextRange } from './policy.ts';
-import { scrubValues, type RedactionValueSource, type Scrub } from './redaction.ts';
+import { maskSourcesOf, scrubValues, type MaskInput, type OpenedMasks, type Scrub } from './redaction.ts';
+
+/**
+ * The most characters `lines` takes, joined. It is synchronous and cannot hand the event loop back, and an agent can flood
+ * a text with a key's public prefix so that every copy costs an HMAC; 64 KiB of that is a few milliseconds. More than this
+ * is a programming error (a caller with a large text uses `linesAsync`), so it throws instead of passing it on.
+ */
+const SYNC_LINES_LIMIT = 64 * 1024;
 
 export class VaultRedaction implements Redaction {
   constructor(
-    private readonly source: RedactionValueSource,
+    private readonly source: MaskInput,
     private readonly compose: (scrub: Scrub) => Scrub = scrub => scrub,
   ) {}
 
   async read<T>(fn: (scope: RedactionScope) => T | Promise<T>): Promise<T> {
-    let opened: ReadonlyMap<string, string> | undefined = await this.source.values();
-    const values = (): ReadonlyMap<string, string> => {
+    let opened: OpenedMasks | undefined = await maskSourcesOf(this.source).open();
+    const current = (): OpenedMasks => {
       if (opened === undefined) throw new Error('a redaction scope was used after the read that opened it ended');
       return opened;
     };
-    const needles = (): readonly string[] => [...values().values()].filter(value => value !== '');
-    const scrub = this.compose(scrubValues(values));
+    const scrub = this.compose(scrubValues(current));
     try {
       return await fn({
         holdsEncodedValue: (bytes, minimumValueLength, wideOnly) =>
           scrub.holdsEncodedValue(bytes, minimumValueLength, wideOnly),
-        secretNamesIn: bytes => {
+        secretNamesIn: async bytes => {
+          const { transient, matchers } = current();
           const haystack = Buffer.from(bytes);
-          return [...values()]
-            .filter(([, value]) => value !== '' && haystack.includes(Buffer.from(value)))
-            .map(([name]) => name);
+          const names = new Set<string>(
+            [...transient]
+              .filter(([, value]) => value !== '' && haystack.includes(Buffer.from(value)))
+              .map(([name]) => name),
+          );
+          for (const matcher of matchers) for (const name of await matcher.namesIn(bytes)) names.add(name);
+          return [...names];
         },
         text: text => {
-          values();
+          current();
           return scrub.text(text);
         },
-        cells: grid => maskGrid(grid, needles(), text => scrub.cover(text)),
+        cells: grid => maskGrid(grid, [], text => scrub.cover(text)),
         lines: (lines, minimumValueLength) =>
-          maskLines(lines, needles(), text => scrub.cover(text, undefined, minimumValueLength)),
+          maskLines(lines, [], text => {
+            if (text.length > SYNC_LINES_LIMIT)
+              throw new Error(`${text.length} characters are too large for the synchronous lines; use linesAsync`);
+            return scrub.cover(text, undefined, minimumValueLength);
+          }),
+        linesAsync: async (lines, minimumValueLength) =>
+          await maskLinesAsync(lines, text => scrub.coverAsync(text, undefined, minimumValueLength)),
         // The digest of what this scope masks, typed values included, so a caller may keep a verdict until it moves.
         fingerprint: () => {
-          values();
+          current();
           return scrub.fingerprint();
         },
       });
@@ -96,7 +114,19 @@ export function maskLines(
   cover: (text: string) => readonly TextRange[] = text => coverageOf(text, needles),
 ): readonly string[] {
   const joined = lines.join('');
-  const ranges = cover(joined);
+  return carved(lines, joined, cover(joined));
+}
+
+/** {@link maskLines} with a cover that hands the event loop back: for lines too large for the synchronous one. */
+async function maskLinesAsync(
+  lines: readonly string[],
+  cover: (text: string) => Promise<readonly TextRange[]>,
+): Promise<readonly string[]> {
+  const joined = lines.join('');
+  return carved(lines, joined, await cover(joined));
+}
+
+function carved(lines: readonly string[], joined: string, ranges: readonly TextRange[]): readonly string[] {
   if (ranges.length === 0) return lines;
   const masked = starred(joined, ranges);
   const out: string[] = [];
