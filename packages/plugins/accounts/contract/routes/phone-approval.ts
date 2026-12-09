@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { SignInIdSchema, TwoFactorIdSchema } from './account-ids.ts';
 import { AccountRefSchema, PushAppSchema, TWO_FACTOR_LABEL_MAX_LENGTH } from './accounts.ts';
-import { MAX_ASK_SUBJECT_LENGTH as MAX_AGENDA_SUBJECT_LENGTH } from '@ferretry/core-asks/contract';
+import { MAX_TITLE as MAX_AGENDA_SUBJECT_LENGTH } from '@ferretry/core-asks/contract/v2';
 import { PhoneApprovalIdSchema as ContractPhoneApprovalIdSchema } from '../wire.ts';
 import { InstantSchema } from './foreign.ts';
 import { InputFieldElementSchema } from './foreign.ts';

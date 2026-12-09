@@ -14,7 +14,7 @@ import {
 import { accountRefusal } from './account-gateway.ts';
 import type { IAccountGateway, IAccountPrompt } from './account-ports.ts';
 import type { ITwoFactorSeedGateway } from './factor-gateway.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 
 /** `fy account factor add <id> --totp`. The key is typed at a hidden prompt; there is no flag that carries one. */
 export interface TwoFactorAddOptions {

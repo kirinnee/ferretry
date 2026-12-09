@@ -14,7 +14,6 @@ import { taskPlanRoutes } from './lib/runtime/mounts/task-plans.ts';
 import { PhoneApprovalHook } from './lib/phone-approval/provider.ts';
 import type { PhoneApprovalService } from './lib/phone-approval/service.ts';
 import type { PasteRuleService, PasteRuleStages, SecureCopyHook } from './lib/secure-copy/index.ts';
-import { signInApprovalSource } from './lib/sign-in-approval/asks.ts';
 import type { SignInRuleService, SignInRuleSuggestions } from './lib/sign-in-rules/index.ts';
 import { type DevicesChangedPayload, onDevicesChanged } from './lib/sign-in-rules/wiring.ts';
 import type { StagedStepUp } from '@ferretry/plugin-access/contract';
@@ -64,7 +63,6 @@ export interface HalfBServices {
 export interface HalfB {
   readonly routes: Readonly<Record<string, RouteHandler>>;
   readonly hooks: {
-    readonly 'ask.sources:sign-in-approval': typeof signInApprovalSource;
     /** The Vault's `push: true` raise and `input_wait` on a `pa_` id, answered by the approval service. */
     readonly 'input.phone-approval:phone': PhoneApprovalHook;
     /** The Vault's paste: the copies it draws from, the owner's rules, and the takeover check. */
@@ -95,7 +93,6 @@ export function halfB(services: HalfBServices): HalfB {
       ),
     ]),
     hooks: {
-      'ask.sources:sign-in-approval': signInApprovalSource,
       'input.phone-approval:phone': new PhoneApprovalHook(services.phone),
       'input.secure-copy:copy': services.secureCopyHook,
     },
