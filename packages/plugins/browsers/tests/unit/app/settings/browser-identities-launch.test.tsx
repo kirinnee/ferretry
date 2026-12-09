@@ -58,6 +58,24 @@ const settle = async (): Promise<void> => {
 };
 
 /**
+ * Says when the page's identity read has been ANSWERED by the daemon. The read goes through the daemon's real route, which
+ * crosses real I/O, so a fixed number of microtask turns can finish before the answer lands (slower under load): the test
+ * waits for the answer itself instead.
+ */
+const answeredReads = () => {
+  let waiting: (() => void)[] = [];
+  return {
+    /** Resolves when the next read finishes (answered or failed), whichever way. */
+    next: (): Promise<void> => new Promise(resolve => void waiting.push(resolve)),
+    done: (): void => {
+      const now = waiting;
+      waiting = [];
+      for (const resolve of now) resolve();
+    },
+  };
+};
+
+/**
  * Takes over `setInterval` so the section's "read again while a row is starting" poll is cranked by the test, not
  * waited for on the wall clock. `fire()` runs every interval the page still holds (one it cleared is gone).
  */
@@ -106,8 +124,15 @@ describe('Settings › Browser › Identities with the daemon’s real identity 
       () => undefined,
     );
     await built.launching;
+    const reads = answeredReads();
     const recorded = recordingClient(async route => {
-      if (route === IDENTITIES) return JSON.parse((await real.request('GET', '/v1/browser/identities')).body as string);
+      if (route === IDENTITIES) {
+        try {
+          return JSON.parse((await real.request('GET', '/v1/browser/identities')).body as string);
+        } finally {
+          reads.done();
+        }
+      }
       if (route === 'GET /v1/config/file')
         return { path: 'browsers.yaml', exists: true, text: 'identities:\n  docs: {}\n', etag: 'etag-1', state: 'ok' };
       if (route === 'GET /v1/config/status') return { directory: '/x', files: [], issues: [], pending: [] };
@@ -119,7 +144,9 @@ describe('Settings › Browser › Identities with the daemon’s real identity 
     });
     ensureDom(); // the DOM replaces the timer globals when it registers: take the interval over after that
     intervals = heldIntervals();
+    const firstRead = reads.next();
     const view = await mount(<BrowserTab client={recorded.client} />);
+    await firstRead; // the section's first read, answered by the daemon; only then can the row be drawn
     await settle();
     const row = (): Element | null => view.container.querySelector('[data-browser-identity="docs"]');
     expect(must(row(), 'the docs row').textContent).toContain('Starting…');
@@ -130,8 +157,11 @@ describe('Settings › Browser › Identities with the daemon’s real identity 
     await settle();
     // The page reads again on its own interval while a row starts: crank it, bounded by turns and never by time.
     expect(intervals.live()).toBe(1);
+    // Each crank waits for the daemon's answer to that read (the page's own signal), then lets the page render it.
     for (let turn = 0; turn < 20 && (row()?.textContent ?? '').includes('Starting…'); turn += 1) {
+      const answered = reads.next();
       await interact(async () => intervals?.fire());
+      await answered;
       await settle();
     }
 
