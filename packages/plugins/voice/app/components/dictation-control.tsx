@@ -80,6 +80,9 @@ import { DictationInsertedToast } from './dictation-inserted-toast.tsx';
 import { DictationSheet, type DictationStage, dictationStage } from './dictation-sheet.tsx';
 import type { InputWaveformRuntime } from './input-waveform.tsx';
 
+/** The on-device engine "Use Parakeet and record again" switches to (Parakeet 110M, `engine-defaults.ts`). */
+const DEFAULT_ENGINE = 'parakeet-tdt-110m';
+
 export interface DictationControlProps {
   /** The paired daemon this dictation belongs to. */
   readonly daemon: DaemonConnection;
@@ -207,7 +210,7 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [wasCapturing, setWasCapturing] = useState(false);
   const [detailsFor, setDetailsFor] = useState<string | null>(null);
-  const [retryOnParakeet, setRetryOnParakeet] = useState(false);
+  const [retryOnDefault, setRetryOnParakeet] = useState(false);
   const [autoInserted, setAutoInserted] = useState<DictationAutoInsertion | null>(null);
   const dismissInserted = useCallback(() => setAutoInserted(null), []);
   const sttStore = useSttSettingsStore();
@@ -306,15 +309,15 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
 
   // The inline engine switch: the store write re-renders with the new engine, and only then does the take restart.
   useEffect(() => {
-    if (!retryOnParakeet || settings.engine !== 'parakeet') return;
+    if (!retryOnDefault || settings.engine !== DEFAULT_ENGINE) return;
     setRetryOnParakeet(false);
     beginRecording();
-  }, [beginRecording, retryOnParakeet, settings.engine]);
+  }, [beginRecording, retryOnDefault, settings.engine]);
 
-  const switchToParakeet = useCallback(() => {
+  const switchToDefaultEngine = useCallback(() => {
     if (sttStore === null) return;
     setRetryOnParakeet(true);
-    sttStore.update({ engine: 'parakeet' });
+    sttStore.update({ engine: DEFAULT_ENGINE });
   }, [sttStore]);
 
   const openAndRecord = useCallback(() => {
@@ -415,7 +418,7 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
         onDiscard={reset}
         onCancel={reset}
         onRetry={beginRecording}
-        {...(sttStore === null ? {} : { onSwitchEngine: switchToParakeet })}
+        {...(sttStore === null ? {} : { onSwitchEngine: switchToDefaultEngine })}
       />
       <DictationInsertedToast
         insertion={autoInserted}

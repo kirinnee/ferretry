@@ -5,8 +5,8 @@
  * WHAT IT IS. Google AI Edge's `AudioTranscriber` task
  * (https://developers.google.com/edge/mediapipe/solutions/audio/audio_transcriber) runs NVIDIA's Parakeet TDT 0.6B v3
  * as one `.litertlm` bundle (the int8 graph, the tokenizer and the audio front-end in a single file), and its stream
- * mode answers WHILE the person speaks. The weights are the same ones the "Parakeet 0.6B" engine runs; what differs is
- * the runtime (LiteRT-LM on MediaPipe's WebAssembly build, not ONNX Runtime) and that words arrive live.
+ * mode answers WHILE the person speaks. The weights are NVIDIA's Parakeet 0.6B; what differs from a plain ONNX run is
+ * the runtime (LiteRT-LM on MediaPipe's WebAssembly build) and that words arrive live.
  *
  * WHERE IT COMES FROM — official upstream sources only, each pinned and hashed like every other model here:
  *   - the model: `litert-community/parakeet-tdt-0.6b-v3` on Hugging Face (Google's `litert-community` organisation),
@@ -100,7 +100,6 @@ export const GOOGLE_TRANSCRIBER_MODEL: GoogleCatalogModel = {
   ],
   runtime: 'mediapipe-audio',
   streaming: true,
-  nearLive: false,
   source: { repository: GOOGLE_TRANSCRIBER_REPOSITORY, revision: GOOGLE_TRANSCRIBER_REVISION },
   files: MODEL_FILES,
   cache: 'fy:voice:google-audio-transcriber',

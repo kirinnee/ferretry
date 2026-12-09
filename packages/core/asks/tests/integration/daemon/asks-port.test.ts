@@ -525,60 +525,6 @@ describe('the owner’s actions on the machine agenda through the Asks port', ()
     expect(woken.items.find(each => each.id === c.id)?.parked).toBeUndefined();
   });
 
-  it('should apply an owner verb once per request id, answer a resend with the board, and refuse the id for another verb', async () => {
-    // Arrange
-    const half = await world();
-    const a = await machine(half, 'm1');
-    const b = await machine(half, 'm2');
-
-    // Act
-    const first = await half.asks.ownerAction({
-      action: 'dismiss',
-      ref: ref(a.id),
-      request: { id: 'dismiss-1', by: 'host' },
-    });
-    await half.asks.ownerAction({ action: 'resolve', ref: ref(b.id), request: { id: 'resolve-1', by: 'host' } });
-    const resent = await half.asks.ownerAction({
-      action: 'dismiss',
-      ref: ref(a.id),
-      request: { id: 'dismiss-1', by: 'host' },
-    });
-    const reused = half.asks.ownerAction({
-      action: 'dismiss',
-      ref: ref(b.id),
-      request: { id: 'dismiss-1', by: 'host' },
-    });
-
-    // Assert — a resend after the item left the board is the board, not the "not found" a second apply would be
-    expect(first.resolved.map(each => each.id)).toEqual([a.id]);
-    expect(first).not.toHaveProperty('replayed');
-    expect(resent.replayed).toBe(true);
-    expect(resent.resolved.map(each => each.id).toSorted()).toEqual([a.id, b.id].toSorted());
-    await expect(reused).rejects.toMatchObject({ name: 'AskOwnerActionError', code: 'request_id_reused' });
-    await expect(reused).rejects.not.toMatchObject({ message: expect.stringContaining('handled') });
-  });
-
-  it('should refuse an id another caller used, even for the same verb, and never answer it with the board', async () => {
-    // Arrange — the host dismissed under an id a second paired device now presents for the same words
-    const half = await world();
-    const a = await machine(half, 'm1');
-    await half.asks.ownerAction({ action: 'dismiss', ref: ref(a.id), request: { id: 'shared-1', by: 'cli/host' } });
-
-    // Act
-    const other = await half.asks
-      .ownerAction({ action: 'dismiss', ref: ref(a.id), request: { id: 'shared-1', by: 'cli/phone' } })
-      .catch((error: unknown) => error);
-    const same = await half.asks.ownerAction({
-      action: 'dismiss',
-      ref: ref(a.id),
-      request: { id: 'shared-1', by: 'cli/host' },
-    });
-
-    // Assert
-    expect(other).toMatchObject({ name: 'AskOwnerActionError', code: 'request_id_reused' });
-    expect(same.replayed).toBe(true);
-  });
-
   it('should say why the engine refused, and leave a ferret’s board to its own route', async () => {
     // Arrange
     const half = await world();

@@ -30,15 +30,11 @@ export type EngineChoice = DictationEngineId | 'off';
 
 const FAMILY_LABELS: Readonly<Record<OnDeviceModel['family'], string>> = {
   parakeet: 'NVIDIA Parakeet',
-  zipformer: 'k2 Zipformer',
-  moonshine: 'Moonshine',
-  whisper: 'OpenAI Whisper',
-  vosk: 'Vosk',
   google: 'Google AudioTranscriber (NVIDIA Parakeet)',
 };
 
-/** The card's name: the short name, with the two Parakeets told apart. */
-const cardName = (model: OnDeviceModel): string => (model.id === 'parakeet' ? 'Parakeet 0.6B' : model.shortName);
+/** The card's name. */
+const cardName = (model: OnDeviceModel): string => model.shortName;
 
 const languagesOf = (model: OnDeviceModel): string =>
   model.languages.length === 1
@@ -49,7 +45,7 @@ const languagesOf = (model: OnDeviceModel): string =>
 
 /** Chips: whether words appear while you speak, and that the audio stays on this device. */
 export const chipsOf = (model: OnDeviceModel): readonly string[] => [
-  ...(model.streaming ? ['Live words'] : model.nearLive ? ['Near-live'] : []),
+  ...(model.streaming ? ['Live words'] : []),
   'On device',
 ];
 
@@ -183,8 +179,6 @@ export interface EngineCardGridProps {
   onChoose(choice: EngineChoice): void;
   /** Every on-device voice; `null` outside a store, where each card says it is unavailable. */
   readonly voices: OnDeviceVoices | null;
-  /** Parakeet 0.6B's voice when the caller holds it separately (suites); wins over `voices`. */
-  readonly parakeet?: OnDeviceVoice | null;
   readonly browserSupport: BrowserRecognitionSupport;
   readonly deviceClass: DeviceClass;
   /** The on-device engines to list, in order. The whole catalog by default. */
@@ -195,7 +189,7 @@ export interface EngineCardGridProps {
   readonly off?: boolean;
   /** A few words per card instead of a sentence (the first-run page; the full lines stay behind the "i"). */
   readonly brief?: boolean;
-  /** Told when a download starts (`Downloading Whisper tiny…`) and when none is running (`null`). */
+  /** Told when a download starts (`Downloading Parakeet 110M…`) and when none is running (`null`). */
   onBusy?(label: string | null): void;
   readonly label?: string;
   readonly className?: string;
@@ -205,7 +199,6 @@ export function EngineCardGrid({
   value,
   onChoose,
   voices,
-  parakeet,
   browserSupport,
   deviceClass,
   models = ON_DEVICE_MODELS,
@@ -245,8 +238,7 @@ export function EngineCardGrid({
   };
   // Four cards sit two by two, never three and one; the stylesheet reads the count.
   const count = models.length + (browser ? 1 : 0) + (off ? 1 : 0);
-  const voiceFor = (model: OnDeviceModel): OnDeviceVoice | null =>
-    model.id === 'parakeet' && parakeet !== undefined ? parakeet : (voices?.get(model.id) ?? null);
+  const voiceFor = (model: OnDeviceModel): OnDeviceVoice | null => voices?.get(model.id) ?? null;
   return (
     <div
       role="radiogroup"
