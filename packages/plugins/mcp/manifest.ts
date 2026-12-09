@@ -4,6 +4,7 @@ import { ACTIONS_ROW_SLOT, FerretsPort, LaunchParts } from '@ferretry/core-ferre
 import { SealedDocumentsPort, VaultPort } from '@ferretry/core-vault/contract';
 import { CatalogItems } from '@ferretry/plugin-catalogs/contract';
 import { ClaudeCodePort } from '@ferretry/plugin-claude-code/contract';
+import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { CHANNEL_LAUNCH_ENV } from '@ferretry/plugin-runtimes/contract';
@@ -58,8 +59,14 @@ export default definePlugin({
   // that say which items a runtime carries, a launch's runtime, and a login add's runtime and profile (it also takes
   // the one `mcp/<name>` layer). Off = no accounts and no item on any launch. Logins answers the account (email or plan)
   // that tells two look-alike runtimes apart in "Seen by" (the app half reads `GET /v1/logins`; off = the profile words).
-  // None of the four uses MCP, so the graph stays acyclic.
-  uses: { claudeCode: ClaudeCodePort, logins: LoginsPort, projects: ProjectsPort, runtimes: RuntimesPort },
+  // Conversation is read for ONE fact, the file and key of the "Show MCP apps in chat" switch (the app half edits them). None of the five uses MCP, so the graph stays acyclic.
+  uses: {
+    claudeCode: ClaudeCodePort,
+    conversation: ConversationPort,
+    logins: LoginsPort,
+    projects: ProjectsPort,
+    runtimes: RuntimesPort,
+  },
 
   provides: { mcp: McpPort },
 

@@ -30,7 +30,6 @@
 4 packages/core/asks/daemon/adapters/agenda/sqlite-agenda-versions.ts::sqlite  # today: query with no LIMIT (CORE-9 index pages replace the list ones)
 1 packages/core/asks/daemon/adapters/agenda/sqlite-agenda-versions.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 2 packages/core/asks/daemon/index.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
-1 packages/core/asks/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
 1 packages/core/ferrets/contract/state/archive.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 2 packages/core/ferrets/contract/state/auto-resume.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 8 packages/core/ferrets/contract/state/ferret-files.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
@@ -53,15 +52,11 @@
 1 packages/core/ferrets/daemon/index.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 2 packages/core/ferrets/daemon/lib/runtime/mounts/session-filesystem.ts::whole-read  # today: whole file read
 1 packages/core/ferrets/daemon/modules/fleet-events.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
-5 packages/core/ferrets/manifest/actions/10-moves.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
-1 packages/core/ferrets/manifest/actions/30-start.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
-3 packages/core/ferrets/manifest/actions/40-pins.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
-4 packages/core/ferrets/manifest/actions/50-lifecycle.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
-1 packages/core/ferrets/manifest/actions/80-signal.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
-2 packages/core/ferrets/manifest/actions/85-restarts.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
-4 packages/core/ferrets/manifest/actions/90-worktrees.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+1 packages/core/ferrets/manifest/actions/50-lifecycle.actions.ts::unmarked-write  # resume: a repeat with a message may deliver it again; its clients (app header, conversation panel) send no request id
+1 packages/core/ferrets/manifest/actions/80-signal.actions.ts::unmarked-write  # signal: done/help write a summary or raise a question on every call; fy signal sends no request id
+1 packages/core/ferrets/manifest/actions/85-restarts.actions.ts::unmarked-write  # POST restarts: the id is optional; fy restart (without --request-id) and the app's restart-outdated send none, so it cannot be idempotent yet
+2 packages/core/ferrets/manifest/actions/90-worktrees.actions.ts::unmarked-write  # worktrees move and create: a repeat is not proven harmless and their clients (fy worktree fork, projects app) send no request id
 1 packages/core/gate/daemon/adapters/audit/state-audit-journal.ts::whole-read  # today: whole file read
-2 packages/core/gate/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
 1 packages/core/kernel/contract/accepted.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 4 packages/core/kernel/host/adapters/host-facts.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 6 packages/core/kernel/host/adapters/host-facts.ts::whole-read  # today: whole file read
@@ -81,14 +76,14 @@
 1 packages/core/kernel/host/receipts/store.ts::sqlite  # boot: one pass over at most the 200,000 receipt rows when the file is opened, to load the live row, byte and per-caller totals; never on a request
 1 packages/core/kernel/host/state/file-operations.ts::whole-read  # today: whole file read
 1 packages/core/kernel/host/state/host-fs.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
-5 packages/core/kernel/plugin.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
-8 packages/core/mailbox/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+2 packages/core/kernel/plugin.ts::unmarked-write  # agent/tools and agent/config run whatever tool the body names: no repeat rule can be claimed for the route
+2 packages/core/mailbox/manifest.ts::unmarked-write  # interrupt and send retry press keys into the pane on every call; their clients (conversation app, fy interrupt) send no request id
 2 packages/core/vault/contract/inputs.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/core/vault/contract/store.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/core/vault/daemon/adapters/inputs/journal.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 2 packages/core/vault/daemon/adapters/inputs/journal.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
 1 packages/core/vault/daemon/inputs.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
-10 packages/core/vault/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
+2 packages/core/vault/manifest.ts::unmarked-write  # secrets/use spawns a command with the secret each call, secrets/imports mints a new import each call; neither client sends a request id
 4 packages/plugins/access/contract/state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/access/daemon/adapters/pairing/boot-redirect-sweep.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/access/daemon/adapters/push/state-ask-buzz-ledger.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)

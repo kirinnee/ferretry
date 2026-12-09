@@ -9,29 +9,33 @@
  *  - The JSON-RPC inside `rpc` is the app's own speech to its "host". The parent answers a short, closed list of
  *    methods (`mcp-app-bridge.ts`); everything else is `-32601`.
  *
- * `McpAppRef` is the STRUCTURE of `AppRef` (`@ferretry/plugin-acp/contract` `AppRefSchema`, PLAN §3), spelled here
- * because this plugin declares no dependency on plugin-acp: adding one changes the install inputs and so the Nix
- * `outputHash`, a cross-cutting edit that belongs to the PR that first needs the real schema (J2, which reads G's
- * transcript entries). A real `AppRef` is assignable to it, so the swap is one import.
+ * `AppRef` is the shared reference an agent's tool result carries (`@ferretry/plugin-acp/contract`), never a local copy.
  */
+import { type AppRef, AppRefSchema } from '@ferretry/plugin-acp/contract';
 import { z } from 'zod';
+import { isMarkerCallId } from '../../contract/wire-app-marker.ts';
 
-/** The structure of PLAN §3 `AppRef` — the reference an agent's tool result carries, never the HTML. */
-export interface McpAppRef {
-  readonly server: string;
-  readonly tool: string;
-  readonly resourceUri: string;
-  readonly sha256: string;
-  /**
-   * The identity of the MCP server the app came from (a digest of its config), so a grant cannot outlive a server
-   * whose NAME was re-pointed. OPTIONAL in this local type: the harness's `AppRef` (G / F) should carry it. Without it
-   * the host offers no "allow this tool" memory at all — every call asks.
-   */
-  readonly serverDigest?: string;
-  readonly bytes: number;
-  readonly csp?: { readonly connectDomains?: readonly string[]; readonly resourceDomains?: readonly string[] };
-  readonly prefersBorder?: boolean;
+export type { AppRef };
+
+/** The shared `AppRef` an agent recorded, or nothing: the one parser every reader of a marker hands in. */
+const parseAppRef = (value: unknown): AppRef | undefined => {
+  const parsed = AppRefSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+};
+
+/** What an app marker names: the ACP call the app belongs to, and the app. */
+export interface AppMarker {
+  readonly call: string;
+  readonly app: AppRef;
 }
+
+/** The `{call, app}` an app marker holds, or nothing: the one parser the browser hands `splitAppMarker`. */
+export const parseAppMarker = (value: unknown): AppMarker | undefined => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const { call, app, ...rest } = value as Record<string, unknown>;
+  const ref = parseAppRef(app);
+  return Object.keys(rest).length === 0 && isMarkerCallId(call) && ref !== undefined ? { app: ref, call } : undefined;
+};
 
 /** Static shell, served by the app's own origin. Not exported from the package: only this half mounts it. */
 export const MCP_APP_SHELL_URL = '/mcp-app.html';
@@ -233,7 +237,7 @@ export type McpAppCallRequest =
  * per-app shell policy. An app that DECLARES domains is therefore not run — running it would silently break it, and
  * letting it through would loosen a policy nobody can loosen. Returns the declared domains, or `[]` to render.
  */
-export function networkDomainsWanted(app: McpAppRef): readonly string[] {
+export function networkDomainsWanted(app: AppRef): readonly string[] {
   const domains = [...(app.csp?.connectDomains ?? []), ...(app.csp?.resourceDomains ?? [])];
   return [...new Set(domains)];
 }

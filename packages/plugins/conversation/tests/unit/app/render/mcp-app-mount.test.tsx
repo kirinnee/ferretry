@@ -1,0 +1,129 @@
+/**
+ * The row's side of an MCP App: nothing without the page's scope, one quiet line while the switch is off, the host when it
+ * is on — and a refresh that rebuilt every row's objects does not restart a running app.
+ */
+import { afterEach, describe, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import type { ReactElement } from 'react';
+import type { ReactTestRenderer } from 'react-test-renderer';
+import should from 'should';
+import { ensureDom, render as mountTree, run, runAsync } from '@ferretry/app/testing';
+
+ensureDom();
+import type { ToolCall } from '../../../../app/chat/transcript-entries.ts';
+import { McpAppGrants } from '../../../../app/render/mcp-app-bridge.ts';
+import { McpAppMount, type McpAppMountContext, McpAppMountScope } from '../../../../app/render/mcp-app-mount.tsx';
+import type { McpAppPorts } from '../../../../app/render/mcp-app-ports.ts';
+import type { AppRef } from '../../../../app/render/mcp-app-wire.ts';
+
+const HTML = '<!doctype html><p>chart</p>';
+const APP: AppRef = {
+  bytes: HTML.length,
+  resourceUri: 'ui://c/v',
+  server: 'chart',
+  sha256: createHash('sha256').update(HTML, 'utf8').digest('hex'),
+  tool: 'show',
+};
+const CALL: ToolCall = {
+  app: APP,
+  key: 'k1',
+  result: { text: 'three bars' },
+  use: { input: { series: [1, 2] }, name: 'chart__show' },
+};
+
+const mounted: ReactTestRenderer[] = [];
+afterEach(() => {
+  while (mounted.length > 0) {
+    try {
+      run(() => mounted.pop()?.unmount());
+    } catch {
+      // Already unmounted.
+    }
+  }
+});
+
+const fetched = { n: 0 };
+const ports: McpAppPorts = {
+  call: async () => ({}),
+  draft: () => undefined,
+  fetchHtml: async () => {
+    fetched.n += 1;
+    return HTML;
+  },
+  openLink: () => undefined,
+};
+const scope = (over: Partial<McpAppMountContext> = {}): McpAppMountContext => ({
+  enabled: true,
+  ferretActive: true,
+  ferretId: 'f1',
+  grants: new McpAppGrants(),
+  ports,
+  runId: 'f1#0',
+  scheme: 'dark',
+  ...over,
+});
+
+const mount = async (element: ReactElement): Promise<ReactTestRenderer> => {
+  const tree = mountTree(element, {
+    createNodeMock: () => ({ addEventListener() {}, removeEventListener() {}, set src(_v: string) {} }),
+  });
+  mounted.push(tree);
+  await runAsync(async () => {
+    await new Promise(resolve => setTimeout(resolve, 30));
+  });
+  return tree;
+};
+const within = (value: McpAppMountContext | undefined, call: ToolCall = CALL): ReactElement => (
+  <McpAppMountScope.Provider value={value}>
+    <McpAppMount call={call} />
+  </McpAppMountScope.Provider>
+);
+
+describe('McpAppMount', () => {
+  test('should draw nothing without the page’s scope, or for a call with no app', async () => {
+    const none = await mount(within(undefined));
+    should(none.toJSON()).be.null();
+    const plain = await mount(within(scope(), { key: 'k2', use: { name: 'Read' } }));
+    should(plain.toJSON()).be.null();
+  });
+
+  test('should show one quiet line, fetch nothing and make no frame while the switch is off', async () => {
+    fetched.n = 0;
+    const tree = await mount(within(scope({ enabled: false })));
+
+    should(tree.root.findAllByType('iframe')).have.length(0);
+    should(fetched.n).equal(0);
+    should(String(tree.root.findByProps({ 'data-mcp-app-off': '' }).children.join(''))).match(/Show MCP apps in chat/);
+  });
+
+  test('should run the app in a frame when the switch is on, with the call’s own input and result', async () => {
+    fetched.n = 0;
+    const tree = await mount(within(scope()));
+
+    should(tree.root.findAllByType('iframe')).have.length(1);
+    should(fetched.n).equal(1);
+  });
+
+  test('should keep a running app across a refresh that rebuilt the call’s objects', async () => {
+    fetched.n = 0;
+    const tree = await mount(within(scope()));
+    await runAsync(async () => {
+      tree.update(
+        within(scope(), { ...CALL, app: { ...APP }, use: { input: { series: [1, 2] }, name: 'chart__show' } }),
+      );
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
+
+    should(fetched.n).equal(1);
+    should(tree.root.findAllByType('iframe')).have.length(1);
+  });
+
+  test('should give an app with no result yet, a non-object input and an error result what they are', async () => {
+    const running = await mount(within(scope(), { app: APP, key: 'k3', use: { input: 'raw', name: 'chart__show' } }));
+    should(running.root.findAllByType('iframe')).have.length(1);
+    const failed = await mount(
+      within(scope(), { app: APP, key: 'k4', result: { isError: true, text: 'boom' }, use: { input: [1], name: 'x' } }),
+    );
+    should(failed.root.findAllByType('iframe')).have.length(1);
+  });
+});
