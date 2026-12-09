@@ -225,7 +225,6 @@
 1 packages/plugins/usage/daemon/lib/analytics/results.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 4 packages/plugins/usage/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
 1 packages/plugins/voice/daemon/worker/bulk-ops.ts::walk  # .part-* sweep: opendir stops after SWEEP_MAX_ENTRIES (1024), so the folder is never listed whole
-9 packages/plugins/voice/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
 3 packages/plugins/warden/contract/state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/warden/daemon/adapters/jev-checks.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/warden/daemon/adapters/report-files.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)

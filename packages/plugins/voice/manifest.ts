@@ -65,6 +65,8 @@ export default definePlugin({
           skip: 'not recorded today (no rule in lib/audit/routes.ts); the payload is dictated speech and is never logged',
         },
         guard: { none: 'the dictated transcript and its repaired copy; no pane, page or vault text' },
+        naturallyIdempotent:
+          'a pure function of the transcript sent: it keeps no state and a repeat returns a repaired copy; a repeat spends one more call',
       }),
       route('GET /v1/voice/engine', {
         minimum: 'operator',
@@ -84,6 +86,8 @@ export default definePlugin({
           skip: 'downloads pinned files onto this machine, INCLUDING a compiled native library the daemon later loads into its own process (hash-checked before every load); no audit kind records it yet (declared gap, docs/design/voice-modes.md §2.3.1); carries no secret and no audio',
         },
         guard: { none: 'a state, byte counts and one fixed sentence; no audio and no transcript' },
+        naturallyIdempotent:
+          'a repeat joins the install already running and skips files already whole, so it ends in the same installed engine',
       }),
       route('DELETE /v1/voice/engine', {
         minimum: 'operator',
@@ -92,6 +96,7 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'deletes the downloaded speech files from this machine; carries no secret and no audio' },
         guard: { none: 'a state, byte counts and one fixed sentence; no audio and no transcript' },
+        naturallyIdempotent: 'deleting named files: a repeat finds none and leaves the same empty state',
       }),
       // The reply voice (Kokoro): installed apart from the speech engine; the same three acts and the same two capabilities.
       route('GET /v1/voice/reply-voice', {
@@ -111,6 +116,8 @@ export default definePlugin({
           skip: 'downloads pinned files onto this machine, INCLUDING a compiled native library the daemon later loads into its own process (hash-checked before every load); no audit kind records it yet (declared gap, docs/design/voice-modes.md §2.3.1); carries no secret and no audio',
         },
         guard: { none: 'a state, byte counts and one fixed sentence; no audio and no text that was spoken' },
+        naturallyIdempotent:
+          'a repeat joins the install already running and skips files already whole, so it ends in the same installed voice',
       }),
       route('DELETE /v1/voice/reply-voice', {
         minimum: 'operator',
@@ -119,6 +126,7 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'deletes the downloaded voice files from this machine; carries no secret and no audio' },
         guard: { none: 'a state, byte counts and one fixed sentence; no audio and no text that was spoken' },
+        naturallyIdempotent: 'deleting named files: a repeat finds none and leaves the same empty state',
       }),
       // ElevenLabs as the reply voice: which voice, which model and what is spent today. A read of names and counts; the key is not opened.
       route('GET /v1/voice/reply-voice/elevenlabs', {
@@ -156,6 +164,8 @@ export default definePlugin({
         // A Test spends one provider key on the operator's account; the secret's NAME is the subject.
         audit: audit('secrets.used'),
         guard: { none: 'a code and one fixed sentence; never the provider body' },
+        naturallyIdempotent:
+          'the stored result for the provider is replaced by the newest, never appended; a repeat spends one more call',
       }),
       // A phone's own voice mode asks the machine to tell the ferret once; the machine's stream does the same from its own side.
       route('POST /v1/voice/entry', {
@@ -168,6 +178,8 @@ export default definePlugin({
           skip: "a fixed sentence of the machine's own, with none of the person's words; a stream sends it unrecorded as well",
         },
         guard: { none: 'a ferret name and a session name in; a boolean out; no pane, page or vault text' },
+        naturallyIdempotent:
+          "the registry's claim answers sent:false for a chat already announced, and the send carries entrySendId(session), which the Mailbox ledger dedups",
       }),
       route('POST /v1/voice/kept/:turn/send', {
         minimum: 'operator',
@@ -181,6 +193,8 @@ export default definePlugin({
         guard: {
           none: 'a turn number, a stream id and a ferret name in; a state out; the kept words are never returned',
         },
+        naturallyIdempotent:
+          "sends under the turn's original id <streamId>:<turn>, so the Mailbox ledger makes a repeat one message; a state already sent answers sent again",
       }),
       route('POST /v1/voice/kept/:turn/drop', {
         minimum: 'operator',
@@ -189,6 +203,7 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'forgets words held in memory for ten minutes; nothing is sent and nothing is read out' },
         guard: { none: 'a turn number, a stream id and a ferret name in; a state out; no words' },
+        naturallyIdempotent: 'nothing kept is also dropped: a repeat answers dropped and changes nothing',
       }),
     ],
     sockets: [
