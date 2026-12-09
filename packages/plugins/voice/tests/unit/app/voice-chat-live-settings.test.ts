@@ -29,6 +29,7 @@ describe('defaults', () => {
       rate: 1.1,
       maxSeconds: 60,
       voiceModeOnPhone: false,
+      voiceModeSounds: true,
       whatToRead: 'last',
     });
     expect(LIVE_VOICE_SETTINGS_KEY).toBe('fy:voice:live-settings');
@@ -64,6 +65,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       maxSeconds: 120,
       whatToRead: 'every',
       voiceModeOnPhone: true,
+      voiceModeSounds: false,
     } as const;
     expect(parseLiveVoiceSettings(JSON.stringify(good))).toEqual(good);
   });
@@ -125,6 +127,7 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       'readAloudButton',
       'voiceId',
       'voiceModeOnPhone',
+      'voiceModeSounds',
       'whatToRead',
     ]);
   });
