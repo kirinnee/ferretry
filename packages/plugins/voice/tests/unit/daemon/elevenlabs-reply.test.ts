@@ -22,6 +22,8 @@ import {
 import {
   ElevenLabsReplyVoice,
   ElevenLabsSpeechError,
+  MAX_LINE_BASE64_CHARS,
+  MAX_LINE_PCM_BYTES,
   type SpendPort,
   pcm16Samples,
 } from '../../../daemon/lib/reply/elevenlabs.ts';
@@ -155,6 +157,21 @@ describe('ElevenLabs as the reply voice: one JSON call through the Vault’s hol
     expect(error.code).toBe('unavailable');
     expect(error.message).not.toContain('secret sentence');
     expect(logged).toEqual(['voice.reply.elevenlabs.failed']);
+  });
+
+  test('the audio of one line is decoded only up to a bound: 30 seconds is spoken, one more sample is refused before it is decoded', async () => {
+    const atBound = Buffer.alloc(MAX_LINE_PCM_BYTES).toString('base64');
+    expect(atBound.length).toBeLessThanOrEqual(MAX_LINE_BASE64_CHARS);
+    const { voice } = build({
+      outcome: () => ({ kind: 'completion', payload: { audio_base64: atBound } }) as AuthorizedOutcome,
+    });
+    expect((await voice.speak('Long.')).samples.length).toBe(MAX_LINE_PCM_BYTES / 2);
+    const over = Buffer.alloc(MAX_LINE_PCM_BYTES + 3).toString('base64');
+    expect(over.length).toBeGreaterThan(MAX_LINE_BASE64_CHARS);
+    const refused = build({
+      outcome: () => ({ kind: 'completion', payload: { audio_base64: over } }) as AuthorizedOutcome,
+    });
+    expect((await failure(refused.voice)).code).toBe('malformed');
   });
 
   test.each([
