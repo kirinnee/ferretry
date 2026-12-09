@@ -133,6 +133,7 @@ export function buildChat(req: ModelRequest, o: ChatOptions): ChatBuild {
       function: { name: t.name, description: t.description, parameters: t.input },
     }));
     if (req.parallelToolCalls === false) body.parallel_tool_calls = false;
+    if (req.toolChoice === 'none') body.tool_choice = 'none';
   }
   if (o.streamOptions) body.stream_options = { include_usage: true };
   if (req.maxOutputTokens !== undefined)

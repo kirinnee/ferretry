@@ -4,7 +4,7 @@
  * was running. Mutable by design (one per session; a copy per event would make a long session quadratic).
  */
 import type { EventBody, JournalEvent } from './events.ts';
-import type { ModelMessage, ToolKind, Usage } from '../../contract/index.ts';
+import { type AppRef, AppRefSchema, type ModelMessage, type ToolKind, type Usage } from '../../contract/index.ts';
 
 /** What a session has spent, as its provider reported it (never estimated). */
 export interface SpendTotals {
@@ -39,6 +39,8 @@ export class Conversation {
   #messages: ModelMessage[] = [];
   readonly #ids = new Set<string>();
   readonly #open = new Map<string, OpenCall>();
+  /** The MCP Apps this session's tool results named, by the SHA-256 of their HTML (rebuilt from the journal on a resume). */
+  readonly #apps = new Map<string, AppRef>();
   #turns = 0;
   #started = 0;
   #lastUsage: Usage | undefined;
@@ -78,6 +80,8 @@ export class Conversation {
         const entry = this.#open.get(event.id);
         if (entry === undefined) return;
         this.#open.delete(event.id);
+        const app = AppRefSchema.safeParse(event.app);
+        if (app.success) this.#apps.set(app.data.sha256, app.data);
         this.#messages.push({
           role: 'tool',
           callId: event.id,
@@ -115,6 +119,11 @@ export class Conversation {
       default:
         return;
     }
+  }
+
+  /** The app this session showed under that hash, or `undefined`: what binds an app's call to the session (and its permission mode) that made it. */
+  appOf(sha256: string): AppRef | undefined {
+    return this.#apps.get(sha256);
   }
 
   get lastSeq(): number {

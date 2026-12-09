@@ -148,7 +148,13 @@ async function modelStep(
     let startedAt = log.nextSeq;
     try {
       // A mode that throws here ends the turn like a provider failure does: journaled `ended`, with its sentence.
-      const prepared = await driver.prepareCall({ messages: input, step, signal, ...counts(log) });
+      const prepared = await driver.prepareCall({
+        messages: input,
+        step,
+        maxSteps: deps.limits.maxSteps,
+        signal,
+        ...counts(log),
+      });
       // Only what CHANGED is journaled: a mode hands back a fresh array every call, and writing it whole each step is quadratic.
       const changed = historyBody(input, prepared.messages, prepared.compaction);
       if (changed !== undefined) log.emit(changed, true);
@@ -161,6 +167,7 @@ async function modelStep(
         tools: deps.tools.list(),
         model: deps.env.model,
         sessionId: deps.env.sessionId,
+        ...(prepared.toolChoice === undefined ? {} : { toolChoice: prepared.toolChoice }),
         ...(deps.env.effort === undefined ? {} : { effort: deps.env.effort as Effort }),
       };
       for await (const event of provider.stream(request, signal)) {

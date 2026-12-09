@@ -13,6 +13,7 @@
     "zod": "4.4.3",
     "@ferretry/plugin-updates": "workspace:*",
     "@ferretry/plugin-runtimes": "workspace:*",
+    "@ferretry/plugin-chatgpt-signin": "workspace:*",
     "@ferretry/plugin-ferretry-harness": "workspace:*"
   },
   "devDependencies": {

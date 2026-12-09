@@ -414,6 +414,17 @@ describe('the chat completions request', () => {
   });
 });
 
+describe('the last step', () => {
+  test('tool_choice none only when asked, and only with tools declared', () => {
+    expect(buildChat(request({ toolChoice: 'none' }), opts('https://x.test/v1', 'llama')).body).toMatchObject({
+      tool_choice: 'none',
+    });
+    expect(buildChat(request({ toolChoice: 'auto' }), opts('https://x.test/v1', 'llama')).body).not.toHaveProperty(
+      'tool_choice',
+    );
+  });
+});
+
 describe('what each service wants for reasoning (Freehand _chat_effort)', () => {
   const f = (url: string, model: string, effort: string) => chatEffortFields(effort, targetOf(url, model));
   test('table', () => {

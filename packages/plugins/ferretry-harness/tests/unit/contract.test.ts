@@ -120,6 +120,11 @@ describe('provider plan', () => {
     expect(ProviderPlanSchema.safeParse({ wire: 'grpc', keyVar: 'K' }).success).toBe(false);
     expect(ProviderPlanSchema.safeParse({ wire: 'openai-chat', keyVar: 'sk-abc def' }).success).toBe(false);
     expect(ProviderPlanSchema.safeParse({ wire: 'openai-chat', keyVar: 'K', key: 'sk-1' }).success).toBe(false);
+    // The renewal marker is one word and nothing else: no value, no other renewal.
+    expect(
+      ProviderPlanSchema.parse({ wire: 'openai-responses', keyVar: 'OPENAI_API_KEY', renew: 'chatgpt' }).renew,
+    ).toBe('chatgpt');
+    expect(ProviderPlanSchema.safeParse({ wire: 'openai-responses', keyVar: 'K', renew: 'other' }).success).toBe(false);
   });
   test('a provider error is one sentence with a kind', () => {
     const error = new ProviderError('The provider rejected the key.', 'auth', { status: 401 });
@@ -269,6 +274,7 @@ describe('what the loop tells a mode', () => {
     const prepare: PrepareCallInput = {
       messages: [],
       step: 1,
+      maxSteps: 10,
       turn: 2,
       contextTokens: 1234,
       lastUsage: { input: 10, output: 5, cacheRead: 2, cacheWrite: 0 },

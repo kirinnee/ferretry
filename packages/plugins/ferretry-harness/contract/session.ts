@@ -1,6 +1,6 @@
 import type { AgentMode } from './ids.ts';
 import type { CompactionMeta } from './meta.ts';
-import type { ModelMessage, ModelRequest, ProviderError, StopReason, Usage } from './provider.ts';
+import type { ModelMessage, ModelRequest, ProviderError, StopReason, ToolChoice, Usage } from './provider.ts';
 import type { ToolHost } from './tools.ts';
 
 /** What the mode's system prompt is built from. Facts only; no credential, no endpoint. */
@@ -63,6 +63,18 @@ export interface ModeDeps {
   /** Reads the user's and the project's instruction files (bounded, 40 000 characters each). */
   readInstructions(): Promise<readonly InstructionFile[]>;
   readonly now: () => number;
+  /**
+   * What a tool's shell may see: the launch's environment WITHOUT the provider's key and the owner's credential (one function, `shellEnvOf`,
+   * builds it for both modes). Free mode's one bash tool runs with it; strict mode's tools are given the same by the composition.
+   */
+  readonly shellEnv: Readonly<Record<string, string>>;
+  /**
+   * A live record (read on every use) of the values to mask: the launch's whole environment and any key a renewal brought later. Read by the
+   * masker only, never handed to a shell. Absent, `shellEnv` and the process environment are masked.
+   */
+  readonly maskEnv?: Readonly<Record<string, string>>;
+  /** NAMES (never values) of the variables whose values are masked wherever they would reach the chat: the provider key and the credentials. */
+  readonly secretVars: readonly string[];
 }
 
 /** Why a compaction happened and how big the context was either side (the loop turns this into the `_meta.compaction` update). */
@@ -83,6 +95,8 @@ export interface PreparedCall {
   readonly system?: string;
   /** Present when this preparation compacted the context. */
   readonly compaction?: CompactionNote;
+  /** `none` on the last allowed step: the model may not call a tool, only answer (strict mode's MAX_STEPS reminder). Absent = the provider's default. */
+  readonly toolChoice?: ToolChoice;
 }
 
 /**
@@ -99,6 +113,8 @@ export interface SessionTotals {
 export interface PrepareCallInput {
   readonly messages: readonly ModelMessage[];
   readonly step: number;
+  /** The most model calls this turn may make: the loop's own limit, so a mode can tell the last step. */
+  readonly maxSteps: number;
   /** 1-based count of the person's prompts so far. */
   readonly turn: number;
   /** The provider-reported size of the last request's context; absent before the first call or when the provider reports none. Never estimated. */
