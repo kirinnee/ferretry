@@ -18,6 +18,29 @@ const BYTES = z.instanceof(Uint8Array);
 /** Lines are the queue's own events (`QueueEventSchema`), parsed at the boundary; the fold is `QueuedMessageSchema`. */
 export const QUEUE_STATE = defineState({ name: 'queue', path: '*/queue.jsonl', store: 'jsonl', format: 1 });
 /**
+ * Where the text of a BIG queued message lives: a message whose text would not fit a 1 MiB record is written once as its
+ * own file (`queue-blobs/<ferret>~<id>`) and the queue holds this reference and a short preview in its place. `size` is the
+ * text's UTF-8 bytes and `sha256` its hex digest, so a reader proves the file is the text that was accepted.
+ */
+export const QueueBlobRefSchema = z.strictObject({
+  id: z.string().regex(/^[0-9a-f]{20}-[0-9]{1,9}$/u),
+  size: z.number().int().positive(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+});
+export type QueueBlobRef = z.infer<typeof QueueBlobRefSchema>;
+/**
+ * The files of those big messages. Each is deleted in the same step that takes the message out of `queued`/`typing`
+ * (delivered, cancelled, failed), so a blob exists only for a message that still has to be typed.
+ */
+export const QUEUE_BLOB_STATE = defineState({
+  name: 'queue-blob',
+  path: 'queue-blobs/*',
+  store: 'opaque',
+  format: 1,
+  schema: BYTES,
+  mode: 0o600,
+});
+/**
  * A queue SHARD: the FINAL messages (`read`, `cancelled`, `failed`) of one rotated-away stretch of a ferret's queue,
  * sealed and never written again. `queue-shards/<ferret>~<through>.json`, `through` the position the rotation reached
  * (the next live segment's `base`), zero-padded to twelve digits so names sort. A shard is written BEFORE the live file
@@ -47,7 +70,7 @@ export const QUEUE_SHARD_STATE = defineState({
 export const QueueCarrySchema = z.strictObject({
   format: z.literal(1),
   base: z.number().int().positive(),
-  messages: z.array(SegmentMessageSchema),
+  messages: z.array(SegmentMessageSchema.extend({ blob: QueueBlobRefSchema.optional() })),
 });
 export type QueueCarry = z.infer<typeof QueueCarrySchema>;
 export const QUEUE_CARRY_STATE = defineState({
@@ -219,6 +242,7 @@ export const CONVERSATION_STATE = [
   QUEUE_STATE,
   QUEUE_SHARD_STATE,
   QUEUE_CARRY_STATE,
+  QUEUE_BLOB_STATE,
   SENDS_STATE,
   INBOX_STATE,
   OUTBOX_STATE,
