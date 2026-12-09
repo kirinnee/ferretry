@@ -1,4 +1,10 @@
-import type { StatePort } from '@ferretry/kernel/contract';
+import {
+  MAX_STATE_RANGE_BYTES,
+  type StateAppended,
+  type StateLine,
+  type StatePort,
+  type StateVersion,
+} from '@ferretry/kernel/contract';
 import { FerretHistoryFiles } from '../../../contract/index.ts';
 import type { SessionId } from '../../lib/session-id.ts';
 import type { SessionEvent } from '../../lib/storage-types.ts';
@@ -11,15 +17,57 @@ import {
 import type { JournalRead } from './session-storage-shapes.ts';
 import { fileOf } from './session-storage-support.ts';
 
+/** The most bytes one read of a journal asks for: a page. No read, and no parse, of a journal is ever larger (but for one line). */
+export const JOURNAL_PAGE_BYTES = 64 * 1024;
+
+/** One page of a journal: the whole lines of one window, where the next page begins, and the file as the page saw it. */
+interface JournalPage {
+  readonly lines: readonly StateLine<unknown>[];
+  readonly next: number;
+  readonly end: boolean;
+  readonly version: StateVersion;
+}
+
 /**
- * A session's journal read once, each record folded into the scan as the state port hands it out: a journal of any
- * size costs its pointers, never its lines. A read that fails part way ends with a damaged line, as it always did.
+ * The journal from byte `from` on, a page at a time (one range read each, `pageBytes` long), so a journal of any size is
+ * never held or parsed in one piece. A window that held no whole line (one line longer than the page) is read again
+ * wider, up to the port's cap; a line that does not fit even then ends the read with a thrown fault, like an io one.
+ * Nothing is yielded for a journal that does not exist.
+ */
+export async function* journalPages(
+  state: StatePort,
+  id: SessionId,
+  from = 0,
+  pageBytes = JOURNAL_PAGE_BYTES,
+): AsyncGenerator<JournalPage, void, undefined> {
+  let cursor = from;
+  let length = pageBytes;
+  for (;;) {
+    const range = await state.range(FerretHistoryFiles, { offset: cursor, length, name: id });
+    if (range === undefined) return;
+    if (range.next === cursor && !range.end) {
+      if (length >= MAX_STATE_RANGE_BYTES) throw new Error(`a journal line at byte ${cursor} is larger than a read`);
+      length = Math.min(length * 2, MAX_STATE_RANGE_BYTES);
+      continue;
+    }
+    yield range;
+    if (range.end) return;
+    cursor = range.next;
+    length = pageBytes;
+  }
+}
+
+/**
+ * A session's journal read once, a page at a time, each record folded into the scan as its page arrives: a journal of
+ * any size costs its pointers and one page, never its lines. A read that fails part way ends with a damaged line, as
+ * it always did.
  */
 export async function readJournalScan(state: StatePort, id: SessionId): Promise<JournalRead> {
   const scanner = new JournalScanner({ file: fileOf(FerretHistoryFiles, id), sessionId: id });
   let complete = true;
   try {
-    for await (const value of state.lines(FerretHistoryFiles, id)) scanner.push({ value });
+    for await (const page of journalPages(state, id))
+      for (const line of page.lines) scanner.push({ value: line.value, offset: line.offset, length: line.length });
   } catch (error) {
     scanner.push({
       damaged: `event record could not be read: ${error instanceof Error ? error.message : String(error)}`,
@@ -30,54 +78,45 @@ export async function readJournalScan(state: StatePort, id: SessionId): Promise<
 }
 
 /**
- * The journal lines at the given positions, holding only those: the journal itself is never held. A position the read
- * never reached (the journal is shorter, or the read failed first) is absent from the answer.
+ * The journal lines the pointers name, by the byte offset of each: exactly the pointed bytes are read (pointers close
+ * together share a read, which never spans more than a page), and a journal of any size costs only what is asked for. The
+ * answer holds a line under its offset only if one begins there; the caller proves each against its pointer, so a
+ * pointer that is wrong is simply absent or refused, never believed. A read that fails leaves its lines absent.
  *
- * With `total` (the lines the journal holds, as the index knows them) the lines are taken from a bounded read of the
- * journal's end, which grows until it reaches the lowest position asked for: a recent position costs the span, never
- * the journal. A `total` that is wrong puts a different line at a position, which the caller's proof of each line
- * against its index pointer refuses; without one, or when the span limit is reached first, the journal is read from
- * its start as it always was.
+ * `indexedVersion` is the file version the pointers were indexed against, when known: a read that finds the file at any
+ * other version answers nothing at all (every line absent), so the caller re-indexes rather than trust stale offsets.
  */
 export async function journalLinesAt(
   state: StatePort,
   id: SessionId,
-  positions: ReadonlySet<number>,
-  total?: number,
+  pointers: readonly { readonly byteOffset: number; readonly byteLength: number }[],
+  indexedVersion?: string,
 ): Promise<Map<number, unknown>> {
   const found = new Map<number, unknown>();
-  if (positions.size === 0) return found;
-  if (total !== undefined) {
-    const wanted = [...positions].filter(position => position < total);
-    if (wanted.length === 0) return found;
-    const lowest = Math.min(...wanted);
-    // Only for lines near the end: an early position is cheaper from the start, where the scan stops at it.
-    const nearEnd = total - lowest <= NEAR_END_LINES;
-    try {
-      for (let span = END_WINDOW_BYTES; nearEnd && span <= END_WINDOW_LIMIT_BYTES; span *= 4) {
-        const read = await state.tail(FerretHistoryFiles, { maxBytes: span, name: id });
-        const first = total - read.records.length;
-        if (first > lowest) continue;
-        for (const position of wanted) {
-          const record = read.records[position - first];
-          if (record !== undefined) found.set(position, record);
-        }
-        return found;
-      }
-    } catch {
-      // The end could not be read: the scan below answers, or fails the way it always did.
-    }
-  }
-  const last = Math.max(...positions);
-  let position = 0;
+  const wanted = new Set(pointers.map(pointer => pointer.byteOffset));
+  const ordered = [...new Map(pointers.map(pointer => [pointer.byteOffset, pointer])).values()].sort(
+    (left, right) => left.byteOffset - right.byteOffset,
+  );
   try {
-    for await (const value of state.lines(FerretHistoryFiles, id)) {
-      if (positions.has(position)) found.set(position, value);
-      position += 1;
-      if (position > last) break;
+    for (let at = 0; at < ordered.length; ) {
+      const first = ordered[at] as (typeof ordered)[number];
+      let end = first.byteOffset + first.byteLength + 1;
+      for (at += 1; at < ordered.length; at += 1) {
+        const next = ordered[at] as (typeof ordered)[number];
+        const reach = next.byteOffset + next.byteLength + 1;
+        if (reach - first.byteOffset > JOURNAL_PAGE_BYTES) break;
+        end = Math.max(end, reach);
+      }
+      const range = await state.range(FerretHistoryFiles, {
+        offset: first.byteOffset,
+        length: Math.min(end - first.byteOffset, MAX_STATE_RANGE_BYTES),
+        name: id,
+      });
+      if (indexedVersion !== undefined && range?.version.etag !== indexedVersion) return new Map();
+      for (const line of range?.lines ?? []) if (wanted.has(line.offset)) found.set(line.offset, line.value);
     }
   } catch {
-    // What was read before the fault stands; the positions past it are absent, so the caller refuses them.
+    // What was read before the fault stands; the lines past it are absent, so the caller refuses them.
   }
   return found;
 }
@@ -85,9 +124,6 @@ export async function journalLinesAt(
 /** The span the end of a journal is first read through, and the most it ever widens to before the caller reads in full. */
 const END_WINDOW_BYTES = 32 * 1024;
 const END_WINDOW_LIMIT_BYTES = 4 * 1024 * 1024;
-
-/** How many lines from the end a position may be and still be read from the journal's last bytes. */
-const NEAR_END_LINES = 1024;
 
 /** What the end of a journal says: the highest sequence in the span and how many whole records the span held. */
 interface JournalEndRead {
@@ -184,14 +220,14 @@ export class JournalEnds {
     id: SessionId,
     written: {
       readonly before: number;
-      /** The record appended: its bytes are its JSON and a newline (at least). */
-      readonly entry: unknown;
+      /** Where the record landed: its bytes, and the newline that ends it, are in the file. */
+      readonly placed: StateAppended;
       readonly lines: number | undefined;
       readonly lastSequence: number;
     },
   ): Promise<void> {
     const version = await this.state.version(FerretHistoryFiles, id).catch(() => undefined);
-    if (version === undefined || version.size < written.before + JSON.stringify(written.entry).length + 1) {
+    if (version === undefined || version.size < written.placed.offset + written.placed.length + 1) {
       this.#kept.delete(id);
       return;
     }
@@ -234,10 +270,10 @@ export class JournalEnds {
     }
     const event = createSessionEvent(id, last, time, type, data);
     const entry = encodeSessionEvent(event);
-    await this.state.append(FerretHistoryFiles, entry, id);
+    const placed = await this.state.append(FerretHistoryFiles, entry, id);
     if (kept !== undefined) {
       const lines = kept.lines === undefined ? undefined : kept.lines + 1;
-      await this.wrote(id, { before: kept.size, entry, lines, lastSequence: event.sequence });
+      await this.wrote(id, { before: kept.size, placed, lines, lastSequence: event.sequence });
     }
     return event;
   }

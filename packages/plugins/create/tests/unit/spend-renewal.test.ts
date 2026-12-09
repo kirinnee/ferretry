@@ -560,7 +560,7 @@ test.each(['raise', 'receipt'] as const)(
       ...state,
       append: async (store, record) => {
         if (++writes === 2 && crash === 'receipt') throw new Error('lost raise receipt');
-        await state.append(store, record);
+        return await state.append(store, record);
       },
     });
     expect(

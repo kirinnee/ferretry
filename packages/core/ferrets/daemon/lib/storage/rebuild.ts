@@ -24,9 +24,11 @@ export interface DocumentSource {
 
 interface JournalSource {
   readonly file: string;
-  readonly scan: Pick<JournalScan, 'pointers' | 'problems' | 'scannedTo' | 'lastSequence'> & {
-    /** One-based source line at `scannedTo`, retained for suffix-only reconciliation. */
+  readonly scan: Pick<JournalScan, 'pointers' | 'problems' | 'lastSequence'> & {
+    /** One-based source line after the last one read, retained for suffix-only reconciliation. */
     readonly lineAtOffset: number;
+    /** The byte just past the last line read, when known: see {@link IndexedSession.journalEnd}. */
+    readonly end?: number;
   };
   readonly fingerprint: JournalFingerprint;
   /** The journal file's version etag when it was read whole and undamaged: see {@link IndexedSession.journalVersion}. */
@@ -105,6 +107,7 @@ export function planIndexRebuild(sources: readonly SessionSource[]): RebuildPlan
       journalLine: scan?.lineAtOffset ?? 1,
       journal: source.journal?.fingerprint ?? null,
       journalVersion: source.journal?.version,
+      journalEnd: scan?.end,
     });
   }
 

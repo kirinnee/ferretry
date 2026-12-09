@@ -31,6 +31,8 @@ interface JsonlRecord {
   /** 1-based line number. */
   readonly line: number;
   readonly byteOffset: number;
+  /** The line's bytes, its newline not counted. */
+  readonly byteLength: number;
   readonly value: unknown;
 }
 
@@ -146,7 +148,7 @@ export class JsonlScanner {
     }
     if (text.trim().length === 0) return;
     try {
-      this.#sink.record({ line, byteOffset, value: JSON.parse(text) });
+      this.#sink.record({ line, byteOffset, byteLength: total, value: JSON.parse(text) });
     } catch {
       if (terminated) this.#sink.problem({ line, byteOffset, message: 'record is not valid JSON' });
       else this.#sink.tornTail();
@@ -171,4 +173,29 @@ export function scanJsonl(bytes: Uint8Array, options: JsonlScanOptions = {}): Js
   scanner.push(bytes);
   scanner.end();
   return { records, problems, tornTail };
+}
+
+/** What one window of a JSONL file held: see {@link scanJsonlWindow}. */
+export interface JsonlWindow {
+  /** Each record with its offset in the FILE (not in the window). */
+  readonly records: readonly JsonlRecord[];
+  readonly problems: number;
+  /** The file offset just past the last whole line the window held (a torn last line is not one). */
+  readonly next: number;
+}
+
+/**
+ * The whole lines of `bytes`, which are the file's bytes from `from` on. `atEnd`: they reach the end of the file, so
+ * the last line needs no newline to be whole (a torn one is told apart from a record, as in {@link scanJsonl}); else the
+ * line the window cut is left for the next window.
+ */
+export function scanJsonlWindow(bytes: Uint8Array, from: number, atEnd: boolean): JsonlWindow {
+  const cut = atEnd ? bytes.byteLength : bytes.lastIndexOf(0x0a) + 1;
+  const scan = scanJsonl(bytes.subarray(0, cut));
+  const tornFrom = scan.tornTail ? bytes.subarray(0, cut).lastIndexOf(0x0a) + 1 : cut;
+  return {
+    records: scan.records.map(record => ({ ...record, byteOffset: record.byteOffset + from })),
+    problems: scan.problems.length,
+    next: from + tornFrom,
+  };
 }

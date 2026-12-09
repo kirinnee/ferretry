@@ -2,9 +2,10 @@
  * A JOURNAL IS FOLDED INTO ITS SCAN ONE RECORD AT A TIME (c58 L26, the idle daemon's boot peak).
  *
  * `readJournal` used to collect every record of a journal into a list, wrap each line again, and only then scan it, so one
- * 200,000-event journal sat in memory several times over during the deep consistency pass. The kernel's `state.lines`
- * is a stream now, and `readJournal` folds each record into the scan as it comes: what is held is the pointers, never
- * the lines. The state port is wrapped to see how far each read goes.
+ * 200,000-event journal sat in memory several times over during the deep consistency pass. The kernel's `state.range`
+ * hands a journal out a page at a time, and `readJournal` folds each record into the scan as its page comes: what is
+ * held is the pointers, never the lines. The state port is wrapped to see how far each read goes (a read of the journal
+ * is the run of range calls that begins at its first byte).
  */
 import { describe, it } from 'bun:test';
 import type { StatePort } from '@ferretry/kernel/contract';
@@ -30,23 +31,33 @@ const probe = (storage: DaemonStorage): JournalProbe => storage as unknown as Jo
 
 /** How many records each journal read took from the state port, and an optional fault after that many. */
 function watching(reads: number[], failAfter?: number) {
-  return (port: StatePort): StatePort => ({
-    ...port,
-    lines: (file, name) => {
-      if (file !== FerretHistoryFiles) return port.lines(file, name);
-      const inner = port.lines(file, name);
-      return (async function* () {
-        let taken = 0;
-        reads.push(0);
-        for await (const record of inner) {
-          if (failAfter !== undefined && taken === failAfter) throw new Error('disk fell over');
-          taken += 1;
-          reads[reads.length - 1] = taken;
-          yield record;
+  return (port: StatePort): StatePort => {
+    let taken = 0;
+    let failed = false;
+    return {
+      ...port,
+      range: async (file, options) => {
+        if (file !== FerretHistoryFiles) return await port.range(file, options);
+        if (options.offset === 0) {
+          reads.push(0);
+          taken = 0;
+          failed = false;
         }
-      })();
-    },
-  });
+        if (failed) throw new Error('disk fell over');
+        const read = await port.range(file, options);
+        if (read === undefined) return read;
+        let page = read;
+        if (failAfter !== undefined && taken + read.lines.length > failAfter) {
+          const lines = read.lines.slice(0, failAfter - taken);
+          page = { ...read, lines, next: read.lines[lines.length]?.offset ?? read.next, end: false };
+          failed = true;
+        }
+        taken += page.lines.length;
+        reads[reads.length - 1] = taken;
+        return page;
+      },
+    };
+  };
 }
 
 /** One session with a large journal, written straight to the state folder (a storage append per event would be slow). */
