@@ -21,6 +21,7 @@ import {
 } from '@ferretry/core-asks/contract';
 import {
   ArchiveKeeps,
+  FerretChanged,
   FerretStarted,
   FerretsPort,
   LaunchParts,
@@ -45,7 +46,6 @@ import {
   CardMoved,
   CardMoving,
   cap,
-  FocusFileSchema,
   formerPath,
   GithubFileSchema,
   LANES_CHANGED_AUDIT,
@@ -64,8 +64,6 @@ const BOARDS = defineState({
   schema: BoardFileSchema,
 });
 const SWEEP = defineState({ name: 'sweep', path: 'sweep.json', store: 'json', format: 1, schema: SweepFileSchema });
-/** Which task each ferret works on, its delegation anchor and its standing skip (Ferrets keeps none of it). */
-const FOCUS = defineState({ name: 'focus', path: 'focus.json', store: 'json', format: 1, schema: FocusFileSchema });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
 
 const BOARD_CONFIG = defineConfig({
@@ -770,7 +768,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, FOCUS, GITHUB],
+    state: [CARDS, BOARDS, SWEEP, GITHUB],
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
@@ -786,6 +784,8 @@ export default definePlugin({
       // The turn-end checks (D2 #12) and a started ferret's task (Ferrets' additive `ferret.started`).
       { hook: TurnEnded },
       { hook: FerretStarted },
+      // A ferret was archived: its steps leave the board with it (`change: 'archived'`; Ferrets emits it from CORE-21 on).
+      { hook: FerretChanged },
       // Board's tasks are work Conversation's search finds (`search.sources`).
       { hook: SearchSources },
       // The `&` menu of a ferret's composer: its tasks (reference.catalog, lead ruling 2026-11-07). Asked only when Conversation is on.
