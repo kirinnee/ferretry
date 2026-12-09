@@ -1046,4 +1046,36 @@ describe('tmux pane delivery — the development-channels confirm at launch (ans
     should(answer).equal('absent');
     should(keys(server)).deepEqual([]);
   });
+
+  it('should reject, pressing nothing, when the pane exited before any prompt', async () => {
+    // Arrange
+    const gone = new FakeTmuxServer();
+    gone.alive = false;
+    const died = new FakeTmuxServer();
+    died.dead = true;
+
+    // Act / Assert
+    for (const server of [gone, died]) {
+      const failed = await delivery(server)
+        .subject.answerDevChannels(SESSION)
+        .catch((error: unknown) => error);
+      should(failed).be.instanceof(PaneNotReadyError).and.match({ why: 'exited' });
+      should(keys(server)).deepEqual([]);
+    }
+  });
+
+  it('should wait out a pane that is still booting and give up with nothing pressed', async () => {
+    // Arrange — never a prompt, never a dialog: the watch uses its whole readiness budget.
+    const wedged = new FakeTmuxServer();
+    wedged.bootCaptures = Number.MAX_SAFE_INTEGER;
+    const waited = delivery(wedged, { readinessAttempts: 2 });
+
+    // Act
+    const answer = await waited.subject.answerDevChannels(SESSION);
+
+    // Assert
+    should(answer).equal('absent');
+    should(waited.slept).deepEqual([100, 200]);
+    should(keys(wedged)).deepEqual([]);
+  });
 });
