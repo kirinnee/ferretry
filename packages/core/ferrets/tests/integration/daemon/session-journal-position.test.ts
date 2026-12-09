@@ -94,6 +94,15 @@ async function grown(count: number, tornTail = false) {
   return { ...made, storage: await made.open() };
 }
 
+/** Every sequence the journal file holds, in order. */
+async function sequencesOf(fs: hostState.MemoryHostFs): Promise<number[]> {
+  const text = (await fs.readText(journalPath)) ?? '';
+  return text
+    .split('\n')
+    .filter(entry => entry !== '')
+    .map(entry => (JSON.parse(entry) as { sequence: number }).sequence);
+}
+
 describe('session journal — append and read by position', () => {
   it('should append to a 100k-line journal reading at most 64 KiB, and keep the sequences gap-free', async () => {
     // Arrange
@@ -139,6 +148,35 @@ describe('session journal — append and read by position', () => {
       .filter(entry => entry !== '')
       .map(entry => (JSON.parse(entry) as { sequence: number }).sequence);
     should(sequences).deepEqual(Array.from({ length: 2_001 }, (_, at) => at + 1));
+  });
+
+  it('should number the next event after the journal when the index row is one line behind (crash before the row)', async () => {
+    // Arrange: 500 lines indexed, then a 501st reached the journal but not the row
+    const { fs, open } = await grown(500);
+    fs.seed(journalPath, `${Array.from({ length: 501 }, (_, at) => line(at + 1)).join('\n')}\n`);
+    const restarted = await open();
+
+    // Act
+    const event = await restarted.append(id, 'tick', { n: 502 });
+
+    // Assert
+    should(event?.sequence).equal(502);
+    should(await sequencesOf(fs)).deepEqual(Array.from({ length: 502 }, (_, at) => at + 1));
+  });
+
+  it('should number the next event after a line an outside writer appended between two appends', async () => {
+    // Arrange
+    const { storage, fs } = await grown(500);
+    const before = await storage.append(id, 'tick', { n: 501 });
+    const text = (await fs.readText(journalPath)) ?? '';
+    fs.seed(journalPath, `${text}${line(502)}\n`);
+
+    // Act
+    const after = await storage.append(id, 'tick', { n: 503 });
+
+    // Assert
+    should([before?.sequence, after?.sequence]).deepEqual([501, 503]);
+    should(await sequencesOf(fs)).deepEqual(Array.from({ length: 503 }, (_, at) => at + 1));
   });
 
   it('should read the lines near the end of a 100k-line journal reading at most 64 KiB', async () => {

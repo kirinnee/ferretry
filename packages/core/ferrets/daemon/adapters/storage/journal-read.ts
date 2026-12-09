@@ -144,6 +144,7 @@ export class JournalEnds {
     const kept = this.#kept.get(id);
     if (kept === undefined) return undefined;
     const version = await this.state.version(FerretHistoryFiles, id).catch(() => undefined);
+    // `settled` is not required: every writer only appends (the size always moves) and all run in one serial lane per journal; a compaction writer would have to require it.
     if (version?.etag === kept.etag) return kept;
     this.#kept.delete(id);
     return undefined;
