@@ -27,7 +27,7 @@ export const ASK_ROW_MAX_BYTES = 512;
 export const AskScopeSchema = z
   .string()
   .regex(
-    /^(machine|machine-own|me|ferret:[^\s:]{1,128}|task:F[1-9][0-9]*|loop:L[1-9][0-9]*)$/u,
+    /^(machine|machine-own|me|ferret:[^\s:]{1,128}|task:[BFIC][1-9][0-9]{0,8}|loop:L[1-9][0-9]*)$/u,
     'in is machine, machine-own, me, ferret:<id>, task:<ref> or loop:<ref>',
   );
 export type AskScope = z.infer<typeof AskScopeSchema>;
@@ -103,6 +103,11 @@ export const AskFullSchema = AskRowSchema.extend({
   snoozedUntil: z.string().optional(),
   closedAt: z.string().optional(),
   answer: z.unknown().optional(),
+  /**
+   * Who answered it (an answered ask): `host`, `device:<holder>`, or the lead's ferret id. A reader that acts only on the
+   * OWNER's answer (the board's opt-in) tests `isOwner(answeredBy)`; a lead's answer over its sub-ferret is not the owner's.
+   */
+  answeredBy: z.string().min(1).max(256).optional(),
   version: z.number().int().positive(),
   raiseKey: z.string().optional(),
 });

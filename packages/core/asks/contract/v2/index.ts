@@ -12,9 +12,14 @@ export * from './page.ts';
 export * from './receipts.ts';
 export * from './sources.ts';
 
-// Non-API v1 definitions the Agenda plugin still needs (the v1 barrel goes in A1). Re-exported from the files OUTSIDE the
-// barrel, never copied. (C6)
-export { ASK_REFERENCE_SIGIL } from '../snapshot/ask-reference.ts';
+// Non-API definitions the consumers still read (the v1 barrel goes in A1). Re-exported from the files OUTSIDE the barrel, never copied.
+export {
+  ASK_REFERENCE_SIGIL,
+  ASK_REFERENCE_SIGIL_CLASS,
+  askReference,
+  stripAskReferenceSigil,
+} from '../snapshot/ask-reference.ts';
+export { type AgendaBoardContext, AgendaContext } from '../context.ts';
 export { ownerAsks } from '../owner-asks.ts';
 export { parseAgendaMessage } from '../snapshot/agenda-message.ts';
 export {
@@ -36,6 +41,9 @@ export {
 export { AGENDA_PUSH_TITLE_LENGTH, AgendaIdSchema, MAX_AGENDA_SUBJECT_LENGTH } from '../snapshot/agenda.ts';
 export { clipAtWord } from '../snapshot/agenda-task.ts';
 export { INPUT_LIST_SUBJECT, INPUT_LIST_WHY, listedItem, listedBoard } from '../snapshot/agenda-list.ts';
+
+// G1 DEBT: the v4 per-ferret agenda snapshot, under the names the board app and Agenda read it by. It is v1 data (not v2), so
+// it is not moved into v2: G1 deletes these lines with the snapshot. Kept on their own lines so another PR's edit above merges cleanly.
 export {
   AgendaItemSchema as AskItemSchema,
   AgendaListSnapshotSchema as AskListSnapshotSchema,

@@ -52,7 +52,7 @@ export class MachineAgendaView {
     );
     const openRows = open.rows.slice(0, MAX_DETAILED);
     const closedRows = closed.rows.slice(0, MAX_RESOLVED);
-    const truncated = open.truncated || closed.truncated || open.rows.length > MAX_DETAILED;
+    const truncated = open.truncated || open.rows.length > MAX_DETAILED; // OPEN items missing; the closed list is a fixed small page (50)
     const items = (await showAll(this.asks, openRows)).map(([row, full]) => wireItem(row, full));
     const resolved = (await showAll(this.asks, closedRows)).map(([row, full]) => wireResolved(row, full));
     return {

@@ -1,4 +1,4 @@
-import type { AgendaBoardContext } from '@ferretry/core-asks/contract';
+import type { AgendaBoardContext } from '@ferretry/core-asks/contract/v2';
 import { laneForTrigger as defaultLaneForTrigger } from '../../contract/lanes.ts';
 import type { TaskRef } from '../../contract/refs.ts';
 import type { TaskResponse } from '../../contract/wire.ts';

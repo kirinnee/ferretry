@@ -164,10 +164,13 @@ const world = (over: { enabled?: boolean; running?: boolean; failSend?: string |
     records: async ferret => files.get(ferret) ?? {},
     reserve: async (ferret, taken, live) => {
       reserved.push(Object.keys(taken));
-      files.set(ferret, {
+      const next = {
         ...Object.fromEntries(Object.entries(files.get(ferret) ?? {}).filter(([id]) => live.includes(id))),
         ...taken,
-      });
+      };
+      // The way the state adapter behaves: a ferret left with no records is removed.
+      if (Object.keys(next).length === 0) files.delete(ferret);
+      else files.set(ferret, next);
     },
     release: async (ferret, sendId, prior) => {
       const next = { ...(files.get(ferret) ?? {}) };
@@ -385,6 +388,23 @@ describe('the silence nudge sweep', () => {
     clock.value = at(331);
     expect(await nudger().sweep()).toBe(1);
     expect(sent).toHaveLength(1);
+  });
+
+  test('N1: under a truncated read a later rest still starts fresh (its record is dropped once it stops resting)', async () => {
+    const { clock, nudger, sent, rows, files, state } = world();
+    state.truncated = true;
+    clock.value = at(31);
+    await nudger().sweep();
+    expect(sent).toHaveLength(1);
+    rows.splice(0, rows.length, ...board(resting('A1', { waiting: 'owner' }), resting('A2', { waiting: 'owner' })));
+    clock.value = at(60);
+    await nudger().sweep();
+    expect(files.has(FERRET)).toBe(false);
+    rows.splice(0, rows.length, ...board(resting('A1'), resting('A2')));
+    clock.value = at(300);
+    expect(await nudger().sweep()).toBe(0);
+    clock.value = at(331);
+    expect(await nudger().sweep()).toBe(1);
   });
 
   test('M4: a truncated read prunes nobody’s counters but a removed ferret’s', async () => {

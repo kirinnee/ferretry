@@ -262,9 +262,13 @@ export class AgendaRestNudger {
     const seen = Object.fromEntries(
       unseen.map(item => [item.id, { since: seenAt, nudges: 0, at: seenAt, sendId: SEEN_SEND_ID }]),
     );
-    // A truncated read left older asks unread: their records are not "gone", so they stay live.
-    const live = truncated ? [...items.map(item => item.id), ...Object.keys(held)] : items.map(item => item.id);
-    if (unseen.length > 0) await this.ports.reserve(ferret, seen, live);
+    // Live = what rests on its ferret in view. A truncated read left older asks unread: their records are not "gone", so they stay;
+    // but an item IN VIEW that is not resting any more (the owner replied again later) loses its record even then, so its next rest starts fresh.
+    const inView = new Set(items.map(item => item.id as string));
+    const restingInView = items.filter(item => item.waiting === 'ferret').map(item => item.id as string);
+    const live = truncated ? [...restingInView, ...Object.keys(held).filter(id => !inView.has(id))] : restingInView;
+    const stale = Object.keys(held).some(id => inView.has(id) && !restingInView.includes(id));
+    if (unseen.length > 0 || stale) await this.ports.reserve(ferret, seen, live);
     const records = { ...held, ...seen };
     const due = restNudgesDue(items, records, Date.parse(this.ports.now()));
     const [first] = due;

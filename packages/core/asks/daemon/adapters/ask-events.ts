@@ -10,6 +10,8 @@ export class AskEvents implements AgendaChangeObserver {
   constructor(
     private readonly events: EventsPort,
     private readonly announce?: (note: V2Announcement) => void,
+    /** `changed`: TRAIN-ONLY, the bridge's `AsksChangedV2` for every change this fires `asks.changed` for. */
+    private readonly changedV2?: (change: { readonly ferret: string; readonly item: string }) => void,
   ) {}
 
   async changed(ferret: string, change: AgendaBoardChange): Promise<void> {
@@ -35,6 +37,7 @@ export class AskEvents implements AgendaChangeObserver {
         this.announce?.({ ferret, item: item.id, answerId: answer.id, entry: answer.entry });
       }
     }
+    this.changedV2?.({ ferret, item: item.id });
     this.events.publish(AsksChanged, {
       ferret,
       askId: item.id as AskId,

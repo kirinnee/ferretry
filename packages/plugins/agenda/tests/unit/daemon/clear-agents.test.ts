@@ -85,6 +85,23 @@ describe('AgendaAgentClearer', () => {
     expect(await openOn(world, 'a')).toHaveLength(3);
   });
 
+  it('M2: a ferret’s OWN ask that names a task is its backlog: a clear dismisses it', async () => {
+    const world = build();
+    world.ferrets.push('a');
+    await world.store.view('a').raise(
+      {
+        kind: 'task',
+        title: 'Mine',
+        why: 'about a task',
+        about: { kind: 'task', ref: 'F1' },
+        from: 'a',
+        raisedBy: 'agent',
+      },
+      { requestId: 'raise:own' as never, raiseKey: 'test:own' },
+    );
+    expect(await world.clearer.clear()).toEqual({ cleared: 1, ferrets: 1 });
+  });
+
   it('dismisses every open ask of the agent ferrets as the owner, and counts what actually went', async () => {
     const world = build({ unreadable: ['broken'], refuse: ['A2'] });
     await seed(world);
