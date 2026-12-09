@@ -11,9 +11,11 @@ import { asksV2Conformance, StubAsksV2Store } from '../../contract/testing/v2.ts
 
 asksV2Conformance('StubAsksV2', () => {
   const store = new StubAsksV2Store();
+  store.leads.set('ferret-own', 'lead-1');
   return {
     view: caller => store.view(caller),
     ferret: 's1',
+    lineage: { lead: 'lead-1', sub: 'ferret-own', stranger: 'stranger-1' },
     published: () => store.answered,
   };
 });

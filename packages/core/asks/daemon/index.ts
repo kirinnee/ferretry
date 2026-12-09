@@ -46,6 +46,7 @@ import { AgendaReplyBatcher, AgendaService } from './lib/agenda/index.ts';
 import { KeyedSerialQueue } from './lib/agenda/serial-queue.ts';
 import { AgendaChangeFanout, AgendaReplyDelivery, AgendaBoardUndelivered } from './lib/agenda/observers.ts';
 import { agendaRoutes } from './lib/routes/agenda.ts';
+import { isAncestorOf } from './lib/sub-ferret/index.ts';
 import { AgendaRepliesFiles, AgendaPendingChangesFiles, AgendaPendingVersionsFiles } from '../manifest.ts';
 import { AsksConfigFile } from '../contract/index.ts';
 import { AgendaWaker, WAKE_SWEEP_MS } from './lib/agenda/waker.ts';
@@ -188,6 +189,7 @@ export default implementDaemon(manifest, {
       asks: withTell,
       agenda,
       tellers: TELLING_PLUGINS,
+      lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
       publish: payload => kernel.events.publish(AskAnsweredV2, payload),
       now,
       nowMs: () => clock.nowMs(),

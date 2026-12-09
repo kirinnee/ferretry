@@ -35,7 +35,7 @@ export class AskNotFoundError extends Error {
   }
 }
 
-/** The caller may not do that: a ferret answering another ferret's ask, a plugin answering at all. */
+/** The caller may not do that: a ferret answering its own or an unrelated ferret's ask, a lead answering a Warden escalation, a plugin answering at all. */
 export class AskForbiddenError extends Error {
   override readonly name = 'AskForbiddenError';
   readonly code = 'forbidden';
@@ -53,9 +53,12 @@ export class AskQueryError extends Error {
  * result, the same id with another payload is {@link AskConflictError}.
  *
  * **Who acts** (M2, in the contract so A1 inherits it): a call acts as `actorOf(caller, meta.by)`. `by` is believed only from a
- * transport plugin ({@link TRANSPORT_PLUGINS}); everyone else is pinned to their own caller id. Only the owner (`host`,
- * `device:<holder>`) answers, snoozes or dismisses; `close`, whatever its reason, is the owner's or the raiser's; an `agent`
- * raise names the caller's own ferret as `from`. A refusal is {@link AskForbiddenError}.
+ * transport plugin ({@link TRANSPORT_PLUGINS}); everyone else is pinned to their own caller id. The owner (`host`,
+ * `device:<holder>`) answers, snoozes or dismisses, and so does a LEAD over its own sub-ferret's ask (lineage from the
+ * Ferrets port, {@link AskLineage}; the rule of today's `overSubFerret`); a Warden escalation (raiser
+ * {@link WARDEN_RAISER}) stays the owner's alone, and a ferret never answers its own or an unrelated ferret's ask.
+ * `close`, whatever its reason, is the owner's or the raiser's (a lead may also close `dismissed`); owner actions are the
+ * owner's through a transport; an `agent` raise names the caller's own ferret as `from`. A refusal is {@link AskForbiddenError}.
  *
  * Reads are never "everything": {@link AsksApiV2.find} is one page of summary rows (≤ 200, ≤ 512 B each), {@link AsksApiV2.show}
  * is one ask, and tabs, messages and versions are child pages.
@@ -92,11 +95,11 @@ export interface AsksApiV2 {
    * Vault's and Accounts' views have this; every other caller's view has no `tell`. The text is the caller's and never a secret.
    */
   tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
-  /** The owner's (or an answering ferret's) answer, applied once by `requestId`; the raiser's `apply` runs first. */
+  /** The owner's (or a lead's, over its sub-ferret's ask) answer, applied once by `requestId`; the raiser's `apply` runs first. */
   answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
-  /** Closes without an answer (`dismissed` is the owner's own clear). Owner or raiser only. A closed ask closes again as a no-op. */
+  /** Closes without an answer (`dismissed` is the owner's own clear, or a lead's over its sub-ferret). Owner or raiser only. A closed ask closes again as a no-op. */
   close(ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void>;
-  /** Snooze until a future instant; `until: null` brings it back. */
+  /** Snooze until a future instant; `until: null` brings it back. The owner's, or a lead's over its sub-ferret's ask. */
   snooze(ref: AskRef, input: SnoozeInput, meta: RequestMeta): Promise<void>;
   /** One page of summary rows. `key` finds the ask a raise key made. */
   find(query: AskFindQuery): Promise<Page<AskRow>>;

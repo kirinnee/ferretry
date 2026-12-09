@@ -16,9 +16,51 @@ export const actorOf = (caller: string, by: string | undefined): string =>
 /** The owner's acts: the host's admin token, or a paired device. */
 export const isOwner = (by: string): boolean => by === 'host' || by.startsWith('device:');
 
-/** Only the owner answers, snoozes or takes the owner's own clear. */
+/** Only the owner speaks for the owner: an owner action (the machine agenda's verbs) is never a lead's. */
 export function requireOwner(by: string, what: string): void {
   if (!isOwner(by)) throw new AskForbiddenError(`${what} is the owner's; "${by}" may not`);
+}
+
+/** The raiser id the Warden raises under; an ask it raised stays the owner's to answer (N2). */
+export const WARDEN_RAISER = 'warden';
+
+/**
+ * Who started whom, as Ferrets knows it: a port the implementation is handed (the bridge's deps, A1's constructor),
+ * never a payload claim. `isLeadOf(lead, ferret)` is true when `lead` started `ferret`, directly or through a chain of
+ * leads. A ferret is never its own lead, and a chain that cannot be read is "no" (this widens authority).
+ */
+export interface AskLineage {
+  isLeadOf(lead: string, ferret: string): Promise<boolean>;
+}
+
+/** What an answer, snooze or dismissal is aimed at: the board the ask is on, and whether only the owner may act on it. */
+export interface AskTarget {
+  /** The ferret whose board holds the ask; `undefined` for an ask on the machine agenda (no ferret leads that). */
+  readonly ferret: string | undefined;
+  /** A Warden escalation: the owner's alone, whatever the lineage. */
+  readonly ownerOnly: boolean;
+}
+
+/** Whether `by` is the owner, or a lead over the ferret whose ask this is (never over a Warden escalation). */
+export async function isOwnerOrLead(by: string, target: AskTarget, lineage: AskLineage): Promise<boolean> {
+  if (isOwner(by)) return true;
+  if (target.ownerOnly || target.ferret === undefined) return false;
+  return await lineage.isLeadOf(by, target.ferret);
+}
+
+/**
+ * Answer, snooze or dismiss (N2): the OWNER, or a LEAD over its own sub-ferret's ask (the lineage rule of today's
+ * `overSubFerret`). A Warden escalation is the owner's alone; a ferret never answers its own ask, nor an unrelated
+ * ferret's, and a plugin never answers at all (it is no ferret, so no lineage reaches it).
+ */
+export async function requireOwnerOrLead(
+  by: string,
+  target: AskTarget,
+  lineage: AskLineage,
+  what: string,
+): Promise<void> {
+  if (!(await isOwnerOrLead(by, target, lineage)))
+    throw new AskForbiddenError(`${what} is the owner's, or its lead's over a sub-ferret; "${by}" may not`);
 }
 
 /** An agent raise is the ferret's own: `from` must be the caller's ferret, so an agent writes only its own asks. */

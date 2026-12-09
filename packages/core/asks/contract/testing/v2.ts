@@ -36,6 +36,7 @@ import {
   fitRow,
   InMemoryReceipts,
   isOwner,
+  isOwnerOrLead,
   type NoticeInput,
   type OwnerAction,
   OwnerActionSchema,
@@ -47,6 +48,7 @@ import {
   type RequestMeta,
   RequestMetaSchema,
   requireOwner,
+  requireOwnerOrLead,
   requireOwnerOrRaiser,
   slicePage,
   type SnoozeInput,
@@ -55,6 +57,9 @@ import {
   askRefText,
   FIND_SINCE_WINDOW,
   TRANSPORT_PLUGINS,
+  WARDEN_RAISER,
+  type AskLineage,
+  type AskTarget,
 } from '../v2/index.ts';
 
 const NOW = '2026-12-08T12:00:00.000Z';
@@ -85,6 +90,8 @@ export class StubAsksV2Store {
   readonly sources = new Map<string, AskSourceV2>();
   readonly tellers = new Set<string>(['vault', 'accounts']);
   readonly told = new Set<string>();
+  /** Who started whom: sub-ferret → its lead. */
+  readonly leads = new Map<string, string>();
   seq = 0;
   version = 0;
   clock = 0;
@@ -95,6 +102,9 @@ export class StubAsksV2Store {
     this.clock += 1;
     return new Date(Date.parse(NOW) + this.clock * 1_000).toISOString() as Instant;
   }
+
+  /** Lineage as Ferrets would say it (direct leads only; the stub has no chains). */
+  readonly lineage: AskLineage = { isLeadOf: async (lead, ferret) => this.leads.get(ferret) === lead };
 
   view(caller = 'stub'): AsksApiV2 {
     return new StubAsksV2(this, caller);
@@ -116,6 +126,11 @@ export class StubAsksV2 implements AsksApiV2 {
         store.told.add(sendId);
         return 'queued';
       };
+  }
+
+  /** The ferret whose board holds the ask (its `from`), and whether only the owner answers it (a Warden escalation). */
+  #target(ask: StubAsk): AskTarget {
+    return { ferret: ask.full.from, ownerOnly: ask.raiser === WARDEN_RAISER };
   }
 
   #by(meta: { readonly by?: string | undefined }): string {
@@ -202,7 +217,7 @@ export class StubAsksV2 implements AsksApiV2 {
     verb: string,
     payload: unknown,
     meta: RequestMeta,
-    authorize: (by: string, ask: StubAsk) => void,
+    authorize: (by: string, ask: StubAsk) => void | Promise<void>,
     patch: (ask: StubAsk, by: string) => Promise<Partial<AskFull> | undefined>,
   ): Promise<void> {
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -211,7 +226,7 @@ export class StubAsksV2 implements AsksApiV2 {
     await store.receipts.once(by, requestId, digestOf(verb, [ref, payload]), async () => {
       const ask = store.asks.get(ref);
       if (ask === undefined) throw new AskNotFoundError(ref);
-      authorize(by, ask);
+      await authorize(by, ask);
       const changed = await patch(ask, by);
       if (changed === undefined) return undefined;
       store.version += 1;
@@ -227,7 +242,7 @@ export class StubAsksV2 implements AsksApiV2 {
       'answer',
       answer,
       meta,
-      by => requireOwner(by, 'answering'),
+      (by, ask) => requireOwnerOrLead(by, this.#target(ask), store.lineage, 'answering'),
       async (ask, by) => {
         if (ask.full.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
         if (answer.version !== undefined && answer.version !== ask.full.version)
@@ -262,7 +277,11 @@ export class StubAsksV2 implements AsksApiV2 {
       'close',
       input,
       meta,
-      (by, ask) => requireOwnerOrRaiser(by, ask.raiser),
+      async (by, ask) => {
+        // A lead may also dismiss its sub-ferret's ask; any other reason is the owner's or the raiser's.
+        if (input.reason === 'dismissed' && (await isOwnerOrLead(by, this.#target(ask), store.lineage))) return;
+        requireOwnerOrRaiser(by, ask.raiser);
+      },
       async ask => (ask.full.state === 'open' ? { state: 'dismissed', closedAt: store.at() } : undefined),
     );
   }
@@ -273,7 +292,7 @@ export class StubAsksV2 implements AsksApiV2 {
       'snooze',
       input,
       meta,
-      by => requireOwner(by, 'snoozing'),
+      (by, ask) => requireOwnerOrLead(by, this.#target(ask), this.#store.lineage, 'snoozing'),
       async ask => {
         if (ask.full.state !== 'open') return undefined;
         return input.until === null
@@ -414,6 +433,8 @@ export interface AsksV2Fixture {
   readonly machineInput?: (n: number, extra?: Partial<RaiseInput>) => RaiseInput;
   /** The ferret an agent raise may name as itself (the caller id of its view). Defaults to `s1`. */
   readonly ferret?: string;
+  /** Who started whom: `lead` started `sub` (a ferret with its own board); `stranger` is related to neither. */
+  readonly lineage: { readonly lead: string; readonly sub: string; readonly stranger: string };
   /** The wake-ups published so far. */
   published(): readonly StubAnswered[];
 }
@@ -434,6 +455,7 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
         api: fixture.view('plugin-a'),
         other: fixture.view('plugin-b'),
         agenda: fixture.view('agenda'),
+        lineage: fixture.lineage,
       };
     };
 
@@ -626,6 +648,68 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       expect((await api.show(mine))?.state).toBe('dismissed');
     });
 
+    test('a lead answers, snoozes and dismisses its sub-ferret’s ask; no other ferret does, and nobody answers its own', async () => {
+      const { fixture, api, input, lineage, ferret } = await make();
+      const { lead, sub, stranger } = lineage;
+      const onSub = async (n: number) =>
+        await api.raise(input(n, { kind: 'permission', from: sub }), { requestId: `r${n}` });
+      const answered = await onSub(1);
+      await fixture.view(lead).answer(answered, { effect: 'approve' }, { requestId: 'a1' });
+      expect((await api.show(answered))?.state).toBe('answered');
+      expect((await api.answers({})).rows.map(row => row.by)).toEqual([lead]);
+      const snoozed = await onSub(2);
+      await fixture.view(lead).snooze(snoozed, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 's1' });
+      expect((await api.show(snoozed))?.waiting).toBe('snoozed');
+      const dismissed = await onSub(3);
+      await fixture.view(lead).answer(dismissed, { effect: 'dismiss' }, { requestId: 'd1' });
+      expect((await api.show(dismissed))?.state).toBe('dismissed');
+      const closed = await onSub(4);
+      await fixture.view(lead).close(closed, { reason: 'dismissed' }, { requestId: 'c1' });
+      expect((await api.show(closed))?.state).toBe('dismissed');
+      // Nobody else: an unrelated ferret, the sub-ferret itself, and the lead over ANOTHER ferret's ask (one it did not start).
+      const open = await onSub(5);
+      const elsewhere = await api.raise(input(6, { kind: 'permission', from: ferret }), { requestId: 'r6' });
+      for (const [who, ref] of [
+        [stranger, open],
+        [sub, open],
+        [lead, elsewhere],
+      ] as const) {
+        const view = fixture.view(who);
+        await expect(view.answer(ref, { effect: 'approve' }, { requestId: `x-a-${who}` })).rejects.toBeInstanceOf(
+          AskForbiddenError,
+        );
+        await expect(
+          view.snooze(ref, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: `x-s-${who}` }),
+        ).rejects.toBeInstanceOf(AskForbiddenError);
+        await expect(view.answer(ref, { effect: 'dismiss' }, { requestId: `x-d-${who}` })).rejects.toBeInstanceOf(
+          AskForbiddenError,
+        );
+        await expect(view.close(ref, { reason: 'dismissed' }, { requestId: `x-c-${who}` })).rejects.toBeInstanceOf(
+          AskForbiddenError,
+        );
+        expect((await api.show(ref))?.state).toBe('open');
+      }
+    });
+
+    test('a lead cannot answer, snooze or dismiss a Warden escalation; the owner can', async () => {
+      const { fixture, agenda, input, lineage } = await make();
+      const warden = fixture.view('warden');
+      const ref = await warden.raise(input(1, { kind: 'permission', from: lineage.sub }), { requestId: 'r1' });
+      const lead = fixture.view(lineage.lead);
+      await expect(lead.answer(ref, { effect: 'approve' }, { requestId: 'a1' })).rejects.toBeInstanceOf(
+        AskForbiddenError,
+      );
+      await expect(
+        lead.snooze(ref, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 's1' }),
+      ).rejects.toBeInstanceOf(AskForbiddenError);
+      await expect(lead.answer(ref, { effect: 'dismiss' }, { requestId: 'd1' })).rejects.toBeInstanceOf(
+        AskForbiddenError,
+      );
+      expect((await warden.show(ref))?.state).toBe('open');
+      await agenda.answer(ref, { effect: 'approve' }, { requestId: 'a2', ...THE_OWNER });
+      expect((await warden.show(ref))?.state).toBe('answered');
+    });
+
     test('an agent raise names the caller’s own ferret', async () => {
       const { fixture, input, ferret } = await make();
       const own = fixture.view(ferret);
@@ -757,11 +841,13 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
     });
 
     test('the raiser’s `apply` runs BEFORE the ask is answered; a refusal leaves it open with the sentence', async () => {
-      const { api, agenda, input } = await make();
+      const { fixture, api, agenda, input } = await make();
       let refuse: string | undefined;
       const seenWhileApplying: (string | undefined)[] = [];
+      const applied: { answerId: string; by: string }[] = [];
       api.registerSource({
         apply: async answer => {
+          applied.push({ answerId: answer.answerId, by: answer.by });
           seenWhileApplying.push((await api.show(answer.ask))?.state);
           return refuse === undefined ? 'applied' : { refused: refuse };
         },
@@ -778,6 +864,11 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       expect(seenWhileApplying).toEqual(['open', 'open']);
       expect((await api.show(ref))?.state).toBe('answered');
       expect((await api.answers({})).rows).toHaveLength(1);
+      // ONE answer id (PLAN §4: applied once by answerId): what `apply` saw is what `answers()` and the wake-up say.
+      const [answer] = (await api.answers({})).rows;
+      expect(applied.at(-1)).toEqual({ answerId: answer?.answerId as string, by: 'host' });
+      expect(answer?.by).toBe('host');
+      expect(fixture.published()[0]?.answerId).toBe(answer?.answerId);
     });
 
     test('ownerAnswerBarrier only ever grows, and is above every answer given so far', async () => {

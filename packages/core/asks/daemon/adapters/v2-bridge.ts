@@ -9,7 +9,7 @@
  * - **Ids.** Today's `A<n>` is per ferret's board; v2's is machine-wide. The bridge assigns a machine id the first time it
  *   sees `(ferret, v1 id)`: `A<boot · 10⁶ + n>`, where `boot` is the seconds since 2026-01-01 at this run's start (never
  *   the same for two runs, even two in one second) and `n` counts from 1. A machine id is valid for THIS RUN ONLY: after a
- *   restart a retried `^A…` from before it is NOT FOUND, never another ask. (It fits `AskIdSchema`: 15 digits to 2036.)
+ *   restart a retried `^A…` from before it is NOT FOUND, never another ask. (It fits `AskIdSchema`: 15 digits, to about 2057.)
  * - **Exactly once.** A raise is keyed in the engine by `(source, entry)`, the entry being `<raiser>:rk-<hash of the raise
  *   key>` or `<raiser>:rq-<hash of caller + requestId>`, so a raise is idempotent across a restart too, and the engine entry
  *   is what says WHO raised an ask (so `answers`, `apply`, `close` authority and `find({ key })` read the engine, not
@@ -24,8 +24,9 @@
  * - **Side fields** the engine has no column for (`urgency`, `about`, `recommendation`, `raiseKey`, `tabs`) are kept in
  *   memory (bounded) for asks raised through this bridge; any other ask reads `urgency` from its blocking flag and `about`
  *   from its board, and has no tabs of the ferret's own beyond the engine's.
- * - **Authority** is the contract's (`contract/v2/authority.ts`): `by` is believed from a transport plugin only; the owner
- *   alone answers, snoozes and dismisses; `close` is the owner's or the raiser's; an agent raise names its own ferret.
+ * - **Authority** is the contract's (`contract/v2/authority.ts`): `by` is believed from a transport plugin only; the owner,
+ *   or a lead over its own sub-ferret's ask (lineage port; never a Warden escalation), answers, snoozes and dismisses; `close` is
+ *   the owner's or the raiser's; an agent raise names its own ferret.
  * - **Messages and versions** are not served from today's engine until A1 (their pages are empty and `stale`).
  */
 import { createHash } from 'node:crypto';
@@ -59,6 +60,8 @@ import {
   type AskTab,
   type AskVersion,
   actorOf,
+  type AskLineage,
+  type AskTarget,
   answersPage,
   type AnswersScope,
   AnswersScopeSchema,
@@ -71,7 +74,7 @@ import {
   findRows,
   fitRow,
   InMemoryReceipts,
-  isOwner,
+  isOwnerOrLead,
   type NoticeInput,
   type OwnerAction,
   OwnerActionSchema,
@@ -84,13 +87,16 @@ import {
   type RequestMeta,
   RequestMetaSchema,
   requireOwner,
+  requireOwnerOrLead,
   requireOwnerOrRaiser,
   slicePage,
   type SnoozeInput,
   SnoozeInputSchema,
   TRANSPORT_PLUGINS,
+  WARDEN_RAISER,
 } from '../../contract/v2/index.ts';
 import type { AgendaService } from '../lib/agenda/index.ts';
+import { isWardenShaped } from '../lib/routes/ferret-reads.ts';
 import { answersOn, parseObligation } from './asks-port.ts';
 
 /** What the bridge needs from today's engine: the v1 port and the agenda service's owner verbs. */
@@ -100,6 +106,8 @@ export interface V2BridgeDeps {
     AgendaService,
     'answer' | 'answerAfter' | 'resolve' | 'needsInfo' | 'snooze' | 'unsnooze' | 'ownerAnswerBarrier'
   >;
+  /** Who started whom (Ferrets): a lead may answer, snooze or dismiss its sub-ferret's ask. A stub in tests. */
+  readonly lineage: AskLineage;
   /** The callers whose view has `tell` (v1's `TELLING_PLUGINS`: the Vault and Accounts). */
   readonly tellers: ReadonlySet<string>;
   /** Publishes the wake-up for an owner answer (`AskAnsweredV2`). */
@@ -359,6 +367,12 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
     }
   };
 
+  /** What an answer, snooze or dismissal is aimed at: the ferret's board, and whether only the owner may (a Warden escalation, or a daemon raise of a shape nobody lists: fail closed). */
+  const targetOf = (entry: Entry): AskTarget => ({
+    ferret: entry.board === MACHINE_AGENDA_ID ? undefined : entry.board,
+    ownerOnly: isWardenShaped(entry.item) && (entry.raiser === undefined || entry.raiser === WARDEN_RAISER),
+  });
+
   const full = (entry: Entry): AskFull => {
     const { item, row, id } = entry;
     const closed = 'resolvedAt' in item;
@@ -473,8 +487,8 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
       async answer(ref, answer, meta) {
         const parsed = AnswerInputSchema.parse(answer);
         await mutate(caller, 'answer', [ref, parsed], meta, async by => {
-          requireOwner(by, 'answering');
           const entry = await readOne(ref);
+          await requireOwnerOrLead(by, targetOf(entry), deps.lineage, 'answering');
           const spec = entry.raiser === undefined ? undefined : sources.get(entry.raiser);
           const receipt = digestOf('answer-receipt', [by, meta.requestId]);
           // The version the answerer read includes this bridge's own acts; the engine counts only its ferret's edits.
@@ -494,11 +508,13 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
         const parsed = CloseInputSchema.parse(input);
         await mutate(caller, 'close', [ref, parsed], meta, async by => {
           const entry = await readOne(ref);
-          requireOwnerOrRaiser(by, entry.raiser);
+          // A lead may also dismiss its sub-ferret's ask; any other reason is the owner's or the raiser's.
+          const leads = parsed.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(entry), deps.lineage));
+          if (!leads) requireOwnerOrRaiser(by, entry.raiser);
           // A closed ask closes again as a no-op.
           if (entry.row.state !== 'open') return;
           const { board, v1 } = entry;
-          if (parsed.reason === 'dismissed' && isOwner(by))
+          if (parsed.reason === 'dismissed' && leads)
             await deps.asks.ownerDismiss({ ferret: board, id: v1 as never } as V1Ref, parsed.note);
           else await deps.asks.close({ ferret: board, id: v1 as never } as V1Ref, parsed.reason);
           bump(entry.id);
@@ -508,8 +524,9 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
       async snooze(ref, input: SnoozeInput, meta) {
         const parsed = SnoozeInputSchema.parse(input);
         await mutate(caller, 'snooze', [ref, parsed], meta, async by => {
-          requireOwner(by, 'snoozing');
-          const { board, v1 } = locate(ref);
+          const entry = await readOne(ref);
+          await requireOwnerOrLead(by, targetOf(entry), deps.lineage, 'snoozing');
+          const { board, v1 } = entry;
           refuse(
             parsed.until === null
               ? await deps.agenda.unsnooze(board, v1 as never, HUMAN)
@@ -563,8 +580,9 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
               answerId: answer.id as unknown as AnswerId,
               ask: entry.id,
               by: answerers.get(answer.id) ?? 'host',
-              // The engine numbers an owner answer on commit; an old one without a number is ordered by when it was given.
-              sequence: answer.sequence ?? Math.max(1, Date.parse(answer.at)),
+              // The engine numbers an owner answer on commit; an old one without a number sorts first (1), never as a
+              // millisecond timestamp that would sit above every later sequence and make a consumer skip them (N8).
+              sequence: answer.sequence ?? 1,
               answer: {
                 effect: answer.effect,
                 ...(answer.choice === undefined ? {} : { choice: answer.choice }),

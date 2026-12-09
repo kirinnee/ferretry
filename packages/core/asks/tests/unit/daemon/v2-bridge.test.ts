@@ -56,6 +56,7 @@ const boot = (ledgers: PerSessionLedgers = new PerSessionLedgers()) => {
   const bridge = v2Bridge({
     asks,
     agenda,
+    lineage: { isLeadOf: async (lead, ferret) => lead === 'lead-1' && ferret === 'ferret-own' },
     tellers: new Set(['vault', 'accounts']),
     publish: payload => events.push({ name: 'asks.v2.answered', payload } as never),
     now: () => NOW,
@@ -72,6 +73,7 @@ asksV2Conformance("v2 bridge over today's engine", () => {
     input: (n, extra) => sampleRaise(n, { from: 's1', ...extra }),
     machineInput: (n, extra) => sampleRaise(n, extra),
     ferret: 's1',
+    lineage: { lead: 'lead-1', sub: 'ferret-own', stranger: 'stranger-1' },
     published: () =>
       run.events.map(event => ({
         ask: event.payload.ask,
@@ -183,4 +185,33 @@ test('the bridge’s memory is bounded: receipts are capped and forgotten', asyn
   clock = 5_000;
   await receipts.once('c', 'r5', 'd', async () => ++runs);
   expect(runs).toBe(2);
+});
+
+test('a lead over a sub-ferret: the Warden’s own port raise stays the owner’s, a plugin’s daemon raise does not', async () => {
+  const { bridge, asks } = boot();
+  const lead = bridge('lead-1');
+  // How the Warden raises today: through the v1 port, source `daemon`, an entry naming the ferret.
+  await asks.raise({
+    source: 'daemon',
+    entry: 'f.ferret-own.warden:idle',
+    ref: {},
+    subject: 'Warden notice',
+    why: 'A ferret needs a human.',
+    raisedBy: { kind: 'daemon' },
+    ferret: 'ferret-own',
+    kind: 'permission',
+  } as never);
+  const plugin = await bridge('vault').raise(sampleRaise(1, { from: 'ferret-own', kind: 'permission' }), {
+    requestId: 'r1',
+  });
+  const [warden] = (await bridge('agenda').find({})).rows.filter(row => row.title === 'Warden notice');
+  expect(warden).toBeDefined();
+  await expect(lead.answer(warden?.id as never, { effect: 'approve' }, { requestId: 'a1' })).rejects.toBeInstanceOf(
+    AskForbiddenError,
+  );
+  await expect(
+    lead.snooze(warden?.id as never, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 's1' }),
+  ).rejects.toBeInstanceOf(AskForbiddenError);
+  await expect(lead.answer(plugin, { effect: 'approve' }, { requestId: 'a2' })).resolves.toBeUndefined();
+  expect((await lead.show(plugin))?.state).toBe('answered');
 });
