@@ -23,7 +23,12 @@ interface Options {
   served?: Uint8Array;
   uname?: string;
   versions?: Record<string, string>;
+  /** A copy on the daemon's own PATH. */
   which?: string;
+  /** A copy only in the folders an installer writes to (`~/.local/bin`), never on PATH. */
+  local?: string;
+  /** `printenv` and `uname` are refused, as for a plugin that did not declare them. */
+  factsRefused?: boolean;
   existing?: boolean;
   configured?: string;
 }
@@ -50,17 +55,23 @@ function world(options: Options = {}) {
     },
   };
   const kernel = {
+    paths: {
+      home: () => '/home/me',
+      which: async (_name: string, asked?: { readonly directories?: readonly string[] }) => {
+        if (asked?.directories === undefined) return options.which;
+        return asked.directories.includes('/home/me/.local/bin') ? options.local : undefined;
+      },
+    },
     fetch: { request: async () => new Response((options.served ?? archive) as unknown as BodyInit) },
     roots: { root: (name: string) => (name === 'downloads' ? downloads : homes) },
     spawn: {
       run: async (program: string, args: readonly string[]) => {
         spawned.push(program);
+        if (options.factsRefused === true && (program === 'uname' || program === 'printenv'))
+          throw new Error('refused');
         if (program === 'uname')
           return { exitCode: 0, signal: null, stdout: options.uname ?? 'Linux x86_64\n', stderr: '' };
-        if (program === 'which')
-          return options.which === undefined
-            ? { exitCode: 1, signal: null, stdout: '', stderr: '' }
-            : { exitCode: 0, signal: null, stdout: `${options.which}\n`, stderr: '' };
+        if (program === 'printenv') return { exitCode: 1, signal: null, stdout: '', stderr: '' };
         const version = options.versions?.[program];
         if (args[0] !== '--version' || version === undefined) throw new Error('ENOENT');
         return { exitCode: 0, signal: null, stdout: `GitHub Copilot CLI ${version}.\n`, stderr: '' };
@@ -200,6 +211,23 @@ describe('finding the Copilot program', () => {
       version: '1.5.0',
       source: 'configured',
     });
+  });
+  test('a copy a person put in ~/.local/bin is found though the daemon PATH never lists it', async () => {
+    const w = world({ local: '/home/me/.local/bin/copilot', versions: { '/home/me/.local/bin/copilot': '1.0.50' } });
+    expect(await w.harness.discover()).toEqual({
+      found: true,
+      binary: '/home/me/.local/bin/copilot',
+      version: '1.0.50',
+      source: 'path',
+    });
+    expect(w.spawned).not.toContain('which');
+  });
+  test('found nowhere is "not installed", never a throw, even when the machine facts cannot be read', async () => {
+    for (const factsRefused of [false, true]) {
+      const w = world({ factsRefused });
+      expect(await w.harness.discover()).toMatchObject({ found: false });
+      expect(w.spawned).not.toContain('which');
+    }
   });
   test('with nothing installed by Ferretry, the person’s own copy on PATH is still found', async () => {
     const w = world({ which: '/usr/bin/copilot', versions: { '/usr/bin/copilot': '1.0.50' } });
