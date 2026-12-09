@@ -83,12 +83,17 @@ for (const look of LOOKS) {
         const visited: string[] = [];
         const failures: string[] = [];
         let count = 0;
+        /** The step bar's own count on the last flow page it was drawn on ("Step n of N"): what the flow says its length is. */
+        let bar: { n: number; of: number } | undefined;
         const check = async (name: string): Promise<void> => {
           await tab.waitForTimeout(600);
           await tab.evaluate(async () => await document.fonts.ready);
           count += 1;
           const label = `${String(count).padStart(2, '0')}-${name}`;
           visited.push(name);
+          const words = await tab.evaluate(() => document.querySelector('.fy-sp-progress__text')?.textContent ?? '');
+          const counted = /Step (\d+) of (\d+)/u.exec(words);
+          if (counted !== null) bar = { n: Number(counted[1]), of: Number(counted[2]) };
           if (shotsDir !== '')
             await tab.screenshot({
               path: join(shotsDir, `${look.style}-${viewport.name}-${scheme}-${label}.png`),
@@ -166,7 +171,11 @@ for (const look of LOOKS) {
             'pair-confirm',
             'onboarding.agents',
           ]);
-          expect(visited.length, `the setup flow was walked (${visited.join(' > ')})`).toBeGreaterThan(8);
+          // The length of the flow is the flow's own (its step bar: "Step n of N"), never a literal here: the walk must reach the
+          // bar's last step and then the end page, whatever pages the setup holds today.
+          expect(visited.at(-1), `the walk reached the end page (${visited.join(' > ')})`).toBe('end');
+          expect(bar?.n, `the walk reached the step bar's last step (${bar?.n} of ${bar?.of})`).toBe(bar?.of);
+          expect(bar?.of ?? 0, 'the setup flow has more than one step').toBeGreaterThan(1);
           expect(failures, `\n${failures.join('\n')}`).toEqual([]);
         } finally {
           console.log(`first run ${look.style} ${viewport.name} ${scheme}: ${visited.join(' > ')}`);

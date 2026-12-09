@@ -1,0 +1,257 @@
+/**
+ * The setup flow's last step, "Your first ferret" (O7): the prompt box with one chip pressed and the first job prefilled, a
+ * choose-one list of the scan's folders (the top one chosen, a new empty project when none), a tool segment only when more than
+ * one is ready, and ONE primary (the footer's "Start ferret") that makes the project, starts the ferret in auto mode once, and
+ * moves the flow on. A refusal says one sentence and stays.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { RuntimeCatalogSchema, SetupScanSchema } from '@ferretry/plugin-runtimes/contract';
+import { FirstFerretStep } from '../../../app/views/first-ferret-step.tsx';
+import { attemptKey } from '../../../app/views/first-ferret-model.ts';
+import { ANSWERED, type Call, clickEvent, refusal, scripted } from './support/client.ts';
+import { stepRecorder } from './support/step-recorder.ts';
+
+const SCAN = 'GET /v1/runtimes/setup/scan';
+const RUNTIMES = 'GET /v1/runtimes';
+const LIST = 'GET /v1/projects';
+const FOLDERS = 'GET /v1/projects/folders';
+const REGISTER = 'POST /v1/projects';
+const START = 'POST /v1/ferrets';
+
+const scan = (paths: readonly string[]) =>
+  SetupScanSchema.parse({
+    machine: 'studio',
+    format: 'present',
+    tools: [],
+    harnesses: [
+      {
+        harness: 'claude-code',
+        installed: true,
+        account: { state: 'signed-in' },
+        mcpServers: [],
+        skills: [],
+        secretKeys: [],
+        missingCommands: [],
+        problems: [],
+        projectInstructions: paths.map(path => ({ path, file: 'CLAUDE.md', verified: true })),
+      },
+    ],
+    runtimes: [],
+    updates: [],
+    duplicates: [],
+    notes: [],
+    importing: { available: true },
+  });
+
+const runtime = (wrapper: string, harness: 'claude-code' | 'codex', launchable = true) => ({
+  id: `rt-${wrapper}`,
+  name: wrapper,
+  wrapper,
+  harness,
+  credential: { id: `login-${wrapper}`, store: 'host', status: 'ready' },
+  profile: 'Default',
+  stack: { harness, available: { available: true }, applied: [], skipped: [], conflicts: [], partial: [] },
+  modelSet: { source: 'harness-default' },
+  launch: launchable ? { available: true } : { available: false, reason: 'Sign in to launch' },
+  sameAs: [],
+});
+const catalog = (...rows: ReturnType<typeof runtime>[]) =>
+  RuntimeCatalogSchema.parse({ format: 'present', runtimes: rows });
+
+const CLAUDE = runtime('claude-default', 'claude-code');
+const CODEX = runtime('codex-default', 'codex');
+
+const home = { path: '/home/k', crumbs: [{ name: '~', path: '/home/k' }], entries: [], truncated: false };
+
+const open = async (routes: Record<string, unknown>, calls: Call[] = []) => {
+  const recorder = stepRecorder('client');
+  const client = scripted(
+    {
+      [SCAN]: scan(['/work/atlas', '/work/notes']),
+      [RUNTIMES]: catalog(CLAUDE),
+      [LIST]: [],
+      [FOLDERS]: home,
+      [REGISTER]: ANSWERED,
+      [START]: { id: 'ferret-1' },
+      ...routes,
+    },
+    calls,
+  );
+  const mounted = await mount(<FirstFerretStep step={recorder.host} client={client} daemon="workstation" />);
+  await settleUntil(() => recorder.calls.includes('ready'), 'the page is ready', interact);
+  return { recorder, mounted, calls };
+};
+
+const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
+const start = async (recorder: ReturnType<typeof stepRecorder>) => {
+  const act = must(recorder.act, 'the footer act');
+  await interact(() => act.onClick());
+};
+const settled = (recorder: ReturnType<typeof stepRecorder>, what: string) =>
+  settleUntil(() => recorder.calls.includes('next') || recorder.act?.busy !== true, what, interact);
+const prompt = (mounted: Mounted) =>
+  must(mounted.container.querySelector<HTMLTextAreaElement>('[data-first-ferret-prompt]'), 'the prompt box');
+const chosenRow = (mounted: Mounted): string | undefined =>
+  mounted.container.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.closest('label')?.textContent ??
+  undefined;
+
+// The DOM (and its storage) exists once a page is mounted; before the first mount there is nothing to clear.
+const forget = (): void => globalThis.localStorage?.clear();
+beforeEach(forget);
+afterEach(forget);
+
+describe('the First ferret step', () => {
+  it('draws the prompt first, prefilled with the first job and its chip pressed', async () => {
+    const { mounted } = await open({});
+    const body = must(mounted.container.querySelector('[data-onboarding-step-body="first-ferret"]'), 'the body');
+    expect(body.firstElementChild?.getAttribute('data-first-ferret-job')).toBe('');
+    expect(prompt(mounted).value).toBe('Explain what this project does, in five bullets.');
+    const chips = [...mounted.container.querySelectorAll('[data-first-ferret-chip]')];
+    expect(chips).toHaveLength(4);
+    expect(chips.filter(chip => chip.getAttribute('aria-pressed') === 'true')).toHaveLength(1);
+    expect(chips[0]?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('chooses the top scan folder, then a new empty project as the last row', async () => {
+    const { mounted } = await open({});
+    expect(chosenRow(mounted)).toContain('/work/atlas');
+    const rows = [...mounted.container.querySelectorAll('input[type="radio"]')];
+    expect(rows).toHaveLength(3);
+    expect(rows.at(-1)?.closest('label')?.textContent).toContain('A new empty project');
+  });
+
+  it('with nothing found, a new empty project is the one row and it is chosen', async () => {
+    const { mounted } = await open({ [SCAN]: scan([]) });
+    expect(mounted.container.querySelectorAll('input[type="radio"]')).toHaveLength(1);
+    expect(chosenRow(mounted)).toContain('A new empty project');
+  });
+
+  it('with a scan that cannot be read, still offers the new empty project', async () => {
+    const { mounted } = await open({ [SCAN]: refusal(403, 'confirm first') });
+    expect(chosenRow(mounted)).toContain('A new empty project');
+  });
+
+  it('suggests at most three folders', async () => {
+    const { mounted } = await open({ [SCAN]: scan(['/a', '/b', '/c', '/d', '/e']) });
+    expect(mounted.container.querySelectorAll('input[type="radio"]')).toHaveLength(4);
+  });
+
+  it('hides the tool segment with one ready tool and shows it with two', async () => {
+    const one = await open({});
+    expect(one.mounted.container.querySelector('[data-first-ferret-runtime]')).toBeNull();
+    const two = await open({ [RUNTIMES]: catalog(CLAUDE, CODEX, runtime('codex-off', 'codex', false)) });
+    const segment = must(two.mounted.container.querySelector('[data-first-ferret-runtime]'), 'the tool segment');
+    expect([...segment.querySelectorAll('[role="radio"]')].map(node => node.textContent)).toEqual(['Claude', 'Codex']);
+  });
+
+  it('registers one project and starts one ferret in auto mode, then moves the flow on to its conversation', async () => {
+    const { recorder, calls } = await open({});
+    expect(recorder.act?.label).toBe('Start ferret');
+    await start(recorder);
+    await settled(recorder, 'the start');
+    expect(calls.filter(call => call.route === REGISTER).map(call => call.body)).toEqual([
+      { kind: 'existing-folder', path: '/work/atlas' },
+    ]);
+    const starts = calls.filter(call => call.route === START);
+    expect(starts).toHaveLength(1);
+    expect(starts[0]?.body).toEqual({
+      runtime: 'claude-default',
+      folder: ANSWERED.path,
+      mode: 'auto',
+      prompt: 'Explain what this project does, in five bullets.',
+    });
+    expect(starts[0]?.headers?.['x-fy-request-id']).toMatch(/\S+/u);
+    expect(recorder.calls).toContain('next');
+    expect(recorder.segment.openHref).toBe('/d/workstation/ferrets/ferret-1/chat');
+    expect(recorder.segment.firstFerretId).toBe('ferret-1');
+    // The next page may offer to link a git account to a project this press made.
+    expect(recorder.segment.linkProjectId).toBe(ANSWERED.id);
+  });
+
+  it('makes a new empty project under the home folder when that is chosen', async () => {
+    const { recorder, calls } = await open({ [SCAN]: scan([]) });
+    await start(recorder);
+    await settled(recorder, 'the start');
+    expect(calls.filter(call => call.route === REGISTER).map(call => call.body)).toEqual([
+      { kind: 'new-folder', path: '/home/k/my-first-ferret-project', initializeGit: true },
+    ]);
+    expect(calls.filter(call => call.route === START)).toHaveLength(1);
+  });
+
+  it('a chip changes what is sent, and typing leaves no chip pressed', async () => {
+    const { recorder, mounted, calls } = await open({});
+    await press(must(mounted.container.querySelector('[data-first-ferret-chip="bug"]'), 'the Find a bug chip'));
+    expect(prompt(mounted).value).toContain('likely bug');
+    await start(recorder);
+    await settled(recorder, 'the start');
+    expect(
+      (
+        must(
+          calls.find(call => call.route === START),
+          'the start',
+        ).body as { prompt: string }
+      ).prompt,
+    ).toContain('likely bug');
+    const typed = await open({});
+    await interact(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(prompt(typed.mounted), 'Hi');
+      prompt(typed.mounted).dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(typed.mounted.container.querySelectorAll('[data-first-ferret-chip][aria-pressed="true"]')).toHaveLength(0);
+  });
+
+  it('a press repeated after a reload sends the SAME request id, so the daemon answers the same ferret', async () => {
+    const first = await open({ [START]: refusal(502, 'lost') });
+    await start(first.recorder);
+    await settleUntil(
+      () => first.mounted.container.querySelector('[data-first-ferret-refused]') !== null,
+      'refused',
+      interact,
+    );
+    const held = first.calls.find(call => call.route === START)?.headers?.['x-fy-request-id'];
+    expect(localStorage.getItem(attemptKey('workstation'))).toContain(held ?? 'missing');
+    // A reload: a new page, the same browser storage.
+    const again = await open({});
+    await start(again.recorder);
+    await settled(again.recorder, 'the repeat');
+    expect(again.calls.find(call => call.route === START)?.headers?.['x-fy-request-id']).toBe(held);
+    expect(again.calls.filter(call => call.route === START)).toHaveLength(1);
+  });
+
+  it('refuses in one sentence, makes nothing, and stays when no tool is ready', async () => {
+    const { recorder, mounted, calls } = await open({
+      [RUNTIMES]: catalog(runtime('claude-off', 'claude-code', false)),
+    });
+    expect(mounted.container.querySelector('[data-first-ferret-refused]')?.textContent).toContain(
+      'No AI tool is ready',
+    );
+    expect(recorder.act?.disabled).toBe(true);
+    expect(calls.filter(call => call.route === REGISTER || call.route === START)).toHaveLength(0);
+    expect(recorder.calls).not.toContain('next');
+  });
+
+  it('a start the daemon refuses shows its sentence, stays on the step, and the press can be repeated', async () => {
+    const { recorder, mounted, calls } = await open({ [START]: refusal(422, 'That folder is outside your home.') });
+    await start(recorder);
+    await settleUntil(
+      () => mounted.container.querySelector('[data-first-ferret-refused]') !== null,
+      'refused',
+      interact,
+    );
+    expect(mounted.container.querySelector('[data-first-ferret-refused]')?.textContent).toBe(
+      'That folder is outside your home.',
+    );
+    expect(recorder.calls).not.toContain('next');
+    expect(recorder.act?.busy).toBe(false);
+    expect(calls.filter(call => call.route === START)).toHaveLength(1);
+  });
+
+  it('has one primary: the footer act; the body draws no Start button', async () => {
+    const { recorder, mounted } = await open({});
+    expect(recorder.calls.filter(call => call === 'act')).toHaveLength(1);
+    const buttons = [...mounted.container.querySelectorAll('button')].map(node => node.textContent ?? '');
+    expect(buttons.some(text => /start ferret/iu.test(text))).toBe(false);
+    expect(mounted.container.querySelectorAll('.kt-btn-primary, [data-variant="primary"]')).toHaveLength(0);
+  });
+});

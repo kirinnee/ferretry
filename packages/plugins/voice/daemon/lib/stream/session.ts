@@ -1,19 +1,12 @@
 import type { Clock, SocketDownstream, SocketEnded, SocketFrame, SocketHandler } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
-  DOWNLINK_JSON_MAX_BYTES,
   PAUSE_STYLES,
-  PROOF_WINDOW_MS,
-  REPLY_AUDIO_SAMPLES,
   SILENT_PHONE_MS,
-  SPEAK_QUEUE_MAX,
   STREAM_CLOSES,
   STREAM_MAX_MS,
   StreamProtocolError,
-  type ReplyAudio,
-  type ReplyState,
   type ReplySpeakerApi,
-  type SpeechCut,
   type StreamSnapshot,
   type StreamStart,
   StreamStartSchema,
@@ -21,7 +14,6 @@ import {
   TICK_MS,
   TURN_MAX_MS,
   type TurnOutcome,
-  UNIT_MS,
   UPLINK_UNIT_BYTES,
   UnitAssembler,
   ENTRY_RENEW_MS,
@@ -30,18 +22,16 @@ import {
   type VoiceEngineApi,
   VoiceEngineError,
   type VoiceTurn,
-  decodeLineFrame,
   decodeUplinkUnit,
-  encodeDownlinkUnit,
-  encodeReplyDownlinkUnit,
   entrySendId,
-  snapshotBytes,
 } from '../../../contract/index.ts';
 import { TurnUnavailable } from '../google/turns.ts';
 import { wasStopped } from '../native/stopped.ts';
-import { splitForSpeech } from '../reply/chunks.ts';
-import { createSaid } from './said.ts';
+import { Deliverer, type SendMessage, type SendResult } from './deliver.ts';
+import { dictationDone, isDictation } from './dictate.ts';
+import { ReplyOut } from './reply-out.ts';
 import { SampleBuffer, SECOND } from './samples.ts';
+import { MAX_BUFFERED, NonceLedger, type PendingWords, UplinkRate, newWords, packUnit } from './units.ts';
 
 /** Sentences a person reads, one per refusal code. None carries a transcript. */
 const SENTENCES: Readonly<Record<string, string>> = {
@@ -61,10 +51,6 @@ const SENTENCES: Readonly<Record<string, string>> = {
     'This device may not use the agent fleet, so voice chat cannot send to a ferret. Voice chat needs both the voice and the fleet permissions.',
   ferret_unknown: 'No single ferret goes by that name on this machine.',
 };
-/** Why one line was not spoken by the machine, so the device reads it instead. These are codes, not sentences: the browser decides what to say. */
-const LINE_ABSENT = 'reply_voice_absent';
-const LINE_FAILED = 'reply_voice_failed';
-const LINE_QUEUE_FULL = 'queue_full';
 /** The close each refusal ends the stream with; any other refusal is a failure on the machine. */
 const CLOSE_FOR: Readonly<Record<string, { readonly code: number; readonly reason: string }>> = {
   engine_overloaded: STREAM_CLOSES.overloaded,
@@ -84,13 +70,7 @@ export interface StreamParts {
   /** 16 lowercase hex characters, unguessable. */
   readonly nonce: () => string;
   /** `undefined` when Conversation is not loaded: a chat stream is then refused. */
-  readonly send:
-    | ((
-        ferretId: string,
-        message: string,
-        sendId: string,
-      ) => Promise<{ readonly ok: true } | { readonly ok: false; readonly code: string }>)
-    | undefined;
+  readonly send: SendMessage | undefined;
   /** Live `fleet.use`: checked at start, each grant generation, each tick and before every send. */
   readonly mayChat: () => boolean;
   /** The ferret a name or an id means (the same rule a typed send's path uses); `undefined` when none or several do. */
@@ -122,38 +102,11 @@ const IDLE_KEEP = Math.round(1.5 * SECOND);
 const BACKLOG_KEEP = 5 * SECOND;
 const FINAL_BASE_MS = 5_000;
 const NO_START_MS = 5_000;
-const NOTE_RETRY_MS = 2_000; // a refused cut-off note is sent again after this, doubling each time...
-const NOTE_RETRY_MAX_MS = 30_000; // ...up to this
-/** Units allowed in any 5 s: the nominal 125, with a quarter of headroom (design §3.1). */
-const RATE_WINDOW_MS = 5_000;
-const RATE_LIMIT = Math.floor((RATE_WINDOW_MS / UNIT_MS) * 1.25);
 const OVERLOAD_AFTER = 3;
-const ISSUED_KEPT = 32;
 /** The most audio ever held: a whole turn plus the backlog; a stuck engine call cannot grow it further. */
 const SAMPLES_CAP = Math.round((TURN_MAX_MS / 1000) * SECOND) + BACKLOG_KEEP;
-/** A backed-up socket (the browser stopped reading) ends the stream rather than growing without bound. */
-const MAX_BUFFERED = 64 * 1024;
-
-/** The most sound waiting to be sent down: more than this and the next line is not made until some has gone. */
-const OUTGOING_MAX = 30 * SECOND;
 
 type Phase = 'loading' | 'idle' | 'hearing' | 'working';
-
-/** Sound made for one line, waiting for its place in the downlink. An empty one is a line's end or its failure. */
-interface Outgoing {
-  readonly id: number;
-  readonly pcm: Int16Array;
-  offset: number;
-  readonly last: boolean;
-  readonly failed?: string;
-}
-
-const toPcm16 = (samples: Float32Array): Int16Array => {
-  const out = new Int16Array(samples.length);
-  for (let index = 0; index < samples.length; index += 1)
-    out[index] = Math.max(-32768, Math.min(32767, Math.round((samples[index] ?? 0) * 32767)));
-  return out;
-};
 
 /**
  * One open voice stream: audio in, snapshots out, and the machine deciding when a turn ends and whether to send it.
@@ -163,9 +116,10 @@ export class VoiceStream implements SocketHandler {
   private readonly assembler = new UnitAssembler(UPLINK_UNIT_BYTES);
   private readonly samples = new SampleBuffer();
   private readonly cancels: (() => void)[] = [];
-  private readonly issued = new Map<string, number>();
-  private readonly arrivals: number[] = [];
-  private readonly sentTurns = new Set<number>();
+  private readonly nonces = new NonceLedger();
+  private readonly rate = new UplinkRate();
+  private readonly deliverer: Deliverer;
+  private readonly replyOut: ReplyOut;
 
   private start: StreamStart | undefined;
   private releaseFerret: (() => void) | undefined;
@@ -181,10 +135,6 @@ export class VoiceStream implements SocketHandler {
   private openedAt = 0;
   private lastUnitAt = 0;
 
-  private emitSeq = 0;
-  private echoSeq = -1;
-  private wakeProof: (() => void) | undefined;
-
   private turn = 0;
   private turnStart = 0;
   private lastSpeechEnd = 0;
@@ -194,25 +144,30 @@ export class VoiceStream implements SocketHandler {
   /** Where the audio the stream has not been given starts. */
   private pushedTo = 0;
   private pauseSamples = 0;
-  private words: { turn: number; rev: number; text: string; offset: number; final: boolean } | undefined;
+  private words: PendingWords | undefined;
   private last: TurnOutcome | undefined;
   private failures = 0;
 
-  private replyState: ReplyState | undefined;
-  private readonly spokenQueue: { id: number; text: string }[] = [];
-  private readonly outgoing: Outgoing[] = [];
-  private outgoingSamples = 0;
-  private draining = false;
-  /** What the person has heard of the reply, and the note for the ferret when they cut it off. Words stay here, in memory. */
-  private readonly said = createSaid();
-  /** Bumped by every hush: a line being made when it changed is thrown away, never queued. */
-  private hushes = 0;
-  /** Lines the device took back before any of their sound went down: the one being made is thrown away when it finishes. */
-  private readonly dropped = new Set<number>();
-  /** The line being made right now. */
-  private making: number | undefined;
-
-  constructor(private readonly parts: StreamParts) {}
+  constructor(private readonly parts: StreamParts) {
+    this.replyOut = new ReplyOut({
+      reply: parts.reply,
+      clock: parts.clock,
+      streamId: parts.streamId,
+      log: parts.log,
+      ended: () => this.ended,
+      noteSoon: ms => this.deliverer.noteSoon(ms),
+      pauseMs: () => (this.pauseSamples / SECOND) * 1000,
+    });
+    this.deliverer = new Deliverer({
+      parts,
+      said: this.replyOut.said,
+      ended: () => this.ended,
+      ferretId: () => this.ferretId,
+      idle: () => this.phase === 'idle',
+      refuse: code => this.refuse(code),
+      settle: outcome => this.settle(outcome),
+    });
+  }
 
   async open(): Promise<void> {
     const now = this.parts.clock.nowMs();
@@ -252,7 +207,9 @@ export class VoiceStream implements SocketHandler {
 
   private onText(text: string): void {
     if (this.start !== undefined) {
-      this.onSpeak(text);
+      // One line to speak. A device that did not ask for the reply voice has no business sending one: that is a protocol error.
+      if (this.start.reply !== 'machine') throw new StreamProtocolError('this stream did not ask for the reply voice');
+      this.replyOut.onFrame(text);
       return;
     }
     let parsed: unknown;
@@ -265,7 +222,7 @@ export class VoiceStream implements SocketHandler {
     if (!start.success) throw new StreamProtocolError('the start record is not one the stream defines');
     this.start = start.data;
     this.pauseSamples = Math.round((PAUSE_STYLES[start.data.style ?? 'normal'] / 1000) * SECOND);
-    if (start.data.reply === 'machine') this.beginReply();
+    if (start.data.reply === 'machine') this.replyOut.begin();
     // The first snapshot a client reads: it carries the first nonce, and says what the machine is doing from here on.
     this.emit();
     if (start.data.purpose === 'chat') {
@@ -321,7 +278,7 @@ export class VoiceStream implements SocketHandler {
       this.parts.entry?.leave(ferretId);
       return;
     }
-    let result: Awaited<ReturnType<NonNullable<StreamParts['send']>>>;
+    let result: SendResult;
     try {
       result = await this.parts.send(ferretId, VOICE_ENTRY_MESSAGE, entrySendId(session));
     } catch {
@@ -341,212 +298,6 @@ export class VoiceStream implements SocketHandler {
     void this.warmUp();
   }
 
-  // ─── the reply voice ───────────────────────────────────────────────────────────────────────────────────────────
-
-  /** A stream that asked for the machine's voice: learn whether there is one, and load it now so the first line is not what waits. */
-  private beginReply(): void {
-    const reply = this.parts.reply;
-    if (reply === undefined) {
-      this.replyState = 'absent';
-      return;
-    }
-    this.replyState = 'loading';
-    void (async () => {
-      try {
-        if ((await reply.view()).state !== 'ready') throw new Error('not installed');
-        await reply.warm();
-        if (this.ended) return;
-        this.replyState = 'ready';
-        void this.drain();
-      } catch {
-        if (this.ended) return;
-        this.replyState = 'absent';
-        this.failQueued(LINE_ABSENT);
-      }
-    })();
-  }
-
-  /** One line to speak. A device that did not ask for the voice has no business sending one: that is a protocol error. */
-  private onSpeak(text: string): void {
-    if (this.start?.reply !== 'machine') throw new StreamProtocolError('this stream did not ask for the reply voice');
-    const frame = decodeLineFrame(text);
-    if (frame.t === 'hush') {
-      this.hush(frame.cut);
-      return;
-    }
-    if (frame.t === 'drop') {
-      this.drop(frame.id);
-      return;
-    }
-    const refusal =
-      this.replyState === 'absent'
-        ? LINE_ABSENT
-        : this.spokenQueue.length >= SPEAK_QUEUE_MAX
-          ? LINE_QUEUE_FULL
-          : undefined;
-    if (refusal !== undefined) {
-      this.queueSound({ id: frame.id, pcm: new Int16Array(0), offset: 0, last: true, failed: refusal });
-      return;
-    }
-    this.said.line(frame.id, frame.text);
-    this.spokenQueue.push({ id: frame.id, text: frame.text });
-    void this.drain();
-  }
-
-  /**
-   * The person talked over the reply (barge-in): every line not yet spoken, and every sound not yet sent, is dropped, and the
-   * line being made is thrown away when it finishes. Nothing is reported back: the device has already stopped playing, and
-   * ignores any sound of a line it sent before it hushed. With `cut` the PERSON stopped it, and the ferret is told what was heard
-   * (the note rides the next message, or goes alone once nobody is speaking); without, a reading was replaced.
-   */
-  private hush(cut?: SpeechCut): void {
-    if (cut === undefined) this.said.clear();
-    else if (this.said.cut(cut)) this.noteSoon((this.pauseSamples / SECOND) * 1000);
-    this.hushes += 1;
-    this.dropped.clear();
-    this.spokenQueue.length = 0;
-    this.outgoing.length = 0;
-    this.outgoingSamples = 0;
-  }
-
-  /**
-   * One line is no longer wanted (a newer progress line outdated it): it is taken out of the queue, any sound made for it is not
-   * sent, and the line being made is thrown away when it finishes. The device decides WHEN to ask (never for a line it has heard,
-   * and it discards every sound of one it takes back), so whatever of this line is on its way was never heard. Nothing is reported back.
-   */
-  private drop(id: number): void {
-    this.said.skip(id);
-    this.dropped.add(id);
-    const waiting = this.spokenQueue.findIndex(line => line.id === id);
-    if (waiting !== -1) this.spokenQueue.splice(waiting, 1);
-    for (let at = this.outgoing.length - 1; at >= 0; at -= 1) {
-      const sound = this.outgoing[at];
-      if (sound?.id !== id) continue;
-      this.outgoingSamples -= sound.pcm.length - sound.offset;
-      this.outgoing.splice(at, 1);
-    }
-    // Only the line being made still has to remember it was dropped; for any other there is nothing left to throw away.
-    if (this.making !== id) this.dropped.delete(id);
-  }
-
-  private failQueued(code: string): void {
-    for (const line of this.spokenQueue.splice(0))
-      this.queueSound({ id: line.id, pcm: new Int16Array(0), offset: 0, last: true, failed: code });
-  }
-
-  private queueSound(sound: Outgoing): void {
-    this.outgoing.push(sound);
-    this.outgoingSamples += sound.pcm.length;
-  }
-
-  /** Lines are made one at a time, in the order they were sent, and no faster than the downlink can carry them away. */
-  private async drain(): Promise<void> {
-    if (this.draining || this.replyState !== 'ready') return;
-    this.draining = true;
-    try {
-      for (;;) {
-        if (this.ended) return;
-        const next = this.spokenQueue[0];
-        if (next === undefined) return;
-        if (this.outgoingSamples > OUTGOING_MAX) {
-          await new Promise<void>(resolve => this.parts.clock.after(milliseconds(TICK_MS), resolve));
-          continue;
-        }
-        this.spokenQueue.shift();
-        await this.speakLine(next.id, next.text);
-      }
-    } finally {
-      this.draining = false;
-    }
-  }
-
-  private async speakLine(id: number, text: string): Promise<void> {
-    const reply = this.parts.reply;
-    const hushes = this.hushes;
-    const pieces = splitForSpeech(text);
-    this.making = id;
-    try {
-      await this.speakPieces(reply, hushes, id, pieces);
-    } finally {
-      this.making = undefined;
-      this.dropped.delete(id);
-    }
-  }
-
-  private async speakPieces(
-    reply: StreamParts['reply'],
-    hushes: number,
-    id: number,
-    pieces: readonly string[],
-  ): Promise<void> {
-    if (reply === undefined || pieces.length === 0) {
-      this.queueSound({
-        id,
-        pcm: new Int16Array(0),
-        offset: 0,
-        last: true,
-        ...(reply === undefined ? { failed: LINE_ABSENT } : {}),
-      });
-      return;
-    }
-    for (const [index, piece] of pieces.entries()) {
-      let made: Awaited<ReturnType<typeof reply.speak>>;
-      try {
-        made = await reply.speak(piece);
-      } catch {
-        if (!this.ended && hushes === this.hushes) {
-          if (index === 0) this.said.skip(id);
-          this.queueSound({ id, pcm: new Int16Array(0), offset: 0, last: true, failed: LINE_FAILED });
-        }
-        return;
-      }
-      if (this.ended || hushes !== this.hushes) return;
-      if (this.dropped.has(id)) return;
-      const pcm = toPcm16(made.samples);
-      // Milliseconds and counts only: what was said never reaches a log.
-      this.parts.log.info('voice.stream.spoke', {
-        stream: this.parts.streamId,
-        line: id,
-        piece: index,
-        speakMs: Math.round(made.speakMs),
-        audioMs: Math.round((pcm.length / SECOND) * 1000),
-      });
-      this.said.made(id, pcm.length);
-      this.queueSound({ id, pcm, offset: 0, last: index === pieces.length - 1 });
-    }
-  }
-
-  /** The next 200 ms of sound for the downlink: one line's, from as many of its pieces as fill the slot. */
-  private nextSound(): { readonly audio: ReplyAudio; readonly pcm: Int16Array } | undefined {
-    const head = this.outgoing[0];
-    if (head === undefined) return undefined;
-    const pcm = new Int16Array(REPLY_AUDIO_SAMPLES);
-    let filled = 0;
-    let last = false;
-    let failed: string | undefined;
-    while (this.outgoing[0]?.id === head.id) {
-      const piece = this.outgoing[0];
-      if (piece === undefined) break;
-      const take = Math.min(REPLY_AUDIO_SAMPLES - filled, piece.pcm.length - piece.offset);
-      pcm.set(piece.pcm.subarray(piece.offset, piece.offset + take), filled);
-      piece.offset += take;
-      filled += take;
-      this.outgoingSamples -= take;
-      if (piece.offset < piece.pcm.length) break;
-      this.outgoing.shift();
-      if (piece.failed !== undefined) failed = piece.failed;
-      if (piece.last) {
-        last = true;
-        break;
-      }
-    }
-    if (last) this.dropped.delete(head.id);
-    return {
-      audio: { id: head.id, samples: filled, last, ...(failed === undefined ? {} : { failed }) },
-      pcm: pcm.subarray(0, filled),
-    };
-  }
-
   private onBytes(frame: Exclude<SocketFrame, string>): void {
     if (this.start === undefined) throw new StreamProtocolError('the start record comes first');
     const bytes =
@@ -561,22 +312,14 @@ export class VoiceStream implements SocketHandler {
 
   private onUnit(bytes: Uint8Array): void {
     const now = this.parts.clock.nowMs();
-    this.arrivals.push(now);
-    while (this.arrivals.length > 0 && (this.arrivals[0] ?? now) <= now - RATE_WINDOW_MS) this.arrivals.shift();
-    if (this.arrivals.length > RATE_LIMIT) {
+    if (!this.rate.admit(now)) {
       this.endWith(STREAM_CLOSES.tooFast);
       return;
     }
     this.lastUnitAt = now;
     const unit = decodeUplinkUnit(bytes);
     this.unitsIn += 1;
-    if (unit.echo !== undefined) {
-      const seq = this.issued.get(unit.echo);
-      if (seq !== undefined && seq > this.echoSeq) {
-        this.echoSeq = seq;
-        this.wakeProof?.();
-      }
-    }
+    if (unit.echo !== undefined) this.nonces.echo(unit.echo);
     if (unit.control === 'end') {
       this.endWith(STREAM_CLOSES.ended);
       return;
@@ -607,6 +350,8 @@ export class VoiceStream implements SocketHandler {
       return;
     }
     if (this.start !== undefined) this.emit();
+    // The unit just sent was the last one a dictation has to say: its words are all down (or it has none), so it ends itself.
+    if (dictationDone(this.start, this.last, this.words)) this.endWith(STREAM_CLOSES.ended);
     if (!this.ended && this.phase !== 'loading') void this.step();
   }
 
@@ -624,12 +369,16 @@ export class VoiceStream implements SocketHandler {
   private async step(): Promise<void> {
     if (this.stepping) return;
     this.stepping = true;
+    const mutedBefore = this.muted;
     try {
       // Muting ends an open utterance; audio buffered before the mute is looked at before it is acknowledged.
       if (this.phase === 'hearing') await this.hear(this.muted);
       else if (this.phase === 'idle') {
         if (this.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.unitsIn;
         else await this.scanIdle();
+        // A dictation that was already muted when this pass began has had everything it sent looked at: no voice means no words.
+        if (this.phase === 'idle' && mutedBefore && isDictation(this.start) && this.last === undefined)
+          this.settle({ turn: this.turn, outcome: 'dropped', code: 'no_words' });
       }
     } catch (error) {
       this.failTurn(this.codeOf(error));
@@ -678,7 +427,12 @@ export class VoiceStream implements SocketHandler {
     if (last !== undefined) this.lastSpeechEnd = Math.max(this.lastSpeechEnd, from + last.end);
     const silence = at - this.lastSpeechEnd;
     const length = at - this.turnStart;
-    if (muted || silence >= this.pauseSamples || length >= (TURN_MAX_MS / 1000) * SECOND) {
+    // A dictation is ONE take: a pause is part of it, and only Stop (the mute) or the cap ends it.
+    if (
+      muted ||
+      (!isDictation(this.start) && silence >= this.pauseSamples) ||
+      length >= (TURN_MAX_MS / 1000) * SECOND
+    ) {
       await this.finishTurn(Math.min(at, this.lastSpeechEnd + LEAD_IN));
       return;
     }
@@ -724,63 +478,22 @@ export class VoiceStream implements SocketHandler {
     const text = heard.text.trim().slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
     // Only an echo of a nonce issued after the decode, just before the send, proves the phone is still there.
-    const pausedAfter = this.emitSeq;
+    const pausedAfter = this.nonces.seq;
     this.setWords(text, true);
     const start = this.start;
-    if (start === undefined || start.purpose === 'test') return this.settle({ turn, outcome: 'heard' });
-    const proved = await this.proof(pausedAfter);
+    if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')
+      return this.settle({ turn, outcome: 'heard' });
+    const proved = await this.nonces.proof(pausedAfter, this.parts.clock);
     if (this.ended) return;
     if (!proved) {
       this.parts.log.info('voice.stream.cancelled', { stream: this.parts.streamId, turn, code: 'phone_silent' });
       return this.settle({ turn, outcome: 'cancelled', code: 'phone_silent' });
     }
-    await this.deliver(text, turn);
+    await this.deliverer.deliver(text, turn);
   }
 
   private finalBudget(samples: number): number {
     return FINAL_BASE_MS + ((samples / SECOND) * 1000) / 2;
-  }
-
-  private async deliver(text: string, turn: number): Promise<void> {
-    // A turn is handed over once. The send id is stable, so even a repeat of this very call would be ONE message.
-    const ferretId = this.ferretId;
-    if (this.ended || ferretId === undefined || this.sentTurns.has(turn) || this.parts.send === undefined) return;
-    if (!this.parts.mayChat()) return this.refuse('fleet_not_granted');
-    this.sentTurns.add(turn);
-    const sendId = `${this.parts.streamId}:${turn}`;
-    // A cut-off reply is told to the ferret in front of the person's next words: this message is the note's one way out until it is refused.
-    const sending = this.said.carry();
-    const message = `${sending.note === undefined ? '' : `${sending.note.text} `}(voice) ${text}`;
-    let result: Awaited<ReturnType<NonNullable<StreamParts['send']>>>;
-    try {
-      result = await this.parts.send(ferretId, message, sendId);
-    } catch {
-      result = { ok: false, code: 'send_refused' };
-    }
-    if (!result.ok) {
-      this.said.failed(sending);
-      return this.settle({ turn, outcome: 'failed', code: result.code });
-    }
-    this.said.delivered(sending);
-    this.parts.recordSent(ferretId);
-    this.parts.log.info('voice.stream.sent', { stream: this.parts.streamId, turn });
-    this.settle({ turn, outcome: 'sent', sendId });
-  }
-
-  /** Waits for an echo of a nonce issued after the pause, for at most {@link PROOF_WINDOW_MS}. */
-  private async proof(after: number): Promise<boolean> {
-    if (this.echoSeq > after) return true;
-    return await new Promise<boolean>(resolve => {
-      const done = (value: boolean): void => {
-        cancel();
-        this.wakeProof = undefined;
-        resolve(value);
-      };
-      const cancel = this.parts.clock.after(milliseconds(PROOF_WINDOW_MS), () => done(this.echoSeq > after));
-      this.wakeProof = () => {
-        if (this.echoSeq > after) done(true);
-      };
-    });
   }
 
   /**
@@ -824,35 +537,7 @@ export class VoiceStream implements SocketHandler {
     this.last = outcome;
     this.failures = 0;
     this.phase = 'idle';
-    if (outcome.outcome !== 'sent') this.noteSoon(0);
-  }
-
-  /**
-   * Once nobody is speaking (at once after a turn with no words: the pause has passed), a waiting note goes to the ferret on its own, under one send id for this cut-in. A refusal is tried
-   * again under the SAME id, later each time, while the stream is open.
-   */
-  private noteSoon(ms: number, attempt = 0): void {
-    if (this.said.note() === undefined) return;
-    this.parts.clock.after(milliseconds(ms), () => {
-      const { ferretId, parts } = this;
-      if (this.ended || this.phase !== 'idle' || ferretId === undefined || parts.send === undefined || !parts.mayChat())
-        return;
-      const sending = this.said.alone();
-      if (sending === undefined) return;
-      const { text, n } = sending.note;
-      void parts
-        .send(ferretId, text, `${parts.streamId}:heard:${n}`)
-        .catch(() => undefined)
-        .then(sent => {
-          if (sent?.ok === true) {
-            this.said.delivered(sending);
-            parts.recordSent(ferretId);
-          } else {
-            this.said.failed(sending);
-            this.noteSoon(Math.min(NOTE_RETRY_MS * 2 ** attempt, NOTE_RETRY_MAX_MS), attempt + 1);
-          }
-        });
-    });
+    if (outcome.outcome !== 'sent') this.deliverer.noteSoon(0);
   }
 
   private failTurn(code: string): void {
@@ -896,9 +581,7 @@ export class VoiceStream implements SocketHandler {
   }
 
   private setWords(text: string, final: boolean): void {
-    const rev = (this.words?.rev ?? -1) + 1;
-    if (this.words?.text === text && this.words.final === final) return;
-    this.words = { turn: this.turn, rev, text: text.slice(0, WORDS_MAX_CHARS), offset: 0, final };
+    this.words = newWords(this.words, this.turn, text, final);
   }
 
   /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits. */
@@ -909,9 +592,7 @@ export class VoiceStream implements SocketHandler {
       return;
     }
     const nonce = this.parts.nonce();
-    this.issued.set(nonce, this.emitSeq);
-    this.emitSeq += 1;
-    if (this.issued.size > ISSUED_KEPT) this.issued.delete(this.issued.keys().next().value as string);
+    this.nonces.issue(nonce);
     const base: StreamSnapshot = {
       v: 1,
       state: this.state(),
@@ -921,48 +602,9 @@ export class VoiceStream implements SocketHandler {
       scanned: this.unitsScanned,
       ...(this.fatal === undefined ? {} : { error: this.fatal }),
     };
-    if (this.start?.reply !== 'machine') {
-      this.parts.downstream.send(encodeDownlinkUnit(this.withWords(base)));
-      return;
-    }
-    // A stream that asked for the voice always sends the larger unit, with its audio slot filled or zero.
-    const sound = this.nextSound();
-    const snapshot = this.withWords({
-      ...base,
-      ...(this.replyState === undefined ? {} : { reply: this.replyState }),
-      ...(sound === undefined ? {} : { audio: sound.audio }),
-    });
-    this.parts.downstream.send(encodeReplyDownlinkUnit(snapshot, sound?.pcm ?? new Int16Array(0)));
-  }
-
-  private withWords(base: StreamSnapshot): StreamSnapshot {
-    const words = this.words;
-    if (words === undefined || words.offset >= words.text.length) return base;
-    const fits = (length: number): StreamSnapshot => ({
-      ...base,
-      words: {
-        turn: words.turn,
-        rev: words.rev,
-        offset: words.offset,
-        total: words.text.length,
-        text: words.text.slice(words.offset, words.offset + length),
-        final: words.final,
-      },
-    });
-    let low = 0;
-    let high = words.text.length - words.offset;
-    while (low < high) {
-      const middle = Math.ceil((low + high) / 2);
-      if (snapshotBytes(fits(middle)) <= DOWNLINK_JSON_MAX_BYTES) low = middle;
-      else high = middle - 1;
-    }
-    // Never cut a surrogate pair in half: the other half would not be valid text on its own.
-    const edge = words.text.charCodeAt(words.offset + low - 1);
-    if (low > 1 && edge >= 0xd800 && edge <= 0xdbff) low -= 1;
-    if (low === 0) return base;
-    const chunk = fits(low);
-    words.offset += low;
-    return chunk;
+    const reply =
+      this.start?.reply === 'machine' ? { state: this.replyOut.state, sound: this.replyOut.nextSound() } : undefined;
+    this.parts.downstream.send(packUnit({ base, words: this.words, reply }));
   }
 
   // ─── ending ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -989,7 +631,7 @@ export class VoiceStream implements SocketHandler {
     this.ended = true;
     this.dropStream();
     for (const cancel of this.cancels.splice(0)) cancel();
-    this.wakeProof?.();
+    this.nonces.release();
     this.releaseFerret?.();
     this.releaseFerret = undefined;
     this.parts.onEnd();

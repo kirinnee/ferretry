@@ -20,7 +20,7 @@ import {
 import { sendIdOf } from '../../../app/lib/voice-mode/phone-send.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { IDLE, type ReadAloudController, type ReadAloudState } from '../../../app/lib/voice-chat/read-aloud.ts';
-import { daemonConnection } from '../../../app/shell-voice.ts';
+import { daemonConnection, VoiceClientProvider, type VoicePluginClient } from '../../../app/shell-voice.ts';
 import { fakeRecognitionProvider } from '../../support/app/browser-recognition.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
@@ -265,6 +265,43 @@ describe('V1: the phone engine tells the ferret too', () => {
     await until(() => r.p.entries.length === 1, 'the phone to say it');
     expect(r.p.entries[0]?.session).toBe(session);
   }, 20_000);
+});
+
+describe('the phone’s own engine never streams the microphone to the machine (V-6a H1)', () => {
+  test('on a device where no engine fits, voice mode on the phone opens no machine stream and names no machine', async () => {
+    const p = phone();
+    let sockets = 0;
+    const client: VoicePluginClient = {
+      call: p.client.call as VoicePluginClient['call'],
+      socket: (() => {
+        sockets += 1;
+        return { send: () => undefined, close: () => undefined };
+      }) as unknown as VoicePluginClient['socket'],
+    };
+    const store = createVoiceModeStore();
+    store.start('ferret-1', 'desk', keptOnPhoneBanner);
+    mounted = await mount(
+      <VoiceClientProvider client={client}>
+        <ReadAloudProvider controller={p.reader}>
+          <PhoneSession
+            banner={keptOnPhoneBanner}
+            client={p.client}
+            daemon={daemon}
+            dictation={{ ...p.dictation, voices: null, parakeet: null, deviceMemoryGb: null }}
+            ferretId="ferret-1"
+            machine="desk"
+            now={p.now}
+            settings={settings({ engine: 'parakeet' })}
+            store={store}
+            turn={{ state: 'your-turn', live: true }}
+          />
+        </ReadAloudProvider>
+      </VoiceClientProvider>,
+    );
+    await wait(300);
+    expect(sockets).toBe(0);
+    expect(p.calls).toEqual([]);
+  });
 });
 
 describe('the panel on the phone’s own engine', () => {

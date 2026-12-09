@@ -9,7 +9,7 @@
  *   - {@link VoiceModeSession} exists only while voice mode is on. It opens the voice stream (`purpose: 'chat'`) to the
  *     machine, shows what the machine hears and what it is doing, and lets the person mute or end. It never sends a
  *     message: the MACHINE does, once, right after the pause (the stream's own rules: a fresh nonce echo from this
- *     device first, `docs/voice.md` › The voice stream). A device that stops answering sends nothing.
+ *     device first, `docs/voice/stream.md` › The voice stream). A device that stops answering sends nothing.
  *
  * WHAT THE PERSON IS TOLD, IN WORDS. Loading, Listening, Hearing you, Working (the ferret's turn, read from the chat's
  * own live reading of the ferret, never guessed), Muted. A refused permission, a refused microphone or a browser that cannot
@@ -53,6 +53,7 @@ import {
 import { createBargeInDetector } from '../lib/voice-mode/barge-in.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
 import { createMachineSpeaker } from '../lib/voice-mode/machine-speaker.ts';
+import { SlotOutlet, voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { shareStream } from '../lib/voice-mode/shared-stream.ts';
 import {
   HANDOFF_WAIT_MS,
@@ -229,6 +230,8 @@ function VoiceModeSession({
   /** How many units had gone to the machine when the handoff was first wanted: all of them must be seen before the stream is left. */
   const owed = useRef<number | null>(null);
   const handle = useRef<VoiceStreamHandle | null>(null);
+  /** The open stream, for the panel's slots (a ref cannot say it changed). */
+  const [stream, setStream] = useState<VoiceStreamHandle | null>(null);
   const applied = useRef(false);
 
   const reader = useReadAloudController();
@@ -391,9 +394,11 @@ function VoiceModeSession({
       },
     );
     handle.current = opened;
+    setStream(opened);
     return () => {
       disposed = true;
       handle.current = null;
+      setStream(null);
       store.attachLive(ferretId, null);
       // The panel leaves with a line still waiting or playing: nothing is polled any more, and the reader is told it was not played.
       lines?.dispose();
@@ -432,6 +437,9 @@ function VoiceModeSession({
           ? 'Working… you can keep talking.'
           : STATE_SENTENCE[shown](machine);
 
+  // The pocket view's word follows the panel's own `data-state`: working is shown as working, not as the listening under it.
+  const slotProps = { ferretId, machine, state: working ? ('working' as const) : shown, stream, end };
+
   return (
     <section
       aria-label="Voice mode"
@@ -441,10 +449,12 @@ function VoiceModeSession({
       data-state={reading && !machineVoice ? 'muted' : working ? 'working' : shown}
       data-voice-mode="on"
     >
+      <SlotOutlet props={slotProps} registry={voiceModeSlots.banner} />
       <p aria-live="polite" className="fy-voice-mode__status" data-voice-mode-status="" role="status">
         <span aria-hidden="true" className="fy-voice-mode__dot" />
         {status}
       </p>
+      <SlotOutlet props={slotProps} registry={voiceModeSlots.belowStatus} />
       <p
         aria-live="polite"
         className="fy-voice-mode__words"

@@ -14,7 +14,8 @@ import { CORE, FakeTransport, inventoryOf, json, surface } from '../client/fixtu
 
 /**
  * WHAT A DEVICE REMEMBERS OF A MACHINE (shape only), and the rules that keep it harmless: keyed by daemon AND device,
- * cleared on every answer that is not a good list, never data, and the daemon still decides every read.
+ * cleared on every answer that is not a good list (a read that got no answer at all is not one), never data, and the
+ * daemon still decides every read.
  */
 const board = surface('board', { routes: ['GET /v1/board'] });
 const compiled = [...CORE, board];
@@ -58,11 +59,26 @@ describe('the shape store', () => {
     expect(memory.read('d1', 'dev-a')).toEqual({});
   });
 
-  test('anything but a good list forgets the machine: refused, mismatched or unreadable', () => {
+  test('a read that got no answer (a daemon restarting) forgets nothing', () => {
+    for (const none of [
+      { kind: 'unreadable', cause: 'connect ECONNREFUSED' },
+      { kind: 'unreadable' },
+      { kind: 'unreadable', versionUnsupported: true },
+    ] as const) {
+      const memory = new ShapeMemory(memoryStore());
+      memory.saveInventory('d1', 'dev-a', read());
+      memory.saveGrants('d1', 'dev-a', rows(row('fleet', true)));
+      memory.saveInventory('d1', 'dev-a', none);
+      expect(memory.read('d1', 'dev-a').inventory).toBeDefined();
+      expect(memory.read('d1', 'dev-a').grants).toBeDefined();
+    }
+  });
+
+  test('an answer that is not a good list forgets the machine: refused or mismatched', () => {
     for (const bad of [
       { kind: 'unreadable', refusal: { status: 403 } },
+      { kind: 'unreadable', refusal: { status: 401, code: 'unknown_device' } },
       { kind: 'protocol-mismatch', daemonProtocol: 9 },
-      { kind: 'unreadable' },
     ] as const) {
       const memory = new ShapeMemory(memoryStore());
       memory.saveInventory('d1', 'dev-a', read());

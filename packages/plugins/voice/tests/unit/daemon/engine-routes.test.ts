@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { HostFactsPort } from '@ferretry/kernel/contract';
 import { ferret, owner, testHost, warden } from '@ferretry/kernel/testing';
-import { CAPABILITY_NAMES, FULL_DEVICE_GRANTS, type CapabilityGrants } from '@ferretry/core-gate/contract';
+import { type CAPABILITY_NAMES, FULL_DEVICE_GRANTS, type CapabilityGrants } from '@ferretry/core-gate/contract';
 import { deviceStanding, FakeGate, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
@@ -43,7 +43,7 @@ describe('the machine speech engine routes', () => {
   test('the hosts Install may reach are declared, and no file is fetched from anywhere else', () => {
     const declared = manifest.permissions?.network ?? [];
     for (const entry of ENGINE_HOSTS) expect(declared).toContain(entry);
-    expect(manifest.workers).toEqual(['speech', 'reply', 'speech-host', 'google']);
+    expect(manifest.workers).toEqual(['speech', 'reply', 'google', 'bulk', 'voice-host']);
     expect(
       ENGINE_FILES.every(file => ['huggingface.co', 'cdn.jsdelivr.net'].includes(new URL(file.url).hostname)),
     ).toBe(true);

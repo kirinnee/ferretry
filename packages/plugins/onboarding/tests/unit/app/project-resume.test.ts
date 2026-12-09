@@ -19,8 +19,8 @@ const A = `fy_daemon_${'a'.repeat(43)}`;
 describe('forgetProjectDraft', () => {
   it("removes this machine's folder draft only, and a storage that cannot remove or refuses is left alone", () => {
     const map = new Map([
-      [`fy.projects.setup-folders.${A}`, '{}'],
-      ['fy.projects.setup-folders.other', '{}'],
+      [`fy.projects.first-ferret.${A}`, '{}'],
+      ['fy.projects.first-ferret.other', '{}'],
     ]);
     const storage: LedgerStorage = {
       getItem: key => map.get(key) ?? null,
@@ -28,7 +28,7 @@ describe('forgetProjectDraft', () => {
       removeItem: key => void map.delete(key),
     };
     forgetProjectDraft(storage, A);
-    expect([...map.keys()]).toEqual(['fy.projects.setup-folders.other']);
+    expect([...map.keys()]).toEqual(['fy.projects.first-ferret.other']);
     expect(() => forgetProjectDraft(memory(), A)).not.toThrow();
     expect(() => forgetProjectDraft(undefined, A)).not.toThrow();
     const refusing: LedgerStorage = {
@@ -56,12 +56,12 @@ describe('unfinishedProjectSetup', () => {
   it('is nothing once Next answered it (the ledger) or Skip for now left it (the later list)', () => {
     const answered = memory();
     markProjectSetupShown(answered, A, at);
-    recordClientStep(answered, 'projects', 'folders', A, at);
+    recordClientStep(answered, 'projects', 'first-ferret', A, at);
     expect(unfinishedProjectSetup(answered)).toBeUndefined();
 
     const skipped = memory();
     markProjectSetupShown(skipped, A, at);
-    rememberLater(skipped, 'projects.folders', at);
+    rememberLater(skipped, 'projects.first-ferret', at);
     expect(unfinishedProjectSetup(skipped)).toBeUndefined();
   });
 });

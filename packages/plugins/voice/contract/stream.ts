@@ -124,6 +124,18 @@ export const StreamStartSchema = z.discriminatedUnion('purpose', [
     style: PauseStyleSchema.optional(),
     reply: ReplyRequestSchema.optional(),
   }),
+  /**
+   * Dictation on the machine (V-6a): live words, then the final text once for the whole take, then the stream ends. Nothing is sent
+   * to a ferret. Stop is the device muting; the machine ends the stream itself once the text has all gone down. `style` and `reply`
+   * are declared absent (never accepted) so the fields read as `undefined` on every start, and a client that sends one is refused.
+   */
+  z.strictObject({
+    t: z.literal('start'),
+    v: z.literal(1),
+    purpose: z.literal('dictate'),
+    style: z.undefined().optional(),
+    reply: z.undefined().optional(),
+  }),
 ]);
 export type StreamStart = z.infer<typeof StreamStartSchema>;
 
@@ -521,3 +533,115 @@ export function fitSpeakText(text: string): string[] {
   }
   return pieces.filter(piece => piece.length > 0);
 }
+
+// ─── v2, DECLARED beside v1 (V-0) ─────────────────────────────────────────────────────────────────────────────────
+// Nothing below is read or written by the wire yet: the stream accepts the v1 start only. V-2 flips the stream to these
+// (and deletes v1 and PCM in the same PR); V-4 … V-7 plug into the fields they name. Declaring them first means those PRs
+// never edit this file. Sizes are PLAN §3.3 (class table); the totals are computed, never typed twice.
+
+/** The one audio codec of a v2 stream. */
+export const StreamCodecSchema = z.literal('opus');
+export type StreamCodec = z.infer<typeof StreamCodecSchema>;
+
+/** The link class the phone chose: `clean` (LAN / wifi) or `a` (a slow link, 256 kbps). Class B has no machine stream. */
+export const LinkClassSchema = z.enum(['clean', 'a']);
+export type LinkClass = z.infer<typeof LinkClassSchema>;
+
+/** A v2 unit has one fixed size per class: constant-bitrate Opus packets plus a zero-padded slot for control or snapshot. */
+export interface ClassUnitSizes {
+  /** Uplink, every {@link UNIT_MS}: the Opus packet bytes, then the control slot bytes. */
+  readonly upOpusBytes: number;
+  readonly upSlotBytes: number;
+  /** Downlink, every {@link TICK_MS}: the Opus packets (and their count and lengths, which ride in the slot), then the snapshot slot. */
+  readonly downOpusBytes: number;
+  readonly downSlotBytes: number;
+}
+
+export const CLASS_UNIT_SIZES: Readonly<Record<LinkClass, ClassUnitSizes>> = {
+  clean: { upOpusBytes: 160, upSlotBytes: 64, downOpusBytes: 800, downSlotBytes: 1_024 },
+  a: { upOpusBytes: 80, upSlotBytes: 32, downOpusBytes: 400, downSlotBytes: 512 },
+};
+
+/** The whole uplink unit of a class: its Opus bytes then its control slot. */
+export const uplinkUnitBytesOf = (linkClass: LinkClass): number =>
+  CLASS_UNIT_SIZES[linkClass].upOpusBytes + CLASS_UNIT_SIZES[linkClass].upSlotBytes;
+
+/** The whole downlink unit of a class: its Opus bytes then its snapshot slot. */
+export const downlinkUnitBytesOf = (linkClass: LinkClass): number =>
+  CLASS_UNIT_SIZES[linkClass].downOpusBytes + CLASS_UNIT_SIZES[linkClass].downSlotBytes;
+
+/** An Opus frame is at most 120 ms, so one 200 ms downlink unit holds several packets. */
+export const DOWNLINK_PACKETS_MAX = 8;
+
+/**
+ * Where the packets of THIS downlink unit's audio are: how many, and each one's length in bytes, so the browser can cut the
+ * unit's audio area back into Opus packets. A packet larger than its class's audio area is a protocol error, never a bigger unit.
+ */
+export const DownlinkPacketsSchema = z.strictObject({
+  count: z.number().int().nonnegative().max(DOWNLINK_PACKETS_MAX),
+  lengths: z.array(z.number().int().positive().max(CLASS_UNIT_SIZES.clean.downOpusBytes)).max(DOWNLINK_PACKETS_MAX),
+});
+export type DownlinkPackets = z.infer<typeof DownlinkPacketsSchema>;
+
+/** The longest caption fragment one downlink unit carries for a line; a longer line arrives over consecutive units. */
+export const LINE_CAPTION_MAX_CHARS = 256;
+
+/** The line the audio of this unit belongs to, and the next piece of what it says (a caption), so the words show as they are spoken. */
+export const LineCaptionSchema = z.strictObject({
+  id: z.number().int().nonnegative().max(SPEAK_ID_MAX),
+  offset: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  text: z.string().max(LINE_CAPTION_MAX_CHARS),
+});
+export type LineCaption = z.infer<typeof LineCaptionSchema>;
+
+/** The most a kept turn's words hold (4 KiB, PLAN §3.5): one entry per (device, ferret), the newer replaces the older. */
+export const KEPT_WORDS_MAX_BYTES = 4_096;
+
+/** Words of a turn the machine could not send because the phone went silent, offered back with Send / Drop (V-5). */
+export const KeptWordsSchema = z.strictObject({
+  turn: z.number().int().nonnegative(),
+  words: z.string().min(1).max(KEPT_WORDS_MAX_BYTES),
+  /** The stream that heard them: Send reuses `<streamId>:<turn>` as its id, so a repeat is one message. */
+  streamId: z.string().min(1).max(64),
+});
+export type KeptWords = z.infer<typeof KeptWordsSchema>;
+
+const StartV2Base = {
+  t: z.literal('start'),
+  v: z.literal(2),
+  codec: StreamCodecSchema,
+  class: LinkClassSchema,
+} as const;
+
+/** The first record of a v2 stream. `dictate` is new: the machine's transcriber for a device with no engine that fits (V-6a). */
+export const StreamStartV2Schema = z.discriminatedUnion('purpose', [
+  z.strictObject({
+    ...StartV2Base,
+    purpose: z.literal('test'),
+    style: PauseStyleSchema.optional(),
+    reply: ReplyRequestSchema.optional(),
+  }),
+  z.strictObject({
+    ...StartV2Base,
+    purpose: z.literal('chat'),
+    ferretId: z.string().min(1).max(128),
+    session: VoiceSessionSchema.optional(),
+    style: PauseStyleSchema.optional(),
+    reply: ReplyRequestSchema.optional(),
+  }),
+  z.strictObject({ ...StartV2Base, purpose: z.literal('dictate') }),
+]);
+export type StreamStartV2 = z.infer<typeof StreamStartV2Schema>;
+
+/** The v2 snapshot: the v1 fields, then what the Opus unit and the new features need. */
+export const StreamSnapshotV2Schema = StreamSnapshotSchema.extend({
+  v: z.literal(2),
+  /** The packets of this unit's audio (counted and sized here, in the snapshot slot). */
+  packets: DownlinkPacketsSchema.optional(),
+  /** The line this unit's audio belongs to, with the next piece of its caption. */
+  line: LineCaptionSchema.optional(),
+  /** Words kept because the phone went silent (V-5). */
+  kept: KeptWordsSchema.optional(),
+});
+export type StreamSnapshotV2 = z.infer<typeof StreamSnapshotV2Schema>;

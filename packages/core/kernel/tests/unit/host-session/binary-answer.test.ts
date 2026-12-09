@@ -99,3 +99,47 @@ describe('a binary answer on HTTP', () => {
     expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([...bytes]);
   });
 });
+
+describe('an oversized binary answer on the session wire', () => {
+  /** Bytes that report a length but fail the moment anything reads them or takes a view of them: proves nothing encoded them. */
+  class Untouchable extends Uint8Array {
+    public override [Symbol.iterator](): ArrayIterator<number> {
+      throw new Error('the bytes were read');
+    }
+    public override subarray(): Uint8Array<ArrayBuffer> {
+      throw new Error('the bytes were sliced');
+    }
+  }
+
+  test('is refused from its length alone, before any byte is encoded', () => {
+    const size = 25 * 1024 * 1024;
+    const { head, body } = bodiesOf(answerRecords(1, bytesResponse(new Untouchable(size), 'video/mp4')));
+
+    expect(head.status).toBe(502);
+    // The size named is the spelled size: unpadded base64url is ceil(bytes * 4 / 3) characters.
+    expect(body).toContain(`the daemon's answer is ${Math.ceil((size * 4) / 3)} bytes`);
+  });
+
+  test('is refused from its length alone when it is a compressed answer too', () => {
+    const size = 25 * 1024 * 1024;
+    const { head, body } = bodiesOf(
+      answerRecords(1, {
+        body: '',
+        gzip: new Untouchable(size),
+        headers: new Map([['content-type', 'application/json']]),
+        status: 200,
+      }),
+    );
+
+    expect(head.status).toBe(502);
+    expect(body).toContain('answer_too_large');
+  });
+
+  test('still carries the largest answer that fits', () => {
+    // 24 MiB spells as 32 MiB exactly, which is the limit: it is carried, one byte more is not.
+    const limit = 32 * 1024 * 1024;
+    const fits = Math.floor((limit * 3) / 4);
+    expect(bodiesOf(answerRecords(1, bytesResponse(new Uint8Array(fits), 'video/mp4'))).head.status).toBe(200);
+    expect(bodiesOf(answerRecords(1, bytesResponse(new Uint8Array(fits + 1), 'video/mp4'))).head.status).toBe(502);
+  });
+});

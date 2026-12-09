@@ -20,6 +20,7 @@ import {
   ProjectsPort,
 } from './contract/index.ts';
 import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
+import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 
 /** `state/projects/projects.json`: the registry, `format: 1` first (§9.2). Damaged = the subsystem fails closed. */
 const PROJECTS_STATE = defineState({
@@ -190,18 +191,18 @@ export default definePlugin({
     // Ferrets imports nothing of it.
     panels: [
       panel(NEW_FERRET_PROJECT_SLOT, { id: 'new-ferret-projects', order: 10 }),
-      // The setup flow's last page: pick the folders you work in (the same registration "Add project" sends).
+      // The setup flow's last page: the first ferret (what it should do, where, and Start ferret).
       panel('onboarding.step', { id: 'onboarding-step', order: 90 }),
       // The page after it: connect GitHub accounts (Git accounts' own card, mounted through `projects.connect-account`).
       panel('onboarding.step', { id: 'github-step', order: 91 }),
     ],
   },
 
-  // The setup flow ends in project setup: a device page (so it is the LAST page, after the machine's and this device's own),
+  // The setup flow ends in the first ferret: a device page (so it is the LAST page, after the machine's and this device's own),
   // with its own bar segment. It is left unasked on a machine that already has a project. "Connect GitHub" follows it in the
   // same segment: a device step, so it never counts toward the machine's `complete` and cannot reopen a finished setup.
   onboarding: [
-    { id: 'folders', title: 'Add your projects', order: 90, side: 'client', group: 'Projects', stepHost: true },
+    { id: 'first-ferret', title: 'Your first ferret', order: 90, side: 'client', group: 'Projects', stepHost: true },
     {
       id: 'github',
       title: 'Connect GitHub',
@@ -222,7 +223,9 @@ export default definePlugin({
   },
 
   // Which folder a ferret works in, to tell which project a turn end touched. Soft: with no Ferrets, nothing refreshes early.
-  uses: { ferrets: FerretsPort },
+  // The first ferret's step (onboarding O7) reads the runtimes catalog and the setup scan to say which tools are ready and
+  // which folders a tool already knows; with no Runtimes it offers a new empty project and says no tool is ready.
+  uses: { ferrets: FerretsPort, runtimes: RuntimesPort },
 
   // Registering touches only the folder the owner named, once (`imports` root, §7.7); `git` clones and initialises.
   permissions: {
