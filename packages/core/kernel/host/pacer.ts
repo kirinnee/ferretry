@@ -11,12 +11,18 @@ import type { Pacer, PacerGrant, PacerRequest, PacerShare, SliceRecord } from '.
 const DEFAULT_PACER_SHARE: PacerShare = 0.2;
 /** A slice longer than this is logged with who held it (the daemon's budget is no main-thread slice over 100 ms). */
 const LONG_SLICE_MS = 100;
+/**
+ * The most one slice is charged: a run the clock saw take hours (a sleeping laptop, a clock step) buys at most
+ * `MAX_CHARGE_MS × (1 / share − 1)` of waiting (40 s at the default share), never a lane frozen for the sleep's length.
+ */
+export const MAX_CHARGE_MS = 10_000;
 
 /**
  * The Pacer: every background slice is charged, and the next ask is refused until the slice's cost has been paid back
  * so the jobs together hold at most `share` of the thread. A slice of `t` ms buys `t × (1 / share − 1)` ms of waiting,
  * so a 2 s slice at the default share leaves the thread alone for the next 8 s. Route and unattributed slices are
- * logged, never charged: a request is not background work and cannot be asked to wait.
+ * logged, never charged: a request is not background work and cannot be asked to wait. `nowMs` is a MONOTONIC clock (the
+ * host passes `performance.now`), and one charge is capped at {@link MAX_CHARGE_MS}, so no clock jump freezes a lane.
  */
 export function createPacer(options: { readonly nowMs: () => number; readonly share?: PacerShare }): Pacer {
   const share = options.share ?? DEFAULT_PACER_SHARE;
@@ -25,13 +31,16 @@ export function createPacer(options: { readonly nowMs: () => number; readonly sh
   let notBeforeMs = Number.NEGATIVE_INFINITY;
   return {
     ask(_request: PacerRequest): PacerGrant {
-      const wait = notBeforeMs - options.nowMs();
+      // Never longer than the cap allows: a clock that stepped back since the charge cannot stretch the wait.
+      const wait = Math.min(notBeforeMs - options.nowMs(), MAX_CHARGE_MS * payback);
       return wait > 0 ? { run: false, wait: milliseconds(Math.ceil(wait)) } : { run: true };
     },
     done(record: SliceRecord): void {
       if (record.attribution !== 'job') return;
       // The debt starts where the slice ended, so a slice that ran while another was owed does not shorten it.
-      notBeforeMs = Math.max(notBeforeMs, options.nowMs()) + (record.took as number) * payback;
+      const now = options.nowMs();
+      const took = Math.min(Math.max(0, record.took as number), MAX_CHARGE_MS);
+      notBeforeMs = Math.min(Math.max(notBeforeMs, now) + took * payback, now + MAX_CHARGE_MS * payback);
     },
   };
 }
@@ -52,23 +61,32 @@ export interface SliceLog {
   job<T>(id: string, step: () => T): T;
   /** Runs `prologue` (a route handler's call) and times its synchronous part. */
   route<T>(id: string, prologue: () => T): T;
-  /** One loop tick, `lagMs` late: a long one no timed slice covers is logged `unattributed`. */
-  tick(lagMs: number): void;
+  /**
+   * One loop tick, `lagMs` late. A long one no timed slice covers is logged `unattributed`, with the work in flight
+   * (`during`, read only then) when there is some. Says what it did: `covered` (a timed slice accounts for the tick and
+   * has its own line), `unattributed` (a line was written) or `quiet`.
+   */
+  tick(lagMs: number, during?: () => readonly string[]): 'covered' | 'unattributed' | 'quiet';
   counters(): SliceCounters;
 }
 
+/** A slice as the log writes it: an unattributed one also names the work that was in flight, when anything was. */
+export type LoggedSlice = SliceRecord & { readonly during?: readonly string[] };
+
 /** The line a long slice writes to the log. */
-export function describeSlice(slice: SliceRecord): string {
+export function describeSlice(slice: LoggedSlice): string {
   const took = `slice=${Math.round(slice.took as number)}ms`;
   if (slice.attribution === 'route') return `${took} route=${slice.route ?? 'unknown'}`;
   if (slice.attribution === 'job') return `${took} job=${slice.job ?? 'unknown'}`;
-  return `${took} unattributed`;
+  return slice.during === undefined || slice.during.length === 0
+    ? `${took} unattributed`
+    : `${took} unattributed during=${slice.during.join(',')}`;
 }
 
 export function createSliceLog(options: {
   readonly nowMs: () => number;
   /** Told each slice over the threshold, as the log line it writes. */
-  readonly onLong?: (line: string, slice: SliceRecord) => void;
+  readonly onLong?: (line: string, slice: LoggedSlice) => void;
   readonly thresholdMs?: number;
 }): SliceLog {
   const threshold = options.thresholdMs ?? LONG_SLICE_MS;
@@ -80,7 +98,7 @@ export function createSliceLog(options: {
   /** Long timed slices since the last tick: a late tick they account for is not "unattributed". */
   let coveredSinceTick = 0;
 
-  const finish = (slice: SliceRecord): void => {
+  const finish = (slice: LoggedSlice): void => {
     const took = slice.took as number;
     if (took < threshold) return;
     longSlices += 1;
@@ -105,10 +123,13 @@ export function createSliceLog(options: {
   return {
     job: (id, step) => timed({ job: id, attribution: 'job' }, step),
     route: (id, prologue) => timed({ route: id, attribution: 'route' }, prologue),
-    tick(lagMs) {
+    tick(lagMs, during) {
       const covered = coveredSinceTick > 0;
       coveredSinceTick = 0;
-      if (lagMs >= threshold && !covered) finish({ took: milliseconds(lagMs), attribution: 'unattributed' });
+      if (lagMs < threshold) return 'quiet';
+      if (covered) return 'covered';
+      finish({ took: milliseconds(lagMs), attribution: 'unattributed', during: during?.() ?? [] });
+      return 'unattributed';
     },
     counters: () => ({ longSlices, jobSlices, routeSlices, unattributed, longestMs }),
   };

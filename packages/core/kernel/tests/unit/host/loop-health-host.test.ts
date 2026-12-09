@@ -59,6 +59,7 @@ async function boot(setup: ReturnType<typeof rig>, implementations: HostOptions[
   const adapters: HostOptions['adapters'] = {
     ...realAdapters(home, () => {}, { binary: 'fy' }),
     clock: setup.clock,
+    monoMs: () => setup.clock.nowMs(),
     homeLock: async () => ({ release: async () => {} }),
     state: stateOpener(home, createMemoryHostFs(), setup.clock, silentLog),
     loopHealth: { ioPressure: setup.ioPressure, watchdog: () => setup.watchdog },
@@ -139,6 +140,7 @@ async function bootBare(setup: ReturnType<typeof rig>, loopHealth: HostOptions['
     adapters: {
       ...realAdapters(home, () => {}, { binary: 'fy' }),
       clock: setup.clock,
+      monoMs: () => setup.clock.nowMs(),
       homeLock: async () => ({ release: async () => {} }),
       state: stateOpener(home, createMemoryHostFs(), setup.clock, silentLog),
       ...(loopHealth === undefined ? {} : { loopHealth }),

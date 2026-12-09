@@ -5,7 +5,7 @@ import type { SliceRecord } from '../../../contract/pacer.ts';
 import { Dispatcher, type MountedRoute, type Owner } from '../../../host/dispatch.ts';
 import { JobRunner } from '../../../host/jobs.ts';
 import { createLoopMeter, LAG_WINDOW } from '../../../host/loop-health.ts';
-import { createPacer, createSliceLog, describeSlice } from '../../../host/pacer.ts';
+import { createPacer, createSliceLog, describeSlice, MAX_CHARGE_MS } from '../../../host/pacer.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { jsonResponse } from '../../../contract/http.ts';
 import type { PluginId } from '../../../contract/ids.ts';
@@ -13,6 +13,14 @@ import { recordingAdmission, request, silentLog } from './fixtures.ts';
 
 const flush = async (): Promise<void> => {
   for (let round = 0; round < 20; round += 1) await new Promise(resolve => setImmediate(resolve));
+};
+
+/** The lane opens and its first run starts after a few turns of the driven clock (the same few the runner tests use). */
+const settle = async (driven: ReturnType<typeof fixedClock>): Promise<void> => {
+  for (let turn = 0; turn < 3; turn += 1) {
+    await driven.advance(1);
+    await flush();
+  }
 };
 
 const job = (took: number): SliceRecord => ({ job: 'index', took: milliseconds(took), attribution: 'job' });
@@ -119,6 +127,113 @@ describe('the Pacer', () => {
     expect(starts).toBe(1);
     await runner.stop();
     expect(runner.laneWaiting()).toEqual([]);
+    // The wait the Pacer asked for was a cancellable sleep: stopping leaves no timer, however long it was.
+    expect(driven.pending()).toBe(0);
+  });
+});
+
+describe('the Pacer on a clock that jumps (B1)', () => {
+  /** Two lane jobs on a driven clock: `first` runs for `wallMs` of the clock but blocks the loop for `busyMs` of it. */
+  const lane = (options: { busyOf: () => number; mono: (driven: ReturnType<typeof fixedClock>) => () => number }) => {
+    const driven = fixedClock();
+    const mono = options.mono(driven);
+    const pacer = createPacer({ nowMs: mono });
+    const runner = new JobRunner(driven, silentLog, () => true, {
+      backgroundDelayMs: 0,
+      pacer,
+      monoMs: mono,
+      busyMs: options.busyOf,
+    });
+    const starts: string[] = [];
+    return { driven, pacer, runner, starts };
+  };
+
+  test('a 10 s job that blocks the loop for 0 ms is followed at once by the next lane job', async () => {
+    const { driven, runner, starts } = lane({ busyOf: () => 0, mono: clock => () => clock.nowMs() });
+    const port = runner.portFor('usage');
+    port.add({
+      id: 'slow-io',
+      lane: 'worker',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        starts.push('slow-io');
+        await driven.sleep(milliseconds(10_000));
+      },
+    });
+    port.add({
+      id: 'next',
+      lane: 'worker',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        starts.push('next');
+      },
+    });
+    runner.start();
+    await settle(driven);
+    expect(starts).toEqual(['slow-io']);
+    await driven.advance(10_000);
+    await flush();
+    // Charged what it cost the main thread (0 ms), not its 10 s of waiting: no silence follows.
+    expect(starts).toEqual(['slow-io', 'next']);
+    await runner.stop();
+  });
+
+  test('a +8 h jump during a run costs at most the cap, so the next ask waits 40 s or less', async () => {
+    let jumped = 0;
+    // No loop meter: the run is charged its whole time on the monotonic clock, which here jumps 8 hours.
+    const driven = fixedClock();
+    const mono = () => driven.nowMs() + jumped;
+    const pacer = createPacer({ nowMs: mono });
+    const runner = new JobRunner(driven, silentLog, () => true, { backgroundDelayMs: 0, pacer, monoMs: mono });
+    const port = runner.portFor('usage');
+    port.add({
+      id: 'asleep',
+      lane: 'worker',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        jumped += 8 * 3_600_000;
+      },
+    });
+    runner.start();
+    await settle(driven);
+    const grant = pacer.ask({ job: 'next' });
+    expect(grant.run).toBe(false);
+    expect(grant.run === false && (grant.wait as number) <= MAX_CHARGE_MS * 4).toBe(true);
+    await runner.stop();
+  });
+
+  test('a -1 h step after a charge leaves no wait beyond the cap', () => {
+    let now = 10 * 3_600_000;
+    const pacer = createPacer({ nowMs: () => now });
+    pacer.done(job(MAX_CHARGE_MS));
+    now -= 3_600_000;
+    const grant = pacer.ask({ job: 'a' });
+    expect(grant.run).toBe(false);
+    expect(grant.run === false && (grant.wait as number) <= MAX_CHARGE_MS * 4).toBe(true);
+    // A charge of any length is the cap, never more.
+    const long = createPacer({ nowMs: () => 0 });
+    long.done(job(8 * 3_600_000));
+    expect(long.ask({ job: 'a' })).toEqual({ run: false, wait: milliseconds(MAX_CHARGE_MS * 4) });
+  });
+
+  test('a run on a monotonic clock that steps back is charged nothing', async () => {
+    let back = 0;
+    const driven = fixedClock();
+    const mono = () => driven.nowMs() - back;
+    const pacer = createPacer({ nowMs: mono });
+    const runner = new JobRunner(driven, silentLog, () => true, { backgroundDelayMs: 0, pacer, monoMs: mono });
+    runner.portFor('usage').add({
+      id: 'stepped',
+      lane: 'worker',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        back += 3_600_000;
+      },
+    });
+    runner.start();
+    await settle(driven);
+    expect(pacer.ask({ job: 'next' })).toEqual({ run: true });
+    await runner.stop();
   });
 });
 
@@ -165,6 +280,28 @@ describe('the slice log', () => {
     expect(log.counters()).toMatchObject({ longSlices: 3, routeSlices: 1, unattributed: 2, longestMs: 180 });
   });
 
+  test('an unattributed tick names the work in flight, read only for that tick (N1); a covered tick is told apart (N3)', () => {
+    const clock = hand();
+    const lines: string[] = [];
+    const log = createSliceLog({ nowMs: clock.now, onLong: line => lines.push(line) });
+    let reads = 0;
+    const during = () => {
+      reads += 1;
+      return ['pulls/watch'];
+    };
+    expect(log.tick(30, during)).toBe('quiet');
+    expect(reads).toBe(0);
+    expect(log.tick(180, during)).toBe('unattributed');
+    log.route('POST /v1/x', () => clock.spend(150));
+    expect(log.tick(150, during)).toBe('covered');
+    expect(log.tick(180, () => [])).toBe('unattributed');
+    expect(lines).toEqual([
+      'slice=180ms unattributed during=pulls/watch',
+      'slice=150ms route=POST /v1/x',
+      'slice=180ms unattributed',
+    ]);
+  });
+
   test('the line names a job, a route or nothing', () => {
     expect(describeSlice(job(101))).toBe('slice=101ms job=index');
     expect(describeSlice({ took: milliseconds(100), attribution: 'unattributed' })).toBe('slice=100ms unattributed');
@@ -200,6 +337,19 @@ describe('the loop meter reports p99', () => {
     meter.tick();
     expect(meter.view().p99Ms).toBe(40);
     expect(meter.view().maxLagMs).toBe(200);
+  });
+
+  test('measures lateness on the monotonic clock: a wall-clock jump is no stall (N7)', () => {
+    let wall = 1_000_000;
+    let mono = 0;
+    const meter = createLoopMeter({ nowMs: () => wall, monoMs: () => mono });
+    wall += 8 * 3_600_000;
+    mono += 10;
+    meter.tick();
+    expect(meter.view()).toMatchObject({ lagMs: 0, maxLagMs: 0, stalls: 0 });
+    mono += 10 + 150;
+    meter.tick();
+    expect(meter.view()).toMatchObject({ lagMs: 150, stalls: 1 });
   });
 
   test('forgets what is older than its window', () => {

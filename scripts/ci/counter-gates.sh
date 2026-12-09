@@ -20,6 +20,9 @@ counter_tests=(
   packages/core/kernel/tests/unit/host/pacer.test.ts
 )
 
+# The one sentence: this step fails only when a COUNT is wrong (a blocking file call outside the ledger, or a counter test in
+# `counter_tests` failing on its driven clock); it reads no wall-clock time, so a slow runner never fails it.
+echo "🔢 This gate fails only on a wrong COUNT (a blocking file call outside the ledger, or a failing counter test on a driven clock), never on how long anything took."
 echo "🔢 sync writes: the blocking-call ledger"
 ./scripts/validate/no-sync-io.sh
 

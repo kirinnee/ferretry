@@ -68,6 +68,10 @@ export interface JobRunnerOptions {
   readonly pacer?: Pacer;
   /** Times each job run's synchronous part, so a slice over 100 ms is logged with the job that held the loop. Default: untimed. */
   readonly slices?: SliceLog;
+  /** A monotonic clock (the Pacer's own), so a wall-clock jump is never charged as work. Default: the clock's `nowMs`. */
+  readonly monoMs?: () => number;
+  /** Total ms the main thread has been unable to run (the loop meter's). A lane job is charged the part of its run it was blocked for. Default: the run's whole time. */
+  readonly busyMs?: () => number;
 }
 
 /**
@@ -241,7 +245,8 @@ export class JobRunner {
       if (this.controller.signal.aborted || !this.available(job)) return false;
       const grant = pacer.ask({ job: job.key });
       if (grant.run) return true;
-      await new Promise<void>(resolve => void this.clock.after(grant.wait, resolve));
+      // Cancelled by stop: a stopped runner keeps no timer, however long the wait was.
+      await this.clock.sleep(grant.wait, this.controller.signal).catch(() => undefined);
     }
   }
 
@@ -250,7 +255,9 @@ export class JobRunner {
     // pending (a kick, a second schedule) cancels that timer before the new attempt can store another over it.
     job.retry?.();
     job.retry = undefined;
-    const startedMs = this.clock.nowMs();
+    const mono = this.options.monoMs ?? (() => this.clock.nowMs());
+    const startedMs = mono();
+    const busyStartMs = this.options.busyMs?.();
     job.running = (async () => {
       try {
         const { signal } = job.controller;
@@ -268,13 +275,15 @@ export class JobRunner {
         const delay = BACKOFF_MS[Math.min(job.consecutive - 1, BACKOFF_MS.length - 1)] as number;
         if (this.available(job)) job.retry = this.clock.after(milliseconds(delay), () => this.fire(job));
       } finally {
-        // A lane job is charged the whole of its run, the safe side of what it held: the Pacer cannot see inside it.
-        if (job.spec.lane === 'worker')
-          this.options.pacer?.done({
-            job: job.key,
-            took: milliseconds(this.clock.nowMs() - startedMs),
-            attribution: 'job',
-          });
+        // A lane job is charged the main-thread time it cost: the least of its run's time and the time the loop was
+        // blocked meanwhile, so a job that mostly waits on a network or a child buys no silence. Without a loop meter
+        // it is charged the whole run, the safe side.
+        if (job.spec.lane === 'worker') {
+          const wall = Math.max(0, mono() - startedMs);
+          const busy =
+            this.options.busyMs === undefined ? wall : Math.max(0, this.options.busyMs() - (busyStartMs ?? 0));
+          this.options.pacer?.done({ job: job.key, took: milliseconds(Math.min(wall, busy)), attribution: 'job' });
+        }
         job.markFirst();
         job.running = undefined;
         if (job.again) {

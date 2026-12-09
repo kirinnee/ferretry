@@ -141,7 +141,10 @@ export interface LoopMeter {
 }
 
 export function createLoopMeter(options: {
+  /** The wall clock: it dates a stall and the tick an observer hears. */
   readonly nowMs: () => number;
+  /** A monotonic clock the lateness is measured on, so a sleep or a clock step is no stall. Default: `nowMs`. */
+  readonly monoMs?: () => number;
   readonly io?: () => IoPressure | undefined;
   readonly intervalMs?: number;
   readonly stallMs?: number;
@@ -150,11 +153,12 @@ export function createLoopMeter(options: {
   readonly during?: () => readonly string[];
 }): LoopMeter {
   const { nowMs } = options;
+  const monoMs = options.monoMs ?? nowMs;
   const intervalMs = options.intervalMs ?? LOOP_INTERVAL_MS;
   const stallMs = options.stallMs ?? LOOP_STALL_MS;
   const pressure = options.io ?? ((): undefined => undefined);
   const during = options.during ?? ((): readonly string[] => []);
-  let lastTickMs = nowMs();
+  let lastTickMs = monoMs();
   let lagMs = 0;
   let maxLagMs = 0;
   let blockedMs = 0;
@@ -170,9 +174,10 @@ export function createLoopMeter(options: {
       return () => void observers.delete(observer);
     },
     tick() {
+      const mono = monoMs();
       const now = nowMs();
-      lagMs = Math.max(0, now - lastTickMs - intervalMs);
-      lastTickMs = now;
+      lagMs = Math.max(0, mono - lastTickMs - intervalMs);
+      lastTickMs = mono;
       maxLagMs = Math.max(maxLagMs, lagMs);
       blockedMs += lagMs;
       window[heard % LAG_WINDOW] = lagMs;
@@ -196,7 +201,7 @@ export function createLoopMeter(options: {
       if (worstStall === undefined || stall.durationMs > worstStall.durationMs) worstStall = stall;
       options.onStall?.(stall);
     },
-    blockedMs: () => blockedMs + Math.max(0, nowMs() - lastTickMs - intervalMs),
+    blockedMs: () => blockedMs + Math.max(0, monoMs() - lastTickMs - intervalMs),
     view() {
       const reading = pressure();
       return {

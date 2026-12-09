@@ -256,6 +256,32 @@ jobs:
             coverage/ci/quick/static/
           if-no-files-found: warn
 
+  # THE COUNTER GATES (scripts/ci/counter-gates.sh): the daemon's main-thread budget as COUNTS (blocking file calls, slices
+  # over 100 ms), never a wall-clock reading, so a slow runner cannot fail it and it BLOCKS a pull request. Its own job
+  # (not a step of the perf job, which Full CI does not count on a PR): Full CI needs it and `full-status.sh` requires its
+  # success. On Quick's events, skipped by a sealed proof exactly when Quick is.
+  counters:
+    name: Counter Gates
+    needs: proof
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    runs-on:
+      [
+        nscloud-ubuntu-24.04-amd64-4x8-with-cache,
+        nscloud-cache-tag-ferretry-nix,
+        nscloud-cache-size-10gb,
+        nscloud-cache-allow-commit-from-main,
+      ]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Counter gates
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/counter-gates.sh
+
   # THE PERF TIER (bunfig.perf.toml, `scripts/ci/test.sh perf`): every speed or size budget, kept out of the unit groups
   # (owner, 2026-11-16: "dont mix performance and correctness test together"). On exactly Quick's events, BESIDE Quick.
   # REPORT-ONLY on a pull request, BLOCKING on a push to main (lead ruling 2026-11-16): runner load swings the same
@@ -284,10 +310,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
-      # The COUNTERS block on a pull request (sync writes, slices over 100 ms): a count is the same on a slow runner and a
-      # fast one, which a timing is not. Runs first so a broken count fails in seconds, before the 20-minute perf tier.
-      - name: Counter gates
-        run: ./scripts/ci/in-devshell.sh ./scripts/ci/counter-gates.sh
       - name: Run the perf tier
         env:
           FY_CI_PERF_PARALLEL: '2'
@@ -568,7 +590,21 @@ jobs:
 
   full:
     name: Full CI
-    needs: [proof, quick, static, perf, full-pending, int, strict-guarantees, full-gates, compile, smoke, smoke-darwin]
+    needs:
+      [
+        proof,
+        quick,
+        static,
+        counters,
+        perf,
+        full-pending,
+        int,
+        strict-guarantees,
+        full-gates,
+        compile,
+        smoke,
+        smoke-darwin,
+      ]
     if: ${{ always() && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
     timeout-minutes: 5
     permissions:
