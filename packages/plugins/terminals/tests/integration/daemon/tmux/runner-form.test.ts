@@ -33,6 +33,10 @@ describe('structured questions: the runner’s form seam', () => {
     const seen = await world.runner.formCapture(world.handle);
     expect(seen).toMatchObject({ alive: true, dead: false, activeWork: false });
     expect(seen?.visible).toContain('Which database?');
+    // The scrollback is asked for by its TAIL (`-S -2500`), never the whole history (`-S -`).
+    const captures = world.server.calls.filter(call => call[0] === 'capture-pane');
+    expect(captures.some(call => call[call.indexOf('-S') + 1] === '-2500')).toBe(true);
+    expect(captures.some(call => call[call.indexOf('-S') + 1] === '-')).toBe(false);
     expect(world.acts.map(act => act.op)).toEqual(['read']);
     expect(keys(world)).toEqual([]);
   });
