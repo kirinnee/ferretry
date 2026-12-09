@@ -1,0 +1,26 @@
+# Descriptor-parity changes for packages/plugins/logins. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	DELETE /v1/fleet/login/:flowId	moved	DELETE /v1/logins/sign-in/:flowId	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/credentials	moved	GET /v1/logins	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/login/:flowId	moved	GET /v1/logins/sign-in/:flowId	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/presets	moved	GET /v1/logins/presets	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/credentials/:credentialId/check	moved	POST /v1/logins/:loginId/check	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/credentials/:credentialId/test	moved	POST /v1/logins/:loginId/test	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/login	moved	POST /v1/logins/sign-in	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/login/:flowId	moved	POST /v1/logins/sign-in/:flowId	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/logins/sign-in	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/logins/sign-in/:flowId	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/logins/sign-in/:flowId	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	DELETE /v1/logins/sign-in/:flowId	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/logins	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/logins/:loginId/check	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/logins/:loginId/test	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/logins/presets	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/logins/changes	added	new in 5.0: Logins owns the login changes that Runtimes' fleet routes staged and applied today (credential.* on the fleet proposal routes); the route has no counterpart in the 4.x descriptor table
+route	GET /v1/logins/changes/:changeId	added	new in 5.0: Logins owns the login changes that Runtimes' fleet routes staged and applied today (credential.* on the fleet proposal routes); the route has no counterpart in the 4.x descriptor table
+route	POST /v1/logins/changes/:changeId/apply	added	new in 5.0: Logins owns the login changes that Runtimes' fleet routes staged and applied today (credential.* on the fleet proposal routes); the route has no counterpart in the 4.x descriptor table
+route	POST /v1/logins/:loginId/model-list/refresh	added	new in 5.0 (U6a logins): reads one login's provider model list (ids only) only when the held list is a day old or more (a picker opening), with the login's own key on that one request to that one host through the Vault; fleet.use, no key, price or provider body is returned
+route	POST /v1/logins/:loginId/model-list/force	added	new in 5.0 (U6a logins fix): "Refresh list", the same read at once; fleet.configure like the keyed Test, held to a one-minute attempt cooldown per login, each read of the key recorded as secrets.used; no key, price or provider body is returned
+route	POST /v1/logins/:loginId/token/start	added	new in C58 (logins P2): starts `claude setup-token` on a private pty and answers its sign-in link; person only, fleet configure (passkey step-up), noStore, audited as fleet.configured:token-start; no token or code in the answer
+route	POST /v1/logins/:loginId/token/code	added	new in C58 (logins P2): forwards the one code a person brings back to that child and files the token it prints in the Vault; person only, fleet configure (passkey step-up), noStore, audited as fleet.configured:token-code with ids only; the answer is {ok} or a refusal sentence, never the token

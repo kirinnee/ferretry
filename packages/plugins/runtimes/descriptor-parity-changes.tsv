@@ -1,0 +1,35 @@
+# Descriptor-parity changes for packages/plugins/runtimes. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/fleet/components	moved	GET /v1/runtimes/components	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/export	moved	GET /v1/runtimes/export	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/machine	moved	GET /v1/runtimes/machine	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/profiles	moved	GET /v1/runtimes/profiles	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/proposals/:proposalId	moved	GET /v1/runtimes/proposals/:proposalId	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/runtimes	moved	GET /v1/runtimes	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/fleet/setup/scan	moved	GET /v1/runtimes/setup/scan	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/clone/forget	moved	POST /v1/runtimes/clone/forget	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/clone/keys	moved	POST /v1/runtimes/clone/keys	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/clone/review	moved	POST /v1/runtimes/clone/review	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/machine/tools/install	moved	POST /v1/runtimes/machine/tools/install	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/profiles/preview	moved	POST /v1/runtimes/profiles/preview	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/proposals	moved	POST /v1/runtimes/proposals	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/fleet/proposals/:proposalId/apply	moved	POST /v1/runtimes/proposals/:proposalId/apply	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/runtimes/machine	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/runtimes/components	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/runtimes/profiles	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/runtimes/profiles/preview	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/runtimes	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/runtimes/proposals	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/runtimes/proposals/:proposalId	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/runtimes/proposals/:proposalId/apply	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/runtimes/setup/scan	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/runtimes/machine/tools/install	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/runtimes/export	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/runtimes/clone/review	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/runtimes/clone/forget	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	POST /v1/runtimes/clone/keys	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
+route	GET /v1/sessions/:sessionId/runtime-models	removed	moved to Runtimes GET /v1/ferrets/:id/runtime-models (§1.4); descriptor fields unchanged
+route	POST /v1/sessions/:sessionId/runtime	removed	moved to Runtimes POST /v1/ferrets/:id/runtime (§1.4); descriptor fields unchanged
+route	GET /v1/ferrets/:id/runtime-models	added	moved from GET /v1/sessions/:sessionId/runtime-models; Runtimes owns model discovery; descriptor fields unchanged
+route	POST /v1/ferrets/:id/runtime	moved-changed	moved from POST /v1/sessions/:sessionId/runtime; Runtimes owns runtime controls; 5.0 adds the fleet configure capability (c58-sec3 r1): a model or effort switch relaunches the ferret on another runtime, as a move does; a tightening only: a device holding fleet use only (--limited) can no longer do it and a governed caller needs the live step-up; a ferret's own credential is never grant-governed and the owner's loopback admin token is ungoverned

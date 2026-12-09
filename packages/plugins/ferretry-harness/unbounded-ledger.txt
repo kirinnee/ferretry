@@ -1,0 +1,4 @@
+# packages/plugins/ferretry-harness: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+1 packages/plugins/ferretry-harness/manifest.ts::unmarked-write  # today: APP_CALL_ROUTE (key imported from contract/apps.ts) has no repeat rule yet (idempotent or naturallyIdempotent)
