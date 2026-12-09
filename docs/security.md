@@ -296,8 +296,13 @@ Said plainly, because "zero trust" sounds like more than it is:
   queue (`…/queue`) — are `keep: true` reads held in the device's held store (above: sealed, a speed bump, wiped on
   unpair, `4403`, a changed standing and a grant refusal (a `403 grant_*` other than a step-up request: the held read is dropped
   from the store and the chat stops drawing it, however the refusal and the first paint ordered), bounded). They were `noStore`; each dropped it and says why in its manifest entry.
-  The chat draws them with "As of 3:42 PM" (Pacific) until the live read lands, and the first live read of the tail sends the
-  held tag, so an unchanged chat costs a `304`. **What is at rest is the transcript as the chat shows it, not only text:**
+  The chat draws them with "As of 3:42 PM" (Pacific) until the live read lands. **A return reads only what is new:** the first
+  live read starts from the held tail and asks for the records after its `end` (`?from=<end>&file=<token>`, the daemon's own
+  earlier answer, which the daemon proves again: another file or a place past its end is a `409` and the whole tail is read);
+  the tail it then holds again is the held one joined to what came back, written to the same sealed key (so every wipe above
+  drops it). **Declared gap:** that return skips the whole-tail read whose tag changes when a Vault mask changes, so a value
+  masked AFTER a line was held is not re-masked in that line until the next whole-tail read; the held text was already drawn
+  from the store before this, so no new text reaches the screen. **What is at rest is the transcript as the chat shows it, not only text:**
   the daemon's redacted tail (only values the Vault already knows are masked), so tool-call and tool-result rows, a
   ferret's replies that **quote anything the ferret saw**, and the words of your sent and queued messages are in it. That is
   wider than the 50-text-message copy it replaces (no tool output); it is bounded by the entry limit (a tail over 512 KiB is

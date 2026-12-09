@@ -30,7 +30,7 @@ export interface EngineTrialResult {
   readonly finishMs: number;
   /** The one-time model load this take paid for, when the engine reports one. */
   readonly loadMs: number | null;
-  /** What ran the take, when the engine says — the model, and for Whisper the backend ("… · WebGPU"). */
+  /** What ran the take, when the engine says — the model and its revision. */
   readonly model?: string;
 }
 
@@ -126,7 +126,6 @@ export function startEngineTrial(ports: EngineTrialPorts, onUpdate: (update: Eng
   onUpdate({ phase: 'opening', live: '' });
   try {
     session = ports.open({
-      liveWords: true,
       onStart: () => {
         if (settled || startedAt !== null) return;
         startedAt = ports.now();

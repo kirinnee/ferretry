@@ -726,7 +726,7 @@ describe('the page ↔ worker messages', () => {
  * for rather than by every installed copy of the app, and it is never kept in the release cache.
  */
 describe('a deferred file', () => {
-  const RUNTIME = 'assets/ort-wasm-simd-threaded-AbC123.wasm';
+  const RUNTIME = 'assets/asr-AbC123.wasm';
 
   it('is not downloaded at install, is served verified when asked for, and is not cached', async () => {
     // Arrange

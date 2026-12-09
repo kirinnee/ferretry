@@ -144,6 +144,32 @@ describe('snooze_attention', () => {
     ]);
   });
 
+  it('says a snooze MAY have gone through (409 outcome_unknown) with the board it read, and sends nothing twice', async () => {
+    const r = rig();
+    const board = { ...snapshot(LIZ.id), items: [a12()], count: 1 };
+    r.delegate
+      .on(call => (call.method === 'GET' && call.path === '/v1/ferrets' ? ok([LIZ, MARIN]) : undefined))
+      .on(call =>
+        call.path === '/v1/agenda/open' ? ok({ sessions: [{ sessionId: LIZ.id, items: [a12()] }] }) : undefined,
+      )
+      .on(call =>
+        call.method === 'POST'
+          ? {
+              status: 409,
+              headers: new Map(),
+              body: JSON.stringify({ error: 'it may have happened', code: 'outcome_unknown' }),
+            }
+          : call.path === `/v1/ferrets/${LIZ.id}/agenda`
+            ? ok(board)
+            : undefined,
+      );
+    const reply = await tool(r, 'snooze_attention', { item: 'A12', until: '2026-11-25T09:00' });
+    should(reply.text).containEql('could not confirm');
+    should(reply.text).containEql('Nothing was sent twice');
+    should(reply.text).containEql('still lists A12 as open');
+    should(r.delegate.calls.filter(entry => entry.call.method === 'POST')).have.length(1);
+  });
+
   it('takes a duration, and accepts the id as "^A12", "a 12" or "12"', async () => {
     for (const spoken of ['^A12', 'a 12', '12']) {
       const { r, bodies } = world([a12()]);

@@ -268,3 +268,58 @@ describe('the two crash windows the registry has to survive', () => {
     should(isRemovalInterrupted(record())).be.false();
   });
 });
+
+describe('removed-checkout tombstones are pruned by age', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const START = Date.parse('2026-11-01T00:00:00.000Z');
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  it('should keep only the last 7 days of tombstones across 5k creations and removals', () => {
+    // Arrange + Act: 5k worktrees over 30 days, each created then removed 1 minute later
+    let current = emptyManagedWorktreeState();
+    for (let index = 0; index < 5000; index += 1) {
+      const created = START + Math.floor((index * 30 * DAY) / 5000);
+      const path = `/managed/repo/wt-${index}`;
+      current = withManagedWorktree(current, record({ path, createdAt: iso(created) }));
+      current = withRemovedManagedWorktree(current, path, iso(created + 60_000));
+    }
+
+    // Assert: about 5000 * 7 / 30 ≈ 1167 rows remain, none older than 7 days before the last removal
+    const last = START + 30 * DAY;
+    should(current.worktrees.length).be.below(1200);
+    should(current.worktrees.length).be.above(1100);
+    for (const row of current.worktrees) should(Date.parse(row.removedAt ?? '')).be.above(last - 7 * DAY - 2 * DAY);
+    should(Buffer.byteLength(JSON.stringify(managedWorktreeDocument(current)))).be.below(1200 * 1500);
+  });
+
+  it('should keep a live checkout and an interrupted removal however old', () => {
+    // Arrange
+    const live = record({ path: '/managed/repo/live', createdAt: iso(START) });
+    const interrupted = record({ path: '/managed/repo/half', createdAt: iso(START), removalStartedAt: iso(START) });
+    const old = record({ path: '/managed/repo/old', createdAt: iso(START) });
+    let current = state({ worktrees: [live, interrupted, old] });
+
+    // Act
+    current = withRemovedManagedWorktree(current, old.path, iso(START + 1000));
+    current = withManagedWorktree(current, record({ path: '/managed/repo/new', createdAt: iso(START + 30 * DAY) }));
+
+    // Assert
+    should(current.worktrees.map(row => row.path)).eql([
+      '/managed/repo/live',
+      '/managed/repo/half',
+      '/managed/repo/new',
+    ]);
+  });
+
+  it('should refuse a removal of a dropped tombstone like any unknown path', () => {
+    // Arrange
+    const gone = record({ path: '/managed/repo/gone', removedAt: iso(START) });
+    const current = withManagedWorktree(
+      state({ worktrees: [gone] }),
+      record({ path: '/managed/repo/x', createdAt: iso(START + 8 * DAY) }),
+    );
+
+    // Act + Assert: the registry no longer holds it, so a lookup finds nothing — nothing resolves a path it never made
+    should(findManagedWorktree(current.worktrees, gone.path)).be.undefined();
+  });
+});
