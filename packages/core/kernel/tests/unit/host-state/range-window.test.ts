@@ -216,3 +216,80 @@ test('U range reads no more from disk than its window, however large the file', 
   expect(read?.lines.length).toBeGreaterThan(3000);
   expect(read?.end).toBe(false);
 });
+
+const withoutFormat = ({ format: _format, ...rest }: { format: number }): unknown => rest;
+const four = '{"format":1,"n":4,"text":"héllo 🙂"}';
+
+for (const kind of ['host memory', 'host disk', 'test host'] as const) {
+  test(`U no window, however it is cut, yields a partial record or a line off its own bytes: ${kind}`, async () => {
+    const { port, seed, cleanup } = await worldOf(kind);
+    try {
+      const whole = [one, two, three];
+      const starts = [0, bytes(one) + 1, bytes(one) + 1 + bytes(two) + 1];
+      const known = new Map(
+        whole.map((text, at) => [
+          starts[at] as number,
+          { length: bytes(text), value: withoutFormat(JSON.parse(text) as { format: number }) },
+        ]),
+      );
+      // A crash cut a fourth record short at every byte of it (inside the multi-byte characters too).
+      for (let cut = 0; cut < bytes(four); cut += 1) {
+        const torn = new TextDecoder('utf-8', { fatal: false }).decode(new TextEncoder().encode(four).subarray(0, cut));
+        const text = `${whole.join('\n')}\n${cut === 0 ? '' : torn}`;
+        // The decode of a cut inside a character is not the same bytes: only whole characters are tried as text.
+        if (new TextEncoder().encode(torn).byteLength !== cut) continue;
+        await seed(text);
+        for (const offset of starts) {
+          for (let length = 1; length <= bytes(text) + 2; length += 1) {
+            const read = await port.range(Log, { offset, length: Math.min(length, MAX_STATE_RANGE_BYTES) });
+            for (const line of read?.lines ?? []) {
+              const expected = known.get(line.offset);
+              expect(expected).toBeDefined();
+              expect(line.length).toBe(expected?.length as number);
+              expect({ ...(line.value as object) }).toEqual(expected?.value as object);
+            }
+            const seen = (read?.lines ?? []).length;
+            expect((read?.lines ?? []).map(line => line.offset)).toEqual(
+              starts.filter(start => start >= offset).slice(0, seen),
+            );
+            // The cursor is always where a line begins: the cut one is picked up whole by the next window.
+            expect([...starts, bytes(`${whole.join('\n')}\n`)]).toContain(read?.next as number);
+          }
+        }
+      }
+    } finally {
+      await cleanup();
+    }
+  });
+}
+
+for (const kind of ['host memory', 'host disk'] as const) {
+  test(`U after a crash mid-append, the next append's place is exactly the real end: ${kind}`, async () => {
+    const { port, seed, cleanup } = await worldOf(kind);
+    try {
+      const line = '{"format":1,"n":4,"text":"héllo"}';
+      const complete = new TextEncoder().encode(line);
+      for (let cut = 0; cut <= complete.byteLength; cut += 1) {
+        const partial = new TextDecoder().decode(complete.subarray(0, cut));
+        if (new TextEncoder().encode(partial).byteLength !== cut) continue;
+        await seed(`${one}\n${partial}`);
+
+        const placed = await port.append(Log, { n: 9 });
+        const version = await port.version(Log);
+
+        // Never past the real end: the placed line and its newline are exactly what the file now ends with.
+        expect(placed.offset + placed.length + 1).toBe(version?.size as number);
+        const read = await port.range(Log, { offset: 0, length: 4096 });
+        const kept = cut === complete.byteLength ? [{ n: 1 }, { n: 4, text: 'héllo' }] : [{ n: 1 }];
+        expect(read?.lines.map(entry => entry.value)).toEqual([...kept, { n: 9 }]);
+        const last = read?.lines.at(-1);
+        expect([last?.offset, last?.length]).toEqual([placed.offset, placed.length]);
+        // And the one after it lands exactly after it.
+        const next = await port.append(Log, { n: 10 });
+        expect(next.offset).toBe(placed.offset + placed.length + 1);
+      }
+    } finally {
+      await cleanup();
+    }
+  });
+}

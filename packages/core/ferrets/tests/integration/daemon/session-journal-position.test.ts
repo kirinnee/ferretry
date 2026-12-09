@@ -153,6 +153,11 @@ describe('session journal — append and read by position', () => {
       .filter(entry => entry !== '')
       .map(entry => (JSON.parse(entry) as { sequence: number }).sequence);
     should(sequences).deepEqual(Array.from({ length: 2_001 }, (_, at) => at + 1));
+    // The pointer the append wrote is the bytes the torn line's place now holds, never past the end: the event reads back.
+    const page = await storage.replay(id, 2_000, 5);
+    should(page.events.map(entry => entry.sequence)).deepEqual([2_001]);
+    const next = await storage.append(id, 'tick', { n: 2_002 });
+    should((await storage.replay(id, 2_001, 5)).events.map(entry => entry.sequence)).deepEqual([next?.sequence]);
   });
 
   it('should number the next event after the journal when the index row is one line behind (crash before the row)', async () => {
