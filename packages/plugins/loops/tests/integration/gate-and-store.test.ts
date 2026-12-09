@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ConfigFileStatus, ConfigPort } from '@ferretry/kernel/contract';
-import { createLoopsApi } from '../../daemon/lib/api.ts';
+import { createLoopsApi, pageLimit } from '../../daemon/lib/api.ts';
 import { Authority } from '../../daemon/lib/authority.ts';
 import { Brake } from '../../daemon/lib/brake.ts';
 import { Reconciler } from '../../daemon/lib/reconcile.ts';
@@ -227,6 +227,35 @@ describe('the LoopsApi', () => {
     expect(
       db.rows<{ outcome: string | null }>("SELECT outcome FROM runs WHERE run_id = 'L1:r1'")[0]?.outcome,
     ).toBeNull();
+  });
+
+  test('a page size is clamped to [1, 100]: a negative or zero limit never reaches SQLite as "no limit"', async () => {
+    const db = memoryDb(() => NOW);
+    for (let n = 1; n <= 5; n += 1) running(db, `L1:r${String(n)}`, `fy-${String(n)}`);
+    expect(pageLimit(-1)).toBe(1);
+    expect(pageLimit(0)).toBe(1);
+    expect(pageLimit(2.9)).toBe(2);
+    expect(pageLimit(100_000)).toBe(100);
+    expect(pageLimit(undefined)).toBe(25);
+    expect(pageLimit(Number.NaN)).toBe(25);
+    expect((await api(db).runs('L1', { limit: -1 })).rows).toHaveLength(1);
+    expect((await api(db).runs('L1', { limit: 0 })).rows).toHaveLength(1);
+  });
+
+  test('100 runs with 4 KiB reports page fine: the page leaves the reports out (a point read serves them)', async () => {
+    const db = memoryDb(() => NOW);
+    const report = 'r'.repeat(4096);
+    for (let n = 1; n <= 100; n += 1)
+      db.exec(
+        "INSERT INTO runs (run_id, loop_id, project, trigger_key, round, state, ferret, outcome, report) VALUES (?, 'L1', 'unfiled', ?, 1, 'done', ?, 'changed', ?)",
+        [`L1:r${String(n)}`, `k${String(n)}`, `fy-${String(n)}`, report],
+      );
+    const page = await api(db).runs('L1', { limit: 100 });
+    expect(page.rows).toHaveLength(100);
+    expect(page.rows.every(run => run.report === null)).toBe(true);
+    // the report is still there, on the point read
+    const stored = await new LoopsStore(db).run('L1:r7');
+    expect(stored?.report).toBe(report);
   });
 
   test('runs page newest first by a keyset cursor', async () => {

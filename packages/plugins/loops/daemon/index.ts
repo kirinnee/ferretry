@@ -74,7 +74,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           service,
           settings,
           brake,
-          runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit: Number.isFinite(limit) ? limit : 25 }),
+          runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit }),
         }),
         provides: { loops: api },
         beforeListen: async () => {

@@ -311,6 +311,22 @@ describe('project loop settings', () => {
   });
 });
 
+describe('a runs page asks for a whole-number limit', () => {
+  test.each(['-1', 'abc', '1.5'])('limit=%s is refused', async limit => {
+    const w = await world();
+    const refused = await w.host.request('GET', '/v1/loops/L1/runs', { query: { limit } });
+    expect(refused.status).toBe(400);
+    await w.host.stop();
+  });
+
+  test('a limit of 0 reads one run, and a good limit pages', async () => {
+    const w = await world();
+    expect((await w.host.request('GET', '/v1/loops/L1/runs', { query: { limit: '0' } })).status).toBe(200);
+    expect((await w.host.request('GET', '/v1/loops/L1/runs', { query: { limit: '10' } })).status).toBe(200);
+    await w.host.stop();
+  });
+});
+
 describe('the brake', () => {
   test('the owner halts and clears; a list says so while all loops are halted', async () => {
     const w = await world();

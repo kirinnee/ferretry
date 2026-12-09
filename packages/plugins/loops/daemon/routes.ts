@@ -35,7 +35,7 @@ export interface LoopRouteDeps {
   readonly service: LoopsService;
   readonly settings: LoopSettings;
   readonly brake: Brake;
-  readonly runs: (id: LoopId, cursor: string | undefined, limit: number) => Promise<unknown>;
+  readonly runs: (id: LoopId, cursor: string | undefined, limit: number | undefined) => Promise<unknown>;
 }
 
 async function body<T>(call: Pick<CallContext, 'request'>, schema: ZodType<T>): Promise<T> {
@@ -107,9 +107,15 @@ export function loopRoutes(deps: LoopRouteDeps) {
     'GET /v1/loops/:loopId/runs': async (call: CallContext) =>
       await answer(async () => {
         const limit = queryValue(call.request, 'limit');
+        if (limit !== undefined && limit !== '' && !/^[0-9]+$/u.test(limit))
+          throw new ApiError(400, 'the limit is a whole number', 'invalid');
         const id = parseLoopRef(param(call, 'loopId'));
         if (!id.ok) throw new ApiError(400, 'the loop id in the path is not usable', 'invalid');
-        return await deps.runs(id.value, queryValue(call.request, 'cursor'), limit === undefined ? 25 : Number(limit));
+        return await deps.runs(
+          id.value,
+          queryValue(call.request, 'cursor'),
+          limit === undefined || limit === '' ? undefined : Number(limit),
+        );
       }),
     'POST /v1/loops': async (call: CallContext) => {
       const caller = loopCaller(call);

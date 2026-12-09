@@ -18,6 +18,13 @@ import type { LoopsService } from './service.ts';
 import type { LoopsStore } from './store.ts';
 
 const MAX_PAGE = 100;
+const DEFAULT_PAGE = 25;
+
+/** A page size is a whole number in [1, MAX_PAGE]: SQLite reads `LIMIT -1` as no limit at all, so nothing else reaches the store. */
+export const pageLimit = (requested: number | undefined): number =>
+  requested === undefined || !Number.isFinite(requested)
+    ? DEFAULT_PAGE
+    : Math.min(Math.max(Math.trunc(requested), 1), MAX_PAGE);
 const refuse = (code: LoopsRefusal['code'], message: string) => err<LoopsRefusal>({ code, message });
 
 export const createLoopsApi = (
@@ -25,11 +32,11 @@ export const createLoopsApi = (
   store: LoopsStore,
   nowMs: () => number,
 ): LoopsApi => ({
-  list: async options => await service.list({ limit: Math.min(options.limit ?? 25, MAX_PAGE), cursor: options.cursor }),
+  list: async options => await service.list({ limit: pageLimit(options.limit), cursor: options.cursor }),
   show: async id => await service.show(id),
   runs: async (id, options): Promise<Page<RunRow>> => {
     const before = options.cursor === undefined ? Number.MAX_SAFE_INTEGER : Number(options.cursor);
-    const limit = Math.min(options.limit ?? 25, MAX_PAGE);
+    const limit = pageLimit(options.limit);
     const stored = await store.runsOf(id, Number.isSafeInteger(before) ? before : Number.MAX_SAFE_INTEGER, limit);
     const last = stored.at(-1);
     return {

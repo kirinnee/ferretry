@@ -153,7 +153,9 @@ export class LoopsStore {
     return new Map(rows.map(row => [row.scope, row.reason]));
   }
 
-  /** A loop's runs, newest first: keyset on `seq` (`runs_loop_seq`), so a page costs the same at run 5 and run 50,000. */
+  /**
+   * A loop's runs, newest first, WITHOUT their reports (`report` reads `null` here): 100 reports of 4 KiB would not fit the
+   * worker's 256 KiB page cap, so a report is read by the point read `run()`. Keyset on `seq` (`runs_loop_seq`), so a page costs the same at run 5 and run 50,000. */
   async runsOf(
     id: LoopId,
     beforeSeq: number,
@@ -163,7 +165,7 @@ export class LoopsStore {
       await this.db.page<StoredRun & { readonly seq: number }>(
         `SELECT seq, run_id AS runId, loop_id AS loopId, trigger_key AS triggerKey, round, attempt,
                   source_event AS sourceEvent, state, ferret, started_at AS startedAt, deadline_at AS deadlineAt,
-                  ended_at AS endedAt, outcome, reason_class AS reasonClass, usd, report
+                  ended_at AS endedAt, outcome, reason_class AS reasonClass, usd, NULL AS report
              FROM runs WHERE loop_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?`,
         [id, beforeSeq, limit],
       ),
