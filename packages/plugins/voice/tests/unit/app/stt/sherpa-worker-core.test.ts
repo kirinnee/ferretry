@@ -300,3 +300,40 @@ describe('SherpaWorkerCore', () => {
     });
   });
 });
+
+describe('SherpaWorkerCore with the shipped catalog (no lookup of its own)', () => {
+  const production = () => {
+    const replies: SherpaWorkerReply[] = [];
+    const named: string[] = [];
+    const core = new SherpaWorkerCore({
+      read: async model => {
+        named.push(model.id);
+        return { runtime: new Uint8Array([1]), files: new Map([['tokens', new Uint8Array([2])]]) };
+      },
+      runtime: { load: async () => ({ openStream: () => null, transcribe: () => 'hello there' }) },
+      post: reply => replies.push(reply),
+      now: () => 0,
+    });
+    return { core, replies, named };
+  };
+
+  it('loads Parakeet 110M by its catalog id', async () => {
+    const h = production();
+    await h.core.handle({ type: 'load', model: PARAKEET_TDT_110M_MODEL.id });
+    await h.core.handle({ type: 'transcribe', id: 1, samples: new Float32Array(4) });
+    should(h.named).eql([PARAKEET_TDT_110M_MODEL.id]);
+    should(h.replies).eql([
+      { type: 'ready', loadMs: 0 },
+      { type: 'result', id: 1, text: 'hello there' },
+    ]);
+  });
+
+  it('refuses a model that is not a sherpa catalog entry, such as Google live words', async () => {
+    const h = production();
+    await h.core.handle({ type: 'load', model: 'google-audio-transcriber' });
+    should(h.named).eql([]);
+    should(h.replies).eql([
+      { type: 'failed', id: null, code: 'load-failed', message: 'No sherpa model was named before the first request.' },
+    ]);
+  });
+});

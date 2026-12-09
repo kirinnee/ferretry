@@ -105,6 +105,42 @@ describe('OnDeviceVoice', () => {
     voice.unload();
     should(unloads).eql([1]);
   });
+
+  it('reports a half-finished download as partial, and says it is still downloading while an install runs', async () => {
+    const store = new Store();
+    store.state = { state: 'partial', downloadedBytes: 40 };
+    const voice = voiceOf(MOONSHINE);
+    const held = new Store();
+    let finish: () => void = () => undefined;
+    held.install = () =>
+      new Promise<void>(resolve => {
+        finish = resolve;
+      });
+    const downloading = new OnDeviceVoice({
+      model: MOONSHINE,
+      support: { available: true },
+      store: held,
+      openSession: () => session,
+    });
+    const partial = new OnDeviceVoice({
+      model: MOONSHINE,
+      support: { available: true },
+      store,
+      openSession: () => session,
+    });
+    await partial.refresh();
+    should(partial.getSnapshot()).containEql({ phase: 'partial', downloadedBytes: 40, totalBytes: 100 });
+    should(() => partial.createSession(noopOptions)).throw({ code: 'model-not-installed' });
+    should(voice.getSnapshot().phase).equal('checking');
+
+    const run = downloading.install();
+    should(() => downloading.createSession(noopOptions)).throw({
+      code: 'model-not-installed',
+      message: 'Moonshine is still downloading (0 MB of 0 MB). Dictate again when it finishes.',
+    });
+    finish();
+    await run;
+  });
 });
 
 describe('OnDeviceVoices', () => {
