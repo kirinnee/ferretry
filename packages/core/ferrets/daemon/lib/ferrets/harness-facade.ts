@@ -63,7 +63,22 @@ export interface HarnessFacadeDeps {
  */
 function midTurn(look: RunnerLook | undefined): boolean {
   if (look === undefined) return false;
-  return look.working && !look.atPrompt && !look.permission && look.prompt === undefined && look.dialog === undefined;
+  return (
+    look.working &&
+    !look.atPrompt &&
+    !look.permission &&
+    look.prompt === undefined &&
+    (look.dialog === undefined || loginEndedDialog(look.dialog))
+  );
+}
+
+/**
+ * A `login-ended` dialog is only a HINT (Logins' own file read decides): a harness whose reader cannot read its whole
+ * screen (kiro, agy) keeps showing it after the person signed in again while the ferret works, so it never makes a
+ * working look "not busy". It is the same kind `isLoginEndedHint` names, read off the look's plain data.
+ */
+function loginEndedDialog(dialog: RunnerLook['dialog']): boolean {
+  return typeof dialog === 'object' && dialog !== null && !Array.isArray(dialog) && dialog.kind === 'login-ended';
 }
 
 /**

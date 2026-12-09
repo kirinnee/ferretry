@@ -128,6 +128,7 @@ import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtim
 import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
+import { LimitsPlacement } from './adapters/cgroups/index.ts';
 import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
 
 /** Today's idle timeout: a terminal nobody touched for an hour is closed. */
@@ -853,6 +854,9 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       await processes.look.still(ferret, browser).catch(() => ({ still: false as const, why: 'not-proved' as const })),
   };
 
+  /** The ferret limits as a port (docs/ferret-limits.md): the ACP runner puts its children in the ferret's own slice through it. */
+  const placement = new LimitsPlacement(processes.limits);
+
   const routes = terminalRouteHandlers(subsystem);
   return {
     routes: {
@@ -919,7 +923,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       terminal_ask_owner: tool('terminal_ask_owner'),
       terminal_request_input: tool('terminal_request_input'),
     },
-    provides: { terminals: provided },
+    provides: { terminals: provided, placement },
     // At boot, before listeners: a tmux server an earlier daemon started inside a ferret's pane may still hold that
     // ferret's identity. Best effort — a failure is never a boot failure, and no value is read or logged. Each client is
     // killed at its bound, and a server that does not answer one is asked nothing more (one line says so).

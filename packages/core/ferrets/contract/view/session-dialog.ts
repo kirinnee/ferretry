@@ -39,6 +39,8 @@ const HarnessDialogKindSchema = z.enum([
   'other',
 ]);
 
+export { LOGIN_ENDED_CODE } from './login-ended-code.ts';
+
 const HarnessDialogOptionSchema = z.strictObject({
   /** Its position in the list, from 1 — the harness's own digit where it draws one. */
   number: z.number().int().min(1).max(9),
