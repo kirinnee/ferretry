@@ -202,3 +202,20 @@ export async function peekHeld<Body = unknown>(
   const held = await quietly(() => storeFor(client, route).get(keyOf(route, init)));
   return held === undefined ? undefined : { body: held.body as Body, savedAt: held.savedAt };
 }
+
+/**
+ * Holds a body this client MERGED itself (a tail the chat joined to what was appended after it) under the exact key a
+ * {@link heldRead} of the same read uses, in the same store: the device's sealed one for a `keep: true` route, so the
+ * grant-refusal drop, the unpair wipe and the size cap that already govern that key govern this write too. No second
+ * store and no unsealed copy. The `etag` must be one the daemon could never name (the body is the client's own
+ * assembly, not an answer), so the next whole read is never answered `304` against it.
+ */
+export async function holdRead(
+  client: HeldReadClient,
+  route: string,
+  init: HeldReadInit,
+  held: { readonly etag: string; readonly body: unknown },
+): Promise<void> {
+  if (client.conditional === undefined) return;
+  await quietly(() => storeFor(client, route).put(keyOf(route, init), held));
+}

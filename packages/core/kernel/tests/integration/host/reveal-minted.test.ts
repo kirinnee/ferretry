@@ -68,9 +68,14 @@ test('a plugin other than MCP that declares revealMinted is refused, with the Va
   }
 });
 
-test('MCP declaring revealMinted boots, and so does a plugin that does not declare it', async () => {
-  const host = await boot([tenant('mcp', { needs: true }, true), tenant('plain', { uses: true }, false)]);
+test('MCP and the ChatGPT sign-in declaring revealMinted boot, and so does a plugin that does not declare it', async () => {
+  const host = await boot([
+    tenant('mcp', { needs: true }, true),
+    tenant('chatgpt-signin', { needs: true }, true),
+    tenant('plain', { uses: true }, false),
+  ]);
 
   expect(host.plugins.get('mcp')?.status).toBe('serving');
+  expect(host.plugins.get('chatgpt-signin')?.status).toBe('serving');
   expect(host.plugins.get('plain')?.status).toBe('serving');
 });

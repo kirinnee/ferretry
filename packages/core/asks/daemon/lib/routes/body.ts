@@ -1,4 +1,4 @@
-import { ApiError, type ApiRequest } from '@ferretry/kernel/contract';
+import { type ApiRequest, NoEffectError } from '@ferretry/kernel/contract';
 import type { z } from 'zod';
 
 /**
@@ -13,14 +13,14 @@ export async function parseBody<Schema extends z.ZodType>(
   try {
     text = await request.text();
   } catch {
-    throw new ApiError(400, 'the request body could not be read', 'unreadable_body');
+    throw new NoEffectError(400, 'the request body could not be read', 'unreadable_body');
   }
   if (text.trim() === '') return parseValue(schema, {});
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new ApiError(400, 'the request body is not valid JSON', 'invalid_json');
+    throw new NoEffectError(400, 'the request body is not valid JSON', 'invalid_json');
   }
   return parseValue(schema, parsed);
 }
@@ -33,5 +33,5 @@ function parseValue<Schema extends z.ZodType>(schema: Schema, value: unknown): z
   const detail = result.error.issues
     .map(issue => `${issue.path.join('.') === '' ? 'body' : issue.path.join('.')}: ${issue.message}`)
     .join('; ');
-  throw new ApiError(400, `the request body is invalid — ${detail}`, 'invalid_request', result.error.issues);
+  throw new NoEffectError(400, `the request body is invalid — ${detail}`, 'invalid_request', result.error.issues);
 }

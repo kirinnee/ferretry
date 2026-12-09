@@ -90,7 +90,7 @@ const posts: unknown[] = [];
 let secretStopped = false;
 
 const client: PullsClient = {
-  call: (async (route: string, init?: { body?: Record<string, unknown> }) => {
+  call: (async (route: string, init?: { body?: Record<string, unknown>; headers?: Record<string, string> }) => {
     if (route.endsWith('/poster')) return { id: 'gha_4242', login: 'octo-fake' };
     if (route.endsWith('/files'))
       return {
@@ -125,7 +125,7 @@ const client: PullsClient = {
         fetchedAt: '2026-02-03T15:30:00Z',
       };
     if (route.startsWith('GET')) return page;
-    posts.push({ route, body: init?.body });
+    posts.push({ route, body: init?.body, headers: init?.headers });
     if (mode === 'secret' && !secretStopped && init?.body?.postAnyway !== true) {
       secretStopped = true;
       throw Object.assign(new Error('This looks like a secret. Remove it, or post anyway.'), {

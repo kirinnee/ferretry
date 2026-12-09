@@ -1,6 +1,5 @@
 /**
- * Rows voice-6, voice-7 and voice-8: what the machine's main thread and memory cost while it carries streams, and the
- * existing dictation bench.
+ * Rows voice-6 and voice-7: what the machine's main thread and memory cost while it carries streams.
  *
  * voice-6 uses NO browser: two real `VoiceStream`s (the machine's maximum, D) are fed the clip in real time as units, the way
  * a phone sends it, and the loop meter reads this process's event loop through three windows: the streams alone, the streams
@@ -223,36 +222,4 @@ export async function memoryNow(): Promise<MemoryRow> {
     })),
   );
   return { rigMb: process.memoryUsage().rss / 1024 / 1024, hosts };
-}
-
-/**
- * voice-8: the existing dictation speed bench, run headless as a subprocess when it can run (a built app and its models);
- * otherwise skipped, with the reason. It is never built or downloaded here.
- */
-export async function dictationBench(
-  appDist: string | undefined,
-): Promise<{ readonly ran: boolean; readonly detail: string }> {
-  const dist = appDist ?? process.env.FY_APP_DIST;
-  if (dist === undefined)
-    return {
-      ran: false,
-      detail:
-        'skipped: needs a built app (set FY_APP_DIST, built by `bunx vite build` in packages/app) and its on-device models in the bench profile; the rig builds and downloads neither',
-    };
-  const script = join(import.meta.dir, '../dev/harness/stt-speed-bench.ts');
-  const run = Bun.spawn([process.execPath, script, '--engines', 'parakeet-tdt-110m', '--warm', '3'], {
-    env: { ...process.env, FY_APP_DIST: dist },
-    stdout: 'pipe',
-    stderr: 'pipe',
-  });
-  const timer = setTimeout(() => run.kill(), 600_000);
-  const [out, err, code] = await Promise.all([
-    new Response(run.stdout).text(),
-    new Response(run.stderr).text(),
-    run.exited,
-  ]);
-  clearTimeout(timer);
-  return code === 0
-    ? { ran: true, detail: out.trim().slice(-2_000) }
-    : { ran: false, detail: `the bench exited ${String(code)}: ${(err || out).trim().slice(-400)}` };
 }

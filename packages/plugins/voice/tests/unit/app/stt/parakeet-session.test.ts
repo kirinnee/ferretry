@@ -8,14 +8,11 @@ import should from 'should';
 import type { AudioCapturePort, AudioRecording } from '../../../../app/lib/stt/audio-capture.ts';
 import { BrowserRecognitionError } from '../../../../app/lib/stt/browser-recognition.ts';
 import type { CaptureMonitor } from '../../../../app/lib/stt/level-monitor.ts';
-import type { NearLiveState, TimedTranscript } from '../../../../app/lib/stt/near-live.ts';
-import { ParakeetEngineError } from '../../../../app/lib/stt/parakeet-engine.ts';
-import { PARAKEET_VERSION_LABEL } from '../../../../app/lib/stt/parakeet-model.ts';
-import {
-  ParakeetRecognitionSession,
-  type ParakeetSessionPorts,
-  parakeetFailure,
-} from '../../../../app/lib/stt/parakeet-session.ts';
+import { ParakeetRecognitionSession, type ParakeetSessionPorts } from '../../../../app/lib/stt/parakeet-session.ts';
+import { SherpaEngineError } from '../../../../app/lib/stt/sherpa-engine.ts';
+import { sherpaFailure } from '../../../../app/lib/stt/sherpa-voice.ts';
+
+const PARAKEET_VERSION_LABEL = 'Parakeet TDT 110M int8 · test';
 
 const tick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
 
@@ -90,16 +87,12 @@ interface World {
   hide(): void;
   engine: {
     transcribe: (samples: Float32Array, signal?: AbortSignal) => Promise<string>;
-    transcribeTimed: (samples: Float32Array, signal?: AbortSignal) => Promise<TimedTranscript>;
   };
-  readonly live: NearLiveState[];
   readonly monitors: (CaptureMonitor | null)[];
   preloadThrows: boolean;
 }
 
-const world = (
-  options: { maxDurationMs?: number; liveWords?: boolean; now?: () => number; loadMs?: number | undefined } = {},
-): World => {
+const world = (options: { maxDurationMs?: number; now?: () => number; loadMs?: number | undefined } = {}): World => {
   const { now = () => 0, loadMs, ...sessionOptions } = options;
   const recording = new FakeRecording();
   const open = deferred<AudioRecording>();
@@ -107,7 +100,6 @@ const world = (
   const failures: BrowserRecognitionError[] = [];
   const transcribed: World['transcribed'] = [];
   const timers: World['timers'] = [];
-  const live: NearLiveState[] = [];
   const monitors: (CaptureMonitor | null)[] = [];
   let preloads = 0;
   let unwatched = 0;
@@ -118,10 +110,6 @@ const world = (
       transcribe: async (samples: Float32Array, signal?: AbortSignal): Promise<string> => {
         transcribed.push({ samples, signal });
         return 'hello world';
-      },
-      transcribeTimed: async (samples: Float32Array, signal?: AbortSignal): Promise<TimedTranscript> => {
-        transcribed.push({ samples, signal });
-        return { text: 'hello', words: [{ text: 'hello', start: 0, end: 0.1 }] };
       },
     },
   } as World;
@@ -134,9 +122,10 @@ const world = (
         if (w.preloadThrows) throw new Error('worker blocked');
       },
       transcribe: (samples, signal) => w.engine.transcribe(samples, signal),
-      transcribeTimed: (samples, signal) => w.engine.transcribeTimed(samples, signal),
       consumeLoadMs: () => loadMs,
     },
+    model: PARAKEET_VERSION_LABEL,
+    failure: sherpaFailure,
     watchHidden: onHidden => {
       hidden = onHidden;
       return () => {
@@ -163,12 +152,10 @@ const world = (
     },
     onAbort: () => events.push('abort'),
     onLimit: () => events.push('limit'),
-    onLive: state => live.push(state),
     onMonitor: monitor => monitors.push(monitor),
   });
   return Object.assign(w, {
     session,
-    live,
     monitors,
     recording,
     open,
@@ -190,23 +177,6 @@ const recordingWorld = async (options: Parameters<typeof world>[0] = {}): Promis
   await tick();
   return w;
 };
-
-describe('parakeetFailure', () => {
-  it('maps engine errors into the panel vocabulary', () => {
-    should(parakeetFailure(new ParakeetEngineError('cancelled', 'c'))).have.property('code', 'aborted');
-    should(parakeetFailure(new ParakeetEngineError('not-installed', 'n'))).have.property('code', 'model-not-installed');
-    for (const code of ['integrity', 'load-failed', 'transcribe-failed', 'worker-failed'] as const)
-      should(parakeetFailure(new ParakeetEngineError(code, 'x'))).have.property('code', 'recognition-failed');
-  });
-
-  it('keeps the engine message', () => {
-    should(parakeetFailure(new ParakeetEngineError('integrity', 'tampered'))).have.property('message', 'tampered');
-  });
-
-  it('maps other errors through the browser mapping', () => {
-    should(parakeetFailure({ name: 'NotAllowedError' })).have.property('code', 'permission-denied');
-  });
-});
 
 describe('ParakeetRecognitionSession', () => {
   it('start opens the microphone, then reports start, arms the limit timer and preloads', async () => {
@@ -314,7 +284,7 @@ describe('ParakeetRecognitionSession', () => {
   it('an engine cancellation during finish aborts the take', async () => {
     const w = await recordingWorld();
     w.engine.transcribe = async () => {
-      throw new ParakeetEngineError('cancelled', 'unloaded');
+      throw new SherpaEngineError('cancelled', 'unloaded');
     };
     await should(w.session.finish()).be.rejectedWith({ code: 'aborted', message: 'unloaded' });
     await should(w.session.finish()).be.rejectedWith({ code: 'aborted' });
@@ -323,7 +293,7 @@ describe('ParakeetRecognitionSession', () => {
   it('a model that is not installed maps to model-not-installed', async () => {
     const w = await recordingWorld();
     w.engine.transcribe = async () => {
-      throw new ParakeetEngineError('not-installed', 'no model');
+      throw new SherpaEngineError('not-installed', 'no model');
     };
     await should(w.session.finish()).be.rejectedWith({ code: 'model-not-installed' });
     await should(w.session.finish()).be.rejectedWith({ code: 'model-not-installed' });
@@ -332,7 +302,7 @@ describe('ParakeetRecognitionSession', () => {
   it('other engine errors map to recognition-failed', async () => {
     const w = await recordingWorld();
     w.engine.transcribe = async () => {
-      throw new ParakeetEngineError('transcribe-failed', 'decode broke');
+      throw new SherpaEngineError('transcribe-failed', 'decode broke');
     };
     await should(w.session.finish()).be.rejectedWith({ code: 'recognition-failed', message: 'decode broke' });
   });
@@ -369,7 +339,7 @@ describe('ParakeetRecognitionSession', () => {
     const outcome = settle(w.session.finish());
     await tick();
     w.session.cancel();
-    engineGate.reject(new ParakeetEngineError('cancelled', 'Transcription was cancelled.'));
+    engineGate.reject(new SherpaEngineError('cancelled', 'Transcription was cancelled.'));
     await tick();
     should(outcome.error).have.property('code', 'aborted');
     should(w.unwatched()).equal(1);
@@ -521,62 +491,6 @@ describe('ParakeetRecognitionSession — the input meter', () => {
   });
 });
 
-describe('ParakeetRecognitionSession — near-live words', () => {
-  it('without Live words, schedules no pass and never peeks', async () => {
-    const w = await recordingWorld();
-    should(w.timers).have.length(1);
-    should(w.recording.peeks).equal(0);
-  });
-
-  it('with Live words, runs passes over the open recording and reports them', async () => {
-    const w = await recordingWorld({ liveWords: true });
-    // The duration limit, then the first pass.
-    should(w.timers).have.length(2);
-    w.timers[1]?.callback();
-    await tick();
-    should(w.recording.peeks).equal(1);
-    should(w.live).eql([{ committed: '', interim: 'hello', paused: false }]);
-    should(w.transcribed[0]?.signal?.aborted).be.false();
-  });
-
-  it('Stop transcribes only the uncommitted tail and joins it to the committed words', async () => {
-    const w = await recordingWorld({ liveWords: true });
-    // Two agreeing passes commit "hello" at the pause the silent take ends in (2 s), cut a pre-roll
-    // before its end.
-    w.timers[1]?.callback();
-    await tick();
-    w.recording.peeked = new Float32Array(32_000);
-    w.timers[2]?.callback();
-    await tick();
-    should(w.live.at(-1)).eql({ committed: 'hello', interim: '', paused: false });
-    w.recording.samples = new Float32Array(48_000);
-    w.engine.transcribeTimed = async (samples, signal) => {
-      w.transcribed.push({ samples, signal });
-      return { text: 'world', words: [{ text: 'world', start: 0.2, end: 0.5 }] };
-    };
-    should(await w.session.finish()).equal('hello world');
-    const final = w.transcribed.at(-1);
-    should(final?.samples.length).equal(48_000 - (32_000 - 2_880));
-  });
-
-  it('cancel stops the passes, and nothing is reported once Stop is pressed', async () => {
-    const cancelled = await recordingWorld({ liveWords: true });
-    cancelled.session.cancel();
-    should(cancelled.timers[1]?.cleared).be.true();
-
-    const stopped = await recordingWorld({ liveWords: true });
-    const gate = deferred<TimedTranscript>();
-    stopped.engine.transcribeTimed = () => gate.promise;
-    stopped.timers[1]?.callback();
-    await tick();
-    const outcome = settle(stopped.session.finish());
-    gate.resolve({ text: 'late', words: [{ text: 'late', start: 0, end: 0.1 }] });
-    await tick();
-    should(stopped.live).eql([]);
-    should(outcome.value).equal('hello world');
-  });
-});
-
 describe('ParakeetRecognitionSession timings', () => {
   /** A clock that reads `script[0]`, then `script[1]`, and so on. */
   const scripted = (...script: number[]) => {
@@ -617,7 +531,7 @@ describe('ParakeetRecognitionSession timings', () => {
   it('still reports the time of a transcription that failed', async () => {
     const w = await recordingWorld({ now: scripted(0, 5, 5, 45) });
     w.engine.transcribe = async () => {
-      throw new ParakeetEngineError('worker-failed', 'down');
+      throw new SherpaEngineError('worker-failed', 'down');
     };
     await w.session.finish().catch(() => undefined);
     should(w.session.timings()?.transcribeMs).equal(40);
@@ -640,7 +554,7 @@ describe('ParakeetRecognitionSession — another whole-take engine', () => {
   const ports = (failure: (error: unknown) => BrowserRecognitionError, open: Promise<AudioRecording>) => ({
     capture: { start: () => open } as AudioCapturePort,
     engine: { preload: () => undefined, transcribe: async () => 'Good morning.' },
-    model: 'Moonshine tiny en int8 · test',
+    model: 'Parakeet TDT 110M int8 · test',
     failure,
     watchHidden: () => () => undefined,
     setTimeout: () => 0,
@@ -648,7 +562,6 @@ describe('ParakeetRecognitionSession — another whole-take engine', () => {
     now: () => 0,
   });
   const options = (failures: BrowserRecognitionError[]) => ({
-    liveWords: true,
     onStart: () => undefined,
     onTranscript: () => undefined,
     onFailure: (failure: BrowserRecognitionError) => failures.push(failure),
@@ -656,7 +569,7 @@ describe('ParakeetRecognitionSession — another whole-take engine', () => {
     onLimit: () => undefined,
   });
 
-  it('never runs near-live passes without timed words, and names its own model in the timings', async () => {
+  it('never peeks at the recording, and names its own model in the timings', async () => {
     const recording = new FakeRecording();
     const session = new ParakeetRecognitionSession(
       ports(() => new BrowserRecognitionError('recognition-failed', 'x'), Promise.resolve(recording)),
@@ -666,21 +579,21 @@ describe('ParakeetRecognitionSession — another whole-take engine', () => {
     await tick();
     should(recording.peeks).equal(0);
     should(await session.finish()).equal('Good morning.');
-    should(session.timings()?.model).equal('Moonshine tiny en int8 · test');
+    should(session.timings()?.model).equal('Parakeet TDT 110M int8 · test');
   });
 
   it('reads its failures through its own mapper', async () => {
     const failures: BrowserRecognitionError[] = [];
     const session = new ParakeetRecognitionSession(
       ports(
-        () => new BrowserRecognitionError('model-not-installed', 'Install Moonshine.'),
+        () => new BrowserRecognitionError('model-not-installed', 'Install Parakeet.'),
         Promise.reject(new Error('no')),
       ),
       options(failures),
     );
     session.start();
     await tick();
-    should(failures.map(failure => failure.message)).eql(['Install Moonshine.']);
+    should(failures.map(failure => failure.message)).eql(['Install Parakeet.']);
   });
 });
 
@@ -699,11 +612,6 @@ describe('ParakeetRecognitionSession — early finish', () => {
     await tick();
     should(w.session.beginFinish()).not.equal(null);
     await w.session.finish();
-    should(w.session.beginFinish()).equal(null);
-  });
-
-  it('is not offered with near-live words on, which re-read a window of their own', async () => {
-    const w = await recordingWorld({ liveWords: true });
     should(w.session.beginFinish()).equal(null);
   });
 

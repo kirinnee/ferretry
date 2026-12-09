@@ -9,8 +9,7 @@
  *     the peak memory of the tab while it loads and listens.
  *
  * The technical clips are clean synthetic speech, so their numbers rank engines; they do not promise
- * what a real voice in a real room will get. Moonshine was measured on the transformers.js build of the
- * same weights, and Vosk on vosk-browser 0.0.8 with the same model.
+ * what a real voice in a real room will get.
  *
  * The Google live transcriber (`googleAudioTranscriber`) was measured later and differently, and says so: the 4× CPU
  * throttle does not reach a worker (Chrome answers "only supported for pages"), so it ran with the whole browser held to a
@@ -36,14 +35,7 @@ const measured = (
 });
 
 export const RESEARCH = {
-  zipformerEn: measured(PHONE, '3.4%', '35.2%', 17, 'words live, keeps up; 0.4 s', '0.45 GB'),
-  moonshineTiny: measured(`${PHONE}, transformers.js build`, '4.0%', '21.3%', 23, '2.0 s', '0.75 GB'),
-  moonshineBase: measured(`${PHONE}, transformers.js build`, '3.4%', '15.6%', 29, '3.4 s', '0.91 GB'),
-  whisperTinyEn: measured(PHONE, '6.8%', '13.9%', 30, '7.6 s', '0.61 GB'),
-  whisperBaseEn: measured(PHONE, '4.8%', '16.4%', 28, '14.3 s', '0.76 GB'),
   parakeetTdt110m: measured(PHONE, '2.0%', '18.9%', 27, '1.7 s', '0.87 GB'),
-  parakeet06b: measured(PHONE, '2.0%', '17.2%', 29, '7.1 s', '1.6–2.3 GB'),
-  voskSmallEn: measured(`${PHONE}, vosk-browser 0.0.8`, '11.6%', '38.5%', 19, 'words live; 2.7 s', '0.45 GB'),
   googleAudioTranscriber: {
     where: 'Chrome with the whole browser held to a quarter of one core, the 5 s bench clip',
     accuracy:

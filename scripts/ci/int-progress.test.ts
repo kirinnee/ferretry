@@ -81,3 +81,41 @@ test('the follower prints each file and each shard end, then exits once every ex
   expect(result.stdout).toContain('🏁 shard-1 exit 1 after 42s, 2 files');
   expect(result.stdout).toContain('🏁 shard-2 exit 0 after 3s, 0 files');
 });
+
+test("bun's end-of-run failure summary is not counted against the last file of the run", () => {
+  // The run's closing "1 tests failed:" block repeats every `(fail)` line AFTER the last file's group: it used to land on
+  // that last file (run 48249982976 blamed three passing files, each the last of its chunk, for another file's failure).
+  const state = newPart('shard-6');
+  const out = consume(
+    state,
+    [
+      '::group::packages/a/bad.test.ts:',
+      '(pass) one [1ms]',
+      '(fail) two [2ms]',
+      '::endgroup::',
+      '::group::packages/a/last.test.ts:',
+      '(pass) three [1ms]',
+      '::endgroup::',
+      '',
+      '1 tests failed:',
+      '(fail) two [2ms]',
+      ' 2 pass',
+      '',
+    ].join('\n'),
+    10_000,
+  );
+  expect(out).toEqual([
+    '❌ shard-6 0s 1 pass 1 fail packages/a/bad.test.ts',
+    '✅ shard-6 0s 1 pass 0 fail packages/a/last.test.ts',
+  ]);
+});
+
+test('the failure summary of a log with no group markers is not counted against the last file either', () => {
+  const state = newPart('shard-6');
+  const out = consume(
+    state,
+    'packages/a/last.test.ts:\n(pass) three\n\n1 tests failed:\n(fail) two [2ms]\n 2 pass\n',
+    0,
+  );
+  expect(out).toEqual(['✅ shard-6 0s 1 pass 0 fail packages/a/last.test.ts']);
+});
