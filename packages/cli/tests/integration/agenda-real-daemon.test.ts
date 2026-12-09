@@ -11,7 +11,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
  * board and a canned POST could never show — a verb that exited 0 having done nothing, one that committed to the wrong
  * item, and a clear that said 1 and cleared 0 — so each is read back from the board the daemon serves afterwards.
  *
- * A ferret is seeded as a 'starting' record with its own bearer (no pane, no model). `f1`…`f8` are autonomous leads, each test
+ * A ferret is seeded as a 'starting' record with its own bearer (no pane, no model). `f1`…`f9` are autonomous leads, each test
  * group on its own (a session holds at most 10 open requests, and an owner's action on a ferret with no live agent comes
  * back to the owner as a card after a while, so groups must not share a board); `i1` is interactive; the owner is a run
  * with no session.
@@ -26,7 +26,7 @@ let daemon: RealDaemon;
 beforeAll(async () => {
   daemon = await bootRealDaemon(
     [
-      ...['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8'].map(id => ({ id, mode: 'auto' as const })),
+      ...['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9'].map(id => ({ id, mode: 'auto' as const })),
       { id: 'i1', mode: 'interactive' },
       // Boards named like sub-verbs: a target said before the sub-verb must never be read as one.
       { id: 'done', mode: 'auto' },
@@ -297,15 +297,23 @@ describe('fy agenda clear --agents: it clears what the dry run listed, or says i
 });
 
 describe('fy agenda: a target said before the sub-verb is the target, never the verb', () => {
+  // f9 is these tests' own board, raised on once and never cleared: f1's is not stable (an earlier `agenda clear --agents`
+  // closes its items and the daemon brings them back to the owner as cards a few seconds later, sooner or later by machine
+  // load), so a read of f1 before the `ls` and the `ls` itself could differ with nothing written by it (run 48249982976).
+  beforeAll(async () => {
+    const raised = await daemon.fy('f9', raise('Target board'));
+    expect(raised.code, raised.err).toBe(0);
+  });
   const forms: readonly (readonly [string, readonly string[]])[] = [
-    ['--session f1', ['--session', 'f1']],
-    ['--session=f1', ['--session=f1']],
-    ['-s f1', ['-s', 'f1']],
-    ['--ferret f1', ['--ferret', 'f1']],
+    ['--session f9', ['--session', 'f9']],
+    ['--session=f9', ['--session=f9']],
+    ['-s f9', ['-s', 'f9']],
+    ['--ferret f9', ['--ferret', 'f9']],
   ];
   for (const [label, target] of forms)
-    it(`V-0041: should list f1's agenda for \`agenda ${label} ls --json\`, as it does for \`agenda ls ${label}\``, async () => {
-      const expected = await openIds('f1');
+    it(`V-0041: should list f9's agenda for \`agenda ${label} ls --json\`, as it does for \`agenda ls ${label}\``, async () => {
+      const expected = await openIds('f9');
+      should(expected).have.length(1);
       const ran = await daemon.fy('owner', ['agenda', ...target, 'ls', '--json']);
       expect(ran.code, ran.err).toBe(0);
       should((ran.json as Board).items.map(item => item.id)).deepEqual(expected);
