@@ -11,5 +11,25 @@ export * from './input.ts';
 export * from './page.ts';
 export * from './receipts.ts';
 export * from './sources.ts';
+
+/**
+ * Non-API symbols a consumer still reads (the reference grammar, the agenda-context hook, the list snapshot). They live in
+ * files A1 keeps; re-exported here so a v2 consumer imports nothing from the v1 barrel, which goes in A1. Never copy them.
+ */
+export {
+  ASK_REFERENCE_SIGIL,
+  ASK_REFERENCE_SIGIL_CLASS,
+  askReference,
+  stripAskReferenceSigil,
+} from '../snapshot/ask-reference.ts';
+export { type AgendaBoardContext, AgendaContext } from '../context.ts';
+
+// G1 DEBT: the v4 per-ferret agenda snapshot, under the name the board app reads it by. It is v1 data (not v2), so it is
+// not moved into v2: G1 deletes this line with the snapshot. Kept on its own line so another PR's edit above merges cleanly.
+export {
+  AgendaListSnapshotSchema as AskListSnapshotSchema,
+  type AgendaListSnapshot as AskListSnapshot,
+} from '../snapshot/agenda.ts';
+
 // A fact the v1 barrel owned and that outlives it (A1 deletes the barrel): the ferret-facing Warden notice sentences.
 export { FERRET_NOTICE_SENTENCES } from '../ferret-notice.ts';
