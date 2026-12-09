@@ -626,6 +626,7 @@
       "version": "5.0.0",
       "dependencies": {
         "@ferretry/app": "workspace:*",
+        "@ferretry/core-asks": "workspace:*",
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/core-vault": "workspace:*",
@@ -643,6 +644,17 @@
         "@types/react-test-renderer": "^19.0.0",
         "react-dom": "^19.0.0",
         "react-test-renderer": "^19.0.0",
+      },
+    },
+    "packages/plugins/loops": {
+      "name": "@ferretry/plugin-loops",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-ferrets": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-board": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
       },
     },
     "packages/plugins/mcp": {
@@ -742,6 +754,7 @@
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",
         "react": "^19.0.0",
@@ -1174,6 +1187,8 @@
     "@ferretry/plugin-lessons": ["@ferretry/plugin-lessons@workspace:packages/plugins/lessons"],
 
     "@ferretry/plugin-logins": ["@ferretry/plugin-logins@workspace:packages/plugins/logins"],
+
+    "@ferretry/plugin-loops": ["@ferretry/plugin-loops@workspace:packages/plugins/loops"],
 
     "@ferretry/plugin-mcp": ["@ferretry/plugin-mcp@workspace:packages/plugins/mcp"],
 

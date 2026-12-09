@@ -44,6 +44,9 @@ import { CredentialStatusService } from './lib/credentials/credential-status.ts'
 import { CodexPassiveReading } from './lib/credentials/passive-codex.ts';
 import { HarnessLoginService } from './lib/harness-login/service.ts';
 import { loginKinds } from './lib/kinds.ts';
+import { registerHealth } from './lib/health/index.ts';
+import { loginNoticeReader, registerNotices } from './lib/notices/index.ts';
+import { tokenLoginRoutes } from './lib/token-login/index.ts';
 import { environmentTemplates } from './lib/profile-templates.ts';
 import { ModelCatalogService } from './lib/models/service.ts';
 import { PublishedModelCatalogService } from './lib/models/published.ts';
@@ -87,7 +90,8 @@ export function buildLoginsDaemon() {
   return implementDaemon(manifest, {
     // The sign-in read's thread: `fyd --check` starts and stops it, so a binary that did not carry it is seen at once.
     workers: { housekeeping: HOUSEKEEPING_WORKER_URL },
-    build({ needs, uses, kernel, hooks }) {
+    build(context) {
+      const { needs, uses, kernel, hooks } = context;
       const { clock, config, events, jobs, lifecycle, log, state } = kernel;
       const files = () => loginFiles(config);
 
@@ -527,8 +531,20 @@ export function buildLoginsDaemon() {
         shareCredential: id => codexCredential.share(id),
       });
 
+      // Registration seams: each is a module the later logins PRs fill; today they register nothing.
+      registerHealth(context);
+      registerNotices(
+        context,
+        loginNoticeReader({
+          list: () => credentials.list(),
+          tokenIssuedAt: id => files().get(id)?.tokenIssuedAt,
+          ferrets: () => uses.ferrets.current(),
+        }),
+      );
+
       return {
         routes: {
+          ...tokenLoginRoutes(context),
           ...signInRoutes(harnessLogin),
           ...loginRoutes(
             credentials,

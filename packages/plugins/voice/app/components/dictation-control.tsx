@@ -56,6 +56,7 @@ import {
   type DictationHandle,
   type DictationPhase,
   useDictation,
+  useMachineVoice,
 } from '../hooks/use-dictation.ts';
 import { browserShortcutHost, type ShortcutHost, useDictationShortcut } from '../hooks/use-dictation-shortcut.ts';
 import { cn } from '../shell-voice.ts';
@@ -238,8 +239,12 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     if (effectiveDisabled) closePanel();
   }, [closePanel, effectiveDisabled]);
 
+  // The mic is the one caller that opts in to the machine's transcriber (for a device with no fitting engine); voice mode's phone
+  // fallback never does, so "keep audio on this phone" is kept.
+  const machine = useMachineVoice(props.daemon.daemonName);
   const dictation = useDictation({
     daemon: props.daemon,
+    machine,
     ...(props.sessionId === undefined ? {} : { sessionId: props.sessionId }),
     ...(props.api === undefined ? {} : { api: props.api }),
     ...(props.readConversation === undefined ? {} : { readConversation: props.readConversation }),
@@ -363,9 +368,11 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
           ? 'Show the active dictation recorder'
           : dictation.supported
             ? `Dictate — ${dictationShortcutLabel(settings.shortcut)}. ${
-                isOnDeviceEngine(dictation.engine)
-                  ? `${onDeviceModel(dictation.engine)?.shortName ?? 'The model'} transcribes on this device`
-                  : 'Your browser’s speech service transcribes it'
+                dictation.dictatingOn !== null
+                  ? `${dictation.dictatingOn}: no speech engine fits this device, so your voice goes to your machine, encrypted`
+                  : isOnDeviceEngine(dictation.engine)
+                    ? `${onDeviceModel(dictation.engine)?.shortName ?? 'The model'} transcribes on this device`
+                    : 'Your browser’s speech service transcribes it'
               }; ${
                 settings.afterDictation === 'insert'
                   ? 'the text goes into your draft when it is ready, with Undo'

@@ -5,7 +5,10 @@
  * Every style x its default palette x light + dark, at 390 / 768 / 1440 / 1860, for three states of the page:
  *   - `checking`  no install fact has arrived: every row says "Checking…" and nothing is ticked;
  *   - `all`       every tool is installed: every row is ticked, in the one "On this computer" group;
- *   - `mixed`     installed tools ticked, installable ones (one pinned) unticked, one Ferretry cannot install (not pickable).
+ *   - `mixed`     installed tools ticked, installable ones (one pinned) unticked, one Ferretry cannot install (not pickable);
+ *   - `none`      no other tool is installed: the ONE built-in "Ferretry (built in)" row ("Nothing to install") is the ticked one;
+ *   - `stub`      the same machine, but the Ferretry harness reports found: false (not built yet): NO built-in row, nothing ticked.
+ * Every state but `stub` also lists that built-in row (unticked whenever another tool is installed or still being checked).
  * Each look runs: the O1 frame geometry (block centred, actions 32px under the content, or stuck in view on a long page), no
  * sideways overflow, every row 44-88px tall, ONE pill per row, no "npm" on the page, text contrast >= 4.5:1 (a LOUD style's
  * contrast is a warning), the keyboard focus ring on every stop, and ONE primary. Then every palette on one style at 390 and 1440.
@@ -100,7 +103,7 @@ interface Row {
 const rows: Row[] = [];
 
 const WIDTHS = [390, 768, 1_440, 1_860] as const;
-const SCENES = ['checking', 'all', 'mixed'] as const;
+const SCENES = ['checking', 'all', 'mixed', 'none', 'stub'] as const;
 type SceneName = (typeof SCENES)[number];
 
 const isPhone = (width: number): boolean => width < 600;
@@ -139,6 +142,18 @@ const load = async (
     await tab.waitForFunction(() => document.querySelector('[data-agent-status]')?.textContent !== '');
   // Fonts and the first paint settle before anything is measured (and well inside the page's one re-read at 1.5 s).
   await tab.waitForTimeout(250);
+  // A colour or opacity transition the style switch started is still running at 250 ms in some looks (a Next at 1.1:1 was
+  // sampled mid-fade): measure only once every finite animation and transition has ended. The check itself is unchanged.
+  await tab.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(
+        animation =>
+          animation.effect?.getComputedTiming().iterations === Infinity ||
+          animation.playState === 'finished' ||
+          animation.playState === 'idle',
+      ),
+  );
 };
 
 /** What the page itself says, read off the DOM. */
@@ -196,7 +211,19 @@ const measureLook = async (
   if (primaries.count !== 1) fails.push(`${primaries.count} primaries (${primaries.labels.join(', ')})`);
 
   const page = await read(tab);
-  if (page.rows.length !== 5) fails.push(`${page.rows.length} rows, not the registry's 5`);
+  // The registry's tools plus ONE built-in row (it covers both Ferretry keys); `none` lists three tools and `stub` only those three.
+  const expectedRows = scene === 'stub' ? 3 : scene === 'none' ? 4 : 6;
+  if (page.rows.length !== expectedRows) fails.push(`${page.rows.length} rows, not ${expectedRows}`);
+  const builtin = page.rows.find(row => row.id === 'ferretry');
+  if (scene === 'stub') {
+    if (builtin !== undefined) fails.push('the built-in row is offered while the harness is not built');
+  } else if (
+    builtin === undefined ||
+    !builtin.text.includes('Ferretry (built in)') ||
+    !/nothing to install/iu.test(builtin.text)
+  )
+    fails.push('the built-in row is missing or does not say "Nothing to install"');
+  if (builtin?.disabled === true) fails.push('the built-in row is not pickable');
   for (const row of page.rows) {
     // Design s08: 44px to 88px (two value lines); a pill wrapped under its title (a wide face on a phone) adds one line, up to 112px.
     if (row.height < 44 || row.height > (row.pillWrapped ? 112 : 88)) fails.push(`${row.id} is ${row.height}px tall`);
@@ -207,10 +234,22 @@ const measureLook = async (
   const ticked = page.rows.filter(row => row.checked).map(row => row.id);
   if (scene === 'checking') {
     if (ticked.length > 0) fails.push(`ticked while checking: ${ticked.join(',')}`);
-    if (page.rows.some(row => !row.text.includes('Checking…'))) fails.push('a row does not say Checking…');
+    if (page.rows.some(row => row.id !== 'ferretry' && !row.text.includes('Checking…')))
+      fails.push('a row does not say Checking…');
   }
   if (scene === 'all' && ticked.length !== 5) fails.push(`${ticked.length} ticked, not 5`);
-  if (scene === 'all' && page.heads.length > 0) fails.push(`headings with one group: ${page.heads.join(',')}`);
+  if (scene === 'all' && page.heads.join('|') !== 'On this computer|Built in')
+    fails.push(`groups ${page.heads.join('|')}`);
+  if (scene === 'stub') {
+    if (ticked.length > 0) fails.push(`ticked ${ticked.join(',')} while nothing can run`);
+    if (page.status !== 'Nothing selected') fails.push(`status line: ${page.status}`);
+    // One group left, so it draws no heading; the 'Built in' group is gone.
+    if (page.heads.includes('Built in')) fails.push(`groups ${page.heads.join('|')}`);
+  } else if (scene === 'none') {
+    if (ticked.join(',') !== 'ferretry') fails.push(`ticked ${ticked.join(',')}`);
+    if (page.status !== '1 selected') fails.push(`status line: ${page.status}`);
+  } else if (ticked.includes('ferretry'))
+    fails.push('Ferretry is ticked while another tool is installed or being checked');
   if (scene === 'mixed') {
     if (ticked.join(',') !== 'claude-code,codex') fails.push(`ticked ${ticked.join(',')}`);
     const agy = page.rows.find(row => row.id === 'antigravity');
@@ -218,7 +257,7 @@ const measureLook = async (
       fails.push('Antigravity is not shown as install-it-yourself and not pickable');
     if (!page.rows.find(row => row.id === 'opencode')?.text.includes('We install it (pinned)'))
       fails.push('OpenCode does not say "We install it (pinned)"');
-    if (page.heads.join('|') !== 'On this computer|More tools') fails.push(`groups ${page.heads.join('|')}`);
+    if (page.heads.join('|') !== 'On this computer|More tools|Built in') fails.push(`groups ${page.heads.join('|')}`);
   }
   if (!/selected|Nothing selected/u.test(page.status)) fails.push(`status line: ${page.status}`);
 
@@ -295,7 +334,8 @@ describe('O5c: the one re-read', () => {
         `${server?.url.origin ?? ''}/?facts=checking&style=studio&palette=studio&mode=light&motion=reduced`,
       );
       await tab.waitForSelector('[data-choice="claude-code"]');
-      expect((await read(tab)).rows.every(row => row.text.includes('Checking…'))).toBe(true);
+      // The built-in row has nothing to check: it says "Nothing to install" from the first paint.
+      expect((await read(tab)).rows.every(row => row.id === 'ferretry' || row.text.includes('Checking…'))).toBe(true);
     } finally {
       await context.close();
     }

@@ -20,7 +20,8 @@ import type { Browser } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 const packageRoot = import.meta.dir;
-const STEPS = ['claude-code.sign-in', 'claude-code.installed'] as const;
+/** The Claude segment's pages today: O6b moved Sign in to the one onboarding page, so Install is the one page left. */
+const STEPS = ['claude-code.installed'] as const;
 /** Well under React's 300 ms fallback hold: a page that suspends cannot draw inside it, a page that does not always does. */
 const FAST_MS = 200;
 
@@ -76,6 +77,9 @@ async function walkAll(query: string): Promise<{ moves: Move[]; errors: string[]
       (window as unknown as { __shown: (subject: string) => boolean }).__shown('claude-code.installed') ||
       document.querySelector('[data-page-error]') !== null,
   );
+  // With one page left there is no "later page" to move to, so the page is left (parked) and moved to again: the move the shell makes, and
+  // the draw that must now read the module the first draw loaded (or, after a failed first load, load it again).
+  await tab.evaluate(() => (window as unknown as { __park: () => void }).__park());
   const moves: Move[] = [];
   for (const subject of STEPS)
     moves.push(

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FetchPort } from '@ferretry/kernel/contract';
 import { bunSpawn } from '@ferretry/kernel/host';
-import { harnessFallbackDirectories } from '@ferretry/plugin-runtimes/contract';
+import { harnessFallbackDirectories } from '@ferretry/core-ferrets/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import {
   factsSource,
@@ -217,6 +217,61 @@ describe('locationSource', () => {
       path: '/placeholder/bin/claude',
       rule: 'inherited environment',
       declaredBy: 'PATH',
+    });
+  });
+
+  describe('the pinned copy Ferretry installed', () => {
+    /** The pinned source: `pinnedClaude().located` has already checked the copy prints the pinned version (pinned-install.test.ts). */
+    const pinnedAt = async (): Promise<{ path: () => Promise<string | undefined> }> => {
+      const path = await standIn('pinned-claude', 'echo "2.1.337 (Claude Code)"');
+      return { path: async () => path };
+    };
+
+    it('is found after the search directories and BEFORE PATH, and names its own rule', async () => {
+      await standIn('which', 'echo /placeholder/bin/claude');
+      const pinned = await pinnedAt();
+
+      const found = await locationSource(spawnWith(), () => undefined, homeFacts('/x'), pinned).locate();
+
+      expect(found).toEqual({
+        outcome: 'located',
+        path: join(folder, 'pinned-claude'),
+        rule: 'pinned copy',
+        declaredBy: 'Ferretry install',
+      });
+    });
+
+    it('loses to a search directory the config names, and to an explicit binary', async () => {
+      const good = join(folder, 'good');
+      await mkdir(good);
+      await standIn('claude', 'exit 0', good);
+      const pinned = await pinnedAt();
+
+      const viaDirectory = await locationSource(
+        spawnWith(),
+        () => config({ searchPaths: [good] }),
+        homeFacts('/x'),
+        pinned,
+      ).locate();
+      const viaBinary = await locationSource(
+        spawnWith(),
+        () => config({ binary: `${good}/claude` }),
+        homeFacts('/x'),
+        pinned,
+      ).locate();
+
+      expect(viaDirectory).toMatchObject({ rule: 'search directory' });
+      expect(viaBinary).toMatchObject({ rule: 'explicit path' });
+    });
+
+    it('is not asked about when nothing was installed', async () => {
+      await standIn('which', 'exit 1');
+
+      const found = await locationSource(spawnWith(), () => undefined, homeFacts('/x'), {
+        path: async () => undefined,
+      }).locate();
+
+      expect(found).toMatchObject({ outcome: 'absent' });
     });
   });
 

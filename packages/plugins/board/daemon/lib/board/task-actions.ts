@@ -343,7 +343,7 @@ const reopen = (
 
 /**
  * A daemon move on a real signal (§3.1): into the lane the trigger names for the task's workflow. It
- * never goes backwards (unless `backward` says the facts pulled the task back, see {@link laneFromFacts})
+ * never goes backwards (a fact never pulls a task back, see {@link laneFromFacts})
  * and never moves a dropped task, and it is NOT stopped by dependencies, because
  * reality wins over the rule; the history says what it was blocked by. `null` when nothing moves.
  *
@@ -355,7 +355,6 @@ export const triggerMove = (
   trigger: LaneTrigger,
   reason: string | undefined,
   context: TaskContext,
-  backward = false,
   passGates = false,
 ): Task | null => {
   requireStanding('trigger', context.standing, task);
@@ -364,11 +363,11 @@ export const triggerMove = (
   if (!lane.ok || lane.value === null || lane.value.id === task.laneId) return null;
   if (lane.value.category === 'closed' && lane.value.ownerGate === true) return null;
   const movesBack = isBackwardMove(context.laneSet, task.laneId, lane.value.id);
-  if (!movesBack.ok || movesBack.value !== backward) return null;
+  if (!movesBack.ok || movesBack.value) return null;
   if (!passGates && isGate(requireLane(context.laneSet, task.laneId))) return null;
   const stop = passGates ? undefined : gatesBetween(context.laneSet, task, lane.value)[0];
   const to = stop ?? lane.value;
-  const blockers = backward ? [] : blockedBy(task, context.index, context.laneSets);
+  const blockers = blockedBy(task, context.index, context.laneSets);
   const note = blockers.length === 0 ? null : `${trigger} while blocked by ${blockers.map(formatTaskRef).join(', ')}`;
   const held = stop === undefined ? null : `stopped at ${stop.name}, which waits for the owner`;
   const said = [reason, note, held].filter(part => part !== undefined && part !== null).join('; ');
@@ -379,7 +378,7 @@ export const triggerMove = (
         type: 'moved',
         from: task.laneId,
         to: to.id,
-        backward,
+        backward: false,
         reason: said === '' ? null : said,
         auto: true,
         trigger,
@@ -470,7 +469,6 @@ const report = (
     action.event,
     action.reason,
     { ...context, actor: { kind: 'daemon' }, standing: 'daemon' },
-    false,
     context.standing === 'owner-human',
   );
   // Never null by now: every case triggerMove declines was answered above.
@@ -500,13 +498,7 @@ export const reconcileFacts = (task: Task, context: TaskContext): Task | null =>
   const moved =
     move === null
       ? null
-      : triggerMove(
-          task,
-          move.trigger,
-          move.reason,
-          { ...context, actor: { kind: 'daemon' }, standing: 'daemon' },
-          move.backward,
-        );
+      : triggerMove(task, move.trigger, move.reason, { ...context, actor: { kind: 'daemon' }, standing: 'daemon' });
   // A sub-card that ships does not wait for the owner to try it: its parent carries the test.
   const reason = shippedCloseReason(moved ?? task, context.laneSet);
   return reason === null ? moved : (closeAsDaemon(moved ?? task, reason, context) ?? moved);

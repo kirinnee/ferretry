@@ -1,11 +1,30 @@
 import { listedItem, type AskItem, type AsksApi } from '@ferretry/core-asks/contract';
 import {
   AGENDA_OPEN_DEFAULT_LIMIT,
+  AGENDA_OPEN_SUMMARY,
+  AGENDA_SUMMARY_OMITS,
   DAEMON_AGENDA_ID,
   type AgendaOpenSession,
   type AgendaOpenPage,
   type AgendaOpenQuery,
 } from '../../contract/index.ts';
+
+const without = <Shape extends object>(value: Shape): Shape => {
+  const row = { ...value } as Record<string, unknown>;
+  for (const field of AGENDA_SUMMARY_OMITS) delete row[field];
+  return row as Shape;
+};
+
+/**
+ * One item as a list row (`view=summary`): the prose a list row never draws is left off the item, and off each revision's
+ * `previous`, which records those same fields as they were. Everything a task draws or answers with stays.
+ */
+const summaryRow = (item: AskItem): AskItem => ({
+  ...without(item),
+  ...(item.revisions === undefined
+    ? {}
+    : { revisions: item.revisions.map(revision => ({ ...revision, previous: without(revision.previous) })) }),
+});
 
 /**
  * EVERY FERRET'S OPEN ASKS, ONE PAGE AT A TIME (docs/agenda.md § The roll-up).
@@ -21,6 +40,7 @@ export class AgendaRollup {
   async page(query: AgendaOpenQuery): Promise<AgendaOpenPage> {
     const limit = query.limit ?? AGENDA_OPEN_DEFAULT_LIMIT;
     const after = query.after;
+    const row = query.view === AGENDA_OPEN_SUMMARY ? (item: AskItem) => summaryRow(listedItem(item)) : listedItem;
     const byFerret = new Map<string, AskItem[]>();
     for (const board of await this.asks.snapshots()) {
       if (board.sessionId === DAEMON_AGENDA_ID) continue;
@@ -36,7 +56,7 @@ export class AgendaRollup {
       const asks = byFerret.get(id) ?? [];
       if (asks.length === 0) continue;
       // The roll-up is a compressed read: an input card carries the list's fixed words, not its target's.
-      sessions.push({ sessionId: id, items: asks.map(listedItem) });
+      sessions.push({ sessionId: id, items: asks.map(row) });
       carried += asks.length;
     }
     return { sessions };

@@ -22,7 +22,8 @@ import { DEAD_CONNECTION_TEXT } from '../../daemon/lib/oauth/model.ts';
  * and Gate as the connector principal, the per-grant budget, then a revoke and the 401 that says how to reconnect.
  * Fake values only, loopback only, ports 7482 (own listener) and 7483 (the callback address).
  */
-const PORT = 7482;
+/** Two ports of its own, picked by process: a fixed 7482 was shared with the other connector files and with every 7480-7499 scanner, and a daemon that could not listen left the connector off (CI). */
+const PORT = 7486 + (process.pid % 2);
 const ORIGIN = `http://127.0.0.1:${String(PORT)}`;
 const CALLBACK = 'http://127.0.0.1:7483/cb';
 const CONFIG = `enabled: true\npublicUrl: ${ORIGIN}\nport: ${String(PORT)}\nextraRedirectUris:\n  - ${CALLBACK}\n`;

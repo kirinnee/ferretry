@@ -35,7 +35,7 @@ const randomNonce = (): string => hex(crypto.getRandomValues(new Uint8Array(8)))
 const randomStreamId = (): string => hex(crypto.getRandomValues(new Uint8Array(6)));
 
 /** A caller as the registry counts it: its paired device, or the host's own admin token. */
-function deviceKeyOf(call: {
+export function deviceKeyOf(call: {
   readonly credential?: { readonly tokenClass: string; readonly principal?: { readonly holder: string } };
 }): string {
   const credential = call.credential;
@@ -129,6 +129,10 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         resolveFerret: deps.resolveFerret,
         recordSent: sentRecorder(deps, auditActor, streamId),
         claimFerret: ferret => registry.claimFerret(ferret),
+        kept: {
+          keep: (ferretId, kept) => registry.kept.keep(device, ferretId, kept, deps.clock.nowMs()),
+          peek: ferretId => registry.kept.peek(device, ferretId, deps.clock.nowMs()),
+        },
         entry: {
           enter: ferret => registry.enterVoice(ferret, deps.clock.nowMs()),
           leave: ferret => registry.leaveVoice(ferret),
