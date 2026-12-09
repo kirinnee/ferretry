@@ -12,7 +12,7 @@ const root = join(import.meta.dir, '../..');
 const GATE = 'scripts/validate/no-unbounded.sh';
 const FILES = [GATE, 'scripts/validate/no-unbounded.ts', 'scripts/validate/no-sync-io.ts'];
 const LEDGER = 'scripts/validate/unbounded-allowlist.txt';
-const ALL: ReadonlySet<Rule> = new Set(['walk', 'whole-read', 'sqlite', 'json-state']);
+const ALL: ReadonlySet<Rule> = new Set(['walk', 'whole-read', 'sqlite', 'json-state', 'unmarked-write']);
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -107,7 +107,101 @@ describe('the unbounded-read gate', () => {
   });
 });
 
+const MANIFEST = 'packages/plugins/fixture/manifest.ts';
+const ROUTE_HEAD = `import { route } from '@ferretry/kernel/manifest';\nconst base = { minimum: 'operator', caller: 'person', audit: { skip: 'x' }, guard: { none: 'x' } } as const;\n`;
+const manifest = (body: string): Record<string, string> => ({ [MANIFEST]: `${ROUTE_HEAD}${body}\n` });
+
+describe('the unmarked-write rule', () => {
+  test('a planted POST route with no mark fails', () => {
+    const result = run(manifest(`export const a = route('POST /v1/fixture', { ...base });`));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${MANIFEST}::unmarked-write: 1 found, the ledger allows 0`);
+  });
+
+  test('naturallyIdempotent, or idempotent, makes it pass', () => {
+    expect(
+      run(manifest(`export const a = route('POST /v1/fixture', { ...base, naturallyIdempotent: 'sets a flag' });`))
+        .status,
+    ).toBe(0);
+    expect(
+      run(
+        manifest(
+          `export const a = route('DELETE /v1/fixture/:id', { ...base, idempotent: { reconcile: 'GET /v1/fixture/:id' } });`,
+        ),
+      ).status,
+    ).toBe(0);
+  });
+
+  test('a route that names both marks is refused outright, whatever the ledger says', () => {
+    const body = `export const a = route('PUT /v1/fixture', { ...base, naturallyIdempotent: 'x', idempotent: { reconcile: 'GET /v1/fixture' } });`;
+    const result = run(manifest(body), `1 ${MANIFEST}::unmarked-write  # today: fixture\n`);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('both');
+    expect(run(manifest(body)).status).toBe(1);
+  });
+
+  test('the ledger is exact both ways', () => {
+    const body = `export const a = route('PATCH /v1/fixture', { ...base });`;
+    expect(run(manifest(body), `1 ${MANIFEST}::unmarked-write  # today: fixture\n`).status).toBe(0);
+    const high = run(manifest(body), `2 ${MANIFEST}::unmarked-write  # today: fixture\n`);
+    expect(high.status).toBe(1);
+    expect(high.stderr).toContain('lower it');
+    const gone = run(
+      manifest(`export const a = route('GET /v1/fixture', { ...base });`),
+      `1 ${MANIFEST}::unmarked-write  # today: fixture\n`,
+    );
+    expect(gone.status).toBe(1);
+    expect(gone.stderr).toContain('0 left');
+  });
+});
+
 describe('what the counter reads', () => {
+  const writes = (code: string): readonly string[] =>
+    scanSource('fixture.ts', code, ALL)
+      .hits.filter(found => found.rule === 'unmarked-write')
+      .map(found => found.rule);
+
+  test('a GET or HEAD route needs no mark; every other method does', () => {
+    expect(writes(`route('GET /a', {}); route('HEAD /a', {});`)).toEqual([]);
+    expect(
+      writes(`route('POST /a', {}); route('PUT /a', {}); route('PATCH /a', {}); route('DELETE /a', {});`),
+    ).toHaveLength(4);
+  });
+
+  test('the descriptor is followed through a const, as const and a spread', () => {
+    expect(
+      writes(
+        `const D = { naturallyIdempotent: 'x' } as const; route('POST /a', D); route('POST /b', { ...D, noStore: true });`,
+      ),
+    ).toEqual([]);
+    expect(writes(`const D = { noStore: true }; route('POST /a', D); route('POST /b', { ...D });`)).toHaveLength(2);
+  });
+
+  test('a descriptor that cannot be followed counts as unmarked (fails closed)', () => {
+    expect(writes(`route('POST /a', imported); route('POST /b', { ...imported });`)).toHaveLength(2);
+    expect(writes(`route('POST /a', { ...imported, naturallyIdempotent: 'x' });`)).toEqual([]);
+  });
+
+  test('the key may be a const; the wrappers count at their call site; memberRoute and calls are not routes', () => {
+    expect(writes(`const K = 'POST /a'; route(K, {});`)).toHaveLength(1);
+    expect(writes(`taskRoute('POST /a', {}); ferretRead('DELETE /a', {});`)).toHaveLength(2);
+    expect(writes(`memberRoute('POST /a', {}); call('POST /a', {}); route(key, d); route('POST /a');`)).toEqual([]);
+  });
+
+  test('both marks are reported apart from the count', () => {
+    const scan = scanSource(
+      'fixture.ts',
+      `route('POST /a', { idempotent: { reconcile: 'GET /a' }, naturallyIdempotent: 'x' });`,
+      ALL,
+    );
+    expect(scan.bothMarks).toHaveLength(1);
+    expect(scan.hits).toEqual([]);
+  });
+
+  test('a rule outside the scope counts nothing', () => {
+    expect(scanSource('fixture.ts', `route('POST /a', {});`, new Set<Rule>(['walk'])).hits).toEqual([]);
+  });
+
   const hits = (code: string, rules: ReadonlySet<Rule> = ALL): readonly string[] =>
     scanSource('fixture.ts', code, rules).hits.map(found => found.rule);
 
