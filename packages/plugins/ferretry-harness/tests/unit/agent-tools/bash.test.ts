@@ -73,6 +73,15 @@ describe('bash', () => {
     expect(out.text).toContain('Full output saved to');
   });
 
+  test('output far bigger than the spill buffer arrives whole (the pipes wait for the file)', async () => {
+    const rig = makeRig();
+    const out = await rig.call('bash', { command: 'seq 1 300000' });
+    const file = /Full output saved to: (\S+)/.exec(out.text)?.[1] as string;
+    const lines = readFileSync(file, 'utf8').trimEnd().split('\n');
+    expect(lines).toHaveLength(300000);
+    expect(lines.at(-1)).toBe('300000');
+  });
+
   test('stdin is closed: a command that reads input ends at once', async () => {
     const rig = makeRig();
     await rig.call('bash', { command: 'cat' });
@@ -100,7 +109,7 @@ describe('the environment bash gets', () => {
       const env = bashEnvironment({});
       expect(env.ANTHROPIC_API_KEY).toBeUndefined();
       expect(env.GITHUB_TOKEN).toBeUndefined();
-      expect(env.FY_SESSION_TOKEN).toBeUndefined();
+      expect(env.FY_SESSION_TOKEN).toBe('t');
       expect(env.MY_SECRET).toBeUndefined();
       expect(env.HARMLESS).toBe('ok');
     } finally {
@@ -110,12 +119,12 @@ describe('the environment bash gets', () => {
     }
   });
 
-  test('named secrets are dropped even from an explicit environment; an explicit one is otherwise taken as is', () => {
+  test('named secrets AND credential-looking names are dropped even from an explicit environment', () => {
     const env = bashEnvironment({
-      shellEnv: { PATH: '/bin', FY_TOKEN: 'keep-by-host', PROVIDER_KEY: 'x' },
-      secretEnvNames: ['PROVIDER_KEY'],
+      shellEnv: { PATH: '/bin', HOST_NAME: 'keep', MODE_TOKEN: 'forgotten-by-mode', PROVIDER: 'x', SKIPPED: undefined },
+      secretEnvNames: ['PROVIDER'],
     });
-    expect(env).toEqual({ PATH: '/bin', FY_TOKEN: 'keep-by-host' });
+    expect(env).toEqual({ PATH: '/bin', HOST_NAME: 'keep' });
   });
 
   test('a command cannot see the provider key', async () => {

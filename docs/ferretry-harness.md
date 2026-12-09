@@ -55,6 +55,28 @@ content-addressed (`apps/<sha256>.html`, at most 2 MiB) and emits an `AppRef`; t
 
 Audit: `ferretry-harness.app-called`, by name only. Both routes answer `503` until the daemon half is built.
 
+## Strict tools: what bash sees, what output shows
+
+The strict mode's ten tools (`agent/tools`) are OpenCode's. Output is bounded to 2 000 lines / 50 KiB, with the full text
+spilled to `<FY_AGENT_HOME>/tool-output` (mode `0600`).
+
+- **bash gets no credentials.** Its environment drops every named secret (`secretEnvNames`, the provider key variable) AND every
+  name that looks like a credential (`*API_KEY`, `*_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`), even when the mode
+  hands in an explicit environment. The session's own `FY_SESSION_TOKEN` / `FY_TOKEN` are the one exception: they stay, so `fy`
+  works from bash, and their VALUE is masked in every output like the rest.
+- **Every tool masks secret values in its output.** The agent process holds the provider key in its own environment (it has to,
+  to call the provider), and a tool can read it: `tr "\0" "\n" < /proc/$PPID/environ`, a file, a grep. So one masker, built from
+  the value of every variable dropped from bash (values under 8 characters are skipped), replaces each occurrence with
+  `[redacted:NAME]` in every tool's result and error, in the bash stream before it is held, and in the spill file.
+
+## Declared gaps
+
+- **Masking stops ACCIDENTAL leaks only.** A model that wants the key can encode it (base64, split it, reverse it), because the
+  agent must hold the key to call the provider. Every harness that calls a provider itself has the same limit. What protects the
+  key from a determined model is the ferret's own limits, the Warden, and the login's own scope and spend cap, not this masker.
+- A value shorter than 8 characters is never masked.
+- The 100 MiB spill cap and the process-group kill are best effort: they bound disk and stray processes, not what a command may do.
+
 ## Upstream pins
 
 | Upstream                        | Pin                                        | Licence                                  |

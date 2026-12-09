@@ -6,6 +6,7 @@ import { bashTool } from './bash';
 import type { Tool } from './define';
 import { editTool } from './edit';
 import { createFence } from './fence';
+import { createMasker } from './mask';
 import { globTool } from './glob';
 import { grepTool } from './grep';
 import { readTool } from './read';
@@ -30,7 +31,8 @@ export function usesApplyPatch(modelId: string): boolean {
 
 export function strictTools(ctx: StrictToolContext): ToolHost {
   const fence = createFence(ctx);
-  const spill = createSpill(ctx.home, ctx.note);
+  const masker = createMasker(ctx);
+  const spill = createSpill(ctx.home, ctx.note, masker);
   const searcher = createSearcher(ctx.ripgrep);
 
   const tools: readonly Tool[] = [
@@ -40,7 +42,7 @@ export function strictTools(ctx: StrictToolContext): ToolHost {
     applyPatchTool(fence, spill),
     grepTool(fence, searcher, spill),
     globTool(fence, searcher, spill),
-    bashTool(ctx, fence, spill),
+    bashTool(ctx, fence, spill, masker),
     todoWriteTool(ctx, spill),
     webFetchTool(ctx, spill),
     skillTool(ctx, fence, spill),

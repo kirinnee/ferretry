@@ -40,18 +40,21 @@ export function defineTool<S extends z.ZodType>(def: ToolDefinition<S>, spill: S
       if (!parsed.success) {
         return {
           ok: false,
-          text: `The ${def.name} tool was called with invalid arguments: ${describeIssues(parsed.error)}.\nPlease rewrite the input so it satisfies the expected schema.`,
+          text: spill.mask(
+            `The ${def.name} tool was called with invalid arguments: ${describeIssues(parsed.error)}.\nPlease rewrite the input so it satisfies the expected schema.`,
+          ),
         };
       }
       if (signal.aborted) return { ok: false, text: 'Aborted before the tool started.' };
       try {
-        const text = await def.run(parsed.data, signal);
+        // every result passes here, so a secret value never leaves a tool: masked BEFORE it is bounded or spilled
+        const text = spill.mask(await def.run(parsed.data, signal));
         if (def.bounds === 'self') return { ok: true, text };
         return { ok: true, text: (await spill.output(text)).content };
       } catch (cause) {
-        if (cause instanceof ToolError) return { ok: false, text: cause.message };
+        if (cause instanceof ToolError) return { ok: false, text: spill.mask(cause.message) };
         const message = cause instanceof Error ? cause.message : String(cause);
-        return { ok: false, text: message };
+        return { ok: false, text: spill.mask(message) };
       }
     },
   };

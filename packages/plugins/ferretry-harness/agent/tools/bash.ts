@@ -13,6 +13,7 @@ import { renderBashDescription } from './bash-description';
 import { type Tool, defineTool } from './define';
 import { ToolError } from './errors';
 import type { Fence } from './fence';
+import { type Masker, isDroppedFromShell } from './mask';
 import { MAX_BYTES, MAX_LINES, type Spill } from './truncate';
 import type { StrictToolContext } from './types';
 
@@ -32,16 +33,14 @@ const schema = z.object({
     ),
 });
 
-const SECRET_NAME = /(API_?KEY|_KEY$|^KEY$|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)/i;
-
-/** The environment bash gets: the one the host named, else the process's, minus credential-looking names. */
+/**
+ * The environment bash gets: the one the host named, else the process's — minus the named secrets AND anything that
+ * looks like a credential (the session's own FY_SESSION_TOKEN stays, and is masked in output), so a mode that forgets a name is still covered.
+ */
 export function bashEnvironment(ctx: Pick<StrictToolContext, 'shellEnv' | 'secretEnvNames'>): NodeJS.ProcessEnv {
-  const dropped = new Set(ctx.secretEnvNames ?? []);
-  const source = ctx.shellEnv ?? process.env;
   const out: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(source)) {
-    if (value === undefined || dropped.has(name)) continue;
-    if (ctx.shellEnv === undefined && SECRET_NAME.test(name)) continue;
+  for (const [name, value] of Object.entries(ctx.shellEnv ?? process.env)) {
+    if (value === undefined || isDroppedFromShell(name, ctx)) continue;
     out[name] = value;
   }
   return out;
@@ -90,6 +89,7 @@ interface RunInput {
   readonly env: NodeJS.ProcessEnv;
   readonly timeout: number;
   readonly signal: AbortSignal;
+  readonly mask: Masker;
 }
 
 async function run(input: RunInput, spill: Spill): Promise<string> {
@@ -104,6 +104,7 @@ async function run(input: RunInput, spill: Spill): Promise<string> {
   let expired = false;
   let aborted = false;
   let capNoted = false;
+  let paused = false;
 
   const child = spawn(input.shell, ['-c', input.command], {
     cwd: input.cwd,
@@ -113,6 +114,20 @@ async function run(input: RunInput, spill: Spill): Promise<string> {
   });
 
   const spawnFailure = new Promise<never>((_, reject) => child.once('error', reject));
+
+  // the spill file is written no faster than the disk takes it: while its buffer is full the pipes are paused
+  const put = (text: string): void => {
+    const out = sink;
+    if (!out || out.write(text) || paused) return;
+    paused = true;
+    child.stdout.pause();
+    child.stderr.pause();
+    out.once('drain', () => {
+      paused = false;
+      child.stdout.resume();
+      child.stderr.resume();
+    });
+  };
 
   const onChunk = (chunk: string): void => {
     const size = Buffer.byteLength(chunk, 'utf-8');
@@ -126,18 +141,18 @@ async function run(input: RunInput, spill: Spill): Promise<string> {
     }
     if (file) {
       if (written + size <= SPILL_CAP_BYTES) {
-        sink?.write(chunk);
+        put(chunk);
         written += size;
       } else if (!capNoted) {
         capNoted = true;
-        sink?.write('\n[output file capped at 100 MiB]\n');
+        put('\n[output file capped at 100 MiB]\n');
       }
     } else {
       full += chunk;
       if (Buffer.byteLength(full, 'utf-8') > MAX_BYTES) {
         file = spill.reserve();
         sink = createWriteStream(file, { mode: 0o600 });
-        sink.write(full);
+        put(full);
         written = Buffer.byteLength(full, 'utf-8');
         full = '';
         cut = true;
@@ -147,11 +162,15 @@ async function run(input: RunInput, spill: Spill): Promise<string> {
 
   const streamsDone = [child.stdout, child.stderr].map(stream => {
     const decoder = new StringDecoder('utf8');
-    stream.on('data', (buf: Buffer) => onChunk(decoder.write(buf)));
+    const masked = input.mask.stream();
+    const emit = (text: string): void => {
+      if (text) onChunk(text);
+    };
+    stream.on('data', (buf: Buffer) => emit(masked.push(decoder.write(buf))));
     return new Promise<void>(resolve => {
       stream.once('close', () => {
-        const rest = decoder.end();
-        if (rest) onChunk(rest);
+        emit(masked.push(decoder.end()));
+        emit(masked.flush());
         resolve();
       });
     });
@@ -186,6 +205,8 @@ async function run(input: RunInput, spill: Spill): Promise<string> {
     child.stdout.destroy();
     child.stderr.destroy();
   }
+  // a destroyed pipe still closes: wait for it so the masker's held-back tail is flushed into the output
+  await Promise.all(streamsDone);
   if (sink) {
     const stream = sink;
     await new Promise<void>(resolve => stream.end(() => resolve()));
@@ -215,7 +236,7 @@ async function run(input: RunInput, spill: Spill): Promise<string> {
   return output;
 }
 
-export function bashTool(ctx: StrictToolContext, fence: Fence, spill: Spill): Tool {
+export function bashTool(ctx: StrictToolContext, fence: Fence, spill: Spill, mask: Masker): Tool {
   const tmp = join(ctx.home, 'tmp');
   const shell = Bun.which('bash') ?? '/bin/sh';
   return defineTool(
@@ -247,6 +268,7 @@ export function bashTool(ctx: StrictToolContext, fence: Fence, spill: Spill): To
             env: bashEnvironment(ctx),
             timeout: params.timeout ?? DEFAULT_TIMEOUT_MS,
             signal,
+            mask,
           },
           spill,
         );

@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Masker } from './mask';
 
 export const MAX_LINES = 2000;
 export const MAX_BYTES = 50 * 1024;
@@ -21,6 +22,8 @@ type Bounded =
   | { readonly content: string; readonly truncated: true; readonly outputPath: string };
 
 export interface Spill {
+  /** Masks every secret value out of `text`: what every tool returns and every spill file holds. */
+  mask(text: string): string;
   /** Writes `text` to a fresh file under the spill folder and returns its path. */
   write(text: string): Promise<string>;
   /** Reserves a fresh file path under the spill folder (the folder is created now); the caller writes it. */
@@ -30,8 +33,9 @@ export interface Spill {
   readonly dir: string;
 }
 
-export function createSpill(home: string, note?: (text: string) => void): Spill {
+export function createSpill(home: string, note?: (text: string) => void, masker?: Masker): Spill {
   const dir = join(home, 'tool-output');
+  const mask = (text: string): string => masker?.apply(text) ?? text;
   let swept = false;
 
   async function sweep(): Promise<void> {
@@ -58,7 +62,7 @@ export function createSpill(home: string, note?: (text: string) => void): Spill 
   async function write(text: string): Promise<string> {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const file = reserve();
-    await writeFile(file, text, { mode: 0o600 });
+    await writeFile(file, mask(text), { mode: 0o600 });
     return file;
   }
 
@@ -110,5 +114,5 @@ export function createSpill(home: string, note?: (text: string) => void): Spill 
     };
   }
 
-  return { write, reserve, output, dir };
+  return { mask, write, reserve, output, dir };
 }
