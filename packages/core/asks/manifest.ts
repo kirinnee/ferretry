@@ -119,7 +119,13 @@ export default definePlugin({
       route('GET /v1/ferrets/:ferretId/agenda', { ...read, compress: true }),
       // No capability: the board is gated by who acts (docs/grants.md). But an answer that confirms a held
       // configuration change asks that file's grant, so the boundary hands the handler the caller's standing.
-      route('POST /v1/ferrets/:ferretId/agenda', { ...read, consultsGrants: true }),
+      // Applied once per request id for every caller (CORE-6b): an answer replayed up to a week later (the phone's outbox
+      // retries after days offline) is the same answer with one effect; `409 outcome_unknown` means read the board.
+      route('POST /v1/ferrets/:ferretId/agenda', {
+        ...read,
+        consultsGrants: true,
+        idempotent: { windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
+      }),
       route('GET /v1/ferrets/:ferretId/agenda/:id/conversation', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions/:version', read),
@@ -128,7 +134,11 @@ export default definePlugin({
         caller: 'person',
         guard: { none: 'the version number this device last opened' },
       }),
-      route('POST /v1/ferrets/:ferretId/agenda/replies', { ...read, caller: 'person' }),
+      route('POST /v1/ferrets/:ferretId/agenda/replies', {
+        ...read,
+        caller: 'person',
+        idempotent: { reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
+      }),
       ...generated.routes,
     ],
   },

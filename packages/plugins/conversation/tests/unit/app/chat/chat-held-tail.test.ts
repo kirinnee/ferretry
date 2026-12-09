@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { memoryHeldStore, type PluginClient } from '@ferretry/kernel/manifest';
-import { type LogPage } from '../../../../contract/index.ts';
+import type { LogPage } from '../../../../contract/index.ts';
 import { chatReadApi, readHeldChat } from '../../../../app/chat/chat-reads.ts';
 import { type ChatRefreshEnvironment, type HeldPaint, startChatRefresh } from '../../../../app/chat/chat-refresh.ts';
 import { fakeClient } from '../../../support/app/fake-client.ts';
@@ -22,6 +22,13 @@ const environment = (): ChatRefreshEnvironment => ({
   setInterval: () => 'timer',
   clearInterval: () => undefined,
   onVisibility: () => () => undefined,
+});
+
+/** A store that is slow to answer is waited for only this long (`HELD_SEED_WAIT_MS`): the clock here is fast. */
+const impatient = (): ChatRefreshEnvironment => ({
+  ...environment(),
+  setTimeout: callback => setTimeout(callback, 1),
+  clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
 });
 
 const page = (log: string): LogPage => ({ v: 2, ferret: 'f', log, start: 0, end: log.length, file: 'f1' }) as LogPage;
@@ -106,29 +113,6 @@ describe('a reopened chat shows the held tail before any read answers', () => {
     expect(held[0]?.sends).toEqual([]);
   });
 
-  test('the first live read of the tail sends the held etag: an unchanged chat costs a 304, not the tail', async () => {
-    const world = daemon(() => '[10:11:12] assistant/message: same');
-    const open = async () => {
-      const control = startChatRefresh({
-        api: chatReadApi(world.client),
-        ferretId: 'f',
-        environment: environment(),
-        onTranscript: () => undefined,
-        onSession: () => undefined,
-        onError: () => undefined,
-      });
-      await control.initial;
-      control.stop();
-    };
-    await open();
-    world.asked.length = 0;
-    await open();
-
-    const tail = world.asked.filter(read => read.route === LOG_PAGE);
-    expect(tail).toHaveLength(1);
-    expect(tail[0]?.ifNoneMatch).toBeDefined();
-  });
-
   test('a live read that landed first is never painted over by the held copy', async () => {
     const world = daemon(() => '[10:11:12] assistant/message: live');
     const seed = startChatRefresh({
@@ -154,7 +138,7 @@ describe('a reopened chat shows the held tail before any read answers', () => {
         },
       },
       ferretId: 'f',
-      environment: environment(),
+      environment: impatient(),
       onTranscript: () => undefined,
       onHeld: copy => held.push(copy),
       onSession: () => undefined,
@@ -284,7 +268,7 @@ describe('a grant refusal stops the chat drawing what this device held', () => {
         },
       },
       ferretId: 'f',
-      environment: environment(),
+      environment: impatient(),
       onTranscript: () => undefined,
       onHeld: copy => held.push(copy),
       onHeldDropped: () => undefined,

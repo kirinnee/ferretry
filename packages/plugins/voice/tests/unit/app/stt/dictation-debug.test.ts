@@ -100,7 +100,7 @@ describe('DictationDebugLog', () => {
     // Arrange
     const log = new DictationDebugLog(new MemoryStorage());
     log.setEnabled(true);
-    const timeline = { totalMs: 900, speech: { engine: 'parakeet' as const, totalMs: 500 } };
+    const timeline = { totalMs: 900, speech: { engine: 'parakeet-tdt-110m' as const, totalMs: 500 } };
     const id = log.record(traceOf('one'), 1, timeline) as string;
     const other = log.record(traceOf('two'), 2) as string;
 
@@ -124,7 +124,7 @@ describe('DictationDebugLog', () => {
     const before = log.snapshot();
 
     // Act
-    log.annotate('debug-gone', { totalMs: 1, speech: { engine: 'parakeet', totalMs: 1 } });
+    log.annotate('debug-gone', { totalMs: 1, speech: { engine: 'parakeet-tdt-110m', totalMs: 1 } });
 
     // Assert
     should(log.snapshot()).equal(before);

@@ -12,7 +12,6 @@
  */
 
 import { Radio, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
 import { useOnDeviceInstall } from '../../hooks/use-on-device-install.ts';
 import { Button, cn, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { type BrowserRecognitionProvider, BrowserRecognitionSession } from '../../lib/stt/browser-recognition.ts';
@@ -24,7 +23,6 @@ import type { OnDeviceVoice } from '../../lib/stt/on-device-voice.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
 import { type DictationEngineId, isOnDeviceEngine } from '../../lib/stt/stt-settings.ts';
 import { EngineCardGrid } from '../engine-card/engine-card-grid.tsx';
-import { shortListOf } from '../onboarding/voice-step.tsx';
 import { EngineTrialControl, pageClock, TRIAL_EXPLANATION, type TrialClock } from './engine-trial-control.tsx';
 import { BROWSER_ACTIVE_NOTE, BROWSER_ENGINE_LABEL, NO_ENGINE_NOTE } from './voice-engine-choice.tsx';
 
@@ -93,8 +91,6 @@ export interface EngineSectionProps {
   onChange(engine: DictationEngineId): void;
   /** Every on-device voice; `null` outside a store, where each model says it is unavailable. */
   readonly voices: OnDeviceVoices | null;
-  /** Parakeet's voice when the caller holds it separately (suites, onboarding); wins over `voices`. */
-  readonly parakeet?: OnDeviceVoice | null;
   /** Whether the browser engine works on this page; production reads the page. */
   readonly browserSupport: BrowserRecognitionSupport;
   /** The browser engine, for its Try it. */
@@ -113,7 +109,6 @@ export function EngineSection({
   value,
   onChange,
   voices,
-  parakeet,
   browserSupport,
   browserProvider,
   clock = pageClock,
@@ -121,8 +116,7 @@ export function EngineSection({
   deviceClass,
   machineDefault = null,
 }: EngineSectionProps) {
-  const voiceFor = (model: OnDeviceModel): OnDeviceVoice | null =>
-    model.id === 'parakeet' && parakeet !== undefined ? parakeet : (voices?.get(model.id) ?? null);
+  const voiceFor = (model: OnDeviceModel): OnDeviceVoice | null => voices?.get(model.id) ?? null;
   // The engine Try it uses, and the card shown as selected: the chosen one, else the one the microphone dictates with
   // (the machine's default, else this device's: Parakeet 110M), the same order dictation reads. Nothing is written until a
   // card is pressed.
@@ -131,13 +125,6 @@ export function EngineSection({
   const onDevice = isOnDeviceEngine(value);
   const trialModel = models.find(model => model.id === trialEngine);
   const trialVoice = trialModel === undefined ? null : voiceFor(trialModel);
-  // The list is short on purpose (the owner: "voice options TOO much"): this device's default, the fastest and a balanced one, and
-  // whatever is chosen. "Show every engine" opens the rest; a chosen engine is never hidden.
-  const [all, setAll] = useState(false);
-  const wanted = new Set<string>([...shortListOf(deviceClass), ...(value === null ? [] : [value])]);
-  const shown = all ? models : models.filter(model => wanted.has(model.id));
-  const hidden = models.length - shown.length;
-  const shortCount = models.filter(model => wanted.has(model.id)).length;
   return (
     <SettingGroup label="Engine">
       <SettingRow
@@ -152,39 +139,11 @@ export function EngineSection({
               if (choice !== 'off') onChange(choice);
             }}
             voices={voices}
-            {...(parakeet === undefined ? {} : { parakeet })}
             browserSupport={browserSupport}
             deviceClass={deviceClass}
-            models={shown}
+            models={models}
             off={false}
           />
-          {hidden > 0 ? (
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="min-h-[44px]"
-                data-engine-show-all=""
-                onClick={() => setAll(true)}
-              >
-                {`Show every engine (${hidden} more)`}
-              </Button>
-            </div>
-          ) : all && models.length > shortCount ? (
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="min-h-[44px]"
-                data-engine-show-fewer=""
-                onClick={() => setAll(false)}
-              >
-                Show fewer engines
-              </Button>
-            </div>
-          ) : null}
           <p
             className={cn('fy-vs-note', value === null && 'text-muted')}
             data-tone={onDevice ? 'ok' : value === 'browser' || inheritsBrowser ? 'warn' : undefined}

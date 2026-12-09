@@ -21,8 +21,8 @@ import type { DaemonFetch } from '../../../app/shell-voice.ts';
 import { type AppStore, StoreProvider } from '../../../app/lib/voice-store.tsx';
 import { BrowserRecognitionError } from '../../../app/lib/stt/browser-recognition.ts';
 import type { CaptureMonitor, MicMeter, MicMeterPort } from '../../../app/lib/stt/level-monitor.ts';
-import type { ParakeetSessionOptions } from '../../../app/lib/stt/parakeet-session.ts';
-import type { ParakeetVoice } from '../../../app/lib/stt/parakeet-voice.ts';
+import type { OnDeviceSessionOptions, OnDeviceVoice } from '../../../app/lib/stt/on-device-voice.ts';
+import type { OnDeviceVoices } from '../../../app/lib/stt/on-device-voices.ts';
 import { RemoteEnhancementError } from '../../../app/lib/stt/remote-enhancement.ts';
 import { DICTATION_DEBUG_KEY, DictationDebugLog } from '../../../app/lib/stt/dictation-debug.ts';
 import { DeviceSpeedupKeys } from '../../../app/lib/stt/speedup-keys.ts';
@@ -53,6 +53,13 @@ interface Harness {
 
 /** Mounts the hook and exposes the live handle plus every draft it produced. */
 /** `carrier`, when given, is the store's carrier router — the fetch the hook falls back to. */
+/** A registry holding just this voice (under the default engine id), or none. */
+const voicesOf = (voice: OnDeviceVoice | null): OnDeviceVoices =>
+  ({
+    get: (id: string | null) => (id === 'parakeet-tdt-110m' ? voice : null),
+    list: () => (voice === null ? [] : [voice]),
+  }) as unknown as OnDeviceVoices;
+
 const harness = async (initial: Partial<UseDictationOptions> = {}, carrier?: DaemonFetch): Promise<Harness> => {
   const drafts: DictationDraftResult[] = [];
   const latest: { handle: DictationHandle | null } = { handle: null };
@@ -890,7 +897,7 @@ describe('useDictation over a relay-only daemon', () => {
  */
 describe('useDictation with the engine the person chose', () => {
   interface FakeSession {
-    options: ParakeetSessionOptions;
+    options: OnDeviceSessionOptions;
     started: number;
     resolve(text: string): void;
     reject(error: unknown): void;
@@ -900,7 +907,7 @@ describe('useDictation with the engine the person chose', () => {
     const sessions: FakeSession[] = [];
     const voice = {
       support: available ? { available: true } : { available: false, reason: 'No WebAssembly here.' },
-      createSession(options: ParakeetSessionOptions) {
+      createSession(options: OnDeviceSessionOptions) {
         let settle: { resolve(text: string): void; reject(error: unknown): void } = {
           resolve: () => undefined,
           reject: () => undefined,
@@ -925,7 +932,7 @@ describe('useDictation with the engine the person chose', () => {
         };
       },
     };
-    return { voice: voice as unknown as ParakeetVoice, sessions };
+    return { voice: voice as unknown as OnDeviceVoice, sessions };
   };
 
   it('asks the person to choose before any engine opens a microphone', async () => {
@@ -946,11 +953,11 @@ describe('useDictation with the engine the person chose', () => {
     const { voice, sessions } = fakeVoice();
     const view = await harness({
       recognition: provider,
-      parakeet: voice,
-      settings: settingsWith({ engine: 'parakeet' }),
+      voices: voicesOf(voice),
+      settings: settingsWith({ engine: 'parakeet-tdt-110m' }),
     });
     expect(view.handle().supported).toBe(true);
-    expect(view.handle().engine).toBe('parakeet');
+    expect(view.handle().engine).toBe('parakeet-tdt-110m');
 
     await interact(() => view.handle().start());
     expect(sessions).toHaveLength(1);
@@ -976,7 +983,7 @@ describe('useDictation with the engine the person chose', () => {
       refusals.push('cancel');
       throw new Error('the engine already ended');
     });
-    const view = await harness({ parakeet: voice, settings: settingsWith({ engine: 'parakeet' }) });
+    const view = await harness({ voices: voicesOf(voice), settings: settingsWith({ engine: 'parakeet-tdt-110m' }) });
     await interact(() => view.handle().start());
     await interact(() => sessions[0]?.options.onStart());
     expect(view.handle().phase).toBe('recording');
@@ -994,7 +1001,7 @@ describe('useDictation with the engine the person chose', () => {
       refusals.push('cancel');
       throw new Error('the engine already ended');
     });
-    const view = await harness({ parakeet: voice, settings: settingsWith({ engine: 'parakeet' }) });
+    const view = await harness({ voices: voicesOf(voice), settings: settingsWith({ engine: 'parakeet-tdt-110m' }) });
     await interact(() => view.handle().start());
     await interact(() => sessions[0]?.options.onStart());
     await interact(() => view.handle().stop());
@@ -1007,15 +1014,14 @@ describe('useDictation with the engine the person chose', () => {
     await view.unmount();
   });
 
-  it('shows Parakeet’s near-live words, then replaces them with the final text on Stop', async () => {
+  it('shows the engine’s live words, then replaces them with the final text on Stop', async () => {
     const { voice, sessions } = fakeVoice();
     const view = await harness({
-      parakeet: voice,
-      settings: settingsWith({ engine: 'parakeet', liveWordsOptIn: true }),
+      voices: voicesOf(voice),
+      settings: settingsWith({ engine: 'parakeet-tdt-110m' }),
     });
     await interact(() => view.handle().start());
     const session = sessions[0] as FakeSession;
-    expect(session.options.liveWords).toBe(true);
     await interact(() => session.options.onStart());
     await interact(() => session.options.onLive?.({ committed: 'the quick', interim: 'brow', paused: false }));
     expect(view.handle().liveText).toBe('the quick brow');
@@ -1041,13 +1047,11 @@ describe('useDictation with the engine the person chose', () => {
     await view.unmount();
   });
 
-  it('keeps Live words off by default, and ignores words from a cancelled take', async () => {
+  it('ignores live words from a cancelled take', async () => {
     const { voice, sessions } = fakeVoice();
-    const view = await harness({ parakeet: voice, settings: settingsWith({ engine: 'parakeet' }) });
+    const view = await harness({ voices: voicesOf(voice), settings: settingsWith({ engine: 'parakeet-tdt-110m' }) });
     await interact(() => view.handle().start());
     const session = sessions[0] as FakeSession;
-    expect(DEFAULT_STT_SETTINGS.liveWordsOptIn).toBe(false);
-    expect(session.options.liveWords).toBe(false);
     await interact(() => view.handle().cancel());
     await interact(() => session.options.onLive?.({ committed: 'late', interim: '', paused: false }));
     expect(view.handle().liveText).toBe('');
@@ -1056,7 +1060,7 @@ describe('useDictation with the engine the person chose', () => {
 
   it('reports Parakeet unsupported from its own reason', async () => {
     const { voice } = fakeVoice(false);
-    const view = await harness({ parakeet: voice, settings: settingsWith({ engine: 'parakeet' }) });
+    const view = await harness({ voices: voicesOf(voice), settings: settingsWith({ engine: 'parakeet-tdt-110m' }) });
     expect(view.handle().supported).toBe(false);
     await view.unmount();
   });
@@ -1065,14 +1069,14 @@ describe('useDictation with the engine the person chose', () => {
     const provider = fakeRecognitionProvider();
     const view = await harness({
       recognition: provider,
-      parakeet: null,
-      settings: settingsWith({ engine: 'parakeet' }),
+      voices: voicesOf(null),
+      settings: settingsWith({ engine: 'parakeet-tdt-110m' }),
     });
     expect(view.handle().supported).toBe(false);
     await interact(() => view.handle().start());
     expect(view.handle().error).toEqual({
       code: 'recognition-unavailable',
-      message: 'Parakeet is not available in this copy of Ferretry.',
+      message: 'Parakeet 110M is not available in this copy of Ferretry.',
     });
     expect(provider.created).toBe(0);
     await view.unmount();
@@ -1084,8 +1088,8 @@ describe('useDictation with the engine the person chose', () => {
       createSession: () => {
         throw new BrowserRecognitionError('model-not-installed', 'Parakeet is not installed on this device yet.');
       },
-    } as unknown as ParakeetVoice;
-    const view = await harness({ parakeet: voice, settings: settingsWith({ engine: 'parakeet' }) });
+    } as unknown as OnDeviceVoice;
+    const view = await harness({ voices: voicesOf(voice), settings: settingsWith({ engine: 'parakeet-tdt-110m' }) });
     await interact(() => view.handle().start());
     expect(view.handle().error).toEqual({
       code: 'model-not-installed',
@@ -1323,21 +1327,21 @@ describe('useDictation — the input meter', () => {
 
   it('takes Parakeet’s tap from the session and never opens a second microphone', async () => {
     const meter = fakeMeter();
-    const created: { options: ParakeetSessionOptions }[] = [];
+    const created: { options: OnDeviceSessionOptions }[] = [];
     const voice = {
       support: { available: true },
-      createSession: (options: ParakeetSessionOptions) => {
+      createSession: (options: OnDeviceSessionOptions) => {
         created.push({ options });
         return { start: () => undefined, finish: () => new Promise<string>(() => undefined), cancel: () => undefined };
       },
-    } as unknown as ParakeetVoice;
+    } as unknown as OnDeviceVoice;
     const view = await harness({
-      parakeet: voice,
+      voices: voicesOf(voice),
       meter: meter.port,
-      settings: settingsWith({ engine: 'parakeet' }),
+      settings: settingsWith({ engine: 'parakeet-tdt-110m' }),
     });
     await interact(() => view.handle().start());
-    const options = (created[0] as { options: ParakeetSessionOptions }).options;
+    const options = (created[0] as { options: OnDeviceSessionOptions }).options;
     await interact(() => options.onStart());
     await interact(() => options.onMonitor?.(monitor));
     expect(view.handle().inputMonitor).toBe(monitor);

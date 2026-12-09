@@ -10,7 +10,7 @@ import {
 import { daemonConnection } from '../../../app/shell-voice.ts';
 import type { MicSource } from '../../../app/lib/stream/voice-stream.ts';
 import { MachineVoice } from '../../../app/lib/stt/machine-voice.ts';
-import type { ParakeetVoice } from '../../../app/lib/stt/parakeet-voice.ts';
+import type { OnDeviceVoices } from '../../../app/lib/stt/on-device-voices.ts';
 import { DEFAULT_STT_SETTINGS, type SttSettings } from '../../../app/lib/stt/stt-settings.ts';
 import { fakeRecognitionProvider } from '../../support/app/browser-recognition.ts';
 import { interact, mount } from '../../support/app/dom.ts';
@@ -96,11 +96,12 @@ const fittingVoice = {
   support: { available: true },
   createSession: () => ({ start() {}, finish: async () => '', cancel() {} }),
 };
+const fittingVoices = { list: () => [fittingVoice], get: () => fittingVoice } as unknown as OnDeviceVoices;
 
 describe('dictating on the machine when no engine fits (V-6a)', () => {
   it('names the machine, opens its stream on start, and lands the final words in the review box', async () => {
     const machine = fakeMachine();
-    const view = await harness({ machine: machine.voice, voices: null, parakeet: null });
+    const view = await harness({ machine: machine.voice, voices: null });
     expect(view.handle().supported).toBe(true);
     expect(view.handle().dictatingOn).toBe('Dictating on Studio');
     expect(machine.opened()).toBe(0);
@@ -141,8 +142,8 @@ describe('dictating on the machine when no engine fits (V-6a)', () => {
     const machine = fakeMachine();
     const view = await harness({
       machine: machine.voice,
-      parakeet: fittingVoice as unknown as ParakeetVoice,
-      settings: settingsWith({ engine: 'parakeet' }),
+      voices: fittingVoices,
+      settings: settingsWith({ engine: 'parakeet-tdt-110m' }),
     });
     expect(view.handle().dictatingOn).toBeNull();
     await interact(() => view.handle().start());
@@ -155,7 +156,6 @@ describe('dictating on the machine when no engine fits (V-6a)', () => {
     const view = await harness({
       machine: machine.voice,
       voices: null,
-      parakeet: null,
       settings: settingsWith({ engine: 'browser' }),
     });
     expect(view.handle().dictatingOn).toBeNull();
@@ -165,7 +165,7 @@ describe('dictating on the machine when no engine fits (V-6a)', () => {
   });
 
   it('a device that cannot reach a machine says what it always did: nothing chosen', async () => {
-    const view = await harness({ machine: null, voices: null, parakeet: null });
+    const view = await harness({ machine: null, voices: null });
     expect(view.handle().dictatingOn).toBeNull();
     await interact(() => view.handle().start());
     expect(view.handle().error?.code).toBe('engine-not-chosen');
@@ -176,7 +176,7 @@ describe('dictating on the machine when no engine fits (V-6a)', () => {
     const machine = fakeMachine();
     const view = await harness({
       machine: machine.voice,
-      parakeet: fittingVoice as unknown as ParakeetVoice,
+      voices: fittingVoices,
       deviceMemoryGb: 0.5,
       settings: settingsWith({ engine: 'parakeet-tdt-110m' }),
     });

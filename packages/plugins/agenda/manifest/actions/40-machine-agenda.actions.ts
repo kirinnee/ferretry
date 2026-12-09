@@ -25,6 +25,8 @@ export default manifestFragment({
       noStore: true,
       audit: { record: MACHINE_AGENDA_ACTED_AUDIT },
       guard: { none: 'answers the acted notice' },
+      // An answer is applied once per request id, replayed a week later as the same answer (CORE-6b).
+      idempotent: { windowHours: 168, reconcile: 'GET /v1/machine/agenda' },
     }),
   ],
 });

@@ -11,14 +11,10 @@
  * the installed package, so a version bump that forgets these lines fails there. It is downloaded once
  * and shared by every sherpa model (`bundle-set.ts`).
  *
- * THE STREAMING ZIPFORMERS hear words as they are spoken: the worker feeds them the recording a
- * fraction of a second at a time and reports the words so far, with endpoint detection committing a
- * phrase once the speaker pauses. They print English in capitals without punctuation, so the worker
- * puts the text into sentence case (`sherpa-worker-core.ts`); a hosted clean-up can add punctuation.
+ * ONE MODEL SHIPS: Parakeet TDT 110M, which decodes a whole take on Stop (V-6b cut the others).
  */
 
 import { RESEARCH } from './research-numbers.ts';
-import type { PinnedFile } from './model-store.ts';
 import type { OnDeviceModelBase, SpeechRuntime } from './model-catalog.ts';
 
 /** `@sherpaw/asr` — pinned exactly in `package.json`. */
@@ -60,184 +56,6 @@ export interface SherpaCatalogModel extends OnDeviceModelBase {
 const hf = (repository: string, revision: string) => (path: string) =>
   `https://huggingface.co/${repository}/resolve/${revision}/${path}`;
 
-const ZIPFORMER_REPOSITORY = 'csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26';
-const ZIPFORMER_REVISION = '672fbf1b30579d6585301139bb363f42a0ad4a24';
-const zipformer = hf(ZIPFORMER_REPOSITORY, ZIPFORMER_REVISION);
-
-const ZIPFORMER_TOKENS = {
-  role: 'tokens',
-  label: 'Vocabulary',
-  bytes: 5_048,
-  sha256: '49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb',
-} as const;
-
-const ZIPFORMER_FILES: readonly PinnedFile[] = [
-  {
-    role: 'encoder',
-    label: 'Encoder',
-    url: zipformer('encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx'),
-    bytes: 71_083_163,
-    sha256: '563fde436d16cf7607cf408cd6b30909819d03162652ef389c2450ced3f45ac1',
-  },
-  {
-    role: 'decoder',
-    label: 'Decoder',
-    url: zipformer('decoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx'),
-    bytes: 1_307_236,
-    sha256: '98da299f471e38bb4e1a8df579b8cc9122d6039576a77e357b3c60f17dd83b02',
-  },
-  {
-    role: 'joiner',
-    label: 'Joiner',
-    url: zipformer('joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx'),
-    bytes: 259_335,
-    sha256: 'd944208d660d67c8d72cd2acaeac971fa5ceb8c80e76c1968148846fedd6e297',
-  },
-  { ...ZIPFORMER_TOKENS, url: zipformer('tokens.txt') },
-];
-
-export const SHERPA_ZIPFORMER_MODEL: SherpaCatalogModel = {
-  id: 'sherpa-zipformer-en',
-  label: 'Sherpa streaming Zipformer (English)',
-  shortName: 'Sherpa Zipformer',
-  family: 'zipformer',
-  licence: 'Apache-2.0',
-  languages: ['en'],
-  runtime: 'sherpa-onnx',
-  streaming: true,
-  nearLive: false,
-  source: { repository: ZIPFORMER_REPOSITORY, revision: ZIPFORMER_REVISION },
-  files: ZIPFORMER_FILES,
-  cache: 'fy:voice:sherpa-zipformer-en',
-  keyRoot: '/fy-stt/sherpa-zipformer-en',
-  versionLabel: `Zipformer streaming en 2023-06-26 int8 · ${ZIPFORMER_REVISION.slice(0, 7)}`,
-  recognizer: { kind: 'online-transducer' },
-  textCase: 'upper',
-  summary:
-    'Live words while you speak, and very fast, but weaker on technical terms: it caught 17 of 33 in the benchmark. English only, no punctuation.',
-  measured: RESEARCH.zipformerEn,
-};
-
-const MOONSHINE_TINY_REPOSITORY = 'csukuangfj/sherpa-onnx-moonshine-tiny-en-int8';
-const MOONSHINE_TINY_REVISION = 'bf2b762c076d8ea61e2af0b3851c9564fb77552e';
-const moonshineTiny = hf(MOONSHINE_TINY_REPOSITORY, MOONSHINE_TINY_REVISION);
-
-const MOONSHINE_BASE_REPOSITORY = 'csukuangfj/sherpa-onnx-moonshine-base-en-int8';
-const MOONSHINE_BASE_REVISION = '052b0798ad1bf046a140fdd4efcd9426530fa3f5';
-const moonshineBase = hf(MOONSHINE_BASE_REPOSITORY, MOONSHINE_BASE_REVISION);
-
-/** Both Moonshines share one vocabulary, byte for byte. */
-const MOONSHINE_TOKENS = {
-  role: 'tokens',
-  label: 'Vocabulary',
-  bytes: 436_688,
-  sha256: '1165c2aeb9f72f457a83be2d459a09054f27490acd9b41bd43794dfd25e296ea',
-} as const;
-
-export const MOONSHINE_TINY_MODEL: SherpaCatalogModel = {
-  id: 'moonshine-tiny-en',
-  label: 'Moonshine Tiny (English)',
-  shortName: 'Moonshine Tiny',
-  family: 'moonshine',
-  licence: 'MIT',
-  languages: ['en'],
-  runtime: 'sherpa-onnx',
-  streaming: false,
-  nearLive: false,
-  source: { repository: MOONSHINE_TINY_REPOSITORY, revision: MOONSHINE_TINY_REVISION },
-  files: [
-    {
-      role: 'preprocessor',
-      label: 'Preprocessor',
-      url: moonshineTiny('preprocess.onnx'),
-      bytes: 6_800_738,
-      sha256: 'f33addce61a143460fe753b5ee5b7db255e5140b5b779c065b94f6c83ff0bf4e',
-    },
-    {
-      role: 'encoder',
-      label: 'Encoder',
-      url: moonshineTiny('encode.int8.onnx'),
-      bytes: 18_249_187,
-      sha256: '8774dfba578de027ec6595c2c654a0836434489bc963a0db124a7f181f571acb',
-    },
-    {
-      role: 'uncached-decoder',
-      label: 'Decoder (first step)',
-      url: moonshineTiny('uncached_decode.int8.onnx'),
-      bytes: 53_216_096,
-      sha256: '216737000dd5881a17aa043f6bbd286add33e4c3b0ae257153e2ec15438bdc41',
-    },
-    {
-      role: 'cached-decoder',
-      label: 'Decoder',
-      url: moonshineTiny('cached_decode.int8.onnx'),
-      bytes: 45_264_830,
-      sha256: '2aff28bba6a03d8dcf5c9feac45462629bae37317442299f28115ad09da773f6',
-    },
-    { ...MOONSHINE_TOKENS, url: moonshineTiny('tokens.txt') },
-  ],
-  cache: 'fy:voice:moonshine-tiny-en',
-  keyRoot: '/fy-stt/moonshine-tiny-en',
-  versionLabel: `Moonshine tiny en int8 · ${MOONSHINE_TINY_REVISION.slice(0, 7)}`,
-  recognizer: { kind: 'offline-moonshine' },
-  textCase: 'as-is',
-  summary:
-    'Built for short, live speech: fast after Stop, with capitals and punctuation. Words appear after Stop, not while you speak. English only.',
-  measured: RESEARCH.moonshineTiny,
-};
-
-export const MOONSHINE_BASE_MODEL: SherpaCatalogModel = {
-  id: 'moonshine-base-en',
-  label: 'Moonshine Base (English)',
-  shortName: 'Moonshine Base',
-  family: 'moonshine',
-  licence: 'MIT',
-  languages: ['en'],
-  runtime: 'sherpa-onnx',
-  streaming: false,
-  nearLive: false,
-  source: { repository: MOONSHINE_BASE_REPOSITORY, revision: MOONSHINE_BASE_REVISION },
-  files: [
-    {
-      role: 'preprocessor',
-      label: 'Preprocessor',
-      url: moonshineBase('preprocess.onnx'),
-      bytes: 14_077_290,
-      sha256: 'ffa630d395c5ccf76f5d4954be5b882df76aaf6491519ec01fd82ea7a3819fb2',
-    },
-    {
-      role: 'encoder',
-      label: 'Encoder',
-      url: moonshineBase('encode.int8.onnx'),
-      bytes: 50_311_494,
-      sha256: '7e38770f776f2e5583a53b052936005df2ba5c833d7e09c2a5fd796b94bf73e2',
-    },
-    {
-      role: 'uncached-decoder',
-      label: 'Decoder (first step)',
-      url: moonshineBase('uncached_decode.int8.onnx'),
-      bytes: 122_120_451,
-      sha256: 'c01f4b35093bcac20d352d23a75a539e772964579f9d024a90e5e6f09cae9987',
-    },
-    {
-      role: 'cached-decoder',
-      label: 'Decoder',
-      url: moonshineBase('cached_decode.int8.onnx'),
-      bytes: 99_983_837,
-      sha256: '2db74e51cedf64a8b1be3c8192e0bb5e4923af0e90bd9e87f8e8771873f8ea03',
-    },
-    { ...MOONSHINE_TOKENS, url: moonshineBase('tokens.txt') },
-  ],
-  cache: 'fy:voice:moonshine-base-en',
-  keyRoot: '/fy-stt/moonshine-base-en',
-  versionLabel: `Moonshine base en int8 · ${MOONSHINE_BASE_REVISION.slice(0, 7)}`,
-  recognizer: { kind: 'offline-moonshine' },
-  textCase: 'as-is',
-  summary:
-    'Moonshine’s larger model: more accurate than Tiny on hard audio, about twice the download and time. Punctuated; words appear after Stop. English only.',
-  measured: RESEARCH.moonshineBase,
-};
-
 const PARAKEET_TDT_REPOSITORY = 'punitd/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8';
 const PARAKEET_TDT_REVISION = '66a4fa70643dc7ce25c9b38b2f87e1b35ddad33d';
 const parakeetTdt = hf(PARAKEET_TDT_REPOSITORY, PARAKEET_TDT_REVISION);
@@ -261,7 +79,6 @@ export const PARAKEET_TDT_110M_MODEL: SherpaCatalogModel = {
   languages: ['en'],
   runtime: 'sherpa-onnx',
   streaming: false,
-  nearLive: false,
   source: { repository: PARAKEET_TDT_REPOSITORY, revision: PARAKEET_TDT_REVISION },
   files: [
     {
@@ -303,10 +120,5 @@ export const PARAKEET_TDT_110M_MODEL: SherpaCatalogModel = {
   measured: RESEARCH.parakeetTdt110m,
 };
 
-/** In the order Settings lists them: streaming first, then whole-take models. */
-export const SHERPA_MODELS: readonly SherpaCatalogModel[] = [
-  SHERPA_ZIPFORMER_MODEL,
-  MOONSHINE_TINY_MODEL,
-  MOONSHINE_BASE_MODEL,
-  PARAKEET_TDT_110M_MODEL,
-];
+/** The one sherpa model the catalog ships. */
+export const SHERPA_MODELS: readonly SherpaCatalogModel[] = [PARAKEET_TDT_110M_MODEL];

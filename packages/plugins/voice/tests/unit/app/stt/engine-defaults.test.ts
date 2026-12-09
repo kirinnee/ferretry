@@ -27,7 +27,7 @@ describe('deviceClassOf', () => {
 
 describe('effectiveEngine', () => {
   it('keeps the device’s own choice', () => {
-    should(effectiveEngine('whisper-tiny-en', 'browser', 'phone')).equal('whisper-tiny-en');
+    should(effectiveEngine('google-audio-transcriber', 'browser', 'phone')).equal('google-audio-transcriber');
     should(effectiveEngine('browser', null, 'computer')).equal('browser');
   });
 

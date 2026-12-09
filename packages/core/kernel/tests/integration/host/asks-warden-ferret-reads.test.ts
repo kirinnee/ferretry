@@ -135,7 +135,7 @@ const world = async () => {
    */
   const plain = async (ferret: string, entry: string) => {
     const added = await host.request('POST', `/v1/ferrets/${ferret}/agenda`, {
-      headers: { [CALLER_HEADER]: ferret },
+      headers: { [CALLER_HEADER]: ferret, 'x-fy-request-id': crypto.randomUUID() },
       body: {
         action: 'add',
         subject: `Plain note ${entry}`,

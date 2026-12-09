@@ -120,16 +120,11 @@ export function taskAskAnswers(
         if (ask.answer.receipt !== receipt) return refused('moved-on', `${answer.id}'s question is already answered`);
         return {
           handled: true,
-          mutation: await agenda.cardAsk(
-            answer.sessionId,
-            answer.id,
-            {
-              kind: 'answered',
-              reference,
-              answer: ask.answer,
-            },
-            true,
-          ),
+          mutation: await agenda.cardAsk(answer.sessionId, answer.id, {
+            kind: 'answered',
+            reference,
+            answer: ask.answer,
+          }),
         };
       }
       const spec = source();
@@ -165,8 +160,6 @@ export function taskAskAnswers(
                 ...(answer.askVersion === undefined ? {} : { askVersion: answer.askVersion }),
               },
             },
-        // The person's answer is committed WITH its request's receipt (the daemon's other card asks are not).
-        true,
       );
       return { handled: true, mutation };
     },
