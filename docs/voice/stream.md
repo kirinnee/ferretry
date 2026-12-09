@@ -66,8 +66,8 @@ you work, speak the result.`, with the stable id `voice-on:<session>`; every oth
   pause is still heard) and is not counted as unseen; the engine is then left alone for as long as that decode took (a
   busy engine skips interim words, it never queues them); one that runs over its budget is dropped, not a lost turn.
 - **Fails out loud.** More than 2 s of audio the VAD itself has not had (`engine_behind`) or a FINAL decode over its
-  budget (`engine_timeout`) loses that turn, with a sentence; three lost turns in a row end the stream (`engine_overloaded`, 4450). Not enough memory to
-  load speech ends it at once (`voice_no_memory`). Audio is never silently skipped inside a turn. Only the engine's
+  budget (`engine_timeout`) loses that turn, with a sentence; three lost turns in a row end the stream (`engine_overloaded`, 4450). A speech host that cannot load speech
+  ends it at once (`voice_not_ready` or `engine_failed`). Audio is never silently skipped inside a turn. Only the engine's
   public API is used: the load generation and the idle unload are the engine's own, and a load superseded by an unload is
   asked again once.
 - **Never stored.** Audio lives in the stream's memory for the turn and is dropped when the turn ends.

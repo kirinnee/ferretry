@@ -6,9 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { sceneBuilder } from '@ferretry/app/testing/browser';
-import { bunWorkers } from '../../../../core/kernel/host/adapters/process.ts';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
-import { startSpeechThread } from '../../daemon/adapters/worker-speech-thread.ts';
 import { SpeechEngine } from '../../daemon/lib/engine/engine.ts';
 import { DOWNLINK_UNIT_BYTES, decodeDownlinkUnit, decodeReplyDownlinkUnit } from '../../contract/index.ts';
 import { VoiceStream } from '../../daemon/lib/stream/session.ts';
@@ -86,10 +84,7 @@ describe.skipIf(!ASKED)('voice mode in a real browser with the real speech engin
       clock: { after: (delay, fn) => realClock.after(delay as number, fn) },
       machine: () => 'this box',
       start: kind =>
-        kind === 'native'
-          ? (nativeHost('speech') as SpeechThread)
-          : startSpeechThread(bunWorkers(), { after: (delay, fn) => realClock.after(delay as number, fn) }),
-      availableMemory: () => undefined,
+        kind === 'native' ? (nativeHost('speech') as SpeechThread) : (nativeHost('speech') as SpeechThread),
       log: { info: () => undefined, warn: () => undefined },
     });
     const work = await mkdtemp(join(tmpdir(), 'ferretry-voice-mode-real-'));

@@ -1,8 +1,6 @@
 // Realworld: loads Google's real library and the real 615 MB Parakeet model, and today's real 650 MB sherpa engine. Speed and memory depend on the machine.
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { bunWorkers } from '../../../../core/kernel/host/adapters/process.ts';
-import { startSpeechThread } from '../../daemon/adapters/worker-speech-thread.ts';
 import { SpeechEngine } from '../../daemon/lib/engine/engine.ts';
 import type { SpeechThread } from '../../daemon/lib/engine/ports.ts';
 import { GOOGLE_MODEL, googleTargetFor } from '../../daemon/lib/google/catalog.ts';
@@ -60,9 +58,7 @@ function engineOf(options: { google: boolean }): SpeechEngine {
           startGoogle: () => nativeHost('google') as GoogleThread,
         }
       : {}),
-    start: kind =>
-      kind === 'native' ? (nativeHost('speech') as SpeechThread) : startSpeechThread(bunWorkers(), clock),
-    availableMemory: () => undefined,
+    start: () => nativeHost('speech') as SpeechThread,
     log: { info: () => undefined, warn: (message, fields) => console.log(message, fields ?? '') },
   });
 }

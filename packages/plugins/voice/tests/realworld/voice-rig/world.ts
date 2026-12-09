@@ -9,10 +9,8 @@ import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
-import { bunWorkers } from '../../../../../core/kernel/host/adapters/process.ts';
 import { startShaper, type LinkProfile, type Shaper } from '../../../../../../scripts/test/shaper/index.ts';
 import { DOWNLINK_UNIT_BYTES, decodeDownlinkUnit, decodeReplyDownlinkUnit } from '../../../contract/index.ts';
-import { startReplyThread, startSpeechThread } from '../../../daemon/adapters/worker-speech-thread.ts';
 import type { ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import { replyNativeThreads, REPLY_FILES } from '../../../daemon/lib/reply/catalog.ts';
@@ -59,9 +57,7 @@ export async function startEngines(): Promise<Engines> {
     native: nativeFor(process.env.FY_STT_ENGINE),
     clock: afterClock as never,
     machine: () => 'rig machine',
-    start: kind =>
-      kind === 'native' ? (nativeHost('speech') as SpeechThread) : startSpeechThread(bunWorkers(), afterClock as never),
-    availableMemory: () => undefined,
+    start: () => nativeHost('speech') as SpeechThread,
     log: { info: () => undefined, warn: () => undefined },
   });
   const native: NativeParts = {
@@ -75,9 +71,7 @@ export async function startEngines(): Promise<Engines> {
     files: new DiskFiles(process.env.FY_REPLY_VOICE_DIR ?? '/tmp/claude-1000/vc-native-bench/real/reply'),
     clock: afterClock as never,
     machine: () => 'rig machine',
-    start: kind =>
-      kind === 'native' ? (nativeHost('reply') as ReplyThread) : startReplyThread(bunWorkers(), afterClock as never),
-    availableMemory: () => undefined,
+    start: () => nativeHost('reply') as ReplyThread,
     log: { info: () => undefined, warn: () => undefined },
     catalog: REPLY_FILES,
   });
