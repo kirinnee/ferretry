@@ -1,7 +1,13 @@
 import type { StatePort } from '@ferretry/kernel/contract';
 import { FerretHistoryFiles } from '../../../contract/index.ts';
 import type { SessionId } from '../../lib/session-id.ts';
-import { JournalScanner, parseSessionEvent } from '../../lib/storage/journal.ts';
+import type { SessionEvent } from '../../lib/storage-types.ts';
+import {
+  createSessionEvent,
+  encodeSessionEvent,
+  JournalScanner,
+  parseSessionEvent,
+} from '../../lib/storage/journal.ts';
 import type { JournalRead } from './session-storage-shapes.ts';
 import { fileOf } from './session-storage-support.ts';
 
@@ -171,20 +177,21 @@ export class JournalEnds {
   }
 
   /**
-   * A record of `bytes` bytes (at least) has just been appended after a file of `before` bytes: the end is now
+   * A record of `entry` has just been appended after a file of `before` bytes: the end is now
    * `lines` / `lastSequence`, if the file grew by that much and so cannot have been touched by anyone else.
    */
   async wrote(
     id: SessionId,
     written: {
       readonly before: number;
-      readonly bytes: number;
+      /** The record appended: its bytes are its JSON and a newline (at least). */
+      readonly entry: unknown;
       readonly lines: number | undefined;
       readonly lastSequence: number;
     },
   ): Promise<void> {
     const version = await this.state.version(FerretHistoryFiles, id).catch(() => undefined);
-    if (version === undefined || version.size < written.before + written.bytes) {
+    if (version === undefined || version.size < written.before + JSON.stringify(written.entry).length + 1) {
       this.#kept.delete(id);
       return;
     }
@@ -194,6 +201,45 @@ export class JournalEnds {
       lines: written.lines,
       lastSequence: written.lastSequence,
     });
+  }
+
+  /**
+   * The kept end of a journal an index row vouches for, the file's size, and whether it is `quick`: the row and the kept end agree on the
+   * lines and the last sequence, so the journal need not be read at all. Anything else is read in full by the caller.
+   */
+  async vouched(
+    id: SessionId,
+    row: { readonly journal?: { readonly size: number } | null; readonly lastSequence: number } | undefined,
+  ): Promise<{ readonly kept: JournalEnd | undefined; readonly quick: boolean; readonly before: number }> {
+    const sizeNow = async () => (await this.state.version(FerretHistoryFiles, id).catch(() => undefined))?.size ?? 0;
+    if (row?.journal == null) return { kept: undefined, quick: false, before: await sizeNow() };
+    const kept =
+      (await this.held(id)) ?? (await this.seed(id, { lines: row.journal.size, lastSequence: row.lastSequence }));
+    return {
+      kept,
+      quick: kept !== undefined && kept.lines === row.journal.size && kept.lastSequence === row.lastSequence,
+      before: kept?.size ?? (await sizeNow()),
+    };
+  }
+
+  /** Append one event to a journal without an index row's word for its end: the end is kept, or read from its last bytes, else read through. */
+  async appendHistory(id: SessionId, type: string, data: unknown, time: string): Promise<SessionEvent> {
+    const kept = (await this.held(id)) ?? (await this.seed(id));
+    let last = kept?.lastSequence ?? 0;
+    if (kept === undefined) {
+      for await (const line of this.state.lines(FerretHistoryFiles, id)) {
+        const event = parseSessionEvent(line, id);
+        if (event !== undefined) last = Math.max(last, event.sequence);
+      }
+    }
+    const event = createSessionEvent(id, last, time, type, data);
+    const entry = encodeSessionEvent(event);
+    await this.state.append(FerretHistoryFiles, entry, id);
+    if (kept !== undefined) {
+      const lines = kept.lines === undefined ? undefined : kept.lines + 1;
+      await this.wrote(id, { before: kept.size, entry, lines, lastSequence: event.sequence });
+    }
+    return event;
   }
 
   #remember(id: SessionId, end: JournalEnd): void {

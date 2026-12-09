@@ -107,7 +107,6 @@ export class DaemonStorage {
   /** Registry writes, one after another: an archive pass and a revive never interleave their documents. */
   private registryWrites: Promise<void> = Promise.resolve();
   private readonly refused = new RefusedAppends();
-  /** Where each journal this storage appended to ends, so the next append reads none of it. */
   private readonly journalEnds: JournalEnds;
   /** Config writes and archive commits share root lanes, always taken before document lanes. */
   private readonly lineages = new KeyedSerialExecutor();
@@ -917,29 +916,7 @@ export class DaemonStorage {
    */
   async appendHistory(id: SessionId, type: string, data: unknown): Promise<SessionEvent> {
     this.assertOpen();
-    return await this.serial.run(id, async () => {
-      // The end is kept, or read from the journal's last bytes; only a journal whose end they cannot show is read through.
-      const kept = (await this.journalEnds.held(id)) ?? (await this.journalEnds.seed(id));
-      let last = kept?.lastSequence ?? 0;
-      if (kept === undefined) {
-        for await (const line of this.state.lines(FerretHistoryFiles, id)) {
-          const event = parseSessionEvent(line, id);
-          if (event !== undefined) last = Math.max(last, event.sequence);
-        }
-      }
-      const event = createSessionEvent(id, last, this.clock.now(), type, data);
-      const entry = encodeSessionEvent(event);
-      await this.state.append(FerretHistoryFiles, entry, id);
-      if (kept !== undefined) {
-        await this.journalEnds.wrote(id, {
-          before: kept.size,
-          bytes: JSON.stringify(entry).length + 1,
-          lines: kept.lines === undefined ? undefined : kept.lines + 1,
-          lastSequence: event.sequence,
-        });
-      }
-      return event;
-    });
+    return await this.serial.run(id, () => this.journalEnds.appendHistory(id, type, data, this.clock.now()));
   }
 
   async append(id: SessionId, type: string, data: unknown): Promise<SessionEvent | undefined> {
@@ -947,25 +924,10 @@ export class DaemonStorage {
     const validated = createSessionEvent(id, 0, this.clock.now(), type, data);
     return await this.serial.run(id, async () => {
       await this.reviveIfArchived(id);
-      // A journal the index row and the kept end agree on is not read at all: the row says what it holds, the file's
-      // identity says nothing else has touched it. Any other (first append of a session, a journal changed by
-      // another hand, a row that fell behind) is read in full, once, and its end is kept from then on.
       const row = this.index.findSession(id);
-      const kept =
-        row?.journal == null
-          ? undefined
-          : ((await this.journalEnds.held(id)) ??
-            (await this.journalEnds.seed(id, { lines: row.journal.size, lastSequence: row.lastSequence })));
-      const quick =
-        row !== undefined &&
-        row.journal != null &&
-        kept !== undefined &&
-        kept.lines === row.journal.size &&
-        kept.lastSequence === row.lastSequence;
-      let before = kept?.size ?? 0;
+      const { kept, quick, before } = await this.journalEnds.vouched(id, row);
       let read: SessionRead | undefined;
       if (!quick) {
-        before = (await this.state.version(FerretHistoryFiles, id).catch(() => undefined))?.size ?? 0;
         read = await this.readSession(id);
         if (read.source === undefined && read.journal.count === 0) return this.refused.say(this.log, id, type);
         const file = fileOf(FerretHistoryFiles, id);
@@ -976,24 +938,14 @@ export class DaemonStorage {
           throw new Error(`session ${id} journal ${file} could not be read to its end; refusing to append`);
       }
       const inspection = quick ? undefined : this.inspectSource(id, read?.source);
-      const event = createSessionEvent(
-        id,
-        (quick ? row?.lastSequence : inspection?.session?.lastSequence) ?? 0,
-        validated.time,
-        validated.type,
-        validated.data,
-      );
+      const last = (quick ? row?.lastSequence : inspection?.session?.lastSequence) ?? 0;
+      const event = createSessionEvent(id, last, validated.time, validated.type, validated.data);
       const entry = encodeSessionEvent(event);
       if (inspection?.kind === 'repair' && inspection.source === null) this.index.removeSession(id);
       const current = inspection === undefined ? row : this.applySessionInspection(inspection);
       const position = quick ? (kept?.lines ?? 0) : (read?.journal.count ?? 0);
       await this.state.append(FerretHistoryFiles, entry, id);
-      await this.journalEnds.wrote(id, {
-        before,
-        bytes: JSON.stringify(entry).length + 1,
-        lines: position + 1,
-        lastSequence: event.sequence,
-      });
+      await this.journalEnds.wrote(id, { before, entry, lines: position + 1, lastSequence: event.sequence });
       // No journal version is recorded here: another writer can append to this journal (another queue) between our
       // append and a version read, and the row would then vouch for N lines while the file holds N+1. The next full
       // read of the journal records its version safely.
