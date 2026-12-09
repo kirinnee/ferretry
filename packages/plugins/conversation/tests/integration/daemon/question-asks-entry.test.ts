@@ -14,8 +14,8 @@ const question = (toolUseId: string): Question => ({
 });
 
 const none = { v: 1, entity: 'ask', rows: [], next: null, version: 0, indexedAt: '2026-12-09T00:00:00.000Z' } as const;
-/** The entry a raise was keyed by: its raise key is `question:<entry>`. */
-const entryOf = (meta: RaiseMeta): string => String(meta.raiseKey).replace(/^question:/u, '');
+/** The entry a raise was keyed by: its raise key is `conversation.question:<entry>`. */
+const entryOf = (meta: RaiseMeta): string => String(meta.raiseKey).replace(/^conversation\.question:/u, '');
 
 /** The Asks port as far as a raise goes: what each raise was keyed by. */
 function raised() {

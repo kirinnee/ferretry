@@ -34,7 +34,7 @@ export function fakeAsks() {
   const raises: { readonly input: RaiseInput; readonly meta: RaiseMeta }[] = [];
   const fail = { raise: 0, close: 0, attempts: 0, refuse: undefined as { message: string; code?: string } | undefined };
   let registered: Parameters<AsksApiV2['registerSource']>[0] | undefined;
-  const api: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close' | 'registerSource'> = {
+  const api: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close' | 'registerSource' | 'answers'> = {
     raise: async (input, meta) => {
       fail.attempts += 1;
       if (fail.refuse !== undefined) throw new AskRefusedError(fail.refuse.message, fail.refuse.code);
@@ -46,6 +46,7 @@ export function fakeAsks() {
       return await view.raise(input, meta);
     },
     find: async query => await view.find(query),
+    answers: async (scope, after) => await view.answers(scope, after),
     show: async ref => await view.show(ref),
     close: async (ref, input, meta) => {
       if (fail.close > 0) {

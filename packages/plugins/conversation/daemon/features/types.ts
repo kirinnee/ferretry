@@ -76,7 +76,12 @@ interface LateBindings {
   /** What a ferret change does to the turn boundaries and to the channel (the `turns` feature). */
   turns?: { look(ferret: string, phase: TurnPhase): void; forget(ferret: string): void };
   /** The question watch: one look at a ferret, and the withdrawal of the question a stopped ferret was asking. */
-  questions?: { look(ferret: string): void; withdraw(ferret: string): Promise<void>; retryWaiting(): Promise<void> };
+  questions?: {
+    look(ferret: string): void;
+    withdraw(ferret: string): Promise<void>;
+    retryWaiting(): Promise<void>;
+    answered(): Promise<void>;
+  };
   /** The agenda's cards for a ferret parked on a prompt: its pane is read on the next sweep, and one sweep of all (the `prompts` feature). */
   prompts?: { changed(ferret: string): void; sweep(): Promise<void> };
 }
@@ -88,7 +93,7 @@ export interface ConversationContext {
   readonly kernel: DaemonContext<typeof manifest>['kernel'];
   readonly ferrets: DaemonContext<typeof manifest>['needs']['ferrets'];
   /** The Agenda's board, as far as Conversation reaches it (the kernel hands the whole port). */
-  readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close' | 'registerSource'>;
+  readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close' | 'registerSource' | 'answers'>;
   readonly hooks: DaemonContext<typeof manifest>['hooks'];
   /** The Mailbox's port: the queue lives there. */
   readonly mailbox: MailboxApi;

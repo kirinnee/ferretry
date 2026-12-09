@@ -3,6 +3,7 @@ import { statusOf, type SessionView } from '@ferretry/core-mailbox/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { err, milliseconds, ok } from '@ferretry/std';
 import {
+  ANSWER_CURSOR_STATE,
   type Question,
   QuestionAnswered,
   QuestionAsked,
@@ -10,6 +11,7 @@ import {
   QUESTION_STATE,
 } from '../../contract/index.ts';
 import {
+  AnswerFeed,
   buildQuestionAnswering,
   clearAskedQuestion,
   panePending,
@@ -110,7 +112,7 @@ export default {
      */
     const applyAnswer = async (answer: ApplyingAnswer): Promise<'applied' | { readonly refused: string }> => {
       // A prompt's task is answered in the ferret's console: the store holds the owner's word and nothing is typed.
-      if (answer.raiseKey?.startsWith('prompt:') === true) return 'applied';
+      if (answer.raiseKey?.startsWith('conversation.prompt:') === true) return 'applied';
       const entry = entryOfKey(answer.raiseKey);
       const requestId = `agenda:${answer.answerId}`;
       let found: { readonly ferret: string; readonly question: Question } | undefined;
@@ -153,7 +155,43 @@ export default {
       }
     };
     asks.registerSource({ apply: applyAnswer });
+    /**
+     * The answers feed: an answer the store committed WITHOUT `apply` (Conversation was off, the source was not yet
+     * registered, a restart came between) is owed, and is read back from a durable cursor and handed to the same
+     * `applyAnswer`, which applies each by its `answerId` once. Due at boot, on every answer of ours, and until a pass works.
+     */
+    const answerFeed = new AnswerFeed(
+      asks,
+      {
+        read: async () => {
+          const read = await kernel.state.read(ANSWER_CURSOR_STATE);
+          if (!read.ok) throw new Error('the answers cursor is unreadable');
+          return read.value?.cursor;
+        },
+        write: async cursor => void (await kernel.state.write(ANSWER_CURSOR_STATE, { format: 1, cursor })),
+      },
+      applyAnswer,
+      { info: message => kernel.log.info(message) },
+    );
+    let answersDue = true;
+    const drainAnswers = async (): Promise<void> => {
+      answersDue = true;
+      await answerFeed.drain().then(
+        () => {
+          answersDue = false;
+        },
+        error => kernel.log.warn(`conversation could not read the answers it is owed: ${String(error)}`),
+      );
+    };
     let questionAsksReconciled = false;
+    /** Ticks to wait before the next reconcile try after a failed pass: 1, 2, 4 … capped at one minute. */
+    let reconcileWait = 0;
+    let reconcileBackoff = 1;
+    /** Ticks a board-refused raise has waited, so it is asked again on a slow, bounded timer as well as on answers. */
+    let waitingTicks = 0;
+    const WAITING_EVERY = Math.ceil(60_000 / QUESTION_WATCH_MS);
+    const WAITING_MAX = Math.ceil(1_800_000 / QUESTION_WATCH_MS);
+    const MAX_BACKOFF = Math.ceil(60_000 / QUESTION_WATCH_MS);
     /** Set by this feature's `stop`: the question watch looks no more once it has. */
     let stopped = false;
 
@@ -246,11 +284,28 @@ export default {
       cancelQuestionWatch = kernel.clock.after(milliseconds(QUESTION_WATCH_MS), () => {
         void (async () => {
           // The Agenda first (once after boot, then only what failed before is retried), so a card never waits on a look.
+          if (answersDue) await drainAnswers();
           if (!questionAsksReconciled) {
-            await reconcileQuestionAsks().then(() => {
-              questionAsksReconciled = true;
-            }, askFailure('reconcile'));
+            if (reconcileWait > 0) reconcileWait -= 1;
+            else
+              await reconcileQuestionAsks().then(
+                () => {
+                  questionAsksReconciled = true;
+                },
+                error => {
+                  reconcileWait = reconcileBackoff;
+                  reconcileBackoff = Math.min(reconcileBackoff * 2, MAX_BACKOFF);
+                  askFailure('reconcile')(error);
+                },
+              );
           } else await questionAsks.settle();
+          // A raise the board refused for now is asked again once a minute for half an hour, as well as on every answer.
+          if (questionAsks.waiting === 0) waitingTicks = 0;
+          else {
+            waitingTicks += 1;
+            if (waitingTicks <= WAITING_MAX && waitingTicks % WAITING_EVERY === 0)
+              await questionAsks.retryWaiting().catch(() => undefined);
+          }
           // The cards of the ferrets parked on a prompt (the prompts feature), then the questions themselves.
           await f.late.prompts?.sweep();
           await questionWatch.sweep();
@@ -264,7 +319,12 @@ export default {
     f.late.questions = {
       look: ferret => void questionWatch.look(ferret).catch(() => undefined),
       // An answer landed somewhere: a question card the board refused for now (it was full) is asked for again.
-      retryWaiting: async () => await questionAsks.retryWaiting(),
+      retryWaiting: async () => {
+        waitingTicks = 0;
+        await questionAsks.retryWaiting();
+      },
+      // An answer to one of OUR asks landed: it is read back from the feed (a no-op when `apply` already typed it).
+      answered: async () => await drainAnswers(),
       // The ferret stopped or went away: the question it was asking is withdrawn, so `question.json` goes.
       withdraw: async ferret => {
         questionWatch.forget(ferret);

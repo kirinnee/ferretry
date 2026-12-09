@@ -241,6 +241,35 @@ describe('the asks as work for the search', () => {
     expect(works).toHaveLength(230);
   });
 
+  test('an ask older than the listing reads is found by its reference with a point show, at any age', async () => {
+    const row = (id: string): AskRow => ({
+      id: id as AskId,
+      ref: `^${id}`,
+      type: 'task',
+      state: 'answered',
+      title: `Old ${id}`,
+      urgency: 1,
+      waiting: 'owner',
+      about: { kind: 'machine' },
+      raisedBy: 'daemon',
+      at: AT,
+    });
+    const shown: string[] = [];
+    const source = asksSource({
+      find: async () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 0, indexedAt: AT }),
+      show: async ref => {
+        shown.push(ref);
+        return ref === 'A7' ? ({ ...row('A7'), why: 'w', howToResolve: 'h' } as never) : undefined;
+      },
+    });
+
+    expect(await source.list()).toEqual([]);
+    expect((await source.lookup?.('^A7'))?.map(work => work.identity.title)).toEqual(['Old A7']);
+    expect(await source.lookup?.('A8')).toEqual([]);
+    expect(await source.lookup?.('deploy words')).toEqual([]);
+    expect(shown).toEqual(['A7', 'A8']);
+  });
+
   test('an ask that did not change is the same object, one that did a new one, a gone one is dropped and an unowned one is the owner’s', async () => {
     const row = (id: string, over: Partial<AskRow> = {}): AskRow => ({
       id: id as AskId,
@@ -258,6 +287,7 @@ describe('the asks as work for the search', () => {
     let listed = [row('A1'), row('A2')];
     const source = asksSource({
       find: async () => ({ v: 1, entity: 'ask', rows: listed, next: null, version: 0, indexedAt: AT }),
+      show: async () => undefined,
     });
 
     const first = await source.list();

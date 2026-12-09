@@ -18,8 +18,8 @@ export type QuestionAsksPort = Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'clos
 export type QuestionEntry = string & { readonly __brand: 'QuestionEntry' };
 const ENTRY = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}$/u;
 
-/** The prefix of a question card's raise key: the key is `question:<entry>`, and an answer's `raiseKey` names its question. */
-const KEY_PREFIX = 'question:';
+/** The prefix of a question card's raise key: the key is `conversation.question:<entry>`, and an answer's `raiseKey` names its question. */
+const KEY_PREFIX = 'conversation.question:';
 const questionKey = (entry: string): string => `${KEY_PREFIX}${entry}`;
 /** The entry a card's raise key names, or `undefined` when it is not a question card's. */
 export const entryOfKey = (key: string | undefined): QuestionEntry | undefined =>
@@ -252,20 +252,29 @@ export class QuestionAsks {
     }
   }
 
+  /** How many raises the board refused for now and that wait for it to change. */
+  get waiting(): number {
+    return this.#waiting.size;
+  }
+
   /**
    * Makes the Agenda say what the stored questions say: every stored question has its card (idempotently), and a card
-   * of this source whose question is no longer stored (a clear that never reached Asks, a crash between the two) is
-   * closed. `stored` is the question each ferret holds NOW, read without failure: an unreadable file is the caller's to
-   * refuse, never "no question", or every card would be closed. Throws when Asks cannot be read or written.
+   * of this plugin's own keys (`conversation.question:`) whose question is no longer stored (a clear that never reached
+   * Asks, a crash between the two) is closed. `stored` is the question each ferret holds NOW, read without failure: an
+   * unreadable file is the caller's to refuse, never "no question", or every card would be closed. Throws when Asks
+   * cannot be read or a raise cannot be made; a card that cannot be closed is owed (see {@link settle}) and the pass goes on.
    */
   async reconcile(stored: ReadonlyMap<string, Question>): Promise<void> {
     const wanted = new Set<string>();
     for (const [ferret, question] of stored) wanted.add(questionEntry(ferret, question.toolUseId));
-    const input = closeInputOf('withdrawn');
     for (const ask of await this.#openCards()) {
       const entry = entryOfKey((await this.asks.show(ask.id))?.raiseKey);
       if (entry === undefined || wanted.has(entry)) continue;
-      await this.asks.close(ask.id, input, { requestId: requestIdOf('close', ask.id, input) });
+      try {
+        await this.#closeEntry(entry, 'withdrawn');
+      } catch {
+        // Owed by `#closeEntry`: the next settle closes it; the rest of the pass is not held up by one card.
+      }
     }
     for (const [ferret, question] of stored) await this.raise(ferret, question);
   }

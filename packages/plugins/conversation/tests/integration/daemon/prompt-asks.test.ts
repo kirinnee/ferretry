@@ -26,7 +26,7 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
   const opens: string[] = [];
   const closes: { ref: { ferret: string; id: AskId }; reason: string; entry: string | undefined }[] = [];
   let next = 0;
-  const entryOf = (key: string | undefined): string => (key ?? '').replace(/^prompt:/u, '');
+  const entryOf = (key: string | undefined): string => (key ?? '').replace(/^conversation\.prompt:/u, '');
   const port: PromptAsksPort = {
     raise: async (input, meta) => {
       if (options.failRaise?.() === true) throw new Error('asks is down');

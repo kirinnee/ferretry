@@ -1,10 +1,13 @@
-import type { AskRow, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { AskIdSchema, type AskRow, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { InstantSchema } from '@ferretry/std';
 import { instantMs, type RawWork, askKey } from '../lib/documents.ts';
 import type { WorkSource } from '../lib/service.ts';
 
 /** What work search needs of Asks: one page of summary rows at a time. */
-export type AsksSourcePort = Pick<AsksApiV2, 'find'>;
+export type AsksSourcePort = Pick<AsksApiV2, 'find' | 'show'>;
+
+/** A query that is an ask's own reference (`^A12`, `A12`, `!A12`): it names ONE ask. */
+const NAMED = /^[!^]?A([1-9][0-9]{0,8})$/iu;
 
 /** The states work search lists: every ask the owner may still look for. */
 const STATES = ['open', 'answered', 'dismissed', 'archived'] as const;
@@ -37,7 +40,10 @@ const asWork = (ask: AskRow): RawWork => ({
   ],
 });
 
-/** Every page of asks, newest first, up to the bound. */
+/**
+ * Every page of asks, newest first, up to the bound. DECLARED GAP: only the newest 5,000 asks are listed (and
+ * their text is the title and summary): an older ask is found by its reference, which is a point `show`, not by words.
+ */
 async function listed(asks: AsksSourcePort): Promise<readonly AskRow[]> {
   const rows: AskRow[] = [];
   let cursor: string | undefined;
@@ -62,6 +68,12 @@ export function asksSource(asks: AsksSourcePort): WorkSource {
   const kept = new Map<string, { readonly signature: string; readonly work: RawWork }>();
   return {
     id: 'asks',
+    lookup: async query => {
+      const number = NAMED.exec(query.trim())?.[1];
+      if (number === undefined) return [];
+      const ask = await asks.show(AskIdSchema.parse(`A${number}`));
+      return ask === undefined ? [] : [asWork(ask)];
+    },
     list: async () => {
       const present = new Set<string>();
       const works = (await listed(asks)).map(ask => {

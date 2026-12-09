@@ -124,7 +124,7 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
       title: 'Which mode?',
       raisedBy: 'daemon',
       about: { kind: 'ferret', ref: 'cody' },
-      raiseKey: 'question:cody:call_1',
+      raiseKey: 'conversation.question:cody:call_1',
     });
     expect(item?.entry).toBe('cody:call_1');
     expect(published(d)).toContain('conversation.question-asked');
@@ -186,6 +186,22 @@ describe('a stored question reaches the Agenda as one Asks obligation', () => {
     await d.tick();
     expect(w.asks.fail.attempts).toBe(raised);
     expect(w.asks.items()).toHaveLength(1);
+  });
+
+  test('a card the board refused for now is asked again on a slow timer, with no answer needed, and the timer is bounded', async () => {
+    const w = world();
+    const d = w.boot();
+    w.asks.fail.refuse = { message: 'this session already has 20 unresolved items', code: 'full' };
+    w.events.current = [callEvent('call_1')];
+    await d.tick();
+    const first = w.asks.fail.attempts;
+    // Room is made on the board (a dismissal raises no answer event): the slow timer finds it within a minute.
+    w.asks.fail.refuse = undefined;
+    for (let i = 0; i < 29; i += 1) await d.tick();
+    expect(w.asks.open()).toHaveLength(0);
+    await d.tick();
+    expect(w.asks.open().map(item => item.entry)).toEqual(['cody:call_1']);
+    expect(w.asks.fail.attempts).toBeGreaterThan(first);
   });
 
   test('a question with no option to pick is an open question, still a card (a form has one reply box)', async () => {
@@ -423,7 +439,7 @@ const answerOn = (entry: string, values: Record<string, string>, text?: string):
   ask: 'A1' as AskId,
   by: 'host',
   at: ASKED,
-  raiseKey: `question:${entry}`,
+  raiseKey: `conversation.question:${entry}`,
   answer: { effect: 'clarify', ...(text === undefined ? {} : { text }), values },
 });
 
@@ -615,7 +631,8 @@ describe('a question replaced during an Agenda answer, over the store that runs 
 
     expect(response).toBe('answered');
     expect(entries(w, 'open')).toEqual(['cody:t2']);
-    const [receipt] = (await w.asks.store.view('conversation').answers({ raiseKey: 'question:cody:t1' })).rows;
+    const [receipt] = (await w.asks.store.view('conversation').answers({ raiseKey: 'conversation.question:cody:t1' }))
+      .rows;
     expect(receipt).toMatchObject({ answer: { effect: 'clarify' } });
   });
 });
@@ -672,5 +689,77 @@ describe('one Agenda answer is applied once, however often it is delivered', () 
 
     expect(pane.keys).toEqual(['Down', 'Enter']);
     expect(w.asks.store.answers).toHaveLength(1);
+  });
+});
+
+describe('the answers feed: an answer the store committed without `apply` is typed after a restart, once', () => {
+  test('answered while no source was registered → restart → the form is typed once, and a third boot types nothing more', async () => {
+    const pane = new Pane();
+    const w = world();
+    const first = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    w.files.set('cody/question.json', FORM);
+    await first.tick();
+    const [card] = w.asks.open();
+    // Conversation is off (or its source is not there): the store commits the answer without typing it anywhere.
+    w.asks.store.view('conversation').registerSource({});
+    await w.asks.ownerAnswer(card!.id, { effect: 'clarify', values: { '1': 'No' } }, 'req-off');
+    expect(pane.keys).toEqual([]);
+    expect(w.asks.store.answers).toHaveLength(1);
+
+    // Conversation comes back: its first tick reads the answers feed and types the form.
+    const second = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    await second.tick();
+    expect(pane.keys).toEqual(['Down', 'Enter']);
+    expect(second.stored()).toBeUndefined();
+
+    // Another restart finds the cursor durable: nothing is typed a second time.
+    const third = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    await third.tick();
+    expect(pane.keys).toEqual(['Down', 'Enter']);
+    expect(w.files.get('answer-cursor.json')).toMatchObject({ format: 1 });
+  });
+
+  test('the same answer through `apply` AND through the feed types the form once', async () => {
+    const pane = new Pane();
+    const w = world();
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    w.files.set('cody/question.json', FORM);
+    await d.tick();
+    const [card] = w.asks.open();
+    await w.asks.ownerAnswer(card!.id, { effect: 'clarify', values: { '1': 'No' } }, 'req-1');
+    expect(pane.keys).toEqual(['Down', 'Enter']);
+
+    // A restart reads the same answer from the feed, with a fresh cursor store: the durable receipt makes it a no-op.
+    w.files.delete('answer-cursor.json');
+    const restarted = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    await restarted.tick();
+    expect(pane.keys).toEqual(['Down', 'Enter']);
+    expect(w.files.get('answer-cursor.json')).toMatchObject({ format: 1 });
+  });
+});
+
+describe('the Agenda reconcile only touches its own keys, and a failed pass backs off', () => {
+  test("another raiser's open card keyed like a question is left alone, and the pass still raises the stored question", async () => {
+    const w = world();
+    const other = w.asks.store.view('someone-else');
+    await other.raise(
+      {
+        kind: 'reply',
+        title: 'Not ours',
+        why: 'x',
+        howToResolve: 'y',
+        urgency: 2,
+        about: { kind: 'ferret', ref: 'cody' },
+        from: 'cody',
+        raisedBy: 'daemon',
+      },
+      { requestId: 'other-1', raiseKey: 'question:cody:zzz' },
+    );
+    const d = w.boot();
+    w.events.current = [callEvent('call_1')];
+    await d.tick();
+    expect(w.asks.open().map(item => item.key)).toContain('question:cody:zzz');
+    expect(w.asks.open().map(item => item.key)).toContain('conversation.question:cody:call_1');
+    expect(d.warned).toEqual([]);
   });
 });

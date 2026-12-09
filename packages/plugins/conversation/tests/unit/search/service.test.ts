@@ -283,3 +283,22 @@ describe('the work search index failing to build', () => {
     expect((await service.search(query('relay'))).total).toBe(1);
   });
 });
+
+describe('a query that names a piece of work by id', () => {
+  test('finds it at any age through the source’s point lookup, though its listing never held it', async () => {
+    const old = askWork({ id: 'A7', title: 'An old question' });
+    const looked: string[] = [];
+    const source = {
+      id: 'asks',
+      list: async () => [] as never,
+      lookup: async (text: string) => {
+        looked.push(text);
+        return /^\^?A7$/u.test(text) ? [old] : [];
+      },
+    };
+    const { service } = build([source as never]);
+    expect((await service.search(query('^A7'))).hits.map(hit => hit.id)).toEqual(['A7']);
+    expect((await service.search(query('nothing like it'))).total).toBe(0);
+    expect(looked).toEqual(['^A7', 'nothing like it']);
+  });
+});

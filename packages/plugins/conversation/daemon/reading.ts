@@ -155,7 +155,7 @@ export interface ReadingHalf {
 export function buildReading(deps: {
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
-  readonly asks: Pick<AsksApiV2, 'find'>;
+  readonly asks: Pick<AsksApiV2, 'find' | 'show'>;
   readonly onKept: (ferret: FerretId, link: string) => void;
   /** The work other plugins hand the work search through `search.sources` (Board's cards), asked on every use. */
   readonly workSources?: () => readonly WorkSource[];

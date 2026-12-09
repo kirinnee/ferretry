@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import type { PromptWaitRecord } from '../../../contract/wire-prompt.ts';
 import {
@@ -10,7 +11,7 @@ import {
 } from '../lib/prompt-wait.ts';
 
 /** A prompt card's raise key: one card per wait occurrence, for life (a wait that comes back is a new occurrence). */
-const promptKeyOf = (entry: string): string => `prompt:${entry}`;
+const promptKeyOf = (entry: string): string => `conversation.prompt:${entry}`;
 /** A request id is the act it is: one close of one card is one request. */
 const closeRequest = (id: string): string => `p-close-${id}`;
 
@@ -173,7 +174,10 @@ export class PromptAsks {
       from: id,
       raisedBy: 'daemon' as const,
     };
-    const raised = await this.asks.raise(raise, { requestId: `p-raise-${entry}`, raiseKey: promptKeyOf(entry) });
+    const raised = await this.asks.raise(raise, {
+      requestId: `p-raise-${entry}-${createHash('sha256').update(JSON.stringify(raise)).digest('hex').slice(0, 16)}`,
+      raiseKey: promptKeyOf(entry),
+    });
     await this.#save(id, { ...record, ask: { id: raised, entry } });
     return true;
   }

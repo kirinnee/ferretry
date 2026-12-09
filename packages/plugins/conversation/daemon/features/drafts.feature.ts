@@ -59,10 +59,12 @@ export default {
         // An ask was answered: the draft of its item goes with it (a chat reply keeps the draft).
         // The event names the ask by its machine id; the ferret whose item it is is the ask's `from`. An answer also
         // makes room on the board, so a question card it refused for now is asked for again (the questions feature's).
-        'asks.v2.answered': async ({ ask }) => {
+        'asks.v2.answered': async ({ ask, raiser }) => {
           const answered = await asks.show(ask).catch(() => undefined);
           if (answered?.from !== undefined) await drafts.discard(answered.from, ask).catch(() => undefined);
           await f.late.questions?.retryWaiting().catch(() => undefined);
+          // An answer to one of Conversation's own asks is also read back from the feed (apply may not have run).
+          if (raiser === 'conversation') await f.late.questions?.answered().catch(() => undefined);
         },
       },
     };
