@@ -247,7 +247,7 @@ export class StubAsksV2 implements AsksApiV2 {
         if (ask.full.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
         if (answer.version !== undefined && answer.version !== ask.full.version)
           throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
-        if (answer.effect === 'dismiss') return { state: 'dismissed', closedAt: store.at() };
+        if (answer.effect === 'dismiss') return { state: 'dismissed', closedAt: store.at(), closeReason: 'dismissed' };
         if (answer.effect === 'needs-info') return { waiting: 'ferret' };
         const answerId = `an_${sha256Hex(`${by}\u0000${meta.requestId}`).slice(0, 24)}` as AnswerId;
         const applying: ApplyingAnswer = {
@@ -282,7 +282,8 @@ export class StubAsksV2 implements AsksApiV2 {
         if (input.reason === 'dismissed' && (await isOwnerOrLead(by, this.#target(ask), store.lineage))) return;
         requireOwnerOrRaiser(by, ask.raiser);
       },
-      async ask => (ask.full.state === 'open' ? { state: 'dismissed', closedAt: store.at() } : undefined),
+      async ask =>
+        ask.full.state === 'open' ? { state: 'dismissed', closedAt: store.at(), closeReason: input.reason } : undefined,
     );
   }
 
@@ -320,7 +321,7 @@ export class StubAsksV2 implements AsksApiV2 {
       },
       async ask => {
         if (ask.full.state !== 'open') return undefined;
-        if (parsed.action === 'dismiss') return { state: 'dismissed', closedAt: store.at() };
+        if (parsed.action === 'dismiss') return { state: 'dismissed', closedAt: store.at(), closeReason: 'dismissed' };
         if (parsed.action === 'resolve') {
           store.sequence += 1;
           const answerId = `an_${sha256Hex(`${by}\u0000${meta.requestId}`).slice(0, 24)}` as AnswerId;
@@ -458,6 +459,18 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
         lineage: fixture.lineage,
       };
     };
+
+    test('a closed ask says why: the raisers reason, or dismissed for the owners own clear', async () => {
+      const { api, agenda, input } = await make();
+      const expired = await api.raise(input(1), { requestId: 'cr-1' });
+      await api.close(expired, { reason: 'expired' }, { requestId: 'cr-c1' });
+      expect((await api.show(expired))?.closeReason).toBe('expired');
+      const cleared = await api.raise(input(2), { requestId: 'cr-2' });
+      await agenda.close(cleared, { reason: 'dismissed' }, { requestId: 'cr-c2', ...THE_OWNER });
+      expect((await api.show(cleared))?.closeReason).toBe('dismissed');
+      const open = await api.raise(input(3), { requestId: 'cr-3' });
+      expect((await api.show(open))?.closeReason).toBeUndefined();
+    });
 
     // ─── raise: exactly once ───────────────────────────────────────────────────────────────────────────────────────
 

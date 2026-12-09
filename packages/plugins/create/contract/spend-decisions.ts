@@ -25,7 +25,9 @@ export const SpendDecisionSchema = z
     recovery: z.strictObject({ ask: AskIdSchema.optional(), retiring: z.literal(true).optional() }).optional(),
     /** The owner answer this record learned: each answer is applied once, by this id. */
     answerId: AnswerIdSchema.optional(),
-    why: z.enum(['dismissed', 'answered', 'expired', 'gone', 'unknown']).optional(),
+    why: z
+      .enum(['withdrawn', 'superseded', 'source-gone', 'expired', 'dismissed', 'answered', 'gone', 'unknown'])
+      .optional(),
   })
   .refine(record => record.ask !== undefined || record.decision === 'released' || record.decision === 'pending', {
     message: 'a final decision names its landed ask; a pending obligation can precede raise',

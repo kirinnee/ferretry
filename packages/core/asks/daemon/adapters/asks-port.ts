@@ -217,7 +217,7 @@ export function answersOn(ferret: string, item: AgendaItem | ResolvedAgendaItem)
 }
 
 /** The reason the daemon closed an ask with: `close` keeps it in the item's note as `closed: <reason>`. */
-function closedAsOf(item: ResolvedAgendaItem): CloseReason | undefined {
+export function closedAsOf(item: ResolvedAgendaItem): CloseReason | undefined {
   if (item.resolvedBy !== 'daemon') return undefined;
   const reason = /^closed: (.+)$/u.exec(item.resolutionNote ?? '')?.[1];
   const parsed = CloseReasonSchema.safeParse(reason);

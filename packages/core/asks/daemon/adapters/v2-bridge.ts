@@ -43,6 +43,7 @@ import {
   type AnswerInput,
   AnswerInputSchema,
   type AskAbout,
+  type CloseReason as V2CloseReason,
   type AskAnswerV2,
   AskForbiddenError,
   type AskFull,
@@ -97,7 +98,7 @@ import {
 } from '../../contract/v2/index.ts';
 import type { AgendaService } from '../lib/agenda/index.ts';
 import { isWardenShaped } from '../lib/routes/ferret-reads.ts';
-import { answersOn, parseObligation } from './asks-port.ts';
+import { answersOn, closedAsOf, parseObligation } from './asks-port.ts';
 
 /** What the bridge needs from today's engine: the v1 port and the agenda service's owner verbs. */
 export interface V2BridgeDeps {
@@ -373,6 +374,12 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
     ownerOnly: isWardenShaped(entry.item) && (entry.raiser === undefined || entry.raiser === WARDEN_RAISER),
   });
 
+  /** v2 has no "answered" close reason (a closure the system called answered is still a dismissal); the owner's own clear is `dismissed`. */
+  const closeReasonOf = (item: ResolvedAgendaItem): V2CloseReason => {
+    const reason = closedAsOf(item);
+    return reason === undefined || reason === 'answered' ? 'dismissed' : reason;
+  };
+
   const full = (entry: Entry): AskFull => {
     const { item, row, id } = entry;
     const closed = 'resolvedAt' in item;
@@ -385,6 +392,7 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
       ...(item.context === undefined || item.context === null ? {} : { context: item.context }),
       ...(!closed && item.parked?.reason === 'snoozed' ? { snoozedUntil: item.parked.until } : {}),
       ...(closed ? { closedAt: item.resolvedAt } : {}),
+      ...(closed && row.state === 'dismissed' ? { closeReason: closeReasonOf(item) } : {}),
       ...(extra?.raiseKey === undefined ? {} : { raiseKey: extra.raiseKey }),
       version: (item.askVersion ?? 1) + (bumps.get(id) ?? 0),
     };

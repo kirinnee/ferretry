@@ -144,3 +144,24 @@ describe('approvalFor goes through Asks, and only the owner’s answer approves'
     expect(result.kind).toBe('unavailable');
   });
 });
+
+describe('how an ask closed decides whether it asks again', () => {
+  const closedBy = async (reason: 'expired' | 'withdrawn' | 'superseded' | 'source-gone') => {
+    const w = world();
+    await approvalFor(w.asks, details, w.ledger);
+    const [open] = await w.open();
+    await w.asks.close(open!.id, { reason }, { requestId: `close-${reason}` });
+    return { w, open: open! };
+  };
+  test.each(['expired', 'withdrawn', 'superseded', 'source-gone'] as const)(
+    'an ask closed as %s raises one successor and reuses it on every retry',
+    async reason => {
+      const { w, open } = await closedBy(reason);
+      const retry = await approvalFor(w.asks, details, w.ledger);
+      expect(retry).toMatchObject({ kind: 'renewed', why: reason });
+      expect(retry.kind === 'renewed' && retry.ask).not.toBe(open.id);
+      expect(await approvalFor(w.asks, details, w.ledger)).toEqual(retry);
+      expect(await w.open()).toHaveLength(1);
+    },
+  );
+});

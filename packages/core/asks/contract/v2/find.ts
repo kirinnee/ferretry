@@ -7,6 +7,7 @@ import {
   AskStateSchema,
   AskUrgencySchema,
   AskWaitingSchema,
+  CloseReasonSchema,
   RaisedBySchema,
 } from './input.ts';
 
@@ -102,6 +103,8 @@ export const AskFullSchema = AskRowSchema.extend({
   options: z.array(z.strictObject({ label: z.string(), description: z.string().optional() })).optional(),
   snoozedUntil: z.string().optional(),
   closedAt: z.string().optional(),
+  /** Why a closed ask closed without an answer: the raiser's reason, or `dismissed` for the owner's own clear. */
+  closeReason: CloseReasonSchema.optional(),
   answer: z.unknown().optional(),
   version: z.number().int().positive(),
   raiseKey: z.string().optional(),

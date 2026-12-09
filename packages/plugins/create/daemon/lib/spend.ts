@@ -4,7 +4,7 @@
  * Reject by the owner); Create raises it as the `create-spend` source and reads the owner's answer back. Nothing here
  * can spend: it says go, ask or refuse, and the caller does the one thing it says.
  */
-import type { AskAnswerV2, AskId, AsksApiV2, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import type { AskAnswerV2, AskId, CloseReason, AsksApiV2, RaiseInput } from '@ferretry/core-asks/contract/v2';
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
   CREATE_SPEND_SOURCE,
@@ -139,8 +139,8 @@ export type Approval =
   | { readonly kind: 'closed'; readonly ask: string; readonly why: ClosedWhy }
   | { readonly kind: 'unavailable'; readonly sentence: string };
 
-/** Why an ask ended with no approval. v2 says only that it was dismissed or archived; `gone` is an unreadable ask. */
-export type ClosedWhy = 'dismissed' | 'answered' | 'expired' | 'gone' | 'unknown';
+/** Why an ask ended with no approval: the ask's own close reason, plus `gone` (it could not be read) and `unknown`. */
+export type ClosedWhy = CloseReason | 'answered' | 'gone' | 'unknown';
 
 /** What this plugin asks of Asks. No `apply` source is registered: Create reads the answers back, each once by `answerId`. */
 export type SpendAsks = Pick<AsksApiV2, 'raise' | 'answers' | 'show' | 'find' | 'close' | 'ownerAnswerBarrier'>;
@@ -388,8 +388,9 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     // The answer list and item read can race. An answered item without its receipt cannot authorize spending
     // and must not be remembered as a terminal refusal.
     if (now?.state === 'answered') return await recover();
-    const why: ClosedWhy = now === undefined ? 'gone' : now.state === 'dismissed' ? 'dismissed' : 'expired';
-    if (why === 'dismissed' || why === 'gone') {
+    const why: ClosedWhy =
+      now === undefined ? 'gone' : (now.closeReason ?? (now.state === 'archived' ? 'expired' : 'unknown'));
+    if (why === 'dismissed' || why === 'unknown' || why === 'gone') {
       await remember({ ferret: details.ferret, entry, attempt, ask: raised, decision: 'closed', why });
       return { kind: 'closed', ask: raised, why };
     }

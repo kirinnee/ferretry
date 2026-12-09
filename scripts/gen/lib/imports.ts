@@ -103,7 +103,7 @@ function areaOfSubpath(pkg: WorkspacePackage, subpath: string): Area {
   const areas: Record<string, Area> = {
     contract: 'contract',
     'contract/testing': 'contract-testing',
-    // AsksApi v2 sits beside v1 until A1 deletes v1: the same two areas.
+    // A second contract version beside the first (core/asks while `train/asks-v2` runs): the same areas as v1's.
     'contract/v2': 'contract',
     'contract/v2/testing': 'contract-testing',
     manifest: 'manifest',
