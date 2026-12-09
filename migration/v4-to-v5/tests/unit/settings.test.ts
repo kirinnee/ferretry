@@ -233,7 +233,11 @@ test('converts every v4 config kind into the v5 file that owns it, read back wit
     autoResume: false,
     browserPorts: 'per-user',
   });
-  expect(await read('conversation.yaml', ConversationConfigSchema)).toEqual({ keepInSync: false });
+  // v4 had no MCP Apps, so the converter writes only keepInSync; mcpApps is the plugin's own default, never a copy here.
+  expect(await read('conversation.yaml', ConversationConfigSchema)).toEqual({
+    keepInSync: false,
+    mcpApps: ConversationConfigSchema.parse({}).mcpApps,
+  });
   const browsers = await read('browsers.yaml', BrowsersConfigSchema);
   expect(browsers.mode).toBe('window');
   expect(browsers.proxy?.password).toBe('${secret:FAKE_PROXY_PASS}');

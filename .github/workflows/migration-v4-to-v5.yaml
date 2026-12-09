@@ -25,6 +25,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Decides whether a `rebuild/**` push touched the converter OR a package its tsconfig imports (std and the core/plugin
+  # `contract/` folders): a settings-schema change broke its typecheck once while this job was skipped.
   # Decides whether a `rebuild/**` push touched the converter. Everything else (main, a pull request, a dispatch, a new
   # branch with no earlier commit to compare) always runs.
   scope:
@@ -47,7 +49,7 @@ jobs:
           run=true
           if [ "${EVENT}" = push ] && [ "${REF}" != refs/heads/main ] && [[ ${BEFORE} =~ [1-9a-f] ]]; then
             if files="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${GITHUB_SHA}" --paginate --jq '.files[].filename' 2>/dev/null)"; then
-              if ! grep -qE '^(migration/v4-to-v5/|\.github/workflows/migration-v4-to-v5\.yaml$)' <<<"${files}"; then run=false; fi
+              if ! grep -qE '^(migration/v4-to-v5/|packages/std/|packages/core/[^/]+/contract/|packages/plugins/[^/]+/contract/|\.github/workflows/migration-v4-to-v5\.yaml$)' <<<"${files}"; then run=false; fi
             fi
           fi
           echo "run=${run}" >>"${GITHUB_OUTPUT}"

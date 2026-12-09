@@ -1,3 +1,4 @@
+import type { TailFeed } from '@ferretry/core-ferrets/contract';
 import type { Clock, SocketDownstream, SocketEnded, SocketFrame, SocketHandler } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
@@ -33,6 +34,7 @@ import { Deliverer, type SendMessage, type SendResult } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
 import { type KeptEntry, KeptOffer } from './kept.ts';
 import { ReplyOut } from './reply-out.ts';
+import { startTailSpeak } from './tail-speak.ts';
 import type { CodecPort, StreamCodec } from './opus.ts';
 import { SampleBuffer, SECOND } from './samples.ts';
 import { Uplink } from './uplink.ts';
@@ -103,6 +105,8 @@ export interface StreamParts {
   /** Machine reply voice: an asking stream gets `absent` without it (a suite); other streams never touch it.
    */
   readonly reply?: ReplySpeakerApi | undefined;
+  /** The ferrets' Tail records (V-3): a machine-voice chat stream speaks its ferret's lines from them; `undefined` until Ferrets provides the feed. */
+  readonly tail?: TailFeed | undefined;
   /** Called once when the stream is over, whatever ended it. */
   readonly onEnd: () => void;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
@@ -290,6 +294,7 @@ export class VoiceStream implements SocketHandler {
     if (this.releaseFerret === undefined) return this.refuse('voice_busy');
     this.ferretId = id;
     this.begin('chat');
+    this.followTail(id);
     // A client that named no session is one that predates the entry message: it gets the stream it always had.
     if (session === undefined) return;
     // A renewal keeps a live claim live; one that finds none (a refused first entry gave it up) takes it AND tells the ferret.
@@ -299,6 +304,14 @@ export class VoiceStream implements SocketHandler {
       }),
     );
     if (this.parts.entry?.enter(id) !== false) void this.sendEntry(id, session);
+  }
+
+  /** A machine-voice chat stream speaks what its ferret's tail says (V-3); the following ends with the stream. */
+  private followTail(ferretId: string): void {
+    const tail = this.parts.tail;
+    if (tail === undefined || this.start?.reply !== 'machine') return;
+    const { clock, streamId, log } = this.parts;
+    this.cancels.push(startTailSpeak({ tail, ferretId, out: this.replyOut, clock, streamId, log }));
   }
 
   /**

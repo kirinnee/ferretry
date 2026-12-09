@@ -1,0 +1,15 @@
+# Descriptor-parity changes for packages/plugins/pulls. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/pulls/:project/:repo/runs	added	new in r9 (E8 pulls): the CI runs of a pull request's or branch's head commit (jobs, steps, timing); filesystem use from a person, names, statuses and times only
+route	GET /v1/pulls/:project/:repo/runs/:runId	added	new in r9 (E8 pulls): one Actions run with its jobs, steps and timing (a chosen attempt on request); filesystem use from a person, names, statuses and times only
+route	GET /v1/pulls/:project/:repo/:number/threads	added	new in 5.0 (r9 E6 pulls): the review threads of one pull request (GitHub GraphQL, never cached), filesystem.use; repo is owner~name; no token
+route	GET /v1/pulls/:project/:repo/:number	added	new in r9 (E4 pulls): one pull request with its conversation and head-commit checks, read through the connected GitHub account; filesystem.use, no token or body_html is returned
+route	GET /v1/pulls/watch	added	new in r9 (E2 pulls): the watch status of every project (open PRs, CI words, the notify choices); filesystem use, a read; PR titles only, no token
+route	PATCH /v1/pulls/watch/:project	added	new in r9 (E2 pulls): turns a project watch on or off and chooses which events notify, in config/pulls.yaml; filesystem configure from a person
+route	GET /v1/pulls/:project/:repo/:number/files	added	new in 5.0 (r9 E5 pulls): the changed files and diff hunks of a PR a project holds, read through the linked GitHub account; filesystem.use from a person, no token is returned
+route	POST /v1/pulls/:project/:repo/:number/comment	added	new in r9 (E7 pulls): posts one comment to a PR as the person's connected GitHub account; secrets.use from a person only (a ferret is refused owner_only), once per request id, audited with ids and never the text; no token is returned
+route	POST /v1/pulls/:project/:repo/:number/reply	added	new in r9 (E7 pulls): replies in one review thread of a PR the project holds as the person's connected GitHub account; secrets.use from a person only, once per request id, audited with ids and never the text
+route	POST /v1/pulls/:project/:repo/:number/line-comment	added	new in r9 (E7 pulls): one single comment on diff lines of a PR as the person's connected GitHub account; secrets.use from a person only, once per request id, audited with ids and never the text
+route	GET /v1/pulls/:project/:repo/:number/poster	added	new in r9 (E7 pulls): the login of the connected GitHub account a post would go out as; filesystem.use from a person, no token is returned
+route	GET /v1/pulls/:project/:repo/branches	added	new in G3 U5 (pulls): the latest PR of each named head branch in any state (number, state, merged time, head commit id, CI word, address); filesystem use, a read; no title or text, no token

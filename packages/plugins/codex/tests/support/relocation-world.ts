@@ -115,7 +115,15 @@ const LOCATED = {
   declaredBy: 'PATH',
 } as const;
 
-export async function relocationWorld(options: { pooled?: boolean } = {}) {
+export interface RelocationWorldOptions {
+  readonly pooled?: boolean;
+  /** A fault at the outside edge: the kernel's roots port as the harness is handed it (a root that fails, a handle that changes). */
+  readonly wrapRoots?: (roots: KernelPorts['roots']) => KernelPorts['roots'];
+  /** A kernel with no `spawn` port at all (a plugin set built without one): no link can be proved to lead to the pool. */
+  readonly spawn?: false;
+}
+
+export async function relocationWorld(options: RelocationWorldOptions = {}) {
   const parent = await mkdtemp(join(tmpdir(), 'ferretry-codex-relocate-'));
   const home = join(parent, 'fy');
   const agent = (ferret: string) => join(home, 'state', 'codex', 'agent-homes', ferret);
@@ -129,13 +137,14 @@ export async function relocationWorld(options: { pooled?: boolean } = {}) {
   const fs = nodeFs(() => crypto.randomUUID());
   if (options.pooled !== false)
     await ensureInternalRootBases(fs, { home, plugin: 'codex' }, ['agent-homes', 'harness-history'], pooling);
-  const roots = rootsPortFor(
+  const real = rootsPortFor(
     fs,
     { home, plugin: 'codex', worktrees: join(parent, 'worktrees') },
     ['agent-homes', 'harness-history'],
     () => undefined,
     { hardLinkRoots: [], ...(options.pooled === false ? {} : pooling) },
   );
+  const roots = options.wrapRoots?.(real) ?? real;
   const kernel = {
     roots,
     state: state.createStatePort({
@@ -160,6 +169,7 @@ export async function relocationWorld(options: { pooled?: boolean } = {}) {
     },
     redaction: { read: async (fn: (scope: { text(s: string): string }) => unknown) => await fn({ text: s => s }) },
   } as unknown as KernelPorts;
+  if (options.spawn === false) delete (kernel as { spawn?: unknown }).spawn;
   const harness = codexHarness({
     selected: selectEverything,
     kernel,

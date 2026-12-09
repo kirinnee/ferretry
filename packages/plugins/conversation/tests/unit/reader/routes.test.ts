@@ -40,7 +40,8 @@ const reader = (current: () => TranscriptEntry[], known = true) =>
     },
     redactor: {
       redact: async text => text.replaceAll('hunter2', '[redacted]'),
-      batch: async work => work({ text: text => text.replaceAll('hunter2', '[redacted]'), data: value => value }),
+      batch: async work =>
+        work({ text: async text => text.replaceAll('hunter2', '[redacted]'), data: async value => value }),
     },
     bytes: async () => 'unsupported',
     now: () => 0,
