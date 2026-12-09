@@ -10,7 +10,8 @@ export const SpendDecisionSchema = z
     entry: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$/u),
     attempt: z.number().int().nonnegative(),
     /** `released`: the ferret ended, which lifts every rejection held against it (it names no ask). */
-    decision: z.enum(['pending', 'approved', 'declined', 'closed', 'released', 'cursor']),
+    /** `ignored`: an owner answer this ledger holds no live pending request for, so it will never be applied (it names `ferret: '-'`). */
+    decision: z.enum(['pending', 'approved', 'declined', 'closed', 'released', 'cursor', 'ignored']),
     /** Owner answer time, including recovery cancellations read from the resolved board item. */
     answeredAt: z.iso.datetime().optional(),
     /** Durable owner order, or a conservative machine-order barrier when cancellation metadata is absent. */
