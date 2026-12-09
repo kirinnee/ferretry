@@ -1,0 +1,28 @@
+# Descriptor-parity changes for routes no 5.0 package replaces. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	DELETE /v1/secrets/logins/:id	removed	today's one-release shim over the account store; 5.0 counterpart DELETE /v1/accounts/:id; zero backward compatibility, S84, ruling #33
+route	GET /v1/secrets/logins	removed	today's one-release shim over the account store; 5.0 counterpart GET /v1/accounts; zero backward compatibility, S84, ruling #33
+route	GET /v1/secrets/logins/hint	removed	today's one-release shim over the account store; 5.0 counterpart GET /v1/accounts/hint; zero backward compatibility, S84, ruling #33
+route	GET /v1/harnesses/update	removed	harness update split per harness plugin (fy harness <key> update, design §1.4); descriptor fields unchanged
+route	POST /v1/harnesses/update	removed	harness update split per harness plugin (fy harness <key> update, design §1.4); descriptor fields unchanged
+route	POST /v1/recommend	removed	fy recommend is Packs' verb (D2 #14, served by POST /v1/pack/recommend); Runtimes no longer declares it
+route	POST /v1/secrets/logins/:id/recipe/proposals/:proposalId	removed	today's one-release shim over the account store; 5.0 counterpart POST /v1/accounts/sign-ins/:signIn/recipe/proposals/:proposalId; zero backward compatibility, S84, ruling #33
+route	POST /v1/secrets/logins/:id/rename	removed	today's one-release shim over the account store; 5.0 counterpart POST /v1/accounts/:id/rename; zero backward compatibility, S84, ruling #33
+route	PUT /v1/secrets/logins/:id	removed	today's one-release shim over the account store; 5.0 counterpart PUT /v1/accounts/:id; zero backward compatibility, S84, ruling #33
+route	GET /v1/task-plans	removed	Accounts owns task plans: moved under its own prefix as /v1/accounts/plans (the replaced word `task`); lead decision 2026-11-07 (DECISIONS-1 item 16); descriptor fields unchanged
+route	POST /v1/sessions/:sessionId/migrate	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… and migrate to move (design §1.4; migrat* is refused); descriptor fields unchanged
+route	POST /v1/sessions/:sessionId/migrate/ask-to-stop-jobs	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… and migrate to move (design §1.4; migrat* is refused); descriptor fields unchanged
+route	POST /v1/board/import	removed	compatibility importer deleted (clean slate, owner decision A452)
+route	GET /v1/sessions/:sessionId/tasks	removed	legacy task listing deleted with the compatibility routes (clean slate, owner decision A452)
+route	POST /v1/imports/conversations/adopt	removed	imports are links (design §1.4): adopting a conversation is keeping it, POST /v1/links/conversations/keep; descriptor fields unchanged
+route	POST /v1/agent/lessons	removed	learning is lessons and /v1/agent/… is replaced (agent word, design §1.4): the ferret files a lesson at /v1/lessons/suggest; Gate admits the ferret credential, so minimum none becomes authenticated and the handler still refuses any caller without a ferret credential (403 forbidden)
+route	GET /v1/tasks	removed	legacy task listing deleted with the compatibility routes (clean slate, owner decision A452)
+route	POST /v1/pack/new	removed	fy new is Ferrets' verb (lead decision D2 #14): Packs starts no helper and shapes a start only through its start.decide taker and the start options
+route	DELETE /v1/skill-installs/local/project/:installId	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
+route	DELETE /v1/skill-installs/local/runtime/:installId	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
+route	GET /v1/skill-installs/local	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
+route	POST /v1/skill-installs/local/project	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
+route	POST /v1/skill-installs/local/project/preview	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
+route	POST /v1/skill-installs/local/runtime	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
+route	POST /v1/skill-installs/local/runtime/preview	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0

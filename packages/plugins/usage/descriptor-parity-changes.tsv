@@ -1,0 +1,16 @@
+# Descriptor-parity changes for packages/plugins/usage. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/analytics	moved	GET /v1/usage/insights	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); the replaced word analytics leaves the path; descriptor fields unchanged
+route	GET /v1/analytics/pricing	moved	GET /v1/usage/pricing	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); the replaced word analytics leaves the path; descriptor fields unchanged
+route	PATCH /v1/analytics/pricing	moved	PATCH /v1/usage/pricing	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); the replaced word analytics leaves the path; descriptor fields unchanged
+route	POST /v1/analytics/pricing/sync/apply	moved	POST /v1/usage/pricing/sync/apply	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); the replaced word analytics leaves the path; descriptor fields unchanged
+route	POST /v1/analytics/pricing/sync/preview	moved	POST /v1/usage/pricing/sync/preview	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); the replaced word analytics leaves the path; descriptor fields unchanged
+route	GET /v1/usage/insights	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); the replaced word analytics leaves the path; descriptor fields unchanged
+route	GET /v1/usage/pricing	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); the replaced word analytics leaves the path; descriptor fields unchanged
+route	PATCH /v1/usage/pricing	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); the replaced word analytics leaves the path; descriptor fields unchanged
+route	POST /v1/usage/pricing/sync/apply	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); the replaced word analytics leaves the path; descriptor fields unchanged
+route	POST /v1/usage/pricing/sync/preview	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); the replaced word analytics leaves the path; descriptor fields unchanged
+route	GET /v1/usage/budgets	added	new: a login's budget standing was part of the fleet credentials list; Logins cannot import Usage, so the standing is served by the plugin that computes it (design §2.3)
+route	GET /usage	changed	available was a function of the machine's publicUsageFeed setting; a pure-data manifest cannot hold it, so the route is declared and the handler answers exactly what an unrouted path answers while usage.yaml publicFeed is off
+route	GET /metrics	changed	available was a function of the machine's publicUsageFeed setting; a pure-data manifest cannot hold it, so the route is declared and the handler answers exactly what an unrouted path answers while usage.yaml publicFeed is off

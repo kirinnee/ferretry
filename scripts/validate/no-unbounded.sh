@@ -9,7 +9,7 @@ set -euo pipefail
 #
 # HOW. `no-unbounded.ts` parses every tracked TypeScript file of a daemon half and of the kernel host and counts the
 # four kinds (its header says exactly what counts and what is refused). The ledger
-# (`scripts/validate/unbounded-allowlist.txt`) holds the exact count per file and rule, EXACT BOTH WAYS: more fails (a
+# (one `unbounded-ledger.txt` in each package's folder; a line lives only in its own package's file) holds the exact count per file and rule, EXACT BOTH WAYS: more fails (a
 # new unbounded read) and fewer fails too (lower the line), so it is always the true inventory and only ever shrinks.
 #
 # Exit codes follow the repo convention: 0 clean, 1 a violation, 2 a broken gate.
