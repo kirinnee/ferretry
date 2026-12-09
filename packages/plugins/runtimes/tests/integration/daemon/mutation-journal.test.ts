@@ -261,6 +261,35 @@ describe('the mutation journal', () => {
     expect(await journal.rollback()).toEqual({ unrestored: [], displaced: [] });
   });
 
+  it('raises a failure to remove a folder it created that is not "no longer empty", rather than renaming it', async () => {
+    const world = await fleetWorld();
+    const created = join(world.fleet, 'made');
+    const refusing = faultingDisk(world.disk, async (call, args) => {
+      if (call === 'remove' && args[0] === created) throw new Error('the disk refused the removal');
+    });
+    const journal = new FileMutationJournal(refusing, async () => undefined);
+    await journal.captureDirectory(created);
+    await mkdir(created);
+
+    const outcome = await journal.rollback();
+
+    expect(outcome.unrestored[0]?.reason).toContain('the disk refused the removal');
+    expect(await exists(created)).toBe(true);
+  });
+
+  it('refuses to put back a captured entry when something arrived at its name after the capture', async () => {
+    const world = await fleetWorld();
+    const file = join(world.fleet, 'a.txt');
+    await writeFile(file, 'original');
+    const journal = journalOf(world);
+    await journal.capture(file);
+    await writeFile(file, 'arrived later');
+
+    await expect(journal.keep(file)).rejects.toThrow(/something arrived at the name after it was captured/u);
+
+    expect(await readFile(file, 'utf8')).toBe('arrived later');
+  });
+
   it('removes a folder it created only while it is still empty', async () => {
     const world = await fleetWorld();
     const journal = journalOf(world);
