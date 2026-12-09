@@ -295,3 +295,15 @@ describe('a store that keeps changing under the service, or is gone', () => {
     ).toBeInstanceOf(AskForbiddenError);
   });
 });
+
+describe('what a caller is told when the database does not answer', () => {
+  test('a timeout, a busy file and a too-large write name the kind and say to retry with the same request id; a failure or damage says why', () => {
+    for (const failure of [{ kind: 'timeout' }, { kind: 'busy' }, { kind: 'too-large', bytes: 2, cap: 1 }] as const)
+      expect(new AskUnavailableError(failure).message).toBe(
+        `the asks database did not answer (${failure.kind}): try again with the same request id`,
+      );
+    expect(new AskUnavailableError({ kind: 'failed', message: 'disk full' }).message).toBe(
+      'the asks database failed: disk full',
+    );
+  });
+});
