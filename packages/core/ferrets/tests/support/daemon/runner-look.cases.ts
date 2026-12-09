@@ -59,6 +59,30 @@ export function runnerLookCases(): void {
       // Assert
       should(evidence.request?.tool).equal('Bash');
     });
+
+    it('should carry a login-ended dialog a third harness (kiro, antigravity) drew, whose key is not a family', () => {
+      for (const harness of ['kiro', 'antigravity']) {
+        // Act
+        const evidence = turnPaneEvidenceOfLook({
+          frame: 'f3',
+          working: false,
+          atPrompt: false,
+          permission: false,
+          dialog: {
+            id: '0123456789abcdef',
+            harness,
+            kind: 'login-ended',
+            title: 'OAuth session expired or revoked',
+            options: [],
+            escape: 'dismiss',
+          } as unknown as JsonValue,
+        });
+
+        // Assert
+        should(evidence.dialog?.kind).equal('login-ended');
+        should(evidence.dialog?.harness).equal(harness);
+      }
+    });
   });
 
   describe('promptOf (FerretsApi.prompt)', () => {
