@@ -77,7 +77,7 @@
 1 packages/plugins/access/daemon/adapters/pairing/boot-redirect-sweep.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/access/daemon/adapters/push/state-ask-buzz-ledger.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
 5 packages/plugins/accounts/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
-2 packages/plugins/acp/contract/index.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
+3 packages/plugins/acp/contract/index.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap); pending, high-seq and child markers are one small record each
 1 packages/plugins/acp/daemon/adapters/children.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/acp/daemon/adapters/process-groups.ts::whole-read  # today: whole file read
 1 packages/plugins/acp/daemon/adapters/transcripts.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
