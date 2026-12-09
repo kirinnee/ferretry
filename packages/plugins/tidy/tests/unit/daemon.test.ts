@@ -232,6 +232,23 @@ describe('tidy on the test host', () => {
     await h.stop();
   });
 
+  test('POST /v1/tidy/close never lets a ferret close as the owner: `by` is the authenticated ferret, not the body', async () => {
+    const store = new StubAsksV2Store();
+    const owners = await store
+      .view('someone')
+      .raise(
+        { kind: 'task', title: 'owner thing', why: 'w', from: 'someone', raisedBy: 'agent' },
+        { requestId: 'r3', by: 'someone' },
+      );
+    const h = await host(undefined, store);
+    for (const ferret of ['host', 'someone'])
+      expect((await h.request('POST', '/v1/tidy/close', { body: { id: owners, ferret } })).status).toBe(403);
+    // the ferret's own credential closes only what it raised, whatever it names
+    expect((await h.request('POST', '/v1/tidy/close', { body: { id: owners } })).status).toBe(409);
+    expect((await store.view('someone').show(owners))?.state).toBe('open');
+    await h.stop();
+  });
+
   test('without Board the plan says so, and the scratch routes still answer', async () => {
     const ferrets = new FakeFerrets();
     ferrets.add({ id: ferretId('lead') });
