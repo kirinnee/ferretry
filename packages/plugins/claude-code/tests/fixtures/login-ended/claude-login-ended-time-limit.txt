@@ -1,0 +1,14 @@
+❯ Read the file
+  /work/turns/turn-002.md now, then carefully follow every instruction inside it.
+  This is your complete task for this turn.
+  ⎿  1 skill available
+
+● Login reached its time limit · Please run /login
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Once fixed, resend your message
+────────────────────────────────────────────────────────────────────────────────
+  👤 dev │ 🤖 Sonnet 5.5 │ 📂 project
+  ⏱ 1s │ 📊 22% (222k/1M) │ 💰 $0.68
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+                                                    Not logged in · run /login
