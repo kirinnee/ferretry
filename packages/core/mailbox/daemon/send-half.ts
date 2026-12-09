@@ -24,6 +24,7 @@ import type { ClaudeChannel, MailboxRefusal, SendChannel, SendEvidenceSource, Se
 import { ClockSendScheduler } from './adapters/index.ts';
 import { type QueuedSend, SendPathDeliveryView, SendPathQueueTransport } from './adapters/send-path-delivery.ts';
 import { defaultQueueDeliverySettings, QueueDeliverer, Senders } from './lib/queue/index.ts';
+import { maskedRecords, recordMaskedAs } from './lib/masked-ledger.ts';
 import { type LedgerPath as SendPath } from '../contract/index.ts';
 import {
   defaultSendTrackerSettings,
@@ -344,13 +345,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     settle: async (id, sendId, patch) => await ledger.settle(id, sendId, patch),
     list: async id => {
       const records = await ledger.list(id);
-      return await kernel.redaction.read(scope =>
-        records.map(record => ({
-          ...record,
-          message: scope.text(record.message),
-          ...(record.matchText === undefined ? {} : { matchText: scope.text(record.matchText) }),
-        })),
-      );
+      return await maskedRecords(kernel.redaction, records);
     },
   };
   /**
@@ -362,9 +357,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     observe: async id => await lookAtPane.observe(id),
     heldAt: async (id, text) => {
       const records = await ledger.list(id);
-      const own = await kernel.redaction.read(scope =>
-        records.find(record => record.matchText !== undefined && scope.text(record.matchText) === text),
-      );
+      const own = await recordMaskedAs(kernel.redaction, records, text);
       return await lookAtPane.heldAt(id, own?.matchText ?? text);
     },
   };

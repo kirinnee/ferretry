@@ -212,7 +212,7 @@ export class EntriesTranscriptSource
     sessionId: string,
     query: {
       readonly needle: string | undefined;
-      readonly accept: (event: TranscriptEvent) => boolean;
+      readonly accept: (event: TranscriptEvent) => Promise<boolean>;
       readonly limit: number;
     },
   ): Promise<TranscriptSearchReadResult> {
@@ -224,7 +224,7 @@ export class EntriesTranscriptSource
       const event = whole.events[index] as TranscriptEvent;
       // The raw needle is the cheap prefilter; `accept` (which may scrub) only runs on what it let through.
       if (query.needle !== undefined && !JSON.stringify(event).toLowerCase().includes(query.needle)) continue;
-      if (!query.accept(event)) continue;
+      if (!(await query.accept(event))) continue;
       if (found.length >= query.limit) {
         truncated = true;
         break;

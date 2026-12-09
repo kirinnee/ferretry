@@ -1,0 +1,5 @@
+# Descriptor-parity changes for packages/plugins/access. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	POST /v1/pair/redirect	added	new in 5.0: the daemon makes the `fy pair --open` redirect page (host admin credential only, no-store) so the page that holds a live pairing code is pinned in the fence before the write returns; v4's CLI wrote it through a state port built without the pin
+route	POST /v1/passkeys/failure	added	E-24: a proved person device may report a fixed browser ceremony/failure enum before unlock; writes only a classified grant-journal entry, never credentials, exception text, a proof or an unlock

@@ -127,6 +127,13 @@ describe('the proxy probe, against loopback fakes', () => {
     should(await plain.run({ endpoint: through(port) })).eql({ ok: false, errorClass: 'timeout' });
   });
 
+  it('says nothing about the exit when the proxy accepts and then goes silent, within the same deadline', async () => {
+    const quick = new TunnelProxyProbe({ clock: wallClock(), secure: socket => socket, timeoutMs: 200 });
+    const silent = await listen(createServer());
+
+    should(await quick.locate({ endpoint: through(silent), credentials: CREDENTIALS })).be.undefined();
+  });
+
   it('reports dns when the proxy host does not resolve', async () => {
     const result = await plain.run({ endpoint: proxyEndpoint('http://nowhere.invalid:8080') });
     should(result.ok).equal(false);

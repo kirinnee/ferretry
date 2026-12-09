@@ -1,6 +1,10 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { ConnectorTextGuard, redactCredentialPatterns, REDACTED, WITHHELD } from '../../../daemon/lib/mcp/redaction.ts';
+import { storedSecretMask } from '../../../daemon/lib/mcp/stored-secret-mask.ts';
+import { WRITE_ACCESS } from '../../support/mcp-fixtures.ts';
+import { rig, tool } from '../../support/mcp-harness.ts';
+import { slicedRedaction, type SlicedCalls } from '../../support/sliced-redaction.ts';
 
 // Every sample is assembled from pieces so no real-looking credential sits in the source.
 const part = (...pieces: string[]): string => pieces.join('');
@@ -118,5 +122,58 @@ describe('ConnectorTextGuard', () => {
     >;
     should(JSON.stringify(out)).not.containEql(SAMPLES['ferretry session'] as string);
     should(out.n).equal(3);
+  });
+});
+
+describe("the connector door asks the Vault's sliced door (CORE-4c-4)", () => {
+  const SECRET = 'stored-secret-value-7f3a';
+  const text = `plain ${SECRET} and ${SAMPLES['github classic']} and password=hunter2hunter2 ${SECRET}`;
+
+  it('gives the same cleaned text as the synchronous door did, and never asks the synchronous door', async () => {
+    // Arrange
+    const old: SlicedCalls = { sync: [], sliced: [] };
+    const now: SlicedCalls = { sync: [], sliced: [] };
+    const before = await new ConnectorTextGuard(
+      async value => await slicedRedaction(SECRET, old).read(scope => scope.text(value)),
+    ).clean(text);
+
+    // Act
+    const after = await new ConnectorTextGuard(storedSecretMask(slicedRedaction(SECRET, now))).clean(text);
+
+    // Assert
+    should(after).equal(before);
+    should(after).not.containEql(SECRET);
+    should(after).not.containEql('hunter2hunter2');
+    should(now.sync).eql([]);
+    should(now.sliced.length).equal(2);
+  });
+
+  it('answers WITHHELD, never the raw text, when the Vault cannot open', async () => {
+    const failing = {
+      read: async () => {
+        throw new Error('vault unavailable');
+      },
+    };
+    should(await new ConnectorTextGuard(storedSecretMask(failing)).clean(text)).equal(WITHHELD);
+  });
+
+  it("holds no copy of a caller's argument in the regular expression statics when the Vault is asked about it", async () => {
+    // Arrange: a write tool call's arguments are logged; the host-token shape pass runs on them BEFORE the Vault does.
+    const typed = 'some-private-words-xyz';
+    const seen: string[] = [];
+    const r = rig({
+      redact: async value => {
+        if (value.includes(typed)) seen.push(RegExp.input + RegExp.lastMatch + RegExp.leftContext);
+        return value.replaceAll(typed, '[stars]');
+      },
+    });
+    r.state.access = WRITE_ACCESS;
+
+    // Act
+    await tool(r, 'stop_ferret', { ferret: `${'A'.repeat(43)} ${typed}` });
+
+    // Assert
+    should(seen.length).be.above(0);
+    for (const statics of seen) should(statics).not.containEql(typed);
   });
 });

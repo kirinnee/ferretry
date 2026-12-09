@@ -153,6 +153,47 @@ describe('one task’s look at its asks reads only the ledgers that changed', ()
 
     expect((await index.of(task('F1'))).open).toHaveLength(1);
   });
+
+  test('a first read that fails throws, and the next look tries again from nothing', async () => {
+    const asks = new FakeAsks();
+    await asks.raise(gateDraft('F1', 'f1'));
+    let failing = true;
+    const view = {
+      open: async (...args: Parameters<typeof asks.open>) => {
+        if (failing) throw new Error('agendas unreadable');
+        return await asks.open(...args);
+      },
+      answers: asks.answers.bind(asks),
+    };
+    const index = new TaskAskIndex(view);
+
+    await expect(index.of(task('F1'))).rejects.toThrow('agendas unreadable');
+    failing = false;
+
+    expect((await index.of(task('F1'))).open.map(own => own.ferret)).toEqual(['f1']);
+  });
+
+  test('an ask that is no card gate, or a ledger entry another ferret owns, is no ask of a task when its ledger is read again', async () => {
+    const world = counted();
+    await world.asks.raise(gateDraft('F1', 'f1'));
+    await world.asks.raise({ ...gateDraft('F1', 'f1'), entry: entryId('not-a-card-gate') });
+    await world.obligations.open(task('F1'));
+    world.index.changed('f1');
+
+    const own = await world.obligations.open(task('F1'));
+
+    expect(own.map(ask => ask.entry)).toEqual([gate('F1')]);
+    expect(world.reads.oneLedger).toEqual(['f1', 'f1']);
+  });
+
+  test('every open task ask is listed with no task named, from the index', async () => {
+    const { obligations } = await board();
+
+    const all = await obligations.open();
+
+    expect(all).toHaveLength(39);
+    expect(new Set(all.map(own => own.cardId)).size).toBe(39);
+  });
 });
 
 describe('the sweep’s full read heals what no event said', () => {
