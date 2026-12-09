@@ -393,6 +393,35 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
     ]);
   });
 
+  it('should let the live ferrets’ own limit win for the login it names, and read a ferret feed that cannot answer as nothing known', async () => {
+    const usage = {
+      paneLimits: async () => [{ login: 'main', notice: 'usage limit', spend: false }] as never,
+    };
+    const answering = await new FleetFacts(
+      () => withCatalog(runtimes(), [view('main-runtime')]),
+      () => undefined,
+      () => usage,
+      () => '2026-10-18T08:00:00Z',
+      () => ({ paneLimits: async () => new Map([['main', { notice: 'live ferret limit', spend: true }]]) }),
+    ).facts();
+    const failing = await new FleetFacts(
+      () => withCatalog(runtimes(), [view('main-runtime')]),
+      () => undefined,
+      () => usage,
+      () => '2026-10-18T08:00:00Z',
+      () => ({
+        paneLimits: async () => {
+          throw new Error('ferrets are not answering');
+        },
+      }),
+    ).facts();
+
+    should([...(answering.paneLimits?.entries() ?? [])]).deepEqual([
+      ['main', { notice: 'live ferret limit', spend: true }],
+    ]);
+    should([...(failing.paneLimits?.entries() ?? [])]).deepEqual([['main', { notice: 'usage limit', spend: false }]]);
+  });
+
   it('should offer no runtime, and no quota, when the providers are off', async () => {
     const facts = await new FleetFacts(
       () => undefined,
