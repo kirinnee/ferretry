@@ -1,6 +1,7 @@
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import {
   LaunchRefusal,
+  whichHarness,
   type Harness,
   type LaunchSpec,
   type Runner,
@@ -69,9 +70,9 @@ export function kiroHarness(
     const configured = HarnessConfigSchema.parse(config());
     let binary = configured.binary ?? (await installedProgram(kernel));
     if (binary === undefined) {
-      const found = await kernel.spawn.run('which', ['kiro-cli'], { sealed: true, timeout: seconds(5) });
-      if (found.exitCode !== 0 || !found.stdout.trim().startsWith('/')) return undefined;
-      binary = found.stdout.trim();
+      const found = await whichHarness(kernel, 'kiro-cli');
+      if (found === undefined || !found.startsWith('/')) return undefined;
+      binary = found;
     }
     const root = kernel.roots.root('agent-homes');
     const at = root.resolve('probe');
