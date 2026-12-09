@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { SPEND_DECISIONS } from '../../contract/index.ts';
+import { answerCursor } from '@ferretry/core-asks/contract/v2';
 import { approvalFor, catchUpAnswers, SpendLedger } from '../../daemon/lib/spend.ts';
 
 const details = {
@@ -175,15 +176,121 @@ test('catch-up: an owner answer that landed while Create was not looking is appl
   expect(await approvalFor(w.asks, details, w.ledger())).toEqual({ kind: 'approved' });
 });
 
-test('catch-up: an owner reject declines, and an answer to an ask this ledger never recorded is left for the next read', async () => {
+test('catch-up: an owner reject declines, and an answer to an ask this ledger never recorded is ignored, never left to stick the cursor', async () => {
   const w = world();
   await approvalFor(w.asks, details, w.ledger());
   const [row] = (await w.asks.find({ state: ['open'] })).rows;
   await w.agenda.answer(row!.id, { effect: 'reject' }, { requestId: 'c2', by: 'host' });
-  // a ledger that never recorded this ask (a fresh folder): nothing to apply, the cursor stays put
+  // a ledger that never recorded this ask (a fresh folder): nothing to apply, so it is recorded as ignored
   const stranger = new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS]));
   await catchUpAnswers(w.asks, stranger);
-  expect([...(await stranger.decisions()).values()]).toEqual([]);
+  expect([...(await stranger.decisions()).values()].map(record => record.decision).sort()).toEqual([
+    'cursor',
+    'ignored',
+  ]);
   await catchUpAnswers(w.asks, w.ledger());
   expect((await w.records()).filter(record => record.decision === 'declined')).toHaveLength(1);
+});
+
+const second = { ...details, request: 'fedcba9876543210' };
+const cursorOf = async (w: ReturnType<typeof world>): Promise<string | undefined> =>
+  (await w.records()).filter(record => record.decision === 'cursor').at(-1)?.cursor;
+
+test('L-1: an answer to an ask this ledger has no pending record for is ignored, the cursor moves past it, and a later answer is applied', async () => {
+  const w = world();
+  // an ask raised by ANOTHER ledger (its journal is gone from this one): this ledger can never apply its answer
+  const lost = new SpendLedger(new MemoryStateFolder().port([SPEND_DECISIONS]));
+  await approvalFor(w.asks, details, lost);
+  const [gone] = (await w.asks.find({ state: ['open'] })).rows;
+  await w.agenda.answer(gone!.id, { effect: 'approve' }, { requestId: 'g1', by: 'host' });
+  const goneAnswer = (await w.asks.answers({})).rows[0]!;
+  await catchUpAnswers(w.asks, w.ledger());
+  expect(await cursorOf(w)).toBe(answerCursor(goneAnswer));
+  const ignored = (await w.records()).filter(record => record.decision === 'ignored');
+  expect(ignored).toMatchObject([{ answerId: goneAnswer.answerId, ask: gone!.id }]);
+  // the cursor does not stick: a later answer, to this ledger's own ask, is read from past the ignored one and applied
+  await approvalFor(w.asks, second, w.ledger());
+  const mine = (await w.asks.find({ state: ['open'] })).rows.find(row => row.id !== gone!.id)!;
+  await w.agenda.answer(mine.id, { effect: 'approve' }, { requestId: 'm1', by: 'host' });
+  const seen: Array<string | undefined> = [];
+  const spy = new Proxy(w.asks, {
+    get: (target, key) =>
+      key === 'answers'
+        ? (scope: object, after?: string) => (seen.push(after), target.answers(scope, after))
+        : Reflect.get(target, key),
+  });
+  await catchUpAnswers(spy, w.ledger());
+  expect(seen[0]).toBe(answerCursor(goneAnswer));
+  expect((await w.records()).filter(record => record.decision === 'approved')).toHaveLength(1);
+  expect(await approvalFor(w.asks, second, w.ledger())).toEqual({ kind: 'approved' });
+});
+
+test('L-1: an answer whose pending record is in recovery is ignored by the catch-up, and the cursor moves past it', async () => {
+  const w = world();
+  const ledger = w.ledger();
+  await approvalFor(w.asks, details, ledger);
+  const [original] = (await w.asks.find({ state: ['open'] })).rows;
+  const offline = new Proxy(w.asks, {
+    get: (target, key) =>
+      key === 'show'
+        ? async () => Promise.reject(new Error('offline'))
+        : ((target as never)[key] as () => unknown).bind(target),
+  });
+  expect((await approvalFor(offline, details, ledger)).kind).toBe('unavailable');
+  await w.agenda.answer(original!.id, { effect: 'approve' }, { requestId: 'r1', by: 'host' });
+  const answer = (await w.asks.answers({})).rows[0]!;
+  await catchUpAnswers(w.asks, ledger);
+  expect(await cursorOf(w)).toBe(answerCursor(answer));
+  expect((await w.records()).filter(record => record.decision === 'ignored')).toHaveLength(1);
+  expect((await w.records()).filter(record => record.decision === 'approved')).toHaveLength(0);
+});
+
+test('L-1: a feed that repeats its cursor stops the read, so the money queue never spins', async () => {
+  const w = world();
+  let reads = 0;
+  const stuck = {
+    ...w.asks,
+    answers: async (_scope: object, after?: string) => {
+      reads++;
+      if (reads > 50) throw new Error('the read never stopped');
+      return {
+        v: 1,
+        entity: 'answers',
+        rows: [],
+        next: 'same',
+        version: 1,
+        indexedAt: '2026-12-09T00:00:00.000Z',
+        after,
+      };
+    },
+  } as never;
+  await catchUpAnswers(stuck, w.ledger());
+  expect(reads).toBeLessThanOrEqual(3);
+  expect((await approvalFor(stuck, details, w.ledger())).kind).not.toBe('approved');
+  expect(reads).toBeLessThanOrEqual(6);
+});
+
+test('L-1: an answer to a raise whose receipt was lost is not ignored: the next dear call owns it and applies it', async () => {
+  const w = world();
+  // the daemon dies after raise, before the ask is written next to its pending record
+  class Dying extends SpendLedger {
+    #writes = 0;
+    override async remember(decision: Parameters<SpendLedger['remember']>[0]): Promise<void> {
+      if (++this.#writes === 2) throw new Error('the daemon died');
+      await super.remember(decision);
+    }
+  }
+  const folder = new MemoryStateFolder();
+  const first = new SpendLedger(folder.port([SPEND_DECISIONS]));
+  const crashing = new Dying(folder.port([SPEND_DECISIONS]));
+  expect((await approvalFor(w.asks, details, crashing)).kind).toBe('unavailable');
+  const [row] = (await w.asks.find({ state: ['open'] })).rows;
+  await w.agenda.answer(row!.id, { effect: 'approve' }, { requestId: 'k1', by: 'host' });
+  await catchUpAnswers(w.asks, first);
+  const records = [...(await first.decisions()).values()];
+  expect(records.filter(record => record.decision === 'ignored')).toEqual([]);
+  expect(records.filter(record => record.decision === 'cursor')).toEqual([]);
+  expect(await approvalFor(w.asks, details, new SpendLedger(folder.port([SPEND_DECISIONS])))).toEqual({
+    kind: 'approved',
+  });
 });

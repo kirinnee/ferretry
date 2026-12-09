@@ -204,7 +204,7 @@ describe('TidyService.plan', () => {
     });
     expect(await service.close(ME, theirs, undefined, ME)).toMatchObject({ ok: false, reason: 'not-closeable' });
     expect(await service.close(ME, mine, 'done', ME)).toEqual({ ok: true });
-    expect(await service.close(ME, mine, undefined, ME)).toMatchObject({ ok: false, reason: 'not-closeable' });
+    expect(await service.close(ME, mine, undefined, ME)).toEqual({ ok: true });
     const broken = new TidyService({
       ferrets: new FakeFerrets(),
       asks: {
@@ -222,6 +222,25 @@ describe('TidyService.plan', () => {
       reason: 'unavailable',
       message: 'asks are damaged',
     });
+  });
+
+  test('close: a retried close of an ask this same request already withdrew is ok; one someone else closed is still refused', async () => {
+    const { store } = await setup();
+    const service = new TidyService({ ferrets: new FakeFerrets(), asks: store.view('tidy'), board: () => undefined });
+    const raise = (requestId: string) =>
+      store
+        .view(ME)
+        .raise({ kind: 'task', title: requestId, why: 'w', from: ME, raisedBy: 'agent' }, { requestId, by: ME });
+    const mine = await raise('r-mine');
+    expect(await service.close(ME, mine, 'done', ME)).toEqual({ ok: true });
+    // the first response was lost: the same close again answers ok, and closes nothing twice
+    expect(await service.close(ME, mine, 'done', ME)).toEqual({ ok: true });
+    const dismissed = await raise('r-dismissed');
+    await store.view('agenda').close(dismissed, { reason: 'dismissed' }, { requestId: 'd1', by: 'host' });
+    expect(await service.close(ME, dismissed, undefined, ME)).toMatchObject({ ok: false, reason: 'not-closeable' });
+    const expired = await raise('r-expired');
+    await store.view(ME).close(expired, { reason: 'expired' }, { requestId: 'e1', by: ME });
+    expect(await service.close(ME, expired, undefined, ME)).toMatchObject({ ok: false, reason: 'not-closeable' });
   });
 
   test('a store that ignores the state filter cannot make a closed ask part of the plan; gates are read across pages', async () => {
