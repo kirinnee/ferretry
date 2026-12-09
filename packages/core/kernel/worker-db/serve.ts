@@ -10,7 +10,7 @@
  * reported, once, as `damaged`; nothing here wipes or migrates it.
  */
 import type { SqliteHandle, StateFileDef } from '../contract/index.ts';
-import { workerState } from '../worker.ts';
+import { isProbeStart, workerState } from '../worker.ts';
 import { answerRequest, failureOf } from './answer.ts';
 import { installSchema } from './ops.ts';
 import { type WireReply, type WireRequest, sharedClockMs } from './protocol.ts';
@@ -32,8 +32,22 @@ declare const self: {
   postMessage(message: WireReply): void;
 };
 
-/** Opens the file and starts answering. Posts `ready` first; a damaged file posts `ready` with the failure and stays silent. */
+/**
+ * Opens the file and starts answering. Posts `ready` first; a damaged file posts `ready` with the failure and stays silent.
+ * A thread `fyd --check` started as a load probe opens NOTHING: it answers `{ probe: true }` to the probe and posts
+ * nothing else, so the check proves the program loads in this build without touching any state.
+ */
 export function serveWorkerDb(options: ServeOptions): void {
+  if (isProbeStart()) {
+    const probe = self as unknown as {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null;
+      postMessage(message: unknown): void;
+    };
+    probe.onmessage = event => {
+      if ((event.data as { probe?: unknown } | null)?.probe === true) probe.postMessage({ probe: true });
+    };
+    return;
+  }
   let db: SqliteHandle;
   try {
     db = workerState().sqlite(options.def, options.name);
