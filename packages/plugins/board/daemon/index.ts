@@ -218,7 +218,7 @@ export default implementDaemon(manifest, {
           if (wake.raiser !== manifest.id) return;
           // The answer was applied by the board's own `apply` before Asks recorded it. It is read back here and run through
           // the SAME function, so an answer that arrives twice (apply, then this wake-up) changes the board once, by its
-          // answer id; one `apply` never saw (the ask was answered while the board was off) is applied now.
+          // answer id. (Events are in-process and at-most-once: an answer recorded while the board was off is not redelivered.)
           const page = await ctx.needs.asks.answers({ ask: wake.ask });
           const answer = page.rows.find(each => each.answerId === wake.answerId);
           if (answer === undefined) return;

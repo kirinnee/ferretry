@@ -87,6 +87,26 @@ describe('the board on Asks v2 applies an owner answer once', () => {
     expect(movesOf(world, made.id)).toBe(before);
   });
 
+  test('H1: a lead’s Accept of its sub-ferret’s lane proposal is refused; the owner’s is applied', async () => {
+    const world = await boot();
+    const apply = world.asks.sources.get('board')?.apply;
+    const proposal = (answerId: string, by: string) => ({
+      answerId: answerId as never,
+      ask: 'A78' as never,
+      by,
+      answer: { effect: 'choose' as const, choice: 'Accept' },
+      at: '2026-12-09T00:00:00.000Z' as never,
+      raiseKey: 'lanes:6f2c2f1e-0000-4000-8000-000000000000:1',
+    });
+
+    expect(await apply?.(proposal('an_000000000000000000000002', 'lead-1'))).toEqual({
+      refused: 'only the owner accepts a lane change',
+    });
+    // The refusal is not remembered as applied: the same answer id from the owner is applied.
+    expect(await apply?.(proposal('an_000000000000000000000002', 'host'))).toBe('applied');
+    expect(await apply?.(proposal('an_000000000000000000000003', 'device:phone'))).toBe('applied');
+  });
+
   test('an answer to an ask another plugin raised is not the board’s to apply', async () => {
     const world = await boot();
     const { made } = await atTryIt(world);

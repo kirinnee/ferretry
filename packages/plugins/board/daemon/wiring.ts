@@ -1,4 +1,4 @@
-import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, type AsksApiV2, isOwner } from '@ferretry/core-asks/contract/v2';
 import {
   FerretIdSchema,
   type FerretsApi,
@@ -630,6 +630,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     if (parseGateReference(entry) === undefined) {
       if (parseLaneProposalReference(entry) === undefined)
         return { refused: 'that question is not a task’s gate, so nothing was moved' };
+      // Only the owner accepts a lane change: a lead may answer its sub-ferret's ask, but never as the owner (H1).
+      if (!isOwner(answer.by)) return { refused: 'only the owner accepts a lane change' };
       if (appliedProposals.has(answer.answerId)) return 'applied';
       appliedProposals.add(answer.answerId);
       await proposalAcceptance.answered({

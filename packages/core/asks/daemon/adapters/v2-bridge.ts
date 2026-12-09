@@ -377,16 +377,17 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
     ownerOnly: isWardenShaped(entry.item) && (entry.raiser === undefined || entry.raiser === WARDEN_RAISER),
   });
 
-  /** Who gave the answer an answered ask carries: the one the bridge saw, else the host (as `answers` says for an engine-side one). */
-  const answeredBy = (entry: Entry): string => {
+  /** Who gave the answer an answered ask carries: the one the bridge saw, else UNKNOWN (undefined, never the host: a consumer reads unknown as not the owner). */
+  const answeredBy = (entry: Entry): string | undefined => {
     const last = answersOn(entry.board, entry.item).at(-1);
-    return (last === undefined ? undefined : answerers.get(last.id)) ?? 'host';
+    return last === undefined ? undefined : answerers.get(last.id);
   };
 
   const full = (entry: Entry): AskFull => {
     const { item, row, id } = entry;
     const closed = 'resolvedAt' in item;
     const extra = side.get(id);
+    const by = answeredBy(entry);
     return {
       ...row,
       why: item.why,
@@ -396,7 +397,7 @@ export function v2Bridge(deps: V2BridgeDeps): V2Bridge {
       ...(!closed && item.parked?.reason === 'snoozed' ? { snoozedUntil: item.parked.until } : {}),
       ...(closed ? { closedAt: item.resolvedAt } : {}),
       ...(extra?.raiseKey === undefined ? {} : { raiseKey: extra.raiseKey }),
-      ...(row.state === 'answered' ? { answeredBy: answeredBy(entry) } : {}),
+      ...(by === undefined || row.state !== 'answered' ? {} : { answeredBy: by }),
       version: (item.askVersion ?? 1) + (bumps.get(id) ?? 0),
     };
   };

@@ -159,6 +159,19 @@ test('an ask raised through v2 is the raiser’s after a restart: its answers an
   expect((await second.bridge('plugin-b').answers({})).rows).toHaveLength(0);
 });
 
+test('M1: an answer the bridge did not see has NO answeredBy after a restart (unknown, never the host)', async () => {
+  const first = boot();
+  const ref = await first.bridge('plugin-a').raise(input(1), { requestId: 'r1', raiseKey: 'k:1' });
+  await first.bridge('agenda').answer(ref, { effect: 'approve' }, { requestId: 'a1', by: 'host' });
+  const [live] = (await first.bridge('plugin-a').find({ key: 'k:1', state: ['answered'] })).rows;
+  expect((await first.bridge('plugin-a').show(live!.id))?.answeredBy).toBe('host');
+
+  const second = boot(first.ledgers);
+  const [row] = (await second.bridge('plugin-a').find({ key: 'k:1', state: ['answered'] })).rows;
+  expect(row?.state).toBe('answered');
+  expect((await second.bridge('plugin-a').show(row!.id))?.answeredBy).toBeUndefined();
+});
+
 test('the wake-up carries the machine id and the raiser, and only the raiser’s plugin id', async () => {
   const run = boot();
   const ref = await run.bridge('plugin-a').raise(input(1), { requestId: 'r1' });
