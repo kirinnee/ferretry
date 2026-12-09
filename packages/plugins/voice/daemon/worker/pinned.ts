@@ -13,8 +13,20 @@ export async function readPinned(file: PinnedFile): Promise<Uint8Array> {
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size !== file.bytes) throw new Error('a speech file is not the pinned one');
-    const bytes = new Uint8Array(await handle.readFile());
-    if (bytes.byteLength !== file.bytes || createHash('sha256').update(bytes).digest('hex') !== file.sha256)
+    const bytes = new Uint8Array(file.bytes);
+    let filled = 0;
+    while (filled < file.bytes) {
+      const { bytesRead } = await handle.read(bytes, filled, file.bytes - filled, filled);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+    // One more byte means the file grew after the size check: it is no longer the pinned one.
+    const extra = await handle.read(new Uint8Array(1), 0, 1, file.bytes);
+    if (
+      filled !== file.bytes ||
+      extra.bytesRead !== 0 ||
+      createHash('sha256').update(bytes).digest('hex') !== file.sha256
+    )
       throw new Error('a speech file is not the pinned one');
     return bytes;
   } finally {

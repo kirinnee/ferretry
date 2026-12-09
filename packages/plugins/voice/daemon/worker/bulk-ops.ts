@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { type FileHandle, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
+import { type FileHandle, mkdir, open, opendir, rename, rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import {
   BULK_CHUNK_BYTES,
@@ -233,7 +233,17 @@ export class Puts {
     this.swept.add(folder);
     try {
       const own = new Set([...this.open.values()].map(put => put.part));
-      const names = (await readdir(folder)).slice(0, SWEEP_MAX_ENTRIES);
+      const names: string[] = [];
+      const dir = await opendir(folder);
+      try {
+        // Stops after SWEEP_MAX_ENTRIES: a huge folder is never listed whole.
+        for await (const entry of dir) {
+          names.push(entry.name);
+          if (names.length >= SWEEP_MAX_ENTRIES) break;
+        }
+      } finally {
+        await dir.close().catch(() => undefined);
+      }
       for (const name of names) {
         if (!PART_NAME.test(name)) continue;
         const path = join(folder, name);

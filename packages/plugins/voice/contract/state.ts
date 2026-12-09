@@ -12,6 +12,7 @@ export const SPEEDUP_TESTS_STATE = defineState({
   store: 'json',
   format: 1,
   schema: z.looseObject({ results: z.record(z.string(), z.unknown()) }),
+  maxBytes: 64 * 1024,
   onDamaged: { narrower: 'every speed-up reads as never tested; the keys themselves are unaffected' },
 });
 
@@ -35,6 +36,7 @@ export const REPLY_SPEND_STATE = defineState({
   store: 'json',
   format: 1,
   schema: z.looseObject({ day: z.string(), chars: z.number() }),
+  maxBytes: 4 * 1024,
   onDamaged: {
     narrower: 'today’s spoken-character count starts again from zero; the keys and settings are unaffected',
   },
@@ -52,5 +54,6 @@ export const VERIFIED_STATE = defineState({
   store: 'json',
   format: 1,
   schema: z.looseObject({ rows: z.array(z.unknown()) }),
+  maxBytes: 256 * 1024,
   onDamaged: { narrower: 'every model file is hashed again at its next load; nothing else is affected' },
 });
