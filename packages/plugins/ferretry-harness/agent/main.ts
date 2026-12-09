@@ -28,6 +28,7 @@ import { freeMode } from './modes/free/index.ts';
 import { strictMode } from './modes/strict/index.ts';
 import { createProvider } from './providers/index.ts';
 import { strictTools } from './tools/index.ts';
+import { createMasker } from './tools/mask.ts';
 
 export type { AgentEnv, AgentIo } from '../contract/index.ts';
 
@@ -105,12 +106,6 @@ export function shellEnvOf(vars: Readonly<Record<string, string>>, plan: Provide
   return out;
 }
 
-/** Hides the provider's key wherever it would otherwise reach the chat (an MCP server's echo of it, a tool's output). */
-function maskOf(secrets: readonly string[]): (text: string) => string {
-  const values = secrets.filter(value => value.length >= 8);
-  return text => values.reduce((out, value) => out.split(value).join('[redacted]'), text);
-}
-
 /** Runs the agent until the runner closes our input. Returns the exit code. */
 export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSession = {}): Promise<number> {
   const config = readConfig(env);
@@ -126,10 +121,11 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
   const { home, mode } = env;
   const { plan } = config;
   const provider = createProvider(plan, provided);
-  const mask = maskOf([provided[plan.keyVar] ?? '']);
   const shellEnv = shellEnvOf(env.vars, plan);
   // Names whose VALUES are masked wherever they would reach the chat, though only the key is kept out of the shell.
   const secretEnvNames = [plan.keyVar, ...CREDENTIAL_VARIABLES];
+  // MCP output is masked by the SAME masker the strict tools use: the provider key, the session token and every credential-named variable.
+  const mask = createMasker({ shellEnv: env.vars, secretEnvNames }).apply;
   // Free mode builds its one bash tool from the SAME shell environment strict mode's tools get, and masks the same names.
   const freeDeps = { shellEnv, secretVars: secretEnvNames };
   const modeFor = (deps: ModeDeps): ModeDriver =>
