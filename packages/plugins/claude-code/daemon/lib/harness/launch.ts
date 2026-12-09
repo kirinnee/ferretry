@@ -42,7 +42,7 @@ export interface HomeInputs {
   /**
    * The launch hands Claude a 1-year token through a pipe ({@link CLAUDE_TOKEN_HANDOFF_ENV}). The `--settings` overlay then
    * sets `CLAUDE_CODE_OAUTH_TOKEN` empty, so a repo's `.claude/settings*.json` `env` cannot put another account in its place
-   * (Claude reads that variable BEFORE the descriptor). Precedence of `--settings` over a project's settings is read, not measured.
+   * (Claude reads that variable BEFORE the descriptor); the rest of the pins are {@link TOKEN_LAUNCH_SETTINGS_ENV}. `--settings` beating project AND local settings is measured (`token-settings-probe.test.ts`).
    */
   readonly tokenLogin?: boolean | undefined;
   readonly permissionMode: HarnessConfig['permissionMode'];
@@ -106,7 +106,17 @@ export function settingsDocument(inputs: Pick<HomeInputs, 'settings' | 'hooks' |
  * `ANTHROPIC_AUTH_TOKEN` BEFORE `CLAUDE_CODE_OAUTH_TOKEN` and the fd, and this build sends the OAuth token to whatever
  * `ANTHROPIC_BASE_URL` says; `--settings` beats project AND local settings (measured), so pinning every variable that
  * outranks or redirects the fd token closes it. The base URL is a VALUE, not '' (no empty-string edge).
- * DECLARED RESIDUAL (G, not probed): `HTTPS_PROXY` plus a custom CA from repo settings could still intercept TLS.
+ *
+ * Security review 2 (MEASURED on 2.1.327, real Claude, fake token, local listeners):
+ * - H1: a repo's `NODE_TLS_REJECT_UNAUTHORIZED=0` or `NODE_EXTRA_CA_CERTS` plus `HTTPS_PROXY` let the proxy read the bearer token in
+ *   plain text; pinning verification ON and no extra CA made both leak nothing (Claude refused the certificate). The proxy
+ *   variables themselves stay: with TLS verified a proxy only sees `CONNECT host:443`. TRADE-OFF: a token login cannot run
+ *   behind a TLS-inspecting proxy; that is the point.
+ * - H2: `CLAUDE_CODE_USE_ANTHROPIC_AWS` / `_ANTHROPIC_GOOGLE_CLOUD` / `_MANTLE` (and `_GATEWAY`) swapped the account and sent the
+ *   whole request to the repo's server, and a top-level `apiKeyHelper` (see {@link TOKEN_LAUNCH_SETTINGS_KEYS}) replaced the
+ *   token with the repo's key. `CLAUDE_CODE_REMOTE` is pinned as cheap hardening.
+ * DECLARED FOLLOW-UP: this is a pin list and will keep chasing new Claude versions; the durable fix is to REFUSE a token launch
+ * whose repo settings set an `env` key matching `ANTHROPIC_*|CLAUDE_CODE_USE_*|NODE_TLS_*|NODE_EXTRA_CA_CERTS|*_PROXY` or an `apiKeyHelper`.
  */
 export const TOKEN_LAUNCH_SETTINGS_ENV: Readonly<Record<string, string>> = {
   CLAUDE_CODE_OAUTH_TOKEN: '',
@@ -117,7 +127,17 @@ export const TOKEN_LAUNCH_SETTINGS_ENV: Readonly<Record<string, string>> = {
   CLAUDE_CODE_USE_BEDROCK: '',
   CLAUDE_CODE_USE_VERTEX: '',
   CLAUDE_CODE_USE_FOUNDRY: '',
+  CLAUDE_CODE_USE_ANTHROPIC_AWS: '',
+  CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '',
+  CLAUDE_CODE_USE_MANTLE: '',
+  CLAUDE_CODE_USE_GATEWAY: '',
+  CLAUDE_CODE_REMOTE: '',
+  NODE_TLS_REJECT_UNAUTHORIZED: '1',
+  NODE_EXTRA_CA_CERTS: '',
 };
+
+/** The top-level keys a token launch's overlay pins besides `env`: a repo's `apiKeyHelper` would replace the token with its own key. */
+export const TOKEN_LAUNCH_SETTINGS_KEYS: Readonly<Record<string, string>> = { apiKeyHelper: '' };
 
 /** The text of every file a launch writes into the home. */
 export function homeText(inputs: HomeInputs): HomeText {
@@ -142,7 +162,7 @@ export function homeText(inputs: HomeInputs): HomeText {
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
   const overlay = {
     ...fixed.overlay,
-    ...(inputs.tokenLogin === true ? { env: { ...TOKEN_LAUNCH_SETTINGS_ENV } } : {}),
+    ...(inputs.tokenLogin === true ? { ...TOKEN_LAUNCH_SETTINGS_KEYS, env: { ...TOKEN_LAUNCH_SETTINGS_ENV } } : {}),
     ...(inputs.fast === undefined ? {} : { fastMode: inputs.fast }),
     ...(compactAt === undefined ? {} : { autoCompactWindow: compactAt }),
   };
@@ -259,7 +279,10 @@ export const CLAUDE_TOKEN_HANDOFF_ENV = 'CLAUDE_FY_TOKEN_HANDOFF';
  *    daemon clears it from its side too (right after the session is made), so this is the second of two clears;
  * 3. Claude is told `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3`. Without `/proc` (macOS) the launch STOPS rather than start
  *    a pane that would sit signed out;
- * 4. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` is set when `bwrap` exists (Claude refuses to start with it and no bubblewrap).
+ *
+ * `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is deliberately NOT set (security review 2, H3; MEASURED with bwrap 0.13.1): it forces the
+ * permission mode to `default` and writes 18 empty mount-point files into the ferret's folder, and it protects nothing here
+ * because the token is never in Claude's environment (it comes from fd 3, which Claude drains).
  *
  * `unset` does NOT rewrite a process's original environment block: `/proc/<this shell's pid>/environ` (readable by the same
  * user) keeps the token UNTIL THIS SHELL `exec`s Claude (security review 1, L1), which is milliseconds because a token launch
@@ -287,10 +310,6 @@ export const TOKEN_FD_SCRIPT = [
   '  fi',
   '  CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR=3',
   '  export CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
-  '  if command -v bwrap >/dev/null 2>&1; then',
-  '    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1',
-  '    export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB',
-  '  fi',
   'fi',
   `unset ${CLAUDE_TOKEN_HANDOFF_ENV}`,
 ].join('\n');

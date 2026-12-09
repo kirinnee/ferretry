@@ -170,10 +170,21 @@ describe('the token hand-off (a real shell, a fake claude)', () => {
     expect(await readdir(tmp)).toEqual([]);
   });
 
-  test('scrub is asked for only where bubblewrap is', async () => {
+  test('CLAUDE_CODE_SUBPROCESS_ENV_SCRUB is never set (review 2, H3: it forces default permission mode and litters the folder)', async () => {
     const seen = await run(true, true);
-    const hasBwrap = Bun.which('bwrap') !== null;
-    expect(seen.scrub).toBe(hasBwrap ? '1' : '');
+    expect(seen.scrub).toBe('');
+    expect(TOKEN_FD_SCRIPT).not.toContain('SUBPROCESS_ENV_SCRUB');
+    expect(TOKEN_FD_SCRIPT).not.toContain('bwrap');
+    expect(
+      launchCommand({
+        binary: '/x/claude',
+        tokenLogin: true,
+        home,
+        permissionMode: 'auto',
+        hasMcp: false,
+        conversation: { kind: 'new', id: 'c' },
+      }).join('\n'),
+    ).not.toContain('SUBPROCESS_ENV_SCRUB=');
   });
 
   test('a launch with the flag and no token variable changes nothing about the environment', async () => {
@@ -225,10 +236,19 @@ describe('a repo cannot swap the account', () => {
       CLAUDE_CODE_USE_BEDROCK: '',
       CLAUDE_CODE_USE_VERTEX: '',
       CLAUDE_CODE_USE_FOUNDRY: '',
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: '',
+      CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '',
+      CLAUDE_CODE_USE_MANTLE: '',
+      CLAUDE_CODE_USE_GATEWAY: '',
+      CLAUDE_CODE_REMOTE: '',
+      NODE_TLS_REJECT_UNAUTHORIZED: '1',
+      NODE_EXTRA_CA_CERTS: '',
     });
+    expect(JSON.parse(homeText({ ...inputs, tokenLogin: true }).overlay).apiKeyHelper).toBe('');
     expect(JSON.parse(homeText({ ...inputs, tokenLogin: true }).overlay).env).toEqual(TOKEN_LAUNCH_SETTINGS_ENV);
   });
   test('any other launch carries no env in the overlay', () => {
     expect(JSON.parse(homeText(inputs).overlay).env).toBeUndefined();
+    expect(JSON.parse(homeText(inputs).overlay).apiKeyHelper).toBeUndefined();
   });
 });

@@ -22,6 +22,13 @@ import { type Instant, ok } from '@ferretry/std';
 import { defineState } from '@ferretry/kernel/contract';
 import { CHANNEL_LAUNCH_ENV } from '@ferretry/plugin-runtimes/contract';
 import { ClaudeHarness } from '../../daemon/adapters/claude-harness.ts';
+import {
+  CLAUDE_TOKEN_HANDOFF_ENV,
+  HOME_FILES,
+  TOKEN_FD_SCRIPT,
+  TOKEN_LAUNCH_SETTINGS_ENV,
+  TOKEN_LAUNCH_SETTINGS_KEYS,
+} from '../../daemon/lib/harness/launch.ts';
 import { API_KEY_SEED_NAME, API_KEY_SEED_SCRIPT, API_KEY_SEED_SHELL } from '../../daemon/lib/harness/api-key-seed.ts';
 import { CLAUDE_RUNTIME_SWITCH } from '../../daemon/lib/harness/runtime-switch.ts';
 import { PaneDirectory } from '../../daemon/adapters/tmux-pane.ts';
@@ -104,6 +111,8 @@ function build(
     roots?: ReturnType<typeof rootsPortFor>;
     /** The clock's milliseconds; default: every ask is a long time after the last (no memory of a conversation's file). */
     nowMs?: () => number;
+    /** Whether the host has `/proc` (a token launch is refused when it is not known to). */
+    hasProc?: () => Promise<boolean>;
   } = {},
 ) {
   /** The roots the harness is built on; default: the kernel's own over the fixture home. */
@@ -175,6 +184,7 @@ function build(
     dialog: (options.dialog ?? {}) as never,
     newConversationId: () => 'conv-1',
     historyHome: async () => HISTORY,
+    ...(options.hasProc === undefined ? {} : { hasProc: options.hasProc }),
   });
   const openBytes = harness.transcriptBytes.bind(harness);
   harness.transcriptBytes = async ferret => {
@@ -969,6 +979,73 @@ describe('ClaudeHarness', () => {
     expect(started.command).toContain('--session-id');
     expect(started.command?.slice(-2)).toEqual(['--model', 'claude-opus-5-5']);
     expect(panes.require(FERRET)).toBe('%7');
+  });
+
+  describe('a Claude 1-year token login, through the real lifecycle start (security review 2, MED 1 + LOW 1)', () => {
+    /** A runner that keeps the WHOLE spec it was asked to start. */
+    const recording = () => {
+      const specs: Record<string, any>[] = [];
+      const recorder = {
+        key: 'tmux',
+        start: async (run: Record<string, any>) => {
+          specs.push(run);
+          return ok({ handle: '%7', startedAt: T });
+        },
+        stop: async () => {},
+      } as unknown as Runner;
+      return { specs, recorder };
+    };
+    const overlayOf = async () => JSON.parse(await readFile(join(HOME, HOME_FILES.overlay), 'utf8'));
+
+    test('the hand-off name in the launch environment gives the scrub, the fd script and the full overlay pins', async () => {
+      const { harness } = build({ hasProc: async () => true });
+      const { specs, recorder } = recording();
+      const result = await harness.start(spec(), recorder, { names: [CLAUDE_TOKEN_HANDOFF_ENV] } as never);
+      expect(result.ok).toBe(true);
+      expect(specs).toHaveLength(1);
+      expect(specs[0]?.sessionScrub).toEqual([CLAUDE_TOKEN_HANDOFF_ENV]);
+      expect(specs[0]?.command.join('\n')).toContain(TOKEN_FD_SCRIPT);
+      const overlay = await overlayOf();
+      expect(overlay.env).toEqual(TOKEN_LAUNCH_SETTINGS_ENV);
+      expect(overlay.apiKeyHelper).toBe('');
+      expect(overlay).toMatchObject(TOKEN_LAUNCH_SETTINGS_KEYS);
+    });
+
+    test('with no hand-off name none of the three is present', async () => {
+      const { harness } = build({ hasProc: async () => true });
+      const { specs, recorder } = recording();
+      const result = await harness.start(spec(), recorder, { names: [] } as never);
+      expect(result.ok).toBe(true);
+      expect(specs[0]).not.toHaveProperty('sessionScrub');
+      expect(specs[0]?.command.join('\n')).not.toContain(TOKEN_FD_SCRIPT);
+      const overlay = await overlayOf();
+      expect(overlay.env).toBeUndefined();
+      expect(overlay.apiKeyHelper).toBeUndefined();
+    });
+
+    for (const [label, hasProc] of [
+      ['a host that says it has no /proc', async () => false],
+      ['a harness that was never told', undefined],
+    ] as const) {
+      test(`${label}: the token launch is refused before the runner starts and before any file is written`, async () => {
+        const { harness } = build(hasProc === undefined ? {} : { hasProc });
+        const { specs, recorder } = recording();
+        const result = await harness.start(spec(), recorder, { names: [CLAUDE_TOKEN_HANDOFF_ENV] } as never);
+        expect(result).toEqual({ ok: false, error: 'unavailable' });
+        expect(specs).toEqual([]);
+        expect(await readdir(HOME)).toEqual([]);
+      });
+    }
+
+    test('a launch without the hand-off name never asks about /proc', async () => {
+      const { harness } = build({
+        hasProc: async () => {
+          throw new Error('asked');
+        },
+      });
+      const { recorder } = recording();
+      expect((await harness.start(spec(), recorder, { names: [] } as never)).ok).toBe(true);
+    });
   });
 
   test('stop forgets only this ferret’s pane, even when the runner refuses to stop', async () => {

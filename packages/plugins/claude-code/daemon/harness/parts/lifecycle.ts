@@ -54,6 +54,8 @@ export const lifecyclePart = (
     const inputs = await launchInputs(core, spec.runtime);
     // Whether the login hands Claude a 1-year token (its name is in the launch environment; the value never is here).
     const tokenLogin = env.names.includes(CLAUDE_TOKEN_HANDOFF_ENV);
+    // Without /proc the pane would stop at its own check after the token reached it: refuse here, before anything is started.
+    if (tokenLogin && !((await core.deps.hasProc?.()) ?? false)) return err('unavailable');
     await prepareHomeFrom(core, spec, { ...inputs, tokenLogin }, found.version);
     const channels = channelsOn(inputs.channels, spec.parts);
     const command = launchCommand({
