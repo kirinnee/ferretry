@@ -15,6 +15,7 @@ import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { z } from 'zod';
 import { HarnessViewSchema } from '../../../contract/index.ts';
+import { BUILTIN_ROW } from '../agents/agents-model.ts';
 import { poolFilesOf } from './pool-files.ts';
 import { type FlowOf, SignInPage } from './sign-in-page.tsx';
 
@@ -41,6 +42,14 @@ export function createSignInPanel(client: PluginClient) {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
       (row, way, onAct) => {
+        // The built-in agent takes keys only. Logins' keys-only chooser is locked to Claude Code and Codex and its unlocked chooser also
+        // offers a subscription sign-in, so until Logins can lock to this tool the page points at Settings instead of mounting either.
+        if (row.key === BUILTIN_ROW)
+          return (
+            <p className="m-0 text-cell text-muted" data-sign-in-builtin-keys="">
+              Add an API key or an endpoint in Settings › Logins, then come back: this row turns Ready by itself.
+            </p>
+          );
         const opens = OPENS[row.key];
         if (daemon === undefined || opens === undefined) return null;
         return way === 'sign-in' ? (

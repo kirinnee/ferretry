@@ -99,6 +99,7 @@ async function world() {
     join(dir, 'fy.ts'),
     `import { appendFileSync } from 'node:fs';
 process.on('SIGTERM', () => { appendFileSync(${JSON.stringify(events)}, 'attachment detached ' + Date.now() + '\\n'); process.exit(75); });
+appendFileSync(${JSON.stringify(events)}, 'attachment ready\\n');
 setInterval(() => undefined, 1000);
 `,
   );
@@ -134,6 +135,11 @@ setInterval(() => undefined, 1000);
       (await rows()).find(row => row.argv.startsWith('bun ') && row.argv.endsWith('fy.ts job attach abc123abc123'))
         ?.pid,
     'the attachment process',
+  );
+  // The argv shows before bun has run the script: signal only once the SIGTERM handler is registered (a loaded box).
+  await until(
+    async () => ((await readFile(events, 'utf8').catch(() => '')).includes('attachment ready') ? true : undefined),
+    'the attachment to be ready',
   );
   await until(
     async () => ((await rows()).some(row => row.argv.includes('sleep 300')) ? true : undefined),

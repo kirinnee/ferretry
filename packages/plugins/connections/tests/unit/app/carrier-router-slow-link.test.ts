@@ -209,3 +209,72 @@ describe('a round trip measured on another link is a guess too: profile B after 
     r.fx.layer.close();
   });
 });
+
+describe('a session that had to handshake slowly tells the machine, so the next session is not given the 4 s floor', () => {
+  /** A clock the test moves by hand: the router reads it as both clocks. */
+  const handClock = () => {
+    let at = 0;
+    return {
+      now: () => at,
+      set: (ms: number): void => {
+        at = ms;
+      },
+    };
+  };
+
+  test('5 ms remembered, accepted 6 s after its dial: the machine now remembers 6 s, so the next direct dial gets 15 s', async () => {
+    const clock = handClock();
+    let release = (): void => undefined;
+    let machineRtt: MachineRttLog | undefined;
+    const r = await rig(
+      { [DIRECT_HOST]: { kind: 'carries', carrier: 'direct' } },
+      DIRECT_ONLY,
+      'auto',
+      null,
+      network => url => {
+        const gated = slow(network.openSocket(url));
+        release = gated.release;
+        return gated.socket;
+      },
+      fx => {
+        machineRtt = new MachineRttLog(null);
+        machineRtt.record(fx.daemonId, 5);
+        // The hand timers fire nothing by themselves, so the 4 s floor never closes this leg: only the handshake is measured.
+        return { machineRtt, now: clock.now, monotonic: clock.now };
+      },
+    );
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+
+    const pending = outcome(transport.request(request));
+    await pause();
+    clock.set(6_000);
+    release();
+
+    expect(await pending).toBe(200);
+    expect(machineRtt?.last(r.fx.daemonId)).toBe(6_000);
+    r.fx.layer.close();
+  });
+
+  test('a handshake quicker than the remembered round trip leaves it alone: only a pong lowers it', async () => {
+    const clock = handClock();
+    let machineRtt: MachineRttLog | undefined;
+    const r = await rig(
+      { [DIRECT_HOST]: { kind: 'carries', carrier: 'direct' } },
+      DIRECT_ONLY,
+      'auto',
+      null,
+      undefined,
+      fx => {
+        machineRtt = new MachineRttLog(null);
+        machineRtt.record(fx.daemonId, 2_000);
+        return { machineRtt, now: clock.now, monotonic: clock.now };
+      },
+    );
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+    expect(await outcome(transport.request(request))).toBe(200);
+    expect(machineRtt?.last(r.fx.daemonId)).toBe(2_000);
+    r.fx.layer.close();
+  });
+});
