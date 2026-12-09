@@ -63,7 +63,7 @@ async function host(
   ctx = context(),
 ): Promise<Host> {
   const h = new Host(
-    Object.entries(connections).map(([name, connection]) => ({ name, connection })),
+    Object.entries(connections).map(([name, connection]) => ({ name, connection, digest: `digest-of-${name}` })),
     ctx,
     { limits: limitsOf(undefined), showApps: true },
     store(servers),
@@ -184,5 +184,24 @@ describe('Host callFromApp', () => {
       context(text => text.replace('abc', '[m]')),
     );
     should(await ask(h, call('refresh'))).eql({ ok: false, message: 'boom token=[m]' });
+  });
+});
+
+describe('Host app capture', () => {
+  const PAGE = '<!doctype html><p>app</p>';
+  const served = (): Fake => {
+    const s = fake([tool('show', { ui: { resourceUri: 'ui://s/show' } })]);
+    s.readResource = async () => ({
+      contents: [{ uri: 'ui://s/show', mimeType: 'text/html;profile=mcp-app', text: PAGE }],
+    });
+    return s;
+  };
+
+  it("puts the digest of the serving server's config on the AppRef, and on no other field", async () => {
+    const h = await host({ s: served(), t: served() });
+    const shown = await h.tools.call('s__show', {}, NEVER);
+    should(shown.ok && shown.app?.serverDigest).equal('digest-of-s');
+    const other = await h.tools.call('t__show', {}, NEVER);
+    should(other.ok && other.app?.serverDigest).equal('digest-of-t');
   });
 });
