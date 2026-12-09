@@ -60,6 +60,8 @@ export function stateOpener(
       files,
       fs,
       clock,
+      onSlowJsonRead: event =>
+        log.warn('a json state document was slow to read and parse', { plugin: manifest.id, ...event }),
       ...(pin === undefined ? {} : { pin }),
     });
     return {
