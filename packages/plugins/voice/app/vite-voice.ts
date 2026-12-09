@@ -24,7 +24,7 @@ const WASM_BYTES = /\.wasm\?bytes$/u;
  * loader makes its instance synchronously from bytes it is given, and the worker may spell no request of its own, so the bytes ride
  * in the worker's script (hashed into the signed release with it) instead of being fetched.
  */
-export const wasmBytes = {
+const wasmBytes = {
   name: 'fy-wasm-bytes',
   enforce: 'pre' as const,
   async load(id: string): Promise<string | undefined> {

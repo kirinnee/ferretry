@@ -6,8 +6,9 @@ import type { StreamCodec } from './opus.ts';
  * THE UPLINK'S SOUND (V-2): units wait here, in arrival order, for the voice host to decode their Opus packets (one call takes
  * everything that has waited). A unit counts as received, and its control (mute, unmute) takes effect, only when its sound is in
  * the buffer, so what the machine says it has looked at (`scanned`) never runs ahead of the audio. An `end` unit waits its turn in
- * the same line: the stream ends only after every unit sent before it has been decoded and counted, so an End never overtakes the
- * audio queued ahead of it.
+ * the same line: while the socket stays open, the stream ends only after every unit sent before it has been decoded and counted. The
+ * phone's End closes the socket right after the `end` unit, and a close finishes the stream at once (a decode still pending is
+ * dropped), so the phone's drain before a switch or hand-off, not this order, is what keeps the person's words.
  */
 export class Uplink {
   /** Whether the device is muted: its units are silence by contract and never reach the buffer. */

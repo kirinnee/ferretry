@@ -34,9 +34,10 @@ export async function createPacketEncoder(
   const wanted = CLASS_UNIT_SIZES[linkClass].upOpusBytes;
   const api = environment.webCodecs;
   if (api !== undefined) {
-    const tried: { candidate?: PacketEncoder } = {}; // a closure fills it, so the compiler cannot narrow it away
+    const tried: { candidate?: PacketEncoder; lost?: true } = {}; // a closure fills it, so the compiler cannot narrow it away
     const prove = async (): Promise<PacketEncoder | undefined> => {
       if (!(await api.isEncoderSupported(encoderConfig(linkClass)))) return undefined;
+      if (tried.lost) return undefined; // the deadline passed while the support check was out: make nothing that no one will close
       const candidate = openWebCodecsEncoder(api, linkClass);
       tried.candidate = candidate;
       for (const frame of probeFrames()) if ((await candidate.encode(frame)).length !== wanted) throw new Error('size');
@@ -48,6 +49,7 @@ export async function createPacketEncoder(
     } catch {
       // This browser's WebCodecs will not do, or was too slow to say: the worker is the way.
     }
+    tried.lost = true;
     tried.candidate?.close();
   }
   const wasm = await environment.openWasm(linkClass);

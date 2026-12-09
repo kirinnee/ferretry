@@ -197,6 +197,46 @@ describe('a class switch drains the stream before it closes it', () => {
   });
 });
 
+describe('a class switch and the hand-off to the phone at once', () => {
+  test('RED→GREEN (before: the switch drained first and reopened the stream only to leave): the hand-off cancels a pending switch', async () => {
+    const r = rig();
+    await begin(r);
+    r.linkReads('a');
+    await pass(BOUNDARY_MS * 2); // the switch is decided: it owes the 50 units sent so far
+    await r.sendUnits(20);
+    r.linkReads('phone'); // the stale switcher now says phone: the hand-off owes 70
+    await pass(BOUNDARY_MS * 2);
+    await r.frame({ scanned: SENT }); // the old switch's debt is paid, the hand-off's is not
+    await pass(BOUNDARY_MS * 3);
+    expect(r.closes).toEqual([]);
+    expect(r.starts).toHaveLength(1);
+    await r.frame({ scanned: SENT + 20 });
+    await until(() => r.closes.length === 1, 'the hand-off to leave the stream');
+    expect(r.starts).toHaveLength(1);
+    expect(r.store.get('ferret-1').engine).toBe('phone');
+  });
+});
+
+describe('a reopened stream starts with nothing the old one said', () => {
+  test("RED→GREEN (before: the old stream's scanned count stood in for the new one): a hand-off after a switch waits for the NEW stream to look at its units", async () => {
+    const r = rig();
+    await begin(r);
+    r.linkReads('a');
+    await r.frame({ scanned: SENT });
+    await until(() => r.closes.length === 1, 'the switch to close the old stream');
+    await wait(BOUNDARY_MS);
+    await r.open();
+    await wait(BOUNDARY_MS);
+    await r.sendUnits(5); // the new stream has sent five units and been told nothing yet
+    r.linkReads('phone');
+    await pass(BOUNDARY_MS * 4);
+    expect(r.closes).toEqual([1000]); // still only the old one: the new stream has not looked at its five
+    await r.frame({ scanned: 5 });
+    await until(() => r.closes.length === 2, 'the new stream to be left once it has looked at its units');
+    expect(r.store.get('ferret-1').engine).toBe('phone');
+  });
+});
+
 describe('a loop that went to the phone because of the link', () => {
   test('asks on the same timer whether to come back, and stays on the phone while the link has not been better for a minute', async () => {
     const r = rig();

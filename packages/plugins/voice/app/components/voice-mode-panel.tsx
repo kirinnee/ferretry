@@ -369,6 +369,7 @@ function VoiceModeSession({
   }, [streamClass, switchEpoch, classSwitch]);
   const switchDrained =
     pendingClass !== null &&
+    !wantsPhone &&
     (pendingClass.owed === 0 || (scanned !== undefined && scanned >= pendingClass.owed)) &&
     !machineVoice &&
     !inFlight;
@@ -377,6 +378,10 @@ function VoiceModeSession({
     setStreamClass(pendingClass.to);
     setPendingClass(null);
   }, [pendingClass, switchDrained]);
+  // The hand-off to the phone wins: a switch still pending is dropped, so the stream is never reopened in the new class only to leave.
+  useEffect(() => {
+    if (wantsPhone) setPendingClass(null);
+  }, [wantsPhone]);
   const waitingToSwitch = pendingClass !== null;
   useEffect(() => {
     if (!waitingToSwitch) return undefined;
@@ -429,6 +434,9 @@ function VoiceModeSession({
     if (speaker !== undefined) reader.attach(speaker);
     const backlog = backlogWatch();
     classNow.current = { inFlight: false, backlogged: false };
+    // A new stream has been told nothing yet: the old one's counts must not stand in for it.
+    setScanned(undefined);
+    setInFlight(false);
     const opened = openVoiceStream(
       client,
       {

@@ -29,9 +29,10 @@ export async function createPacketDecoder(
 ): Promise<PacketDecoder> {
   const api = environment.webCodecs;
   if (api !== undefined) {
-    const tried: { candidate?: PacketDecoder } = {}; // a closure fills it, so the compiler cannot narrow it away
+    const tried: { candidate?: PacketDecoder; lost?: true } = {}; // a closure fills it, so the compiler cannot narrow it away
     const prove = async (): Promise<PacketDecoder | undefined> => {
       if (!(await api.isDecoderSupported(decoderConfig()))) return undefined;
+      if (tried.lost) return undefined; // the deadline passed while the support check was out: make nothing that no one will close
       const candidate = openWebCodecsDecoder(api);
       tried.candidate = candidate;
       await candidate.decode(PROBE_PACKET); // refuses anything but 640 samples
@@ -43,6 +44,7 @@ export async function createPacketDecoder(
     } catch {
       // This browser's WebCodecs will not do, or was too slow to say: the worker is the way.
     }
+    tried.lost = true;
     tried.candidate?.close();
   }
   // A decoder reads any packet whatever its bitrate: the class only sets what the worker's ENCODER would do, which this never uses.

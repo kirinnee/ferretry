@@ -357,7 +357,8 @@ export class VoiceStream implements SocketHandler {
     this.lastUnitAt = now;
     const unit = decodeUplinkUnit(start.class, bytes);
     if (unit.echo !== undefined) this.nonces.echo(unit.echo);
-    // An `end` waits in the uplink behind the audio sent before it (see {@link Uplink}); it ends the stream when its turn comes.
+    // An `end` waits in the uplink behind the audio sent before it (see {@link Uplink}); it ends the stream when its turn comes,
+    // unless the peer's close (which the phone sends right after it) finishes the stream first.
     if (unit.control !== 'end' && unit.packet.length === 0)
       throw new StreamProtocolError('an uplink unit holds no sound');
     this.uplink.push(unit);
