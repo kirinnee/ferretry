@@ -326,7 +326,8 @@ describe('O5c: the one re-read', () => {
         `${server?.url.origin ?? ''}/?facts=checking&style=studio&palette=studio&mode=light&motion=reduced`,
       );
       await tab.waitForSelector('[data-choice="claude-code"]');
-      expect((await read(tab)).rows.every(row => row.text.includes('Checking…'))).toBe(true);
+      // The built-in row has nothing to check: it says "Nothing to install" from the first paint.
+      expect((await read(tab)).rows.every(row => row.id === 'ferretry' || row.text.includes('Checking…'))).toBe(true);
     } finally {
       await context.close();
     }
