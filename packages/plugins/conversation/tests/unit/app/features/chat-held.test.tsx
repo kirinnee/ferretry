@@ -57,6 +57,11 @@ const machine = (state: { failure?: () => Error; log: string }, held: HeldStore)
       [ROUTES.view]: answer(ferretId => ferretSummary(ferretId)),
       [ROUTES.question]: answer(() => ({ question: null })),
       'GET /v1/ferrets/:ferretId/prompt': answer(() => ({ turnState: 'your-turn' })),
+      // The forward read a return starts with (`?from=<end>&file=<token>`, the held tail's own end): this machine's
+      // transcript is another file than the held one, so the daemon says so (409) and the whole tail is read.
+      [ROUTES.log]: answer(() => {
+        throw new DaemonCallError(409, 'log_cursor_stale', 'The transcript is another file.');
+      }),
     },
     {
       daemon: 'alpha',

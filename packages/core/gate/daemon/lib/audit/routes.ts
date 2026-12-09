@@ -263,6 +263,15 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     responseNames: 'variable',
     detail: { action: 'mcp-token' },
   },
+  // A running ferret's renewed ChatGPT access token (docs/chatgpt-sign-in.md): the ferret and the variable's NAME, never the token.
+  {
+    method: 'POST',
+    path: '/v1/ferrets/:ferretId/chatgpt/token',
+    event: 'secrets.used',
+    subject: 'ferretId',
+    responseNames: 'variable',
+    detail: { action: 'chatgpt-token' },
+  },
   {
     method: 'POST',
     path: '/v1/secrets',

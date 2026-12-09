@@ -530,6 +530,22 @@ describe('a real apply through the composed daemon', () => {
     });
   });
 
+  it('K4-1 refuses a native runtime name with a space or a capital in one sentence naming the rule, never a 500, and nothing is written', async () => {
+    const { host, world } = await compose();
+
+    const staged = await host.request('POST', '/v1/runtimes/proposals', {
+      body: put('Ferretry strict', { harness: 'ferretry-strict' }),
+    });
+
+    expect(staged.status).toBe(409);
+    expect(staged.json()).toMatchObject({
+      code: 'runtime_refused',
+      error: 'Use only letters, digits and dashes. Use Ferretry-strict?',
+    });
+    expect(JSON.stringify((await host.request('GET', '/v1/runtimes')).json())).not.toContain('Ferretry strict');
+    expect(await readdir(world.fleet)).not.toContain('manifest.json');
+  });
+
   it('C2 refuses a change in a sentence while a part of the model stands in, BEFORE any file is written: the runtime file is absent and the next apply does not publish it', async () => {
     const { host, world } = await compose({
       config: { ...CONFIG, profiles: { default: { contents: ['modelSets/heavy', 'mcp/github'] } } },

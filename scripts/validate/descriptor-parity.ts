@@ -297,6 +297,12 @@ export function movedPairs(
     const held = claims.get(`${now.table}	${now.key}`) ?? [];
     if (!held.includes(was.key)) claims.set(`${now.table}	${now.key}`, [...held, was.key]);
   };
+  // The 5.0 routes by table and shape, built once: a removed route looks its shape up instead of re-shaping every route.
+  const byShape = new Map<string, DescriptorRow[]>();
+  for (const r of next) {
+    const at = `${r.table}\0${shape(r.key)}`;
+    byShape.set(at, [...(byShape.get(at) ?? []), r]);
+  }
   for (const was of today) {
     const record = changes.get(`${was.table}	${was.key}`);
     if (was.table === 'tool' || record?.change !== 'removed') continue;
@@ -316,11 +322,8 @@ export function movedPairs(
       continue;
     }
     const wanted = shape(was.key);
-    const found = next.filter(
-      r =>
-        r.table === was.table &&
-        shape(r.key) === wanted &&
-        ['added', 'moved-changed'].includes(changes.get(`${r.table}	${r.key}`)?.change ?? ''),
+    const found = (byShape.get(`${was.table}\0${wanted}`) ?? []).filter(r =>
+      ['added', 'moved-changed'].includes(changes.get(`${r.table}	${r.key}`)?.change ?? ''),
     );
     if (found.length !== 1) continue;
     claim(was, found[0] as DescriptorRow);
