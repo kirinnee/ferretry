@@ -1,6 +1,7 @@
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import {
   LaunchRefusal,
+  whichHarness,
   installedPinnedProgram,
   installPinnedProgram,
   type Harness,
@@ -60,9 +61,9 @@ export function antigravityHarness(
     const pinned = await installedPinnedProgram(kernel, ANTIGRAVITY_PROGRAM);
     const managed = pinned === undefined ? undefined : await versionOf(pinned);
     if (managed?.version === ANTIGRAVITY_VERSION) return { ...managed, source: 'pinned' };
-    const found = await kernel.spawn.run('which', ['agy'], { sealed: true, timeout: seconds(5) });
-    if (found.exitCode !== 0 || !found.stdout.trim().startsWith('/')) return undefined;
-    const onPath = await versionOf(found.stdout.trim());
+    const found = await whichHarness(kernel, 'agy');
+    if (found === undefined || !found.startsWith('/')) return undefined;
+    const onPath = await versionOf(found);
     return onPath === undefined ? undefined : { ...onPath, source: 'path' };
   };
   let discovered: Awaited<ReturnType<typeof probe>>;
