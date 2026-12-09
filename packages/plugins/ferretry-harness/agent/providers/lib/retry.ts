@@ -1,8 +1,8 @@
 // Ported from microsoft/FreeHand@ca0f28cb7691ce4b66a9777f1a4c14bb0c9e1d72:src/freehand/runtime/providers.py (_retry_after, StreamFailure.retry_after) — MIT, Copyright (c) Microsoft Corporation. Changes: backoff schedule is new; Retry-After-ms and HTTP-date parsing kept.
 
-export const RETRY_AFTER_CAP_MS = 120_000;
-export const BACKOFF_BASE_MS = 1_000;
-export const BACKOFF_CAP_MS = 30_000;
+const RETRY_AFTER_CAP_MS = 120_000;
+const BACKOFF_BASE_MS = 1_000;
+const BACKOFF_CAP_MS = 30_000;
 
 export interface HeaderReader {
   get(name: string): string | null;

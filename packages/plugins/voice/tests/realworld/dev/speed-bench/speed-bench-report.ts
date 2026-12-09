@@ -1,5 +1,5 @@
 /**
- * THE SHAPE OF A SPEED BENCHMARK RESULT, and the arithmetic behind it (docs/voice.md › Speed).
+ * THE SHAPE OF A SPEED BENCHMARK RESULT, and the arithmetic behind it (docs/voice/dictation.md › Speed).
  *
  * The benchmark itself runs in a browser (`speed-bench/`, `harness/stt-speed-bench.ts`) because it needs a
  * real worker, a real WebAssembly runtime and a real clock. What it PRODUCES is plain data, defined here so

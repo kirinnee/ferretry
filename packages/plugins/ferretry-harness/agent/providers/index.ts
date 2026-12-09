@@ -4,10 +4,16 @@ import { buildChat, createChatDecoder } from './lib/chat.ts';
 import { errorEvent, toProviderError } from './lib/errors.ts';
 import { targetOf } from './lib/quirks.ts';
 import { buildResponses, createResponsesDecoder } from './lib/responses.ts';
-import { ProviderError, type ModelEvent, type ModelRequest, type ProviderAdapter, type ProviderPlan } from './types.ts';
+import {
+  ProviderError,
+  type ModelEvent,
+  type ModelRequest,
+  type ProviderAdapter,
+  type ProviderHooks,
+  type ProviderPlan,
+} from '../../contract/index.ts';
 
 export type { HttpDeps } from './adapters/http.ts';
-export * from './types.ts';
 
 const DEFAULT_BASE = {
   'anthropic-messages': 'https://api.anthropic.com',
@@ -20,14 +26,6 @@ const DEFAULT_BASE = {
  * Vault put the values there for this child only), and speaks the plan's wire over `fetch` + SSE. No SDK.
  * A call that cannot start (no key, no model, no base URL) throws ONE `config` ProviderError naming the variable, never a value.
  */
-export interface ProviderHooks {
-  /**
-   * Asked for a fresh key after a 401 (an expiring token). Called at most once per `stream()`; the answer replaces the key in
-   * memory for the retry of THIS request only and is never logged or stored here. `undefined` means there is no new key.
-   */
-  readonly renewKey?: () => Promise<string | undefined>;
-}
-
 export function createProvider(
   plan: ProviderPlan,
   env: Readonly<Record<string, string>>,
@@ -61,7 +59,13 @@ export function createProvider(
           return;
         } catch (e) {
           // A 401 before any reply: ask for a fresh key once and send the same request again with it.
-          if (!(e instanceof ProviderError) || e.status !== 401 || yielded || renewed || hooks.renewKey === undefined)
+          if (
+            !(e instanceof ProviderError) ||
+            e.options.status !== 401 ||
+            yielded ||
+            renewed ||
+            hooks.renewKey === undefined
+          )
             throw e;
           const fresh = await hooks.renewKey().catch(() => undefined);
           if (fresh === undefined || fresh === '' || fresh === key) throw e;

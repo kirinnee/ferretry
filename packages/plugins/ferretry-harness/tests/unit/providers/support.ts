@@ -1,5 +1,5 @@
 import type { HttpDeps } from '../../../agent/providers/adapters/http.ts';
-import { ProviderError, type ErrorKind, type ModelEvent, type ModelRequest } from '../../../agent/providers/types.ts';
+import { ProviderError, type ErrorKind, type ModelEvent, type ModelRequest } from '../../../contract/index.ts';
 
 /** What a failed call looked like to the consumer, as data: the events that arrived, then the ProviderError that ended it. */
 export type Seen =
@@ -23,8 +23,8 @@ export async function collect(events: AsyncIterable<ModelEvent>): Promise<Seen[]
       type: 'error',
       kind: e.kind,
       message: e.sentence,
-      ...(e.status === undefined ? {} : { status: e.status }),
-      retryable: e.retryable,
+      ...(e.options.status === undefined ? {} : { status: e.options.status }),
+      retryable: e.options.retryable ?? false,
     });
   }
   return out;
@@ -57,7 +57,7 @@ export function sseResponse(text: string, init: ResponseInit = {}, size = 7): Re
   return new Response(streamOf(text, size), { status: 200, headers: { 'content-type': 'text/event-stream' }, ...init });
 }
 
-export interface Sent {
+interface Sent {
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: Record<string, unknown>;

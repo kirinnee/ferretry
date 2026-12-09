@@ -15,6 +15,7 @@ import {
   must,
   noteClientDaemon,
   type PlacedPanel,
+  RouterProvider,
   WithSlotPanels,
 } from '@ferretry/app/testing';
 import type { StepHost } from '@ferretry/kernel/contract';
@@ -125,6 +126,8 @@ function RepickPage({ step }: { readonly step: StepHost }): ReactNode {
 }
 /** Whether the machine already has a project: project setup then passes itself over, as the real page does. */
 const machineHasProject = { value: false };
+/** The first ferret page started a ferret: it leaves where its conversation is (`firstFerretId`), as the real one does. */
+const startedFerret = { value: false };
 /** A page that is shown and leaves nothing decided (Lessons with neither card picked): it says it is unfinished, like the real ones. */
 function UnfinishedPage({ step }: { readonly step: StepHost }): ReactNode {
   useEffect(() => {
@@ -143,7 +146,11 @@ function ProjectSetupPage({ step }: { readonly step: StepHost }): ReactNode {
     if (machineHasProject.value && step.segment.madeIds === undefined) return step.notNeeded();
     step.ready();
     step.commit(async () =>
-      step.remember({ openLabel: 'Open Atlas', openHref: '/d/fy_daemon_a/projects/p1', madeIds: 'p1' }),
+      step.remember(
+        startedFerret.value
+          ? { openLabel: 'Open your ferret', openHref: '/d/fy_daemon_a/ferrets/f1/chat', firstFerretId: 'f1' }
+          : { openLabel: 'Open Atlas', openHref: '/d/fy_daemon_a/projects/p1', madeIds: 'p1' },
+      ),
     );
   }, [step]);
   return <p>folders</p>;
@@ -272,7 +279,14 @@ function ScanReaderPage({ step }: { readonly step: StepHost }): ReactNode {
   return <p>another scan reader</p>;
 }
 
+/** A page that says which tools were ticked on "Which AI tools" (`StepHost.picked`), as the Your setup page reads it. */
+function PickedPage({ step }: { readonly step: StepHost }): ReactNode {
+  useEffect(() => step.ready(), [step]);
+  return <p data-picked="">{step.picked === undefined ? 'unanswered' : step.picked.join(',')}</p>;
+}
+
 const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
+  'fake-pack.picked': step => <PickedPage step={step} />,
   'fake-pack.pick': step => <PickPage step={step} />,
   'fake-pack.alpha': step => <KindLikePage step={step} name="Alpha" />,
   'fake-pack.beta': step => <KindLikePage step={step} name="Beta" />,
@@ -299,7 +313,7 @@ const PAGES: Readonly<Record<string, (step: StepHost) => ReactNode>> = {
   'lessons.lessons': step => <UnfinishedPage step={step} />,
   'fake-pack.legacy': () => <p>an old page that never calls ready</p>,
   'fake-pack.forgot': step => <ReadyPage step={step} />,
-  'projects.folders': step => <ProjectSetupPage step={step} />,
+  'projects.first-ferret': step => <ProjectSetupPage step={step} />,
   'projects.github': step => <ReadyPage step={step} />,
   'onboarding.permissions': step => (
     <DefaultWritePage step={step} subject="onboarding.permissions" value="autonomous" />
@@ -676,6 +690,10 @@ describe('the setup flow', () => {
     );
     expect(view.container.querySelector('[data-onboarding-later-link="fake-pack"]')?.getAttribute('href')).toBe(
       '/d/fy_daemon_a/settings/fake-pack',
+    );
+    // Past conversations are never asked about: one quiet line says where they stay.
+    expect(view.container.querySelector('[data-flow-end-conversations]')?.textContent).toBe(
+      'Past conversations stay where they are and show in History.',
     );
   });
 
@@ -1711,6 +1729,42 @@ describe("a pick leads through each tool's sign-in, import and runtime (O9-6)", 
   });
 });
 
+describe('StepHost.picked: the tools ticked on "Which AI tools"', () => {
+  const pickerThenPicked = (): Machine => ({
+    id: A,
+    name: 'Studio',
+    harnesses: [
+      { key: 'claude-code', label: 'Claude Code', install: { found: true, version: '2.1.0' } },
+      { key: 'codex', label: 'Codex', install: { found: true, version: '0.71.0' } },
+    ],
+    steps: [
+      ['onboarding', 'agents', 2],
+      ['fake-pack', 'picked', 20],
+    ].map(([plugin, id, order]) => ({
+      plugin: String(plugin),
+      id: String(id),
+      title: String(id),
+      order: Number(order),
+      side: 'daemon' as const,
+      group: String(plugin),
+      stepHost: true,
+      state: 'pending' as const,
+    })),
+  });
+
+  it('a later page reads the harnesses that were left ticked, and not the one that was unticked', async () => {
+    const run = setup({ machines: [pickerThenPicked()], scan: 'finds' });
+    view = await mount(run.tree);
+    await settle();
+    expect(pageKey()).toBe('onboarding.agents');
+    await interact(() => view?.container.querySelector<HTMLInputElement>('[data-choice="codex"] input')?.click());
+    await next();
+    await settle();
+    expect(pageKey()).toBe('fake-pack.picked');
+    expect(view.container.querySelector('[data-picked]')?.textContent).toBe('claude-code');
+  });
+});
+
 describe('the AI picker reads only the scan the flow started (O8-15 B2)', () => {
   /** The picker first, then a page that is another reader of the machine's scan (the Settings import is one). */
   const pickerThenReader = (): Machine => ({
@@ -1777,8 +1831,8 @@ describe('the AI picker reads only the scan the flow started (O8-15 B2)', () => 
 describe('the flow ends in project setup (C59 O8-13)', () => {
   const folders = {
     plugin: 'projects',
-    id: 'folders',
-    title: 'Add your projects',
+    id: 'first-ferret',
+    title: 'Your first ferret',
     order: 90,
     side: 'client' as const,
     group: 'Projects',
@@ -1800,7 +1854,7 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
     expect(pageKey()).toBe('onboarding.appearance');
     await next();
     await settle();
-    expect(pageKey()).toBe('projects.folders');
+    expect(pageKey()).toBe('projects.first-ferret');
     expect(progressText()).toStartWith('Step 2 of 2 · Projects');
     expect(buttonText('Skip for now')).toBeDefined();
     expect(buttonText('Later')).toBeUndefined();
@@ -1809,11 +1863,43 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
   it('finishing it ends on the project: the way on is "Open <project>", not the machine', async () => {
     view = await mount(setup({ machines: [atlas()], storage: ledgerWithAppearance() }).tree);
     await settle();
-    expect(pageKey()).toBe('projects.folders');
+    expect(pageKey()).toBe('projects.first-ferret');
     await next();
     await settle();
     expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
     expect(view.container.querySelector('[data-step-next]')?.textContent).toBe('Open Atlas');
+  });
+
+  it('a started first ferret opens its conversation once the defaults are settled, with no end page in between (O7)', async () => {
+    startedFerret.value = true;
+    try {
+      view = await mount(
+        <RouterProvider>{setup({ machines: [atlas()], storage: ledgerWithAppearance() }).tree}</RouterProvider>,
+      );
+      await settle();
+      expect(pageKey()).toBe('projects.first-ferret');
+      await next();
+      await settle();
+      await settle();
+      expect(window.location.pathname).toBe('/d/fy_daemon_a/ferrets/f1/chat');
+      expect(view.container.querySelector('[data-flow-end]')).toBeNull();
+    } finally {
+      startedFerret.value = false;
+    }
+  });
+
+  it('without a router the first ferret still ends on the end page, which opens its conversation', async () => {
+    startedFerret.value = true;
+    try {
+      view = await mount(setup({ machines: [atlas()], storage: ledgerWithAppearance() }).tree);
+      await settle();
+      await next();
+      await settle();
+      expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
+      expect(view.container.querySelector('[data-step-next]')?.textContent).toBe('Open your ferret');
+    } finally {
+      startedFerret.value = false;
+    }
   });
 
   it('Skip for now goes to the end page with the machine as the way on, and records later on this device', async () => {
@@ -1825,10 +1911,10 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
     expect(view.container.querySelector('[data-flow-end]')).not.toBeNull();
     expect(view.container.querySelector('[data-step-next]')?.textContent).toBe('Open this machine');
     const later = JSON.parse(run.store.get(CLIENT_LATER_KEY) ?? '{}') as { steps: object };
-    expect(Object.keys(later.steps)).toEqual(['projects.folders']);
+    expect(Object.keys(later.steps)).toEqual(['projects.first-ferret']);
   });
 
-  const DRAFT = `fy.projects.setup-folders.${A}`;
+  const DRAFT = `fy.projects.first-ferret.${A}`;
 
   it('Skip for now leaves no folder draft behind on this device (E-257 MUST 3)', async () => {
     const run = setup({ machines: [atlas()], storage: ledgerWithAppearance() });
@@ -1856,14 +1942,14 @@ describe('the flow ends in project setup (C59 O8-13)', () => {
     run.store.set(DRAFT, JSON.stringify({ picks: ['/home/k/atlas'], madeIds: [] }));
     view = await mount(run.tree);
     await settle();
-    expect(pageKey()).toBe('projects.folders');
+    expect(pageKey()).toBe('projects.first-ferret');
     expect(run.store.has(DRAFT)).toBe(true);
   });
 
   it('resumes in project setup: with everything else answered, the run starts on it, not at machine setup', async () => {
     view = await mount(setup({ machines: [atlas()], storage: ledgerWithAppearance() }).tree);
     await settle();
-    expect(pageKey()).toBe('projects.folders');
+    expect(pageKey()).toBe('projects.first-ferret');
     expect(view.container.querySelector('[data-step-back]')).toBeNull();
   });
 });
@@ -1886,7 +1972,7 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
       ...machine,
       steps: [
         ...machine.steps.map(step => ({ ...step, state: 'done' as const })),
-        clientStep('folders', 'Add your projects', 90),
+        clientStep('first-ferret', 'Your first ferret', 90),
         clientStep('github', 'Connect GitHub', 91),
       ],
     };
@@ -1909,7 +1995,7 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     const run = setup({
       machines: [upgraded()],
       search: GUIDED_REPAIR,
-      storage: ledgerOf('onboarding.appearance', 'projects.folders'),
+      storage: ledgerOf('onboarding.appearance', 'projects.first-ferret'),
     });
     view = await mount(run.tree);
     await settle();
@@ -2007,8 +2093,8 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
   });
 
   it('the same device whose project page was left for later (Skip for now) also ends', async () => {
-    const store = ledgerOf('onboarding.appearance', 'projects.folders');
-    store.set(CLIENT_LATER_KEY, JSON.stringify({ format: 1, steps: { 'projects.folders': AT } }));
+    const store = ledgerOf('onboarding.appearance', 'projects.first-ferret');
+    store.set(CLIENT_LATER_KEY, JSON.stringify({ format: 1, steps: { 'projects.first-ferret': AT } }));
     view = await mount(setup({ machines: [upgraded()], search: GUIDED_REPAIR, storage: store }).tree);
     await settle();
     expect(ended()).toBe(true);
@@ -2030,7 +2116,7 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     expect(pageKey()).toBe('onboarding.appearance');
     await next();
     await settle();
-    expect(pageKey()).toBe('projects.folders');
+    expect(pageKey()).toBe('projects.first-ferret');
     // Connect GitHub is counted up front (O12 S3): the total on Projects is already the total on GitHub.
     expect(progressText()).toStartWith('Step 2 of 3 · Projects');
     await next();
@@ -2044,11 +2130,11 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
 
   it('Skip for now on project setup forgets the folder draft at once, before the next page (E-257 MUST 3)', async () => {
     const run = setup({ machines: [upgraded()], search: GUIDED_REPAIR, storage: ledgerOf('onboarding.appearance') });
-    const draft = `fy.projects.setup-folders.${A}`;
+    const draft = `fy.projects.first-ferret.${A}`;
     run.store.set(draft, JSON.stringify({ picks: ['/home/k/atlas'], madeIds: [] }));
     view = await mount(run.tree);
     await settle();
-    expect(pageKey()).toBe('projects.folders');
+    expect(pageKey()).toBe('projects.first-ferret');
     await click('Skip for now');
     await settle();
     expect(pageKey()).toBe('projects.github');
@@ -2070,23 +2156,23 @@ describe('Connect GitHub never pulls a finished setup back (O9-10)', () => {
     machineHasProject.value = false;
     view = await mount(run.tree);
     await settle();
-    expect(pageKey()).toBe('projects.folders');
+    expect(pageKey()).toBe('projects.first-ferret');
     await next(); // registers the project
     await settle();
     expect(pageKey()).toBe('projects.github');
     machineHasProject.value = true;
     await press('[data-step-back]');
     await settle();
-    expect(pageKey()).toBe('projects.folders');
+    expect(pageKey()).toBe('projects.first-ferret');
     await settle();
-    expect(pageKey()).toBe('projects.folders');
+    expect(pageKey()).toBe('projects.first-ferret');
   });
 
   it('Skip for now on Connect GitHub ends, remembers it for later, and "Finish later" opens the GitHub accounts page', async () => {
     const run = setup({
       machines: [upgraded()],
       search: GUIDED_REPAIR,
-      storage: ledgerOf('onboarding.appearance', 'projects.folders'),
+      storage: ledgerOf('onboarding.appearance', 'projects.first-ferret'),
     });
     // Everything else is answered, so the offer is only reached by a run that drew something: a Back-and-forth is not one, so start unanswered.
     run.store.delete(CLIENT_LEDGER_KEY);

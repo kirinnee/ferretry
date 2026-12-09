@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createProvider } from '../../../agent/providers/index.ts';
-import { ProviderError, type ModelEvent, type ProviderPlan } from '../../../agent/providers/types.ts';
+import { ProviderError, type ModelEvent, type ProviderPlan } from '../../../contract/index.ts';
 import { collect, harness, live, request, sse, sseResponse, streamOf } from './support.ts';
 
 const KEY = 'sk-SECRET-VALUE-123';
@@ -128,15 +128,15 @@ describe('createProvider: failures are thrown, not yielded', () => {
     expect(err).toBeInstanceOf(Error);
     expect(err.name).toBe('ProviderError');
     expect(err.kind).toBe('auth');
-    expect(err.status).toBe(401);
-    expect(err.retryable).toBe(false);
+    expect(err.options.status).toBe(401);
+    expect(err.options.retryable).toBe(false);
     expect(err.sentence).toBe(err.message);
     expect(err.sentence).not.toContain('SECRET');
     expect(String(err.stack)).not.toContain('SECRET');
     const none = (await (async () => {
       for await (const _ of createProvider(chatPlan, {}, {}, harness([]).deps).stream(request(), live)) void _;
     })().catch((e: unknown) => e)) as ProviderError;
-    expect(none.status).toBeUndefined();
+    expect(none.options.status).toBeUndefined();
     expect(none.kind).toBe('config');
   });
 });

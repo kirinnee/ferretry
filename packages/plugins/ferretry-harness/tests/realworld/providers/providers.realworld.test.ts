@@ -8,13 +8,7 @@
 // Models can be overridden with FY_RW_<CASE>_MODEL (CASE = ANTHROPIC, OPENAI, DEEPSEEK, GLM, MINIMAX).
 import { describe, expect, test } from 'bun:test';
 import { createProvider } from '../../../agent/providers/index.ts';
-import type {
-  AssistantPart,
-  ModelEvent,
-  ModelMessage,
-  ModelRequest,
-  ProviderPlan,
-} from '../../../agent/providers/types.ts';
+import type { AssistantPart, ModelEvent, ModelMessage, ModelRequest, ProviderPlan } from '../../../contract/index.ts';
 
 const on = process.env.FY_REALWORLD === '1';
 const env = process.env as Record<string, string>;

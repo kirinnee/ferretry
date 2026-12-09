@@ -63,7 +63,7 @@ export const isClaudeName = (model: string): boolean => model.toLowerCase().incl
 export const isAnthropicHost = (t: Target): boolean => t.host === 'api.anthropic.com';
 
 /** The Claude model name inside a gateway's (`my-gateway-claude-opus-5-5` → `claude-opus-5-5`). */
-export function claudeName(model: string): string {
+function claudeName(model: string): string {
   const i = model.indexOf('claude-');
   return i >= 0 ? model.slice(i) : model;
 }

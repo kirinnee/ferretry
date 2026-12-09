@@ -3,7 +3,7 @@ import { errorEvent, kindForStatus, toProviderError, type Decoded, type Failure 
 import { isRecord } from '../lib/json.ts';
 import { isRetryableStatus, retryAfterMs, waitBeforeRetry } from '../lib/retry.ts';
 import { createSseParser } from '../lib/sse.ts';
-import { ProviderError, type ErrorKind, type ModelEvent } from '../types.ts';
+import { ProviderError, type ErrorKind, type ModelEvent } from '../../../contract/index.ts';
 
 /** The world this adapter touches, injected so a test never needs a network, a clock or a sleep. */
 export interface HttpDeps {

@@ -10,7 +10,7 @@ import {
   type Target,
 } from './quirks.ts';
 import type { SseEvent } from './sse.ts';
-import type { AssistantPart, ModelMessage, ModelRequest, StopReason, Usage } from '../types.ts';
+import type { AssistantPart, ModelMessage, ModelRequest, StopReason, Usage } from '../../../contract/index.ts';
 
 type Block = Record<string, unknown>;
 type ApiMessage = { role: 'user' | 'assistant'; content: Block[] };

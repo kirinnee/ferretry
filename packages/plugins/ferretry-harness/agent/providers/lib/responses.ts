@@ -4,7 +4,7 @@ import { errorEvent, type Decoded, kindForCode } from './errors.ts';
 import { arr, isRecord, num, parseArguments, rec, str, type Json } from './json.ts';
 import { sanitizeSurrogates } from './quirks.ts';
 import type { SseEvent } from './sse.ts';
-import type { AssistantPart, Effort, ModelRequest, StopReason, Usage } from '../types.ts';
+import type { AssistantPart, Effort, ModelRequest, StopReason, Usage } from '../../../contract/index.ts';
 
 type Item = Record<string, unknown>;
 

@@ -1,4 +1,4 @@
-import { ProviderError, type ErrorKind, type ModelEvent } from '../types.ts';
+import { ProviderError, type ErrorKind, type ModelEvent } from '../../../contract/index.ts';
 
 /** A failure as a decoder reports it: one plain sentence, never the provider's body, a header, a URL or a credential. */
 export interface Failure {
@@ -13,9 +13,7 @@ export interface Failure {
 export type Decoded = ModelEvent | Failure;
 
 export const toProviderError = (f: Failure): ProviderError =>
-  new ProviderError({
-    kind: f.kind,
-    sentence: f.message,
+  new ProviderError(f.message, f.kind, {
     retryable: f.retryable,
     ...(f.status === undefined ? {} : { status: f.status }),
   });

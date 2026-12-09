@@ -2,12 +2,7 @@
 // Only the sleep between retries is injected — nothing here waits for time to pass.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createProvider } from '../../../agent/providers/index.ts';
-import {
-  ProviderError,
-  type ModelEvent,
-  type ModelRequest,
-  type ProviderPlan,
-} from '../../../agent/providers/types.ts';
+import { ProviderError, type ModelEvent, type ModelRequest, type ProviderPlan } from '../../../contract/index.ts';
 
 const KEY = 'sk-INTEGRATION-SECRET';
 const chunk = (text: string) =>
@@ -87,8 +82,8 @@ const collect = async (it: AsyncIterable<ModelEvent>) => {
     out.push({
       type: 'error',
       kind: e.kind,
-      retryable: e.retryable,
-      ...(e.status === undefined ? {} : { status: e.status }),
+      retryable: e.options.retryable ?? false,
+      ...(e.options.status === undefined ? {} : { status: e.options.status }),
     });
   }
   return out;

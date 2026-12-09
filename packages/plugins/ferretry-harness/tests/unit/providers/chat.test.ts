@@ -10,7 +10,7 @@ import {
 import { chatEffortFields, chatSendsReasoning, mistralId, targetOf } from '../../../agent/providers/lib/quirks.ts';
 import { createSseParser } from '../../../agent/providers/lib/sse.ts';
 import type { Decoded } from '../../../agent/providers/lib/errors.ts';
-import type { ModelMessage } from '../../../agent/providers/types.ts';
+import type { ModelMessage } from '../../../contract/index.ts';
 import { request, sse } from './support.ts';
 
 const opts = (baseUrl: string, model: string, over: Partial<ChatOptions> = {}): ChatOptions => ({
