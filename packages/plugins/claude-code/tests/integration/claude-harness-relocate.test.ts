@@ -264,6 +264,24 @@ describe('what a move refuses before it writes', () => {
     expect(await readlink(join(home, 'projects'))).toBe(decoy);
   });
 
+  test('a host that cannot run `readlink` cannot prove the link, so it refuses the unpack and writes nothing', async () => {
+    const a = await machine('a');
+    const b = await machine('b', async program => {
+      throw new Error(`${program} could not start`);
+    });
+    await seedSource(a);
+    const packed = await a.harness.packConversation!('src' as FerretId);
+    if (!packed.ok) throw new Error(packed.error.reason);
+    const target = spec(b, 'dst', join(rig.fixture, 'b/wt'), NEW_ID);
+    await b.harness.prepareHome(target);
+
+    const done = await b.harness.unpackConversation!(target, packed.value);
+
+    expect(done.ok).toBe(false);
+    if (!done.ok) expect(done.error.reason).toContain('shared history');
+    expect(await poolFiles(b)).toEqual([]);
+  });
+
   test('the link the launch made is accepted', async () => {
     const a = await machine('a');
     const b = await machine('b');
