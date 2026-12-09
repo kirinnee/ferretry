@@ -13,6 +13,7 @@ import {
   type StoppedAgentJobs,
   WardenAutoMigrateService,
 } from '../../../src/lib/warden/auto-migrate-service.ts';
+import { ownerHoldReason } from '../../../src/lib/warden/owner-hold.ts';
 import type { WardenSessionView } from '../../../src/lib/warden/types.ts';
 import { credential, facts, runtime, tool } from '../pack/support.ts';
 
@@ -63,6 +64,8 @@ interface Recorded {
 function subject(
   options: {
     readonly hold?: string;
+    /** The ferret's stored state: when given, the real owner-hold rules read it (nothing else of the owner's is open). */
+    readonly state?: unknown;
     readonly jobs?: () => readonly AgentJob[];
     readonly stop?: () => StoppedAgentJobs;
     readonly migrate?: () => Promise<void> | void;
@@ -82,7 +85,20 @@ function subject(
   };
   const service = new WardenAutoMigrateService({
     facts: options.facts ?? (async () => fleetFacts),
-    ownerHold: async () => options.hold,
+    ownerHold: async sessionId =>
+      options.state === undefined
+        ? options.hold
+        : await ownerHoldReason(
+            {
+              inputCardOpen: () => false,
+              phoneApprovalOpen: () => false,
+              planAwaitingOwner: () => false,
+              heldSecrets: () => 0,
+              surfaceAsked: async () => false,
+              state: async () => options.state,
+            },
+            sessionId,
+          ),
     blockingJobs: async () => options.jobs?.() ?? [],
     askToStopJobs: async sessionId => {
       recorded.asked.push(sessionId);
@@ -164,6 +180,39 @@ describe('WardenAutoMigrateService.run', () => {
     should([...result.moved]).deepEqual(['s1']);
     should(ledger().sessions.s1?.moves).deepEqual(['2026-11-01T12:00:00.000Z']);
     should(recorded.events.map(event => event.type)).deepEqual(['warden.auto_migrated']);
+  });
+
+  it('should move a rate-limited ferret sitting on a sign-in menu to a ready login, never the dead one it is on', async () => {
+    // Arrange
+    const deadLogin = credential('claude-b-login', {
+      status: { ...credential('x').status, word: 'needs_sign_in', label: 'Needs sign-in' },
+    });
+    const { recorded, sweep } = subject({
+      facts: async () => ({
+        ...fleetFacts,
+        credentials: [credential('claude-a-login'), deadLogin, credential('claude-c-login')],
+      }),
+      state: {
+        id: 's1',
+        status: 'rate_limited',
+        turn: 3,
+        harnessDialog: {
+          id: 'bbbbbbbbbbbbbbbb',
+          harness: 'codex',
+          kind: 'sign-in',
+          title: 'Choose how you want to use Codex',
+          options: [{ number: 1, label: 'Sign in with ChatGPT', grantsTrust: false }],
+          selected: 1,
+        },
+      },
+    });
+
+    // Act
+    const result = await sweep();
+
+    // Assert
+    should(recorded.migrations.map(move => move.agent)).deepEqual(['claude-c-wrapper']);
+    should([...result.moved]).deepEqual(['s1']);
   });
 
   it('should not move a ferret holding an input card, a secret or an owner prompt, and record that once', async () => {

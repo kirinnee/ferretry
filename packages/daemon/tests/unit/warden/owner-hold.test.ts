@@ -54,6 +54,28 @@ describe('ownerHoldReason', () => {
     should(limitDialog).be.undefined();
   });
 
+  it('should not hold for a Codex sign-in menu: the move to a working login is the fix', async () => {
+    // Arrange
+    const state = { ...limitedState, harnessDialog: dialog('sign-in', 'Choose how you want to use Codex') };
+
+    // Act
+    const reason = await ownerHoldReason(clear({ state: async () => state }), SESSION);
+
+    // Assert
+    should(reason).be.undefined();
+  });
+
+  it('should still hold for a sign-in menu when something else of the owner’s is open', async () => {
+    // Arrange
+    const state = { ...limitedState, harnessDialog: dialog('sign-in', 'Choose how you want to use Codex') };
+
+    // Act
+    const reason = await ownerHoldReason(clear({ state: async () => state, inputCardOpen: () => true }), SESSION);
+
+    // Assert
+    should(reason).equal('it has an input card open for the owner');
+  });
+
   it.each([
     ['an input card', { inputCardOpen: () => true }, 'it has an input card open for the owner'],
     [

@@ -9,7 +9,11 @@
  * - a plan card (pastes, a sign-in) waiting for the owner's answer;
  * - a secure copy the ferret holds, which lives in this daemon's memory with its pane;
  * - a terminal or browser the ferret handed to the owner, who has not given it back;
- * - a permission prompt, or a harness dialog other than the usage-limit notice that made it a candidate.
+ * - a permission prompt, or a harness dialog other than the usage-limit notice that made it a candidate or a sign-in menu.
+ *
+ * DELIBERATELY NOT a hold: a harness sign-in menu (`sign-in`, Codex's "Choose how you want to use Codex"). It is what
+ * a dead login looks like, and moving the ferret to a working login is the fix, not something to wait for the owner
+ * on. The owner signs a login in through `fy credential signin`, which runs its own child process, never this pane.
  *
  * DELIBERATELY NOT a hold: an agenda item the ferret raised. It belongs to the session, which keeps its id across a
  * move, so the owner's answer still reaches it.
@@ -46,6 +50,7 @@ export async function ownerHoldReason(ports: WardenOwnerHoldPorts, sessionId: st
   if (!state.success) return 'its state could not be read';
   if (state.data.permissionRequest !== undefined) return 'it is waiting on a permission prompt';
   const dialog = state.data.harnessDialog;
-  if (dialog !== undefined && dialog.kind !== 'usage-limit') return `it is waiting on a dialog: ${dialog.title}`;
+  if (dialog !== undefined && dialog.kind !== 'usage-limit' && dialog.kind !== 'sign-in')
+    return `it is waiting on a dialog: ${dialog.title}`;
   return undefined;
 }
