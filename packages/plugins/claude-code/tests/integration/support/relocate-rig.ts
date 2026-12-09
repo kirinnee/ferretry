@@ -37,7 +37,7 @@ export interface Machine {
   readonly pool: (...parts: string[]) => string;
 }
 
-export async function machine(name: string): Promise<Machine> {
+export async function machine(name: string, hostRun?: (program: string) => Promise<never>): Promise<Machine> {
   const fyHome = join(rig.fixture, name, 'fy-home');
   await mkdir(join(fyHome, 'state/claude-code/agent-homes'), { recursive: true });
   for (const folder of ['', 'state', 'state/claude-code', 'state/claude-code/agent-homes'])
@@ -68,6 +68,7 @@ export async function machine(name: string): Promise<Machine> {
     // `readlink -f` is the one program the move asks of the host, and it is the real one: the link check is a real question.
     spawn: {
       run: async (program: string, args: readonly string[]) => {
+        if (hostRun !== undefined) return await hostRun(program);
         const done = program === 'readlink' ? Bun.spawnSync(['readlink', ...args]) : undefined;
         return { exitCode: done?.exitCode ?? 0, signal: null, stdout: done?.stdout.toString() ?? '', stderr: '' };
       },
