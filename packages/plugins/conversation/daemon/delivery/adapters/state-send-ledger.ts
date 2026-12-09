@@ -5,6 +5,7 @@ import type { ClockPort } from '../../seams/ports.ts';
 import type { SessionId } from '../../seams/ferret-id.ts';
 import type { SendRecord } from '../../seams/ledger-types.ts';
 import type { SendLedger, SendLedgerTail, SendSettlement } from '@ferretry/core-mailbox/contract';
+import { boundedLine } from './bounded-line.ts';
 
 /**
  * The durable send ledger, as an append-only log in the ferret's own state file.
@@ -117,11 +118,9 @@ export class StateSendLedger implements SendLedger {
   }
 
   private async append(id: SessionId, record: SendRecord, reason?: string): Promise<void> {
-    await this.state.append<unknown>(
-      SENDS_STATE,
-      { ...record, at: this.clock.now(), ...(reason === undefined ? {} : { reason }) },
-      id,
-    );
+    // A message over the record cap is kept in the row as a preview: the turn document or the payload file the row names holds it whole.
+    const line = { ...record, at: this.clock.now(), ...(reason === undefined ? {} : { reason }) };
+    await this.state.append<unknown>(SENDS_STATE, boundedLine(line, ['message', 'matchText']), id);
   }
 }
 
