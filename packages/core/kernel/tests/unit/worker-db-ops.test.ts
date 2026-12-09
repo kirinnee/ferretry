@@ -1,0 +1,431 @@
+import { Database } from 'bun:sqlite';
+import { describe, expect, test } from 'bun:test';
+import type { SqliteHandle } from '../../contract/index.ts';
+import { StoreDamagedError } from '../../host/state/errors.ts';
+import { answerRequest } from '../../worker-db/answer.ts';
+import { requestDigest } from '../../worker-db/digest.ts';
+import { DB_LIMITS, OpFailure, SELF_CALLER, type WireRequest } from '../../worker-db/protocol.ts';
+import {
+  claimOutbox,
+  completeOutbox,
+  installSchema,
+  changesSince,
+  mutate,
+  readRows,
+  releaseOutbox,
+  schemaHash,
+  sweepChunk,
+} from '../../worker-db/ops.ts';
+
+function memory(): SqliteHandle {
+  const database = new Database(':memory:');
+  return {
+    query: <Row>(sql: string, params: readonly unknown[] = []) =>
+      database.query(sql).all(...(params as never[])) as Row[],
+    run: (sql, params = []) => ({ changes: database.run(sql, params as never[]).changes }),
+    transaction: fn => database.transaction(fn)(),
+    close: () => database.close(),
+  };
+}
+
+function fresh(): SqliteHandle {
+  const db = memory();
+  installSchema(db, ['CREATE TABLE cards (id TEXT PRIMARY KEY, title TEXT NOT NULL)']);
+  return db;
+}
+
+const T0 = 1_000_000;
+let ownCount = 0;
+/** A write the store makes for itself: a deterministic request id, never a request-less write. */
+const own = () => ({ caller: SELF_CALLER, requestId: `own-${++ownCount}`, digest: 'd', result: 'null' });
+const insert = (id: string) => ({ sql: 'INSERT INTO cards (id, title) VALUES (?, ?)', params: [id, `t-${id}`] });
+const count = (db: SqliteHandle) => db.query<{ n: number }>('SELECT count(*) AS n FROM cards')[0]?.n;
+
+function failure(run: () => unknown): unknown {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof OpFailure) return error.failure;
+    throw error;
+  }
+  throw new Error('expected a typed failure');
+}
+
+describe('worker-db requests: exactly once per caller + id + digest', () => {
+  const stamp = (over: Partial<{ caller: string; requestId: string; digest: string; result: string }> = {}) => ({
+    caller: 'phone-1',
+    requestId: 'r1',
+    digest: 'd1',
+    result: '{"ok":1}',
+    ...over,
+  });
+
+  test('the same caller + id + digest answers the stored result and writes nothing again', () => {
+    const db = fresh();
+    const first = mutate(db, T0, { request: stamp(), statements: [insert('a')] });
+    expect(first).toMatchObject({ replayed: false, result: '{"ok":1}' });
+    const again = mutate(db, T0 + 5, { request: stamp({ result: '{"other":true}' }), statements: [insert('b')] });
+    expect(again).toMatchObject({ replayed: true, result: '{"ok":1}' });
+    expect(count(db)).toBe(1);
+  });
+
+  test('the same id with another digest is a conflict, 409-shaped, and writes nothing', () => {
+    const db = fresh();
+    mutate(db, T0, { request: stamp(), statements: [insert('a')] });
+    expect(failure(() => mutate(db, T0, { request: stamp({ digest: 'd2' }), statements: [insert('b')] }))).toEqual({
+      kind: 'conflict',
+      caller: 'phone-1',
+      requestId: 'r1',
+    });
+    expect(count(db)).toBe(1);
+  });
+
+  test('another caller with the same id is its own request, never the first caller’s answer', () => {
+    const db = fresh();
+    mutate(db, T0, { request: stamp(), statements: [insert('a')] });
+    const other = mutate(db, T0, {
+      request: stamp({ caller: 'cli', result: '{"cli":1}' }),
+      statements: [insert('b')],
+    });
+    expect(other).toMatchObject({ replayed: false, result: '{"cli":1}' });
+    expect(count(db)).toBe(2);
+  });
+
+  test('a statement that fails rolls the whole mutation back: no row, no request, no change, no effect', () => {
+    const db = fresh();
+    expect(() =>
+      mutate(db, T0, {
+        request: stamp(),
+        statements: [insert('a'), { sql: 'INSERT INTO nope VALUES (1)' }],
+        changes: [{ entity: 'card', id: 'a', tombstone: false }],
+        outbox: [{ effectId: 'e1', kind: 'tell', payload: '{}' }],
+      }),
+    ).toThrow();
+    for (const table of ['cards', 'requests', 'changes', 'outbox'])
+      expect(db.query<{ n: number }>(`SELECT count(*) AS n FROM ${table}`)[0]?.n).toBe(0);
+  });
+});
+
+describe('worker-db outbox: leases, tokens, retry and dead letters', () => {
+  const effect = { effectId: 'e1', kind: 'tell-ferret', payload: '{"to":"F1"}' };
+
+  test('a claimed effect is leased: not claimed again until the lease ends, then attempts counts up', () => {
+    const db = fresh();
+    mutate(db, T0, { request: own(), statements: [insert('a')], outbox: [effect] });
+    const first = claimOutbox(db, T0, 10, 30_000);
+    expect(first.effects).toEqual([{ ...effect, attempts: 1, leaseUntil: T0 + 30_000 }]);
+    expect(claimOutbox(db, T0 + 29_999, 10, 30_000).effects).toEqual([]);
+    expect(claimOutbox(db, T0 + 30_000, 10, 30_000).effects).toMatchObject([{ effectId: 'e1', attempts: 2 }]);
+  });
+
+  test('the same effect id written twice is one effect; completing it removes it', () => {
+    const db = fresh();
+    mutate(db, T0, { request: own(), statements: [], outbox: [effect] });
+    mutate(db, T0, { request: own(), statements: [], outbox: [effect] });
+    const [leased] = claimOutbox(db, T0, 10, 1_000).effects;
+    expect(claimOutbox(db, T0, 10, 1_000).effects).toEqual([]);
+    completeOutbox(db, 'e1', leased?.attempts ?? -1);
+    expect(claimOutbox(db, T0 + 10_000, 10, 1_000).effects).toEqual([]);
+  });
+
+  test('a holder whose lease ran out cannot complete or release an effect another claim took', () => {
+    const db = fresh();
+    mutate(db, T0, { request: own(), statements: [], outbox: [effect] });
+    const slow = claimOutbox(db, T0, 1, 1_000).effects[0];
+    const fast = claimOutbox(db, T0 + 1_000, 1, 1_000).effects[0];
+    expect([slow?.attempts, fast?.attempts]).toEqual([1, 2]);
+    expect(failure(() => completeOutbox(db, 'e1', 1))).toEqual({ kind: 'lease-lost', effectId: 'e1' });
+    expect(failure(() => releaseOutbox(db, 'e1', 1, T0 + 5_000))).toEqual({ kind: 'lease-lost', effectId: 'e1' });
+    expect(db.query<{ n: number }>('SELECT count(*) AS n FROM outbox')[0]?.n).toBe(1);
+    completeOutbox(db, 'e1', 2);
+    expect(db.query<{ n: number }>('SELECT count(*) AS n FROM outbox')[0]?.n).toBe(0);
+  });
+
+  test('release sets the retry time: not claimed before it, claimed at it', () => {
+    const db = fresh();
+    mutate(db, T0, { request: own(), statements: [], outbox: [effect] });
+    const leased = claimOutbox(db, T0, 1, 60_000).effects[0];
+    expect(releaseOutbox(db, 'e1', leased?.attempts ?? -1, T0 + 5_000)).toEqual({ dead: false, deadTotal: 0 });
+    expect(claimOutbox(db, T0 + 4_999, 1, 60_000).effects).toEqual([]);
+    expect(claimOutbox(db, T0 + 5_000, 1, 60_000).effects).toMatchObject([{ effectId: 'e1', attempts: 2 }]);
+  });
+
+  test('after maxAttempts tries an effect is dead: released or expired, it is never claimed again and is counted', () => {
+    const db = fresh();
+    mutate(db, T0, { request: own(), statements: [], outbox: [effect, { ...effect, effectId: 'e2' }] });
+    let now = T0;
+    for (let tries = 1; tries <= 3; tries++) {
+      const batch = claimOutbox(db, now, 10, 1_000, 3).effects;
+      expect(batch.map(e => e.attempts)).toEqual([tries, tries]);
+      // e1 reports its failure; e2's holder just vanishes (its lease expires)
+      const released = releaseOutbox(db, 'e1', tries, now, 3);
+      expect(released.dead).toBe(tries === 3);
+      now += 1_000;
+    }
+    const after = claimOutbox(db, now, 10, 1_000, 3);
+    expect(after.effects).toEqual([]);
+    expect(after.dead).toBe(2);
+  });
+
+  test('a claim stops at the answer cap but always hands out one effect', () => {
+    const db = fresh();
+    const payload = 'p'.repeat(DB_LIMITS.writeCapBytes - 100);
+    mutate(db, T0, {
+      request: own(),
+      statements: [],
+      outbox: Array.from({ length: 8 }, (_, i) => ({ effectId: `big-${i}`, kind: 'k', payload })),
+    });
+    const claimed = claimOutbox(db, T0, 500, 10_000);
+    expect(claimed.effects.length).toBeGreaterThanOrEqual(1);
+    expect(claimed.effects.length).toBeLessThan(8);
+    expect(Buffer.byteLength(JSON.stringify(claimed))).toBeLessThanOrEqual(DB_LIMITS.answerCapBytes);
+    // the rest stays claimable
+    expect(claimOutbox(db, T0, 500, 10_000).effects.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('worker-db changes: versions, tombstones, 7 days', () => {
+  test('changes carry a rising version and a tombstone flag; since= gives only what is newer', () => {
+    const db = fresh();
+    mutate(db, T0, { request: own(), statements: [], changes: [{ entity: 'card', id: 'a', tombstone: false }] });
+    const second = mutate(db, T0 + 1, {
+      request: own(),
+      statements: [],
+      changes: [{ entity: 'card', id: 'a', tombstone: true }],
+    });
+    expect(second.version).toBe(2);
+    expect(changesSince(db, 1, 100)).toEqual({
+      rows: [{ version: 2, entity: 'card', id: 'a', tombstone: true, at: T0 + 1 }],
+      reset: false,
+      version: 2,
+    });
+  });
+
+  test('a sweep keeps 7 days, removes in chunks of 500 and says reset to a cursor older than what is kept', () => {
+    const db = fresh();
+    const old = T0;
+    for (let batch = 0; batch < 3; batch++)
+      mutate(db, old, {
+        request: own(),
+        statements: [],
+        changes: Array.from({ length: 400 }, (_, i) => ({ entity: 'card', id: `c${batch}-${i}`, tombstone: false })),
+      });
+    mutate(db, old + DB_LIMITS.retentionMs, {
+      request: own(),
+      statements: [],
+      changes: [{ entity: 'card', id: 'fresh', tombstone: false }],
+    });
+    const now = old + DB_LIMITS.retentionMs + 1;
+    const sizes: number[] = [];
+    for (;;) {
+      const chunk = sweepChunk(db, now);
+      sizes.push(chunk.deleted);
+      if (!chunk.more) break;
+    }
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(DB_LIMITS.sweepChunk);
+    // 1 200 change rows and the 3 old request rows that went with them
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(1_203);
+    expect(changesSince(db, 5, 10)).toMatchObject({ reset: true, version: 1_201 });
+    expect(changesSince(db, 1_200, 10).rows).toHaveLength(1);
+    expect(changesSince(db, 1_200, 10).reset).toBe(false);
+  });
+
+  test('requests older than 7 days are swept; newer ones keep answering', () => {
+    const db = fresh();
+    const stamp = (requestId: string) => ({ caller: 'c', requestId, digest: 'd', result: '1' });
+    mutate(db, T0, { request: stamp('old'), statements: [] });
+    mutate(db, T0 + DB_LIMITS.retentionMs, { request: stamp('new'), statements: [] });
+    sweepChunk(db, T0 + DB_LIMITS.retentionMs + 1);
+    expect(mutate(db, T0 + DB_LIMITS.retentionMs + 2, { request: stamp('new'), statements: [] }).replayed).toBe(true);
+    expect(mutate(db, T0 + DB_LIMITS.retentionMs + 2, { request: stamp('old'), statements: [] }).replayed).toBe(false);
+  });
+});
+
+describe('worker-db reads: caps and the LIMIT lint', () => {
+  test('a point read over 1 MiB and a page over 256 KiB are too-large with the cap named', () => {
+    const db = fresh();
+    db.run('INSERT INTO cards VALUES (?, ?)', ['big', 'x'.repeat(DB_LIMITS.pageCapBytes + 10)]);
+    expect(failure(() => readRows(db, 'SELECT * FROM cards LIMIT 10', [], 'page'))).toMatchObject({
+      kind: 'too-large',
+      cap: DB_LIMITS.pageCapBytes,
+    });
+    expect(readRows(db, 'SELECT * FROM cards WHERE id = ?', ['big'], 'point')).toHaveLength(1);
+    db.run('UPDATE cards SET title = ? WHERE id = ?', ['y'.repeat(DB_LIMITS.pointCapBytes + 10), 'big']);
+    expect(failure(() => readRows(db, 'SELECT * FROM cards WHERE id = ?', ['big'], 'point'))).toMatchObject({
+      kind: 'too-large',
+      cap: DB_LIMITS.pointCapBytes,
+    });
+  });
+
+  test('a page read without a LIMIT is refused', () => {
+    expect(failure(() => readRows(fresh(), 'SELECT * FROM cards', [], 'page'))).toMatchObject({ kind: 'failed' });
+  });
+});
+
+describe('worker-db guarded writes: a missed expectChanges rolls everything back', () => {
+  const stamp = (requestId = 'g1') => ({ caller: 'phone', requestId, digest: 'd', result: '{"ok":true}' });
+  const seed = (db: SqliteHandle) => {
+    db.run('CREATE TABLE IF NOT EXISTS rev_cards (id TEXT PRIMARY KEY, rev INTEGER NOT NULL)');
+    db.run("INSERT INTO rev_cards VALUES ('a', 2)");
+  };
+  const bump = (rev: number) => ({
+    sql: 'UPDATE rev_cards SET rev = rev + 1 WHERE id = ? AND rev = ?',
+    params: ['a', rev],
+    expectChanges: 1,
+  });
+
+  test('a stale-rev UPDATE answers stale, stores nothing (request row included) and a replay runs again', () => {
+    const db = fresh();
+    seed(db);
+    const mutation = {
+      request: stamp(),
+      statements: [insert('x'), bump(1)],
+      changes: [{ entity: 'card', id: 'a', tombstone: false }],
+      outbox: [{ effectId: 'e1', kind: 'k', payload: '{}' }],
+    };
+    expect(failure(() => mutate(db, T0, mutation))).toEqual({ kind: 'stale', statement: 1, expected: 1, changes: 0 });
+    for (const table of ['requests', 'changes', 'outbox', 'cards'])
+      expect(db.query<{ n: number }>(`SELECT count(*) AS n FROM ${table}`)[0]?.n).toBe(0);
+    // the same request id, now with the right rev: it runs (there is no stored "ok" to replay)
+    const again = mutate(db, T0 + 1, { ...mutation, statements: [insert('x'), bump(2)] });
+    expect(again).toMatchObject({ replayed: false, statements: [{ changes: 1 }, { changes: 1 }] });
+    expect(db.query<{ rev: number }>("SELECT rev FROM rev_cards WHERE id = 'a'")[0]?.rev).toBe(3);
+  });
+
+  test('the answer carries per-statement changes and the RETURNING rows', () => {
+    const db = fresh();
+    const answer = mutate(db, T0, {
+      request: stamp('r'),
+      statements: [
+        insert('a'),
+        { sql: "UPDATE cards SET title = 'z' WHERE id = 'a' RETURNING id, title", returning: true, expectChanges: 1 },
+      ],
+    });
+    expect(answer.statements).toEqual([{ changes: 1 }, { changes: 1, rows: [{ id: 'a', title: 'z' }] }]);
+  });
+
+  test('RETURNING rows over the cap roll the mutation back as too-large', () => {
+    const db = fresh();
+    const fat = 'x'.repeat(DB_LIMITS.returningCapBytes);
+    expect(
+      failure(() =>
+        mutate(db, T0, {
+          request: stamp('big'),
+          statements: [{ sql: 'INSERT INTO cards VALUES (?, ?) RETURNING title', params: ['a', fat], returning: true }],
+        }),
+      ),
+    ).toMatchObject({ kind: 'too-large', cap: DB_LIMITS.returningCapBytes });
+    expect(count(db)).toBe(0);
+  });
+});
+
+describe('worker-db requests: required, capped, versioned', () => {
+  test('a mutation with no request is refused (an internal write names SELF_CALLER)', () => {
+    const db = fresh();
+    expect(failure(() => mutate(db, T0, { statements: [insert('a')] } as never))).toMatchObject({ kind: 'failed' });
+    expect(count(db)).toBe(0);
+  });
+
+  test('a replay answers the version of the first answer, not today’s', () => {
+    const db = fresh();
+    const request = { caller: 'phone', requestId: 'v1', digest: 'd', result: '{}' };
+    const mark = { entity: 'card', id: 'a', tombstone: false };
+    const first = mutate(db, T0, { request, statements: [], changes: [mark] });
+    mutate(db, T0 + 1, { request: own(), statements: [], changes: [mark, mark] });
+    const replay = mutate(db, T0 + 2, { request, statements: [] });
+    expect(first.version).toBe(1);
+    expect(replay).toMatchObject({ replayed: true, version: 1, statements: [] });
+    expect(changesSince(db, 0, 10).version).toBe(3);
+  });
+
+  test('a stored result and an outbox payload over the write cap are too-large and nothing runs', () => {
+    const db = fresh();
+    const big = 'x'.repeat(DB_LIMITS.writeCapBytes + 1);
+    const request = { caller: 'c', requestId: 'cap', digest: 'd', result: big };
+    expect(failure(() => mutate(db, T0, { request, statements: [insert('a')] }))).toMatchObject({
+      kind: 'too-large',
+      cap: DB_LIMITS.writeCapBytes,
+    });
+    expect(
+      failure(() =>
+        mutate(db, T0, {
+          request: { ...request, result: '{}' },
+          statements: [insert('a')],
+          outbox: [{ effectId: 'e', kind: 'k', payload: big }],
+        }),
+      ),
+    ).toMatchObject({ kind: 'too-large' });
+    expect(count(db)).toBe(0);
+  });
+});
+
+describe('worker-db digest: one canonical form', () => {
+  test('key order and nesting order do not change the digest; a different value does', () => {
+    expect(requestDigest({ a: 1, b: { c: [1, 2], d: 'x' } })).toBe(requestDigest({ b: { d: 'x', c: [1, 2] }, a: 1 }));
+    expect(requestDigest({ a: 1 })).not.toBe(requestDigest({ a: 2 }));
+    expect(requestDigest({ a: 1 })).toMatch(/^[0-9a-f]{64}$/u);
+  });
+
+  test('a payload with no canonical form is a bug in the caller and throws', () => {
+    expect(() => requestDigest({ a: Number.NaN })).toThrow(RangeError);
+  });
+});
+
+describe('worker-db schema hash: a file built from another schema is damaged, never wiped', () => {
+  const plugin = ['CREATE TABLE cards (id TEXT PRIMARY KEY, title TEXT NOT NULL)'];
+
+  test('opening again with the same schema is fine and writes nothing new', () => {
+    const db = memory();
+    installSchema(db, plugin);
+    installSchema(db, plugin);
+    expect(db.query<{ value: string }>("SELECT value FROM meta WHERE key = 'schema_hash'")).toEqual([
+      { value: schemaHash(plugin) },
+    ]);
+  });
+
+  test('a changed plugin schema, or a file without the hash, answers StoreDamagedError and leaves the file as it was', () => {
+    const db = memory();
+    installSchema(db, plugin);
+    const changed = [...plugin, 'CREATE INDEX cards_title ON cards (title)'];
+    expect(() => installSchema(db, changed, 'x.sqlite')).toThrow(StoreDamagedError);
+    expect(db.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE name = 'cards_title'")[0]?.n).toBe(0);
+    const bare = memory();
+    bare.run('CREATE TABLE precious (v TEXT)');
+    expect(() => installSchema(bare, plugin)).toThrow(StoreDamagedError);
+    expect(bare.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'")[0]?.n).toBe(1);
+  });
+});
+
+describe('worker-db answers: every answer is capped, an overdue request is not run', () => {
+  const wire = (over: Partial<WireRequest> & Pick<WireRequest, 'op'>): WireRequest =>
+    ({ id: 1, at: T0, startedAt: 10_000, deadlineMs: 2_000, ...over }) as WireRequest;
+
+  test('a request dequeued after startedAt + deadline answers timeout and writes nothing; a retry then runs', () => {
+    const db = fresh();
+    const mutation = {
+      request: { caller: 'c', requestId: 'late', digest: 'd', result: '{}' },
+      statements: [insert('a')],
+    };
+    expect(answerRequest(db, wire({ op: 'mutate', mutation }), 12_001)).toEqual({
+      kind: 'answer',
+      id: 1,
+      ok: false,
+      failure: { kind: 'timeout' },
+    });
+    expect(count(db)).toBe(0);
+    expect(answerRequest(db, wire({ op: 'mutate', mutation }), 12_000)).toMatchObject({ ok: true });
+    expect(count(db)).toBe(1);
+  });
+
+  test('an answer over the answer cap is too-large: the backstop for every non-read answer', () => {
+    const db = fresh();
+    // written around the write cap on purpose: the cap on the way OUT must hold even then
+    db.run("INSERT INTO outbox (effect_id, kind, payload) VALUES ('huge', 'k', ?)", [
+      'x'.repeat(DB_LIMITS.answerCapBytes + 10),
+    ]);
+    expect(answerRequest(db, wire({ op: 'claim', limit: 5, leaseMs: 1_000, maxAttempts: 10 }), 10_001)).toMatchObject({
+      ok: false,
+      failure: { kind: 'too-large', cap: DB_LIMITS.answerCapBytes },
+    });
+  });
+});

@@ -148,6 +148,14 @@ export class AgendaRollupStore {
     return promise;
   }
 
+  /**
+   * Looks at what this device holds of a LOCKED machine's roll-up and asks the machine nothing: its reads would only wait
+   * for the unlock. What is found draws read-only (`held`); the live read that follows the unlock replaces it.
+   */
+  peek(daemon: DaemonConnection, client: AgendaCall): void {
+    this.#paint(daemon.daemonId, client, this.#generations.get(daemon.daemonId) ?? 0);
+  }
+
   /** Forgets one machine (unpaired or re-paired): a read still in flight for it lands nowhere. */
   clearDaemon(daemonId: DaemonId): void {
     this.#generations.set(daemonId, (this.#generations.get(daemonId) ?? 0) + 1);

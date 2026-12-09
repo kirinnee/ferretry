@@ -157,6 +157,8 @@ export const WATCH_STATE = defineState({
   store: 'json',
   format: 1,
   schema: WatchSnapshotSchema,
+  // measured cap product 3-7 MB; bounded shape follows in CORE-1e
+  maxBytes: 8 * 1024 * 1024,
 });
 
 // ─── wake-up and what the status route answers ────────────────────────────────────────────────────────────────────

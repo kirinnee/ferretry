@@ -3,10 +3,14 @@ import { createHash } from 'node:crypto';
 import { fstatSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fixedClock } from '@ferretry/kernel/testing';
-import { startChildThread } from '../../../daemon/adapters/child-speech-thread.ts';
 import type { DiagnosticLog } from '../../../daemon/adapters/host-diagnostics.ts';
 import { readHostPipe } from '../../../daemon/adapters/host-pipe.ts';
-import { nativeHostCommand, SPEECH_HOST_URL } from '../../../daemon/adapters/worker-speech-thread.ts';
+import {
+  MAX_REAL_TIME_MISSES,
+  VOICE_HOST_URL,
+  VoiceHost,
+  voiceHostCommand,
+} from '../../../daemon/adapters/voice-host-client.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import type { EnginePathsPort, ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
@@ -18,6 +22,7 @@ import { ChildStopped } from '../../../daemon/lib/native/stopped.ts';
 import { REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import { processSpawn } from '../../support/daemon/process-spawn.ts';
+import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 /**
  * THE NATIVE SPEECH HOST AS A CHILD PROCESS (docs/design/voice-modes.md §2.3.1): a REAL child (a fake host that can kill
@@ -28,7 +33,7 @@ import { processSpawn } from '../../support/daemon/process-spawn.ts';
  */
 const FAKE_HOST = fileURLToPath(new URL('../../support/daemon/fake-speech-host.ts', import.meta.url));
 const spawns = processSpawn();
-const command = { program: process.execPath, args: [FAKE_HOST, 'reply'] };
+const command = { program: process.execPath, args: [FAKE_HOST] };
 const alive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
@@ -44,14 +49,25 @@ const gone = async (pid: number): Promise<boolean> => {
   }
   return false;
 };
-const hostThread = (clock = fixedClock(), log?: DiagnosticLog) =>
-  startChildThread<ReplyCall & { kind: string }, { ok: true; kind: string }>({
-    spawn: spawns,
-    clock,
-    command,
-    words: 'reply voice',
-    ...(log === undefined ? {} : { log }),
-  });
+/**
+ * One engine's channel in a host of its own, as the engines see a thread. `terminate` ends the channel AND the host, so a test can
+ * see the process go; `host` is for the ones that look at the host itself.
+ */
+const hostOf = (clock = fixedClock(), log?: DiagnosticLog, spawn: typeof spawns = spawns) =>
+  new VoiceHost({ spawn, clock, command, ...(log === undefined ? {} : { log }) });
+const hostThread = (clock = fixedClock(), log?: DiagnosticLog, spawn: typeof spawns = spawns) => {
+  const host = hostOf(clock, log, spawn);
+  const channel = host.channel<ReplyCall & { kind: string }, { ok: true; kind: string }>('reply', 'reply voice');
+  return {
+    host,
+    call: channel.call,
+    onEnd: channel.onEnd,
+    terminate: async () => {
+      await channel.terminate();
+      await host.terminate();
+    },
+  };
+};
 
 afterAll(() => {
   for (const pid of spawns.pids) if (alive(pid)) process.kill(pid, 'SIGKILL');
@@ -113,17 +129,113 @@ describe('the child thread', () => {
     expect(failure.message).toBe('The reply voice stopped: it was ended by the system, probably for lack of memory.');
   });
 
-  test('a host that stops answering is killed at the deadline, not waited on', async () => {
+  test('a call that does not answer in time fails that call and ends its channel; the host and the daemon live on', async () => {
     const clock = fixedClock();
     const thread = hostThread(clock);
     const warm = (await thread.call({ kind: 'load', engine: 'native' } as never)) as unknown as { pid: number };
+    const stops: (string | undefined)[] = [];
+    thread.onEnd(stopped => void stops.push(stopped));
     const waiting = thread.call({ kind: 'speak', text: 'HANG', speaker: 0 } as never).catch((e: unknown) => e);
     await Bun.sleep(100);
     await clock.advance(61_000);
     const failure = (await waiting) as Error;
     expect(failure).toBeInstanceOf(ChildStopped);
     expect(failure.message).toMatch(/did not answer in 60 seconds/u);
+    // One miss is not the host's death: its other engines would have been lost with it. The channel is what ended, and it said why.
+    expect(stops).toEqual(['it did not answer in 60 seconds']);
+    expect(alive(warm.pid)).toBe(true);
+    await expect(thread.call({ kind: 'speak', text: 'again', speaker: 0 } as never)).rejects.toBeInstanceOf(
+      ChildStopped,
+    );
+    await thread.terminate();
     expect(await gone(warm.pid)).toBe(true);
+  });
+
+  test('three misses in a row, across engines, restart the whole host; an answered call in between starts the count again', async () => {
+    const clock = fixedClock();
+    const host = hostOf(clock);
+    const open = () =>
+      host.channel<ReplyCall & { kind: string }, { ok: true; kind: string; pid: number }>('reply', 'reply voice');
+    const survivor = open();
+    const warm = await survivor.call({ kind: 'load', engine: 'native' } as never);
+    const miss = async (): Promise<void> => {
+      const channel = open();
+      const waiting = channel.call({ kind: 'speak', text: 'HANG', speaker: 0 } as never).catch((e: unknown) => e);
+      await Bun.sleep(50);
+      await clock.advance(61_000);
+      await waiting;
+    };
+    await miss();
+    await miss();
+    // An answered real-time call is the host being alive: the two misses are forgotten.
+    await survivor.call({ kind: 'speak', text: 'fine', speaker: 0 } as never);
+    await miss();
+    await miss();
+    expect(alive(warm.pid)).toBe(true);
+    const stops: (string | undefined)[] = [];
+    survivor.onEnd(stopped => void stops.push(stopped));
+    await miss();
+    expect(MAX_REAL_TIME_MISSES).toBe(3);
+    expect(stops).toEqual(['it did not answer in 60 seconds, three times in a row']);
+    expect(await gone(warm.pid)).toBe(true);
+    // The next use starts a new host.
+    const fresh = open();
+    const again = await fresh.call({ kind: 'speak', text: 'new host', speaker: 0 } as never);
+    expect(again.pid).not.toBe(warm.pid);
+    await host.terminate();
+  });
+
+  test('one host serves every channel: they share a process, and ending one leaves the others answering', async () => {
+    const host = hostOf();
+    const a = host.channel<ReplyCall & { kind: string }, { ok: true; pid: number }>('reply', 'reply voice');
+    const b = host.channel<ReplyCall & { kind: string }, { ok: true; pid: number }>('speech', 'speech engine');
+    const first = await a.call({ kind: 'speak', text: 'one', speaker: 0 } as never);
+    const second = await b.call({ kind: 'speak', text: 'two', speaker: 0 } as never);
+    expect(second.pid).toBe(first.pid);
+    expect(spawns.pids.filter(pid => pid === first.pid)).toHaveLength(1);
+    await a.terminate();
+    expect(alive(first.pid)).toBe(true);
+    expect((await b.call({ kind: 'speak', text: 'still', speaker: 0 } as never)).pid).toBe(first.pid);
+    await expect(a.call({ kind: 'speak', text: 'gone', speaker: 0 } as never)).rejects.toBeInstanceOf(ChildStopped);
+    await host.terminate();
+    expect(await gone(first.pid)).toBe(true);
+  });
+
+  test('a host that dies (a fault, the system killing it) ends every channel at once, each in its own words; the next use starts a new one', async () => {
+    const host = hostOf();
+    const a = host.channel<ReplyCall & { kind: string }, { ok: true; pid: number }>('reply', 'reply voice');
+    const b = host.channel<ReplyCall & { kind: string }, { ok: true; pid: number }>('speech', 'speech engine');
+    const stops: string[] = [];
+    a.onEnd(stopped => void stops.push(`a: ${stopped}`));
+    b.onEnd(stopped => void stops.push(`b: ${stopped}`));
+    const first = await b.call({ kind: 'speak', text: 'warm', speaker: 0 } as never);
+    const failure = (await a
+      .call({ kind: 'speak', text: 'OOMKILL', speaker: 0 } as never)
+      .catch((e: unknown) => e)) as Error;
+    expect(failure.message).toBe('The reply voice stopped: it was ended by the system, probably for lack of memory.');
+    expect(stops.sort()).toEqual([
+      'a: it was ended by the system, probably for lack of memory',
+      'b: it was ended by the system, probably for lack of memory',
+    ]);
+    expect(await gone(first.pid)).toBe(true);
+    const c = host.channel<ReplyCall & { kind: string }, { ok: true; pid: number }>('speech', 'speech engine');
+    expect((await c.call({ kind: 'speak', text: 'new', speaker: 0 } as never)).pid).not.toBe(first.pid);
+    await host.terminate();
+  });
+
+  test('an idle host (no engine open, no bulk work) ends by itself after its idle time, and a new use starts another', async () => {
+    const clock = fixedClock();
+    const host = new VoiceHost({ spawn: spawns, clock, command, idleMs: 5_000 });
+    const channel = host.channel<ReplyCall & { kind: string }, { ok: true; pid: number }>('reply', 'reply voice');
+    const first = await channel.call({ kind: 'speak', text: 'hi', speaker: 0 } as never);
+    await channel.terminate();
+    await clock.advance(4_000);
+    expect(alive(first.pid)).toBe(true);
+    await clock.advance(1_500);
+    expect(await gone(first.pid)).toBe(true);
+    const next = host.channel<ReplyCall & { kind: string }, { ok: true; pid: number }>('reply', 'reply voice');
+    expect((await next.call({ kind: 'speak', text: 'again', speaker: 0 } as never)).pid).not.toBe(first.pid);
+    await host.terminate();
   });
 
   test('V-U2-r2 RED→GREEN: a host that is slow to stop (its SIGTERM held) takes no new call from the moment it is asked to end', async () => {
@@ -154,15 +266,10 @@ describe('the child thread', () => {
         });
       },
     };
-    const thread = startChildThread<ReplyCall & { kind: string }, { ok: true; kind: string }>({
-      spawn: slow,
-      clock: fixedClock(),
-      command,
-      words: 'reply voice',
-    });
+    const thread = hostThread(fixedClock(), undefined, slow);
     const warm = (await thread.call({ kind: 'load', engine: 'native' } as never)) as unknown as { pid: number };
     const sent = writes.length;
-    const ending = thread.terminate();
+    const ending = thread.host.terminate();
     await Bun.sleep(20);
     expect(signals).toEqual(['SIGTERM']); // the host is still alive, being asked to end
     await expect(thread.call({ kind: 'speak', text: 'late', speaker: 0 } as never)).rejects.toBeInstanceOf(
@@ -192,7 +299,7 @@ describe('the child thread', () => {
     expect(alive(warm.pid)).toBe(true);
     await thread.terminate();
     // What it printed is a diagnostic and nothing else: the log is told how much, never what.
-    const printed = lines.filter(line => line.message.startsWith('speech host printed'));
+    const printed = lines.filter(line => line.message.startsWith('voice host printed'));
     expect(printed.map(line => line.fields?.stream).sort()).toEqual(['stderr', 'stdout']);
     for (const line of printed) {
       expect(Object.keys(line.fields ?? {}).sort()).toEqual(['bytes', 'lines', 'pid', 'stream']);
@@ -268,30 +375,30 @@ describe('the child thread', () => {
     expect(await gone(warm.pid)).toBe(true);
   });
 
-  test('the real speech host answers on fd 3 and prints nothing but its own diagnostics on stdout', async () => {
-    const child = Bun.spawn([process.execPath, fileURLToPath(SPEECH_HOST_URL), 'reply'], {
+  test('the real voice host answers on fd 3 and prints nothing but its own diagnostics on stdout', async () => {
+    const child = Bun.spawn([process.execPath, fileURLToPath(VOICE_HOST_URL)], {
       stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
       env: { PATH: process.env.PATH ?? '' },
     });
     spawns.pids.push(child.pid);
     const fd = (child.stdio as unknown as readonly (number | null)[])[3] as number;
     const stdout = new Response(child.stdout).text();
-    child.stdin.write(encodeFrame({ probe: true }));
+    // Open the reply program on channel 1, then ask it its probe: the host answers the open itself and the program the probe.
+    child.stdin.write(encodeFrame({ id: 1, kind: 'host.open', ch: 1, program: 'reply' }));
+    child.stdin.write(encodeFrame({ id: 2, kind: 'probe-check', ch: 1, probe: true }));
     child.stdin.flush();
     const reader = new FrameReader();
-    let answer: unknown;
+    const answers: unknown[] = [];
     const watchdog = Bun.sleep(20_000).then(() => 'timeout' as const);
     const read = (async () => {
       for await (const chunk of readHostPipe(fd, () => false)) {
-        const [frame] = reader.push(chunk);
-        if (frame !== undefined) {
-          answer = frame.message;
-          return;
-        }
+        for (const frame of reader.push(chunk)) answers.push(frame.message);
+        if (answers.length >= 2) return;
       }
     })();
     await Promise.race([read, watchdog]);
-    expect(answer).toEqual({ probe: true, ok: true });
+    expect(answers).toContainEqual({ id: 1, ok: true, kind: 'host.open' });
+    expect(answers).toContainEqual({ probe: true, ok: true });
     child.stdin.end();
     expect(await child.exited).toBe(0);
     expect(await stdout).toBe('');
@@ -299,13 +406,13 @@ describe('the child thread', () => {
 
   test('the frame pipe has one owner: reading it to its end does not close it, and sequential hosts across finalization all answer', async () => {
     const spawnReal = async (): Promise<number> => {
-      const child = Bun.spawn([process.execPath, fileURLToPath(SPEECH_HOST_URL), 'reply'], {
+      const child = Bun.spawn([process.execPath, fileURLToPath(VOICE_HOST_URL)], {
         stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
         env: { PATH: process.env.PATH ?? '' },
       });
       spawns.pids.push(child.pid);
       const fd = (child.stdio as unknown as readonly (number | null)[])[3] as number;
-      child.stdin.write(encodeFrame({ probe: true }));
+      child.stdin.write(encodeFrame({ id: 1, kind: 'host.open', ch: 1, program: 'reply' }));
       child.stdin.flush();
       const reader = new FrameReader();
       for await (const chunk of readHostPipe(fd, () => false)) if (reader.push(chunk).length > 0) break;
@@ -373,14 +480,14 @@ describe('the child thread', () => {
     await thread.terminate();
   });
 
-  test('releasing is answered at once: a process that ends frees everything, so there is nothing to collect', async () => {
+  test('releasing reaches the engine, and ending the host still frees everything', async () => {
     const thread = hostThread();
     expect(await thread.call({ kind: 'release' } as never)).toMatchObject({ ok: true, kind: 'release' });
     await thread.terminate();
   });
 
   test('a host whose daemon is gone (its stdin closed) ends itself: no orphan', async () => {
-    const child = Bun.spawn([process.execPath, FAKE_HOST, 'reply'], { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+    const child = Bun.spawn([process.execPath, FAKE_HOST], { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
     spawns.pids.push(child.pid);
     child.stdin.write(encodeFrame({ id: 1, kind: 'probe' }));
     child.stdin.flush();
@@ -415,6 +522,8 @@ class Files implements EnginePathsPort {
   freeBytes = async () => undefined;
   size = async (file: { role: string }) => this.held.get(file.role)?.byteLength;
   read = async (file: { role: string }) => this.held.get(file.role)?.slice();
+  verify = async (wanted: readonly EngineFile[]) => verifyHeld(this.held, wanted);
+  put = async (file: EngineFile, chunks: AsyncIterable<Uint8Array>) => await putHeld(this.held, file, chunks);
   write = async (file: { role: string }, bytes: Uint8Array) => void this.held.set(file.role, bytes);
   remove = async (file: { role: string }) => void this.held.delete(file.role);
 }
@@ -441,7 +550,6 @@ function engineOverHost() {
       started.push(kind);
       return kind === 'native' ? (hostThread() as unknown as ReplyThread) : wasmThread();
     },
-    availableMemory: () => undefined,
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: CATALOG,
     nativeModel: NATIVE_MODEL,
@@ -505,13 +613,9 @@ describe('the reply voice over a native host that crashes', () => {
 });
 
 describe('the real host program', () => {
-  test('speech-host runs the real speech worker in a child and answers for an addon it cannot load, in words', async () => {
-    const thread = startChildThread<{ kind: string }, { ok: true; kind: string }>({
-      spawn: spawns,
-      clock: fixedClock(),
-      command: nativeHostCommand('speech'),
-      words: 'speech engine',
-    });
+  test('the voice host runs the real speech worker on a thread and answers for an addon it cannot load, in words', async () => {
+    const host = new VoiceHost({ spawn: spawns, clock: fixedClock(), command: voiceHostCommand() });
+    const thread = host.channel<{ kind: string }, { ok: true; kind: string }>('speech', 'speech engine');
     const failure = (await thread
       .call({ kind: 'probe', addon: '/nonexistent/sherpa-onnx.node' } as never)
       .catch((error: unknown) => error)) as Error;
@@ -519,6 +623,7 @@ describe('the real host program', () => {
     expect(failure).not.toBeInstanceOf(ChildStopped);
     expect(failure.message).toMatch(/could not probe/u);
     await thread.terminate();
+    await host.terminate();
   }, 30_000);
 });
 
@@ -551,11 +656,8 @@ function speechOverHost() {
     clock: fixedClock(),
     start: kind => {
       started.push(kind);
-      return kind === 'native'
-        ? (startChildThread({ spawn: spawns, clock: fixedClock(), command, words: 'speech engine' }) as SpeechThread)
-        : wasmSpeech();
+      return kind === 'native' ? (hostThread() as unknown as SpeechThread) : wasmSpeech();
     },
-    availableMemory: () => undefined,
     log: { info: () => undefined, warn: () => undefined },
     catalog: SPEECH_CATALOG,
     native: { target: TARGET, threads: () => 4, platform: 'test-x64' },

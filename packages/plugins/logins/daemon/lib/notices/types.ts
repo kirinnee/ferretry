@@ -1,0 +1,31 @@
+import type { Instant } from '@ferretry/std';
+import type { LoginEnded, NoticesState } from '../../../contract/index.ts';
+
+/** One login, as the notice pass reads it: the level (`ended`), the counter, and the dates the reminders count from. */
+export interface LoginNoticeRow {
+  readonly id: string;
+  /** The person's own label, shown instead of the id when there is one. */
+  readonly label?: string;
+  readonly signInCounter?: number;
+  readonly ended?: LoginEnded;
+  /** How many live ferrets on this login are parked as `login_ended`. Absent (no Ferrets) reads as none. */
+  readonly waiting?: number;
+  /**
+   * When the current sign-in happened, for a Claude subscription login only. NO source sets it today (measure M-1 has not
+   * said what the subscription's life is), so the subscription reminder is off and this stays absent.
+   */
+  readonly signedInAt?: Instant;
+  /** When a 1-year token was made (a token login). Absent: no token reminder. */
+  readonly tokenIssuedAt?: Instant;
+}
+
+/** The notice pass's one input. A read of Logins' own state; it never returns a credential. */
+export interface LoginNoticeReader {
+  rows(): Promise<readonly LoginNoticeRow[]>;
+}
+
+/** What the notices remember between passes, in Logins' own state. */
+export interface NoticeMemoryStore {
+  read(): Promise<NoticesState>;
+  write(next: NoticesState): Promise<void>;
+}

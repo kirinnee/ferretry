@@ -1870,7 +1870,9 @@ export function AgendaInboxPage({
     empty && !filtered ? (
       inbox.reading || inbox.pending === true ? (
         <InboxReading />
-      ) : inbox.unavailable.length > 0 || (inbox.unreachable?.length ?? 0) > 0 ? null : (
+      ) : inbox.unavailable.length > 0 ||
+        (inbox.unreachable?.length ?? 0) > 0 ||
+        (inbox.held?.length ?? 0) > 0 ? null : (
         <InboxEmpty />
       )
     ) : nothingShown ? (

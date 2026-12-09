@@ -338,14 +338,15 @@ describe('G163 file is an opaque digest, never the path', () => {
 describe('G163 who may read the log page is the descriptor of /logs', () => {
   const descriptor = (path: string) => manifest.actions.routes.find(route => route.key === `GET ${path}`);
 
-  test('G163 log-page is declared with the minimum, caller, noStore, secrets guard and fleet.use demand of /logs', () => {
+  test('G163 log-page is declared with the minimum, caller, secrets guard and fleet.use demand of /logs, and is held on the device, not noStore', () => {
     const logs = descriptor('/v1/ferrets/:ferretId/logs');
     const logPage = descriptor('/v1/ferrets/:ferretId/log-page');
     expect(logPage).toBeDefined();
-    expect(logPage).toMatchObject({ minimum: 'operator', caller: 'any', noStore: true, guard: 'secrets' });
+    // Perf PR 5: the tail is `keep: true` (drawn before the daemon answers on a reopen), so it is no longer `noStore`.
+    expect(logPage).toMatchObject({ minimum: 'operator', caller: 'any', noStore: false, keep: true, guard: 'secrets' });
     // c58-sec1: the transcript is the ferret's words, so a device narrowed off fleet.use is refused on both.
     expect(logPage?.capability).toMatchObject({ capability: 'fleet', axis: 'use' });
-    for (const field of ['minimum', 'caller', 'noStore', 'guard', 'audit', 'capability'] as const)
+    for (const field of ['minimum', 'caller', 'guard', 'audit', 'capability'] as const)
       expect(logPage?.[field]).toEqual(logs?.[field]);
   });
 });

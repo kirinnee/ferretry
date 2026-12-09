@@ -360,6 +360,30 @@ installed iPhone/iPad Home Screen app cannot use it. **First-run onboarding neve
 "Test your audio" step (`features/onboarding/voice-test.tsx`) only records with a verified on-device engine, so
 choosing Browser voice there sends no audio anywhere and Record says to pick an on-device voice.
 
+## Dictation on the machine
+
+For a device that has **no on-device engine that fits** (owner rule 2026-11-26: "if none loads on a device, that device uses the
+machine's transcriber … and says so"). The microphone goes to the paired machine over the same sealed voice stream and the words
+come back to the review box like any other engine's. It is the **last resort, never a quiet one**:
+
+- **When.** `shouldDictateOnMachine` (`app/lib/stt/machine-voice.ts`) says yes only when the machine can be reached, the person did
+  not pick **browser voice**, and no on-device engine fits this browser: every engine's support check fails (no WebAssembly in a worker,
+  no Cache Storage, no microphone capture, no secure page), or the browser reports less memory than twice the lightest engine's
+  (~330 MB: a third of 0.6B's ~1 GB, D from the catalog; the 2× headroom is G). An engine that fits but is not installed yet is the
+  person's to install; it is never a reason to leave the device. A device with an engine that fits never opens this stream.
+- **Says so.** The mic's title reads "Dictating on <machine>" (`dictatingOn` on the dictation handle); nothing about it is
+  silent. Audio is sealed end to end on every carrier, is never stored on either side, and a relay sees constant-size units only.
+- **Needs `voice.use`** (the stream's own route capability) and speech installed on the machine (`409 voice_not_ready` otherwise, said
+  in a sentence). It needs **no** fleet grant and never sends to a ferret.
+- **The take.** `{t:'start', v:1, purpose:'dictate'}` (nothing else is accepted on it). Live words come down as the person speaks
+  (the same fragments as `test`). A pause is part of the take: it ends when the device **mutes** (Stop) or at the 120 s cap, never on
+  silence. The machine then decodes what it has, sends the **final** revision once, and ends the stream itself (close 1000) after the
+  last fragment. A take with no voice answers `dropped / no_words` and ends the same way. Stop waits at most 15 s for the text, then
+  says the machine did not answer.
+- **Declared gaps.** The microphone opens when the stream opens (as Talk to test does), not inside the click, so a browser that
+  demands a gesture for the permission may ask again (G). The input meter shows no bars (the stream owns the microphone). A machine
+  take is not written to the transcription log, whose engine list has no machine value.
+
 ## Speed: which path each engine runs on
 
 **Short version.** On-device speech runs on single-thread WebAssembly today, and the app picks that for

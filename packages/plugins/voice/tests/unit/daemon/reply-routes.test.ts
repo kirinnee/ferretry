@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { HostFactsPort } from '@ferretry/kernel/contract';
 import { ferret, owner, testHost, warden } from '@ferretry/kernel/testing';
-import { CAPABILITY_NAMES, FULL_DEVICE_GRANTS, type CapabilityGrants } from '@ferretry/core-gate/contract';
+import { type CAPABILITY_NAMES, FULL_DEVICE_GRANTS, type CapabilityGrants } from '@ferretry/core-gate/contract';
 import { deviceStanding, FakeGate, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
@@ -42,7 +42,7 @@ describe('the reply voice routes', () => {
     expect(remove?.capability).toMatchObject({ capability: 'voice', axis: 'configure' });
     expect([install?.caller, remove?.caller]).toEqual(['person', 'person']);
     expect(routes.every(candidate => candidate.noStore === true)).toBe(true);
-    expect(manifest.workers).toEqual(['speech', 'reply', 'speech-host', 'google']);
+    expect(manifest.workers).toEqual(['speech', 'reply', 'google', 'bulk', 'voice-host']);
   });
 
   test('the files it downloads come only from hosts the manifest declares', () => {

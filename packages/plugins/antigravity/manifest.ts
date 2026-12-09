@@ -16,7 +16,8 @@ export default definePlugin({
   permissions: {
     roots: ['agent-homes', 'downloads'],
     // `antigravity` is the pinned tarball's one member: a declared name matches a program's basename, and the candidate check runs it.
-    spawn: ['agy', 'antigravity', 'env', 'which', 'tar', 'uname'],
+    spawn: ['agy', 'antigravity', 'env', 'printenv', 'tar', 'uname'],
+    which: true,
     secrets: [],
     network: [ANTIGRAVITY_RELEASE_HOST],
   },
