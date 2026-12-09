@@ -1,8 +1,8 @@
 /**
  * The board's own tables, built once in an empty file beside the standard `requests` / `outbox` / `changes` tables the
- * worker-db gives every store (PLAN §2.2, §6, §7, §13c). `schema: 1`: nothing here is ever altered — the file is frozen
- * by its hash, so every column and index a later PR needs is here NOW. B4 (steps, archive, retention) adds NEW tables
- * only (a per-ferret focus row, retention marks); it never alters one of these.
+ * worker-db gives every store (PLAN §2.2, §6, §7, §13c). The schema is an append-only list: later PRs append their
+ * CREATE TABLE / CREATE INDEX statements (kernel CORE-9a runs only the new tail); never edit or reorder an existing
+ * statement.
  *
  * - `tasks` holds the card MINUS its history (`body` is the rest as JSON) and the columns a read filters or orders by.
  *   `idk` is the id padded so that text order is board order (`F2` before `F10`); `ord_key` is `order`, with the

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { antigravityScreen } from '../../daemon/lib/screen.ts';
+import { antigravityLoginEnded, antigravityScreen } from '../../daemon/lib/screen.ts';
 
 const RULE = '─'.repeat(60);
 /** The documented prompt box (antigravity.google/docs/cli/prompting) with a status line under it. */
@@ -56,4 +56,54 @@ test('anything but the documented shape is unreadable: no panel, a question, a c
   expect(
     antigravityScreen.read({ visible: frame(PLACEHOLDER), attributed: '\x1b[2mother frame', cursorX: 2, cursorY: 3 }),
   ).toEqual(unreadable);
+});
+
+/** The exact sentences agy 1.5.24 carries for a sign-in that is gone (read from the binary; how they render is not captured). */
+const ENDED = [
+  'authentication expired; please sign in again',
+  'OAuth session expired or revoked',
+  'Welcome back! You are currently not signed in.',
+  'You are not logged into Antigravity.',
+];
+
+test('each exact login-ended sentence on a line of its own is a hint, with or without the prompt box', () => {
+  for (const sentence of ENDED) {
+    expect(antigravityLoginEnded(`${sentence}\n`)).toBe(sentence);
+    expect(antigravityScreen.read({ visible: `${sentence}\n` })).toEqual({
+      working: true,
+      atPrompt: false,
+      composer: null,
+      loginEnded: sentence,
+    });
+  }
+  const boxed = antigravityScreen.read({
+    visible: frame(PLACEHOLDER, ENDED[0]),
+    cursorX: 2,
+    cursorY: 3,
+  });
+  expect(boxed).toMatchObject({ atPrompt: true, loginEnded: ENDED[0] });
+});
+
+test('quoting is never a hint: prose, a quote, a draft in the box, a loose variant, or far up the frame', () => {
+  const quoted = [
+    'It printed authentication expired; please sign in again and stopped',
+    '"OAuth session expired or revoked"',
+    '● OAuth session expired or revoked',
+    'Authentication expired; please sign in again',
+    'authentication expired; please sign in again.',
+    'OAuth session expired',
+    'Sign-in update needed',
+    'Print mode: not logged in and no controlling terminal; cannot complete interactive login',
+  ];
+  for (const line of quoted) expect(antigravityLoginEnded(`before\n${line}\nafter`)).toBeUndefined();
+  const draft = antigravityScreen.read({
+    visible: frame(`> ${ENDED[1]}`),
+    cursorX: 2 + (ENDED[1]?.length ?? 0),
+    cursorY: 3,
+  });
+  expect(draft).toMatchObject({ atPrompt: true, composer: { text: ENDED[1] } });
+  expect(draft).not.toHaveProperty('loginEnded');
+  expect(antigravityLoginEnded(`${ENDED[0]}\n${'x\n'.repeat(25)}done`)).toBeUndefined();
+  const healthy = antigravityScreen.read({ visible: frame(PLACEHOLDER), cursorX: 2, cursorY: 4 });
+  expect(healthy).not.toHaveProperty('loginEnded');
 });

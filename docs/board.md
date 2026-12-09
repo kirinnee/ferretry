@@ -626,7 +626,7 @@ or a ferret last sent it back, whether a person put it on Unfiled, when each cla
 `file` rows, `state_at`), the waits a ferret released on purpose (`undepended` rows) and the dependencies the daemon
 wrote when a claim queued it (`depends` rows, `state = 'claim'`). The gate, the merge queue, the clash queue, the
 Unfiled refiler and the watcher read those, never the history. The default board page reads the open set from its
-index, and counts the closed tasks it hides in SQL. The schema is frozen by its hash (no migrations): it already holds
+index, and counts the closed tasks it hides in SQL. The schema is an append-only list: later PRs append CREATE TABLE/INDEX statements (kernel CORE-9a); an existing statement is never edited or reordered. It already holds
 the columns and indexes the archive and the steps read by (`closed_at`, `ferret`, `(category, closed_at)`,
 `(ferret)`, `(parent)`). The archive's "archived with its ferret" `UPDATE` uses `(ferret)`; the archive pass uses
 `(category, closed_at)`; the 30-day purge and the removal of an archived task's events use `archived_at` (`tasks_archived`,
