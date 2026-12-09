@@ -286,7 +286,9 @@ The runbook — key custody, rotation, compromise, and exactly what this does no
 [docs/pwa-release-signing.md](docs/pwa-release-signing.md).
 
 The **reader-facing security model** — every layer and what it stops, the threat table (one compromised
-machine included), recovery steps and what is not protected — is [docs/security.md](docs/security.md). It
+machine included), recovery steps and what is not protected — is [docs/security.md](docs/security.md); its long declared
+residuals (what a device keeps, an MCP App's trust, the known gaps) are one page per topic in `docs/security/`, listed by a
+generated [index](docs/security/index.md) (`bun scripts/validate/security-index.ts --write` after adding a page). It
 summarises the contracts above and owns none of them: when one of them moves, correct that page too.
 
 When a setting reaches a running ferret — live, on restart, or only for new ferrets — and how every launch

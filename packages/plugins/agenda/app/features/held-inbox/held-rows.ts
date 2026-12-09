@@ -13,7 +13,7 @@
  *   - an item on the ferret's turn.
  * What is left is authored ask text (the roll-up route's guard says it holds "no pane, page or vault text",
  * manifest/actions/10-roll-up.actions.ts). A ferret can still quote anything it saw in an ask's words: the accepted risk
- * docs/security.md names.
+ * docs/security/held-inbox-roll-up.md names.
  *
  * THE LIST IS READ ONLY. An answer given from a held row would be to an ask that may have changed, so a row carries no
  * answer controls at all: the person answers once the machine's own read lands (its rows replace these), or from the ask.
