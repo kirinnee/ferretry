@@ -98,9 +98,9 @@ test('a glob that would cover the whole repository explains nothing', () => {
 test('the lockfile never needs a reason; the nix pins only when a package.json or the lockfile changed', () => {
   const home = 'packages/plugins/board/package.json';
   expect(check([home, 'bun.lock'], '').ok).toBe(true);
-  const withDeps = check([home, 'bun.lock', 'nix/ferretry.nix', 'nix/bun-deps.inputs'], '');
+  const withDeps = check([home, 'bun.lock', 'nix/ferretry.nix', 'nix/bun-deps.hashes'], '');
   expect(withDeps.ok).toBe(true);
-  expect(withDeps.allowed).toEqual(['bun.lock', 'nix/ferretry.nix', 'nix/bun-deps.inputs']);
+  expect(withDeps.allowed).toEqual(['bun.lock', 'nix/ferretry.nix', 'nix/bun-deps.hashes']);
   // the same nix edit with no dependency change is an ordinary outside file
   const alone = check(['packages/plugins/board/a.ts', 'nix/ferretry.nix'], '');
   expect(alone.ok).toBe(false);
