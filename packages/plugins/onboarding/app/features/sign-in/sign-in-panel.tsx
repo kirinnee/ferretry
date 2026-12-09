@@ -16,6 +16,7 @@ import { type ReactNode, useCallback, useMemo } from 'react';
 import { z } from 'zod';
 import { HarnessViewSchema } from '../../../contract/index.ts';
 import { BUILTIN_ROW } from '../agents/agents-model.ts';
+import { ensureBuiltinRuntimes } from './builtin-runtimes.ts';
 import { poolFilesOf } from './pool-files.ts';
 import { type FlowOf, SignInPage } from './sign-in-page.tsx';
 
@@ -38,6 +39,9 @@ export function createSignInPanel(client: PluginClient) {
     )?.command;
   const subscribe = (onChange: () => void) => client.subscribe(LoginChanged, onChange);
   const pools = poolFilesOf(client);
+  // Next makes the built-in agent's runtime(s) for the key login that made its row Ready. The login's chosen model is not read here yet (a gap
+  // until Logins' keys-only panel says which it chose): no model is the safe answer, strict only.
+  const makeRuntimes = (loginId: string) => ensureBuiltinRuntimes(client, { loginId, model: undefined });
   return function SignInPanel({ step }: PanelProps): ReactNode {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
@@ -66,7 +70,7 @@ export function createSignInPanel(client: PluginClient) {
       },
       [daemon],
     );
-    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, pools }), []);
+    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, pools, makeRuntimes }), []);
     return <SignInPage step={step} {...stable} flowOf={flowOf} />;
   };
 }

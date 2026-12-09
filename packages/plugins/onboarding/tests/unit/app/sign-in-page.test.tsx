@@ -13,6 +13,7 @@ import type { ReactNode } from 'react';
 import type { HarnessView } from '../../../contract/index.ts';
 import { type FlowOf, SignInPage } from '../../../app/features/sign-in/sign-in-page.tsx';
 import type { PoolFiles } from '../../../app/features/sign-in/pool-files.ts';
+import type { BuiltinRuntimesAnswer } from '../../../app/features/sign-in/builtin-runtimes.ts';
 
 ensureDom();
 
@@ -72,6 +73,7 @@ interface Options {
   readonly tools?: readonly HarnessView[];
   readonly memory?: Record<string, unknown>;
   readonly logins?: () => ReturnType<typeof loginList>;
+  readonly makeRuntimes?: (loginId: string) => Promise<BuiltinRuntimesAnswer>;
 }
 
 const opened: { row: string; way: string }[] = [];
@@ -111,6 +113,7 @@ const mountPage = async (options: Options = {}) => {
       flowOf={flowOf}
       pools={files}
       {...(options.commandOf === undefined ? {} : { commandOf: options.commandOf })}
+      {...(options.makeRuntimes === undefined ? {} : { makeRuntimes: options.makeRuntimes })}
     />,
   );
   await settle();
@@ -480,6 +483,58 @@ describe('the built-in Ferretry row', () => {
       logins: () => loginList(keyLogin),
     });
     expect(view?.container.querySelector('[data-sign-in-pools]')).not.toBeNull();
+  });
+
+  describe('Next makes its runtimes', () => {
+    const keyLogin = (word: 'ready' | 'needs_sign_in') =>
+      sampleLogin('ferretry-key', {
+        harness: 'codex',
+        harnesses: ['ferretry-free', 'ferretry-strict'] as never,
+        status: status(word),
+      });
+    /** The page opens with no key (so it is shown), then the person adds one: the row turns Ready and Next is the answer that makes the runtimes. */
+    const addKey = async (makeRuntimes: (loginId: string) => Promise<BuiltinRuntimesAnswer>) => {
+      const mounted = await mountPage({ tools: [FREE, STRICT], memory, makeRuntimes });
+      await expect(mounted.held.save?.()).rejects.toThrow('Sign in');
+      mounted.current.read = () => loginList(keyLogin('ready'));
+      await interact(async () => {
+        for (const notify of subscribers) notify();
+      });
+      await settle();
+      return mounted;
+    };
+
+    it('with a key login that works, Next makes the runtimes for THAT login', async () => {
+      const asked: string[] = [];
+      const { held } = await addKey(async loginId => {
+        asked.push(loginId);
+        return { kind: 'made', names: ['Ferretry strict'] };
+      });
+      expect(asked).toEqual([]);
+      await held.save?.();
+      expect(asked).toEqual(['ferretry-key']);
+    });
+
+    it("a refusal stops Next and says the daemon's own sentence", async () => {
+      const { held } = await addKey(async () => ({ kind: 'refused', sentence: 'This device may not change setup.' }));
+      await expect(held.save?.()).rejects.toThrow('This device may not change setup.');
+    });
+
+    it('with no key login (Later), nothing is held and nothing is made', async () => {
+      const asked: string[] = [];
+      const { held } = await mountPage({
+        tools: [FREE, STRICT],
+        memory,
+        makeRuntimes: async loginId => {
+          asked.push(loginId);
+          return { kind: 'later' };
+        },
+      });
+      expect(asked).toEqual([]);
+      // Next is refused (the page asks for a key); nothing was made, and Later is the shell's, which never reaches this page.
+      await expect(held.save?.()).rejects.toThrow();
+      expect(asked).toEqual([]);
+    });
   });
 
   it('draws nothing for a row that is not offered (the stub): the page is passed over', async () => {
