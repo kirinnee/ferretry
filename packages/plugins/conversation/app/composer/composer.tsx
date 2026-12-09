@@ -39,6 +39,7 @@ import { ArrowUp, Plus, Zap } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
 import { useOptionalConversationClient } from '../client.ts';
+import { useAppDraftNote } from './app-draft-note.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
 import { formatAttachmentSize } from './attachments.ts';
 import { type ComposerApi, composerApi } from './composer-api.ts';
@@ -716,8 +717,7 @@ export function Composer({
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
-  /** Who put the words in the box without the person typing them, shown only while the box still holds exactly those words. */
-  const [appNote, setAppNote] = useState<{ readonly draft: string; readonly note: string } | null>(null);
+  const appNote = useAppDraftNote(draft, setDraft);
 
   // Publish this composer as the quote target for its own (daemon, session).
   // Transcript quoting addresses a scope, never "whatever textarea is visible" —
@@ -729,15 +729,7 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
-            replaceDraft: (next, options) => {
-              // An app's words (`ui/message`) are delivered WITHOUT focus, caret or mode change: the person may be typing in the
-              // app's own frame right now, and a composer that took focus would turn the app's next Enter into a send of its text.
-              if (options?.focus === false) {
-                setAppNote(options.note === undefined ? null : { draft: next, note: options.note });
-                setDraft(next);
-                return;
-              }
-              setAppNote(null);
+            replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to
               // TYPE. Landing them in normal mode would answer their next letter
               // with a command, so every programmatic draft delivery returns to
@@ -765,9 +757,9 @@ export function Composer({
               } catch {
                 // Intentionally ignored — see above.
               }
-            },
+            }),
           }),
-    [scope, setDraft, isDetached],
+    [scope, setDraft, isDetached, appNote.around],
   );
 
   useEffect(() => {
@@ -1437,11 +1429,7 @@ export function Composer({
       <label className="sr-only" htmlFor={`${fieldId}-input`}>
         Message
       </label>
-      {appNote === null || appNote.draft !== draft ? null : (
-        <p className="fy-composer-presence" data-composer-app-note="" role="status">
-          {appNote.note}
-        </p>
-      )}
+      {appNote.element}
       {typingHint === null ? null : (
         <p className="fy-composer-presence" data-composer-presence="" role="status">
           <span aria-hidden="true" className="fy-composer-presence__dot" />
