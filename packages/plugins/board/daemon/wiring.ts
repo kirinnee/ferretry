@@ -17,8 +17,9 @@ import {
   type Task,
   type TaskId,
   type TaskRef,
+  type BoardProjectId,
+  UNFILED_PROJECT_ID,
   type TaskView,
-  type CountersFileSchema,
   type FocusTask,
   type FocusFile,
   type LaneSet,
@@ -55,7 +56,8 @@ import { ConversationMessages } from './adapters/messages.ts';
 import { ConversationOwnerWords } from './adapters/owner-words.ts';
 import { BoardWorkSource } from './adapters/work-source.ts';
 import { KernelFerretFocus } from './adapters/store/focus-store.ts';
-import { KernelTaskStore } from './adapters/store/task-store.ts';
+import { lazyBoardDb } from './adapters/store/lazy-db.ts';
+import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   BoardService,
@@ -104,12 +106,8 @@ import {
   LaneProposalAcceptance,
 } from './lib/lanes/index.ts';
 
-type Counters = z.infer<typeof CountersFileSchema>;
-
 /** The state files and config this half reads, from the manifest's own declarations. */
 export interface BoardDefs {
-  readonly cards: StateFileDef<string, Task>;
-  readonly counters: StateFileDef<string, Counters>;
   readonly boards: StateFileDef<string, z.infer<typeof BoardFileSchema>>;
   readonly sweep: StateFileDef<string, SweepFile>;
   readonly focus: StateFileDef<string, FocusFile>;
@@ -198,7 +196,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const serial = new KeyedSerial();
 
   // ── state ─────────────────────────────────────────────────────────────────────────────────────────────────────
-  const store = new KernelTaskStore(kernel.state, { cards: defs.cards, counters: defs.counters }, serial, diagnostics);
+  // The cards live in `board.sqlite` on a worker, opened by the first call that needs it: boot reads no card.
+  const cardsDb = lazyBoardDb({ workers: kernel.workers, clock: kernel.clock });
+  kernel.lifecycle.onStop(async () => await cardsDb.close());
   const focus = new KernelFerretFocus(kernel.state, defs.focus, ferrets, serial, diagnostics);
   const sweepMemory = new KernelSweepMemory(kernel.state, defs.sweep, diagnostics);
 
@@ -235,6 +235,17 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     parents,
   );
+  const store = new SqliteTaskStore({
+    db: cardsDb,
+    serial,
+    diagnostics,
+    machineId,
+    // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit).
+    categoryOf: async task => {
+      const laneSet = await lanes.laneSet(task.projectId);
+      return laneSet === null ? undefined : taskCategory(task, new Map([[task.projectId, laneSet]]));
+    },
+  });
   const proposer = new InferredLaneProposer(lanes, gitFacts);
   const adoption = new ProjectAdoption({
     ferrets: facts,
@@ -316,33 +327,42 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const gateTask = async (stored: Task, view?: TaskView): Promise<GateTask> => {
     const response = await service.card(stored.id);
     const name = (await lanes.project(stored.projectId))?.name;
-    const snapshot = await service.snapshot();
-    const index = new BoardIndex(snapshot.cards, machineId() ?? '');
+    // What it is still building is read off its own neighbourhood, never the whole board.
+    const around = await store.neighbourhood(stored.id);
+    const index = new BoardIndex(around, machineId() ?? '');
+    const found = await Promise.all(
+      [...new Set(around.map(card => card.projectId))].map(
+        async project => [project, await lanes.laneSet(project)] as const,
+      ),
+    );
+    const laneSets = new Map(
+      found.flatMap(([project, laneSet]) => (laneSet === null ? [] : [[project, laneSet] as const])),
+    );
     return {
       task: stored,
       laneSet: response.laneSet,
       audience: await service.audienceOf(stored),
       blockedBy: (view ?? response.card).blockedBy,
-      building: stillBuilding(stored, index, snapshot.laneSets),
+      building: stillBuilding(stored, index, laneSets),
       ...(name === undefined ? {} : { projectName: name }),
     };
   };
   const gateBoard: GateBoard = {
     card: async id => {
-      const stored = (await service.snapshot()).cards.find(task => task.id === id);
+      const stored = await store.get(id);
       return stored === undefined ? undefined : await gateTask(stored);
     },
     // One sweep and one snapshot for the whole board; every task is built from them (v4's one-sweep shape), with no
     // per-card derivation.
     cards: async () => {
-      const { views, laneSets } = await service.sweepBoard();
-      const snapshot = await service.snapshot();
+      // The open board and what it reaches, read ONCE: the views and the stored tasks they were derived from.
+      const { views, laneSets, cards } = await service.sweepBoard();
       return await gateTasksOf({
         views,
-        cards: snapshot.cards,
+        cards,
         // The gates walk the open tasks: a closed task has no gate, and its stray ask is found by the asks it holds.
-        only: snapshot.cards.filter(task => isOpenOnBoard(taskCategory(task, laneSets), task.dropped !== null)),
-        laneSets: snapshot.laneSets.size >= laneSets.size ? snapshot.laneSets : laneSets,
+        only: cards.filter(task => isOpenOnBoard(taskCategory(task, laneSets), task.dropped !== null)),
+        laneSets,
         machineId: machineId() ?? '',
         projectName: async project => (await lanes.project(project))?.name,
         audienceOf: async task => await service.audienceOf(task),
@@ -432,7 +452,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       withheld: async (ferret, message) => await messages.withheld(ferret, message),
     },
     surface: {
-      snapshot: async () => await service.snapshot(),
+      around: async id => await service.snapshotAround(id),
       note: async (task, text) => {
         await service.act(task, { action: 'note', text }, { kind: 'daemon' });
       },
@@ -442,7 +462,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     helpers,
     refiler: {
       board: {
-        snapshot: async () => await service.snapshot(),
+        snapshot: async scope => await service.snapshot(scope),
         act: async (id, request, caller) => await service.act(id, request, caller),
       },
       sessions: boards,
@@ -464,8 +484,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     },
     watcher: {
       board: {
-        snapshot: async () => await service.snapshot(),
-        recordPullRequests: async (id, update) => await service.recordPullRequests(id, update),
+        snapshot: async scope => await service.snapshot(scope),
+        recordPullRequests: async (id, update, seen) => await service.recordPullRequests(id, update, seen),
         act: async (id, request, caller) => await service.act(id, request, caller),
       },
       gh: new GhSpawnRunner(kernel.spawn, kernel.clock),
@@ -663,7 +683,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     lines: async ferret => {
       const held = await heldBy(ferret);
       if (held.length === 0) return [];
-      const { laneSets } = await service.snapshot();
+      const laneSets = await service.laneSetsFor(held.map(task => task.projectId));
       return held.map(task => {
         const lane = laneSets.get(task.projectId)?.lanes.find(candidate => candidate.id === task.laneId)?.name;
         const pr = prOf(task.links.prs);
@@ -677,7 +697,15 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       });
     },
     heldBy,
-    laneSets: async () => [...(await service.snapshot()).laneSets.values()],
+    // The lanes of every board there is (the registered projects and Unfiled); no task is read.
+    laneSets: async () => [
+      ...(
+        await service.laneSetsFor([
+          UNFILED_PROJECT_ID,
+          ...((await needs.projects()?.list()) ?? []).map(project => project.id as BoardProjectId),
+        ])
+      ).values(),
+    ],
     orphanedCards: async () => {
       const { views, laneSets } = await service.orphanedCards();
       return { cards: views, laneSets: [...laneSets.values()] };

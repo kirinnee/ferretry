@@ -3,7 +3,7 @@ import { type BoardProjectId, type Task, type LaneSet, type PrLink, PrLinkSchema
 import should from 'should';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
-import { boardTask, lanes, MACHINE, NOW, PROJECT } from './support.ts';
+import { boardTask, lanes, MACHINE, NOW, PROJECT, withHistory } from './support.ts';
 
 const PR = 'https://github.com/kirinnee/ferretry/pull/42';
 const laneSets: ReadonlyMap<BoardProjectId, LaneSet> = new Map([[PROJECT as BoardProjectId, lanes()]]);
@@ -234,20 +234,17 @@ describe('mergeGateOf', () => {
     it("should not weigh the daemon's stale claim-time dependency", () => {
       // Arrange — F3 was queued behind F1 when it claimed, but F1 no longer claims anything that clashes.
       const f3 = claiming('F3', [['x.ts', 2]], { ...linking(prLink(43)), ...waitsOn('F1') });
-      const stale = {
-        ...f3,
-        history: [
-          ...f3.history,
-          {
-            seq: 3,
-            at: at(2),
-            actor: { kind: 'daemon' as const },
-            type: 'depended' as const,
-            task: { id: 'F1' as Task['id'] },
-            until: 'shipped' as const,
-          },
-        ],
-      };
+      const stale = withHistory(f3, [
+        ...f3.history,
+        {
+          seq: 3,
+          at: at(2),
+          actor: { kind: 'daemon' as const },
+          type: 'depended' as const,
+          task: { id: 'F1' as Task['id'] },
+          until: 'shipped' as const,
+        },
+      ]);
 
       // Act / Assert
       should(gateFor(43, [boardTask({ id: 'F1', laneId: 'implement' }), stale])?.waits).eql([]);
@@ -256,20 +253,17 @@ describe('mergeGateOf', () => {
     it('should let a lead waive a wait by removing it on purpose', () => {
       // Arrange
       const f3 = claiming('F3', [['x.ts', 2]], linking(prLink(43)));
-      const waiving = {
-        ...f3,
-        history: [
-          ...f3.history,
-          {
-            seq: 3,
-            at: at(3),
-            actor: { kind: 'ferret' as const, name: 'lead', ferret: 'lead' },
-            type: 'undepended' as const,
-            task: { id: 'F2' as Task['id'] },
-            reason: 'F3 goes first',
-          },
-        ],
-      };
+      const waiving = withHistory(f3, [
+        ...f3.history,
+        {
+          seq: 3,
+          at: at(3),
+          actor: { kind: 'ferret' as const, name: 'lead', ferret: 'lead' },
+          type: 'undepended' as const,
+          task: { id: 'F2' as Task['id'] },
+          reason: 'F3 goes first',
+        },
+      ]);
 
       // Act / Assert
       should(gateFor(43, [claiming('F2', [['x.ts', 1]], linking(prLink(42))), waiving])?.waits).eql([]);

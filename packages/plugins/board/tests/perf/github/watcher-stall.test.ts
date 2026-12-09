@@ -1,18 +1,15 @@
-import { describe, it } from 'bun:test';
-import { MemoryStateFolder } from '@ferretry/kernel/testing';
+import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { KernelTaskStore } from '../../../daemon/adapters/store/task-store.ts';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
 import { GitHubWatcher, UnfiledRefiler } from '../../../daemon/lib/github/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
-import manifest from '../../../manifest.ts';
 import { boardTask, FakeLanes, ferretActor, lanes, NOW, PROJECT, world } from '../../unit/board/support.ts';
+import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { answer, prNode, prUrl } from '../../unit/github/support.ts';
 
 /**
  * The stall family (a live board of ~3,600 tasks answered /healthz over 250 ms while the watcher wrote tasks): the
  * daemon is one thread, so what matters is the longest stretch the tick runs WITHOUT giving the event loop back.
- * The tasks are stored by the real `KernelTaskStore` (its schema parse and per-card serial sections included) and every
+ * The tasks are stored by the real `SqliteTaskStore` (a worker thread over a real sqlite file) (its schema parse and per-card serial sections included) and every
  * stub below yields to the loop once per call, as the real file, `gh` and Asks calls do, so a gap the sampler sees is
  * one synchronous slice of the tick's own work, measured as the CPU it burned (see the sampler).
  */
@@ -21,7 +18,6 @@ const TASKS = 3_600;
 const REPOSITORIES = 8;
 const HISTORY = 30;
 
-const file = (name: string) => manifest.data.state.find(candidate => candidate.name === name) as never;
 /** The CPU time this process has used so far (user + system), in ms: what a stretch of work cost, not how long a busy host took to run it. */
 const cpuMs = (): number => {
   const { user, system } = process.cpuUsage();
@@ -82,12 +78,19 @@ const everyPullRequest = (repo: string): string => {
   return answer({ prs });
 };
 
+const rigs: BoardDbRig[] = [];
+afterEach(async () => {
+  for (const rig of rigs.splice(0)) await rig.dispose();
+});
+const rigged = async (): Promise<BoardDbRig> => {
+  const rig = await boardDbRig();
+  rigs.push(rig);
+  return rig;
+};
+
 describe('the watcher tick on a 3,600-card board', () => {
   it('should never run one synchronous slice of 100 ms or more while it writes every card', async () => {
-    const state = new MemoryStateFolder().port([file('cards'), file('counters')]);
-    const store = new KernelTaskStore(state, { cards: file('cards'), counters: file('counters') }, new KeyedSerial(), {
-      warn: () => undefined,
-    });
+    const store = (await rigged()).store;
     for (let index = 0; index < TASKS; index += 1) {
       const task = stored(index);
       await store.write(task.id, async () => ({ task, result: null }));

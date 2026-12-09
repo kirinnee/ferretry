@@ -28,6 +28,7 @@ import {
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import { BoardDbFile } from './contract/board-db.ts';
 import {
   BOARD_SKIPPED_AUDIT,
   BOARD_SWITCHED_AUDIT,
@@ -43,8 +44,6 @@ import {
   TaskProgressToolInputSchema,
   CardMoved,
   CardMoving,
-  CardSchema,
-  CountersFileSchema,
   cap,
   FocusFileSchema,
   formerPath,
@@ -54,14 +53,8 @@ import {
 } from './contract/index.ts';
 
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`.
-const TASKS = defineState({ name: 'cards', path: 'cards/*.json', store: 'json', format: 1, schema: CardSchema });
-const COUNTERS = defineState({
-  name: 'counters',
-  path: 'counters.json',
-  store: 'json',
-  format: 1,
-  schema: CountersFileSchema,
-});
+// The cards, their events, links and the id counter are ONE sqlite file on a worker thread (`workers: ['board-db']`).
+const CARDS = BoardDbFile;
 /** One file per project: its lane set and whether it uses the board. Damaged = the board fails closed. */
 const BOARDS = defineState({
   name: 'boards',
@@ -777,7 +770,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [TASKS, COUNTERS, BOARDS, SWEEP, FOCUS, GITHUB],
+    state: [CARDS, BOARDS, SWEEP, FOCUS, GITHUB],
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
@@ -814,5 +807,7 @@ export default definePlugin({
     { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
   ],
   doctor: ['board-store'],
+  // The cards' database runs on this thread: `fyd --check` starts and stops it.
+  workers: ['board-db'],
   permissions: { roots: [], network: ['api.github.com'], spawn: ['gh', 'git', 'ssh'], secrets: [] },
 });

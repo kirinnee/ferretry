@@ -24,6 +24,7 @@ import {
   OTHER_PROJECT,
   oldQuickLanes,
   PROJECT,
+  withHistory,
   world,
 } from '../board/support.ts';
 import { answer, prNode, prUrl, REPO, SHA } from './support.ts';
@@ -461,7 +462,15 @@ describe('GitHubWatcher: a transcript is read only when it moved', () => {
     const subject = rigWith({ worker: 'a:1:1' });
     await subject.watcher.tick();
     subject.store.cards.delete('F1');
-    subject.store.cards.set('F1', withLinks([], { assignee: 'worker' }));
+    // A later revision of the task (a note): the same poll is a new edge once the card has moved on.
+    const base = boardTask();
+    subject.store.cards.set(
+      'F1',
+      withLinks([], {
+        assignee: 'worker',
+        history: [...base.history, { seq: 2, at: NOW, actor: base.createdBy, type: 'note', text: 'again' }],
+      }),
+    );
     await subject.watcher.tick();
     should(subject.stored().links.prs.map(pr => pr.number)).deepEqual([970]);
     should(subject.asked.tails).equal(1);
@@ -629,22 +638,19 @@ describe('GitHubWatcher: releases', () => {
   it('should leave a card the owner sent back after its PR merged where it was sent', async () => {
     const settled = link(940, { state: 'merged', mergedAt: '2026-10-30T09:00:00Z', mergeSha: SHA, polledAt: NOW });
     const base = withLinks([settled], { laneId: 'implement' });
-    const sentBack = {
-      ...base,
-      history: [
-        ...base.history,
-        {
-          seq: 2,
-          at: '2026-10-30T09:30:00Z',
-          actor: { kind: 'owner' as const },
-          type: 'moved' as const,
-          from: 'tested',
-          to: 'implement',
-          backward: true,
-          reason: 'not good',
-        },
-      ],
-    };
+    const sentBack = withHistory(base, [
+      ...base.history,
+      {
+        seq: 2,
+        at: '2026-10-30T09:30:00Z',
+        actor: { kind: 'owner' as const },
+        type: 'moved' as const,
+        from: 'tested',
+        to: 'implement',
+        backward: true,
+        reason: 'not good',
+      },
+    ]);
     const subject = rig({
       cards: [sentBack],
       gh: new FakeGh(repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED' }) }, releases: [] })),
@@ -1027,22 +1033,19 @@ describe('GitHubWatcher: forward only, on an edge (&F6753)', () => {
         laneId: 'implement',
       },
     );
-    const sentBack = {
-      ...base,
-      history: [
-        ...base.history,
-        {
-          seq: 2,
-          at: '2026-10-30T09:30:00Z',
-          actor: { kind: 'owner' as const },
-          type: 'moved' as const,
-          from: 'review',
-          to: 'implement',
-          backward: true,
-          reason: 'not ready',
-        },
-      ],
-    };
+    const sentBack = withHistory(base, [
+      ...base.history,
+      {
+        seq: 2,
+        at: '2026-10-30T09:30:00Z',
+        actor: { kind: 'owner' as const },
+        type: 'moved' as const,
+        from: 'review',
+        to: 'implement',
+        backward: true,
+        reason: 'not ready',
+      },
+    ]);
     const subject = rig({
       cards: [sentBack],
       gh: new FakeGh(repoAnswer({ prs: { 2546: prNode(2546) }, releases: [] })),
