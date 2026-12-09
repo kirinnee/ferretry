@@ -1,0 +1,42 @@
+# Descriptor-parity changes for packages/plugins/terminals. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/sessions/:sessionId/snapshot	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/ferrets/:ferretId/snapshot	moved-changed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); 5.0 adds the terminal use capability, because a snapshot is the pane text; a tightening only
+route	GET /v1/sessions/:sessionId/attach	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/ferrets/:ferretId/attach	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	POST /v1/sessions/:sessionId/console/input	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	POST /v1/ferrets/:ferretId/console/input	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/sessions/:sessionId/processes	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/ferrets/:ferretId/processes	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/sessions/:sessionId/processes/:processId/output	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/ferrets/:ferretId/processes/:processId/output	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	POST /v1/sessions/:sessionId/processes/:processId/stop	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	POST /v1/ferrets/:ferretId/processes/:processId/stop	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/sessions/:sessionId/surfaces/terminals/control	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/ferrets/:ferretId/surfaces/terminals/control	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	POST /v1/sessions/:sessionId/surfaces/terminals/control	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	POST /v1/ferrets/:ferretId/surfaces/terminals/control	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	POST /v1/sessions/:sessionId/surfaces/terminals/tools	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	POST /v1/ferrets/:ferretId/surfaces/terminals/tools	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/sessions/:sessionId/terminals	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/ferrets/:ferretId/terminals	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	POST /v1/sessions/:sessionId/terminals	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	POST /v1/ferrets/:ferretId/terminals	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	DELETE /v1/sessions/:sessionId/terminals/:terminalId	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	DELETE /v1/ferrets/:ferretId/terminals/:terminalId	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/sessions/:sessionId/terminals/:terminalId	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/ferrets/:ferretId/terminals/:terminalId	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	PATCH /v1/sessions/:sessionId/terminals/:terminalId	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	PATCH /v1/ferrets/:ferretId/terminals/:terminalId	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+socket	GET /v1/sessions/:sessionId/terminals/:terminalId/stream	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+socket	GET /v1/ferrets/:ferretId/terminals/:terminalId/stream	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/ferrets/:ferretId/jobs	added	new in 5.0 (F4316 job keeper): a ferret's background jobs, with their command lines (guard secrets: masked inside one Redaction.read). Same descriptor family as the terminal routes (operator, any caller, terminal use).
+route	POST /v1/ferrets/:ferretId/jobs	added	new in 5.0 (F4316 job keeper): starts a background job in the keeper (a ferret for itself, a person for a ferret), audited as terminal.opened, command masked. Same descriptor family as the terminal routes (operator, any caller, terminal use).
+route	GET /v1/ferrets/:ferretId/jobs/:jobId	added	new in 5.0 (F4316 job keeper): one job by name or id; guard secrets. Same descriptor family as the terminal routes (operator, any caller, terminal use).
+route	GET /v1/ferrets/:ferretId/jobs/:jobId/output	added	new in 5.0 (F4316 job keeper): a job's log from a byte offset or its last lines, whole lines only while it runs, masked inside one Redaction.read. Same descriptor family as the terminal routes (operator, any caller, terminal use).
+route	POST /v1/ferrets/:ferretId/jobs/:jobId/stop	added	new in 5.0 (F4316 job keeper): stops a job's process tree (TERM then KILL), audited as terminal.input. Same descriptor family as the terminal routes (operator, any caller, terminal use).
+route	GET /v1/ferrets/:ferretId/job-attachments	added	new in 5.0 (F4316 job keeper): the live fy job attach clients of a ferret (ids and pids only, no text). Same descriptor family as the terminal routes (operator, any caller, terminal use).
+route	POST /v1/ferrets/:ferretId/job-attachments	added	new in 5.0 (F4316 job keeper): an attach announcing itself with its pid and Claude task id (ids only). Same descriptor family as the terminal routes (operator, any caller, terminal use).
+route	DELETE /v1/ferrets/:ferretId/job-attachments/:attachmentId	added	new in 5.0 (F4316 job keeper): an attach unregistering on exit. Same descriptor family as the terminal routes (operator, any caller, terminal use).
+route	POST /v1/ferrets/:ferretId/job-attachments/detach	added	new in 5.0 (F4316 job keeper): asks every attachment of a ferret (or of one job) to let go: each exits on its next poll and no job is touched. Same descriptor family as the terminal routes (operator, any caller, terminal use).

@@ -1,0 +1,5 @@
+# Descriptor-parity changes for packages/plugins/ferretry-harness. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/ferrets/:ferretId/apps/:sha256	added	new in 5.0: the Ferretry harness serves the stored HTML of an MCP App a ferret's tool produced, hash re-checked on read (docs/ferretry-harness.md)
+route	POST /v1/ferrets/:ferretId/apps/:sha256/call	added	new in 5.0: relays an MCP App's tools/call or resources/read the person approved to its own MCP server, audited by name only (docs/ferretry-harness.md)

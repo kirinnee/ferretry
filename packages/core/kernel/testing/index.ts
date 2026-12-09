@@ -48,6 +48,7 @@ export {
   testHost,
 } from './host.ts';
 export { testPluginClient } from './plugin-client.ts';
+export { FakeRetention, type RetentionRecord } from './retention.ts';
 export { testExists, testReadBytes, testReadText } from './read-text.ts';
 export {
   COMPARED,
