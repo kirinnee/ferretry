@@ -1,7 +1,7 @@
 /**
  * An MCP App's request, as the runner relays it (`_ferretry/app_call`): the one place an app's call meets the ferret's own
  * permission path. The browser's consent sheet is a convenience of the page; THIS is the gate that cannot be skipped by posting to
- * the route directly: a `tools/call` is a `session/endedpermission` on the session that showed the app, so it runs under that
+ * the route directly: a `tools/call` is a `session/request_permission` on the session that showed the app, so it runs under that
  * ferret's permission mode (the runner auto-allows `allow-once`, shows the person under `ask`) and is visible to Warden, and it runs
  * only when the answer is an explicit allow. A `resources/read` of the app's own `ui://` resource is a read and is not asked.
  *
@@ -38,7 +38,7 @@ export interface AppCallSession {
   readonly signal: AbortSignal;
   /** The app this session showed under that hash. */
   appOf(sha256: string): AppRef | undefined;
-  /** `session/endedpermission` for this session; resolves `cancelled` when `signal` aborts. */
+  /** `session/request_permission` for this session; resolves `cancelled` when `signal` aborts. */
   ask(toolCall: Record<string, unknown>, signal: AbortSignal): Promise<RpcAnswer | 'cancelled'>;
   /** The MCP host's own answer (F): it checks the server, the tool's `app` visibility, the bounds, and masks the result. */
   call: McpHost['callFromApp'];
