@@ -1,12 +1,12 @@
 /**
  * THE REPLY VOICE'S WORKER: Kokoro-82M, spoken by sherpa-onnx. It is its own thread, apart from the speech worker, so a
- * person talking over a reply is heard while the reply is still being made. One thread per daemon, started on the first
- * use and ended after ten idle minutes (`daemon/lib/reply/engine.ts`).
+ * person talking over a reply is heard while the reply is still being made. One thread in the voice host, opened on the
+ * first use and ended after ten idle minutes (`daemon/lib/reply/engine.ts`).
  *
  * TWO ENGINES, ONE PROGRAM. The NATIVE engine (sherpa-onnx's own compiled library, loaded by path from the folder Install
  * put it in, `native-addon.ts`) is what runs wherever it loads: it makes speech about ten times faster than it is spoken
  * on 4 threads. The WebAssembly build is the fallback for a machine with no native build, or whose native library would
- * not start; it arrives as a transferred ArrayBuffer (the main thread read it from its state folder) and the glue is handed
+ * not start; the worker reads it itself, checked against its pin as it is read, and the glue is handed
  * those bytes instead of fetching them. The MODEL FILES are not sent to either: both read them from their paths in the
  * state folder, so a model is held once and not twice. NO NETWORK. A failure says what failed and never the text that was
  * being spoken.
@@ -15,6 +15,7 @@ import initSherpa from 'sherpa-onnx/sherpa-onnx-wasm-nodejs.js';
 import { createOfflineTts, type OfflineTts } from 'sherpa-onnx/sherpa-onnx-tts.js';
 import { resample24to16 } from '../lib/reply/resample.ts';
 import type { ReplyReply, ReplyRequest } from '../lib/reply/protocol.ts';
+import { readPinned } from './pinned.ts';
 import { collectNative, type Handle, loadAddon, type NativeAddon, track } from './native-addon.ts';
 
 const MEMORY_UNIT = 1_048_576;
@@ -32,7 +33,7 @@ let heapBytes = 0;
 async function loadWasm(request: Extract<ReplyRequest, { kind: 'load'; engine: 'wasm' }>): Promise<number> {
   const started = performance.now();
   const module = (await initSherpa({
-    wasmBinary: new Uint8Array(request.runtime),
+    wasmBinary: await readPinned(request.runtime),
     // The loader asks where its file is even when it was handed the bytes: any name will do, nothing is opened.
     locateFile: (file: string) => file,
     print: () => undefined,

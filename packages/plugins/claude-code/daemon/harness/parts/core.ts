@@ -37,6 +37,12 @@ export interface ClaudeHarnessDeps {
    * reach its home, as v4's profile resolution gave `adaptProfile` only the resolved profile's. No runtime selects none.
    */
   readonly selected: (runtime: string | undefined) => Promise<SelectedComponents>;
+  /**
+   * Whether this host has `/proc` (a Linux kernel fact): a Claude 1-year token launch hands the token over an fd Claude opens as
+   * `/proc/self/fd/N`, so on a host without it the launch is refused BEFORE the runner starts and the token never leaves the
+   * Vault (security review 2, LOW 1). Absent means "not known to have it": a token launch is refused.
+   */
+  readonly hasProc?: () => Promise<boolean>;
   /** A fresh conversation id: Claude takes `--session-id`, so the daemon assigns it. */
   readonly newConversationId: () => string;
   /** The user's documented Claude history home; only its projects subtree is read. */

@@ -88,6 +88,10 @@ export interface AdditivesOptions {
   readonly queueing?: { readonly held: Set<string>; readonly code?: 'held' | 'quarantined' | 'input_pending' };
   /** The ferret's session files, when a test binds them (unbound by default, as before). */
   readonly session?: FerretSessionPort;
+  /** The login the seeded ferret is signed in on (none by default). */
+  readonly login?: string;
+  /** Told of every `login-ended` hint the service passes on (`LoginKind.hintEnded`; unbound by default). */
+  readonly loginHint?: FerretsPorts['loginHint'];
   /** `limits.yaml` as the kernel config port answers it, read on every call (unbound by default). */
   readonly limits?: () => LimitsFile | undefined;
   /** The stored last screen as the daemon's reader answers it, masked again (unbound by default). */
@@ -110,6 +114,7 @@ export function additivesFixture(options: AdditivesOptions = {}) {
     runner: 'tmux',
     folder: '/work',
     state: options.state ?? 'stopped',
+    ...(options.login === undefined ? {} : { login: options.login }),
     ...(options.birth === 'missing' ? {} : { birth: options.birth ?? 'person' }),
     createdAt: T0,
     stateAt: T0,
@@ -144,6 +149,7 @@ export function additivesFixture(options: AdditivesOptions = {}) {
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
     asks: { open: async () => [] },
     ...(options.session === undefined ? {} : { session: options.session }),
+    ...(options.loginHint === undefined ? {} : { loginHint: options.loginHint }),
     ...(options.limits === undefined ? {} : { limits: options.limits }),
     ...(options.storedLastSnapshot === undefined ? {} : { storedLastSnapshot: options.storedLastSnapshot }),
     ...(options.lastSnapshot === undefined ? {} : { lastSnapshot: options.lastSnapshot }),

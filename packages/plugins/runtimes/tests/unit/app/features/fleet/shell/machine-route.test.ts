@@ -6,6 +6,8 @@ import {
   MACHINES_SECTION,
   tabHref,
 } from '../../../../../../app/features/fleet/shell/machine-route.ts';
+// followInApp builds a PopStateEvent: a DOM must be registered even when this file runs alone.
+import '../../../../support/dom.ts';
 
 /** A click on an anchor, as the React handler sees it. */
 const click = (href: string, init: Partial<{ metaKey: boolean; button: number; defaultPrevented: boolean }> = {}) => {

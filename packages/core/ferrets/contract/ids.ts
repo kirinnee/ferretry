@@ -54,6 +54,7 @@ export const HARNESS_PLUGIN_IDS: readonly string[] = [
   'copilot',
   'kiro',
   'dsh',
+  'ferretry-harness',
 ];
 
 /**
@@ -118,6 +119,10 @@ export const START_EXPLAINED_MAX = 300;
  *
  * `terminal_gone.explained` is the runner's own sentence for a turn it PROVED a daemon restart cut off (`Runner.interruption`):
  * the ferret's state, its readout and the journal all say that turn was not finished, instead of an unexplained exit.
+ *
+ * `login_ended`: the agent died on a login Logins had said ended (its sign-in expired or was revoked). It is nobody's choice and
+ * not a crash: it is never revived in place and never read as failed; the exit's own status or signal stays in the
+ * journal's reason. Only Ferrets writes it, from `endOfExit`.
  */
 export const FerretEndCauseSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('tmux_crashed') }),
@@ -131,6 +136,7 @@ export const FerretEndCauseSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('completed') }),
   z.strictObject({ kind: z.literal('start_failed'), explained: z.string().min(1).max(START_EXPLAINED_MAX).optional() }),
   z.strictObject({ kind: z.literal('clean_exit') }),
+  z.strictObject({ kind: z.literal('login_ended') }),
 ]);
 export type FerretEndCause = z.infer<typeof FerretEndCauseSchema>;
 

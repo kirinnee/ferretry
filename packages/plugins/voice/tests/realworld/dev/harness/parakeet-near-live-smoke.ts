@@ -1,6 +1,6 @@
 /**
  * NEAR-LIVE PARAKEET, MEASURED IN A REAL BROWSER — manual, and NEVER in CI: like `parakeet-smoke.ts`
- * it installs the real ~683 MB model from Hugging Face (docs/voice.md).
+ * it installs the real ~683 MB model from Hugging Face (docs/voice/dictation.md).
  *
  *   cd packages/pwa && bunx vite build && bun harness/parakeet-near-live-smoke.ts
  *

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { FerretId, Redaction, StatePort } from '@ferretry/kernel/contract';
-import { ACP_PENDING, type AcpRecord, ACP_TRANSCRIPTS } from '../../contract/index.ts';
+import { ACP_HIGH_SEQ, ACP_PENDING, type AcpRecord, ACP_TRANSCRIPTS } from '../../contract/index.ts';
 import { maskDeep } from '../lib/scrub.ts';
 
 /** How much of the end of a transcript one read takes: a turn's records are near the end. */
@@ -35,7 +35,19 @@ export class TranscriptFiles {
       const masked = await this.redaction
         .read(scope => records.map(record => maskDeep(record, scope.text) as AcpRecord))
         .catch(() => undefined);
-      for (const record of masked ?? []) await this.state.append(ACP_TRANSCRIPTS, record, name).catch(() => undefined);
+      let high = 0;
+      let written = true;
+      for (const record of masked ?? []) {
+        // A record that did not reach the file must not advance the marker: the agent would then be told it was seen.
+        const ok = await this.state.append(ACP_TRANSCRIPTS, record, name).then(
+          () => true,
+          () => false,
+        );
+        if (ok) high = Math.max(high, record.seq ?? 0);
+        else written = false;
+      }
+      // Kept with the record, after it: a crash between the two leaves the record in the file's tail, where the read also looks.
+      if (high > 0 && written) await this.keepHighSeq(name, high);
     });
     this.#chains.set(name, next);
     return next;
@@ -46,6 +58,35 @@ export class TranscriptFiles {
     await (this.#chains.get(name) ?? Promise.resolve());
     const read = await this.state.tail(ACP_TRANSCRIPTS, { maxBytes: TAIL_BYTES, name }).catch(() => undefined);
     return read === undefined ? [] : read.records.slice(-limit);
+  }
+
+  /**
+   * The highest `seq` any record of a file carries: how far the agent's own numbering has been committed (0 when it numbered nothing,
+   * as dsh does). It is read from the end of the file, where a numbered session's newest records are. A resume names it as
+   * `lastSeq`, and an update at or below it is a duplicate.
+   */
+  async highSeq(name: string): Promise<number> {
+    await (this.#chains.get(name) ?? Promise.resolve());
+    const marker = await this.state.read(ACP_HIGH_SEQ, name).catch(() => undefined);
+    const kept = marker !== undefined && marker.ok ? (marker.value?.seq ?? 0) : 0;
+    // The marker is the durable answer; the tail still counts for a transcript written before the marker existed.
+    return (await this.records(name, Number.MAX_SAFE_INTEGER)).reduce(
+      (high, record) => Math.max(high, record.seq ?? 0),
+      kept,
+    );
+  }
+
+  /** Raises the transcript's kept high seq to `seq`, never lowers it. A write that fails is dropped, never thrown at the pump. */
+  private async keepHighSeq(name: string, seq: number): Promise<void> {
+    try {
+      await this.state.update(
+        ACP_HIGH_SEQ,
+        current => (current !== undefined && current.seq >= seq ? current : { seq }),
+        name,
+      );
+    } catch {
+      // Dropped: the transcript's tail is still read at a resume.
+    }
   }
 
   /** The ferret's most recently written transcript: the one its latest session wrote. */
