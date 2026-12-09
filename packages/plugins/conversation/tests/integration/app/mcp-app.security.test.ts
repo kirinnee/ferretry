@@ -419,7 +419,10 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
       await sheet(page, 'call');
       await page.click('[data-mcp-app-allow="tool"]');
       await grant;
+      expect(await page.evaluate(() => window.__mcp.held('export_chart'))).toBe(true);
       await page.evaluate(() => window.__mcp.stop());
+      // The clear is an effect of the stop's render: wait for it rather than race it.
+      await page.waitForFunction(() => !window.__mcp.held('export_chart'));
       const next = startCall(frame, 'tools/call', { name: 'export_chart' });
       await sheet(page, 'call');
       await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');

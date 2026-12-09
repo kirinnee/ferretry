@@ -34,6 +34,10 @@ interface Rig {
   readonly asked: McpAppToolRequest[];
   readonly canRemember: boolean[];
   runId: string | undefined;
+  /** False once the ferret has stopped. */
+  active: boolean;
+  /** Runs while a sheet is open, before it is answered. */
+  whileAsking: (() => void) | undefined;
   readonly calls: McpAppCallRequest[];
   readonly drafts: { from: string; text: string }[];
   readonly opened: string[];
@@ -48,6 +52,7 @@ interface Rig {
 
 const rig = (extra: { readonly callTimeoutMs?: number; readonly teardownMs?: number } = {}): Rig => {
   const state: Rig = {
+    active: true,
     answer: 'once',
     asked: [],
     canRemember: [],
@@ -62,6 +67,7 @@ const rig = (extra: { readonly callTimeoutMs?: number; readonly teardownMs?: num
     opened: [],
     sent: [],
     sizes: [],
+    whileAsking: undefined,
     yes: true,
   };
   const bridge = createMcpAppBridge({
@@ -70,6 +76,7 @@ const rig = (extra: { readonly callTimeoutMs?: number; readonly teardownMs?: num
     askConsent: async (request, options) => {
       state.asked.push(request);
       state.canRemember.push(options.canRemember);
+      state.whileAsking?.();
       return state.answer;
     },
     call: async request => {
@@ -83,6 +90,7 @@ const rig = (extra: { readonly callTimeoutMs?: number; readonly teardownMs?: num
     },
     context: () => ({ locale: 'en-GB', theme: 'dark', width: 640 }),
     draft: draft => state.drafts.push({ ...draft }),
+    ferretActive: () => state.active,
     ferretId: 'ferret-1',
     grants: state.grants,
     openLink: url => state.opened.push(url),
@@ -274,6 +282,34 @@ describe('McpAppBridge tools/call', () => {
     expect(r.grants.has(scope(), 'a')).toBe(false);
     expect(r.grants.has(scope({ runId: 'run-2' }), 'a')).toBe(true);
     r.grants.clearFerret('ferret-1');
+    expect(r.grants.has(scope({ runId: 'run-2' }), 'a')).toBe(false);
+  });
+
+  test('should not remember "this tool" once the ferret has stopped, though the call itself goes through', async () => {
+    const r = rig();
+    r.answer = 'tool';
+    await start(r);
+    r.whileAsking = () => {
+      r.active = false;
+    };
+    await r.bridge.receive(request(2, 'tools/call', { name: 'a' }));
+    expect(r.calls.length).toBe(1);
+    expect(r.grants.has(scope(), 'a')).toBe(false);
+    r.active = true;
+    r.whileAsking = undefined;
+    await r.bridge.receive(request(3, 'tools/call', { name: 'a' }));
+    expect(r.asked.length).toBe(2);
+  });
+
+  test('should store a grant under the scope the sheet OPENED for, not the one current when it was answered', async () => {
+    const r = rig();
+    r.answer = 'tool';
+    await start(r);
+    r.whileAsking = () => {
+      r.runId = 'run-2';
+    };
+    await r.bridge.receive(request(2, 'tools/call', { name: 'a' }));
+    expect(r.grants.has(scope(), 'a')).toBe(true);
     expect(r.grants.has(scope({ runId: 'run-2' }), 'a')).toBe(false);
   });
 

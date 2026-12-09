@@ -7,6 +7,7 @@
  * `fy-render-integration-fixture.ts` gives.
  */
 import { StrictMode } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { McpAppGrants } from '../../../../app/render/mcp-app-bridge.ts';
 import { McpAppHost, type McpAppHostProps } from '../../../../app/render/mcp-app-host.tsx';
@@ -41,6 +42,8 @@ declare global {
       mount(config: Config): void;
       unmount(): void;
       stop(): void;
+      /** Whether "allow this tool" is still remembered for the mounted app's run. */
+      held(tool: string): boolean;
       rerun(runId: string): void;
     };
   }
@@ -96,8 +99,18 @@ window.__mcp = {
   rerun(runId) {
     if (lastConfig !== null) render(lastConfig, true, runId);
   },
+  // Flushed at once, so the stop's clear has run before the test's next step.
   stop() {
-    if (lastConfig !== null) render(lastConfig, false, lastConfig.runId ?? 'run-1');
+    const config = lastConfig;
+    if (config !== null) flushSync(() => render(config, false, config.runId ?? 'run-1'));
+  },
+  held(tool) {
+    const config = lastConfig;
+    if (config === null) return false;
+    return log.grants.has(
+      { ferretId: 'ferret-1', runId: config.runId ?? 'run-1', serverDigest: config.app.serverDigest ?? '' },
+      tool,
+    );
   },
   unmount() {
     root?.unmount();

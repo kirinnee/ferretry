@@ -14,11 +14,15 @@
  *     change while it is open (the sheet resizing, the viewport resizing) — the way browser permission prompts do;
  *  3. a pointer activation counts only if its `pointerdown` started AFTER the buttons were enabled, so a click that
  *     began before (or while) the sheet appeared never lands; a keyboard activation needs the buttons enabled;
- *  4. the bridge ignores `size-changed` while a sheet is open (`mcp-app-bridge.ts`).
+ *  4. the bridge ignores `size-changed` while a sheet is open (`mcp-app-bridge.ts`);
+ *  5. ONE SHEET PER DOCUMENT: sheets from different hosts queue (FIFO) in a module-level coordinator and only the head
+ *     renders. The next one mounts — and so arms FRESH — only after the head closes, so a double-click can never
+ *     dismiss one sheet and land on another that was already armed underneath;
+ *  6. a sheet also re-arms when the tab becomes visible again and when the window regains focus.
  * Deny is never disabled and never guarded.
  */
 import { Button } from '@ferretry/app/ui';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import type { McpAppConsent, McpAppToolRequest } from './mcp-app-bridge.ts';
 import { argumentsForReview, escapeUnsafe } from './mcp-app-wire.ts';
@@ -44,13 +48,40 @@ interface SheetProps {
   readonly armMs?: number;
 }
 
-/** The sheet inside a fixed overlay on the document body, so nothing in the transcript can move or cover it. */
+/** Every layer that wants to show a sheet, in the order it asked. Only the first draws. */
+const queue: object[] = [];
+const listeners = new Set<() => void>();
+const changed = (): void => {
+  for (const listener of [...listeners]) listener();
+};
+const subscribe = (listener: () => void): (() => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+const head = (): object | null => queue[0] ?? null;
+
+/**
+ * The sheet inside a fixed overlay on the document body, so nothing in the transcript can move or cover it. Only the
+ * layer at the head of the document's queue draws; the rest wait, and draw (disarmed) once those before them close.
+ */
 export function McpAppSheetLayer(props: SheetProps) {
+  const [ticket] = useState(() => ({}));
+  const current = useSyncExternalStore(subscribe, head, head);
+  useEffect(() => {
+    queue.push(ticket);
+    changed();
+    return () => {
+      queue.splice(queue.indexOf(ticket), 1);
+      changed();
+    };
+  }, [ticket]);
+  if (current !== ticket) return null;
   const view = <McpAppSheetView {...props} />;
   return typeof document === 'undefined' ? view : createPortal(view, document.body);
 }
 
-export function McpAppSheetView({ appName, sheet, armMs = CONSENT_ARM_MS }: SheetProps) {
+export function McpAppSheetView({ appName: rawName, sheet, armMs = CONSENT_ARM_MS }: SheetProps) {
+  const appName = escapeUnsafe(rawName);
   const refuse = useRef<HTMLButtonElement | null>(null);
   const root = useRef<HTMLElement | null>(null);
   const [armed, setArmed] = useState(false);
@@ -91,11 +122,19 @@ export function McpAppSheetView({ appName, sheet, armMs = CONSENT_ARM_MS }: Shee
             else rearm();
           });
     if (element !== null) observer?.observe(element);
+    // Coming back to the tab or the window is a change of context too: a press that began elsewhere must not land.
+    const shown = (): void => {
+      if (document.visibilityState === 'visible') rearm();
+    };
     window.addEventListener('resize', rearm);
+    window.addEventListener('focus', rearm);
+    document.addEventListener('visibilitychange', shown);
     window.visualViewport?.addEventListener('resize', rearm);
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', rearm);
+      window.removeEventListener('focus', rearm);
+      document.removeEventListener('visibilitychange', shown);
       window.visualViewport?.removeEventListener('resize', rearm);
     };
   }, [rearm]);

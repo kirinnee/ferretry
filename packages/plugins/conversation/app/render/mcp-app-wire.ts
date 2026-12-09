@@ -245,26 +245,36 @@ export function networkDomainsWanted(app: McpAppRef): readonly string[] {
 /**
  * Code points that can reorder or hide text on a sheet, as [first, last] pairs: C0 controls and DEL, C1 controls,
  * Arabic letter mark, zero-width and LRM/RLM marks, line / paragraph separators and the bidi embeddings and overrides,
- * word joiner through the bidi isolates, and the byte-order mark. Held as numbers so no invisible character sits in
- * this source.
+ * word joiner through the bidi isolates, and the byte-order mark — and the characters that DRAW as nothing: soft
+ * hyphen, combining grapheme joiner, Hangul fillers, Mongolian vowel separator, the interlinear annotation marks and
+ * the tag characters. Held as numbers so no invisible character sits in this source.
  */
 const UNSAFE_RANGES: readonly (readonly [number, number])[] = [
   [0x0000, 0x001f],
   [0x007f, 0x009f],
+  [0x00ad, 0x00ad],
+  [0x034f, 0x034f],
   [0x061c, 0x061c],
+  [0x115f, 0x1160],
+  [0x180e, 0x180e],
   [0x200b, 0x200f],
   [0x2028, 0x202e],
   [0x2060, 0x2069],
+  [0x3164, 0x3164],
   [0xfeff, 0xfeff],
+  [0xfff9, 0xfffb],
+  [0xe0000, 0xe007f],
 ];
 
-/** Writes those characters out as `\uXXXX`, so the person sees that they are there. */
+/** Writes those characters out as `\uXXXX` (`\u{XXXXX}` beyond the BMP), so the person sees that they are there. */
 export const escapeUnsafe = (text: string): string => {
   let out = '';
   for (const char of text) {
     const code = char.codePointAt(0) ?? 0;
     out += UNSAFE_RANGES.some(([first, last]) => code >= first && code <= last)
-      ? `\\u${code.toString(16).padStart(4, '0')}`
+      ? code > 0xffff
+        ? `\\u{${code.toString(16)}}`
+        : `\\u${code.toString(16).padStart(4, '0')}`
       : char;
   }
   return out;

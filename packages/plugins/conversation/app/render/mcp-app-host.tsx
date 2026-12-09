@@ -173,6 +173,7 @@ export function McpAppHost(props: McpAppHostProps) {
         width: 0,
       }),
       draft: draft => latest.current.ports.draft(draft),
+      ferretActive: () => latest.current.ferretActive !== false,
       ferretId,
       grants,
       openLink: url => latest.current.ports.openLink(url),

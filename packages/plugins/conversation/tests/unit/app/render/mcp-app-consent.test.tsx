@@ -19,6 +19,7 @@ import {
   type McpAppSheet,
 } from '../../../../app/render/mcp-app-consent.tsx';
 import type { McpAppConsent } from '../../../../app/render/mcp-app-bridge.ts';
+import { escapeUnsafe } from '../../../../app/render/mcp-app-wire.ts';
 
 const ARM = 40;
 const mounted: ReactTestRenderer[] = [];
@@ -186,14 +187,14 @@ describe('McpAppSheetView what it shows', () => {
 
   test('should show the argument size and write out bidi and control characters in the tool name and arguments', () => {
     const calls: Calls = { answers: [], links: [] };
-    const tool = 'safe‮gnp.exe\u0007';
-    const tree = mountView(view(callSheet(calls, { args: { note: 'a‮b​c' }, tool })));
+    const tool = 'safe\u202egnp.exe\u0007';
+    const tree = mountView(view(callSheet(calls, { args: { note: 'a\u202eb\u200bc' }, tool })));
     const name = String(tree.root.findByProps({ 'data-mcp-app-tool': '' }).children.join(''));
     should(name).equal('safe\\u202egnp.exe\\u0007');
     const shown = String(tree.root.findByProps({ 'data-mcp-app-arguments': '' }).children.join(''));
-    should(shown).not.match(/[‮​]/);
+    should(shown).not.match(/[\u202e\u200b]/);
     should(shown).match(/\\u202e/);
-    should(JSON.parse(shown)).eql({ note: 'a‮b​c' });
+    should(JSON.parse(shown)).eql({ note: 'a\u202eb\u200bc' });
     should(String(tree.root.findByProps({ 'data-mcp-app-size': '' }).children.join(''))).match(/\d+ bytes, all shown/);
   });
 });
@@ -261,5 +262,191 @@ describe('McpAppSheetView layout watching and the layer', () => {
       });
       host.remove();
     }
+  });
+});
+
+describe('McpAppSheetView re-arming on a change of context', () => {
+  const visibility = (state: 'hidden' | 'visible'): void => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+  };
+
+  test('should disarm when the window regains focus', async () => {
+    const tree = mountView(view(callSheet({ answers: [], links: [] })));
+    await wait(ARM + 40);
+    should(button(tree, 'once').props.disabled).be.false();
+    run(() => {
+      window.dispatchEvent(new window.Event('focus'));
+    });
+    should(button(tree, 'once').props.disabled).be.true();
+    await wait(ARM + 40);
+    should(button(tree, 'once').props.disabled).be.false();
+  });
+
+  test('should disarm when the tab becomes visible, and ignore it becoming hidden', async () => {
+    const tree = mountView(view(callSheet({ answers: [], links: [] })));
+    await wait(ARM + 40);
+    try {
+      visibility('hidden');
+      run(() => {
+        document.dispatchEvent(new window.Event('visibilitychange'));
+      });
+      should(button(tree, 'once').props.disabled).be.false();
+      visibility('visible');
+      run(() => {
+        document.dispatchEvent(new window.Event('visibilitychange'));
+      });
+      should(button(tree, 'once').props.disabled).be.true();
+    } finally {
+      visibility('visible');
+    }
+  });
+
+  test('should write out the app name too', () => {
+    const tree = mountView(
+      <McpAppSheetView appName={'Chart\u202egnp\u00ad'} armMs={ARM} sheet={callSheet({ answers: [], links: [] })} />,
+    );
+    should(String(tree.root.findByType('strong').children.join(''))).equal('Chart\\u202egnp\\u00ad');
+  });
+});
+
+describe('escapeUnsafe', () => {
+  test('should write out every character that draws as nothing or reorders text', () => {
+    const cases: [string, string][] = [
+      ['\u00ad', '\\u00ad'],
+      ['\u034f', '\\u034f'],
+      ['\u115f', '\\u115f'],
+      ['\u1160', '\\u1160'],
+      ['\u3164', '\\u3164'],
+      ['\u180e', '\\u180e'],
+      ['\ufff9', '\\ufff9'],
+      ['\ufffa', '\\ufffa'],
+      ['\ufffb', '\\ufffb'],
+      [String.fromCodePoint(0xe0000), '\\u{e0000}'],
+      [String.fromCodePoint(0xe0041), '\\u{e0041}'],
+      [String.fromCodePoint(0xe007f), '\\u{e007f}'],
+      ['\u202e', '\\u202e'],
+      ['\u0007', '\\u0007'],
+    ];
+    for (const [raw, shown] of cases) should(escapeUnsafe(`a${raw}b`)).equal(`a${shown}b`);
+  });
+
+  test('should leave visible text, emoji and the characters just outside each range alone', () => {
+    for (const text of [
+      'plain',
+      'héllo ✓ 😀',
+      '¬®',
+      '͎͐',
+      'ᅞᅡ',
+      'ㅣㅥ',
+      '￸￼',
+      String.fromCodePoint(0xe0080),
+      String.fromCodePoint(0xdffff),
+    ])
+      should(escapeUnsafe(text)).equal(text);
+  });
+});
+
+describe('McpAppSheetLayer: one sheet per document', () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+  interface Mount {
+    readonly root: ReturnType<typeof createRoot>;
+    readonly host: HTMLElement;
+    readonly calls: Calls;
+  }
+  const hosts: Mount[] = [];
+  afterEach(async () => {
+    while (hosts.length > 0) {
+      const one = hosts.pop();
+      if (one === undefined) break;
+      await act(async () => {
+        one.root.unmount();
+      });
+      one.host.remove();
+    }
+  });
+
+  const mountLayer = async (tool: string): Promise<Mount> => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const calls: Calls = { answers: [], links: [] };
+    const one = { calls, host, root };
+    hosts.push(one);
+    await act(async () => {
+      root.render(<McpAppSheetLayer appName="Chart" armMs={ARM} sheet={callSheet(calls, { tool })} />);
+    });
+    return one;
+  };
+  const close = async (one: Mount): Promise<void> => {
+    hosts.splice(hosts.indexOf(one), 1);
+    await act(async () => {
+      one.root.unmount();
+    });
+    one.host.remove();
+  };
+  const sheets = (): Element[] => [...document.body.querySelectorAll('[data-mcp-app-sheet]')];
+  const idle = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms));
+    });
+  };
+  const allowTool = (): HTMLButtonElement | null => document.body.querySelector('[data-mcp-app-allow="tool"]');
+
+  test('should draw one sheet at a time, the next only after the first closes, and disarmed afresh', async () => {
+    const first = await mountLayer('first_tool');
+    const second = await mountLayer('second_tool');
+    should(sheets().length).equal(1);
+    should(document.body.querySelector('[data-mcp-app-tool]')?.textContent).equal('first_tool');
+    // The first sheet is armed by now; the second is still waiting its turn and has nothing in the DOM to click.
+    await idle(ARM + 40);
+    should(sheets()[0]?.getAttribute('data-mcp-app-armed')).equal('true');
+    await close(first);
+    // The second appears, and starts disarmed whatever the time since it was asked.
+    should(sheets().length).equal(1);
+    should(document.body.querySelector('[data-mcp-app-tool]')?.textContent).equal('second_tool');
+    should(sheets()[0]?.getAttribute('data-mcp-app-armed')).equal('false');
+    should(allowTool()?.disabled).be.true();
+    await idle(ARM + 40);
+    should(sheets()[0]?.getAttribute('data-mcp-app-armed')).equal('true');
+    await close(second);
+    should(sheets().length).equal(0);
+  });
+
+  test('should ignore the second click of a double-click that dismissed the first sheet', async () => {
+    const first = await mountLayer('first_tool');
+    const second = await mountLayer('second_tool');
+    await idle(ARM + 40);
+    const dismiss = document.body.querySelector('button');
+    should(dismiss?.textContent).equal('Deny');
+    await act(async () => {
+      dismiss?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    // The person's first click answered the first sheet, which the host then closes.
+    should(first.calls.answers).eql(['deny']);
+    await close(first);
+    // Their second click lands on the new sheet: disabled, and in any case its pointerdown began before it existed.
+    await act(async () => {
+      allowTool()?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    should(second.calls.answers).eql([]);
+    await idle(ARM + 40);
+    // Even armed, a click with no pointerdown after it was shown never answers.
+    await act(async () => {
+      allowTool()?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    should(second.calls.answers).eql([]);
+  });
+
+  test('should keep first-come order across three, and survive a waiter leaving before its turn', async () => {
+    const one = await mountLayer('one');
+    const two = await mountLayer('two');
+    const three = await mountLayer('three');
+    await close(two);
+    should(document.body.querySelector('[data-mcp-app-tool]')?.textContent).equal('one');
+    await close(one);
+    should(document.body.querySelector('[data-mcp-app-tool]')?.textContent).equal('three');
+    await close(three);
+    should(sheets().length).equal(0);
   });
 });

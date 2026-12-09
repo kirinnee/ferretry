@@ -107,6 +107,8 @@ export interface McpAppBridgeDeps {
   readonly ferretId: string;
   /** The ferret's current run id, read when a call arrives. Without it no grant is remembered (every call asks). */
   readonly runId?: () => string | undefined;
+  /** Whether the ferret is still running, read when an answer arrives. A stopped ferret's grants are never stored. */
+  readonly ferretActive?: () => boolean;
   readonly app: McpAppRef;
   /** The label a draft carries: "from <app>". */
   readonly appName: string;
@@ -288,7 +290,10 @@ export function createMcpAppBridge(deps: McpAppBridgeDeps): McpAppBridge {
       const scope = grantScope();
       if (scope !== null && deps.grants.has(scope, request.tool)) return 'tool';
       const answer = await withSheet(() => deps.askConsent(request, { canRemember: scope !== null }));
-      if (answer === 'tool' && scope !== null && !closed) deps.grants.allow(grantScope() ?? scope, request.tool);
+      // Stored under the scope the sheet was OPENED for, and only while the ferret still runs: a grant made after the
+      // stop would never be cleared, because the stop has already come and gone.
+      if (answer === 'tool' && scope !== null && !closed && (deps.ferretActive?.() ?? true))
+        deps.grants.allow(scope, request.tool);
       return answer === 'tool' && scope === null ? 'once' : answer;
     });
     if (decision === 'deny' || closed) return fail(id, RPC.denied, 'The person did not allow this call.');
