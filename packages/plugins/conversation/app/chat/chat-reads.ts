@@ -15,7 +15,7 @@
 
 import { FerretSummarySchema } from '@ferretry/core-ferrets/contract';
 import type { ReadPress } from '@ferretry/app/ui';
-import { heldRead, peekHeld, type PluginClient } from '@ferretry/kernel/manifest';
+import { heldRead, holdRead, peekHeld, type PluginClient } from '@ferretry/kernel/manifest';
 import {
   FerretQueueSchema,
   type HandoffDocument,
@@ -31,6 +31,7 @@ import {
   LogPageSchema,
   type Question,
 } from '../../contract/index.ts';
+import type { LogPage as HeldTail } from './transcript-history.ts';
 import { readFerretQueue } from '../queue/send-queue.ts';
 import { readChatPrompt } from './chat-prompt.ts';
 import type { ChatReadApi, HeldChat } from './chat-refresh.ts';
@@ -63,6 +64,23 @@ export const readLogPage = async (
   if (Object.keys(query).length > 0)
     return LogPageSchema.parse(await client.call(LOG_PAGE, { params: { ferretId }, query, ...press }));
   return LogPageSchema.parse((await heldRead(client, LOG_PAGE, { params: { ferretId } })).body);
+};
+
+/**
+ * The tail this chat assembled — the held tail joined to what was appended after it — held again under the SAME key and
+ * store the tail's own read uses, so the next return starts from where this one got to and the same wipes (a grant
+ * refusal, unpair, 4403) drop it. The etag is one the daemon cannot name, so the next whole tail read is never a `304`
+ * against a body the daemon did not say.
+ */
+const holdTail = async (
+  client: Pick<PluginClient, 'conditional' | 'heldStore' | 'keeps' | 'call'>,
+  ferretId: string,
+  tail: HeldTail,
+): Promise<void> => {
+  // The held body is read back through `LogPageSchema` (strict), so it is written as the daemon's own page shape.
+  const body = LogPageSchema.safeParse({ v: 2, ferret: ferretId, ...tail });
+  if (!body.success) return;
+  await holdRead(client, LOG_PAGE, { params: { ferretId } }, { etag: `"assembled-${tail.end}"`, body: body.data });
 };
 
 /**
@@ -169,6 +187,7 @@ export const chatReadApi = (
   get: id => readChatSession(client, id),
   logPage: (id, options, press) => readLogPage(client, id, options, press),
   held: id => readHeldChat(client, id),
+  keep: (id, tail) => holdTail(client, id, tail),
   // The ledger is read UNPARSED and degraded field by field (`send-ledger.ts`): one unknown value never drops a row.
   sends: id => readLedgerSends(client, id),
   // The queue's window, as the queue page reads it (`queue/send-queue.ts`).
