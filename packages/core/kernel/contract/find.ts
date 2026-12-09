@@ -1,3 +1,4 @@
+import type { Instant } from '@ferretry/std';
 import type { CapabilityDemand, CredentialMinimum, RouteCaller } from './route.ts';
 
 /**
@@ -56,7 +57,7 @@ export interface FindRow {
  * (a re-mask after a vault change, a pending write) is still behind, so a page is honest about being incomplete.
  */
 export interface FindFreshness {
-  readonly asOf: string;
+  readonly asOf: Instant;
   readonly late: boolean;
 }
 

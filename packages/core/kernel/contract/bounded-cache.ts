@@ -11,11 +11,11 @@ export type BoundedCacheLimits =
 /** How a full cache decides what leaves. Least-recently-used is the only policy. */
 export type EvictionPolicy = 'lru';
 
-export interface BoundedCacheOptions {
+export interface BoundedCacheOptions<V = unknown> {
   readonly limits: BoundedCacheLimits;
   readonly policy?: EvictionPolicy;
   /** The bytes one value takes; absent, `maxBytes` cannot be enforced and is refused at construction. */
-  readonly sizeOf?: (value: unknown) => number;
+  readonly sizeOf?: (value: V) => number;
 }
 
 export interface BoundedCache<K, V> {

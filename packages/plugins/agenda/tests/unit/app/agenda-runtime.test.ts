@@ -4,6 +4,8 @@ import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { createAgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
 import { daemonSessionScope } from '../../../app/shell.ts';
 import { callFromFetch } from '../../support/app/call-from-fetch.ts';
+import { agendaItem } from '../../support/app/agenda-inbox.tsx';
+import { heldWorld } from '../../support/app/held-roll-up.ts';
 
 type Handler = (payload: unknown) => void;
 
@@ -39,7 +41,7 @@ describe('createAgendaRuntime', () => {
     handlers.get(FerretsChanged)?.({});
     await settle();
     expect(urls.some(url => url.endsWith('/v1/machine/agenda'))).toBe(true);
-    expect(urls.some(url => url.endsWith('/v1/agenda/open'))).toBe(true);
+    expect(urls.some(url => url.includes('/v1/agenda/open'))).toBe(true);
     expect(urls.some(url => url.endsWith('/v1/ferrets'))).toBe(true);
     runtime.ferrets.stop();
   });
@@ -158,6 +160,46 @@ describe('createAgendaRuntime', () => {
     for (const listener of listeners) listener(true);
     await settle();
     expect(urls.length).toBe(before);
+    runtime.dispose();
+  });
+});
+
+describe('the roll-up a feed that comes back re-reads', () => {
+  it('costs a 304 when nothing moved while the feed was away, not the whole roll-up again', async () => {
+    const world = heldWorld({
+      '': { sessions: [{ sessionId: 'f1', items: [agendaItem('A1')] }] },
+    });
+    const listeners = new Set<(live: boolean) => void>();
+    let live = true;
+    const client = {
+      ...world.client(),
+      feed: {
+        isLive: () => live,
+        subscribeLive: (listener: (live: boolean) => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+    };
+    const runtime = createAgendaRuntime(client);
+    await runtime.agenda.rollup.read(runtime.connection);
+    await settle();
+    const rollupReads = () => world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/open');
+    const first = rollupReads().length;
+    const held = runtime.agenda.rollup.getSnapshot();
+
+    live = false;
+    for (const listener of listeners) listener(false);
+    live = true;
+    for (const listener of listeners) listener(true);
+    await new Promise(resolve => setTimeout(resolve, 1_100));
+    await settle();
+
+    const again = rollupReads().slice(first);
+    expect(again.length).toBeGreaterThan(0);
+    expect(again.every(each => each.ifNoneMatch !== undefined)).toBe(true);
+    // Every page answered 304: what the Inbox holds is the very snapshot it held.
+    expect(runtime.agenda.rollup.getSnapshot()).toBe(held);
     runtime.dispose();
   });
 });

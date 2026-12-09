@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { dirname } from 'node:path';
 import { definePort, type KernelPorts } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
@@ -17,8 +18,11 @@ import {
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
 import daemon from '../../daemon/index.ts';
+import { antigravityHarness } from '../../daemon/harness.ts';
+import manifest from '../../manifest.ts';
 import { ANTIGRAVITY_CONFIG } from '../../contract/index.ts';
 import { isolatedEnvironment } from '../../daemon/lib/environment.ts';
+import { ANTIGRAVITY_MEMBER, ANTIGRAVITY_VERSION } from '../../daemon/lib/release.ts';
 import { antigravityScreen } from '../../daemon/lib/screen.ts';
 
 const FAKE_AGY = new URL('../fixtures/bin/agy', import.meta.url).pathname;
@@ -58,18 +62,25 @@ const harnessOwner = implementDaemon(
   },
 );
 
-async function fixture(options: { binary?: string | null } = {}) {
+/** `binary: null` searches: the program is on PATH, or ONLY in `~/.local/bin` (`local`, never on the daemon PATH), or `nowhere`. */
+const LOCAL_AGY = '/home/owner/.local/bin/agy';
+
+async function fixture(options: { binary?: string | null; local?: boolean; nowhere?: boolean } = {}) {
   const calls: { program: string; args: readonly string[]; env: unknown }[] = [];
   const host = await testHost({
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-11-28T08:00:00Z'),
+    ...(options.binary === null && options.local !== true && options.nowhere !== true
+      ? { executables: [FAKE_AGY], searchPath: dirname(FAKE_AGY) }
+      : {}),
+    ...(options.local === true ? { executables: [LOCAL_AGY] } : {}),
     config: { 'harness-antigravity.yaml': options.binary === null ? {} : { binary: options.binary ?? FAKE_AGY } },
     spawn(program, args, spawnOptions) {
       calls.push({ program, args, env: spawnOptions?.env });
-      if (program === 'which')
-        return options.binary === null
-          ? { exitCode: 0, signal: null, stdout: `${FAKE_AGY}\n`, stderr: '' }
-          : { exitCode: 1, signal: null, stdout: '', stderr: '' };
+      // The machine facts the install-folder search reads, fixed so the test does not depend on this machine.
+      if (program === 'uname') return { exitCode: 0, signal: null, stdout: 'Linux\n', stderr: '' };
+      if (program === 'printenv') return { exitCode: 1, signal: null, stdout: '', stderr: '' };
+      if (program === LOCAL_AGY) return { exitCode: 0, signal: null, stdout: 'agy 1.5.7\n', stderr: '' };
       const ran = spawnSync(program, [...args], { encoding: 'utf8' });
       // The real spawn port throws when the program does not exist; so does this stand-in.
       if (ran.error !== undefined) throw ran.error;
@@ -113,7 +124,12 @@ describe('Antigravity on one machine sign-in', () => {
     expect(f.harness.runtime?.signIn).toBe('machine');
     expect(f.harness.accepts).toEqual([]);
     expect(f.harness.runtime?.binary).toBe(FAKE_AGY);
-    expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_AGY, version: '1.5.7' });
+    expect(await f.harness.discover()).toEqual({
+      found: true,
+      binary: FAKE_AGY,
+      version: '1.5.7',
+      source: 'configured',
+    });
     expect((await f.harness.runtime?.models('antigravity'))?.default).toBe('gemini-3.8-flash');
     await f.host.stop();
   });
@@ -132,8 +148,20 @@ describe('Antigravity on one machine sign-in', () => {
   });
   test('with no configured binary it is found on the PATH by name', async () => {
     const f = await fixture({ binary: null });
-    expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_AGY, version: '1.5.7' });
+    expect(await f.harness.discover()).toEqual({ found: true, binary: FAKE_AGY, version: '1.5.7', source: 'path' });
     expect(f.harness.runtime?.binary).toBe('agy');
+    await f.host.stop();
+  });
+  test('a copy a person put in ~/.local/bin is found though the daemon PATH never lists it', async () => {
+    const f = await fixture({ binary: null, local: true });
+    expect(await f.harness.discover()).toEqual({ found: true, binary: LOCAL_AGY, version: '1.5.7', source: 'path' });
+    expect(f.calls.map(call => call.program)).not.toContain('which');
+    await f.host.stop();
+  });
+  test('found nowhere is "not installed", never a throw', async () => {
+    const f = await fixture({ binary: null, nowhere: true });
+    expect(await f.harness.discover()).toMatchObject({ found: false });
+    expect(f.calls.map(call => call.program)).not.toContain('which');
     await f.host.stop();
   });
   test('a home that is not a canonical absolute path, a ferret id that is not plain, and an MCP argument that is not text are refused', async () => {
@@ -152,6 +180,68 @@ describe('Antigravity on one machine sign-in', () => {
     ).rejects.toThrow('unsupported MCP server');
     expect(antigravityScreen.read({ visible: 'anything' })).toEqual({ working: true, atPrompt: false, composer: null });
     await f.host.stop();
+  });
+  test('the manifest lets the plugin run the pinned program by its own file name (the stub kernel in install.test.ts cannot see this rule)', async () => {
+    // This plugin's OWN kernel: the one the daemon half is built with, whose spawn the host checks against the manifest.
+    let own: KernelPorts | undefined;
+    const spy = implementDaemon(manifest, {
+      build(ctx) {
+        own = ctx.kernel;
+        return {
+          hooks: {
+            'harnesses:antigravity': antigravityHarness(ctx.kernel, () => ({ permissionMode: 'skip' })),
+            'start.decide': async () => ({ allow: true }),
+          },
+        };
+      },
+    });
+    const host = await testHost({
+      plugins: [harnessOwner, spy],
+      spawn: program => ({ exitCode: 0, signal: null, stdout: `ran ${program}`, stderr: '' }),
+    });
+    const pinned = `/state/antigravity/downloads/agy/${ANTIGRAVITY_VERSION}/${ANTIGRAVITY_MEMBER}`;
+    // The host refuses an undeclared program before it spawns anything: a declared name matches the program's basename.
+    expect(await own?.spawn.run(pinned, ['--version'], { sealed: true })).toMatchObject({ exitCode: 0 });
+    await host.stop();
+  });
+  test('a launch of the pinned copy execs through env and ends on that file’s own name, "antigravity" (the name the pane reports), never "agy"', async () => {
+    let own: KernelPorts | undefined;
+    let harness: Harness | undefined;
+    const spy = implementDaemon(manifest, {
+      build(ctx) {
+        own = ctx.kernel;
+        harness = antigravityHarness(ctx.kernel, () => ({ permissionMode: 'skip' }));
+        return { hooks: { 'harnesses:antigravity': harness, 'start.decide': async () => ({ allow: true }) } };
+      },
+    });
+    const host = await testHost({
+      plugins: [harnessOwner, spy],
+      spawn(_program, args) {
+        // Only the pinned copy answers `--version`; the real program is never needed to see which chain a launch declares.
+        return args[0] === '--version'
+          ? { exitCode: 0, signal: null, stdout: `agy ${ANTIGRAVITY_VERSION}\n`, stderr: '' }
+          : { exitCode: 1, signal: null, stdout: '', stderr: '' };
+      },
+    });
+    const downloads = own?.roots.root('downloads');
+    const at = downloads?.resolve(`agy/${ANTIGRAVITY_VERSION}/${ANTIGRAVITY_MEMBER}`);
+    if (downloads === undefined || at === undefined || !at.ok || harness === undefined)
+      throw new Error('no downloads root');
+    await downloads.publish(at.value, new TextEncoder().encode('pinned'), { mode: 0o700 });
+    const { login: _none, ...base } = sampleLaunchSpec('antigravity');
+    const spec = { ...base, home: await harness.homeFor(base.ferret), model: 'gemini-3.8-flash' };
+    const runner = new FakeRunner();
+    let run: RunSpec | undefined;
+    const start = runner.start.bind(runner);
+    runner.start = (async (given: RunSpec) => {
+      run = given;
+      return await start(given);
+    }) as never;
+    expect((await harness.start(spec as never, runner, emptyChildEnvironment())).ok).toBe(true);
+    // A limited ferret binds mid-chain (systemd-run -> env), and the first turn only moves along the chain to this last name.
+    expect(run?.execChain).toEqual(['env', ANTIGRAVITY_MEMBER]);
+    expect(run?.command).toContain(at.value);
+    await host.stop();
   });
   test('a missing binary leads with the install link (a 2-line clamp keeps it) then says it needs a Google sign-in, and a start is unavailable', async () => {
     const f = await fixture({ binary: '/nonexistent/agy' });

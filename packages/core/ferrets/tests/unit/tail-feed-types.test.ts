@@ -61,6 +61,9 @@ export function tailTypeChecks(feed: TailFeed, ferret: FerretId, translator: Tra
 
   'protocol' satisfies Channel;
   'default' satisfies RuntimeChannel;
+  'typed' satisfies RuntimeChannel;
+  // @ts-expect-error a runtime's channel is default, typed or protocol; a pane is not a channel
+  'pane' satisfies RuntimeChannel;
   // @ts-expect-error `default` is a runtime's choice, not a channel a ferret is on
   'default' satisfies Channel;
 

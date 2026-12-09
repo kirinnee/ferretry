@@ -13,8 +13,12 @@
 import { AGENDA_CHANNEL_HEADER, AGENDA_CHANNEL_VERSION } from '@ferretry/core-asks/contract';
 import { heldRead, type HeldReadInit, type PluginCallHeaders, type PluginClient } from '@ferretry/kernel/manifest';
 
-/** The slice of the client this half calls through. `conditional` is the shell's, where it offers one (a poll then costs a `304`). */
-export type AgendaCall = Pick<PluginClient, 'call' | 'conditional'>;
+/**
+ * The slice of the client this half calls through. `conditional` is the shell's, where it offers one (a poll then costs a
+ * `304`); `heldStore` and `keeps` are the device's sealed store and which routes may be written to it, where the shell
+ * hands them (a read of a `keep: true` route is then held across a reload).
+ */
+export type AgendaCall = Pick<PluginClient, 'call' | 'conditional' | 'heldStore' | 'keeps'>;
 
 /** A refusal the daemon gave (or a call that never got an answer: status 0). */
 export class DaemonResponseError extends Error {

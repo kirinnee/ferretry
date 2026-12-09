@@ -26,6 +26,8 @@ export * from './ids.ts';
 export * from './last-words.ts';
 export * from './pinned-archive.ts';
 export * from './pinned-program.ts';
+export * from './harness-fallback.ts';
+export * from './which-harness.ts';
 export * from './kinds.ts';
 export * from './launch-origin.ts';
 export * from './live-read.ts';

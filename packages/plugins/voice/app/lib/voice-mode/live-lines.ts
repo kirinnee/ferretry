@@ -30,14 +30,8 @@
  * Nothing here keeps or logs the words beyond the line waiting: a waiting line is held as its words (to name it when the
  * reader says it is progress), its id, the ids the stream gave it and a kind.
  */
-import type { ReplyState } from '../../../contract/index.ts';
+import type { LineKind, LineOutcome, ReplyState } from '../../../contract/index.ts';
 import type { ReplyPlayer, SpeechLineEvent, VoiceStreamHandle } from '../stream/voice-stream.ts';
-
-/** What a spoken line is for: the `first` of a turn is never outdated; any other line is outdated only once it is known to be progress. */
-export type LineKind = 'first' | 'line';
-
-/** What became of a line that was handed to the voice. */
-export type LineOutcome = 'played' | 'dropped' | 'hushed' | 'failed' | 'unplayed';
 
 export interface WaitingLine {
   readonly kind: LineKind;

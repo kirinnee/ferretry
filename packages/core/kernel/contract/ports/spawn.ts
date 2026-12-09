@@ -10,8 +10,8 @@ export interface GitReadMetadata {
 }
 
 /**
- * The byte cap on what a child or a root read keeps (CORE-1). Optional here: the host applies 1 MiB (and a 60 s deadline,
- * `SpawnOptions.timeout` / {@link RootReadLimits.timeout}) when a caller names none, once CORE-1 enforces it. A read cut
+ * The byte cap on what a child keeps (CORE-1; a root read's cap is its own `limitBytes`). Optional here: the host applies 1 MiB (and a 60 s deadline,
+ * `SpawnOptions.timeout` / `RootReadLimits.timeout` in roots.ts) when a caller names none, once CORE-1 enforces it. A read cut
  * at the cap is an ERROR unless `allowTruncated` is set (a cut `git` or `capture-pane` output must never be parsed as
  * whole); with it the answer says it was cut.
  */

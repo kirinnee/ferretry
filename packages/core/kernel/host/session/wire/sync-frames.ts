@@ -22,18 +22,18 @@ export type SyncChange =
 
 /** Device → daemon: start (or resume) following objects. `from` is the last version the device holds, or `none`. */
 export interface SyncSubscribeFrame {
-  readonly type: 'sync-subscribe';
+  readonly t: 'sync-subscribe';
   readonly objects: readonly { readonly id: string; readonly from: SyncVersion | 'none' }[];
 }
 
 export interface SyncUnsubscribeFrame {
-  readonly type: 'sync-unsubscribe';
+  readonly t: 'sync-unsubscribe';
   readonly objects: readonly string[];
 }
 
 /** Daemon → device: one change, in version order per object. */
 export interface SyncChangeFrame {
-  readonly type: 'sync-change';
+  readonly t: 'sync-change';
   readonly object: string;
   readonly version: SyncVersion;
   readonly change: SyncChange;
@@ -41,7 +41,7 @@ export interface SyncChangeFrame {
 
 /** Daemon → device: the resume cannot be honoured; the page is the object's new state at `version`, and `more` says another page follows. */
 export interface SyncResetFrame {
-  readonly type: 'sync-reset';
+  readonly t: 'sync-reset';
   readonly object: string;
   readonly version: SyncVersion;
   readonly snapshot: JsonValue;

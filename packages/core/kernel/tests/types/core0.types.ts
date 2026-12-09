@@ -7,6 +7,7 @@ import type {
   Archivable,
   BoundedCache,
   BoundedCacheLimits,
+  BoundedCacheOptions,
   FindCursor,
   FindPage,
   FindQuery,
@@ -16,7 +17,10 @@ import type {
   PluginInventory,
   RetentionFile,
   RouteDescriptor,
+  FencedPath,
+  RootHandle,
   RootReadLimits,
+  RootTail,
   SpawnOptions,
   SpawnPort,
   SpawnResult,
@@ -25,6 +29,7 @@ import type {
   WorkerStartOptions,
 } from '../../contract/index.ts';
 import { defineState, PROTOCOL } from '../../contract/index.ts';
+import type { Instant } from '@ferretry/std';
 import type { Manifest } from '../../manifest/index.ts';
 
 // ─── Zero runtime change: the old shapes still compile. ──────────────────────────────────────────────────────────────
@@ -40,6 +45,7 @@ export const cursor: FindCursor = { epoch: 3, key: 'k' };
 export const query: FindQuery = { kind: 'ferret', state: 'archived', limit: 50, cursor };
 declare const page: FindPage;
 export const late: boolean = page.freshness.late;
+export const asOf: Instant = page.freshness.asOf;
 
 const findable: FindableDecl = {
   kind: 'ferret',
@@ -85,6 +91,12 @@ declare const cache: BoundedCache<string, number>;
 export const hit: number | undefined = cache.get('a');
 // @ts-expect-error a cache of numbers does not take text
 cache.set('a', 'text');
+export const sized: BoundedCacheOptions<number> = { limits: { maxBytes: 64 }, sizeOf: value => value * 8 };
+export const sizedWrong: BoundedCacheOptions<number> = {
+  limits: { maxBytes: 64 },
+  // @ts-expect-error sizeOf takes the cache's own value type
+  sizeOf: (value: string) => value.length,
+};
 
 // ─── Retention ───────────────────────────────────────────────────────────────────────────────────────────────────────
 export const retention: RetentionFile = { format: 1, kinds: { ferret: { archiveAfter: undefined } } };
@@ -121,7 +133,13 @@ export const cut: Promise<SpawnResult> = spawn.run('git', ['log'], {
 });
 // @ts-expect-error allowTruncated is an opt-in, never `false`
 export const refuse: Parameters<SpawnPort['run']>[2] = { allowTruncated: false };
-export const rootLimits: RootReadLimits = { maxBytes: 1024, allowTruncated: true };
+export const rootLimits: RootReadLimits = { timeout: undefined, allowTruncated: true };
+// @ts-expect-error a root read's byte cap is its own limitBytes, not a second name in the limits
+export const rootCap: RootReadLimits = { maxBytes: 1024 };
+declare const root: RootHandle;
+declare const fenced: FencedPath;
+export const cutRead: Promise<string> = root.readText(fenced, 1024, rootLimits);
+export const cutTail: Promise<RootTail> = root.readTail(fenced, 1024, rootLimits);
 export const workerLimits: WorkerStartOptions = { limits: { poolSize: 2, maxResultBytes: 8 * 1024 * 1024 } };
 // @ts-expect-error a worker limit names no such thing
 export const badLimit: WorkerStartOptions = { limits: { threads: 2 } };
