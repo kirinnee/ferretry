@@ -12,7 +12,7 @@
  *      (a plugin, a core package, app, cli, std) that owns the most changed lines (all of them on a tie).
  *   3. Every changed file outside the home packages must be named under a `## Outside files` heading of the body, by
  *      path or by glob, with a reason after it. Files that never need one: `bun.lock`; `nix/ferretry.nix` and
- *      `nix/bun-deps.inputs` when a `package.json` or the lockfile changed; generated registries.
+ *      `nix/bun-deps.hashes` when a `package.json` or the lockfile changed; generated registries.
  *   4. Anything that cannot be decided (no sha, no merge-base, a `Home:` that names no package) FAILS and says why.
  *
  * `evaluate` is pure; the git, file-system and environment reads are below it.
@@ -154,7 +154,7 @@ const isGenerated = (file: string): boolean => file.startsWith('generated/') || 
 /** Files that never need a reason: the lockfile and its install pin, and the generated registries. */
 export function isAllowlisted(file: string, changed: readonly string[]): boolean {
   if (file === 'bun.lock' || isGenerated(file)) return true;
-  if (file === 'nix/ferretry.nix' || file === 'nix/bun-deps.inputs')
+  if (file === 'nix/ferretry.nix' || file === 'nix/bun-deps.hashes')
     return changed.some(other => other === 'bun.lock' || basename(other) === 'package.json');
   return false;
 }
