@@ -359,7 +359,8 @@ describe('GitHubWatcher: auto-link', () => {
       "PR #950 linked automatically: its head branch feat/x is the task's branch",
       "PR #951 linked automatically: its head branch feat/x is the task's branch",
     ]);
-    should(task.laneId).equal('review');
+    // #950 is still open beside the merged #951, and an open PR never pulls a card back (&F6753).
+    should(task.laneId).equal('merged');
     should(field(subject.gh.calls[0] ?? [], 'b0')).equal('feat/x');
   });
 
@@ -962,5 +963,91 @@ describe('GitHubWatcher: the job', () => {
     const report = await subject.watcher.tick();
     should(report.written).have.length(tasks.length);
     should(walks).equal(2);
+  });
+});
+
+describe('GitHubWatcher: forward only, on an edge (&F6753)', () => {
+  const movesOf = (card: Task) => card.history.filter(entry => entry.type === 'moved');
+  const ticks = async (subject: Rig, count: number): Promise<void> => {
+    for (let index = 0; index < count; index++) {
+      subject.clock.ms += POLL_OPEN_MS * 2;
+      await subject.watcher.tick();
+    }
+  };
+  const done = (number: number): PrLink =>
+    link(number, { state: 'merged', mergedAt: '2026-10-30T09:00:00Z', mergeSha: SHA, polledAt: NOW });
+
+  it('should keep a Merged card where it is while two merged PRs are polled again and again', async () => {
+    const subject = rig({
+      cards: [withLinks([done(2546), done(2547)], { laneId: 'merged' })],
+      gh: new FakeGh(
+        repoAnswer({
+          prs: { 2546: prNode(2546, { state: 'MERGED' }), 2547: prNode(2547, { state: 'MERGED' }) },
+          releases: [],
+        }),
+      ),
+    });
+    const before = movesOf(subject.stored()).length;
+    await ticks(subject, 5);
+    should(subject.stored().laneId).equal('merged');
+    should(movesOf(subject.stored())).have.length(before);
+  });
+
+  it('should keep a Merged card where it is when a second PR beside the merged one is open', async () => {
+    const subject = rig({
+      cards: [withLinks([done(2546), link(2550, { state: 'open', polledAt: NOW })], { laneId: 'merged' })],
+      gh: new FakeGh(
+        repoAnswer({
+          prs: { 2546: prNode(2546, { state: 'MERGED' }), 2550: prNode(2550, { createdAt: '2026-10-30T10:00:00Z' }) },
+          releases: [],
+        }),
+      ),
+    });
+    await ticks(subject, 3);
+    should(subject.stored().laneId).equal('merged');
+    should(movesOf(subject.stored())).have.length(0);
+  });
+
+  it('should move an active card forward once when its PR goes from open to merged', async () => {
+    const subject = rig({
+      cards: [withLinks([link(2546, { state: 'open', polledAt: NOW })], { laneId: 'implement' })],
+      gh: new FakeGh(repoAnswer({ prs: { 2546: prNode(2546, { state: 'MERGED' }) }, releases: [] })),
+    });
+    await ticks(subject, 1);
+    should(subject.stored().laneId).equal('merged');
+    should(movesOf(subject.stored())).have.length(1);
+    await ticks(subject, 3);
+    should(movesOf(subject.stored())).have.length(1);
+  });
+
+  it('should leave a card a person moved after the PR event where the person put it', async () => {
+    const base = withLinks(
+      [link(2546, { state: 'open', draft: false, polledAt: NOW, createdAt: '2026-10-30T08:00:00Z' })],
+      {
+        laneId: 'implement',
+      },
+    );
+    const sentBack = {
+      ...base,
+      history: [
+        ...base.history,
+        {
+          seq: 2,
+          at: '2026-10-30T09:30:00Z',
+          actor: { kind: 'owner' as const },
+          type: 'moved' as const,
+          from: 'review',
+          to: 'implement',
+          backward: true,
+          reason: 'not ready',
+        },
+      ],
+    };
+    const subject = rig({
+      cards: [sentBack],
+      gh: new FakeGh(repoAnswer({ prs: { 2546: prNode(2546) }, releases: [] })),
+    });
+    await ticks(subject, 3);
+    should(subject.stored().laneId).equal('implement');
   });
 });

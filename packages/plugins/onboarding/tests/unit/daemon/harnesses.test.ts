@@ -99,3 +99,20 @@ describe('the harnesses installed on this machine', () => {
     expect(installedHarnesses(registry({ codex: 'Codex' }, true))).toEqual([]);
   });
 });
+
+describe('a tool that signs in through its own CLI', () => {
+  test("carries `signIn: 'machine'` from its runtime descriptor, and a tool without one carries nothing", () => {
+    const ferrets = {
+      ...registry({ antigravity: 'Antigravity', codex: 'Codex' }),
+      harnessRuntime: (key: string) => (key === 'antigravity' ? { signIn: 'machine' } : {}),
+    } as unknown as Pick<FerretsApi, 'harnesses' | 'harnessFacts' | 'harnessInstall' | 'harnessRuntime'>;
+    expect(installedHarnesses(ferrets)).toEqual([
+      { key: 'antigravity', label: 'Antigravity', signIn: 'machine' },
+      { key: 'codex', label: 'Codex' },
+    ]);
+    expect(HarnessViewSchema.safeParse({ key: 'antigravity', label: 'Antigravity', signIn: 'machine' }).success).toBe(
+      true,
+    );
+    expect(HarnessViewSchema.safeParse({ key: 'x', label: 'X', signIn: 'other' }).success).toBe(false);
+  });
+});

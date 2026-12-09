@@ -5,7 +5,7 @@ import {
   type RefusedWhy,
   type ShellPluginClient,
 } from '../client/daemon-client.ts';
-import { type Standing, standings, wholeDaemonWhy } from '../client/inventory.ts';
+import { saidNothing, type Standing, standings, wholeDaemonWhy } from '../client/inventory.ts';
 import {
   blockedLine,
   DEVICE_NOT_ACCEPTED_SENTENCE,
@@ -733,7 +733,9 @@ export class ShellRuntime {
         : standingsKey(this.surfaces, id => rememberedStandings.get(id) ?? { state: 'blocked', reason: 'missing' });
     client.onChange(() => {
       const live = standingsKey(this.surfaces, id => client.standing(id));
-      if (live !== heldStandings) {
+      // A read that got no answer (a daemon restarting) says nothing about any plugin: what is held stays, and the next
+      // real answer is compared with the last one.
+      if (!saidNothing(client.inventory) && live !== heldStandings) {
         heldStandings = live;
         // What a plugin was allowed to say may have narrowed: nothing it said before is drawn again. The whole store goes.
         void this.#held?.for(paired.daemon).wipe();

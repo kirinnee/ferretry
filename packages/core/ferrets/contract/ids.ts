@@ -54,6 +54,7 @@ export const HARNESS_PLUGIN_IDS: readonly string[] = [
   'copilot',
   'kiro',
   'dsh',
+  'ferretry-harness',
 ];
 
 /**

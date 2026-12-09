@@ -460,7 +460,7 @@ describe('New ferret draws once, after the runtimes and the projects were read',
       );
 });
 // ─── the onboarding pages ────────────────────────────────────────────────────────────────────────────────────────
-/** Everything but the pages this test walks is switched off, so the first run is agents, Sign in and then the closing page. */
+/** Everything but the pages this test walks is switched off, so the first run is agents, Sign in, Your setup and then the closing page. */
 const ONBOARDING = '/pair?paused=claude-code,codex,warden,lessons,shells';
 
 const arrive = async (tab: Page, key: string): Promise<void> => {
@@ -491,8 +491,8 @@ describe('the onboarding pages animate inside their own boxes', () => {
           await tab.waitForURL(/\/onboarding\/setup/u);
 
           // Nothing asks Name, Permissions, Appearance, Layout or Voice any more (they are `asked: false`): the pages left are Which AI,
-          // Sign in (both tools are ticked and neither has a login) and the closing page, where those defaults are settled out of sight
-          // and listed as "Set for you".
+          // Sign in (both tools are ticked and neither has a login), Your setup, and the closing page, where those defaults are
+          // settled out of sight and listed as "Set for you".
           await arrive(tab, 'onboarding.agents');
           await tab.waitForTimeout(600);
           if (shotsDir !== '')
@@ -514,19 +514,42 @@ describe('the onboarding pages animate inside their own boxes', () => {
             await tab.screenshot({
               path: `${shotsDir}/${viewport.name}-${dark ? 'dark' : 'light'}-onboarding.sign-in.png`,
             });
-          await still(
-            tab,
-            `onboarding.sign-in -> the closing page at ${viewport.name}`,
-            async () => {
-              // Later: Next is refused while a ticked tool has no login, and this walk signs nobody in.
-              await tab.locator('[data-step-later]').click();
-              await tab.waitForSelector('[data-flow-end]');
-              await tab.waitForFunction(() => document.querySelector('[data-defaults-pending]') === null);
-              await tab.waitForTimeout(300);
-              await clear(tab);
-            },
-            { boxes: false },
-          );
+          // Later: Next is refused while a ticked tool has no login, and this walk signs nobody in. "Finish later" moves on to the NEXT
+          // page of the flow (Your setup, today), so the walk presses it page by page until the closing page: the pages are the flow's,
+          // not a list here (the flow reads its own step list; a new step is walked, not a failure).
+          let from = 'onboarding.sign-in';
+          for (let hop = 0; hop < 8; hop += 1) {
+            let next = '';
+            await still(
+              tab,
+              `${from} -> the next page at ${viewport.name}`,
+              async () => {
+                await tab.locator('[data-step-later]').click();
+                await tab.waitForFunction(
+                  previous =>
+                    document.querySelector('[data-flow-end]') !== null ||
+                    (document.querySelector('[data-flow-page][data-ready]')?.getAttribute('data-flow-page') ??
+                      previous) !== previous,
+                  from,
+                  { timeout: 30_000 },
+                );
+                next =
+                  (await tab.locator('[data-flow-end]').count()) > 0
+                    ? 'end'
+                    : await tab.evaluate(
+                        () => document.querySelector('[data-flow-page]')?.getAttribute('data-flow-page') ?? '',
+                      );
+                if (next === 'end')
+                  await tab.waitForFunction(() => document.querySelector('[data-defaults-pending]') === null);
+                await tab.waitForTimeout(300);
+                await clear(tab);
+              },
+              { boxes: false },
+            );
+            if (next === 'end') break;
+            from = next;
+          }
+          expect(await tab.locator('[data-flow-end]').count(), 'the walk reached the closing page').toBe(1);
           if (shotsDir !== '')
             await tab.screenshot({
               path: `${shotsDir}/${viewport.name}-${dark ? 'dark' : 'light'}-end.png`,

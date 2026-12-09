@@ -676,6 +676,10 @@ describe('the machine-setup views the half builds (the first run’s steps and E
       return 'blob:setup-export';
     };
     URL.revokeObjectURL = () => undefined;
+    // The download clicks a real <a href="blob:…">: happy-dom would navigate to about:blank and every later file in the
+    // process would read an address with no /d/<daemon> in it. The click is the browser's; this test only counts the save.
+    const realClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = () => undefined;
     try {
       await at('/d/d1/settings/runtimes/transfer');
       const half = app.build?.({
@@ -722,6 +726,7 @@ describe('the machine-setup views the half builds (the first run’s steps and E
     } finally {
       URL.createObjectURL = real.create;
       URL.revokeObjectURL = real.revoke;
+      HTMLAnchorElement.prototype.click = realClick;
     }
   });
 
