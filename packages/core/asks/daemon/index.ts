@@ -32,7 +32,7 @@ import { askDelivery } from './adapters/ask-delivery.ts';
 import { ferretLifecycle } from './adapters/ferret-lifecycle.ts';
 import { asksPort } from './adapters/asks-port.ts';
 import { type V2Announcement, v2Bridge } from './adapters/v2-bridge.ts';
-import { AskAnsweredV2 } from '../contract/v2/index.ts';
+import { AskAnsweredV2, AsksChangedV2 } from '../contract/v2/index.ts';
 import { AskEvents } from './adapters/ask-events.ts';
 import { sourceAnswers } from './adapters/source-answers.ts';
 import { TASK_SOURCE, taskAskAnswers } from './adapters/task-ask-answers.ts';
@@ -77,6 +77,7 @@ export default implementDaemon(manifest, {
     // is the safe side of its question (see `agendaContext`). A notice with no owner home lands on the machine agenda
     // (bound there); a gate item or a follow-up never does.
     let announceV2: ((note: V2Announcement) => void) | undefined;
+    let changedV2: ((change: { readonly ferret: string; readonly item: string }) => void) | undefined;
     const context = agendaContext(key => hooks.provider(AgendaContext, key), warn);
     const agenda = new AgendaService(
       repository,
@@ -86,7 +87,11 @@ export default implementDaemon(manifest, {
       new AgendaChangeFanout([
         new AgendaReplyDelivery({ add: (sessionId, key, message) => replies.add(sessionId, key, message) }, 'fy'),
         // TRAIN-ONLY: the v2 bridge wakes the raiser of an answered ask (bound below, once it exists).
-        new AskEvents(kernel.events, note => announceV2?.(note)),
+        new AskEvents(
+          kernel.events,
+          note => announceV2?.(note),
+          change => changedV2?.(change),
+        ),
       ]),
       context.focus,
       context.subFerrets,
@@ -191,10 +196,12 @@ export default implementDaemon(manifest, {
       tellers: TELLING_PLUGINS,
       lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
       publish: payload => kernel.events.publish(AskAnsweredV2, payload),
+      publishChanged: payload => kernel.events.publish(AsksChangedV2, payload),
       now,
       nowMs: () => clock.nowMs(),
     });
     announceV2 = v2.announce;
+    changedV2 = v2.changed;
 
     return {
       routes: {

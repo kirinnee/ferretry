@@ -11,7 +11,7 @@
  *   read time from ferret liveness, Asks and other cards, and is never stored.
  * - **History is append-only and gap-free**, and a move back or a reopen always says why.
  */
-import { askReference } from '@ferretry/core-asks/contract';
+import { askReference } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
 import {
   DependencyUntilSchema,
@@ -1252,3 +1252,14 @@ export const CardProgressToolInputSchema = z.strictObject({
   next: z.string().max(MAX_PROGRESS_PART_LENGTH).optional(),
 });
 export type CardProgressToolInput = z.infer<typeof CardProgressToolInputSchema>;
+
+/**
+ * `state/board/answers.json`: how far the board has read Asks' answers feed (`cursor`, an `answerCursor`), and which gate
+ * entries of each task the owner has answered (asked for good), so the sweep reads them here and not from every answered ask.
+ */
+export const AnswersFileSchema = z.strictObject({
+  format: z.literal(1),
+  cursor: z.string().nullable(),
+  answered: z.record(z.string(), z.array(z.string())),
+});
+export type AnswersFile = z.infer<typeof AnswersFileSchema>;

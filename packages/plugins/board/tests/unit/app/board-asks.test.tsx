@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { AskListSnapshot } from '@ferretry/core-asks/contract';
+import type { AskListSnapshot } from '@ferretry/core-asks/contract/v2';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { clientBoardPort } from '../../../app/lib/board-client.ts';
 import { askHeading, askSessions, collectAsks, type SessionAgenda } from '../../../app/lib/board-asks.ts';
@@ -172,13 +172,12 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
       items: [open('A1', { title: 'Retitled: OK to build?' })],
       resolved: [resolved('A8', 'F3', { resolvedAt: '2026-08-01T11:30:00.000Z' }), resolved('A7', 'F3')],
     });
-    // Another ferret's asks, or another machine's, change nothing here and read nothing.
-    store.noteAsksChanged(laptop.daemonId, CHILD);
-    store.noteAsksChanged(workstation.daemonId, LEAD);
+    // Another machine's asks change nothing here and read nothing.
+    store.noteAsksChanged(workstation.daemonId);
     await flush();
     expect(reads).toEqual([LEAD]);
     await interact(async () => {
-      store.noteAsksChanged(laptop.daemonId, LEAD);
+      store.noteAsksChanged(laptop.daemonId);
       await flush();
     });
     expect(reads).toEqual([LEAD, LEAD]);
@@ -191,7 +190,7 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
     expect(live.querySelector('h3')?.textContent).toBe('Agenda asks3');
     // Unmounting lets go of the watch: a later change reads nothing.
     await view.unmount();
-    store.noteAsksChanged(laptop.daemonId, LEAD);
+    store.noteAsksChanged(laptop.daemonId);
     await flush();
     expect(reads).toEqual([LEAD, LEAD]);
 
@@ -200,7 +199,7 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
     expect(view.container.querySelector('[data-section="asks"]')).toBeNull();
   });
 
-  it('the runtime hears asks.changed for a ferret and re-reads only the agenda a card is watching', async () => {
+  it('the runtime hears asks.v2.changed (machine-wide) and re-reads the agendas a card is watching', async () => {
     const handlers = new Map<string, (payload: unknown) => void>();
     const reads: string[] = [];
     const runtime = boardRuntimeOf({
@@ -213,18 +212,15 @@ describe('board-app: the card’s Agenda asks (v4 parity)', () => {
         return () => undefined;
       }) as never,
     } as never);
-    expect([...handlers.keys()].sort()).toEqual(['asks.changed', 'board.changed']);
+    expect([...handlers.keys()].sort()).toEqual(['asks.v2.changed', 'board.changed']);
     const release = runtime.store.watchAgenda(THIS_MACHINE, LEAD);
     await flush();
     expect(reads).toEqual([LEAD]);
-    handlers.get('asks.changed')?.({ ferret: CHILD, askId: 'A1', state: 'open' });
-    await flush();
-    expect(reads).toEqual([LEAD]);
-    handlers.get('asks.changed')?.({ ferret: LEAD, askId: 'A1', state: 'closed' });
+    handlers.get('asks.v2.changed')?.({ ask: 'A1' });
     await flush();
     expect(reads).toEqual([LEAD, LEAD]);
     release();
-    handlers.get('asks.changed')?.({ ferret: LEAD, askId: 'A1', state: 'open' });
+    handlers.get('asks.v2.changed')?.({});
     await flush();
     expect(reads).toEqual([LEAD, LEAD]);
   });

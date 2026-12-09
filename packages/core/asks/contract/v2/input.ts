@@ -57,7 +57,7 @@ export const AskUrgencySchema = z.number().int().min(0).max(3);
 
 /** What an ask is ABOUT: a task, a loop, a ferret, or the machine itself. A task or loop ask names the ref (`F12`, `L3`). */
 export const AskAboutSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('task'), ref: z.string().regex(/^F[1-9][0-9]*$/u) }),
+  z.strictObject({ kind: z.literal('task'), ref: z.string().regex(/^[BFIC][1-9][0-9]{0,8}$/u) }),
   z.strictObject({ kind: z.literal('loop'), ref: z.string().regex(/^L[1-9][0-9]*$/u) }),
   z.strictObject({ kind: z.literal('ferret'), ref: z.string().min(1).max(128) }),
   z.strictObject({ kind: z.literal('machine') }),

@@ -6,7 +6,6 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import {
   type BoardApi,
   type BoardRefusal,
-  CardAskRefSchema,
   type Task,
   type TaskActionRequest,
   BoardProjectIdSchema,
@@ -20,7 +19,6 @@ import type { BoardConfig } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
 import { boardCompactionParts } from './lib/compaction.ts';
-import { TASK_SOURCE } from './adapters/asks.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
@@ -68,6 +66,7 @@ export default implementDaemon(manifest, {
       counters: stateOf('counters') as BoardDefs['counters'],
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
+      answers: stateOf('answers') as BoardDefs['answers'],
       focus: stateOf('focus') as BoardDefs['focus'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
@@ -86,6 +85,9 @@ export default implementDaemon(manifest, {
       defs,
     });
     const { service } = world;
+    // An owner's answer to an ask the board raised (a gate, a lane proposal) reaches the board BEFORE Asks marks it answered
+    // (#1552: the task moves first); a refusal leaves the ask open.
+    ctx.needs.asks.registerSource({ apply: world.applyAnswer });
 
     const acting = {
       board: (query: Parameters<typeof service.board>[0]) => service.board(query),
@@ -182,7 +184,6 @@ export default implementDaemon(manifest, {
       },
       provides: { board: api },
       hooks: {
-        'ask.sources:card': { schema: CardAskRefSchema, title: '{card}', form: false, apply: world.applyAnswer },
         'start.decide': () => ALLOW,
         'agenda.context:board': boardAgendaContext({
           focusOf: async ferret => await world.focus.focusOf(ferret),
@@ -211,26 +212,14 @@ export default implementDaemon(manifest, {
         },
       },
       subscribers: {
-        // Any ask raised, closed or changed: the tasks' asks are read once more, then kept until the next one.
-        'asks.changed': payload => world.asksChanged(payload.ferret),
-        'asks.answered': async wake => {
-          // A task answer was applied by the source's own `apply` before Asks recorded it; now that it is recorded (and
-          // Asks' turn is over), the task's asks follow the task.
-          if (wake.source === TASK_SOURCE) {
-            // Asks says `asks.answered` before `asks.changed`: the answered ledger is read again before the task follows it.
-            world.asksChanged(wake.ferret);
-            return await world.gates.recorded(wake.entry);
-          }
-          const answers = await ctx.needs.asks.answers({ source: wake.source, entry: wake.entry });
-          const answer = answers.find(each => each.id === wake.answerId);
-          if (answer === undefined) return;
-          // A lane proposal's Accept (a daemon ask whose entry names the project and version).
-          await world.proposalAcceptance.answered({
-            source: answer.source,
-            entry: answer.entry,
-            effect: answer.effect,
-            choice: answer.choice,
-          });
+        // Anything about the machine's asks changed: the tasks' asks are read once more, then kept until the next change.
+        'asks.v2.changed': () => world.asksChanged(),
+        'asks.v2.answered': async wake => {
+          if (wake.raiser !== manifest.id) return;
+          // A wake-up is never the truth: the answers feed is read from the board's durable cursor, and every answer past
+          // it (this one, and any recorded while the board was off) goes through the SAME apply as the hook, once by its
+          // answer id; the tasks' asks then follow.
+          await world.drainAnswers();
         },
       },
     };

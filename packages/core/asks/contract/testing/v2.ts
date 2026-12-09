@@ -265,7 +265,7 @@ export class StubAsksV2 implements AsksApiV2 {
         store.sequence += 1;
         store.answers.push({ ...applying, sequence: store.sequence });
         store.answered.push({ ask: ref, answerId, raiser: ask.raiser });
-        return { state: 'answered', waiting: 'ferret', answer, closedAt: applying.at };
+        return { state: 'answered', waiting: 'ferret', answer, answeredBy: by, closedAt: applying.at };
       },
     );
   }
@@ -333,7 +333,7 @@ export class StubAsksV2 implements AsksApiV2 {
             at: store.at(),
             sequence: store.sequence,
           });
-          return { state: 'answered', waiting: 'ferret', closedAt: store.at() };
+          return { state: 'answered', waiting: 'ferret', answeredBy: by, closedAt: store.at() };
         }
         if (parsed.action === 'snooze') return { waiting: 'snoozed', snoozedUntil: parsed.until };
         return { waiting: 'owner', snoozedUntil: undefined } as unknown as Partial<AskFull>;
@@ -669,6 +669,7 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       const answered = await onSub(1);
       await fixture.view(lead).answer(answered, { effect: 'approve' }, { requestId: 'a1' });
       expect((await api.show(answered))?.state).toBe('answered');
+      expect((await api.show(answered))?.answeredBy).toBe(lead);
       expect((await api.answers({})).rows.map(row => row.by)).toEqual([lead]);
       const snoozed = await onSub(2);
       await fixture.view(lead).snooze(snoozed, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 's1' });
@@ -986,14 +987,20 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       });
       const onLoop = await api.raise(input(2, { about: { kind: 'loop', ref: 'L3' } }), { requestId: 'r2' });
       const onFerret = await api.raise(input(3, { about: { kind: 'ferret', ref: 's1' } }), { requestId: 'r3' });
+      const onBug = await api.raise(input(4, { about: { kind: 'task', ref: 'B12' } }), { requestId: 'r4' });
       const ids = async (scope: string) => (await api.find({ in: scope as never })).rows.map(row => row.id).sort();
       expect(await ids('task:F12')).toEqual([onTask]);
+      // A bug, an infra task and a chore have ids of their own (`B12`, `I3`, `C9`): they are asks' subjects too.
+      expect(await ids('task:B12')).toEqual([onBug]);
       expect(await ids('loop:L3')).toEqual([onLoop]);
       expect(await ids('ferret:s1')).toContain(onFerret);
-      expect(await ids('machine')).toHaveLength(3);
-      expect(await ids('me')).toHaveLength(3);
+      expect(await ids('machine')).toHaveLength(4);
+      expect(await ids('me')).toHaveLength(4);
       await agenda.answer(onTask, { effect: 'approve' }, { requestId: 'a1', ...THE_OWNER });
       expect(await ids('me')).not.toContain(onTask);
+      // Who answered is read back from the ask.
+      expect((await api.show(onTask))?.answeredBy).toBe('host');
+      expect((await api.show(onBug))?.answeredBy).toBeUndefined();
     });
 
     test('`-urgency` ranks by urgency, then newest; the `state` filter picks closed asks', async () => {
