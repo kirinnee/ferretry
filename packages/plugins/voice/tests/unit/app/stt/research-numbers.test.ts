@@ -27,8 +27,7 @@ describe('the research numbers', () => {
     should(RESEARCH.googleAudioTranscriber.speed).startWith('8.2 s from Stop to text');
   });
 
-  it('say the Zipformer is weak on technical terms and Parakeet 110M quick on a phone', () => {
-    should(RESEARCH.zipformerEn.accuracy).containEql('17 of 33 key terms');
+  it('say Parakeet 110M is quick on a phone', () => {
     should(RESEARCH.parakeetTdt110m.speed).startWith('1.7 s from Stop to text');
   });
 });

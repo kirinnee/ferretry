@@ -36,7 +36,8 @@ const STAGE_FILL: Readonly<Record<BarStage, string>> = {
 };
 
 const ENGINE_LABEL: Readonly<Record<string, string>> = {
-  parakeet: 'Parakeet (on this device)',
+  'parakeet-tdt-110m': 'Parakeet (on this device)',
+  'google-audio-transcriber': 'Google live words (on this device)',
   'web-speech': 'Browser speech',
 };
 

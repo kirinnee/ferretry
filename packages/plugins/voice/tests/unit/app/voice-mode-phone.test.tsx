@@ -305,11 +305,11 @@ describe('the phone’s own engine never streams the microphone to the machine (
             banner={keptOnPhoneBanner}
             client={p.client}
             daemon={daemon}
-            dictation={{ ...p.dictation, voices: null, parakeet: null, deviceMemoryGb: null }}
+            dictation={{ ...p.dictation, voices: null, deviceMemoryGb: null }}
             ferretId="ferret-1"
             machine="desk"
             now={p.now}
-            settings={settings({ engine: 'parakeet' })}
+            settings={settings({ engine: 'parakeet-tdt-110m' })}
             store={store}
             turn={{ state: 'your-turn', live: true }}
           />

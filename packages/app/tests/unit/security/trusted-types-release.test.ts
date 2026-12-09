@@ -13,10 +13,10 @@ const source = join(import.meta.dir, '../../../src/security/trusted-types.ts');
 const out = mkdtempSync(join(tmpdir(), 'fy-tt-release-'));
 afterAll(() => rmSync(out, { recursive: true, force: true }));
 
-const DEV_URL = '/@fs/home/dev/ferretry/packages/plugins/voice/app/worker/parakeet-worker.ts?worker_file&type=module';
+const DEV_URL = '/@fs/home/dev/ferretry/packages/plugins/voice/app/worker/sherpa-worker.ts?worker_file&type=module';
 const DEV_DURIAN_URL =
   '/@fs/home/dev/ferretry/packages/plugins/conversation/app/hypermedia/durian-worker.ts?worker_file&type=module';
-const RELEASE_URL = '/assets/parakeet-worker-abc123.js';
+const RELEASE_URL = '/assets/sherpa-worker-abc123.js';
 
 /** `trusted-types.ts` through `vite build` for one mode, as the file the build wrote. */
 const built = async (mode: 'production' | 'development'): Promise<string> => {

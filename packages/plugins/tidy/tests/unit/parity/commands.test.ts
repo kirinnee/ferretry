@@ -115,6 +115,26 @@ describe('fy tidy', () => {
     ]);
     expect(t.out[0]).toContain('Tidied: dropped 1 task(s), closed 1 ask(s).');
   });
+  test('a 409 outcome_unknown on a close reads the board: gone from it is closed, still on it is said, and no new id is sent', async () => {
+    const unknown = new DaemonRefusal('may have happened', 409, 'outcome_unknown');
+    const gone = run({
+      'POST /v1/tidy/plan': plan,
+      'POST /v1/board/tasks/:taskId': {},
+      'POST /v1/ferrets/:ferretId/agenda': unknown,
+      'GET /v1/ferrets/:ferretId/agenda': { items: [] },
+    });
+    expect(await gone.verb('tidy', { yes: true })).toBe(0);
+    expect(gone.out[0]).toContain('closed 1 ask(s)');
+    expect(gone.calls.filter(call => call.route.startsWith('POST /v1/ferrets'))).toHaveLength(1);
+    const still = run({
+      'POST /v1/tidy/plan': plan,
+      'POST /v1/board/tasks/:taskId': {},
+      'POST /v1/ferrets/:ferretId/agenda': unknown,
+      'GET /v1/ferrets/:ferretId/agenda': { items: [{ id: 'A2' }] },
+    });
+    expect(await still.verb('tidy', { yes: true })).toBe(1);
+    expect(still.out[0]).toContain('nothing was sent twice');
+  });
   test('a failed change is said, the rest still go, and the exit is not clean', async () => {
     const t = run({
       'POST /v1/tidy/plan': plan,
