@@ -1,5 +1,16 @@
 import { createHash } from 'node:crypto';
-import { AskOwnerActionError, askBuzzKind, type AskId, type AsksApi, listedBoard } from '@ferretry/core-asks/contract';
+import {
+  AskConflictError,
+  AskForbiddenError,
+  AskIdSchema,
+  AskNotFoundError,
+  AskQueryError,
+  AskRefusedError,
+  type AsksApiV2,
+  type AskFull,
+  listedBoard,
+  RequestIdSchema,
+} from '@ferretry/core-asks/contract/v2';
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import {
@@ -8,6 +19,7 @@ import {
   conditionalTag,
   decodeParameter,
   type FerretId,
+  headerValue,
   jsonResponse,
   queryValue,
   type RouteHandler,
@@ -21,24 +33,32 @@ import {
   AgendaOpenQuerySchema,
   DaemonAgendaActionSchema,
   DaemonAgendaAnswerSchema,
+  DAEMON_AGENDA_ID,
   DaemonAgendaSchema,
   PushSeenRequestSchema,
   PushSeenResponseSchema,
 } from '../contract/index.ts';
 import type { AccessBuzzApi } from '../contract/others.ts';
 import { parseBody } from './lib/body.ts';
+import { MISSING_REQUEST_ID, REQUEST_ID_HEADER, REQUEST_ID_REUSED, requestPrincipal } from './lib/caller.ts';
 import type { BuzzLedger } from './lib/buzz-service.ts';
 import { waitingOnOwner } from './lib/buzz-policy.ts';
+import { readRows } from './lib/find-pages.ts';
 import type { AgendaAgentClearer } from './lib/clear-agents.ts';
 import { AgendaModeError, type AgendaModeService } from './lib/agenda-mode.ts';
 import { MachineAgendaError, type MachineAgendaView } from './lib/machine-agenda.ts';
 import type { AgendaRollup } from './lib/rollup.ts';
+import { isCardAsk } from './lib/card-ask.ts';
 import { markSeen, type SeenStore, tagsToClear } from './lib/seen.ts';
-
-const OWNER_ONLY = 'only the owner answers the machine agenda';
 
 /** A strong validator over the page's exact JSON as served. */
 const entityTag = (body: string): string => `"${createHash('sha256').update(body).digest('base64url')}"`;
+
+const OWNER_ONLY = 'only the owner answers the machine agenda';
+
+/** Whether an ask made a buzz of its own: a task's ask, or a notice that is urgent (G: v2 has no `blocking` flag; urgency 2+ is its stand-in). */
+const askBuzzes = (ask: Pick<AskFull, 'about' | 'raisedBy' | 'type' | 'urgency'>): boolean =>
+  isCardAsk(ask) || (ask.type === 'notice' && ask.urgency >= 2);
 
 /** What the routes are built from. */
 export interface AgendaRouteParts {
@@ -46,7 +66,7 @@ export interface AgendaRouteParts {
   readonly clearer: AgendaAgentClearer;
   readonly modes: AgendaModeService;
   readonly machine: MachineAgendaView;
-  readonly asks: Pick<AsksApi, 'get' | 'open'>;
+  readonly asks: Pick<AsksApiV2, 'show' | 'find'>;
   readonly ferrets: Pick<FerretsApi, 'mayTouch'>;
   readonly ledger: Pick<BuzzLedger, 'forFerret'>;
   readonly seen: SeenStore;
@@ -91,15 +111,37 @@ const queryOf = (call: CallContext) => {
   return parsed.data;
 };
 
+/** The id an answer carries, or the 400 that says it must. */
+function requestIdOf(call: CallContext): { readonly id: string; readonly by: string } {
+  const given = headerValue(call.request, REQUEST_ID_HEADER)?.trim() ?? '';
+  if (given === '')
+    throw new ApiError(
+      400,
+      `an answer must carry ${REQUEST_ID_HEADER}: without it a resent answer is applied twice`,
+      MISSING_REQUEST_ID,
+    );
+  const id = RequestIdSchema.safeParse(given);
+  if (!id.success) throw new ApiError(400, `${REQUEST_ID_HEADER} is not a usable request id`, 'invalid_request');
+  // WHO sent it is decided from the credential the connection proved, never from a header (requestPrincipal).
+  return { id: id.data, by: requestPrincipal(call.credential) };
+}
+
 function machineFailure(error: unknown): never {
-  if (error instanceof MachineAgendaError || error instanceof AskOwnerActionError) {
+  if (
+    error instanceof MachineAgendaError ||
+    error instanceof AskForbiddenError ||
+    error instanceof AskNotFoundError ||
+    error instanceof AskConflictError ||
+    error instanceof AskQueryError ||
+    error instanceof AskRefusedError
+  ) {
     const reason = error instanceof MachineAgendaError ? error.reason : error.code;
     const status =
       reason === 'not-found'
         ? 404
         : reason === 'forbidden'
           ? 403
-          : ['read-only', 'full', 'ask_changed', 'stale'].includes(reason)
+          : ['read-only', 'full', 'ask_changed', 'stale', REQUEST_ID_REUSED].includes(reason)
             ? 409
             : reason === 'rate-limited'
               ? 429
@@ -127,8 +169,7 @@ export function agendaRoutes(parts: AgendaRouteParts) {
   return {
     'GET /v1/agenda/open': (async call => {
       const page = AgendaOpenPageSchema.parse(await parts.rollup.page(queryOf(call)));
-      // The tag is a digest of the exact page served, so it moves when anything an item says moves, and a device that
-      // holds this page asks again for the cost of a header (`304`).
+      // The tag is a digest of the exact page served, so a device that holds this page asks again for the cost of a header (`304`).
       const answer = jsonResponse(page);
       const { etag, held } = conditionalTag(call.request, entityTag(answer.body));
       const headers = new Map(answer.headers);
@@ -143,7 +184,10 @@ export function agendaRoutes(parts: AgendaRouteParts) {
     'POST /v1/agenda/clear-agents': (async call => {
       ownerOnly(call, 'only the owner can clear the agent ferrets’ agenda items');
       const request = await parseBody(call.request, AgendaClearAgentsRequestSchema);
-      const result = request.dryRun === true ? await parts.clearer.preview() : await parts.clearer.clear();
+      const result =
+        request.dryRun === true
+          ? await parts.clearer.preview()
+          : await parts.clearer.clear(requestPrincipal(call.credential));
       return jsonResponse(AgendaClearAgentsResultSchema.parse(result));
     }) satisfies RouteHandler,
 
@@ -164,16 +208,19 @@ export function agendaRoutes(parts: AgendaRouteParts) {
 
     'POST /v1/push/seen': (async call => {
       const body = await parseBody(call.request, PushSeenRequestSchema);
-      const ask = await parts.asks.get({ ferret: body.sessionId, id: body.agendaId as AskId });
-      if (ask === undefined) throw new ApiError(404, 'no ask with that id on that board', 'push_not_found');
+      const shown = AskIdSchema.safeParse(body.agendaId);
+      const ask = shown.success ? await parts.asks.show(shown.data) : undefined;
+      // Ids are machine-wide now: the ask must still be the one the body's board names (a ferret's, or the machine's own).
+      if (ask === undefined || (ask.from ?? DAEMON_AGENDA_ID) !== body.sessionId)
+        throw new ApiError(404, 'no ask with that id on that board', 'push_not_found');
       await markSeen(parts.seen, body.sessionId, body.agendaId, parts.now());
       const buzzes = await parts.ledger.forFerret(body.sessionId);
       const others = waitingOnOwner(
-        await parts.asks.open({ ferret: body.sessionId as FerretId, state: 'open' }),
+        (await readRows(parts.asks, { in: `ferret:${body.sessionId}`, state: ['open'] }, 1)).rows,
       ).filter(other => other.id !== body.agendaId);
       const tags = tagsToClear(body.sessionId, body.agendaId, {
         // The ask buzz is Access's (its ledger is not Agenda's to read), so the fact is the ask's own kind: a card's ask or a buzzed notice.
-        askBuzzed: askBuzzKind({ ...ask, state: 'open' }) !== undefined,
+        askBuzzed: askBuzzes(ask),
         stopBuzzed: buzzes.some(record => record.kind === 'stopped'),
         othersWaiting: others.length > 0,
       });
@@ -197,8 +244,18 @@ export function agendaRoutes(parts: AgendaRouteParts) {
     'POST /v1/machine/agenda': (async call => {
       ownerOnly(call, OWNER_ONLY);
       const action = await parseBody(call.request, DaemonAgendaActionSchema);
-      // Applied once per request id by the kernel (the route is `idempotent`).
-      return jsonResponse(DaemonAgendaAnswerSchema.parse(await parts.machine.act(action).catch(machineFailure)));
+      // An answer to the machine agenda (a resolve or a dismiss) is applied once per request id, as a ferret's is.
+      // v2 applies every owner verb once per request id. A resolve or a dismiss MUST carry one; a snooze or an unsnooze, which
+      // set a state and not a count, take a fresh one when the client sent none.
+      const request =
+        action.action === 'resolve' || action.action === 'dismiss'
+          ? requestIdOf(call)
+          : headerValue(call.request, REQUEST_ID_HEADER)?.trim()
+            ? requestIdOf(call)
+            : { id: `agenda.${crypto.randomUUID()}`, by: requestPrincipal(call.credential) };
+      return jsonResponse(
+        DaemonAgendaAnswerSchema.parse(await parts.machine.act(action, request).catch(machineFailure)),
+      );
     }) satisfies RouteHandler,
   } as const;
 }

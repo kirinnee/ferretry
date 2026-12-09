@@ -1049,6 +1049,16 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
       expect((await api.show(onBug))?.answeredBy).toBeUndefined();
     });
 
+    test('`in=machine-own` is the asks about the machine that no ferret raised', async () => {
+      const { api, input, machineInput } = await make();
+      const notice = await api.raise(machineInput(1, { from: undefined, about: { kind: 'machine' } }), {
+        requestId: 'r1',
+      });
+      await api.raise(input(2, { about: { kind: 'ferret', ref: 's1' } }), { requestId: 'r2' });
+      await api.raise(input(3, { about: { kind: 'machine' }, from: 's1' }), { requestId: 'r3' });
+      expect((await api.find({ in: 'machine-own' })).rows.map(row => row.id)).toEqual([notice]);
+    });
+
     test('`-urgency` ranks by urgency, then newest; the `state` filter picks closed asks', async () => {
       const { api, agenda, input } = await make();
       const low = await api.raise(input(1, { urgency: 0 }), { requestId: 'r1' });

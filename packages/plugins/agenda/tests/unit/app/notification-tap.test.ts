@@ -14,7 +14,7 @@ import {
   sessionNotificationPath,
 } from '@ferretry/core-asks/contract';
 import { agendaAskPath, askBuzzPath } from '../../../contract/index.ts';
-import { askBuzzWords, type BuzzableAsk } from '@ferretry/core-asks/contract';
+import type { AskRow } from '@ferretry/core-asks/contract/v2';
 import { stopBuzzWords } from '../../../daemon/lib/buzz-policy.ts';
 import agendaManifest from '../../../manifest.ts';
 import type { NotificationPayload as PushNotificationPayload } from '../../../app/lib/notify.ts';
@@ -89,10 +89,24 @@ describe('a tap, per kind of push', () => {
   });
 
   it('the words a daemon buzzes with open the ferret’s chat AT the ask, never the Inbox page the tap rule refuses', () => {
-    // What the daemon half actually sends (buzz-policy), not only the path builder: a card's ask and a stop both tap
+    // What the daemon half actually sends (buzz-policy), not only the path builder: an ask's buzz and a stop both tap
     // into the chat. The Inbox page (`agendaAskPath`) is not a tap screen, so a buzz carrying it opens the machine's home.
-    const ask = { id: 'A1', subject: 'Badge colour', ferret: 'f1', state: 'open', source: 'card' } as BuzzableAsk;
-    expect(notificationUrl(askBuzzWords(ask).url, ORIGIN, MACHINE)).toBe(`${HOME}/ferrets/f1/chat?ask=A1`);
+    const ask = {
+      id: 'A1',
+      ref: '^A1',
+      type: 'task',
+      state: 'open',
+      title: 'Badge colour',
+      urgency: 1,
+      waiting: 'owner',
+      about: { kind: 'task', ref: 'F12' },
+      from: 'f1',
+      raisedBy: 'agent',
+      at: '2026-11-07T10:00:00.000Z',
+    } as AskRow;
+    expect(notificationUrl(askBuzzPath(ask.from ?? '', ask.id as AgendaId), ORIGIN, MACHINE)).toBe(
+      `${HOME}/ferrets/f1/chat?ask=A1`,
+    );
     expect(notificationUrl(stopBuzzWords('f1', 'build-bot', [ask], '1').url, ORIGIN, MACHINE)).toBe(
       `${HOME}/ferrets/f1/chat?ask=A1`,
     );

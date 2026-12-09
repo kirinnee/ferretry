@@ -24,12 +24,12 @@ export const FIND_SINCE_WINDOW = 1_000;
 /** A row is a summary: at most this many bytes of JSON (F10). */
 export const ASK_ROW_MAX_BYTES = 512;
 
-/** `in`: whose asks. `me` = what waits on the owner right now (open, not snoozed, not resting on its ferret). */
+/** `in`: whose asks. `machine-own` = asks about the machine raised by no ferret (a notice: the Warden's, the doctor's); `me` = what waits on the owner right now (open, not snoozed, not resting on its ferret). */
 export const AskScopeSchema = z
   .string()
   .regex(
-    /^(machine|me|ferret:[^\s:]{1,128}|task:[BFIC][1-9][0-9]{0,8}|loop:L[1-9][0-9]*)$/u,
-    'in is machine, me, ferret:<id>, task:<ref> or loop:<ref>',
+    /^(machine|machine-own|me|ferret:[^\s:]{1,128}|task:[BFIC][1-9][0-9]{0,8}|loop:L[1-9][0-9]*)$/u,
+    'in is machine, machine-own, me, ferret:<id>, task:<ref> or loop:<ref>',
   );
 export type AskScope = z.infer<typeof AskScopeSchema>;
 
