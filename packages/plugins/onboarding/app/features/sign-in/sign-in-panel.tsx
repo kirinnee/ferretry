@@ -26,6 +26,9 @@ const OPENS: Readonly<Record<string, { readonly slot: string; readonly keys: str
   codex: { slot: CODEX_SIGN_IN_SLOT, keys: 'keys:codex' },
 };
 
+/** The subject that locks Logins' add-login panel to the built-in agent's keys (`keys:<harness key>`; both of its keys take the same kinds). */
+const BUILTIN_KEYS_SUBJECT = 'keys:ferretry-strict';
+
 export function createSignInPanel(client: PluginClient) {
   const readTools = async () =>
     z
@@ -46,13 +49,17 @@ export function createSignInPanel(client: PluginClient) {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
       (row, way, onAct) => {
-        // The built-in agent takes keys only. Logins' keys-only chooser is locked to Claude Code and Codex and its unlocked chooser also
-        // offers a subscription sign-in, so until Logins can lock to this tool the page points at Settings instead of mounting either.
+        // The built-in agent takes keys only: Logins' add-a-login panel locked to its keys (API key, proxy or endpoint; no sign-in press).
         if (row.key === BUILTIN_ROW)
-          return (
-            <p className="m-0 text-cell text-muted" data-sign-in-builtin-keys="">
-              Add an API key or an endpoint in Settings › Logins, then come back: this row turns Ready by itself.
-            </p>
+          return daemon === undefined ? null : (
+            <span className="contents" data-sign-in-builtin-keys="">
+              <PanelSlot
+                daemon={daemon}
+                slot="settings"
+                include={ref => ref.plugin === 'logins' && ref.id === 'add-login'}
+                subject={BUILTIN_KEYS_SUBJECT}
+              />
+            </span>
           );
         const opens = OPENS[row.key];
         if (daemon === undefined || opens === undefined) return null;
