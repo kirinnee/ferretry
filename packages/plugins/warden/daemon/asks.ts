@@ -94,12 +94,23 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /**
-   * Raises (or re-words) the one standing notice for `key`. The request id names the key, the wording and the latest ask
-   * the key made: the same words again are a replay, and a cause that comes back after its ask closed is a new ask.
+   * Raises (or re-words) the one standing notice for `key`. The request id names the key, the wording and the STATE of
+   * the latest ask the key made (its id, state and version, which changes on every write and on close): a retry of the
+   * same act is a replay, while a re-word back to an older wording, or a cause that comes back after its ask closed, is new.
    */
   private async raiseStanding(key: RaiseKey, input: RaiseInput): Promise<AskId> {
-    const [latest] = await findAll(this.asks, { key, state: [...ASK_STATES] });
-    const requestId = requestIdOf('raise', key, latest?.id ?? 'none', JSON.stringify(input));
+    const {
+      rows: [latest],
+    } = await this.asks.find({ key, state: [...ASK_STATES], limit: 1 });
+    const version = latest === undefined ? undefined : (await this.asks.show(latest.id))?.version;
+    const requestId = requestIdOf(
+      'raise',
+      key,
+      latest?.id ?? 'none',
+      latest?.state ?? 'none',
+      String(version ?? 'none'),
+      JSON.stringify(input),
+    );
     return await this.asks.raise(input, { requestId, raiseKey: key, mode: 'standing' });
   }
 

@@ -37,6 +37,13 @@ const listed = (): ListedNoticesStore => {
 const everyAsk = async (asks: ReturnType<typeof wardenAsks>['asks']) =>
   await findAll(asks, { in: 'machine', state: ['open', 'answered', 'dismissed', 'archived'] });
 
+const wordsOf = (ids: string[]) => ({
+  title: `${ids.join(',')} stuck`,
+  subject: 's',
+  why: 'w',
+  howToResolve: 'h',
+});
+
 describe('a Warden notice is raised exactly once (Asks v2)', () => {
   it('should make ONE ask when the same flag is raised twice, at once, and by a restarted Warden', async () => {
     // Arrange
@@ -74,5 +81,43 @@ describe('a Warden notice is raised exactly once (Asks v2)', () => {
     should(rows).have.length(2);
     should(rows.filter(row => row.state === 'open')).have.length(1);
     should(rows.find(row => row.id === first?.id)?.state).equal('dismissed');
+  });
+
+  it('should show the LAST wording while open when a member leaves, returns and leaves again (A, B, A)', async () => {
+    // Arrange
+    const { asks } = wardenAsks();
+    const notices = new AsksWardenAgenda(asks, new NoticeEntries()).machineNotices(listed());
+
+    // Act
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a', 'b']), ['a', 'b']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a']), ['a']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a', 'b']), ['a', 'b']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a']), ['a']);
+    const rows = await everyAsk(asks);
+
+    // Assert — one ask, saying the last wording (not the replayed older one).
+    should(rows).have.length(1);
+    should(rows[0]?.title).equal('a stuck');
+  });
+
+  it('should raise a NEW ask when a member rejoins after the owner closed a re-worded notice', async () => {
+    // Arrange
+    const { asks, store } = wardenAsks();
+    const notices = new AsksWardenAgenda(asks, new NoticeEntries()).machineNotices(listed());
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a', 'b']), ['a', 'b']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a']), ['a']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a', 'b']), ['a', 'b']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a']), ['a']);
+    const [first] = await everyAsk(asks);
+    await store.view('agenda').close(first?.id as never, { reason: 'dismissed' }, { requestId: 'owner', by: 'host' });
+
+    // Act
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a', 'b']), ['a', 'b']);
+    const rows = await everyAsk(asks);
+
+    // Assert
+    should(rows).have.length(2);
+    should(rows.filter(row => row.state === 'open')).have.length(1);
+    should(rows.find(row => row.state === 'open')?.title).equal('a,b stuck');
   });
 });
