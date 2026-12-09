@@ -14,7 +14,8 @@
  * The three shapes a reader needs:
  * - `text`: every known value replaced by `[redacted:NAME]` (S18), longest first.
  * - `cells`: same-width `*` over exactly the matched cells, the grid's shape untouched; the rows are matched as one
- *   run so a value wrapped across rows is masked in each row.
+ *   run so a value wrapped across rows is masked in each row. `cellsAsync` is the same for a grid of any size (a
+ *   terminal capture), sliced by work.
  * - `lines`: the same over plain lines, each line keeping its length.
  *
  * Masking is a UNION over every source: the vault, and whatever else is composed in through `combinedValues` (the
@@ -27,9 +28,9 @@ import { coverageOf, mergeRanges, type TextRange } from './policy.ts';
 import { maskSourcesOf, scrubValues, type MaskInput, type OpenedMasks, type Scrub } from './redaction.ts';
 
 /**
- * The most characters `lines` takes, joined. It is synchronous and cannot hand the event loop back, and an agent can flood
+ * The most characters `lines` and `cells` take, joined. They are synchronous and cannot hand the event loop back, and an agent can flood
  * a text with a key's public prefix so that every copy costs an HMAC; 64 KiB of that is a few milliseconds. More than this
- * is a programming error (a caller with a large text uses `linesAsync`), so it throws instead of passing it on.
+ * is a programming error (a caller with a large text uses `linesAsync`, a large grid `cellsAsync`), so it throws instead of passing it on.
  */
 const SYNC_LINES_LIMIT = 64 * 1024;
 
@@ -65,7 +66,17 @@ export class VaultRedaction implements Redaction {
           current();
           return scrub.text(text);
         },
-        cells: grid => maskGrid(grid, [], text => scrub.cover(text)),
+        textAsync: async text => {
+          current();
+          return await scrub.textAsync(text);
+        },
+        cells: grid =>
+          maskGrid(grid, [], text => {
+            if (text.length > SYNC_LINES_LIMIT)
+              throw new Error(`${text.length} characters are too large for the synchronous cells; use cellsAsync`);
+            return scrub.cover(text);
+          }),
+        cellsAsync: async grid => await maskGridAsync(grid, text => scrub.coverAsync(text)),
         lines: (lines, minimumValueLength) =>
           maskLines(lines, [], text => {
             if (text.length > SYNC_LINES_LIMIT)
@@ -136,6 +147,66 @@ function carved(lines: readonly string[], joined: string, ranges: readonly TextR
     offset += line.length;
   }
   return out;
+}
+
+/**
+ * {@link maskGrid} for a grid of any size: the cover hands the event loop back (it is the vault's sliced one) and so
+ * does this, between rows, wherever it has held the thread for a slice. The same masks as the synchronous one.
+ */
+async function maskGridAsync(
+  grid: CellGrid,
+  cover: (text: string) => Promise<readonly TextRange[]>,
+): Promise<CellGrid> {
+  const pace = pacer();
+  const starts: number[] = [];
+  const parts: string[] = [];
+  let length = 0;
+  for (const row of grid.rows) {
+    starts.push(length);
+    // A row is joined in pieces, so a capture handed over as one very long row does not hold the thread either.
+    for (let from = 0; from < row.length; from += CELLS_PER_TURN) {
+      const piece = row.slice(from, from + CELLS_PER_TURN).join('');
+      parts.push(piece);
+      length += piece.length;
+      await pace();
+    }
+  }
+  const text = parts.join('');
+  const ranges = await cover(text);
+  if (ranges.length === 0) return grid;
+  const all = starred(text, ranges);
+  const rows: (readonly string[])[] = [];
+  for (const [index, row] of grid.rows.entries()) {
+    let at = starts[index] ?? 0;
+    let changed: string[] | undefined;
+    for (const [cellIndex, cell] of row.entries()) {
+      const masked = all.slice(at, at + cell.length);
+      at += cell.length;
+      // A terminal asks for its whole capture as ONE row of cells: the row itself is walked in slices too.
+      if (cellIndex % CELLS_PER_TURN === CELLS_PER_TURN - 1) await pace();
+      if (masked === cell) continue;
+      changed ??= [...row];
+      changed[cellIndex] = masked;
+    }
+    rows.push(changed ?? row);
+    await pace();
+  }
+  return { columns: grid.columns, rows };
+}
+
+/** Cells a row is walked before the pacer is asked: a clock read per cell would cost more than the cell. */
+const CELLS_PER_TURN = 4096;
+
+/** Milliseconds a pass holds the thread before it hands the event loop a turn (a macrotask: `Bun.sleep(0)`, never `setImmediate`). */
+const SLICE_MS = 8;
+
+function pacer(): () => Promise<void> {
+  let turn = performance.now();
+  return async () => {
+    if (performance.now() - turn < SLICE_MS) return;
+    await Bun.sleep(0);
+    turn = performance.now();
+  };
 }
 
 /** Cells matched over the whole grid read row by row; each matched cell becomes `*` of the same width. */

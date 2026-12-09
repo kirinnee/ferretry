@@ -1,9 +1,9 @@
-import { describe, it } from 'bun:test';
+import { describe, it, spyOn } from 'bun:test';
 import should from 'should';
 import type { SecretName } from '@ferretry/core-vault/contract';
 import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import type { Redaction } from '@ferretry/kernel/contract';
-import { redactCapture as redactWithScope } from '../../../../daemon/lib/terminal/redacted-capture.ts';
+import { maskedText, redactCapture as redactWithScope } from '../../../../daemon/lib/terminal/redacted-capture.ts';
 import type { TerminalCapture } from '../../../../daemon/lib/terminal/redraw.ts';
 
 const ESC = '\u001b';
@@ -175,5 +175,121 @@ describe('redactCapture row padding', () => {
     const out = await redactCapture(captureOf([row]), redactorOf('nothing-here'));
 
     should(out.lines[0]).equal(expected);
+  });
+});
+
+/**
+ * CORE-4b: the capture is read with ONE ask of the scope (the cells of every row joined end to end). Before, the grid was
+ * asked and then the same cells again as one row; both joins are the same text, so both answers are the same. This is the
+ * old two-ask rule, written out, against the new one-ask output.
+ */
+describe('redactCapture asks the scope once and covers what the two asks covered', () => {
+  const legacyCovered = async (rows: readonly string[], redaction: Redaction): Promise<boolean[][]> =>
+    await redaction.read(scope => {
+      const grid = { columns: 20, rows: rows.map(row => [...row]) };
+      const masked = scope.cells(grid);
+      const run = scope.cells({ columns: 20, rows: [grid.rows.flat()] }).rows[0] ?? [];
+      let start = 0;
+      return grid.rows.map(row => {
+        const at = start;
+        start += row.length;
+        const rowIndex = grid.rows.indexOf(row);
+        return row.map(
+          (char, cell) => (masked.rows[rowIndex]?.[cell] ?? char) !== char || (run[at + cell] ?? char) !== char,
+        );
+      });
+    });
+
+  const cases: readonly [string, readonly string[], readonly string[]][] = [
+    ['a value inside a row', ['pw: hunter2 ok', 'next'], ['hunter2']],
+    ['a value wrapped across two rows', ['pw: hunt', 'er2 done', 'x'], ['hunter2']],
+    ['a value wrapped across three rows', ['ab', 'cd', 'ef', 'gh'], ['bcdefg']],
+    ['two values, one overlapping the other', ['xx secret-one-two yy', 'secret-one-two'], ['secret-one', 'one-two']],
+    ['a value ending a row and starting the next', ['aaaa1234', '1234bbbb'], ['1234']],
+    ['wide and plain mixed', ['日本語 hunter2', 'tail'], ['hunter2', '日本']],
+    ['nothing to hide', ['plain', 'rows'], ['hunter2']],
+  ];
+
+  for (const [name, rows, secrets] of cases)
+    for (const sliced of [false, true])
+      it(`${name} (${sliced ? 'cellsAsync' : 'cells'})`, async () => {
+        const redaction = redactorOf(...secrets);
+        const expected = await legacyCovered(rows, redaction);
+        const out = await redaction.read(
+          async scope =>
+            await redactWithScope(
+              captureOf(rows),
+              sliced ? { ...scope, cellsAsync: async grid => scope.cells(grid) } : scope,
+            ),
+        );
+        const shown = out.lines.map(line => visible(line));
+        rows.forEach((row, at) => {
+          // A covered wide character is one fill per column it takes; the rest of the row is as it was.
+          const want = [...row]
+            .map((char, cell) =>
+              expected[at]?.[cell] === true ? '*'.repeat(char.charCodeAt(0) > 0x2e7f ? 2 : 1) : char,
+            )
+            .join('');
+          should(shown[at]?.replace(/ +$/u, '')).equal(want.replace(/ +$/u, ''));
+        });
+      });
+
+  it('a very large capture is read in slices and still masks a value wrapped across a slice boundary', async () => {
+    const rows = Array.from({ length: 4000 }, (_, at) =>
+      at % 500 === 499 ? 'pw: hunt' : at % 500 === 0 && at > 0 ? 'er2 done' : `line ${at}`,
+    );
+    const out = await redactorOf('hunter2').read(
+      async scope => await redactWithScope(captureOf(rows), { ...scope, cellsAsync: async grid => scope.cells(grid) }),
+    );
+    for (let at = 499; at < 3999; at += 500) {
+      should(visible(out.lines[at] ?? '')).equal('pw: ****');
+      should(visible(out.lines[at + 1] ?? '')).equal('*** done');
+    }
+    should(out.lines.join('|')).not.containEql('hunter2');
+  });
+});
+
+describe('redactCapture leaves no unmasked row in a RegExp static', () => {
+  it('after reading rows with colour codes, a hyperlink escape and a wide character', async () => {
+    const mark = 'unmasked-row-marker-0042';
+    const rows = [
+      `${ESC}[31m${mark} 日本${RESET}`,
+      `${ESC}]8;;http://x.test\u0007link ${mark}${ESC}]8;;\u0007 hunter2`,
+    ];
+    /(?:)/u.exec('');
+    await redactCapture(captureOf(rows), redactorOf('hunter2'));
+    const held = [RegExp.input, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext, RegExp.lastParen].join(
+      '\u0000',
+    );
+    should(held.includes(mark)).be.false();
+  });
+});
+
+describe('redactCapture pacing and maskedText', () => {
+  it('a slow read hands the loop a turn between rows and masks the same', async () => {
+    const rows = Array.from({ length: 60 }, (_, at) => (at % 2 === 0 ? 'pw: hunt' : 'er2 done'));
+    const redaction = redactorOf('hunter2');
+    const fast = await redaction.read(async scope => await redactWithScope(captureOf(rows), scope));
+    let now = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => (now += 9));
+    try {
+      const slow = await redaction.read(async scope => await redactWithScope(captureOf(rows), scope));
+      should(slow.lines).eql(fast.lines);
+      should(slow.lines[0]).equal('pw: ****');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('maskedText asks textAsync when the scope has it, and text when it has not', async () => {
+    const plain = {
+      text: (s: string) => s.replaceAll('hunter2', '[x]'),
+      cells: (g: never) => g,
+      lines: (l: never) => l,
+    };
+    should(await maskedText(plain as never, 'a hunter2')).equal('a [x]');
+    should(await maskedText({ ...plain, textAsync: async (s: string) => `async:${s}` } as never, 'a hunter2')).equal(
+      'async:a hunter2',
+    );
   });
 });
