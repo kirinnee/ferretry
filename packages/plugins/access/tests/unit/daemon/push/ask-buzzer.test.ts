@@ -1,22 +1,25 @@
 import { describe, expect, test } from 'bun:test';
-import type { BuzzableAsk, BuzzWords } from '@ferretry/core-asks/contract';
+import type { BuzzWords } from '@ferretry/core-asks/contract/v2';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { AskBuzzRecord } from '../../../../contract/index.ts';
 import { ASK_BUZZ_LEDGER_CAP, StateAskBuzzLedger } from '../../../../daemon/adapters/push/state-ask-buzz-ledger.ts';
 import { AskBuzzer, type AskBuzzLedger } from '../../../../daemon/lib/push/ask-buzz.ts';
+import type { BuzzableAsk } from '../../../../daemon/lib/push/ask-buzz-moment.ts';
 import { PushService, type PushDelivery, type PushSubscriptionStore } from '../../../../daemon/lib/push/index.ts';
 import { AT, deviceId, record } from './support.ts';
 
 const NOW = instantFromEpochMs(Date.parse('2026-11-22T09:00:00.000Z'));
-const card = {
-  id: 'A3',
-  subject: 'Badge colour',
-  ferret: 'f1',
+const card: BuzzableAsk = {
+  id: 'A3' as BuzzableAsk['id'],
+  title: 'Badge colour',
   state: 'open',
-  source: 'card',
-  kind: 'task',
-} as BuzzableAsk;
+  waiting: 'owner',
+  type: 'task',
+  urgency: 1,
+  about: { kind: 'task', ref: 'F1' },
+  raisedBy: 'daemon',
+};
 
 class MemoryLedger implements AskBuzzLedger {
   readonly records: AskBuzzRecord[] = [];
@@ -64,10 +67,8 @@ describe('AskBuzzer', () => {
     const { made, sent, ledger } = buzzer();
     expect(await made.buzz(card)).toBe(true);
     expect(await made.buzz(card)).toBe(false);
-    expect(sent).toEqual([
-      { tag: 'agenda-f1:A3', title: 'Badge colour', body: 'Badge colour', url: '/ferrets/f1/chat?ask=A3' },
-    ]);
-    expect((ledger as MemoryLedger).records).toEqual([{ format: 1, key: 'ask:f1:A3', at: NOW, kind: 'card-ask' }]);
+    expect(sent).toEqual([{ tag: 'agenda-:A3', title: 'Badge colour', body: 'Badge colour', url: '/agenda?ask=A3' }]);
+    expect((ledger as MemoryLedger).records).toEqual([{ format: 1, key: 'ask:A3', at: NOW, kind: 'card-ask' }]);
   });
 
   test('a push that reaches nobody is still recorded, and says false', async () => {
@@ -83,10 +84,11 @@ describe('AskBuzzer', () => {
     expect(sent).toHaveLength(1);
   });
 
-  test('an ask that is no buzzing moment, or has no ferret, sends nothing', async () => {
+  test('an ask that is no buzzing moment sends nothing', async () => {
     const { made, sent } = buzzer();
-    expect(await made.buzz({ ...card, source: 'ferret' } as BuzzableAsk)).toBe(false);
-    expect(await made.buzz({ ...card, ferret: undefined } as BuzzableAsk)).toBe(false);
+    expect(await made.buzz({ ...card, raisedBy: 'agent', from: 'f1' })).toBe(false);
+    expect(await made.buzz({ ...card, waiting: 'snoozed' })).toBe(false);
+    expect(await made.buzz({ ...card, state: 'dismissed' })).toBe(false);
     expect(sent).toEqual([]);
   });
 
@@ -107,9 +109,9 @@ describe('AskBuzzer', () => {
   test('a closed ask drops its key, and an unknown one is nothing', async () => {
     const { made, ledger } = buzzer();
     await made.buzz(card);
-    await made.settle('f1', 'A9');
+    await made.settle('A9');
     expect((ledger as MemoryLedger).records).toHaveLength(1);
-    await made.settle('f1', 'A3');
+    await made.settle('A3');
     expect((ledger as MemoryLedger).records).toEqual([]);
   });
 
@@ -127,7 +129,7 @@ describe('AskBuzzer', () => {
     };
     const { made, sent } = buzzer({ ledger: slow });
     const buzzing = made.buzz(card);
-    const settling = made.settle('f1', 'A3');
+    const settling = made.settle('A3');
     release();
     expect(await buzzing).toBe(false);
     await settling;
@@ -150,7 +152,7 @@ describe('AskBuzzer', () => {
     });
     const buzzing = made.buzz(card);
     await entered.opened;
-    const settling = made.settle('f1', 'A3');
+    const settling = made.settle('A3');
     release();
     await Promise.all([buzzing, settling]);
     expect(ledger.records).toEqual([]);
@@ -220,7 +222,7 @@ describe('AskBuzzer', () => {
       const { made } = buzzer({ ledger, buzz });
       const buzzing = made.buzz(card);
       await entered.opened; // the sender is inside its enrolment lookup: the ask is already recorded, nothing is sent
-      const settling = made.settle('f1', 'A3');
+      const settling = made.settle('A3');
       lookup.open();
       expect(await buzzing).toBe(false);
       await settling;
@@ -239,7 +241,7 @@ describe('AskBuzzer', () => {
       const { made } = buzzer({ ledger, buzz });
       const buzzing = made.buzz(card);
       await entered.opened; // the transport has been called: the push is already on its way
-      const settling = made.settle('f1', 'A3');
+      const settling = made.settle('A3');
       dispatch.open();
       expect(await buzzing).toBe(true);
       await settling;
@@ -250,7 +252,7 @@ describe('AskBuzzer', () => {
 
   test('a settle that arrives before any buzz does not block a later ask of the same key', async () => {
     const { made, sent } = buzzer();
-    await made.settle('f1', 'A3');
+    await made.settle('A3');
     expect(await made.buzz(card)).toBe(true);
     expect(sent).toHaveLength(1);
   });
@@ -265,7 +267,7 @@ describe('AskBuzzer', () => {
         },
       },
     });
-    await made.settle('f1', 'A3');
+    await made.settle('A3');
     expect(warned).toEqual(["an ask's buzz record could not be dropped: disk full"]);
     const odd = buzzer({
       ledger: {
@@ -276,7 +278,7 @@ describe('AskBuzzer', () => {
         },
       },
     });
-    await odd.made.settle('f1', 'A3');
+    await odd.made.settle('A3');
     expect(odd.warned).toEqual(["an ask's buzz record could not be dropped: odd"]);
   });
 
@@ -324,15 +326,15 @@ describe('StateAskBuzzLedger', () => {
     } as unknown as StatePort;
     return { ledger: new StateAskBuzzLedger(port), log, file: () => lines.map(line => line.key) };
   }
-  const line = (n: number): AskBuzzRecord => ({ format: 1, key: `ask:f1:A${n}`, at: NOW, kind: 'notice' });
+  const line = (n: number): AskBuzzRecord => ({ format: 1, key: `ask:A${n}`, at: NOW, kind: 'notice' });
 
   test('reads the file once, then answers from memory, and remembers what it appends', async () => {
     let reads = 0;
     const { ledger, log } = state([line(1)], () => (reads += 1));
-    expect(await ledger.has('ask:f1:A1')).toBe(true);
-    expect(await ledger.has('ask:f1:A2')).toBe(false);
+    expect(await ledger.has('ask:A1')).toBe(true);
+    expect(await ledger.has('ask:A2')).toBe(false);
     await ledger.append(line(2));
-    expect(await ledger.has('ask:f1:A2')).toBe(true);
+    expect(await ledger.has('ask:A2')).toBe(true);
     expect(log).toEqual(['append']);
     expect(reads).toBe(1);
   });
@@ -345,19 +347,19 @@ describe('StateAskBuzzLedger', () => {
         yield line(1);
       },
     } as unknown as StatePort);
-    await expect(ledger.has('ask:f1:A1')).rejects.toThrow('damaged');
+    await expect(ledger.has('ask:A1')).rejects.toThrow('damaged');
     fail = false;
-    expect(await ledger.has('ask:f1:A1')).toBe(true);
+    expect(await ledger.has('ask:A1')).toBe(true);
   });
 
   test('forgetting a key rewrites the file without it; a key it never had writes nothing', async () => {
     const { ledger, log, file } = state([line(1), line(2)]);
-    await ledger.forget('ask:f1:A9');
+    await ledger.forget('ask:A9');
     expect(log).toEqual([]);
-    await ledger.forget('ask:f1:A1');
+    await ledger.forget('ask:A1');
     expect(log).toEqual(['write']);
-    expect(file()).toEqual(['ask:f1:A2']);
-    expect(await ledger.has('ask:f1:A1')).toBe(false);
+    expect(file()).toEqual(['ask:A2']);
+    expect(await ledger.has('ask:A1')).toBe(false);
   });
 
   test('the file is capped: past the cap the OLDEST keys go and the newest stay, however the writes race', async () => {
@@ -365,10 +367,10 @@ describe('StateAskBuzzLedger', () => {
     const { ledger, file } = state(full);
     await Promise.all([ledger.append(line(ASK_BUZZ_LEDGER_CAP)), ledger.append(line(ASK_BUZZ_LEDGER_CAP + 1))]);
     expect(file()).toHaveLength(ASK_BUZZ_LEDGER_CAP);
-    expect(file()[0]).toBe('ask:f1:A2');
-    expect(file().at(-1)).toBe(`ask:f1:A${ASK_BUZZ_LEDGER_CAP + 1}`);
-    expect(await ledger.has('ask:f1:A0')).toBe(false);
-    expect(await ledger.has('ask:f1:A2')).toBe(true);
+    expect(file()[0]).toBe('ask:A2');
+    expect(file().at(-1)).toBe(`ask:A${ASK_BUZZ_LEDGER_CAP + 1}`);
+    expect(await ledger.has('ask:A0')).toBe(false);
+    expect(await ledger.has('ask:A2')).toBe(true);
   });
 
   test('a failed write is said to its caller and does not block the next one', async () => {
@@ -382,7 +384,7 @@ describe('StateAskBuzzLedger', () => {
     await expect(ledger.append(line(1))).rejects.toThrow('disk full');
     fail = false;
     await ledger.append(line(2));
-    expect(await ledger.has('ask:f1:A2')).toBe(true);
-    expect(await ledger.has('ask:f1:A1')).toBe(false);
+    expect(await ledger.has('ask:A2')).toBe(true);
+    expect(await ledger.has('ask:A1')).toBe(false);
   });
 });

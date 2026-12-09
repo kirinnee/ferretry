@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { defineConfig } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon, type Permissions } from '@ferretry/kernel/manifest';
@@ -95,7 +95,7 @@ async function world(options: { permissions: Permissions; answer?: ProfileSecret
   ];
   const host = await testHost({
     plugins,
-    fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+    fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
     config: { 'mcp/records.yaml': { key: ref(OWN) } },
   });
   hosts.push(host);

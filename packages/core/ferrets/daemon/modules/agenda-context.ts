@@ -1,4 +1,4 @@
-import type { AgendaContextSession, AgendaFerretsContext } from '@ferretry/core-asks/contract';
+import type { AgendaContextSession, AgendaFerretsContext } from '@ferretry/core-asks/contract/v2';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
 
 /**

@@ -4,7 +4,7 @@
  * still fails the half closed. Codes are read to be checked, never printed.
  */
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { DevicesFile, PairingCodeMintResponseSchema } from '../../../contract/index.ts';
@@ -24,7 +24,7 @@ describe('Access takes the daemon identity from kernel.identity', () => {
     const h = await testHost({
       plugins: [daemon],
       gate: atTheMachine(),
-      fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+      fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
       identity: IDENTITY,
     });
     const response = await h.request('POST', '/v1/pair/code');
@@ -40,7 +40,7 @@ describe('Access takes the daemon identity from kernel.identity', () => {
     const h = await testHost({
       plugins: [daemon],
       gate: atTheMachine(),
-      fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+      fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
     });
     const response = await h.request('POST', '/v1/pair/code');
     expect(response.status).toBe(201);
@@ -52,7 +52,7 @@ describe('Access takes the daemon identity from kernel.identity', () => {
     const h = await testHost({
       plugins: [daemon],
       gate: atTheMachine(),
-      fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+      fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
       identity: IDENTITY,
     });
     h.state('access').plant(DevicesFile, '{broken');

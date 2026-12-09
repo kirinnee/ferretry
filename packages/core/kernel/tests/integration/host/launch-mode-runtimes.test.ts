@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import {
   FerretDetailsFile,
   FerretFiles,
@@ -166,7 +166,7 @@ async function boot(runner: RecordingRunner): Promise<TestHost> {
     fakes: {
       gate: new FakeGate(),
       vault,
-      asks: new FakeAsks(),
+      asks: new StubAsksV2(),
       logins: fakeLogins([
         sampleLogin('claude-you', { store: 'ferretry' }),
         sampleLogin('claude-two', { store: 'ferretry' }),

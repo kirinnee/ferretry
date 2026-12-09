@@ -53,6 +53,8 @@ export interface AskFrom {
 
 /** What a renderer is handed: the ask's words, who it is from, and its raise key. */
 export interface RendererValue {
+  /** The ask's own id (machine-wide): how the input host finds the request an ask was raised for (a v2 ask carries no ref). */
+  readonly ask?: string;
   readonly ref: { readonly kind: string; readonly request?: string };
   readonly raiseKey: string;
   readonly subject: string;
@@ -65,7 +67,9 @@ export interface RendererValue {
 
 /** Which owner draws this ask's own part, and with what; `undefined` for an ask the Agenda answers alone. */
 export const askRendererFor = (
-  ask: Pick<AskFull, 'title' | 'why' | 'context' | 'type' | 'raiseKey'> & { readonly raiser?: string | undefined },
+  ask: Pick<AskFull, 'id' | 'title' | 'why' | 'context' | 'type' | 'raiseKey'> & {
+    readonly raiser?: string | undefined;
+  },
   from: AskFrom,
 ): { readonly key: string; readonly value: RendererValue; readonly slot: 'plan' | 'input' } | undefined => {
   const raiser = raiserOf(ask);
@@ -77,6 +81,7 @@ export const askRendererFor = (
     key: renderer.key,
     slot: renderer.slot,
     value: {
+      ...(renderer.slot === 'input' ? { ask: ask.id } : {}),
       ref: { kind: renderer.slot === 'input' ? 'input' : 'ask', ...(request === undefined ? {} : { request }) },
       raiseKey: ask.raiseKey ?? '',
       subject: ask.title,
@@ -92,7 +97,9 @@ export const askRendererFor = (
 /** The form an `input` ask is answered with, or the owner's card of a plan or approval; nothing for any other ask. */
 export const askFormFor = (
   daemon: string,
-  ask: Pick<AskFull, 'title' | 'why' | 'context' | 'type' | 'raiseKey'> & { readonly raiser?: string | undefined },
+  ask: Pick<AskFull, 'id' | 'title' | 'why' | 'context' | 'type' | 'raiseKey'> & {
+    readonly raiser?: string | undefined;
+  },
   from: AskFrom,
 ): { readonly inputForm?: ReactNode; readonly planForm?: ReactNode } => {
   const owned = askRendererFor(ask, from);

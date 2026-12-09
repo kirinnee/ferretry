@@ -204,6 +204,12 @@ describe('who draws an ask’s own part', () => {
     });
   });
 
+  it('hands the input renderer the ask’s own id, so the host finds its request when the raise key names none', () => {
+    const input = { ...full(7, { type: 'input' } as never), raiseKey: 'vault.input:nope', raiser: 'vault' };
+    expect(askRendererFor(input, from)?.value.ask).toBe('A7');
+    expect(askRendererFor({ ...input, type: 'task' }, from)).toBeUndefined();
+  });
+
   it('leaves out the words an ask does not have, and says an empty raise key when it has none', () => {
     const bare = { title: 'T', type: 'task' as const, raiser: 'accounts' } as Parameters<typeof askRendererFor>[0];
     expect(askRendererFor(bare, from)?.value).toEqual({

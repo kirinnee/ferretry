@@ -18,7 +18,7 @@ import {
 import { FakeRunner, sampleLaunchSpec } from '../../../ferrets/contract/testing/index.ts';
 import { daemonImplementations } from '../../src/generated/plugins.ts';
 import { VaultPort } from '../../../vault/contract/index.ts';
-import { FakeAsks } from '../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../asks/contract/testing/v2.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../gate/contract/testing/index.ts';
 import { LoginsPort } from '../../../../plugins/logins/contract/index.ts';
 import { ClientLoginsGateway } from '../../../../plugins/logins/cli/lib/gateway.ts';
@@ -106,7 +106,7 @@ test('real Logins and Vault hand the Kiro API key to the fake CLI only: no trans
   const control = await mkdtemp(join(tmpdir(), 'kiro-sit-control-'));
   const host = await testHost({
     plugins: [owner, ...dependencies],
-    fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
     clock: fixedClock('2026-12-02T09:00:00Z'),
     config: {
       'harness-kiro.yaml': { binary: FAKE },
@@ -239,7 +239,7 @@ test('a Kiro runtime made from a login the CLI added starts through the real Fer
     gate: new (class extends StandInAdmission {
       judgeConfigWrite = () => 'apply' as const;
     })(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
     config: { 'harness-kiro.yaml': { binary: FAKE }, profiles: { plain: { contents: [] } } },
     spawn: (program, args) => {
       const out = Bun.spawnSync([program, ...args], { env: { PATH: process.env.PATH ?? '', HOME: real } });
@@ -369,7 +369,7 @@ test.each(ROUTING_CASES)(
       gate: new (class extends StandInAdmission {
         judgeConfigWrite = () => 'apply' as const;
       })(() => ownerStanding()),
-      fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+      fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
       config: { [`harness-${tool}.yaml`]: { binary }, profiles: { plain: { contents: [] } }, logins: { wide } },
       spawn: (program, args) => {
         const out = Bun.spawnSync([program, ...args], { env: { PATH: process.env.PATH ?? '', HOME: real } });

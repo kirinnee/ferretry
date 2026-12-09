@@ -10,7 +10,7 @@ import {
   type PhoneApprovalAgentView,
   type PhoneApprovalProvider,
 } from '../../../../contract/index.ts';
-import { ASK_REFERENCE_SIGIL, askReference, stripAskReferenceSigil } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL, askReference, stripAskReferenceSigil } from '@ferretry/core-asks/contract/v2';
 
 /** Today's agent-tool wait bounds (`AGENT_TOOL_DEFAULT_WAIT_MS`, `AGENT_TOOL_MAX_WAIT_MS`). */
 const INPUT_WAIT_DEFAULT_MS = 10_000;

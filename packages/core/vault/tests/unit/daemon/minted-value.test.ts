@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { definePlugin, implementDaemon, type Permissions } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
@@ -42,7 +42,7 @@ const tenant = (id: string, permissions: Permissions) =>
 async function world() {
   const host = await testHost({
     plugins: [vault, tenant('mcp', { ...MINTS, revealMinted: true }), tenant('rival', MINTS), tenant('mints', MINTS)],
-    fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+    fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
   });
   hosts.push(host);
   await host.runJob('inputs-restore');

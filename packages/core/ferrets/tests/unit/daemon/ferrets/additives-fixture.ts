@@ -26,6 +26,7 @@ import {
 import { type FerretSessionPort, FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /** A runner that also records every interrupt it is asked for. */
 class SignalRunner extends FakeRunner {
@@ -147,7 +148,7 @@ export function additivesFixture(options: AdditivesOptions = {}) {
       history.push({ type, data });
     },
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
     ...(options.session === undefined ? {} : { session: options.session }),
     ...(options.loginHint === undefined ? {} : { loginHint: options.loginHint }),
     ...(options.limits === undefined ? {} : { limits: options.limits }),

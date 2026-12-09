@@ -38,8 +38,6 @@ import { FileSecretKey, WebCryptoSecretCipher } from './adapters/secrets/webcryp
 import { quarantineOverOutputGuard } from './adapters/inputs/output-guard.ts';
 import { buildInputs } from './inputs.ts';
 import type { AccountId, TwoFactorId } from './lib/inputs/borrowed.ts';
-import { INPUT_ASK_SOURCE } from './adapters/inputs/asks.ts';
-import type { AgendaId } from './lib/inputs/wire.ts';
 import { EphemeralAwareRedactor } from './lib/inputs/ephemeral-redactor.ts';
 import { EphemeralValues } from './lib/inputs/ephemeral-values.ts';
 import { InputRequestError } from './lib/inputs/errors.ts';
@@ -605,13 +603,9 @@ export default implementDaemon(manifest, {
           else if (state !== undefined) ferretStates.set(ferret, state);
           if (await ferretEnded(ferret as FerretId)) await inputs.service.sessionEnded(ferret);
         },
-        'asks.changed': async ({ ferret, askId, state }) => {
-          if (state !== 'closed') return;
-          const ask = await ctx.needs.asks.get({ ferret, id: askId });
-          if (ask?.source !== INPUT_ASK_SOURCE || ask.state !== 'closed' || ask.ferret === undefined) return;
-          // As today, only the request's current pending card is ended; our own final-card close is a no-op.
-          await inputs.service.cardDismissed(ask.ferret, askId as string as AgendaId);
-        },
+        // The owner's dismissal of an input card ends its request: a wake-up only, the truth is the answers feed.
+        'asks.v2.changed': async () => await inputs.drainAnswers(),
+        'asks.v2.answered': async () => await inputs.drainAnswers(),
       },
     };
   },
