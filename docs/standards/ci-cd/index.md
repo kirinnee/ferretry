@@ -147,8 +147,10 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   never started): it is not slow for its kind, it was last in an over-full shard. The first re-balance (moving `st`, `t`,
   `cli/`, `pulls/`) was still not enough: the next full run grew by the onboarding pages (`agents-step` 743 s, `sign-in-step` 412 s,
   `end-page-defaults` 306 s in `shard-6`, 3.4k and unfinished). The assignment now balances the state AFTER the red tests are
-  fixed and the two largest matrices (`round-safe-settings`, `step-frame-centred`) have moved to `tests/realworld`: every shard but
-  `shard-4` is ~2.7-2.9k s, `shard-4` (round-safe only, listed first for the OOM reason above) ~1.8k. `app/tests/integration/s`
+  fixed and the two largest matrices (`round-safe-settings`, `step-frame-centred`) have moved to `tests/realworld`: every shard is
+  ~2.5-2.8k s by the per-file times of full-ci run 48226233846 (the first estimate had no data for the half of `shard-3` that run cut at
+  the cap: with it `shard-3` was ~3.4k, `projects/` alone 1.5k), so `app/tests/integration/b`, `conversation/` moved to `shard-4`
+  (which holds `round-safe-` first for the OOM reason above) and `runtimes/` to `shard-6`. `app/tests/integration/s`
   is written as its letter pairs so `st` can move alone. The cap is not raised; the total is what leaves so little margin, so
   re-measure from the `integration-parts` artifact after each batch of new browser files rather than guessing.
 - **Why six unit groups (measured 2026-11-16, owner ask "speed it up significantly").** One `all` group ran 3,398
