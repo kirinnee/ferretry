@@ -122,6 +122,15 @@ describe('fy tidy', () => {
     expect(t.out[0]).toContain('closed 1 ask(s); 1 failed.');
     expect(t.calls.at(-1)?.init?.body).toMatchObject({ note: 'tidy: the board is opt-in and this only tracked work' });
   });
+  test('a failed ask close is said beside its reference, and the exit is not clean', async () => {
+    const t = run({
+      'POST /v1/tidy/plan': plan,
+      'POST /v1/board/tasks/:taskId': {},
+      'POST /v1/tidy/close': new Error('not an open ask of lead'),
+    });
+    expect(await t.verb('tidy', { yes: true })).toBe(1);
+    expect(t.out[0]).toContain('FAILED: not an open ask of lead');
+  });
   test('--session stays refused, pointing the owner at --ferret, and an empty --reason needs words', async () => {
     const t = run({});
     expect(await t.verb('tidy', { session: 'x' })).toBe(2);
