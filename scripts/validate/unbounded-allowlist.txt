@@ -21,6 +21,7 @@
 # Classes:
 #   today    counted when the gate was built (CORE-8, 2026-12-08; unmarked-write: CORE-8b, 2026-12-09). Not reviewed per site; the PR that bounds one lowers
 #            its line (Find CORE-9…18 and the ferret index CORE-21 retire most walks; CORE-1b's cap retires json-state).
+#   bounded  a read kept on purpose, with the bound named on its line.
 #
 # An unmarked-write line shrinks when its route gets `idempotent: { windowHours, reconcile }` (needs a receipt: CORE-6b) or
 # `naturallyIdempotent: <reason>` (a repeat is harmless: say why). A NEW write route is never ledgered: it carries a mark.
@@ -133,7 +134,7 @@
 2 packages/plugins/conversation/daemon/links/lib/conversation-search-table.ts::sqlite  # today: query with no LIMIT (CORE-9 index pages replace the list ones)
 1 packages/plugins/conversation/daemon/prompts/adapters/state-prompt-records.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/conversation/daemon/questions/adapters/state-answer-ledger.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
-2 packages/plugins/conversation/daemon/queue/adapters/state-queue-store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+3 packages/plugins/conversation/daemon/queue/adapters/state-queue-store.ts::walk  # today: two shard/carry lists (CORE-9/CORE-21 indexes replace them); bounded: one blob-folder list per ferret per daemon run (CORE-1e orphan sweep; holds only open >1 MiB messages)
 1 packages/plugins/conversation/daemon/queue/adapters/state-queue-store.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
 2 packages/plugins/conversation/daemon/reader/lib/session/reader.ts::whole-read  # today: whole file read
 1 packages/plugins/conversation/daemon/renders/adapters/render-store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
