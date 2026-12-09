@@ -72,19 +72,19 @@ const WORKER_SCRIPT = new RegExp(
 );
 
 /**
- * The speech workers (Voice's `app/worker/sherpa-worker.ts` and `google-worker.ts`) as a release build emits them: Vite's content-hashed output. Nothing else under `/assets/` is a worker.
+ * The speech workers (Voice's `app/worker/sherpa-worker.ts`, `google-worker.ts` and `opus-worker.ts`) as a release build emits them: Vite's content-hashed output. Nothing else under `/assets/` is a worker.
  */
-const SPEECH_WORKER_SCRIPT = /^\/assets\/(?:sherpa|google)-worker-[A-Za-z0-9_-]+\.js$/u;
+const SPEECH_WORKER_SCRIPT = /^\/assets\/(?:sherpa|google|opus)-worker-[A-Za-z0-9_-]+\.js$/u;
 
 /**
  * The address Vite's DEV server serves the same modules at. A plugin's folder is outside the app's root, so the dev
  * server names it by absolute path under `/@fs`: any checkout location is allowed, but only through plain path segments
- * (a `.worktrees` folder is fine; `.`, `..`, an empty segment or an escape is not) and only to those two files of
+ * (a `.worktrees` folder is fine; `.`, `..`, an empty segment or an escape is not) and only to those three files of
  * Voice's worker folder. This is a development allowance only: it is read behind `import.meta.env.DEV`, which Vite
  * replaces with `false` in a production build, so a release neither carries this pattern nor accepts such a URL.
  */
 const DEV_SPEECH_WORKER_SCRIPT =
-  /^\/@fs(?:\/(?!\.{1,2}(?:\/|$))(?:[A-Za-z0-9._ -]|%20)+)+\/packages\/plugins\/voice\/app\/worker\/(?:sherpa|google)-worker\.ts\?worker_file&type=module$/u;
+  /^\/@fs(?:\/(?!\.{1,2}(?:\/|$))(?:[A-Za-z0-9._ -]|%20)+)+\/packages\/plugins\/voice\/app\/worker\/(?:sherpa|google|opus)-worker\.ts\?worker_file&type=module$/u;
 
 /** Whether a URL is one of the app's own SPEECH worker scripts (not the service worker). */
 export const isSpeechWorkerScriptUrl = (url: string): boolean =>

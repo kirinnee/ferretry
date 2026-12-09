@@ -7,6 +7,7 @@ export default fragment({
   routes: [
     // R-0372
     route('POST /v1/ferrets/:ferretId/stop', {
+      naturallyIdempotent: 'stopping a ferret that is already stopped changes nothing',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_USE,
@@ -26,6 +27,7 @@ export default fragment({
     }),
     // R-0362
     route('POST /v1/ferrets/:ferretId/rename', {
+      naturallyIdempotent: 'a rename sets the same name again',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_USE,
@@ -35,6 +37,7 @@ export default fragment({
     }),
     // R-0364
     route('POST /v1/ferrets/:ferretId/revoke-credential', {
+      naturallyIdempotent: 'revoking a credential that is already revoked answers revoked: false and changes nothing',
       minimum: 'operator',
       caller: 'person',
       capability: FLEET_CONFIGURE,

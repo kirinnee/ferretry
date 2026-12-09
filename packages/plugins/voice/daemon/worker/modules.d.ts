@@ -25,3 +25,13 @@ declare module 'sherpa-onnx/sherpa-onnx-tts.js' {
   }
   export function createOfflineTts(module: unknown, config: unknown): OfflineTts;
 }
+declare module 'opusscript/build/opusscript_native_wasm.js' {
+  /** opusscript's Emscripten loader: given the .wasm bytes, it returns the module ready to use (the compile is synchronous). */
+  const factory: (options?: { wasmBinary?: Uint8Array }) => unknown;
+  export default factory;
+}
+declare module 'opusscript/build/opusscript_native_wasm.wasm' {
+  /** The file's path: a path in a source checkout, a path inside the binary once compiled. */
+  const path: string;
+  export default path;
+}

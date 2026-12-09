@@ -7,8 +7,7 @@
  * every carrier. It is never stored.
  */
 import {
-  DOWNLINK_UNIT_BYTES,
-  REPLY_DOWNLINK_UNIT_BYTES,
+  type LinkClass,
   type ReplyState,
   type SpeechCut,
   STREAM_CLOSES,
@@ -17,11 +16,10 @@ import {
   type StreamSnapshot,
   type StreamStart,
   type StreamState,
-  UNIT_SAMPLES,
   UnitAssembler,
   WordsAssembler,
   decodeDownlinkUnit,
-  decodeReplyDownlinkUnit,
+  downlinkUnitBytesOf,
   encodeDropFrame,
   encodeHushFrame,
   encodeSpeakFrame,
@@ -32,19 +30,37 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 
 export const VOICE_STREAM_ROUTE = 'GET /v1/voice/stream';
 
-/** The microphone as 640-sample units, one every 40 ms for as long as it is open. */
+/**
+ * One 40 ms unit of the microphone: the 640 samples (barge-in listens to them) and the one constant-size Opus packet they were
+ * encoded to, in the microphone's own code, where the audio is captured.
+ */
+export interface MicUnit {
+  readonly samples: Int16Array;
+  readonly packet: Uint8Array;
+}
+
+/** The microphone as 640-sample units, one every 40 ms for as long as it is open, each already encoded. */
 export interface MicSource {
-  /** Opens the microphone; each call of `onUnit` is exactly one 40 ms unit of 16 kHz PCM. Rejects if it is refused. */
-  start(onUnit: (pcm: Int16Array) => void): Promise<void>;
-  /** Told at each mute edge, so a microphone can make muted time zeros where it captures (before buffering). Optional: the stream also zeroes every unit it sends. */
-  setMuted?(muted: boolean): void;
+  /**
+   * Opens the microphone; each call of `onUnit` is exactly one 40 ms unit, in order. Rejects if it is refused. `linkClass` is the
+   * class the stream named, which sets the packet size. `onFailed` is told once if the encoder fails after the start.
+   */
+  start(onUnit: (unit: MicUnit) => void, linkClass: LinkClass, onFailed: (cause: unknown) => void): Promise<void>;
+  /**
+   * Told at each mute edge: from then on the microphone makes silence where it captures (before any buffering or encoding), and a
+   * unit that was captured before the edge and is still being encoded is replaced by silence. The stream sends what it is given.
+   */
+  setMuted(muted: boolean): void;
   stop(): void;
 }
 
-/** The machine's sound for a reply line, played as it arrives: 16 kHz mono PCM, in order, with no gap the machine did not make. */
+/** The machine's sound for a reply line, played as it arrives: 40 ms Opus packets, in order, with no gap the machine did not make. */
 export interface ReplyPlayer {
-  /** `line` is the id the machine gave the line this sound belongs to. */
-  play(pcm: Int16Array, line: number): void;
+  /**
+   * The packets of one downlink unit, decoded here, in order. `samples` is how much of them is sound (the last frame of a line is
+   * zero padded). `line` is the id the machine gave the line this sound belongs to.
+   */
+  play(packets: readonly Uint8Array[], samples: number, line: number): void;
   /**
    * Where the person's ears are in what was played since the last `stop`: the line sounding now and how many of its samples
    * were heard (every line before it whole), or the newest line wholly heard, or `undefined` when nothing has played.
@@ -92,10 +108,10 @@ export interface VoiceStreamOptions {
   /** Milliseconds, monotonic. A suite supplies its own. */
   readonly now?: () => number;
   /**
-   * Told every unit of the microphone as it is SENT (zeros while muted), so barge-in hears exactly what the machine hears
-   * and nothing a muted person said. It must not keep the unit: it is the same buffer the stream sends.
+   * Told every unit of the microphone as it is SENT (silence while muted), so barge-in hears exactly what the machine hears
+   * and nothing a muted person said. It must not keep the samples: they are the same buffer the microphone made.
    */
-  readonly onMicUnit?: (pcm: Int16Array) => void;
+  readonly onMicUnit?: (samples: Int16Array) => void;
 }
 
 /** Something that listens to a stream. Returned by every `on…` seam: call it to stop listening. */
@@ -163,7 +179,8 @@ export function openVoiceStream(
   if (wantsReply && options.player === undefined)
     throw new Error('a stream that asks for the reply voice needs a player');
   const now = options.now ?? (() => performance.now());
-  const assembler = new UnitAssembler(wantsReply ? REPLY_DOWNLINK_UNIT_BYTES : DOWNLINK_UNIT_BYTES);
+  const linkClass = start.class;
+  const assembler = new UnitAssembler(downlinkUnitBytesOf(linkClass));
   const sentAt = new Map<number, number>();
   const began = new Set<number>();
   /** Lines taken back before any sound was heard: whatever of theirs still arrives is not played. */
@@ -178,7 +195,6 @@ export function openVoiceStream(
   const words = new WordsAssembler();
   let echo: string | undefined;
   let control: StreamControl = 'none';
-  let muted = false;
   let unitsSent = 0;
   let sentBytes = 0;
   let receivedBytes = 0;
@@ -211,10 +227,10 @@ export function openVoiceStream(
     socket.send(frame);
   };
 
-  const hear = (audio: NonNullable<StreamSnapshot['audio']>, pcm: Int16Array | undefined): void => {
+  const hear = (audio: NonNullable<StreamSnapshot['audio']>, packets: readonly Uint8Array[]): void => {
     if (audio.id < hushedBelow || droppedIds.has(audio.id)) return;
-    if (pcm !== undefined && pcm.length > 0) {
-      options.player?.play(pcm, audio.id);
+    if (packets.length > 0) {
+      options.player?.play(packets, audio.samples, audio.id);
       if (!began.has(audio.id)) {
         began.add(audio.id);
         notify(firstLineListeners, audio.id);
@@ -255,21 +271,31 @@ export function openVoiceStream(
         const waiting = held;
         held = [];
         for (const line of waiting) sendLine(line.id, line.text);
+        const micFailed = (cause: unknown): void => {
+          events.onMicFailed(cause);
+          handle.stop();
+        };
         mic
-          .start(pcm => {
-            if (ended || pcm.length !== UNIT_SAMPLES) return;
-            // Muted time is zero samples by contract: the microphone's audio never leaves the device while muted.
-            const sending = muted ? new Int16Array(UNIT_SAMPLES) : pcm;
-            transmit(encodeUplinkUnit({ pcm: sending, control, echo }));
-            unitsSent += 1;
-            options.onMicUnit?.(sending);
-            // A control rides ONE unit; the next is plain audio again.
-            if (control === 'unmuted' || control === 'muted') control = 'none';
-          })
-          .catch((cause: unknown) => {
-            events.onMicFailed(cause);
-            handle.stop();
-          });
+          .start(
+            unit => {
+              if (ended) return;
+              // Muted time is silence by contract: the microphone makes it where it captures, so what is sent is what it gave.
+              try {
+                transmit(encodeUplinkUnit(linkClass, { packet: unit.packet, control, echo }));
+              } catch {
+                // A packet that does not fit its unit is never sent bigger: the stream ends, and the machine is told.
+                micFailed(new Error('the sound encoder made a packet that does not fit'));
+                return;
+              }
+              unitsSent += 1;
+              options.onMicUnit?.(unit.samples);
+              // A control rides ONE unit; the next is plain audio again.
+              if (control === 'unmuted' || control === 'muted') control = 'none';
+            },
+            linkClass,
+            micFailed,
+          )
+          .catch(micFailed);
       },
       onFrame: frame => {
         if (ended) return;
@@ -277,16 +303,14 @@ export function openVoiceStream(
         if (typeof frame === 'string') return;
         try {
           for (const unit of assembler.push(frame)) {
-            const decoded = wantsReply
-              ? decodeReplyDownlinkUnit(unit)
-              : { snapshot: decodeDownlinkUnit(unit), pcm: undefined };
+            const decoded = decodeDownlinkUnit(linkClass, unit);
             const snapshot = decoded.snapshot;
             echo = snapshot.nonce;
             if (snapshot.reply !== undefined && snapshot.reply !== replyState) {
               replyState = snapshot.reply;
               events.onReply?.(snapshot.reply);
             }
-            if (snapshot.audio !== undefined) hear(snapshot.audio, decoded.pcm);
+            if (snapshot.audio !== undefined) hear(snapshot.audio, decoded.packets);
             if (snapshot.error !== undefined) sentence = snapshot.error.message;
             if (lastTurnState?.turn !== snapshot.turn || lastTurnState.state !== snapshot.state) {
               lastTurnState = { turn: snapshot.turn, state: snapshot.state };
@@ -358,7 +382,7 @@ export function openVoiceStream(
       if (ended) return;
       // The machine hears "end" in a unit of its own, then the close: it stops listening at once and frees its place.
       try {
-        transmit(encodeUplinkUnit({ pcm: new Int16Array(UNIT_SAMPLES), control: 'end', echo }));
+        transmit(encodeUplinkUnit(linkClass, { packet: new Uint8Array(0), control: 'end', echo }));
       } catch {
         // The socket was already gone: closing is all that is left.
       }
@@ -366,9 +390,8 @@ export function openVoiceStream(
       finish(STREAM_CLOSES.ended.code, STREAM_CLOSES.ended.reason);
     },
     setMuted: next => {
-      muted = next;
       control = next ? 'muted' : 'unmuted';
-      mic.setMuted?.(next);
+      mic.setMuted(next);
     },
   };
   return handle;

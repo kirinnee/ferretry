@@ -3,21 +3,20 @@ import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import {
-  REPLY_DOWNLINK_UNIT_BYTES,
   type SpeechCut,
-  UNIT_SAMPLES,
   type VoiceSpan,
   decodeDownlinkUnit,
-  decodeReplyDownlinkUnit,
   encodeDropFrame,
   encodeHushFrame,
   encodeSpeakFrame,
-  encodeUplinkUnit,
 } from '../../../contract/index.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
 import { splitForSpeech } from '../../../daemon/lib/reply/chunks.ts';
 import { createSaid, noteText, splitHeard } from '../../../daemon/lib/stream/said.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
+import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
+
+const snapshotOf = (frame: Uint8Array) => decodeDownlinkUnit('clean', frame).snapshot;
 
 /**
  * V2 + V3 on the machine: what the person heard of a reply, from where their ears were when they cut it off, and the note
@@ -64,6 +63,7 @@ async function rig(options: { heard?: string; refuse?: number; crash?: string; h
     bufferedBytes: () => 0,
   };
   const stream = new VoiceStream({
+    codecs: fakeCodecs(),
     engine: {
       detectSpeech: async samples => fakeSpans(samples),
       openTurn: turnsOver(async () => ({
@@ -106,7 +106,9 @@ async function rig(options: { heard?: string; refuse?: number; crash?: string; h
   stream.fromClient(
     JSON.stringify({
       t: 'start',
-      v: 1,
+      v: 2,
+      codec: 'opus',
+      class: 'clean',
       purpose: 'chat',
       ferretId: 'fer-1',
       reply: 'machine',
@@ -123,8 +125,7 @@ async function rig(options: { heard?: string; refuse?: number; crash?: string; h
     audio: (): Map<number, number> => {
       const total = new Map<number, number>();
       for (const frame of frames) {
-        if (frame.byteLength !== REPLY_DOWNLINK_UNIT_BYTES) continue;
-        const audio = decodeReplyDownlinkUnit(frame).snapshot.audio;
+        const audio = snapshotOf(frame).audio;
         if (audio !== undefined) total.set(audio.id, (total.get(audio.id) ?? 0) + audio.samples);
       }
       return total;
@@ -137,15 +138,8 @@ async function rig(options: { heard?: string; refuse?: number; crash?: string; h
       for (let at = 0; at < ms; at += 40) {
         await clock.advance(40);
         const latest = frames.at(-1);
-        if (latest !== undefined)
-          echo = (
-            latest.byteLength === REPLY_DOWNLINK_UNIT_BYTES
-              ? decodeReplyDownlinkUnit(latest).snapshot
-              : decodeDownlinkUnit(latest)
-          ).nonce;
-        const pcm = new Int16Array(UNIT_SAMPLES);
-        if (loud) for (let index = 0; index < UNIT_SAMPLES; index += 1) pcm[index] = index % 2 === 0 ? 12_000 : -12_000;
-        stream.fromClient(encodeUplinkUnit({ pcm, control: 'none', echo }));
+        if (latest !== undefined) echo = snapshotOf(latest).nonce;
+        stream.fromClient(uplink('clean', { loud, echo }));
         if (at % 200 === 160) await settle();
       }
       await settle();

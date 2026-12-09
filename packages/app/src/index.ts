@@ -321,6 +321,8 @@ export {
 export { Badge, Button, cn, FullscreenToggle, useDocumentVisible, useFullscreen } from './ui/index.ts';
 export { describeSurfaceOwnership, type SurfaceOwnership, type SurfaceOwnershipLabel } from './references/ownership.ts';
 export { FY_REQUEST_ID_HEADER } from './client/request-id.ts';
+// The device's link class (clean / A / B), read from Connections' port and held 30 s; Voice reads it to size its stream (V-2).
+export { currentLinkClass, type LinkClass as DeviceLinkClass } from './client/link-class.ts';
 export {
   type DeadlineSchedule,
   MACHINE_READ_DEADLINE_MS,
