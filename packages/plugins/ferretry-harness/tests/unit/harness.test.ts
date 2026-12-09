@@ -20,12 +20,7 @@ import type { LoginsApi, ModelListView } from '@ferretry/plugin-logins/contract'
 import { err, ok, type Result } from '@ferretry/std';
 import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
 import daemon from '../../daemon/index.ts';
-import {
-  FERRETRY_HARNESS_NOT_OFFERED,
-  PROVIDER_PLAN_FILE,
-  SUBSCRIPTION_REFUSAL,
-  type ProviderPlan,
-} from '../../contract/index.ts';
+import { PROVIDER_PLAN_FILE, SUBSCRIPTION_REFUSAL, type ProviderPlan } from '../../contract/index.ts';
 
 const SESSION = 'session-b783495e-4400-4b67-8ea3-09c45e2b7e61';
 const FY = '/opt/ferretry/bin/fy';
@@ -231,11 +226,11 @@ for (const [key, mode, name, permissions] of [
       await f.host.stop();
     });
 
-    test('discovery follows the offered gate: not found while it is false, and it starts nothing', async () => {
+    test('discovery follows the offered gate: found as built in now that it is offered, and it starts nothing', async () => {
       const f = await fixture();
       const { harness } = await f.open(key);
-      expect(await harness.discover()).toEqual({ found: false, reason: FERRETRY_HARNESS_NOT_OFFERED });
-      expect(await harness.runtime?.detect()).toEqual({ found: false, reason: FERRETRY_HARNESS_NOT_OFFERED });
+      expect(await harness.discover()).toMatchObject({ found: true, source: 'builtin' });
+      expect(await harness.runtime?.detect()).toMatchObject({ found: true });
       await f.host.stop();
     });
 
