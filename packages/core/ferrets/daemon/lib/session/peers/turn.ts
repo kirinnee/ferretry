@@ -8,6 +8,7 @@
  * reader (`PaneFrames`) are interfaces with factories the host supplies.
  */
 
+import { LOGIN_ENDED_CODE } from '../../../../contract/view/login-ended-code.ts';
 import type { HarnessDialog } from '../../protocol/session-dialog.ts';
 import type { PermissionRequest } from '../../protocol/session-permission.ts';
 import type { SessionState, SessionStatus, SessionTurnState } from '../../protocol/session.ts';
@@ -62,6 +63,8 @@ const TURN_STATUSES: ReadonlySet<SessionStatus> = new Set<SessionStatus>([
   'interrupted',
   // A session parked on a usage-limit dialog (see ./usage-limit.ts) stays watched, so its release is seen.
   'rate_limited',
+  // A session whose login ended stays watched, so the turn it shows once the login is restored is seen (never a status it sets).
+  'login_ended',
 ]);
 
 /** Statuses that are, by their own account, waiting for the person. */
@@ -115,6 +118,8 @@ export interface TurnEvidence {
 export interface TurnObservation {
   readonly state: SessionTurnState;
   readonly confirmed: boolean;
+  /** The pane shows a `login-ended` dialog: a hint for Logins to read the login's file, never a state of the turn. */
+  readonly loginEndedHint?: true;
   /** The harness dialog behind a `needs-input`, when that is what it is. */
   readonly prompt?: string | undefined;
   /** The tool-permission prompt behind a `needs-input`, when that is what it is. */
@@ -128,6 +133,14 @@ export interface TurnObservation {
  * describe (not live) or about which there is no evidence at all.
  */
 export function observeTurn(evidence: TurnEvidence): TurnObservation | undefined {
+  const observation = observeTurnState(evidence);
+  // A `login-ended` dialog is only a HINT: it never makes the turn `needs-input`; the observation just carries it, once.
+  return observation !== undefined && isLoginEndedHint(evidence.pane?.dialog)
+    ? { ...observation, loginEndedHint: true }
+    : observation;
+}
+
+function observeTurnState(evidence: TurnEvidence): TurnObservation | undefined {
   const { state, transcript, pane } = evidence;
   if (!TURN_STATUSES.has(state.status)) return undefined;
   if (
@@ -136,7 +149,7 @@ export function observeTurn(evidence: TurnEvidence): TurnObservation | undefined
     evidence.questionOpen === true
   )
     return { state: 'needs-input', confirmed: true };
-  if (pane?.dialog !== undefined)
+  if (pane?.dialog !== undefined && !isLoginEndedHint(pane.dialog))
     return {
       state: 'needs-input',
       confirmed: true,
@@ -261,6 +274,15 @@ export function parseContinueAt(label: string, nowMs: number): number | undefine
   return undefined;
 }
 
+/**
+ * Whether a dialog is the harness saying its sign-in ended (a `login-ended` kind from any harness). It is a HINT: the
+ * caller asks Logins to read the login's own file soon, and nothing here (or in the caller) sets a status from it. Only
+ * Logins' file read decides a login is dead (`FerretsApi.markLoginEnded`).
+ */
+export function isLoginEndedHint(dialog: HarnessDialog | undefined): boolean {
+  return dialog?.kind === 'login-ended';
+}
+
 /** The limit a dialog reports, or `undefined` when it is not the usage-limit dialog. */
 export function usageLimitOf(dialog: HarnessDialog | undefined, nowMs: number): UsageLimit | undefined {
   if (dialog?.kind !== 'usage-limit') return undefined;
@@ -304,6 +326,26 @@ export function transcriptUsageLimit(events: readonly TranscriptEvent[]): UsageL
   return undefined;
 }
 
+/**
+ * Whether the transcript's NEWEST turn failed with the harness's `login-ended` error code ({@link LOGIN_ENDED_CODE}): its refresh
+ * token expired, was revoked or was rejected. Read from the end exactly as {@link transcriptUsageLimit} reads: the error is
+ * written right after its boundary, bookkeeping is skipped, and a message, a tool call or a new `started` means a later
+ * turn and so no hint. A HINT for Logins to read the login's own file: it sets no status and decides nothing.
+ */
+export function transcriptLoginEnded(events: readonly TranscriptEvent[]): boolean {
+  let ended = false;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index] as TranscriptEvent;
+    if (event.kind === 'usage' || event.kind === 'settings' || event.kind === 'attachment') continue;
+    if (event.kind === 'error') {
+      if (event.error.code === LOGIN_ENDED_CODE) ended = true;
+      continue;
+    }
+    return event.kind === 'turn' && event.state !== 'started' ? ended : false;
+  }
+  return false;
+}
+
 /** The quota fields this module owns: the ones it sets and the ones it removes again. */
 const OWNED = ['atLimit', 'unavailable', 'unavailableReason', 'retryAt', 'resetAt', 'limitNotice'] as const;
 
@@ -343,6 +385,9 @@ export function limitPatch(
   nowMs: number,
   proved?: { readonly limit: UsageLimit | undefined; readonly to: SessionTurnState | undefined },
 ): { readonly status: 'rate_limited' | 'running'; readonly quota: Quota | undefined } | undefined {
+  // `login_ended` outranks a limit: a session whose login ended is never rewritten to `rate_limited` or `running` here.
+  // Logins' restore (`markLoginRestored`) is the only thing that takes the status off.
+  if (current.status === 'login_ended') return undefined;
   const limit = usageLimitOf(dialog, nowMs) ?? (proved?.to === 'working' ? undefined : proved?.limit);
   if (limit !== undefined) return { status: 'rate_limited', quota: limitedQuota(current.quota, limit) };
   const ours = current.harnessDialog?.kind === 'usage-limit' || current.quota?.limitNotice !== undefined;

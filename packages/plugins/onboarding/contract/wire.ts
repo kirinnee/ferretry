@@ -67,6 +67,23 @@ export const HarnessViewSchema = z.strictObject({
    */
   accepts: z.array(z.string().min(1)).optional(),
   /**
+   * The one sentence a sign-in the harness refuses is refused with (the built-in Ferretry agent: Claude Pro and Max sign-ins only work in
+   * Claude Code). Absent for every tool that takes every kind of login. The daemon reads it from the harness's own contract; the page
+   * shows it word for word and never writes one.
+   */
+  subscriptionRefusal: z.string().min(1).optional(),
+  /**
+   * The built-in Ferretry agent's own facts, for the harness keys that are it (absent for every other tool): which mode this key runs and
+   * the contract's strong-model list as `RegExp` sources, so the page asks "is the chosen model strong?" without retyping the list
+   * (the app half cannot import the harness contract). The daemon reads both from that contract; the page tests a model, never writes a pattern.
+   */
+  builtin: z
+    .strictObject({
+      mode: z.enum(['free', 'strict']),
+      strongModels: z.array(z.strictObject({ source: z.string().min(1), flags: z.string() })),
+    })
+    .optional(),
+  /**
    * `'machine'`: the tool's own CLI holds its sign-in for the whole machine (`HarnessRuntimeDescriptor.signIn`), so Ferretry holds
    * no credential and Sign in only tells the person which command to run. Absent for every other tool.
    */

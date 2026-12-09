@@ -1,4 +1,5 @@
 import { ENTRY_LEASE_MS } from '../../../contract/index.ts';
+import { KeptStore } from './kept.ts';
 
 /** After a refused entry send, a phone's ask for the same ferret sends nothing for this long: a refusal is not a thing to hammer. */
 const ENTRY_COOLDOWN_MS = 10_000;
@@ -14,6 +15,8 @@ export type Admission =
 export class StreamRegistry {
   private readonly devices = new Set<string>();
   private readonly ferrets = new Set<string>();
+  /** Words kept because a device went silent at a send, one entry per (device, ferret), for 10 minutes (V-5). */
+  readonly kept = new KeptStore();
   /** Per ferret, until when its entry claim stands. */
   private readonly entries = new Map<string, number>();
   /** Per ferret, until when a phone's ask is held off after its entry send was refused. */

@@ -60,6 +60,7 @@ describe('a ferret Ferrets says died is a failed session the revive can read (th
       stopped: { kind: 'stopped' },
       completed: { kind: 'completed' },
       clean_exit: { kind: 'clean_exit' },
+      login_ended: { kind: 'login_ended' },
     } as const satisfies Record<FerretEndCause['kind'], FerretEndCause>;
     const failed: readonly FerretEndCause['kind'][] = [
       'tmux_crashed',
@@ -76,6 +77,13 @@ describe('a ferret Ferrets says died is a failed session the revive can read (th
 
     // Assert
     should(readAsFailed).eql(Object.values(samples).map(cause => [cause.kind, failed.includes(cause.kind)]));
+  });
+
+  it('H2 should read an agent that died on an ended login as login_ended (not failed, not terminal), with nothing to revive', () => {
+    const ended = stopped({ kind: 'login_ended' });
+
+    should(session(ended).state.status).equal('login_ended');
+    should(reviveEventsOf(ended)).eql([]);
   });
 
   it('should read a stop, a finish and a clean exit as somebody’s decision, never failed', () => {

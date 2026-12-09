@@ -5,7 +5,8 @@
     "tests/safari/durian-page.ts",
     "app/surfaces.tsx",
     "daemon/features/*.feature.ts",
-    "manifest/actions/*.actions.ts"
+    "manifest/actions/*.actions.ts",
+    "tests/integration/app/support/build-mcp-app-scene.ts"
   ],
   "project": ["**/*.{ts,tsx}"],
   "allowed": {

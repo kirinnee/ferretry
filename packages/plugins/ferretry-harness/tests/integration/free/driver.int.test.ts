@@ -671,4 +671,32 @@ describe('freeMode', () => {
     expect(typeof driver.compactNow).toBe('function');
     expect(typeof driver.onProviderError).toBe('function');
   });
+
+  test('takes the command environment and the secret names from the deps the agent core passes', async () => {
+    const r = rig();
+    const driver = freeMode({
+      ...r.deps,
+      shellEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', FROM_CORE: 'yes' },
+      secretVars: ['FROM_CORE'],
+    });
+    const out = await driver.tools(emptyHost).call('bash', { command: 'echo "[$FROM_CORE]"', description: 'x' }, never);
+    expect(out.text).toStartWith('[]\n');
+  });
+
+  test('an explicit option beats what the deps carry', async () => {
+    const r = rig();
+    const driver = freeMode(
+      { ...r.deps, shellEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', FROM_CORE: 'no' } },
+      { env: { PATH: process.env.PATH, FROM_CORE: 'yes' } },
+    );
+    const out = await driver.tools(emptyHost).call('bash', { command: 'echo $FROM_CORE', description: 'x' }, never);
+    expect(out.text).toStartWith('yes\n');
+  });
+
+  test('deps that carry no environment leave the options as they are', async () => {
+    const r = rig();
+    const driver = freeMode(r.deps, { env: { PATH: process.env.PATH, FROM_OPTION: 'yes' } });
+    const out = await driver.tools(emptyHost).call('bash', { command: 'echo $FROM_OPTION', description: 'x' }, never);
+    expect(out.text).toStartWith('yes\n');
+  });
 });

@@ -14,8 +14,10 @@ import {
   type Word,
 } from '@ferretry/kernel/contract';
 import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
+import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import { configDef } from './config-def.ts';
+import type { ProviderPlan } from './provider-plan.ts';
 import type { ModelListView } from './model-list.ts';
 import {
   BUDGET_PERIODS,
@@ -28,6 +30,7 @@ import {
   type LoginFile,
   LoginFileSchema,
   LoginIdSchema,
+  LoginEndedReasonSchema,
   type LoginChange,
   type LoginRuntimePreview,
   type LoginChangeOutcome,
@@ -49,8 +52,10 @@ import {
 } from './wire.ts';
 
 export * from './wire.ts';
+export type { ProviderPlan, ProviderWire } from './provider-plan.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
 export * from './model-list.ts';
+export * from './notices-state.ts';
 export * from './slots.ts';
 export * from './env-import.ts';
 export { hasTokenShape, nameLooksLikeKey, storedEnvironmentIssue } from './secret-shape.ts';
@@ -94,6 +99,13 @@ export interface LoginsApi {
    * the kernel (`RootHandle.linkCredential`, single use); a runtime wrapper a person runs links the file itself.
    */
   launchStores(): Promise<readonly LoginLaunchStore[]>;
+  /**
+   * What the built-in agent (`ferretry-free` / `ferretry-strict`) is launched with for this login: the wire it speaks and the
+   * NAMES of the variables that hold the key and the base URL, read from the login's own file and preset halves. Never a value
+   * (the values reach the agent's process through the Vault's child environment). A login it cannot plan — a Claude Pro/Max or
+   * ChatGPT sign-in, a cloud credential, a login with no key variable, no such login — answers one sentence instead.
+   */
+  providerPlan(id: string): Promise<Result<ProviderPlan, string>>;
   /** The login's rate-limit windows and provider quota, as last read. Never reads on an idle timer. */
   quota(id: z.output<typeof LoginIdSchema>): Promise<LoginUsage | undefined>;
   /** The provider presets this machine offers (`endpoints/*.yaml` and the built-in catalogue). */
@@ -318,6 +330,38 @@ export const LOGINS_PASSIVE_ASSIGNMENTS = defineState({
   schema: PassiveAssignmentsStateSchema,
 });
 
+/**
+ * What the login health job last found for each login (`state/logins/health.json`): its sign-in COUNTER, whether it was last
+ * read alive, and the ended level while it holds. Ids, counters, words and instants only — no token, digest or path.
+ */
+export const LoginHealthStateSchema = z.strictObject({
+  format: z.literal(1),
+  logins: z.record(
+    z.string().min(1),
+    z.strictObject({
+      signIn: z.number().int().nonnegative(),
+      alive: z.boolean(),
+      ended: z
+        .strictObject({
+          signIn: z.number().int().nonnegative(),
+          reason: LoginEndedReasonSchema,
+          /** Epoch milliseconds the end was first seen. */
+          since: z.number().int().nonnegative(),
+        })
+        .optional(),
+    }),
+  ),
+});
+export type LoginHealthState = z.infer<typeof LoginHealthStateSchema>;
+
+export const LOGINS_HEALTH = defineState({
+  name: 'health',
+  path: 'health.json',
+  store: 'json',
+  format: 1,
+  schema: LoginHealthStateSchema,
+});
+
 // ─── config (§9.2, §7.2) ─────────────────────────────────────────────────────────────────────────────────────────
 
 const raised = (before: number, after: number, what: string): readonly string[] =>
@@ -394,6 +438,8 @@ export const LOGINS_AUDIT = {
   loginTest: 'secrets.used:login-test',
   changeStage: 'fleet.configured:propose',
   changeApply: 'fleet.configured:apply',
+  tokenStart: 'fleet.configured:token-start',
+  tokenCode: 'fleet.configured:token-code',
 } as const;
 
 export type { EndpointFile, LocalModels, ModelCatalogFile, ModelCatalogRefreshResult };

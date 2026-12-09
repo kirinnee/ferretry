@@ -1,8 +1,10 @@
-// The part of strict mode's tool types the shared masker (`mask.ts`) reads. PR D's `types.ts` is a superset of this file (it adds
-// the tools' own shapes); when both are merged, take D's.
+// The strict tools' shapes. The contract types (`ToolHost`, `ToolSpec`, `ToolOutcome`, `ToolContext`) are FH-0's; this
+// file only adds what the tools themselves need on top of `ToolContext`, built by `strictTools`' caller (strict mode).
 import type { ToolContext } from '../../contract/index.ts';
 
-interface TodoItem {
+export type { JsonSchema, ToolContext, ToolHost, ToolOutcome, ToolSpec } from '../../contract/index.ts';
+
+export interface TodoItem {
   readonly content: string;
   readonly status: string;
   readonly priority: string;

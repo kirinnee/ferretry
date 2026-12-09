@@ -6,7 +6,7 @@ speaks the ferret's `<voice>` lines back. This page is the index; each part has 
 
 | Document                                | What it owns                                                                                                                                |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Dictation](voice/dictation.md)         | On-device engines (Parakeet, Whisper, Vosk, Google live words), phone/browser voice, the review box, which engine a device uses, and Speed  |
+| [Dictation](voice/dictation.md)         | The three dictation engines (Parakeet 110M, Google live words, browser voice), the review box, which engine a device uses                   |
 | [Voice mode](voice/voice-mode.md)       | The panel, the phone fallback, barge-in, first-run setup, pause detection, the agent gate (do ferrets speak `<voice>` lines?), what is open |
 | [The stream](voice/stream.md)           | `GET /v1/voice/stream`: the sealed constant-shape audio stream between a device and the machine                                             |
 | [The reply voice](voice/reply-voice.md) | Kokoro and ElevenLabs on the machine, the `<voice>` tag, Read aloud on a message, and Auto-read of a finished turn                          |

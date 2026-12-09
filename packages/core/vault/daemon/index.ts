@@ -125,6 +125,7 @@ export default implementDaemon(manifest, {
       if (ctx.hooks.declaredProvider(RedactionSources, 'source') === undefined) return 'absent';
       return ctx.hooks.provider(RedactionSources, 'source');
     });
+    // The vault is matched by digest (one matcher per vault version); only the contributed values are opened per read.
     const maskSources = combinedValues(vault, contributedMasks);
     const masks = new EphemeralAwareRedactor(new SecretRedactor(maskSources), values);
     const redaction = new VaultRedaction(maskSources, scrub => masks.scope(scrub));
@@ -527,7 +528,7 @@ export default implementDaemon(manifest, {
           return removed;
         },
         fetchMinted: async (name, asked, placement) => await fetchMinted(needer, name, asked, placement),
-        // The ONE getter: only for the plugin that declares `permissions.revealMinted` (the kernel's boot lets MCP alone declare it), and only for a value the
+        // The ONE getter: only for the plugin that declares `permissions.revealMinted` (the kernel's boot lets only MCP and the ChatGPT sign-in declare it), and only for a value the
         // mint ledger says it wrote itself (`openOwnMint`, the same word `fetchMinted` takes).
         ...(needer.permissions.revealMinted === true
           ? { mintedValue: async (name: SecretName) => (await openOwnMint(needer.id, name))?.value }

@@ -15,6 +15,8 @@ import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { z } from 'zod';
 import { HarnessViewSchema } from '../../../contract/index.ts';
+import { BUILTIN_ROW } from '../agents/agents-model.ts';
+import { ensureBuiltinRuntimes } from './builtin-runtimes.ts';
 import { poolFilesOf } from './pool-files.ts';
 import { type FlowOf, SignInPage } from './sign-in-page.tsx';
 
@@ -23,6 +25,9 @@ const OPENS: Readonly<Record<string, { readonly slot: string; readonly keys: str
   'claude-code': { slot: CLAUDE_CODE_SIGN_IN_SLOT, keys: 'keys:claude' },
   codex: { slot: CODEX_SIGN_IN_SLOT, keys: 'keys:codex' },
 };
+
+/** The subject that locks Logins' add-login panel to the built-in agent's keys (`keys:<harness key>`; both of its keys take the same kinds). */
+const BUILTIN_KEYS_SUBJECT = 'keys:ferretry-strict';
 
 export function createSignInPanel(client: PluginClient) {
   const readTools = async () =>
@@ -37,10 +42,25 @@ export function createSignInPanel(client: PluginClient) {
     )?.command;
   const subscribe = (onChange: () => void) => client.subscribe(LoginChanged, onChange);
   const pools = poolFilesOf(client);
+  // Next makes the built-in agent's runtime(s) for the key login that made its row Ready. The login's chosen model is not read here yet (a gap
+  // until Logins' keys-only panel says which it chose): no model is the safe answer, strict only.
+  const makeRuntimes = (loginId: string) => ensureBuiltinRuntimes(client, { loginId, model: undefined });
   return function SignInPanel({ step }: PanelProps): ReactNode {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
       (row, way, onAct) => {
+        // The built-in agent takes keys only: Logins' add-a-login panel locked to its keys (API key, proxy or endpoint; no sign-in press).
+        if (row.key === BUILTIN_ROW)
+          return daemon === undefined ? null : (
+            <span className="contents" data-sign-in-builtin-keys="">
+              <PanelSlot
+                daemon={daemon}
+                slot="settings"
+                include={ref => ref.plugin === 'logins' && ref.id === 'add-login'}
+                subject={BUILTIN_KEYS_SUBJECT}
+              />
+            </span>
+          );
         const opens = OPENS[row.key];
         if (daemon === undefined || opens === undefined) return null;
         return way === 'sign-in' ? (
@@ -57,7 +77,7 @@ export function createSignInPanel(client: PluginClient) {
       },
       [daemon],
     );
-    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, pools }), []);
+    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, pools, makeRuntimes }), []);
     return <SignInPage step={step} {...stable} flowOf={flowOf} />;
   };
 }

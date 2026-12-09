@@ -6,6 +6,7 @@
  *
  * - `session.exited` with status `failed` is the one revivable end: the terminal vanished (tmux crashed or
  *   was restarted), a signal killed the agent, or the agent exited non-zero.
+ * - a session whose status is `login_ended` is never revived in place (see {@link classifyEnd}).
  * - `session.stopped` (anyone stopped it), `session.completed` (the done marker), `session.failed` (it never
  *   started, or a revive already failed) and a clean exit are all decisions or repeats; a restart would undo
  *   the decision or repeat the failure.
@@ -53,6 +54,7 @@ type ReviveLeaveReason =
   | 'start_failed'
   | 'clean_exit'
   | 'lease_held'
+  | 'login_ended'
   | 'unrecorded_exit'
   | 'no_terminal_event';
 
@@ -124,6 +126,10 @@ const LEASE_HELD_EXIT_CODE = 75;
  * already revived, stopped or finished since is never touched. `events` run oldest first.
  */
 export function classifyEnd(status: string, events: readonly ReviveEvent[]): EndVerdict {
+  // A ferret whose LOGIN ended is never started again where it was: the login is dead, so a revive could only die the
+  // same way. The auth-fail exit it ends in outranks `failed` (Ferrets), and the Warden's move or the sign-in is what
+  // brings it back.
+  if (status === 'login_ended') return { kind: 'leave', why: 'login_ended' };
   if (status !== 'failed') return { kind: 'leave', why: 'not_failed' };
   const last = events.findLast(event => TERMINAL_EVENTS.has(event.type));
   if (last === undefined) return { kind: 'leave', why: 'no_terminal_event' };

@@ -49,7 +49,8 @@
         "packages/plugins/logins/",
         "packages/plugins/terminals/",
         "packages/plugins/voice/"
-      ]
+      ],
+      "folderDefault": true
     },
     {
       "name": "shard-2",
@@ -60,13 +61,15 @@
         "packages/plugins/accounts/",
         "packages/plugins/agenda/",
         "packages/plugins/catalogs/",
+        "packages/plugins/chatgpt-signin/",
         "packages/plugins/dsh/",
         "packages/plugins/ferretry-harness/",
         "packages/plugins/layouts/",
         "packages/plugins/mcp/",
         "packages/plugins/pulls/",
         "packages/plugins/search/"
-      ]
+      ],
+      "folderDefault": true
     },
     {
       "name": "shard-3",
@@ -89,7 +92,8 @@
         "packages/app/tests/integration/re",
         "packages/plugins/connector/",
         "packages/plugins/warden/"
-      ]
+      ],
+      "folderDefault": true
     },
     {
       "name": "shard-5",
@@ -103,7 +107,8 @@
         "packages/core/vault/",
         "packages/plugins/git-accounts/",
         "packages/plugins/relocate/"
-      ]
+      ],
+      "folderDefault": true
     },
     {
       "name": "shard-6",
@@ -118,7 +123,8 @@
         "packages/plugins/conversation/",
         "packages/plugins/onboarding/",
         "packages/plugins/shells/"
-      ]
+      ],
+      "folderDefault": true
     }
   ]
 }

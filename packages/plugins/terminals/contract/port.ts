@@ -5,6 +5,7 @@
  * sample's screen, each masked inside one `Redaction.read`.
  */
 import { defineEvent, definePort, type FerretId } from '@ferretry/kernel/contract';
+import type { Result } from '@ferretry/std';
 import { z } from 'zod';
 import { type TerminalHoldersView, TerminalIdSchema, type TerminalView } from './wire.ts';
 
@@ -92,3 +93,21 @@ export const TerminalChanged = defineEvent(
     change: z.enum(['opened', 'closed', 'taken-over', 'handed-back', 'handed-over', 'asked']),
   }),
 );
+
+/**
+ * Terminals' PLACEMENT port: where a child of a ferret may run. Terminals owns the ferret limits (docs/ferret-limits.md), so it
+ * alone knows how a command is put in the ferret's own memory-capped slice (Linux: `systemd-run --user --scope` in
+ * `<product>_fleet-<ferret>.slice`, behind `ionice`) or run at a lowered CPU and disk priority (macOS: `taskpolicy`, `nice`).
+ * A plugin that starts its own children for a ferret (the ACP runner) asks here instead of building a second wrapper.
+ */
+export interface PlacementApi {
+  /**
+   * The argv `command` must exec to run inside `ferret`'s allowance: the same command wrapped, or unchanged when limits are off,
+   * not enforceable on this host (said in the daemon log) or the ferret is exempt (the Warden). The wrapper execs in place, so the
+   * child keeps the pid and the process group the caller gave it. An error is a ONE-sentence refusal, only when the owner wrote
+   * `enabled: true` and the host cannot honour it: the child must then not be started at all.
+   */
+  place(ferret: FerretId, command: readonly string[]): Promise<Result<readonly string[], string>>;
+}
+
+export const PlacementPort = definePort<PlacementApi>('placement');
