@@ -68,6 +68,10 @@ interface FerretsApiAtBase {
     readonly { readonly harness: HarnessKey; readonly sources: readonly HarnessHistorySource[] }[]
   >;
   start(request: StartRequest, origin: LaunchOrigin): Promise<Result<FerretId, StartFailure>>;
+  reserve?(
+    requestId: string,
+    digest: string,
+  ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string): Promise<void>;
   resume(
     ferret: FerretId,
@@ -107,6 +111,8 @@ interface FerretsApiAtBase {
   runtimeRecords?(): Promise<readonly FerretRuntimeRecord[]>;
   repointRuntime?(rename: FerretRuntimeRename): Promise<number>;
   markStalled?(ferret: FerretId, stalled: boolean): Promise<boolean>;
+  markLoginEnded?(loginId: string, signIn: number, reason: string): Promise<void>;
+  markLoginRestored?(loginId: string, signIn: number): Promise<void>;
   exclusive?<T>(ferret: FerretId, work: () => Promise<T>): Promise<T>;
   runtimeControl?: RuntimeControlApi['runtimeControl'];
   relocationSource?(ferret: FerretId): Promise<RelocationSource | undefined>;

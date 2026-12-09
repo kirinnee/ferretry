@@ -6,7 +6,11 @@ import { describe, expect, it } from 'bun:test';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import type { HarnessView } from '../../../contract/index.ts';
+import { ACCEPTED_LOGINS, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import {
+  type SignInRow,
+  blocksNext,
+  commandWords,
   holdWords,
   needsLogin,
   nothingToAsk,
@@ -142,5 +146,110 @@ describe('whether the page has anything to ask', () => {
     const rows = rowsOf(TOOLS, { agentsOn: 'claude-code,codex' }, list());
     expect(holdWords(rows)).toBe('Sign in to Claude Code and Codex, or press Later.');
     expect(holdWords(rowsOf(TOOLS, { agentsOn: 'codex' }, list()))).toBe('Sign in to Codex, or press Later.');
+  });
+});
+
+const AGY: HarnessView = {
+  key: 'antigravity',
+  label: 'Antigravity',
+  signIn: 'machine',
+  install: { found: true, version: '1.5.26' },
+};
+
+describe('a tool that signs in through its own CLI on this machine', () => {
+  it('gets a row when it is ticked and installed, and not when it is missing', () => {
+    expect(tickedKeys({ agentsOn: 'antigravity,codex' }, [AGY, CODEX])).toEqual(['antigravity', 'codex']);
+    const missing: HarnessView = { ...AGY, install: { found: false, reason: 'no' } };
+    expect(tickedKeys({ agentsOn: 'antigravity' }, [missing])).toEqual([]);
+    expect(tickedKeys({}, [AGY])).toEqual(['antigravity']);
+  });
+
+  it('its row says Ferretry stores nothing and offers Sign in, never an API key', () => {
+    const row = rowOf(AGY, list());
+    expect(row.state).toEqual({
+      kind: 'machine',
+      words: 'Antigravity signs in with its own CLI on this machine. Ferretry stores nothing.',
+    });
+    expect(offersSignIn(row)).toBe(true);
+    expect(offersKey(row)).toBe(false);
+    expect(needsLogin(row)).toBe(true);
+  });
+
+  it('is shown on the page, but never holds Next (Ferretry cannot read the keyring) and is never named in the hold sentence', () => {
+    const rows = rowsOf([AGY, CODEX], { agentsOn: 'antigravity,codex' }, list());
+    expect(nothingToAsk(rowsOf([AGY], { agentsOn: 'antigravity' }, list()))).toBe(false);
+    expect(blocksNext(rows[0] as SignInRow)).toBe(false);
+    expect(blocksNext(rows[1] as SignInRow)).toBe(true);
+    expect(holdWords(rows)).toBe('Sign in to Codex, or press Later.');
+    expect(rows.some(blocksNext)).toBe(true);
+    expect(rowsOf([AGY], { agentsOn: 'antigravity' }, list()).some(blocksNext)).toBe(false);
+  });
+
+  it('puts the command in single quotes only when it has to', () => {
+    expect(commandWords('agy')).toBe('agy');
+    expect(commandWords('/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity')).toBe(
+      '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity',
+    );
+    expect(commandWords("/Users/me/It's here/agy")).toBe("'/Users/me/It'\\''s here/agy'");
+    expect(commandWords('/Users/Jo Bloggs/agy')).toBe("'/Users/Jo Bloggs/agy'");
+  });
+});
+
+describe('the built-in Ferretry row', () => {
+  const FREE: HarnessView = {
+    key: 'ferretry-free',
+    label: 'Ferretry (free)',
+    accepts: [...ACCEPTED_LOGINS],
+    subscriptionRefusal: SUBSCRIPTION_REFUSAL,
+    install: { found: true, version: 'built in' },
+  };
+  const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry (strict)' };
+  const STUB: HarnessView = { ...FREE, install: { found: false, reason: 'not built yet' } };
+  const BOTH = [CLAUDE, FREE, STRICT];
+  const key = (id: string): LoginView =>
+    sampleLogin(id, { harness: 'codex', harnesses: ['ferretry-free', 'ferretry-strict'] as never });
+
+  it('is ticked through its two keys, and only while its own install fact says found', () => {
+    expect(tickedKeys({ agentsOn: 'ferretry-free,ferretry-strict' }, BOTH)).toEqual([
+      'ferretry-free',
+      'ferretry-strict',
+    ]);
+    expect(
+      tickedKeys({ agentsOn: 'ferretry-free,ferretry-strict' }, [STUB, { ...STUB, key: 'ferretry-strict' }]),
+    ).toEqual([]);
+  });
+
+  it('is ONE row for both keys, named like the AI-tools row', () => {
+    const rows = rowsOf(BOTH, { agentsOn: 'claude-code,ferretry-free,ferretry-strict' }, list());
+    expect(rows.map(row => row.label)).toEqual(['Claude Code', 'Ferretry (built in)']);
+  });
+
+  it('a not-offered row (the stub) has no row at all', () => {
+    expect(rowsOf([STUB], { agentsOn: 'ferretry-free' }, list())).toEqual([]);
+  });
+
+  it('offers only API key / endpoint logins: never Sign in, from the harness own accepts list', () => {
+    const [row] = rowsOf(BOTH, { agentsOn: 'ferretry-free,ferretry-strict' }, list());
+    expect(row?.state.kind).toBe('needs-sign-in');
+    expect(offersSignIn(row as SignInRow)).toBe(false);
+    expect(offersKey(row as SignInRow)).toBe(true);
+  });
+
+  it('carries the sentence its harness gave, and a tool that accepts a subscription sign-in keeps Sign in', () => {
+    const [row] = rowsOf(BOTH, { agentsOn: 'ferretry-free,ferretry-strict' }, list());
+    expect(row?.refusal).toBe(SUBSCRIPTION_REFUSAL);
+    const plain = rowOf(CLAUDE, list());
+    expect(plain.refusal).toBeUndefined();
+    expect(offersSignIn(plain)).toBe(true);
+  });
+
+  it('a key login that drives either key makes it Ready', () => {
+    const [row] = rowsOf(BOTH, { agentsOn: 'ferretry-free,ferretry-strict' }, list(key('k')));
+    expect(row?.state.kind).toBe('ready');
+  });
+
+  it('carries the login the Personal / Work choice is written to', () => {
+    const [row] = rowsOf(BOTH, { agentsOn: 'ferretry-free,ferretry-strict' }, list(key('k')));
+    expect(row?.loginId).toBe('k');
   });
 });

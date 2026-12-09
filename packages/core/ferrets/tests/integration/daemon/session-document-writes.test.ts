@@ -208,9 +208,9 @@ describe('a journal that cannot be taken as the one the index describes', () => 
     const fault = { lines: false };
     const { storage, calls } = await indexed(3, port => ({
       ...port,
-      lines: (file, name) => {
+      range: async (file, options) => {
         if (fault.lines) throw new Error('EIO');
-        return port.lines(file, name);
+        return await port.range(file, options);
       },
     }));
     fault.lines = true;
@@ -233,15 +233,11 @@ describe('a journal that cannot be taken as the one the index describes', () => 
       const fault = { on: false };
       const world = await indexed(3, port => ({
         ...port,
-        lines: (file, name) => {
-          if (!fault.on) return port.lines(file, name);
-          return (async function* () {
-            let seen = 0;
-            for await (const record of port.lines(file, name)) {
-              if (seen++ === 2) throw new Error('EIO');
-              yield record;
-            }
-          })();
+        range: async (file, options) => {
+          const read = await port.range(file, options);
+          if (!fault.on || read === undefined) return read;
+          if (options.offset > 0) throw new Error('EIO');
+          return { ...read, lines: read.lines.slice(0, 2), next: read.lines[2]?.offset ?? read.next, end: false };
         },
       }));
       return { ...world, fault };
@@ -264,7 +260,7 @@ describe('a journal that cannot be taken as the one the index describes', () => 
         // Arrange — the path re-indexes the session from two events and a damaged line, then the fault clears. A
         // reconcile reads only a journal whose version its row does not vouch for, so the row forgets it first.
         const { storage, calls, fault } = await halfRead();
-        if (path === 'reconcile') forgetJournalVersion(storage);
+        if (path !== 'rebuildIndex') forgetJournalVersion(storage);
         fault.on = true;
         await run(storage);
         should(storage.findSession(ID)?.lastSequence).equal(2);

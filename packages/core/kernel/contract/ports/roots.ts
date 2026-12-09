@@ -1,4 +1,4 @@
-import type { Instant, Result } from '@ferretry/std';
+import type { Duration, Instant, Result } from '@ferretry/std';
 import type { ChildEnvironment, FencedPath, FolderRefusal } from '../bound.ts';
 import type { StateFileDef } from '../define.ts';
 import type { FerretId } from '../ids.ts';
@@ -82,12 +82,13 @@ export interface RootFileHandle {
   readonly path: string;
   stat(): Promise<RootStat | undefined>;
   lstat(): Promise<RootLstat | undefined>;
-  readText(limitBytes?: number): Promise<string>;
-  readBytes(limitOrWindow?: number | RootReadWindow): Promise<Uint8Array>;
+  readText(limitBytes?: number, limits?: RootReadLimits): Promise<string>;
+  readBytes(limitOrWindow?: number | RootReadWindow, limits?: RootReadLimits): Promise<Uint8Array>;
   fileIdentity(): Promise<RootIdentity | undefined>;
   readDurable<T = RootDurableRead>(
     limitBytes?: number,
     hold?: (read: RootDurableHeld) => Promise<T>,
+    limits?: RootReadLimits,
   ): Promise<T | undefined>;
 }
 
@@ -135,6 +136,20 @@ export interface RootReadWindow {
 export interface RootTail {
   readonly bytes: Uint8Array;
   readonly size: number;
+}
+
+/**
+ * The deadline and cut rule of one root read (CORE-1); the byte cap stays the read method's own `limitBytes` /
+ * `maxBytes`, the one name for it. Optional: the host applies 60 s and 1 MiB when a caller names none, and a read cut at
+ * the cap is an error unless `allowTruncated` is set, as for a child.
+ *
+ * A cut `readText` / `readBytes` answer is a string or bytes and cannot say it was cut: a caller that must know reads with
+ * `readDurable` (`truncated`) instead.
+ */
+export interface RootReadLimits {
+  readonly timeout?: Duration;
+  /** Accept a read cut at the byte cap: the answer says it was cut (`truncated`, where the result can carry it) instead of failing. */
+  readonly allowTruncated?: true;
 }
 
 /** The longest window or tail one root read returns (today's rollout tail is 256 KiB). */
@@ -205,6 +220,8 @@ export interface RootOpenedBytes {
 export interface RootDurableRead {
   readonly bytes: Uint8Array;
   readonly identity: RootIdentity;
+  /** `true` when `limits.allowTruncated` was passed and the file was cut at `limitBytes` (CORE-1). */
+  readonly truncated?: true;
 }
 
 /** The `hold` argument of {@link RootHandle.readDurable}: what was read, and a question the caller asks while the file is still held. */
@@ -256,17 +273,17 @@ export interface RootHandle {
    */
   readonly internal: boolean;
   resolve(relative: string): Result<FencedPath, FolderRefusal>;
-  readText(path: FencedPath, limitBytes?: number): Promise<string>;
+  readText(path: FencedPath, limitBytes?: number, limits?: RootReadLimits): Promise<string>;
   /**
    * The whole file (up to `limitBytes`), or, with a {@link RootReadWindow}, `length` bytes from `offset` (today's
    * Codex rollout index head window). A window longer than {@link MAX_ROOT_WINDOW_BYTES} is refused.
    */
-  readBytes(path: FencedPath, limitOrWindow?: number | RootReadWindow): Promise<Uint8Array>;
+  readBytes(path: FencedPath, limitOrWindow?: number | RootReadWindow, limits?: RootReadLimits): Promise<Uint8Array>;
   /**
    * The last `maxBytes` of a file (at most {@link MAX_ROOT_WINDOW_BYTES}) and its size, from one open (today's
    * rollout tail window): fenced exactly as `readBytes`.
    */
-  readTail(path: FencedPath, maxBytes: number): Promise<RootTail>;
+  readTail(path: FencedPath, maxBytes: number, limits?: RootReadLimits): Promise<RootTail>;
   /**
    * Opens the file at the name ONCE and keeps the descriptor ({@link RootOpenedBytes}): fenced exactly as `readBytes`,
    * and the leaf is looked at without following a link, so a link at the name (inside the root too) is refused
@@ -301,6 +318,7 @@ export interface RootHandle {
     path: FencedPath,
     limitBytes?: number,
     hold?: (read: RootDurableHeld) => Promise<T>,
+    limits?: RootReadLimits,
   ): Promise<T | undefined>;
   /**
    * Syncs one folder's entries, with `parent` the folder's own parent first (when that parent is still inside the root).

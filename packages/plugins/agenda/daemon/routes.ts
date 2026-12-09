@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   AskConflictError,
   AskForbiddenError,
@@ -8,17 +9,14 @@ import {
   type AsksApiV2,
   type AskFull,
   listedBoard,
-  MISSING_REQUEST_ID,
-  REQUEST_ID_HEADER,
-  REQUEST_ID_REUSED,
   RequestIdSchema,
-  requestPrincipal,
 } from '@ferretry/core-asks/contract/v2';
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import {
   ApiError,
   type CallContext,
+  conditionalTag,
   decodeParameter,
   type FerretId,
   headerValue,
@@ -42,6 +40,7 @@ import {
 } from '../contract/index.ts';
 import type { AccessBuzzApi } from '../contract/others.ts';
 import { parseBody } from './lib/body.ts';
+import { MISSING_REQUEST_ID, REQUEST_ID_HEADER, REQUEST_ID_REUSED, requestPrincipal } from './lib/caller.ts';
 import type { BuzzLedger } from './lib/buzz-service.ts';
 import { waitingOnOwner } from './lib/buzz-policy.ts';
 import { readRows } from './lib/find-pages.ts';
@@ -51,6 +50,9 @@ import { MachineAgendaError, type MachineAgendaView } from './lib/machine-agenda
 import type { AgendaRollup } from './lib/rollup.ts';
 import { isCardAsk } from './lib/card-ask.ts';
 import { markSeen, type SeenStore, tagsToClear } from './lib/seen.ts';
+
+/** A strong validator over the page's exact JSON as served. */
+const entityTag = (body: string): string => `"${createHash('sha256').update(body).digest('base64url')}"`;
 
 const OWNER_ONLY = 'only the owner answers the machine agenda';
 
@@ -95,6 +97,8 @@ const queryOf = (call: CallContext) => {
   if (after !== undefined && after !== '') input.after = after;
   const limit = queryValue(call.request, 'limit');
   if (limit !== undefined && limit !== '') input.limit = /^[0-9]+$/u.test(limit) ? Number(limit) : limit;
+  const view = queryValue(call.request, 'view');
+  if (view !== undefined && view !== '') input.view = view;
   const parsed = AgendaOpenQuerySchema.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -165,7 +169,16 @@ export function agendaRoutes(parts: AgendaRouteParts) {
   return {
     'GET /v1/agenda/open': (async call => {
       const page = AgendaOpenPageSchema.parse(await parts.rollup.page(queryOf(call)));
-      return jsonResponse(page);
+      // The tag is a digest of the exact page served, so a device that holds this page asks again for the cost of a header (`304`).
+      const answer = jsonResponse(page);
+      const { etag, held } = conditionalTag(call.request, entityTag(answer.body));
+      const headers = new Map(answer.headers);
+      headers.set('etag', etag);
+      if (held) {
+        headers.delete('content-type');
+        return { status: 304, headers, body: '' };
+      }
+      return { ...answer, headers };
     }) satisfies RouteHandler,
 
     'POST /v1/agenda/clear-agents': (async call => {

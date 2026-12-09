@@ -4,20 +4,20 @@
  * Press Enter. Every answer is parsed with the contract's schema at this edge (parse, don't validate), so nothing
  * below here trusts a daemon's shape. Today's `IFyApiClient` methods, by route key.
  *
- * R265 — THE VALIDATOR MEMORY. The chat reads a ferret's transcript tail every few seconds, and a quiet ferret
- * answers the same text each time: hundreds of kilobytes on a metered relay for nothing. So the last page each read
- * path answered is held with its `etag`, and the next read of THAT path sends `If-None-Match` and takes a bodyless
- * `304` instead. In memory and per client, which is per daemon: nothing here outlives the page or reaches another
- * daemon. Bounded (16 paths) and least-recently-used, keyed by the exact read path. A `304` to a read that sent no
- * validator has no body it could stand for, and is an error. The body held is the daemon's already-redacted text,
- * and its strong etag is over that redacted text, so a mask change changes the etag and the next read is whole: the
- * memory never serves text from before a mask change.
+ * THE HELD TAIL (R265, perf PR 5). The chat reads a ferret's transcript tail every few seconds, and a quiet ferret
+ * answers the same text each time: hundreds of kilobytes on a metered relay for nothing. So the tail, the send ledger
+ * and the queue are HELD reads (`heldRead`): each keeps its last answer with the `etag` the daemon named it by, sends
+ * that tag, and takes a bodyless `304` when nothing moved. The three routes are `keep: true`, so the device store holds
+ * them across a reload and {@link readHeldChat} can draw them before the daemon has said anything. The body held is the
+ * daemon's already-redacted text and its strong etag is over that redacted text, so a mask change changes the etag and
+ * the next read is whole: a held page is never served as current, only drawn until the live read lands.
  */
 
 import { FerretSummarySchema } from '@ferretry/core-ferrets/contract';
 import type { ReadPress } from '@ferretry/app/ui';
-import type { PluginClient } from '@ferretry/kernel/manifest';
+import { heldRead, holdRead, peekHeld, type PluginClient } from '@ferretry/kernel/manifest';
 import {
+  FerretQueueSchema,
   type HandoffDocument,
   HandoffDocumentSchema,
   HandoffNameSchema,
@@ -31,60 +31,16 @@ import {
   LogPageSchema,
   type Question,
 } from '../../contract/index.ts';
+import type { LogPage as HeldTail } from './transcript-history.ts';
 import { readFerretQueue } from '../queue/send-queue.ts';
 import { readChatPrompt } from './chat-prompt.ts';
-import type { ChatReadApi } from './chat-refresh.ts';
+import type { ChatReadApi, HeldChat } from './chat-refresh.ts';
 import { type ChatSession, chatSessionOf } from './chat-session.ts';
-import { readLedgerSends } from './send-ledger.ts';
-
-/** How many transcript reads keep their validator. A few open chats each; past that the oldest re-reads whole. */
-export const VALIDATED_LOG_LIMIT = 16;
-
-/** The body a read last answered, and the `etag` that names it. */
-interface ValidatedPage {
-  readonly etag: string;
-  readonly page: LogPage;
-}
-
-/** The last page each read path answered, least-recently-used first, at most {@link VALIDATED_LOG_LIMIT}. */
-export class ValidatedLogMemory {
-  readonly #entries = new Map<string, ValidatedPage>();
-
-  recall(path: string): ValidatedPage | undefined {
-    return this.#entries.get(path);
-  }
-
-  remember(path: string, entry: ValidatedPage): void {
-    this.#entries.delete(path);
-    this.#entries.set(path, entry);
-    for (const oldest of this.#entries.keys()) {
-      if (this.#entries.size <= VALIDATED_LOG_LIMIT) break;
-      this.#entries.delete(oldest);
-    }
-  }
-
-  forget(path: string): void {
-    this.#entries.delete(path);
-  }
-
-  /** The paths held, oldest first: what a test reads to see the bound. */
-  paths(): readonly string[] {
-    return [...this.#entries.keys()];
-  }
-}
-
-/** One memory per client, which is per daemon: a second daemon never answers from the first one's pages. */
-const memories = new WeakMap<object, ValidatedLogMemory>();
-const memoryOf = (client: object): ValidatedLogMemory => {
-  let memory = memories.get(client);
-  if (memory === undefined) {
-    memory = new ValidatedLogMemory();
-    memories.set(client, memory);
-  }
-  return memory;
-};
+import { ledgerRows, readLedgerSends } from './send-ledger.ts';
 
 const LOG_PAGE = 'GET /v1/ferrets/:ferretId/log-page';
+const SENDS = 'GET /v1/ferrets/:ferretId/sends';
+const QUEUE = 'GET /v1/ferrets/:ferretId/queue';
 
 const logPageQuery = (options: LogPageOptions): Record<string, string> => ({
   ...(options.before === undefined ? {} : { before: String(options.before) }),
@@ -94,40 +50,74 @@ const logPageQuery = (options: LogPageOptions): Record<string, string> => ({
 });
 
 /**
- * One page of the transcript: the tail, or the page `before` a byte. The tail (no query) is read conditionally when
- * the client can (`client.conditional`); a page with a query is read whole, because the conditional read names a
- * route and its params only.
+ * One page of the transcript: the tail, or the page `before` a byte. The tail (no query) is a held read
+ * (`heldRead`): the client sends the etag of the page it holds and a bodyless `304` is that page again. A page with a
+ * query is read whole: it is never the tail, so it is never held.
  */
 export const readLogPage = async (
-  client: Pick<PluginClient, 'call' | 'conditional'>,
+  client: Pick<PluginClient, 'call' | 'conditional' | 'heldStore' | 'keeps'>,
   ferretId: string,
   options: LogPageOptions = {},
-  memory: ValidatedLogMemory = memoryOf(client),
   press: ReadPress = {},
 ): Promise<LogPage> => {
   const query = logPageQuery(options);
-  const conditional = client.conditional;
-  if (Object.keys(query).length > 0 || conditional === undefined)
+  if (Object.keys(query).length > 0)
     return LogPageSchema.parse(await client.call(LOG_PAGE, { params: { ferretId }, query, ...press }));
-  const path = `${LOG_PAGE} ${ferretId}`;
-  // Captured BEFORE the request, so a read of another ferret that evicts it meanwhile cannot leave a `304` with
-  // nothing to stand for.
-  const held = memory.recall(path);
-  const answer = await conditional.call(
-    client,
-    LOG_PAGE,
-    { ferretId },
-    held === undefined ? {} : { ifNoneMatch: held.etag },
-  );
-  if (answer.status === 304) {
-    if (held === undefined) throw new Error('the daemon answered 304 Not Modified to a read that sent no validator');
-    memory.remember(path, held);
-    return held.page;
+  return LogPageSchema.parse((await heldRead(client, LOG_PAGE, { params: { ferretId } })).body);
+};
+
+/**
+ * The tail this chat assembled — the held tail joined to what was appended after it — held again under the SAME key and
+ * store the tail's own read uses, so the next return starts from where this one got to and the same wipes (a grant
+ * refusal, unpair, 4403) drop it. The etag is one the daemon cannot name, so the next whole tail read is never a `304`
+ * against a body the daemon did not say.
+ */
+const holdTail = async (
+  client: Pick<PluginClient, 'conditional' | 'heldStore' | 'keeps' | 'call'>,
+  ferretId: string,
+  tail: HeldTail,
+): Promise<void> => {
+  // The held body is read back through `LogPageSchema` (strict), so it is written as the daemon's own page shape.
+  const body = LogPageSchema.safeParse({ v: 2, ferret: ferretId, ...tail });
+  if (!body.success) return;
+  await holdRead(client, LOG_PAGE, { params: { ferretId } }, { etag: `"assembled-${tail.end}"`, body: body.data });
+};
+
+/**
+ * WHAT THIS DEVICE HELD of one chat, read with no request: the tail, the send ledger and the durable queue, as the last
+ * visit's reads left them in the device store. The tail is the one that matters (nothing without it); a held ledger or
+ * queue that is absent or will not parse is simply left out. Every body is parsed with the schema of the live read, so
+ * what the store holds is verified here, never trusted. DISPLAY ONLY: the chat draws these rows and sends nothing for
+ * them; the outbox is the only sender.
+ */
+export const readHeldChat = async (
+  client: Pick<PluginClient, 'conditional' | 'heldStore' | 'keeps' | 'call'>,
+  ferretId: string,
+): Promise<HeldChat | undefined> => {
+  const params = { ferretId };
+  const [tail, sends, queue] = await Promise.all([
+    peekHeld(client, LOG_PAGE, { params }),
+    peekHeld(client, SENDS, { params }),
+    peekHeld(client, QUEUE, { params, query: {} }),
+  ]);
+  const parsedTail = tail === undefined ? undefined : LogPageSchema.safeParse(tail.body);
+  if (tail === undefined || parsedTail === undefined || !parsedTail.success) return undefined;
+  const parsedQueue = queue === undefined ? undefined : FerretQueueSchema.safeParse(queue.body);
+  return {
+    tail: parsedTail.data,
+    savedAt: tail.savedAt,
+    ...(sends === undefined ? {} : { sends: heldSends(sends.body) }),
+    ...(parsedQueue?.success === true ? { queue: parsedQueue.data.messages } : {}),
+  };
+};
+
+/** The held ledger's rows, or none when the body is not a ledger. */
+const heldSends = (body: unknown): readonly unknown[] => {
+  try {
+    return ledgerRows(body);
+  } catch {
+    return [];
   }
-  const page = LogPageSchema.parse(answer.body);
-  if (answer.etag === undefined) memory.forget(path);
-  else memory.remember(path, { etag: answer.etag, page });
-  return page;
 };
 
 /**
@@ -191,9 +181,13 @@ export const submitSend = async (
   );
 
 /** The refresh's reads, bound to one client. */
-export const chatReadApi = (client: Pick<PluginClient, 'call' | 'conditional'>): ChatReadApi => ({
+export const chatReadApi = (
+  client: Pick<PluginClient, 'call' | 'conditional' | 'heldStore' | 'keeps'>,
+): ChatReadApi => ({
   get: id => readChatSession(client, id),
-  logPage: (id, options, press) => readLogPage(client, id, options, undefined, press),
+  logPage: (id, options, press) => readLogPage(client, id, options, press),
+  held: id => readHeldChat(client, id),
+  keep: (id, tail) => holdTail(client, id, tail),
   // The ledger is read UNPARSED and degraded field by field (`send-ledger.ts`): one unknown value never drops a row.
   sends: id => readLedgerSends(client, id),
   // The queue's window, as the queue page reads it (`queue/send-queue.ts`).

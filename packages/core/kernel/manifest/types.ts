@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type { Op } from '../contract/act.ts';
 import type { ConfigDef, EventDef, HookDef, PortToken, StateFileDef } from '../contract/define.ts';
 import type { ItemKind, PluginApi } from '../contract/ids.ts';
+import type { ManifestKernelFields } from '../contract/kernel.ts';
 import type { PublicDoorPermission, RootName, RouteKey } from '../contract/ports.ts';
 import type { MemberRouteDescriptor, RouteDescriptor, ScopedRoute } from '../contract/route.ts';
 import type { SocketDescriptor } from '../contract/socket.ts';
@@ -340,7 +341,7 @@ export interface Permissions extends PublicDoorPermission {
   readonly secretNamePicker?: true;
   /** It may CREATE a secret under a name the Vault does not hold yet (`VaultApi.putNew`: Runtimes' import); never replace, remove or read one. */
   readonly createSecrets?: true;
-  /** It may read back a secret IT MINTED, and only that (the Vault's `mintedValueOf` reader: MCP's one exception, docs/secrets.md); the kernel's boot refuses any other plugin that declares it. */
+  /** It may read back a secret IT MINTED, and only that (the Vault's `mintedValueOf` reader: MCP's and the ChatGPT sign-in's exceptions, docs/secrets.md); the kernel's boot refuses any other plugin that declares it. */
   readonly revealMinted?: true;
   /**
    * It starts a command for a RUNTIME (MCP's check) and may put into that one child exactly the secrets the runtime's
@@ -503,7 +504,7 @@ export interface PrivacyDecl {
 // the manifest ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The one declaration (§3.3). Plain data; every field of the "Every field" table. */
-export interface Manifest {
+export interface Manifest extends ManifestKernelFields {
   // identity
   readonly id: string;
   readonly title: string;

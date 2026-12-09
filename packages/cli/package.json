@@ -12,7 +12,8 @@
     "@ferretry/std": "workspace:*",
     "zod": "4.4.3",
     "@ferretry/plugin-updates": "workspace:*",
-    "@ferretry/plugin-runtimes": "workspace:*"
+    "@ferretry/plugin-runtimes": "workspace:*",
+    "@ferretry/plugin-ferretry-harness": "workspace:*"
   },
   "devDependencies": {
     "@ferretry/plugin-board": "workspace:*"

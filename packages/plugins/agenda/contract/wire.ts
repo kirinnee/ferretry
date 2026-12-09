@@ -36,9 +36,32 @@ export type AgendaModePatchResult = z.infer<typeof AgendaModePatchResultSchema>;
 export const AGENDA_OPEN_MAX_LIMIT = 500;
 export const AGENDA_OPEN_DEFAULT_LIMIT = 200;
 
+/**
+ * `view=summary` answers every item as a LIST ROW: the long prose a list row never draws (the situation, what is decided and
+ * still open, the impact, the context, the main tab, the ferret's own tabs, the folded detail) is left off, and the row
+ * stays whole for what a task draws and answers with (title, why, ask and options, questions, form fields, versions
+ * and the revisions' names). A row is about a kilobyte, so a lead's whole roll-up is small enough to hold on the device
+ * and to ask again for the cost of a header. The full item is the ferret's board read, on a tap. Absent, every item is
+ * whole, as the CLI and the connector read it.
+ */
+export const AGENDA_OPEN_SUMMARY = 'summary';
+
+/** The item fields a summary row leaves off (and each revision's `previous`): prose a list row never draws. */
+export const AGENDA_SUMMARY_OMITS = [
+  'premise',
+  'decided',
+  'stillOpen',
+  'impact',
+  'context',
+  'whereWeAre',
+  'tabs',
+  'detail',
+] as const;
+
 export const AgendaOpenQuerySchema = z.strictObject({
   after: z.string().min(1).max(128).optional(),
   limit: z.number().int().min(1).max(AGENDA_OPEN_MAX_LIMIT).optional(),
+  view: z.literal(AGENDA_OPEN_SUMMARY).optional(),
 });
 export type AgendaOpenQuery = z.infer<typeof AgendaOpenQuerySchema>;
 

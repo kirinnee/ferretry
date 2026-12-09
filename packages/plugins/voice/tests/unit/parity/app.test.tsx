@@ -14,7 +14,6 @@ import { DictationDebugSettings } from '../../../app/features/settings/dictation
 import { DictationSettings } from '../../../app/features/settings/dictation-settings.tsx';
 import { SpeedupKeysSettings } from '../../../app/features/settings/speedup-keys-settings.tsx';
 import { VoiceCleanupSettings } from '../../../app/features/settings/voice-cleanup-settings.tsx';
-import { PARAKEET_ENGINE_LABEL, VoiceEngineChoice } from '../../../app/features/settings/voice-engine-choice.tsx';
 import { SpeedupsPanel, SpeedupsSurface } from '../../../app/features/speedups/speedups-surface.tsx';
 import { DictationDebugLog } from '../../../app/lib/stt/dictation-debug.ts';
 import {
@@ -243,14 +242,6 @@ describe('the Voice app half', () => {
       />,
     );
     expect(text(container)).toContain('Review first');
-  });
-
-  test('S-0525 the on-device engine is “Parakeet on this device”', async () => {
-    expect(PARAKEET_ENGINE_LABEL).toBe('Parakeet on this device');
-    const container = await show(
-      <VoiceEngineChoice value="parakeet" onChange={noop} voice={null} browserSupport={AVAILABLE_RECOGNITION} />,
-    );
-    expect(text(container)).toContain(PARAKEET_ENGINE_LABEL);
   });
 
   test('D2 #8 Voice uses Logins through Logins’ own contract, with no local stand-in', () => {

@@ -19,6 +19,7 @@ import { ClaudeHarness } from './adapters/claude-harness.ts';
 import { CLAUDE_DIALOG_RULES, DIALOG_NUDGES } from './dialog-rules.ts';
 import { FerretFormPane } from './adapters/ferret-form-pane.ts';
 import { PaneDirectory } from './adapters/tmux-pane.ts';
+import { pinnedClaude } from './adapters/pinned-claude.ts';
 import { factsSource, hostFacts, locationSource, npmLatest, probe, spawnRun } from './adapters/update-ports.ts';
 import { DialogAnswerService } from './lib/dialog/service.ts';
 import { PermissionAnswerService } from './lib/permission/service.ts';
@@ -26,6 +27,7 @@ import { isConversationId } from './lib/harness/claude-path.ts';
 import { fastStartDecision } from './lib/harness/fast-mode.ts';
 import { claudeCodeDoctor } from './lib/harness/doctor.ts';
 import { claudeSettingsPut } from './features/host-import/put.ts';
+import { claudeKitWithInstaller } from './lib/runtimes-kit/installer.ts';
 import { claudeHooksSource, claudeSettingsSource } from './lib/profile-components.ts';
 import { ClaudeProjectApprovals } from './lib/project-approvals.ts';
 import { ClaudeProjectSettings } from './lib/project-settings.ts';
@@ -58,7 +60,9 @@ const discoveryOf = (view: HarnessCliView, checkedAt: Discovery['checkedAt']): D
 export default implementDaemon(manifest, {
   build: ({ kernel, needs, uses }) => {
     const host = hostFacts(kernel.spawn);
-    const location = locationSource(kernel.spawn, () => kernel.config.file(configFile), host);
+    // The copy Ferretry installs itself (tick the harness, nothing on the machine): found after the config's own paths, before PATH.
+    const pinned = pinnedClaude(kernel);
+    const location = locationSource(kernel.spawn, () => kernel.config.file(configFile), host, { path: pinned.located });
     const inner = new HarnessUpdateService({
       location,
       facts: factsSource(kernel.spawn, host),
@@ -126,6 +130,7 @@ export default implementDaemon(manifest, {
       panes,
       permission,
       dialog,
+      hasProc: async () => (await host.platform()) === 'linux',
       newConversationId: () => crypto.randomUUID(),
       historyHome: async () => {
         const directory = await host.home();
@@ -167,6 +172,7 @@ export default implementDaemon(manifest, {
           ...claudeSettingsSource(
             () => kernel.config.collection(CLAUDE_CODE_SETTINGS as ConfigCollectionDef<SettingsItem>),
             listener => kernel.config.watch(CLAUDE_CODE_SETTINGS, listener),
+            claudeKitWithInstaller(pinned.installer),
           ),
           // The setup import's write of a settings item (r9 A6): this plugin writes its own file.
           put: claudeSettingsPut({

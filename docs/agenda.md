@@ -1840,69 +1840,75 @@ agenda, so it appears here and in the Inbox, and a task ask swipes as an item's 
 
 ## One answer, once
 
-A human's answer reaches the daemon over a link that can lose the reply, so the same answer may arrive twice: a phone
+A person's answer reaches the daemon over a link that can lose the reply, so the same answer may arrive twice: a phone
 resends what it never heard back about. "The first answer wins" (above, [States](#states)) only holds while the answer is
 with the ferret, and lifts the moment the ferret replies, so on its own a late resend would be applied a second time. The
-request id closes that.
+request id closes that. It is the **kernel's** rule for every mutating route (CORE-6b), not a feature of the agenda: the agenda
+only declares which of its routes are exactly-once and which read tells you what happened.
 
-**The header.** An answer that a person gives — `resolve` (with or without a `response`) or `dismiss` — carries
-`x-fy-request-id`: one id per answer, the same id on every resend of it (1 to 128 letters, digits and `_ . : -`). It is
-required on `POST /v1/ferrets/:ferretId/agenda`, on `POST /v1/machine/agenda` and on `POST /v1/ferrets/:ferretId/agenda/replies`
-(Send now). There is no fallback for a client that does not send it. A ferret's own actions and the owner's other actions
-(`snooze`, `edit`, `add`, …) carry none.
+**The header.** Every call to `POST /v1/ferrets/:ferretId/agenda`, `POST /v1/machine/agenda` and
+`POST /v1/ferrets/:ferretId/agenda/replies` (Send now) carries `x-fy-request-id`: one id per logical call, the same id on every
+resend of it (1 to 128 letters, digits and `_ . : -`). It is required of **every caller and every action** — a person's
+`resolve`, a ferret's `log`, the owner's `snooze` — because an optional id is a silent hole. There is no fallback for a client that
+does not send it: the call is `400` `missing_request_id`, a refusal that applied nothing and keeps no receipt.
 
-| Request                                                          | Answer                                                                               |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| a person's `resolve` / `dismiss` with no id                      | `400` `missing_request_id`, nothing applied                                          |
-| an id this ferret's board has not applied                        | applied; the answer and its receipt are written together                             |
-| an id already applied, same caller, same words                   | `200`, the board **as it is now**, plus `"replayed": true`; nothing is applied again |
-| an id already applied, different words **or a different caller** | `409` `request_id_reused`; one fixed sentence, nothing of the first answer           |
-| an answer the board refused (`ask_changed`, not found, …)        | the refusal as before; it applied nothing, so the id is free to be sent again        |
+| Request                                                            | Answer                                                                                             |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| a call with no id                                                  | `400` `missing_request_id`, nothing applied, no receipt                                            |
+| an id this caller has not used on this route                       | applied; a receipt written **before** the effect and finished after it                             |
+| the same id, same caller, same bytes, answered                     | the first answer again, with `x-fy-replayed: true` (and `"replayed": true` in a JSON object body)  |
+| the same, but the first success was too big to keep (over 256 KiB) | `200`, `x-fy-replayed: true`, `x-fy-reconcile` naming the read; the body says so — never "unknown" |
+| the same id while the first attempt is still running               | waits for it up to the route deadline, then `409` `in_flight`: send the SAME id again              |
+| the same id after a restart found the first attempt unfinished     | `409` `outcome_unknown`: it is never run again; read the route's `reconcile`, never send a new id  |
+| the same id with other bytes, path or query                        | `422` `request_id_reused`; one fixed sentence, nothing of the first                                |
+| a refusal that certainly did nothing (`ask_changed`, not found, …) | the refusal as before; no receipt is kept, so the id may be sent again with a fixed body           |
+| another caller using the same id                                   | its own request: a different key, so it neither reads nor blocks the first caller's receipt        |
+| a call while the receipt file cannot be used                       | `503` `receipts_unavailable`, nothing applied; the sentence names the file and the remedy (below)  |
 
-A replay answers with the board as it stands now, not a stored copy of the first reply: the first reply is a whole board,
-and keeping hundreds of them in a file that is rewritten on every change would bloat it. Its body is the same shape as the
-first, so a client reads it the same way; `replayed: true` is the only difference.
+**The reconcile read.** `409 outcome_unknown` means the first attempt may have happened and nobody can say what it answered. The
+route's declared `reconcile` read is the agenda itself (`GET /v1/ferrets/:ferretId/agenda`, `GET /v1/machine/agenda`), and the
+`409` names it (`reconcile` in the body and `x-fy-reconcile`). Every client reads it and shows it, and settles the answer as "may
+have applied — here is the board": the app's outbox, `fy`, the connector and Pulls' compose all do, and none sends a new id. `409
+in_flight` is the retry of an answer whose first attempt is still running: the client waits and sends the same id again; it is
+never shown as a refusal.
 
-**The receipt.** It lives in the ferret's own agenda document (`agenda.json`, `requests`), written by the SAME atomic write
-as the answer, so there is no instant at which a crash leaves an answer applied with no receipt, or a receipt with no
-answer. It holds the id, a SHA-256 fingerprint of what was asked (the ferret, the caller and the canonical body) and the
-instant. It holds no answer text, no note, no response body and nothing of an input request. It is kept as a **list**, not a
-record keyed by the id, so an id spelled like a property of every object (`__proto__`, `constructor`, `toString`) finds its
-receipt like any other. It is bounded two ways, and either one forgets an id: **by count**, the newest 512 answers per ferret (the
-513th answer evicts the oldest receipt), and **by age**, none older than 7 days. The age is applied when a receipt is
-**looked up** as well as when the next is written, so a quiet board treats an id older than that the same way a busy one
-does. A forgotten id is a new answer: a resend that late is applied again, which "the first answer wins" still holds off
-while the answer is with the ferret (a person answers a few times a day, so the count is a ceiling a board does not reach
-and the age keeps the document small).
+**The fingerprint** is the SHA-256 of the method, the concrete path, the query and the **raw body bytes**. The body is never
+parsed or re-spelled, so a body as big as the wire allows costs the main thread a hash and nothing else (31 MB: 45 ms, M). A
+client's resend is the same bytes, so another spelling of the same JSON is a different request (`422`).
 
-**Never applied on a guess.** A receipt that cannot be READ is not "no receipt": the failure is the answer (a `5xx`, nothing
-applied), so a ferret's reply in between can never turn a resend into a second apply. And the check made before the write
-is made again INSIDE the write: an arrival that read the board before a twin applied the id is refused in the write itself
-and answered as a replay.
+**The receipt** is in the kernel's own file, `state/kernel/receipts.sqlite` (one sqlite file, WAL, created `0600` with its
+`-wal` and `-shm`). A row is the key (caller, route, request id), the fingerprint, the state (`in-flight`, `done`, `done-unkept`,
+`unknown`) and, for `done`, the answer exactly as it was given, up to 256 KiB. It holds no request body, only its hash. The caller
+is the authenticated credential (never a header): the host's admin token is ONE identity (`fy` and the app are the same host), a
+paired device is its holder, a connector is its grant, a ferret is its id; the relay, a direct link and WebRTC give the same
+device the same key, so a retry on another carrier is a replay.
 
-**The answers that move a task.** An answer to a task's gate (a task ask) moves the task and is then committed on the
-agenda by the daemon; that commit is written WITH the request's receipt (`answered` and `not-yet`; the daemon's other task-ask
-writes carry none), so a resend after a lost response, or after a restart, is a replay and never "moved on", and a
-"Not yet" is never recorded twice.
+**How long, and how much.** Receipts leave **by age only** — never to make room. The window is **168 hours for a person** (the
+host and a paired device: the phone's outbox retries after days offline) and **24 hours for every other caller** (a ferret, the
+warden, a connector). It is wall-clock time: a clock set forward ends windows early. Two bounds refuse a NEW id with `503`
+`receipts_full` and still answer an id already held: 200,000 receipts in all, and **one caller at most a tenth of that** (a runaway
+ferret is refused alone and never takes the owner's room). **Bytes never refuse an id**: 256 MiB of kept answers in all, and **one
+caller at most a tenth of that**; an answer that would pass either is kept as `done-unkept`, so a runaway ferret loses its own
+replays' bodies and never the owner's room. The file follows the live rows down (`auto_vacuum = incremental`, a bounded slice of freed pages
+returned at each sweep). Every figure is wall-clock and measured on one box, not promised.
 
-**Send now.** The id is taken once per ferret: the receipt (`sends` in the ferret's outbox) is written in the SAME write as
-the outbox transition it caused — a batch begun, a composer hold, or an empty selection — so a resend flushes nothing,
-whatever was queued since: a reply queued after the first Send now keeps its own settle window and the ferret's turn. The
-receipt check and EVERY change a Send now makes to the outbox — the transition, and the removal of the closings held for a
-stopped or gone ferret — are one locked read and write, and the timer and the composer hold are changed only by the
-request that won: a twin that arrives while its winner commits touches nothing (it neither removes a closing queued since
-nor cancels the settle timer). The receipts are bounded like the answers' but smaller: the newest **128** per ferret
-(an empty selection is an entry, so it counts) and none older than 7 days; past either, the id is forgotten and a resend
-is a new Send now. A resend answers `200` with `"replayed": true`; another caller's use of the id is `409`.
+**What a crash costs.** The in-flight receipt is written before the effect, so a kill between the effect and its finish leaves
+`in-flight`, and the retry is `409 outcome_unknown`. `synchronous = NORMAL` is a declared trade-off: on a **power loss** (not a
+process crash) the in-flight insert of the last moments can be lost after its effect became durable elsewhere, and a retry then
+runs again. The answers that move a task are applied inside the same exactly-once call, so a resend after a lost response or a
+restart is a replay and never "moved on".
 
-**Who may replay.** Only the caller whose request it was: the caller (the host, or the paired device) is part of the
-fingerprint, so another caller presenting the same id gets the `409` above and learns nothing from it. The caller is the
-authenticated credential of the connection (`requestPrincipal`): a paired device is its holder, a connector is its grant,
-and the host's admin token is ONE identity — `fy` and the app, which only the optional `x-ferretry-client` header tells
-apart, are the same host, so a retry through the other tool is a replay and never a `409`. The answer routes, Send now and
-the machine agenda all use that one name. The machine agenda
-keeps its receipts in the machine ledger, the same way, and `POST /v1/machine/agenda` carries the same caller into the
-fingerprint and returns `"replayed": true` on a replay.
+**An unusable file is never dropped.** A file of another format, a foreign or a corrupt file is **refused with a sentence**, never
+deleted or rebuilt: the rows it holds may be the only record of an effect in flight. Every mutating call then answers `503`
+`receipts_unavailable` (nothing applied), the cause is logged once, and the doctor and `fyd --check` each say a line naming
+`state/kernel/receipts.sqlite`. The remedy is the same in all three: stop the daemon, move the file (and its `-wal` and `-shm`)
+aside, start it again; the requests that were in flight then are unknown, so read the board to see what they did.
+
+**Send now.** The id is the call's own: a resend flushes nothing, whatever was queued since — a reply queued after the first Send
+now keeps its own settle window and the ferret's turn — because the repeat is answered from its receipt and never reaches the outbox.
+
+**Who may replay.** Only the caller whose request it was (above). `fy`, the app and the connector are three callers of three
+different credentials: the host token, a device and a grant. A retry through the other carrier of the SAME credential is a replay.
 
 ## Delivery
 

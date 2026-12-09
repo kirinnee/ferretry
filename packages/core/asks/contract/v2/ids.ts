@@ -1,6 +1,13 @@
 import type { Brand } from '@ferretry/std';
 import { z } from 'zod';
-import { RequestIdSchema } from '../request-id.ts';
+
+/**
+ * A request id: 1 to 128 letters, digits and `_ . : -` (the same shape the kernel's exactly-once receipts accept). v2 owns
+ * it: the v1 `request-id.ts` it came from is gone from the base (kernel exactly-once routes, CORE-6b).
+ */
+export const RequestIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_.:-]{1,128}$/u, 'a request id is 1 to 128 letters, digits, and _ . : -');
 
 /**
  * An ask's id in AsksApi v2: `A12`, unique on the whole machine (PLAN §1 rule 2). It is the only thing a call needs to

@@ -63,58 +63,58 @@ describe('scanning a journal', () => {
   test('keeps good events in order and reports every damaged, foreign or out-of-order line without stopping', () => {
     const scan = scanJournal(
       [
-        { value: event(1) },
+        { value: event(1), offset: 0, length: 100 },
         { damaged: 'line is not JSON' },
-        { value: { junk: true } },
-        { value: event(1) },
-        { value: event(2, OTHER) },
-        { value: event(2) },
+        { value: { junk: true }, offset: 101, length: 20 },
+        { value: event(1), offset: 122, length: 100 },
+        { value: event(2, OTHER), offset: 223, length: 100 },
+        { value: event(2), offset: 324, length: 100 },
       ],
       { file: 'ses-1/history.jsonl', sessionId: ID },
     );
     expect(scan.events.map(entry => entry.sequence)).toEqual([1, 2]);
     expect(scan.pointers.map(pointer => [pointer.sequence, pointer.byteOffset, pointer.byteLength])).toEqual([
-      [1, 0, 1],
-      [2, 5, 1],
+      [1, 0, 100],
+      [2, 324, 100],
     ]);
     expect(scan.problems).toEqual([
-      { file: 'ses-1/history.jsonl', line: 2, byteOffset: 1, message: 'line is not JSON' },
-      { file: 'ses-1/history.jsonl', line: 3, byteOffset: 2, message: 'invalid event schema or session id' },
-      { file: 'ses-1/history.jsonl', line: 4, byteOffset: 3, message: 'event sequence 1 is not greater than 1' },
-      { file: 'ses-1/history.jsonl', line: 5, byteOffset: 4, message: 'invalid event schema or session id' },
+      { file: 'ses-1/history.jsonl', line: 2, byteOffset: 101, message: 'line is not JSON' },
+      { file: 'ses-1/history.jsonl', line: 3, byteOffset: 101, message: 'invalid event schema or session id' },
+      { file: 'ses-1/history.jsonl', line: 4, byteOffset: 122, message: 'event sequence 1 is not greater than 1' },
+      { file: 'ses-1/history.jsonl', line: 5, byteOffset: 223, message: 'invalid event schema or session id' },
     ]);
-    expect(scan.scannedTo).toBe(6);
     expect(scan.lastSequence).toBe(2);
     expect(scan.lineAtOffset).toBe(7);
   });
 
-  test('resumes after lines already read: positions continue from the base offset, line and sequence', () => {
-    const scan = scanJournal([{ value: event(3) }, { value: event(3) }], {
-      file: 'f',
-      sessionId: ID,
-      baseOffset: 10,
-      firstLine: 11,
-      previousSequence: 2,
-    });
-    expect(scan.pointers.map(pointer => pointer.byteOffset)).toEqual([10]);
+  test('resumes after lines already read: the line numbers and sequence continue and a pointer is the bytes of its own line', () => {
+    const scan = scanJournal(
+      [
+        { value: event(3), offset: 1000, length: 100 },
+        { value: event(3), offset: 1101, length: 100 },
+        { damaged: 'cut' },
+      ],
+      { file: 'f', sessionId: ID, from: 1000, firstLine: 11, previousSequence: 2 },
+    );
+    expect(scan.pointers.map(pointer => [pointer.byteOffset, pointer.byteLength])).toEqual([[1000, 100]]);
     expect(scan.problems).toEqual([
-      { file: 'f', line: 12, byteOffset: 11, message: 'event sequence 3 is not greater than 3' },
+      { file: 'f', line: 12, byteOffset: 1101, message: 'event sequence 3 is not greater than 3' },
+      { file: 'f', line: 13, byteOffset: 1202, message: 'cut' },
     ]);
-    expect(scan.scannedTo).toBe(12);
-    expect(scan.lineAtOffset).toBe(13);
+    expect(scan.lineAtOffset).toBe(14);
     expect(scan.lastSequence).toBe(3);
   });
 
   test('an empty tail reads nothing and keeps the sequence it was given', () => {
     const scan = scanJournal([], { file: 'f', sessionId: ID, previousSequence: 7 });
-    expect(scan).toMatchObject({ events: [], problems: [], scannedTo: 0, lastSequence: 7, lineAtOffset: 1 });
+    expect(scan).toMatchObject({ events: [], problems: [], lastSequence: 7, lineAtOffset: 1 });
   });
 });
 
 describe('planning an index rebuild', () => {
   const journal = (lastSequence: number) => ({
     file: 'j',
-    scan: { pointers: [], problems: [], scannedTo: 4, lastSequence, lineAtOffset: 5 },
+    scan: { pointers: [], problems: [], lastSequence, lineAtOffset: 5 },
     fingerprint: { device: 'state', inode: 'history', size: 4, modifiedAtMs: 0 },
   });
 
@@ -189,7 +189,10 @@ describe('planning an index rebuild', () => {
   });
 
   test('carries the problems and pointers a journal scan found', () => {
-    const scanned = scanJournal([{ damaged: 'bad' }, { value: event(1) }], { file: 'j', sessionId: ID });
+    const scanned = scanJournal([{ damaged: 'bad' }, { value: event(1), offset: 0, length: 50 }], {
+      file: 'j',
+      sessionId: ID,
+    });
     const plan = planIndexRebuild([
       {
         id: ID,

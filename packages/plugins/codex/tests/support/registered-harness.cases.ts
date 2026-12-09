@@ -70,9 +70,14 @@ export function registeredHarnessCases(): void {
     test('(no guarantees row) O8-4 the held fast-start catalog is read by ONE job on the MAIN lane, five seconds after start (never the two-minute worker lane); there is no timer', () => {
       const box = fixture();
       box.buildHalf();
-      expect(box.jobs.map(job => job.id)).toEqual(['codex-fast-catalog']);
-      expect(box.jobs[0]).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(5) } });
-      expect(box.jobs[0]).not.toHaveProperty('lane');
+      expect(box.jobs.map(job => job.id).toSorted()).toEqual(['codex-fast-catalog', 'codex-pin-refresh']);
+      const catalog = box.jobs.find(job => job.id === 'codex-fast-catalog');
+      expect(catalog).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(5) } });
+      expect(catalog).not.toHaveProperty('lane');
+      // The pinned copy's refresh after a daemon update moves the pin: one run a little after boot, also off the worker lane.
+      const refresh = box.jobs.find(job => job.id === 'codex-pin-refresh');
+      expect(refresh).toMatchObject({ schedule: { onceAfterStart: true, delay: seconds(30) } });
+      expect(refresh).not.toHaveProperty('lane');
     });
 
     test('(no guarantees row) #35 with NOTHING persisted and no read landed, a fast Codex start goes on without fast at once (E-266); a start that did not ask for fast is not', async () => {
@@ -269,7 +274,9 @@ export function registeredHarnessCases(): void {
         { id: 'import-native', folder: '/work/project', updatedAt: box.at },
       ]);
       expect(await harness.conversations.list('/other' as never)).toEqual([]);
-      expect(box.rootsUsed.every(root => ['agent-homes', 'harness-history'].includes(root.name))).toBe(true);
+      expect(box.rootsUsed.every(root => ['agent-homes', 'downloads', 'harness-history'].includes(root.name))).toBe(
+        true,
+      );
       expect(box.reads.every(path => path.endsWith('.jsonl') || path.endsWith('rollout-binding.json'))).toBe(true);
       expect((await box.build().transcript.read(spec.ferret)).length).toBe(entries.length);
     });
@@ -297,7 +304,9 @@ export function registeredHarnessCases(): void {
         'rollout-mine.jsonl',
       ]);
       expect(Object.keys(owner?.files ?? {}).sort()).toEqual(['entries', 'read', 'stat']);
-      expect(box.rootsUsed.every(root => ['agent-homes', 'harness-history'].includes(root.name))).toBe(true);
+      expect(box.rootsUsed.every(root => ['agent-homes', 'downloads', 'harness-history'].includes(root.name))).toBe(
+        true,
+      );
     });
 
     test('U5 a newest record larger than the tail window reads as a turn at work, never as no records', async () => {

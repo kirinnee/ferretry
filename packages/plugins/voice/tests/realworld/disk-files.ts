@@ -1,8 +1,10 @@
-import { mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
-import { startChildThread } from '../../daemon/adapters/child-speech-thread.ts';
-import { nativeHostCommand } from '../../daemon/adapters/worker-speech-thread.ts';
+import { VoiceHost, voiceHostCommand } from '../../daemon/adapters/voice-host-client.ts';
+import { VoiceEngineError } from '../../contract/index.ts';
+import type { EngineFile } from '../../daemon/lib/engine/catalog.ts';
+import { hashFile } from '../../daemon/worker/bulk-ops.ts';
 import { processSpawn } from '../support/daemon/process-spawn.ts';
 import type { EnginePathsPort } from '../../daemon/lib/engine/ports.ts';
 import { type NativeParts, nativeTargetFor, nativeThreads } from '../../daemon/lib/native/catalog.ts';
@@ -23,11 +25,11 @@ export class DiskFiles implements EnginePathsPort {
       () => undefined,
     );
   }
-  async read(file: { role: string }): Promise<Uint8Array | undefined> {
-    return await readFile(this.pathOf(file)).then(
-      buffer => new Uint8Array(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)),
-      () => undefined,
-    );
+  async verify(wanted: readonly EngineFile[]): Promise<EngineFile[]> {
+    return await verifyOnDisk(this.dir, wanted);
+  }
+  async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>): Promise<void> {
+    await putOnDisk(this.dir, file, chunks);
   }
   async write(file: { role: string }, bytes: Uint8Array): Promise<void> {
     await mkdir(this.dir, { recursive: true });
@@ -41,6 +43,28 @@ export class DiskFiles implements EnginePathsPort {
   }
 }
 
+/** The files of `wanted` in `dir` that are not their pin, hashed a piece at a time as the bulk lane does. */
+export async function verifyOnDisk(dir: string, wanted: readonly EngineFile[]): Promise<EngineFile[]> {
+  const bad: EngineFile[] = [];
+  for (const file of wanted)
+    if (!(await hashFile({ dir, name: file.role, bytes: file.bytes, sha256: file.sha256 })).matches) bad.push(file);
+  return bad;
+}
+
+/** A download written into `dir` (whole, in a test: these files are the size a test can hold) and kept only when it is the pin. */
+export async function putOnDisk(dir: string, file: EngineFile, chunks: AsyncIterable<Uint8Array>): Promise<void> {
+  const parts: Uint8Array[] = [];
+  for await (const chunk of chunks) parts.push(chunk.slice());
+  const bytes = Buffer.concat(parts);
+  if (bytes.byteLength !== file.bytes || new Bun.CryptoHasher('sha256').update(bytes).digest('hex') !== file.sha256)
+    throw new VoiceEngineError(
+      'hash_mismatch',
+      `${file.label} is not the file this version expects, so it was thrown away.`,
+    );
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, file.role), bytes);
+}
+
 /** The native engine this machine can run, or none when `wasm` is asked for (`FY_*_ENGINE=wasm` measures the fallback). */
 export function nativeFor(engine: string | undefined): NativeParts {
   return {
@@ -50,19 +74,17 @@ export function nativeFor(engine: string | undefined): NativeParts {
   };
 }
 
-/** The pids of the native hosts these tests started, so a test can check none is left after an unload. */
+/** The pids of the voice hosts these tests started, so a test can check none is left after an unload. */
 const hostPids: number[] = [];
 
-/**
- * A native engine's host as the daemon starts it (a child process of `speech-host.ts`), over a real `Bun.spawn`. A bare Nix
- * shell has no C++ runtime for the library to find, so `FY_NATIVE_LD` (the folder of a `libstdc++.so.6`) is handed to the
- * child here: the daemon's own spawn is sealed and passes nothing, which is the point of it.
- */
-export function nativeHost<Call extends { readonly kind: string }, Reply extends { readonly ok: true }>(
-  engine: 'speech' | 'reply' | 'google',
-) {
+/** The one voice host of this test process (a real child). */
+let shared: VoiceHost | undefined;
+const sharedHost = (): VoiceHost => {
+  if (shared !== undefined) return shared;
+  // A bare Nix shell has no C++ runtime for the library to find, so `FY_NATIVE_LD` (the folder of a `libstdc++.so.6`) is handed
+  // to the child here: the daemon's own spawn is sealed and passes nothing, which is the point of it.
   const ld = process.env.FY_NATIVE_LD;
-  return startChildThread<Call, Reply>({
+  shared = new VoiceHost({
     spawn: processSpawn({ pids: hostPids }, ld === undefined ? {} : { LD_LIBRARY_PATH: ld }),
     clock: {
       after: (delay, fn) => {
@@ -70,12 +92,24 @@ export function nativeHost<Call extends { readonly kind: string }, Reply extends
         return () => clearTimeout(timer);
       },
     },
-    command: nativeHostCommand(engine),
-    words: engine === 'reply' ? 'reply voice' : 'speech engine',
+    command: voiceHostCommand(),
+    // Ended as soon as nothing is open, so a test that unloads can see no host is left.
+    idleMs: 1,
   });
+  return shared;
+};
+
+/**
+ * One engine's channel in the voice host, as the daemon opens it (a child process of `voice-host.ts`, over a real `Bun.spawn`).
+ * Native and WebAssembly engines alike run on a worker thread of that host.
+ */
+export function nativeHost<Call extends { readonly kind: string }, Reply extends { readonly ok: true }>(
+  engine: 'speech' | 'reply' | 'google',
+) {
+  return sharedHost().channel<Call, Reply>(engine, engine === 'reply' ? 'reply voice' : 'speech engine');
 }
 
-/** The native hosts started by these tests that are still running (after an unload there must be none: no orphan). */
+/** The voice hosts started by these tests that are still running (after an unload there must be none: no orphan). */
 export function liveHosts(): number[] {
   return hostPids.filter(pid => {
     try {

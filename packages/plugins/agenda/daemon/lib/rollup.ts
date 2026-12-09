@@ -1,12 +1,27 @@
-import type { AsksApiV2, AskRow } from '@ferretry/core-asks/contract/v2';
+import type { AsksApiV2, AskItem, AskRow } from '@ferretry/core-asks/contract/v2';
 import {
   AGENDA_OPEN_DEFAULT_LIMIT,
+  AGENDA_OPEN_SUMMARY,
+  AGENDA_SUMMARY_OMITS,
   type AgendaOpenSession,
   type AgendaOpenPage,
   type AgendaOpenQuery,
 } from '../../contract/index.ts';
 import { readRows } from './find-pages.ts';
 import { wireItem } from './board-wire.ts';
+
+/** One item as a list row (`view=summary`): the prose a list row never draws is left off the item and off each revision's `previous`. */
+const without = <Shape extends object>(value: Shape): Shape => {
+  const row = { ...value } as Record<string, unknown>;
+  for (const field of AGENDA_SUMMARY_OMITS) delete row[field];
+  return row as Shape;
+};
+const summaryRow = (item: AskItem): AskItem => ({
+  ...without(item),
+  ...(item.revisions === undefined
+    ? {}
+    : { revisions: item.revisions.map(revision => ({ ...revision, previous: without(revision.previous) })) }),
+});
 
 /** The most items one ferret carries in a roll-up page (the wire schema's bound). */
 const MAX_PER_FERRET = 20;
@@ -25,6 +40,7 @@ export class AgendaRollup {
   async page(query: AgendaOpenQuery): Promise<AgendaOpenPage> {
     const limit = query.limit ?? AGENDA_OPEN_DEFAULT_LIMIT;
     const after = query.after;
+    const summary = query.view === AGENDA_OPEN_SUMMARY;
     const byFerret = new Map<string, AskRow[]>();
     const read = await readRows(this.asks, { state: ['open'], in: 'machine', sort: '-at' });
     const cut = read.truncated ? ({ truncated: true } as const) : {};
@@ -41,7 +57,10 @@ export class AgendaRollup {
       last = id;
       const rows = (byFerret.get(id) ?? []).slice(0, MAX_PER_FERRET);
       if (rows.length === 0) continue;
-      sessions.push({ sessionId: id, items: rows.map(row => wireItem(row)) as AgendaOpenSession['items'] });
+      sessions.push({
+        sessionId: id,
+        items: rows.map(row => (summary ? summaryRow(wireItem(row)) : wireItem(row))) as AgendaOpenSession['items'],
+      });
       carried += rows.length;
     }
     return { sessions, ...cut };

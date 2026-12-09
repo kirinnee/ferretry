@@ -7,8 +7,12 @@ import {
   type TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
 import type { ApiRequest } from '@ferretry/kernel/contract';
+import { memoryHeldStore, type PluginClient } from '@ferretry/kernel/manifest';
 import type { Instant } from '@ferretry/std';
+import { chatReadApi } from '../../../app/chat/chat-reads.ts';
+import { startChatRefresh } from '../../../app/chat/chat-refresh.ts';
 import { registerReader } from '../../../daemon/reader/index.ts';
+import { ferretSummary } from '../../support/app/ferret-view.ts';
 
 /**
  * The forward read of `log-page` (`?from=<byte>` with no `before`): every WHOLE record after a byte, and `end`, the byte
@@ -363,5 +367,93 @@ describe('log-page read forward from a byte', () => {
     expect(forward.start).toBe(second);
     expect(forward.end).toBe(all.end);
     expect((await read(routes, { from: String(all.end), file: all.file })).page.log).toBe('');
+  });
+});
+
+describe('a chat that returns reads only what was appended since its held tail', () => {
+  /** The chat's client over the REAL reader routes: the held tail rides `conditional`, a forward read rides `call`. */
+  const wire = (routes: ReturnType<typeof reader>['routes']) => {
+    const bytes: Array<{ readonly query: Record<string, string>; readonly size: number }> = [];
+    const answer = async (query: Record<string, string>) => {
+      const body = (await routes[PAGE](call(query))).body as string;
+      bytes.push({ query, size: body.length });
+      return body;
+    };
+    const client = {
+      call: async (route: string, init: { query?: Record<string, string> } = {}) => {
+        if (route === PAGE) return JSON.parse(await answer(init.query ?? {}));
+        if (route === 'GET /v1/ferrets/:ferretId') return ferretSummary('lead') as unknown as Record<string, unknown>;
+        if (route === 'GET /v1/ferrets/:ferretId/prompt') return { turnState: 'your-turn' };
+        throw new Error(`unexpected ${route}`);
+      },
+      conditional: async (route: string, _params: unknown, init?: { query?: Record<string, string> }) => {
+        if (route !== PAGE)
+          return {
+            status: 200 as const,
+            etag: '"x"',
+            body: route.endsWith('/sends') ? { sends: [] } : { messages: [], nextCursor: null },
+          };
+        const text = await answer(init?.query ?? {});
+        return { status: 200 as const, etag: `"${text.length}-${text.slice(-20)}"`, body: JSON.parse(text) };
+      },
+      heldStore: memoryHeldStore(),
+      keeps: (route: string) => route === PAGE,
+    } as unknown as PluginClient;
+    return { client, bytes };
+  };
+
+  const visit = async (client: PluginClient) => {
+    let rows: string[] = [];
+    const control = startChatRefresh({
+      api: chatReadApi(client),
+      ferretId: 'lead',
+      environment: {
+        visible: () => true,
+        setInterval: () => 'timer',
+        clearInterval: () => undefined,
+        onVisibility: () => () => undefined,
+      },
+      onTranscript: entries => {
+        rows = entries.map(entry => entry.text);
+      },
+      onSession: () => undefined,
+      onError: () => undefined,
+    });
+    await control.initial;
+    control.stop();
+    return rows;
+  };
+
+  test('one new record: the second visit reads the record, not the tail, and shows every row once', async () => {
+    const disk = new Disk();
+    disk.append(...Array.from({ length: 60 }, (_, at) => user(at + 1, `word-${String(at + 1)} ${'x'.repeat(400)}`)));
+    const { client, bytes } = wire(reader(disk).routes);
+    const first = await visit(client);
+    expect(first).toHaveLength(60);
+    const tailBytes = bytes.reduce((sum, read) => sum + read.size, 0);
+    bytes.length = 0;
+
+    disk.append(user(61, 'word-61'));
+    const second = await visit(client);
+
+    expect(second).toHaveLength(61);
+    expect(second.filter(text => text.includes('word-61 '.trim()))).toHaveLength(1);
+    expect(bytes.map(read => Object.keys(read.query).sort())).toEqual([['file', 'from']]);
+    expect(bytes.reduce((sum, read) => sum + read.size, 0)).toBeLessThan(tailBytes / 20);
+  });
+
+  test('a replaced transcript: the stale position is refused by the daemon and the whole tail is read', async () => {
+    const disk = new Disk();
+    disk.append(user(1, 'word-1'), user(2, 'word-2'));
+    const { client, bytes } = wire(reader(disk).routes);
+    await visit(client);
+    bytes.length = 0;
+
+    disk.replace(user(1, 'word-9'));
+    const rows = await visit(client);
+
+    expect(rows.join(' ')).toContain('word-9');
+    expect(rows.join(' ')).not.toContain('word-2');
+    expect(bytes.some(read => read.query['from'] === undefined)).toBe(true);
   });
 });

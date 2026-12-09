@@ -46,14 +46,14 @@ const voices = new OnDeviceVoices(
   ON_DEVICE_MODELS.map(model => {
     // The whole first download (files plus runtime), as the card's Install and Size both say it.
     const bytes = modelDownloadBytes(model);
-    const installed = model.id === 'sherpa-zipformer-en';
+    const installed = model.id === 'parakeet-tdt-110m';
     const status: ModelStoreStatus = installed
       ? { state: 'installed', version: 'fake', bytes, installedAt: '2026-10-22T00:00:00.000Z' }
       : { state: 'absent' };
     return new OnDeviceVoice({
       model,
       support: { available: true },
-      store: new FakeStore(bytes, status, model.id === 'moonshine-base-en'),
+      store: new FakeStore(bytes, status, model.id === 'google-audio-transcriber'),
       openSession: () => {
         throw new Error('no microphone in a shot');
       },
@@ -63,13 +63,13 @@ const voices = new OnDeviceVoices(
 await voices.refresh();
 
 if (view === 'downloading') {
-  const moonshine = voices.get('moonshine-base-en');
+  const moonshine = voices.get('google-audio-transcriber');
   void moonshine?.install();
 }
 
 // A phone-width window is a phone: the default engine and the short list follow it, as they do on a real phone.
 const deviceClass: DeviceClass = window.matchMedia('(max-width: 640px)').matches ? 'phone' : 'computer';
-const settings = { ...DEFAULT_STT_SETTINGS, engine: 'sherpa-zipformer-en' as const };
+const settings = { ...DEFAULT_STT_SETTINGS, engine: 'parakeet-tdt-110m' as const };
 
 const root = document.getElementById('root') as HTMLElement;
 // The first-run step column is a reading width, not the viewport: the cards wrap inside it, so a wide window is not one wide row.

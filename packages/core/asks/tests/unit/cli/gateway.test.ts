@@ -99,3 +99,81 @@ describe('RouteAgendaGateway speaks the agenda routes through the plugin client'
     expect(calls).toEqual([]);
   });
 });
+
+describe('RouteAgendaGateway is exactly-once (CORE-6b r1 B3)', () => {
+  const refusal = (code: string) => Object.assign(new Error(`the daemon said ${code}`), { status: 409, code });
+  const scripted = (post: () => unknown) => {
+    const calls: Call[] = [];
+    const said: string[] = [];
+    const client = {
+      call: async (route: string, init?: Call['init']) => {
+        calls.push({ route, ...(init === undefined ? {} : { init }) });
+        return route.startsWith('POST') ? post() : { ...board, resolved: [] };
+      },
+    } as unknown as PluginClient;
+    return {
+      calls,
+      said,
+      gateway: new RouteAgendaGateway(
+        client,
+        undefined,
+        sentence => said.push(sentence),
+        async () => undefined,
+      ),
+    };
+  };
+
+  test('a 409 in_flight waits and sends the SAME request id again', async () => {
+    let first = true;
+    const { gateway, calls } = scripted(() => {
+      if (first) {
+        first = false;
+        throw refusal('in_flight');
+      }
+      return { ...board, resolved: [] };
+    });
+    await gateway.apply(SESSION, { action: 'dismiss', id: 'A1' });
+    const ids = calls.filter(call => call.route.startsWith('POST')).map(call => call.init?.headers);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toEqual(ids[1]);
+  });
+
+  test('a 409 outcome_unknown reads the board the daemon names, says so, and sends no new id', async () => {
+    const { gateway, calls, said } = scripted(() => {
+      throw refusal('outcome_unknown');
+    });
+    const after = await gateway.apply(SESSION, { action: 'dismiss', id: 'A1' });
+    expect(after.sessionId).toBe(SESSION);
+    expect(calls.map(call => call.route)).toEqual([
+      'POST /v1/ferrets/:ferretId/agenda',
+      'GET /v1/ferrets/:ferretId/agenda',
+    ]);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('Nothing was sent twice');
+    const replies = await gateway.sendReplies(SESSION);
+    expect(replies.sessionId).toBe(SESSION);
+  });
+
+  test('a 200 "applied, answer not kept" returns the reconcile board, says nothing doubtful and sends no new id (X2)', async () => {
+    const { gateway, calls, said } = scripted(() => ({
+      replayed: true,
+      answerKept: false,
+      reconcile: 'GET /v1/ferrets/:ferretId/agenda',
+      note: 'too big to keep',
+    }));
+    const after = await gateway.apply(SESSION, { action: 'dismiss', id: 'A1' });
+    expect(after.sessionId).toBe(SESSION);
+    expect(calls.map(call => call.route)).toEqual([
+      'POST /v1/ferrets/:ferretId/agenda',
+      'GET /v1/ferrets/:ferretId/agenda',
+    ]);
+    expect(said).toEqual([]);
+  });
+
+  test('a refusal that is not a receipt answer goes on as it came', async () => {
+    const { gateway } = scripted(() => {
+      throw Object.assign(new Error('ask changed'), { status: 409, code: 'ask_changed' });
+    });
+    await expect(gateway.apply(SESSION, { action: 'dismiss', id: 'A1' })).rejects.toThrow('ask changed');
+  });
+});

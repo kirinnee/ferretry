@@ -11,7 +11,12 @@ import { StubAsksV2Store, sampleRaise } from '@ferretry/core-asks/contract/v2/te
 import { deviceStanding, ownerStanding, ferretStanding, wardenStanding } from '@ferretry/core-gate/contract/testing';
 import { ApiError, type CallStanding, type FerretId, type RouteHandler } from '@ferretry/kernel/contract';
 import { owner, testArrival } from '@ferretry/kernel/testing';
-import { AgendaOpenPageSchema, DaemonAgendaSchema, DAEMON_AGENDA_ID } from '../../../contract/index.ts';
+import {
+  AGENDA_SUMMARY_OMITS,
+  AgendaOpenPageSchema,
+  DaemonAgendaSchema,
+  DAEMON_AGENDA_ID,
+} from '../../../contract/index.ts';
 import { AgendaRollup } from '../../../daemon/lib/rollup.ts';
 import { MachineAgendaView } from '../../../daemon/lib/machine-agenda.ts';
 import { agendaRoutes, type AgendaRouteParts } from '../../../daemon/routes.ts';
@@ -352,4 +357,31 @@ test('R-0305 the stub keeps a snoozed item until unsnoozed and records the owner
   const closed = await machine.act({ action: 'dismiss', id: ref, note: 'Read.' }, sent(3));
   expect(closed.items).toEqual([]);
   expect(closed.resolved[0]).toMatchObject({ id: ref, resolvedBy: 'human', disposition: 'dismissed' });
+});
+
+test('the roll-up answers an etag, a held page is a 304, and view=summary leaves the long prose off every item', async () => {
+  const store = new StubAsksV2Store();
+  await raiseAsk(store, 'a', 'a1');
+  const open = routes(store.view('agenda'))['GET /v1/agenda/open'];
+  const read = async (query: [string, string[]][], headers: [string, string][] = []) =>
+    await open({
+      ...ownerStanding(),
+      params: new Map(),
+      request: {
+        method: 'GET',
+        path: '/v1/agenda/open',
+        query: new Map(query),
+        headers: new Map(headers),
+        arrival: testArrival(owner()),
+        text: async () => '',
+      },
+    });
+  const first = await read([]);
+  const tag = first.headers?.get('etag');
+  expect(tag).toMatch(/^"/u);
+  const held = await read([], [['if-none-match', tag as string]]);
+  expect(held.status).toBe(304);
+  const summary = AgendaOpenPageSchema.parse(JSON.parse((await read([['view', ['summary']]])).body));
+  for (const item of summary.sessions[0]?.items ?? [])
+    for (const field of AGENDA_SUMMARY_OMITS) expect(field in item).toBe(false);
 });

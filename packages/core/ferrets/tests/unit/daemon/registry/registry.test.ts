@@ -73,7 +73,7 @@ describe('ferret tokens', () => {
     expect(directory.ferretFor(first.entry.digest as BearerDigest)).toBeUndefined();
     expect(directory.ferretFor(second.entry.digest as BearerDigest)).toBe('f1' as FerretId);
     const before = directory.generation();
-    expect(directory.revoke('f1' as FerretId)).toBe(true);
+    expect(directory.revoke('f1' as FerretId, T0 as Instant)).toBe(true);
     expect(directory.generation()).toBeGreaterThan(before);
     expect(directory.ferretFor(second.entry.digest as BearerDigest)).toBeUndefined();
     expect(directory.ferretFor('zz' as BearerDigest)).toBeUndefined();

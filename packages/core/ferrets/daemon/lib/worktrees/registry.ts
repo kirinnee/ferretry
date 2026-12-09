@@ -65,6 +65,23 @@ export function parseManagedWorktreeRegistry(value: unknown): ManagedWorktreeReg
   return { worktrees: parsed.data.worktrees, intents: parsed.data.intents };
 }
 
+/**
+ * How long a removed checkout's tombstone is kept. The tombstone only changes the sentence a second removal gets
+ * ("already removed at <time>" instead of "no managed worktree"; both are `unknown_worktree`) and puts removed rows
+ * last in the list. It reserves no path: every create and adopt looks at live rows only. So 7 days is enough, and a
+ * dropped one is dropped in the removal or creation write that next touches the registry.
+ */
+const WORKTREE_TOMBSTONE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The rows minus the tombstones older than 7 days at `now`. Live rows and interrupted removals are never dropped. */
+function withoutExpiredTombstones(worktrees: readonly ManagedWorktree[], now: string): readonly ManagedWorktree[] {
+  // Canonical ISO instants order as text: no date parse per row on a registry this write walks anyway.
+  const at = Date.parse(now);
+  if (Number.isNaN(at)) return worktrees;
+  const cutoff = new Date(at - WORKTREE_TOMBSTONE_KEEP_MS).toISOString();
+  return worktrees.filter(entry => entry.removedAt === undefined || entry.removedAt >= cutoff);
+}
+
 /** The state after a creation is DECLARED — written before Git is asked to make anything. */
 export function withManagedWorktreeIntent(
   state: ManagedWorktreeRegistryState,
@@ -92,7 +109,10 @@ export function withManagedWorktree(
   entry: ManagedWorktree,
 ): ManagedWorktreeRegistryState {
   return {
-    worktrees: [...state.worktrees.filter(existing => existing.path !== entry.path), entry],
+    worktrees: [
+      ...withoutExpiredTombstones(state.worktrees, entry.createdAt).filter(existing => existing.path !== entry.path),
+      entry,
+    ],
     intents: state.intents.filter(intent => intent.path !== entry.path),
   };
 }
@@ -148,7 +168,10 @@ export function withRemovedManagedWorktree(
 ): ManagedWorktreeRegistryState {
   return {
     ...state,
-    worktrees: state.worktrees.map(entry => (entry.path === path ? { ...entry, removedAt } : entry)),
+    worktrees: withoutExpiredTombstones(
+      state.worktrees.map(entry => (entry.path === path ? { ...entry, removedAt } : entry)),
+      removedAt,
+    ),
   };
 }
 

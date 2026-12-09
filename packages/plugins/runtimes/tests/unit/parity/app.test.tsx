@@ -649,37 +649,23 @@ describe('the Model sets tab', () => {
 });
 
 describe('the machine-setup views the half builds (the first run’s steps and Export settings)', () => {
-  it('S-0024 the Start page draws two cards (never full width), only for its own step; the old steps are gone', async () => {
+  it('S-0024 the first run has ONE page, "Bring your setup over?", and it draws only for its own step', async () => {
     await at('/d/d1/onboarding/steps');
     const half = app.build?.({ manifest, client: daemon(LISTED) });
-    // r10 O8: "Bring your setup", "Name your runtimes" and "Agent controls" are no longer first-run steps.
-    expect(Object.keys(half?.panels ?? {}).filter(id => id.startsWith('onboarding-'))).toEqual(['onboarding-start']);
-    expect((manifest.onboarding ?? []).map(step => step.id)).toEqual(['start']);
-    const root = await draw<PanelProps>(
-      half?.panels['onboarding-start'],
-      { subject: 'runtimes.start' } as PanelProps,
-      r => r.querySelector('[data-choice]') !== null,
-      'the Start step drew its two cards',
-    );
-    const cards = [...root.querySelectorAll('[data-choice]')];
-    expect(cards.map(card => card.getAttribute('data-choice'))).toEqual(['fresh', 'clone']);
-    expect(cards.map(card => card.getAttribute('data-selected'))).toEqual(['true', 'false']);
-    // Nothing animates for the card chosen by default; only a card the person chooses plays it.
-    expect(root.querySelector('[data-pulse="true"]')).toBeNull();
-    await click(must(root.querySelector('[data-choice="clone"] input'), 'the copy card'));
-    expect(root.querySelector('[data-choice="clone"]')?.getAttribute('data-selected')).toBe('true');
-    expect(root.querySelector('[data-choice="fresh"]')?.getAttribute('data-selected')).toBe('false');
-    expect(root.querySelector('[data-pulse="true"]')?.getAttribute('data-choice')).toBe('clone');
+    // The start, import-choice, checklist, conversations, import-run and ready pages are one page now.
+    expect(Object.keys(half?.panels ?? {}).filter(id => id.startsWith('onboarding-'))).toEqual([
+      'onboarding-your-setup',
+    ]);
+    expect((manifest.onboarding ?? []).map(step => step.id)).toEqual(['your-setup']);
+    expect(manifest.ui?.panels?.find(panel => panel.id === 'onboarding-your-setup')?.slot).toBe('onboarding.step');
     // The step draws only for its own subject.
-    await view?.unmount();
-    view = null;
     const other = await draw<PanelProps>(
-      half?.panels['onboarding-start'],
+      half?.panels['onboarding-your-setup'],
       { subject: 'runtimes.import' } as PanelProps,
       () => true,
       'a step that is not its own draws nothing',
     );
-    expect(other.querySelector('[data-onboarding-step-body]')).toBeNull();
+    expect(other.querySelector('[data-your-setup]')).toBeNull();
   });
 
   it('S-0101 Export settings reads the files one by one, carries the valid ones and names the one it left out', async () => {
@@ -690,6 +676,10 @@ describe('the machine-setup views the half builds (the first run’s steps and E
       return 'blob:setup-export';
     };
     URL.revokeObjectURL = () => undefined;
+    // The download clicks a real <a href="blob:…">: happy-dom would navigate to about:blank and every later file in the
+    // process would read an address with no /d/<daemon> in it. The click is the browser's; this test only counts the save.
+    const realClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = () => undefined;
     try {
       await at('/d/d1/settings/runtimes/transfer');
       const half = app.build?.({
@@ -736,6 +726,7 @@ describe('the machine-setup views the half builds (the first run’s steps and E
     } finally {
       URL.createObjectURL = real.create;
       URL.revokeObjectURL = real.revoke;
+      HTMLAnchorElement.prototype.click = realClick;
     }
   });
 
