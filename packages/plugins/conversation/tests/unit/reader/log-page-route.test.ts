@@ -56,11 +56,12 @@ class StandInRedaction implements Redaction {
 const readRedactor = (redaction: Redaction): TranscriptReadRedactor => ({
   redact: async text => await redaction.read(scope => scope.text(text)),
   batch: async work =>
-    await redaction.read(scope =>
-      work({
-        text: text => scope.text(text),
-        data: value => JSON.parse(scope.text(JSON.stringify(value))) as unknown,
-      }),
+    await redaction.read(
+      async scope =>
+        await work({
+          text: async text => scope.text(text),
+          data: async value => JSON.parse(scope.text(JSON.stringify(value))) as unknown,
+        }),
     ),
 });
 
