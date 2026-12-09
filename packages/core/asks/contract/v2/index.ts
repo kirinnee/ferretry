@@ -32,7 +32,7 @@ export {
   buzzTitle,
   oneLine,
   type BuzzWords,
-} from '../buzz-words.ts';
+} from './buzz-words.ts';
 export { AGENDA_PUSH_TITLE_LENGTH, AgendaIdSchema, MAX_AGENDA_SUBJECT_LENGTH } from '../snapshot/agenda.ts';
 export { clipAtWord } from '../snapshot/agenda-task.ts';
 export { INPUT_LIST_SUBJECT, INPUT_LIST_WHY, listedItem, listedBoard } from '../snapshot/agenda-list.ts';
@@ -42,3 +42,6 @@ export {
   type AgendaItem as AskItem,
   type AgendaListSnapshot as AskListSnapshot,
 } from '../snapshot/agenda.ts';
+
+// A fact the v1 barrel owned and that outlives it (A1 deletes the barrel): the ferret-facing Warden notice sentences.
+export { FERRET_NOTICE_SENTENCES } from '../ferret-notice.ts';

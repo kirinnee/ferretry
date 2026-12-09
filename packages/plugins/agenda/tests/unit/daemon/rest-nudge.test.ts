@@ -51,10 +51,17 @@ const record = (over: Partial<RestNudgeRecord> = {}): RestNudgeRecord => ({
   ...over,
 });
 
+/** What this daemon recorded when it first saw the item resting: the rest's clock (G: a v2 row has none of its own). */
+const seen = (over: Partial<RestNudgeRecord> = {}): RestNudgeRecord =>
+  record({ nudges: 0, at: REPLIED, sendId: 'seen', ...over });
+const seenAll = (items: readonly RestItem[]): Record<string, RestNudgeRecord> =>
+  Object.fromEntries(items.map(item => [item.id, seen({ since: item.at })]));
+
 describe('when a resting item’s nudge is due', () => {
   test('is 30 minutes after it began resting, then doubles after each nudge, up to a day', () => {
     expect(AGENDA_REST_NUDGE_MS).toBe(30 * 60_000);
-    expect(restNudgeDueAt(resting('A1'), {})).toBe(Date.parse(at(30)));
+    expect(restNudgeDueAt(resting('A1'), { A1: seen() })).toBe(Date.parse(at(30)));
+    expect(restNudgeDueAt(resting('A1'), {})).toBeUndefined();
     expect(restNudgeDueAt(resting('A1'), { A1: record({ nudges: 1, at: at(30) }) })).toBe(Date.parse(at(90)));
     expect(restNudgeDueAt(resting('A1'), { A1: record({ nudges: 2, at: at(90) }) })).toBe(Date.parse(at(210)));
     expect(restNudgeDueAt(resting('A1'), { A1: record({ nudges: 6, at: at(0) }) })).toBe(
@@ -74,22 +81,19 @@ describe('when a resting item’s nudge is due', () => {
     expect(restNudgeDueAt(resting('A1'), { A1: record({ nudges: AGENDA_REST_NUDGE_LIMIT }) })).toBeUndefined();
   });
 
-  test('counts only the rest it is in: a record of an earlier rest, or none, is zero', () => {
-    const stale = { A1: record({ since: at(-600), nudges: 5 }) };
-    expect(restNudgeCount(resting('A1'), stale)).toBe(0);
-    expect(restNudgeDueAt(resting('A1'), stale)).toBe(Date.parse(at(30)));
+  test('counts only the rest it is in: no record, or an item not resting, is zero', () => {
     expect(restNudgeCount(resting('A1'), { A1: record({ nudges: 3 }) })).toBe(3);
     expect(restNudgeCount(resting('A1'), {})).toBe(0);
     expect(restNudgeCount(resting('A1', { waiting: 'owner' }), { A1: record({ nudges: 3 }) })).toBe(0);
   });
 
   test('reads the record’s own last nudge, and says nothing when no clock reads', () => {
-    expect(restNudgeDueAt(resting('A1', { at: 'not a time' }), {})).toBeUndefined();
+    expect(restNudgeDueAt(resting('A1'), { A1: seen({ since: 'not a time' }) })).toBeUndefined();
   });
 });
 
 describe('which items are due', () => {
-  test('only the ferret’s own items and the daemon’s task asks on its behalf, due by now, oldest first', () => {
+  test('only the ferret’s own raises (never the daemon’s, a notice’s), due by now, oldest first', () => {
     const daemonOther = resting('A3', { raisedBy: 'daemon', about: { kind: 'machine' } });
     const gateFollowup = resting('A6', { raisedBy: 'daemon', about: { kind: 'task', ref: 'F12' }, at: at(5) });
     const cardAgenda = resting('A7', { raisedBy: 'daemon', about: { kind: 'task', ref: 'F12' }, at: at(7) });
@@ -104,9 +108,9 @@ describe('which items are due', () => {
       resting('A4', { at: at(25) }),
     ];
 
-    const due = restNudgesDue(items, {}, Date.parse(at(45)));
+    const due = restNudgesDue(items, seenAll(items), Date.parse(at(45)));
 
-    expect(due.map(item => item.id as string)).toEqual(['A1', 'A6', 'A7', 'A2']);
+    expect(due.map(item => item.id as string)).toEqual(['A1', 'A2']);
   });
 });
 
@@ -124,13 +128,13 @@ describe('the words and the send id', () => {
   });
 
   test('the send id names the ferret, the first item, the rest it is in and which nudge it is', () => {
-    const first = restNudgeSendId(FERRET, resting('A1'), {});
+    const first = restNudgeSendId(FERRET, resting('A1'), { A1: seen() });
     expect(first).toBe(`${AGENDA_REST_NUDGE_ID_PREFIX}${FERRET}-A1.${Date.parse(REPLIED)}.1`);
     expect(restNudgeSendId(FERRET, resting('A1'), { A1: record({ nudges: 1 }) })).toBe(
       `${AGENDA_REST_NUDGE_ID_PREFIX}${FERRET}-A1.${Date.parse(REPLIED)}.2`,
     );
     const later = resting('A1', { at: at(100) });
-    expect(restNudgeSendId(FERRET, later, {})).not.toBe(first);
+    expect(restNudgeSendId(FERRET, later, { A1: seen({ since: at(100) }) })).not.toBe(first);
     expect(restNudgeSendId(FERRET, resting('A1', { waiting: 'owner' }), {})).toContain('NaN');
   });
 });
@@ -149,8 +153,13 @@ const world = (over: { enabled?: boolean; running?: boolean; failSend?: string |
     running: over.running ?? true,
     roster: undefined as readonly string[] | undefined,
     rosterFails: false,
+    truncated: false,
   };
   const rows = over.rows ?? board(resting('A1'), resting('A2'));
+  // The daemon saw every resting row at REPLIED (the clock's first reading).
+  for (const row of rows)
+    if (row.from !== undefined && row.waiting === 'ferret')
+      files.set(row.from, { ...(files.get(row.from) ?? {}), [row.id]: seen() });
   const ports: AgendaRestNudgePorts = {
     records: async ferret => files.get(ferret) ?? {},
     reserve: async (ferret, taken, live) => {
@@ -183,7 +192,7 @@ const world = (over: { enabled?: boolean; running?: boolean; failSend?: string |
       return state.roster ?? [...new Set(rows.flatMap(row => (row.from === undefined ? [] : [row.from])))];
     },
     enabled: () => state.enabled,
-    rows: async () => rows,
+    rows: async () => ({ rows, truncated: state.truncated }),
     running: async () => state.running,
     now: () => clock.value,
     send: async (ferret, sendId, message) => {
@@ -224,7 +233,7 @@ describe('the silence nudge sweep', () => {
     clock.value = at(120);
     expect(await nudger().sweep()).toBe(0);
     expect(sent).toEqual([]);
-    expect(files.size).toBe(0);
+    expect(Object.values(files.get(FERRET) ?? {}).map(each => each.nudges)).toEqual([0, 0]);
   });
 
   test('never nudges a ferret that is stopped or gone, and counts nothing for it', async () => {
@@ -232,7 +241,7 @@ describe('the silence nudge sweep', () => {
     clock.value = at(120);
     expect(await nudger().sweep()).toBe(0);
     expect(sent).toEqual([]);
-    expect(files.size).toBe(0);
+    expect(Object.values(files.get(FERRET) ?? {}).map(each => each.nudges)).toEqual([0, 0]);
   });
 
   test('a ferret that never answers is nudged at most the cap, across a restart on every sweep', async () => {
@@ -267,7 +276,7 @@ describe('the silence nudge sweep', () => {
     const { clock, files, state, nudger, failures, sent } = world({ failSend: 'send_refused' });
     clock.value = at(31);
     expect(await nudger().sweep()).toBe(0);
-    expect(files.get(FERRET)).toEqual({});
+    expect(Object.values(files.get(FERRET) ?? {}).map(each => each.nudges)).toEqual([0, 0]);
     expect(failures).toHaveLength(1);
     expect(failures[0]).toBeInstanceOf(NudgeSendFailure);
 
@@ -318,8 +327,9 @@ describe('the silence nudge sweep', () => {
 
   test('one ferret failing leaves the others nudged', async () => {
     const other = { ...resting('A9'), from: 'ms9zzzzz-12345678' };
-    const { clock, sent, ports, rows } = world();
+    const { clock, sent, ports, rows, files } = world();
     rows.push(other);
+    files.set('ms9zzzzz-12345678', { A9: seen() });
     clock.value = at(31);
     const sweeper = new AgendaRestNudger(
       {
@@ -342,18 +352,51 @@ describe('the silence nudge sweep', () => {
     expect(sent).toEqual([]);
   });
 
-  test('a new rest (the owner replied again) has its own count and its own first nudge', async () => {
+  test('a new rest (the owner replied again) starts its own clock and count when the daemon next sees it resting', async () => {
     const { clock, nudger, sent, rows, files } = world();
     clock.value = at(31);
     await nudger().sweep();
-    rows.splice(0, rows.length, ...board(resting('A1', { at: at(100) })));
+    rows.splice(0, rows.length, ...board(resting('A1', { waiting: 'owner' })));
+    clock.value = at(100);
+    await nudger().sweep();
+    expect(files.has(FERRET)).toBe(false);
+    rows.splice(0, rows.length, ...board(resting('A1')));
     clock.value = at(120);
     expect(await nudger().sweep()).toBe(0);
-    clock.value = at(131);
+    clock.value = at(149);
+    expect(await nudger().sweep()).toBe(0);
+    clock.value = at(151);
     expect(await nudger().sweep()).toBe(1);
     expect(sent).toHaveLength(2);
-    expect(sent[1]?.sendId).toBe(`${AGENDA_REST_NUDGE_ID_PREFIX}${FERRET}-A1.${Date.parse(at(100))}.1`);
-    expect(Object.keys(files.get(FERRET) ?? {})).toEqual(['A1']);
+    expect(sent[1]?.sendId).toBe(`${AGENDA_REST_NUDGE_ID_PREFIX}${FERRET}-A1.${Date.parse(at(120))}.1`);
+  });
+
+  test('M3: raised at 09:00, the owner replies at 14:00: no nudge before 14:30', async () => {
+    const { clock, nudger, sent, rows, files } = world();
+    files.clear();
+    rows.splice(0, rows.length, ...board(resting('A1', { waiting: 'owner' })));
+    clock.value = at(300);
+    await nudger().sweep();
+    rows.splice(0, rows.length, ...board(resting('A1')));
+    clock.value = at(300);
+    await nudger().sweep();
+    clock.value = at(329);
+    expect(await nudger().sweep()).toBe(0);
+    clock.value = at(331);
+    expect(await nudger().sweep()).toBe(1);
+    expect(sent).toHaveLength(1);
+  });
+
+  test('M4: a truncated read prunes nobody’s counters but a removed ferret’s', async () => {
+    const { clock, nudger, files, rows, state } = world();
+    files.set('ms9zzzzz-12345678', { A9: seen() });
+    state.roster = [FERRET, 'ms9zzzzz-12345678'];
+    state.truncated = true;
+    rows.splice(0, rows.length, ...board(resting('A1')));
+    clock.value = at(1);
+    await nudger().sweep();
+    expect(Object.keys(files.get('ms9zzzzz-12345678') ?? {})).toEqual(['A9']);
+    expect(Object.keys(files.get(FERRET) ?? {})).toEqual(['A1', 'A2']);
   });
 });
 

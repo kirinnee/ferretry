@@ -133,8 +133,16 @@ describe('buzz policy', () => {
     expect(waitingOnOwner(items).map(ask => ask.title)).toEqual(['older']);
 
     const [older] = items.filter(ask => ask.title === 'older');
-    const cardAsk = { ...(older as AskRow), id: 'A8', about: { kind: 'task', ref: 'F12' } } as AskRow;
+    const cardAsk = {
+      ...(older as AskRow),
+      id: 'A8',
+      about: { kind: 'task', ref: 'F12' },
+      raisedBy: 'daemon',
+    } as AskRow;
     expect(waitingOnOwner([...items, cardAsk]).map(ask => ask.title)).toEqual(['older']);
+    // M2: a ferret's OWN ask that names a task is the ferret's, so it still waits for the stop.
+    const agentOnTask = { ...cardAsk, id: 'A10', raisedBy: 'agent' } as AskRow;
+    expect(waitingOnOwner([...items, agentOnTask]).map(ask => ask.title)).toEqual(['older', 'older']);
 
     const urgent = { ...(older as AskRow), id: 'A9' as AgendaId, urgency: 3 } as AskRow;
     expect(waitingOnOwner([...items, urgent])[0]?.id as string).toBe('A9');

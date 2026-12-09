@@ -38,7 +38,7 @@ const raiseCard = async (store: StubAsksV2Store, ferret: string, key: string, ti
   await store
     .view(ferret)
     .raise(
-      { kind: 'task', title, why: 'a card asks', about: { kind: 'task', ref: 'F1' }, from: ferret, raisedBy: 'agent' },
+      { kind: 'task', title, why: 'a card asks', about: { kind: 'task', ref: 'F1' }, from: ferret, raisedBy: 'daemon' },
       { requestId: `raise:${key}` as never, raiseKey: `test:${key}` },
     );
 
@@ -292,6 +292,16 @@ describe('agenda mode', () => {
   });
 });
 
+test('H1: a machine notice is listed however many other open asks the machine holds (400 newer ones)', async () => {
+  const { host, store } = await world();
+  await raiseNotice(store, 1, 'Disk is full');
+  for (let n = 0; n < 400; n += 1) await raiseAsk(store, `f${String(n % 7)}`, `bulk${String(n)}`);
+  const listed = await host.request('GET', '/v1/machine/agenda', { ...as(owner()) });
+  expect(listed.json<{ items: Array<{ subject: string }> }>().items.map(item => item.subject)).toEqual([
+    'Disk is full',
+  ]);
+});
+
 describe('the daemon agenda', () => {
   test('lists open and resolved notices, reads one, and lets the owner dismiss or resolve; snooze is refused in words', async () => {
     const { host, store } = await world();
@@ -418,7 +428,15 @@ describe('the rest nudge job', () => {
   async function silent(ferrets: readonly string[] = ['f1']) {
     const conversation = fakeConversation();
     const w = await world({ conversation, clock: fixedClock(LATER) });
-    for (const ferret of ferrets) await rest(w.store, ferret);
+    const seen: Record<string, Record<string, unknown>> = {};
+    for (const ferret of ferrets) {
+      const ref = await rest(w.store, ferret);
+      // This daemon first saw the item resting an hour ago (the rest's clock; a row has none of its own).
+      seen[ferret] = {
+        [ref]: { since: '2026-12-08T12:00:00.000Z', nudges: 0, at: '2026-12-08T12:00:00.000Z', sendId: 'seen' },
+      };
+    }
+    w.host.state('agenda').files.set('rest-nudges.json', JSON.stringify({ format: 1, ferrets: seen }));
     return { ...w, conversation };
   }
   const sentTo = async (conversation: ReturnType<typeof fakeConversation>, ferret: string) =>

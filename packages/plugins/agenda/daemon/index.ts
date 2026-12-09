@@ -188,7 +188,7 @@ export default implementDaemon(manifest, {
         // Every ferret Ferrets still lists (stopped ones too: they can resume); a removed or archived one is not.
         roster: async () => (await ferrets.list()).map(ferret => ferret.id as string),
         enabled: () => config().agendaNudge,
-        rows: async () => (await readRows(asks, { in: 'machine', state: ['open'] })).rows,
+        rows: async () => await readRows(asks, { in: 'machine', state: ['open'] }),
         // Nothing is counted while Conversation is off: a count spent on a nudge that cannot be typed would be lost.
         running: async ferret => {
           if (uses.conversation.current() === undefined) return false;
@@ -269,7 +269,7 @@ export default implementDaemon(manifest, {
         },
       },
       hooks: {
-        // The composer's `!` menu (reference.catalog): the ferret's open asks. Asked only while Conversation is on.
+        // The composer's `^` menu (reference.catalog): the ferret's open asks. Asked only while Conversation is on.
         [REFERENCE_MENU_HOOK]: new AgendaReferenceMenu(asks),
         // The session archive (Ferrets): whether a ferret's own board holds an open item. Off until the owner names an
         // age; a board that cannot be read keeps that ferret live.

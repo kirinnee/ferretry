@@ -16,7 +16,7 @@ const raiseTaskAsk = async (store: StubAsksV2Store, ferret: string, key: string)
       why: 'a card asks',
       about: { kind: 'task', ref: 'F1' },
       from: ferret,
-      raisedBy: 'agent',
+      raisedBy: 'daemon',
     },
     { requestId: `raise:${key}` as never, raiseKey: `test:${key}` },
   );

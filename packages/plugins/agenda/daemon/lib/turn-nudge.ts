@@ -41,7 +41,7 @@ export interface FinishedTurn {
   readonly reply: string;
   /** How many Agenda items the turn's own tool calls raised or edited. */
   readonly raised: number;
-  /** The items the opener was an owner reply about (`[re !A5 «title»] …`), without the `!`. */
+  /** The items the opener was an owner reply about (`[re ^A5 «title»] …`), without the sigil. */
   readonly discussed: readonly string[];
   /** Of those, the ones the turn's own tool calls answered, rested, edited, closed or surfaced. */
   readonly handled: readonly string[];
@@ -68,7 +68,7 @@ const handles = (event: TranscriptEvent, id: string): boolean =>
     JSON.stringify(event.call.input),
   );
 
-/** The items an owner chat message was about: the opener the daemon words for one, `[re !A5 «title», !A7 «title»] …`. */
+/** The items an owner chat message was about: the opener the daemon words for one, `[re ^A5 «title», ^A7 «title»] …`. */
 const discussedIn = (opener: string): string[] => {
   const [first] = parseAgendaMessage(opener)?.parts ?? [];
   return first?.kind === 're' ? [...new Set(first.items.map(item => item.id))] : [];
@@ -160,7 +160,7 @@ export function attentionNudge(
 }
 
 /**
- * THE DISCUSSED-ITEM LINE (as v4): the owner replied about items (`[re !A5 …]`) and the ferret answered in chat only. A
+ * THE DISCUSSED-ITEM LINE (as v4): the owner replied about items (`[re ^A5 …]`) and the ferret answered in chat only. A
  * replied item RESTS, off the owner's list and waiting on the ferret: the words say to answer on it (back to the owner,
  * in its old place), or to close it when nothing more is expected.
  */

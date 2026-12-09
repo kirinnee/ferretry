@@ -8,6 +8,7 @@ import {
   oneLine,
 } from '@ferretry/core-asks/contract/v2';
 import { agendaStopBuzzTag } from '../../contract/index.ts';
+import { isCardAsk } from './card-ask.ts';
 
 /** The longest ferret name a stop's title carries whole; the count after it must survive a lock screen. */
 const STOPPED_NAME_LENGTH = 24;
@@ -23,9 +24,7 @@ export const stopBuzzKey = (ferret: string, stoppedAt: string): string => `stop:
 /** The asks the owner is the next to move on: open, waiting on the owner, not a notice and not a task's ask (that made its own buzz). */
 export const waitingOnOwner = (asks: readonly AskRow[]): readonly AskRow[] =>
   asks
-    .filter(
-      ask => ask.state === 'open' && ask.waiting === 'owner' && ask.type !== 'notice' && ask.about.kind !== 'task',
-    )
+    .filter(ask => ask.state === 'open' && ask.waiting === 'owner' && ask.type !== 'notice' && !isCardAsk(ask))
     .sort(
       (a, b) =>
         Number(b.urgency >= BLOCKING_URGENCY) - Number(a.urgency >= BLOCKING_URGENCY) || a.at.localeCompare(b.at),

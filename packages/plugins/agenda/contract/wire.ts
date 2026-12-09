@@ -53,6 +53,8 @@ export type AgendaOpenSession = z.infer<typeof AgendaOpenSessionSchema>;
 export const AgendaOpenPageSchema = z.strictObject({
   sessions: z.array(AgendaOpenSessionSchema),
   next: z.string().min(1).optional(),
+  /** The read behind this page hit its cap (5 pages of 200 open asks): the oldest asks of the machine are not in it. */
+  truncated: z.literal(true).optional(),
 });
 export type AgendaOpenPage = z.infer<typeof AgendaOpenPageSchema>;
 
@@ -68,7 +70,8 @@ export const AgendaClearAgentsResultSchema = z.strictObject({
 export type AgendaClearAgentsResult = z.infer<typeof AgendaClearAgentsResultSchema>;
 
 // ─── the daemon agenda ───────────────────────────────────────────────────────────────────────────────────────────
-export const DaemonAgendaSchema = AskListSnapshotSchema;
+/** The machine's own asks; `truncated` when a read hit its cap, so the list says "there is more" instead of dropping asks silently. */
+export const DaemonAgendaSchema = AskListSnapshotSchema.extend({ truncated: z.literal(true).optional() });
 export type DaemonAgenda = z.infer<typeof DaemonAgendaSchema>;
 /** What an owner verb on the daemon agenda answers: the board, and `replayed` when it was already applied for that request id. */
 export const DaemonAgendaAnswerSchema = z.intersection(
@@ -190,13 +193,13 @@ export type NudgesFile = z.infer<typeof NudgesFileSchema>;
 // ─── the rest nudge's counters ──────────────────────────────────────────────────────────────────────────────────
 /**
  * `state/agenda/rest-nudges.json`: for each ferret, each item resting on it that has been nudged: the rest it was nudged
- * in (`since`, when the item began resting), how many nudges that rest has had, when the last went, and its send id. A
+ * in (`since`, when this daemon first saw the item resting; 0 nudges = seen, not yet nudged), how many nudges that rest has had, when the last went, and its send id. A
  * count is written BEFORE its send, so a restart never nudges an item more often than its cap allows.
  */
 export const AGENDA_REST_NUDGES_FORMAT = 1;
 export const RestNudgeRecordSchema = z.strictObject({
   since: InstantSchema,
-  nudges: z.number().int().positive(),
+  nudges: z.number().int().nonnegative(),
   at: InstantSchema,
   sendId: z.string().min(1),
 });

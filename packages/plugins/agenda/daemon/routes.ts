@@ -49,13 +49,14 @@ import type { AgendaAgentClearer } from './lib/clear-agents.ts';
 import { AgendaModeError, type AgendaModeService } from './lib/agenda-mode.ts';
 import { MachineAgendaError, type MachineAgendaView } from './lib/machine-agenda.ts';
 import type { AgendaRollup } from './lib/rollup.ts';
+import { isCardAsk } from './lib/card-ask.ts';
 import { markSeen, type SeenStore, tagsToClear } from './lib/seen.ts';
 
 const OWNER_ONLY = 'only the owner answers the machine agenda';
 
 /** Whether an ask made a buzz of its own: a task's ask, or a notice that is urgent (G: v2 has no `blocking` flag; urgency 2+ is its stand-in). */
-const askBuzzes = (ask: Pick<AskFull, 'about' | 'type' | 'urgency'>): boolean =>
-  ask.about.kind === 'task' || (ask.type === 'notice' && ask.urgency >= 2);
+const askBuzzes = (ask: Pick<AskFull, 'about' | 'raisedBy' | 'type' | 'urgency'>): boolean =>
+  isCardAsk(ask) || (ask.type === 'notice' && ask.urgency >= 2);
 
 /** What the routes are built from. */
 export interface AgendaRouteParts {
@@ -170,7 +171,10 @@ export function agendaRoutes(parts: AgendaRouteParts) {
     'POST /v1/agenda/clear-agents': (async call => {
       ownerOnly(call, 'only the owner can clear the agent ferrets’ agenda items');
       const request = await parseBody(call.request, AgendaClearAgentsRequestSchema);
-      const result = request.dryRun === true ? await parts.clearer.preview() : await parts.clearer.clear();
+      const result =
+        request.dryRun === true
+          ? await parts.clearer.preview()
+          : await parts.clearer.clear(requestPrincipal(call.credential));
       return jsonResponse(AgendaClearAgentsResultSchema.parse(result));
     }) satisfies RouteHandler,
 

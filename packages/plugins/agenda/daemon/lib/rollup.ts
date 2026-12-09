@@ -26,7 +26,9 @@ export class AgendaRollup {
     const limit = query.limit ?? AGENDA_OPEN_DEFAULT_LIMIT;
     const after = query.after;
     const byFerret = new Map<string, AskRow[]>();
-    for (const row of (await readRows(this.asks, { state: ['open'], in: 'machine', sort: '-at' })).rows) {
+    const read = await readRows(this.asks, { state: ['open'], in: 'machine', sort: '-at' });
+    const cut = read.truncated ? ({ truncated: true } as const) : {};
+    for (const row of read.rows) {
       if (row.from === undefined) continue;
       byFerret.set(row.from, [...(byFerret.get(row.from) ?? []), row]);
     }
@@ -35,13 +37,13 @@ export class AgendaRollup {
     let carried = 0;
     let last: string | undefined;
     for (const id of ids) {
-      if (carried >= limit) return { sessions, next: last as string };
+      if (carried >= limit) return { sessions, next: last as string, ...cut };
       last = id;
       const rows = (byFerret.get(id) ?? []).slice(0, MAX_PER_FERRET);
       if (rows.length === 0) continue;
       sessions.push({ sessionId: id, items: rows.map(row => wireItem(row)) as AgendaOpenSession['items'] });
       carried += rows.length;
     }
-    return { sessions };
+    return { sessions, ...cut };
   }
 }
