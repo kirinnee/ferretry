@@ -122,13 +122,6 @@ export class LoopsStore {
     return rows[0] === undefined ? undefined : asRecord(rows[0]);
   }
 
-  async countCreatedBy(creator: string): Promise<number> {
-    const rows = unwrap(
-      await this.db.read<{ n: number }>('SELECT count(*) AS n FROM loops WHERE creator = ? LIMIT 1', [creator]),
-    );
-    return rows[0]?.n ?? 0;
-  }
-
   /** Whether `ferret` is the live ferret of a run of this loop: such a ferret may pause or stop ITS loop. */
   async isLiveRunFerret(loop: LoopId, ferret: string): Promise<boolean> {
     const rows = unwrap(

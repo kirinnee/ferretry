@@ -270,3 +270,30 @@ describe('the LoopsApi', () => {
     expect(last.nextCursor).toBeNull();
   });
 });
+
+describe('two things at once', () => {
+  test('a report that loses the race to another report is refused as reported already', async () => {
+    const store = {
+      run: async () => ({ ferret: 'fy-run', state: 'running', outcome: null }),
+      report: async () => false,
+    } as unknown as LoopsStore;
+    const api = createLoopsApi(
+      { list: async () => ({ rows: [], nextCursor: null }), show: async () => undefined },
+      store,
+      () => NOW,
+    );
+    const answer = await api.report('fy-run' as never, 'L1:r1' as never, 'done', 'ok');
+    expect(answer.ok).toBe(false);
+    expect(answer.ok ? '' : answer.error.message).toBe('L1:r1 was reported already');
+  });
+
+  test('the sweep over loops whose file is gone goes on past the first 200 rows', async () => {
+    const w = world();
+    for (let n = 1; n <= 201; n += 1)
+      w.db.exec("INSERT INTO loops (slug, project, state, creator) VALUES (?, 'unfiled', 'on', 'owner')", [
+        `gone-${String(n)}`,
+      ]);
+    await w.reconciler.all();
+    expect(w.db.rows<{ n: number }>("SELECT count(*) AS n FROM loops WHERE state = 'on'")[0]?.n).toBe(0);
+  });
+});
