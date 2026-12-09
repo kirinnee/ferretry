@@ -3,7 +3,7 @@
  * and rollout files this test writes. Nothing here is a real harness home or a real sign-in document.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { renameSync, writeFileSync } from 'node:fs';
+import { renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -139,6 +139,18 @@ describe('Codex rollouts on a real folder', () => {
     expect(entries[0]?.text).toContain('over 16 MiB');
     expect(await w.rollouts.transcript.read('f1' as FerretId, entries[0]?.id)).toEqual([]);
     expect(await w.rollouts.usage.turns('f1' as FerretId)).toEqual([]);
+  });
+
+  test('a rollout that vanishes between its proof and its read reads as nothing, never as another file', async () => {
+    const w = await world();
+    await w.rollouts.launched(w.specOf('f1'));
+    const target = join(w.agent('f1'), 'sessions', 'rollout-a.jsonl');
+    await writeFile(target, `${header('native-a', w.agent('f1'))}${said('OWN')}`);
+    // The proof is complete (it reads the clock last); the file goes before the whole text is read.
+    w.time.onNow = () => unlinkSync(target);
+
+    expect(await w.rollouts.transcript.read('f1' as FerretId)).toEqual([]);
+    expect(w.time.onNow).toBeUndefined();
   });
 
   test('a tail skips a line that is not a record and keeps the record before it', async () => {

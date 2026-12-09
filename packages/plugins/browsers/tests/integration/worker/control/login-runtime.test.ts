@@ -631,6 +631,45 @@ describe('NodeBrowserLoginRuntime', () => {
     should(display.closed).equal(1);
   });
 
+  it("should give another identity its own screen, taken once and released with that identity's window", async () => {
+    // Arrange
+    const root = await workspace();
+    const shared = fakeDisplay();
+    const own: Array<ReturnType<typeof fakeDisplay>> = [];
+    const subject = new NodeBrowserLoginRuntime({
+      listenerProver: unprovenListenerProver(),
+      processes: PROCESSES,
+      display: shared,
+      identityDisplay: () => {
+        const screen = fakeDisplay();
+        own.push(screen);
+        return screen;
+      },
+      secretsDirectory: root,
+    });
+
+    // Act
+    await subject.display('work');
+    await subject.display('work');
+    await subject.display('play');
+    const machines = await subject.display();
+    await subject.releaseDisplay('work');
+    await subject.releaseDisplay('never-opened');
+
+    // Assert: one screen per identity, never the shared one; releasing closes only that identity's own.
+    should(own).have.length(2);
+    should(machines).equal(':9');
+    should(own.map(screen => screen.closed)).deepEqual([1, 0]);
+    should(shared.closed).equal(0);
+
+    // A later close takes the rest, and a failing screen cannot keep the shared one open.
+    own[1]!.close = async () => {
+      throw new Error('already gone');
+    };
+    await subject.close();
+    should(shared.closed).equal(1);
+  });
+
   it("should prefer the operator's Chrome and otherwise this platform's candidates", async () => {
     // Arrange
     const root = await workspace();

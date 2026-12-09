@@ -12,6 +12,7 @@ import type {
   FindPage,
   FindQuery,
   FindableDecl,
+  KernelPorts,
   Pacer,
   PacerGrant,
   PluginInventory,
@@ -104,6 +105,12 @@ declare const archivable: Archivable;
 export const due = archivable.due('archive', undefined as never, 10);
 // @ts-expect-error retention knows archive and delete only
 export const badAction = archivable.due('purge', undefined as never, 10);
+
+declare const ports: KernelPorts;
+export const offered: () => void = ports.retention.offer(archivable);
+export const offeredKinds: readonly string[] = ports.retention.kinds();
+// @ts-expect-error an offer is an Archivable, not a bare kind
+export const badOffer = ports.retention.offer('ferret');
 
 // ─── Idempotency, json state cap, spawn / roots / workers options ───────────────────────────────────────────────────
 export const idem: Pick<RouteDescriptor, 'idempotent' | 'naturallyIdempotent'> = {
