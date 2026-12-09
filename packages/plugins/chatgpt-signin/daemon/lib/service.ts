@@ -24,7 +24,17 @@ import { buildAuthorizeUrl, redirectPort, redirectUri } from './authorize-url.ts
 import { readCallback } from './callback.ts';
 import { type Jwk, verifyIdToken } from './id-token.ts';
 import { freshValue, makePkce } from './pkce.ts';
-import type { AccessSecrets, AccountStore, AuditSink, Clock, Crypto, Http, Say, SealedTokens } from './ports.ts';
+import type {
+  AccessSecrets,
+  AccountStore,
+  AuditBy,
+  AuditSink,
+  Clock,
+  Crypto,
+  Http,
+  Say,
+  SealedTokens,
+} from './ports.ts';
 import { Unreachable } from './ports.ts';
 import { errorCode, parseTokenResponse } from './tokens.ts';
 
@@ -258,7 +268,7 @@ export class ChatgptSignIn {
   }
 
   /** The person pasted the address their browser failed to load. */
-  async paste(flowId: string, address: string): Promise<SignInState | undefined> {
+  async paste(flowId: string, address: string, by?: AuditBy): Promise<SignInState | undefined> {
     this.prune();
     const flow = this.flows.get(flowId);
     if (flow === undefined) return undefined;
@@ -277,12 +287,12 @@ export class ChatgptSignIn {
     flow.phase = 'exchanging';
     flow.sentence = 'Finishing the sign-in…';
     try {
-      return await this.exchange(flow, outcome.code, outcome.clientId);
+      return await this.exchange(flow, outcome.code, outcome.clientId, by);
     } catch (error) {
       this.deps.say.warn('chatgpt sign-in exchange failed', {
         reason: error instanceof Unreachable ? error.reason : 'internal',
       });
-      await this.audit(AUDIT.signIn, 'failed', flow.login, { reason: 'exception' });
+      await this.audit(AUDIT.signIn, 'failed', flow.login, { reason: 'exception' }, by);
       return this.fail(
         flow,
         'The sign-in could not be finished (OpenAI could not be reached, or something went wrong here). Nothing was saved; start again.',
@@ -290,7 +300,7 @@ export class ChatgptSignIn {
     }
   }
 
-  private async exchange(flow: Flow, code: string, clientId: string): Promise<SignInState> {
+  private async exchange(flow: Flow, code: string, clientId: string, by?: AuditBy): Promise<SignInState> {
     const sent = form({
       grant_type: 'authorization_code',
       client_id: clientId,
@@ -302,10 +312,16 @@ export class ChatgptSignIn {
     const response = await this.deps.http.request({ method: 'POST', url: TOKEN_URL, ...sent });
     if (response.status !== 200) {
       const why = errorCode(response.text);
-      await this.audit(AUDIT.signIn, 'failed', flow.login, {
-        status: response.status,
-        ...(why === undefined ? {} : { code: why }),
-      });
+      await this.audit(
+        AUDIT.signIn,
+        'failed',
+        flow.login,
+        {
+          status: response.status,
+          ...(why === undefined ? {} : { code: why }),
+        },
+        by,
+      );
       return this.fail(
         flow,
         why === 'invalid_grant'
@@ -326,13 +342,13 @@ export class ChatgptSignIn {
       );
     const verified = await verifyIdToken(tokens.idToken, { keys, clientId, nonce: flow.nonce, nowMs: this.now() });
     if (!verified.ok) {
-      await this.audit(AUDIT.signIn, 'failed', flow.login, { reason: 'id-token' });
+      await this.audit(AUDIT.signIn, 'failed', flow.login, { reason: 'id-token' }, by);
       return this.fail(flow, verified.sentence);
     }
     const prior = (await this.deps.accounts.read()).logins[flow.login];
     // A returning account must be the same account; never replace a registration with another identity's tokens.
     if (prior !== undefined && prior.subject !== verified.claims.sub) {
-      await this.audit(AUDIT.signIn, 'refused', flow.login, { reason: 'different-account' });
+      await this.audit(AUDIT.signIn, 'refused', flow.login, { reason: 'different-account' }, by);
       return this.fail(
         flow,
         'You signed in as a different ChatGPT account than this login’s. Nothing was changed; add the other account as its own login.',
@@ -363,10 +379,16 @@ export class ChatgptSignIn {
     flow.sentence = tokens.planUsage
       ? 'Signed in with ChatGPT. Your ChatGPT plan will be used.'
       : 'Signed in, but ChatGPT plan usage was not approved, so nothing can be spent. Sign in again and approve plan usage, or use an API key login.';
-    await this.audit(AUDIT.signIn, 'succeeded', flow.login, {
-      planUsage: tokens.planUsage,
-      returning: prior !== undefined,
-    });
+    await this.audit(
+      AUDIT.signIn,
+      'succeeded',
+      flow.login,
+      {
+        planUsage: tokens.planUsage,
+        returning: prior !== undefined,
+      },
+      by,
+    );
     return this.flow(flow.id) as SignInState;
   }
 
@@ -594,7 +616,10 @@ export class ChatgptSignIn {
   // ── sign-out ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /** Revokes the renewable session (retrying a network failure or 5xx), then clears every token locally. */
-  async signOut(login: string): Promise<{ readonly revoked: boolean; readonly sentence: string } | undefined> {
+  async signOut(
+    login: string,
+    by?: AuditBy,
+  ): Promise<{ readonly revoked: boolean; readonly sentence: string } | undefined> {
     const record = (await this.deps.accounts.read()).logins[login];
     if (record === undefined) return undefined;
     const refreshToken = this.unsaved.get(login)?.refresh ?? (await this.deps.sealed.get(refreshSealName(login)));
@@ -621,7 +646,7 @@ export class ChatgptSignIn {
       ? 'Signed out. OpenAI confirmed the sign-in was ended.'
       : `Signed out here, but OpenAI did not confirm the sign-in was ended. To be sure, disconnect Ferretry in ChatGPT settings (${USAGE_URL}).`;
     await this.signedOutBy(login, sentence);
-    await this.audit(AUDIT.signOut, 'succeeded', login, { revoked });
+    await this.audit(AUDIT.signOut, 'succeeded', login, { revoked }, by);
     return { revoked, sentence };
   }
 
@@ -652,9 +677,16 @@ export class ChatgptSignIn {
     outcome: 'succeeded' | 'refused' | 'failed',
     login: string,
     detail: Readonly<Record<string, string | number | boolean>>,
+    by?: AuditBy,
   ): Promise<void> {
     try {
-      await this.deps.audit.record({ event, outcome, subject: login, detail: { plugin: CHATGPT_SIGNIN, ...detail } });
+      await this.deps.audit.record({
+        event,
+        outcome,
+        subject: login,
+        detail: { plugin: CHATGPT_SIGNIN, ...detail },
+        ...(by === undefined ? {} : { actor: by }),
+      });
     } catch {
       // An audit that cannot be written never blocks a sign-in or a refresh.
     }

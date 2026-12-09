@@ -2,6 +2,7 @@ import { auditKind } from '@ferretry/core-gate/contract';
 import { milliseconds } from '@ferretry/std';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
+import { ACCESS_TOKEN_VARIABLE } from '../contract/index.ts';
 import { chatgptKind } from './kind.ts';
 import { webCrypto } from './adapters/crypto.ts';
 import { FetchHttp } from './adapters/http.ts';
@@ -28,8 +29,11 @@ export default implementDaemon(manifest, {
     const held = new Set<string>();
     const reload = async (): Promise<void> => {
       const file = await accounts.read();
+      const next = new Set<string>();
+      for (const login of Object.keys(file.logins))
+        if ((await ctx.uses.logins.current()?.get(login as never)) === undefined) next.add(login);
       held.clear();
-      for (const login of Object.keys(file.logins)) held.add(login);
+      for (const login of next) held.add(login);
     };
     const service = new ChatgptSignIn({
       http: new FetchHttp(kernel.fetch),
@@ -42,7 +46,7 @@ export default implementDaemon(manifest, {
         record: async entry =>
           await gate.audit({
             event: auditKind(entry.event),
-            actor: { kind: 'host' },
+            actor: entry.actor ?? { kind: 'host' },
             outcome: entry.outcome,
             subject: entry.subject,
             ...(entry.detail === undefined ? {} : { detail: entry.detail }),
@@ -54,12 +58,18 @@ export default implementDaemon(manifest, {
       },
       sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     });
+    // A login is of kind chatgpt only while no OTHER kind of login holds the name (Logins' own files: keys, proxies, harness sign-ins).
+    const isChatgptLogin = async (login: string): Promise<boolean> =>
+      (await service.holds(login)) && (await ctx.uses.logins.current()?.get(login as never)) === undefined;
+    const kind = chatgptKind({ service, held: () => held });
     const tokens = new FerretChatgptTokens({
-      runtimeOf: async ferret => (await ferrets.get(ferret as never))?.runtime,
-      chatgptLoginOf: async runtime => {
-        const summary = await ctx.uses.runtimes.current()?.get(runtime as never);
-        return summary !== undefined && (await service.holds(summary.login)) ? summary.login : undefined;
+      ferretOf: async ferret => {
+        const record = await ferrets.get(ferret as never);
+        return record === undefined ? undefined : { harness: record.harness, runtime: record.runtime };
       },
+      loginOf: async runtime => (await ctx.uses.runtimes.current()?.get(runtime as never))?.login,
+      isChatgptLogin,
+      binds: async (login, harness) => (await kind.env(login, harness as never))[ACCESS_TOKEN_VARIABLE] !== undefined,
       renewed: login => service.renewed(login),
       now: () => kernel.clock.nowMs(),
     });
@@ -75,10 +85,10 @@ export default implementDaemon(manifest, {
       routes: chatgptRoutes({
         service,
         tokens,
-        known: async login => held.has(login) || (await ctx.uses.logins.current()?.get(login as never)) !== undefined,
+        known: async login => (await ctx.uses.logins.current()?.get(login as never)) === undefined,
         changed: () => void reload(),
       }),
-      hooks: { 'logins:chatgpt': chatgptKind({ service, held: () => held }) },
+      hooks: { 'logins:chatgpt': kind },
       beforeListen: async () => await reload(),
     };
   },

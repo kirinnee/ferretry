@@ -19,11 +19,28 @@ import {
 } from '../contract/index.ts';
 import { parseBody } from './lib/body.ts';
 import { type FerretChatgptTokens, RenewRefusal } from './lib/ferret-token.ts';
+import type { AuditBy } from './lib/ports.ts';
 import type { ChatgptSignIn } from './lib/service.ts';
 
 /** The ferret the credential on this call belongs to. ONLY a ferret's own session credential counts. */
 const credentialFerret = (call: CallContext & { readonly credential?: AuthenticatedCredential }): string | undefined =>
   call.credential?.tokenClass === 'ferret' ? call.credential.ferret : undefined;
+
+/** Who the audit log names for this caller, from the credential admission derived (the same mapping Gate's own records use). */
+export const auditByOf = (call: { readonly credential?: AuthenticatedCredential }): AuditBy => {
+  const credential = call.credential;
+  if (credential === undefined) return { kind: 'anonymous' };
+  switch (credential.tokenClass) {
+    case 'device':
+      return { kind: 'device', deviceId: credential.principal.holder };
+    case 'warden':
+      return { kind: 'warden' };
+    case 'connector':
+      return { kind: 'connector' };
+    default:
+      return { kind: 'host' };
+  }
+};
 
 const param = (call: CallContext, name: string): string => {
   const value = decodeParameter(call.params.get(name) ?? '');
@@ -41,7 +58,7 @@ const loginParam = (call: CallContext): string => {
 export interface ChatgptRouteDeps {
   readonly service: ChatgptSignIn;
   readonly tokens: Pick<FerretChatgptTokens, 'token'>;
-  /** A login this machine holds as a `chatgpt` sign-in, or may start one as: Logins decides which names exist. */
+  /** A login that is a `chatgpt` login here, or may become one: a name no OTHER kind of login holds. Never an API-key, proxy or harness login. */
   readonly known: (login: string) => Promise<boolean>;
   readonly changed: (login: string) => void;
 }
@@ -53,9 +70,9 @@ export function chatgptRoutes(deps: ChatgptRouteDeps) {
       const request = await parseBody(call.request, SignInStartSchema);
       if (!(await deps.known(request.login)))
         throw new ApiError(
-          404,
-          'There is no login by that name on this machine; add it in Logins first.',
-          'unknown_login',
+          409,
+          'That name belongs to another kind of login (a key, a proxy or a different sign-in); use a new name for the ChatGPT login.',
+          'not_a_chatgpt_login',
         );
       try {
         return jsonResponse(await service.start(request.login));
@@ -72,7 +89,7 @@ export function chatgptRoutes(deps: ChatgptRouteDeps) {
     },
     'POST /v1/chatgpt-signin/sign-in/:flowId': async (call: Call) => {
       const request = await parseBody(call.request, SignInPasteSchema);
-      const state = await service.paste(param(call, 'flowId'), request.address);
+      const state = await service.paste(param(call, 'flowId'), request.address, auditByOf(call));
       if (state === undefined)
         throw new ApiError(404, 'There is no such sign-in (it may have expired).', 'unknown_flow');
       if (state.state === 'done') deps.changed(state.login);
@@ -85,7 +102,7 @@ export function chatgptRoutes(deps: ChatgptRouteDeps) {
     'GET /v1/chatgpt-signin/logins/:login': async (call: Call) => jsonResponse(await service.status(loginParam(call))),
     'POST /v1/chatgpt-signin/logins/:login/sign-out': async (call: Call) => {
       const login = loginParam(call);
-      const out = await service.signOut(login);
+      const out = await service.signOut(login, auditByOf(call));
       if (out === undefined) throw new ApiError(404, 'That login has no ChatGPT sign-in.', 'unknown_login');
       deps.changed(login);
       return jsonResponse({ login, ...out });

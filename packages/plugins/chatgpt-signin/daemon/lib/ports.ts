@@ -62,8 +62,15 @@ export interface AccessSecrets {
 }
 
 /** Names and outcomes only, to the security log. */
+/** Who the log says acted: the CALLER of the route (a device is named), never always "this computer". */
+export interface AuditBy {
+  readonly kind: 'host' | 'device' | 'warden' | 'anonymous' | 'connector';
+  readonly deviceId?: string;
+}
+
 export interface AuditSink {
   record(entry: {
+    readonly actor?: AuditBy;
     readonly event: string;
     readonly outcome: 'succeeded' | 'refused' | 'failed';
     readonly subject: string;

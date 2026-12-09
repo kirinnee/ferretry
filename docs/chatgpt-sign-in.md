@@ -17,7 +17,7 @@ Owner decision 2026-12-08 (via lizzette): give Ferretry an open-source licence f
 
 ## OpenAI conditions, word for word
 
-Every quotation is verbatim from the page named. "Met" says how Ferretry meets it; "GAP" would say what is not yet true (none is open).
+Every quotation is verbatim from the page named. "Met" says how Ferretry meets it; "GAP" says what is not yet true. Two rows are **deviations**, chosen on purpose: rows 12 and 13 (no listener; the person pastes back the failed address, see _The redirect_). Two rows are open **GAPs**: rows 39 and 40 (the approved OpenAI button asset, and the welcome modal, composer label and limit panel, are drawn by the Logins panel and the chat). Every other row is met.
 
 ### Who may use it
 
@@ -148,6 +148,11 @@ success: **(1)** the replacement refresh token is sealed, **(2)** the new access
 record's expiry and scopes are written. A crash between (1) and (2) leaves a valid refresh token and an expired access token,
 which the next refresh fixes; a crash can never leave the old refresh token as the only one when the server already rotated it.
 
+**The one crash window.** If the daemon dies after OpenAI has rotated the refresh token but before step (1) has sealed the
+replacement, the sealed refresh token is already spent and the new one was only in memory: the login is signed out and the
+person signs in again. Nothing is leaked and nothing is half-written; it costs one sign-in. (The window is the length of one
+sealed write, after the answer arrives.)
+
 ## A running ferret outlives its access token (the second documented exception)
 
 An access token lives one hour; a ferret can live much longer, and its `OPENAI_API_KEY` was resolved once, at launch. So
@@ -156,8 +161,7 @@ spending, exactly like the MCP route in [secrets.md](secrets.md#the-one-exceptio
 
 - **Self only**: the caller's credential must be that ferret's own session credential; the admin token, a device, the warden
   and other ferrets get 403.
-- **Only what its own launch holds**: the variable must be `OPENAI_API_KEY` and the ferret's launch must have bound it to a
-  `chatgpt` login now; otherwise 404.
+- **Only what its own launch would bind now** (the MCP route's shape): the variable must be `OPENAI_API_KEY`, and ALL of these must hold, otherwise 404: (1) the ferret's harness is `ferretry-free` or `ferretry-strict` (a Codex or Claude Code ferret never gets a token, whatever its runtime spends); (2) the ferret's runtime login is of Logins kind `chatgpt` (a registration here and no other kind of login by that name; an API-key login is never one); (3) `env(login, harness)` of that kind would bind `OPENAI_API_KEY` now (signed in, plan usage on). A sign-in can only be started for a name no other kind of login holds, so an API-key login cannot be turned into a ChatGPT one.
 - **One Vault operation**: the Vault's `MintedValueReader`, for a secret this plugin minted. The kernel's allowlist for
   `permissions.revealMinted` is `mcp` and `chatgpt-signin`, and no other plugin.
 - **`noStore`, audited by name** (`secrets.used`, the ferret and the variable name, never the token), rate-limited per ferret.
@@ -171,7 +175,8 @@ OpenAI's own Codex app-server page prescribes the same boundary ("restart app-se
 - **"Open-source" is OpenAI’s word and undefined** (condition 2): AGPL-3.0-only is OSI-approved, which is the usual meaning, but OpenAI has not said which licences it accepts. AGPL’s network clause matters only to someone who runs a modified Ferretry as a service for others, which is the "paid or remotely hosted" case that needs OpenAI’s interest form anyway.
 - **"Remotely hosted"**: a daemon on a rented VM driven from a phone is "a remote VM" in OpenAI's words, not "a laptop"; the
   Self-hosted VMs page covers it for the person's own VM. A Ferretry-operated or shared service would be "paid or remotely
-  hosted" and would need the interest form. Ferretry (the project) never holds a token.
+  hosted" and would need the interest form. Ferretry (the project) never holds a token. A **hosted PWA with the relay is not a "remotely hosted app"**: the PWA is only a window onto the person's own machine. The tokens, the sign-in and the inference all stay on that machine, the relay carries sealed (end-to-end encrypted) bytes it cannot read, and no Ferretry-run server ever sees a token, a request or an answer.
+- **The browser keeps `id_token_hint` in its history** (residual; row 17): the re-authorization link carries the retained ID token to OpenAI's authorize endpoint, so the browser of the device that opens it keeps that address in its history. Ferretry writes it nowhere, but it cannot clear a browser's history; sign-out removes the retained ID token so later links carry none.
 - **OpenAI button asset and welcome modal** are drawn by the Logins panel (PR H).
 - **Preview limitations**: OpenAI calls this flow a preview; fields and codes can change. Re-read the pages above before each release.
 - **Usage view**: OpenAI publishes no usage-read endpoint for this flow, so the quota view shows only the limit state it learned

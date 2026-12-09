@@ -74,7 +74,7 @@ export default definePlugin({
       }),
       route('GET /v1/chatgpt-signin/logins/:login', {
         minimum: 'operator',
-        caller: 'any',
+        caller: 'person',
         capability: cap('fleet', 'use'),
         noStore: true,
         audit: { skip: 'a read' },

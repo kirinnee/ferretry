@@ -3,7 +3,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import { ACCESS_TOKEN_VARIABLE, accessSecretReference } from '../../contract/index.ts';
 import { chatgptKind } from '../../daemon/kind.ts';
 import { FerretChatgptTokens, RenewRefusal } from '../../daemon/lib/ferret-token.ts';
-import { chatgptRoutes } from '../../daemon/routes.ts';
+import { auditByOf, chatgptRoutes } from '../../daemon/routes.ts';
 import { CANARY, CLIENT, callbackAddress, jsonReply, makeWorld, tokenBody } from '../support/world.ts';
 import { TOKEN_URL } from '../../contract/index.ts';
 
@@ -54,18 +54,34 @@ describe('the renewal route', () => {
       credential,
     }) as never;
 
-  async function routes() {
+  /** ferret f1 on runtime rt (login main, a ChatGPT login); f2 a Codex ferret and f3 a Claude Code ferret on that same runtime. */
+  async function routes(options: { readonly otherKind?: boolean } = {}) {
     const world = await signedInWorld();
+    const harnesses: Record<string, string> = {
+      f1: 'ferretry-free',
+      f2: 'codex',
+      f3: 'claude-code',
+      f4: 'ferretry-strict',
+    };
+    const kind = chatgptKind({ service: world.service, held: () => new Set(['main']) });
     const tokens = new FerretChatgptTokens({
-      runtimeOf: async ferret => (ferret === 'f1' ? 'rt' : undefined),
-      chatgptLoginOf: async runtime => (runtime === 'rt' ? 'main' : undefined),
+      ferretOf: async ferret =>
+        harnesses[ferret] === undefined ? undefined : { harness: harnesses[ferret], runtime: 'rt' },
+      loginOf: async runtime => (runtime === 'rt' ? 'main' : undefined),
+      isChatgptLogin: async login => options.otherKind !== true && (await world.service.holds(login)),
+      binds: async (login, harness) => (await kind.env(login, harness as never))[ACCESS_TOKEN_VARIABLE] !== undefined,
       renewed: login => world.service.renewed(login),
       now: () => world.clock.nowMs(),
     });
     return {
       world,
       tokens,
-      handlers: chatgptRoutes({ service: world.service, tokens, known: async () => true, changed: () => undefined }),
+      handlers: chatgptRoutes({
+        service: world.service,
+        tokens,
+        known: async login => login !== 'key',
+        changed: () => undefined,
+      }),
     };
   }
   const post = 'POST /v1/ferrets/:ferretId/chatgpt/token';
@@ -102,6 +118,43 @@ describe('the renewal route', () => {
     const lapsed = await handler(call({ tokenClass: 'ferret', ferret: 'f1' }, 'f1')).catch((e: unknown) => e);
     expect((lapsed as ApiError).status).toBe(409);
     expect(JSON.stringify((lapsed as ApiError).message)).not.toContain(CANARY.access);
+  });
+
+  test('a Codex or Claude Code ferret on a ChatGPT runtime gets 404; so does a login that is of another kind', async () => {
+    const { handlers } = await routes();
+    const handler = handlers[post] as (c: never) => Promise<{ status: number; body: string }>;
+    for (const ferret of ['f2', 'f3']) {
+      const refused = await handler(call({ tokenClass: 'ferret', ferret }, ferret)).catch((e: unknown) => e);
+      expect((refused as ApiError).status).toBe(404);
+    }
+    expect((await handler(call({ tokenClass: 'ferret', ferret: 'f4' }, 'f4'))).status).toBe(200);
+    const other = await routes({ otherKind: true });
+    const apiKey = await (other.handlers[post] as (c: never) => Promise<unknown>)(
+      call({ tokenClass: 'ferret', ferret: 'f1' }, 'f1'),
+    ).catch((e: unknown) => e);
+    expect((apiKey as ApiError).status).toBe(404);
+  });
+
+  test('an API-key login cannot be signed in with ChatGPT; a new or ChatGPT name can', async () => {
+    const { handlers } = await routes();
+    const start = handlers['POST /v1/chatgpt-signin/sign-in'] as (c: never) => Promise<{ status: number }>;
+    const body = (login: string) =>
+      ({ params: new Map(), request: { text: async () => JSON.stringify({ login }) } }) as never;
+    const refused = await start(body('key')).catch((e: unknown) => e);
+    expect((refused as ApiError).status).toBe(409);
+    expect((refused as ApiError).code).toBe('not_a_chatgpt_login');
+    expect((await start(body('main'))).status).toBe(200);
+  });
+
+  test('sign-in and sign-out audit the CALLER, not the host', async () => {
+    const { world, handlers } = await routes();
+    const device = { tokenClass: 'device', principal: { holder: 'phone' } };
+    const out = handlers['POST /v1/chatgpt-signin/logins/:login/sign-out'] as (c: never) => Promise<unknown>;
+    await out({ params: new Map([['login', 'main']]), request: { text: async () => '' }, credential: device } as never);
+    const recorded = world.audit.entries.filter(entry => (entry as { event: string }).event.endsWith('sign-out'));
+    expect(recorded.at(-1)).toMatchObject({ actor: { kind: 'device', deviceId: 'phone' } });
+    expect(auditByOf({ credential: undefined })).toEqual({ kind: 'anonymous' });
+    expect(auditByOf({ credential: { tokenClass: 'admin' } as never })).toEqual({ kind: 'host' });
   });
 
   test('a ferret is held to its request budget', async () => {
