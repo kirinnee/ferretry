@@ -185,4 +185,39 @@ describe('TidyService.plan', () => {
     const result = await new TidyService({ ferrets: new FakeFerrets(), asks, board: () => board() }).plan(ME);
     expect(result).toEqual({ ok: false, message: 'asks are damaged' });
   });
+
+  test('close: an ask that is missing, another ferret’s, or not open is refused; a failing close says so', async () => {
+    const { store, asks } = await setup();
+    const service = new TidyService({ ferrets: new FakeFerrets(), asks: store.view('tidy'), board: () => undefined });
+    const mine = await store
+      .view(ME)
+      .raise({ kind: 'task', title: 'track', why: 'w', from: ME, raisedBy: 'agent' }, { requestId: 'c1', by: ME });
+    const theirs = await store
+      .view(OTHER)
+      .raise(
+        { kind: 'task', title: 'other', why: 'w', from: OTHER, raisedBy: 'agent' },
+        { requestId: 'c2', by: OTHER },
+      );
+    expect(await service.close(ME, 'A99999' as never, undefined)).toMatchObject({ ok: false, reason: 'not-closeable' });
+    expect(await service.close(ME, theirs, undefined)).toMatchObject({ ok: false, reason: 'not-closeable' });
+    expect(await service.close(ME, mine, 'done')).toEqual({ ok: true });
+    expect(await service.close(ME, mine, undefined)).toMatchObject({ ok: false, reason: 'not-closeable' });
+    const broken = new TidyService({
+      ferrets: new FakeFerrets(),
+      asks: {
+        ...asks,
+        find: asks.find.bind(asks),
+        show: async () => {
+          throw new Error('asks are damaged');
+        },
+        close: async () => {},
+      },
+      board: () => undefined,
+    });
+    expect(await broken.close(ME, mine, undefined)).toEqual({
+      ok: false,
+      reason: 'unavailable',
+      message: 'asks are damaged',
+    });
+  });
 });

@@ -104,6 +104,20 @@ describe('POST /v1/tidy/plan reads its body before anything else', () => {
   });
 });
 
+describe('POST /v1/tidy/close reads its body before anything else', () => {
+  test('a body that is not JSON, or not the close request, is refused', async () => {
+    const r = routes();
+    await expect(r['POST /v1/tidy/close'](call({ raw: '{oops' }))).rejects.toMatchObject({
+      status: 400,
+      code: 'invalid_json',
+    });
+    await expect(r['POST /v1/tidy/close'](call({ body: { id: 'not-an-ask' } }))).rejects.toMatchObject({
+      status: 422,
+      code: 'invalid_request',
+    });
+  });
+});
+
 describe('tidy on the test host', () => {
   /** Gate's stand-in admission: who calls is whatever the test says, as the real Gate would stamp it. */
   const gateFor = (standing: () => CallStanding) => new StandInAdmission(() => standing());
