@@ -1,0 +1,49 @@
+import type { TmuxCommandPort } from '../../lib/tmux/contracts.ts';
+import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
+import { ferretTmuxSession, isServerEmpty } from '../tmux/tmux-runner.ts';
+import type { StateTerminalPanes } from './state-surface-events.ts';
+
+/** What a ferret's change says (the part of `ferrets.changed` this reads). */
+export interface FerretChange {
+  readonly ferret: string;
+  readonly state?: string;
+  readonly gone?: true;
+}
+
+/**
+ * A ferret ended, as `ferrets.changed` tells it: its pane and ring leave `terminals.json`. A ferret that went away also
+ * loses its launch scope; one that only stopped keeps it, so a later stop can still end helpers it left behind. A
+ * stopped ferret is dropped only while it is STILL stopped when the write runs, so a resume that got there first
+ * keeps its pane.
+ */
+export function endedFerretOf(
+  panes: Pick<StateTerminalPanes, 'forget'>,
+  summary: (ferret: string) => Promise<{ readonly state: string } | undefined>,
+): (change: FerretChange) => Promise<void> {
+  return async change => {
+    if (change.gone === true) {
+      await panes.forget(change.ferret, { scope: ferretTmuxSession(change.ferret) });
+    } else if (change.state === 'stopped') {
+      await panes.forget(change.ferret, {
+        still: async () => (await summary(change.ferret))?.state === 'stopped',
+      });
+    }
+  };
+}
+
+/**
+ * The first reconcile: one `tmux list-sessions`, then every pane and ring whose session is not there is removed. A
+ * server that is not running holds nothing, so everything goes; any other refusal proves nothing and removes nothing.
+ * Answers how many ferrets were removed.
+ */
+export async function pruneEndedPanes(options: {
+  readonly panes: Pick<StateTerminalPanes, 'pruneUnlisted'>;
+  readonly tmux: TmuxCommandPort;
+}): Promise<number> {
+  return await options.panes.pruneUnlisted(async () => {
+    const listed = await options.tmux.execute(['list-sessions', '-F', '#{session_name}']);
+    if (listed.code !== 0 && !isTmuxServerAbsent(listed.stderr) && !isServerEmpty(listed.stderr)) return undefined;
+    const names = listed.code === 0 ? listed.stdout.split('\n') : [];
+    return new Set(names.map(line => line.trim()).filter(line => line !== ''));
+  }, ferretTmuxSession);
+}

@@ -61,9 +61,12 @@ import { hostPlatform, hostUserId, readText, realpath, signalProcess, stat } fro
 import { ExecutableCodePrograms } from './adapters/system/executable-code-programs.ts';
 import { KernelProgramProof } from './adapters/system/kernel-program-proof.ts';
 import {
+  EndedPanes,
+  endedFerretOf,
   FerretTerminalOwnerDirectory,
   ManagedTerminalService,
   programRunner,
+  pruneEndedPanes,
   RedactingTerminalStreamService,
   type StreamAct,
   StateSurfaceEvents,
@@ -355,7 +358,9 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
 
   const [, stateFile] = manifest.data.state;
   const terminalsState: TerminalsStateFile = stateFile;
-  const panes = new StateTerminalPanes(kernel.state, terminalsState);
+  // The ferrets whose pane ended: one ledger for the panes and the events of the one file, so a late event never undoes an end.
+  const endedPanes = new EndedPanes();
+  const panes = new StateTerminalPanes(kernel.state, terminalsState, endedPanes);
   // A daemon a test booted (the kernel's launch guard is armed) never limits: the machine has ONE fleet slice, and a
   // test daemon that configured, read or placed ferrets in it would act on the real daemon's ferrets (2026-11-24 outage).
   const testDaemon = kernel.hostFacts.launchGuard().active;
@@ -496,7 +501,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   };
 
   // ─── the terminal tools ─────────────────────────────────────────────────────────────────────────────────────────
-  const control = new SurfaceControl(new StateSurfaceEvents(kernel.state, terminalsState), { now: nowMs });
+  const control = new SurfaceControl(new StateSurfaceEvents(kernel.state, terminalsState, endedPanes), { now: nowMs });
   const tools = new TerminalToolService({
     terminals: subsystem,
     control,
@@ -606,6 +611,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
    * pane registration was (Ferrets persists the handle; this keeps the incarnation the proofs need after a restart).
    */
   const remember = async (ferret: string, paneId: string, pid: number | undefined): Promise<void> => {
+    // A start or an adoption: this ferret's events count again, whether or not a pane could be registered below.
+    endedPanes.revive(ferret);
     if (pid === undefined) return;
     const start = await incarnation.startOf(pid).catch(() => undefined);
     if (start === undefined) return;
@@ -625,6 +632,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     : undefined;
   const runner = new TmuxRunner({
     scopes: panes,
+    // A stop that ended the session drops the pane and its ring from terminals.json (CORE-1c).
+    ended: async ferret => await panes.forget(ferret),
     worktrees,
     tmux,
     typing,
@@ -940,6 +949,17 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       } catch {
         log.warn('the tmux server identity scrub did not run');
       }
+      // The first reconcile (CORE-1c): a pane whose tmux session is gone leaves terminals.json with its ring. Bounded like
+      // the scrub; a server that cannot be asked prunes nothing, and the next boot asks again.
+      try {
+        const pruned = await pruneEndedPanes({
+          panes,
+          tmux: new KernelTmuxProcess(boundedSpawn(kernel.spawn, IDENTITY_SCRUB_TIMEOUT_MS), socketPath),
+        });
+        if (pruned > 0) log.info('dropped ended panes from terminals.json', { count: pruned });
+      } catch {
+        log.warn('the ended panes could not be pruned from terminals.json');
+      }
     },
     doctor: {
       // Required, as today: no tmux, no sessions. Resolved by the name every launch uses; nothing is run to find out.
@@ -964,6 +984,17 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       ],
     },
     subscribers: {
+      // A ferret that stopped or went away: its pane and ring leave terminals.json (CORE-1c).
+      'ferrets.changed': async (change: { readonly ferret: string; readonly state?: string; readonly gone?: true }) => {
+        try {
+          await endedFerretOf(panes, async ferret => await ferrets.get(ferret as FerretId))(change);
+        } catch (error) {
+          log.warn('could not drop an ended pane from terminals.json', {
+            ferret: change.ferret,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
       'vault.holds-changed': (payload: {
         readonly target: { readonly kind: string; readonly key: string };
         readonly generation: number;
