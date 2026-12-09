@@ -1,4 +1,5 @@
 import { type ApplyingAnswer, type AsksApiV2, type AskAnswerV2, answerCursor } from '@ferretry/core-asks/contract/v2';
+import { carriesFormWords } from '../lib/agenda-answer.ts';
 import { entryOfKey } from './question-asks.ts';
 
 /** What the feed needs of Asks: the answers to the asks Conversation raised, from a cursor. */
@@ -9,9 +10,6 @@ export interface AnswerCursorStore {
   read(): Promise<string | undefined>;
   write(cursor: string): Promise<void>;
 }
-
-/** The most answers one drain reads in a page (Asks' own page bound). */
-const PAGE = 200;
 
 /**
  * THE ANSWERS FEED. `apply` is how an answer reaches a question's form BEFORE the card counts as answered, but an answer
@@ -64,13 +62,15 @@ export class AnswerFeed {
         after = answerCursor(answer);
         await this.cursor.write(after);
       }
-      if (page.rows.length < PAGE || page.next === null) return;
+      if (page.next === null) return;
     }
   }
 
   async #handle(answer: AskAnswerV2): Promise<void> {
     // A prompt's task (the owner's word is held, nothing is typed) and any key that is not a question's are not the form's.
     if (entryOfKey(answer.raiseKey) === undefined) return;
+    // The feed lists every owner act; only the ones that carry the owner's words for the form are typed (a dismissal is not).
+    if (!carriesFormWords(answer.answer)) return;
     const { sequence: _sequence, ...applying } = answer;
     const result = await this.apply(applying);
     if (result !== 'applied')

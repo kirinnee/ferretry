@@ -738,6 +738,82 @@ describe('the answers feed: an answer the store committed without `apply` is typ
   });
 });
 
+describe('the answers feed lists EVERY owner act; only the ones that carry the owner’s words are typed', () => {
+  test('an owner dismissal row in the feed types nothing, and the form is still waiting', async () => {
+    const pane = new Pane();
+    const w = world();
+    const first = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    w.files.set('cody/question.json', FORM);
+    await first.tick();
+    const [card] = w.asks.open();
+    // Conversation is off when the owner dismisses with a note: the dismissal is a row in the feed all the same.
+    w.asks.store.view('conversation').registerSource({});
+    await w.asks.ownerAnswer(card!.id, { effect: 'dismiss', text: 'answer in chat' }, 'req-dismiss');
+    expect(w.asks.store.answers.map(row => row.answer.effect)).toEqual(['dismiss']);
+
+    const second = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    await second.tick();
+
+    expect(pane.keys).toEqual([]);
+    expect(pane.pastes).toEqual([]);
+    expect(second.stored()).toBeDefined();
+  });
+
+  test('an owner "done" with no text types nothing, through apply and through the feed', async () => {
+    const pane = new Pane();
+    const w = world();
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    w.files.set('cody/question.json', FORM);
+    await d.tick();
+    const [card] = w.asks.open();
+
+    await w.asks.ownerAnswer(card!.id, { effect: 'done' }, 'req-done');
+    expect(pane.keys).toEqual([]);
+
+    w.files.delete('answer-cursor.json');
+    const restarted = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    await restarted.tick();
+    expect(pane.keys).toEqual([]);
+    expect(restarted.stored()).toBeDefined();
+  });
+
+  test('more than one page of answers after the cursor are all read: the owed one behind them is typed', async () => {
+    const pane = new Pane();
+    const w = world();
+    const first = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    w.files.set('cody/question.json', FORM);
+    await first.tick();
+    const [card] = w.asks.open();
+    const conversation = w.asks.store.view('conversation');
+    conversation.registerSource({});
+    // 60 answers to other (long gone) questions come first; the owed answer is number 61, past Asks' page of 50.
+    for (let n = 1; n <= 60; n += 1) {
+      const ref = await conversation.raise(
+        {
+          kind: 'reply',
+          title: `Old ${n}`,
+          why: 'x',
+          howToResolve: 'y',
+          urgency: 2,
+          about: { kind: 'ferret', ref: 'cody' },
+          from: 'cody',
+          raisedBy: 'daemon',
+        },
+        { requestId: `old-${n}`, raiseKey: `conversation.question:gone:t${n}` },
+      );
+      await w.asks.ownerAnswer(ref, { effect: 'clarify', values: { '1': 'x' } }, `req-old-${n}`);
+    }
+    await w.asks.ownerAnswer(card!.id, { effect: 'clarify', values: { '1': 'No' } }, 'req-owed');
+    expect(w.asks.store.answers).toHaveLength(61);
+
+    const second = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    await second.tick();
+
+    expect(pane.keys).toEqual(['Down', 'Enter']);
+    expect(second.stored()).toBeUndefined();
+  });
+});
+
 describe('the Agenda reconcile only touches its own keys, and a failed pass backs off', () => {
   test("another raiser's open card keyed like a question is left alone, and the pass still raises the stored question", async () => {
     const w = world();

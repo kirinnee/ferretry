@@ -21,7 +21,7 @@ import {
   writeAskedQuestion,
   writeProjectedQuestion,
 } from '../questions/adapters/index.ts';
-import { agendaAnswers } from '../questions/lib/agenda-answer.ts';
+import { agendaAnswers, carriesFormWords } from '../questions/lib/agenda-answer.ts';
 import { ANSWER_FAILURES, SessionAnswerError, sessionAnswerRoutes } from '../questions/lib/mounts/session-answer.ts';
 import { QUESTION_WATCH_MS, QuestionWatch } from '../questions/lib/watch.ts';
 import { routeTable } from '../seams/api.ts';
@@ -113,6 +113,8 @@ export default {
     const applyAnswer = async (answer: ApplyingAnswer): Promise<'applied' | { readonly refused: string }> => {
       // A prompt's task is answered in the ferret's console: the store holds the owner's word and nothing is typed.
       if (answer.raiseKey?.startsWith('conversation.prompt:') === true) return 'applied';
+      // A dismissal, a bare "done", a rejection and the like are not the owner's words for the form: nothing is typed.
+      if (!carriesFormWords(answer.answer)) return 'applied';
       const entry = entryOfKey(answer.raiseKey);
       const requestId = `agenda:${answer.answerId}`;
       let found: { readonly ferret: string; readonly question: Question } | undefined;
@@ -130,7 +132,10 @@ export default {
           for (const { id } of await ferrets.list()) if (await answering.confirmed(id, requestId)) return 'applied';
         return { refused: 'That question is not waiting any more, so nothing was sent to the ferret.' };
       }
-      const mapped = agendaAnswers(found.question, { values: answer.answer.values, text: answer.answer.text });
+      const mapped = agendaAnswers(found.question, {
+        values: answer.answer.values,
+        text: answer.answer.text ?? answer.answer.choice,
+      });
       if (!mapped.ok) return { refused: `${mapped.reason}. The question is still open.` };
       const { toolUseId } = found.question;
       const key = applyingKey(found.ferret, toolUseId);

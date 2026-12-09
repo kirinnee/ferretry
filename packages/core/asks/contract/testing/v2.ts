@@ -247,7 +247,20 @@ export class StubAsksV2 implements AsksApiV2 {
         if (ask.full.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
         if (answer.version !== undefined && answer.version !== ask.full.version)
           throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
-        if (answer.effect === 'dismiss') return { state: 'dismissed', closedAt: store.at() };
+        if (answer.effect === 'dismiss') {
+          // The real store lists a dismissal among the owner's acts (its effect says so); `apply` is not run for it.
+          store.sequence += 1;
+          store.answers.push({
+            answerId: `an_${sha256Hex(`${by}\u0000${meta.requestId}`).slice(0, 24)}` as AnswerId,
+            ask: ref,
+            by,
+            answer,
+            at: store.at(),
+            sequence: store.sequence,
+            ...(ask.full.raiseKey === undefined ? {} : { raiseKey: ask.full.raiseKey }),
+          });
+          return { state: 'dismissed', closedAt: store.at() };
+        }
         if (answer.effect === 'needs-info') return { waiting: 'ferret' };
         const answerId = `an_${sha256Hex(`${by}\u0000${meta.requestId}`).slice(0, 24)}` as AnswerId;
         const applying: ApplyingAnswer = {
@@ -320,7 +333,18 @@ export class StubAsksV2 implements AsksApiV2 {
       },
       async ask => {
         if (ask.full.state !== 'open') return undefined;
-        if (parsed.action === 'dismiss') return { state: 'dismissed', closedAt: store.at() };
+        if (parsed.action === 'dismiss') {
+          store.sequence += 1;
+          store.answers.push({
+            answerId: `an_${sha256Hex(`${by}\u0000${meta.requestId}`).slice(0, 24)}` as AnswerId,
+            ask: parsed.ask,
+            by,
+            answer: { effect: 'dismiss' },
+            at: store.at(),
+            sequence: store.sequence,
+          });
+          return { state: 'dismissed', closedAt: store.at() };
+        }
         if (parsed.action === 'resolve') {
           store.sequence += 1;
           const answerId = `an_${sha256Hex(`${by}\u0000${meta.requestId}`).slice(0, 24)}` as AnswerId;
@@ -838,6 +862,28 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
         after = answerCursor(last);
       }
       expect(seen).toEqual(refs);
+    });
+
+    test('answers LISTS every owner act with its effect, a dismissal included; `apply` never runs for it', async () => {
+      const { api, agenda, input } = await make();
+      let applied = 0;
+      api.registerSource({
+        apply: async () => {
+          applied += 1;
+          return 'applied';
+        },
+      });
+      const a = await api.raise(input(1, { kind: 'permission' }), { requestId: 'r1' });
+      const b = await api.raise(input(2, { kind: 'permission' }), { requestId: 'r2' });
+      await agenda.answer(a, { effect: 'dismiss', text: 'answer in chat' }, { requestId: 'd1', ...THE_OWNER });
+      await agenda.answer(b, { effect: 'reject', text: 'no' }, { requestId: 'd2', ...THE_OWNER });
+      const rows = (await api.answers({})).rows;
+      expect(rows.map(row => [row.ask, row.answer.effect])).toEqual([
+        [a, 'dismiss'],
+        [b, 'reject'],
+      ]);
+      expect((await api.show(a))?.state).toBe('dismissed');
+      expect(applied).toBe(1);
     });
 
     test('the raiser’s `apply` runs BEFORE the ask is answered; a refusal leaves it open with the sentence', async () => {
