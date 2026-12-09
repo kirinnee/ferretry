@@ -67,6 +67,9 @@ const FAILED_ENDS: ReadonlySet<FerretEndCause['kind']> = new Set([
   'start_failed',
 ]);
 
+// A ferret on an ended login is a subject because its LOGIN reads `ended` (`loginEndedSubjects`), not because of this status:
+// `FerretSummary` carries no status word, so `login_ended` (set by Ferrets in the session state document) is never read here.
+// A harness that exited on the auth failure reads `failed` below — terminal, so never a subject — and nothing revives it in place.
 export const statusOf = (ferret: FerretSummary): WardenSessionStatus => {
   if (ferret.state === 'stopped' && ferret.cause !== undefined) {
     if (FAILED_ENDS.has(ferret.cause.kind)) return 'failed';

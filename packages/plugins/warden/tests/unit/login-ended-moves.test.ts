@@ -1,21 +1,30 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { DEFAULT_WARDEN_AUTO_MOVE } from '../../contract/wire.ts';
+import { dialogLearnService } from '../../daemon/dialog-learn.ts';
 import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import type { FleetCredentialView } from '../../daemon/lib/foreign.ts';
 import {
   type AutoMoveMemory,
   chooseFailoverTarget,
   chooseMoveTarget,
+  EMPTY_AUTO_MOVE_MEMORY,
   endKey,
   type LoginEndRecord,
   pickSpread,
   providerOf,
   rankMoveTargets,
+  recordMove,
 } from '../../daemon/lib/auto-move.ts';
 import { WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
 import { ownerFacingDialog, watchableDialogs } from '../../daemon/login-ended-dialog.ts';
 import { ownerHoldReason } from '../../daemon/lib/owner-hold.ts';
-import { WardenDialogWatch, type DialogNotice, type WardenFleetSession } from '../../daemon/lib/index.ts';
+import {
+  DialogLearnRefused,
+  WardenDialogWatch,
+  type DialogNotice,
+  type WardenFleetSession,
+} from '../../daemon/lib/index.ts';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { classifyEnd } from '../../daemon/lib/revive.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
@@ -78,6 +87,7 @@ interface Rig {
   readonly resumed: string[];
   readonly notices: { sessionId: string; trigger: string; title: string }[];
   readonly agents: Map<string, string>;
+  readonly asked: string[];
   ledger: unknown;
 }
 
@@ -88,6 +98,7 @@ function rig(
     ledger?: unknown;
     move?: (rig: Rig) => void | Promise<void>;
     ownerHold?: (sessionId: string) => Promise<string | undefined>;
+    jobs?: readonly { pid: number; command: string }[];
   } = {},
 ): Rig {
   const state: Rig = {
@@ -96,13 +107,16 @@ function rig(
     resumed: [],
     notices: [],
     agents: new Map(Object.entries(agents)),
+    asked: [],
     ledger: options.ledger,
   };
   const service = new WardenAutoMoveService({
     facts: async () => fleetFacts,
     ownerHold: async sessionId => await options.ownerHold?.(sessionId),
-    blockingJobs: async () => [],
-    askToStopJobs: async () => undefined,
+    blockingJobs: async () => (options.jobs ?? []) as never,
+    askToStopJobs: async sessionId => {
+      state.asked.push(sessionId);
+    },
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
       await options.move?.(state);
@@ -339,7 +353,7 @@ describe('login_ended moves', () => {
     should(ends(r)[key]?.phase).equal('done');
   });
 
-  it('should withdraw the intent of a move that was refused, and not loop on it', async () => {
+  it('should withdraw the intent of a move that was refused, park the ferret, and not loop on it', async () => {
     // Arrange
     const r = rig(world(), onDead(['f0']), {
       move: () => {
@@ -353,9 +367,10 @@ describe('login_ended moves', () => {
     await r.service.run({ fleet, config: config(), nowMs: NOW + 60_000 });
 
     // Assert
+    // The intent is withdrawn (no crash redo), the ferret is parked so a sign-in resumes it, and nobody is told per ferret.
     should(r.moves).deepEqual([]);
-    should(ends(r)).deepEqual({});
-    should(r.notices).have.length(1);
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
+    should(r.notices).deepEqual([]);
   });
 
   it('should spread 30 ferrets evenly over 2 subscriptions and 1 token login', async () => {
@@ -591,6 +606,152 @@ describe('revive', () => {
   });
 });
 
+describe('defaults and the status vocabulary', () => {
+  it('should have login_ended in the default triggers, so a fresh machine moves a ferret off an ended login', () => {
+    // Assert
+    should([...DEFAULT_WARDEN_AUTO_MOVE.when]).containEql('login_ended');
+    should([...DEFAULT_WARDEN_CONFIG.autoMove.when]).containEql('login_ended');
+  });
+
+  it('should move a ferret whose status is login_ended, and leave a failed one (terminal) alone', async () => {
+    // Arrange
+    const fleet = [
+      ferret('f0', 'claude-4-wrapper', 'auto', 'login_ended'),
+      ferret('f1', 'claude-4-wrapper', 'auto', 'failed'),
+    ];
+    const r = rig(world(), onDead(['f0', 'f1']));
+
+    // Act
+    await r.service.run({ fleet, config: config(), nowMs: NOW });
+
+    // Assert: a harness that exited on the auth failure reads failed (terminal): not a subject here, and never revived in place.
+    should(r.moves.map(move => move.sessionId)).deepEqual(['f0']);
+    should(Object.keys(ends(r))).deepEqual([endKey('f0', 'claude-4-login', ENDED.signIn)]);
+    should(classifyEnd('login_ended', []).kind).equal('leave');
+  });
+});
+
+describe('a login_ended ferret that is held is parked, never told, and resumed once its login is back', () => {
+  const recentlyMoved = (id: string): AutoMoveMemory => recordMove(EMPTY_AUTO_MOVE_MEMORY, id, NOW - 10 * 60_000);
+  const parkedPhases = (r: Rig) => Object.values(ends(r)).map(end => `${end.ferret}:${end.phase}`);
+
+  it('should park a ferret held by the hourly cap without a notice, keeping the first instant', async () => {
+    // Arrange
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+    const r = rig(world(), onDead(['f0']), { ledger: recentlyMoved('f0') });
+
+    // Act
+    const held = await r.service.run({ fleet, config: config(), nowMs: NOW });
+    const first = JSON.stringify(ends(r));
+    await r.service.run({ fleet, config: config(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(held.moved.size).equal(0);
+    should(r.moves).deepEqual([]);
+    should(r.notices).deepEqual([]);
+    should(parkedPhases(r)).deepEqual(['f0:parked']);
+    should(JSON.stringify(ends(r))).equal(first);
+  });
+
+  it('should resume that cap-held ferret exactly once when its login is signed in again', async () => {
+    // Arrange
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+    const dead = rig(world(), onDead(['f0']), { ledger: recentlyMoved('f0') });
+    await dead.service.run({ fleet, config: config(), nowMs: NOW });
+    const back = rig(world({ dead: { ended: undefined } }), onDead(['f0']), { ledger: dead.ledger });
+
+    // Act
+    const first = await back.service.run({ fleet, config: config(), nowMs: NOW + 120_000 });
+    const second = await back.service.run({ fleet, config: config(), nowMs: NOW + 240_000 });
+
+    // Assert
+    should(back.resumed).deepEqual(['f0']);
+    should([...first.resumed]).deepEqual(['f0']);
+    should([...second.resumed]).deepEqual([]);
+    should(ends(back)).deepEqual({});
+  });
+
+  it('should park an owner-held ferret and resume it when the login is back', async () => {
+    // Arrange
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+    const held = rig(world(), onDead(['f0']), { ownerHold: async () => 'the owner is typing' });
+    await held.service.run({ fleet, config: config(), nowMs: NOW });
+    const back = rig(world({ dead: { ended: undefined } }), onDead(['f0']), { ledger: held.ledger });
+
+    // Act
+    await back.service.run({ fleet, config: config(), nowMs: NOW + 120_000 });
+
+    // Assert
+    should(parkedPhases(held)).deepEqual(['f0:parked']);
+    should(held.notices).deepEqual([]);
+    should(back.resumed).deepEqual(['f0']);
+  });
+
+  it('should park ferrets whose move was refused, list them as failed, and tell nobody per ferret', async () => {
+    // Arrange
+    const names = ids(3);
+    const fleet = names.map(name => ferret(name, 'claude-4-wrapper'));
+    const r = rig(world(), onDead(names), {
+      move: () => {
+        throw new Error('the pane is busy');
+      },
+    });
+
+    // Act
+    const result = await r.service.run({ fleet, config: config(), nowMs: NOW });
+
+    // Assert
+    should(result.moved.size).equal(0);
+    should(r.notices).deepEqual([]);
+    should(parkedPhases(r)).deepEqual(['f0:parked', 'f1:parked', 'f2:parked']);
+    should(result.actions.every(action => action.outcome === 'failed')).equal(true);
+  });
+
+  it('should park, not ask the dead ferret to stop its jobs, when it has background jobs', async () => {
+    // Arrange
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+    const r = rig(world(), onDead(['f0']), { jobs: [{ pid: 41, command: 'sleep 99' }] });
+
+    // Act
+    await r.service.run({ fleet, config: config(), nowMs: NOW });
+
+    // Assert
+    should(r.asked).deepEqual([]);
+    should(r.moves).deepEqual([]);
+    should(r.notices).deepEqual([]);
+    should(parkedPhases(r)).deepEqual(['f0:parked']);
+  });
+
+  it('should not resume a held login_ended ferret at its usage-limit reset: it cannot run until its login is back', async () => {
+    // Arrange
+    const limited = {
+      ...ferret('f0', 'claude-4-wrapper'),
+      state: { status: 'running', quota: { resetAt: new Date(NOW - 60_000).toISOString() } },
+    } as unknown as WardenSessionView;
+    const r = rig(world(), onDead(['f0']), { ledger: recentlyMoved('f0') });
+
+    // Act
+    await r.service.run({ fleet: [limited], config: config(), nowMs: NOW });
+
+    // Assert
+    should(r.resumed).deepEqual([]);
+    should(parkedPhases(r)).deepEqual(['f0:parked']);
+  });
+
+  it('should keep the quota triggers as they were: a capped rate-limited ferret is still told', async () => {
+    // Arrange
+    const limitedView = ferret('f0', 'claude-2-wrapper', 'auto', 'rate_limited');
+    const r = rig(world(), { f0: 'claude-2-wrapper' }, { ledger: recentlyMoved('f0') });
+
+    // Act
+    await r.service.run({ fleet: [limitedView], config: config(['rate_limited']), nowMs: NOW });
+
+    // Assert
+    should(r.notices).have.length(1);
+    should(ends(r)).deepEqual({});
+  });
+});
+
 describe('the login-ended screen', () => {
   const session = (id: string): WardenFleetSession =>
     ({
@@ -685,6 +846,33 @@ describe('the login-ended screen', () => {
     // Assert: read raw, the stale screen would hold the resume for ever; read as the Warden reads it, it does not.
     should(held.resumed).deepEqual([]);
     should(stuck.resumed).deepEqual(['f0']);
+  });
+
+  it('should not teach a rule from the login-ended screen: it reads as no dialog', async () => {
+    // Arrange
+    const dialog = {
+      id: 'aaaaaaaaaaaaaaaa',
+      harness: 'claude-code',
+      kind: 'login-ended',
+      title: 'Session limit reached',
+    };
+    const learn = dialogLearnService({
+      ferrets: { harness: async () => undefined, prompt: async () => ({ dialog }) } as unknown as Pick<
+        FerretsApi,
+        'harness' | 'prompt'
+      >,
+      config: { file: () => undefined, write: async () => ({ kind: 'saved' }) } as never,
+      state: { write: async () => undefined } as never,
+      mask: async text => text,
+      proposals: { read: async () => ({}), write: async () => undefined },
+      record: () => undefined,
+    });
+
+    // Act + Assert
+    await learn.learn('f0').then(
+      () => should.fail(undefined, undefined, 'learned'),
+      (error: unknown) => should(error).be.instanceOf(DialogLearnRefused),
+    );
   });
 
   it('should move a ferret that is showing the dead-login line, not hold it as a screen the owner is answering', async () => {

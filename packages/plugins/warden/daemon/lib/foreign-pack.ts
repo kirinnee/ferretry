@@ -50,7 +50,8 @@ export interface FleetCredentialView {
   readonly signInCounter?: number | undefined;
   /**
    * When this sign-in is expected to end (an ISO instant), when Logins knows. A login within 3 days of it is not a place
-   * to spread ferrets onto. No Logins field supplies it yet, so today it is always absent (declared gap).
+   * to spread ferrets onto. Declared GAP: a token login's `tokenIssuedAt` is in its login FILE but not on the row `logins.list()` returns, so
+   * the Warden cannot derive `tokenIssuedAt + 365 d` without reaching into Logins; today it is always absent (read, not measured).
    */
   readonly expectedEndAt?: string | undefined;
   readonly status: { readonly word?: string };

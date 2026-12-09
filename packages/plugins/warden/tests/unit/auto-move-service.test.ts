@@ -19,7 +19,8 @@ const MINUTE = 60_000;
 
 const config = (changes: Partial<WardenConfig['autoMove']> = {}): WardenConfig => ({
   ...DEFAULT_WARDEN_CONFIG,
-  autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true, ...changes },
+  // The quota triggers only: these tests are about a limit, and an ended login has its own file (login-ended-moves).
+  autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true, when: ['rate_limited', 'budget_exceeded'], ...changes },
 });
 
 const limited = (id = 's1', status = 'rate_limited', agent = 'claude-a-wrapper', resetAt?: number): WardenSessionView =>
