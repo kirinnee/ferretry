@@ -38,6 +38,11 @@ import {
 afterAll(cleanupTempDirectories);
 const NOW = Date.parse('2026-11-01T12:00:00Z');
 const LIST = 'GET /v1/worktrees/repo';
+// A test that adopts a checkout and then lists or moves it runs ~90-110 Git children, and the reads after the first are
+// spawned with the checkout PINNED as the working directory (~35 ms each against ~3 ms of Git). That is ~1.1-1.8 s on a quiet
+// machine against ~0.25 s for the tests that only read once, so a CI runner a few times slower passes the 5000 ms default.
+// The work is legitimately serial real Git; the bound moves, not the assertions.
+const REAL_GIT_TIMEOUT_MS = 30_000;
 const route = descriptor(actions.routes!.find(candidate => candidate.path === '/v1/worktrees/repo')!);
 
 async function machine() {
@@ -208,53 +213,57 @@ describe('paired project reads keep their output inside the authorized project',
     expect(answer.json?.worktrees.find(row => row.path === m.inside)?.live.status).toBeUndefined();
   });
 
-  test('Move on an adopted scoped checkout asks for configure, then returns the existing offer and applies through Gate', async () => {
-    const m = await machine();
-    expect((await m.call('POST /v1/worktrees/adopt', { body: { path: m.inside } })).status).toBe(200);
-    const scoped = await m.run(m.admit({ project: 'alpha' }));
-    expect(scoped.json?.worktrees.find(row => row.path === m.inside)?.tracked).toBe('adopted');
-    expect(scoped.json?.worktrees.find(row => row.path === m.inside)?.move).toBeUndefined();
-    const query = { project: 'alpha', full: '1' };
-    expect(await m.run(m.admit(query))).toMatchObject({ status: 403, code: 'grant_step_up_required' });
-    m.prove();
-    const full = await m.run(m.admit(query));
-    const offer = full.json?.worktrees.find(row => row.path === m.inside)?.move;
-    expect(offer?.destination).toBeDefined();
-    expect(offer?.reviewedIdentity).toBeDefined();
-    expect(m.access.service.held(m.subject)).toBe(false);
-    const declared = descriptor(actions.routes!.find(candidate => candidate.path === '/v1/worktrees/move')!);
-    const call = request({
-      method: 'POST',
-      path: '/v1/worktrees/move',
-      device: phone.deviceId,
-      appSession: m.subject.appSession,
-    });
-    expect(m.gate.admit({ table: 'route', descriptor: declared, request: call, params: new Map() }).outcome).toBe(
-      'refused',
-    );
-    m.prove();
-    const admitted = m.gate.admit({ table: 'route', descriptor: declared, request: call, params: new Map() });
-    expect(admitted.outcome).toBe('admitted');
-    if (admitted.outcome !== 'admitted') return;
-    const context = {
-      request: {
-        ...call,
-        text: async () =>
-          JSON.stringify({
-            project: 'alpha',
-            worktreeId: offer!.worktreeId,
-            reviewedIdentity: offer!.reviewedIdentity,
-          }),
-      },
-      params: new Map(),
-      ...admitted.standing,
-    } as CallContext;
-    const moved = await runInCall({ actor: 'owner-viewer', standing: context }, () =>
-      m.built.routes['POST /v1/worktrees/move'](context),
-    );
-    expect(moved.status).toBe(200);
-    expect(JSON.parse(moved.body)).toEqual({ from: m.inside, to: offer!.destination });
-  });
+  test(
+    'Move on an adopted scoped checkout asks for configure, then returns the existing offer and applies through Gate',
+    async () => {
+      const m = await machine();
+      expect((await m.call('POST /v1/worktrees/adopt', { body: { path: m.inside } })).status).toBe(200);
+      const scoped = await m.run(m.admit({ project: 'alpha' }));
+      expect(scoped.json?.worktrees.find(row => row.path === m.inside)?.tracked).toBe('adopted');
+      expect(scoped.json?.worktrees.find(row => row.path === m.inside)?.move).toBeUndefined();
+      const query = { project: 'alpha', full: '1' };
+      expect(await m.run(m.admit(query))).toMatchObject({ status: 403, code: 'grant_step_up_required' });
+      m.prove();
+      const full = await m.run(m.admit(query));
+      const offer = full.json?.worktrees.find(row => row.path === m.inside)?.move;
+      expect(offer?.destination).toBeDefined();
+      expect(offer?.reviewedIdentity).toBeDefined();
+      expect(m.access.service.held(m.subject)).toBe(false);
+      const declared = descriptor(actions.routes!.find(candidate => candidate.path === '/v1/worktrees/move')!);
+      const call = request({
+        method: 'POST',
+        path: '/v1/worktrees/move',
+        device: phone.deviceId,
+        appSession: m.subject.appSession,
+      });
+      expect(m.gate.admit({ table: 'route', descriptor: declared, request: call, params: new Map() }).outcome).toBe(
+        'refused',
+      );
+      m.prove();
+      const admitted = m.gate.admit({ table: 'route', descriptor: declared, request: call, params: new Map() });
+      expect(admitted.outcome).toBe('admitted');
+      if (admitted.outcome !== 'admitted') return;
+      const context = {
+        request: {
+          ...call,
+          text: async () =>
+            JSON.stringify({
+              project: 'alpha',
+              worktreeId: offer!.worktreeId,
+              reviewedIdentity: offer!.reviewedIdentity,
+            }),
+        },
+        params: new Map(),
+        ...admitted.standing,
+      } as CallContext;
+      const moved = await runInCall({ actor: 'owner-viewer', standing: context }, () =>
+        m.built.routes['POST /v1/worktrees/move'](context),
+      );
+      expect(moved.status).toBe(200);
+      expect(JSON.parse(moved.body)).toEqual({ from: m.inside, to: offer!.destination });
+    },
+    REAL_GIT_TIMEOUT_MS,
+  );
 
   test.each(['project', 'moveProject', 'commonDir'])(
     '%s: use reads without a proof omit external and unreachable rows and their metadata',
@@ -371,23 +380,27 @@ describe('paired project reads keep their output inside the authorized project',
     expect(readers.has(undefined)).toBe(false);
   });
 
-  test('a use read never recovers a pending move or changes the registry', async () => {
-    const m = await machine();
-    expect((await m.call('POST /v1/worktrees/adopt', { body: { path: m.inside } })).status).toBe(200);
-    const saved = JSON.parse(m.state.raw(WorktreesFile)!);
-    saved.worktrees[0].pendingMove = {
-      destination: path.join(m.root, 'not-moved'),
-      identity: saved.worktrees[0].adoptionIdentity,
-    };
-    m.state.plant(WorktreesFile, JSON.stringify(saved));
-    const before = m.state.raw(WorktreesFile);
-    const answer = await m.run(m.admit({ project: 'alpha' }));
-    expect(answer.status).toBe(200);
-    expect(m.state.raw(WorktreesFile)).toBe(before);
-    m.prove();
-    expect((await m.run(m.admit({ project: 'alpha', full: '1' }))).status).toBe(200);
-    expect(JSON.parse(m.state.raw(WorktreesFile)!).worktrees[0].pendingMove).toBeUndefined();
-  });
+  test(
+    'a use read never recovers a pending move or changes the registry',
+    async () => {
+      const m = await machine();
+      expect((await m.call('POST /v1/worktrees/adopt', { body: { path: m.inside } })).status).toBe(200);
+      const saved = JSON.parse(m.state.raw(WorktreesFile)!);
+      saved.worktrees[0].pendingMove = {
+        destination: path.join(m.root, 'not-moved'),
+        identity: saved.worktrees[0].adoptionIdentity,
+      };
+      m.state.plant(WorktreesFile, JSON.stringify(saved));
+      const before = m.state.raw(WorktreesFile);
+      const answer = await m.run(m.admit({ project: 'alpha' }));
+      expect(answer.status).toBe(200);
+      expect(m.state.raw(WorktreesFile)).toBe(before);
+      m.prove();
+      expect((await m.run(m.admit({ project: 'alpha', full: '1' }))).status).toBe(200);
+      expect(JSON.parse(m.state.raw(WorktreesFile)!).worktrees[0].pendingMove).toBeUndefined();
+    },
+    REAL_GIT_TIMEOUT_MS,
+  );
 
   test('every project write and credential read still asks Gate before reaching a handler or body', async () => {
     const m = await machine();

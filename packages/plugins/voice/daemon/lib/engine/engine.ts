@@ -1011,8 +1011,9 @@ export class SpeechEngine implements VoiceEngineApi {
     const files = this.parts.files;
     let call: Parameters<SpeechThread['call']>;
     if (kind === 'native') {
-      // EVERY native load re-hashes the addon, both shared libraries AND the models (a second or two on top of the model
-      // load): the files sit in a folder other programs of this user can write, and what is hashed here is what is loaded next.
+      // A native load proves the addon, both shared libraries AND the models against their pins before it loads them, each file
+      // by its remembered proof (`file-proofs.ts`) when the file is exactly the one proved (same identity, ctime and pin, inside
+      // the week), and by hashing it otherwise: the files sit in a folder other programs of this user can write.
       const bad = await files.verify(this.nativeSet);
       if (bad.length > 0) {
         // Not the pinned bytes: not loaded, and deleted, so the next Install fetches them again.

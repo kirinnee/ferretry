@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, open, readdir, readFile, rm, stat, symlink, utimes, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BulkError, hashFile, pathOf, Puts, SWEEP_MAX_ENTRIES } from '../../../daemon/worker/bulk-ops.ts';
+import { readPinned } from '../../../daemon/worker/pinned.ts';
 import { BULK_CHUNK_BYTES, isSafeName } from '../../../daemon/lib/host/protocol.ts';
 
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
@@ -101,6 +102,28 @@ describe('a link is never followed, and the answer says which file was hashed', 
       identity: { device: String(info.dev), inode: String(Number(info.ino)) },
     });
     expect(await hashFile({ dir, name: 'link', ...pin })).toEqual({ kind: 'bulk.hash', matches: false });
+  });
+
+  /** A FIFO made by a program of this user: opening it read-only would wait for a writer for ever. */
+  const fifo = (path: string): void => {
+    const made = Bun.spawnSync(['mkfifo', path]);
+    if (made.exitCode !== 0) throw new Error('mkfifo is not available here');
+  };
+  /** Settles with "hung" if the work is still waiting after a second. */
+  const withinASecond = async <T>(work: Promise<T>): Promise<T | 'hung'> =>
+    await Promise.race([work, Bun.sleep(1_000).then(() => 'hung' as const)]);
+
+  test('L-1: a FIFO at the name is refused at once, never waited for (hash and pinned read)', async () => {
+    fifo(join(dir, 'pipe'));
+    const pin = { bytes: 0, sha256: sha(new Uint8Array(0)) };
+    expect(await withinASecond(hashFile({ dir, name: 'pipe', ...pin }))).toEqual({ kind: 'bulk.hash', matches: false });
+    const read = await withinASecond(
+      readPinned({ path: join(dir, 'pipe'), ...pin }).then(
+        () => 'read',
+        () => 'refused',
+      ),
+    );
+    expect(read).toBe('refused');
   });
 
   test('a directory at the name is not a file: refused', async () => {
@@ -208,6 +231,21 @@ describe('parts a dead host left are swept (M1)', () => {
     expect(left).toContain('odd.part-zz');
     expect(left).toContain('link.part-aaaaaaaaaaaa');
     expect(left).toContain('new.part-111111111111');
+    await puts.abort(1);
+  });
+
+  test('L-1: a FIFO with a part name does not hang the sweep, and is left alone', async () => {
+    await mkdir(join(dir, 'speech'), { recursive: true });
+    const made = Bun.spawnSync(['mkfifo', join(dir, 'speech/pipe.part-aaaaaaaaaaaa')]);
+    expect(made.exitCode).toBe(0);
+    const puts = new Puts();
+    const bytes = new Uint8Array(10);
+    const began = await Promise.race([
+      puts.begin(1, { dir, name: 'speech/model', bytes: 10, sha256: sha(bytes) }).then(() => 'began'),
+      Bun.sleep(1_000).then(() => 'hung'),
+    ]);
+    expect(began).toBe('began');
+    expect(await readdir(join(dir, 'speech'))).toContain('pipe.part-aaaaaaaaaaaa');
     await puts.abort(1);
   });
 

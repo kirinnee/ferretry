@@ -49,11 +49,12 @@ import type { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
 import { isSettableName, refusedArgv } from './lib/argv.ts';
 import { counted } from './lib/count.ts';
 import { codeLabel } from './lib/codec.ts';
-import { hasUnmaskable, maskDeep, scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
+import { hasUnmaskable, maskDeepAsync, scopeText, scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
 import {
   ANSWER_TOO_LARGE,
   BAD_METHOD,
   clampDeadline,
+  EXTENSION_ASK_PREFIX,
   failureOf,
   isExtensionMethod,
   jsonText,
@@ -116,6 +117,10 @@ interface Live {
   transcript: string | undefined;
   view: SessionView;
   held: HeldRequest | undefined;
+  /** How many extension requests (`request()`) to this agent are waiting for an answer now. */
+  extensionsInFlight: number;
+  /** The card id of the held ask an extension request caused (an MCP App's call): it ends with that request, answered cancelled. */
+  extensionAsk: string | undefined;
   /** Masks the values this agent was handed (R5) in everything the runner writes from what the agent says. */
   readonly scrub: Scrubber;
   readonly queue: string[];
@@ -312,6 +317,8 @@ export class AcpRunner implements Runner, AcpApi {
       transcript: undefined,
       view: FRESH_VIEW,
       held: undefined,
+      extensionsInFlight: 0,
+      extensionAsk: undefined,
       scrub: scrubber(secretValues(opened.value)),
       queue: [],
       sending: undefined,
@@ -457,6 +464,8 @@ export class AcpRunner implements Runner, AcpApi {
       this.deps.log.info('an ACP request was allowed once by the launch mode', { ferret: live.ferret });
       return;
     }
+    // An ask the agent makes FOR an extension request (an MCP App's call) carries the extension prefix on its tool call id.
+    const asksForExtension = parsed.data.toolCall.toolCallId.startsWith(EXTENSION_ASK_PREFIX);
     void this.deps.redaction
       .read(scope =>
         holdRequest(id, randomBytes(8).toString('hex'), parsed.data, live.harness, text =>
@@ -465,12 +474,18 @@ export class AcpRunner implements Runner, AcpApi {
       )
       .then(held => {
         if (live.view.phase === 'exited') return;
+        if (asksForExtension && live.extensionsInFlight === 0) {
+          // The request this ask belonged to already ended: nobody is waiting for the answer, so nobody is asked.
+          child.respond(id, { outcome: { outcome: 'cancelled' } });
+          return;
+        }
         if (live.held !== undefined) {
           // Another request settled first: this one gets the answer a malformed one does, never silence.
           child.respondError(id, -32602, 'invalid params');
           return;
         }
         live.held = held;
+        if (asksForExtension) live.extensionAsk = held.requestId;
         this.#record(live, { t: 'asked', at, tool: held.toolTitle, labels: held.choices.map(choice => choice.label) });
       });
   }
@@ -632,15 +647,32 @@ export class AcpRunner implements Runner, AcpApi {
     if (live === undefined || child === undefined || live.view.phase === 'exited') return err(NO_AGENT);
     const sent = jsonText(params);
     if (sent === undefined || sent.length > MAX_EXTENSION_PARAMS_BYTES) return err(TOO_LARGE);
-    const answered = await child.call(method, params, milliseconds(clampDeadline(deadlineMs)));
+    live.extensionsInFlight += 1;
+    const answered = await child.call(method, params, milliseconds(clampDeadline(deadlineMs))).finally(() => {
+      live.extensionsInFlight -= 1;
+      this.#endExtensionAsk(live);
+    });
     if (!answered.ok) return err(failureOf(answered.error));
     const received = jsonText(answered.value);
     if (received === undefined || received.length > MAX_EXTENSION_RESULT_BYTES) return err(ANSWER_TOO_LARGE);
     const masked = await this.deps.redaction
-      .read(scope => maskDeep(live.scrub.deep(answered.value), scope.text))
+      .read(async scope => await maskDeepAsync(live.scrub.deep(answered.value), scopeText(scope)))
       .catch(() => undefined);
     // A masker that fails drops the answer (fail closed), as it does for a record.
     return masked === undefined && answered.value !== undefined ? err(UNMASKABLE) : ok(masked);
+  }
+
+  /**
+   * An ask an extension request caused lives no longer than that request: when the last one settles (an answer, the deadline, the agent
+   * ending), a card still held for it is answered cancelled and dropped, so it cannot be allowed after the app was told the call failed and
+   * cannot keep the model's own asks out (one card is held at a time).
+   */
+  #endExtensionAsk(live: Live): void {
+    const held = live.held;
+    if (live.extensionsInFlight > 0 || held === undefined || held.requestId !== live.extensionAsk) return;
+    live.extensionAsk = undefined;
+    live.held = undefined;
+    live.child?.respond(held.rpcId, { outcome: { outcome: 'cancelled' } });
   }
 
   async session(ferret: string): Promise<string | undefined> {

@@ -19,6 +19,7 @@ import {
 import type { BoardConfig } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
+import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
 import { boardCompactionParts } from './lib/compaction.ts';
 import { TASK_SOURCE } from './adapters/asks.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
@@ -61,11 +62,11 @@ const progressParts = ({ now, doneSoFar, next }: { now?: string; doneSoFar?: str
  * and an answer to it moves the task first, as the owner, before the ask is closed.
  */
 export default implementDaemon(manifest, {
+  // The cards' database thread: `fyd --check` starts and stops it, so a binary that did not carry it is seen at once.
+  workers: { 'board-db': BOARD_DB_WORKER_URL },
   build: ctx => {
     const { kernel } = ctx;
     const defs: BoardDefs = {
-      cards: stateOf('cards') as BoardDefs['cards'],
-      counters: stateOf('counters') as BoardDefs['counters'],
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       focus: stateOf('focus') as BoardDefs['focus'],
@@ -92,9 +93,10 @@ export default implementDaemon(manifest, {
       ids: () => service.ids(),
       mergeGate: (pr: string) => service.mergeGate(pr),
       card: (id: Task['id']) => service.card(id),
-      create: (request: Parameters<typeof service.create>[0], caller: BoardCaller) => service.create(request, caller),
-      act: async (id: Task['id'], request: TaskActionRequest, caller: BoardCaller) =>
-        await service.act(id, request, caller),
+      create: (request: Parameters<typeof service.create>[0], caller: BoardCaller, requestId?: string) =>
+        service.create(request, caller, requestId),
+      act: async (id: Task['id'], request: TaskActionRequest, caller: BoardCaller, requestId?: string) =>
+        await service.act(id, request, caller, undefined, requestId),
       skip: (request: Parameters<typeof service.skip>[0], caller: BoardCaller) => service.skip(request, caller),
       start: world.start,
     };

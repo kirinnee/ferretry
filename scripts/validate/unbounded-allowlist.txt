@@ -104,8 +104,7 @@
 1 packages/plugins/agenda/manifest/actions/10-roll-up.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
 1 packages/plugins/agenda/manifest/actions/20-mode.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
 1 packages/plugins/agenda/manifest/actions/30-push-seen.actions.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
-1 packages/plugins/board/daemon/adapters/store/task-store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
-6 packages/plugins/board/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
+4 packages/plugins/board/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 6 packages/plugins/board/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
 1 packages/plugins/browsers/contract/wire.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/browsers/daemon/proxy/firewall/marker-reader.ts::whole-read  # today: whole file read

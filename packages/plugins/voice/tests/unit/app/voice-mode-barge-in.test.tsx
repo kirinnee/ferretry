@@ -7,17 +7,21 @@ import {
   UNIT_SAMPLES,
   SPEAK_FRAME_BYTES,
   decodeLineFrame,
-  decodeUplinkUnit,
-  encodeReplyDownlinkUnit,
 } from '../../../contract/index.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
-import { type MicSource, type ReplyPlayer, VOICE_STREAM_ROUTE } from '../../../app/lib/stream/voice-stream.ts';
+import {
+  type MicSource,
+  type MicUnit,
+  type ReplyPlayer,
+  VOICE_STREAM_ROUTE,
+} from '../../../app/lib/stream/voice-stream.ts';
 import { BARGE_IN_MS } from '../../../app/lib/voice-mode/barge-in.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
+import { COLD_LINK_CLASS, isSilence, replyUnit, sentUnit, unitOf } from '../../support/app/stream-wire.ts';
 
 /**
  * Voice mode speaks a reply with the machine's reply voice and lets the person talk over it. The whole page half is real
@@ -34,8 +38,7 @@ afterEach(async () => {
 });
 
 const NONCE = 'cccccccccccccccc';
-const unit = (patch: Partial<StreamSnapshot> = {}, pcm = new Int16Array(0)): Uint8Array =>
-  encodeReplyDownlinkUnit({ v: 1, state: 'listening', nonce: NONCE, turn: 0, reply: 'ready', ...patch }, pcm);
+const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array => replyUnit({ nonce: NONCE, reply: 'ready', ...patch });
 
 const QUIET = new Int16Array(UNIT_SAMPLES).fill(60);
 const SPEECH = new Int16Array(UNIT_SAMPLES).fill(7_000);
@@ -43,14 +46,16 @@ const SPEECH = new Int16Array(UNIT_SAMPLES).fill(7_000);
 function rig() {
   const sent: (string | Uint8Array)[] = [];
   let listeners!: PluginSocketListeners;
-  let onUnit: ((pcm: Int16Array) => void) | undefined;
-  const played: Int16Array[] = [];
+  let onUnit: ((unit: MicUnit) => void) | undefined;
+  let micMuted = false;
+  /** How many samples each play call was told are sound. */
+  const played: number[] = [];
   const player = { stops: 0, closed: 0 };
   const fakePlayer: ReplyPlayer = {
     // The person has heard half of what was played, all of it line 0.
     position: () =>
-      played.length === 0 ? undefined : { id: 0, samples: played.reduce((all, pcm) => all + pcm.length, 0) / 2 },
-    play: pcm => void played.push(pcm),
+      played.length === 0 ? undefined : { id: 0, samples: played.reduce((all, samples) => all + samples, 0) / 2 },
+    play: (_packets, samples) => void played.push(samples),
     stop: () => {
       player.stops += 1;
     },
@@ -70,6 +75,10 @@ function rig() {
   const mic: MicSource = {
     start: async next => {
       onUnit = next;
+    },
+    // The real microphone makes the silence of a mute itself: so does this one.
+    setMuted: muted => {
+      micMuted = muted;
     },
     stop: () => undefined,
   };
@@ -98,8 +107,11 @@ function rig() {
     deviceSaid,
     deviceStops: () => deviceStops,
     listeners: () => listeners,
-    pcm: (pcm: Int16Array) => onUnit?.(pcm),
-    uplinks: () => sent.filter((frame): frame is Uint8Array => typeof frame !== 'string').map(decodeUplinkUnit),
+    pcm: (pcm: Int16Array) => onUnit?.(unitOf(pcm, micMuted)),
+    uplinks: () =>
+      sent
+        .filter((frame): frame is Uint8Array => typeof frame !== 'string')
+        .map(frame => sentUnit(frame, COLD_LINK_CLASS)),
     lineFrames: () =>
       sent
         .filter((frame): frame is string => typeof frame === 'string' && frame.length === SPEAK_FRAME_BYTES)
@@ -156,9 +168,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     await interact(() => r.controller.read('k', REPLY));
     expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Let me check.' }]);
     expect(r.deviceSaid).toEqual([]);
-    await interact(() =>
-      r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } }, new Int16Array(100).fill(3))),
-    );
+    await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
     expect(r.played).toHaveLength(1);
     expect(q('[data-voice-mode]')?.getAttribute('data-reply-voice')).toBe('machine');
     expect(q('[data-voice-mode-status]')?.textContent).toContain('Talk any time to interrupt');
@@ -168,9 +178,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     const r = rig();
     await begin(r);
     await interact(() => r.controller.read('k', REPLY));
-    await interact(() =>
-      r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } }, new Int16Array(100).fill(3))),
-    );
+    await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
     const stopsBefore = r.player.stops;
     const unitsBefore = r.uplinks().length;
     // Less than 300 ms of speech: the reply carries on.
@@ -187,13 +195,11 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     // What the machine heard is the person's voice, untouched: it sends it after the pause as usual.
     const heard = r.uplinks().slice(unitsBefore);
     expect(heard).toHaveLength(needed);
-    expect(heard.every(entry => entry.pcm[0] === 7_000)).toBe(true);
+    expect(heard.every(entry => !isSilence(entry.packet))).toBe(true);
     expect(q('[data-voice-mode-status]')?.textContent).toContain('Stopped');
     // Sound of the line that was hushed that still arrives is not played.
     const playedBefore = r.played.length;
-    await interact(() =>
-      r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: true } }, new Int16Array(100).fill(3))),
-    );
+    await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: true } })));
     expect(r.played).toHaveLength(playedBefore);
   });
 
@@ -216,7 +222,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
       r
         .uplinks()
         .slice(-5)
-        .every(entry => entry.pcm.every(sample => sample === 0)),
+        .every(entry => isSilence(entry.packet)),
     ).toBe(true);
   });
 
@@ -234,7 +240,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
       r
         .uplinks()
         .slice(-10)
-        .every(entry => entry.pcm.every(sample => sample === 0)),
+        .every(entry => isSilence(entry.packet)),
     ).toBe(true);
     expect(r.controller.getState().status).toBe('reading');
     expect(q('[data-voice-mode-status]')?.textContent).toContain('microphone is off');

@@ -55,7 +55,7 @@ const rig = () => {
       return socket;
     },
   };
-  const mic: MicSource = { start: async () => undefined, stop: () => undefined };
+  const mic: MicSource = { start: async () => undefined, setMuted: () => undefined, stop: () => undefined };
   const reader = {
     supported: true,
     getState: () => IDLE,

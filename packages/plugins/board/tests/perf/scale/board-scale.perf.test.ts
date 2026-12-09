@@ -9,12 +9,17 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import type { Admission, ApiRequest, StateFileDef } from '@ferretry/kernel/contract';
-import { state } from '@ferretry/kernel/host';
+import { bunWorkers, state, systemClock, workersFor } from '@ferretry/kernel/host';
 import { type DaemonImplementation, definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import type { DrivenClock, TestHost } from '@ferretry/kernel/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
+import { BoardDbFile } from '../../../contract/board-db.ts';
 import { CardSchema, type LaneSet, type Task } from '../../../contract/index.ts';
+import { lazyBoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
+import { SqliteTaskStore } from '../../../daemon/adapters/store/sqlite-task-store.ts';
+import { taskCategory } from '../../../daemon/lib/board/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
 import boardDaemon from '../../../daemon/index.ts';
 import { boardTask, ferretActor, PROJECT, templateLanes } from '../../support/board.ts';
 import { answer, prNode } from '../../unit/github/support.ts';
@@ -307,9 +312,25 @@ async function plantBoard(
   lanes: LaneSet,
   ids: World['laneIds'],
 ): Promise<{ bytes: number; open: string; closed: string; move: string }> {
-  const folder = join(home, 'state', 'board', 'cards');
-  await mkdir(folder, { recursive: true });
   await mkdir(join(home, 'state', 'board', 'boards'), { recursive: true });
+  // The cards are rows of `board.sqlite` on a worker: written through the real store, then the seeding worker is closed.
+  const seedPort = state.createStatePort({
+    home,
+    pluginId: 'board',
+    files: [BoardDbFile as unknown as StateFileDef],
+    fs: state.createNodeHostFs(),
+  });
+  const seedDb = lazyBoardDb({
+    workers: workersFor(bunWorkers(), () => (def, name) => seedPort.sqliteGrant(def, name)),
+    clock: systemClock(),
+  });
+  const seedStore = new SqliteTaskStore({
+    db: seedDb,
+    serial: new KeyedSerial(),
+    diagnostics: { warn: () => undefined },
+    machineId: () => MACHINE_ID,
+    categoryOf: async task => taskCategory(task, new Map([[PROJECT, lanes]])),
+  });
   await writeFile(
     join(home, 'state', 'board', 'boards', `${PROJECT}.json`),
     JSON.stringify(
@@ -385,18 +406,14 @@ async function plantBoard(
     } as Partial<Task>);
     const parsed = CardSchema.safeParse(task);
     if (!parsed.success) throw new Error(`synthetic task ${id} is not a task: ${parsed.error.message}`);
-    const text = JSON.stringify({ ...parsed.data, format: 1 }, null, 2);
-    bytes += text.length;
-    await writeFile(join(folder, `${id}.json`), text);
+    bytes += JSON.stringify(parsed.data).length;
+    await seedStore.write(parsed.data.id, async () => ({ task: parsed.data, result: null }));
     if (isOpen && !live && first.open === undefined) first = { ...first, open: id };
     if (!isOpen && !shipped && first.closed === undefined) first = { ...first, closed: id };
     if (isOpen && openIndex % 3 === 0 && !live && openIndex > 3 && first.move === undefined)
       first = { ...first, move: id };
   }
-  await writeFile(
-    join(home, 'state', 'board', 'counters.json'),
-    JSON.stringify({ format: 1, next: { bug: 1, feature: TASKS + 1, infra: 1, chore: 1 } }, null, 2),
-  );
+  await seedDb.close();
   return { bytes, open: first.open as string, closed: first.closed as string, move: first.move as string };
 }
 
@@ -488,8 +505,10 @@ async function bootIn(parent: string): Promise<World> {
       jobs: { add: (job: { id: string; run: (s: AbortSignal) => Promise<void> }) => void };
     };
     captured = (ctx.needs as { asks: AsksApi }).asks;
+    const port = kernel.state as { sqliteGrant(def: StateFileDef, name?: string): { path: string; label: string } };
     ctx.kernel = {
       ...kernel,
+      workers: workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name)),
       identity: { daemonId: MACHINE_ID, daemonName: 'bench' },
       jobs: {
         ...kernel.jobs,

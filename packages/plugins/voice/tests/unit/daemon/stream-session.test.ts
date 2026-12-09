@@ -4,11 +4,11 @@ import type { SocketDownstream } from '@ferretry/kernel/contract';
 import {
   STREAM_CLOSES,
   type StreamSnapshot,
-  UNIT_SAMPLES,
   WordsAssembler,
   KeptAssembler,
   decodeDownlinkUnit,
   encodeUplinkUnit,
+  downlinkUnitBytesOf,
   type StreamControl,
   type VoiceSpan,
 } from '../../../contract/index.ts';
@@ -21,6 +21,9 @@ import { ENTRY_LEASE_MS } from '../../../contract/index.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { SampleBuffer } from '../../../daemon/lib/stream/samples.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
+import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
+
+const snapshotOf = (frame: Uint8Array): StreamSnapshot => decodeDownlinkUnit('clean', frame).snapshot;
 
 /** A voice is any audio louder than this; the fake VAD runs the REAL span rules over per-chunk loudness. */
 const LOUD = 6_000;
@@ -75,6 +78,7 @@ async function rig(
     registry?: StreamRegistry;
     streamId?: string;
     buffered?: number;
+    codecs?: ReturnType<typeof fakeCodecs>;
   } = {},
 ): Promise<Rig> {
   const clock = fixedClock();
@@ -108,7 +112,9 @@ async function rig(
         realTimeFactor: 0.1,
       };
     });
+  const codecs = overrides.codecs ?? fakeCodecs();
   const stream = new VoiceStream({
+    codecs,
     engine: {
       detectSpeech: overrides.engine?.detectSpeech ?? (async samples => fakeSpans(samples)),
       openTurn: overrides.engine?.openTurn ?? turnsOver(decode),
@@ -142,7 +148,7 @@ async function rig(
     log: { info: () => undefined },
   });
   await stream.open();
-  const snapshots = (): StreamSnapshot[] => frames.map(decodeDownlinkUnit);
+  const snapshots = (): StreamSnapshot[] => frames.map(snapshotOf);
   let echo: string | undefined;
   const view: Rig = {
     clock,
@@ -161,11 +167,8 @@ async function rig(
       for (let at = 0; at < ms; at += 40) {
         await clock.advance(40);
         const latest = frames.at(-1);
-        if (latest !== undefined && options.dead !== true) echo = decodeDownlinkUnit(latest).nonce;
-        const pcm = new Int16Array(UNIT_SAMPLES);
-        if (options.loud === true)
-          for (let index = 0; index < UNIT_SAMPLES; index += 1) pcm[index] = index % 2 === 0 ? 12_000 : -12_000;
-        stream.fromClient(encodeUplinkUnit({ pcm, control: options.control ?? 'none', echo }));
+        if (latest !== undefined && options.dead !== true) echo = snapshotOf(latest).nonce;
+        stream.fromClient(uplink('clean', { loud: options.loud === true, control: options.control ?? 'none', echo }));
         if (at % 200 === 160) await settle();
       }
       await settle();
@@ -177,8 +180,16 @@ async function rig(
   return view;
 }
 
-const chat = { t: 'start', v: 1, purpose: 'chat', ferretId: 'fer-1', session: 'vm-test-session' } as const;
-const test_ = { t: 'start', v: 1, purpose: 'test' } as const;
+const chat = {
+  t: 'start',
+  v: 2,
+  codec: 'opus',
+  class: 'clean',
+  purpose: 'chat',
+  ferretId: 'fer-1',
+  session: 'vm-test-session',
+} as const;
+const test_ = { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' } as const;
 
 describe('V1: entering voice mode', () => {
   const ENTRY = '(voice mode on) Speak first, narrate as you work, speak the result.';
@@ -251,7 +262,7 @@ describe('V1: entering voice mode', () => {
 
   test('a client that names no session is one that predates the entry message: it streams as before and nothing is sent', async () => {
     const r = await rig();
-    r.start({ t: 'start', v: 1, purpose: 'chat', ferretId: 'fer-1' });
+    r.start({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1' });
     await r.talk(1_000);
     expect(r.entered).toEqual([]);
     expect(r.closes).toEqual([]);
@@ -399,7 +410,7 @@ describe('the voice stream: what the machine hears and shows', () => {
       if (done !== undefined) whole = done.text;
     }
     expect(whole).toBe(long);
-    for (const frame of r.frames) expect(frame.byteLength).toBe(1024);
+    for (const frame of r.frames) expect(frame.byteLength).toBe(downlinkUnitBytesOf('clean'));
   });
 });
 
@@ -462,7 +473,7 @@ describe('the voice stream: when it sends, and when it must not', () => {
       await r.talk(1_000); // the phone is back: the next units offer the words
       expect(gather(r)).toBe(entry?.words as string);
       expect(r.sent).toEqual([]);
-      for (const frame of r.frames) expect(frame.byteLength).toBe(1024);
+      for (const frame of r.frames) expect(frame.byteLength).toBe(downlinkUnitBytesOf('clean'));
     });
 
     test('the words are offered once per stream, not on every unit', async () => {
@@ -482,7 +493,7 @@ describe('the voice stream: when it sends, and when it must not', () => {
       await r.talk(4_000);
       expect(r.snapshots().filter(snapshot => snapshot.kept !== undefined).length).toBeGreaterThan(2);
       expect(gather(r)).toBe(`(${long})`.slice(1, -1));
-      for (const frame of r.frames) expect(frame.byteLength).toBe(1024);
+      for (const frame of r.frames) expect(frame.byteLength).toBe(downlinkUnitBytesOf('clean'));
     });
 
     test('over 4 KiB of UTF-8 BYTES is not kept at all (the review L1: bytes, not characters)', async () => {
@@ -610,6 +621,31 @@ describe('the voice stream: when it sends, and when it must not', () => {
     third.start(chat);
     await third.talk(1_500);
     expect(third.snapshot().error).toBeUndefined();
+  });
+
+  test('RED→GREEN (before: End closed at once and threw away the audio queued ahead of it): End waits for every unit sent before it to be decoded and counted', async () => {
+    const codecs = fakeCodecs();
+    const r = await rig({ codecs });
+    r.start(chat);
+    await r.talk(400);
+    const held = codecs.holdDecodes();
+    await r.talk(400, { loud: true }); // ten units wait in the host
+    await r.talk(40, { control: 'end' });
+    expect(r.closes).toEqual([]); // the End is behind them
+    held.release();
+    await settle();
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.ended);
+    expect(r.ended).toBe(1);
+  });
+
+  test('an End whose audio is all counted already closes at once, and units sent after it are never looked at', async () => {
+    const codecs = fakeCodecs();
+    const r = await rig({ codecs });
+    r.start(chat);
+    await r.talk(400);
+    await r.talk(80, { control: 'end' }); // the End unit and a unit behind it arrive in one go
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.ended);
+    expect(r.closes.filter(close => close.code === STREAM_CLOSES.ended.code)).toHaveLength(1);
   });
 
   test('with Conversation off, voice mode is refused out loud instead of listening to no purpose', async () => {
@@ -748,11 +784,11 @@ describe('the voice stream: an engine that cannot keep up fails out loud', () =>
 describe('the voice stream: malformed is fatal', () => {
   test('audio before the start record, a bad start, and a second start each close with a protocol error', async () => {
     const before = await rig();
-    before.stream.fromClient(encodeUplinkUnit({ pcm: new Int16Array(UNIT_SAMPLES), control: 'none', echo: undefined }));
+    before.stream.fromClient(uplink('clean'));
     expect(before.closes.at(-1)).toEqual(STREAM_CLOSES.protocol);
 
     const bad = await rig();
-    bad.start({ t: 'start', v: 1, purpose: 'chat', session: 'vm-test-session' }); // no ferret
+    bad.start({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', session: 'vm-test-session' }); // no ferret
     expect(bad.closes.at(-1)).toEqual(STREAM_CLOSES.protocol);
 
     const twice = await rig();
@@ -764,8 +800,8 @@ describe('the voice stream: malformed is fatal', () => {
   test('a unit with a control the stream does not define closes with a protocol error', async () => {
     const r = await rig();
     r.start(test_);
-    const unit = encodeUplinkUnit({ pcm: new Int16Array(UNIT_SAMPLES), control: 'none', echo: undefined });
-    unit[1280] = 9;
+    const unit = uplink('clean');
+    unit[160] = 9; // the control byte, right after the Opus area
     r.stream.fromClient(unit);
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.protocol);
   });
@@ -773,7 +809,7 @@ describe('the voice stream: malformed is fatal', () => {
   test('audio that arrives much faster than real time is closed', async () => {
     const r = await rig();
     r.start(test_);
-    const unit = encodeUplinkUnit({ pcm: new Int16Array(UNIT_SAMPLES), control: 'none', echo: undefined });
+    const unit = uplink('clean');
     for (let index = 0; index < 400; index += 1) r.stream.fromClient(unit);
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
   });
@@ -787,7 +823,7 @@ describe('the voice stream: malformed is fatal', () => {
   test('units may arrive in any chunking: half a unit, then three', async () => {
     const r = await rig();
     r.start(test_);
-    const unit = encodeUplinkUnit({ pcm: new Int16Array(UNIT_SAMPLES).fill(7), control: 'none', echo: undefined });
+    const unit = uplink('clean', { loud: true });
     const joined = new Uint8Array(unit.byteLength * 3);
     for (let index = 0; index < 3; index += 1) joined.set(unit, index * unit.byteLength);
     r.stream.fromClient(joined.slice(0, 700));
@@ -806,7 +842,7 @@ describe('the voice stream: edges', () => {
   test('a unit may arrive as an ArrayBuffer as well as a view', async () => {
     const r = await rig();
     r.start(test_);
-    const unit = encodeUplinkUnit({ pcm: new Int16Array(UNIT_SAMPLES).fill(5), control: 'none', echo: undefined });
+    const unit = uplink('clean', { loud: true });
     r.stream.fromClient(unit.buffer.slice(unit.byteOffset, unit.byteOffset + unit.byteLength) as ArrayBuffer);
     expect(r.closes).toEqual([]);
   });
@@ -1466,6 +1502,82 @@ describe('the voice stream: Mute does not acknowledge speech the machine has not
     await r.talk(1_000);
     await r.talk(1_000, { control: 'muted' });
     expect(r.snapshot().turn).toBe(0);
-    expect(r.snapshot().scanned ?? -1).toBeGreaterThanOrEqual(Math.ceil(1_000 / 40) + Math.ceil(1_000 / 40) - 6);
+    expect(r.snapshot().scanned ?? -1).toBeGreaterThanOrEqual(Math.ceil(1_000 / 40) + Math.ceil(1_000 / 40) - 8); // a unit counts once its sound is decoded: a unit or two behind
+  });
+});
+
+describe('V-2: the v2 wire, per link class', () => {
+  const classA = { t: 'start', v: 2, codec: 'opus', class: 'a', purpose: 'test' } as const;
+
+  test('a v1 start, and a start with no codec or class, end with a protocol error', async () => {
+    for (const record of [
+      { t: 'start', v: 1, purpose: 'test' },
+      { t: 'start', v: 2, purpose: 'test' },
+      { t: 'start', v: 2, codec: 'raw', class: 'clean', purpose: 'test' },
+    ]) {
+      const r = await rig();
+      r.start(record);
+      expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.protocol);
+    }
+  });
+
+  test('a class A stream: one downlink size (912 B) and one uplink size (112 B), and a clean-sized unit is refused', async () => {
+    const r = await rig();
+    r.start(classA);
+    await r.clock.advance(400);
+    expect(r.frames.length).toBeGreaterThan(0);
+    expect(r.frames.every(frame => frame.byteLength === downlinkUnitBytesOf('a'))).toBe(true);
+    r.stream.fromClient(uplink('a', { loud: true }));
+    expect(r.closes).toEqual([]);
+    r.stream.fromClient(uplink('clean'));
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.protocol);
+  });
+
+  test('a unit that carries no sound (and is not the end) is a protocol error', async () => {
+    const r = await rig();
+    r.start(test_);
+    r.stream.fromClient(encodeUplinkUnit('clean', { packet: new Uint8Array(0), control: 'none', echo: undefined }));
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.protocol);
+  });
+
+  test('the codec is opened in the class the start named, and closed when the stream ends', async () => {
+    const codecs = fakeCodecs();
+    const r = await rig({ codecs });
+    r.start(classA);
+    expect(codecs.opened.map(each => each.linkClass)).toEqual(['a']);
+    expect(codecs.opened[0]?.closed).toBe(false);
+    r.stream.close();
+    expect(codecs.opened[0]?.closed).toBe(true);
+  });
+
+  test('a codec that stops ends the stream with a sentence, never a silent stall', async () => {
+    const codecs = fakeCodecs();
+    const r = await rig({ codecs });
+    r.start(test_);
+    await r.talk(200);
+    codecs.failDecodes();
+    await r.talk(200, { loud: true });
+    expect(r.snapshots().some(snapshot => snapshot.error?.code === 'codec_failed')).toBe(true);
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.failed);
+  });
+
+  test('a decode that answers fewer samples than the packets hold is a codec failure, not a short turn', async () => {
+    const codecs = fakeCodecs();
+    const r = await rig({ codecs });
+    r.start(test_);
+    await r.talk(600);
+    codecs.shortDecodes();
+    await r.talk(200, { loud: true });
+    expect(r.snapshots().some(snapshot => snapshot.error?.code === 'codec_failed')).toBe(true);
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.failed);
+  });
+
+  test('a turn is heard through the codec: speech then a pause becomes words', async () => {
+    const r = await rig();
+    r.start(test_);
+    await r.talk(600);
+    await r.talk(1_200, { loud: true });
+    await r.talk(2_000);
+    expect(r.snapshots().some(snapshot => snapshot.words?.final === true)).toBe(true);
   });
 });

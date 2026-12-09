@@ -3,22 +3,25 @@ import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import {
-  DOWNLINK_UNIT_BYTES,
   REPLY_AUDIO_SAMPLES,
-  REPLY_DOWNLINK_UNIT_BYTES,
   SPEAK_QUEUE_MAX,
   STREAM_CLOSES,
   type StreamSnapshot,
-  UNIT_SAMPLES,
   VoiceEngineError,
   decodeDownlinkUnit,
-  decodeReplyDownlinkUnit,
   encodeDropFrame,
   encodeHushFrame,
   encodeSpeakFrame,
-  encodeUplinkUnit,
+  downlinkUnitBytesOf,
 } from '../../../contract/index.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
+import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
+
+/** The unit every stream of the class sends, whatever it asked for. */
+const UNIT = downlinkUnitBytesOf('clean');
+/** What the fake codec put in a packet: the first sample of the 40 ms frame it was made from. */
+const firstSample = (packet: Uint8Array | undefined): number | undefined =>
+  packet === undefined ? undefined : new DataView(packet.buffer, packet.byteOffset).getInt16(0, true);
 
 const settle = async (): Promise<void> => {
   for (let round = 0; round < 10; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
@@ -48,6 +51,8 @@ async function rig(
     spoken: [],
     ...options.fake,
   };
+  /** What the socket still holds: a suite raises it to say the phone is not keeping up. */
+  const backlog = { bytes: 0 };
   const downstream: SocketDownstream = {
     send(frame) {
       frames.push(frame as Uint8Array);
@@ -56,7 +61,7 @@ async function rig(
     close(code, reason) {
       closes.push({ code, reason });
     },
-    bufferedBytes: () => 0,
+    bufferedBytes: () => backlog.bytes,
   };
   let counter = 0;
   const reply: StreamParts['reply'] =
@@ -75,7 +80,9 @@ async function rig(
           },
         };
   let ended = 0;
+  const codecs = fakeCodecs();
   const stream = new VoiceStream({
+    codecs,
     engine: {
       detectSpeech: async () => [],
       openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
@@ -96,20 +103,25 @@ async function rig(
     log: { info: message => void options.logged?.push(message) },
   });
   await stream.open();
-  stream.fromClient(JSON.stringify(options.start ?? { t: 'start', v: 1, purpose: 'test', reply: 'machine' }));
+  stream.fromClient(
+    JSON.stringify(
+      options.start ?? { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' },
+    ),
+  );
   let echo: string | undefined;
-  const units = (): { snapshot: StreamSnapshot; pcm: Int16Array }[] =>
-    frames.map(frame =>
-      frame.byteLength === REPLY_DOWNLINK_UNIT_BYTES
-        ? decodeReplyDownlinkUnit(frame)
-        : { snapshot: decodeDownlinkUnit(frame), pcm: new Int16Array(0) },
-    );
+  const units = (): { snapshot: StreamSnapshot; packets: readonly Uint8Array[]; samples: number }[] =>
+    frames.map(frame => {
+      const { snapshot, packets } = decodeDownlinkUnit('clean', frame);
+      return { snapshot, packets, samples: snapshot.audio?.samples ?? 0 };
+    });
   return {
     clock,
     frames,
     closes,
     stream,
     fake,
+    codecs,
+    backlog,
     units,
     get ended() {
       return ended;
@@ -123,7 +135,7 @@ async function rig(
         await clock.advance(40);
         const latest = frames.at(-1);
         if (latest !== undefined) echo = (units().at(-1) as { snapshot: StreamSnapshot }).snapshot.nonce;
-        stream.fromClient(encodeUplinkUnit({ pcm: new Int16Array(UNIT_SAMPLES), control: 'none', echo }));
+        stream.fromClient(uplink('clean', { echo }));
         if (at % 200 === 160) await settle();
       }
       await settle();
@@ -137,20 +149,21 @@ const SESSION = 'vm-test-session';
 describe('the voice stream: the reply voice', () => {
   test('a stream that asks gets the larger unit from its very first one, and learns the voice is loading, then ready', async () => {
     const r = await rig();
-    expect(r.frames[0]?.byteLength).toBe(REPLY_DOWNLINK_UNIT_BYTES);
+    expect(r.frames[0]?.byteLength).toBe(UNIT);
     expect(r.units()[0]?.snapshot.reply).toBe('loading');
     await r.run(600);
-    expect(r.frames.every(frame => frame.byteLength === REPLY_DOWNLINK_UNIT_BYTES)).toBe(true);
+    expect(r.frames.every(frame => frame.byteLength === UNIT)).toBe(true);
     expect(r.units().at(-1)?.snapshot.reply).toBe('ready');
     // Nothing is being said, so every audio slot is empty and no unit names a line.
-    expect(r.units().every(unit => unit.pcm.length === 0 && unit.snapshot.audio === undefined)).toBe(true);
+    expect(r.units().every(unit => unit.samples === 0 && unit.snapshot.audio === undefined)).toBe(true);
   });
 
   test('a stream that does not ask keeps the small unit, says nothing of a voice, and may not send a line', async () => {
-    const r = await rig({ start: { t: 'start', v: 1, purpose: 'test' } });
+    const r = await rig({ start: { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' } });
     await r.run(400);
-    expect(r.frames.every(frame => frame.byteLength === DOWNLINK_UNIT_BYTES)).toBe(true);
-    expect(r.units().every(unit => unit.snapshot.reply === undefined)).toBe(true);
+    // One unit size per class, whether or not the stream asked for the voice: the audio area is just empty.
+    expect(r.frames.every(frame => frame.byteLength === UNIT)).toBe(true);
+    expect(r.units().every(unit => unit.snapshot.reply === undefined && unit.packets.length === 0)).toBe(true);
     r.speak(0, 'Hello.');
     expect(r.closes).toEqual([STREAM_CLOSES.protocol]);
   });
@@ -159,6 +172,7 @@ describe('the voice stream: the reply voice', () => {
     const clock = fixedClock();
     const frames: Uint8Array[] = [];
     const stream = new VoiceStream({
+      codecs: fakeCodecs(),
       engine: {
         detectSpeech: async () => [],
         openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
@@ -182,7 +196,7 @@ describe('the voice stream: the reply voice', () => {
     await stream.open();
     await clock.advance(1_000);
     expect(frames).toHaveLength(0);
-    stream.fromClient(JSON.stringify({ t: 'start', v: 1, purpose: 'test' }));
+    stream.fromClient(JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' }));
     expect(frames).toHaveLength(1);
   });
 
@@ -194,9 +208,9 @@ describe('the voice stream: the reply voice', () => {
     await r.run(1_800);
     const audio = r.audio();
     expect(audio.map(unit => unit.snapshot.audio?.id)).toEqual(Array(6).fill(0));
-    expect(audio.map(unit => unit.pcm.length)).toEqual(Array(6).fill(REPLY_AUDIO_SAMPLES));
+    expect(audio.map(unit => unit.samples)).toEqual(Array(6).fill(REPLY_AUDIO_SAMPLES));
     expect(audio.map(unit => unit.snapshot.audio?.last)).toEqual([false, false, false, false, false, true]);
-    expect(audio[0]?.pcm[0]).toBe(Math.round(0.5 * 32767));
+    expect(firstSample(audio[0]?.packets[0])).toBe(Math.round(0.5 * 32767));
     expect(r.fake.spoken).toEqual(['Hello there.']);
   });
 
@@ -211,9 +225,9 @@ describe('the voice stream: the reply voice', () => {
     expect(r.fake.spoken).toEqual(['I found the bug,', 'it was a missing await in the send path.']);
     const audio = r.audio();
     expect(audio.every(unit => unit.snapshot.audio?.id === 3)).toBe(true);
-    expect(audio.slice(0, -1).every(unit => unit.pcm.length === REPLY_AUDIO_SAMPLES)).toBe(true);
+    expect(audio.slice(0, -1).every(unit => unit.samples === REPLY_AUDIO_SAMPLES)).toBe(true);
     expect(audio.at(-1)?.snapshot.audio?.last).toBe(true);
-    const total = audio.reduce((sum, unit) => sum + unit.pcm.length, 0);
+    const total = audio.reduce((sum, unit) => sum + unit.samples, 0);
     expect(total).toBe((16 + 40) * 1_600);
     // The log says how long each piece took and lasted, in numbers only.
     expect(logged.filter(message => message === 'voice.stream.spoke')).toHaveLength(2);
@@ -246,7 +260,7 @@ describe('the voice stream: the reply voice', () => {
     release?.();
     await r.run(600);
     expect(r.fake.spoken).toEqual(['Let me check the failing test.', 'I will report the result shortly.']);
-    expect(r.audio().some(unit => unit.pcm.length > 0)).toBe(true);
+    expect(r.audio().some(unit => unit.samples > 0)).toBe(true);
     expect(r.audio().every(unit => unit.snapshot.audio?.last === false)).toBe(true);
     r.stream.close();
   });
@@ -271,7 +285,7 @@ describe('the voice stream: the reply voice', () => {
         'I looked through the logs and the build failed',
         'because one dependency was missing.',
       ]);
-      expect(r.audio().some(unit => unit.pcm.length > 0)).toBe(true);
+      expect(r.audio().some(unit => unit.samples > 0)).toBe(true);
       expect(r.audio().every(unit => unit.snapshot.audio?.last === false)).toBe(true);
     } finally {
       r.stream.close();
@@ -501,7 +515,7 @@ describe('the voice stream: the reply voice', () => {
   });
 
   test('a hush on a stream that did not ask for the reply voice is a protocol error', async () => {
-    const r = await rig({ start: { t: 'start', v: 1, purpose: 'test' } });
+    const r = await rig({ start: { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' } });
     r.hush();
     expect(r.closes).toEqual([STREAM_CLOSES.protocol]);
   });
@@ -511,18 +525,104 @@ describe('the voice stream: the reply voice', () => {
     wrong.stream.fromClient('{"t":"speak","id":0,"text":"hi"}');
     expect(wrong.closes).toEqual([STREAM_CLOSES.protocol]);
     const other = await rig();
-    other.stream.fromClient(JSON.stringify({ t: 'start', v: 1, purpose: 'test' }).padEnd(1_024));
+    other.stream.fromClient(
+      JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' }).padEnd(1_024),
+    );
     expect(other.closes).toEqual([STREAM_CLOSES.protocol]);
   });
 
   test('a line spoken for a ferret chat travels the same way, and a refused chat still says why', async () => {
     const r = await rig({
-      start: { t: 'start', v: 1, purpose: 'chat', ferretId: 'fer-1', session: SESSION, reply: 'machine' },
+      start: {
+        t: 'start',
+        v: 2,
+        codec: 'opus',
+        class: 'clean',
+        purpose: 'chat',
+        ferretId: 'fer-1',
+        session: SESSION,
+        reply: 'machine',
+      },
     });
     await r.run(400);
     // This rig has no send service, so a chat is refused: the refusal rides the larger unit like everything else.
     const last = r.units().at(-1)?.snapshot;
     expect(last?.error?.code).toBe('voice_unavailable');
-    expect(r.frames.every(frame => frame.byteLength === REPLY_DOWNLINK_UNIT_BYTES)).toBe(true);
+    expect(r.frames.every(frame => frame.byteLength === UNIT)).toBe(true);
+  });
+});
+
+describe('V-2: the reply audio is Opus, sized to the unit', () => {
+  test('a line of 4,800 samples is eight packets: five in one unit, three in the next, the last one part sound', async () => {
+    const r = await rig();
+    await r.run(400);
+    r.speak(0, 'Hi.'); // 3 characters = 0.3 s = 4,800 samples = 7.5 frames
+    await r.run(1_000);
+    const audio = r.audio();
+    expect(audio.map(unit => unit.packets.length)).toEqual([5, 3]);
+    expect(audio.map(unit => unit.samples)).toEqual([3_200, 1_600]);
+    expect(audio.map(unit => unit.snapshot.audio?.last)).toEqual([false, true]);
+    // Every packet is the class's constant size, so the audio area never changes the unit's size.
+    for (const unit of audio) for (const packet of unit.packets) expect(packet.length).toBe(160);
+    expect(r.frames.every(frame => frame.byteLength === UNIT)).toBe(true);
+  });
+
+  test('sound short of a whole frame at the end of a piece joins the next piece, so no gap and no part frame mid-line', async () => {
+    const r = await rig();
+    await r.run(400);
+    r.speak(0, 'Hello there. And then some more words follow here.');
+    await r.run(6_000);
+    const audio = r.audio().filter(unit => unit.snapshot.audio?.id === 0);
+    const total = audio.reduce((sum, unit) => sum + unit.samples, 0);
+    expect(r.fake.spoken.length).toBeGreaterThan(1);
+    expect(total).toBe(r.fake.spoken.reduce((sum, text) => sum + text.length * 1_600, 0));
+    for (const unit of audio.slice(0, -1)) expect(unit.samples % 640).toBe(0);
+    expect(audio.at(-1)?.snapshot.audio?.last).toBe(true);
+  });
+
+  test('a stream in class A makes 80-byte packets and 912-byte units', async () => {
+    const r = await rig({ start: { t: 'start', v: 2, codec: 'opus', class: 'a', purpose: 'test', reply: 'machine' } });
+    expect(r.codecs.opened.map(each => each.linkClass)).toEqual(['a']);
+    expect(r.frames[0]?.byteLength).toBe(downlinkUnitBytesOf('a'));
+  });
+
+  test('while the socket holds more than 2 s of units no new line is made; the line already made is never dropped; it resumes when the socket drains', async () => {
+    const r = await rig();
+    await r.run(400);
+    r.speak(0, 'First.');
+    await r.run(200);
+    expect(r.fake.spoken).toEqual(['First.']);
+    r.backlog.bytes = 10 * UNIT + 1;
+    r.speak(1, 'Second.');
+    await r.run(1_000);
+    expect(r.fake.spoken).toEqual(['First.']);
+    // The first line still plays out whole.
+    expect(r.audio().some(unit => unit.snapshot.audio?.id === 0 && unit.snapshot.audio.last)).toBe(true);
+    r.backlog.bytes = 0;
+    await r.run(1_200);
+    expect(r.fake.spoken).toEqual(['First.', 'Second.']);
+    expect(r.audio().some(unit => unit.snapshot.audio?.id === 1 && unit.snapshot.audio.last)).toBe(true);
+  });
+
+  test('a hush while synthesis waits for the socket drops what was waiting, and nothing is made after it', async () => {
+    const r = await rig();
+    await r.run(400);
+    r.backlog.bytes = 10 * UNIT + 1;
+    r.speak(0, 'Never said.');
+    await r.run(400);
+    r.hush();
+    r.backlog.bytes = 0;
+    await r.run(600);
+    expect(r.fake.spoken).toEqual([]);
+  });
+
+  test('an encode that fails makes that line fail (the device reads it) and the stream goes on', async () => {
+    const r = await rig();
+    await r.run(400);
+    r.codecs.failEncodes();
+    r.speak(0, 'Hello.');
+    await r.run(600);
+    expect(r.audio().find(unit => unit.snapshot.audio?.id === 0)?.snapshot.audio?.failed).toBe('reply_voice_failed');
+    expect(r.closes).toEqual([]);
   });
 });

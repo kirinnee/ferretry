@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import type { Task, TaskEvent, LaneSet, PrLink, ReleasedIn, Workflow } from '../../../contract/index.ts';
 import should from 'should';
 import { FACT_TRIGGERS, laneFromFacts } from '../../../daemon/lib/board/index.ts';
-import { boardTask, lanes, oldQuickLanes, PROJECT, templateLanes } from './support.ts';
+import { boardTask, lanes, oldQuickLanes, PROJECT, templateLanes, withHistory } from './support.ts';
 
 const MERGED_AT = '2026-10-30T09:00:00Z';
 const SHA = 'a'.repeat(40);
@@ -202,9 +202,9 @@ describe('laneFromFacts: a card the owner sent back', () => {
     'should not move it on a PR that merged before it was %s back, but on one that merges after',
     kind => {
       const base = at('implement', [merged(1)]);
-      const before = { ...base, history: [created(base), sentBack(kind, '2026-10-30T09:45:00Z')] };
+      const before = withHistory(base, [created(base), sentBack(kind, '2026-10-30T09:45:00Z')]);
       should(verdict(before)).be.null();
-      const after = { ...base, history: [created(base), sentBack(kind, '2026-10-30T08:00:00Z')] };
+      const after = withHistory(base, [created(base), sentBack(kind, '2026-10-30T08:00:00Z')]);
       should(verdict(after)).deepEqual(['merged', 'pr.merged']);
     },
   );
@@ -212,7 +212,7 @@ describe('laneFromFacts: a card the owner sent back', () => {
   it('should follow an open PR opened after the card was sent back, and not one opened before', () => {
     const sent = (opened: string) => {
       const base = at('implement', [merged(1), { ...open(2), createdAt: opened }]);
-      return { ...base, history: [created(base), sentBack('reopened', '2026-10-30T09:45:00Z')] };
+      return withHistory(base, [created(base), sentBack('reopened', '2026-10-30T09:45:00Z')]);
     };
     should(verdict(sent('2026-10-30T10:00:00Z'))).deepEqual(['review', 'pr.ready']);
     should(verdict(sent('2026-10-30T09:00:00Z'))).be.null();
@@ -231,13 +231,13 @@ describe('laneFromFacts: a card the owner sent back', () => {
     });
     // PR merged 09:00, the card moved Backlog -> In progress 09:15, the PR was linked late.
     const base = at('implement', [merged(1)]);
-    should(verdict({ ...base, history: [created(base), forward('todo', 'implement')] })).deepEqual([
+    should(verdict(withHistory(base, [created(base), forward('todo', 'implement')]))).deepEqual([
       'merged',
       'pr.merged',
     ]);
     // The same for an open PR opened before the owner passed a gate.
     const opened = at('implement', [{ ...open(2), createdAt: '2026-10-30T09:00:00Z' }]);
-    should(verdict({ ...opened, history: [created(opened), forward('plan', 'implement')] })).deepEqual([
+    should(verdict(withHistory(opened, [created(opened), forward('plan', 'implement')]))).deepEqual([
       'review',
       'pr.ready',
     ]);
@@ -246,19 +246,19 @@ describe('laneFromFacts: a card the owner sent back', () => {
   it('should spend a merge from before the send-back, so a release of it moves nothing', () => {
     // Merged 09:00, sent back 09:15, released 09:30.
     const base = at('implement', [merged(1, release('4.110.0'))]);
-    const subject = { ...base, history: [created(base), sentBack('reopened', '2026-10-30T09:15:00Z')] };
+    const subject = withHistory(base, [created(base), sentBack('reopened', '2026-10-30T09:15:00Z')]);
     should(verdict(subject)).be.null();
     should(verdict(subject, '4.110.0')).be.null();
     // A second PR merged AFTER the send-back, and released, still carries the card.
     const later = { ...merged(2, release('4.111.0')), mergedAt: '2026-10-30T09:20:00Z' };
     const both = at('implement', [merged(1, release('4.110.0')), later]);
-    const sent = { ...both, history: [created(both), sentBack('reopened', '2026-10-30T09:15:00Z')] };
+    const sent = withHistory(both, [created(both), sentBack('reopened', '2026-10-30T09:15:00Z')]);
     should(verdict(sent)).deepEqual(['released', 'release.published']);
   });
 
   it("should treat a merge time it cannot read as older than a person's move", () => {
     const base = at('implement', [pr(1, { state: 'merged', mergedAt: null })]);
-    const subject = { ...base, history: [created(base), sentBack('reopened', '2026-10-30T09:45:00Z')] };
+    const subject = withHistory(base, [created(base), sentBack('reopened', '2026-10-30T09:45:00Z')]);
     should(verdict(subject)).be.null();
     should(verdict(base)).deepEqual(['merged', 'pr.merged']);
   });

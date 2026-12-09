@@ -693,7 +693,7 @@ describe('freeMode', () => {
     expect(out.text).toStartWith('yes\n');
   });
 
-  test('deps that carry no environment leave the options as they are', async () => {
+  test('options still apply when the deps carry an empty environment', async () => {
     const r = rig();
     const driver = freeMode(r.deps, { env: { PATH: process.env.PATH, FROM_OPTION: 'yes' } });
     const out = await driver.tools(emptyHost).call('bash', { command: 'echo $FROM_OPTION', description: 'x' }, never);

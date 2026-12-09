@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReplyVoiceView } from '../../../contract/index.ts';
 import type { ReplyState } from '../../../contract/index.ts';
 import { silentMic } from '../../lib/stream/mic-source.ts';
+import { testClassOf } from '../../lib/voice-mode/link-switch.ts';
 import { createReplyPlayer } from '../../lib/stream/reply-player.ts';
 import { createReplySpeaker, type ReplyVoiceSource } from '../../lib/stream/reply-speaker.ts';
 import type { SpeakerPort } from '../../lib/voice-chat/ports.ts';
@@ -178,7 +179,7 @@ export function HearIt({
     };
     handle.current = openVoiceStream(
       client,
-      { t: 'start', v: 1, purpose: 'test', reply: 'machine' },
+      { t: 'start', v: 2, codec: 'opus', class: testClassOf(), purpose: 'test', reply: 'machine' },
       createMic(),
       {
         onSnapshot: () => undefined,

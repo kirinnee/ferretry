@@ -245,6 +245,28 @@ describe('createProvider: retries', () => {
 });
 
 describe('createProvider: optional fields a service may refuse', () => {
+  test('tool_choice none (the last step) goes to the first-party wires only; a compatible service never sees it', async () => {
+    const last = request({ toolChoice: 'none' });
+    const send = async (plan: ProviderPlan, vars: Record<string, string>, ok: () => Response) => {
+      const h = harness([ok]);
+      await collect(createProvider(plan, vars, {}, h.deps).stream(last, live));
+      return h.sent[0]?.body as Record<string, unknown>;
+    };
+    expect(await send(anthropicPlan, env, anthropicOk)).toHaveProperty('tool_choice', { type: 'none' });
+    expect(
+      await send(
+        { ...anthropicPlan, baseUrlVar: 'ANTHROPIC_BASE_URL' },
+        { ...env, ANTHROPIC_BASE_URL: 'https://gw.test' },
+        anthropicOk,
+      ),
+    ).not.toHaveProperty('tool_choice');
+    expect(await send(chatPlan, env, chatOk)).not.toHaveProperty('tool_choice');
+    expect(await send(chatPlan, { ...env, OPENAI_BASE_URL: 'https://api.openai.com/v1' }, chatOk)).toHaveProperty(
+      'tool_choice',
+      'none',
+    );
+  });
+
   test('a 400 about stream_options is answered once with the same request without it', async () => {
     const h = harness([fail(400, '{"error":{"message":"unknown field stream_options"}}'), chatOk]);
     expect(types(await collect(createProvider(chatPlan, env, {}, h.deps).stream(request(), live)))).toEqual([

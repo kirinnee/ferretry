@@ -11,6 +11,13 @@ type ChildFailure =
 /** The most a caller may wait for an extension request's answer, and the least. */
 export const MAX_EXTENSION_DEADLINE_MS = 120_000;
 const MIN_EXTENSION_DEADLINE_MS = 1;
+/**
+ * The tool call id an agent gives an ask it makes FOR an extension request (an MCP App's call, `_ferretry/app_call`): the runner ends
+ * that ask when the request ends. A convention of the harness that sends them (its `app-call.ts`), not a secret: nothing hangs on it
+ * but the ask's lifetime.
+ */
+export const EXTENSION_ASK_PREFIX = 'app_call_';
+
 /** The most of one extension request's params, and of its answer, as JSON text: a caller and an agent both pick these. */
 export const MAX_EXTENSION_PARAMS_BYTES = 1024 * 1024;
 export const MAX_EXTENSION_RESULT_BYTES = 4 * 1024 * 1024;

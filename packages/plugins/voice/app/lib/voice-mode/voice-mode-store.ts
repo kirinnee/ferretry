@@ -41,6 +41,8 @@ export interface VoiceModeState {
    * to the phone's, in either direction) keeps it: the engine that takes over honours it before it opens a microphone.
    */
   readonly muted: boolean;
+  /** The loop is on the phone because the LINK could not carry the machine's stream (not by choice, not because the machine was lost): only then may it go back. */
+  readonly viaLink?: boolean;
 }
 
 const OFF: VoiceModeState = {
@@ -61,7 +63,9 @@ export interface VoiceModeStore {
   /** Starts voice mode on the machine, or on the phone when `onPhone` says why. `player` is the sound output made inside the tap. */
   start(ferretId: string, machine: string, onPhone?: string, player?: ReplyPlayer): void;
   /** The machine's loop was lost: the same panel carries on, on the phone, and `why` is said in it. */
-  fallBack(ferretId: string, why: string): void;
+  fallBack(ferretId: string, why: string, viaLink?: boolean): void;
+  /** The link got better and stayed better: the loop goes back to the machine (only a loop that left because of the link), keeping its session and Mute. */
+  reopen(ferretId: string): void;
   /** The person's Mute / Unmute. Kept across a handoff between engines; a new voice mode starts unmuted. */
   setMuted(ferretId: string, muted: boolean): void;
   /** Ends voice mode for the ferret. `notice` is shown above the composer until it is dismissed. */
@@ -98,10 +102,17 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
         muted: false,
         ...(player === undefined ? {} : { player }),
       }),
-    fallBack: (ferretId, why) => {
+    fallBack: (ferretId, why, viaLink = false) => {
       const current = states.get(ferretId);
       if (current === undefined || !current.active || current.engine === 'phone') return;
-      set(ferretId, { ...current, engine: 'phone', banner: why });
+      set(ferretId, { ...current, engine: 'phone', banner: why, ...(viaLink ? { viaLink: true } : {}) });
+    },
+    reopen: ferretId => {
+      const current = states.get(ferretId);
+      if (current === undefined || !current.active || current.engine !== 'phone' || current.viaLink !== true) return;
+      // The sound output made in the tap was closed when the machine's panel left: the panel makes a new one.
+      const { player: _closed, viaLink: _link, ...rest } = current;
+      set(ferretId, { ...rest, engine: 'machine', banner: null });
     },
     setMuted: (ferretId, muted) => {
       const current = states.get(ferretId);

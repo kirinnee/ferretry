@@ -11,7 +11,15 @@ import type {
   TranscriptEntry,
   TurnUsage,
 } from '@ferretry/core-ferrets/contract';
-import type { FencedPath, FerretId, KernelPorts, RootHandle, RootOpenedBytes } from '@ferretry/kernel/contract';
+import {
+  MAX_ROOT_WINDOW_BYTES,
+  type FencedPath,
+  type FerretId,
+  type KernelPorts,
+  type RedactionScope,
+  type RootHandle,
+  type RootOpenedBytes,
+} from '@ferretry/kernel/contract';
 import { err, ok, seconds, type Instant, type JsonValue, type Result } from '@ferretry/std';
 import { CODEX_ROLLOUTS, type CodexRolloutBinding as Binding } from '../../contract/index.ts';
 import { cutRollout, rolloutName } from '../lib/fork.ts';
@@ -19,6 +27,7 @@ import { CodexTranscriptParser } from '../lib/transcript/codex.ts';
 import { ProofCache } from '../lib/transcript/proof-cache.ts';
 import { selectCodexRollout } from '../lib/transcript/rollout.ts';
 import { markCutWindow, tailRecordOf } from '../lib/transcript/tail-record.ts';
+import type { TranscriptEvent } from '../lib/transcript/types.ts';
 import { forkSource, forkWindow, holdForkSource } from './fork-source.ts';
 
 /** The largest rollout copy-on-link copies: a copy is held whole in memory (the owner's rollouts are tens of MB at most). */
@@ -47,12 +56,26 @@ const PROOF_REUSE_MS = 5_000;
 /** How much of the end of a rollout one tail read takes: a turn's records are near the end. */
 const TAIL_READ_BYTES = 512 * 1024;
 const decoder = new TextDecoder();
-/** The value with every string in it passed through `mask` (keys and shape untouched). */
-const scrubStrings = (value: unknown, mask: (text: string) => string): unknown => {
-  if (typeof value === 'string') return mask(value);
-  if (Array.isArray(value)) return value.map(item => scrubStrings(item, mask));
-  if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(Object.entries(value).map(([name, each]) => [name, scrubStrings(each, mask)]));
+/**
+ * The scope's `textAsync` when it has one (sliced by work, the event loop handed a turn between slices), else its `text`.
+ * A rollout's strings reach hundreds of KiB (a tool output, a failure message), and the synchronous `text` cannot hand the
+ * loop back.
+ */
+const maskText = async (scope: RedactionScope, text: string): Promise<string> =>
+  scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
+/** The value with every string in it masked (keys and shape untouched), each ON ITS OWN. */
+const scrubStrings = async (value: unknown, scope: RedactionScope): Promise<unknown> => {
+  if (typeof value === 'string') return await maskText(scope, value);
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    for (const item of value) items.push(await scrubStrings(item, scope));
+    return items;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const fields: Array<[string, unknown]> = [];
+    for (const [name, each] of Object.entries(value)) fields.push([name, await scrubStrings(each, scope)]);
+    return Object.fromEntries(fields);
+  }
   return value;
 };
 const sha256Hex = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -78,6 +101,24 @@ interface TooLargeRollout extends Rollout {
 
 const isTooLarge = (rollout: OwnedRollout | TooLargeRollout): rollout is TooLargeRollout => 'tooLarge' in rollout;
 
+/** Said when a followed rollout is another file now, or shorter than what was read: the transcript starts again from its first byte. */
+const ROLLOUT_RESTARTED =
+  "This Codex session's log was replaced or cut short, so its transcript starts again from the beginning.";
+
+/** Where a follow stands in its rollout: the next unread byte, the line and the event it begins at (an event id uses both). */
+interface FollowPosition {
+  /** A rollout over the cap: said once, followed no further. */
+  readonly stopped: boolean;
+  readonly id: string;
+  readonly file: FencedPath;
+  readonly offset: number;
+  /** The 1-based number of the line at `offset`. */
+  readonly line: number;
+  /** How many events the lines before `offset` held. */
+  readonly index: number;
+  readonly restarts: number;
+}
+
 const ROLLOUT_TOO_LARGE = `This Codex session's log is over ${String(MAX_ROLLOUT_BYTES / (1024 * 1024))} MiB, so its transcript is not shown.`;
 
 /** `length` bytes from `offset`, or nothing when the file is gone or refused. */
@@ -86,6 +127,32 @@ async function window(root: RootHandle, file: FencedPath, offset: number, length
     .readBytes(file, { offset, length })
     .then(bytes => decoder.decode(bytes))
     .catch(() => undefined);
+}
+
+/** The bytes of `file` from `offset` up to `until`, in windows the root allows; `undefined` when a window cannot be read. */
+async function readFrom(
+  root: RootHandle,
+  file: FencedPath,
+  offset: number,
+  until: number,
+): Promise<Uint8Array | undefined> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (offset + total < until) {
+    const length = Math.min(MAX_ROOT_WINDOW_BYTES, until - offset - total);
+    const chunk = await root.readBytes(file, { offset: offset + total, length }).catch(() => undefined);
+    if (chunk === undefined) return undefined;
+    if (chunk.byteLength === 0) break;
+    chunks.push(chunk);
+    total += chunk.byteLength;
+  }
+  const bytes = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return bytes;
 }
 
 /**
@@ -611,7 +678,7 @@ export class CodexRollouts {
     if (partial) lines.shift();
     lines.pop();
     // The one sentence a record may carry is masked whole, then cut, before it leaves the harness.
-    const records = await this.kernel.redaction.read(scope => {
+    const records = await this.kernel.redaction.read(async scope => {
       const parsed: HarnessTailRecord[] = [];
       for (const [index, line] of lines.entries()) {
         try {
@@ -620,7 +687,12 @@ export class CodexRollouts {
             line: index + 1,
             sessionId: found.rollout.id,
           }).events) {
-            const record = tailRecordOf(event, text => scope.text(text));
+            // The failure message is the one text a tail record reads: masked whole (sliced) BEFORE its first line is cut.
+            const masked =
+              event.kind === 'error'
+                ? { ...event, error: { ...event.error, message: await maskText(scope, event.error.message) } }
+                : event;
+            const record = tailRecordOf(masked, text => text);
             if (record !== undefined) parsed.push(record);
           }
         } catch {
@@ -635,20 +707,56 @@ export class CodexRollouts {
     return { kind: 'read', records: markCutWindow(records, partial).slice(-limit) };
   };
 
-  private events(rollout: OwnedRollout) {
-    // Ignore only the unflushed suffix, so a partially appended record is seen once it is complete.
-    const lines = rollout.text.split('\n');
-    lines.pop();
+  /** The events of complete rollout lines; `firstLine` is the 1-based number of `lines[0]` in the file. */
+  #eventsOf(lines: readonly string[], rollout: Rollout, firstLine: number) {
     return lines.flatMap((line, index) => {
       try {
         return this.#parser.parseRecord(JSON.parse(line), {
           source: rollout.file,
-          line: index + 1,
+          line: firstLine + index,
           sessionId: rollout.id,
         }).events;
       } catch {
         return [];
       }
+    });
+  }
+
+  private events(rollout: OwnedRollout) {
+    // Ignore only the unflushed suffix, so a partially appended record is seen once it is complete.
+    const lines = rollout.text.split('\n');
+    lines.pop();
+    return this.#eventsOf(lines, rollout, 1);
+  }
+
+  /** Entries for events; `firstIndex` is how many events the file held before them (an id that has no block index uses it). */
+  #entriesOf(events: readonly TranscriptEvent[], rollout: Rollout, firstIndex: number): TranscriptEntry[] {
+    return events.map(
+      (event, index): TranscriptEntry => ({
+        id: `${rollout.id}:${event.line}:${event.blockIndex ?? firstIndex + index}:${event.kind}`,
+        at: (event.timestamp ?? rollout.modified) as Instant,
+        role: event.role === 'developer' ? 'system' : event.role,
+        ...('text' in event ? { text: event.text } : {}),
+        data: event as unknown as JsonValue,
+      }),
+    );
+  }
+
+  /**
+   * Each string is masked ON ITS OWN, never the page's JSON: a secret holding a quote, a backslash, a newline or a
+   * control character is ESCAPED by JSON.stringify and so would not match its own words (ports-pending, G162). Through
+   * `textAsync` (sliced by work), because one string reaches the rollout's size.
+   */
+  async #masked(entries: readonly TranscriptEntry[]): Promise<TranscriptEntry[]> {
+    return await this.kernel.redaction.read(async scope => {
+      const masked: TranscriptEntry[] = [];
+      for (const entry of entries)
+        masked.push({
+          ...entry,
+          ...(entry.text === undefined ? {} : { text: await maskText(scope, entry.text) }),
+          ...(entry.data === undefined ? {} : { data: (await scrubStrings(entry.data, scope)) as JsonValue }),
+        });
+      return masked;
     });
   }
 
@@ -667,41 +775,111 @@ export class CodexRollouts {
               },
             ]
           : [];
-      const entries = this.events(rollout).map(
-        (event, index): TranscriptEntry => ({
-          id: `${rollout.id}:${event.line}:${event.blockIndex ?? index}:${event.kind}`,
-          at: (event.timestamp ?? rollout.modified) as Instant,
-          role: event.role === 'developer' ? 'system' : event.role,
-          ...('text' in event ? { text: event.text } : {}),
-          data: event as unknown as JsonValue,
-        }),
-      );
+      const entries = this.#entriesOf(this.events(rollout), rollout, 0);
       const start = after === undefined ? 0 : entries.findIndex(entry => entry.id === after) + 1;
       if (after !== undefined && start === 0) return [];
       const page = entries.slice(start, limit === undefined ? undefined : start + Math.max(0, limit));
-      // Each string is masked ON ITS OWN, never the page's JSON: a secret holding a quote, a backslash, a newline or a
-      // control character is ESCAPED by JSON.stringify and so would not match its own words (ports-pending, G162).
-      return await this.kernel.redaction.read(scope =>
-        page.map(
-          (entry): TranscriptEntry => ({
-            ...entry,
-            ...(entry.text === undefined ? {} : { text: scope.text(entry.text) }),
-            ...(entry.data === undefined ? {} : { data: scrubStrings(entry.data, scope.text) as JsonValue }),
-          }),
-        ),
-      );
+      return await this.#masked(page);
     },
     find: async (ferret, id) => (await this.transcript.read(ferret)).find(entry => entry.id === id),
     follow: (ferret, signal) => this.follow(ferret, signal),
   };
 
+  /**
+   * The first read of a follow: the whole rollout (at most {@link MAX_ROLLOUT_BYTES}, as `transcript.read`), and where the
+   * next one starts. A rollout over the cap is said to be too long once and then followed no further, as before.
+   */
+  async #followStart(ferret: FerretId): Promise<{ entries: TranscriptEntry[]; position: FollowPosition } | undefined> {
+    const found = await this.proved(ferret);
+    if (found === undefined) return undefined;
+    const { rollout, root } = found;
+    const tooLarge = (): { entries: TranscriptEntry[]; position: FollowPosition } => ({
+      entries: [{ id: `${rollout.id}:too-large`, at: rollout.modified, role: 'system', text: ROLLOUT_TOO_LARGE }],
+      position: { stopped: true, id: rollout.id, file: rollout.file, offset: 0, line: 1, index: 0, restarts: 0 },
+    });
+    // A stat over the cap needs no read at all (a read would take the cap plus one byte only to refuse).
+    if (rollout.size > MAX_ROLLOUT_BYTES) return tooLarge();
+    const bytes = await readFrom(root, rollout.file, 0, rollout.size);
+    if (bytes === undefined) return undefined;
+    // Only complete lines are read: the unflushed suffix waits for the next poll.
+    const end = bytes.lastIndexOf(0x0a) + 1;
+    const lines = decoder.decode(bytes.subarray(0, end)).split('\n');
+    lines.pop();
+    const events = this.#eventsOf(lines, rollout, 1);
+    return {
+      entries: await this.#masked(this.#entriesOf(events, rollout, 0)),
+      position: {
+        stopped: false,
+        id: rollout.id,
+        file: rollout.file,
+        offset: end,
+        line: lines.length + 1,
+        index: events.length,
+        restarts: 0,
+      },
+    };
+  }
+
+  /**
+   * What the rollout holds past `position`, read from its byte offset only: a poll of a 100 MB rollout reads what was
+   * appended, never the file again. A rollout that is another file now, or shorter than what was read, starts again from
+   * its first byte with a sentence saying so (the entries then repeat ids already shown: a restart, not a duplicate).
+   */
+  async #followStep(
+    ferret: FerretId,
+    position: FollowPosition,
+  ): Promise<{ entries: TranscriptEntry[]; position: FollowPosition } | undefined> {
+    if (position.stopped) return undefined;
+    const found = await this.proved(ferret);
+    if (found === undefined) return undefined;
+    const { rollout, root } = found;
+    if (rollout.id !== position.id || rollout.file !== position.file || rollout.size < position.offset) {
+      const started = await this.#followStart(ferret);
+      if (started === undefined) return undefined;
+      const restarts = position.restarts + 1;
+      const notice: TranscriptEntry = {
+        id: `${rollout.id}:restarted:${String(restarts)}`,
+        at: rollout.modified,
+        role: 'system',
+        text: ROLLOUT_RESTARTED,
+      };
+      return {
+        entries: [notice, ...started.entries],
+        position: { ...started.position, restarts },
+      };
+    }
+    // A rollout that grew past the cap while followed is not read any more, as it was not before.
+    if (rollout.size > MAX_ROLLOUT_BYTES) return undefined;
+    if (rollout.size === position.offset) return undefined;
+    const bytes = await readFrom(root, rollout.file, position.offset, rollout.size);
+    if (bytes === undefined) return undefined;
+    const end = bytes.lastIndexOf(0x0a) + 1;
+    // No complete line yet: the harness has not finished writing one.
+    if (end === 0) return undefined;
+    const lines = decoder.decode(bytes.subarray(0, end)).split('\n');
+    lines.pop();
+    const events = this.#eventsOf(lines, rollout, position.line);
+    return {
+      entries: await this.#masked(this.#entriesOf(events, rollout, position.index)),
+      position: {
+        ...position,
+        offset: position.offset + end,
+        line: position.line + lines.length,
+        index: position.index + events.length,
+      },
+    };
+  }
+
   private async *follow(ferret: FerretId, signal: AbortSignal): AsyncIterable<TranscriptEntry> {
-    let after: string | undefined;
+    let position: FollowPosition | undefined;
     while (!signal.aborted) {
-      for (const entry of await this.transcript.read(ferret, after)) {
-        if (signal.aborted) return;
-        after = entry.id;
-        yield entry;
+      const step = position === undefined ? await this.#followStart(ferret) : await this.#followStep(ferret, position);
+      if (step !== undefined) {
+        position = step.position;
+        for (const entry of step.entries) {
+          if (signal.aborted) return;
+          yield entry;
+        }
       }
       if (!signal.aborted)
         await this.kernel.clock.sleep(seconds(1), signal).catch(error => {
@@ -737,7 +915,9 @@ export class CodexRollouts {
           cacheWriteTokens: event.usage.cacheCreationInputTokens,
         });
       }
-      return await this.kernel.redaction.read(scope => JSON.parse(scope.text(JSON.stringify(turns))) as TurnUsage[]);
+      return await this.kernel.redaction.read(
+        async scope => JSON.parse(await maskText(scope, JSON.stringify(turns))) as TurnUsage[],
+      );
     },
   };
 
@@ -837,7 +1017,7 @@ export class CodexRollouts {
         .filter(file => folder === undefined || file.folder === folder)
         .map(file => ({ id: file.id, folder: file.folder, updatedAt: file.modified }));
       return await this.kernel.redaction.read(
-        scope => JSON.parse(scope.text(JSON.stringify(found))) as FoundConversation[],
+        async scope => JSON.parse(await maskText(scope, JSON.stringify(found))) as FoundConversation[],
       );
     },
   };

@@ -26,6 +26,12 @@ export const ProviderPlanSchema = z.strictObject({
   /** A base URL the preset itself fixes (a public address, never a user's), when there is no variable. */
   baseUrl: z.url().optional(),
   defaultModel: z.string().min(1).max(200).optional(),
+  /**
+   * Set by the daemon only when the launch bound the key variable to a Sign-in-with-ChatGPT login (an access token that lives an hour):
+   * the agent may ask for a renewed key once after a 401. The route decides again on its own (harness, login kind, binding), so a
+   * plan file edited to say this gains nothing.
+   */
+  renew: z.literal('chatgpt').optional(),
 });
 export type ProviderPlan = z.infer<typeof ProviderPlanSchema>;
 
@@ -66,6 +72,9 @@ export type ModelMessage =
   | { readonly role: 'assistant'; readonly parts: readonly AssistantPart[] }
   | { readonly role: 'tool'; readonly callId: string; readonly text: string; readonly isError?: boolean };
 
+/** `auto` lets the model decide; `none` forbids a tool call on this request (the last allowed step). */
+export type ToolChoice = 'auto' | 'none';
+
 export interface ModelRequest {
   /** The model name the provider knows. Empty means the plan's `defaultModel`. */
   readonly model: string;
@@ -79,6 +88,8 @@ export interface ModelRequest {
   /** Ask for reasoning summaries where the wire has them (OpenAI Responses). */
   readonly reasoningSummary?: 'auto' | 'concise' | 'detailed';
   readonly parallelToolCalls?: boolean;
+  /** Absent = `auto`. `none` is sent only on the loop's last step (the wires spell it their own way; tools stay declared so a cached prefix is unchanged). */
+  readonly toolChoice?: ToolChoice;
   /** Fields merged into the request body last; they always win (Freehand `request_extra`). */
   readonly extra?: Readonly<Record<string, unknown>>;
 }

@@ -166,6 +166,8 @@ export function buildAnthropic(req: ModelRequest, o: AnthropicOptions): Anthropi
     if (o.cacheMarks && lastTool !== undefined) tools[tools.length - 1] = { ...lastTool, cache_control: CACHE };
     body.tools = tools;
     if (req.parallelToolCalls === false) body.tool_choice = { type: 'auto', disable_parallel_tool_use: true };
+    // The last allowed step: the tools stay declared (the cached prefix is unchanged) but may not be called.
+    if (req.toolChoice === 'none') body.tool_choice = { type: 'none' };
   }
   const effort = req.effort ?? 'medium';
   const off = effort === 'none';
