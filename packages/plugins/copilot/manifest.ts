@@ -17,7 +17,8 @@ export default definePlugin({
   // `downloads` holds the one pinned release this plugin installs; `tar` unpacks the verified bytes (size and SHA-256 matched) from stdin.
   permissions: {
     roots: ['agent-homes', 'downloads'],
-    spawn: ['copilot', 'env', 'which', 'tar', 'uname'],
+    spawn: ['copilot', 'env', 'printenv', 'tar', 'uname'],
+    which: true,
     secrets: [],
     network: [COPILOT_RELEASE_HOST],
   },

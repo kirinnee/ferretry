@@ -157,7 +157,8 @@ describe('the access.passkey step, in a real browser', () => {
         await tab.locator('[data-step-next]').focus();
         await tab.keyboard.press('Space');
         await tab.waitForSelector('[data-passkey-step-added]');
-        // Added: the footer is Next again and the quiet action is gone.
+        // Added: the footer is Next again and the quiet action is gone. The note and the footer are two renders: wait for the footer's.
+        await tab.waitForSelector('[data-step-quiet]', { state: 'detached' });
         expect(await tab.locator('[data-step-quiet]').count()).toBe(0);
         expect(((await tab.locator('[data-step-next]').textContent()) ?? '').trim()).toBe('Next');
         await shot(tab, variant, 'added');

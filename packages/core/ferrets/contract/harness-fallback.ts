@@ -7,7 +7,7 @@
  * disagree about the same machine.
  *
  * Order and precedence: the config's `binary` override first, then the config's search directories, then the daemon's
- * `PATH` (all unchanged), then these, in this order. Only the two harness commands are looked up here; no other command
+ * `PATH` (all unchanged), then these, in this order. Only harness programs are looked up here (Claude Code, Codex and the plugin harnesses, through `whichHarness`); no other command
  * ever searches these folders (the daemon names them: `harness-lookup.ts`).
  */
 
