@@ -130,6 +130,7 @@ export default implementDaemon(manifest, {
       panes,
       permission,
       dialog,
+      hasProc: async () => (await host.platform()) === 'linux',
       newConversationId: () => crypto.randomUUID(),
       historyHome: async () => {
         const directory = await host.home();
