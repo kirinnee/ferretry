@@ -14,6 +14,8 @@ export interface VoiceStreamDeps {
   readonly codecs: CodecPort;
   /** The machine's reply voice: asked about by a stream that wants it, never needed by one that does not. */
   readonly reply?: StreamParts['reply'];
+  /** The ferrets' Tail records, when Ferrets provides them (V-3): a chat stream that asks for the machine's voice speaks from them. */
+  readonly tail?: StreamParts['tail'];
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
   /** Read at each stream, so Conversation loading or unloading later is seen. `undefined` = Conversation is off. */
   readonly send: () => StreamParts['send'];
@@ -124,6 +126,7 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         engine: deps.engine,
         codecs: deps.codecs,
         reply: deps.reply,
+        tail: deps.tail,
         clock: deps.clock,
         downstream,
         streamId,

@@ -356,6 +356,9 @@ export function asksPort(
       ...(ask === undefined ? {} : { ask }),
       ...(parsed.fields === undefined ? {} : { fields: parsed.fields }),
       ...(owned.success ? { askRef: owned.data } : {}),
+      // An input card names its request, and the source's entry IS that request's id (`('input', <request id>)`): the
+      // board refuses an input item without it. The id is a handle, never a value; the owner's value goes to Vault's form.
+      ...(parsed.kind === 'input' ? { input: { requestId: parsed.entry } } : {}),
       ...(notice ? { notice: true as const } : {}),
       ...(notice && parsed.blocking === true ? { ping: true as const } : {}),
       ...(!notice && parsed.blocking === true ? { blockingNow: true as const } : {}),

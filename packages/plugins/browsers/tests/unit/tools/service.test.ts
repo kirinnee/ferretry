@@ -36,6 +36,8 @@ import { BrowserTransportError } from '../../../daemon/worker/protocol.ts';
 import { callOf } from '../../support/call.ts';
 import type { ToolCaller } from '../../../daemon/tools/types.ts';
 import { browserKernel } from '../../support/kernel.ts';
+import { HIDDEN_FRAGMENT, withAddressRule } from '../../../daemon/address-rule.ts';
+import { slicedRedaction, type SlicedCalls } from '../../support/sliced-redaction.ts';
 import { workRoots } from '../../support/work-root.ts';
 
 const SECRET = 'hunter2';
@@ -1464,4 +1466,36 @@ describe('the address of a ferret’s page, for the plugin that reads it on its 
     await takeOver(tools, 'app');
     should(await tools.pageAddressOf('s1', 'app')).be.undefined();
   });
+});
+
+describe('the browser tools — a page read is masked by the sliced door (CORE-4c-4)', () => {
+  const FAKE_PAIRING = '#v1;a=127.0.0.1:9;c=FAKEFAKE;fp=00';
+
+  for (const [who, caller] of [
+    ['an agent', agent],
+    ['a person', person],
+  ] as const)
+    it(`masks ${who}'s read text through textAsync, with the address rule, and equals the old synchronous result`, async () => {
+      // Arrange
+      const { browser, tools, kernel } = await harness();
+      await tools.call(agent, { tool: 'browser.open', name: 'app', url: 'https://example.test/' });
+      const words = `the password is ${SECRET}, see https://x.test/pair${FAKE_PAIRING} and ${SECRET} again`;
+      (browser.pages[0] as FakePage).text = words;
+      const old = await tools.call(caller, { tool: 'browser.read', name: 'app', mode: 'text' });
+      const asked: SlicedCalls = { sync: [], sliced: [] };
+      (kernel.kernel as { redaction: unknown }).redaction = withAddressRule(slicedRedaction(SECRET, asked));
+
+      // Act
+      const now = await tools.call(caller, { tool: 'browser.read', name: 'app', mode: 'text' });
+
+      // Assert
+      should(now.output).containEql(`the password is ${'*'.repeat(SECRET.length)}`);
+      should(JSON.stringify(now)).not.containEql(SECRET);
+      should(now.output).containEql(HIDDEN_FRAGMENT);
+      should(JSON.stringify(now)).not.containEql('FAKEFAKE');
+      // The old result (the plain stand-in has no address rule): the same but for the hidden fragment.
+      should(now.output).equal((old.output as string).replace(FAKE_PAIRING, HIDDEN_FRAGMENT));
+      should(asked.sliced).eql([words]);
+      should(asked.sync.some(text => text.includes(SECRET))).be.false();
+    });
 });

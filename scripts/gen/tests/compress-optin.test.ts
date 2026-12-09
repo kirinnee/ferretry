@@ -6,7 +6,7 @@ const ALLOWED = new Set([
   'GET /v1/ferrets',
   'GET /v1/board',
   'GET /v1/board/ids',
-  // The agenda reads: ask words and status (BREACH audit in docs/relay-protocol.md §14, accepted fields in docs/security.md).
+  // The agenda reads: ask words and status (BREACH audit in docs/relay-protocol.md §14, accepted fields in docs/security/agenda-answer-size.md).
   'GET /v1/ferrets/:ferretId/agenda',
   'GET /v1/agenda/open',
   'GET /v1/machine/agenda',
