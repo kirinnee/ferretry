@@ -1,4 +1,5 @@
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import { modeOfKey, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import type { HarnessView } from '../../contract/index.ts';
 
 /**
@@ -23,6 +24,7 @@ export function installedHarnesses(
           label,
           ...(ferrets.harnessRuntime?.(key)?.signIn === 'machine' ? { signIn: 'machine' as const } : {}),
           ...(facts === undefined ? {} : { accepts: [...facts.accepts] }),
+          ...(modeOfKey(key) === undefined ? {} : { subscriptionRefusal: SUBSCRIPTION_REFUSAL }),
           ...(facts?.install === undefined ? {} : { install: facts.install }),
         },
       ];
