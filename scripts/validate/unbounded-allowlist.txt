@@ -119,7 +119,7 @@
 7 packages/plugins/lessons/contract/state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 2 packages/plugins/lessons/daemon/adapters/state-store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/plugins/lessons/daemon/adapters/state-store.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
-2 packages/plugins/logins/contract/index.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
+3 packages/plugins/logins/contract/index.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap); health.json (LOGINS_HEALTH) holds one small entry per login (counter, alive, ended), so it grows with the logins and never with history
 1 packages/plugins/logins/contract/model-list.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/logins/contract/notices-state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap); it holds one number per login, so it grows with the logins and never with history
 1 packages/plugins/logins/daemon/adapters/models/state-model-list-store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
