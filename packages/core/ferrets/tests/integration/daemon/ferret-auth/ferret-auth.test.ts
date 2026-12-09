@@ -271,6 +271,14 @@ const claudeLogin = (store: 'ferretry' | 'environment', env: Record<string, stri
     '',
   ].join('\n');
 
+/**
+ * What a FERRET sent the provider. A login made from no preset is also asked for its model list by the DAEMON, with the
+ * login's own key, right after it is added (`GET /v1/models`, K4-2: a read of an ON login to its OWN base URL). That is
+ * the daemon's request, not the ferret's, so it is left out; every ferret request (`/v1/messages`, `/v1/responses`) stays.
+ */
+const ferretSeen = (provider: FakeProvider) =>
+  provider.seen.filter(request => !(request.method === 'GET' && request.path === '/v1/models'));
+
 describe('a ferret authenticates end to end (merge bar 7)', () => {
   test('(a) Claude OAuth login: a fake .credentials.json where Logins stores it reaches the ferret', async () => {
     const provider = startFakeProvider(FAKE_TOKEN);
@@ -307,7 +315,8 @@ describe('a ferret authenticates end to end (merge bar 7)', () => {
 
     const pane = await startAndSee(daemon, 'claude-code', 'envsec');
 
-    expect(provider.seen.map(r => [r.path, r.authHeaders, r.tokenMatches])).toEqual([
+    // The ferret's own requests: the daemon's model-list read of this ON login (`GET /v1/models`) is not one (K4-2).
+    expect(ferretSeen(provider).map(r => [r.path, r.authHeaders, r.tokenMatches])).toEqual([
       ['/v1/messages', ['authorization'], true],
     ]);
     expect(pane).toContain(FAKE_REPLY);
@@ -375,10 +384,11 @@ describe('a ferret authenticates end to end (merge bar 7)', () => {
     const launched = await startAndLaunch(daemon, 'envblank');
 
     // 1. The project's blank beat the login's base URL (the login's value is in the process environment only), so the
-    //    provider was never reached.
+    //    provider was never reached BY THE FERRET. (The daemon's own model-list read of this ON login, to its own base URL
+    //    with its own key, is wanted and is not a ferret request: K4-2.)
     expect(launched?.baseUrl).toBeNull();
     await Bun.sleep(1_000);
-    expect(provider.seen).toEqual([]);
+    expect(ferretSeen(provider)).toEqual([]);
     // 2. Still no credential anywhere, and no pin in the ferret's private settings file.
     expectNoCredentialAnywhere(daemon, launched?.argv);
   });
@@ -403,8 +413,8 @@ describe('a ferret authenticates end to end (merge bar 7)', () => {
     // The base URL is the login's (the project did not set it); the token the provider sees is the project's.
     expect(launched?.baseUrl).toBe(provider.url);
     const until = Date.now() + SEE_MS;
-    while (provider.seen.length === 0 && Date.now() < until) await Bun.sleep(250);
-    expect(provider.seen.map(r => [r.path, r.authHeaders, r.tokenMatches])).toEqual([
+    while (ferretSeen(provider).length === 0 && Date.now() < until) await Bun.sleep(250);
+    expect(ferretSeen(provider).map(r => [r.path, r.authHeaders, r.tokenMatches])).toEqual([
       ['/v1/messages', ['authorization'], false],
     ]);
     expectNoCredentialAnywhere(daemon, launched?.argv);
