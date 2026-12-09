@@ -1,11 +1,13 @@
 import { afterAll, expect, test } from 'bun:test';
-import { cp, mkdir, rename, symlink, unlink } from 'node:fs/promises';
+import { cp, mkdir, rename, rm, symlink, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { WorktreesFile } from '../../../../contract/index.ts';
 import { buildWorktrees } from '../../../../daemon/modules/worktrees.ts';
 import {
   quarantinePath,
+  recoverQuarantine,
   removalIdentity,
+  removeRecordedMetadata,
   verifyRemovalMetadata,
 } from '../../../../daemon/adapters/worktrees/quarantine.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
@@ -403,4 +405,56 @@ for (const adopted of [false, true]) {
       expect(f.record().removedAt).toBeUndefined();
     });
   }
+}
+
+for (const adopted of [false, true]) {
+  const label = adopted ? 'adopted' : 'managed';
+
+  test(`no removal identity is taken of a worktree with a directory missing (${label})`, async () => {
+    const f = await fixture(adopted);
+    expect(await removalIdentity(f.io.fileSystem, f.record())).toMatchObject({ checkout: expect.any(String) });
+    await rm(f.target, { recursive: true, force: true });
+    expect(await removalIdentity(f.io.fileSystem, f.record())).toBeUndefined();
+  });
+
+  test(`removal refuses metadata whose backlink names another checkout (${label})`, async () => {
+    const f = await fixture(adopted);
+    const identity = (await removalIdentity(f.io.fileSystem, f.record()))!;
+    await Bun.write(path.join(f.record().gitDir, 'gitdir'), `${path.join(f.repository.root, 'elsewhere', '.git')}\n`);
+    await expect(verifyRemovalMetadata(f.io.fileSystem, f.record(), identity)).rejects.toThrow(
+      'points to a different checkout',
+    );
+  });
+
+  test(`metadata removal that leaves the metadata in place is not taken as done (${label})`, async () => {
+    const f = await fixture(adopted);
+    const identity = (await removalIdentity(f.io.fileSystem, f.record()))!;
+    const files = { ...f.io.fileSystem, removeTree: async () => 'deleted' as const };
+    await expect(
+      removeRecordedMetadata(files as typeof f.io.fileSystem, f.record(), { ...identity, checkoutRemoved: true }),
+    ).rejects.toThrow('metadata removal could not be proved');
+    expect(await f.io.fileSystem.type(f.record().gitDir)).toBe('directory');
+  });
+
+  test(`recovery only writes the tombstone once every trace is gone, and not for a replaced repository (${label})`, async () => {
+    const f = await fixture(adopted);
+    const identity = (await removalIdentity(f.io.fileSystem, f.record()))!;
+    const entry = { ...f.record(), removalIdentity: { ...identity, checkoutRemoved: true as const } };
+    await rm(f.target, { recursive: true, force: true });
+    await rm(entry.gitDir, { recursive: true, force: true });
+
+    expect(await recoverQuarantine(f.io.fileSystem, entry)).toEqual({ kind: 'absent' });
+
+    const replaced = { ...entry, removalIdentity: { ...entry.removalIdentity, commonDirectory: 'not-the-repository' } };
+    await expect(recoverQuarantine(f.io.fileSystem, replaced)).rejects.toThrow('the recorded repository was replaced');
+  });
+
+  test(`recovery has nothing to do when the removal never began and the checkout is untouched (${label})`, async () => {
+    const f = await fixture(adopted);
+    const identity = (await removalIdentity(f.io.fileSystem, f.record()))!;
+    const entry = { ...f.record(), removalIdentity: identity };
+
+    expect(await recoverQuarantine(f.io.fileSystem, entry)).toBeUndefined();
+    expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+  });
 }

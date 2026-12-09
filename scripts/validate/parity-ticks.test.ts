@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { DescriptorRow } from '../../packages/core/kernel/testing/parity.ts';
+import { type DescriptorRow, parity } from '../../packages/core/kernel/testing/parity.ts';
 import {
   type KeptRoute,
   KEPT_ROUTES,
@@ -18,6 +18,7 @@ import {
   misfiledRecords,
   ownersOf,
   readChanges,
+  withImplicitAdded,
   RETIRED_CHANGES,
   restoredActFindings,
 } from './descriptor-parity.ts';
@@ -818,5 +819,42 @@ describe('descriptor-parity changes: one file per package, a record only in its 
     expect(misfiledRecords(fileOf(A), 'route\tGET /v1/nobody\tadded\twhy\n', owners)).toEqual([
       expect.stringContaining('no package declares it'),
     ]);
+  });
+});
+
+describe('descriptor-parity: a route under its own /v1/<id>/ prefix is implicitly added', () => {
+  const A = 'packages/plugins/alpha';
+  const packages = [
+    { pkg: A, rows: [todayRow('GET /v1/alpha/a'), todayRow('GET /v1/alpha'), todayRow('GET /v1/other/b')] },
+  ];
+  const none = new Map<string, { change: string; reason: string }>();
+
+  test('needs no record: the new route is no finding', () => {
+    const changes = withImplicitAdded(none, [], packages);
+    expect(parity([], packages[0]!.rows, changes).findings).toEqual([
+      expect.objectContaining({ where: 'route GET /v1/other/b' }),
+    ]);
+  });
+
+  test('a route under another plugin prefix, or one only sharing the id as a word prefix, is not implicit', () => {
+    const near = [{ pkg: A, rows: [todayRow('GET /v1/alphabet/a')] }];
+    expect(parity([], near[0]!.rows, withImplicitAdded(none, [], near)).findings).toHaveLength(1);
+  });
+
+  test('a route today already has is never made added, and an explicit record is kept as written', () => {
+    const today = [todayRow('GET /v1/alpha/a')];
+    const changes = withImplicitAdded(new Map([['route\tGET /v1/alpha/a', rec('changed')]]), today, packages);
+    expect(changes.get('route\tGET /v1/alpha/a')?.change).toBe('changed');
+    expect(changes.has('route\tGET /v1/alpha')).toBe(true);
+  });
+
+  test('an explicit moved record may name an implicitly added route', () => {
+    const today = [todayRow('GET /v1/sessions/:sessionId/q')];
+    const changes = withImplicitAdded(
+      new Map([['route\tGET /v1/sessions/:sessionId/q', { change: 'removed', reason: 'why', to: 'GET /v1/alpha/q' }]]),
+      today,
+      [{ pkg: A, rows: [todayRow('GET /v1/alpha/q')] }],
+    );
+    expect(movedPairs(today, [todayRow('GET /v1/alpha/q')], changes).broken.size).toBe(0);
   });
 });

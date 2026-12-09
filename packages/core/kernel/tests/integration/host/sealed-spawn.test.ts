@@ -13,6 +13,7 @@ import {
   sealedEnvironment,
   toolEnvironment,
 } from '../../../host/adapters/process.ts';
+import { PLUGIN_CHILD_FLAG } from '../../../host/plugin-child.ts';
 
 const DAEMON: Record<string, string> = {
   PATH: '/usr/bin:/bin',
@@ -105,5 +106,22 @@ describe('a sealed child', () => {
   test('an unsealed git child keeps the tool environment, as every other caller always had', async () => {
     const result = await spawn().run(join(dir, 'git'), [], {});
     expect(result.stdout).toContain('HTTPS_PROXY=');
+  });
+});
+
+describe('the daemon re-run as a plugin child', () => {
+  test('sees only PATH and HOME of the daemon, never the rest of its environment, tool overlay or proxy credentials', async () => {
+    // `bun --plugin-child -e …` runs the script: the flag is the one the adapter keys on, and the child can report its own environment.
+    const result = await spawn().run(
+      process.execPath,
+      [PLUGIN_CHILD_FLAG, '-e', 'console.log(JSON.stringify(process.env))'],
+      { env: { CALLER_VALUE: 'FAKE-CALLER' } },
+    );
+    expect(result.exitCode).toBe(0);
+    const seen = JSON.parse(result.stdout) as Record<string, string>;
+    expect(seen.PATH).toBe(DAEMON.PATH as string);
+    expect(seen.HOME).toBe(DAEMON.HOME as string);
+    for (const name of ['HTTPS_PROXY', 'SSH_AUTH_SOCK', 'GH_CONFIG_DIR', 'FAKE_DAEMON_ONLY', 'CALLER_VALUE'])
+      expect(seen[name]).toBeUndefined();
   });
 });

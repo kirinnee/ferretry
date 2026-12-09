@@ -17,3 +17,8 @@ packages/core/ferrets/contract/generated/ferrets-api.ts merge=union
 # so two features' adds in the same gap keep both lines; the `composition` check (scripts/validate/composition.ts) then says if the
 # two are out of order. No slash in the pattern, so it matches in every folder and at the repository root.
 composition.tsv merge=union
+
+# bun.lock: a merge both sides changed is regenerated, never hand-resolved. The driver is defined by the devshell
+# (nix/git-hooks/install.sh sets merge.bun-lock.driver) and does nothing, so the lockfile conflicts as before, where it is not
+# defined, where bun is missing or where a package.json conflicts (scripts/local/merge-bun-lock.sh). GitHub's own merge never runs it.
+bun.lock merge=bun-lock

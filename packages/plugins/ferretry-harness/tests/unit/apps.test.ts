@@ -5,7 +5,9 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock, owner, ferret, device } from '@ferretry/kernel/testing';
 import { Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
 import { cap } from '@ferretry/core-gate/contract';
+import type { Redaction } from '@ferretry/kernel/contract';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
+import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import manifest from '../../manifest.ts';
 import { MAX_APP_BYTES } from '../../contract/index.ts';
@@ -57,6 +59,7 @@ async function fixture(
     reply?: Parameters<typeof ok>[0] | { error: { code: number; message: string } };
     noRequest?: boolean;
     secrets?: readonly string[];
+    redaction?: Redaction;
   } = {},
 ) {
   const sent: Sent[] = [];
@@ -83,6 +86,7 @@ async function fixture(
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-12-02T09:00:00Z'),
     ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
+    ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
     uses: {
       logins: {},
       acp: api,
@@ -315,6 +319,27 @@ describe('POST an app’s call', () => {
     expect(answer.headers.get('x-content-type-options')).toBe('nosniff');
     await host.stop();
   });
+
+  test('CORE-4c-3: the result is masked through textAsync with the sync text’s answer (keys too), and never asks the sync text for a large one (cap MAX_APP_CALL_BYTES 4 MiB, contract/ids.ts)', async () => {
+    const reply = (filler: string) => ({
+      content: [{ type: 'text', text: `token ${SECRET} ${filler}` }],
+      structuredContent: { [SECRET]: SECRET },
+    });
+    const gauges = { sync: { big: 0, sliced: 0 }, sliced: { big: 0, sliced: 0 } };
+    const old = await fixture({ redaction: standIn(gauges.sync, false), reply: reply('end') });
+    const now = await fixture({ redaction: standIn(gauges.sliced, true), reply: reply('end') });
+    const before = await send(old.host, post(HASH), { as: owner(), body: toolCall });
+    const after = await send(now.host, post(HASH), { as: owner(), body: toolCall });
+    expect(after.status).toBe(200);
+    expect(after.json()).toEqual(before.json());
+    expect(after.body).not.toContain(SECRET);
+    expect(after.body).toContain(MASKED);
+    expect(gauges.sliced.sliced).toBeGreaterThan(0);
+    const large = await fixture({ redaction: standIn(gauges.sliced, true), reply: reply('y'.repeat(256 * 1024)) });
+    expect((await send(large.host, post(HASH), { as: owner(), body: toolCall })).status).toBe(200);
+    expect(gauges.sliced.big).toBe(0);
+    for (const f of [old, now, large]) await f.host.stop();
+  }, 60_000);
 
   test('a resource read is ui:// only, and the caller can never name a server (strict body)', async () => {
     const { host, sent } = await fixture();

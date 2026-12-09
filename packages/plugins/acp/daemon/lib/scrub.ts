@@ -1,4 +1,5 @@
 import type { AcpMcpServer } from '@ferretry/core-ferrets/contract';
+import type { RedactionScope } from '@ferretry/kernel/contract';
 import type { AcpRecord } from '../../contract/index.ts';
 
 /**
@@ -41,6 +42,31 @@ export function maskDeep(value: unknown, text: (input: string) => string): unkno
   if (Array.isArray(value)) return value.map(item => maskDeep(item, text));
   if (typeof value === 'object' && value !== null)
     return Object.fromEntries(Object.entries(value).map(([key, inner]) => [text(key), maskDeep(inner, text)]));
+  return value;
+}
+
+/**
+ * The scope's sliced `textAsync` when it has one (the event loop gets a turn between slices), else its `text`. A record
+ * reaches 8 MiB and an extension answer 4 MiB, which the synchronous `text` cannot mask without holding the thread.
+ */
+export const scopeText =
+  (scope: Pick<RedactionScope, 'text' | 'textAsync'>) =>
+  async (input: string): Promise<string> =>
+    scope.textAsync === undefined ? scope.text(input) : await scope.textAsync(input);
+
+/** {@link maskDeep} through an asynchronous `text`: the same shape, one string at a time. */
+export async function maskDeepAsync(value: unknown, text: (input: string) => Promise<string>): Promise<unknown> {
+  if (typeof value === 'string') return await text(value);
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    for (const item of value) items.push(await maskDeepAsync(item, text));
+    return items;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const fields: Array<[string, unknown]> = [];
+    for (const [key, inner] of Object.entries(value)) fields.push([await text(key), await maskDeepAsync(inner, text)]);
+    return Object.fromEntries(fields);
+  }
   return value;
 }
 
