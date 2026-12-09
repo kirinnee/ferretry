@@ -28,6 +28,7 @@ import { freeMode } from './modes/free/index.ts';
 import { strictMode } from './modes/strict/index.ts';
 import { createProvider } from './providers/index.ts';
 import { strictTools } from './tools/index.ts';
+import { createMasker } from './tools/mask.ts';
 
 export type { AgentEnv, AgentIo } from '../contract/index.ts';
 
@@ -109,12 +110,6 @@ export function shellEnvOf(vars: Readonly<Record<string, string>>, plan: Provide
   return out;
 }
 
-/** Hides the provider's key wherever it would otherwise reach the chat (an MCP server's echo of it, a tool's output). */
-function maskOf(secrets: readonly string[]): (text: string) => string {
-  const values = secrets.filter(value => value.length >= 8);
-  return text => values.reduce((out, value) => out.split(value).join('[redacted]'), text);
-}
-
 /** Runs the agent until the runner closes our input. Returns the exit code. */
 export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSession = {}): Promise<number> {
   const config = readConfig(env);
@@ -126,13 +121,14 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
   for (const [name, value] of Object.entries(env.vars)) if (!CREDENTIAL_VARIABLES.has(name)) provided[name] = value;
   const { home, mode } = env;
   const { plan } = config;
-  // Every key value the agent has held: the launch's, and any a renewal brought. All are masked wherever they would reach the chat.
-  const keys = [provided[plan.keyVar] ?? ''];
-  const mask = (text: string): string => maskOf(keys)(text);
-  const provider = createProvider(plan, provided, { ...renewHook(plan, session.renewKey, provided, keys) });
+  // The masker reads this record on every use, so a key a renewal brings is masked at once (the launch's own stays in `process.env`).
+  const maskVars: Record<string, string> = { ...env.vars };
+  const provider = createProvider(plan, provided, renewHook(plan, session.renewKey, [provided, maskVars]));
   const shellEnv = shellEnvOf(env.vars, plan);
   // Names whose VALUES are masked wherever they would reach the chat, though only the key is kept out of the shell.
   const secretEnvNames = [plan.keyVar, ...CREDENTIAL_VARIABLES];
+  // MCP output is masked by the SAME masker the strict tools use: the provider key, the session token and every credential-named variable.
+  const mask = createMasker({ shellEnv: maskVars, secretEnvNames }).apply;
   // Both modes are typed the same shell environment and the same masked names (`ModeDeps`).
   const modeFor = (deps: ModeDeps): ModeDriver => (mode === 'free' ? freeMode(deps) : strictMode(deps));
   const peer = new RpcPeer(io);
@@ -206,22 +202,21 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
 
 /**
  * The provider's key-renewal hook, only for a launch whose plan says its key is a ChatGPT sign-in's (`plan.renew`) and only when
- * the slim root could compose one. A renewed key is written to the provider's environment record (so the next call starts with it
- * and does not hit 401 again) and to `keys` (so it is masked like the first); it is never logged, journaled or put in a shell.
+ * the slim root could compose one. A renewed key is written into every record in `targets` under the key's variable (the provider's
+ * environment, so the next call starts with it and does not hit 401 again, and the masker's, so it is masked like the first); it is
+ * never logged, journaled or put in a shell.
  */
 export function renewHook(
   plan: ProviderPlan,
   renew: AgentSession['renewKey'],
-  provided: Record<string, string>,
-  keys: string[],
+  targets: readonly Record<string, string>[],
 ): Pick<ProviderHooks, 'renewKey'> {
   if (plan.renew !== 'chatgpt' || renew === undefined) return {};
   return {
     renewKey: async () => {
       const fresh = await renew();
       if (fresh === undefined || fresh === '') return undefined;
-      provided[plan.keyVar] = fresh;
-      keys.push(fresh);
+      for (const target of targets) target[plan.keyVar] = fresh;
       return fresh;
     },
   };

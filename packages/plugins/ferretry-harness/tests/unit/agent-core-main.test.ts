@@ -85,27 +85,25 @@ describe('the key-renewal hook', () => {
 
   it('exists only for a plan that says its key is a ChatGPT sign-in’s, and only when the root composed one', async () => {
     const renew = async () => 'fresh-key-12345';
-    should(renewHook({ ...chatgpt, renew: undefined }, renew, {}, [])).eql({});
-    should(renewHook(chatgpt, undefined, {}, [])).eql({});
-    should(Object.keys(renewHook(chatgpt, renew, {}, []))).eql(['renewKey']);
+    should(renewHook({ ...chatgpt, renew: undefined }, renew, [])).eql({});
+    should(renewHook(chatgpt, undefined, [])).eql({});
+    should(Object.keys(renewHook(chatgpt, renew, []))).eql(['renewKey']);
   });
 
-  it('puts a renewed key where the next call and the mask will find it, and nothing else', async () => {
+  it('puts a renewed key where the next call and the masker will find it, and nothing else', async () => {
     const provided: Record<string, string> = { OPENAI_API_KEY: 'old-key-12345' };
-    const keys = ['old-key-12345'];
-    const hook = renewHook(chatgpt, async () => 'fresh-key-12345', provided, keys);
+    const masked: Record<string, string> = { OPENAI_API_KEY: 'old-key-12345', OTHER: 'x' };
+    const hook = renewHook(chatgpt, async () => 'fresh-key-12345', [provided, masked]);
     should(await hook.renewKey?.()).equal('fresh-key-12345');
-    should(provided.OPENAI_API_KEY).equal('fresh-key-12345');
-    should(keys).eql(['old-key-12345', 'fresh-key-12345']);
+    should(provided).eql({ OPENAI_API_KEY: 'fresh-key-12345' });
+    should(masked).eql({ OPENAI_API_KEY: 'fresh-key-12345', OTHER: 'x' });
   });
 
   it('says nothing new when the root has no key to give (the provider then shows its own 401)', async () => {
     for (const answer of [undefined, '']) {
       const provided: Record<string, string> = { OPENAI_API_KEY: 'old-key-12345' };
-      const keys = ['old-key-12345'];
-      should(await renewHook(chatgpt, async () => answer, provided, keys).renewKey?.()).equal(undefined);
+      should(await renewHook(chatgpt, async () => answer, [provided]).renewKey?.()).equal(undefined);
       should(provided.OPENAI_API_KEY).equal('old-key-12345');
-      should(keys).eql(['old-key-12345']);
     }
   });
 });

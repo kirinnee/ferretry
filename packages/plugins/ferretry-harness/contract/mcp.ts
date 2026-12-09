@@ -82,7 +82,7 @@ export interface McpHost {
    */
   callFromApp(input: {
     readonly sha256: string;
-    /** The server the daemon read from the runner's own record of the app; the host refuses a call unless it is the server that served the app. */
+    /** The server the app record names (the daemon sends it): it must equal the server that served the app, else the call is refused. */
     readonly server?: string;
     readonly request: AppCallRequest;
     readonly signal: AbortSignal;
