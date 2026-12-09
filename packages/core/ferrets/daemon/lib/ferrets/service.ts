@@ -117,6 +117,7 @@ import { resumeTurnAuthor } from '../session/resume/policy.ts';
 import type { LaunchGate, ResumeActor } from '../session/resume/types.ts';
 import type { SessionId } from '../session-id.ts';
 import type { SessionEffectAdmission } from '../session/effects/types.ts';
+import type { StartAdmission } from './start-admission.ts';
 import { SessionMoveError } from '../runtime/mounts/session-move.ts';
 import type { AgentControl, LimitsFile } from '../../../contract/index.ts';
 import { type FerretTokenDirectory, issueToken, type TokenEntry } from '../tokens/tokens.ts';
@@ -533,16 +534,6 @@ interface LaunchExtras {
   readonly relocated?: StartRequest['relocated'];
 }
 
-/**
- * What the port that admitted a start tells the service about it (internal, not a contract; the route passes none):
- * `notInWardenTree`: outside the Warden's tree, so the spawn stamp can refuse if lineage resolves true after all (the port's
- * parent check and the stamp read it separately). `conversationInPool`: a fork's, already cut into the harness's own history.
- */
-export interface StartAdmission {
-  readonly notInWardenTree?: true;
-  readonly conversationInPool?: true;
-}
-
 /** What a revive's turn is made from: the message (none: the mode's default), the ferret's mode and who asked. */
 export interface ReviveTurnRequest {
   readonly message?: string;
@@ -796,7 +787,7 @@ export const RENAME_HTTP: Readonly<Record<RenameFailure, { readonly status: numb
   failed: { status: 500, code: 'session_rename_failed' },
 };
 
-export class FerretsService implements FerretsApi {
+export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
   private readonly worktreeFolders = new FerretFolderGuard();
   async withWorktreeMove<T>(folder: string, move: () => Promise<T>): Promise<T> {
     return await this.worktreeFolders.move(folder, move);
@@ -1006,7 +997,7 @@ export class FerretsService implements FerretsApi {
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
       return failed('refused', `no ferret ${request.parent} to be the lead of this one`);
-    const id = this.ports.newId();
+    const id = admission.ferret ?? this.ports.newId();
     const named = await this.takeName(id, request);
     if (!named.ok) return named;
     const giveBack = async () => {

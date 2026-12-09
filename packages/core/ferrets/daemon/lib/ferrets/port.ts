@@ -1,5 +1,5 @@
 import { ApiError } from '@ferretry/kernel/contract';
-import { err, type Result } from '@ferretry/std';
+import { err, ok, type Result } from '@ferretry/std';
 import {
   LaunchOriginSchema,
   type FerretId,
@@ -7,12 +7,14 @@ import {
   type FerretsApi,
   type FerretSummary,
   type MoveFailure,
+  type StartCall,
   type StartFailure,
   type StartRequest,
 } from '../../../contract/index.ts';
 import { WARDEN_LABEL } from '../session/peers/warden-lifecycle.ts';
 import { InstallReadings } from './install-readings.ts';
 import type { FerretsService } from './service.ts';
+import type { StartGate } from './start-gate.ts';
 
 /**
  * One install cache per service, shared by every consumer's port: a consumer's port is built per plugin, but what `discover()`
@@ -93,6 +95,9 @@ async function inWardenTree(service: FerretsService, ferret: FerretId): Promise<
   }
 }
 
+const RESERVATIONS_OFF = { code: 'failed', reason: 'this daemon keeps no start reservations' } as const;
+const REQUEST_ID_REUSED = 'this request id already started a different ferret';
+
 /**
  * What one plugin holds under `ferrets`: an explicit object naming each member of {@link FerretsApi}, each forwarding
  * only the parameters the port declares, built for that consumer (`perNeeder`) from its manifest id. The id is the
@@ -125,7 +130,7 @@ async function inWardenTree(service: FerretsService, ferret: FerretId): Promise<
  * `replaceLiveTerminal`. `markStalled` is the Warden's alone. `effectiveLimits` is served: it
  * answers `limits.yaml` as in effect, read fresh on every call.
  */
-export function ferretsPort(service: FerretsService, consumer: string): FerretsApi {
+export function ferretsPort(service: FerretsService, consumer: string, gate?: StartGate): FerretsApi {
   const warden = consumer === WARDEN_PLUGIN;
   const refused = (reason: string): Result<never, { readonly code: 'refused'; readonly reason: string }> =>
     err({ code: 'refused', reason });
@@ -154,7 +159,7 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
       return await service.importConversation(harness, { id, source });
     },
     historySources: async () => await service.historySources(),
-    start: async (asked, askedOrigin): Promise<Result<FerretId, StartFailure>> => {
+    start: async (asked, askedOrigin, askedCall?: StartCall): Promise<Result<FerretId, StartFailure>> => {
       // Fail closed: a launch whose origin was not stated (a plugin's cast) is refused, never taken as a person's. The
       // origin is read ONCE into a fresh object, as the request is.
       const stated = LaunchOriginSchema.safeParse(askedOrigin);
@@ -184,8 +189,22 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
       // Every start admitted here for a consumer other than the Warden is told to the service as outside the Warden's
       // tree, so the spawn stamp refuses if lineage resolves true after all (the checks above and the stamp read the
       // ancestry separately, and a resume of the parent can strengthen its stamp in between).
-      return await service.start(request, origin, warden ? undefined : { notInWardenTree: true });
+      const admission = warden ? undefined : { notInWardenTree: true as const };
+      if (askedCall === undefined) return await service.start(request, origin, admission);
+      // Read once, as the request is. With a request id the start is RESERVED, one at a time per id, and a replay adopts.
+      const { requestId, digest } = askedCall;
+      if (gate === undefined) return err(RESERVATIONS_OFF);
+      const gated = await gate.start(
+        request,
+        origin,
+        { requestId, ...(digest === undefined ? {} : { digest }) },
+        admission,
+      );
+      if (gated.ok) return ok(gated.value.ferret);
+      return err(gated.error.code === 'digest-mismatch' ? { code: 'refused', reason: REQUEST_ID_REUSED } : gated.error);
     },
+    reserve: async (requestId, digest) =>
+      gate === undefined ? err(RESERVATIONS_OFF) : await gate.reserve(requestId, digest),
     stop: (ferret, how, reason) => service.stop(ferret, how, reason),
     resume: async (ferret, message, options) => {
       // Read once, as the rest of the options are: the check and the forward see the same origin.

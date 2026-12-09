@@ -1,0 +1,138 @@
+import { expect, test } from 'bun:test';
+import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { testHost } from '@ferretry/kernel/testing';
+import {
+  FerretFiles,
+  type FerretRecord,
+  FerretsPort,
+  Harnesses,
+  PERSON_ORIGIN,
+  Runners,
+  type StartRequest,
+} from '../../../../contract/index.ts';
+import { FakeHarness, FakeRunner, T0 } from '../../../../contract/testing/index.ts';
+import ferrets from '../../../../daemon/index.ts';
+
+/**
+ * A start with a request id, through REAL Ferrets and a REAL worker thread (the reservations database), over a fake
+ * runner: the in-process port is guarded by the same reservation and lock as the HTTP route, and a daemon that died
+ * after the pane existed but before its handle reached `ferret.json` starts ONE ferret when the start is replayed.
+ */
+
+const D1 = 'a'.repeat(64);
+const D2 = 'b'.repeat(64);
+const REQUEST: StartRequest = { folder: '/work/loop', prompt: 'review the PR', by: 'board' };
+
+const needer = implementDaemon(
+  definePlugin({
+    id: 'board',
+    title: 'board',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    needs: { ferrets: FerretsPort },
+  }),
+  { build: () => ({}) },
+);
+
+async function boot(runner: FakeRunner) {
+  const harnessPlugin = implementDaemon(
+    definePlugin({
+      id: 'claude-code',
+      title: 'Claude Code (fake)',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: Harnesses, key: 'claude-code' }] },
+    }),
+    { build: () => ({ hooks: { 'harnesses:claude-code': new FakeHarness() } }) },
+  );
+  const runnerPlugin = implementDaemon(
+    definePlugin({
+      id: 'terminals',
+      title: 'Terminals (fake)',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: Runners, key: 'tmux' }] },
+    }),
+    { build: () => ({ hooks: { 'runners:tmux': runner } }) },
+  );
+  return await testHost({
+    everyDirectory: true,
+    plugins: [ferrets, harnessPlugin, runnerPlugin, needer],
+    gate: new StandInAdmission(() => ownerStanding()),
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+  });
+}
+
+test('F0 one request id started twice at the same moment, in process, is ONE ferret', async () => {
+  const runner = new FakeRunner();
+  const host = await boot(runner);
+  const board = host.provided(FerretsPort, 'board');
+
+  const [a, b] = await Promise.all([
+    board.start(REQUEST, PERSON_ORIGIN, { requestId: 'loop-1:r1' }),
+    board.start(REQUEST, PERSON_ORIGIN, { requestId: 'loop-1:r1' }),
+  ]);
+
+  expect(a.ok && b.ok && a.value === b.value).toBe(true);
+  expect(runner.starts).toBe(1);
+  await host.stop();
+});
+
+test('F0 reserve answers the same ferret for the same id and digest, digest-mismatch for another, and the start takes that id', async () => {
+  const runner = new FakeRunner();
+  const host = await boot(runner);
+  const board = host.provided(FerretsPort, 'board');
+
+  const first = await board.reserve('loop-2:r1', D1);
+  const again = await board.reserve('loop-2:r1', D1);
+  const other = await board.reserve('loop-2:r1', D2);
+  const started = await board.start(REQUEST, PERSON_ORIGIN, { requestId: 'loop-2:r1' });
+
+  expect(first.ok && again.ok && first.value === again.value).toBe(true);
+  expect(!other.ok && other.error.code).toBe('digest-mismatch');
+  expect(first.ok && started.ok && started.value === first.value).toBe(true);
+  expect(runner.starts).toBe(1);
+  await host.stop();
+});
+
+test('F0 kill -9 after the pane exists but before its handle is in ferret.json: the replayed start attaches to that pane, ONE ferret', async () => {
+  const runner = new FakeRunner();
+  const first = await boot(runner);
+  const reserved = await first.provided(FerretsPort, 'board').reserve('loop-3:r1', D1);
+  if (!reserved.ok) throw new Error('reserve failed');
+  const ferret = reserved.value;
+  // What the dead daemon left: the record `starting` with no handle (written before the launch), and the pane, live.
+  const record: FerretRecord = {
+    format: 1,
+    id: ferret,
+    name: 'loop-run',
+    role: 'lead',
+    harness: 'claude-code',
+    runner: 'tmux',
+    folder: '/work/loop',
+    state: 'starting',
+    createdAt: T0,
+    stateAt: T0,
+  };
+  first.state('ferrets').plant(FerretFiles, JSON.stringify(record), ferret);
+  const pane = runner.adoptable(ferret);
+
+  const host = await first.restart();
+  const replay = await host.provided(FerretsPort, 'board').start(REQUEST, PERSON_ORIGIN, { requestId: 'loop-3:r1' });
+
+  expect(replay.ok && replay.value).toBe(ferret);
+  expect(runner.starts).toBe(0);
+  expect(await host.provided(FerretsPort, 'board').get(ferret)).toMatchObject({ id: ferret, state: 'working' });
+  expect(await host.provided(FerretsPort, 'board').list()).toHaveLength(1);
+  expect(pane).toBeDefined();
+  await host.stop();
+});

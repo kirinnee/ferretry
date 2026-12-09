@@ -37,7 +37,6 @@
 2 packages/core/ferrets/contract/state/names.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/core/ferrets/contract/state/relocation-stubs.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 2 packages/core/ferrets/contract/state/restarts.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
-1 packages/core/ferrets/contract/state/start-requests.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/core/ferrets/contract/state/tokens.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/core/ferrets/contract/state/worktrees.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/core/ferrets/daemon/adapters/moves/handover/file-handover-receipt-store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)

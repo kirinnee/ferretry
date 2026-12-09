@@ -415,6 +415,13 @@ export interface Runner {
    */
   gone?(ferret: FerretId): Promise<boolean>;
   /**
+   * Additive (F0, a start replayed after a crash): the LIVE pane of `ferret`'s own terminal, asked by the ferret's session name
+   * and never by a handle: `handle` when one is there, `'gone'` ONLY when {@link Runner.gone}'s proof holds or the session has no
+   * live pane, `undefined` for any answer that proves nothing. It only asks. Absent: the runner's processes do not outlive
+   * the daemon, so a replayed start finds nothing to adopt and spawns.
+   */
+  paneOf?(ferret: FerretId): Promise<RunnerHandle | 'gone' | undefined>;
+  /**
    * Additive (dead pane): whether the runner PROVES that the pane `handle` of `ferret` is still THERE but its program
    * has ended (tmux: `remain-on-exit` keeps the pane, `pane_dead` is 1), and how it ended. `undefined` for a live pane,
    * for a pane that is not that ferret's own, for a terminal that is not there at all (that is {@link Runner.gone}'s

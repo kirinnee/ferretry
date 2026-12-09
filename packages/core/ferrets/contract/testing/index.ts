@@ -170,6 +170,14 @@ export class FakeRunner implements Runner {
     if (ferret !== undefined && live.ferret !== ferret) return undefined;
     return { handle, ...(live.pid === undefined ? {} : { pid: live.pid }), processStart: String(live.startedAt) };
   }
+  /** TEST ONLY: set `false` for a runner that cannot tell whether a ferret's terminal is there ({@link paneOf} then proves nothing). */
+  canTell = true;
+  /** The live pane of a ferret, asked by the ferret (as the tmux runner asks by session name): its handle, or `'gone'`. */
+  async paneOf(ferret: FerretId): Promise<RunnerHandle | 'gone' | undefined> {
+    if (!this.canTell) return undefined;
+    for (const [handle, live] of this.#live) if (live.ferret === ferret) return handle as RunnerHandle;
+    return 'gone';
+  }
   async signal(): Promise<void> {}
   async deliver(handle: RunnerHandle, delivery: RunnerDelivery, ferret?: FerretId): Promise<DeliveryOutcome> {
     this.#named('deliver', ferret);
@@ -998,6 +1006,19 @@ export class FakeFerrets implements FerretsApi {
   }
   children(ferret: FerretId): readonly FerretId[] {
     return [...this.#ferrets.values()].filter(f => f.parent === ferret).map(f => f.id);
+  }
+  /** The ids reserved so far, by request id: the same id and digest answer the same ferret, another digest is refused. */
+  readonly #reserved = new Map<string, { readonly digest: string; readonly ferret: FerretId }>();
+  async reserve(
+    requestId: string,
+    digest: string,
+  ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>> {
+    const held = this.#reserved.get(requestId);
+    if (held !== undefined) return held.digest === digest ? ok(held.ferret) : err({ code: 'digest-mismatch' });
+    this.#next += 1;
+    const ferret = ferretId(`f${this.#next}`);
+    this.#reserved.set(requestId, { digest, ferret });
+    return ok(ferret);
   }
   async start(request: StartRequest): Promise<Result<FerretId, StartFailure>> {
     this.starts.push(request);
