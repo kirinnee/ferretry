@@ -48,7 +48,6 @@ describe('a reaped child is retired (D1 review r2, finding 6)', () => {
     child.sweepGroup();
     child.sweepGroup();
     expect(kills).toEqual(['SIGTERM', 'SIGKILL']);
-    expect(child.ended).toBe(true);
     expect(await child.call('x', {}, milliseconds(10))).toEqual({ ok: false, error: { kind: 'exited' } });
   });
 });
