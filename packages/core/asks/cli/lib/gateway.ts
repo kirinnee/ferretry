@@ -2,7 +2,9 @@ import {
   AgendaActionRequestSchema,
   AgendaListSnapshotSchema,
   AgendaReadItemSchema,
+  callOnce,
   isMachineAgendaId,
+  MAY_HAVE_APPLIED_WORDS,
   type AgendaActionRequest,
   type AgendaListSnapshot,
   type AgendaReadItem,
@@ -22,6 +24,10 @@ export class RouteAgendaGateway implements IAgendaGateway {
     private readonly client: PluginClient,
     /** `FY_SESSION_ID`: the ferret this CLI runs inside, absent at the person's own shell. */
     private readonly ownFerretId: string | undefined,
+    /** Said to whoever runs the command (stderr) when an answer MAY have gone through and the board is shown instead. */
+    private readonly said: (sentence: string) => void = () => undefined,
+    /** Waits between the sends of an answer whose first attempt is still running (the shell's `sleep`); absent, it does not wait. */
+    private readonly pause?: (ms: number) => Promise<void>,
   ) {}
 
   async snapshot(ferretId: string): Promise<AgendaListSnapshot> {
@@ -45,23 +51,31 @@ export class RouteAgendaGateway implements IAgendaGateway {
   async apply(ferretId: string, request: AgendaActionRequest): Promise<AgendaListSnapshot> {
     this.#requireMachineOwner(ferretId);
     const body = AgendaActionRequestSchema.parse(request);
-    // One id per call: a human's answer is applied once per id (docs/agenda.md § One answer, once).
+    // One id per call, on every send of it: a human's answer is applied once per id (docs/agenda.md § One answer, once).
     const headers = { 'x-fy-request-id': crypto.randomUUID() };
-    const answer = isMachineAgendaId(ferretId)
-      ? await this.client.call('POST /v1/machine/agenda', { body, headers })
-      : await this.client.call('POST /v1/ferrets/:ferretId/agenda', { params: { ferretId }, body, headers });
-    return AgendaListSnapshotSchema.parse(answer);
+    return await this.#once(ferretId, () =>
+      isMachineAgendaId(ferretId)
+        ? this.client.call('POST /v1/machine/agenda', { body, headers })
+        : this.client.call('POST /v1/ferrets/:ferretId/agenda', { params: { ferretId }, body, headers }),
+    );
+  }
+
+  /** A send that waits on `in_flight` under its one id, and on `outcome_unknown` reads the board the daemon names and says so. */
+  async #once(ferretId: string, send: () => Promise<unknown>): Promise<AgendaListSnapshot> {
+    const result = await callOnce(send, () => this.snapshot(ferretId), {
+      pause: this.pause ?? (async () => undefined),
+    });
+    if (result.kind === 'done') return AgendaListSnapshotSchema.parse(result.answer);
+    this.said(MAY_HAVE_APPLIED_WORDS);
+    return result.reconciled;
   }
 
   async sendReplies(ferretId: string): Promise<AgendaListSnapshot> {
     this.#requireMachineOwner(ferretId);
     if (isMachineAgendaId(ferretId)) throw new Error('the machine agenda has no held replies to send');
-    return AgendaListSnapshotSchema.parse(
-      await this.client.call('POST /v1/ferrets/:ferretId/agenda/replies', {
-        params: { ferretId },
-        body: {},
-        headers: { 'x-fy-request-id': crypto.randomUUID() },
-      }),
+    const headers = { 'x-fy-request-id': crypto.randomUUID() };
+    return await this.#once(ferretId, () =>
+      this.client.call('POST /v1/ferrets/:ferretId/agenda/replies', { params: { ferretId }, body: {}, headers }),
     );
   }
 

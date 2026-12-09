@@ -172,6 +172,31 @@ describe('fy ask', () => {
     should(io.stdout()).equal('answered f1/A3\n');
   });
 
+  it('should read the board and say the answer MAY have gone through on a 409 outcome_unknown, with the same id and no new one', async () => {
+    const {
+      world: w,
+      io,
+      transport,
+    } = world({
+      'POST /v1/ferrets/f1/agenda': {
+        status: 409,
+        body: {
+          error: 'the first attempt may have happened',
+          code: 'outcome_unknown',
+          reconcile: 'GET /v1/ferrets/:ferretId/agenda',
+        },
+      },
+      'GET /v1/ferrets/f1/agenda': board(item('A3', { status: 'open' })),
+    });
+    should(await runFy(['ask', 'answer', 'f1/A3', 'yes'], w)).equal(1);
+    should(transport.sent.map(request => `${request.method} ${request.path}`)).deepEqual([
+      'POST /v1/ferrets/f1/agenda',
+      'GET /v1/ferrets/f1/agenda',
+    ]);
+    should(io.stderr()).containEql('Nothing was sent twice');
+    should(io.stdout()).containEql('"A3"');
+  });
+
   it('should say how to answer a multiple-choice ask, and list its choices, when words were given instead', async () => {
     const {
       world: w,

@@ -165,7 +165,7 @@ import type { HostStatePort, PrivatePin } from './state/state-port.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
-import { ReceiptStore } from './receipts/store.ts';
+import { ReceiptStore, receiptFileProblem } from './receipts/store.ts';
 import { composePrivateFiles, privacyRefusals } from '../manifest/privacy.ts';
 import { ensureInternalRootBases, ensureWorktreesBase, ownFolderSpellings, rootsPortFor } from './roots.ts';
 import { NO_PROCESS_TABLE, type ProcessTable, processesPortFor } from './processes.ts';
@@ -1441,6 +1441,7 @@ async function bootLocked(
         ...bootNotes,
         ...leftoverNotes(),
         ...pastBudgetLines(home, pastBudget.current),
+        ...receiptLines(),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
         ...(await programLines()),
       ]),
@@ -1526,11 +1527,20 @@ async function bootLocked(
   };
   // The receipts of idempotent routes (CORE-6b): opened by the first call that needs one, closed with the host.
   let receiptStore: ReceiptStore | undefined;
+  const receiptPath = join(home, 'state', 'kernel', 'receipts.sqlite');
   const receipts = new ExactlyOnce({
-    store: () => (receiptStore ??= new ReceiptStore({ path: join(home, 'state', 'kernel', 'receipts.sqlite') })),
+    store: () => (receiptStore ??= new ReceiptStore({ path: receiptPath })),
     nowMs: () => clock.nowMs(),
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
+    // Said once per cause: every mutating request is refused (503, no effect) until the file is dealt with.
+    troubled: cause => log.warn(cause),
   });
+  receipts.warm();
+  /** The receipt store's standing doctor line: only when it cannot be used (a store that works says nothing). */
+  const receiptLines = (): readonly DoctorLine[] => {
+    const problem = receipts.trouble ?? (receiptStore === undefined ? receiptFileProblem(receiptPath) : undefined);
+    return problem === undefined ? [] : [{ plugin: 'kernel', state: 'fail', name: 'receipts', detail: problem }];
+  };
   const dispatcher = new Dispatcher({ ...bindings, receipts }, { routes, sockets, memberRoutes });
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
@@ -1695,6 +1705,7 @@ async function bootLocked(
       ...bootNotes,
       ...leftoverNotes(),
       ...pastBudgetLines(home, pastBudget.current),
+      ...receiptLines(),
       ...(await doctorLines(records, hooks, jobs, data.refused)),
       ...(await programLines()),
     ],

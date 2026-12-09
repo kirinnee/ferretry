@@ -352,6 +352,23 @@ describe('the comment box', () => {
     await mounted.unmount();
   });
 
+  it.each(['in_flight', 'outcome_unknown'])(
+    'a 409 %s from the receipt reads the thread again (check), never "failed" and never a second post',
+    async code => {
+      const { client, calls, reads } = scripted(() => Promise.reject(refusal(code, 'the daemon kept a receipt')));
+      const mounted = await open(client);
+      await press(mounted, '[data-compose-open]');
+      await ready(mounted);
+      await type(mounted, 'maybe');
+      await tap(mounted);
+      await settled(mounted, '[data-compose-unknown] button');
+      expect(mounted.container.querySelector('[data-compose-failed]')).toBeNull();
+      expect(calls).toHaveLength(1);
+      expect(reads.length).toBeGreaterThan(0);
+      await mounted.unmount();
+    },
+  );
+
   it('a daemon "unknown" answer reads the same way, and a refusal is shown in the daemon’s own words', async () => {
     const { client } = scripted((_call, count) =>
       count === 1

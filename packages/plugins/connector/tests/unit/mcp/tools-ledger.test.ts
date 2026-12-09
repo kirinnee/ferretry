@@ -382,3 +382,52 @@ describe('what the tools can do to the agenda', () => {
     ]);
   });
 });
+
+describe('exactly-once agenda acts (CORE-6b r1 B3)', () => {
+  const refusal = (status: number, code: string) =>
+    ({ status, headers: new Map(), body: JSON.stringify({ error: `the daemon said ${code}`, code }) }) as const;
+  const gateway = (delegate: FakeDelegate): FleetGateway =>
+    new FleetGateway(
+      delegate,
+      'cg_aaaaaaaaaa',
+      (() => {
+        let n = 0;
+        return () => {
+          n += 1;
+          return `req-${n}`;
+        };
+      })(),
+      () => true,
+      async () => undefined,
+    );
+
+  it('sends a 409 in_flight again under the SAME request id, then reports applied', async () => {
+    let first = true;
+    const delegate = new FakeDelegate().on(call => {
+      if (call.method !== 'POST') return undefined;
+      if (first) {
+        first = false;
+        return refusal(409, 'in_flight');
+      }
+      return ok(snapshot('machine-agenda'));
+    });
+    const outcome = await gateway(delegate).resolveAgenda('machine-agenda', 'A1', 2, undefined, 'done');
+    should(outcome).eql({ kind: 'applied' });
+    const posted = delegate.calls.filter(entry => entry.call.method === 'POST');
+    should(posted).have.length(2);
+    should(posted[0]?.call.requestId).equal('req-1');
+    should(posted[1]?.call.requestId).equal('req-1');
+  });
+
+  it('on a 409 outcome_unknown reads the reconcile route and returns the board, never sending a new id', async () => {
+    const delegate = new FakeDelegate().on(call =>
+      call.method === 'POST' ? refusal(409, 'outcome_unknown') : ok(snapshot('machine-agenda')),
+    );
+    const outcome = await gateway(delegate).snoozeAgenda('machine-agenda', 'A3', '2026-11-24T14:00:00.000Z');
+    should(outcome.kind).equal('may-have-applied');
+    const posts = delegate.calls.filter(entry => entry.call.method === 'POST');
+    should(posts).have.length(1);
+    const read = delegate.calls.find(entry => entry.call.method === 'GET');
+    should(read?.call.path).equal('/v1/machine/agenda');
+  });
+});

@@ -92,6 +92,14 @@ export function failureOf(cause: unknown): Failure {
   };
 }
 
+/**
+ * The daemon kept a receipt for this request id and says it cannot answer yet: `in_flight` (the first post is still running) or
+ * `outcome_unknown` (it may have posted, and the daemon restarted before it could say). Either way the answer is the thread,
+ * read again — `check()` — never a second post under a new id.
+ */
+export const isReceiptUnsure = (failure: Failure): boolean =>
+  failure.code === 'in_flight' || failure.code === 'outcome_unknown';
+
 export const isSecretStop = (failure: Failure): boolean => failure.code === POST_CODES.secretShaped;
 
 /** The daemon says the project posts as another account than the one on the button. Nothing was sent. */

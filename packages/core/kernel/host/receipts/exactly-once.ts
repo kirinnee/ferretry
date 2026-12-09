@@ -1,9 +1,23 @@
 import { createHash } from 'node:crypto';
-import { canonicalJson } from '@ferretry/std';
-import { type ApiRequest, type ApiResponse, ApiError, errorResponse, NoEffectError } from '../../contract/http.ts';
+import {
+  type ApiRequest,
+  type ApiResponse,
+  ApiError,
+  errorResponse,
+  jsonResponse,
+  NoEffectError,
+} from '../../contract/http.ts';
 import { BodyTooLargeError, MAX_REQUEST_BODY_BYTES } from '../../contract/body.ts';
 import { failureResponse } from '../responses.ts';
-import { type Begun, MAX_ANSWER_BYTES, type ReceiptStore, type StoredAnswer } from './store.ts';
+import {
+  type Begun,
+  MAX_ANSWER_BYTES,
+  RECEIPT_FILE_NAME,
+  RECEIPT_REMEDY,
+  ReceiptStoreRefused,
+  type ReceiptStore,
+  type StoredAnswer,
+} from './store.ts';
 
 /**
  * EXACTLY-ONCE MUTATING ROUTES (CORE-6b). The dispatcher hands every call to an `idempotent` route that carries
@@ -14,6 +28,8 @@ import { type Begun, MAX_ANSWER_BYTES, type ReceiptStore, type StoredAnswer } fr
  * - a repeat while the first is running waits up to the route deadline for its answer, then `409 in_flight`;
  * - a repeat after a restart found the first `in-flight` is `409 outcome_unknown`: the route is NEVER run again, and the
  *   client reads the route's declared `reconcile` route instead of sending a new id;
+ * - a repeat of a call that SUCCEEDED but whose answer was too big to keep is the success again without the answer (200,
+ *   `x-fy-replayed: true`, `x-fy-reconcile` naming the read): never "unknown" for an effect that is known to have worked;
  * - the same id with another body, path or query is `422 request_id_reused`, and says nothing of the first;
  * - a refusal that certainly did nothing ({@link NoEffectError}, `ApiResponse.noEffect`) leaves no receipt;
  * - another caller's id is another key: it can neither read nor block this caller's answer.
@@ -28,6 +44,8 @@ const REQUEST_ID = /^[A-Za-z0-9_.:-]{1,128}$/u;
 /** How long a repeat waits for the first attempt's answer. */
 const ROUTE_DEADLINE_MS = 30_000;
 const DEFAULT_WINDOW_HOURS = 24;
+/** The header that names the read a client makes to learn what a call did when its answer was not kept. */
+const RECONCILE_HEADER = 'x-fy-reconcile';
 /** Receipts are swept for age every this many new ones (one bounded slice each). */
 const SWEEP_EVERY = 1_024;
 
@@ -47,6 +65,8 @@ export interface ExactlyOnceOptions {
   /** A timer that can be cancelled; its callback runs once. */
   readonly after: (ms: number, fn: () => void) => () => void;
   readonly deadlineMs?: number;
+  /** Told the cause (once per distinct cause) when the receipt store cannot be opened: the host logs it. */
+  readonly troubled?: (cause: string) => void;
 }
 
 export interface OnceInput {
@@ -63,6 +83,8 @@ export interface OnceInput {
 type Outcome =
   | { readonly kind: 'answered'; readonly response: ApiResponse }
   | { readonly kind: 'unknown' }
+  /** The first attempt succeeded and its answer was not kept. */
+  | { readonly kind: 'unkept'; readonly status: number }
   /** The first attempt certainly did nothing: a waiting repeat is a first attempt itself. */
   | { readonly kind: 'released' };
 
@@ -72,7 +94,8 @@ interface Running {
   readonly settled: Promise<Outcome>;
 }
 
-const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+/** Who may hold the long window: a person (the host's own token, or a paired device), never a ferret, the warden or a grant. */
+const isPerson = (caller: string): boolean => caller === 'host' || caller.startsWith('device:');
 
 /** Who sent a call: the credential Gate put on the call (never a header), else the kernel-stamped session principal. */
 export function callerOf(standing: object | undefined, request: ApiRequest): string {
@@ -98,7 +121,7 @@ export function callerOf(standing: object | undefined, request: ApiRequest): str
 /** The request with its body read ONCE (bounded), so the fingerprint and the handler see the same bytes. */
 async function withBody(request: ApiRequest): Promise<{ request: ApiRequest; text: string }> {
   const text = await request.text(MAX_REQUEST_BODY_BYTES);
-  const size = new TextEncoder().encode(text).byteLength;
+  const size = Buffer.byteLength(text);
   return {
     text,
     request: {
@@ -111,19 +134,20 @@ async function withBody(request: ApiRequest): Promise<{ request: ApiRequest; tex
   };
 }
 
-/** What makes two calls the SAME request: the concrete path, the query and the body in its one canonical spelling. */
+/**
+ * What makes two calls the SAME request: the concrete path, the query and the RAW body bytes. The body is hashed as it
+ * came (sha256 streams at ~1 GB/s): it is never parsed or re-spelled, so a body as big as the wire allows costs the main
+ * thread a hash and nothing else. A client's resend is the same bytes, so canonicalising would buy nothing.
+ */
 function fingerprintOf(request: ApiRequest, text: string): string {
   const query = [...request.query]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, values]) => [key, [...values]]);
-  let body = text;
-  try {
-    const canonical = canonicalJson(JSON.parse(text));
-    if (canonical.ok) body = canonical.text;
-  } catch {
-    // Not JSON: the bytes are the spelling.
-  }
-  return sha(JSON.stringify([request.method, request.path, query, body]));
+  return createHash('sha256')
+    .update(JSON.stringify([request.method, request.path, query]))
+    .update('\n')
+    .update(text)
+    .digest('hex');
 }
 
 function stored(response: ApiResponse): StoredAnswer | undefined {
@@ -132,6 +156,21 @@ function stored(response: ApiResponse): StoredAnswer | undefined {
   if (response.body.length > MAX_ANSWER_BYTES) return undefined;
   return { status: response.status, headers: [...response.headers], body: response.body };
 }
+
+const succeeded = (response: ApiResponse): boolean => response.status >= 200 && response.status < 300;
+
+/** A repeat of a success whose answer was not kept: done, marked, and the read that shows it. */
+const unkept = (status: number, reconcile: string): ApiResponse =>
+  jsonResponse(
+    {
+      replayed: true,
+      answerKept: false,
+      reconcile,
+      note: `this request already succeeded; its answer was too big to keep, so read ${reconcile} to see it`,
+    },
+    status,
+    { 'x-fy-replayed': 'true', [RECONCILE_HEADER]: reconcile },
+  );
 
 /**
  * A repeat is the first answer again, marked: the header `x-fy-replayed: true`, and `replayed: true` in a JSON object body
@@ -156,6 +195,50 @@ export class ExactlyOnce {
   readonly #options: ExactlyOnceOptions;
   readonly #running = new Map<string, Running>();
   #sinceSweep = 0;
+  #trouble: string | undefined;
+  #troubleSaid: string | undefined;
+
+  /** Why the receipt store cannot be used right now (what the doctor says), or `undefined` while it can. */
+  get trouble(): string | undefined {
+    return this.#trouble;
+  }
+
+  /**
+   * Opens the store now. The host calls it at boot, so a receipt file this daemon cannot use is said at start (logged once, a
+   * doctor line) instead of on the first answer, and the synchronous file calls of the open are a boot cost, never a request's.
+   */
+  warm(): void {
+    try {
+      this.#options.store();
+      this.#trouble = undefined;
+    } catch (error) {
+      this.#unavailable(error);
+    }
+  }
+
+  /**
+   * The store would not open: fail closed (503, no effect) and say why ONCE per distinct cause — to the log, to the doctor
+   * (via {@link trouble}) and in the 503 sentence itself, which names the file and the remedy.
+   */
+  #unavailable(error: unknown): ApiResponse {
+    const cause =
+      error instanceof ReceiptStoreRefused
+        ? error.sentence
+        : `${RECEIPT_FILE_NAME} cannot be opened (${error instanceof Error ? error.message : 'unknown error'}). ${RECEIPT_REMEDY}`;
+    this.#trouble = cause;
+    if (this.#troubleSaid !== cause) {
+      this.#troubleSaid = cause;
+      this.#options.troubled?.(cause);
+    }
+    return {
+      ...errorResponse(
+        503,
+        `this daemon cannot keep a receipt, so it makes no change. ${cause}`,
+        RECEIPT_CODES.unavailable,
+      ),
+      noEffect: true,
+    };
+  }
 
   constructor(options: ExactlyOnceOptions) {
     this.#options = options;
@@ -187,38 +270,43 @@ export class ExactlyOnce {
     }
     const fingerprint = fingerprintOf(input.request, body.text);
     const key = `${input.caller}\n${input.route}\n${given}`;
-    const windowMs = (input.windowHours ?? DEFAULT_WINDOW_HOURS) * 3_600_000;
-    const unknown = (): ApiResponse =>
-      errorResponse(
+    // The long window is a person's (an owner answering days later); every other caller keeps the default.
+    const hours = isPerson(input.caller)
+      ? (input.windowHours ?? DEFAULT_WINDOW_HOURS)
+      : Math.min(input.windowHours ?? DEFAULT_WINDOW_HOURS, DEFAULT_WINDOW_HOURS);
+    const windowMs = hours * 3_600_000;
+    const unknown = (): ApiResponse => {
+      const answer = errorResponse(
         409,
         `the first attempt of this request may have happened and its answer was not kept; read ${input.reconcile} to see, and do not send it again under a new id`,
         RECEIPT_CODES.outcomeUnknown,
         { reconcile: input.reconcile },
       );
+      return { ...answer, headers: new Map([...answer.headers, [RECONCILE_HEADER, input.reconcile]]) };
+    };
     const reused = (): ApiResponse =>
       errorResponse(422, 'that request id was already used for a different request', RECEIPT_CODES.reused);
 
     const running = this.#running.get(key);
     if (running !== undefined) {
       if (running.fingerprint !== fingerprint) return reused();
-      const waited = await this.#wait(running, unknown);
+      const waited = await this.#wait(running, unknown, input.reconcile);
       return waited === 'again' ? await this.run(input, execute) : waited;
     }
     let store: ReceiptStore;
     let begun: Begun;
     try {
       store = this.#options.store();
-      begun = store.begin(key, fingerprint, this.#options.nowMs(), windowMs);
-    } catch {
-      return errorResponse(
-        503,
-        'this daemon cannot keep a receipt right now, so it makes no change',
-        RECEIPT_CODES.unavailable,
-      );
+      begun = store.begin(key, input.caller, fingerprint, this.#options.nowMs(), windowMs);
+      this.#trouble = undefined;
+    } catch (error) {
+      return this.#unavailable(error);
     }
     switch (begun.kind) {
       case 'done':
         return replayed(begun.answer);
+      case 'done-unkept':
+        return unkept(begun.status, input.reconcile);
       case 'unknown':
         return unknown();
       case 'mismatch':
@@ -226,7 +314,9 @@ export class ExactlyOnce {
       case 'full':
         return errorResponse(
           503,
-          'this daemon holds as many receipts as it may; a new request id is refused until older ones age out',
+          begun.scope === 'caller'
+            ? 'this caller holds as many receipts as one caller may; a new request id is refused until its older ones age out'
+            : 'this daemon holds as many receipts as it may; a new request id is refused until older ones age out',
           RECEIPT_CODES.full,
         );
       case 'in-flight':
@@ -276,13 +366,19 @@ export class ExactlyOnce {
       }
       const answer = stored(response);
       if (answer === undefined) {
-        this.#settle(finish, { kind: 'unknown' }, () => store.markUnknown(key));
+        // A success whose answer cannot be kept is still a known success: a repeat says so (never "unknown").
+        if (succeeded(response))
+          this.#settle(finish, { kind: 'unkept', status: response.status }, () =>
+            store.markUnkept(key, response.status),
+          );
+        else this.#settle(finish, { kind: 'unknown' }, () => store.markUnknown(key));
         return response;
       }
+      // Over the byte budget `finalise` keeps the receipt as `done-unkept`; the repeats waiting right now still get the answer.
       this.#settle(
         finish,
         { kind: 'answered', response },
-        () => store.finalise(key, answer),
+        () => void store.finalise(key, answer),
         () => store.markUnknown(key),
       );
       return response;
@@ -311,7 +407,7 @@ export class ExactlyOnce {
   }
 
   /** A repeat of a call that is running here: its answer, `'again'` when it released, or `409 in_flight` at the deadline. */
-  async #wait(running: Running, unknown: () => ApiResponse): Promise<ApiResponse | 'again'> {
+  async #wait(running: Running, unknown: () => ApiResponse, reconcile: string): Promise<ApiResponse | 'again'> {
     let cancel: () => void = () => undefined;
     const late = new Promise<'late'>(resolve => {
       cancel = this.#options.after(this.#options.deadlineMs ?? ROUTE_DEADLINE_MS, () => resolve('late'));
@@ -322,6 +418,7 @@ export class ExactlyOnce {
         return errorResponse(409, 'that request is still being applied; try again shortly', RECEIPT_CODES.inFlight);
       if (settled.kind === 'released') return 'again';
       if (settled.kind === 'unknown') return unknown();
+      if (settled.kind === 'unkept') return unkept(settled.status, reconcile);
       return marked(settled.response);
     } finally {
       cancel();

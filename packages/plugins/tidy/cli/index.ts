@@ -1,8 +1,9 @@
 import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
+import { milliseconds } from '@ferretry/std';
 import { type ScratchPlanView, type ScratchSweepView, TIDY_CODES, type TidyPlan } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { renderApplied, renderDryRun, renderScratchPlan, renderScratchSweep, type TidyOutcome } from './lib/render.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL, callOnce } from '@ferretry/core-asks/contract';
 
 const OK = 0;
 const FAILED = 1;
@@ -37,7 +38,7 @@ function textOf(invocation: VerbInvocation, name: string): string | undefined {
  * ferret and refuses a ferret credential naming anyone but itself. Write positionals before options.
  */
 export default implementCli(manifest, {
-  build: ({ client, io }) => ({
+  build: ({ client, io, sleep }) => ({
     verbs: {
       gc: async invocation => {
         const limitText = textOf(invocation, 'limit');
@@ -111,12 +112,30 @@ export default implementCli(manifest, {
         for (const each of plan.close) {
           const outcome = { reference: `${ASK_REFERENCE_SIGIL}${each.id}`, title: each.subject };
           try {
-            await client.call('POST /v1/ferrets/:ferretId/agenda', {
-              params: { ferretId: plan.ferret },
-              body: { action: 'resolve', id: each.id, note: why },
-              headers: { 'x-fy-request-id': crypto.randomUUID() },
-            });
-            closed.push(outcome);
+            // One id for every send of this close; a 409 outcome_unknown reads the board and says what it shows.
+            const headers = { 'x-fy-request-id': crypto.randomUUID() };
+            const sent = await callOnce(
+              () =>
+                client.call('POST /v1/ferrets/:ferretId/agenda', {
+                  params: { ferretId: plan.ferret },
+                  body: { action: 'resolve', id: each.id, note: why },
+                  headers,
+                }),
+              () =>
+                client.call<{ readonly items?: readonly { readonly id?: unknown }[] }>(
+                  'GET /v1/ferrets/:ferretId/agenda',
+                  { params: { ferretId: plan.ferret } },
+                ),
+              { pause: async ms => void (await sleep?.(milliseconds(ms))) },
+            );
+            if (sent.kind === 'done' || !(sent.reconciled.items ?? []).some(item => item.id === each.id))
+              closed.push(outcome);
+            else
+              closed.push({
+                ...outcome,
+                error:
+                  'the machine could not confirm this close and the board still lists it as open; nothing was sent twice',
+              });
           } catch (error) {
             closed.push({ ...outcome, error: messageOf(error) });
           }

@@ -9,7 +9,7 @@
 import { isStepUpRefusal } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
-import { type AgendaActionRequest, type AgendaItem, AgendaItemSchema } from '../../../contract/index.ts';
+import { type AgendaActionRequest, type AgendaItem, AgendaItemSchema, callOnce } from '../../../contract/index.ts';
 import { type WaitingAsk, waitingOn } from './asks-model.ts';
 
 export type AsksClient = Pick<PluginClient, 'call' | 'subscribe'>;
@@ -95,10 +95,23 @@ export async function readEveryBoard(client: AsksClient, options: { readonly qui
   return { asks, unread };
 }
 
-/** Answer one ask. A refusal rejects with the daemon's own sentence. */
-export async function answerAsk(client: AsksClient, ferretId: string, body: AgendaActionRequest): Promise<void> {
-  // One id per answer: the daemon applies a human's answer once per id (docs/agenda.md § One answer, once).
-  await client.call(ANSWER_ROUTE, { params: { ferretId }, body, headers: { 'x-fy-request-id': crypto.randomUUID() } });
+/**
+ * Answer one ask. A refusal rejects with the daemon's own sentence. ONE id for every send of it (docs/agenda.md § One answer,
+ * once): a `409 in_flight` waits and sends the same id again; a `409 outcome_unknown` reads the board (the route's
+ * reconcile read) and resolves `'may-have-applied'` — the caller shows the board it read, never a refusal and never a new id.
+ */
+export async function answerAsk(
+  client: AsksClient,
+  ferretId: string,
+  body: AgendaActionRequest,
+): Promise<'applied' | 'may-have-applied'> {
+  const headers = { 'x-fy-request-id': crypto.randomUUID() };
+  const result = await callOnce(
+    () => client.call(ANSWER_ROUTE, { params: { ferretId }, body, headers }),
+    () => client.call(BOARD_ROUTE, { params: { ferretId } }),
+    { pause: ms => new Promise<void>(resolve => setTimeout(resolve, ms)) },
+  );
+  return result.kind === 'done' ? 'applied' : 'may-have-applied';
 }
 
 /** The sentence a failure reads as. */

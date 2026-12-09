@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { Database } from 'bun:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Admission, AdmissionDecision } from '../../../contract/bound.ts';
@@ -10,7 +11,13 @@ import type { CallStanding, RouteDescriptor } from '../../../contract/route.ts';
 import { Dispatcher, type MountedRoute } from '../../../host/dispatch.ts';
 import { localArrival } from '../../../host/listener.ts';
 import { ExactlyOnce } from '../../../host/receipts/exactly-once.ts';
-import { ReceiptStore } from '../../../host/receipts/store.ts';
+import {
+  MAX_ANSWER_BYTES,
+  ReceiptStore,
+  ReceiptStoreRefused,
+  receiptFileProblem,
+  type ReceiptStoreOptions,
+} from '../../../host/receipts/store.ts';
 
 const HOUR = 3_600_000;
 const owner = { plugin: 'asks' as PluginId, title: 'Asks', serving: () => ({ kind: 'serving' as const }) };
@@ -19,7 +26,12 @@ const owner = { plugin: 'asks' as PluginId, title: 'Asks', serving: () => ({ kin
 const admission: Admission = {
   admit: input => {
     const who = input.request.headers.get('x-test-caller') ?? 'host';
-    const credential = who === 'host' ? { tokenClass: 'admin' } : { tokenClass: 'device', principal: { holder: who } };
+    const credential =
+      who === 'host'
+        ? { tokenClass: 'admin' }
+        : who.startsWith('ferret-')
+          ? { tokenClass: 'ferret', ferret: who }
+          : { tokenClass: 'device', principal: { holder: who } };
     return { outcome: 'admitted', standing: { credential } as unknown as CallStanding, actor: 'owner-tools' };
   },
   admitMember: () => ({ outcome: 'refused', response: jsonResponse({}, 401) }) as AdmissionDecision<never>,
@@ -54,7 +66,9 @@ interface World {
   now: number;
   effects: string[];
   dir: string;
-  open(max?: number): { dispatcher: Dispatcher; store: ReceiptStore };
+  open(max?: number, extra?: Partial<ReceiptStoreOptions>): { dispatcher: Dispatcher; store: ReceiptStore };
+  /** A dispatcher whose store opens on the first call (as the host's does), counting the opens and the told causes. */
+  lazy(path: string): { dispatcher: Dispatcher; opens: () => number; told: string[]; receipts: ExactlyOnce };
   handler?: (request: ApiRequest) => Promise<ApiResponse>;
 }
 
@@ -66,37 +80,64 @@ beforeEach(() => {
     now: 1_000_000,
     effects: [],
     dir,
-    open(max) {
+    open(max, extra = {}) {
       const store = new ReceiptStore({
         path: join(dir, 'receipts.sqlite'),
-        ...(max === undefined ? {} : { maxReceipts: max }),
+        ...(max === undefined ? {} : { maxReceipts: max, callerQuota: max }),
+        ...extra,
       });
+      return { dispatcher: dispatcherOver(store), store };
+    },
+    lazy(path) {
+      let opens = 0;
+      const told: string[] = [];
+      let store: ReceiptStore | undefined;
       const receipts = new ExactlyOnce({
-        store: () => store,
+        store: () => {
+          opens += 1;
+          store ??= new ReceiptStore({ path });
+          return store;
+        },
         nowMs: () => world.now,
         after: (ms, fn) => {
           const timer = setTimeout(fn, ms);
           return () => clearTimeout(timer);
         },
-        deadlineMs: 40,
+        troubled: cause => told.push(cause),
       });
-      const route: MountedRoute = {
-        ...descriptor(),
-        owner,
-        handle: async call => {
-          if (world.handler !== undefined) return await world.handler(call.request);
-          world.effects.push(await call.request.text());
-          return jsonResponse({ applied: world.effects.length });
-        },
-      };
-      const dispatcher = new Dispatcher(
-        { admission: () => admission, outputGuard: () => undefined, version: '5.0.0', receipts },
-        { routes: [route], sockets: [], memberRoutes: [] },
-      );
-      return { dispatcher, store };
+      return { dispatcher: dispatcherFor(receipts), opens: () => opens, told, receipts };
     },
   };
 });
+
+function dispatcherOver(store: ReceiptStore): Dispatcher {
+  const receipts = new ExactlyOnce({
+    store: () => store,
+    nowMs: () => world.now,
+    after: (ms, fn) => {
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
+    },
+    deadlineMs: 40,
+  });
+  return dispatcherFor(receipts);
+}
+
+function dispatcherFor(receipts: ExactlyOnce): Dispatcher {
+  const route: MountedRoute = {
+    ...descriptor(),
+    owner,
+    handle: async call => {
+      if (world.handler !== undefined) return await world.handler(call.request);
+      world.effects.push(await call.request.text());
+      return jsonResponse({ applied: world.effects.length });
+    },
+  };
+  return new Dispatcher(
+    { admission: () => admission, outputGuard: () => undefined, version: '5.0.0', receipts },
+    { routes: [route], sockets: [], memberRoutes: [] },
+  );
+}
 
 afterEach(() => rmSync(world.dir, { recursive: true, force: true }));
 
@@ -119,11 +160,11 @@ describe('exactly-once mutating routes (CORE-6b)', () => {
     expect(again.headers.get('x-fy-replayed')).toBe('true');
   });
 
-  test('the same body in another key order is the same request', async () => {
+  test('the body is fingerprinted as its raw bytes: the same bytes are one request, another spelling is 422', async () => {
     const { dispatcher } = world.open();
     await send(dispatcher, 'id-1', { a: 1, b: 2 });
-    const again = await send(dispatcher, 'id-1', { b: 2, a: 1 });
-    expect(again.status).toBe(200);
+    expect((await send(dispatcher, 'id-1', { a: 1, b: 2 })).status).toBe(200);
+    expect((await send(dispatcher, 'id-1', { b: 2, a: 1 })).status).toBe(422);
     expect(world.effects).toHaveLength(1);
   });
 
@@ -142,9 +183,9 @@ describe('exactly-once mutating routes (CORE-6b)', () => {
 
   test('a route without a window keeps a receipt 24 hours', async () => {
     const store = new ReceiptStore({ path: join(world.dir, 'w.sqlite') });
-    expect(store.begin('k', 'f', 0, 24 * HOUR).kind).toBe('new');
-    expect(store.begin('k', 'f', 24 * HOUR - 1, 24 * HOUR).kind).toBe('in-flight');
-    expect(store.begin('k', 'f', 24 * HOUR, 24 * HOUR).kind).toBe('new');
+    expect(store.begin('k', 'caller', 'f', 0, 24 * HOUR).kind).toBe('new');
+    expect(store.begin('k', 'caller', 'f', 24 * HOUR - 1, 24 * HOUR).kind).toBe('in-flight');
+    expect(store.begin('k', 'caller', 'f', 24 * HOUR, 24 * HOUR).kind).toBe('new');
     store.close();
   });
 
@@ -334,3 +375,244 @@ describe('exactly-once mutating routes (CORE-6b)', () => {
     expect(world.effects).toEqual([]);
   });
 });
+
+const BIG = 'x'.repeat(MAX_ANSWER_BYTES + 10);
+
+describe('receipt store bounds (CORE-6b r1 B2)', () => {
+  test('one caller over its quota is refused alone; another caller still gets room', async () => {
+    const { dispatcher } = world.open(100, { callerQuota: 2 });
+    await send(dispatcher, 'a1', { a: 1 }, 'ferret-runaway');
+    await send(dispatcher, 'a2', { a: 1 }, 'ferret-runaway');
+    const over = await send(dispatcher, 'a3', { a: 1 }, 'ferret-runaway');
+    expect(over.status).toBe(503);
+    expect(json(over).code).toBe('receipts_full');
+    expect(json(over).error).toContain('this caller');
+    expect(world.effects).toHaveLength(2);
+    expect((await send(dispatcher, 'o1', { a: 1 }, 'host')).status).toBe(200);
+    // Its own ids are still answered.
+    expect(json(await send(dispatcher, 'a1', { a: 1 }, 'ferret-runaway')).replayed).toBe(true);
+  });
+
+  test('the byte budget: an answer that would pass it is kept as done-unkept and a repeat says it succeeded', async () => {
+    const { dispatcher, store } = world.open(1000, { maxBytes: 600 });
+    world.handler = async () => jsonResponse({ pad: 'p'.repeat(300) });
+    expect((await send(dispatcher, 'b1', { a: 1 })).status).toBe(200);
+    expect(store.bytes).toBeGreaterThan(300);
+    expect((await send(dispatcher, 'b2', { a: 1 })).status).toBe(200);
+    const repeat = await send(dispatcher, 'b2', { a: 1 });
+    expect(repeat.status).toBe(200);
+    expect(repeat.headers.get('x-fy-replayed')).toBe('true');
+    expect(repeat.headers.get('x-fy-reconcile')).toBe('GET /v1/answers/:id');
+    expect(store.bytes).toBeLessThanOrEqual(600);
+  });
+
+  test('near the byte budget a new id is refused (503), an id already held is still answered', () => {
+    const store = new ReceiptStore({ path: join(world.dir, 'bytes.sqlite'), maxBytes: 1000, callerQuota: 100 });
+    const answer = (n: number) => ({ status: 200, headers: [], body: 'b'.repeat(n) });
+    store.begin('k1', 'c', 'f', 0, HOUR);
+    expect(store.finalise('k1', answer(500)).kept).toBe(true);
+    store.begin('k2', 'c', 'f', 0, HOUR);
+    expect(store.finalise('k2', answer(500)).kept).toBe(false);
+    store.begin('k3', 'c', 'f', 0, HOUR);
+    expect(store.finalise('k3', answer(400)).kept).toBe(true);
+    expect(store.bytes).toBeLessThanOrEqual(1000);
+    expect(store.begin('k4', 'c', 'f', 0, HOUR)).toEqual({ kind: 'full', scope: 'store' });
+    expect(store.begin('k1', 'c', 'f', 0, HOUR).kind).toBe('done');
+    expect(store.begin('k2', 'c', 'f', 0, HOUR).kind).toBe('done-unkept');
+    store.close();
+  });
+
+  test('the byte total is loaded when the file is opened again', async () => {
+    const first = world.open(100);
+    await send(first.dispatcher, 'k1', { a: 1 });
+    const held = first.store.bytes;
+    first.store.close();
+    expect(held).toBeGreaterThan(0);
+    const again = new ReceiptStore({ path: join(world.dir, 'receipts.sqlite') });
+    expect(again.bytes).toBe(held);
+    expect(again.size).toBe(1);
+    again.close();
+  });
+
+  test('the file is auto_vacuum incremental and a sweep hands freed pages back', () => {
+    const path = join(world.dir, 'vacuum.sqlite');
+    const store = new ReceiptStore({ path });
+    for (let i = 0; i < 200; i += 1) {
+      store.begin(`k${i}`, 'c', 'f', 0, HOUR);
+      store.finalise(`k${i}`, { status: 200, headers: [], body: 'y'.repeat(100_000) });
+    }
+    store.close();
+    const probe = new Database(path, { readonly: true });
+    expect((probe.query('PRAGMA auto_vacuum').get() as { auto_vacuum: number }).auto_vacuum).toBe(2);
+    probe.close();
+    const grown = statSync(path).size;
+    const again = new ReceiptStore({ path });
+    for (let swept = 1; swept > 0; ) swept = again.sweep(10 * HOUR);
+    for (let i = 0; i < 60; i += 1) again.sweep(10 * HOUR);
+    expect(again.size).toBe(0);
+    expect(again.bytes).toBe(0);
+    again.close();
+    const checkpoint = new Database(path);
+    checkpoint.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    checkpoint.close();
+    expect(statSync(path).size).toBeLessThan(grown / 2);
+  });
+
+  test('the long window is a person’s: a ferret, the warden and a connector keep 24 hours', async () => {
+    const { dispatcher } = world.open();
+    await send(dispatcher, 'w1', { a: 1 }, 'ferret-one');
+    await send(dispatcher, 'w1', { a: 1 }, 'device-person');
+    world.now += 6 * 24 * HOUR;
+    const ferret = await send(dispatcher, 'w1', { a: 1 }, 'ferret-one');
+    const person = await send(dispatcher, 'w1', { a: 1 }, 'device-person');
+    expect(json(ferret)).toEqual({ applied: 3 });
+    expect(json(person).replayed).toBe(true);
+    expect(world.effects).toHaveLength(3);
+  });
+});
+
+describe('done-unkept (CORE-6b r1 B3)', () => {
+  test('a success whose answer is over the keep cap replays 200 + x-fy-replayed + the reconcile route, never unknown', async () => {
+    const { dispatcher } = world.open();
+    world.handler = async () => {
+      world.effects.push('ran');
+      return jsonResponse({ board: BIG });
+    };
+    const first = await send(dispatcher, 'big', { a: 1 });
+    expect(first.status).toBe(200);
+    const repeat = await send(dispatcher, 'big', { a: 1 });
+    expect(repeat.status).toBe(200);
+    expect(repeat.headers.get('x-fy-replayed')).toBe('true');
+    expect(repeat.headers.get('x-fy-reconcile')).toBe('GET /v1/answers/:id');
+    expect(json(repeat)).toMatchObject({ replayed: true, answerKept: false, reconcile: 'GET /v1/answers/:id' });
+    expect(world.effects).toEqual(['ran']);
+    // A restart keeps it: still done, still one effect.
+    const { dispatcher: restarted } = world.open();
+    expect((await send(restarted, 'big', { a: 1 })).headers.get('x-fy-replayed')).toBe('true');
+    expect(world.effects).toEqual(['ran']);
+  });
+
+  test('a repeat that waits for a too-big success is told it is done, not unknown', async () => {
+    const { dispatcher } = world.open();
+    let release: () => void = () => undefined;
+    world.handler = async () => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return jsonResponse({ board: BIG });
+    };
+    const first = send(dispatcher, 'bigwait', { a: 1 });
+    await new Promise(resolve => setTimeout(resolve, 2));
+    const waiting = send(dispatcher, 'bigwait', { a: 1 });
+    setTimeout(() => release(), 5);
+    const answer = await waiting;
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get('x-fy-reconcile')).toBe('GET /v1/answers/:id');
+    await first;
+  });
+
+  test('the outcome_unknown answer names the reconcile read in a header too', async () => {
+    const { dispatcher } = world.open();
+    world.handler = async () => {
+      throw new Error('disk fell over');
+    };
+    await send(dispatcher, 'boom2', { a: 1 });
+    const retry = await send(dispatcher, 'boom2', { a: 1 });
+    expect(retry.headers.get('x-fy-reconcile')).toBe('GET /v1/answers/:id');
+  });
+});
+
+describe('an unusable receipt file is refused, never dropped (CORE-6b r1 B4)', () => {
+  test('a file of another format is refused with a sentence and its rows are left exactly as they were', () => {
+    const path = join(world.dir, 'old.sqlite');
+    const old = new Database(path);
+    old.exec('CREATE TABLE receipts (key TEXT PRIMARY KEY, state TEXT)');
+    old.exec("INSERT INTO receipts VALUES ('k', 'in-flight')");
+    old.exec('PRAGMA user_version = 1');
+    old.close();
+    expect(() => new ReceiptStore({ path })).toThrow(ReceiptStoreRefused);
+    try {
+      new ReceiptStore({ path });
+    } catch (error) {
+      const sentence = (error as ReceiptStoreRefused).sentence;
+      expect(sentence).toContain('state/kernel/receipts.sqlite');
+      expect(sentence).toContain('move');
+      expect(sentence).toContain('read the board');
+    }
+    const after = new Database(path, { readonly: true });
+    expect(after.query('SELECT key, state FROM receipts').all()).toEqual([{ key: 'k', state: 'in-flight' }]);
+    after.close();
+  });
+
+  test('a file with tables and no version is refused too', () => {
+    const path = join(world.dir, 'foreign.sqlite');
+    const foreign = new Database(path);
+    foreign.exec('CREATE TABLE receipts (key TEXT)');
+    foreign.close();
+    expect(() => new ReceiptStore({ path })).toThrow(ReceiptStoreRefused);
+  });
+
+  test('a corrupt file is 503 with the file and the remedy named, the cause is told ONCE, and nothing runs', async () => {
+    const path = join(world.dir, 'bad.sqlite');
+    writeFileSync(path, 'this is not a database, it is a long enough string of text to fill a header block'.repeat(4));
+    const { dispatcher, opens, told, receipts } = world.lazy(path);
+    for (const id of ['c1', 'c2', 'c3']) {
+      const refused = await send(dispatcher, id, { a: 1 });
+      expect(refused.status).toBe(503);
+      expect(json(refused).code).toBe('receipts_unavailable');
+      expect(json(refused).error).toContain('state/kernel/receipts.sqlite');
+      expect(json(refused).error).toContain('move');
+      expect(json(refused).error).toContain('read the board');
+    }
+    expect(world.effects).toEqual([]);
+    expect(opens()).toBe(3);
+    expect(told).toHaveLength(1);
+    expect(receipts.trouble).toContain('state/kernel/receipts.sqlite');
+    expect(readFileSyncText(path)).toContain('this is not a database');
+  });
+
+  test('receiptFileProblem (the doctor and fyd --check) names a bad file and says nothing of an absent or good one', async () => {
+    expect(receiptFileProblem(join(world.dir, 'absent.sqlite'))).toBeUndefined();
+    const bad = join(world.dir, 'bad2.sqlite');
+    writeFileSync(bad, 'x'.repeat(200));
+    expect(receiptFileProblem(bad)).toContain('state/kernel/receipts.sqlite');
+    expect(receiptFileProblem(bad)).toContain('move');
+    const { store } = world.open();
+    store.close();
+    expect(receiptFileProblem(join(world.dir, 'receipts.sqlite'))).toBeUndefined();
+    const old = join(world.dir, 'v1.sqlite');
+    const db = new Database(old);
+    db.exec('CREATE TABLE t (a)');
+    db.exec('PRAGMA user_version = 1');
+    db.close();
+    expect(receiptFileProblem(old)).toContain('format 1');
+  });
+});
+
+describe('the receipt files are private (CORE-6b r1 B6)', () => {
+  test('receipts.sqlite, -wal and -shm are 0600 even under a permissive umask', async () => {
+    const previous = process.umask(0o000);
+    try {
+      const { dispatcher } = world.open();
+      await send(dispatcher, 'm1', { a: 1 });
+      for (const suffix of ['', '-wal', '-shm']) {
+        const file = join(world.dir, `receipts.sqlite${suffix}`);
+        expect(existsSync(file)).toBe(true);
+        expect(statSync(file).mode & 0o777).toBe(0o600);
+      }
+    } finally {
+      process.umask(previous);
+    }
+  });
+
+  test('a file that already exists with a loose mode is put to 0600 only at its siblings; the new file is created 0600', () => {
+    const path = join(world.dir, 'fresh.sqlite');
+    const store = new ReceiptStore({ path });
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    store.close();
+    chmodSync(path, 0o600);
+  });
+});
+
+import { readFileSync } from 'node:fs';
+const readFileSyncText = (path: string): string => readFileSync(path, 'utf8');

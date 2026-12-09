@@ -34,6 +34,7 @@ import {
   type AgendaOutboxOptions,
   type AgendaOutboxRequest,
   MemoryAgendaOutboxBackend,
+  MAY_HAVE_APPLIED,
   SETTLED_ELSEWHERE,
 } from '../features/outbox/agenda-outbox.ts';
 import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
@@ -728,7 +729,8 @@ export class DaemonAgendaClient {
         });
         const answer = await sent.settled;
         // Another tab sent it: no answer to apply here, so the board is read again like one that waited.
-        if (answer === SETTLED_ELSEWHERE) {
+        // The daemon said it may have applied it (`409 outcome_unknown`): its `reconcile` route is the board, read again here.
+        if (answer === SETTLED_ELSEWHERE || answer === MAY_HAVE_APPLIED) {
           waited = true;
           return undefined;
         }
