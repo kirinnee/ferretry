@@ -54,6 +54,27 @@ const edited = (id: string, text: string, revision: number): QueueEvent => ({
   revision,
 });
 
+const storeOver = (port: StatePort): StateQueueStore => new StateQueueStore(port);
+
+/** A port whose queue appends can be held: `before` waits ahead of an append of a big message, `after` behind an append that landed. */
+function gated(port: StatePort, gates: { before?: Promise<void>; after?: Promise<void> }): StatePort {
+  return new Proxy(port, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver) as unknown;
+      if (typeof value !== 'function') return value;
+      if (key !== 'append')
+        return (...args: unknown[]) => (value as (...rest: unknown[]) => unknown).apply(target, args);
+      return async (...args: unknown[]) => {
+        const big = typeof args[1] === 'object' && args[1] !== null && 'blob' in args[1];
+        if (big) await gates.before;
+        const done = await (value as (...rest: unknown[]) => Promise<unknown>).apply(target, args);
+        if (!big) await gates.after;
+        return done;
+      };
+    },
+  });
+}
+
 /** A port whose writes die the way a killed daemon does: the call throws and nothing after it runs. */
 function dying(port: StatePort, dies: { append?: boolean; remove?: boolean }): StatePort {
   return new Proxy(port, {
@@ -77,15 +98,17 @@ describe('a big queued message is a file, not part of the queue', () => {
     await store.append(F1, enqueued('m1', text));
 
     should(blobs(fs).length).equal(1);
+    // A listing shows a preview; the whole text is read only for the message about to be typed.
     const queued = await store.messages(F1);
     should(queued.length).equal(1);
-    should((queued[0] as QueuedMessage).text).equal(text);
+    should((queued[0] as QueuedMessage).text.length).be.below(200);
+    should(await store.textOf(F1, queued[0] as QueuedMessage)).equal(text);
     // The queue file never held the text: the line is a preview and a reference.
     const live = files(fs, 'f1').find(path => path.endsWith('queue.jsonl')) as string;
     should(sizeOf(fs, live)).be.below(4096);
 
     await store.append(F1, moved('m1', 'typing'));
-    should(((await store.messages(F1))[0] as QueuedMessage).text).equal(text);
+    should(await store.textOf(F1, (await store.messages(F1))[0] as QueuedMessage)).equal(text);
     should(blobs(fs).length).equal(1);
 
     await store.append(F1, moved('m1', 'delivered'));
@@ -121,13 +144,14 @@ describe('a big queued message is a file, not part of the queue', () => {
     should(blobs(fs).length).equal(90);
 
     // After the rotation (and a cold read) every open message still reads back whole.
-    const again = await new StateQueueStore(
-      kernelState.createStatePort({ home: HOME, pluginId: 'conversation', files: CONVERSATION_STATE, fs }),
-    ).messages(F1);
+    const port = kernelState.createStatePort({ home: HOME, pluginId: 'conversation', files: CONVERSATION_STATE, fs });
+    const again = await storeOver(port).messages(F1);
     const open = again.filter(message => message.state === 'queued');
     should(open.length).equal(90);
-    should((open[0] as QueuedMessage).text.length).equal(2 * MIB);
-    should((open[89] as QueuedMessage).text.startsWith('m99:')).equal(true);
+    // No listing holds a big text: every message shows its preview.
+    for (const message of open) should(message.text.length).be.below(200);
+    should((await storeOver(port).textOf(F1, open[0] as QueuedMessage))?.length).equal(2 * MIB);
+    should((await storeOver(port).textOf(F1, open[89] as QueuedMessage))?.startsWith('m99:')).equal(true);
   }, 120_000);
 
   it('should leave at most one file when the daemon dies between the file and the line, and remove it at the next write', async () => {
@@ -181,7 +205,7 @@ describe('a big queued message is a file, not part of the queue', () => {
     await store.append(F1, enqueued('m1', big('v1', 2 * MIB)));
     await store.append(F1, edited('m1', big('v2', 2 * MIB), 2));
     should(blobs(fs).length).equal(1);
-    should(((await store.messages(F1))[0] as QueuedMessage).text.startsWith('v2:')).equal(true);
+    should((await store.textOf(F1, (await store.messages(F1))[0] as QueuedMessage))?.startsWith('v2:')).equal(true);
 
     await store.append(F1, edited('m1', 'short now', 3));
     should(blobs(fs)).eql([]);
@@ -194,14 +218,60 @@ describe('a big queued message is a file, not part of the queue', () => {
     const [path] = blobs(fs) as [string];
     await fs.writeAtomic(path, new TextEncoder().encode('not the text'), 0o600);
 
-    const cold = await new StateQueueStore(port).messages(F1);
-    should((cold[0] as QueuedMessage).state).equal('failed');
-    should(((cold[0] as QueuedMessage).failure ?? '').length).be.above(0);
+    // The listing still shows the message; asking for the text to type finds the file is not the accepted text.
+    const cold = new StateQueueStore(port);
+    const [listed] = await cold.messages(F1);
+    should((listed as QueuedMessage).state).equal('queued');
+    should(await cold.textOf(F1, listed as QueuedMessage)).equal(undefined);
   });
 
   it('should keep a text just under the limit in the queue line', async () => {
     const { fs, store } = world();
     await store.append(F1, enqueued('m1', big('small', BLOB_THRESHOLD_BYTES - 4096)));
+    should(blobs(fs)).eql([]);
+  });
+
+  it('should not sweep the file of a big message whose line has not landed yet', async () => {
+    const { fs, port } = world();
+    // Another message already queued, from an earlier run: this run's first append of the ferret will sweep.
+    await new StateQueueStore(port).append(F1, enqueued('m0', 'hello'));
+    let release = (): void => undefined;
+    const before = new Promise<void>(resolve => (release = resolve));
+    const store = new StateQueueStore(gated(port, { before }));
+
+    // The big message's file is written; its line waits. Meanwhile the deliverer's first append of the ferret sweeps.
+    const writing = store.append(F1, enqueued('big', big('paste', 2 * MIB)));
+    await Bun.sleep(20);
+    should(blobs(fs).length).equal(1);
+    await store.append(F1, moved('m0', 'typing'));
+    should(blobs(fs).length).equal(1);
+
+    release();
+    await writing;
+    const listed = (await store.messages(F1)).find(message => message.id === 'big') as QueuedMessage;
+    should(listed.state).equal('queued');
+    should((await store.textOf(F1, listed))?.length).equal(2 * MIB);
+  });
+
+  it('should remove the file of a message delivered while a concurrent read replaced what the store kept', async () => {
+    const { fs, port } = world();
+    const first = new StateQueueStore(port);
+    await first.append(F1, enqueued('m1', big('one', 2 * MIB)));
+    await first.append(F1, moved('m1', 'typing'));
+
+    const gates: { after?: Promise<void> } = {};
+    const store = new StateQueueStore(gated(port, gates));
+    // This run has already swept once, so only a drop (not a first sweep) can remove the file.
+    await store.append(F1, enqueued('m2', 'hello'));
+    let release = (): void => undefined;
+    gates.after = new Promise<void>(resolve => (release = resolve));
+    // The delivered line lands, and before the append finishes somebody reads the queue: the kept fold is replaced.
+    const delivering = store.append(F1, moved('m1', 'delivered'));
+    await Bun.sleep(20);
+    await store.messages(F1);
+    release();
+    await delivering;
+
     should(blobs(fs)).eql([]);
   });
 });

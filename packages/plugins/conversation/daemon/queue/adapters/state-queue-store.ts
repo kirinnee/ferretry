@@ -48,8 +48,6 @@ export const BLOB_THRESHOLD_BYTES = 1024 * 1024;
 const MAX_BLOB_BYTES = 32 * 1024 * 1024;
 /** What stays in the queue line, the carry file and a sealed shard of a big message's text. */
 const PREVIEW_CHARS = 80;
-/** Resolved blob texts kept between looks, so a queue of big messages is not read from disk at every look. */
-const TEXT_CACHE_BYTES = 32 * 1024 * 1024;
 
 /** The states in which a message may still be typed, and so still needs its text. */
 const needsText = (state: QueuedMessage['state']): boolean => state === 'queued' || state === 'typing';
@@ -82,7 +80,7 @@ interface Held {
   readonly sealed: SealedShards;
   /** The blob of each open message whose text is a file, by message id. */
   readonly blobs: Map<string, QueueBlobRef>;
-  /** The answer for this fold and these shards; dropped when an event is applied. */
+  /** The answer for this fold and these shards (big texts as their previews); dropped when an event is applied. */
   answer: readonly QueuedMessage[] | undefined;
 }
 
@@ -120,9 +118,12 @@ export class StateQueueStore implements SessionQueueStore {
   private readonly carries = new Map<string, readonly Carried[]>();
   /** Ferrets whose blob folder has been checked for orphans in this run (and not since failed to remove one). */
   private readonly swept = new Set<string>();
-  /** Blob texts read and checked, by blob file name, oldest first; bounded by {@link TEXT_CACHE_BYTES}. */
-  private readonly texts = new Map<string, string>();
-  private textBytes = 0;
+  /**
+   * The blob files of lines still being written, by file name: written, their line not yet durable. An append is not under
+   * one lock (the queue service and the deliverer each have their own), so a sweep that runs meanwhile must not take a file
+   * for an orphan. A crash loses this set, and what it named is exactly the orphan the next run's sweep is for.
+   */
+  private readonly pending = new Set<string>();
   /** Ferrets whose last rotation failed and was reported, so a disk that stays down is said once. */
   private readonly failing = new Set<string>();
 
@@ -132,45 +133,21 @@ export class StateQueueStore implements SessionQueueStore {
     private readonly rotationFailed: (failure: RotationFailure) => void = () => undefined,
   ) {}
 
+  /** Every message, a big one with the preview its line holds: its whole text is read only by {@link textOf}. */
   async messages(id: SessionId): Promise<readonly QueuedMessage[]> {
     const held = await this.current(id);
-    held.answer ??= await this.resolved(
-      id,
-      held,
-      mergeByOrder(held.sealed.ordered, held.fold.messages).map(entry => entry.message),
-    );
+    held.answer ??= mergeByOrder(held.sealed.ordered, held.fold.messages).map(entry => entry.message);
     return held.answer;
   }
 
   /**
-   * The messages with the text of each big one read back from its file and proved against its digest. A message whose
-   * file is missing or does not match is shown `failed` and never typed: delivering a stand-in text would be wrong.
+   * The text to type for a message about to be handed over: a small one is its own text, a big one is read back from its
+   * file and proved against its digest. `undefined` when the file is missing or is not the text that was accepted:
+   * delivering a stand-in text would be wrong. Nothing is kept, so only the message being typed is ever in memory.
    */
-  private async resolved(
-    id: SessionId,
-    held: Held,
-    messages: readonly QueuedMessage[],
-  ): Promise<readonly QueuedMessage[]> {
-    if (held.blobs.size === 0) return messages;
-    const out: QueuedMessage[] = [];
-    for (const message of messages) {
-      const ref = held.blobs.get(message.id);
-      if (ref === undefined || !needsText(message.state)) {
-        out.push(message);
-        continue;
-      }
-      const text = await this.blobText(id, ref);
-      out.push(
-        text === undefined
-          ? {
-              ...message,
-              state: 'failed',
-              failure: 'The text of this message is missing or damaged, so it was not sent.',
-            }
-          : { ...message, text },
-      );
-    }
-    return out;
+  async textOf(id: SessionId, message: QueuedMessage): Promise<string | undefined> {
+    const ref = (await this.current(id)).blobs.get(message.id);
+    return ref === undefined ? message.text : await this.blobText(id, ref);
   }
 
   private blobName(id: SessionId, ref: QueueBlobRef): string {
@@ -179,30 +156,12 @@ export class StateQueueStore implements SessionQueueStore {
 
   /** A big message's text, or `undefined` when its file is absent or is not the text that was accepted. */
   private async blobText(id: SessionId, ref: QueueBlobRef): Promise<string | undefined> {
-    const name = this.blobName(id, ref);
-    const known = this.texts.get(name);
-    if (known !== undefined) return known;
-    const read = await this.state.read(QUEUE_BLOB_STATE, name);
+    const read = await this.state.read(QUEUE_BLOB_STATE, this.blobName(id, ref));
     if (!read.ok || read.value === undefined) return undefined;
     const bytes = read.value as Uint8Array;
     if (bytes.byteLength !== ref.size || createHash('sha256').update(bytes).digest('hex') !== ref.sha256)
       return undefined;
-    const text = Buffer.from(bytes).toString('utf8');
-    this.texts.set(name, text);
-    this.textBytes += ref.size;
-    for (const [oldest, value] of this.texts) {
-      if (this.textBytes <= TEXT_CACHE_BYTES || oldest === name) break;
-      this.texts.delete(oldest);
-      this.textBytes -= Buffer.byteLength(value, 'utf8');
-    }
-    return text;
-  }
-
-  private forget(name: string): void {
-    const text = this.texts.get(name);
-    if (text === undefined) return;
-    this.texts.delete(name);
-    this.textBytes -= Buffer.byteLength(text, 'utf8');
+    return Buffer.from(bytes).toString('utf8');
   }
 
   /**
@@ -238,7 +197,13 @@ export class StateQueueStore implements SessionQueueStore {
       sha256: createHash('sha256').update(bytes).digest('hex'),
     };
     const name = this.blobName(id, ref);
-    await this.state.write(QUEUE_BLOB_STATE, bytes, name);
+    this.pending.add(name);
+    try {
+      await this.state.write(QUEUE_BLOB_STATE, bytes, name);
+    } catch (error) {
+      this.pending.delete(name);
+      throw error;
+    }
     return { line: { ...previewed, blob: ref } as unknown as QueueEvent, ref, written: name };
   }
 
@@ -284,47 +249,63 @@ export class StateQueueStore implements SessionQueueStore {
   /** Removes blob files that are no longer needed; one that cannot be removed is found by the next sweep. */
   private async drop(id: SessionId, refs: readonly QueueBlobRef[]): Promise<void> {
     for (const ref of refs) {
-      const name = this.blobName(id, ref);
-      this.forget(name);
-      await this.state.remove(QUEUE_BLOB_STATE, name).catch(() => void this.swept.delete(id));
+      await this.state.remove(QUEUE_BLOB_STATE, this.blobName(id, ref)).catch(() => void this.swept.delete(id));
     }
   }
 
-  /** Removes this ferret's blob files that no open message refers to: what a crash between a file and its line leaves. */
-  private async sweep(id: SessionId, held: Held): Promise<void> {
+  /**
+   * Removes this ferret's blob files that no open message refers to: what a crash between a file and its line leaves.
+   * What is wanted and what is pending are read in the same breath AFTER the listing, so a file whose line lands while the
+   * listing runs is seen as one or the other. With nothing kept to read them from, nothing is swept now and the next append tries.
+   */
+  private async sweep(id: SessionId): Promise<void> {
+    const names = await this.state.list(QUEUE_BLOB_STATE);
+    const held = this.held.get(id);
+    if (held === undefined) return;
     const wanted = new Set([...held.blobs.values()].map(ref => this.blobName(id, ref)));
-    const orphans = (await this.state.list(QUEUE_BLOB_STATE)).filter(
-      name => shardThrough(id, name) === undefined && name.startsWith(`${id}~`) && !wanted.has(name),
+    const orphans = names.filter(
+      name =>
+        shardThrough(id, name) === undefined &&
+        name.startsWith(`${id}~`) &&
+        !wanted.has(name) &&
+        !this.pending.has(name),
     );
-    for (const name of orphans) {
-      this.forget(name);
-      await this.state.remove(QUEUE_BLOB_STATE, name);
-    }
+    for (const name of orphans) await this.state.remove(QUEUE_BLOB_STATE, name);
     this.swept.add(id);
   }
 
   async append(id: SessionId, event: QueueEvent): Promise<void> {
     const held = await this.current(id);
     const { line, ref, written } = await this.stored(id, held, event);
-    try {
-      await this.state.append<unknown>(QUEUE_STATE, line, id);
-    } catch (error) {
-      // The line did not land: the file written for it is nobody's.
-      if (written !== undefined)
-        await this.state.remove(QUEUE_BLOB_STATE, written).catch(() => void this.swept.delete(id));
-      throw error;
-    }
-    const version = await this.state.version(QUEUE_STATE, id);
-    // Folded in only when nobody has replaced what was kept while this waited; otherwise it is read again.
     let dropped: readonly QueueBlobRef[] = [];
-    if (this.held.get(id) === held) {
-      dropped = this.applyTo(held, line, ref);
-      held.etag = version?.etag;
-      held.answer = undefined;
-    } else this.held.delete(id);
+    try {
+      try {
+        await this.state.append<unknown>(QUEUE_STATE, line, id);
+      } catch (error) {
+        // The line did not land: the file written for it is nobody's.
+        if (written !== undefined)
+          await this.state.remove(QUEUE_BLOB_STATE, written).catch(() => void this.swept.delete(id));
+        throw error;
+      }
+      const version = await this.state.version(QUEUE_STATE, id);
+      // Folded in only when nobody has replaced what was kept while this waited; otherwise it is read again.
+      if (this.held.get(id) === held) {
+        dropped = this.applyTo(held, line, ref);
+        held.etag = version?.etag;
+        held.answer = undefined;
+      } else {
+        this.held.delete(id);
+        // The read that replaced it may have missed this line, and a blob it made unneeded is not named by it: sweep it next.
+        this.swept.delete(id);
+        await this.current(id);
+      }
+    } finally {
+      // Released in the same turn as the line is folded in, so a sweep sees the file as wanted or as pending, never as neither.
+      if (written !== undefined) this.pending.delete(written);
+    }
     // The line is durable, so the files it made unneeded go now; a crash before this leaves them for the next sweep.
     await this.drop(id, dropped);
-    if (!this.swept.has(id)) await this.sweepOf(id);
+    if (!this.swept.has(id)) await this.sweep(id).catch(() => undefined);
     // The event is durable: a rotation that fails must not fail the append, and is tried again at the next one.
     const kept = this.held.get(id);
     if (kept === undefined || kept.fold.events < this.rotateEvents) return;
@@ -338,10 +319,6 @@ export class StateQueueStore implements SessionQueueStore {
         this.rotationFailed({ ferret: id, error, events: kept.fold.events, bytes });
       },
     );
-  }
-
-  private async sweepOf(id: SessionId): Promise<void> {
-    await this.sweep(id, await this.current(id)).catch(() => undefined);
   }
 
   /** The live segment and shards as they stand: what was kept when the file is unchanged, else read again. */

@@ -53,6 +53,22 @@
   X-Content-Type-Options: nosniff
   Cache-Control: no-cache
 
+# The MCP Apps shell, where the HTML of an MCP App (written by an MCP server's author, not by the person's
+# agent) runs under the SAME frame kind as the `fy-render-html` shell above and for the same reasons: its
+# content policy is a meta tag inside the document, the `!` line keeps `/*`'s `frame-ancestors 'none'` off it,
+# and `sandbox allow-scripts` makes a direct visit opaque. Both the `.html` path and the extensionless one.
+/mcp-app.html
+  ! Content-Security-Policy
+  Content-Security-Policy: frame-ancestors 'self'; sandbox allow-scripts
+  X-Content-Type-Options: nosniff
+  Cache-Control: no-cache
+
+/mcp-app
+  ! Content-Security-Policy
+  Content-Security-Policy: frame-ancestors 'self'; sandbox allow-scripts
+  X-Content-Type-Options: nosniff
+  Cache-Control: no-cache
+
 # The two trusted library bundles the PARENT fetches and transfers over the
 # capability port; the frame never requests them itself.
 #

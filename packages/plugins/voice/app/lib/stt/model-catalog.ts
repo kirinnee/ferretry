@@ -2,7 +2,7 @@
  * THE ON-DEVICE SPEECH MODEL CATALOG — every model this app can install and run in the browser, named
  * here once, with everything a person needs to choose between them before a byte is downloaded.
  *
- * Each entry pins its files the way Parakeet always has (`parakeet-model.ts`): an immutable
+ * Each entry pins its files: an immutable
  * `https://huggingface.co/<repo>/resolve/<40-hex commit>/<file>` URL, the exact byte count, and the
  * SHA-256 the bytes must hash to. {@link validateModelCatalog} holds every entry to that, and the unit
  * suite runs it over the shipped catalog, so an entry that points at `main`, guesses a size or drops a
@@ -16,61 +16,22 @@
  * only when the person presses Install.
  */
 
-import { RESEARCH } from './research-numbers.ts';
 import type { PinnedBundle, PinnedFile } from './model-store.ts';
-import {
-  ORT_RUNTIME_FILE,
-  ORT_RUNTIME_VERSION,
-  PARAKEET_CACHE,
-  PARAKEET_MODEL_FILES,
-  PARAKEET_REPOSITORY,
-  PARAKEET_REVISION,
-  PARAKEET_VERSION_LABEL,
-} from './parakeet-model.ts';
 import {
   GOOGLE_TRANSCRIBER_MODEL,
   MEDIAPIPE_AUDIO_RUNTIME,
   type GoogleCatalogModel,
 } from './google-transcriber-model.ts';
 import { SHERPA_MODELS, SHERPA_RUNTIME, type SherpaCatalogModel } from './sherpa-models.ts';
-import {
-  VOSK_CACHE,
-  VOSK_KEY_ROOT,
-  VOSK_MODEL_FILES,
-  VOSK_REPOSITORY,
-  VOSK_REVISION,
-  VOSK_RUNTIME_FILE,
-  VOSK_RUNTIME_VERSION,
-  VOSK_VERSION_LABEL,
-} from './vosk-model.ts';
-import {
-  TRANSFORMERS_JS_VERSION,
-  WHISPER_BASE_EN_CATALOG_MODEL,
-  WHISPER_RUNTIME_FILE,
-  WHISPER_TINY_EN_CATALOG_MODEL,
-} from './whisper-model.ts';
 
-/**
- * Every on-device model id, in the order Settings lists them — sherpa first, as the owner asked, then
- * Moonshine, Whisper, Parakeet small, Vosk, and Parakeet 0.6B. Each is also a dictation engine id.
- */
-export const ON_DEVICE_MODEL_IDS = [
-  'sherpa-zipformer-en',
-  'moonshine-tiny-en',
-  'moonshine-base-en',
-  'whisper-tiny-en',
-  'whisper-base-en',
-  'parakeet-tdt-110m',
-  'vosk-small-en',
-  'parakeet',
-  'google-audio-transcriber',
-] as const;
+/** Every on-device model id, in the order Settings lists them. Each is also a dictation engine id. */
+export const ON_DEVICE_MODEL_IDS = ['parakeet-tdt-110m', 'google-audio-transcriber'] as const;
 export type OnDeviceModelId = (typeof ON_DEVICE_MODEL_IDS)[number];
 
 /** The programs a model can run on. */
-export type SpeechRuntimeId = 'onnxruntime-web' | 'sherpa-onnx' | 'vosk-wasm' | 'transformers-js' | 'mediapipe-audio';
+export type SpeechRuntimeId = 'sherpa-onnx' | 'mediapipe-audio';
 
-type SpeechModelFamily = 'parakeet' | 'zipformer' | 'moonshine' | 'whisper' | 'vosk' | 'google';
+type SpeechModelFamily = 'parakeet' | 'google';
 
 /** A runtime's one binary: pinned like a model file, its URL known only once the build has run. */
 export interface SpeechRuntime {
@@ -88,33 +49,8 @@ export interface SpeechRuntime {
 }
 
 export const SPEECH_RUNTIMES: Readonly<Record<SpeechRuntimeId, SpeechRuntime>> = {
-  'onnxruntime-web': {
-    id: 'onnxruntime-web',
-    label: `ONNX Runtime Web ${ORT_RUNTIME_VERSION}`,
-    version: ORT_RUNTIME_VERSION,
-    licence: 'MIT',
-    file: ORT_RUNTIME_FILE,
-    shared: null,
-  },
   'sherpa-onnx': SHERPA_RUNTIME,
   'mediapipe-audio': MEDIAPIPE_AUDIO_RUNTIME,
-  'vosk-wasm': {
-    id: 'vosk-wasm',
-    label: `Vosk WebAssembly ${VOSK_RUNTIME_VERSION}`,
-    version: VOSK_RUNTIME_VERSION,
-    licence: 'Apache-2.0',
-    file: VOSK_RUNTIME_FILE,
-    // One Vosk model so far, so its binary lives in that model's bundle, like Parakeet's.
-    shared: null,
-  },
-  'transformers-js': {
-    id: 'transformers-js',
-    label: `transformers.js ${TRANSFORMERS_JS_VERSION} on ONNX Runtime Web ${ORT_RUNTIME_VERSION}`,
-    version: TRANSFORMERS_JS_VERSION,
-    licence: 'Apache-2.0 (transformers.js), MIT (ONNX Runtime)',
-    file: WHISPER_RUNTIME_FILE,
-    shared: { cache: 'fy:voice:transformers-js', keyRoot: '/fy-stt/runtime/transformers-js' },
-  },
 };
 
 /**
@@ -132,9 +68,9 @@ export interface MeasuredNumbers {
 
 export interface OnDeviceModelBase {
   readonly id: OnDeviceModelId;
-  /** The full name: "Parakeet TDT 0.6B v3". */
+  /** The full name: "Parakeet TDT 110M (English)". */
   readonly label: string;
-  /** Used in sentences: "Parakeet is still downloading". */
+  /** Used in sentences: "Parakeet 110M is still downloading". */
   readonly shortName: string;
   readonly family: SpeechModelFamily;
   /** SPDX-style licence of the model weights. */
@@ -145,7 +81,6 @@ export interface OnDeviceModelBase {
   /** True when it hears words as they are spoken (true streaming), not after Stop. */
   readonly streaming: boolean;
   /** True when it can show Parakeet-style near-live words (`near-live.ts`) by re-reading a window. */
-  readonly nearLive: boolean;
   /** Where the files come from: the repository and the one commit they are pinned at. */
   readonly source: { readonly repository: string; readonly revision: string };
   /** The model's own files. The runtime's binary is {@link SpeechRuntime.file}. */
@@ -160,81 +95,10 @@ export interface OnDeviceModelBase {
   readonly measured?: MeasuredNumbers;
 }
 
-/** Parakeet 0.6B v3 on ONNX Runtime + parakeet.js (`parakeet-voice.ts`). */
-export interface ParakeetCatalogModel extends OnDeviceModelBase {
-  readonly runtime: 'onnxruntime-web';
-  readonly family: 'parakeet';
-}
-
-/** Vosk small English on the Vosk/Kaldi WebAssembly runtime (`vosk-voice.ts`): true streaming. */
-export interface VoskCatalogModel extends OnDeviceModelBase {
-  readonly runtime: 'vosk-wasm';
-  readonly family: 'vosk';
-}
-
-/** Whisper tiny.en and base.en on transformers.js (`whisper-voice.ts`), entries in `whisper-model.ts`. */
-export interface WhisperCatalogModel extends OnDeviceModelBase {
-  readonly runtime: 'transformers-js';
-  readonly family: 'whisper';
-}
-
-export type OnDeviceModel =
-  | ParakeetCatalogModel
-  | SherpaCatalogModel
-  | VoskCatalogModel
-  | WhisperCatalogModel
-  | GoogleCatalogModel;
-
-export const PARAKEET_CATALOG_MODEL: ParakeetCatalogModel = {
-  id: 'parakeet',
-  label: 'Parakeet TDT 0.6B v3',
-  shortName: 'Parakeet',
-  family: 'parakeet',
-  licence: 'CC-BY-4.0',
-  languages: ['en', 'de', 'es', 'fr', 'it', 'nl', 'pl', 'pt', 'ru', 'uk'],
-  runtime: 'onnxruntime-web',
-  streaming: false,
-  nearLive: true,
-  source: { repository: PARAKEET_REPOSITORY, revision: PARAKEET_REVISION },
-  files: PARAKEET_MODEL_FILES,
-  cache: PARAKEET_CACHE,
-  keyRoot: '/fy-stt/parakeet',
-  versionLabel: PARAKEET_VERSION_LABEL,
-  summary:
-    'The most accurate model here, and the largest: about 1 GB of memory while it transcribes, so it suits a laptop better than a phone. Words appear after Stop, or near-live with Live words on.',
-  measured: RESEARCH.parakeet06b,
-};
-
-export const VOSK_CATALOG_MODEL: VoskCatalogModel = {
-  id: 'vosk-small-en',
-  label: 'Vosk small English 0.15',
-  shortName: 'Vosk',
-  family: 'vosk',
-  licence: 'Apache-2.0',
-  languages: ['en'],
-  runtime: 'vosk-wasm',
-  streaming: true,
-  nearLive: false,
-  source: { repository: VOSK_REPOSITORY, revision: VOSK_REVISION },
-  files: VOSK_MODEL_FILES,
-  cache: VOSK_CACHE,
-  keyRoot: VOSK_KEY_ROOT,
-  versionLabel: VOSK_VERSION_LABEL,
-  summary:
-    'The light floor: the smallest download and about 110 MB of memory, so it suits a phone. Words appear as you speak, and the text is ready the moment you stop. The least accurate here — fine for short, plain sentences, weaker on names and technical words. English only.',
-  measured: RESEARCH.voskSmallEn,
-};
+export type OnDeviceModel = SherpaCatalogModel | GoogleCatalogModel;
 
 /** Every model, in {@link ON_DEVICE_MODEL_IDS} order. */
-export const ON_DEVICE_MODELS: readonly OnDeviceModel[] = [
-  ...SHERPA_MODELS.slice(0, 3),
-  WHISPER_TINY_EN_CATALOG_MODEL,
-  WHISPER_BASE_EN_CATALOG_MODEL,
-  ...SHERPA_MODELS.slice(3),
-  VOSK_CATALOG_MODEL,
-  PARAKEET_CATALOG_MODEL,
-  GOOGLE_TRANSCRIBER_MODEL,
-];
+export const ON_DEVICE_MODELS: readonly OnDeviceModel[] = [...SHERPA_MODELS, GOOGLE_TRANSCRIBER_MODEL];
 
 /** The catalog entry for an id, or `null` for anything else (including `browser`). */
 export const onDeviceModel = (id: string | null | undefined): OnDeviceModel | null =>

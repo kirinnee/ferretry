@@ -33,7 +33,7 @@
 import { isSha256State, Sha256, type Sha256State } from './sha256.ts';
 
 /** 32 MiB: a multiple of the 64-byte hash block, small enough to hold, large enough to be few. */
-export const MODEL_PART_BYTES = 32 * 1024 * 1024;
+const MODEL_PART_BYTES = 32 * 1024 * 1024;
 
 /** How many files download at once across ONE install, however many bundles it holds. */
 export const FILE_CONCURRENCY = 3;

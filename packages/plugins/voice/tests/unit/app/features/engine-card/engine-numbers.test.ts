@@ -85,15 +85,14 @@ describe('the bar lengths', () => {
     }
   });
 
-  it('gives the fast engine a longer speed bar than the slow one, and the larger download a longer size bar', () => {
-    const zipformer = engineBars(modelOf('sherpa-zipformer-en'));
-    const whisperBase = engineBars(modelOf('whisper-base-en'));
-    const parakeet = engineBars(modelOf('parakeet'));
-    expect(zipformer[0]?.value as number).toBeGreaterThan(whisperBase[0]?.value as number);
-    expect(parakeet[2]?.value as number).toBeGreaterThan(zipformer[2]?.value as number);
+  it('gives the faster engine a longer speed bar, and the larger download a longer size bar', () => {
+    const parakeet = engineBars(modelOf('parakeet-tdt-110m'));
+    const google = engineBars(modelOf('google-audio-transcriber'));
+    expect(parakeet[0]?.value as number).toBeGreaterThan(google[0]?.value as number);
+    expect(google.at(-1)?.value as number).toBeGreaterThan(parakeet.at(-1)?.value as number);
   });
 
   it('writes the bars as one sentence for a screen reader', () => {
-    expect(barsText(engineBars(modelOf('sherpa-zipformer-en')))).toBe('Speed 0.4 s. Accuracy 52%. Size 86 MB.');
+    expect(barsText(engineBars(modelOf('parakeet-tdt-110m')))).toBe('Speed 1.7 s. Accuracy 82%. Size 150 MB.');
   });
 });

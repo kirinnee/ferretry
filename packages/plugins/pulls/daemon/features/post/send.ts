@@ -11,7 +11,6 @@ import {
   type RepoRef,
 } from '../../../contract/index.ts';
 import type { GithubClient, ReadFailure, WriteOutcome } from '../../adapters/github/client.ts';
-import type { Settled } from './ledger.ts';
 
 export interface PostTarget {
   readonly account: GitAccountId;
@@ -37,6 +36,15 @@ export interface PostRefusal {
   readonly message: string;
   readonly pausedUntilMs?: number;
 }
+
+/**
+ * What one send settled as: `done` (it is on GitHub), `unknown` (it may have reached GitHub; nothing can say), or
+ * `refused` (it certainly sent nothing).
+ */
+export type Settled<Done, Refusal> =
+  | { readonly kind: 'done'; readonly value: Done }
+  | { readonly kind: 'unknown' }
+  | { readonly kind: 'refused'; readonly refusal: Refusal };
 
 type Sent = Settled<Posted, PostRefusal>;
 

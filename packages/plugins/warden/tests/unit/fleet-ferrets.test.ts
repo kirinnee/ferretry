@@ -79,10 +79,10 @@ describe('a ferret Ferrets says died is a failed session the revive can read (th
     should(readAsFailed).eql(Object.values(samples).map(cause => [cause.kind, failed.includes(cause.kind)]));
   });
 
-  it('H2 should read an agent that died on an ended login as not failed (its document keeps login_ended), with nothing to revive', () => {
+  it('H2 should read an agent that died on an ended login as login_ended (not failed, not terminal), with nothing to revive', () => {
     const ended = stopped({ kind: 'login_ended' });
 
-    should(session(ended).state.status).equal('stopped');
+    should(session(ended).state.status).equal('login_ended');
     should(reviveEventsOf(ended)).eql([]);
   });
 

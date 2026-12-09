@@ -1,0 +1,124 @@
+# MCP Apps in the chat — the frame
+
+An MCP server can ship a small interactive page (an "MCP App", spec `2026-01-26`, `ui://` resource,
+`text/html;profile=mcp-app`). The Ferretry harness shows one under the tool result that names it. This page is the
+contract for the **frame** the page runs in and the **bridge** it talks through. The agent half that captures the
+page is the harness's (`docs/ferretry-harness.md`); the daemon routes that serve it are the harness's daemon half.
+
+## What runs where
+
+| Piece           | File                                                                                | Owns                                                       |
+| --------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Static shell    | `packages/app/scripts/mcp-app-shell/bootstrap.ts` → generated `public/mcp-app.html` | The only script in the frame; relays, believes nothing     |
+| Frame (parent)  | `packages/plugins/conversation/app/render/mcp-app-frame.tsx`                        | The iframe, the handshake, the watchdogs                   |
+| Bridge (parent) | `…/mcp-app-bridge.ts`                                                               | Every message the app may send, every refusal, the consent |
+| Sheets (parent) | `…/mcp-app-consent.tsx`                                                             | The call and link confirmations, drawn outside the frame   |
+| Host (parent)   | `…/mcp-app-host.tsx`                                                                | Whether to run at all; fetch + hash check; text fallback   |
+| Ports           | `…/mcp-app-ports.ts`                                                                | The four things the host may do; the one daemon adapter    |
+
+## The boundary — the same frame kind as `fy-render` html
+
+`<iframe sandbox="allow-scripts">` and nothing else (opaque origin: no storage, cookies or parent document), a
+response header `frame-ancestors 'self'; sandbox allow-scripts` on `/mcp-app.html` and `/mcp-app`, and an in-document
+policy `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src
+data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'` — byte for byte the
+`fy-render-html` policy (`build-fy-render-libs.ts` `HTML_SHELL_POLICY`; the build stops if it drifts). The frame holds
+no credential, session id or URL. The PARENT fetches the page (`GET /v1/ferrets/:ferretId/apps/:sha256`), re-hashes
+it, and sends it as **data** over a fresh `MessageChannel`; trust is `event.source`, never `event.origin`.
+
+The app's own code is unchanged: the shell replaces `window.parent` with a `MessagePort` whose `postMessage` forwards
+over the capability port, and delivers host messages as `message` events whose `source` is that port. The official
+`PostMessageTransport` (which posts to `window.parent` and accepts only `event.source === window.parent`) therefore
+works as-is.
+
+## What the bridge answers
+
+`ui/initialize` (theme, display mode, size bound, locale — no identity, id or URL), `ping`, `tools/call`,
+`resources/read` (`ui://` only), `ui/message`, `ui/open-link`; it hears `ui/notifications/initialized` and
+`ui/notifications/size-changed`. **Everything else is `-32601`**, including `ui/update-model-context`.
+
+- **Order**: nothing is sent before `initialized`; `tool-input-partial` while arguments stream; `tool-input` once;
+  then `tool-result` (the masked text the chat shows); `ui/resource-teardown` before a frame is removed (the app's
+  answer is the only thing heard after that).
+- **`tools/call`**: a sheet in the parent first — server, tool and **every argument** as the JSON that would be sent
+  (with its size; control and bidi characters in the tool, server and arguments are written out as `\uXXXX`) — with
+  _Deny_ (focused), _Allow once_ and _Allow this tool until the ferret stops_. Then
+  `POST /v1/ferrets/:ferretId/apps/:sha256/call` (`fleet.use` + the passkey unlock). The sha256 binds the server, so
+  the app cannot name another. One sheet at a time. 30 s timeout, 10 MB result cap, 256 KiB argument cap, and the
+  **readable** cap: arguments over **32 KiB** as shown are denied without a sheet ("too large to review") — a cut-off
+  argument is one the person never agreed to. Errors relayed to the app are fixed sentences: never a route path, a
+  ferret id or the client's own text.
+- **A click cannot be timed into consent.** The app decides _when_ a sheet appears; it must not decide _where_ or
+  _how soon_ a yes-button can be pressed. (1) The sheet is a **fixed overlay on `<body>`** (`McpAppSheetLayer`), so
+  the frame's height cannot move it. (2) Every yes-button (_Allow once_, _Allow this tool_, _Open_) is **disabled for
+  750 ms** after the sheet mounts and again after any layout change while it is open (the sheet or the viewport
+  resizing); _Deny_ is never disabled. (3) A pointer activation counts only if its `pointerdown` began **after** the
+  buttons were enabled; a keyboard activation needs them enabled. (4) `size-changed` is **held** while any sheet is
+  open and the last height is applied once none is.
+- **Grants** (`McpAppGrants`, in the parent): "Allow this tool" is keyed by **(ferret, run id, server identity
+  digest, tool)** — never a ferret id or a server name alone. The run id is the ferret's ACP session id / launch stamp
+  (changes on every start or resume); the digest is `AppRef.serverDigest` (a digest of the server's config, so a
+  renamed or re-pointed server is a different server). With either missing, "this tool" is **not offered** and
+  nothing is remembered. The mounter (J2) passes `runId` to `McpAppHost` and calls
+  `grants.clearRun(runId)` on the ferret's **stopped event** (not when a row happens to see it); `clearFerret(ferretId)`
+  ends every run of one ferret. A new run id can never match an old grant, so a missed clear still fails safe.
+- **`ui/message`**: becomes a composer **draft** labelled "from <app>"; never sent; at most 10 per app load.
+- **`ui/open-link`**: `https:` only, no embedded credentials, a confirmation showing the full address, opened with
+  `noopener,noreferrer`.
+- **Size**: the app's `size-changed` height is clamped to 40–1200 px.
+- **Not run**: an app whose `_meta.ui.csp` declares `connectDomains` or `resourceDomains` (v1 honours only the default
+  policy; a static signed PWA cannot mint a per-app policy), bytes that do not hash to the reference, apps switched off
+  for the server. The text result is shown instead, with the reason.
+- **Watchdogs** (wall-clock life only, never CPU or memory): handshake, initialise (10 s), stall (heartbeat), hard
+  lifetime; a **second `load`** tears the frame down.
+
+## Measured
+
+Real Chromium, the real shell and the shipped host: `packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts`
+(20 tests: opaque frame, blocked egress with a server-side ledger, a sheet before every call, Deny never reaches the
+daemon, Allow is disabled at first and an early click never answers, the sheet is a fixed overlay the app's height
+cannot move, a layout change disarms it again, grants end with the run, over-long arguments are denied unseen,
+`ui/message` is a draft, link confirmation, `-32601`, size clamp, network apps not run, lifetime / stall /
+never-starting / self-navigation kills). Unit: `tests/unit/app/render/mcp-app-*.test.ts*`.
+
+### R11 — apps that break because the origin is opaque
+
+Measured with the **real** `@modelcontextprotocol/ext-apps` 2.0.4 `App` + `PostMessageTransport` in the frame (not a
+stand-in): connect, `hostContext`, `tool-input`, `tool-result`, `callServerTool` (through the sheet), `openLink`
+(through the sheet) all work; `sendMessage` works (the SDK sends an **array** of content blocks, so the bridge accepts
+both that and the spec's single block); `updateModelContext` is refused `-32601` by design; `localStorage` throws
+`SecurityError`.
+
+Static scan of the ext-apps examples at `87bcdc8` (`examples/*`):
+
+| Example              | Breaks because of                                                                                            |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `pdf-server`         | `localStorage` (annotation panel state — throws) **and** declares `connectDomains`/`resourceDomains` (unpkg) |
+| `map-server`         | `localStorage` (camera state) **and** declares OSM / Cesium domains                                          |
+| `sheet-music-server` | declares `connectDomains: paulrosen.github.io` (soundfonts)                                                  |
+| `transcript-server`  | `navigator.mediaDevices.getUserMedia` and `navigator.clipboard` (no `allow` attribute, opaque origin)        |
+| every other example  | none found (no storage, cookie, worker or declared domain)                                                   |
+
+So 4 of 22 examples are affected; the two storage users also declare network domains, so v1 would not run them anyway.
+A wrapper that guards `localStorage` in `try`/`catch` is enough for most real apps.
+
+## Declared gaps
+
+- **What egress from the app frame carries.** The self-navigation, prerender and WebRTC residual (below) now has a
+  **third-party** author: the MCP server's author. A request an app manages to send can carry the **viewer's IP
+  address and the time they view the chat** (a read receipt to that author, from the _viewing device_, not from the
+  machine running the ferret), the **tool input**, the **masked result**, and the **result of every call the person
+  approved**. **DNS prefetch and preconnect from a script-created `<link>`** have **not been measured** for this
+  frame; treat them as possible until they are.
+- Self-navigation, prerender and WebRTC egress from an opaque frame — `docs/fy-render.md` gap 1, **not softened**
+  (the navigation test records that the request still left). Handover row 65 stays open.
+- No CPU or memory bound (gap 3). Chromium evidence is not Safari evidence.
+- New with MCP Apps: the HTML is written by a **third party** (the MCP server) and can ask for side-effecting tool
+  calls; mitigated by one sheet per call, same-server scoping and no network.
+- Deliberate deviation: the spec asks for `allow-scripts allow-same-origin` on a _different_ origin; Ferretry uses an
+  opaque origin, which is also different and stricter. Cost: the R11 table above.
+- Mounting in the tool row, the composer's draft port and the Settings › MCP "Show interactive apps" switch are not in
+  this PR (`McpAppHost` takes `ports` and `enabled`).
+- For J2 (the mount): pass `McpAppHost` the ferret's **`runId`** and an `app` whose **`serverDigest`** is filled (an
+  optional field on J's local `McpAppRef`; G / F should carry it on `AppRef`), and call `grants.clearRun(runId)` on the
+  ferret's stopped event. Without them every call asks and "this tool" is not offered.

@@ -142,6 +142,25 @@ describe('an agent’s config call is recorded as today’s route was (round-2 r
     });
 });
 
+describe("an app call is recorded against its ferret, with the tool's name and nothing of the arguments", () => {
+  test('the subject is the ferret (not the app hash), the tool comes from the answer, and the body is never read', () => {
+    const path = '/v1/ferrets/:ferretId/apps/:sha256/call';
+    const call = told('POST', path, { ferretId: 'F12', sha256: 'a'.repeat(64) });
+    const draft = recordedCallDraft({
+      ...call,
+      response: {
+        status: 200,
+        headers: new Map(),
+        body: JSON.stringify({ result: { content: [{ type: 'text', text: 'SECRET' }] }, tool: 'refresh-time' }),
+      },
+    } as RecordedCall);
+    expect(draft?.event).toBe(auditKind('ferretry-harness.app-called'));
+    expect(draft?.subject).toBe('F12');
+    expect(draft?.detail).toEqual({ tool: 'refresh-time', status: 200 });
+    expect(JSON.stringify(draft)).not.toContain('SECRET');
+  });
+});
+
 describe('DELETE /v1/config/file is told like PUT', () => {
   test('a removal is fleet.configured with action config-remove, and nothing from the body', () => {
     const rule = AUDITED_ROUTES.find(entry => entry.method === 'DELETE' && entry.path === '/v1/config/file');

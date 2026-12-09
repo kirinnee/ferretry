@@ -157,7 +157,10 @@ export const WATCH_STATE = defineState({
   store: 'json',
   format: 1,
   schema: WatchSnapshotSchema,
-  // 8 MiB: a snapshot at the largest size GitHub allows (50 repos x 100 PRs) is 6.4 MB (M, tests/unit/watch-size.test.ts); a real watch is ~0.25 MB
+  // 8 MiB. The 50 repos x 100 PRs bound is THIS schema's own (`max(50)`, `max(100)` above), not GitHub's. At those counts a snapshot
+  // is 6.4 MB with GitHub's own string limits (M, tests/unit/watch-size.test.ts); the reviewer's estimate with the longest real PR
+  // URLs (~171 chars) and refs (~255) is 8.18 MB, under 8 MiB (8.39 MB) by about 2.5% (G). A real watch is ~0.25 MB (M).
+  // A pathological one past the cap is refused by the store, never truncated.
   maxBytes: 8 * 1024 * 1024,
 });
 

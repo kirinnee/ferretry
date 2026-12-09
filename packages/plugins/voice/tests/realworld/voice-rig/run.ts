@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { CLEAN, PROFILE_A, PROFILE_B, type LinkProfile } from '../../../../../../scripts/test/shaper/index.ts';
 import { readPcm, speechSpan, wavOf } from './clip.ts';
 import { blockedOf, startLoopMeter, type LoopReading } from './loop-meter.ts';
-import { ENCODER_LABEL, loadRows, memoryNow, dictationBench, type MemoryRow } from './loads.ts';
+import { ENCODER_LABEL, loadRows, memoryNow, type MemoryRow } from './loads.ts';
 import { deriveRows, utterancesOf, type Capture, type Counters, type RunRows, type Value } from './rows.ts';
 import { describe, mbPerHour, percentile, summarize, table, type Cell } from './stats.ts';
 import { buildScene, epoch, runPage, startBridge, startEngines, startLinks, writeMic } from './world.ts';
@@ -184,7 +184,7 @@ export async function main(): Promise<void> {
   if (process.argv.includes('--self-check')) return selfCheck();
   const names = (process.env.FY_VOICE_RIG_PROFILES ?? 'clean,A,B').split(',').filter(name => name in PROFILES);
   const runs = Number(process.env.FY_VOICE_RIG_RUNS ?? '1');
-  const only = new Set((process.env.FY_VOICE_RIG_ONLY ?? 'session,load,bench').split(','));
+  const only = new Set((process.env.FY_VOICE_RIG_ONLY ?? 'session,load').split(','));
   const out = process.env.FY_VOICE_RIG_OUT ?? `${tmpdir()}/voice-rig/${new Date().toISOString().replaceAll(':', '-')}`;
   await mkdir(out, { recursive: true });
   const work = await mkdtemp(join(tmpdir(), 'ferretry-voice-rig-'));
@@ -297,16 +297,6 @@ export async function main(): Promise<void> {
         result.loadError = failure instanceof Error ? failure.message : String(failure);
       }
       await save();
-    }
-    if (only.has('bench')) {
-      try {
-        result.bench = await dictationBench(process.env.FY_APP_DIST);
-      } catch (failure) {
-        result.bench = {
-          ran: false,
-          detail: `the bench threw: ${failure instanceof Error ? failure.message : String(failure)}`,
-        };
-      }
     }
   } catch (failure) {
     result.error = failure instanceof Error ? failure.message : String(failure);
@@ -428,14 +418,6 @@ function markdown(
       memory.hosts.length === 0
         ? 'No native child host was running: the engines ran as WebAssembly threads inside the rig process.'
         : '',
-      '',
-    );
-  const bench = result.bench as { ran: boolean; detail: string } | undefined;
-  if (bench !== undefined)
-    lines.push(
-      '## voice-8: dictation Stop → text',
-      '',
-      bench.ran ? '```\n' + bench.detail + '\n```' : bench.detail,
       '',
     );
   return `${lines.join('\n')}\n`;

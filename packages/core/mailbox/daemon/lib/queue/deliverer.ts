@@ -126,6 +126,8 @@ export const defaultQueueDeliverySettings: QueueDeliverySettings = {
 };
 
 /** Waits a look cannot clear sooner: the screen is unreadable (its own backoff) or the session is stopped (a state change frees it). */
+/** What a message shows when its big text was lost or damaged: it is not typed in part. */
+const UNREADABLE_TEXT = 'The text of this message is missing or damaged, so it was not sent.';
 const SLOW_GATES: ReadonlySet<QueueWaitReason> = new Set(['unreadable', 'stopped']);
 
 export class QueueDeliverer {
@@ -336,10 +338,9 @@ export class QueueDeliverer {
       await this.waiting(id, deliveryOrder(messages, view.target.mode), plan.reason);
       return false;
     }
-    const members = plan.kind === 'single' ? [plan.message] : plan.members;
-    const delivery: QueueDelivery = { sendId: members[0]?.id ?? '', members };
+    const planned = plan.kind === 'single' ? [plan.message] : plan.members;
     // Only a person's own words go in while a person is typing: anything else waits for the quiet.
-    const sender = members.every(member => member.sender === 'human') ? 'human' : 'agent';
+    const sender = planned.every(member => member.sender === 'human') ? 'human' : 'agent';
     let reason = reasonForWaiting(view, sender);
     let behind: string | undefined;
     // NEVER QUEUE BEHIND A GHOST (B144). A "draft" that is a send of this session's own, typed by the daemon
@@ -365,7 +366,7 @@ export class QueueDeliverer {
     if (reason === undefined) reason = this.awaitingReadable(id);
     // A member about to be marked `typing` loses its wait with that move, so clearing it first is a line that
     // says nothing — and on a pane that keeps refusing, one more line every try.
-    const handing = new Set(reason === undefined ? members.map(member => member.id) : []);
+    const handing = new Set(reason === undefined ? planned.map(member => member.id) : []);
     await this.waiting(
       id,
       deliveryOrder(messages, view.target.mode).filter(message => !handing.has(message.id)),
@@ -373,6 +374,16 @@ export class QueueDeliverer {
       behind,
     );
     if (reason !== undefined) return false;
+    // The whole text of each message is read only now, for the messages about to be typed: a big one is a file the listing
+    // shows as a preview. One that cannot be read back and proved is never typed in part; it fails alone, and the look goes on.
+    const members: QueuedMessage[] = [];
+    for (const member of planned) {
+      const text = this.ports.store.textOf === undefined ? member.text : await this.ports.store.textOf(id, member);
+      if (text === undefined) await this.move(id, member.id, 'failed', UNREADABLE_TEXT);
+      else members.push(text === member.text ? member : { ...member, text });
+    }
+    if (members.length < planned.length) return true;
+    const delivery: QueueDelivery = { sendId: members[0]?.id ?? '', members };
     // Every member is `typing` under the delivery's id BEFORE anything is handed over, so a daemon that
     // dies in between leaves them all to be settled from the one ledger record — or, with none, all back.
     for (const member of members)
