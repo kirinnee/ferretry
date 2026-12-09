@@ -2,7 +2,11 @@ import { describe, expect, it } from 'bun:test';
 import type { SecretName } from '@ferretry/core-vault/contract';
 import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import { redactedDiff } from '../../../../../daemon/lib/session/filesystem/redacted-diff.ts';
-import { redactedFile } from '../../../../../daemon/lib/session/filesystem/redacted-file.ts';
+import {
+  fileHoldsValue,
+  redactedFile,
+  redactedFileBase64,
+} from '../../../../../daemon/lib/session/filesystem/redacted-file.ts';
 
 /**
  * CORE-4b: no regular expression touches an unmasked line (a match leaves its input in `RegExp.input`, `lastMatch` and
@@ -50,5 +54,30 @@ describe('a read leaves no unmasked line in a RegExp static', () => {
     );
     expect(out.covered).toBe(true);
     expect(statics().includes(MARK)).toBe(false);
+  });
+
+  // A 40-character high-entropy token is what the unnamed-secret rule matches; its match used to keep the whole text.
+  const token = (): string => Buffer.from(crypto.getRandomValues(new Uint8Array(30))).toString('base64url');
+
+  it('redactedFile with a token the unnamed-secret rule matches, next to a vault value', async () => {
+    const text = `a ${MARK}\nsecret=${token()} ${KEY}\nc ${MARK}\n`;
+    /(?:)/u.exec('');
+    const out = await new FakeRedaction(new Map([['S' as SecretName, KEY]])).read(
+      async scope => await redactedFile(text, scope),
+    );
+    expect(out.covered).toBe(true);
+    expect(statics().includes(MARK)).toBe(false);
+    expect(statics().includes(KEY)).toBe(false);
+  });
+
+  it('redactedFileBase64 and fileHoldsValue with such a token', async () => {
+    const bytes = Buffer.from(`a ${MARK}\nsecret=${token()} ${KEY}\nc ${MARK}\n`);
+    /(?:)/u.exec('');
+    const vault = new FakeRedaction(new Map([['S' as SecretName, KEY]]));
+    await vault.read(async scope => await redactedFileBase64(bytes.toString('base64'), scope));
+    expect(statics().includes(KEY)).toBe(false);
+    expect(statics().includes(MARK)).toBe(false);
+    expect(await vault.read(async scope => await fileHoldsValue(bytes, scope))).toBe(true);
+    expect(statics().includes(KEY)).toBe(false);
   });
 });

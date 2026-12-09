@@ -248,3 +248,19 @@ describe('redactCapture asks the scope once and covers what the two asks covered
     should(out.lines.join('|')).not.containEql('hunter2');
   });
 });
+
+describe('redactCapture leaves no unmasked row in a RegExp static', () => {
+  it('after reading rows with colour codes, a hyperlink escape and a wide character', async () => {
+    const mark = 'unmasked-row-marker-0042';
+    const rows = [
+      `${ESC}[31m${mark} 日本${RESET}`,
+      `${ESC}]8;;http://x.test\u0007link ${mark}${ESC}]8;;\u0007 hunter2`,
+    ];
+    /(?:)/u.exec('');
+    await redactCapture(captureOf(rows), redactorOf('hunter2'));
+    const held = [RegExp.input, RegExp.lastMatch, RegExp.leftContext, RegExp.rightContext, RegExp.lastParen].join(
+      '\u0000',
+    );
+    should(held.includes(mark)).be.false();
+  });
+});

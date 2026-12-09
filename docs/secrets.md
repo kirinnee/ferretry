@@ -133,7 +133,8 @@ diff: max gap in the PR body). Each HMAC is charged its fixed cost (512) besides
 not free. **The file reader's own passes** (the UTF-16 decodes and their unnamed-secret scans, the three looks' line building, the
 coverage and the starring) hand the event loop a turn wherever they have held it for 8 ms, and a line the looks left as it
 was costs one string compare, not a step per unit (CORE-4b; M, a 1 MiB ordinary file: max gap in the PR body). No regular
-expression touches an unmasked line of a file or a diff. A **terminal capture** (up to 5,000 lines of scrollback) is masked
+expression match is left holding an unmasked line of a file, a diff or a terminal capture: the line breaks are sliced, and the
+scans that must use one (the unnamed-secret rule, a hunk header, a terminal's escape codes) reset `RegExp.input` when they return. A **terminal capture** (up to 5,000 lines of scrollback) is masked
 through `RedactionScope.cellsAsync` and a **transcript or tool output** through `textAsync` / `dataAsync` (and the
 redactor's `redact` / `redactData`), sliced by the same work budget; the synchronous `cells` takes at most 64 KiB of
 joined cells and throws above that, like `lines`. **Declared gap:** the synchronous `text`/`data` stay unbounded for

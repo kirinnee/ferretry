@@ -164,7 +164,14 @@ async function redactRows(capture: TerminalCapture, scope: RedactionScope): Prom
     );
     await pace();
   }
+  // `cellsOf` ran sticky regular expressions over rows that are not masked yet; a match keeps its input in `RegExp.input`.
+  forgetMatches();
   return lines.every((line, index) => line === capture.lines[index]) ? capture : { ...capture, lines };
+}
+
+/** A match of nothing against nothing replaces what the last regular expression left in `RegExp.input` and its contexts. */
+function forgetMatches(): void {
+  /(?:)/u.exec('');
 }
 
 /**

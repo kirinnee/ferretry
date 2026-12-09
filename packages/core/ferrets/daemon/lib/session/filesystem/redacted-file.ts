@@ -19,7 +19,8 @@ import { scopeLines, sliced, turn, withoutBreak, type Pace } from './scope-lines
  * THE READER NEVER HOLDS THE MAIN THREAD FOR LONG. Its own passes (the UTF-16 decodes and their unnamed-secret scans, the
  * three looks' line building, the per-unit coverage, the starring) hand the event loop a turn wherever they have held it for
  * a slice, and a line the looks left as they were costs one string compare, not one step per unit. No regular expression
- * touches the text: a match would keep an unmasked line in `RegExp.input`.
+ * match is left behind: the line breaks are sliced, and the unnamed-secret scan resets `RegExp.input` (where a match
+ * would keep an unmasked line) as it returns.
  */
 export interface MaskedText {
   readonly text: string;
