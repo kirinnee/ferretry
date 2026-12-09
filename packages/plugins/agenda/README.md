@@ -16,7 +16,7 @@ Two pieces in the app half keep the Inbox usable on a slow, lossy phone link.
 - **The held roll-up** (`app/features/held-inbox/`, `app/lib/agenda-rollup.ts`). The Inbox reads the roll-up as list rows
   (`GET /v1/agenda/open?view=summary`: the item without the long prose a list row never draws; a lead's ten long asks go from over
   a megabyte to a few kilobytes) through a held read, and the route is `keep: true`: each page is held in the device's sealed
-  store (docs/security.md "The Inbox's held roll-up"), asked for again with its etag, and answered `304` when nothing moved. A new
+  store (docs/security/held-inbox-roll-up.md), asked for again with its etag, and answered `304` when nothing moved. A new
   page draws the held rows at once, read only and "As of 3:42 PM" when old, until the machine's own read lands and replaces them;
   held rows are never counted and never make "Nothing needs you" true. In the normal mode the tasks are drawn from the
   roll-up's rows until a ferret's board lands, as the high performance mode always did. With no view the roll-up answers every item

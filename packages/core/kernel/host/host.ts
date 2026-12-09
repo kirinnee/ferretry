@@ -123,6 +123,7 @@ import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
 import { listenerPorts } from './listener-ports.ts';
 import { PluginLifecycle } from './lifecycle.ts';
+import { RetentionRegistry } from './retention.ts';
 import { livePort } from './live-port.ts';
 import { KERNEL_NEEDER, neederOf, ProvidedPerNeeder } from './needer.ts';
 import { guardedToolResult } from './tool-result.ts';
@@ -394,6 +395,8 @@ export interface RunningHost {
   readonly hooks: HookEngine;
   readonly events: EventBus;
   readonly jobs: JobRunner;
+  /** Who offers which retention kind; read by the retention runner (CORE-20), which does not exist yet. */
+  readonly retention: RetentionRegistry;
   readonly ids: MintedIdRegistry;
   readonly sessionLayer: SessionLayerHost;
   dispatch(request: ApiRequest): Promise<ApiResponse>;
@@ -865,6 +868,7 @@ async function bootLocked(
     ...(adapters.loopHealth === undefined ? {} : { busyMs: () => loop.blockedMs() }),
   });
   own(() => jobs.stop());
+  const retention = new RetentionRegistry();
   const ids = new MintedIdRegistry(adapters.random);
   const bound: {
     admission?: Admission;
@@ -1028,6 +1032,7 @@ async function bootLocked(
       roots: rootsPort,
       events: events.portFor(manifest.id, manifest.data?.publishes ?? []),
       jobs: jobs.portFor(manifest.id),
+      retention: retention.portFor(manifest.id, fn => lifecycle.onStop(fn)),
       workers: workersFor(
         adapters.workers,
         () => {
@@ -1725,6 +1730,7 @@ async function bootLocked(
     hooks,
     events,
     jobs,
+    retention,
     ids,
     dispatch: request => dispatcher.dispatch(request),
     callTool,

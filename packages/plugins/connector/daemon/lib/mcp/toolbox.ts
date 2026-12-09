@@ -145,9 +145,12 @@ function declaredOnly(spec: ConnectorToolSpec, value: unknown): Record<string, u
 }
 
 function maskHostTokenShapes(args: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(
+  const masked = Object.fromEntries(
     Object.entries(args).map(([key, entry]) => [key, typeof entry === 'string' ? redactHostTokenShapes(entry) : entry]),
   );
+  // What the caller typed is not yet masked by the Vault: a regular expression keeps its last input in the engine's statics.
+  /(?:)/u.exec('');
+  return masked;
 }
 
 /** Message/answer/task text is cut to 500 characters in the calls log: the log says WHAT was done, not the whole text. */

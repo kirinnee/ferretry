@@ -20,13 +20,21 @@ import { DEAD_CONNECTION_TEXT } from '../../daemon/lib/oauth/model.ts';
  * two seeded ferrets, and the official MCP SDK client at the connector's own address — dynamic client registration, the
  * owner's approval at the machine, the token, `initialize`, every one of the eleven tools through the daemon's REAL routes
  * and Gate as the connector principal, the per-grant budget, then a revoke and the 401 that says how to reconnect.
- * Fake values only, loopback only, ports 7482 (own listener) and 7483 (the callback address).
+ * Fake values only, loopback only, a test-range loopback port for its own listener (the first one the daemon binds), and 7483 for the callback address.
  */
-/** Two ports of its own, picked by process: a fixed 7482 was shared with the other connector files and with every 7480-7499 scanner, and a daemon that could not listen left the connector off (CI). */
-const PORT = 7486 + (process.pid % 2);
-const ORIGIN = `http://127.0.0.1:${String(PORT)}`;
 const CALLBACK = 'http://127.0.0.1:7483/cb';
-const CONFIG = `enabled: true\npublicUrl: ${ORIGIN}\nport: ${String(PORT)}\nextraRedirectUris:\n  - ${CALLBACK}\n`;
+/**
+ * The connector's address is written into its config (the issuer names the port) before it listens, so the port cannot be
+ * 0 and read back, and a port proved free beforehand can be taken again before the daemon binds. A single port picked by
+ * process parity (7486 or 7487) was held by another file's HTML server on a CI shard: the connector never listened and every
+ * call read that server's page. So the test walks the test range from a per-process start and keeps the first port the
+ * DAEMON itself bound: the connector answers its own 400 there and says it is on. A held port is skipped, never trusted.
+ */
+const CANDIDATES = Array.from({ length: 20 }, (_, step) => 7480 + ((process.pid + step) % 20));
+let ORIGIN = '';
+const originOf = (port: number): string => `http://127.0.0.1:${String(port)}`;
+const configFor = (port: number): string =>
+  `enabled: true\npublicUrl: ${originOf(port)}\nport: ${String(port)}\nextraRedirectUris:\n  - ${CALLBACK}\n`;
 
 // Every credential-shaped value below is assembled from pieces so no real-looking token sits in the source.
 const part = (...pieces: string[]): string => pieces.join('');
@@ -87,8 +95,8 @@ class Provider implements OAuthClientProvider {
   }
 }
 
-const mcpUrl = new URL(`${ORIGIN}/mcp`);
-const transportFor = (provider: Provider) => new StreamableHTTPClientTransport(mcpUrl, { authProvider: provider });
+const mcpUrl = (): URL => new URL(`${ORIGIN}/mcp`);
+const transportFor = (provider: Provider) => new StreamableHTTPClientTransport(mcpUrl(), { authProvider: provider });
 const asText = (result: unknown): string =>
   ((result as { content?: { text: string }[] }).content ?? []).map(part => part.text).join('\n');
 
@@ -101,14 +109,24 @@ const call = async (name: string, args: Record<string, unknown> = {}): Promise<{
 
 describe('an MCP client signs in and uses the tools on a real daemon', () => {
   test('the owner confirms the connector at the machine, and it listens at its own address', async () => {
-    const put = await daemon.call('PUT', '/v1/config/file', { path: 'connector.yaml', text: CONFIG });
-    expect(put.status, put.text).toBe(200);
-    for (let wait = 0; wait < 50; wait++) {
-      if ((await fetch(`${ORIGIN}/oauth/authorize/wait`).catch(() => undefined))?.status === 400) break;
-      await Bun.sleep(100);
+    let listening = false;
+    for (const candidate of CANDIDATES) {
+      const put = await daemon.call('PUT', '/v1/config/file', { path: 'connector.yaml', text: configFor(candidate) });
+      expect(put.status, put.text).toBe(200);
+      // A held port never answers the connector's 400, so a skipped candidate costs only these cheap fetches.
+      for (let wait = 0; wait < 30 && !listening; wait++) {
+        const answered =
+          (await fetch(`${originOf(candidate)}/oauth/authorize/wait`).catch(() => undefined))?.status === 400;
+        if (answered) listening = ((await daemon.fy(['connector', '--json'])).json as { enabled: boolean }).enabled;
+        if (!listening) await Bun.sleep(100);
+      }
+      if (listening) {
+        ORIGIN = originOf(candidate);
+        break;
+      }
     }
-    expect(((await daemon.fy(['connector', '--json'])).json as { enabled: boolean }).enabled).toBe(true);
-  });
+    expect(listening, 'the connector listened on none of the test-range ports').toBe(true);
+  }, 120_000);
 
   test('DCR → authorize → the match code → the owner approves at the machine → token → initialize', async () => {
     // First contact has no token: the SDK registers itself, builds the authorization URL and stops at the owner.
@@ -297,7 +315,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
   test('the 31st agenda call in a minute is a 429 with Retry-After, and a stranger still gets only a 401', async () => {
     const token = provider.tokens()?.access_token ?? '';
     const act = async () =>
-      await fetch(mcpUrl, {
+      await fetch(mcpUrl(), {
         method: 'POST',
         headers: {
           authorization: `Bearer ${token}`,
@@ -320,7 +338,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(limited?.status).toBe(429);
     expect(Number(limited?.headers.get('retry-after'))).toBeGreaterThan(0);
     expect(
-      (await fetch(mcpUrl, { method: 'POST', headers: { authorization: `Bearer fyc_at_${'x'.repeat(43)}` } })).status,
+      (await fetch(mcpUrl(), { method: 'POST', headers: { authorization: `Bearer fyc_at_${'x'.repeat(43)}` } })).status,
     ).toBe(401);
   }, 60_000);
 
@@ -348,7 +366,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     const grants = (await daemon.fy(['connector', '--json'])).json as { grants: { id: string }[] };
     const revoked = await daemon.fy(['connector', 'revoke', grants.grants[0]?.id ?? '']);
     expect(revoked.code, revoked.err).toBe(0);
-    const answer = await fetch(mcpUrl, {
+    const answer = await fetch(mcpUrl(), {
       method: 'POST',
       headers: {
         authorization: `Bearer ${provider.tokens()?.access_token ?? ''}`,

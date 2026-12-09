@@ -8,7 +8,7 @@ export default fragment({
     // R-0134: conditional (R501, R503); registered before the pattern below.
     // `keep`: the app holds this list sealed on the device and draws it at once on a reopen. At rest it is names, titles,
     // folders, states and launch notices, with no pane, vault or credential text (the guard below); sealed per machine and
-    // wiped on unpair, refusal and a changed standing (docs/security.md, "The device's held reads").
+    // wiped on unpair, refusal and a changed standing (docs/security/held-reads.md).
     ferretRead('GET /v1/ferrets', {
       compress: true,
       keep: true,

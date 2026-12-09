@@ -25,6 +25,8 @@ import { toInt16 } from './units.ts';
 const LINE_ABSENT = 'reply_voice_absent';
 const LINE_FAILED = 'reply_voice_failed';
 const LINE_QUEUE_FULL = 'queue_full';
+/** The lines whose first sound went down that the voice still remembers as heard; the machine holds fewer than this waiting. */
+const BEGAN_MAX = 64;
 
 /** The most sound waiting to be sent down: more than this and the next line is not made until some has gone. */
 const OUTGOING_MAX = 30 * SECOND;
@@ -87,6 +89,13 @@ export class ReplyOut {
   private readonly dropped = new Set<number>();
   /** The line being made right now. */
   private making: number | undefined;
+  /**
+   * The id of the next line the MACHINE chose to say (from the ferret's tail), and the lines whose first sound already went down.
+   * A line stays here after its last sound too, until a hush or a drop: it was heard, and the machine must never take it back
+   * (a heard line is what the barge-in note reports). Bounded to the newest `BEGAN_MAX`: the machine holds far fewer waiting.
+   */
+  private nextId = 0;
+  private readonly began = new Set<number>();
 
   constructor(private readonly host: ReplyOutHost) {}
 
@@ -128,19 +137,48 @@ export class ReplyOut {
       this.drop(frame.id);
       return;
     }
-    const refusal =
-      this.replyState === 'absent'
-        ? LINE_ABSENT
-        : this.spokenQueue.length >= SPEAK_QUEUE_MAX
-          ? LINE_QUEUE_FULL
-          : undefined;
+    const refusal = this.refusalFor();
     if (refusal !== undefined) {
       this.queueSound(none(frame.id, refusal));
       return;
     }
-    this.said.line(frame.id, frame.text);
-    this.spokenQueue.push({ id: frame.id, text: frame.text });
+    this.enqueue(frame.id, frame.text);
+  }
+
+  private refusalFor(): string | undefined {
+    return this.replyState === 'absent'
+      ? LINE_ABSENT
+      : this.spokenQueue.length >= SPEAK_QUEUE_MAX
+        ? LINE_QUEUE_FULL
+        : undefined;
+  }
+
+  private enqueue(id: number, text: string): void {
+    this.said.line(id, text);
+    this.spokenQueue.push({ id, text });
     void this.drain();
+  }
+
+  /**
+   * A line the machine itself chose to say (the ferret's tail, V-3): it takes the next id and is made like a line the device sent.
+   * `undefined` when it cannot be taken (no reply voice, or too many lines wait): nothing was queued and it is left as text.
+   */
+  say(text: string): number | undefined {
+    if (this.refusalFor() !== undefined) return undefined;
+    const id = this.nextId;
+    this.nextId += 1;
+    this.enqueue(id, text);
+    return id;
+  }
+
+  /** The machine takes a line it chose back (a newer line outdated it): nothing of it is sent unless the person already heard its start. */
+  dropLine(id: number): void {
+    this.drop(id);
+  }
+
+  /** Whether any sound of this line has gone down already, finished or not (a line the person has begun to hear is never taken back). */
+  hasStarted(id: number): boolean {
+    return this.began.has(id);
   }
 
   /**
@@ -154,6 +192,7 @@ export class ReplyOut {
     else if (this.said.cut(cut)) this.host.noteSoon(this.host.pauseMs());
     this.hushes += 1;
     this.dropped.clear();
+    this.began.clear();
     this.spokenQueue.length = 0;
     this.outgoing.length = 0;
     this.outgoingSamples = 0;
@@ -166,6 +205,7 @@ export class ReplyOut {
    */
   private drop(id: number): void {
     this.said.skip(id);
+    this.began.delete(id);
     this.dropped.add(id);
     const waiting = this.spokenQueue.findIndex(line => line.id === id);
     if (waiting !== -1) this.spokenQueue.splice(waiting, 1);
@@ -298,6 +338,14 @@ export class ReplyOut {
     }
   }
 
+  private markBegan(id: number): void {
+    this.began.delete(id);
+    this.began.add(id);
+    if (this.began.size <= BEGAN_MAX) return;
+    const oldest = this.began.values().next();
+    if (oldest.done !== true) this.began.delete(oldest.value);
+  }
+
   /** The next 200 ms of sound for the downlink: one line's, up to five 40 ms packets from as many of its pieces as fill the unit. */
   nextSound(): { readonly audio: ReplyAudio; readonly packets: readonly Uint8Array[] } | undefined {
     const head = this.outgoing[0];
@@ -316,6 +364,7 @@ export class ReplyOut {
         // A packet never makes a unit bigger than its area: it waits for the next unit.
         if (bytes + packet.length > area) break;
         packets.push(packet);
+        this.markBegan(head.id);
         bytes += packet.length;
         const take = Math.min(UNIT_SAMPLES, piece.samples - piece.at * UNIT_SAMPLES);
         samples += take;
