@@ -40,11 +40,28 @@ works as-is.
 - **Order**: nothing is sent before `initialized`; `tool-input-partial` while arguments stream; `tool-input` once;
   then `tool-result` (the masked text the chat shows); `ui/resource-teardown` before a frame is removed (the app's
   answer is the only thing heard after that).
-- **`tools/call`**: a sheet in the parent first — server, tool and **every argument** as the JSON that would be sent —
-  with _Deny_ (focused), _Allow once_ and _Allow this tool for this ferret until it stops_. Then
+- **`tools/call`**: a sheet in the parent first — server, tool and **every argument** as the JSON that would be sent
+  (with its size; control and bidi characters in the tool, server and arguments are written out as `\uXXXX`) — with
+  _Deny_ (focused), _Allow once_ and _Allow this tool until the ferret stops_. Then
   `POST /v1/ferrets/:ferretId/apps/:sha256/call` (`fleet.use` + the passkey unlock). The sha256 binds the server, so
-  the app cannot name another. Grants live in the parent (`McpAppGrants`) and end with the ferret. One sheet at a time.
-  30 s timeout, 10 MB result cap, 256 KiB argument cap.
+  the app cannot name another. One sheet at a time. 30 s timeout, 10 MB result cap, 256 KiB argument cap, and the
+  **readable** cap: arguments over **32 KiB** as shown are denied without a sheet ("too large to review") — a cut-off
+  argument is one the person never agreed to. Errors relayed to the app are fixed sentences: never a route path, a
+  ferret id or the client's own text.
+- **A click cannot be timed into consent.** The app decides _when_ a sheet appears; it must not decide _where_ or
+  _how soon_ a yes-button can be pressed. (1) The sheet is a **fixed overlay on `<body>`** (`McpAppSheetLayer`), so
+  the frame's height cannot move it. (2) Every yes-button (_Allow once_, _Allow this tool_, _Open_) is **disabled for
+  750 ms** after the sheet mounts and again after any layout change while it is open (the sheet or the viewport
+  resizing); _Deny_ is never disabled. (3) A pointer activation counts only if its `pointerdown` began **after** the
+  buttons were enabled; a keyboard activation needs them enabled. (4) `size-changed` is **held** while any sheet is
+  open and the last height is applied once none is.
+- **Grants** (`McpAppGrants`, in the parent): "Allow this tool" is keyed by **(ferret, run id, server identity
+  digest, tool)** — never a ferret id or a server name alone. The run id is the ferret's ACP session id / launch stamp
+  (changes on every start or resume); the digest is `AppRef.serverDigest` (a digest of the server's config, so a
+  renamed or re-pointed server is a different server). With either missing, "this tool" is **not offered** and
+  nothing is remembered. The mounter (J2) passes `runId` to `McpAppHost` and calls
+  `grants.clearRun(runId)` on the ferret's **stopped event** (not when a row happens to see it); `clearFerret(ferretId)`
+  ends every run of one ferret. A new run id can never match an old grant, so a missed clear still fails safe.
 - **`ui/message`**: becomes a composer **draft** labelled "from <app>"; never sent; at most 10 per app load.
 - **`ui/open-link`**: `https:` only, no embedded credentials, a confirmation showing the full address, opened with
   `noopener,noreferrer`.
@@ -58,8 +75,10 @@ works as-is.
 ## Measured
 
 Real Chromium, the real shell and the shipped host: `packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts`
-(16 tests: opaque frame, blocked egress with a server-side ledger, a sheet before every call, Deny never reaches the
-daemon, `ui/message` is a draft, link confirmation, `-32601`, size clamp, network apps not run, lifetime / stall /
+(20 tests: opaque frame, blocked egress with a server-side ledger, a sheet before every call, Deny never reaches the
+daemon, Allow is disabled at first and an early click never answers, the sheet is a fixed overlay the app's height
+cannot move, a layout change disarms it again, grants end with the run, over-long arguments are denied unseen,
+`ui/message` is a draft, link confirmation, `-32601`, size clamp, network apps not run, lifetime / stall /
 never-starting / self-navigation kills). Unit: `tests/unit/app/render/mcp-app-*.test.ts*`.
 
 ### R11 — apps that break because the origin is opaque
@@ -85,6 +104,12 @@ A wrapper that guards `localStorage` in `try`/`catch` is enough for most real ap
 
 ## Declared gaps
 
+- **What egress from the app frame carries.** The self-navigation, prerender and WebRTC residual (below) now has a
+  **third-party** author: the MCP server's author. A request an app manages to send can carry the **viewer's IP
+  address and the time they view the chat** (a read receipt to that author, from the _viewing device_, not from the
+  machine running the ferret), the **tool input**, the **masked result**, and the **result of every call the person
+  approved**. **DNS prefetch and preconnect from a script-created `<link>`** have **not been measured** for this
+  frame; treat them as possible until they are.
 - Self-navigation, prerender and WebRTC egress from an opaque frame — `docs/fy-render.md` gap 1, **not softened**
   (the navigation test records that the request still left). Handover row 65 stays open.
 - No CPU or memory bound (gap 3). Chromium evidence is not Safari evidence.
@@ -94,3 +119,6 @@ A wrapper that guards `localStorage` in `try`/`catch` is enough for most real ap
   opaque origin, which is also different and stricter. Cost: the R11 table above.
 - Mounting in the tool row, the composer's draft port and the Settings › MCP "Show interactive apps" switch are not in
   this PR (`McpAppHost` takes `ports` and `enabled`).
+- For J2 (the mount): pass `McpAppHost` the ferret's **`runId`** and an `app` whose **`serverDigest`** is filled (an
+  optional field on J's local `McpAppRef`; G / F should carry it on `AppRef`), and call `grants.clearRun(runId)` on the
+  ferret's stopped event. Without them every call asks and "this tool" is not offered.

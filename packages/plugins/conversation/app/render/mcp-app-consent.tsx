@@ -4,59 +4,137 @@
  * THEY LIVE OUTSIDE THE FRAME, in this document, drawn by this code from facts the bridge parsed — never from markup
  * the app supplied. That is the whole point: the app cannot restyle, cover or auto-click them. The call sheet shows
  * the server, the tool and EVERY argument as the JSON that would be sent (a cut-off argument is an argument the
- * person did not agree to); the link sheet shows the full address. The focused button is always the refusal, and
- * Escape refuses.
+ * person did not agree to; past `argumentsReviewBytes` the call is denied before any sheet), with the size, and with
+ * control / bidi characters written out as `\uXXXX`. The focused button is always the refusal, and Escape refuses.
+ *
+ * AN APP CANNOT TIME A CLICK INTO CONSENT (the "double-click to open" attack). The app controls WHEN a sheet appears
+ * and used to control WHERE it sat (through its own height). So:
+ *  1. the sheet is drawn in a FIXED overlay on `document.body` (`McpAppSheetLayer`) — the frame's height cannot move it;
+ *  2. every button that says yes is DISABLED for `CONSENT_ARM_MS` after the sheet mounts, and again after any layout
+ *     change while it is open (the sheet resizing, the viewport resizing) — the way browser permission prompts do;
+ *  3. a pointer activation counts only if its `pointerdown` started AFTER the buttons were enabled, so a click that
+ *     began before (or while) the sheet appeared never lands; a keyboard activation needs the buttons enabled;
+ *  4. the bridge ignores `size-changed` while a sheet is open (`mcp-app-bridge.ts`).
+ * Deny is never disabled and never guarded.
  */
 import { Button } from '@ferretry/app/ui';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { McpAppConsent, McpAppToolRequest } from './mcp-app-bridge.ts';
+import { argumentsForReview, escapeUnsafe } from './mcp-app-wire.ts';
 import './mcp-app.css';
 
+/** How long the yes-buttons stay disabled after a sheet appears or its layout changes. */
+export const CONSENT_ARM_MS = 750;
+
 export type McpAppSheet =
-  | { readonly kind: 'call'; readonly request: McpAppToolRequest; readonly answer: (answer: McpAppConsent) => void }
+  | {
+      readonly kind: 'call';
+      readonly request: McpAppToolRequest;
+      /** False when there is no run or server identity to scope "this tool" to: the button is not offered. */
+      readonly canRemember: boolean;
+      readonly answer: (answer: McpAppConsent) => void;
+    }
   | { readonly kind: 'link'; readonly url: string; readonly answer: (yes: boolean) => void };
 
-export function McpAppSheetView({ appName, sheet }: { readonly appName: string; readonly sheet: McpAppSheet }) {
+interface SheetProps {
+  readonly appName: string;
+  readonly sheet: McpAppSheet;
+  /** Shortened for tests; the product passes nothing. */
+  readonly armMs?: number;
+}
+
+/** The sheet inside a fixed overlay on the document body, so nothing in the transcript can move or cover it. */
+export function McpAppSheetLayer(props: SheetProps) {
+  const view = <McpAppSheetView {...props} />;
+  return typeof document === 'undefined' ? view : createPortal(view, document.body);
+}
+
+export function McpAppSheetView({ appName, sheet, armMs = CONSENT_ARM_MS }: SheetProps) {
   const refuse = useRef<HTMLButtonElement | null>(null);
-  // Re-focus the safe button whenever a NEW sheet replaces this one, though the body never reads `sheet`.
+  const root = useRef<HTMLElement | null>(null);
+  const [armed, setArmed] = useState(false);
+  /** When the yes-buttons were last enabled (`null` while disabled), and when the current pointer press began. */
+  const armedAt = useRef<number | null>(null);
+  const downAt = useRef<number | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const rearm = useCallback((): void => {
+    clearTimeout(timer.current);
+    armedAt.current = null;
+    downAt.current = null;
+    setArmed(false);
+    timer.current = setTimeout(() => {
+      armedAt.current = performance.now();
+      setArmed(true);
+    }, armMs);
+  }, [armMs]);
+
+  // A NEW sheet replaces this one: start disarmed and re-focus the safe button, though the body never reads `sheet`.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `sheet` is the trigger, not a value read
   useEffect(() => {
+    rearm();
     refuse.current?.focus();
-  }, [sheet]);
+    return () => clearTimeout(timer.current);
+  }, [sheet, rearm]);
+
+  // Any layout change while open disarms again.
+  useEffect(() => {
+    const element = root.current;
+    let first = true;
+    const observer =
+      typeof ResizeObserver === 'undefined' || element === null
+        ? null
+        : new ResizeObserver(() => {
+            // The observer reports once on `observe`; that is the mount, already covered.
+            if (first) first = false;
+            else rearm();
+          });
+    if (element !== null) observer?.observe(element);
+    window.addEventListener('resize', rearm);
+    window.visualViewport?.addEventListener('resize', rearm);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', rearm);
+      window.visualViewport?.removeEventListener('resize', rearm);
+    };
+  }, [rearm]);
+
   const deny = (): void => (sheet.kind === 'call' ? sheet.answer('deny') : sheet.answer(false));
+
+  /** Pointer: the press must have begun after the buttons were enabled. Keyboard (`detail` 0): they must be enabled. */
+  const accepted = (event: { readonly detail: number }): boolean => {
+    const enabledAt = armedAt.current;
+    const pressedAt = downAt.current;
+    downAt.current = null;
+    if (enabledAt === null) return false;
+    return event.detail === 0 || (pressedAt !== null && pressedAt >= enabledAt);
+  };
+  const yes = (answer: () => void) => ({
+    disabled: !armed,
+    onClick: (event: React.MouseEvent) => {
+      if (accepted(event)) answer();
+    },
+    onPointerDown: () => {
+      downAt.current = performance.now();
+    },
+  });
 
   return (
     <section
       aria-label={sheet.kind === 'call' ? 'Allow this app to call a tool?' : 'Open this link?'}
       aria-modal="false"
       className="fy-mcp-app-sheet"
+      data-mcp-app-armed={armed ? 'true' : 'false'}
       data-mcp-app-sheet={sheet.kind}
       onKeyDown={event => {
         if (event.key === 'Escape') deny();
       }}
+      ref={root}
       role="alertdialog"
     >
       {sheet.kind === 'call' ? (
-        <>
-          <p className="fy-mcp-app-sheet__ask">
-            <strong>{appName}</strong> wants to run <code>{sheet.request.tool}</code> on{' '}
-            <code>{sheet.request.server}</code>.
-          </p>
-          <pre className="fy-mcp-app-sheet__args" data-mcp-app-arguments="">
-            {JSON.stringify(sheet.request.arguments, null, 2)}
-          </pre>
-          <div className="fy-mcp-app-sheet__actions">
-            <Button onClick={() => sheet.answer('deny')} ref={refuse} type="button" variant="outline">
-              Deny
-            </Button>
-            <Button data-mcp-app-allow="once" onClick={() => sheet.answer('once')} type="button" variant="outline">
-              Allow once
-            </Button>
-            <Button data-mcp-app-allow="tool" onClick={() => sheet.answer('tool')} type="button" variant="outline">
-              Allow this tool until the ferret stops
-            </Button>
-          </div>
-        </>
+        <CallSheetBody appName={appName} refuse={refuse} sheet={sheet} yes={yes} />
       ) : (
         <>
           <p className="fy-mcp-app-sheet__ask">
@@ -69,12 +147,57 @@ export function McpAppSheetView({ appName, sheet }: { readonly appName: string; 
             <Button onClick={() => sheet.answer(false)} ref={refuse} type="button" variant="outline">
               Don’t open
             </Button>
-            <Button data-mcp-app-open="" onClick={() => sheet.answer(true)} type="button" variant="outline">
+            <Button data-mcp-app-open="" type="button" variant="outline" {...yes(() => sheet.answer(true))}>
               Open
             </Button>
           </div>
         </>
       )}
     </section>
+  );
+}
+
+function CallSheetBody({
+  appName,
+  refuse,
+  sheet,
+  yes,
+}: {
+  readonly appName: string;
+  readonly refuse: React.RefObject<HTMLButtonElement | null>;
+  readonly sheet: Extract<McpAppSheet, { kind: 'call' }>;
+  readonly yes: (answer: () => void) => {
+    readonly disabled: boolean;
+    readonly onClick: (event: React.MouseEvent) => void;
+    readonly onPointerDown: () => void;
+  };
+}) {
+  const shown = argumentsForReview(sheet.request.arguments);
+  return (
+    <>
+      <p className="fy-mcp-app-sheet__ask">
+        <strong>{appName}</strong> wants to run <code data-mcp-app-tool="">{escapeUnsafe(sheet.request.tool)}</code> on{' '}
+        <code>{escapeUnsafe(sheet.request.server)}</code>.
+      </p>
+      <p className="fy-mcp-app-sheet__size" data-mcp-app-size="">
+        Arguments: {shown.bytes.toLocaleString('en')} bytes, all shown
+      </p>
+      <pre className="fy-mcp-app-sheet__args" data-mcp-app-arguments="">
+        {shown.text}
+      </pre>
+      <div className="fy-mcp-app-sheet__actions">
+        <Button onClick={() => sheet.answer('deny')} ref={refuse} type="button" variant="outline">
+          Deny
+        </Button>
+        <Button data-mcp-app-allow="once" type="button" variant="outline" {...yes(() => sheet.answer('once'))}>
+          Allow once
+        </Button>
+        {sheet.canRemember ? (
+          <Button data-mcp-app-allow="tool" type="button" variant="outline" {...yes(() => sheet.answer('tool'))}>
+            Allow this tool until the ferret stops
+          </Button>
+        ) : null}
+      </div>
+    </>
   );
 }

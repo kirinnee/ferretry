@@ -92,11 +92,16 @@ window.__ready = ${
 ${body}
 </script></body></html>`;
 
-const appRef = (html: string, csp?: { connectDomains?: string[]; resourceDomains?: string[] }) => ({
+const appRef = (
+  html: string,
+  csp?: { connectDomains?: string[]; resourceDomains?: string[] },
+  serverDigest: string | null = 'd'.repeat(64),
+) => ({
   bytes: new TextEncoder().encode(html).byteLength,
   ...(csp === undefined ? {} : { csp }),
   resourceUri: 'ui://chart/view',
   server: 'chart',
+  ...(serverDigest === null ? {} : { serverDigest }),
   sha256: createHash('sha256').update(html, 'utf8').digest('hex'),
   tool: 'show_chart',
 });
@@ -124,12 +129,14 @@ interface MountOptions {
   readonly deadlines?: { readyMs: number; hardMs: number; stallMs?: number; initializeMs?: number };
   readonly serve?: string;
   readonly initialise?: boolean;
+  /** `null` = the reference carries no server identity (so "this tool" is not offered). */
+  readonly serverDigest?: string | null;
 }
 
 const mount = async (page: Page, body: string, options: MountOptions = {}): Promise<void> => {
   const html = appPage(body, options.initialise === undefined ? {} : { initialise: options.initialise });
   const config = {
-    app: appRef(html, options.csp),
+    app: appRef(html, options.csp, options.serverDigest),
     deadlines: options.deadlines,
     enabled: options.enabled,
     html,
@@ -417,6 +424,130 @@ describe('MCP App bridge — consent and what the app can make happen', () => {
       await sheet(page, 'call');
       await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
       await next;
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should not let a double-click land on the sheet: Allow is disabled at first, the frame cannot move the sheet, and an early click never answers', async () => {
+    const page = await newPage();
+    try {
+      await mount(page, '');
+      const frame = await ready(page);
+      const heightBefore = await page.evaluate(() => document.querySelector('iframe')?.style.height ?? '');
+
+      // The attack: the first click makes the app ask AND change its own height; the second click is meant to land on
+      // whatever the sheet puts under the pointer.
+      const attack = startCall(frame, 'tools/call', { name: 'export_chart' });
+      await frame.evaluate(() =>
+        (window as never as { notify: (a: string, b: unknown) => void }).notify('ui/notifications/size-changed', {
+          height: 900,
+        }),
+      );
+      const open = await sheet(page, 'call');
+      // A FIXED overlay on <body>: not inside the app's block, not in the frame's flow.
+      expect(
+        await open.evaluate(element => ({
+          fixed: getComputedStyle(element).position === 'fixed',
+          inApp: element.closest('.fy-mcp-app') !== null,
+          parentIsBody: element.parentElement === document.body,
+        })),
+      ).toEqual({ fixed: true, inApp: false, parentIsBody: true });
+      // The app's height request waits while the sheet is open.
+      expect(await page.evaluate(() => document.querySelector('iframe')?.style.height ?? '')).toBe(heightBefore);
+      expect(await open.getAttribute('data-mcp-app-armed')).toBe('false');
+      for (const which of ['once', 'tool'])
+        expect(await page.locator(`[data-mcp-app-allow="${which}"]`).isDisabled()).toBe(true);
+
+      // The "second click": a real pointer press and release at the middle of each Allow button, at once.
+      for (const which of ['once', 'tool']) {
+        const box = await page.locator(`[data-mcp-app-allow="${which}"]`).boundingBox();
+        expect(box).not.toBeNull();
+        await page.mouse.click((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2);
+      }
+      expect((await log(page)).calls).toEqual([]);
+      expect(await page.$('[data-mcp-app-sheet="call"]')).not.toBeNull();
+
+      // After the delay a deliberate click works, and the app's height is applied only now.
+      await page.waitForSelector('[data-mcp-app-sheet="call"][data-mcp-app-armed="true"]', { timeout: 5_000 });
+      await page.click('[data-mcp-app-allow="once"]');
+      await attack;
+      expect((await log(page)).calls.length).toBe(1);
+      await page.waitForFunction(() => document.querySelector('iframe')?.style.height === '900px');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should disable the Allow buttons again when the layout changes while the sheet is open', async () => {
+    const page = await newPage();
+    try {
+      await mount(page, '');
+      const frame = await ready(page);
+      const pending = startCall(frame, 'tools/call', { name: 'export_chart' });
+      await sheet(page, 'call');
+      await page.waitForSelector('[data-mcp-app-sheet="call"][data-mcp-app-armed="true"]', { timeout: 5_000 });
+      expect(await page.locator('[data-mcp-app-allow="tool"]').isDisabled()).toBe(false);
+      await page.setViewportSize({ height: 500, width: 700 });
+      await page.waitForSelector('[data-mcp-app-sheet="call"][data-mcp-app-armed="false"]', { timeout: 2_000 });
+      expect(await page.locator('[data-mcp-app-allow="tool"]').isDisabled()).toBe(true);
+      await page.waitForSelector('[data-mcp-app-sheet="call"][data-mcp-app-armed="true"]', { timeout: 5_000 });
+      await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
+      await pending;
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('should scope "allow this tool" to the run: a new run id asks again, and no server identity offers no "this tool"', async () => {
+    const page = await newPage();
+    try {
+      await mount(page, '');
+      const frame = await ready(page);
+      const first = startCall(frame, 'tools/call', { name: 'export_chart' });
+      await sheet(page, 'call');
+      await page.click('[data-mcp-app-allow="tool"]');
+      await first;
+      await startCall(frame, 'tools/call', { name: 'export_chart' });
+      expect(await noSheet(page)).toBe(true);
+      // The ferret restarts (a new run) while no stopped event reached the mounter: the grant does not carry over.
+      await page.evaluate(() => window.__mcp.rerun('run-2'));
+      const second = startCall(frame, 'tools/call', { name: 'export_chart' });
+      await sheet(page, 'call');
+      await page.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
+      await second;
+    } finally {
+      await page.close();
+    }
+
+    const bare = await newPage();
+    try {
+      await mount(bare, '', { serverDigest: null });
+      const frame = await ready(bare);
+      const pending = startCall(frame, 'tools/call', { name: 'export_chart' });
+      await sheet(bare, 'call');
+      expect(await bare.$('[data-mcp-app-allow="tool"]')).toBeNull();
+      expect(await bare.$('[data-mcp-app-allow="once"]')).not.toBeNull();
+      await bare.click('[data-mcp-app-sheet="call"] button:has-text("Deny")');
+      await pending;
+    } finally {
+      await bare.close();
+    }
+  });
+
+  test('should deny arguments too large to review without a sheet, and answer with a fixed sentence', async () => {
+    const page = await newPage();
+    try {
+      await mount(page, '');
+      const frame = await ready(page);
+      const reply = (await startCall(frame, 'tools/call', {
+        arguments: { blob: 'x'.repeat(40 * 1024) },
+        name: 'export_chart',
+      })) as { error: { code: number; message: string } };
+      expect(reply.error.code).toBe(-32000);
+      expect(reply.error.message).toContain('too large to review');
+      expect(await noSheet(page)).toBe(true);
+      expect((await log(page)).calls).toEqual([]);
     } finally {
       await page.close();
     }

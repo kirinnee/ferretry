@@ -65,3 +65,24 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+/* THE SHEET IS A FIXED OVERLAY (portalled to <body>): the app's frame height can never move it under a pointer. */
+.fy-mcp-app-sheet {
+  position: fixed;
+  inset-inline: 12px;
+  inset-block-end: 12px;
+  margin-inline: auto;
+  max-width: 40rem;
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  z-index: 2147483000;
+  background: var(--background, canvas);
+  color: var(--foreground, canvastext);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 35%);
+}
+
+.fy-mcp-app-sheet__size {
+  margin: 0;
+  font-size: 0.75rem;
+  opacity: 0.75;
+}

@@ -6,9 +6,10 @@
  *  - NOT RUN, with the text result shown instead, when the person turned apps off (`enabled`), or the app DECLARES
  *    network domains (v1 honours only the default `connect-src 'none'`, so running it would silently break it), or
  *    the bytes the daemon returned do not hash to the reference, or they are larger than the cap, or the frame fails.
- *  - THE PARENT DRAWS THE SHEETS. A tool call or a link is asked in `McpAppSheetView`, below the frame, from the
- *    bridge's parsed facts. The app never supplies markup for them.
- *  - GRANTS END WITH THE FERRET: `ferretActive` going false clears every "Allow this tool" the person gave it.
+ *  - THE PARENT DRAWS THE SHEETS. A tool call or a link is asked in `McpAppSheetLayer`, a fixed overlay on the document
+ *    body (the app's height cannot move it), from the bridge's parsed facts. The app never supplies markup for them.
+ *  - GRANTS ARE SCOPED TO A RUN AND A SERVER: `runId` + `app.serverDigest` (see `McpAppGrants`). The mounter (J2)
+ *    clears them on the ferret's stopped event; `ferretActive` going false is a second, best-effort clear.
  *
  * MOUNTING IS NOT HERE. The tool row, the composer's draft box and the Settings › MCP "Show interactive apps" switch
  * belong to their own surfaces; this exports the component, the ports and the `enabled` prop they will pass.
@@ -21,7 +22,7 @@ import {
   type McpAppGrants,
   type McpAppToolRequest,
 } from './mcp-app-bridge.ts';
-import { McpAppSheetView, type McpAppSheet } from './mcp-app-consent.tsx';
+import { McpAppSheetLayer, type McpAppSheet } from './mcp-app-consent.tsx';
 import { McpAppFrame, type McpAppFailure } from './mcp-app-frame.tsx';
 import type { McpAppPorts } from './mcp-app-ports.ts';
 import { MCP_APP_LIMITS, type McpAppRef, networkDomainsWanted } from './mcp-app-wire.ts';
@@ -29,6 +30,11 @@ import './mcp-app.css';
 
 export interface McpAppHostProps {
   readonly ferretId: string;
+  /**
+   * The ferret's RUN id (the ACP session id / launch stamp of its record): changes on every start or resume. Grants
+   * are scoped to it. Absent = nothing is remembered, every call asks.
+   */
+  readonly runId?: string;
   readonly app: McpAppRef;
   /** What a draft is labelled with; the server's name when the transcript has nothing better. */
   readonly appName?: string;
@@ -43,7 +49,7 @@ export interface McpAppHostProps {
   readonly grants: McpAppGrants;
   /** Settings › MCP › "Show interactive apps". Off shows the text only. Default on. */
   readonly enabled?: boolean;
-  /** False once the ferret has stopped: its "Allow this tool" answers end. Default true. */
+  /** False once the ferret has stopped: its run's "Allow this tool" answers end. Default true. */
   readonly ferretActive?: boolean;
   readonly scheme: 'dark' | 'light';
   readonly locale?: string;
@@ -76,7 +82,7 @@ const FAILURE_NOTES: Record<McpAppFailure['kind'], string> = {
 };
 
 export function McpAppHost(props: McpAppHostProps) {
-  const { app, ferretId, ports, grants, enabled = true, ferretActive = true, scheme } = props;
+  const { app, ferretId, runId, ports, grants, enabled = true, ferretActive = true, scheme } = props;
   const wanted = networkDomainsWanted(app);
   const blocked: string | null = !enabled
     ? 'Interactive apps are turned off for this server.'
@@ -96,8 +102,10 @@ export function McpAppHost(props: McpAppHostProps) {
   const open = useRef(new Set<() => void>());
 
   useEffect(() => {
-    if (!ferretActive) grants.clearFerret(ferretId);
-  }, [ferretActive, ferretId, grants]);
+    if (ferretActive) return;
+    if (runId === undefined) grants.clearFerret(ferretId);
+    else grants.clearRun(runId);
+  }, [ferretActive, ferretId, runId, grants]);
 
   // Fetch and verify. A fresh reference or a changed setting starts over.
   useEffect(() => {
@@ -155,8 +163,8 @@ export function McpAppHost(props: McpAppHostProps) {
     return createMcpAppBridge({
       app,
       appName: latest.current.appName ?? app.server,
-      askConsent: (request: McpAppToolRequest) =>
-        ask<McpAppConsent>(answer => ({ answer, kind: 'call', request }), 'deny'),
+      askConsent: (request: McpAppToolRequest, options: { readonly canRemember: boolean }) =>
+        ask<McpAppConsent>(answer => ({ answer, canRemember: options.canRemember, kind: 'call', request }), 'deny'),
       call: request => latest.current.ports.call(app, request),
       confirmLink: (url: string) => ask<boolean>(answer => ({ answer, kind: 'link', url }), false),
       context: () => ({
@@ -169,6 +177,7 @@ export function McpAppHost(props: McpAppHostProps) {
       grants,
       openLink: url => latest.current.ports.openLink(url),
       resize: setHeight,
+      runId: () => latest.current.runId,
     });
   }, [html, app, ferretId, grants]);
 
@@ -227,7 +236,7 @@ export function McpAppHost(props: McpAppHostProps) {
           title={`Interactive app from ${name}`}
         />
       ) : null}
-      {sheet === null ? null : <McpAppSheetView appName={name} sheet={sheet} />}
+      {sheet === null ? null : <McpAppSheetLayer appName={name} sheet={sheet} />}
     </div>
   );
 }

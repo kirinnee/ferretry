@@ -22,6 +22,12 @@ export interface McpAppRef {
   readonly tool: string;
   readonly resourceUri: string;
   readonly sha256: string;
+  /**
+   * The identity of the MCP server the app came from (a digest of its config), so a grant cannot outlive a server
+   * whose NAME was re-pointed. OPTIONAL in this local type: the harness's `AppRef` (G / F) should carry it. Without it
+   * the host offers no "allow this tool" memory at all — every call asks.
+   */
+  readonly serverDigest?: string;
   readonly bytes: number;
   readonly csp?: { readonly connectDomains?: readonly string[]; readonly resourceDomains?: readonly string[] };
   readonly prefersBorder?: boolean;
@@ -45,6 +51,8 @@ export const MCP_APP_LIMITS = {
   resultBytes: 10 * 1024 * 1024,
   /** What an app may put in a request the person is asked to approve or that lands in a draft. */
   argumentsBytes: 256 * 1024,
+  /** The most argument text a sheet shows; a larger call is denied unseen, never asked (a cut-off argument is unconsented). */
+  argumentsReviewBytes: 32 * 1024,
   messageCharacters: 8_000,
   urlCharacters: 2_048,
   uriCharacters: 2_048,
@@ -228,4 +236,46 @@ export type McpAppCallRequest =
 export function networkDomainsWanted(app: McpAppRef): readonly string[] {
   const domains = [...(app.csp?.connectDomains ?? []), ...(app.csp?.resourceDomains ?? [])];
   return [...new Set(domains)];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// What a sheet shows
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Code points that can reorder or hide text on a sheet, as [first, last] pairs: C0 controls and DEL, C1 controls,
+ * Arabic letter mark, zero-width and LRM/RLM marks, line / paragraph separators and the bidi embeddings and overrides,
+ * word joiner through the bidi isolates, and the byte-order mark. Held as numbers so no invisible character sits in
+ * this source.
+ */
+const UNSAFE_RANGES: readonly (readonly [number, number])[] = [
+  [0x0000, 0x001f],
+  [0x007f, 0x009f],
+  [0x061c, 0x061c],
+  [0x200b, 0x200f],
+  [0x2028, 0x202e],
+  [0x2060, 0x2069],
+  [0xfeff, 0xfeff],
+];
+
+/** Writes those characters out as `\uXXXX`, so the person sees that they are there. */
+export const escapeUnsafe = (text: string): string => {
+  let out = '';
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    out += UNSAFE_RANGES.some(([first, last]) => code >= first && code <= last)
+      ? `\\u${code.toString(16).padStart(4, '0')}`
+      : char;
+  }
+  return out;
+};
+
+/** The arguments exactly as a sheet shows them (the JSON that would be sent, unsafe characters escaped) and their size. */
+export function argumentsForReview(args: Readonly<Record<string, unknown>>): {
+  readonly text: string;
+  readonly bytes: number;
+} {
+  // The pretty-printer's own line breaks stay; inside a string value JSON has already written them as \n.
+  const text = (JSON.stringify(args, null, 2) ?? '{}').split('\n').map(escapeUnsafe).join('\n');
+  return { bytes: byteLength(text), text };
 }

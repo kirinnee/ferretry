@@ -7,15 +7,23 @@ import {
   createMcpAppBridge,
   type McpAppBridge,
   type McpAppConsent,
+  type McpAppGrantScope,
   McpAppGrants,
   type McpAppToolRequest,
 } from '../../../../app/render/mcp-app-bridge.ts';
-import { MCP_APP_LIMITS, type McpAppCallRequest, type McpAppRef } from '../../../../app/render/mcp-app-wire.ts';
+import {
+  jsonBytes,
+  MCP_APP_LIMITS,
+  type McpAppCallRequest,
+  type McpAppRef,
+  parseMcpAppShellMessage,
+} from '../../../../app/render/mcp-app-wire.ts';
 
 const APP: McpAppRef = {
   bytes: 10,
   resourceUri: 'ui://chart/view',
   server: 'chart',
+  serverDigest: 'd'.repeat(64),
   sha256: 'a'.repeat(64),
   tool: 'show',
 };
@@ -24,6 +32,8 @@ interface Rig {
   readonly bridge: McpAppBridge;
   readonly sent: Record<string, unknown>[];
   readonly asked: McpAppToolRequest[];
+  readonly canRemember: boolean[];
+  runId: string | undefined;
   readonly calls: McpAppCallRequest[];
   readonly drafts: { from: string; text: string }[];
   readonly opened: string[];
@@ -40,6 +50,8 @@ const rig = (extra: { readonly callTimeoutMs?: number; readonly teardownMs?: num
   const state: Rig = {
     answer: 'once',
     asked: [],
+    canRemember: [],
+    runId: 'run-1',
     bridge: undefined as unknown as McpAppBridge,
     callFails: false,
     callResult: { content: [{ text: 'ok', type: 'text' }] },
@@ -55,8 +67,9 @@ const rig = (extra: { readonly callTimeoutMs?: number; readonly teardownMs?: num
   const bridge = createMcpAppBridge({
     app: APP,
     appName: 'Chart',
-    askConsent: async request => {
+    askConsent: async (request, options) => {
       state.asked.push(request);
+      state.canRemember.push(options.canRemember);
       return state.answer;
     },
     call: async request => {
@@ -74,6 +87,7 @@ const rig = (extra: { readonly callTimeoutMs?: number; readonly teardownMs?: num
     grants: state.grants,
     openLink: url => state.opened.push(url),
     resize: height => state.sizes.push(height),
+    runId: () => state.runId,
     timers: extra,
   });
   (state as { bridge: McpAppBridge }).bridge = bridge;
@@ -197,6 +211,13 @@ describe('McpAppBridge handshake', () => {
   });
 });
 
+const scope = (over: Partial<McpAppGrantScope> = {}): McpAppGrantScope => ({
+  ferretId: 'ferret-1',
+  runId: 'run-1',
+  serverDigest: APP.serverDigest as string,
+  ...over,
+});
+
 describe('McpAppBridge tools/call', () => {
   test('should ask the person before every call, with the full arguments, then call and return the result', async () => {
     const r = rig();
@@ -230,11 +251,104 @@ describe('McpAppBridge tools/call', () => {
     await r.bridge.receive(request(3, 'tools/call', { name: 'a' }));
     await r.bridge.receive(request(4, 'tools/call', { name: 'b' }));
     expect(r.asked.map(a => a.tool)).toEqual(['a', 'b']);
-    expect(r.grants.has('ferret-1', 'chart', 'a')).toBe(true);
-    expect(r.grants.has('ferret-2', 'chart', 'a')).toBe(false);
+    expect(r.grants.has(scope(), 'a')).toBe(true);
+    expect(r.grants.has({ ...scope(), ferretId: 'ferret-2' }, 'a')).toBe(false);
     r.grants.clearFerret('ferret-1');
     await r.bridge.receive(request(5, 'tools/call', { name: 'a' }));
     expect(r.asked.map(a => a.tool)).toEqual(['a', 'b', 'a']);
+  });
+
+  test('should scope a grant to the run: a new run id (restart, resume) asks again, and clearRun ends only that run', async () => {
+    const r = rig();
+    r.answer = 'tool';
+    await start(r);
+    await r.bridge.receive(request(2, 'tools/call', { name: 'a' }));
+    await r.bridge.receive(request(3, 'tools/call', { name: 'a' }));
+    expect(r.asked.length).toBe(1);
+    r.runId = 'run-2';
+    await r.bridge.receive(request(4, 'tools/call', { name: 'a' }));
+    expect(r.asked.length).toBe(2);
+    expect(r.grants.has(scope(), 'a')).toBe(true);
+    expect(r.grants.has(scope({ runId: 'run-2' }), 'a')).toBe(true);
+    r.grants.clearRun('run-1');
+    expect(r.grants.has(scope(), 'a')).toBe(false);
+    expect(r.grants.has(scope({ runId: 'run-2' }), 'a')).toBe(true);
+    r.grants.clearFerret('ferret-1');
+    expect(r.grants.has(scope({ runId: 'run-2' }), 'a')).toBe(false);
+  });
+
+  test('should scope a grant to the server identity: the same name with another digest is another server', () => {
+    const grants = new McpAppGrants();
+    grants.allow(scope(), 'a');
+    expect(grants.has(scope(), 'a')).toBe(true);
+    expect(grants.has(scope({ serverDigest: 'e'.repeat(64) }), 'a')).toBe(false);
+    expect(grants.has(scope({ runId: 'run-9' }), 'a')).toBe(false);
+  });
+
+  test('should remember nothing, and not offer "this tool", without a run id or a server digest', async () => {
+    const noRun = rig();
+    noRun.answer = 'tool';
+    noRun.runId = undefined;
+    await start(noRun);
+    await noRun.bridge.receive(request(2, 'tools/call', { name: 'a' }));
+    await noRun.bridge.receive(request(3, 'tools/call', { name: 'a' }));
+    expect(noRun.asked.length).toBe(2);
+    expect(noRun.canRemember).toEqual([false, false]);
+
+    const yes = rig();
+    await start(yes);
+    await yes.bridge.receive(request(2, 'tools/call', { name: 'a' }));
+    expect(yes.canRemember).toEqual([true]);
+
+    const noDigest = createMcpAppBridge({
+      app: { ...APP, serverDigest: undefined },
+      appName: 'Chart',
+      askConsent: async (_request, options) => {
+        expect(options.canRemember).toBe(false);
+        return 'tool';
+      },
+      call: async () => ({}),
+      confirmLink: async () => true,
+      context: () => ({ locale: 'en', theme: 'light', width: 1 }),
+      draft: () => undefined,
+      ferretId: 'f',
+      grants: noRun.grants,
+      openLink: () => undefined,
+      resize: () => undefined,
+      runId: () => 'run-1',
+    });
+    noDigest.attach(() => undefined);
+    await noDigest.receive(request(1, 'ui/initialize', {}));
+    await noDigest.receive(note('ui/notifications/initialized'));
+    await noDigest.receive(request(2, 'tools/call', { name: 'a' }));
+    expect(noRun.grants.has(scope({ serverDigest: '' }), 'a')).toBe(false);
+  });
+
+  test('should deny, without a sheet, arguments over the readable cap and say so in a fixed sentence', async () => {
+    const r = rig();
+    await start(r);
+    await r.bridge.receive(
+      request(2, 'tools/call', { arguments: { a: 'x'.repeat(MCP_APP_LIMITS.argumentsReviewBytes) }, name: 'a' }),
+    );
+    expect(r.asked).toEqual([]);
+    expect(r.calls).toEqual([]);
+    expect(errorCode(r, 2)).toBe(-32000);
+    expect((replyTo(r, 2)?.error as { message: string } | undefined)?.message).toContain('too large to review');
+    // Just under the cap is asked.
+    await r.bridge.receive(
+      request(3, 'tools/call', { arguments: { a: 'x'.repeat(MCP_APP_LIMITS.argumentsReviewBytes - 100) }, name: 'a' }),
+    );
+    expect(r.asked.length).toBe(1);
+  });
+
+  test('should relay only fixed sentences when the daemon call fails — no route, no ferret id', async () => {
+    const r = rig();
+    await start(r);
+    r.callFails = true;
+    await r.bridge.receive(request(2, 'tools/call', { name: 'a' }));
+    expect((replyTo(r, 2)?.error as { message: string } | undefined)?.message).toBe('The call failed.');
+    await r.bridge.receive(request(3, 'resources/read', { uri: 'ui://chart/view' }));
+    expect((replyTo(r, 3)?.error as { message: string } | undefined)?.message).toBe('The read failed.');
   });
 
   test('should not remember "once"', async () => {
@@ -333,6 +447,69 @@ describe('McpAppBridge tools/call', () => {
     await slow.receive(note('ui/notifications/initialized'));
     await slow.receive(request(2, 'tools/call', { name: 'a' }));
     expect((sent.find(m => m.id === 2)?.error as { message: string } | undefined)?.message).toContain('too long');
+  });
+});
+
+describe('McpAppBridge size while a sheet is open', () => {
+  test('should hold size-changed while a call sheet is open and apply the last one after the answer', async () => {
+    const sizes: number[] = [];
+    let answer: ((value: McpAppConsent) => void) | null = null;
+    const bridge = createMcpAppBridge({
+      app: APP,
+      appName: 'Chart',
+      askConsent: () => new Promise<McpAppConsent>(resolve => (answer = resolve)),
+      call: async () => ({}),
+      confirmLink: async () => true,
+      context: () => ({ locale: 'en', theme: 'light', width: 1 }),
+      draft: () => undefined,
+      ferretId: 'f',
+      grants: new McpAppGrants(),
+      openLink: () => undefined,
+      resize: height => sizes.push(height),
+    });
+    bridge.attach(() => undefined);
+    await bridge.receive(request(1, 'ui/initialize', {}));
+    await bridge.receive(note('ui/notifications/initialized'));
+    await bridge.receive(note('ui/notifications/size-changed', { height: 100 }));
+    expect(sizes).toEqual([100]);
+    const pending = bridge.receive(request(2, 'tools/call', { name: 'a' }));
+    await Promise.resolve();
+    await Promise.resolve();
+    await bridge.receive(note('ui/notifications/size-changed', { height: 600 }));
+    await bridge.receive(note('ui/notifications/size-changed', { height: 700 }));
+    expect(sizes).toEqual([100]);
+    (answer as unknown as (value: McpAppConsent) => void)('deny');
+    await pending;
+    expect(sizes).toEqual([100, 700]);
+  });
+
+  test('should hold size-changed while a link sheet is open too', async () => {
+    const sizes: number[] = [];
+    let answer: ((value: boolean) => void) | null = null;
+    const bridge = createMcpAppBridge({
+      app: APP,
+      appName: 'Chart',
+      askConsent: async () => 'once',
+      call: async () => ({}),
+      confirmLink: () => new Promise<boolean>(resolve => (answer = resolve)),
+      context: () => ({ locale: 'en', theme: 'light', width: 1 }),
+      draft: () => undefined,
+      ferretId: 'f',
+      grants: new McpAppGrants(),
+      openLink: () => undefined,
+      resize: height => sizes.push(height),
+    });
+    bridge.attach(() => undefined);
+    await bridge.receive(request(1, 'ui/initialize', {}));
+    await bridge.receive(note('ui/notifications/initialized'));
+    const pending = bridge.receive(request(2, 'ui/open-link', { url: 'https://example.com/' }));
+    await Promise.resolve();
+    await Promise.resolve();
+    await bridge.receive(note('ui/notifications/size-changed', { height: 500 }));
+    expect(sizes).toEqual([]);
+    (answer as unknown as (value: boolean) => void)(false);
+    await pending;
+    expect(sizes).toEqual([500]);
   });
 });
 
@@ -486,5 +663,81 @@ describe('McpAppBridge teardown and close', () => {
     bridge.close();
     await bridge.receive(request(2, 'tools/call', { name: 'a' }));
     expect(r.calls).toEqual([]);
+  });
+});
+
+describe('McpAppBridge edges', () => {
+  test('should refuse a malformed ui/initialize, an over-long draft and a notification it does not know', async () => {
+    const refused: string[] = [];
+    const sent: Record<string, unknown>[] = [];
+    const bridge = createMcpAppBridge({
+      app: APP,
+      appName: 'Chart',
+      askConsent: async () => 'once',
+      call: async () => ({}),
+      confirmLink: async () => true,
+      context: () => ({ locale: 'en', theme: 'light', width: 1 }),
+      draft: () => undefined,
+      ferretId: 'f',
+      grants: new McpAppGrants(),
+      onRefused: method => refused.push(method),
+      openLink: () => undefined,
+      resize: () => undefined,
+    });
+    bridge.attach(m => sent.push(m as Record<string, unknown>));
+    await bridge.receive(request(1, 'ui/initialize', 'nope'));
+    expect((sent[0]?.error as { code: number } | undefined)?.code).toBe(-32602);
+    await bridge.receive(request(2, 'ui/initialize', {}));
+    await bridge.receive(note('ui/notifications/initialized'));
+    await bridge.receive(note('ui/notifications/not-a-thing'));
+    expect(refused).toEqual(['ui/notifications/not-a-thing']);
+    const half = { text: 'x'.repeat(5_000), type: 'text' };
+    await bridge.receive(request(3, 'ui/message', { content: [half, half], role: 'user' }));
+    expect((sent.find(m => m.id === 3)?.error as { message: string } | undefined)?.message).toContain('too long');
+  });
+
+  test('should tell a running app the theme changed, and ignore a theme change before it is ready', async () => {
+    const r = rig();
+    r.bridge.setTheme('light');
+    expect(r.sent).toEqual([]);
+    await start(r);
+    r.bridge.setTheme('light');
+    expect(r.sent.at(-1)).toEqual({
+      jsonrpc: '2.0',
+      method: 'ui/notifications/host-context-changed',
+      params: { theme: 'light' },
+    });
+  });
+
+  test('should survive a port that throws when it is posted to', async () => {
+    const r = rig();
+    r.bridge.attach(() => {
+      throw new Error('port closed');
+    });
+    await r.bridge.receive(request(1, 'ping'));
+    expect(r.sent).toEqual([]);
+  });
+
+  test('should measure a value that cannot be serialised as unmeasurable', () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    expect(jsonBytes(cycle)).toBeNull();
+    expect(jsonBytes(undefined)).toBe(0);
+    expect(jsonBytes({ a: 1 })).toBe(7);
+  });
+
+  test('should read only exact shell messages', () => {
+    expect(parseMcpAppShellMessage('x')).toBeNull();
+    expect(parseMcpAppShellMessage([])).toBeNull();
+    expect(parseMcpAppShellMessage({ kind: 'beat' })).toEqual({ kind: 'beat' });
+    expect(parseMcpAppShellMessage({ extra: 1, kind: 'beat' })).toBeNull();
+    expect(parseMcpAppShellMessage({ kind: 'rpc', message: { a: 1 } })).toEqual({ kind: 'rpc', message: { a: 1 } });
+    expect(parseMcpAppShellMessage({ kind: 'rpc' })).toBeNull();
+    expect(parseMcpAppShellMessage({ kind: 'error', message: 'e'.repeat(500) })).toEqual({
+      kind: 'error',
+      message: 'e'.repeat(240),
+    });
+    expect(parseMcpAppShellMessage({ kind: 'error', message: 5 })).toBeNull();
+    expect(parseMcpAppShellMessage({ kind: 'mystery' })).toBeNull();
   });
 });

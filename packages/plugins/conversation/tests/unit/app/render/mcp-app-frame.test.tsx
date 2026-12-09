@@ -233,3 +233,81 @@ describe('McpAppFrame watchdog', () => {
     should(failures.length).equal(0);
   });
 });
+
+describe('McpAppFrame after the app has drawn', () => {
+  const drawn = async (
+    deadlines: React.ComponentProps<typeof McpAppFrame>['deadlines'],
+  ): Promise<{
+    readonly failures: McpAppFailure[];
+    readonly port: MessagePort;
+    readonly received: unknown[];
+    readonly tree: ReactTestRenderer;
+    readonly bridge: McpAppBridge;
+    readonly node: FrameNode;
+  }> => {
+    const node = frameMock();
+    const failures: McpAppFailure[] = [];
+    const bridge = newBridge();
+    const tree = mountFrame(element(bridge, failures, { deadlines }), node);
+    const { port, received } = handshake(node);
+    await settle(10);
+    port.postMessage({ kind: 'rendered' });
+    await settle(10);
+    return { bridge, failures, node, port, received, tree };
+  };
+
+  test('should stop an app that stops sending heartbeats while the page is visible', async () => {
+    const { failures } = await drawn({ hardMs: 60_000, readyMs: 60_000, stallMs: 30 });
+    await settle(1_200);
+    should(failures.map(failure => failure.kind)).eql(['unresponsive']);
+  });
+
+  test('should keep an app alive that beats, and restart the clock when the page becomes visible again', async () => {
+    const { failures, port } = await drawn({ hardMs: 60_000, initializeMs: 60_000, readyMs: 60_000, stallMs: 400 });
+    port.postMessage({ kind: 'beat' });
+    await settle(60);
+    run(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    should(failures).eql([]);
+  });
+
+  test('should stop an app that drew but never said initialized', async () => {
+    const { failures } = await drawn({ hardMs: 60_000, initializeMs: 30, readyMs: 60_000 });
+    await settle(100);
+    should(failures.map(failure => failure.kind)).eql(['startup']);
+    should(failures[0]?.detail).match(/never finished starting/);
+  });
+
+  test('should stop an app whose shell reports an error, and keep the sentence', async () => {
+    const { failures, port } = await drawn(PATIENT);
+    port.postMessage({ kind: 'error', message: 'boom' });
+    await settle(40);
+    should(failures).eql([{ detail: 'boom', kind: 'render' }]);
+  });
+
+  test('should hear the app’s own messages after a failure, but not a late heartbeat or a second error', async () => {
+    const { failures, port } = await drawn(PATIENT);
+    port.postMessage({ kind: 'error', message: 'first' });
+    await settle(40);
+    port.postMessage({ kind: 'beat' });
+    port.postMessage({ kind: 'rendered' });
+    port.postMessage({ kind: 'error', message: 'second' });
+    await settle(40);
+    should(failures.length).equal(1);
+  });
+
+  test('should repaint a running app by message, and tell a ready app its theme changed', async () => {
+    const { bridge, port, received, tree } = await drawn(PATIENT);
+    port.postMessage({ kind: 'rpc', message: { id: 1, jsonrpc: '2.0', method: 'ui/initialize', params: {} } });
+    port.postMessage({ kind: 'rpc', message: { jsonrpc: '2.0', method: 'ui/notifications/initialized' } });
+    await settle(30);
+    should(bridge.ready).be.true();
+    run(() => tree.update(element(bridge, [], { scheme: 'light' })));
+    await settle(30);
+    should(
+      received.some(message => JSON.stringify(message) === JSON.stringify({ kind: 'scheme', scheme: 'light' })),
+    ).be.true();
+    should(received.some(message => JSON.stringify(message).includes('host-context-changed'))).be.true();
+  });
+});

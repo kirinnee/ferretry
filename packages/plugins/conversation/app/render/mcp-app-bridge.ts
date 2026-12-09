@@ -22,6 +22,7 @@
  */
 import {
   admitLink,
+  argumentsForReview,
   clampHeight,
   InitializeParams,
   jsonBytes,
@@ -48,28 +49,50 @@ export interface McpAppToolRequest {
   readonly arguments: Readonly<Record<string, unknown>>;
 }
 
+/** Who a remembered answer belongs to: ONE run of ONE ferret, and ONE server identity. */
+export interface McpAppGrantScope {
+  readonly ferretId: string;
+  /** The ferret's RUN: an id that changes on every start or resume (the ACP session id / launch stamp). */
+  readonly runId: string;
+  /** The server's identity digest (its config), so a re-pointed server NAME is a different server. */
+  readonly serverDigest: string;
+}
+
 /**
- * Remembered "Allow this tool" answers, keyed by ferret + server + tool. Lives in the parent. `clearFerret` is the
- * "until it stops" — the host calls it when the ferret is no longer running.
+ * Remembered "Allow this tool" answers, keyed by (ferret, RUN, server digest, tool) — never a ferret id or a server
+ * name alone, so a restarted ferret or a re-pointed server starts with nothing granted. Lives in the parent.
+ *
+ * "UNTIL THE FERRET STOPS" is the owner of this object's job: whoever mounts the hosts (J2) calls `clearRun(runId)`
+ * when the ferret's stopped event arrives — not when a row happens to notice. `clearFerret(ferretId)` ends every run
+ * of that ferret. A key that names a new run can never match an old grant, so a missed clear still fails safe.
  */
 export class McpAppGrants {
   private readonly allowed = new Set<string>();
 
-  private static key(ferretId: string, server: string, tool: string): string {
-    return JSON.stringify([ferretId, server, tool]);
+  private static key(scope: McpAppGrantScope, tool: string): string {
+    return JSON.stringify([scope.ferretId, scope.runId, scope.serverDigest, tool]);
   }
 
-  has(ferretId: string, server: string, tool: string): boolean {
-    return this.allowed.has(McpAppGrants.key(ferretId, server, tool));
+  has(scope: McpAppGrantScope, tool: string): boolean {
+    return this.allowed.has(McpAppGrants.key(scope, tool));
   }
 
-  allow(ferretId: string, server: string, tool: string): void {
-    this.allowed.add(McpAppGrants.key(ferretId, server, tool));
+  allow(scope: McpAppGrantScope, tool: string): void {
+    this.allowed.add(McpAppGrants.key(scope, tool));
   }
 
+  /** Ends every grant of one run (the ferret stopped). */
+  clearRun(runId: string): void {
+    this.clearWhere(entry => entry[1] === runId);
+  }
+
+  /** Ends every grant of every run of one ferret. */
   clearFerret(ferretId: string): void {
-    for (const entry of [...this.allowed])
-      if ((JSON.parse(entry) as string[])[0] === ferretId) this.allowed.delete(entry);
+    this.clearWhere(entry => entry[0] === ferretId);
+  }
+
+  private clearWhere(match: (entry: readonly string[]) => boolean): void {
+    for (const entry of [...this.allowed]) if (match(JSON.parse(entry) as string[])) this.allowed.delete(entry);
   }
 }
 
@@ -82,13 +105,21 @@ interface McpAppContext {
 
 export interface McpAppBridgeDeps {
   readonly ferretId: string;
+  /** The ferret's current run id, read when a call arrives. Without it no grant is remembered (every call asks). */
+  readonly runId?: () => string | undefined;
   readonly app: McpAppRef;
   /** The label a draft carries: "from <app>". */
   readonly appName: string;
   readonly grants: McpAppGrants;
   readonly context: () => McpAppContext;
-  /** Shows the sheet in the PARENT; resolves with the person's answer. */
-  readonly askConsent: (request: McpAppToolRequest) => Promise<McpAppConsent>;
+  /**
+   * Shows the sheet in the PARENT; resolves with the person's answer. `canRemember` false means the sheet must not
+   * offer "allow this tool" (no run id or no server identity to scope it to).
+   */
+  readonly askConsent: (
+    request: McpAppToolRequest,
+    options: { readonly canRemember: boolean },
+  ) => Promise<McpAppConsent>;
   /** Shows the link sheet; resolves true only on an explicit yes. */
   readonly confirmLink: (url: string) => Promise<boolean>;
   readonly openLink: (url: string) => void;
@@ -130,6 +161,12 @@ export interface McpAppBridge {
 
 type Id = string | number;
 
+class TimedOut extends Error {}
+
+/** What the app is told when a call fails: a fixed sentence — never the route, a ferret id or the client's own text. */
+const failureSentence = (error: unknown, fallback: string): string =>
+  error instanceof TimedOut ? 'The call took too long.' : fallback;
+
 export function createMcpAppBridge(deps: McpAppBridgeDeps): McpAppBridge {
   const callTimeoutMs = deps.timers?.callTimeoutMs ?? MCP_APP_LIMITS.callTimeoutMs;
   const teardownMs = deps.timers?.teardownMs ?? MCP_APP_LIMITS.teardownMs;
@@ -139,6 +176,9 @@ export function createMcpAppBridge(deps: McpAppBridgeDeps): McpAppBridge {
   let initializeAnswered = false;
   let ready = false;
   let drafts = 0;
+  /** Sheets open now. While one is, the app cannot move the layout under it (`size-changed` waits). */
+  let sheetsOpen = 0;
+  let heldHeight: number | null = null;
 
   let input: Readonly<Record<string, unknown>> | null = null;
   let inputSent = false;
@@ -191,10 +231,25 @@ export function createMcpAppBridge(deps: McpAppBridgeDeps): McpAppBridge {
     }
   };
 
+  /** Runs a sheet and tracks that it is open; a height the app asked for meanwhile is applied once none is. */
+  const withSheet = async <T>(task: () => Promise<T>): Promise<T> => {
+    sheetsOpen += 1;
+    try {
+      return await task();
+    } finally {
+      sheetsOpen -= 1;
+      if (sheetsOpen === 0 && heldHeight !== null && !closed) {
+        const height = heldHeight;
+        heldHeight = null;
+        deps.resize(height);
+      }
+    }
+  };
+
   const withTimeout = async <T>(work: Promise<T>): Promise<T> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const limit = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('The call took too long.')), callTimeoutMs);
+      timer = setTimeout(() => reject(new TimedOut()), callTimeoutMs);
     });
     try {
       return await Promise.race([work, limit]);
@@ -208,6 +263,14 @@ export function createMcpAppBridge(deps: McpAppBridgeDeps): McpAppBridge {
     return size !== null && size <= MCP_APP_LIMITS.resultBytes ? { ok: true } : { ok: false };
   };
 
+  /** The key a grant is stored under, or `null` when this call has no run or no server identity to scope it to. */
+  const grantScope = (): McpAppGrantScope | null => {
+    const runId = deps.runId?.();
+    const serverDigest = deps.app.serverDigest;
+    if (runId === undefined || runId === '' || serverDigest === undefined || serverDigest === '') return null;
+    return { ferretId: deps.ferretId, runId, serverDigest };
+  };
+
   const handleToolCall = async (id: Id, params: unknown): Promise<void> => {
     const parsed = ToolCallParams.safeParse(params);
     if (!parsed.success) return fail(id, RPC.invalidParams, 'tools/call needs a tool name and an object of arguments.');
@@ -215,14 +278,18 @@ export function createMcpAppBridge(deps: McpAppBridgeDeps): McpAppBridge {
     const size = jsonBytes(args);
     if (size === null || size > MCP_APP_LIMITS.argumentsBytes)
       return fail(id, RPC.invalidParams, 'The arguments are too large to show or to send.');
+    // A cut-off argument is one the person did not agree to: past the readable cap the call is denied unseen.
+    if (argumentsForReview(args).bytes > MCP_APP_LIMITS.argumentsReviewBytes)
+      return fail(id, RPC.denied, 'The arguments are too large to review, so the call was denied.');
     const request: McpAppToolRequest = { arguments: args, server: deps.app.server, tool: parsed.data.name };
 
     const decision = await inTurn(async (): Promise<McpAppConsent> => {
       if (closed) return 'deny';
-      if (deps.grants.has(deps.ferretId, request.server, request.tool)) return 'tool';
-      const answer = await deps.askConsent(request);
-      if (answer === 'tool' && !closed) deps.grants.allow(deps.ferretId, request.server, request.tool);
-      return answer;
+      const scope = grantScope();
+      if (scope !== null && deps.grants.has(scope, request.tool)) return 'tool';
+      const answer = await withSheet(() => deps.askConsent(request, { canRemember: scope !== null }));
+      if (answer === 'tool' && scope !== null && !closed) deps.grants.allow(grantScope() ?? scope, request.tool);
+      return answer === 'tool' && scope === null ? 'once' : answer;
     });
     if (decision === 'deny' || closed) return fail(id, RPC.denied, 'The person did not allow this call.');
 
@@ -233,7 +300,7 @@ export function createMcpAppBridge(deps: McpAppBridgeDeps): McpAppBridge {
       if (!bounded(outcome).ok) return fail(id, RPC.internal, 'The tool result is too large.');
       reply(id, outcome);
     } catch (error) {
-      fail(id, RPC.internal, error instanceof Error ? error.message.slice(0, 240) : 'The call failed.');
+      fail(id, RPC.internal, failureSentence(error, 'The call failed.'));
     }
   };
 
@@ -246,7 +313,7 @@ export function createMcpAppBridge(deps: McpAppBridgeDeps): McpAppBridge {
       if (!bounded(outcome).ok) return fail(id, RPC.internal, 'The resource is too large.');
       reply(id, outcome);
     } catch (error) {
-      fail(id, RPC.internal, error instanceof Error ? error.message.slice(0, 240) : 'The read failed.');
+      fail(id, RPC.internal, failureSentence(error, 'The read failed.'));
     }
   };
 
@@ -275,7 +342,9 @@ export function createMcpAppBridge(deps: McpAppBridgeDeps): McpAppBridge {
     if (!parsed.success) return fail(id, RPC.invalidParams, 'ui/open-link takes one url.');
     const admitted = admitLink(parsed.data.url);
     if (!admitted.ok) return fail(id, RPC.invalidParams, admitted.reason);
-    const yes = await inTurn(() => (closed ? Promise.resolve(false) : deps.confirmLink(admitted.url.href)));
+    const yes = await inTurn(() =>
+      closed ? Promise.resolve(false) : withSheet(() => deps.confirmLink(admitted.url.href)),
+    );
     if (!yes || closed) return fail(id, RPC.denied, 'Link opening denied by user');
     deps.openLink(admitted.url.href);
     reply(id, {});
@@ -335,7 +404,12 @@ export function createMcpAppBridge(deps: McpAppBridgeDeps): McpAppBridge {
       }
       if (rpc.method === 'ui/notifications/size-changed') {
         const size = SizeParams.safeParse(rpc.params);
-        if (size.success && size.data.height !== undefined) deps.resize(clampHeight(size.data.height));
+        if (size.success && size.data.height !== undefined) {
+          const height = clampHeight(size.data.height);
+          // While a sheet is open the app cannot move the layout under it: the height waits for the answer.
+          if (sheetsOpen > 0) heldHeight = height;
+          else deps.resize(height);
+        }
         return;
       }
       deps.onRefused?.(rpc.method);
@@ -379,6 +453,8 @@ export function createMcpAppBridge(deps: McpAppBridgeDeps): McpAppBridge {
       initializeAnswered = false;
       ready = false;
       drafts = 0;
+      sheetsOpen = 0;
+      heldHeight = null;
       inputSent = false;
       resultSent = false;
       teardownPromise = null;

@@ -19,6 +19,8 @@ interface Config {
   readonly toolInput?: Record<string, unknown>;
   readonly resultText?: string | null;
   readonly enabled?: boolean;
+  /** The ferret's run id; default `run-1`. */
+  readonly runId?: string;
   readonly deadlines?: McpAppHostProps['deadlines'];
   /** Make `fetchHtml` return this instead of `html` (a hash-mismatch case). */
   readonly serve?: string;
@@ -34,7 +36,13 @@ interface Log {
 
 declare global {
   interface Window {
-    __mcp: { readonly log: Log; mount(config: Config): void; unmount(): void; stop(): void };
+    __mcp: {
+      readonly log: Log;
+      mount(config: Config): void;
+      unmount(): void;
+      stop(): void;
+      rerun(runId: string): void;
+    };
   }
 }
 
@@ -42,7 +50,7 @@ const log: Log = { calls: [], drafts: [], fetched: 0, grants: new McpAppGrants()
 let root: Root | null = null;
 let lastConfig: Config | null = null;
 
-const render = (config: Config, active: boolean): void => {
+const render = (config: Config, active: boolean, runId = config.runId ?? 'run-1'): void => {
   const ports: McpAppPorts = {
     async call(_app, request) {
       log.calls.push(request);
@@ -64,6 +72,7 @@ const render = (config: Config, active: boolean): void => {
         enabled={config.enabled ?? true}
         ferretActive={active}
         ferretId="ferret-1"
+        runId={runId}
         grants={log.grants}
         ports={ports}
         resultText={config.resultText ?? 'The chart has three bars.'}
@@ -84,8 +93,11 @@ window.__mcp = {
     lastConfig = config;
     render(config, true);
   },
+  rerun(runId) {
+    if (lastConfig !== null) render(lastConfig, true, runId);
+  },
   stop() {
-    if (lastConfig !== null) render(lastConfig, false);
+    if (lastConfig !== null) render(lastConfig, false, lastConfig.runId ?? 'run-1');
   },
   unmount() {
     root?.unmount();

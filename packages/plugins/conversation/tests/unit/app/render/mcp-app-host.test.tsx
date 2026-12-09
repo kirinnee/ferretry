@@ -147,6 +147,20 @@ describe('McpAppHost', () => {
     should(noteOf(tree)).match(/could not be loaded/);
   });
 
+  test('should end only that run’s grants when the ferret stops, and every run of the ferret when no run id is given', async () => {
+    const grants = new McpAppGrants();
+    const scope = { ferretId: 'f1', serverDigest: 'd'.repeat(64) };
+    grants.allow({ ...scope, runId: 'run-1' }, 't');
+    grants.allow({ ...scope, runId: 'run-2' }, 't');
+    await mountHost(
+      host({ enabled: false, ferretActive: false, grants, ports: ports(async () => HTML, { n: 0 }), runId: 'run-1' }),
+    );
+    should(grants.has({ ...scope, runId: 'run-1' }, 't')).be.false();
+    should(grants.has({ ...scope, runId: 'run-2' }, 't')).be.true();
+    await mountHost(host({ enabled: false, ferretActive: false, grants, ports: ports(async () => HTML, { n: 0 }) }));
+    should(grants.has({ ...scope, runId: 'run-2' }, 't')).be.false();
+  });
+
   test('should show no result text while the call is still running', async () => {
     const tree = await mountHost(host({ enabled: false, ports: ports(async () => HTML, { n: 0 }), resultText: null }));
     should(tree.root.findAllByProps({ 'data-mcp-app-text': '' }).length).equal(0);
