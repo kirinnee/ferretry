@@ -157,15 +157,18 @@ const KEY_AND_SEPARATOR = new RegExp(`${KEYWORD}["']?\\s*[:=]\\s*`, 'giu');
 const KEY_VALUE = /(?!\[redacted\]|Bearer\b|Basic\b)(?:"[^"\n]*"|'[^'\n]*'|[^\s"',;&)}\]]+)/iuy;
 
 /**
- * Letters and digits, and word characters, as the `iu` regular expressions above decide them: `[A-Za-z0-9]` is ASCII only, but `\w`
- * and `\b` also count U+017F (long s) and U+212A (Kelvin sign) when the flags are `iu`, which is what makes `x_ſecret` a key and
- * `ſtoken` not one. Compared by code so a walk over a megabyte is not a megabyte of regular-expression calls; the equivalence
- * test holds these two to the old rules.
+ * Letters and digits, and word characters, as the `iu` regular expressions above decide them: under `iu` even `[A-Za-z0-9]` also
+ * matches U+017F (long s) and U+212A (Kelvin sign), the case-fold partners of `s` and `k`, and so do `\w` and `\b`. That is what
+ * makes `x_ſecret` and `ſ_token` keys and `ſtoken` not one. Compared by code so a walk over a megabyte is not a megabyte of
+ * regular-expression calls; the equivalence test holds these two to the old rules.
  */
 const isLetterOrDigit = (code: number): boolean =>
-  (code >= 97 && code <= 122) || (code >= 65 && code <= 90) || (code >= 48 && code <= 57);
-const isWordCharacter = (code: number): boolean =>
-  isLetterOrDigit(code) || code === 95 || code === 0x17f || code === 0x212a;
+  (code >= 97 && code <= 122) ||
+  (code >= 65 && code <= 90) ||
+  (code >= 48 && code <= 57) ||
+  code === 0x17f ||
+  code === 0x212a;
+const isWordCharacter = (code: number): boolean => isLetterOrDigit(code) || code === 95;
 
 /**
  * Whether a keyword at `at` begins a key: at a word boundary, or after a run of `letters-and-digits` + `_` / `-` pieces that

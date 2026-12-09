@@ -66,6 +66,13 @@ const PEM = (kind: string): string => `-----BEGIN ${kind}PRIVATE KEY-----\nMIIEo
 
 /** The fixtures: every shape a rule names, and the near misses that must stay as they are. */
 const FIXTURES: readonly string[] = [
+  // Under `iu`, `ſ` (U+017F) and `K` (U+212A) are letters of a key prefix: the old rules masked all of these.
+  'ſ_token=hunter2',
+  '\u212a_token=hunter2',
+  'aſ_token=hunter2',
+  'DB\u212a_PASSWORD=hunter2',
+  'x ſ_secret: hunter2',
+  'a_ſ_token=x',
   `before ${part('fys', '_', 'abcdEFGH12345678abcd')} after`,
   part('fyc', '_at_', 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefg'),
   part('sk', '-ant-', 'api03-AbCdEfGhIjKlMnOp'),

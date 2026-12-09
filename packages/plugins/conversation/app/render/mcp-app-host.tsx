@@ -8,11 +8,12 @@
  *    the bytes the daemon returned do not hash to the reference, or they are larger than the cap, or the frame fails.
  *  - THE PARENT DRAWS THE SHEETS. A tool call or a link is asked in `McpAppSheetLayer`, a fixed overlay on the document
  *    body (the app's height cannot move it), from the bridge's parsed facts. The app never supplies markup for them.
- *  - GRANTS ARE SCOPED TO A RUN AND A SERVER: `runId` + `app.serverDigest` (see `McpAppGrants`). The mounter (J2)
- *    clears them on the ferret's stopped event; `ferretActive` going false is a second, best-effort clear.
+ *  - GRANTS ARE SCOPED TO A RUN AND A SERVER: `runId` + `app.serverDigest` (see `McpAppGrants`). The mounter (`mcp-app-mount.tsx`)
+ *    clears them on the ferret's stopped event (`mcp-app-runs.ts`, from the chat page's own store); `ferretActive` going
+ *    false is a second, best-effort clear.
  *
- * MOUNTING IS NOT HERE. The tool row, the composer's draft box and the Settings › MCP "Show interactive apps" switch
- * belong to their own surfaces; this exports the component, the ports and the `enabled` prop they will pass.
+ * MOUNTING IS `mcp-app-mount.tsx`'s: the tool row, the composer's draft box (`composer/mcp-app-draft.ts`) and the Settings › MCP
+ * "Show MCP apps in chat" switch pass this component its ports and `enabled`.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -25,7 +26,7 @@ import {
 import { McpAppSheetLayer, type McpAppSheet } from './mcp-app-consent.tsx';
 import { McpAppFrame, type McpAppFailure } from './mcp-app-frame.tsx';
 import type { McpAppPorts } from './mcp-app-ports.ts';
-import { escapeUnsafe, MCP_APP_LIMITS, type McpAppRef, networkDomainsWanted } from './mcp-app-wire.ts';
+import { escapeUnsafe, MCP_APP_LIMITS, type AppRef, networkDomainsWanted } from './mcp-app-wire.ts';
 import './mcp-app.css';
 
 export interface McpAppHostProps {
@@ -35,7 +36,7 @@ export interface McpAppHostProps {
    * are scoped to it. Absent = nothing is remembered, every call asks.
    */
   readonly runId?: string;
-  readonly app: McpAppRef;
+  readonly app: AppRef;
   /** What a draft is labelled with; the server's name when the transcript has nothing better. */
   readonly appName?: string;
   /** The tool call's final arguments — sent to the app once, before the result. */
@@ -66,7 +67,7 @@ const hex = (bytes: ArrayBuffer): string =>
   [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 
 /** The one place the parent proves the bytes are the ones the transcript named. */
-export async function verifiedHtml(app: McpAppRef, html: string): Promise<string | null> {
+export async function verifiedHtml(app: AppRef, html: string): Promise<string | null> {
   const bytes = new TextEncoder().encode(html);
   if (bytes.byteLength > MCP_APP_LIMITS.htmlBytes) return null;
   const digest = hex(await crypto.subtle.digest('SHA-256', bytes));

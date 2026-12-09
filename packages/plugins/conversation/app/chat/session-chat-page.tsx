@@ -76,6 +76,8 @@ import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
 import { TranscriptUnboundNotice } from './transcript-unbound-notice.tsx';
 import { useChatScrollbarGutter } from './use-chat-scrollbar-gutter.ts';
 import { hideWaiting } from './waiting-fold.ts';
+import { McpAppMountScope } from '../render/mcp-app-mount.tsx';
+import { useMcpAppScope } from './mcp-app-scope.ts';
 
 /**
  * The ask this conversation is drawn under (Agenda's `agenda.conversation` slot): what the owner types here is a reply
@@ -230,6 +232,8 @@ export function SessionChatPage({
   canControl = canControl && session.movedTo === undefined;
   const ferretId = session.config.id;
   const agentName = ferretDisplayName(session);
+  // What an MCP App under a tool row needs from the ferret's own store (its run, its grants, the switch); see `mcp-app-scope.ts`.
+  const mcpApps = useMcpAppScope({ client, daemonId, ferretId, status: session.state.status });
   const account = composerAccountOf(session);
   // This device's Enter-key choices, Vim mode and suggestion families, from the one device-controls store.
   const composerPreferences = useComposerPreferences(daemonId);
@@ -435,25 +439,27 @@ export function SessionChatPage({
       ) : null}
       <div className="fy-chat-log">
         <div className="fy-chat-log__messages" data-chat-messages="" ref={messagesRef}>
-          <Transcript
-            activity={pane.activity}
-            activityFallback={session.state.activity ?? null}
-            live={liveSample}
-            turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
-            agentName={agentName}
-            busy={busy}
-            daemonId={daemonId}
-            entries={shownEntries}
-            {...(onRetry === undefined ? {} : { onRetry })}
-            {...(onCancel === undefined ? {} : { onCancel })}
-            {...(onSubmit === undefined ? {} : { onSubmit })}
-            {...(onDismiss === undefined ? {} : { onDismiss })}
-            {...(onExpand === undefined ? {} : { onExpand })}
-            pinSignal={pinSignal}
-            {...(readingPosition === undefined ? {} : { readingPosition })}
-            {...(history === undefined ? {} : { history })}
-            sessionId={ferretId}
-          />
+          <McpAppMountScope.Provider value={mcpApps}>
+            <Transcript
+              activity={pane.activity}
+              activityFallback={session.state.activity ?? null}
+              live={liveSample}
+              turnStartedAt={working ? (session.state.turnStateAt ?? null) : null}
+              agentName={agentName}
+              busy={busy}
+              daemonId={daemonId}
+              entries={shownEntries}
+              {...(onRetry === undefined ? {} : { onRetry })}
+              {...(onCancel === undefined ? {} : { onCancel })}
+              {...(onSubmit === undefined ? {} : { onSubmit })}
+              {...(onDismiss === undefined ? {} : { onDismiss })}
+              {...(onExpand === undefined ? {} : { onExpand })}
+              pinSignal={pinSignal}
+              {...(readingPosition === undefined ? {} : { readingPosition })}
+              {...(history === undefined ? {} : { history })}
+              sessionId={ferretId}
+            />
+          </McpAppMountScope.Provider>
         </div>
       </div>
       <div className="fy-chat-input" data-safe-bottom="" data-session-input="">

@@ -117,7 +117,8 @@ export class FileProofs {
   /** Saves a changed memo (writes are in order; one that fails costs only a hash at the next load). */
   private async save(memo: VerifiedMemo): Promise<void> {
     if (!memo.dirty) {
-      await this.saving;
+      // A write that failed is nobody's failure here: this call changed nothing, and a failed save costs only a hash at the next load.
+      await this.saving.catch(() => undefined);
       return;
     }
     const document = memo.snapshot();

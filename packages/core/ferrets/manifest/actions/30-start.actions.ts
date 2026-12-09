@@ -7,6 +7,8 @@ export default fragment({
   routes: [
     // R-0332
     route('POST /v1/ferrets', {
+      naturallyIdempotent:
+        'the handler requires x-fy-request-id and the start gate answers a repeat with the ferret it already started',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_START,
