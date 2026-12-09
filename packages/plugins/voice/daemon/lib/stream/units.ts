@@ -12,6 +12,7 @@ import {
   encodeReplyDownlinkUnit,
   snapshotBytes,
 } from '../../../contract/index.ts';
+import type { KeptEntry, KeptOffer } from './kept.ts';
 
 /**
  * The unit framing of a stream, moved out of the dispatcher unchanged (V-0): what rate an uplink may arrive at, which nonce a
@@ -151,6 +152,8 @@ function withWords(base: StreamSnapshot, words: PendingWords | undefined): Strea
 export interface UnitParts {
   readonly base: StreamSnapshot;
   readonly words: PendingWords | undefined;
+  /** This device's kept words (V-5): the next piece rides in a unit that carries no words piece. */
+  readonly kept?: { readonly offer: KeptOffer; readonly entry: KeptEntry | undefined } | undefined;
   /** `undefined`: the stream did not ask for the reply voice, so its unit has no audio slot. */
   readonly reply:
     | {
@@ -160,18 +163,31 @@ export interface UnitParts {
     | undefined;
 }
 
+/** The next piece of the kept words that fits `snapshot`'s slot, when the unit carries no piece of the words. */
+function withKept(snapshot: StreamSnapshot, kept: UnitParts['kept']): StreamSnapshot {
+  if (kept === undefined || snapshot.words !== undefined) return snapshot;
+  const fragment = kept.offer.next(
+    kept.entry,
+    each => snapshotBytes({ ...snapshot, kept: each }) <= DOWNLINK_JSON_MAX_BYTES,
+  );
+  return fragment === undefined ? snapshot : { ...snapshot, kept: fragment };
+}
+
 /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits. */
 export function packUnit(parts: UnitParts): Uint8Array {
-  if (parts.reply === undefined) return encodeDownlinkUnit(withWords(parts.base, parts.words));
+  if (parts.reply === undefined) return encodeDownlinkUnit(withKept(withWords(parts.base, parts.words), parts.kept));
   const { state, sound } = parts.reply;
   // A stream that asked for the voice always sends the larger unit, with its audio slot filled or zero.
-  const snapshot = withWords(
-    {
-      ...parts.base,
-      ...(state === undefined ? {} : { reply: state }),
-      ...(sound === undefined ? {} : { audio: sound.audio }),
-    },
-    parts.words,
+  const snapshot = withKept(
+    withWords(
+      {
+        ...parts.base,
+        ...(state === undefined ? {} : { reply: state }),
+        ...(sound === undefined ? {} : { audio: sound.audio }),
+      },
+      parts.words,
+    ),
+    parts.kept,
   );
   return encodeReplyDownlinkUnit(snapshot, sound?.pcm ?? new Int16Array(0));
 }

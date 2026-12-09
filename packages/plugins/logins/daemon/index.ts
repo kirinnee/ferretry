@@ -45,7 +45,7 @@ import { CodexPassiveReading } from './lib/credentials/passive-codex.ts';
 import { HarnessLoginService } from './lib/harness-login/service.ts';
 import { loginKinds } from './lib/kinds.ts';
 import { registerHealth } from './lib/health/index.ts';
-import { registerNotices } from './lib/notices/index.ts';
+import { loginNoticeReader, registerNotices } from './lib/notices/index.ts';
 import { tokenLoginRoutes } from './lib/token-login/index.ts';
 import { environmentTemplates } from './lib/profile-templates.ts';
 import { ModelCatalogService } from './lib/models/service.ts';
@@ -533,7 +533,14 @@ export function buildLoginsDaemon() {
 
       // Registration seams: each is a module the later logins PRs fill; today they register nothing.
       registerHealth(context);
-      registerNotices(context);
+      registerNotices(
+        context,
+        loginNoticeReader({
+          list: () => credentials.list(),
+          tokenIssuedAt: id => files().get(id)?.tokenIssuedAt,
+          ferrets: () => uses.ferrets.current(),
+        }),
+      );
 
       return {
         routes: {

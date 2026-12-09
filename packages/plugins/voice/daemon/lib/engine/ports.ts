@@ -2,16 +2,24 @@ import type { EngineFile } from './catalog.ts';
 import type { ReplyCall, ReplyReply } from '../reply/protocol.ts';
 import type { SpeechCall, SpeechReply } from './protocol.ts';
 
-/** The downloaded files; a present file is one whose hash was checked before it was written. */
+/**
+ * The downloaded files; a present file is one whose hash was checked before it was written. No file is ever read whole into
+ * the daemon: hashing and writing happen in the voice host's bulk lane, 64 KiB at a time.
+ */
 export interface EngineFilesPort {
   size(file: Pick<EngineFile, 'role'>): Promise<number | undefined>;
-  read(file: Pick<EngineFile, 'role'>): Promise<Uint8Array | undefined>;
   /**
-   * The file's identity on disk (device, inode, size, change times), or `undefined` when it is not there or the port cannot
-   * say. It moves whenever the file is written, replaced or touched, which is what lets a file proved pinned be trusted
-   * again without hashing it again.
+   * The files of `wanted` that are NOT the pinned ones, read back from disk now (a missing file is bad). The folder is one other
+   * programs of this user can write and what is hashed here is what is loaded next, so this is asked before EVERY load. A file
+   * this machine already proved, whose identity (device, inode, size, change times) has not moved, is not hashed again.
    */
-  identity?(file: Pick<EngineFile, 'role'>): Promise<string | undefined>;
+  verify(wanted: readonly EngineFile[]): Promise<EngineFile[]>;
+  /**
+   * Saves a download as it arrives. The file is moved onto its name only when it is exactly the pin (size and SHA-256); otherwise
+   * nothing is kept and this rejects with `hash_mismatch` (or `write_failed` when it could not be saved).
+   */
+  put(file: EngineFile, chunks: AsyncIterable<Uint8Array>): Promise<void>;
+  /** Saves bytes already in memory (the one library taken out of Google's wheel). */
   write(file: Pick<EngineFile, 'role'>, bytes: Uint8Array): Promise<void>;
   remove(file: Pick<EngineFile, 'role'>): Promise<void>;
   /**

@@ -1,13 +1,13 @@
 // Realworld: downloads the real Kokoro files (165 MB, public, SHA-256 checked) and speaks through the real worker.
 import type { ReplyThread } from '../../daemon/lib/engine/ports.ts';
 import { turnsOver } from '../support/daemon/turns.ts';
-import { nativeHost } from './disk-files.ts';
+import { nativeHost, putOnDisk, verifyOnDisk } from './disk-files.ts';
+import type { EngineFile } from '../../daemon/lib/engine/catalog.ts';
 import { describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { availableParallelism, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
-import { bunWorkers } from '../../../../core/kernel/host/adapters/process.ts';
 import {
   REPLY_AUDIO_SAMPLES,
   type StreamSnapshot,
@@ -16,7 +16,6 @@ import {
   encodeSpeakFrame,
   encodeUplinkUnit,
 } from '../../contract/index.ts';
-import { startReplyThread } from '../../daemon/adapters/worker-speech-thread.ts';
 import { nativeTargetFor, type NativeParts } from '../../daemon/lib/native/catalog.ts';
 import { REPLY_FILES, replyNativeThreads } from '../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../daemon/lib/reply/engine.ts';
@@ -57,11 +56,11 @@ class DiskFiles implements EnginePathsPort {
       () => undefined,
     );
   }
-  async read(file: { role: string }) {
-    return await readFile(this.pathOf(file)).then(
-      buffer => new Uint8Array(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)),
-      () => undefined,
-    );
+  async verify(wanted: readonly EngineFile[]) {
+    return await verifyOnDisk(this.dir, wanted);
+  }
+  async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>) {
+    await putOnDisk(this.dir, file, chunks);
   }
   async write(file: { role: string }, bytes: Uint8Array) {
     await mkdir(this.dir, { recursive: true });
@@ -106,10 +105,7 @@ describe.skipIf(!ASKED)('the reply voice, with the real model', () => {
         clock: { after: () => () => undefined },
         machine: () => 'this box',
         start: kind =>
-          kind === 'native'
-            ? (nativeHost('reply') as ReplyThread)
-            : startReplyThread(bunWorkers(), { after: () => () => undefined }),
-        availableMemory: () => undefined,
+          kind === 'native' ? (nativeHost('reply') as ReplyThread) : (nativeHost('reply') as ReplyThread),
         log: { info: log, warn: log },
         catalog,
       });
