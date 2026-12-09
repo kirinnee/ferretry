@@ -1,6 +1,6 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import type { TurnOutcome } from '../../../contract/index.ts';
+import type { KeptWords, TurnOutcome } from '../../../contract/index.ts';
 import type { Said } from './said.ts';
 
 /**
@@ -24,6 +24,10 @@ interface DeliverParts {
   readonly mayChat: () => boolean;
   /** Writes the audit record a typed send leaves, once per message handed over. */
   readonly recordSent: (ferretId: string) => void;
+  /** Keeps the words of a turn the phone went silent on, for this device and ferret (V-5); `false` when they are over the cap. */
+  readonly kept?: {
+    readonly keep: (ferretId: string, kept: Pick<KeptWords, 'streamId' | 'turn' | 'words'>) => boolean;
+  };
   readonly clock: Pick<Clock, 'after'>;
   readonly streamId: string;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
@@ -74,6 +78,19 @@ export class Deliverer {
     parts.recordSent(ferretId);
     parts.log.info('voice.stream.sent', { stream: parts.streamId, turn });
     host.settle({ turn, outcome: 'sent', sendId });
+  }
+
+  /**
+   * The phone stopped answering at send time, so the turn was cancelled: its words are KEPT (10 minutes, this device, this
+   * ferret) and offered back with Send / Drop; NEVER sent from here. A turn over the 4 KiB cap is not kept (half a message
+   * offered for Send would be worse than a lost one) and the phone's "not sent" sentence says so as before.
+   */
+  keep(text: string, turn: number): void {
+    const { host } = this;
+    const ferretId = host.ferretId();
+    if (host.ended() || ferretId === undefined || host.parts.kept === undefined) return;
+    const kept = host.parts.kept.keep(ferretId, { streamId: host.parts.streamId, turn, words: text });
+    host.parts.log.info('voice.stream.kept', { stream: host.parts.streamId, turn, kept });
   }
 
   /**

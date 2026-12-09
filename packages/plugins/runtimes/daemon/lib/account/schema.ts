@@ -30,6 +30,7 @@ import {
   COMPONENT_KINDS as CONFIG_COMPONENT_KINDS,
   CompactAtSchema,
 } from '../../../contract/index.ts';
+import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { SECRET_REFERENCE_SOURCE } from '@ferretry/core-vault/contract';
 import { z } from 'zod';
 import { ITEM_NAME_PATTERN } from '../../../contract/config.ts';
@@ -826,6 +827,8 @@ const RuntimeSchema = z.preprocess(
      * own trigger (docs/compact-at.md). A ferret's own `compactAt` overrides it. Left out is `auto`.
      */
     compactAt: CompactAtSchema.optional(),
+    /** How this runtime's ferrets are talked to (CORE-43 reads it). Left out is `default`. */
+    channel: z.enum(RUNTIME_CHANNELS).optional(),
     /** Set when the owner typed this runtime's name (not one an import or the app made); it is then shown as typed. */
     namedByOwner: z.literal(true).optional(),
     /** The source's origin key for this runtime, set by Clone: how a repeat copy finds it again. */

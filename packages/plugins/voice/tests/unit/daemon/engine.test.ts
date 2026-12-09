@@ -2,10 +2,11 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { VoiceEngineError } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
-import { IDLE_UNLOAD, LOAD_HEADROOM_BYTES, SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
+import { IDLE_UNLOAD, SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import type { EnginePathsPort, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
+import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 const BODY = new TextEncoder().encode('speech file');
 const CATALOG: readonly EngineFile[] = LOAD_ROLES.map(role => ({
@@ -40,6 +41,12 @@ class Files implements EnginePathsPort {
   }
   async write(file: { role: string }, bytes: Uint8Array) {
     this.held.set(file.role, bytes);
+  }
+  async verify(wanted: readonly EngineFile[]) {
+    return verifyHeld(this.held, wanted);
+  }
+  async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>) {
+    await putHeld(this.held, file, chunks);
   }
   async remove(file: { role: string }) {
     this.held.delete(file.role);
@@ -85,14 +92,7 @@ class FakeThread implements SpeechThread {
 }
 
 function build(
-  options: {
-    fetchStatus?: number;
-    memory?: number | undefined;
-    tamper?: boolean;
-    freeDisk?: number;
-    failDecode?: boolean;
-    failLoad?: boolean;
-  } = {},
+  options: { fetchStatus?: number; tamper?: boolean; freeDisk?: number; failDecode?: boolean; failLoad?: boolean } = {},
 ) {
   const files = new Files();
   files.free = options.freeDisk;
@@ -124,7 +124,6 @@ function build(
       threads.push(thread);
       return thread;
     },
-    availableMemory: () => ('memory' in options ? options.memory : TOTAL + LOAD_HEADROOM_BYTES + 1),
     log: { info: message => void logged.push(message), warn: message => void logged.push(message) },
     catalog: CATALOG,
   });
@@ -269,13 +268,6 @@ describe('the speech engine: use', () => {
     expect((await engine.view()).loaded).toBe(false);
     await engine.transcribe(new Float32Array(16_000));
     expect(threads).toHaveLength(3);
-  });
-
-  test('refuses to load without the memory for it, and says so', async () => {
-    const built = build({ memory: 1_000 });
-    for (const file of CATALOG) built.files.held.set(file.role, BODY);
-    await expect(built.engine.transcribe(new Float32Array(16_000))).rejects.toMatchObject({ code: 'no_memory' });
-    expect(built.threads).toHaveLength(0);
   });
 
   test('before install it is not_ready, and starts no thread', async () => {

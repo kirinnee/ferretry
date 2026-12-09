@@ -41,6 +41,8 @@ export const CHATGPT_ACCOUNTS = defineState({
   name: 'accounts',
   path: 'accounts.json',
   store: 'json',
+  // One small record per signed-in login (names, ids, times, no token); a write over the cap is refused with a sentence.
+  maxBytes: 1024 * 1024,
   format: 1,
   schema: AccountsFileSchema,
 });

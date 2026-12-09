@@ -1,13 +1,12 @@
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SelftestEnvironment, SelftestProbe } from '@ferretry/kernel/manifest';
-import { ENGINE_DIR } from '../lib/engine/catalog.ts';
+import { ENGINE_DIR, type EngineFile } from '../lib/engine/catalog.ts';
 import { NATIVE_ADDON_ROLE, type NativeTarget, nativeTargetFor, NATIVE_VERSION } from '../lib/native/catalog.ts';
 import { reasonOf } from '../lib/native/install.ts';
-import { unverified } from '../lib/native/verify.ts';
 import { REPLY_DIR } from '../lib/reply/catalog.ts';
-import { startChildThread } from './child-speech-thread.ts';
-import { nativeHostCommand } from './worker-speech-thread.ts';
+import { VoiceHost, voiceHostCommand } from './voice-host-client.ts';
+import { hashFile } from '../worker/bulk-ops.ts';
 import type { SpeechCall, SpeechReply } from '../lib/engine/protocol.ts';
 
 /**
@@ -51,10 +50,20 @@ export function voiceNativeSelftest(
           target.files.map(async file => (await stat(at(file.role)).catch(() => undefined))?.size === file.bytes),
         );
         if (!present.every(Boolean)) continue;
-        const bad = await unverified(
-          { read: async file => await readFile(at(file.role)).catch(() => undefined) },
-          target.files,
-        );
+        // Hashed here a piece at a time (this is the check's own process, not the daemon's): the same read the host's bulk lane does.
+        const bad: EngineFile[] = [];
+        for (const file of target.files)
+          if (
+            !(
+              await hashFile({
+                dir: join(stateDir, 'models'),
+                name: `${dir}/${file.role}`,
+                bytes: file.bytes,
+                sha256: file.sha256,
+              })
+            ).matches
+          )
+            bad.push(file);
         if (bad.length > 0)
           return `! the saved native speech engine in ${dir} is not the pinned ${NATIVE_VERSION} (${bad.map(file => file.role).join(', ')}): it is not loaded; voice mode runs on WebAssembly until Install is run again`;
         try {
@@ -76,17 +85,14 @@ export function voiceNativeSelftest(
  */
 async function loadInChild(path: string, environment: SelftestEnvironment): Promise<string> {
   if (environment.spawn === undefined) throw new Error('this check cannot start a child process');
-  const host = startChildThread<SpeechCall, SpeechReply & { readonly ok: true }>({
-    spawn: environment.spawn,
-    clock: environment.clock,
-    command: nativeHostCommand('speech'),
-    words: 'native speech engine',
-  });
+  const host = new VoiceHost({ spawn: environment.spawn, clock: environment.clock, command: voiceHostCommand() });
+  const thread = host.channel<SpeechCall, SpeechReply & { readonly ok: true }>('speech', 'native speech engine');
   try {
-    const reply = await host.call({ kind: 'probe', addon: path });
+    const reply = await thread.call({ kind: 'probe', addon: path });
     if (reply.kind !== 'probe') throw new Error('it answered something else');
     return reply.version;
   } finally {
+    await thread.terminate();
     await host.terminate();
   }
 }

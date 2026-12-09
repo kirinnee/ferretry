@@ -342,6 +342,50 @@ describe('memoryHeldStore', () => {
   });
 });
 
+describe('memoryHeldStore byte cap', () => {
+  it('evicts the least recently used rows until the held bodies are under 4 MiB', async () => {
+    const store = memoryHeldStore();
+    const megabyte = 'x'.repeat(1024 * 1024 - 2); // JSON quotes make it exactly 1 MiB
+    for (const key of ['a', 'b', 'c', 'd']) await store.put(key, { etag: '"1"', body: megabyte });
+    expect(await store.get('a')).toBeDefined(); // four MiB exactly is under the cap; a is now the newest
+    await store.put('e', { etag: '"1"', body: megabyte }); // five MiB: evict the oldest, b
+    expect(await store.get('b')).toBeUndefined();
+    expect(await store.get('a')).toBeDefined();
+    expect(await store.get('e')).toBeDefined();
+  });
+
+  it('refuses a body over the cap before evicting anything: the other held rows survive', async () => {
+    const store = memoryHeldStore();
+    const megabyte = 'x'.repeat(1024 * 1024 - 2);
+    for (const key of ['a', 'b', 'c']) await store.put(key, { etag: '"1"', body: megabyte });
+    await store.put('big', { etag: '"1"', body: 'x'.repeat(5 * 1024 * 1024) });
+    expect(await store.get('a')).toBeDefined();
+    expect(await store.get('b')).toBeDefined();
+    expect(await store.get('c')).toBeDefined();
+    expect(await store.get('big')).toBeUndefined();
+  });
+
+  it('a put of the same body object does not measure it again (the 304 path)', async () => {
+    const store = memoryHeldStore();
+    const body = { rows: ['x'.repeat(1024)] };
+    await store.put('a', { etag: '"1"', body });
+    const original = JSON.stringify;
+    let measured = 0;
+    JSON.stringify = ((...args: Parameters<typeof JSON.stringify>) => {
+      measured += 1;
+      return original(...args);
+    }) as typeof JSON.stringify;
+    try {
+      const held = await store.get('a');
+      await store.put('a', { etag: '"1"', body: held?.body });
+    } finally {
+      JSON.stringify = original;
+    }
+    expect(measured).toBe(0);
+    expect(await store.get('a')).toMatchObject({ etag: '"1"', body });
+  });
+});
+
 describe('a grant refusal drops what the device holds', () => {
   const refusal = (code: string, status = 403): Error => Object.assign(new Error(code), { status, code });
   /** A client that held one body, then answers every later read with `failure`. */
