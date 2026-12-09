@@ -40,6 +40,11 @@ export class GitHubLatestRelease implements LatestReleaseSource {
       return { kind: 'failed', reason: 'could not reach GitHub' };
     }
     if (!response.ok) return { kind: 'failed', reason: `GitHub answered ${String(response.status)}` };
+    const declared = Number(response.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > MAX_ANSWER_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
+      return { kind: 'failed', reason: 'GitHub answer too large' };
+    }
     let body: string | undefined;
     try {
       body = await readCappedText(response, MAX_ANSWER_BYTES);

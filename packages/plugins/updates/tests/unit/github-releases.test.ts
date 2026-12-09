@@ -52,16 +52,44 @@ describe('the GitHub latest-release read', () => {
     should((await source(draft.port).latest()).kind).equal('failed');
   });
 
-  it('refuses an answer over 64 KiB without parsing it', async () => {
-    const huge = new Response(new Blob([new Uint8Array(10 * 1024 * 1024).fill(0x20)]), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
+  it('refuses an answer over 64 KiB without parsing it, and stops reading after the cap', async () => {
+    let pulls = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(64 * 1024).fill(0x20);
+    const endless = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulls += 1;
+        if (pulls > 160) return c.close();
+        c.enqueue(chunk.slice());
+      },
+      cancel() {
+        cancelled = true;
+      },
     });
-    const { port } = answering(() => huge);
-    should(await source(port).latest()).deepEqual({
-      kind: 'failed',
-      reason: 'GitHub answer too large',
+    const { port } = answering(() => new Response(endless, { status: 200 }));
+    should(await source(port).latest()).deepEqual({ kind: 'failed', reason: 'GitHub answer too large' });
+    should(cancelled).equal(true);
+    should(pulls).be.belowOrEqual(3);
+  });
+
+  it('refuses a declared content-length over 64 KiB before reading the body', async () => {
+    let pulls = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulls += 1;
+        c.enqueue(new Uint8Array(64 * 1024));
+      },
+      cancel() {
+        cancelled = true;
+      },
     });
+    const { port } = answering(
+      () => new Response(body, { status: 200, headers: { 'content-length': String(10 * 1024 * 1024) } }),
+    );
+    should(await source(port).latest()).deepEqual({ kind: 'failed', reason: 'GitHub answer too large' });
+    should(cancelled).equal(true);
+    should(pulls).be.belowOrEqual(1);
   });
 
   it('turns a body that breaks mid-read into a failure, never a throw', async () => {
