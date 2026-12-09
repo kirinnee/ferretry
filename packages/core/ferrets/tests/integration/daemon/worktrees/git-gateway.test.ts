@@ -426,6 +426,22 @@ describe('GitWorktreeGateway checkout safety', () => {
     should(await error(gateway().assertCheckoutFiltersSafe(repository.root))).be.undefined();
   });
 
+  it('should refuse a filter listing it could not read in full rather than judge the part it has', async () => {
+    // Arrange
+    const repository = await tempRepository('gw-filters-truncated');
+    const runner = new ScriptedGitRunner(invocation =>
+      invocation.args[0] === 'config' ? execution({ stdout: encode('core.bare\0'), stdoutTruncated: true }) : undefined,
+    );
+
+    // Act
+    const actual = await error(gateway(runner).assertCheckoutFiltersSafe(repository.root));
+
+    // Assert
+    should(actual).be.instanceof(WorktreeError);
+    should((actual as WorktreeError).code).equal('verification_failed');
+    should((actual as WorktreeError).message).containEql('could not be fully read');
+  });
+
   it('should raise a config failure that is not a plain "no match"', async () => {
     // Arrange
     const repository = await tempRepository('gw-filters-error');
