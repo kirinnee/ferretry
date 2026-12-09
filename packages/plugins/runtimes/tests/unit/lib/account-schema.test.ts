@@ -1022,6 +1022,20 @@ describe('RuntimeSchema.harness (docs/provider-presets.md § One login, both CLI
   });
 });
 
+describe('RuntimeSchema.channel (CORE-0: how the runtime’s ferrets are talked to)', () => {
+  const withChannel = (channel: unknown) =>
+    documentWith({ runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default', channel } } });
+
+  it('should accept a runtime naming a channel the contract lists', () => {
+    should(messagesOf(withChannel('typed'))).deepEqual([]);
+    should(parseAccountModel(withChannel('protocol')).runtimes['claude-default']?.channel).equal('protocol');
+  });
+
+  it('should refuse a channel the contract does not list', () => {
+    should(messagesOf(withChannel('pane')).length).equal(1);
+  });
+});
+
 describe('agendaNudgeEnabled', () => {
   it('should follow the older attentionNudge when agendaNudge is not written', () => {
     should(agendaNudgeEnabled(MachineSchema.parse({}))).be.true();

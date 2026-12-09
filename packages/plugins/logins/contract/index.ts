@@ -52,6 +52,7 @@ import {
 export * from './wire.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';
 export * from './model-list.ts';
+export * from './notices-state.ts';
 export * from './slots.ts';
 export * from './env-import.ts';
 export { hasTokenShape, nameLooksLikeKey, storedEnvironmentIssue } from './secret-shape.ts';

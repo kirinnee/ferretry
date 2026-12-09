@@ -27,8 +27,9 @@ describe('the files Logins stores', () => {
       'credentials',
       'models',
       'model-lists',
-      'passive-assignments',
       'health',
+      'notices',
+      'passive-assignments',
     ]);
   });
 });

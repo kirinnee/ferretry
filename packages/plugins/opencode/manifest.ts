@@ -23,7 +23,8 @@ export default definePlugin({
   // `downloads` holds the one pinned release this plugin installs; `tar` unpacks the verified bytes (size and SHA-256 matched) from stdin.
   permissions: {
     roots: ['agent-homes', 'downloads'],
-    spawn: ['opencode', 'env', 'which', 'printenv', 'tar', 'uname'],
+    spawn: ['opencode', 'env', 'printenv', 'tar', 'uname'],
+    which: true,
     secrets: [],
     network: [OPENCODE_RELEASE_HOST],
   },

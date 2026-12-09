@@ -250,7 +250,7 @@ homebrew-cask)
     $v4[0].skip_upload == "{{ ne .Major 4 }}" and
     .homebrew_casks[0].conflicts == [{cask: ($product + "@4")}] and
     $v4[0].conflicts == [{cask: $product}] and
-    ($v4[0] | del(.name, .skip_upload, .conflicts)) == (.homebrew_casks[0] | del(.name, .conflicts))' >/dev/null
+    ($v4[0] | del(.name, .skip_upload, .conflicts)) == (.homebrew_casks[0] | del(.name, .conflicts, .skip_upload))' >/dev/null
   # GoReleaser writes conflicts_with as a one-line string or a multi-line array; accept both.
   rg -Uq "^  conflicts_with cask: (\\[\\s*)?\"${product}@4\",?(\\s*\\])?$" "Casks/${product}.rb"
   # Before the release this file does not exist yet. Once GoReleaser commits it, every normal

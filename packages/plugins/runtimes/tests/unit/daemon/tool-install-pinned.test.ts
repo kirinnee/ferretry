@@ -33,6 +33,8 @@ interface World {
   readonly pinned?: { readonly installed: boolean; readonly reason?: string } | 'none';
   /** Whether the managers' own run puts the tool on the machine. */
   readonly managerInstalls?: boolean;
+  /** The command the plugin says a person can run by hand for its exact pinned version. */
+  readonly manual?: string;
 }
 
 function world(options: World = {}) {
@@ -48,6 +50,7 @@ function world(options: World = {}) {
       : {
           installer: {
             command: PINNED_SENTENCE,
+            ...(options.manual === undefined ? {} : { manualCommand: options.manual }),
             run: async () => {
               pinnedRuns.push(1);
               if (pinned.installed) found = true;
@@ -162,6 +165,27 @@ describe('installing from the pinned copy', () => {
     if (outcome.outcome !== 'failed') throw new Error(`expected a failure, got ${JSON.stringify(outcome)}`);
     should(outcome.reason).match(/did not match its SHA-256/u);
     should(`${outcome.reason} ${outcome.manualCommand}`).not.match(/sudo/u);
+  });
+
+  it('hands over the plugin’s own runnable command when the pinned install fails with no package manager', async () => {
+    const manual = 'npm install -g @anthropic-ai/claude-code@9.9.9';
+    const { install } = world({ pinned: { installed: false, reason: 'the registry could not be reached' }, manual });
+    const outcome = one(await install());
+    if (outcome.outcome !== 'failed') throw new Error(`expected a failure, got ${JSON.stringify(outcome)}`);
+    should(outcome.manualCommand).equal(manual);
+  });
+
+  it('uses it after a manager that could not write too, and never says sudo', async () => {
+    const manual = 'npm install -g @anthropic-ai/claude-code@9.9.9';
+    const { install } = world({
+      onPath: { npm: '/usr/bin/npm' },
+      result: EACCES,
+      pinned: { installed: false, reason: 'the registry could not be reached' },
+      manual,
+    });
+    const outcome = one(await install());
+    if (outcome.outcome !== 'failed') throw new Error(`expected a failure, got ${JSON.stringify(outcome)}`);
+    should(outcome.manualCommand).equal(manual);
   });
 
   it('keeps the sudo hand-over when the harness has no pinned copy', async () => {

@@ -19,6 +19,7 @@ import {
   LOGINS_MODELS,
   LOGINS_MODEL_LISTS,
   LOGINS_HEALTH,
+  LOGINS_NOTICES,
   LOGINS_PASSIVE_ASSIGNMENTS,
   LOGINS_READ_MODELS,
   LOGINS_WORDS,
@@ -365,7 +366,14 @@ export default definePlugin({
     private: ['credentials'],
   },
   data: {
-    state: [LOGINS_CREDENTIALS, LOGINS_MODELS, LOGINS_MODEL_LISTS, LOGINS_PASSIVE_ASSIGNMENTS, LOGINS_HEALTH],
+    state: [
+      LOGINS_CREDENTIALS,
+      LOGINS_MODELS,
+      LOGINS_MODEL_LISTS,
+      LOGINS_HEALTH,
+      LOGINS_NOTICES,
+      LOGINS_PASSIVE_ASSIGNMENTS,
+    ],
     config: [LOGINS_CONFIG, ENDPOINTS_CONFIG, MODELS_CONFIG],
     readModels: LOGINS_READ_MODELS,
     publishes: [LoginSignedIn, LoginChanged, ModelsChanged],

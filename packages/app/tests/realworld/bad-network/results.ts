@@ -104,6 +104,10 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['phaseFirstRoute', 'N7-a … → the daemon answered its first route that is not the plugin list or health'],
   ['phasePaint', 'N7-a … → the page’s first paint'],
   ['phaseReadable', 'N7-a … → the first readable agenda row (the same stretch as 1a)'],
+  [
+    'openFirstRows',
+    'PR4 Cold open, navigation → the first agenda text on screen, held by the device or live (1a is the first LIVE row)',
+  ],
   ['sessionsAtOpen', 'N7-b Sessions (sockets to the daemon) dialled by the time the agenda is readable'],
   ['sessionsAfterWatch', 'N7-b … dialled after the post-open watch (every stream is a session of its own)'],
   [
@@ -173,6 +177,11 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ['turnLast', '7a A 20-record turn: last record written → shown'],
   ['turnDown', '7b A 20-record turn: bytes daemon → phone, first write until the last record is shown'],
   ['turnUp', '7b A 20-record turn: bytes phone → daemon'],
+  ['reopenCold', '7d A chat opened the first time (the tail read live): page up → the tail drawn'],
+  ['reopenPainted', '7d The same chat opened again on the same phone, nothing changed: page up → the tail drawn'],
+  ['reopenBytes', '7d … bytes daemon → phone from that second open until the link was quiet'],
+  ['reopenChatBytes', '7d … of those, the chat’s own reads (its tail, ledger and queue)'],
+  ['reopenRoutes', '7d … answer bytes by route for that second open (what it asked for)'],
   ['resumeShown', '7c A 30 s blackout mid-turn with 10 records written meanwhile: signal back → all 10 shown'],
   ['resumeBytes', '7c … bytes daemon → phone from the signal back until all 10 are shown'],
   ['resumeMissed', '7c … bytes of the 10 records written in the blackout'],

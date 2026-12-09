@@ -19,6 +19,7 @@ function checkout(mutate: (path: (file: string) => string) => void = () => {}): 
   mkdirSync(join(directory, '.github'), { recursive: true });
   cpSync(join(repository, '.github/workflows'), join(directory, '.github/workflows'), { recursive: true });
   cpSync(join(repository, '.releaserc.yaml'), join(directory, '.releaserc.yaml'));
+  cpSync(join(repository, '.goreleaser.yaml'), join(directory, '.goreleaser.yaml'));
   mutate(file => join(directory, file));
   return directory;
 }
@@ -78,9 +79,90 @@ describe('scripts/validate/release-guards.sh', () => {
   });
 
   test('a CD main-only job that stops proving ancestry is refused', () => {
-    const result = gate(checkout(p => edit(p('.github/workflows/cd.yaml'), 'merge-base --is-ancestor', 'rev-parse')));
+    const result = gate(checkout(p => edit(p('.github/workflows/cd.yaml'), /merge-base --is-ancestor/gu, 'rev-parse')));
     expect(result.status).toBe(1);
     expect(result.err).toContain('ancestor of origin/main');
+  });
+
+  describe('a vX.Y.Z-rc.N pre-release from rebuild/5.0-after reaches no v4 machine', () => {
+    test('main-only that admits any other tag with a "-" is refused', () => {
+      const result = gate(
+        checkout(p => edit(p('.github/workflows/cd.yaml'), String.raw`-rc\.[0-9]+$`, String.raw`-[a-z]+\.[0-9]+$`)),
+      );
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('only as vX.Y.Z-rc.N on origin/rebuild/5.0-after');
+    });
+
+    test('main-only that checks a pre-release against another branch is refused', () => {
+      const result = gate(
+        checkout(p =>
+          edit(p('.github/workflows/cd.yaml'), 'refs/remotes/origin/rebuild/5.0-after', 'refs/remotes/origin/main'),
+        ),
+      );
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('only as vX.Y.Z-rc.N on origin/rebuild/5.0-after');
+    });
+
+    test('a Gemfury (apt/yum) push that no longer skips a pre-release is refused', () => {
+      const result = gate(
+        // The first such `if:` is the fury job's (sign comes after it).
+        checkout(p =>
+          edit(
+            p('.github/workflows/cd.yaml'),
+            /(\n    if: \$\{\{ !cancelled\(\) && needs\.goreleaser\.result == 'success') && !contains\(github\.ref_name, '-'\) \}\}/u,
+            '$1 }}',
+          ),
+        ),
+      );
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('fury (apt/yum) job must skip a pre-release');
+    });
+
+    test('a sign job that runs for a pre-release is refused', () => {
+      const result = gate(
+        checkout(p =>
+          edit(
+            p('.github/workflows/cd.yaml'),
+            /(nothing was cancelled\)\.\n    if: [^\n]*?) && !contains\(github\.ref_name, '-'\)/u,
+            '$1',
+          ),
+        ),
+      );
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('sign job must skip a pre-release');
+    });
+
+    test('a smoke that MACOS_SMOKE=skip could skip for a pre-release is refused', () => {
+      const result = gate(
+        checkout(p =>
+          edit(
+            p('.github/workflows/cd.yaml'),
+            "vars.MACOS_SMOKE != 'skip' || contains(github.ref_name, '-') }}",
+            "vars.MACOS_SMOKE != 'skip' }}",
+          ),
+        ),
+      );
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('a pre-release must always run the darwin smoke');
+    });
+
+    test('a goreleaser job that stops proving the pre-release flag is refused', () => {
+      const result = gate(checkout(p => edit(p('.github/workflows/cd.yaml'), /isPrerelease/gu, 'isDraft')));
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('published as a GitHub pre-release');
+    });
+
+    test('a GoReleaser release that is not prerelease: auto is refused', () => {
+      const result = gate(checkout(p => edit(p('.goreleaser.yaml'), '  prerelease: auto\n', '')));
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('release.prerelease must be auto');
+    });
+
+    test('a ferretry cask that would commit a pre-release to Casks/ is refused', () => {
+      const result = gate(checkout(p => edit(p('.goreleaser.yaml'), '    skip_upload: auto\n', '')));
+      expect(result.status).toBe(1);
+      expect(result.err).toContain('skip_upload: auto');
+    });
   });
 
   test('a Release job that stops repeating the branch is refused', () => {
