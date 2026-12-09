@@ -93,9 +93,12 @@ test('the real config still fails a file in no group (an unpinned packages/app l
     'packages/app/tests/integration/round-safe-x.test.ts',
     'packages/plugins/board/tests/integration/x.test.ts',
   ]);
+  // The pin is whatever the config says today: a re-balance moves plugin folders between shards, and this test is about the pin being kept.
+  const config = JSON.parse(readFileSync(REAL_CONFIG, 'utf8')) as { int: TestGroup[] };
+  const boardPin = config.int.find(group => group.prefixes.includes('packages/plugins/board/'))!.name;
   expect(out.trim().split('\n')).toEqual([
     'packages/app/tests/integration/y-unpinned.test.ts\t',
     'packages/app/tests/integration/round-safe-x.test.ts\tshard-4',
-    'packages/plugins/board/tests/integration/x.test.ts\tshard-3',
+    `packages/plugins/board/tests/integration/x.test.ts\t${boardPin}`,
   ]);
 });
