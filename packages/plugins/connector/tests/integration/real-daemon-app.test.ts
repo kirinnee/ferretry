@@ -18,7 +18,8 @@ import { bootRealDaemon, type RealDaemon } from '../support/daemon.ts';
  * approval cannot be shown here: a plain HTTP caller at 127.0.0.1 is the owner at the machine and ungoverned, so no passkey is
  * asked of it; that half is `app-passkey.test.tsx` (the real tab and the real routes, a governed device).
  */
-const PORT = 7482;
+/** Two ports of its own, picked by process: a fixed 7482 was shared with the other connector files and with every 7480-7499 scanner, and a daemon that could not listen left the connector off (CI). */
+const PORT = 7488 + (process.pid % 2);
 const ORIGIN = `http://127.0.0.1:${String(PORT)}`;
 const CALLBACK = 'http://127.0.0.1:7483/cb';
 const VERIFIER = 'app-e2e-verifier-'.padEnd(43, 'x');

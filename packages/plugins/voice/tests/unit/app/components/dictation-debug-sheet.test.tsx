@@ -124,7 +124,7 @@ const timed: DictationDebugRecord = {
   ...record(cleanedTrace),
   timeline: {
     totalMs: 1_200,
-    speech: { engine: 'parakeet', totalMs: 500 },
+    speech: { engine: 'parakeet-tdt-110m', totalMs: 500 },
     cleanup: { provider: 'groq', via: 'device', outcome: 'cleaned', attempts: 1, totalMs: 600, firstByteMs: 120 },
     insertMs: 4,
   },

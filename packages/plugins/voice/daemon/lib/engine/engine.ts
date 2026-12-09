@@ -23,21 +23,24 @@ import { GoogleTurns, type GoogleThread } from '../google/turns.ts';
 import { OfflineTurn } from './offline-turn.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
-import { isPinned, unverified } from '../native/verify.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
 import { ENGINE_FILES, ENGINE_LABEL, type EngineFile } from './catalog.ts';
 import { ensureRoom, installFiles, missingOf } from './installer.ts';
 import type { EnginePathsPort, HttpPort, SpeechThread } from './ports.ts';
-import { LOAD_ROLES, type LoadRole, NATIVE_LOAD_ROLES, type NativeLoadRole, SPEECH_SAMPLE_RATE } from './protocol.ts';
+import {
+  LOAD_ROLES,
+  type LoadRole,
+  NATIVE_LOAD_ROLES,
+  type NativeLoadRole,
+  type PinnedFile,
+  SPEECH_SAMPLE_RATE,
+} from './protocol.ts';
 
 /** The models leave memory this long after the last use. */
 export const IDLE_UNLOAD = minutes(10);
 
 /** How long the native engine is given to let go of its models before its thread is ended regardless. */
 const RELEASE_WAIT = seconds(8);
-
-/** What loading needs free beyond the files themselves: the graphs' own copies and the worker's working memory. */
-export const LOAD_HEADROOM_BYTES = 1_500_000_000;
 
 export interface EngineParts {
   readonly http: HttpPort;
@@ -47,8 +50,6 @@ export interface EngineParts {
   readonly machine: () => string;
   /** Starts one speech thread: a worker thread for WebAssembly, a child process for the native engine (so its library cannot end the daemon). */
   readonly start: (kind: RuntimeKind) => SpeechThread;
-  /** Memory the machine could give a new process, in bytes. `undefined` when it cannot say (no check is made). */
-  readonly availableMemory: () => number | undefined;
   readonly log: {
     info(message: string, fields?: Readonly<Record<string, string | number | boolean | null | undefined>>): void;
     warn(message: string, fields?: Readonly<Record<string, string | number | boolean | null | undefined>>): void;
@@ -70,8 +71,6 @@ interface GoogleKit {
   readonly library: GoogleLibrary;
   readonly model: EngineFile;
   readonly choice: GoogleChoice;
-  /** What loading needs free, when it is not the larger model's (files plus headroom). */
-  readonly memoryBytes: number | undefined;
   readonly start: () => GoogleThread;
 }
 
@@ -205,7 +204,6 @@ export class SpeechEngine implements VoiceEngineApi {
       library: google.target.library,
       model: small?.model ?? google.model,
       choice: this.googleChoice,
-      memoryBytes: small?.memoryBytes,
       start: startGoogle,
     };
   }
@@ -380,19 +378,7 @@ export class SpeechEngine implements VoiceEngineApi {
       installed === undefined &&
       this.googleFailure !== undefined &&
       (await this.googleOnDisk());
-    // Ready is "a turn would open": an engine that is saved but whose load this machine has not the memory for right now is not.
-    const short =
-      this.installing === undefined &&
-      this.failure === undefined &&
-      installed !== undefined &&
-      (await this.memoryShort());
-    const failure =
-      this.failure ??
-      (stranded
-        ? this.strandedFailure()
-        : short
-          ? { code: 'no_memory' as const, sentence: SENTENCES.no_memory }
-          : undefined);
+    const failure = this.failure ?? (stranded ? this.strandedFailure() : undefined);
     const state =
       this.installing !== undefined
         ? 'installing'
@@ -427,26 +413,6 @@ export class SpeechEngine implements VoiceEngineApi {
       ...(kind !== undefined && state === 'ready' ? { runtime: this.runtimeOf(kind, upgradable) } : {}),
       ...this.choiceView(),
     };
-  }
-
-  /** What loading asks to be free: the one rule {@link load} and the view both read, so they never disagree. */
-  private needOf(files: readonly EngineFile[], need?: number): number {
-    return need ?? LOAD_HEADROOM_BYTES + files.reduce((sum, file) => sum + file.bytes, 0);
-  }
-
-  /** Whether the next load would be refused for memory (nothing loaded now; a loaded engine already holds its memory and serves). */
-  private async memoryShort(): Promise<boolean> {
-    const available = this.parts.availableMemory();
-    if (available === undefined || this.loadedAt !== undefined) return false;
-    const live = this.googleKit;
-    const kit =
-      this.googleFailure === undefined && live !== undefined && (await this.googleOnDisk(this.setOf(live)))
-        ? live
-        : undefined;
-    if (kit === undefined) return available < this.needOf(this.catalog);
-    // Files of another size are refused (and said so) by the load, which asks no memory for them.
-    const set = this.setOf(kit);
-    return (await this.has(set)) && available < this.needOf(set, kit.memoryBytes);
   }
 
   /** The Google models a person can pick between, when this machine can run Google's engine and this build has the small one. */
@@ -648,7 +614,7 @@ export class SpeechEngine implements VoiceEngineApi {
 
   /** Loads Google's library alone in a child of its own, after its bytes were hashed: whether this machine can run it at all. */
   private async probeGoogle({ library, start }: GoogleKit): Promise<void> {
-    const bad = await unverified(this.parts.files, [library]);
+    const bad = await this.parts.files.verify([library]);
     if (bad.length > 0) {
       for (const file of bad) await this.parts.files.remove(file);
       throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
@@ -671,7 +637,7 @@ export class SpeechEngine implements VoiceEngineApi {
 
   /** Loads the native library alone in a worker of its own: whether this machine can run it, before the models are fetched. */
   private async probeNative(): Promise<void> {
-    const bad = await unverified(this.parts.files, this.nativeAddonFiles);
+    const bad = await this.parts.files.verify(this.nativeAddonFiles);
     if (bad.length > 0) {
       for (const file of bad) await this.parts.files.remove(file);
       throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
@@ -912,21 +878,12 @@ export class SpeechEngine implements VoiceEngineApi {
 
   private async load(pin?: GoogleKit): Promise<SpeechThread> {
     const generation = this.generation;
-    const available = this.parts.availableMemory();
-    const enough = (files: readonly EngineFile[], need?: number): void => {
-      if (available !== undefined && available < this.needOf(files, need))
-        throw new VoiceEngineError('no_memory', SENTENCES.no_memory);
-    };
     // The kit is captured BEFORE anything is awaited, and its one file set is what is checked, counted, hashed and handed to the child:
     // a pick that moves while the disk is read changes the next load, never this one.
     const live = pin ?? this.googleKit;
     const set = live === undefined ? [] : this.setOf(live);
     const kit =
       this.googleFailure === undefined && live !== undefined && (await this.googleOnDisk(set)) ? live : undefined;
-    // Google's memory is asked for only when its files are the pinned size: files of another size are rejected (and said so) by the
-    // load below, and the engine that works carries on, rather than a memory check for a plan that cannot load blocking it first.
-    if (kit === undefined) enough(this.catalog);
-    else if (await this.has(set)) enough(set, kit.memoryBytes);
     if (kit !== undefined) {
       try {
         return await this.loadGoogle(generation, kit);
@@ -942,7 +899,6 @@ export class SpeechEngine implements VoiceEngineApi {
           this.failure = this.strandedFailure();
           throw error;
         }
-        enough(this.catalog);
       }
     }
     if (this.nativeFailure === undefined && (await this.has(this.nativeSet))) {
@@ -963,23 +919,16 @@ export class SpeechEngine implements VoiceEngineApi {
     return await this.loadWith('wasm', generation);
   }
 
-  /** Reads the small files a load sends; the three big graphs are never read here by the native engine. */
-  private async bytesOf<R extends string>(roles: readonly R[]): Promise<Record<R, ArrayBuffer>> {
-    const out = {} as Record<R, ArrayBuffer>;
+  /**
+   * The files a load hands the worker, by role: each one's path and pin. The worker reads and hashes the bytes it loads itself
+   * (`speech.worker.ts`), so a model never passes through the daemon.
+   */
+  private pinnedOf<R extends string>(roles: readonly R[]): Record<R, PinnedFile> {
+    const out = {} as Record<R, PinnedFile>;
     for (const role of roles) {
       const file = this.catalog.find(candidate => candidate.role === role);
-      const bytes = file === undefined ? undefined : await this.parts.files.read(file);
-      if (bytes === undefined) throw new VoiceEngineError('not_ready', 'Speech is not installed on this machine yet.');
-      // The bytes sent to the worker are hashed as they stand: a file changed on disk since it was saved is not loaded, and is deleted.
-      if (file !== undefined && !isPinned(bytes, file)) {
-        await this.parts.files.remove(file);
-        throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
-      }
-      // The state read hands over a whole buffer: transfer it as it is, never a second 650 MB copy.
-      out[role] =
-        bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-          ? (bytes.buffer as ArrayBuffer)
-          : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+      if (file === undefined) throw new VoiceEngineError('not_ready', 'Speech is not installed on this machine yet.');
+      out[role] = { path: this.parts.files.pathOf(file), bytes: file.bytes, sha256: file.sha256 };
     }
     return out;
   }
@@ -991,12 +940,12 @@ export class SpeechEngine implements VoiceEngineApi {
   private async loadGoogle(generation: number, kit: GoogleKit): Promise<SpeechThread> {
     const { library, model, start, choice } = kit;
     const files = this.parts.files;
-    const bad = await unverified(files, this.setOf(kit));
+    const bad = await files.verify(this.setOf(kit));
     if (bad.length > 0) {
       for (const file of bad) await files.remove(file);
       throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
     }
-    const small = await this.bytesOf<NativeLoadRole>(NATIVE_LOAD_ROLES);
+    const small = this.pinnedOf<NativeLoadRole>(NATIVE_LOAD_ROLES);
     if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
     const voice = this.parts.start('wasm');
     let google: GoogleThread | undefined;
@@ -1015,7 +964,7 @@ export class SpeechEngine implements VoiceEngineApi {
         if (stopped !== undefined) this.noteStopped(stopped, 'google');
       });
       const [detect, decode] = await Promise.all([
-        voice.call({ kind: 'load', engine: 'vad', files: small }, Object.values(small)),
+        voice.call({ kind: 'load', engine: 'vad', files: small }),
         child.call({
           kind: 'load',
           lib: files.pathOf(library),
@@ -1064,7 +1013,7 @@ export class SpeechEngine implements VoiceEngineApi {
     if (kind === 'native') {
       // EVERY native load re-hashes the addon, both shared libraries AND the models (a second or two on top of the model
       // load): the files sit in a folder other programs of this user can write, and what is hashed here is what is loaded next.
-      const bad = await unverified(files, this.nativeSet);
+      const bad = await files.verify(this.nativeSet);
       if (bad.length > 0) {
         // Not the pinned bytes: not loaded, and deleted, so the next Install fetches them again.
         for (const file of bad) await files.remove(file);
@@ -1073,7 +1022,7 @@ export class SpeechEngine implements VoiceEngineApi {
       const addon = this.nativeAddonFiles.find(file => file.role === NATIVE_ADDON_ROLE);
       if (addon === undefined) throw new VoiceEngineError('not_ready', 'Speech is not installed on this machine yet.');
       const path = (role: string): string => files.pathOf({ role });
-      const small = await this.bytesOf<NativeLoadRole>(NATIVE_LOAD_ROLES);
+      const small = this.pinnedOf<NativeLoadRole>(NATIVE_LOAD_ROLES);
       call = [
         {
           kind: 'load',
@@ -1083,11 +1032,15 @@ export class SpeechEngine implements VoiceEngineApi {
           paths: { encoder: path('encoder'), decoder: path('decoder'), joiner: path('joiner'), tokens: path('tokens') },
           files: small,
         },
-        Object.values(small),
       ];
     } else {
-      const loaded = await this.bytesOf<LoadRole>(LOAD_ROLES);
-      call = [{ kind: 'load', engine: 'wasm', files: loaded }, Object.values(loaded)];
+      // The WebAssembly engine reads every file itself, so every one is checked first (and a bad one is deleted, as for native).
+      const bad = await files.verify(this.catalog);
+      if (bad.length > 0) {
+        for (const file of bad) await files.remove(file);
+        throw new VoiceEngineError('hash_mismatch', SENTENCES.hash_mismatch);
+      }
+      call = [{ kind: 'load', engine: 'wasm', files: this.pinnedOf<LoadRole>(LOAD_ROLES) }];
     }
     if (generation !== this.generation) throw new VoiceEngineError('not_ready', SUPERSEDED);
     const thread = this.parts.start(kind);

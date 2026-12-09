@@ -10,6 +10,7 @@ import {
   MODELS_STATE,
   REPLY_SPEND_STATE,
   SPEEDUP_TESTS_STATE,
+  VERIFIED_STATE,
   VOICE_CONFIG,
   VOICE_READ_MODELS,
   VoicePort,
@@ -41,8 +42,10 @@ export default definePlugin({
   kinds: ['view', 'command'],
   words: [{ word: 'dictate', means: 'speak a message', insteadOf: ['STT'] }],
 
-  // The machine speech engine's worker thread (voice mode): `fyd --check` starts it, so a binary without it is seen at once.
-  workers: ['speech', 'reply', 'speech-host', 'google'],
+  // The voice host (`voice-host`, the one child process that holds every engine) and the programs it runs on its threads (the
+  // speech, reply and google engines, and the bulk lane that hashes and writes model files): `fyd --check` starts each, so a
+  // binary without one is seen at once.
+  workers: ['speech', 'reply', 'google', 'bulk', 'voice-host'],
   // `fyd --check` loads the native speech engine (once Install has fetched it) from this binary: the `voice` line.
   selftest: ['voice'],
 
@@ -171,18 +174,21 @@ export default definePlugin({
         caller: 'person',
         capability: cap('voice', 'use'),
         noStore: true,
-        // Declared now, built in V-5: until then the handler answers 501 "not built: V-5" and does nothing.
-        audit: { skip: 'not built yet (501); V-5 records the send the way a typed send is recorded' },
-        guard: { none: 'a turn number in; a state out; the kept words are never returned' },
+        // The handler records the send itself, the way the stream records a turn it sends (a ferret id, never the words).
+        audit: {
+          skip: 'the handler writes the same agent.prompted record a typed send leaves: the ferret, never the words',
+        },
+        guard: {
+          none: 'a turn number, a stream id and a ferret name in; a state out; the kept words are never returned',
+        },
       }),
       route('POST /v1/voice/kept/:turn/drop', {
         minimum: 'operator',
         caller: 'person',
         capability: cap('voice', 'use'),
         noStore: true,
-        // Declared now, built in V-5: until then the handler answers 501 "not built: V-5" and does nothing.
-        audit: { skip: 'not built yet (501); V-5 records the send the way a typed send is recorded' },
-        guard: { none: 'a turn number in; a state out; no words' },
+        audit: { skip: 'forgets words held in memory for ten minutes; nothing is sent and nothing is read out' },
+        guard: { none: 'a turn number, a stream id and a ferret name in; a state out; no words' },
       }),
     ],
     sockets: [
@@ -257,7 +263,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [SPEEDUP_TESTS_STATE, MODELS_STATE, REPLY_SPEND_STATE],
+    state: [SPEEDUP_TESTS_STATE, MODELS_STATE, REPLY_SPEND_STATE, VERIFIED_STATE],
     config: [VOICE_CONFIG],
     readModels: [...VOICE_READ_MODELS],
   },
@@ -275,8 +281,8 @@ export default definePlugin({
   instructions: [{ id: 'voice', text: 'instructions/voice.md', when: { role: 'lead' } }],
 
   permissions: {
-    // The native speech engines run in a child process of the daemon's own executable (`speech-host`), so a fault in the
-    // native library ends that child and not the daemon (docs/design/voice-modes.md §2.3.1).
+    // Every speech engine runs in ONE child process of the daemon's own executable (`voice-host`), so a fault in a native
+    // library, or running out of memory, ends that child and not the daemon (docs/voice/host.md).
     spawn: ['$daemon'],
     // Keys ride only on requests the Vault's outbound holder builds; the hosts are the provider table's.
     network: [

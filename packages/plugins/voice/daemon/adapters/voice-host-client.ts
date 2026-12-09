@@ -1,0 +1,554 @@
+import type { ChildHandle, Clock, SpawnPort } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
+import { fileURLToPath } from 'node:url';
+import type { RequestThread } from '../lib/engine/ports.ts';
+import {
+  type BulkFile,
+  type BulkIdentity,
+  BULK_CHUNK_BYTES,
+  type HostCall,
+  type HostProgram,
+  PUT_WINDOW_CHUNKS,
+} from '../lib/host/protocol.ts';
+import { encodeFrame, FrameError, FrameReader } from '../lib/native/frames.ts';
+import { ChildStopped } from '../lib/native/stopped.ts';
+import { hostDiagnostics, type DiagnosticLog } from './host-diagnostics.ts';
+import { exitGrace, readHostPipe } from './host-pipe.ts';
+
+/** The speech worker's program: a module of this package, embedded by name in a compiled `fyd` (manifest `workers`). */
+export const SPEECH_WORKER_URL = new URL('../worker/speech.worker.ts', import.meta.url);
+/** Google's speech program: held by the voice host, never run in the daemon; declared so a compiled `fyd` embeds it. */
+export const GOOGLE_WORKER_URL = new URL('../worker/google.worker.ts', import.meta.url);
+/** The reply voice's own program, so listening never waits for speaking. */
+export const REPLY_WORKER_URL = new URL('../worker/reply.worker.ts', import.meta.url);
+/** The bulk lane's program (hashing and writing model files). */
+export const BULK_WORKER_URL = new URL('../worker/bulk.worker.ts', import.meta.url);
+/** The voice host's program: the same module a compiled `fyd` embeds beside its entry as `voice-host.js`. */
+export const VOICE_HOST_URL = new URL('../worker/voice-host.ts', import.meta.url);
+
+/** The program a host child runs: the daemon's own executable, told to be the voice host. */
+export interface HostCommand {
+  readonly program: string;
+  readonly args: readonly string[];
+}
+
+/**
+ * What to run for THE voice host. From source the daemon's own runtime (`bun`) runs the module; compiled, the executable is `fyd`
+ * itself and its `--plugin-child` mode runs the embedded program (`packages/core/kernel/host/plugin-child.ts`). Either way the
+ * program is `process.execPath`, which the manifest's `$daemon` spawn permission allows only as `--plugin-child <program>`: the
+ * compiled form passes the host's spawn guard, and the source form (a `bun` run of the module by path) does not, so a daemon run
+ * from source is refused a host.
+ */
+export function voiceHostCommand(): HostCommand {
+  return import.meta.url.endsWith('.ts')
+    ? { program: process.execPath, args: [fileURLToPath(VOICE_HOST_URL)] }
+    : { program: process.execPath, args: ['--plugin-child', 'voice-host'] };
+}
+
+/**
+ * A DEADLINE ON EVERY CALL. A call that has not answered by then is a stuck one: the turn fails with a sentence and the miss
+ * is counted. They are generous next to what was measured (a Kokoro load 1.4-2 s, a 5 s decode 0.3 s, a line spoken in 0.5 s)
+ * because the box may be loaded; they exist to bound a hang, not to race one. The bulk lane's are longer on purpose (a 700 MB
+ * file on a slow disk) and its misses are not real-time misses.
+ */
+const DEADLINES_MS: Readonly<Record<string, number>> = {
+  load: 180_000,
+  probe: 30_000,
+  transcribe: 120_000,
+  // Google's stream: a push is a few hundred milliseconds of audio and a finish flushes one window, so a call that has not answered
+  // in this long is stuck; the channel is ended and the turn lost, and the next turn starts a new one.
+  push: 20_000,
+  finish: 30_000,
+  reset: 30_000,
+  detect: 120_000,
+  speak: 60_000,
+  'host.open': 15_000,
+  'host.close': 15_000,
+  'bulk.hash': 900_000,
+  'bulk.put.begin': 30_000,
+  'bulk.put.chunk': 60_000,
+  'bulk.put.end': 120_000,
+  'bulk.put.abort': 30_000,
+};
+const DEFAULT_DEADLINE_MS = 60_000;
+
+/** How long a call of this kind may take before it is given up on. */
+const deadlineOf = (kind: string): number => DEADLINES_MS[kind] ?? DEFAULT_DEADLINE_MS;
+
+/** How many real-time calls in a row may miss their deadline before the whole host is restarted. */
+export const MAX_REAL_TIME_MISSES = 3;
+
+/** How long a host that was asked to end has before it is killed. */
+const END_GRACE_MS = 2_000;
+
+/** A host with no engine open and no bulk work this long ends (its memory is the system's again). */
+const HOST_IDLE_MS = 30_000;
+
+/** The channel the bulk lane's calls are counted under (never a real-time miss). */
+const BULK = 0;
+
+interface Waiting {
+  readonly channel: number;
+  readonly resolve: (reply: never) => void;
+  readonly reject: (error: Error) => void;
+  readonly cancel: () => void;
+}
+
+const SIGNALS: Readonly<Record<number, string>> = {
+  4: 'SIGILL',
+  6: 'SIGABRT',
+  7: 'SIGBUS',
+  11: 'SIGSEGV',
+};
+
+/** What a host's exit says, in plain words (no signal names a person must decode alone). */
+function endedWith(code: number | null): string {
+  if (code === null) return 'it was ended by the system';
+  // SIGKILL (137) is not a crash of the host's own: nothing in it faulted. The system ended it, and out of memory is the usual reason.
+  if (code === 137) return 'it was ended by the system, probably for lack of memory';
+  const signal = SIGNALS[code > 128 ? code - 128 : code];
+  if (code > 128 && signal !== undefined) return `it crashed (${signal})`;
+  return `it exited (code ${code})`;
+}
+
+export interface VoiceHostParts {
+  readonly spawn: Pick<SpawnPort, 'start'>;
+  readonly clock: Pick<Clock, 'after'>;
+  readonly command: HostCommand;
+  /** Where what the host prints on stdout and stderr goes, bounded, as diagnostics. Without one it is read and dropped. */
+  readonly log?: DiagnosticLog;
+  /** How long an unused host lives (a test shortens it). */
+  readonly idleMs?: number;
+}
+
+/** What the daemon asks of the bulk lane. */
+export interface BulkPort {
+  /** Whether the file is exactly its pin, and (when it is) which file was hashed: a link at the name is refused, never followed. */
+  hash(file: BulkFile): Promise<{ readonly matches: boolean; readonly identity?: BulkIdentity }>;
+  /** Writes `chunks` as the file (verified against its pin, atomically); says which file now holds the name. Rejects when it is not the pin. */
+  put(file: BulkFile, chunks: AsyncIterable<Uint8Array>): Promise<BulkIdentity>;
+}
+
+/** One host process: its pipes, its frames and the calls waiting on it. A new one is made for each start. */
+class HostProcess {
+  readonly waiting = new Map<number, Waiting>();
+  private next = 1;
+  over = false;
+  private wanted = false;
+  private cancelKill: (() => void) | undefined;
+  private readonly child: ChildHandle;
+
+  constructor(
+    private readonly parts: VoiceHostParts,
+    private readonly events: {
+      /** A real-time call of `channel` did not answer in time. Answers whether the host was ended because of it. */
+      readonly missed: (channel: number, deadlineMs: number) => void;
+      /** The host said a channel's worker ended on its own. */
+      readonly channelEnded: (channel: number, sentence: string) => void;
+      /** The process is over: why, or `undefined` when it was ended on purpose. */
+      readonly ended: (reason: string | undefined) => void;
+    },
+  ) {
+    this.child = parts.spawn.start(parts.command.program, [...parts.command.args], {
+      sealed: true,
+      env: {},
+      extraPipes: 1,
+    });
+    this.read();
+  }
+
+  get pid(): number {
+    return this.child.pid;
+  }
+
+  private finish(reason: string | undefined): void {
+    if (this.over) return;
+    this.over = true;
+    this.cancelKill?.();
+    // The engines are told first, each in its own words (a channel rejects the calls it has waiting); what is left is the bulk lane's.
+    this.events.ended(reason);
+    const error = new ChildStopped(
+      reason === undefined ? 'The voice host was stopped.' : `The voice host stopped: ${reason}.`,
+    );
+    for (const [, pending] of this.waiting) {
+      pending.cancel();
+      pending.reject(error);
+    }
+    this.waiting.clear();
+  }
+
+  /** The host did something it must not, or is stuck: it is ended, and what waited on it is told why. */
+  fail(why: string): void {
+    this.finish(why);
+    this.child.kill('SIGKILL');
+  }
+
+  private read(): void {
+    const { child } = this;
+    const frameFd = child.pipes[0];
+    if (frameFd === undefined) throw new Error('The voice host could not be given a pipe for its answers.');
+    const diagnostics = hostDiagnostics(this.parts.log, child);
+    // THE EXIT WAITS FOR THE FRAMES. A host may write whole answers and exit at once; they sit in the pipe, and a child's exit
+    // must not reject a call whose answer is already there. So the exit and the end of the frame stream are settled together:
+    // the buffered frames are read to the end first, then what is still waiting is told how the host ended.
+    const reader = new FrameReader();
+    let exit: { readonly code: number | null } | { readonly failed: true } | undefined;
+    let framesEnded = false;
+    let exitKnown: () => void = () => undefined;
+    const exitSeen = new Promise<void>(resolve => (exitKnown = resolve));
+    const settle = (): void => {
+      if (this.over || exit === undefined || !framesEnded) return;
+      if (this.wanted) this.finish(undefined);
+      else this.finish('failed' in exit ? 'it stopped unexpectedly' : endedWith(exit.code));
+    };
+    void (async () => {
+      try {
+        for await (const chunk of readHostPipe(frameFd, () => this.over)) {
+          for (const { message } of reader.push(chunk)) this.onMessage(message);
+        }
+      } catch (error) {
+        if (error instanceof FrameError) this.fail('it sent something that could not be read');
+      }
+      // The frame descriptor's one release: the reader has returned, so no read is in flight on the number and it is safe to
+      // free (on a runtime that closes it at finalization instead, the child handle makes this a no-op).
+      child.closePipes();
+      framesEnded = true;
+      if (this.over) return;
+      // The answer stream ended. A host that ended it by dying is explained by its exit, which follows within a moment.
+      if (exit === undefined && !this.wanted) await Promise.race([exitSeen, exitGrace()]);
+      if (this.over) return;
+      // Still running, and nothing more can come (or only half an answer did): what waits is told now, not at its deadline.
+      if (exit === undefined && !this.wanted)
+        this.fail(reader.incomplete ? 'it sent an answer that was cut short' : 'it closed the pipe its answers go on');
+      else settle();
+      // The child handle stays reachable until the last read: a runtime that closes the descriptor at finalization must not do it early.
+      void child.pid;
+    })();
+    // The host's stdout and stderr are read so their pipes never fill; they are diagnostics and nothing else.
+    for (const stream of ['stdout', 'stderr'] as const) {
+      void (async () => {
+        try {
+          for await (const chunk of child[stream]) diagnostics.push(stream, chunk);
+        } catch {
+          // closed
+        }
+        diagnostics.end(stream);
+      })();
+    }
+    void child.exited.then(
+      code => {
+        exit = { code };
+        exitKnown();
+        settle();
+      },
+      () => {
+        exit = { failed: true };
+        exitKnown();
+        settle();
+      },
+    );
+  }
+
+  private onMessage(message: unknown): void {
+    const reply = message as { id?: unknown; ok?: unknown; sentence?: unknown; kind?: unknown; ch?: unknown };
+    if (reply.kind === 'host.ended' && typeof reply.ch === 'number') {
+      this.events.channelEnded(reply.ch, typeof reply.sentence === 'string' ? reply.sentence : 'its worker stopped');
+      return;
+    }
+    if (typeof reply.id !== 'number') return;
+    const pending = this.waiting.get(reply.id);
+    if (pending === undefined) return;
+    this.waiting.delete(reply.id);
+    pending.cancel();
+    if (reply.ok === true) pending.resolve(message as never);
+    else pending.reject(new Error(typeof reply.sentence === 'string' ? reply.sentence : 'The voice host failed.'));
+  }
+
+  call(channel: number, request: object & { readonly kind: string }): Promise<never> {
+    return new Promise((resolve, reject) => {
+      if (this.over || this.wanted) {
+        reject(new ChildStopped('The voice host stopped.'));
+        return;
+      }
+      const id = this.next++;
+      let frame: Uint8Array;
+      try {
+        frame = encodeFrame({ ...request, id, ...(channel === BULK ? {} : { ch: channel }) });
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
+      const deadline = deadlineOf(request.kind);
+      const cancel = this.parts.clock.after(milliseconds(deadline), () => {
+        const pending = this.waiting.get(id);
+        if (pending === undefined) return;
+        // Only this call is given up on; what happens to the channel (or the host) is for the owner of the miss to say.
+        this.waiting.delete(id);
+        pending.reject(
+          new ChildStopped(
+            `The voice host did not answer in ${Math.round(deadline / 1000)} seconds, so it was stopped.`,
+          ),
+        );
+        this.events.missed(channel, deadline);
+      });
+      this.waiting.set(id, { channel, resolve: resolve as (reply: never) => void, reject, cancel });
+      try {
+        this.child.write(frame);
+      } catch {
+        this.fail('it could not be written to');
+      }
+    });
+  }
+
+  /** Rejects every call waiting on one channel (the channel ended; the host did not). */
+  rejectChannel(channel: number, error: Error): void {
+    for (const [id, pending] of this.waiting) {
+      if (pending.channel !== channel) continue;
+      pending.cancel();
+      pending.reject(error);
+      this.waiting.delete(id);
+    }
+  }
+
+  async terminate(): Promise<void> {
+    if (this.over) return;
+    this.wanted = true;
+    this.child.kill('SIGTERM');
+    this.cancelKill = this.parts.clock.after(milliseconds(END_GRACE_MS), () => this.child.kill('SIGKILL'));
+    await this.child.exited.catch(() => undefined);
+    this.finish(undefined);
+  }
+}
+
+interface ChannelState {
+  readonly number: number;
+  readonly program: HostProgram;
+  readonly words: string;
+  readonly process: HostProcess;
+  readonly ended: ((stopped?: string) => void)[];
+  /** Resolves when the host has opened it; rejects when it could not. */
+  readonly ready: Promise<void>;
+  over: boolean;
+  wanted: boolean;
+}
+
+/**
+ * THE DAEMON'S END OF THE VOICE HOST: ONE child process for the whole machine, started at the first use, that holds every
+ * engine, each on a CHANNEL of its own ({@link channel}). It is only a thin client: frames in, frames out, a deadline and a size
+ * cap on every call; no audio, no model and no hash is handled on the daemon's thread.
+ *
+ * - SEALED, env `{}`: the host sees the nine names a sealed child inherits and nothing else.
+ * - NO ORPHANS: the host reads its stdin and ends when it closes, so a daemon that is killed outright takes it along; an
+ *   ordinary end is `terminate` (SIGTERM, then SIGKILL after a short grace), and a frame it cannot read kills it.
+ * - STDOUT AND STDERR ARE NOT PROTOCOL: a native library prints on both whenever it likes, so the frames have a descriptor of
+ *   their own and whatever the host prints is only a diagnostic, given to the log bounded (`host-diagnostics.ts`).
+ * - A CALL THAT MISSES ITS DEADLINE fails with a sentence, and its channel is ended (the engine starts a new one at its next
+ *   use: the 3-crash rule is per engine, because each engine sees its own channel end). {@link MAX_REAL_TIME_MISSES} such
+ *   misses in a row, across engines, restart the whole host. A bulk call's miss ends only that call.
+ * - A host that dies (a fault, the system's out-of-memory kill) ends every channel at once, each with the same sentence, and
+ *   the next use starts a new host. The daemon is not touched.
+ * - A host with nothing open for {@link HOST_IDLE_MS} is ended, so an idle machine holds none.
+ */
+export class VoiceHost {
+  private process: HostProcess | undefined;
+  private readonly channels = new Map<number, ChannelState>();
+  private nextChannel = 1;
+  private misses = 0;
+  private bulkBusy = 0;
+  /** Downloads open (begun, not yet ended or aborted): the host is busy for all of them, also while the network is slow. */
+  private putsOpen = 0;
+  private cancelIdle: (() => void) | undefined;
+
+  constructor(private readonly parts: VoiceHostParts) {}
+
+  /** One engine's worker program in the host, as the engines drive a thread. */
+  channel<Call extends { readonly kind: string }, Reply extends { readonly ok: true }>(
+    program: HostProgram,
+    words: string,
+  ): RequestThread<Call, Reply> {
+    this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    const proc = this.ensure();
+    const number = this.nextChannel++;
+    const open = proc.call(number, { kind: 'host.open', program } as HostCall);
+    const state: ChannelState = {
+      number,
+      program,
+      words,
+      process: proc,
+      ended: [],
+      ready: open.then(() => undefined),
+      over: false,
+      wanted: false,
+    };
+    // A failed open is seen by the first call (or by nobody: an engine that never calls is not told twice).
+    state.ready.catch(() => undefined);
+    this.channels.set(number, state);
+    const stopped = (reason?: string): ChildStopped =>
+      new ChildStopped(reason === undefined ? `The ${words} was stopped.` : `The ${words} stopped: ${reason}.`);
+    return {
+      call: async request => {
+        if (state.over || state.wanted) throw new ChildStopped(`The ${words} stopped.`);
+        try {
+          await state.ready;
+        } catch (error) {
+          if (state.over) throw new ChildStopped(`The ${words} stopped.`);
+          throw error;
+        }
+        if (state.over || state.wanted) throw new ChildStopped(`The ${words} stopped.`);
+        const reply = (await state.process.call(number, request)) as Reply;
+        // An answered real-time call is the host being alive: the misses are "in a row".
+        this.misses = 0;
+        return reply;
+      },
+      terminate: async () => {
+        if (state.over || state.wanted) return;
+        state.wanted = true;
+        state.process.rejectChannel(number, stopped());
+        try {
+          await state.process.call(number, { kind: 'host.close' });
+        } catch {
+          // A host that is gone has nothing left open.
+        }
+        this.endChannel(state, undefined);
+      },
+      onEnd: listener => void state.ended.push(listener),
+    };
+  }
+
+  /** The bulk lane: hashing and writing model files, on a thread of the host that no real-time call waits behind. */
+  get bulk(): BulkPort {
+    return {
+      hash: async file => {
+        const reply = await this.bulkCall<{ matches: boolean; identity?: BulkIdentity }>({
+          kind: 'bulk.hash',
+          ...file,
+        });
+        return reply.matches === true && reply.identity !== undefined
+          ? { matches: true, identity: reply.identity }
+          : { matches: false };
+      },
+      put: async (file, chunks) => {
+        // An open download keeps the host busy for ITS whole length: between two chunks the daemon may be waiting on the network
+        // with no call in flight, and the idle timer must not end the host (and the half-written file) then.
+        this.putsOpen += 1;
+        this.bulkBusy += 1;
+        this.cancelIdle?.();
+        this.cancelIdle = undefined;
+        try {
+          return await this.putFile(file, chunks);
+        } finally {
+          this.putsOpen -= 1;
+          this.bulkBusy -= 1;
+          this.maybeIdle();
+        }
+      },
+    };
+  }
+
+  private async putFile(file: BulkFile, chunks: AsyncIterable<Uint8Array>): Promise<BulkIdentity> {
+    const begun = await this.bulkCall<{ put: number }>({ kind: 'bulk.put.begin', ...file });
+    const inFlight: Promise<unknown>[] = [];
+    try {
+      for await (const chunk of chunks) {
+        for (let at = 0; at < chunk.byteLength; at += BULK_CHUNK_BYTES) {
+          const data = chunk.subarray(at, Math.min(chunk.byteLength, at + BULK_CHUNK_BYTES));
+          const sent = this.bulkCall({ kind: 'bulk.put.chunk', put: begun.put, data });
+          // An unanswered chunk that fails is seen at the next wait, never as an unhandled rejection.
+          sent.catch(() => undefined);
+          inFlight.push(sent);
+          if (inFlight.length >= PUT_WINDOW_CHUNKS) await inFlight.shift();
+        }
+      }
+      await Promise.all(inFlight);
+      const ended = await this.bulkCall<{ identity: BulkIdentity }>({ kind: 'bulk.put.end', put: begun.put });
+      return ended.identity;
+    } catch (error) {
+      await Promise.allSettled(inFlight);
+      await this.bulkCall({ kind: 'bulk.put.abort', put: begun.put }).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** Ends the host (the daemon is stopping). */
+  async terminate(): Promise<void> {
+    this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    await this.process?.terminate();
+  }
+
+  private async bulkCall<Answer extends object = object>(
+    request: { readonly kind: string } & Readonly<Record<string, unknown>>,
+  ): Promise<Answer & { readonly ok: true }> {
+    this.cancelIdle?.();
+    this.cancelIdle = undefined;
+    this.bulkBusy += 1;
+    try {
+      return (await this.ensure().call(BULK, request)) as Answer & { readonly ok: true };
+    } finally {
+      this.bulkBusy -= 1;
+      this.maybeIdle();
+    }
+  }
+
+  private ensure(): HostProcess {
+    if (this.process !== undefined && !this.process.over) return this.process;
+    const proc: HostProcess = new HostProcess(this.parts, {
+      missed: (channel, deadlineMs) => this.missed(proc, channel, deadlineMs),
+      channelEnded: (channel, sentence) => {
+        const state = this.channels.get(channel);
+        if (state !== undefined && state.process === proc) this.endChannel(state, sentence);
+      },
+      ended: reason => {
+        if (this.process === proc) this.process = undefined;
+        for (const state of [...this.channels.values()]) if (state.process === proc) this.endChannel(state, reason);
+      },
+    });
+    this.process = proc;
+    return proc;
+  }
+
+  /** A call missed its deadline. Bulk: that call only. Real-time: the channel ends, and the third in a row restarts the host. */
+  private missed(proc: HostProcess, channel: number, deadlineMs: number): void {
+    if (channel === BULK) return;
+    this.misses += 1;
+    const state = this.channels.get(channel);
+    const sentence = `it did not answer in ${Math.round(deadlineMs / 1000)} seconds`;
+    // While a download is open the host is not restarted for a late real-time call: that would end the install too (the channel is).
+    if (this.misses >= MAX_REAL_TIME_MISSES && this.putsOpen === 0) {
+      this.misses = 0;
+      proc.fail(`${sentence}, three times in a row`);
+      return;
+    }
+    if (state === undefined || state.process !== proc) return;
+    proc.rejectChannel(channel, new ChildStopped(`The ${state.words} stopped: ${sentence}.`));
+    // The worker is asked to end (best effort: the host may be stuck); the engine starts a new channel at its next use.
+    void proc.call(channel, { kind: 'host.close' }).catch(() => undefined);
+    this.endChannel(state, sentence);
+  }
+
+  private endChannel(state: ChannelState, reason: string | undefined): void {
+    if (state.over) return;
+    state.over = true;
+    this.channels.delete(state.number);
+    state.process.rejectChannel(
+      state.number,
+      new ChildStopped(
+        reason === undefined ? `The ${state.words} was stopped.` : `The ${state.words} stopped: ${reason}.`,
+      ),
+    );
+    // An engine that ended its own channel hears it too (with no reason): it clears what it held for it.
+    for (const listener of state.ended) listener(reason);
+    this.maybeIdle();
+  }
+
+  private maybeIdle(): void {
+    if (this.channels.size > 0 || this.bulkBusy > 0 || this.process === undefined || this.cancelIdle !== undefined)
+      return;
+    const proc = this.process;
+    this.cancelIdle = this.parts.clock.after(milliseconds(this.parts.idleMs ?? HOST_IDLE_MS), () => {
+      this.cancelIdle = undefined;
+      if (this.channels.size === 0 && this.bulkBusy === 0 && this.process === proc) void proc.terminate();
+    });
+  }
+}

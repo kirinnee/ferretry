@@ -26,9 +26,14 @@
  *     (`lib/stt/browser-recognition.ts`), which on Chrome, Android and Safari
  *     sends the audio to the browser vendor's servers.
  *
+ * ONE LAST RESORT, SAID OUT LOUD (V-6a, owner rule 2026-11-26): a device on which NO on-device engine fits dictates through the
+ * paired machine's transcriber (`lib/stt/machine-voice.ts`) and the handle's `dictatingOn` names it, so the mic can say "Dictating
+ * on <machine>". It is never chosen for a device with an engine that fits, nor for a person who picked browser voice. Its text
+ * comes back through the same review box.
+ *
  * Until one is chosen, the mic says so instead of picking for them. Either way
  * `start()` runs synchronously from the mic button so the permission prompt is
- * attributed to the gesture, and no audio is ever sent to a Ferretry daemon.
+ * attributed to the gesture, and — except on that machine route, which says so — no audio is sent to a Ferretry daemon.
  *
  * Every async boundary checks a generation. A duration limit and Stop can race,
  * a cancelled browser can deliver a late result, and enhancement can resolve
@@ -49,7 +54,6 @@ import {
   useDaemonFetch,
   useDictationDebug,
   useOnDeviceVoices,
-  useParakeetVoice,
   useSpeedupKeys,
   useTranscriptionLog,
 } from '../lib/voice-store.tsx';
@@ -80,11 +84,11 @@ import {
   type MicMeterGlobalLike,
   type MicMeterPort,
 } from '../lib/stt/level-monitor.ts';
+import { MachineVoice, shouldDictateOnMachine } from '../lib/stt/machine-voice.ts';
 import { onDeviceModel } from '../lib/stt/model-catalog.ts';
 import { joinWords, type NearLiveState } from '../lib/stt/near-live.ts';
 import type { OnDeviceVoice } from '../lib/stt/on-device-voice.ts';
 import type { OnDeviceVoices } from '../lib/stt/on-device-voices.ts';
-import type { ParakeetVoice } from '../lib/stt/parakeet-voice.ts';
 import {
   type RemoteEnhancementError,
   type RemoteEnhancementFetch,
@@ -101,7 +105,7 @@ import {
 import type { TranscriptionLog } from '../lib/stt/transcription-log.ts';
 import { DEFAULT_VOICE_CLEANUP, type VoiceCleanup } from '../lib/stt/voice-cleanup.ts';
 import { verifyWordOnly } from '../lib/stt/word-only-verifier.ts';
-import { readUserMessage } from '../shell-voice.ts';
+import { readUserMessage, useOptionalVoiceClient } from '../shell-voice.ts';
 
 /**
  * What the panel shows and what the push-to-talk shortcut reads.
@@ -163,6 +167,12 @@ interface PendingTimeline {
 }
 
 const defaultMonotonic = (): number => globalThis.performance.now();
+
+/** `navigator.deviceMemory` (GB), or `null` when this browser does not say. */
+const readDeviceMemoryGb = (): number | null => {
+  const memory = (globalThis.navigator as { readonly deviceMemory?: unknown } | undefined)?.deviceMemory;
+  return typeof memory === 'number' && Number.isFinite(memory) && memory > 0 ? memory : null;
+};
 
 /**
  * How many events to ask for when mining vocabulary. Larger than the 5–10
@@ -291,10 +301,16 @@ export interface UseDictationOptions {
    * its meter taps the recording's own stream.
    */
   readonly meter?: MicMeterPort | null;
-  /** Parakeet on this device. Read from the app store when omitted; `null` means not available here. */
-  readonly parakeet?: ParakeetVoice | null;
   /** Every on-device model's voice. Read from the app store when omitted; `null` means none here. */
   readonly voices?: OnDeviceVoices | null;
+  /**
+   * The paired machine's transcriber, for a device on which no on-device engine fits. OPT-IN: omitted means `null` (never the machine,
+   * so no caller sends audio to it unasked, as voice mode's phone fallback would after "keep audio on this phone"). Only the dictation
+   * control passes one, from `useMachineVoice`.
+   */
+  readonly machine?: MachineVoice | null;
+  /** `navigator.deviceMemory` in GB for the "does an engine fit" probe; read from the page when omitted, `null` when it does not say. */
+  readonly deviceMemoryGb?: number | null;
   /** The machine's cleanup settings (voice.yaml); the defaults when absent. Only the hosted providers read them. */
   readonly voiceCleanup?: VoiceCleanup;
   /** Optional text-only correction transport through the paired daemon. */
@@ -324,6 +340,8 @@ export interface DictationHandle {
   readonly supported: boolean;
   /** The engine this dictation uses, or `null` until the person has chosen one. */
   readonly engine: SttSettings['engine'];
+  /** "Dictating on <machine>" while this device's words are made by its machine (no engine fits here); `null` otherwise. */
+  readonly dictatingOn: string | null;
   readonly phase: DictationPhase;
   readonly recording: boolean;
   /**
@@ -368,11 +386,25 @@ const liveWordsFrom = (state: NearLiveState): LiveWords => ({
   paused: state.paused,
 });
 
+/**
+ * The paired machine's transcriber, built from the shell's plugin client; `null` outside a provider. A caller that wants dictation to
+ * fall back to the machine passes it as `useDictation({ machine })`; nothing else reaches the machine.
+ */
+export function useMachineVoice(daemonName: string | undefined): MachineVoice | null {
+  const voiceClient = useOptionalVoiceClient();
+  return useMemo(
+    () =>
+      voiceClient?.socket === undefined
+        ? null
+        : new MachineVoice({ client: voiceClient, machine: daemonName ?? 'this machine' }),
+    [voiceClient, daemonName],
+  );
+}
+
 export function useDictation(options: UseDictationOptions): DictationHandle {
   const disabled = Boolean(options.disabled || !options.settings.enabled);
   const ambientRecognition = useMemo(() => browserRecognitionProvider(), []);
   const recognition = options.recognition ?? ambientRecognition;
-  const contextVoice = useParakeetVoice();
   const contextVoices = useOnDeviceVoices();
   const voices = options.voices === undefined ? contextVoices : options.voices;
   const contextKeys = useSpeedupKeys();
@@ -385,17 +417,28 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
   const transcriptionLogRef = useRef<TranscriptionLog | null>(null);
   transcriptionLogRef.current = options.transcriptionLog === undefined ? contextLog : options.transcriptionLog;
   const engine = options.settings.engine;
-  const voice: OnDeviceVoice | null = !isOnDeviceEngine(engine)
-    ? null
-    : engine === 'parakeet' && options.parakeet !== undefined
-      ? options.parakeet
-      : (voices?.get(engine) ?? (engine === 'parakeet' ? contextVoice : null));
+  const voice: OnDeviceVoice | null = isOnDeviceEngine(engine) ? (voices?.get(engine) ?? null) : null;
+  const machine = options.machine ?? null;
+  // Every on-device engine this device has (installed or not).
+  const deviceVoices = voices?.list() ?? [];
+  // Whether this take is the machine's: only when no engine on this device fits (see `shouldDictateOnMachine`).
+  const onMachine =
+    machine !== null &&
+    shouldDictateOnMachine({
+      chosen: engine,
+      voices: deviceVoices,
+      deviceMemoryGb: options.deviceMemoryGb === undefined ? readDeviceMemoryGb() : options.deviceMemoryGb,
+      machineReady: machine !== null,
+    });
+  const dictatingOn = onMachine ? machine.label : null;
   // Unchosen counts as supported: the mic stays live so pressing it can ask the person to choose.
-  const supported = isOnDeviceEngine(engine)
-    ? voice?.support.available === true
-    : engine === 'browser'
-      ? recognition.support.available
-      : true;
+  const supported = onMachine
+    ? true
+    : isOnDeviceEngine(engine)
+      ? voice?.support.available === true
+      : engine === 'browser'
+        ? recognition.support.available
+        : true;
   const ambientMeter = useMemo(() => browserMicMeter(globalThis as unknown as MicMeterGlobalLike), []);
   const meterPort = options.meter === undefined ? ambientMeter : options.meter;
   const meterPortRef = useRef(meterPort);
@@ -421,6 +464,8 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
   // Refs, not state: recognition and enhancement continuations outlive the
   // render that started them.
   const generationRef = useRef(0);
+  /** The generation of the take now on the machine, so its result is not logged as another engine's. */
+  const machineTakeRef = useRef(-1);
   const liveSessionRef = useRef<BrowserRecognitionSessionLike | null>(null);
   const finishingSessionRef = useRef<BrowserRecognitionSessionLike | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
@@ -724,25 +769,29 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
           ...(take === null ? {} : { audioMs: Math.max(0, stoppedAt - take.at) }),
           ...(notes.cleanup === undefined ? {} : { cleanup: notes.cleanup }),
         });
+        const machineTake = machineTakeRef.current === token;
         const debugId =
-          notes.trace === undefined
+          notes.trace === undefined || machineTake
             ? undefined
             : dictationDebugRef.current?.record(notes.trace, notes.trace.startedAt ?? clock(), built);
         const cleaned = text.trim();
         const changed = cleaned !== raw.trim();
-        const logged = transcriptionLogRef.current?.add({
-          at: stoppedAt,
-          ...(current.sessionId === undefined ? {} : { sessionId: current.sessionId }),
-          ...(current.sessionLabel === undefined ? {} : { sessionLabel: current.sessionLabel }),
-          engine: isOnDeviceEngine(engine) ? engine : 'web-speech',
-          ...(take === null ? {} : { durationMs: Math.max(0, stoppedAt - take.at) }),
-          raw: raw.trim(),
-          ...(changed ? { cleaned } : {}),
-          ...(notes.prompt === undefined || notes.prompt === 'off' ? {} : { prompt: notes.prompt }),
-          outcome: 'pending',
-          ...(debugId === undefined ? {} : { debugId }),
-          timeline: built,
-        });
+        // The log's engine list has no machine value, so a machine take is not written to it rather than written as another engine's.
+        const logged = machineTake
+          ? undefined
+          : transcriptionLogRef.current?.add({
+              at: stoppedAt,
+              ...(current.sessionId === undefined ? {} : { sessionId: current.sessionId }),
+              ...(current.sessionLabel === undefined ? {} : { sessionLabel: current.sessionLabel }),
+              engine: isOnDeviceEngine(engine) ? engine : 'web-speech',
+              ...(take === null ? {} : { durationMs: Math.max(0, stoppedAt - take.at) }),
+              raw: raw.trim(),
+              ...(changed ? { cleaned } : {}),
+              ...(notes.prompt === undefined || notes.prompt === 'off' ? {} : { prompt: notes.prompt }),
+              outcome: 'pending',
+              ...(debugId === undefined ? {} : { debugId }),
+              timeline: built,
+            });
         logEntryRef.current = logged === undefined ? null : { id: logged, cleaned: changed ? cleaned : raw.trim() };
         pendingTimelineRef.current = {
           timeline: built,
@@ -800,7 +849,7 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
     setReview(null);
     setPhase('requesting');
 
-    if (engine === null) {
+    if (engine === null && !onMachine) {
       setError({
         code: 'engine-not-chosen',
         message:
@@ -887,7 +936,10 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
           if (session !== null) void finish(token, session);
         },
       };
-      if (isOnDeviceEngine(engine)) {
+      if (onMachine && machine !== null) {
+        machineTakeRef.current = token;
+        session = machine.createSession(callbacks);
+      } else if (isOnDeviceEngine(engine)) {
         const onDevice = voiceRef.current;
         if (onDevice === null)
           throw new BrowserRecognitionError(
@@ -896,7 +948,6 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
           );
         session = onDevice.createSession({
           ...callbacks,
-          liveWords: optionsRef.current.settings.liveWordsOptIn,
           onLive: state => {
             if (isCurrent(token)) setLive(liveWordsFrom(state));
           },
@@ -912,7 +963,7 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
       setError({ code: recognitionFailure.code, message: recognitionFailure.message });
       setPhase('error');
     }
-  }, [disabled, engine, finish, invalidate, isCurrent, phase, releaseMeter, settleLog]);
+  }, [disabled, engine, finish, invalidate, isCurrent, machine, onMachine, phase, releaseMeter, settleLog]);
 
   const stop = useCallback(() => {
     const session = liveSessionRef.current;
@@ -945,6 +996,7 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
   return {
     supported,
     engine,
+    dictatingOn,
     phase,
     recording: phase === 'recording',
     liveText: live.text,

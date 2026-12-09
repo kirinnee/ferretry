@@ -8,15 +8,27 @@ import { bootRealDaemon, SEEDED_FERRET, type RealDaemon } from '../support/daemo
  * kernel's public door) on a temp FY_HOME, the real `fy` as the owner, and a real HTTP client at the connector's own
  * address. Own listener on 7480-7499; the address is a fake loopback host. Nothing here is a fixture of the daemon's answers.
  */
-const PORT = 7480;
-const ORIGIN = `http://127.0.0.1:${String(PORT)}`;
+/**
+ * The connector's address has to be written into its config (the issuer URL names the port) before the daemon boots, so it cannot
+ * bind port 0 and be read back. Every other 7480-7499 user scans or counts up from 7480, so a fixed 7480 collided with one of them
+ * when files run side by side (CI shards share a machine). This one takes the quiet top of the range, by process, instead.
+ */
+const portOfThisRun = (): number => 7499 - (process.pid % 10);
+// Set in beforeAll: a fixed 7480 collided with another test's listener when files run side by side (CI shards share one machine).
+let PORT = 7480;
+let ORIGIN = '';
 const CALLBACK = 'http://127.0.0.1:7481/cb';
 const VERIFIER = 'e2e-verifier-'.padEnd(43, 'x');
 
-const CONFIG = `enabled: true\npublicUrl: ${ORIGIN}\nport: ${String(PORT)}\nextraRedirectUris:\n  - ${CALLBACK}\n`;
+let CONFIG = '';
+const configOf = (): string =>
+  `enabled: true\npublicUrl: ${ORIGIN}\nport: ${String(PORT)}\nextraRedirectUris:\n  - ${CALLBACK}\n`;
 
 let daemon: RealDaemon;
 beforeAll(async () => {
+  PORT = portOfThisRun();
+  ORIGIN = `http://127.0.0.1:${String(PORT)}`;
+  CONFIG = configOf();
   // The file is on disk BEFORE the first boot, so it is an edit nobody confirmed: it turns the connector on, which loosens.
   daemon = await bootRealDaemon({ 'config/connector.yaml': CONFIG });
 }, 180_000);

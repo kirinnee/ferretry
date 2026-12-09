@@ -58,6 +58,15 @@ export const ReadResourceResultSchema = z.looseObject({
 export const AppResultSchema = z.union([CallToolResultSchema, ReadResourceResultSchema]);
 export type AppResult = z.infer<typeof AppResultSchema>;
 
-/** `POST …/apps/:sha256/call` answer. */
-export const AppCallResponseSchema = z.strictObject({ result: AppResultSchema });
+/** The MCP server an app's record names; the daemon sends it in `_ferretry/app_call` and the agent checks it (optional on the wire: an older sender omits it and the agent refuses). */
+export const AppServerSchema = z.string().min(1).max(200).optional();
+
+/**
+ * `POST …/apps/:sha256/call` answer. `tool` is the NAME of the tool a `tools/call` ran (a name the MCP server accepted), echoed so
+ * the audit row can name it without ever reading the request body; never the arguments, and absent for a `resources/read`.
+ */
+export const AppCallResponseSchema = z.strictObject({
+  result: AppResultSchema,
+  tool: z.string().min(1).max(200).optional(),
+});
 export type AppCallResponse = z.infer<typeof AppCallResponseSchema>;

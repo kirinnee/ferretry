@@ -54,29 +54,25 @@ export const UNLISTED_RELEASE_FILES: readonly string[] = [
 ];
 
 /**
- * Files a release LISTS AND VERIFIES but does not download when it installs: the ONNX Runtime
- * WebAssembly binary on-device dictation runs on (~12 MB), which only someone who installs Parakeet
- * ever uses. Every other file is fetched by every installed copy of the app, so this one would cost
- * every visitor 12 MB for a feature most never turn on. The sherpa-onnx binary
- * (`assets/asr-<hash>.wasm`, ~14 MB, `lib/stt/sherpa-models.ts`) is deferred for the same reason.
+ * Files a release LISTS AND VERIFIES but does not download when it installs: the sherpa-onnx WebAssembly
+ * binary on-device dictation runs on (`assets/asr-<hash>.wasm`, ~14 MB, `lib/stt/sherpa-models.ts`), which only
+ * someone who installs Parakeet 110M ever uses. Every other file is fetched by every installed copy of the app,
+ * so this one would cost every visitor 14 MB for a feature most never turn on.
  * Deferring it changes WHEN it is fetched, never whether it is checked: the keeper still answers a request for it only with bytes that hash to the
  * signed list, it just fetches them on that request instead of at install, and does not keep a second
- * copy (`lib/stt/parakeet-store.ts` keeps the one the speech engine uses).
+ * copy (`lib/stt/model-store.ts` keeps the one the speech engine uses).
  *
- * The Whisper models run on that same binary (`lib/stt/whisper-model.ts`), so installing one fetches it
- * too. The workers' own scripts are NOT deferred: a deferred file is never kept, so a worker script
+ * The workers' own scripts are NOT deferred: a deferred file is never kept, so a worker script
  * deferred here could not start offline, and dictation with an installed model must work without a
  * connection.
  */
-const DEFERRED_RELEASE_FILE = /^assets\/(?:ort-wasm-simd-threaded|asr)[A-Za-z0-9._-]*\.wasm$/u;
-/** Vosk's WebAssembly runtime (~3 MB), deferred for the same reason: only a Vosk install fetches it. */
-const DEFERRED_VOSK_RUNTIME = /^assets\/vosk-[A-Za-z0-9_-]+\.wasm$/u;
+const DEFERRED_RELEASE_FILE = /^assets\/asr[A-Za-z0-9._-]*\.wasm$/u;
 /** MediaPipe's audio runtime (~22 MB), the Google transcriber's: only an install of that engine fetches it. */
 const DEFERRED_MEDIAPIPE_RUNTIME = /^assets\/audio_wasm_module_internal-[A-Za-z0-9_-]+\.wasm$/u;
 
 /** Whether the keeper leaves this listed file to be fetched, verified, when something asks for it. */
 export const isDeferredReleaseFile = (path: string): boolean =>
-  DEFERRED_RELEASE_FILE.test(path) || DEFERRED_VOSK_RUNTIME.test(path) || DEFERRED_MEDIAPIPE_RUNTIME.test(path);
+  DEFERRED_RELEASE_FILE.test(path) || DEFERRED_MEDIAPIPE_RUNTIME.test(path);
 
 const SEGMENT = '[A-Za-z0-9_-][A-Za-z0-9._-]*';
 /** A relative site path: no leading slash, no `.`/`..` segment, nothing a URL would re-interpret. */

@@ -1125,13 +1125,14 @@ The Warden's `inbox_stuck` ([B148](#b148-a-ferret-whose-inbox-is-stuck)) is the 
 
 A person's answer to an agenda item (`resolve` or `dismiss` on `POST /v1/ferrets/:ferretId/agenda` or
 `POST /v1/machine/agenda`) is the same kind of act as a send: the reply can be lost and the client resends. So it follows
-the send's rule — the client mints **one `x-fy-request-id` per answer** and the daemon refuses an answer without one
-(`400` `missing_request_id`, the same refusal and word as a send's). The daemon applies an id once and keeps its receipt in
-the same atomic write as the answer; a resend of an applied id is answered `200` with the board as it is now and
-`replayed: true`, and the same id with different words or from another caller is `409` `request_id_reused`. The rule, the
-receipt's contents and its bound are [One answer, once](agenda.md#one-answer-once). Send now
-(`POST …/agenda/replies`) needs the id too, and its receipt is written with the outbox transition it caused, so a resend
-never flushes a reply queued since.
+the send's rule — the client mints **one `x-fy-request-id` per answer** and the daemon refuses a call without one
+(`400` `missing_request_id`, the same refusal and word as a send's). Since CORE-6b the receipt is the **kernel's** (one
+sqlite file for every mutating route), not the agenda's: it is written before the effect and finished after it, so a resend of
+an applied id is answered with the first answer again and `x-fy-replayed: true`, a resend after a restart that found the first
+attempt unfinished is `409` `outcome_unknown` (read the board; never a new id), and the same id with other bytes or from another
+caller is its own request or `422` `request_id_reused`. The rule, the receipt's contents, its windows and its bounds are
+[One answer, once](agenda.md#one-answer-once). Send now (`POST …/agenda/replies`) needs the id too; a repeat is answered from
+its receipt and never reaches the outbox, so it never flushes a reply queued since.
 
 ## Declared gaps
 

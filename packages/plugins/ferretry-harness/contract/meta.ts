@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import { META_NS } from './ids.ts';
 import { AppRefSchema } from './mcp.ts';
-import { ResourcesReadRequestSchema, Sha256Schema, ToolsCallRequestSchema, AppCallResponseSchema } from './apps.ts';
+import {
+  AppCallResponseSchema,
+  AppServerSchema,
+  ResourcesReadRequestSchema,
+  Sha256Schema,
+  ToolsCallRequestSchema,
+} from './apps.ts';
 
 /**
  * The Ferretry extensions to ACP, all inside `_meta["ferretry.dev"]` (PLAN §1.2). Every one is optional, so an agent that
@@ -37,12 +43,13 @@ export type ResumeMeta = z.infer<typeof ResumeMetaSchema>;
 export const COMPACTION_UPDATE = 'ferretry_compaction';
 
 /**
- * `_ferretry/app_call` (runner → agent): an app's request the person approved, with the hash of the app it came from (the agent looks
- * up that app's server and refuses anything else). Answered with the masked MCP result.
+ * `_ferretry/app_call` (runner → agent): an app's request the person approved, with the hash of the app it came from and the MCP
+ * server that app's record names (the daemon sends both; the agent refuses the call unless that server is the one that served the
+ * app, so the server the sheet named is provably the one called). Answered with the masked MCP result.
  */
 export const AppCallParamsSchema = z.discriminatedUnion('method', [
-  ToolsCallRequestSchema.extend({ sha256: Sha256Schema }),
-  ResourcesReadRequestSchema.extend({ sha256: Sha256Schema }),
+  ToolsCallRequestSchema.extend({ sha256: Sha256Schema, server: AppServerSchema }),
+  ResourcesReadRequestSchema.extend({ sha256: Sha256Schema, server: AppServerSchema }),
 ]);
 export type AppCallParams = z.infer<typeof AppCallParamsSchema>;
 

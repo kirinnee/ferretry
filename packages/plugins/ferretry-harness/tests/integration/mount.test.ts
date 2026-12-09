@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { definePort } from '@ferretry/kernel/contract';
+import { definePort, type FerretId } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { Harnesses, StartDecide, type Harness } from '@ferretry/core-ferrets/contract';
@@ -45,8 +45,8 @@ const mount = async () =>
     uses: { logins: {}, acp: {}, ferrets: {} },
   });
 
-describe('the plugin mounts in a real host with nothing built yet', () => {
-  test('both harness keys are registered, refuse a subscription and discover as not built', async () => {
+describe('the plugin mounts in a real host', () => {
+  test('both harness keys are registered, refuse a subscription and discover as not yet offered', async () => {
     const host = await mount();
     const probe = host.provided(Probe);
     expect([...probe.keys()].sort()).toEqual([HARNESS_KEYS.free, HARNESS_KEYS.strict]);
@@ -56,6 +56,25 @@ describe('the plugin mounts in a real host with nothing built yet', () => {
       expect(harness?.subscriptionRefusal).toBe(SUBSCRIPTION_REFUSAL);
       expect(await harness?.discover()).toMatchObject({ found: false });
     }
+    await host.stop();
+  });
+
+  test('each key names a canonical home of its own, so a start of ANY harness is not refused over it', async () => {
+    const host = await mount();
+    const probe = host.provided(Probe);
+    const ferret = 'f-1' as FerretId;
+    const free = String(await probe.harness(HARNESS_KEYS.free)?.homeFor(ferret));
+    const strict = String(await probe.harness(HARNESS_KEYS.strict)?.homeFor(ferret));
+    const other = String(await probe.harness(HARNESS_KEYS.free)?.homeFor('f-2' as FerretId));
+    for (const home of [free, strict, other]) {
+      expect(home.startsWith('/')).toBe(true);
+      expect(home.endsWith('/')).toBe(false);
+    }
+    const overlap = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+    expect(overlap(free, strict)).toBe(false);
+    expect(overlap(free, other)).toBe(false);
+    expect(free.endsWith(`/${HARNESS_KEYS.free}/f-1`)).toBe(true);
+    await expect(probe.harness(HARNESS_KEYS.free)!.homeFor('../x' as FerretId)).rejects.toThrow('plain ferret ID');
     await host.stop();
   });
 

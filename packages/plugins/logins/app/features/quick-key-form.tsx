@@ -83,14 +83,25 @@ export interface QuickKeyFormProps {
   readonly onMore: () => void;
   /** The tool the panel is locked to: the login is made for it and the form never asks which. */
   readonly lock?: HarnessKind;
+  /** Keys for a tool that spends the login by its provider variables: every half, and no "Use it with" picker. */
+  readonly spenderTool?: boolean;
 }
 
-export function QuickKeyForm({ client, preset, variable, onAdded, onCancel, onMore, lock }: QuickKeyFormProps) {
+export function QuickKeyForm({
+  client,
+  preset,
+  variable,
+  onAdded,
+  onCancel,
+  onMore,
+  lock,
+  spenderTool,
+}: QuickKeyFormProps) {
   const changes = useLoginChanges(client);
   const name = secretName(variable);
   const harnesses = quickHarnesses(preset, variable);
   const [chosen, setChosen] = useState<HarnessKind | undefined>(undefined);
-  const several = harnesses.length > 1;
+  const several = harnesses.length > 1 && spenderTool !== true;
   const harness: HarnessKind =
     lock !== undefined && harnesses.includes(lock)
       ? lock
@@ -125,7 +136,7 @@ export function QuickKeyForm({ client, preset, variable, onAdded, onCancel, onMo
       store: 'environment',
       preset: preset.id,
       env: loginEnvironment(preset, variable, several ? harness : undefined),
-      ...(several || lock !== undefined ? { halves: [harness] } : {}),
+      ...(several || (lock !== undefined && spenderTool !== true) ? { halves: [harness] } : {}),
     });
     if (result.kind === 'applied') onAdded(id);
   };

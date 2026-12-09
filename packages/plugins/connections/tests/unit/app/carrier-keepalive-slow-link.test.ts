@@ -166,3 +166,63 @@ describe('the keepalive on a slow link', () => {
     expect(link.closedWith).toBe(4408);
   });
 });
+
+describe('a session first measures its link by its own handshake, not by a round trip taken over another link', () => {
+  /** A session whose carrier's first frame arrives at `firstFrameAt` and which the daemon accepts at `acceptAt`. */
+  async function slowHandshake(
+    pongDelays: (ping: number) => number | undefined,
+    knownRtt: number,
+    firstFrameAt: number,
+    acceptAt: number,
+  ) {
+    const clock = new OrderedClock();
+    const link = new Link(clock, pongDelays);
+    const observer: WalkObserver = {
+      untried: () => undefined,
+      failed: () => undefined,
+      committed: () => undefined,
+      exhausted: () => ({ code: 4400, reason: 'exhausted' }),
+      knownRtt: () => knownRtt,
+    };
+    const adapted = walkingDial(
+      clock,
+      async function* () {
+        yield {
+          kind: 'leg' as const,
+          leg: {
+            method: { kind: 'direct' as const, daemonUrl: 'https://laptop.example.test' },
+            open: () => link,
+            deadlineMs: 15_000,
+          },
+        };
+      },
+      observer,
+      { stale: () => undefined, pairingEnded: () => undefined, track: () => () => undefined },
+    )({ onText: () => undefined, onBinary: () => undefined, onClose: () => undefined });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    clock.runTo(firstFrameAt);
+    link.onText?.('fy-pong');
+    clock.runTo(acceptAt);
+    adapted.accepted?.();
+    return { clock, link };
+  }
+
+  test('profile B after a clean visit (5 ms remembered): a 9 s handshake keeps a pong delayed 6 s by one lost segment', async () => {
+    // B: first frame at ~5 s, accepted at ~9 s. The first ping's pong takes 2 s + a 4 s loss hold; the rest take 2 s.
+    const { clock, link } = await slowHandshake(ping => (ping === 0 ? 6_000 : 2_000), 5, 5_000, 9_000);
+    clock.runTo(120_000);
+    expect(link.closedAt).toBeUndefined();
+  });
+
+  test('a clean link that handshakes in 10 ms still closes a silent socket at the 5 s floor', async () => {
+    const { clock, link } = await slowHandshake(() => undefined, 5, 5, 10);
+    clock.runTo(60_000);
+    expect(link.closedAt).toBe(5 + KEEPALIVE_INTERVAL_MS + KEEPALIVE_DEADLINE_MS);
+  });
+
+  test('a dead socket after a slow handshake is still found within the cap', async () => {
+    const { clock, link } = await slowHandshake(() => undefined, 5, 5_000, 9_000);
+    clock.runTo(300_000);
+    expect(link.closedAt).toBe(5_000 + KEEPALIVE_INTERVAL_MS + KEEPALIVE_DEADLINE_CAP_MS);
+  });
+});

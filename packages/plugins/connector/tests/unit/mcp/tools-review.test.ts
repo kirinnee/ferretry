@@ -6,7 +6,7 @@ import type { FleetGateway } from '../../../daemon/lib/mcp/gateway.ts';
 import { matchExact } from '../../../daemon/lib/mcp/names.ts';
 import { CONNECTOR_TOOLS, shapeAnswer } from '../../../daemon/lib/mcp/tools/index.ts';
 import { OWN_DOOR } from '../../support/door.ts';
-import { agendaItem, ferretView, NOW, ok, READ_ACCESS, refuse } from '../../support/mcp-fixtures.ts';
+import { agendaItem, ferretView, NOW, ok, READ_ACCESS, refuse, snapshot } from '../../support/mcp-fixtures.ts';
 import { callTool, post, rig, TOKEN, tool } from '../../support/mcp-harness.ts';
 import { answered, ferretsRoute, openRoute, posts, raw } from '../../support/mcp-tools-routes.ts';
 
@@ -339,6 +339,24 @@ describe('an answer carries the ask it was given to (finding 4)', () => {
       .on(call => (call.method === 'POST' ? changed : undefined));
     const reply = await tool(r, 'answer_attention', { item: 'A12', answer: 'sqlite' });
     should(reply.text).equal('That question changed and A12 is not open any more. Nothing was sent.');
+  });
+
+  it('says an answer MAY have gone through (409 outcome_unknown) with the board it read, and sends nothing twice', async () => {
+    const r = rig();
+    r.delegate
+      .on(ferretsRoute([LIZ, MARIN]))
+      .on(openRoute({ [LIZ.id]: [item(1, 'Which?')] }))
+      .on(call =>
+        call.method === 'POST'
+          ? raw(409, JSON.stringify({ error: 'the first attempt may have happened', code: 'outcome_unknown' }))
+          : call.path === `/v1/ferrets/${LIZ.id}/agenda`
+            ? ok(snapshot(LIZ.id))
+            : undefined,
+      );
+    const reply = await tool(r, 'answer_attention', { item: 'A12', answer: 'sqlite' });
+    should(reply.text).containEql('could not confirm');
+    should(reply.text).containEql('Nothing was sent twice');
+    should(posts(r)).have.length(1);
   });
 
   it("passes any other daemon refusal through, aimed at the item's ferret", async () => {
