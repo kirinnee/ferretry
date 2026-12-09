@@ -40,6 +40,12 @@ export interface IndexedSession {
    * means unknown, never "unchanged": the journal is read once and the version recorded.
    */
   readonly journalVersion?: string;
+  /**
+   * The byte just past the last journal line the row's journal fields were made from (the end of the last line read,
+   * newline included): a resume reads from here, so a line already read and counted is never read again. Absent
+   * means unknown: the resume then starts past the last event pointer.
+   */
+  readonly journalEnd?: number;
 }
 
 export interface JournalProblem {

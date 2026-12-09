@@ -53,6 +53,7 @@ function documentsPort(docs: Map<string, Doc>, beforePersist: () => void | Promi
       throw new Error('the fixture holds no journal');
     },
     lines: () => (async function* () {})(),
+    range: async () => undefined,
     list: async file =>
       file === FerretHistoryFiles
         ? []
