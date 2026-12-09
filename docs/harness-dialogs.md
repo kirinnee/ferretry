@@ -285,5 +285,7 @@ terminal), and names no row. What the screen says is read in the terminal.
 - **Model-migration notices** could not be raised offline (they depend on the remote model list), so there
   is no fixture. The fixed layer hides the ones Codex 0.156.1 names (`[notice]`), and any other one is read
   as `other`.
-- **Claude Code login expiry** is not a modal in 2.1.220 or 2.1.281: it prints in the conversation and the
-  composer stays live, so it is not a dialog here.
+- **Claude Code login expiry** is not a modal in 2.1.220, 2.1.281 or 2.1.327: it prints in the conversation and the
+  composer stays live. Its dead-login line (the seven exact wordings, as the whole newest item over the composer) is
+  read as kind `login-ended` — a HINT only: the turn look carries it so Logins re-reads the login's own file now,
+  while no send is blocked and no answer route offers it (it has no option and nothing to dismiss).

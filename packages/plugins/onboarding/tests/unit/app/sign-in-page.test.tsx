@@ -8,6 +8,7 @@ import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/te
 import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import type { LoginView } from '@ferretry/plugin-logins/contract';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
+import { ACCEPTED_LOGINS, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import type { ReactNode } from 'react';
 import type { HarnessView } from '../../../contract/index.ts';
 import { type FlowOf, SignInPage } from '../../../app/features/sign-in/sign-in-page.tsx';
@@ -439,5 +440,55 @@ describe('a tool that signs in through its own CLI on this machine', () => {
   it('beside a tool that does need a login, only that tool is named when Next is refused', async () => {
     const { held } = await mountPage({ tools: [AGY, CODEX], memory: { agentsOn: 'antigravity,codex' } });
     await expect(held.save?.()).rejects.toThrow('Sign in to Codex, or press Later.');
+  });
+});
+
+describe('the built-in Ferretry row', () => {
+  const FREE: HarnessView = {
+    key: 'ferretry-free',
+    label: 'Ferretry (free)',
+    accepts: [...ACCEPTED_LOGINS],
+    subscriptionRefusal: SUBSCRIPTION_REFUSAL,
+    install: { found: true, version: 'built in' },
+  };
+  const STRICT: HarnessView = { ...FREE, key: 'ferretry-strict', label: 'Ferretry (strict)' };
+  const memory = { agentsOn: 'ferretry-free,ferretry-strict' };
+
+  it('offers only an API key: no Sign in button, and the way it opens is the keys', async () => {
+    await mountPage({ tools: [FREE, STRICT], memory });
+    expect(row('ferretry')).toContain('Ferretry (built in)');
+    expect(view?.container.querySelector('[data-sign-in-way="sign-in"]')).toBeNull();
+    expect(view?.container.querySelector('[data-sign-in-way="key"]')).not.toBeNull();
+    await press('key');
+    expect(opened.at(-1)).toEqual({ row: 'ferretry', way: 'key' });
+  });
+
+  it("shows the harness contract's subscription sentence, word for word", async () => {
+    await mountPage({ tools: [FREE, STRICT], memory });
+    expect(view?.container.querySelector('[data-sign-in-refusal]')?.textContent).toBe(SUBSCRIPTION_REFUSAL);
+  });
+
+  it('keeps the Personal / Work choice for a key login that drives it', async () => {
+    const keyLogin = sampleLogin('ferretry-key', {
+      harness: 'codex',
+      harnesses: ['ferretry-free', 'ferretry-strict'] as never,
+      status: status('needs_sign_in'),
+    });
+    await mountPage({
+      tools: [FREE, STRICT],
+      memory,
+      logins: () => loginList(keyLogin),
+    });
+    expect(view?.container.querySelector('[data-sign-in-pools]')).not.toBeNull();
+  });
+
+  it('draws nothing for a row that is not offered (the stub): the page is passed over', async () => {
+    const stub = { ...FREE, install: { found: false as const, reason: 'not built yet' } };
+    const { calls } = await mountPage({
+      tools: [stub, { ...stub, key: 'ferretry-strict' }],
+      memory,
+    });
+    expect(calls).toEqual(['notNeeded']);
+    expect(view?.container.textContent).toBe('');
   });
 });
