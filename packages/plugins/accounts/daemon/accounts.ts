@@ -136,7 +136,7 @@ export function buildAccounts(
     // Access supplies the paired-device/passkey read; an absent or unreadable provider refuses the stage.
     anyPasskey: accountSecurity(ctx.uses.access).passkeys.any,
     hostName: machineName(),
-    agenda: new TwoFactorSeedAgendaAdapter(ctx.needs.asks),
+    agenda: new TwoFactorSeedAgendaAdapter(new SignInApprovalAsks(ctx.needs.asks)),
     // The input card a seed is set up from (I173): where the daemon saw its target, and "use it now" (the Vault's).
     cards: lateSeedCards(() => ({
       cardTarget: requestId => ctx.needs.vault.cardTarget?.(requestId),

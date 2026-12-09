@@ -5,7 +5,7 @@
  * `account_propose` (T-0002) and `signin_plan` (T-0043, old name `task_plan`) are the same, below; what each one does is `daemon/lib/proposal-tools.test.ts`.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { FerretId } from '@ferretry/kernel/contract';
@@ -22,7 +22,12 @@ async function built(): Promise<TestHost> {
         : ownerStanding(),
     ),
     uses: { agentControl: { allows: async () => true }, ferrets: { workFolder: async () => ({ folder: '/work/f1' }) } },
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks(), sealed: new FakeSealedDocuments() },
+    fakes: {
+      gate: new FakeGate(),
+      vault: new FakeVault(),
+      asks: new StubAsksV2Store().view('accounts'),
+      sealed: new FakeSealedDocuments(),
+    },
   });
 }
 

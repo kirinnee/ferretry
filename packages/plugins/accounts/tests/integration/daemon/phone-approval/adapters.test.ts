@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import type { AuditActor, AuditDetail } from '@ferretry/core-gate/contract';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
 import { PHONE_APPROVAL_UNAVAILABLE } from '@ferretry/core-vault/contract';
 import type { AccessApi } from '@ferretry/plugin-access/contract';
 import { fakeAccess } from '@ferretry/plugin-access/contract/testing';
@@ -257,14 +256,24 @@ describe('"Not me", told to the ferret through Asks', () => {
   const WORDS = 'The owner did not expect this sign-in and said "Not me": stop signing in there, and do not ask again.';
 
   test('the words go to that ferret under a send id of its own approval, and once per approval however often asked', async () => {
-    const asks = new FakeAsks();
+    const told: { ferret: string; text: string; sendId: string }[] = [];
+    const seen = new Set<string>();
+    // Asks' `tell` is once per send id: a second tell under the same id is already known and queues nothing.
+    const asks = {
+      tell: async (ferret: string, text: string, sendId: string) => {
+        if (seen.has(sendId)) return 'known' as const;
+        seen.add(sendId);
+        told.push({ ferret, text, sendId });
+        return 'queued' as const;
+      },
+    };
     const notifier = new AsksPhoneApprovalNotifier(asks);
 
     await notifier.tell('lizzette', ID, WORDS);
     await notifier.tell('lizzette', ID, WORDS);
     await notifier.tell('lizzette', 'pa_ffffffffffffffffffffffff', WORDS);
 
-    expect(asks.told).toEqual([
+    expect(told).toEqual([
       { ferret: 'lizzette', text: WORDS, sendId: phoneApprovalTellSendId('lizzette', ID) },
       { ferret: 'lizzette', text: WORDS, sendId: phoneApprovalTellSendId('lizzette', 'pa_ffffffffffffffffffffffff') },
     ]);
