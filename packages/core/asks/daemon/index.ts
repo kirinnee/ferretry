@@ -31,6 +31,8 @@ import manifest from '../manifest.ts';
 import { askDelivery } from './adapters/ask-delivery.ts';
 import { ferretLifecycle } from './adapters/ferret-lifecycle.ts';
 import { asksPort } from './adapters/asks-port.ts';
+import { type V2Announcement, v2Bridge } from './adapters/v2-bridge.ts';
+import { AskAnsweredV2 } from '../contract/v2/index.ts';
 import { AskEvents } from './adapters/ask-events.ts';
 import { sourceAnswers } from './adapters/source-answers.ts';
 import { TASK_SOURCE, taskAskAnswers } from './adapters/task-ask-answers.ts';
@@ -44,6 +46,7 @@ import { AgendaReplyBatcher, AgendaService } from './lib/agenda/index.ts';
 import { KeyedSerialQueue } from './lib/agenda/serial-queue.ts';
 import { AgendaChangeFanout, AgendaReplyDelivery, AgendaBoardUndelivered } from './lib/agenda/observers.ts';
 import { agendaRoutes } from './lib/routes/agenda.ts';
+import { isAncestorOf } from './lib/sub-ferret/index.ts';
 import { AgendaRepliesFiles, AgendaPendingChangesFiles, AgendaPendingVersionsFiles } from '../manifest.ts';
 import { AsksConfigFile } from '../contract/index.ts';
 import { AgendaWaker, WAKE_SWEEP_MS } from './lib/agenda/waker.ts';
@@ -73,6 +76,7 @@ export default implementDaemon(manifest, {
     // Lineage and task context are Ferrets' and Board's (`agenda.context`), read at each call; an answer that cannot be had
     // is the safe side of its question (see `agendaContext`). A notice with no owner home lands on the machine agenda
     // (bound there); a gate item or a follow-up never does.
+    let announceV2: ((note: V2Announcement) => void) | undefined;
     const context = agendaContext(key => hooks.provider(AgendaContext, key), warn);
     const agenda = new AgendaService(
       repository,
@@ -81,7 +85,8 @@ export default implementDaemon(manifest, {
       { raised: async () => undefined },
       new AgendaChangeFanout([
         new AgendaReplyDelivery({ add: (sessionId, key, message) => replies.add(sessionId, key, message) }, 'fy'),
-        new AskEvents(kernel.events),
+        // TRAIN-ONLY: the v2 bridge wakes the raiser of an answered ask (bound below, once it exists).
+        new AskEvents(kernel.events, note => announceV2?.(note)),
       ]),
       context.focus,
       context.subFerrets,
@@ -179,6 +184,18 @@ export default implementDaemon(manifest, {
     const withTell = asksPort(agenda, boards, sources, tellFerret(replies));
     const { tell: _tell, ...withoutTell } = withTell;
 
+    // TRAIN-ONLY: AsksApi v2 served from today's engine until A1 (see v2-bridge.ts).
+    const v2 = v2Bridge({
+      asks: withTell,
+      agenda,
+      tellers: TELLING_PLUGINS,
+      lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
+      publish: payload => kernel.events.publish(AskAnsweredV2, payload),
+      now,
+      nowMs: () => clock.nowMs(),
+    });
+    announceV2 = v2.announce;
+
     return {
       routes: {
         ...agendaRoutes(
@@ -196,6 +213,7 @@ export default implementDaemon(manifest, {
         // ferret something (Vault, when its request ends; Accounts, when the owner says "Not me" to a phone approval);
         // every other needer's view has no `tell`.
         asks: perNeeder(needer => (TELLING_PLUGINS.has(needer.id) ? withTell : withoutTell)),
+        asksV2: perNeeder(needer => v2(needer.id)),
       },
     };
   },

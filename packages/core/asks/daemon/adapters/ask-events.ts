@@ -2,10 +2,15 @@ import type { EventsPort } from '@ferretry/kernel/contract';
 import { AskAnswered, AsksChanged, type AskId } from '../../contract/index.ts';
 import type { AgendaBoardChange, AgendaChangeObserver } from '../lib/agenda/service.ts';
 import { answersOn } from './asks-port.ts';
+import type { V2Announcement } from './v2-bridge.ts';
 
 /** The repository delivers committed changes (also after recovery); events wake consumers of the public port. */
 export class AskEvents implements AgendaChangeObserver {
-  constructor(private readonly events: EventsPort) {}
+  /** `announce`: TRAIN-ONLY, the v2 bridge's wake-up for an answered ask (deleted with the bridge by A1). */
+  constructor(
+    private readonly events: EventsPort,
+    private readonly announce?: (note: V2Announcement) => void,
+  ) {}
 
   async changed(ferret: string, change: AgendaBoardChange): Promise<void> {
     const item = change.item ?? change.addressed;
@@ -27,6 +32,7 @@ export class AskEvents implements AgendaChangeObserver {
           source: answer.source,
           entry: answer.entry,
         });
+        this.announce?.({ ferret, item: item.id, answerId: answer.id, entry: answer.entry });
       }
     }
     this.events.publish(AsksChanged, {

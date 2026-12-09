@@ -1,0 +1,165 @@
+import { z } from 'zod';
+import { sha256Hex } from '../snapshot/sha256.ts';
+import { AskIdSchema, RaiseKeySchema } from './ids.ts';
+import {
+  AskAboutSchema,
+  AskKindSchema,
+  AskStateSchema,
+  AskUrgencySchema,
+  AskWaitingSchema,
+  RaisedBySchema,
+} from './input.ts';
+
+/** The Find limits (platform s02 §2.2: 50 by default, 200 at most, a page at most 256 KiB). */
+export const FIND_DEFAULT_LIMIT = 50;
+export const FIND_MAX_LIMIT = 200;
+export const FIND_MAX_PAGE_BYTES = 256 * 1024;
+/**
+ * How far behind a store's version a `since` may be and still get a delta (L5). A `since` older than that, or AHEAD of
+ * the store's version (one it never issued), answers `reset`: the caller re-reads page one. A store with no change log
+ * (the train's bridge) always answers `reset`; A2 serves deltas inside the window.
+ */
+export const FIND_SINCE_WINDOW = 1_000;
+/** A row is a summary: at most this many bytes of JSON (F10). */
+export const ASK_ROW_MAX_BYTES = 512;
+
+/** `in`: whose asks. `me` = what waits on the owner right now (open, not snoozed, not resting on its ferret). */
+export const AskScopeSchema = z
+  .string()
+  .regex(
+    /^(machine|me|ferret:[^\s:]{1,128}|task:F[1-9][0-9]*|loop:L[1-9][0-9]*)$/u,
+    'in is machine, me, ferret:<id>, task:<ref> or loop:<ref>',
+  );
+export type AskScope = z.infer<typeof AskScopeSchema>;
+
+export const ASK_SORTS = ['-at', 'at', '-urgency'] as const;
+
+/** The Find query, for the `ask` entity. */
+export const AskFindQuerySchema = z.strictObject({
+  entity: z.literal('ask').default('ask'),
+  type: z.array(AskKindSchema).max(9).optional(),
+  /** Default: `open`. */
+  state: z.array(AskStateSchema).max(4).optional(),
+  in: AskScopeSchema.optional(),
+  /**
+   * The raise key the ask was raised with: how a source finds the ask for a gate or a standing notice. Keys are the
+   * raiser's (the store reads them per raiser), and the filter is the store's, like a WHERE.
+   */
+  key: RaiseKeySchema.optional(),
+  search: z.string().trim().min(1).max(200).optional(),
+  sort: z.enum(ASK_SORTS).default('-at'),
+  limit: z.number().int().min(1).max(FIND_MAX_LIMIT).default(FIND_DEFAULT_LIMIT),
+  cursor: z.string().min(1).max(1_024).optional(),
+  since: z.number().int().nonnegative().optional(),
+});
+export type AskFindQuery = z.input<typeof AskFindQuerySchema>;
+export type AskFindParsed = z.output<typeof AskFindQuerySchema>;
+
+/** One row of a list: a summary, never the body (`AskRow` JSON ≤ {@link ASK_ROW_MAX_BYTES}). */
+export const AskRowSchema = z.strictObject({
+  id: AskIdSchema,
+  /** `^A12`. */
+  ref: z.string().regex(/^\^A[1-9][0-9]*$/u),
+  type: AskKindSchema,
+  state: AskStateSchema,
+  title: z.string().max(240),
+  urgency: AskUrgencySchema,
+  waiting: AskWaitingSchema,
+  /** When a snoozed ask comes back (`waiting: 'snoozed'`). */
+  snoozedUntil: z.string().optional(),
+  about: AskAboutSchema,
+  from: z.string().max(128).optional(),
+  raisedBy: RaisedBySchema,
+  at: z.string(),
+  summary: z.string().max(200).optional(),
+});
+export type AskRow = z.infer<typeof AskRowSchema>;
+
+/**
+ * A page of rows (platform s02 §2.1). `version` is THIS store's write counter: the train's bridge counts only writes made
+ * through it (a v1 raise, an engine-side answer or a sweep does not bump it), so a consumer there never reads it as "nothing
+ * changed". A1's store counts every write.
+ */
+export interface Page<Row> {
+  readonly v: 1;
+  readonly entity: string;
+  readonly rows: readonly Row[];
+  readonly next: string | null;
+  readonly version: number;
+  readonly indexedAt: string;
+  readonly total?: { readonly n: number; readonly exact: boolean };
+  readonly stale?: { readonly reason: string };
+  /** `since` was older than the tombstone window: the caller re-reads page one. */
+  readonly reset?: true;
+}
+
+/** The full ask (`show`): a point read, with the body. Tabs, messages and versions are child pages. */
+export const AskFullSchema = AskRowSchema.extend({
+  why: z.string(),
+  recommendation: z.string().optional(),
+  howToResolve: z.string().optional(),
+  context: z.string().optional(),
+  options: z.array(z.strictObject({ label: z.string(), description: z.string().optional() })).optional(),
+  snoozedUntil: z.string().optional(),
+  closedAt: z.string().optional(),
+  answer: z.unknown().optional(),
+  version: z.number().int().positive(),
+  raiseKey: z.string().optional(),
+});
+export type AskFull = z.infer<typeof AskFullSchema>;
+
+/** Child pages: `fy ask tabs|messages|versions <ref>`; same envelope, `in=<ask>`. */
+export const AskChildSchema = z.enum(['tabs', 'messages', 'versions']);
+export type AskChild = z.infer<typeof AskChildSchema>;
+export interface AskChildQuery {
+  readonly limit?: number;
+  readonly cursor?: string;
+}
+export interface AskTab {
+  readonly tab: string;
+  readonly body: string;
+}
+export interface AskMessage {
+  readonly seq: number;
+  readonly who: string;
+  readonly text: string;
+  readonly at: string;
+}
+export interface AskVersion {
+  readonly v: number;
+  readonly at: string;
+  readonly summary: string;
+}
+
+// ─── the cursor ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The query a cursor belongs to, without the cursor itself: two queries with the same hash have the same cursors. The page
+ * size is part of it (L4, decided): a walk keeps its `limit`; changing it mid-walk is refused like any other query change,
+ * and the caller re-reads page one.
+ */
+export const queryHash = (query: AskFindParsed): string =>
+  sha256Hex(
+    JSON.stringify([query.type, query.state, query.in, query.key, query.search, query.sort, query.limit]),
+  ).slice(0, 16);
+
+/** The keyset a cursor holds: the last row's sort value and id, bound to the query hash (F3). */
+export interface AskCursor {
+  readonly h: string;
+  readonly k: string | number;
+  readonly id: string;
+}
+
+export const encodeCursor = (cursor: AskCursor): string => Buffer.from(JSON.stringify(cursor)).toString('base64url');
+
+/** `undefined` when the cursor is malformed or belongs to another query: the caller answers 400. */
+export function decodeCursor(text: string, hash: string): AskCursor | undefined {
+  try {
+    const parsed = z
+      .strictObject({ h: z.string(), k: z.union([z.string(), z.number()]), id: z.string() })
+      .parse(JSON.parse(Buffer.from(text, 'base64url').toString('utf8')));
+    return parsed.h === hash ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
