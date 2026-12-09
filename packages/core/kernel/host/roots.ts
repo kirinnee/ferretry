@@ -14,7 +14,6 @@ import {
   type PinnedTarget,
 } from '../contract/pinned.ts';
 import { insideFence, internalRootFolder } from '../contract/home.ts';
-import { MAX_ROOT_WINDOW_BYTES } from '../contract/ports.ts';
 import type {
   DirectoryChainProblem,
   RootEntry,
@@ -31,6 +30,8 @@ import type {
   RootLinkTarget,
   RootPublished,
   RootPublishOptions,
+  RootReadLimits,
+  RootReadWindow,
   RootWriteOptions,
   SharedCredential,
   SharedCredentialSource,
@@ -38,6 +39,16 @@ import type {
 } from '../contract/ports.ts';
 import type { FileIdentity, HostFs, OpenedDirectory, OpenedFile } from './adapters/node-fs.ts';
 import { rootQuarantine, rootRemoval } from './root-removal.ts';
+import {
+  readBytesOf,
+  readCapped,
+  readTailOf,
+  readTextOf,
+  RootError,
+  type RootRefusal,
+  windowOk,
+  withinDeadline,
+} from './root-reads.ts';
 import { createPrivateDirectory } from './root-directory.ts';
 import {
   absolute,
@@ -198,13 +209,6 @@ export function scopedSubfolder(name: RootName, subfolder: string | undefined): 
   return subfolder;
 }
 export const DEFAULT_COPY_ENTRIES = 10_000;
-const windowOk = (offset: number, length: number): boolean =>
-  Number.isSafeInteger(offset) &&
-  offset >= 0 &&
-  Number.isSafeInteger(length) &&
-  length >= 0 &&
-  length <= MAX_ROOT_WINDOW_BYTES;
-
 export interface RootLayout {
   readonly home: string;
   readonly plugin: string;
@@ -212,30 +216,7 @@ export interface RootLayout {
   readonly worktrees: string;
 }
 
-/**
- * Why a root refused, host-side: the contract's {@link FolderRefusal}, plus today's guard rules a handle's caller
- * meets only as this error — `hard_link` (a file with another name that could be anywhere), `changed` (what was
- * opened is not what was checked), `not_a_file`, `no_descriptor_reach` (a folder remove, any remove of an owner
- * root, or any `rename`, on a host that cannot reach an entry through its checked folder, S44), and `not_empty` (a
- * `remove` with `onlyIfEmpty` of a folder that holds an entry).
- */
-export type RootRefusal =
-  | FolderRefusal
-  | 'read_only'
-  | 'not_declared'
-  | 'hard_link'
-  | 'changed'
-  | 'cross_device'
-  | 'not_a_file'
-  | 'no_descriptor_reach'
-  | 'not_empty';
-
-export class RootError extends Error {
-  constructor(readonly refusal: RootRefusal) {
-    super(`root refused: ${refusal}`);
-    this.name = 'RootError';
-  }
-}
+export { RootError, type RootRefusal };
 
 const refuse = (refusal: RootRefusal): never => {
   throw new RootError(refusal);
@@ -1285,8 +1266,6 @@ const leafOf = (info: FileIdentity): RootLstat => ({
   links: info.links,
 });
 
-const decoder = new TextDecoder();
-
 /** One path checked in one root: where it is, and what the operation on it knows. */
 interface Checked {
   readonly full: string;
@@ -1986,34 +1965,41 @@ function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
       const info = await leafIdentity(scope, full);
       return info === undefined ? undefined : leafOf(info);
     },
-    readText: async (limit?: number) => decoder.decode(await read(async file => await file.read(limit))),
-    readBytes: async (limit?: number | { readonly offset: number; readonly length: number }) => {
-      if (typeof limit === 'object') {
-        if (!windowOk(limit.offset, limit.length)) refuse('outside');
-        return (await read(async file => await file.readWindow(limit.offset, limit.length))).bytes;
-      }
-      return await read(async file => await file.read(limit));
-    },
+    readText: async (limit?: number, limits?: RootReadLimits) => await readTextOf(read, limit, limits),
+    readBytes: async (limit?: number | RootReadWindow, limits?: RootReadLimits) =>
+      await readBytesOf(read, limit, limits),
     fileIdentity: identityNow,
-    readDurable: async <T>(limit?: number, hold?: (read: RootDurableHeld) => Promise<T>): Promise<T | undefined> => {
+    readDurable: async <T>(
+      limit?: number,
+      hold?: (read: RootDurableHeld) => Promise<T>,
+      limits?: RootReadLimits,
+    ): Promise<T | undefined> => {
       try {
-        return await read(async file => {
-          const bytes = await file.read(limit);
-          await file.sync();
-          const done = { bytes, identity: identityOfEntry(file.identity) };
-          if (hold === undefined) return done as T;
-          try {
-            return await hold({
-              ...done,
-              stillNames: async () => {
-                const named = await identityNow();
-                return named?.device === done.identity.device && named.inode === done.identity.inode;
-              },
-            });
-          } catch (failure) {
-            throw new HoldFailure(failure);
-          }
-        });
+        return await withinDeadline(
+          limits,
+          async () =>
+            await read(async file => {
+              const { bytes, truncated } = await readCapped(file, limit, limits);
+              await file.sync();
+              const done = {
+                bytes,
+                identity: identityOfEntry(file.identity),
+                ...(truncated ? { truncated: true as const } : {}),
+              };
+              if (hold === undefined) return done as T;
+              try {
+                return await hold({
+                  ...done,
+                  stillNames: async () => {
+                    const named = await identityNow();
+                    return named?.device === done.identity.device && named.inode === done.identity.inode;
+                  },
+                });
+              } catch (failure) {
+                throw new HoldFailure(failure);
+              }
+            }),
+        );
       } catch (error) {
         if (error instanceof HoldFailure) throw error.cause;
         if (errnoOf(error) === 'ENOENT') return undefined;
@@ -2153,15 +2139,20 @@ function rootHandle(setup: HandleSetup): RootHandle {
     path: FencedPath,
     limit: number | undefined,
     hold: (read: RootDurableRead, stillNames: () => Promise<boolean>) => Promise<T>,
+    limits?: RootReadLimits,
   ): Promise<T | undefined> => {
     let adoptionTried = false;
     for (let attempt = 0; ; attempt += 1) {
       try {
         const { full, scope } = await real(path);
         return await withCheckedFile(scope, full, async file => {
-          const bytes = await file.read(limit);
+          const { bytes, truncated } = await readCapped(file, limit, limits);
           await file.sync();
-          const read = { bytes, identity: identityOfEntry(file.identity) };
+          const read = {
+            bytes,
+            identity: identityOfEntry(file.identity),
+            ...(truncated ? { truncated: true as const } : {}),
+          };
           try {
             return await hold(read, async () => {
               const named = await rootHandleIdentity(path);
@@ -2452,18 +2443,9 @@ function rootHandle(setup: HandleSetup): RootHandle {
       if (!lexical.ok) return lexical;
       return check(lexical.value) ?? lexical;
     },
-    readText: async (path, limit) => decoder.decode(await read(path, async file => await file.read(limit))),
-    readBytes: async (path, limit) => {
-      if (typeof limit === 'object') {
-        if (!windowOk(limit.offset, limit.length)) refuse('outside');
-        return (await read(path, async file => await file.readWindow(limit.offset, limit.length))).bytes;
-      }
-      return await read(path, async file => await file.read(limit));
-    },
-    readTail: async (path, maxBytes) => {
-      if (!windowOk(0, maxBytes)) refuse('outside');
-      return await read(path, async file => await file.readWindow(-maxBytes, maxBytes));
-    },
+    readText: async (path, limit, limits) => await readTextOf(use => read(path, use), limit, limits),
+    readBytes: async (path, limit, limits) => await readBytesOf(use => read(path, use), limit, limits),
+    readTail: async (path, maxBytes, limits) => await readTailOf(use => read(path, use), maxBytes, limits),
     openBytes,
     writeText: async (path, text, options) => await write(path, text, options),
     writeBytes: async (path, bytes, options) => await write(path, bytes, options),
@@ -2474,10 +2456,17 @@ function rootHandle(setup: HandleSetup): RootHandle {
       await leafWritable(scope, full);
       return await pinning(full, async () => await publishChecked(scope, full, bytes, random, privateWrite(options)));
     },
-    readDurable: async (path, limit, hold) => {
+    readDurable: async (path, limit, hold, limits) => {
       gate(path, 'file');
-      return await readDurable(path, limit, async (read, stillNames) =>
-        hold === undefined ? (read as never) : await hold({ ...read, stillNames }),
+      return await withinDeadline(
+        limits,
+        async () =>
+          await readDurable(
+            path,
+            limit,
+            async (read, stillNames) => (hold === undefined ? (read as never) : await hold({ ...read, stillNames })),
+            limits,
+          ),
       );
     },
     syncDirectory: async (path, options) => {

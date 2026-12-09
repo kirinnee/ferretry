@@ -170,3 +170,54 @@ test('launch identity carries the reader, and a failing reader becomes unreadabl
   expect(harnessTurnLook(pane, () => 'digest', launch).atPrompt).toBe(false);
   expect((await harnessController(port, launch).state('fy-test')).promptReady).toBe(false);
 });
+
+test('a registered reader that hints a login ended makes the look carry a login-ended dialog the observer accepts', () => {
+  const sentence = 'Authentication failed. Your credentials may be invalid or expired.';
+  const hinting: HarnessScreenReader = {
+    key: 'kiro',
+    read: () => ({ working: true, atPrompt: false, composer: null, loginEnded: sentence }),
+  };
+  const launch = { key: 'kiro', screenReader: hinting };
+  const look = harnessTurnLook({ ...pane, visible: `x\n${sentence}` }, () => 'digest', launch);
+  // The observer's own schema accepts this shape for a third harness: core's runner-look cases carry that proof.
+  expect(look.dialog).toMatchObject({
+    id: expect.stringMatching(/^[0-9a-f]{16}$/u),
+    harness: 'kiro',
+    kind: 'login-ended',
+    title: sentence,
+    options: [],
+    escape: 'dismiss',
+  });
+  // the same dialog for the same sentence; none when the reader hints nothing, or the look has no reader key
+  expect(harnessTurnLook(pane, () => 'digest', launch).dialog).toEqual(look.dialog);
+  const quiet = {
+    key: 'kiro',
+    screenReader: { key: 'kiro', read: () => ({ working: true, atPrompt: false, composer: null }) },
+  };
+  expect(harnessTurnLook(pane, () => 'digest', quiet).dialog).toBeUndefined();
+  expect(turnLookOf({ ...pane, screen: hinting.read(pane) }, () => 'digest').dialog).toBeUndefined();
+});
+
+test('the login-ended hint never blocks a send: the idle prompt stays ready and the look names no blocking prompt', () => {
+  const sentence = 'OAuth session expired or revoked';
+  const idle = {
+    key: 'antigravity',
+    screenReader: {
+      key: 'antigravity',
+      read: () => ({
+        working: false,
+        atPrompt: true,
+        composer: { text: '', placeholder: true, pasted: false },
+        loginEnded: sentence,
+      }),
+    } satisfies HarnessScreenReader,
+  };
+  const frame = readHarnessPane({ ...pane, promptReady: false, visible: `${sentence}\n> ` }, idle);
+  expect(frame.promptReady).toBe(true);
+  expect(composerState(frame)).toEqual({ kind: 'empty' });
+  const look = harnessTurnLook({ ...pane, promptReady: false, visible: `${sentence}\n> ` }, () => 'digest', idle);
+  expect(look).toMatchObject({ atPrompt: true, permission: false });
+  expect(look.prompt).toBeUndefined();
+  expect(look.request).toBeUndefined();
+  expect(look.dialog).toMatchObject({ kind: 'login-ended', harness: 'antigravity' });
+});
