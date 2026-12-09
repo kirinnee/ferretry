@@ -69,9 +69,11 @@ export interface RouteDeps {
  * - The ferret is named in the path and must exist; an app is found only in THAT ferret's own home, hashed again on read (GET), and
  *   only a hash THAT ferret's own record names is called (POST). Another ferret's hash is a plain 404, so the route confirms
  *   nothing about what any other ferret holds.
- * - The caller never names a server or a session: the hash binds the server (from the record), so a call cannot reach another
- *   server's tools. A `resources/read` is `ui://` only. The agent (and its MCP client) enforces the tool's `app` visibility and
- *   the same-server rule again, and the 30 s and 10 MB bounds are enforced here as well.
+ * - The caller never names a server or a session: the hash binds the server. This route sends the app RECORD's server beside the
+ *   hash, and the agent refuses the call unless it is the server that served the app, so the server a consent sheet names is
+ *   provably the one called. A `resources/read` is `ui://` only. The tool's `app` visibility is checked ONLY by the agent: this
+ *   daemon has no tool list, so the route cannot check it (a gap the docs declare: the agent's own check is the only one). The
+ *   30 s and 10 MB bounds are enforced here as well.
  * - What leaves is masked by the kernel's redaction, key by key and value by value, and a failure of the agent is a fixed
  *   sentence, never the agent's own text.
  */
@@ -129,8 +131,8 @@ export function appRoutes(deps: RouteDeps) {
       const answered = await acp.request(
         ferret,
         '_ferretry/app_call',
-        // The agent looks the server up from the hash; the caller never names one.
-        { sha256, method: request.method, params: request.params },
+        // The server is the app record's, never the caller's; the agent checks it equals the server that served the app.
+        { sha256, server: app.server, method: request.method, params: request.params },
         APP_CALL_TIMEOUT_MS,
       );
       if (!answered.ok) {
@@ -142,7 +144,15 @@ export function appRoutes(deps: RouteDeps) {
       if (result === undefined || JSON.stringify(result).length > MAX_APP_CALL_BYTES)
         throw new ApiError(502, 'the app’s answer was too large to pass on', 'app_call_too_large');
       return await deps.kernel.redaction.read(scope =>
-        jsonResponse({ result: scrub(result, value => scope.text(value)) }, 200, DATA_HEADERS),
+        jsonResponse(
+          {
+            result: scrub(result, value => scope.text(value)),
+            // The tool's name (one the MCP server accepted), for the audit row; never its arguments.
+            ...(request.method === 'tools/call' ? { tool: scope.text(request.params.name) } : {}),
+          },
+          200,
+          DATA_HEADERS,
+        ),
       );
     },
   };

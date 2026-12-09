@@ -188,7 +188,7 @@ describe('GET an app', () => {
 });
 
 describe('POST an app’s call', () => {
-  test('forwards one call to the ferret’s agent, naming only the hash (the agent finds the server), and answers the masked result', async () => {
+  test('forwards one call to the ferret’s agent, naming the hash and the app record’s server, and answers the masked result', async () => {
     const { host, sent } = await fixture({
       reply: { content: [{ type: 'text', text: 'token hunter2 plotted' }], structuredContent: { hunter2: 'hunter2' } },
       secrets: ['hunter2'],
@@ -199,7 +199,7 @@ describe('POST an app’s call', () => {
       {
         ferret: 'f1',
         method: '_ferretry/app_call',
-        params: { sha256: HASH, method: 'tools/call', params: toolCall.params },
+        params: { sha256: HASH, server: 'charts', method: 'tools/call', params: toolCall.params },
         deadlineMs: 30_000,
       },
     ]);
@@ -209,6 +209,7 @@ describe('POST an app’s call', () => {
         content: [{ type: 'text', text: 'token ******* plotted' }],
         structuredContent: { '*******': '*******' },
       },
+      tool: 'plot',
     });
     expect(answer.headers.get('x-content-type-options')).toBe('nosniff');
     await host.stop();
@@ -238,6 +239,24 @@ describe('POST an app’s call', () => {
     ])
       expect((await host.request('POST', post(HASH), { as: owner(), body })).status).toBe(400);
     expect(sent).toHaveLength(1);
+    await host.stop();
+  });
+
+  test('sends the server the app’s own record names (the newest record wins), and names the tool, not the arguments, in the answer', async () => {
+    const { host, sent } = await fixture({
+      records: { f1: [appRecord(HASH, 'charts', 1), appRecord(HASH, 'maps', 2)] },
+    });
+    const called = await host.request('POST', post(HASH), { as: owner(), body: toolCall });
+    expect(called.status).toBe(200);
+    expect(sent[0]?.params).toMatchObject({ sha256: HASH, server: 'maps' });
+    expect(called.json()).toMatchObject({ tool: 'plot' });
+    expect(called.body).not.toContain('"n":3');
+    const read = await host.request('POST', post(HASH), {
+      as: owner(),
+      body: { method: 'resources/read', params: { uri: 'ui://maps/plot' } },
+    });
+    expect(read.json()).not.toHaveProperty('tool');
+    expect(sent[1]?.params).toMatchObject({ server: 'maps' });
     await host.stop();
   });
 
