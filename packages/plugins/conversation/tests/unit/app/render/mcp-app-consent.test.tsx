@@ -326,23 +326,57 @@ describe('escapeUnsafe', () => {
       [String.fromCodePoint(0xe007f), '\\u{e007f}'],
       ['\u202e', '\\u202e'],
       ['\u0007', '\\u0007'],
+      // The Unicode classes also take the unassigned slots reserved among the ignorables, the separators and C1.
+      ['\ufff8', '\\ufff8'],
+      [String.fromCodePoint(0xe0080), '\\u{e0080}'],
+      ['\ufe0f', '\\ufe0f'],
+      ['\u2028', '\\u2028'],
+      ['\u2029', '\\u2029'],
+      ['\u0085', '\\u0085'],
     ];
     for (const [raw, shown] of cases) should(escapeUnsafe(`a${raw}b`)).equal(`a${shown}b`);
   });
 
   test('should leave visible text, emoji and the characters just outside each range alone', () => {
-    for (const text of [
-      'plain',
-      'héllo ✓ 😀',
-      '¬®',
-      '͎͐',
-      'ᅞᅡ',
-      'ㅣㅥ',
-      '￸￼',
-      String.fromCodePoint(0xe0080),
-      String.fromCodePoint(0xdffff),
-    ])
+    for (const text of ['plain', 'héllo ✓ 😀', '¬®', '͎͐', 'ᅞᅡ', 'ㅣㅥ', '￼', String.fromCodePoint(0xdffff)])
       should(escapeUnsafe(text)).equal(text);
+  });
+});
+
+describe('McpAppSheetLayer: one view per sheet', () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+  test('should remount the view for a new sheet so nothing of the old one carries over', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const calls: Calls = { answers: [], links: [] };
+    const first = callSheet(calls, { tool: 'first_tool' });
+    const second = callSheet(calls, { tool: 'second_tool' });
+    await act(async () => {
+      root.render(<McpAppSheetLayer appName="Chart" armMs={ARM} sheet={first} />);
+    });
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ARM + 40));
+    });
+    const before = document.body.querySelector('[data-mcp-app-sheet]');
+    should(before?.getAttribute('data-mcp-app-armed')).equal('true');
+    // The same sheet again keeps its view.
+    await act(async () => {
+      root.render(<McpAppSheetLayer appName="Chart" armMs={ARM} sheet={first} />);
+    });
+    should(document.body.querySelector('[data-mcp-app-sheet]')).equal(before);
+    await act(async () => {
+      root.render(<McpAppSheetLayer appName="Chart" armMs={ARM} sheet={second} />);
+    });
+    const after = document.body.querySelector('[data-mcp-app-sheet]');
+    should(after === before).be.false();
+    should(after?.getAttribute('data-mcp-app-armed')).equal('false');
+    should(document.body.querySelector('[data-mcp-app-tool]')?.textContent).equal('second_tool');
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
   });
 });
 

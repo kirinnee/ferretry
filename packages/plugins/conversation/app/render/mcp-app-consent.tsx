@@ -60,6 +60,17 @@ const subscribe = (listener: () => void): (() => void) => {
 };
 const head = (): object | null => queue[0] ?? null;
 
+/** One identity per sheet object, so a NEW sheet remounts the view: its timers, press marks and focus start over. */
+const sheetKeys = new WeakMap<McpAppSheet, number>();
+let nextSheetKey = 0;
+const sheetKey = (sheet: McpAppSheet): number => {
+  const known = sheetKeys.get(sheet);
+  if (known !== undefined) return known;
+  nextSheetKey += 1;
+  sheetKeys.set(sheet, nextSheetKey);
+  return nextSheetKey;
+};
+
 /**
  * The sheet inside a fixed overlay on the document body, so nothing in the transcript can move or cover it. Only the
  * layer at the head of the document's queue draws; the rest wait, and draw (disarmed) once those before them close.
@@ -71,12 +82,13 @@ export function McpAppSheetLayer(props: SheetProps) {
     queue.push(ticket);
     changed();
     return () => {
-      queue.splice(queue.indexOf(ticket), 1);
+      const at = queue.indexOf(ticket);
+      if (at >= 0) queue.splice(at, 1);
       changed();
     };
   }, [ticket]);
   if (current !== ticket) return null;
-  const view = <McpAppSheetView {...props} />;
+  const view = <McpAppSheetView key={sheetKey(props.sheet)} {...props} />;
   return typeof document === 'undefined' ? view : createPortal(view, document.body);
 }
 

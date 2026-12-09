@@ -104,6 +104,14 @@ describe('McpAppHost', () => {
     should(fetched.n).equal(1);
   });
 
+  test('should write out unsafe characters in the app name on the marker and the frame title', async () => {
+    const tree = await mountHost(host({ appName: 'Chart\u202egnp\u00ad', ports: ports(async () => HTML, { n: 0 }) }));
+    should(String(tree.root.findByProps({ className: 'fy-mcp-app__marker' }).children.join(''))).equal(
+      'Interactive app from Chart\\u202egnp\\u00ad',
+    );
+    should(tree.root.findByType('iframe').props.title).equal('Interactive app from Chart\\u202egnp\\u00ad');
+  });
+
   test('should not fetch or render an app that declares network domains, and name them', async () => {
     const fetched = { n: 0 };
     const tree = await mountHost(

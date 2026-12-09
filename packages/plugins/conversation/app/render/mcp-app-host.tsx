@@ -25,7 +25,7 @@ import {
 import { McpAppSheetLayer, type McpAppSheet } from './mcp-app-consent.tsx';
 import { McpAppFrame, type McpAppFailure } from './mcp-app-frame.tsx';
 import type { McpAppPorts } from './mcp-app-ports.ts';
-import { MCP_APP_LIMITS, type McpAppRef, networkDomainsWanted } from './mcp-app-wire.ts';
+import { escapeUnsafe, MCP_APP_LIMITS, type McpAppRef, networkDomainsWanted } from './mcp-app-wire.ts';
 import './mcp-app.css';
 
 export interface McpAppHostProps {
@@ -202,7 +202,8 @@ export function McpAppHost(props: McpAppHostProps) {
         {props.resultText}
       </p>
     );
-  const name = props.appName ?? app.server;
+  // The app's own words, shown OUTSIDE the frame: unsafe characters written out, as on a sheet.
+  const name = escapeUnsafe(props.appName ?? app.server);
 
   if (phase.kind === 'text')
     return (
