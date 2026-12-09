@@ -1,5 +1,5 @@
 // The HTTP adapter against a REAL server on a loopback port (`:0`): real sockets, real chunking, real aborts.
-// Only the sleep between retries is injected — nothing here waits for time to pass.
+// The sleep between retries is injected where a test would otherwise wait; the real sleep is exercised with a 1 ms Retry-After.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createProvider } from '../../../agent/providers/index.ts';
 import { ProviderError, type ModelEvent, type ModelRequest, type ProviderPlan } from '../../../contract/index.ts';
@@ -21,6 +21,11 @@ const elsewhere = Bun.serve({
   },
 });
 let calls = 0;
+const tries: Record<string, number> = {};
+const bodies: Record<string, string[]> = {};
+const nth = (key: string): number => (tries[key] = (tries[key] ?? 0) + 1);
+const sse = (text: string, init: ResponseInit = {}) =>
+  new Response(text, { ...init, headers: { 'content-type': 'text/event-stream' } });
 let release: (() => void) | undefined;
 let closedByClient: Promise<void> = Promise.resolve();
 
@@ -73,6 +78,51 @@ const server = Bun.serve({
       return new Response(new ReadableStream<Uint8Array>({ pull: () => new Promise<void>(() => undefined) }), {
         headers: { 'content-type': 'text/event-stream' },
       });
+    }
+    if (path === '/optional/chat/completions') {
+      const text = await req.text();
+      bodies.optional = [...(bodies.optional ?? []), text];
+      if (text.includes('stream_options'))
+        return new Response('{"error":{"message":"unknown field stream_options"}}', { status: 400 });
+      return sse(chunk('plain') + finish);
+    }
+    if (path === '/refused/chat/completions') {
+      return new Response('{"error":{"message":"this field is not allowed"}}', { status: 400 });
+    }
+    if (path === '/quick/chat/completions') {
+      if (nth('quick') === 1) return new Response('busy', { status: 429, headers: { 'retry-after-ms': '1' } });
+      return sse(chunk('again') + finish);
+    }
+    if (path === '/long-wait/chat/completions') {
+      return new Response('busy', { status: 429, headers: { 'retry-after-ms': '60000' } });
+    }
+    if (path === '/hiccup/chat/completions') {
+      if (nth('hiccup') === 1) return sse('data: {"error":{"message":"overloaded"}}\n\n');
+      return sse(chunk('recovered') + finish);
+    }
+    if (path === '/hiccup-always/chat/completions') {
+      return sse('data: {"error":{"message":"overloaded"}}\n\n');
+    }
+    if (path === '/whole/chat/completions') {
+      return Response.json({
+        model: 'm',
+        choices: [{ message: { content: 'all at once' }, finish_reason: 'stop' }],
+      });
+    }
+    if (path === '/whole-broken/chat/completions') {
+      return Response.json({ nothing: 'useful' });
+    }
+    if (path === '/empty/chat/completions') {
+      return sse('');
+    }
+    if (path === '/no-body/chat/completions') {
+      return new Response(null, { status: 204, headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (path === '/cut/chat/completions') {
+      return sse(chunk('half a'));
+    }
+    if (path === '/no-done/chat/completions') {
+      return sse(`${chunk('ends')}data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
     }
     return new Response('not found', { status: 404 });
   },
@@ -172,6 +222,97 @@ describe('the HTTP adapter over a real socket', () => {
     );
     expect(events).toEqual([expect.objectContaining({ type: 'error', kind: 'network', retryable: true })]);
     expect(JSON.stringify(events)).not.toContain('127.0.0.1');
+  });
+
+  test('a 429 with a 1 ms Retry-After is waited for on the real clock and the retry succeeds', async () => {
+    const events = await collect(createProvider(plan('quick'), { K: KEY }).stream(req, new AbortController().signal));
+    expect(events.map(e => (e.type === 'text' ? e.delta : e.type))).toEqual(['again', 'stop']);
+    expect(tries.quick).toBe(2);
+  });
+
+  test('cancelling during a long Retry-After wakes the wait at once and ends as cancelled', async () => {
+    const c = new AbortController();
+    setTimeout(() => c.abort(), 30);
+    const events = await collect(createProvider(plan('long-wait'), { K: KEY }).stream(req, c.signal));
+    expect(events).toEqual([expect.objectContaining({ type: 'error', kind: 'cancelled', retryable: false })]);
+    // The server asked for 60 s; the test's own 10 s budget fails it if the wait were not woken by the cancel.
+  }, 10_000);
+
+  test('a 400 that names stream_options is sent once more without it', async () => {
+    const events = await collect(
+      createProvider(plan('optional'), { K: KEY }).stream(req, new AbortController().signal),
+    );
+    expect(events.map(e => (e.type === 'text' ? e.delta : e.type))).toEqual(['plain', 'stop']);
+    const sent = (bodies.optional ?? []).map(b => b.includes('stream_options'));
+    expect(sent).toEqual([true, false]);
+  });
+
+  test('a 400 that does not name the optional field is final: no second request is made to work around it', async () => {
+    const events = await collect(createProvider(plan('refused'), { K: KEY }).stream(req, new AbortController().signal));
+    expect(events).toEqual([expect.objectContaining({ kind: 'bad-request', status: 400, retryable: false })]);
+  });
+
+  test('an error event inside a 200 stream, before any reply, is retried and the retry succeeds', async () => {
+    const sleeps: number[] = [];
+    const events = await collect(
+      createProvider(plan('hiccup'), { K: KEY }, {}, { sleep: async ms => void sleeps.push(ms) }).stream(
+        req,
+        new AbortController().signal,
+      ),
+    );
+    expect(events.map(e => (e.type === 'text' ? e.delta : e.type))).toEqual(['recovered', 'stop']);
+    expect(sleeps).toHaveLength(1);
+  });
+
+  test('an error event inside a 200 stream, with no retries left, ends the call with one retryable sentence', async () => {
+    const events = await collect(
+      createProvider(plan('hiccup-always'), { K: KEY }, {}, { maxRetries: 0 }).stream(
+        req,
+        new AbortController().signal,
+      ),
+    );
+    expect(events).toEqual([expect.objectContaining({ type: 'error', kind: 'stream', retryable: true })]);
+  });
+
+  test('a service that ignored stream and answered with one JSON object is read whole', async () => {
+    const events = await collect(createProvider(plan('whole'), { K: KEY }).stream(req, new AbortController().signal));
+    expect(events.map(e => (e.type === 'text' ? e.delta : e.type))).toEqual(['all at once', 'stop']);
+  });
+
+  test('a JSON answer that holds no reply is one stream error, not a hang', async () => {
+    const events = await collect(
+      createProvider(plan('whole-broken'), { K: KEY }, {}, { maxRetries: 0 }).stream(req, new AbortController().signal),
+    );
+    expect(events).toEqual([expect.objectContaining({ type: 'error', kind: 'stream', retryable: true })]);
+  });
+
+  test('an empty 200 and a 204 with no body are each one stream error', async () => {
+    for (const p of ['empty', 'no-body']) {
+      const events = await collect(
+        createProvider(plan(p), { K: KEY }, {}, { maxRetries: 0 }).stream(req, new AbortController().signal),
+      );
+      expect(events).toEqual([expect.objectContaining({ type: 'error', kind: 'stream', retryable: true })]);
+    }
+  });
+
+  test('a stream cut after a delta is not retried (it would double the text): the turn loop decides', async () => {
+    const sleeps: number[] = [];
+    const events = await collect(
+      createProvider(plan('cut'), { K: KEY }, {}, { sleep: async ms => void sleeps.push(ms) }).stream(
+        req,
+        new AbortController().signal,
+      ),
+    );
+    expect(events).toEqual([
+      { type: 'text', delta: 'half a' },
+      expect.objectContaining({ type: 'error', kind: 'stream', retryable: true }),
+    ]);
+    expect(sleeps).toEqual([]);
+  });
+
+  test('a stream that closes after the finish reason without [DONE] still completes', async () => {
+    const events = await collect(createProvider(plan('no-done'), { K: KEY }).stream(req, new AbortController().signal));
+    expect(events.map(e => (e.type === 'text' ? e.delta : e.type))).toEqual(['ends', 'stop']);
   });
 
   test('a 404 is final and says what to check', async () => {
