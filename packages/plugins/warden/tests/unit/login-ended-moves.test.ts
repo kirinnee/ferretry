@@ -26,6 +26,8 @@ import {
   type WardenFleetSession,
 } from '../../daemon/lib/index.ts';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import { statusOf } from '../../daemon/fleet.ts';
+import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import { classifyEnd } from '../../daemon/lib/revive.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
@@ -624,10 +626,33 @@ describe('defaults and the status vocabulary', () => {
     // Act
     await r.service.run({ fleet, config: config(), nowMs: NOW });
 
-    // Assert: a harness that exited on the auth failure reads failed (terminal): not a subject here, and never revived in place.
+    // Assert: a `failed` ferret is terminal, so it is not a subject; a `login_ended` one is, and is never revived in place.
     should(r.moves.map(move => move.sessionId)).deepEqual(['f0']);
     should(Object.keys(ends(r))).deepEqual([endKey('f0', 'claude-4-login', ENDED.signIn)]);
     should(classifyEnd('login_ended', []).kind).equal('leave');
+  });
+});
+
+describe('a harness that EXITED on its dead login', () => {
+  const exited = (cause: FerretSummary['cause']) => ({ state: 'stopped', cause }) as FerretSummary;
+
+  it('should be read as login_ended (not failed), and be moved off its dead login rather than revived', async () => {
+    // Arrange: Ferrets says the agent died of the dead login; a crash with no such cause stays failed.
+    const status = statusOf(exited({ kind: 'login_ended' }));
+    const fleet = [
+      ferret('f0', 'claude-4-wrapper', 'auto', status),
+      ferret('f1', 'claude-4-wrapper', 'auto', statusOf(exited({ kind: 'agent_crashed', exitCode: 1 }))),
+    ];
+    const r = rig(world(), onDead(['f0', 'f1']));
+
+    // Act
+    await r.service.run({ fleet, config: config(), nowMs: NOW });
+
+    // Assert
+    should(status).equal('login_ended');
+    should(statusOf(exited({ kind: 'agent_crashed', exitCode: 1 }))).equal('failed');
+    should(r.moves.map(move => move.sessionId)).deepEqual(['f0']);
+    should(classifyEnd(status, []).kind).equal('leave');
   });
 });
 
@@ -651,6 +676,36 @@ describe('a login_ended ferret that is held is parked, never told, and resumed o
     should(r.notices).deepEqual([]);
     should(parkedPhases(r)).deepEqual(['f0:parked']);
     should(JSON.stringify(ends(r))).equal(first);
+  });
+
+  it('should turn a crashed intent that is then held into parked, and resume it when the login is back', async () => {
+    // Arrange: an intent from a daemon that died before the move; the ferret is owner-held now, so it cannot be moved.
+    const key = endKey('f0', 'claude-4-login', ENDED.signIn);
+    const intent: LoginEndRecord = {
+      ferret: 'f0',
+      login: 'claude-4-login',
+      signIn: ENDED.signIn,
+      agent: 'claude-4-wrapper',
+      phase: 'intent',
+      to: 'claude-3-wrapper',
+      at: new Date(NOW - 60_000).toISOString(),
+    };
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+    const held = rig(world(), onDead(['f0']), {
+      ledger: { sessions: {}, ends: { [key]: intent } },
+      ownerHold: async () => 'the owner is typing',
+    });
+    await held.service.run({ fleet, config: config(), nowMs: NOW });
+    const back = rig(world({ dead: { ended: undefined } }), onDead(['f0']), { ledger: held.ledger });
+
+    // Act
+    await back.service.run({ fleet, config: config(), nowMs: NOW + 120_000 });
+
+    // Assert: parked with no target and the first instant kept; then resumed once, ledger empty.
+    const { to: _target, ...expected } = intent;
+    should(ends(held)[key]).deepEqual({ ...expected, phase: 'parked' });
+    should(back.resumed).deepEqual(['f0']);
+    should(ends(back)).deepEqual({});
   });
 
   it('should resume that cap-held ferret exactly once when its login is signed in again', async () => {

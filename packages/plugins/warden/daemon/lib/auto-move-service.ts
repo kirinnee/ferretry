@@ -204,6 +204,9 @@ export class WardenAutoMoveService {
    */
   private lock: Promise<unknown> = Promise.resolve();
 
+  /** Whether this outage of the facts is already journalled: one line per outage, cleared by the first good read. */
+  private unavailableJournalled = false;
+
   constructor(private readonly ports: WardenAutoMovePorts) {}
 
   /** One sweep's moves: every ferret sitting on a usage limit, when that is a trigger. */
@@ -278,21 +281,32 @@ export class WardenAutoMoveService {
     const parked = Object.values(memory.ends ?? {}).some(end => end.phase === 'parked');
     if (!moveTriggers(config).has('login_ended') && !parked) return { unread: false };
     try {
-      return { wave: { facts: await this.ports.facts(), placed: new Map() }, unread: false };
+      const facts = await this.ports.facts();
+      this.unavailableJournalled = false;
+      return { wave: { facts, placed: new Map() }, unread: false };
     } catch (error) {
-      this.ports.journal.record('fleet.warden_auto_move_unavailable', { message: failureMessage(error) });
+      if (!this.unavailableJournalled) {
+        this.unavailableJournalled = true;
+        this.ports.journal.record('fleet.warden_auto_move_unavailable', { message: failureMessage(error) });
+      }
       return { unread: true };
     }
   }
 
   /**
    * A `login_ended` ferret left on its dead login records the `parked` end unless this sign-in's end already has a record
-   * (an `intent` being redone, a `done` move, an earlier `parked`): the first instant stands.
+   * that says so: a `done` move or an earlier `parked` stays, and an `intent` that was then held (it did not move this
+   * sweep) becomes `parked`, so the login being signed in again resumes it. The first instant stands.
    */
   private parkEnded(subject: AutoMoveSubject, memory: AutoMoveMemory, nowMs: number): AutoMoveMemory {
     if (subject.loginId === undefined) return memory;
     const key = endKey(subject.id, subject.loginId, subject.signIn ?? 0);
-    if (memory.ends?.[key] !== undefined) return memory;
+    const known = memory.ends?.[key];
+    if (known?.phase === 'intent') {
+      const { to: _target, ...rest } = known;
+      return withEnd(memory, key, { ...rest, phase: 'parked' });
+    }
+    if (known !== undefined) return memory;
     return withEnd(memory, key, endRecord(subject, 'parked', undefined, nowMs));
   }
 

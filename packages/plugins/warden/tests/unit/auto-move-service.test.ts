@@ -1085,3 +1085,45 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
     should([...result.resumed]).deepEqual([]);
   });
 });
+
+describe('WardenAutoMoveService on the real default triggers', () => {
+  it('should journal an unreadable fleet once per outage, and again for the next outage', async () => {
+    // Arrange: the default `when` has login_ended on, so every sweep opens a wave and reads the facts.
+    let down = true;
+    const { recorded, sweep } = subject({
+      facts: async () => {
+        if (down) throw new FactsUnavailableError('the logins could not be read');
+        return fleetFacts;
+      },
+    });
+    const settings = config({ when: DEFAULT_WARDEN_CONFIG.autoMove.when });
+
+    // Act
+    await sweep(NOW, settings, []);
+    await sweep(NOW + MINUTE, settings, []);
+    await sweep(NOW + 2 * MINUTE, settings, []);
+    const during = [...recorded.journal];
+    down = false;
+    await sweep(NOW + 3 * MINUTE, settings, []);
+    down = true;
+    await sweep(NOW + 4 * MINUTE, settings, []);
+
+    // Assert
+    should(during).deepEqual(['fleet.warden_auto_move_unavailable']);
+    should(recorded.journal).deepEqual(['fleet.warden_auto_move_unavailable', 'fleet.warden_auto_move_unavailable']);
+  });
+
+  it('should move a rate-limited ferret exactly as before when login_ended is also a trigger', async () => {
+    // Arrange
+    const { recorded, sweep } = subject();
+
+    // Act
+    const result = await sweep(NOW, config({ when: DEFAULT_WARDEN_CONFIG.autoMove.when }));
+
+    // Assert: one move, one journal line, no extra wave lines, no notice.
+    should(result.moved.has('s1')).be.true();
+    should(recorded.moves).have.length(1);
+    should(recorded.journal).deepEqual(['fleet.warden_auto_moved']);
+    should(recorded.notices).deepEqual([]);
+  });
+});
