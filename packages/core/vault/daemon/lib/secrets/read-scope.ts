@@ -26,6 +26,13 @@ import type { CellGrid, Redaction, RedactionScope } from '@ferretry/kernel/contr
 import { coverageOf, mergeRanges, type TextRange } from './policy.ts';
 import { maskSourcesOf, scrubValues, type MaskInput, type OpenedMasks, type Scrub } from './redaction.ts';
 
+/**
+ * The most characters `lines` takes, joined. It is synchronous and cannot hand the event loop back, and an agent can flood
+ * a text with a key's public prefix so that every copy costs an HMAC; 64 KiB of that is a few milliseconds. More than this
+ * is a programming error (a caller with a large text uses `linesAsync`), so it throws instead of passing it on.
+ */
+const SYNC_LINES_LIMIT = 64 * 1024;
+
 export class VaultRedaction implements Redaction {
   constructor(
     private readonly source: MaskInput,
@@ -60,7 +67,13 @@ export class VaultRedaction implements Redaction {
         },
         cells: grid => maskGrid(grid, [], text => scrub.cover(text)),
         lines: (lines, minimumValueLength) =>
-          maskLines(lines, [], text => scrub.cover(text, undefined, minimumValueLength)),
+          maskLines(lines, [], text => {
+            if (text.length > SYNC_LINES_LIMIT)
+              throw new Error(`${text.length} characters are too large for the synchronous lines; use linesAsync`);
+            return scrub.cover(text, undefined, minimumValueLength);
+          }),
+        linesAsync: async (lines, minimumValueLength) =>
+          await maskLinesAsync(lines, text => scrub.coverAsync(text, undefined, minimumValueLength)),
         // The digest of what this scope masks, typed values included, so a caller may keep a verdict until it moves.
         fingerprint: () => {
           current();
@@ -101,7 +114,19 @@ export function maskLines(
   cover: (text: string) => readonly TextRange[] = text => coverageOf(text, needles),
 ): readonly string[] {
   const joined = lines.join('');
-  const ranges = cover(joined);
+  return carved(lines, joined, cover(joined));
+}
+
+/** {@link maskLines} with a cover that hands the event loop back: for lines too large for the synchronous one. */
+async function maskLinesAsync(
+  lines: readonly string[],
+  cover: (text: string) => Promise<readonly TextRange[]>,
+): Promise<readonly string[]> {
+  const joined = lines.join('');
+  return carved(lines, joined, await cover(joined));
+}
+
+function carved(lines: readonly string[], joined: string, ranges: readonly TextRange[]): readonly string[] {
   if (ranges.length === 0) return lines;
   const masked = starred(joined, ranges);
   const out: string[] = [];

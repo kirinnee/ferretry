@@ -164,26 +164,91 @@ describe('the vault matcher', () => {
   }, 120_000);
 });
 
-describe('KeyedMatcher', () => {
-  const matcher = KeyedMatcher.build(
-    new Map([
-      ['LONG', 'abcdefghijklmnopqrstuvwxyz0123'],
-      ['SHORT', 'pin-4321'],
-      ['TWIN', 'pin-4321'],
-      ['UNI', 'ключ-🔐-secret-value'],
-    ]),
-  );
+const matcher = await KeyedMatcher.build(
+  new Map([
+    ['LONG', 'abcdefghijklmnopqrstuvwxyz0123'],
+    ['SHORT', 'pin-4321'],
+    ['TWIN', 'pin-4321'],
+    ['UNI', 'ключ-🔐-secret-value'],
+  ]),
+);
 
-  it('finds every occurrence, overlaps included, naming each secret and never reading a value', () => {
+describe('no regular expression keeps a value after the build (RegExp.input)', () => {
+  // A heap snapshot of the whole test process; collected over several turns so garbage from the build is gone first.
+  const snapshotText = async (): Promise<string> => {
+    for (let turn = 0; turn < 3; turn++) {
+      Bun.gc(true);
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    const snapshot = generateHeapSnapshot('v8');
+    return String(typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot));
+  };
+  const seed = crypto.randomUUID();
+  // The snapshot is JSON, so a needle is ONE line of a value (a newline would be escaped there). Each is spelled in a helper
+  // and searched for only after the snapshot, so the test frame holds neither value nor needle.
+  const pemMark = (): string => `pem-${seed}-zq`;
+  const wideMark = (): string => `wide-${seed}-zq`;
+  const pem = (): string =>
+    ['-----BEGIN PRIVATE KEY-----', pemMark(), `line-two-${seed}`, '-----END PRIVATE KEY-----', ''].join('\n');
+  const wide = (): string => ['ключ', wideMark(), '🔐', 'ключ'].join('-');
+
+  it('a multi-line (PEM-shaped) value and a non-ASCII value are absent from the heap right after the build', async () => {
+    const build = async (): Promise<void> => {
+      await KeyedMatcher.build(
+        new Map([
+          ['PEM', pem()],
+          ['WIDE', wide()],
+        ]),
+      );
+    };
+    await build();
+    // No other regular expression ran between the build and the snapshot.
+    const heap = await snapshotText();
+    expect(heap.includes(pemMark())).toBe(false);
+    expect(heap.includes(wideMark())).toBe(false);
+  }, 120_000);
+
+  it('the check can see the leak it guards against: a successful regex on a value pins it until the build resets it', async () => {
+    const leak = async (): Promise<void> => {
+      /\n/u.test(pem());
+    };
+    await leak();
+    expect((await snapshotText()).includes(pemMark())).toBe(true);
+    /(?:)/u.exec('');
+    expect((await snapshotText()).includes(pemMark())).toBe(false);
+  }, 120_000);
+});
+
+describe('a cut output blanks its last 11 characters BEFORE any trailing U+FFFD (a split character)', () => {
+  const VALUE = 'abcdefghijk€-the-rest-of-the-value';
+  const redactor = async (): Promise<SecretRedactor> => {
+    const built = await KeyedMatcher.build(new Map([['V', VALUE]]));
+    return new SecretRedactor({ matcher: async () => built });
+  };
+
+  for (const kept of [10, 11])
+    for (const tail of ['\uFFFD', '\uFFFD\uFFFD'])
+      it(`a cut after ${kept} characters of a value and ${tail.length} replacement character(s) leaves none of them`, async () => {
+        const text = `ZZZZ-${VALUE.slice(0, kept)}${tail}`;
+        const out = await (await redactor()).batch(scrub => scrub.text(text, true));
+        // The 11 characters before the replacement characters are blanked: 11 of them are the value's prefix (kept = 11),
+        // or the value's 10 and the character in front of it (kept = 10). Nothing of the value is left in clear.
+        expect(out).toBe(`${text.slice(0, 5 + kept - 11)}…[cut]`);
+        expect(out).not.toContain('a');
+      });
+});
+
+describe('KeyedMatcher', () => {
+  it('finds every occurrence, overlaps included, naming each secret and never reading a value', async () => {
     const found = matcher.matches('x pin-4321 y abcdefghijklmnopqrstuvwxyz0123 ключ-🔐-secret-value');
     expect(found.map(({ name }) => name).sort()).toEqual(['LONG', 'SHORT', 'TWIN', 'UNI']);
-    expect(KeyedMatcher.build(new Map([['A', 'aaaaaaaa']])).matches('aaaaaaaaaa')).toHaveLength(3);
+    expect((await KeyedMatcher.build(new Map([['A', 'aaaaaaaa']]))).matches('aaaaaaaaaa')).toHaveLength(3);
   });
 
-  it('finds nothing in text that is not a value, whatever its hash', () => {
+  it('finds nothing in text that is not a value, whatever its hash', async () => {
     expect(matcher.matches('abcdefghijklmnopqrstuvwxyz012x pin-432 pin_4321')).toEqual([]);
     expect(matcher.matches('')).toEqual([]);
-    expect(KeyedMatcher.build(new Map()).matches('anything')).toEqual([]);
+    expect((await KeyedMatcher.build(new Map())).matches('anything')).toEqual([]);
   });
 
   it('skips values shorter than the minimum the caller asks for', () => {
@@ -220,7 +285,7 @@ describe('KeyedMatcher', () => {
   });
 
   it('finds LF and CRLF spellings and a value without its trailing line break', async () => {
-    const lines = KeyedMatcher.build(new Map([['KEY', 'line-one-of-key\nline-two-of-key\n']]));
+    const lines = await KeyedMatcher.build(new Map([['KEY', 'line-one-of-key\nline-two-of-key\n']]));
     expect(await lines.holds(Buffer.from('line-one-of-key\r\nline-two-of-key\r\n'))).toBe(true);
     expect(await lines.holds(Buffer.from('line-one-of-key\nline-two-of-key'))).toBe(true);
     expect(await lines.holds(Buffer.from('line-one-of-key!line-two-of-key'))).toBe(false);
@@ -230,7 +295,7 @@ describe('KeyedMatcher', () => {
     const ascii = 'plain-ascii-secret-value';
     const latin = 'café-secret-value-1';
     const lines = 'a\r\nb-line-two-of-the-key\nc-line-three\n';
-    const both = KeyedMatcher.build(
+    const both = await KeyedMatcher.build(
       new Map([
         ['ASCII', ascii],
         ['LATIN', latin],
@@ -260,8 +325,8 @@ describe('KeyedMatcher', () => {
     expect(await both.holds(spelled('plain-ascii-secret-valuX', 'utf16le'))).toBe(false);
   });
 
-  it('names a cut tail by the head digest: only a value whose first 12 characters survive is named', () => {
-    const named = KeyedMatcher.build(new Map([['A', 'abcdefghijkl-first-value-tail']]));
+  it('names a cut tail by the anchor alone: only a value whose first 12 characters survive is named', async () => {
+    const named = await KeyedMatcher.build(new Map([['A', 'abcdefghijkl-first-value-tail']]));
     expect(named.cut('xx abcdefghijkl-first')?.name).toBe('A');
     expect(named.cut('xx abcdefghijkX-first')).toBeUndefined();
     // A value that is already whole in the cut output is the business of `matches`, not of a cut.
@@ -273,7 +338,7 @@ describe('KeyedMatcher', () => {
   });
 
   it('never lets an empty value match anything', async () => {
-    const empty = KeyedMatcher.build(new Map([['E', '']]));
+    const empty = await KeyedMatcher.build(new Map([['E', '']]));
     expect(empty.matches('anything')).toEqual([]);
     expect(await empty.holds(Buffer.from('anything'))).toBe(false);
   });
@@ -289,11 +354,41 @@ describe('KeyedMatcher', () => {
   });
 });
 
+describe('the synchronous lines are bounded at 64 KiB; linesAsync takes any size', () => {
+  const read = async <T>(
+    use: (scope: Parameters<Parameters<VaultRedaction['read']>[0]>[0]) => T | Promise<T>,
+  ): Promise<T> => await new VaultRedaction(new SecretRedactorSource({ A: TOKEN, B: OTHER })).read(use);
+
+  it('masks the same text the same way through lines and linesAsync, up to the bound', async () => {
+    const lines = [`first ${TOKEN} `, `second ${OTHER.slice(0, 10)}`, `${OTHER.slice(10)} end\n`];
+    const sync = await read(scope => scope.lines(lines));
+    const slow = await read(async scope => await scope.linesAsync?.(lines));
+    expect(slow).toEqual(sync);
+    expect(sync.join('')).not.toContain(TOKEN);
+    expect(sync.join('')).not.toContain(OTHER);
+  });
+
+  it('throws on a text over 64 KiB (a programming error, never a silent pass) and masks it asynchronously', async () => {
+    const big = `${'x'.repeat(70 * 1024)}${TOKEN}${'y'.repeat(1000)}`;
+    await expect(read(scope => scope.lines([big]))).rejects.toThrow(/too large for the synchronous lines/);
+    const out = await read(async scope => await scope.linesAsync?.([big]));
+    expect(out?.[0]?.includes(TOKEN)).toBe(false);
+    expect(out?.[0]).toBe(`${'x'.repeat(70 * 1024)}${'*'.repeat(TOKEN.length)}${'y'.repeat(1000)}`);
+  });
+
+  it('the text of exactly 64 KiB is still accepted', async () => {
+    const edge = `${'z'.repeat(64 * 1024 - TOKEN.length)}${TOKEN}`;
+    expect(edge.length).toBe(64 * 1024);
+    const out = await read(scope => scope.lines([edge]));
+    expect(out[0]?.includes(TOKEN)).toBe(false);
+  });
+});
+
 /** A keyed source over fixed values, to compare fingerprints without a store. */
 class SecretRedactorSource {
   constructor(private readonly values: Readonly<Record<string, string>>) {}
 
   async matcher(): Promise<KeyedMatcher> {
-    return KeyedMatcher.build(new Map(Object.entries(this.values)));
+    return await KeyedMatcher.build(new Map(Object.entries(this.values)));
   }
 }

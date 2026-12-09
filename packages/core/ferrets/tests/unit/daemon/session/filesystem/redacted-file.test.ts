@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import should from 'should';
+import { redactedDiff } from '../../../../../daemon/lib/session/filesystem/redacted-diff.ts';
 import {
   fileHoldsValue,
   redactedFile,
@@ -224,5 +225,31 @@ describe('the outbound file projection, base64 (R-0151)', () => {
     should(await holds(Buffer.from(`\0x ${ONE_LINE}\n`), ONE_LINE)).be.true();
     should(await holds(Buffer.concat([Buffer.from([0xff]), Buffer.from(ONE_LINE)]), ONE_LINE)).be.true();
     should(await holds(Buffer.from('nothing here\n'), ONE_LINE)).be.false();
+  });
+
+  it('CORE-4 a file or diff over 64 KiB is masked through the sliced linesAsync of the scope, never the bounded sync lines', async () => {
+    const big = `${'filler line of a large file\n'.repeat(5000)}KEY=${ONE_LINE}\n${'more filler\n'.repeat(5000)}`;
+    should(big.length > 64 * 1024).be.true();
+    const strict = async <T>(
+      use: (scope: Parameters<Parameters<FakeRedaction['read']>[0]>[0]) => Promise<T>,
+    ): Promise<T> =>
+      await new FakeRedaction(new Map([['ONE' as never, ONE_LINE]])).read(async scope => {
+        // As the vault's scope: the sync `lines` refuses a large text (it cannot hand the event loop back).
+        const bounded = {
+          ...scope,
+          lines: (lines: readonly string[], minimum?: number) => {
+            if (lines.join('').length > 64 * 1024) throw new Error('sync lines over 64 KiB');
+            return scope.lines(lines, minimum);
+          },
+          linesAsync: async (lines: readonly string[], minimum?: number) => scope.lines(lines, minimum),
+        };
+        return await use(bounded);
+      });
+    const masked = await strict(scope => redactedFile(big, scope));
+    should(masked.covered).be.true();
+    should(masked.text.includes(ONE_LINE)).be.false();
+    const diff = await strict(scope => redactedDiff(`@@ -1 +1 @@\n+${big.replaceAll('\n', '')}\n`, scope));
+    should(diff.covered).be.true();
+    should(await strict(scope => fileHoldsValue(Buffer.from(big), scope))).be.true();
   });
 });

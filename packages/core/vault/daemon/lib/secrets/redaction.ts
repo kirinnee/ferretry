@@ -22,15 +22,15 @@
 import { secretMask } from '../../../contract/index.ts';
 import { mergeRanges, type TextRange } from './policy.ts';
 import { encodedValuesIn } from './encoded-values.ts';
-import { ANCHOR_CHARS, fingerprintOfValues, type KeyedMatcher } from './keyed-matcher.ts';
+import { ANCHOR_CHARS, fingerprintOfValues, type KeyedMatch, type KeyedMatcher } from './keyed-matcher.ts';
 
 /**
  * What a CUT output loses at its end: the last characters, replaced by a visible marker. A value the cut split leaves a
- * prefix of itself at the end; a prefix of 12 or more characters is recognised by the vault's matcher (a keyed digest of a
- * value's first 12), a shorter one cannot be (a short hash of it is brute-forceable), so the last 11 are blanked
- * whatever they are — no knowledge of any
- * value needed. The cost is up to 11 real characters at a cut. (This code serves a finished, capped child output only;
- * it has no chunk boundary to hold characters back across.)
+ * prefix of itself at the end; a prefix of 12 or more characters is recognised by the vault's matcher (its 32-bit anchor on
+ * a value's first 12 characters), a shorter one cannot be (a short hash of it is brute-forceable), so the last 11 are
+ * blanked whatever they are — no knowledge of any value needed. The cost is up to 11 real characters at a cut, counted
+ * from before any trailing U+FFFD a split character left (the decoder's replacement characters hide nothing). (This
+ * code serves a finished, capped child output only; it has no chunk boundary to hold characters back across.)
  */
 const CUT_BLANK_CHARS = ANCHOR_CHARS - 1;
 const CUT_ENTRY: MaskValue = { name: 'cut', value: '', marker: '…[cut]' };
@@ -109,8 +109,14 @@ export interface Scrub {
   ): Promise<boolean>;
   text(text: string, cut?: boolean, additional?: readonly MaskValue[]): string;
   data(value: unknown, additional?: readonly MaskValue[]): unknown;
-  /** WHERE `text` holds a known value: merged ranges of UTF-16 offsets, never the value. For masking by position. */
+  /** WHERE `text` holds a known value: merged ranges of UTF-16 offsets, never the value. For masking by position. Synchronous: it cannot hand the event loop back, so a caller with a large text uses {@link coverAsync}. */
   cover(text: string, additional?: readonly MaskValue[], minimumValueLength?: number): readonly TextRange[];
+  /** {@link cover} for a text of any size: sliced by work, the event loop handed back between slices. Await it inside the read. */
+  coverAsync(
+    text: string,
+    additional?: readonly MaskValue[],
+    minimumValueLength?: number,
+  ): Promise<readonly TextRange[]>;
   /** A keyed digest of every value this scrub masks, for keeping a verdict while the set is unchanged. Never a value. */
   fingerprint(additional?: readonly MaskValue[]): string;
 }
@@ -238,6 +244,14 @@ export function scrubValues(opened: () => OpenedMasks): Scrub {
       mergeRanges(
         matches(text, masks(additional), false, minimumValueLength).map(({ start, end }) => ({ start, end })),
       ),
+    coverAsync: async (text, additional, minimumValueLength) => {
+      const found = masks(additional);
+      const vault: KeyedMatch[] = [];
+      for (const matcher of found.matchers) vault.push(...(await matcher.matchesAsync(text, minimumValueLength)));
+      return mergeRanges(
+        collect(text, found, false, minimumValueLength, vault).map(({ start, end }) => ({ start, end })),
+      );
+    },
     fingerprint: additional => {
       const found = masks(additional);
       return fingerprintOfValues(
@@ -300,13 +314,28 @@ function occurrences(text: string, entry: MaskValue): TextRange[] {
 }
 
 function matches(text: string, masks: Masks, cut: boolean, minimumValueLength = 0): Match[] {
+  return collect(
+    text,
+    masks,
+    cut,
+    minimumValueLength,
+    masks.matchers.flatMap(matcher => matcher.matches(text, minimumValueLength)),
+  );
+}
+
+/** Every match of one text, given what the vault's matchers found in it (sync or sliced: the caller chose). */
+function collect(
+  text: string,
+  masks: Masks,
+  cut: boolean,
+  minimumValueLength: number | undefined,
+  vault: readonly KeyedMatch[],
+): Match[] {
   const found: Match[] = [];
   // The vault's matches come first, so on a tie the vault's name labels the run, as it did when it led the list.
-  for (const matcher of masks.matchers)
-    for (const { start, end, name } of matcher.matches(text, minimumValueLength))
-      found.push({ start, end, entry: { name, value: '' } });
+  for (const { start, end, name } of vault) found.push({ start, end, entry: { name, value: '' } });
   const ordered = masks.plain
-    .filter(entry => entry.value !== '' && entry.value.length >= minimumValueLength)
+    .filter(entry => entry.value !== '' && entry.value.length >= (minimumValueLength ?? 0))
     .sort((a, b) => b.value.length - a.value.length);
   for (const entry of ordered) for (const { start, end } of occurrences(text, entry)) found.push({ start, end, entry });
   if (cut) {
@@ -323,12 +352,13 @@ function matches(text: string, masks: Masks, cut: boolean, minimumValueLength = 
       undefined,
     );
     if (longest !== undefined) found.push(longest);
-    if (text.length > 0)
-      found.push({
-        start: Math.max(0, text.length - CUT_BLANK_CHARS),
-        end: text.length,
-        entry: CUT_ENTRY,
-      });
+    if (text.length > 0) {
+      // The last 11 characters BEFORE any trailing U+FFFD: a split character's replacement is not one of them, so it
+      // cannot push a value's 10th or 11th character out of the blank.
+      let body = text.length;
+      while (body > 0 && text.charCodeAt(body - 1) === 0xfffd) body--;
+      found.push({ start: Math.max(0, body - CUT_BLANK_CHARS), end: text.length, entry: CUT_ENTRY });
+    }
   }
   return found.sort((a, b) => a.start - b.start || b.end - a.end);
 }

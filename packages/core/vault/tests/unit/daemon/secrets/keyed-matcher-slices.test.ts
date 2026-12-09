@@ -2,9 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import { KeyedMatcher, SLICE_BYTES } from '../../../../daemon/lib/secrets/keyed-matcher.ts';
 
 /**
- * CORE-4 round 1b: the file verdict is COOPERATIVE. A file is scanned in slices of SLICE_BYTES, each reaching past its
- * end by the longest spelling of a value, and the event loop is handed back between slices. A value that straddles a
- * slice boundary must still be found in every spelling and alignment, and no single run on the main thread may be long.
+ * CORE-4 round 1b: the file verdict is COOPERATIVE. A file is viewed in slices of SLICE_BYTES, each reaching past its
+ * end by the longest spelling of a value, and (round 2) the event loop is handed back wherever a budget of WORK has
+ * passed, in the middle of a slice too. A value that straddles a slice boundary must still be found in every spelling
+ * and alignment, and no single run on the main thread may be long.
  */
 
 type Spelling = 'utf8' | 'utf16le' | 'utf16be';
@@ -19,16 +20,16 @@ const fileWith = (bytes: Buffer, at: number, size = SLICE_BYTES + 512): Buffer =
   return file;
 };
 
-describe('the file verdict scans in slices and still finds a value across every boundary', () => {
-  const SINGLE = 'slice-boundary-value-0123456789';
-  const LINES = 'slice-line-one-of-the-key\nslice-line-two-of-the-key\n';
-  const matcher = KeyedMatcher.build(
-    new Map([
-      ['SINGLE', SINGLE],
-      ['LINES', LINES],
-    ]),
-  );
+const SINGLE = 'slice-boundary-value-0123456789';
+const LINES = 'slice-line-one-of-the-key\nslice-line-two-of-the-key\n';
+const matcher = await KeyedMatcher.build(
+  new Map([
+    ['SINGLE', SINGLE],
+    ['LINES', LINES],
+  ]),
+);
 
+describe('the file verdict scans in slices and still finds a value across every boundary', () => {
   // [name, the text as it rests in the file, the spellings it is read in]
   const cases: [string, string, readonly Spelling[]][] = [
     ['SINGLE', SINGLE, ['utf8', 'utf16le', 'utf16be']],
@@ -68,7 +69,7 @@ describe('the file verdict scans in slices and still finds a value across every 
 
   it('reaches past the end of a slice by the LONGEST value, however long it is', async () => {
     const long = `long-${'abcdefghij'.repeat(4000)}`; // 40,005 characters: 80 KB in UTF-16, more than one overlap of a short value
-    const both = KeyedMatcher.build(new Map([['LONG', long]]));
+    const both = await KeyedMatcher.build(new Map([['LONG', long]]));
     for (const spelling of ['utf8', 'utf16le', 'utf16be'] as const) {
       const bytes = spell(long, spelling);
       for (const k of [1, 2, 3, 1000, bytes.length - 1])
@@ -78,7 +79,7 @@ describe('the file verdict scans in slices and still finds a value across every 
 
   it('finds a value spelled with a character above U+007F in UTF-8 across the boundary', async () => {
     const value = 'ключ-🔐-slice-value';
-    const both = KeyedMatcher.build(new Map([['UNI', value]]));
+    const both = await KeyedMatcher.build(new Map([['UNI', value]]));
     const bytes = Buffer.from(value, 'utf8');
     for (let k = 0; k < bytes.length; k++)
       expect(await both.namesIn(fileWith(bytes, SLICE_BYTES - k))).toEqual(['UNI']);

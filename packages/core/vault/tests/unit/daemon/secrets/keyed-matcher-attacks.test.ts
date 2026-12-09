@@ -57,11 +57,11 @@ function anchorsOf(root: unknown): Set<number> {
   return found;
 }
 
-describe('B1: the matcher holds nothing that grows with, or depends on, a value past its first 12 characters', () => {
+describe('the matcher holds nothing that grows with, or depends on, a value past its first 12 characters', () => {
   const secret = 'sk-ant-api03-Zq8vR2mXk9LpT4wYb7NcHd3FjS6gAe1UoIx5';
 
-  it('the per-length prefix hashes are gone: no character after the 12th is recovered by subtraction', () => {
-    const m: any = KeyedMatcher.build(new Map([['ANTHROPIC_KEY', secret]]));
+  it('the per-length prefix hashes are gone: no character after the 12th is recovered by subtraction', async () => {
+    const m: any = await KeyedMatcher.build(new Map([['ANTHROPIC_KEY', secret]]));
     // The attack of the review: first_{L+1} - BASE * first_L = c_{L+1}, over the chain of prefix hashes.
     const prefixes: Map<number, { length: number }[]> = m.prefixes instanceof Map ? m.prefixes : new Map();
     const base = m.powersA === undefined ? 0 : (m.powersA[1] as number) >>> 0;
@@ -75,30 +75,30 @@ describe('B1: the matcher holds nothing that grows with, or depends on, a value 
     expect(recovered).toBe('');
   });
 
-  it('two values that differ only after the 12th character differ only in their full digests', () => {
+  it('two values that differ only after the 12th character differ only in their full digests', async () => {
     const head = 'abcdefghijkl';
-    const one = KeyedMatcher.build(new Map([['A', `${head}${'X'.repeat(23)}1`]]));
-    const two = KeyedMatcher.build(new Map([['A', `${head}${'Y'.repeat(23)}2`]]));
+    const one = await KeyedMatcher.build(new Map([['A', `${head}${'X'.repeat(23)}1`]]));
+    const two = await KeyedMatcher.build(new Map([['A', `${head}${'Y'.repeat(23)}2`]]));
     expect(one.valueDigests).not.toEqual(two.valueDigests);
     expect(shapeOf(one)).toBe(shapeOf(two));
   });
 
-  it('what is held does not grow with the length of a value', () => {
-    const long = KeyedMatcher.build(new Map([['A', `abcdefghijkl${'q7'.repeat(8_000)}`]]));
+  it('what is held does not grow with the length of a value', async () => {
+    const long = await KeyedMatcher.build(new Map([['A', `abcdefghijkl${'q7'.repeat(8_000)}`]]));
     expect(shapeOf(long).length).toBeLessThan(4_000);
   });
 });
 
 describe('B2: one anchor equation per value, so the first 12 characters are not solved', () => {
-  it('an ASCII value leaves one 32-bit anchor on its first 12 characters, however it is spelled', () => {
-    const m = KeyedMatcher.build(new Map([['DB_PASSWORD', 'Qv7#pLm2xR9!kT4z']]));
+  it('an ASCII value leaves one 32-bit anchor on its first 12 characters, however it is spelled', async () => {
+    const m = await KeyedMatcher.build(new Map([['DB_PASSWORD', 'Qv7#pLm2xR9!kT4z']]));
     expect(anchorsOf(m).size).toBe(1);
   });
 
-  it('the review attack (UTF-16 anchors and a prefix-12 second hash, solved meet-in-the-middle) finds nothing', () => {
+  it('the review attack (UTF-16 anchors and a prefix-12 second hash, solved meet-in-the-middle) finds nothing', async () => {
     // A random 16-char password, not a known prefix.
     const secret = 'k3m9x2q7v4n8z5ab';
-    const m: any = KeyedMatcher.build(new Map([['DB_PASSWORD', secret]]));
+    const m: any = await KeyedMatcher.build(new Map([['DB_PASSWORD', secret]]));
     expect(attackFirstTwelve(m)).not.toBe(secret.slice(0, 12));
   }, 120_000);
 });
@@ -174,3 +174,51 @@ function attackFirstTwelve(m: any): string | undefined {
   }
   return undefined;
 }
+
+/** Every entry the matcher holds (an object with a `digest`), wherever it keeps it. */
+function entriesOf(root: unknown): Record<string, unknown>[] {
+  const seen = new Set<object>();
+  const found: Record<string, unknown>[] = [];
+  const walk = (value: unknown): void => {
+    if (typeof value !== 'object' || value === null || seen.has(value) || ArrayBuffer.isView(value)) return;
+    seen.add(value);
+    if ('digest' in value) found.push(value as Record<string, unknown>);
+    for (const held of value instanceof Map ? value.values() : Object.values(value)) walk(held);
+  };
+  walk(root);
+  return found;
+}
+
+describe('round 2 B1: no digest of a PART of a value exists, so the search cannot be split into a sum', () => {
+  // Plain, UTF-8-only (non-ASCII), multi-line (forms) and short values: every spelling a value can rest as.
+  const values = new Map([
+    ['ASCII', 'Qv7#pLm2xR9!kT4zAbCdEf01'],
+    ['WIDE', 'ключ-🔐-secret-value-0123456789'],
+    ['LINES', 'a\r\nb-line-two-of-the-key-AAAA\nc-line-three\n'],
+    ['SHORT', 'pin-4321'],
+  ]);
+
+  it('every entry holds exactly ONE Buffer, its full digest', async () => {
+    const entries = entriesOf(await KeyedMatcher.build(values));
+    expect(entries.length).toBeGreaterThanOrEqual(values.size);
+    for (const entry of entries) {
+      const buffers = Object.values(entry).filter(held => ArrayBuffer.isView(held));
+      expect(buffers).toHaveLength(1);
+      expect(Object.keys(entry).sort()).toEqual(['chars', 'digest', 'form', 'length', 'names']);
+    }
+  });
+
+  it('no Buffer anywhere in the matcher is a digest of the first 12 characters of a value', async () => {
+    const m = await KeyedMatcher.build(values);
+    const digests = new Set<string>();
+    const walk = (value: unknown, seen = new Set<object>()): void => {
+      if (typeof value !== 'object' || value === null || seen.has(value)) return;
+      seen.add(value);
+      if (Buffer.isBuffer(value)) digests.add(value.toString('hex'));
+      else for (const held of value instanceof Map ? value.values() : Object.values(value)) walk(held, seen);
+    };
+    walk(m);
+    // The per-value digests are the only ones: one per entry, so a head digest would make the count exceed the entries.
+    expect(digests.size).toBe(entriesOf(m).length);
+  });
+});

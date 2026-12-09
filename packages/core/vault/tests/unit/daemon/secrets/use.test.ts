@@ -398,8 +398,8 @@ describe('a value the output limit cut in half', () => {
 
     // Assert
     should(wholeResult.stdout).equal(`tail ${TOKEN.slice(0, 8)}`);
-    // A cut output always loses its last 11 characters (the cost of not needing to know any value to hide a partial one).
-    should(unrelatedResult.stdout).equal('nothing s…[cut]');
+    // A cut output always loses its last 11 characters before any trailing U+FFFD (the cost of not needing to know any value to hide a partial one).
+    should(unrelatedResult.stdout).equal('nothing …[cut]');
   });
 });
 

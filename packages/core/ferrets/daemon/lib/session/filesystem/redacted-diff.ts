@@ -1,4 +1,5 @@
 import type { RedactionScope } from '@ferretry/kernel/contract';
+import { scopeLines } from './scope-lines.ts';
 
 /**
  * A UNIFIED DIFF AS IT LEAVES THE DAEMON, with every secret the read's scope knows replaced.
@@ -27,18 +28,18 @@ import type { RedactionScope } from '@ferretry/kernel/contract';
  * outside the BMP is two places, never one. A CRLF line is matched both as it is and without its `\r` (a value
  * stored with `\r` and one stored with LF are both found); the `\r` is kept in the output.
  */
-export function redactedDiffText(diff: string, scope: RedactionScope): string {
-  return redactedDiff(diff, scope).text;
+export async function redactedDiffText(diff: string, scope: RedactionScope): Promise<string> {
+  return (await redactedDiff(diff, scope)).text;
 }
 
 /**
  * The masked diff and whether the scope reported ANY coverage. The second answer is the one a refusal rests on: it
  * never depends on how the masked text compares to the original.
  */
-export function redactedDiff(
+export async function redactedDiff(
   diff: string,
   scope: RedactionScope,
-): { readonly text: string; readonly covered: boolean } {
+): Promise<{ readonly text: string; readonly covered: boolean }> {
   const out: string[] = [];
   let covered = false;
   let inHunk = false;
@@ -54,11 +55,11 @@ export function redactedDiff(
     hunk = [];
   };
 
-  const flushGroup = (): void => {
-    const rows = coverage(group, scope);
+  const flushGroup = async (): Promise<void> => {
+    const rows = await coverage(group, scope);
     for (const [index, entry] of group.entries()) {
       if (entry.marker === '\\') {
-        const masked = maskLine(entry.line, scope);
+        const masked = await maskLine(entry.line, scope);
         if (masked !== entry.line) covered = true;
         out[entry.at] = masked;
         continue;
@@ -92,11 +93,11 @@ export function redactedDiff(
       continue;
     }
     closeHunk();
-    const masked = maskLine(line, scope);
+    const masked = await maskLine(line, scope);
     if (masked !== line) covered = true;
     out.push(masked);
     if (!line.startsWith('@@')) {
-      flushGroup();
+      await flushGroup();
       end = undefined;
       continue;
     }
@@ -109,7 +110,7 @@ export function redactedDiff(
     const gap = span !== undefined && end !== undefined ? span.start - end - 1 : 0;
     // Hidden lines sit between this hunk and the one before it. Join the two when the heading can sit in the gap.
     const joined = heading !== undefined && gap >= 1;
-    if (!joined) flushGroup();
+    if (!joined) await flushGroup();
     end = span?.end;
     if (heading === undefined) continue;
     const entry: Body = {
@@ -125,7 +126,7 @@ export function redactedDiff(
     hunk.push(entry);
   }
   closeHunk();
-  flushGroup();
+  await flushGroup();
   return { text: out.join('\n'), covered };
 }
 
@@ -162,8 +163,8 @@ function unionHeading(current: string, start: number, viaHunk: string): string {
 }
 
 /** One header line masked the way the body is: a positional `*` per covered character, same length. */
-function maskLine(line: string, scope: RedactionScope): string {
-  const [masked] = scope.lines([`${line}\n`]);
+async function maskLine(line: string, scope: RedactionScope): Promise<string> {
+  const [masked] = await scopeLines(scope, [`${line}\n`]);
   return masked === undefined ? line : masked.slice(0, line.length);
 }
 
@@ -194,13 +195,18 @@ function starred(text: string, row: readonly boolean[]): string {
  * its `\r` (a value stored with LF is found) and with a CRLF break (a value stored with CRLF, in an LF diff). Only the break differs between the looks, so positions
  * line up.
  */
-function look(entries: readonly number[], body: readonly Body[], scope: RedactionScope, covered: boolean[][]): void {
+async function look(
+  entries: readonly number[],
+  body: readonly Body[],
+  scope: RedactionScope,
+  covered: boolean[][],
+): Promise<void> {
   if (entries.length === 0) return;
   const raws = entries.map(at => `${body[at]?.text ?? ''}\n`);
   const stripped = raws.map(text => text.replace(/\r?\n$/, '\n'));
   const expanded = stripped.map(text => `${text.slice(0, -1)}\r\n`);
   for (const texts of [raws, stripped, expanded]) {
-    const masked = scope.lines(texts);
+    const masked = await scopeLines(scope, texts);
     entries.forEach((at, position) => {
       const before = texts[position] ?? '';
       const after = masked[position] ?? before;
@@ -213,7 +219,7 @@ function look(entries: readonly number[], body: readonly Body[], scope: Redactio
 }
 
 /** The coverage of a group of hunks, one row of booleans per entry. */
-function coverage(body: readonly Body[], scope: RedactionScope): boolean[][] {
+async function coverage(body: readonly Body[], scope: RedactionScope): Promise<boolean[][]> {
   const covered = body.map(entry => Array.from<boolean>({ length: entry.text.length }).fill(false));
   if (body.length === 0) return covered;
   // The no-newline marker is not content: it takes no part in any look.
@@ -222,19 +228,19 @@ function coverage(body: readonly Body[], scope: RedactionScope): boolean[][] {
   let run: number[] = [];
   for (const at of all) {
     if (run.length > 0 && body[run[0] ?? 0]?.marker !== body[at]?.marker) {
-      look(run, body, scope, covered);
+      await look(run, body, scope, covered);
       run = [];
     }
     run.push(at);
   }
-  look(run, body, scope, covered);
-  look(
+  await look(run, body, scope, covered);
+  await look(
     all.filter(at => body[at]?.marker !== '+'),
     body,
     scope,
     covered,
   );
-  look(
+  await look(
     all.filter(at => body[at]?.marker !== '-'),
     body,
     scope,

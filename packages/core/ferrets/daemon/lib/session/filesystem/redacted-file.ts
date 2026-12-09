@@ -1,6 +1,7 @@
 import type { RedactionScope } from '@ferretry/kernel/contract';
 import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/std/secret-reference';
 import { unnamedSecretRanges } from '@ferretry/std/credential-words';
+import { scopeLines } from './scope-lines.ts';
 
 /**
  * A FILE AS IT LEAVES THE DAEMON, with every secret the read's scope knows masked.
@@ -26,11 +27,11 @@ export interface MaskedText {
 export async function redactedFile(text: string, scope: RedactionScope): Promise<MaskedText> {
   // Some UTF-16 files contain no NUL or invalid UTF-8 byte, so the filesystem also presents them as ordinary text.
   if (await wideHoldsValue(Buffer.from(text, 'utf8'), scope)) return { text: '', covered: true, withheld: true };
-  return maskText(text, scope);
+  return await maskText(text, scope);
 }
 
-function maskText(text: string, scope: RedactionScope): MaskedText {
-  const row = coverage(text, scope);
+async function maskText(text: string, scope: RedactionScope): Promise<MaskedText> {
+  const row = await coverage(text, scope);
   if (!row.includes(true)) return { text, covered: false };
   let out = '';
   for (let unit = 0; unit < text.length; unit++) {
@@ -49,12 +50,18 @@ export async function redactedFileText(text: string, scope: RedactionScope): Pro
  * break left out (a value stored with LF); and with every line break made CRLF (a value stored with CRLF, served from a
  * file that has LF). The last two only change the break, so positions in the line's content line up.
  */
-function coverage(text: string, scope: RedactionScope): boolean[] {
+async function coverage(text: string, scope: RedactionScope): Promise<boolean[]> {
   const lines = text.split('\n').map((line, at, all) => (at < all.length - 1 ? `${line}\n` : line));
   const contents = lines.map(line => line.replace(/\r?\n?$/, ''));
-  const raw = scope.lines(lines);
-  const lf = scope.lines(contents.map(content => `${content}\n`));
-  const crlf = scope.lines(contents.map(content => `${content}\r\n`));
+  const raw = await scopeLines(scope, lines);
+  const lf = await scopeLines(
+    scope,
+    contents.map(content => `${content}\n`),
+  );
+  const crlf = await scopeLines(
+    scope,
+    contents.map(content => `${content}\r\n`),
+  );
   const row: boolean[] = [];
   lines.forEach((line, at) => {
     const content = contents[at] ?? '';
@@ -104,15 +111,15 @@ export async function redactedFileBase64(
   try {
     text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
-    const masked = redactedBytes(bytes, base64, scope);
+    const masked = await redactedBytes(bytes, base64, scope);
     // Compare both projections of the ORIGINAL bytes. Masking a short ASCII value first could otherwise break a
     // longer UTF-8 match and make a second scan miss it, leaving most of that credential visible.
     const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
-    if (decoder.decode(Buffer.from(masked.base64, 'base64')) !== maskText(decoder.decode(bytes), scope).text)
+    if (decoder.decode(Buffer.from(masked.base64, 'base64')) !== (await maskText(decoder.decode(bytes), scope)).text)
       return { base64: '', covered: true, withheld: true };
     return masked;
   }
-  const masked = maskText(text, scope);
+  const masked = await maskText(text, scope);
   return masked.covered
     ? { base64: Buffer.from(masked.text, 'utf8').toString('base64'), covered: true }
     : { base64, covered: false };
@@ -131,9 +138,9 @@ export async function fileHoldsValue(
   if (scope.holdsEncodedValue !== undefined) return await scope.holdsEncodedValue(bytes, minimumValueLength);
   const buffer = Buffer.from(bytes);
   return (
-    covers(new TextDecoder('utf-8', { ignoreBOM: true }).decode(buffer), scope, minimumValueLength) ||
-    covers(buffer.toString('latin1'), scope, minimumValueLength) ||
-    wideHoldsValue(buffer, scope, minimumValueLength)
+    (await covers(new TextDecoder('utf-8', { ignoreBOM: true }).decode(buffer), scope, minimumValueLength)) ||
+    (await covers(buffer.toString('latin1'), scope, minimumValueLength)) ||
+    (await wideHoldsValue(buffer, scope, minimumValueLength))
   );
 }
 
@@ -145,7 +152,7 @@ async function wideHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumV
       const text = new TextDecoder(encoding, { ignoreBOM: true }).decode(bytes.subarray(offset));
       if (
         unnamedSecretRanges(text).length > 0 ||
-        (scope.holdsEncodedValue === undefined && covers(text, scope, minimumValueLength))
+        (scope.holdsEncodedValue === undefined && (await covers(text, scope, minimumValueLength)))
       )
         return true;
     }
@@ -158,7 +165,7 @@ async function wideHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumV
  * one cell per unit: the same answer as `coverage(text, scope).includes(true)`, without the row of booleans, so it
  * stays cheap on a media file of tens of mebibytes (the streamed media route asks it once per file, and keeps the answer).
  */
-function covers(text: string, scope: RedactionScope, minimumValueLength = 0): boolean {
+async function covers(text: string, scope: RedactionScope, minimumValueLength = 0): Promise<boolean> {
   const lines = text.split('\n').map((line, at, all) => (at < all.length - 1 ? `${line}\n` : line));
   const contents = lines.map(line => line.replace(/\r?\n?$/, ''));
   const looks: readonly (readonly [readonly string[], readonly string[] | undefined])[] = [
@@ -166,19 +173,21 @@ function covers(text: string, scope: RedactionScope, minimumValueLength = 0): bo
     [contents.map(content => `${content}\n`), undefined],
     [contents.map(content => `${content}\r\n`), undefined],
   ];
-  return looks.some(([look, fallback]) => {
-    const masked = scope.lines(look, minimumValueLength);
-    return contents.some((content, at) => (masked[at] ?? fallback?.[at] ?? '').slice(0, content.length) !== content);
-  });
+  for (const [look, fallback] of looks) {
+    const masked = await scopeLines(scope, look, minimumValueLength);
+    if (contents.some((content, at) => (masked[at] ?? fallback?.[at] ?? '').slice(0, content.length) !== content))
+      return true;
+  }
+  return false;
 }
 
-function redactedBytes(
+async function redactedBytes(
   bytes: Buffer,
   base64: string,
   scope: RedactionScope,
-): { readonly base64: string; readonly covered: boolean } {
+): Promise<{ readonly base64: string; readonly covered: boolean }> {
   const latin = bytes.toString('latin1');
-  const row = coverage(latin, scope);
+  const row = await coverage(latin, scope);
   const out = Buffer.from(bytes);
   let changed = false;
   for (let at = 0; at < latin.length; at++) {

@@ -259,6 +259,12 @@ export interface RedactionScope {
    */
   lines(lines: readonly string[], minimumValueLength?: number): readonly string[];
   /**
+   * {@link lines} for text of any size. `lines` is synchronous and cannot hand the event loop back, so the vault's accepts
+   * at most 64 KiB of joined text and throws above that (`cells` is not bounded: a terminal capture carries its scrollback); a file or a diff (up to a mebibyte) is masked through this one, which
+   * is sliced by work. Absent on a provider without the optimization: its `lines` is then unbounded and the caller uses it.
+   */
+  linesAsync?(lines: readonly string[], minimumValueLength?: number): Promise<readonly string[]>;
+  /**
    * A keyed digest of every value this scope would mask, in this daemon process only: equal exactly when the set of
    * values is equal, so a caller may keep a verdict about some bytes for as long as it is. It is not a value, cannot
    * be turned back into one, and is never to leave the process (a log, a response, a file). Absent on a redactor that

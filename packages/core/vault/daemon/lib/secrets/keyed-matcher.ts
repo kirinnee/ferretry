@@ -3,8 +3,10 @@
  *
  * THE RULE THIS FILE KEEPS (it replaces "nothing is retained" for the VAULT, owner decision Q1): after
  * {@link KeyedMatcher.build} returns, nothing it holds can be read back as a value. It holds a random per-boot key,
- * keyed HMAC-SHA256 digests, ONE 32-bit rolling number per value (or per spelling, below), lengths and secret NAMES.
- * The plaintext map the build was given is the caller's, and the caller lets it go.
+ * keyed HMAC-SHA256 digests (ONE per value or spelling), ONE 32-bit rolling number per value (or per spelling, below),
+ * lengths and secret NAMES. The plaintext map the build was given is the caller's, and the caller lets it go. No regular
+ * expression ever touches a value here: a successful match leaves its whole input in the engine's `RegExp.input` /
+ * `lastMatch` statics, which would keep a PEM key alive after the build (a test reads the heap right after the build).
  *
  * HOW A MATCH IS FOUND, in two steps so the cheap one runs everywhere and the strong one almost nowhere:
  *   1. a rolling hash over the first min(length, 12) units of each value is slid across the text, one multiply per
@@ -16,21 +18,31 @@
  *
  * WHAT A HEAP-HOLDER LEARNS, named here so nobody describes this as more than it is. Someone who reads the daemon's
  * whole memory holds the key too, so they can test a guess against a digest: a value of fewer than 12 characters, or of
- * low entropy (a PIN), falls to that by brute force, and no storage choice prevents it. For a longer value they hold
- * ONE 32-bit equation on its first 12 characters (the anchor): that leaves about 95^12 / 2^32 candidates, so those 12
- * characters are narrowed, not named, and only the characters after the 12th keep the value out of reach (a
- * 16-character password has ~4 characters of real protection past that equation: do not describe it as 12+ is safe).
- * Nothing else depends on the characters of a value: no per-length prefix hash exists (a chain of them would be the
- * plaintext, character by character), and a regression test pins that two values differing only after the 12th
- * character differ only in their full digests. The equations that are still added, declared: (a) a value with a
- * character above U+007F gets one more anchor over its first 12 UTF-8 BYTES; (b) a multi-line value's LF-only,
- * CRLF-only and no-trailing-break forms get their own anchor where a line break falls inside the first 12 characters;
- * (c) a form or value shorter than 12 characters is one whole-value anchor (brute-forceable anyway). A cut output is
- * handled without any prefix hash: `head`, ONE keyed digest of a value's first 12 characters, lets a surviving prefix of
- * 12 or more be named whole; the 11 characters before the cut are blanked by the caller (`redaction.ts`). What a LOG
- * READER learns is nothing: no log, route or event carries a digest, a hash or a key. Today's masking kept plaintext
- * only while one read ran; this keeps none at all, at that cost. The launch path still decrypts per use, and typed or
- * contributed values (not the vault) still live for one read only.
+ * low entropy (a PIN), falls to that by brute force, and no storage choice prevents it. For a longer value of n
+ * characters they hold ONE 32-bit equation on its first 12 characters (the anchor) and ONE full digest. Meet in the middle
+ * on the anchor lists the ~95^12 / 2^32 = 1.3e14 first-12 candidates (printable ASCII); each must then be extended by the
+ * other n-12 characters against the digest, so a random printable value costs about 1.3e14 x 95^(n-12) HMACs (n = 16:
+ * ~1e22; n = 20: ~8e29). Only the characters after the 12th, and the entropy of the first 12, keep the value out of
+ * reach: do not describe "12+ characters" as safe. Nothing else depends on the characters of a value: no per-length
+ * prefix hash and no digest of a PART of a value exists (a partial digest would split the search into a sum: 1.3e14 +
+ * 95^(n-12)), and a regression test pins that every entry holds exactly ONE Buffer, its full digest. The equations that
+ * are still added, declared: (a) a value with a character above U+007F gets one more anchor over its first 12 UTF-8
+ * BYTES; (b) a multi-line value's LF-only, CRLF-only and no-trailing-break forms get their own anchor where a line
+ * break falls inside the first 12 characters; (c) a form or value shorter than 12 characters is one whole-value anchor
+ * (brute-forceable anyway). A cut output is handled with the anchor alone: an exact 32-bit hit on a surviving prefix of
+ * 12 or more characters names the tail from there (a false hit only hides more of an already truncated output); the 11
+ * characters before the cut are blanked by the caller (`redaction.ts`). What a LOG READER learns is nothing: no log,
+ * route or event carries a digest, a hash or a key. Today's masking kept plaintext only while one read ran; this keeps
+ * none at all, at that cost. The launch path still decrypts per use, and typed or contributed values (not the vault)
+ * still live for one read only.
+ *
+ * NEVER BLOCK THE MAIN THREAD. Every slow job here is cut by WORK, not by bytes: a file verdict and a large text are
+ * driven in steps and the event loop is handed back whenever a budget of work has passed (bytes scanned, plus the bytes
+ * hashed by an HMAC weighted x4), then the scan resumes at the same position. So a file flooded with a key's public
+ * prefix, whose every copy costs an HMAC of the whole value, still holds the thread for about one budget at a time. The
+ * synchronous {@link KeyedMatcher.matches} cannot yield, so a caller with a large text uses {@link KeyedMatcher.matchesAsync}
+ * (`read-scope.ts` bounds the synchronous `lines` at 64 KiB and throws above it). A build yields between secrets once it has held
+ * the thread for a few milliseconds.
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -80,8 +92,6 @@ interface Entry {
   /** The value's length in characters, for the caller's minimum-length filter. */
   readonly chars: number;
   readonly digest: Buffer;
-  /** Keyed digest of the first {@link ANCHOR_CHARS} characters of a value longer than that; what a cut tail is named by. */
-  readonly head: Buffer | undefined;
   /** An LF-only, CRLF-only or no-trailing-break form of a value: found in bytes, never in text. */
   readonly form: boolean;
   readonly names: string[];
@@ -153,12 +163,25 @@ function rolling(read: (index: number) => number, window: number): number {
   return hash >>> 0;
 }
 
+/** Whether the text holds a line break. No regular expression: a successful match would keep the whole value in `RegExp.input`. */
+const hasBreak = (text: string): boolean => text.includes('\n') || text.includes('\r');
+
+/** Whether any code unit of the text is above `limit`. A plain loop, for the same reason as {@link hasBreak}. */
+function above(text: string, limit: number): boolean {
+  for (let index = 0; index < text.length; index++) if (text.charCodeAt(index) > limit) return true;
+  return false;
+}
+
 /** The other texts a multi-line value may rest as in a file: LF-only, CRLF-only, each with and without its last break. */
 function formsOf(value: string): string[] {
-  if (!/[\r\n]/u.test(value)) return [];
-  const content = value.replace(/\r?\n$|\r$/u, '');
-  const lf = (text: string): string => text.replace(/\r\n/gu, '\n');
-  const crlf = (text: string): string => lf(text).replace(/\n/gu, '\r\n');
+  if (!hasBreak(value)) return [];
+  const content = value.endsWith('\r\n')
+    ? value.slice(0, -2)
+    : value.endsWith('\n') || value.endsWith('\r')
+      ? value.slice(0, -1)
+      : value;
+  const lf = (text: string): string => text.split('\r\n').join('\n');
+  const crlf = (text: string): string => lf(text).split('\n').join('\r\n');
   const forms = new Set<string>([lf(value), crlf(value)]);
   if (content !== '' && content !== value) for (const text of [content, lf(content), crlf(content)]) forms.add(text);
   forms.delete(value);
@@ -173,33 +196,133 @@ function spellsText(window: Uint8Array, entry: Entry): boolean {
 }
 
 /**
- * The hot loop of a 32 MiB first-file scan, one byte per unit: one multiply and one load per byte, no call, no
- * allocation. `visit` runs only where the bitset says an entry may start.
+ * How much work a scan may do before the event loop gets a turn. Work is BYTES SCANNED (a 16-bit unit read both ways
+ * counts as 2 bytes) plus the bytes an HMAC hashed, weighted {@link HMAC_WEIGHT}x: a hit costs an HMAC of the value's
+ * whole length, so a text flooded with a key's public prefix is paid for by the hits, not only by its size.
  */
-function scanUnits(bytes: Uint8Array, anchors: Anchors, visit: (at: number, entry: Entry) => boolean): boolean {
-  const { window, drop, filter } = anchors;
-  if (bytes.length < window) return false;
-  let hash = rolling(index => bytes[index] ?? 0, window);
-  const last = bytes.length - window;
-  for (let at = 0; at <= last; at++) {
-    const bit = hash >>> (32 - FILTER_BITS);
-    if (((filter[bit >>> 5] as number) & (1 << (bit & 31))) !== 0)
-      for (const entry of anchors.candidates(hash)) if (visit(at, entry)) return true;
-    if (at === last) break;
-    hash = (Math.imul((hash - Math.imul(bytes[at] as number, drop)) | 0, BASE) + (bytes[at + window] as number)) >>> 0;
+const WORK_BUDGET = 2 << 20;
+
+/** What an HMAC byte costs against a scanned byte: measured at roughly this ratio, and a bound is only a bound if it is high. */
+const HMAC_WEIGHT = 4;
+
+/** Positions a hot loop scans before it reports back to its driver (which then decides whether to hand the loop a turn). */
+const CHUNK = 1 << 14;
+
+/** Milliseconds a build holds the thread before it hands it back (between two secrets). */
+const BUILD_SLICE_MS = 16;
+
+/** The work done since the event loop last had a turn. One per scan, shared by every pass of it. */
+class Meter {
+  work = 0;
+
+  /** Charges the hashing of `bytes` bytes. */
+  hashed(bytes: number): void {
+    this.work += HMAC_WEIGHT * bytes;
   }
-  return false;
+
+  /** Whether a budget has passed; the caller then yields, and the count starts again. */
+  get spent(): boolean {
+    if (this.work < WORK_BUDGET) return false;
+    this.work = 0;
+    return true;
+  }
 }
 
+/** What one call of a job reports: more to do (the driver may hand the loop a turn first), finished, or an entry decided. */
+const MORE = 0;
+const DONE = 1;
+const FOUND = 2;
+type Step = typeof MORE | typeof DONE | typeof FOUND;
+
 /**
- * How many bytes of a file one turn of the event loop scans. A verdict over a 32 MiB file is one slice per turn, so the
- * daemon's main thread is never held for the whole file (the longest run is one slice, ~9 ms measured), and each slice
- * reaches past its end by the longest spelling of a value so a value across a boundary is still found whole.
+ * A pass over text or bytes that can stop and resume at the same position: each call scans a chunk (or less, when the
+ * budget passes at a hit) and says whether there is more. The hot loop inside is plain, so it stays as fast as one loop.
  */
-export const SLICE_BYTES = 1 << 20;
+type Job = () => Step;
 
 /** Gives the event loop back for a turn; the daemon runs on Bun, whose `sleep(0)` is a macrotask. */
 const yieldToLoop = async (): Promise<void> => await Bun.sleep(0);
+
+/** Runs the jobs one after the other, handing the event loop a turn whenever the meter says a budget has passed. */
+async function drive(jobs: Iterable<Job>, meter: Meter): Promise<boolean> {
+  for (const job of jobs)
+    for (;;) {
+      const step = job();
+      if (step === FOUND) return true;
+      if (meter.spent) await yieldToLoop();
+      if (step === DONE) break;
+    }
+  return false;
+}
+
+/** Runs the jobs straight through, for a text the caller has bounded. */
+function finish(jobs: Iterable<Job>): boolean {
+  for (const job of jobs)
+    for (;;) {
+      const step = job();
+      if (step === FOUND) return true;
+      if (step === DONE) break;
+    }
+  return false;
+}
+
+/** Where a one-unit-per-step pass stands: the next position and the rolling hash of the window that starts there. */
+interface Cursor {
+  at: number;
+  hash: number;
+  started: boolean;
+}
+
+/**
+ * The hot loop of a 32 MiB first-file scan, one byte per unit: one multiply and one load per byte, no call, no
+ * allocation. `visit` runs only where the bitset says an entry may start, and charges the meter for the HMAC it spends.
+ * One call scans at most {@link CHUNK} positions, and stops sooner when a hit has used up the budget.
+ */
+function scanUnits(
+  bytes: Uint8Array,
+  anchors: Anchors,
+  visit: (at: number, entry: Entry) => boolean,
+  meter: Meter,
+  cursor: Cursor,
+): Step {
+  const { window, drop, filter } = anchors;
+  if (bytes.length < window) return DONE;
+  const last = bytes.length - window;
+  if (!cursor.started) {
+    cursor.started = true;
+    cursor.hash = rolling(index => bytes[index] ?? 0, window);
+  }
+  const from = cursor.at;
+  const stop = Math.min(last, from + CHUNK);
+  let { at, hash } = cursor;
+  let paused = false;
+  for (;;) {
+    const bit = hash >>> (32 - FILTER_BITS);
+    if (((filter[bit >>> 5] as number) & (1 << (bit & 31))) !== 0) {
+      for (const entry of anchors.candidates(hash)) if (visit(at, entry)) return FOUND;
+      if (meter.work >= WORK_BUDGET) paused = true;
+    }
+    if (at === last) {
+      meter.work += at - from;
+      return DONE;
+    }
+    hash = (Math.imul((hash - Math.imul(bytes[at] as number, drop)) | 0, BASE) + (bytes[at + window] as number)) >>> 0;
+    at++;
+    if (at > stop || paused) break;
+  }
+  meter.work += at - from;
+  cursor.at = at;
+  cursor.hash = hash;
+  return MORE;
+}
+
+/**
+ * How many bytes of a file are viewed at once. A verdict over a 32 MiB file is a run of slices, each reaching past its
+ * end by the longest spelling of a value so a value across a boundary is still found whole, and each costing at most one
+ * odd-alignment copy of this size (a view needs an even offset). How long the thread is held is NOT decided by this: the
+ * work meter is, and it yields in the middle of a slice just as well.
+ */
+export const SLICE_BYTES = 1 << 20;
 
 const HOST_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
@@ -216,6 +339,14 @@ function wideUnits(bytes: Uint8Array, align: number): Uint16Array {
   return new Uint16Array((HOST_LITTLE_ENDIAN ? copy : copy.swap16()).buffer, copy.byteOffset, units);
 }
 
+/** Where a 16-bit pass stands: the next unit and the little- and big-endian rolling hashes of the window that starts there. */
+interface WideCursor {
+  at: number;
+  little: number;
+  big: number;
+  started: boolean;
+}
+
 /**
  * The same scan over 16-bit units, little- and big-endian at once (two rolling hashes over the same load). `visit` gets
  * the UNIT index of the window and whether it was the big-endian reading that hit.
@@ -224,27 +355,44 @@ function scanWideUnits(
   units: Uint16Array,
   anchors: Anchors,
   visit: (unitAt: number, entry: Entry, bigEndian: boolean) => boolean,
-): boolean {
+  meter: Meter,
+  cursor: WideCursor,
+): Step {
   const { window, drop, filter } = anchors;
-  if (units.length < window) return false;
-  let little = 0;
-  let big = 0;
-  for (let index = 0; index < window; index++) {
-    const unit = units[index] as number;
-    little = (Math.imul(little, BASE) + unit) | 0;
-    big = (Math.imul(big, BASE) + (((unit & 0xff) << 8) | (unit >> 8))) | 0;
-  }
-  little >>>= 0;
-  big >>>= 0;
+  if (units.length < window) return DONE;
   const last = units.length - window;
-  for (let at = 0; at <= last; at++) {
+  if (!cursor.started) {
+    cursor.started = true;
+    let little = 0;
+    let big = 0;
+    for (let index = 0; index < window; index++) {
+      const unit = units[index] as number;
+      little = (Math.imul(little, BASE) + unit) | 0;
+      big = (Math.imul(big, BASE) + (((unit & 0xff) << 8) | (unit >> 8))) | 0;
+    }
+    cursor.little = little >>> 0;
+    cursor.big = big >>> 0;
+  }
+  const from = cursor.at;
+  const stop = Math.min(last, from + CHUNK);
+  let { at, little, big } = cursor;
+  let paused = false;
+  for (;;) {
     const littleBit = little >>> (32 - FILTER_BITS);
-    if (((filter[littleBit >>> 5] as number) & (1 << (littleBit & 31))) !== 0)
-      for (const entry of anchors.candidates(little)) if (visit(at, entry, false)) return true;
+    if (((filter[littleBit >>> 5] as number) & (1 << (littleBit & 31))) !== 0) {
+      for (const entry of anchors.candidates(little)) if (visit(at, entry, false)) return FOUND;
+      if (meter.work >= WORK_BUDGET) paused = true;
+    }
     const bigBit = big >>> (32 - FILTER_BITS);
-    if (((filter[bigBit >>> 5] as number) & (1 << (bigBit & 31))) !== 0)
-      for (const entry of anchors.candidates(big)) if (visit(at, entry, true)) return true;
-    if (at === last) break;
+    if (((filter[bigBit >>> 5] as number) & (1 << (bigBit & 31))) !== 0) {
+      for (const entry of anchors.candidates(big)) if (visit(at, entry, true)) return FOUND;
+      if (meter.work >= WORK_BUDGET) paused = true;
+    }
+    if (at === last) {
+      // Two bytes and two rolling hashes per unit.
+      meter.work += 2 * (at - from);
+      return DONE;
+    }
     const out = units[at] as number;
     const into = units[at + window] as number;
     little = (Math.imul((little - Math.imul(out, drop)) | 0, BASE) + into) >>> 0;
@@ -252,8 +400,55 @@ function scanWideUnits(
       (Math.imul((big - Math.imul(((out & 0xff) << 8) | (out >> 8), drop)) | 0, BASE) +
         (((into & 0xff) << 8) | (into >> 8))) >>>
       0;
+    at++;
+    if (at > stop || paused) break;
   }
-  return false;
+  meter.work += 2 * (at - from);
+  cursor.at = at;
+  cursor.little = little;
+  cursor.big = big;
+  return MORE;
+}
+
+/** Where a text pass stands (see {@link Cursor}). */
+type TextCursor = Cursor;
+
+/** The text twin of {@link scanUnits}: one pass of one window width over the characters of `text`. */
+function scanText(
+  text: string,
+  anchors: Anchors,
+  visit: (at: number, entry: Entry) => void,
+  meter: Meter,
+  cursor: TextCursor,
+): Step {
+  const { window, drop } = anchors;
+  if (text.length < window) return DONE;
+  const last = text.length - window;
+  if (!cursor.started) {
+    cursor.started = true;
+    cursor.hash = rolling(index => text.charCodeAt(index), window);
+  }
+  const from = cursor.at;
+  const stop = Math.min(last, from + CHUNK);
+  let { at, hash } = cursor;
+  let paused = false;
+  for (;;) {
+    if (anchors.maybe(hash)) {
+      for (const entry of anchors.candidates(hash)) visit(at, entry);
+      if (meter.work >= WORK_BUDGET) paused = true;
+    }
+    if (at === last) {
+      meter.work += at - from;
+      return DONE;
+    }
+    hash = (Math.imul((hash - Math.imul(text.charCodeAt(at), drop)) | 0, BASE) + text.charCodeAt(at + window)) >>> 0;
+    at++;
+    if (at > stop || paused) break;
+  }
+  meter.work += at - from;
+  cursor.at = at;
+  cursor.hash = hash;
+  return MORE;
 }
 
 export class KeyedMatcher {
@@ -273,8 +468,10 @@ export class KeyedMatcher {
   /**
    * Builds from the values it is handed and keeps NONE of them. The caller owns the map and drops it on return.
    * Names that share a value share its match; the earlier name in iteration order is the one a cut reports.
+   * Cooperative: once the build has held the thread for {@link BUILD_SLICE_MS} it hands the event loop a turn between
+   * two secrets.
    */
-  static build(values: ReadonlyMap<string, string>): KeyedMatcher {
+  static async build(values: ReadonlyMap<string, string>): Promise<KeyedMatcher> {
     const text = new Domain();
     const narrow = new Domain();
     const utf8 = new Domain();
@@ -294,7 +491,6 @@ export class KeyedMatcher {
           length: source.length,
           chars: value.length,
           digest,
-          head: !form && source.length > ANCHOR_CHARS ? digestOfText(source.slice(0, ANCHOR_CHARS)) : undefined,
           form,
           names: [name],
         };
@@ -302,11 +498,11 @@ export class KeyedMatcher {
         longestBytes = Math.max(longestBytes, 2 * source.length);
         const anchor = rolling(index => source.charCodeAt(index), window);
         text.add(window, anchor, entry);
-        if (!/[\u0100-\uffff]/.test(source)) narrow.add(window, anchor, entry);
+        if (!above(source, 0xff)) narrow.add(window, anchor, entry);
         if (!form) bases.add(digest.toString('hex'));
       }
       // The UTF-8 bytes of a text with a character above U+007F are not its code units: their own (declared) anchor.
-      if (/[\u0080-\uffff]/.test(source)) {
+      if (above(source, 0x7f)) {
         const bytes = Buffer.from(source, 'utf8');
         const byteDigest = digestOfBytes(bytes);
         const key = `u:${byteDigest.toString('hex')}`;
@@ -319,7 +515,6 @@ export class KeyedMatcher {
           length: bytes.length,
           chars: value.length,
           digest: byteDigest,
-          head: undefined,
           form: true,
           names: [name],
         };
@@ -333,12 +528,20 @@ export class KeyedMatcher {
         );
       }
     };
+    let turnStart = performance.now();
     for (const [name, value] of values) {
       if (value === '') continue;
       longest = Math.max(longest, value.length);
       add(name, value, false, value);
       for (const form of formsOf(value)) add(name, form, true, value);
+      if (performance.now() - turnStart >= BUILD_SLICE_MS) {
+        await yieldToLoop();
+        turnStart = performance.now();
+      }
     }
+    // The engine keeps the input of the last successful match in its legacy statics; a match on nothing resets them, so
+    // not even a value that some other code matched can outlive this build in `RegExp.input`.
+    /(?:)/u.exec('');
     return new KeyedMatcher(text, narrow, utf8, longest, longestBytes, [...bases].sort());
   }
 
@@ -347,38 +550,49 @@ export class KeyedMatcher {
     return this.digests;
   }
 
-  /** Every occurrence (overlapping ones too) of a value of at least `minimumLength` characters, in text order. */
+  /**
+   * Every occurrence (overlapping ones too) of a value of at least `minimumLength` characters, in text order. Runs to the
+   * end without handing the event loop back, so a caller with a text of unbounded size uses {@link matchesAsync}.
+   */
   matches(text: string, minimumLength = 0): KeyedMatch[] {
     const found: KeyedMatch[] = [];
-    for (const anchors of this.text.all) {
-      const { window, drop } = anchors;
-      if (text.length < window) continue;
-      let hash = rolling(index => text.charCodeAt(index), window);
-      for (let at = 0; ; at++) {
-        if (anchors.maybe(hash))
-          for (const entry of anchors.candidates(hash)) {
-            if (entry.form || entry.chars < minimumLength || at + entry.length > text.length) continue;
-            const actual = createHmac('sha256', KEY)
-              .update(text.slice(at, at + entry.length), 'utf16le')
-              .digest();
-            if (timingSafeEqual(actual, entry.digest))
-              for (const name of entry.names) found.push({ start: at, end: at + entry.length, name });
-          }
-        if (at + window >= text.length) break;
-        hash =
-          (Math.imul((hash - Math.imul(text.charCodeAt(at), drop)) | 0, BASE) + text.charCodeAt(at + window)) >>> 0;
-      }
-    }
+    finish(this.textJobs(text, minimumLength, found, new Meter()));
     return found;
+  }
+
+  /** {@link matches}, with the event loop handed back whenever a budget of work has passed: for a large text. */
+  async matchesAsync(text: string, minimumLength = 0): Promise<KeyedMatch[]> {
+    const found: KeyedMatch[] = [];
+    const meter = new Meter();
+    await drive(this.textJobs(text, minimumLength, found, meter), meter);
+    return found;
+  }
+
+  private *textJobs(text: string, minimumLength: number, found: KeyedMatch[], meter: Meter): Generator<Job> {
+    for (const anchors of this.text.all) {
+      const cursor: TextCursor = { at: 0, hash: 0, started: false };
+      const visit = (at: number, entry: Entry): void => {
+        if (entry.form || entry.chars < minimumLength || at + entry.length > text.length) return;
+        meter.hashed(2 * entry.length);
+        const actual = createHmac('sha256', KEY)
+          .update(text.slice(at, at + entry.length), 'utf16le')
+          .digest();
+        if (timingSafeEqual(actual, entry.digest))
+          for (const name of entry.names) found.push({ start: at, end: at + entry.length, name });
+      };
+      yield () => scanText(text, anchors, visit, meter, cursor);
+    }
   }
 
   /**
    * The earliest place in the last `longest - 1` characters of `text` where a value's first {@link ANCHOR_CHARS}
-   * characters begin (anchor hit, then the keyed `head` digest decides), as a cut left it: that is the longest surviving
-   * prefix. Trailing U+FFFD from a split character is set aside first, so one cannot shield the prefix in front of it.
-   * It reports the span to the END of `text`; when a value's first 12 characters also occur later in a cut output the
-   * whole tail is hidden, which is acceptable for a cut. A shorter surviving prefix is not recognised here: the caller
-   * blanks the last ANCHOR_CHARS - 1 characters of any cut output, which needs no hash of a short prefix.
+   * characters begin, as a cut left it: that is the longest surviving prefix. The 32-bit anchor alone decides: no digest
+   * of a part of a value exists to confirm it (that would split a search for the value into a sum), so a false hit,
+   * about `values x longest / 2^32` per cut output, only hides more of an output that was already cut short. Trailing
+   * U+FFFD from a split character is set aside first, so one cannot shield the prefix in front of it. It reports the span
+   * to the END of `text`; when a value's first 12 characters also occur later in a cut output the whole tail is hidden,
+   * which is acceptable for a cut. A shorter surviving prefix is not recognised here: the caller blanks the last
+   * ANCHOR_CHARS - 1 characters of any cut output, which needs no hash of a short prefix.
    */
   cut(text: string): KeyedMatch | undefined {
     let end = text.length;
@@ -391,9 +605,9 @@ export class KeyedMatcher {
       for (let at = from; ; at++) {
         if (anchors.maybe(hash))
           for (const entry of anchors.candidates(hash)) {
-            if (entry.head === undefined || end - at >= entry.length) continue;
-            if (timingSafeEqual(digestOfText(text.slice(at, at + ANCHOR_CHARS)), entry.head))
-              return { start: at, end: text.length, name: entry.names[0] as string };
+            // A whole value is `matches`'s job; a form is a file spelling and never a text.
+            if (entry.form || entry.length <= ANCHOR_CHARS || end - at >= entry.length) continue;
+            return { start: at, end: text.length, name: entry.names[0] as string };
           }
         if (at + ANCHOR_CHARS >= end) break;
         hash =
@@ -411,84 +625,104 @@ export class KeyedMatcher {
    * filters values by character length first.
    */
   async holds(bytes: Uint8Array, minimumLength = 0, wideOnly = false): Promise<boolean> {
-    return await this.scanBytes(bytes, minimumLength, wideOnly, () => true);
+    const meter = new Meter();
+    return await drive(
+      this.byteJobs(bytes, minimumLength, wideOnly, () => true, meter),
+      meter,
+    );
   }
 
   /** The names of the values spelled anywhere in `bytes` (UTF-8 or any other spelling held), each once. */
   async namesIn(bytes: Uint8Array): Promise<readonly string[]> {
     const names = new Set<string>();
-    await this.scanBytes(bytes, 0, false, entry => {
-      for (const name of entry.names) names.add(name);
-      return false;
-    });
+    const meter = new Meter();
+    await drive(
+      this.byteJobs(
+        bytes,
+        0,
+        false,
+        entry => {
+          for (const name of entry.names) names.add(name);
+          return false;
+        },
+        meter,
+      ),
+      meter,
+    );
     return [...names];
   }
 
   /**
-   * The scan, cooperatively: slices of {@link SLICE_BYTES}, each reaching past its end by the longest spelling minus one
-   * byte (a value that starts in a slice is wholly inside it), and the event loop handed back between slices. Slices
-   * start on even offsets, so the two UTF-16 alignments are still both read inside each one.
+   * The passes of a file scan, made one at a time as the driver asks: the file is viewed in slices of {@link SLICE_BYTES},
+   * each reaching past its end by the longest spelling minus one byte (a value that starts in a slice is wholly inside
+   * it). Slices start on even offsets, so the two UTF-16 alignments are still both read inside each one. The event loop is
+   * handed back by WORK, not by slice: wherever the meter says a budget has passed, in the middle of a pass too, and the
+   * pass resumes at the same position.
    */
-  private async scanBytes(
+  private *byteJobs(
     bytes: Uint8Array,
     minimumLength: number,
     wideOnly: boolean,
     stopAt: (entry: Entry) => boolean,
-  ): Promise<boolean> {
+    meter: Meter,
+  ): Generator<Job> {
     const reach = Math.max(0, this.longestBytes - 1);
     for (let start = 0; start < bytes.length; start += SLICE_BYTES) {
       const end = Math.min(bytes.length, start + SLICE_BYTES + reach);
-      if (this.scanSlice(bytes.subarray(start, end), minimumLength, wideOnly, stopAt)) return true;
+      yield* this.sliceJobs(bytes.subarray(start, end), minimumLength, wideOnly, stopAt, meter);
       if (end === bytes.length) break;
-      await yieldToLoop();
     }
-    return false;
   }
 
-  private scanSlice(
+  private *sliceJobs(
     bytes: Uint8Array,
     minimumLength: number,
     wideOnly: boolean,
     stopAt: (entry: Entry) => boolean,
-  ): boolean {
+    meter: Meter,
+  ): Generator<Job> {
     if (!wideOnly) {
       // UTF-8 (ASCII) and latin1: the text anchors read a byte at a time, the HMAC is of the window decoded as latin1.
-      for (const anchors of this.narrow.all)
-        if (
-          scanUnits(bytes, anchors, (at, entry) => {
-            if (entry.chars < minimumLength || at + entry.length > bytes.length) return false;
-            return spellsText(bytes.subarray(at, at + entry.length), entry) && stopAt(entry);
-          })
-        )
-          return true;
+      for (const anchors of this.narrow.all) {
+        const cursor: Cursor = { at: 0, hash: 0, started: false };
+        const visit = (at: number, entry: Entry): boolean => {
+          if (entry.chars < minimumLength || at + entry.length > bytes.length) return false;
+          meter.hashed(entry.length);
+          return spellsText(bytes.subarray(at, at + entry.length), entry) && stopAt(entry);
+        };
+        yield () => scanUnits(bytes, anchors, visit, meter, cursor);
+      }
       // UTF-8 of a text with a character above U+007F: its own anchor over the bytes, the HMAC is of the bytes.
-      for (const anchors of this.utf8.all)
-        if (
-          scanUnits(bytes, anchors, (at, entry) => {
-            if (entry.chars < minimumLength || at + entry.length > bytes.length) return false;
-            const actual = digestOfBytes(bytes.subarray(at, at + entry.length));
-            return timingSafeEqual(actual, entry.digest) && stopAt(entry);
-          })
-        )
-          return true;
+      for (const anchors of this.utf8.all) {
+        const cursor: Cursor = { at: 0, hash: 0, started: false };
+        const visit = (at: number, entry: Entry): boolean => {
+          if (entry.chars < minimumLength || at + entry.length > bytes.length) return false;
+          meter.hashed(entry.length);
+          const actual = digestOfBytes(bytes.subarray(at, at + entry.length));
+          return timingSafeEqual(actual, entry.digest) && stopAt(entry);
+        };
+        yield () => scanUnits(bytes, anchors, visit, meter, cursor);
+      }
     }
     // UTF-16, little and big endian, at both byte alignments: the same text anchors over 16-bit units.
     for (const align of [0, 1]) {
       const units = wideUnits(bytes, align);
-      for (const anchors of this.text.all)
-        if (
-          scanWideUnits(units, anchors, (unitAt, entry, bigEndian) => {
-            const byteAt = align + 2 * unitAt;
-            const size = 2 * entry.length;
-            if (entry.chars < minimumLength || byteAt + size > bytes.length) return false;
-            const window = bytes.subarray(byteAt, byteAt + size);
-            // A text digest is an HMAC of the text's UTF-16LE bytes, so a big-endian window is swapped on a copy first.
-            const actual = digestOfBytes(bigEndian ? Buffer.from(window).swap16() : window);
-            return timingSafeEqual(actual, entry.digest) && stopAt(entry);
-          })
-        )
-          return true;
+      // A view costs nothing; an odd alignment is a copy of the slice.
+      if (align === 1) meter.work += units.length * 2;
+      for (const anchors of this.text.all) {
+        const cursor: WideCursor = { at: 0, little: 0, big: 0, started: false };
+        const visit = (unitAt: number, entry: Entry, bigEndian: boolean): boolean => {
+          const byteAt = align + 2 * unitAt;
+          const size = 2 * entry.length;
+          if (entry.chars < minimumLength || byteAt + size > bytes.length) return false;
+          meter.hashed(size);
+          const window = bytes.subarray(byteAt, byteAt + size);
+          // A text digest is an HMAC of the text's UTF-16LE bytes, so a big-endian window is swapped on a copy first.
+          const actual = digestOfBytes(bigEndian ? Buffer.from(window).swap16() : window);
+          return timingSafeEqual(actual, entry.digest) && stopAt(entry);
+        };
+        yield () => scanWideUnits(units, anchors, visit, meter, cursor);
+      }
     }
-    return false;
   }
 }

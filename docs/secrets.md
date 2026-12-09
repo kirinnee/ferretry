@@ -93,30 +93,40 @@ cannot scrub is text it must not serve.
 
 Masking does not open the vault per read. The vault is decrypted **once per vault version** into a keyed matcher
 (`KeyedMatcher`): a random per-boot key, HMAC-SHA256 digests of each value (and of its LF/CRLF forms), one 32-bit
-rolling number per value over its first 12 characters, one keyed digest of those 12 characters, lengths and secret
-names — **no plaintext is kept**. A rotation, a new secret or a delete builds the next
+rolling number per value over its first 12 characters, lengths and secret names — **no plaintext is kept**, and
+no digest of a part of a value exists. No regular expression ever touches a value (a successful match would leave the
+whole value in the engine's `RegExp.input`), so not even a PEM key stays on the heap after the build. A rotation, a new secret or a delete builds the next
 matcher before the next read masks, and a whole page of a journal or a transcript is scrubbed against it
 (`SecretRedactor.batch`). A launch still decrypts per use. Values that are not the vault's (saved logins, 2FA seeds,
 typed input, injected values) are still opened for one read and let go when it returns.
 
 What this costs, declared: someone who can read the daemon's whole memory holds the key too, so a value of fewer than
 12 characters or of low entropy (a PIN) can be recovered from its digest by brute force. A longer value leaves that
-person **one 32-bit equation on its first 12 characters** (about 95^12 / 2^32 candidates: narrowed, not named), so
-**only the characters after the 12th keep a value out of reach** — a 16-character random password is not safe from
-a heap dump; a long token is. The matcher keeps no per-length prefix hash (a chain of them is the plaintext, one
+person **one 32-bit equation on its first 12 characters** plus the value's full digest: meet in the middle lists the
+~95^12 / 2^32 = 1.3e14 first-12 candidates, and each is then extended against the digest, so a random printable value of
+n characters costs about **1.3e14 x 95^(n-12)** HMACs (n = 16: ~1e22, n = 20: ~8e29). **Only the characters after the 12th
+keep a value out of reach** — a short or low-entropy password is not safe from a heap dump; a long token is. The matcher keeps no per-length prefix hash (a chain of them is the plaintext, one
 character at a time), and nothing it holds depends on a value's characters past the 12th except its full digests.
 Equations added beyond that one, declared: a value with a character above U+007F also holds an anchor on its first 12
 UTF-8 bytes; a multi-line value's LF-only, CRLF-only and no-trailing-break forms hold their own anchor where a line break
 falls inside the first 12 characters; a value or form shorter than 12 characters is one whole-value anchor. A **cut**
 (truncated) child output loses its last 11 characters, replaced by `…[cut]`, whatever they are, so a value the cut split
-is hidden without knowing any value; a surviving prefix of 12 or more characters is named whole from one keyed digest
-of the value's first 12 characters (and a value's first 12 characters appearing again later in a cut output hide the
-rest of it); the cost is up to 11 real characters at a cut. A vault value's file verdict does not cover a value with
+is hidden without knowing any value (the last 11 characters before any trailing U+FFFD of a split character); a surviving
+prefix of 12 or more characters is named whole by its 32-bit anchor alone, so a false hit (about values x longest / 2^32
+per cut output) only hides more of an output that was already cut short, and a value's first 12 characters appearing
+again later in a cut output hide the rest of it; the cost is up to 11 real characters at a cut. A vault value's file verdict does not cover a value with
 U+FFFD in it, nor a multi-line value (a PEM key) in a file that mixes LF and CRLF endings. The file verdict is
-**cooperative**: a file is scanned in slices of 1 MiB (each reaching past its end by the longest spelling of a value, so
-a value across a boundary is still found) and the event loop is handed back between slices, so even a 32 MiB file
-never holds the daemon's main thread for more than one slice; the verdict and the names-in-bytes check are therefore
-asynchronous and are awaited inside the read. Nothing a log, route or event carries holds a digest or the key.
+**cooperative and cut by WORK, not by size**: a file is viewed in slices of 1 MiB (each reaching past its end by the
+longest spelling of a value, so a value across a boundary is still found), and the event loop is handed back wherever a
+budget of work has passed (bytes scanned plus the bytes an HMAC hashed, weighted x4: every anchor hit costs an HMAC of
+the value's whole length, and the first 12 characters of most real keys are public, so a file flooded with them is paid
+for by its hits), then the scan resumes at the same position. The verdict and the names-in-bytes check are therefore
+asynchronous and are awaited inside the read. A **text** is the same: the synchronous `RedactionScope.lines` accepts at
+most 64 KiB and throws above that (a programming error, never a silent pass); a larger text (a file or a diff up to 1 MiB)
+is masked through `linesAsync`, sliced by the same work budget. **Declared gap:** `cells` (a terminal capture, which
+carries up to 5,000 lines of scrollback) and `text`/`data` (a transcript or tool output) stay synchronous and unbounded; a text flooded with a key's public prefix costs
+roughly 100-150 ms of main thread per MiB masked (M, 1 MiB flooded transcript 98-152 ms; a 5,000-line terminal capture 173-250 ms), and a self-similar vault value (a x 4096) far more. A build yields
+between secrets once it has held the thread for 16 ms. Nothing a log, route or event carries holds a digest or the key.
 
 ### Browser captures
 

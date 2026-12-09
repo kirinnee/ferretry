@@ -303,8 +303,10 @@ export class SecretVault {
       const stored = tracked === undefined ? document : await this.store.read();
       const built =
         stored === undefined
-          ? KeyedMatcher.build(new Map())
-          : KeyedMatcher.build(await this.cipher.openAll(requireCipherMatch(stored, this.cipher.algorithm).entries));
+          ? await KeyedMatcher.build(new Map())
+          : await KeyedMatcher.build(
+              await this.cipher.openAll(requireCipherMatch(stored, this.cipher.algorithm).entries),
+            );
       this.cache = { version, matcher: built };
       return built;
     })();

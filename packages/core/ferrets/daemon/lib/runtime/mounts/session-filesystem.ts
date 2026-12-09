@@ -183,7 +183,7 @@ async function diff(filesystem: SessionFilesystem, deps: FileBrowserDeps, contex
 
 /** The one place diff text leaves the daemon: masked through the read's scope. */
 async function diffResponse(view: FsDiffView, scope: RedactionScope, agent: boolean): Promise<ApiResponse> {
-  const { text: masked, covered } = redactedDiff(view.diff, scope);
+  const { text: masked, covered } = await redactedDiff(view.diff, scope);
   // The refusal rests on what the scope reported, never on whether the masked text differs from the original.
   if (agent && covered) throw holdsSecret(view.path);
   // An agent is also refused a file that holds a value, as fs/file does: a diff can show only part of a value, so the
