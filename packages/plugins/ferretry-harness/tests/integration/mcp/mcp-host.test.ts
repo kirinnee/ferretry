@@ -282,6 +282,15 @@ describe('connectMcp over stdio against an MCP App server', () => {
 });
 
 describe('connectMcp edges', () => {
+  it('with no servers at all it answers an empty host: no tools, no servers, nothing to close', async () => {
+    const { host, notes } = await rig([]);
+    should(host.tools.list()).eql([]);
+    should(host.servers).eql([]);
+    should(host.list()).eql([]);
+    should(notes).eql([]);
+    should((await host.tools.call('anything__at-all', {}, NEVER)).ok).be.false();
+  });
+
   it('picks up a tool the server adds later (tools/list_changed)', async () => {
     const { host } = await rig([stdio('apps')]);
     should(names(host)).not.containEql('apps__added');
