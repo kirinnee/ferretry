@@ -1330,6 +1330,7 @@
       "key": "POST /v1/ferrets/:ferretId/handover",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "the handler requires x-fy-request-id and keys the handover plan on (ferret, request id): a repeat follows the same handover",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/handover"
     },
@@ -1366,6 +1367,7 @@
       "key": "POST /v1/ferrets/:ferretId/handover/cancel",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "the cancel is keyed on its request id: a repeat drives the same handover receipt, never a second cancel",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/handover/cancel"
     },
@@ -1402,6 +1404,7 @@
       "key": "POST /v1/ferrets/:ferretId/conversion-preview",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "a read with a body: it previews a conversion and writes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/conversion-preview"
     },
@@ -1420,6 +1423,7 @@
       "key": "POST /v1/ferrets/:ferretId/move",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "the handler requires x-fy-request-id and its replay ledger answers a repeat with the first move: one request id, one move",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/move"
     },
@@ -1438,6 +1442,7 @@
       "key": "POST /v1/ferrets/:ferretId/move/ask-to-stop-jobs",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "the queued message id derives from the jobs themselves, so a repeat answers with the message already queued",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/move/ask-to-stop-jobs"
     },
@@ -1563,6 +1568,7 @@
       "key": "POST /v1/ferrets",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "the handler requires x-fy-request-id and the start gate answers a repeat with the ferret it already started",
       "noStore": true,
       "path": "/v1/ferrets"
     },
@@ -1599,6 +1605,7 @@
       "key": "POST /v1/ferrets/:ferretId/pin",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "pinning a pinned ferret keeps its place and its instant",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/pin"
     },
@@ -1617,6 +1624,7 @@
       "key": "POST /v1/ferrets/:ferretId/unpin",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "unpinning a ferret that is not pinned writes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/unpin"
     },
@@ -1653,6 +1661,7 @@
       "key": "POST /v1/ferrets/:ferretId/pins",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "an add of the same note or message is deduplicated, an edit sets the text, a remove of an absent pin changes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/pins"
     },
@@ -1671,6 +1680,7 @@
       "key": "POST /v1/ferrets/:ferretId/stop",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "stopping a ferret that is already stopped changes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/stop"
     },
@@ -1708,6 +1718,7 @@
       "key": "POST /v1/ferrets/:ferretId/rename",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "a rename sets the same name again",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/rename"
     },
@@ -1726,6 +1737,7 @@
       "key": "POST /v1/ferrets/:ferretId/revoke-credential",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "revoking a credential that is already revoked answers revoked: false and changes nothing",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/revoke-credential"
     },
@@ -1908,6 +1920,7 @@
       "key": "DELETE /v1/restarts",
       "method": "DELETE",
       "minimum": "operator",
+      "naturallyIdempotent": "clearing a queue that is already empty clears nothing",
       "noStore": true,
       "path": "/v1/restarts"
     },
@@ -1962,6 +1975,7 @@
       "key": "POST /v1/worktrees/adopt",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "an already-adopted checkout is answered as it stands",
       "noStore": true,
       "path": "/v1/worktrees/adopt"
     },
@@ -2016,6 +2030,7 @@
       "key": "POST /v1/worktrees/remove",
       "method": "POST",
       "minimum": "operator",
+      "naturallyIdempotent": "a checkout that is already removed is refused and nothing changes",
       "noStore": true,
       "path": "/v1/worktrees/remove"
     },
