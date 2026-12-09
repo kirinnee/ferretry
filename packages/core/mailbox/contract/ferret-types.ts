@@ -15,6 +15,7 @@ const SessionStatusSchema = z.enum([
   'awaiting_user',
   'interrupted',
   'rate_limited',
+  'login_ended',
   'retrying',
   'kill_failed',
   'waiting',
@@ -49,6 +50,7 @@ const SessionHealthSchema = z.enum([
   'idle',
   'stalled',
   'rate_limited',
+  'login_ended',
   'crashed',
   'unknown',
 ]);
@@ -113,6 +115,7 @@ const HarnessDialogKindSchema = z.enum([
   'directory-trust',
   /** Claude: `/rate-limit-options` after "You've hit your … limit" — the login is out of spend or usage. */
   'usage-limit',
+  'login-ended',
   'other',
 ]);
 const HarnessDialogOptionSchema = z.strictObject({

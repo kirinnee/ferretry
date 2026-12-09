@@ -54,65 +54,12 @@ export function StepActions({ children }: { readonly children: ReactNode }) {
   return <div className="ob-actions">{children}</div>;
 }
 
-/** What a pick means, and the explicit presses that write it or keep what is saved. */
-export function StepConfirm({
-  children,
-  ...data
-}: {
-  readonly children: ReactNode;
-  readonly [key: `data-${string}`]: string | undefined;
-}) {
-  return (
-    <div className="ob-confirm" {...data}>
-      {children}
-    </div>
-  );
-}
-
 /** A command the person may run, shown whole. */
 export function StepCommand({ children }: { readonly children: string }) {
   return (
     <pre className="ob-command" data-install-command="">
       {children}
     </pre>
-  );
-}
-
-/**
- * The runtime-name field of the import page. The stored name (`codex-default`) is an id, not a name a person picks, so it
- * sits under "More" as the id the runtime is launched by; the page shows the runtime in plain words everywhere else.
- */
-export function RuntimeNameField({
-  value,
-  invalid,
-  disabled,
-  onChange,
-}: {
-  readonly value: string;
-  readonly invalid: boolean;
-  readonly disabled?: boolean;
-  readonly onChange: (next: string) => void;
-}) {
-  return (
-    <details className="ob-field" data-runtime-name-more="" open={invalid}>
-      <summary>More</summary>
-      <label className="ob-field">
-        Runtime id
-        <input
-          type="text"
-          className="ob-input"
-          value={value}
-          maxLength={200}
-          disabled={disabled === true}
-          aria-invalid={invalid}
-          data-runtime-name=""
-          onChange={event => onChange(event.currentTarget.value)}
-        />
-      </label>
-      <span data-runtime-name-help="">
-        You type this id to launch it. Ferretry shows it in plain words everywhere else.
-      </span>
-    </details>
   );
 }
 

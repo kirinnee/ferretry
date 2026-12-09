@@ -724,7 +724,9 @@ describe('BG-001 the seam: what each refusal is made of', () => {
         await batch();
         const before = openCount();
         for (let round = 0; round < 12; round += 1) await batch();
-        expect({ provider, open: openCount() }).toEqual({ provider, open: before });
+        // A leak is MORE descriptors than before. `/proc/self/fd` is the whole process's, so another test's handles closing
+        // meanwhile (a GC on a loaded runner: 507 then 254 on CI) lowers it and is no leak.
+        expect(openCount(), `${provider}: descriptors left open by the failed renames`).toBeLessThanOrEqual(before);
         expect((await readdir(f.dir)).sort()).toEqual(['link', 'taken']);
       }
     },

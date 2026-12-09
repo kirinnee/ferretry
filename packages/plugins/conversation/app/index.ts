@@ -9,13 +9,17 @@ import type {
 import { type BackgroundViewProps, type ProseProps, provideToShell, type ShellProvides } from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { CONVERSATION_ADD_TO_CHAT_HOOK, CONVERSATION_DEVICE_OUTBOX_HOOK } from '../contract/app-hooks.ts';
+import {
+  CONVERSATION_ADD_TO_CHAT_HOOK,
+  CONVERSATION_DEVICE_OUTBOX_HOOK,
+  CONVERSATION_ENQUEUE_SEND_HOOK,
+} from '../contract/app-hooks.ts';
 import { addToChatFor } from './composer/add-to-chat.ts';
 import { clearAttachmentCaches } from './composer/attachment-blob-cache.ts';
 import { deviceOutboxFor } from './composer/device-outbox-hook.ts';
+import { enqueueSendFor } from './composer/enqueue-send-hook.ts';
 import { documentDraftStore, documentRestoreStore } from './composer/drafts.ts';
 import { forgetOutbox } from './composer/send-outbox-wiring.ts';
-import { offlineCopy } from './features/offline-copy/offline-copy.ts';
 import { lazyComponent } from './lazy.ts';
 import { queueCommands } from './queue/queue-commands.ts';
 import { workSearchCommandSource } from './search/work-search-commands.ts';
@@ -117,6 +121,8 @@ export default provideToShell(
       [CONVERSATION_ADD_TO_CHAT_HOOK]: ({ daemon }) => addToChatFor(daemon),
       // This device's unsent words for a ferret, read only (Agenda's History draws "Saved on this device" from it).
       [CONVERSATION_DEVICE_OUTBOX_HOOK]: ({ daemon }) => deviceOutboxFor(daemon),
+      // A message into this device's durable outbox, by the caller's own send id (Voice's phone fallback). Not built yet: it refuses.
+      [CONVERSATION_ENQUEUE_SEND_HOOK]: ({ daemon }) => enqueueSendFor(daemon),
     },
     // S12: a later pairing that mints the same daemon id must not read this machine's unsent words back,
     forget: (daemon: string) => {
@@ -124,14 +130,10 @@ export default provideToShell(
       documentRestoreStore.clearDaemon(daemon);
       // ...and neither may it read the cached attachment images (object URLs) of that machine.
       clearAttachmentCaches(daemon);
-      // ...nor the offline copy of its chats, nor the messages typed for it and not yet sent (the person's own unpair only:
-      // a `4403` wipes the copy, never the outbox).
-      return Promise.all([offlineCopy().wipe(daemon), forgetOutbox(daemon)]).then(() => undefined);
+      // ...nor the messages typed for it and not yet sent (the person's own unpair only: a `4403` never wipes the outbox).
+      // What this device held of its chats is the shell's own store, wiped by the shell on unpair and on `4403`.
+      return forgetOutbox(daemon);
     },
-    // C1 (4403): the machine no longer accepts this device. A refused machine draws the shell's stop page, so the chat
-    // never mounts to learn it: the shell tells every plugin instead. The offline COPY goes; the outbox NEVER does (words the
-    // person typed are not lost on a refusal, which a relay can forge) — it waits for the person's own unpair (`forget`).
-    refused: (daemon: string) => offlineCopy().wipe(daemon),
     // B12: each paired machine's saved messages are retried with no chat open (today's boot drain). The host's module
     // loads on first mount, so this file still holds no view code.
     background: {

@@ -1,6 +1,6 @@
 /**
- * WHETHER THE MACHINE HAS A RUNTIME THAT CAN START, for the closing summary. The Runtimes row of the summary is the "Start fresh or copy"
- * page (`runtimes.start`), and that page is answered by choosing, whatever came of it: a tool whose sign-in was left for
+ * WHETHER THE MACHINE HAS A RUNTIME THAT CAN START, for the closing summary. The Runtimes row of the summary is the "Bring your setup over?"
+ * page (`runtimes.your-setup`), and that page is answered by choosing, whatever came of it: a tool whose sign-in was left for
  * later ends with "No runtime was made", and the row must not tick then. So the end of the run asks the machine's own
  * runtime list (the same read the "<Tool> is ready" pages make) and a machine with none, or none that can start (every
  * one answers `launch.available: false`), shows the row as left for later.
