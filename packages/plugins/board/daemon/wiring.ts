@@ -647,13 +647,15 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       // Only the owner accepts a lane change: a lead may answer its sub-ferret's ask, but never as the owner (H1).
       if (!isOwner(answer.by)) return refusal('only the owner accepts a lane change', 'final');
       if (appliedProposals.has(answer.answerId)) return 'applied';
-      appliedProposals.add(answer.answerId);
-      await proposalAcceptance.answered({
+      const written = await proposalAcceptance.answered({
         source: LANE_PROPOSAL_SOURCE,
         entry,
         effect: answer.answer.effect,
         choice: answer.answer.choice,
       });
+      // Applied only when the write happened: a failed one is tried again (the feed counts the tries), never lost.
+      if (!written) return refusal('the lanes could not be written, so nothing was moved', 'transient');
+      appliedProposals.add(answer.answerId);
       return 'applied';
     }
     // Any other act of the owner (a dismissal, a done, an approve) is not an answer to a gate: nothing to apply.
@@ -664,10 +666,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     // An answer to a `card` entry that is not a gate's moved nothing: it is refused, so Asks keeps the ask open.
     if (!outcome.handled) return refusal('that question is not a task’s gate, so nothing was moved', 'final');
     if ('applied' in outcome) return 'applied';
-    // The board did not write (`not-moved`) is transient: the feed retries it. A task that moved on is nothing left to do.
+    // A refusal that may clear by itself (the store failed) is transient: the feed retries it, within a bound. A task that
+    // moved on is nothing left to do; any other refusal is the board's own verdict and is final.
     return refusal(
       outcome.refused.message,
-      outcome.refused.code === 'not-moved' ? 'transient' : outcome.refused.code === 'moved-on' ? 'gone' : 'final',
+      outcome.refused.retry === true ? 'transient' : outcome.refused.code === 'moved-on' ? 'gone' : 'final',
     );
   };
   /** The apply hook: Asks keeps the ask open on any refusal, so the owner can answer again. */
@@ -696,6 +699,20 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
   );
 
+  /**
+   * A drain that fails (an answer the board could not write yet) never takes the other work with it: the failure is
+   * said once and the gate sweep and the backfill still run; the next drain tries that answer again, within its bound.
+   * An abort is the job's own stop and still ends it.
+   */
+  const drainWithoutHalting = async (signal?: AbortSignal): Promise<void> => {
+    try {
+      await answerFeed.drain(signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      diagnostics.warn(String(error instanceof Error ? error.message : error));
+    }
+  };
+
   const heldBy = async (ferret: string): Promise<readonly TaskView[]> =>
     (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
 
@@ -716,14 +733,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     parents,
     watchEnabled: () => kernel.config.file(defs.config)?.github.watch ?? true,
     gateReconcile: async signal => {
-      await answerFeed.drain(signal);
+      await drainWithoutHalting(signal);
       await gates.backfill(signal);
     },
     applyAnswer,
     drainAnswers: async signal => await answerFeed.drain(signal),
     sweepTick: async signal => {
       await sweep.tick(signal);
-      await answerFeed.drain(signal);
+      await drainWithoutHalting(signal);
       await gates.sweep(signal);
     },
     lines: async ferret => {

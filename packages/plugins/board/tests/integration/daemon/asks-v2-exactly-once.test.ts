@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { AskAnsweredV2, AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { CardMoved } from '../../../contract/index.ts';
+import { MAX_ANSWER_TRIES } from '../../../daemon/adapters/answer-feed.ts';
 import { as, boot, makeTask } from './harness.ts';
 
 /**
@@ -9,15 +10,15 @@ import { as, boot, makeTask } from './harness.ts';
  * the answer id makes the second a no-op: the task moves ONCE, however often the answer is delivered.
  */
 
-const atTryIt = async (world: Awaited<ReturnType<typeof boot>>) => {
-  const made = await makeTask(world.host, { howToTest: 'Open the badge and look at its colour.' });
+const atTryIt = async (world: Awaited<ReturnType<typeof boot>>, title = 'Badge colour') => {
+  const made = await makeTask(world.host, { howToTest: 'Open the badge and look at its colour.', title });
   for (const to of ['doing', 'to-test'])
     await world.host.request('POST', `/v1/board/tasks/${made.id}`, {
       body: { action: 'move', to, reason: 'for the test' },
       headers: as('owner'),
     });
   await world.host.settle();
-  const [ask] = world.openAsks();
+  const ask = world.openAsks().find(each => String(each.raiseKey).includes(`:${made.id}:`));
   if (ask === undefined) throw new Error('no ask was raised');
   return { made, ask };
 };
@@ -222,28 +223,112 @@ describe('the board on Asks v2 applies an owner answer once', () => {
       if (!key.endsWith('answers.json')) throw new Error('the disk is full');
       return set(key, value);
     };
-    const failed = await world.jobs
-      .get('board-gates')
-      ?.run(AbortSignal.timeout(5000))
-      .then(
-        () => undefined,
-        (error: unknown) => String(error),
-      );
+    // The failed drain does not halt the job (the gate backfill still runs); it is counted in the file.
+    await world.jobs.get('board-gates')?.run(AbortSignal.timeout(5000));
     files.set = set;
-    expect(failed).toContain('was not applied');
     expect(await laneOf(restarted, made.id)).toBe('to-test');
-    const file = (): { cursor: string | null; answered: Record<string, string[]> } =>
+    const file = (): { cursor: string | null; answered: Record<string, string[]>; retrying: unknown } =>
       JSON.parse(restarted.host.state('board').files.get('answers.json') ?? '{"cursor":null,"answered":{}}');
     expect(file().cursor).toBeNull();
     expect(file().answered).toEqual({});
+    expect(file().retrying).toMatchObject({ tries: 1 });
 
     await world.jobs.get('board-gates')?.run(AbortSignal.timeout(5000));
     await restarted.host.settle();
     expect(await laneOf(restarted, made.id)).not.toBe('to-test');
     expect(movesOf(restarted, made.id)).toBe(1);
     expect(file().cursor).not.toBeNull();
+    expect(file().retrying).toBeNull();
     expect(file().answered[made.id]).toHaveLength(1);
   }, 60000);
+
+  test('C1b fix1 H1: an answer the board refuses for good does not jam the cursor; a later owed answer for another task is applied', async () => {
+    const world = await boot();
+    const first = await atTryIt(world);
+    const second = await atTryIt(world, 'Badge shape');
+    world.asks.sources.delete('board');
+    // Not good needs the owner's words: with none, the board refuses this answer however often it is asked.
+    await world.ownerAnswer(first.ask.id, 'Not good');
+    await world.ownerAnswer(second.ask.id, 'Not good', 'also clipped');
+    await world.host.settle();
+
+    const restarted = { ...world, host: await world.host.restart() };
+    await world.jobs.get('board-sweep')?.run(AbortSignal.timeout(5000));
+    await restarted.host.settle();
+
+    expect(await laneOf(restarted, first.made.id)).toBe('to-test');
+    expect(await laneOf(restarted, second.made.id)).not.toBe('to-test');
+    const file = JSON.parse(restarted.host.state('board').files.get('answers.json') ?? '{}') as {
+      cursor: string | null;
+      answered: Record<string, string[]>;
+    };
+    expect(file.cursor).not.toBeNull();
+    expect(Object.keys(file.answered)).toEqual([second.made.id]);
+  }, 60000);
+
+  test('C1b fix1 H1: an answer whose write keeps failing is retried a bounded number of times, then passed; the sweep still runs every time', async () => {
+    const world = await boot();
+    const first = await atTryIt(world);
+    const second = await atTryIt(world, 'Badge shape');
+    world.asks.sources.delete('board');
+    await world.ownerAnswer(first.ask.id, 'Not good', 'clipped');
+    await world.ownerAnswer(second.ask.id, 'Not good', 'also clipped');
+    await world.host.settle();
+
+    const restarted = { ...world, host: await world.host.restart() };
+    const files = restarted.host.state('board').files;
+    const set = files.set.bind(files);
+    // The first task's card can never be written (the disk refuses it), whatever is asked.
+    files.set = (key, value) => {
+      if (key.includes(first.made.id) && !key.endsWith('answers.json')) throw new Error('refused for good');
+      return set(key, value);
+    };
+    const tick = async (): Promise<void> => {
+      await world.jobs.get('board-sweep')?.run(AbortSignal.timeout(5000));
+      await restarted.host.settle();
+    };
+    // Every tick completes (a failed drain never takes the sweep down), and the second answer waits behind the first only
+    // for as long as the bound.
+    for (let attempt = 1; attempt < MAX_ANSWER_TRIES; attempt += 1) {
+      await tick();
+      expect(await laneOf(restarted, second.made.id)).toBe('to-test');
+    }
+    await tick();
+    expect(await laneOf(restarted, first.made.id)).toBe('to-test');
+    expect(await laneOf(restarted, second.made.id)).not.toBe('to-test');
+    const file = JSON.parse(restarted.host.state('board').files.get('answers.json') ?? '{}') as {
+      retrying: unknown;
+    };
+    expect(file.retrying).toBeNull();
+  }, 120000);
+
+  test('C1b fix1 M1: a lane proposal’s Accept is applied only when the write happened, and a failed one is applied when it is asked again', async () => {
+    const world = await boot();
+    const { made } = await atTryIt(world);
+    const project = (await world.host.request('GET', `/v1/board/tasks/${made.id}`, { headers: as('owner') })).json<{
+      task: { projectId: string };
+    }>().task.projectId;
+    const apply = world.asks.sources.get('board')?.apply;
+    const files = world.host.state('board').files;
+    const set = files.set.bind(files);
+    const accept = {
+      answerId: 'an_00000000000000000000000b' as never,
+      ask: 'A80' as never,
+      by: 'host',
+      answer: { effect: 'choose' as const, choice: 'Accept' },
+      at: '2026-12-09T00:00:00.000Z' as never,
+      raiseKey: `board.lanes:${project}:1`,
+    };
+
+    files.set = (key, value) => {
+      if (!key.endsWith('answers.json')) throw new Error('the disk is full');
+      return set(key, value);
+    };
+    expect(await apply?.(accept)).toMatchObject({ refused: expect.stringContaining('could not be written') });
+    files.set = set;
+    expect(await apply?.(accept)).toBe('applied');
+    expect(await apply?.(accept)).toBe('applied');
+  });
 
   test('an owner dismissal of a gate is not an answer: it moves no task and does not count the gate as answered', async () => {
     const world = await boot();

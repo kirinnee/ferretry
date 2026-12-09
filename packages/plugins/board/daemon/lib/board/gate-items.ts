@@ -38,6 +38,7 @@ import {
   parseGateReference,
 } from '../../../contract/index.ts';
 import { type BoardCaller, effectiveAssignee } from './authority.ts';
+import { BoardError } from './errors.ts';
 import {
   type GateAskDraft,
   taskAskDraft,
@@ -152,6 +153,11 @@ export type GateAnswerOutcome =
 export interface GateRefusal {
   readonly code: 'forbidden' | 'invalid' | 'moved-on' | 'not-moved';
   readonly message: string;
+  /**
+   * Set only on a refusal that may clear by itself (the disk or the store failed, a write raced): the answer is tried
+   * again, within a bound. Every other refusal is final: asking again would refuse the same way.
+   */
+  readonly retry?: true;
 }
 
 /** One answer to a task ask, as the adapter read it from Asks (`asks.answered` -> `answers`). */
@@ -593,6 +599,7 @@ export class GateItems implements TaskWriteObserver {
       return {
         code: 'not-moved',
         message: `${formatTaskRef(task)} was not moved: a file could not be carried to its ferret: ${errorText(error)}`,
+        retry: true,
       };
     }
   }
@@ -628,7 +635,13 @@ export class GateItems implements TaskWriteObserver {
       await this.ports.board.act(id, request, answer.caller, expect);
       return undefined;
     } catch (error) {
-      return { code: 'not-moved', message: `${formatTaskRef({ id })} was not moved: ${errorText(error)}` };
+      // Only a failure of the store can clear by itself (or a lost race); the board's own verdict is final.
+      const transient = !(error instanceof BoardError) || error.code === 'version-conflict';
+      return {
+        code: 'not-moved',
+        message: `${formatTaskRef({ id })} was not moved: ${errorText(error)}`,
+        ...(transient ? { retry: true as const } : {}),
+      };
     }
   }
 }

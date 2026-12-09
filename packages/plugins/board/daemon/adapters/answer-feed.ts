@@ -12,6 +12,9 @@ import type { KernelAnswerLog } from './store/answer-log.ts';
  */
 export type FeedOutcome = 'applied' | 'gone' | { readonly refused: string; readonly retry: boolean };
 
+/** How many times one answer is tried when its apply keeps failing in a way that may clear by itself; then it is given up on. */
+export const MAX_ANSWER_TRIES = 5;
+
 /**
  * The owner's answers to the board's asks, read from Asks' answers feed after a DURABLE cursor (v2 rule: the apply hook
  * is the fast path, the feed is the truth). An answer committed while the board's `apply` was not registered is owed:
@@ -20,8 +23,9 @@ export type FeedOutcome = 'applied' | 'gone' | { readonly refused: string; reado
  * sweep never walks every answered ask on the machine.
  *
  * One drain at a time, and every answer is applied AT LEAST once and takes effect ONCE: the cursor moves past an answer
- * only after its apply came to `applied` or `gone` (or a final refusal, said aloud once). A transient refusal throws and a
- * process that dies between the apply and the cursor write replays the answer from the same cursor, which `apply` finds
+ * only after its apply came to `applied` or `gone` (or a final refusal, said aloud once). A transient refusal throws, is counted
+ * in the file, and is tried again by the next drain, up to {@link MAX_ANSWER_TRIES} times: after that it is warned about
+ * loudly and passed like a final one, so no answer holds the cursor for good. A process that dies between the apply and the cursor write replays the answer from the same cursor, which `apply` finds
  * already applied. A drain stops when the feed's `next` does not advance, so a feed that repeats a cursor cannot spin it.
  */
 export class AnswerFeed {
@@ -62,9 +66,18 @@ export class AnswerFeed {
         signal?.throwIfAborted();
         const outcome = await this.apply(answer);
         if (typeof outcome === 'object') {
-          // A transient refusal is not handled: it throws, the cursor stays at the last answer done, the next drain retries.
-          if (outcome.retry) throw new Error(`answer ${answer.answerId} was not applied: ${outcome.refused}`);
-          this.diagnostics.warn(`answer ${answer.answerId} to ${answer.ask} was not applied: ${outcome.refused}`);
+          const tries = (state.retrying?.answerId === answer.answerId ? state.retrying.tries : 0) + 1;
+          // A transient refusal is not handled: it is counted, it throws, the cursor stays at the last answer done and the
+          // next drain retries it.
+          if (outcome.retry && tries < MAX_ANSWER_TRIES) {
+            await this.log.write({ ...state, retrying: { answerId: answer.answerId, tries } });
+            throw new Error(`answer ${answer.answerId} was not applied: ${outcome.refused}`);
+          }
+          this.diagnostics.warn(
+            outcome.retry
+              ? `answer ${answer.answerId} to ${answer.ask} was given up on after ${String(tries)} tries and the owner's choice was NOT applied: ${outcome.refused}`
+              : `answer ${answer.answerId} to ${answer.ask} was not applied: ${outcome.refused}`,
+          );
         }
         // Only an owner act that answers a gate marks its entry asked for good, and only once it was applied or there was
         // nothing left to do; a dismissal or a refused answer leaves the gate free to ask again.
@@ -76,6 +89,7 @@ export class AnswerFeed {
         state = {
           ...state,
           cursor: answerCursor(answer),
+          retrying: null,
           answered:
             reference === undefined
               ? state.answered

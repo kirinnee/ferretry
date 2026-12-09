@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import type { AskAnswerV2, AskId } from '@ferretry/core-asks/contract/v2';
 import should from 'should';
 import type { AnswersFile } from '../../../contract/index.ts';
-import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
+import { AnswerFeed, type FeedOutcome, MAX_ANSWER_TRIES } from '../../../daemon/adapters/answer-feed.ts';
 
 /**
  * C1b: the board's answers-feed drain records an answer as handled ONLY when it was applied (or there was nothing left to
@@ -38,7 +38,7 @@ const feedOf = (pages: readonly { rows: readonly AskAnswerV2[]; next: string | n
   };
 };
 
-const logOf = (start: AnswersFile = { format: 1, cursor: null, answered: {} }) => {
+const logOf = (start: AnswersFile = { format: 1, cursor: null, answered: {}, retrying: null }) => {
   const box = { value: start, writes: 0, failNext: false };
   return {
     box,
@@ -128,6 +128,48 @@ describe('AnswerFeed drain (C1b)', () => {
     should(world.box.value.answered[CARD]).eql([ENTRY]);
   });
 
+  it('a transient refusal is counted in the file, retried within the bound, then given up on loudly and passed', async () => {
+    let calls = 0;
+    const world = build([{ rows: [answer(1), answer(2)], next: null }], async each => {
+      calls += 1;
+      return each.answerId.endsWith('1') ? { refused: 'the disk is full', retry: true } : 'applied';
+    });
+    for (let drain = 1; drain < MAX_ANSWER_TRIES; drain += 1) {
+      await world.drain().then(
+        () => should.fail(undefined, undefined, 'the drain should have thrown'),
+        (error: unknown) => should(String(error)).containEql('the disk is full'),
+      );
+      should(world.box.value.cursor).be.null();
+      should(world.box.value.retrying).eql({ answerId: answer(1).answerId, tries: drain });
+    }
+    should(world.warnings).eql([]);
+
+    // The last try is the bound: the answer is warned about loudly, the cursor moves past it and the next answer is applied.
+    should(await world.drain()).equal(2);
+    should(calls).equal(MAX_ANSWER_TRIES + 1);
+    should(world.warnings).have.length(1);
+    should(world.warnings[0]).containEql(`given up on after ${String(MAX_ANSWER_TRIES)} tries`);
+    should(world.box.value.cursor).be.a.String();
+    should(world.box.value.retrying).be.null();
+    should(world.box.value.answered).eql({ [CARD]: [ENTRY] });
+  });
+
+  it('a retry count belongs to its own answer: a different answer starts again from one', async () => {
+    const start: AnswersFile = {
+      format: 1,
+      cursor: null,
+      answered: {},
+      retrying: { answerId: 'an_another', tries: MAX_ANSWER_TRIES - 1 },
+    };
+    const world = build(
+      [{ rows: [answer(1)], next: null }],
+      async () => ({ refused: 'busy', retry: true }),
+      logOf(start),
+    );
+    await world.drain().catch(() => undefined);
+    should(world.box.value.retrying).eql({ answerId: answer(1).answerId, tries: 1 });
+  });
+
   it('any other refusal warns once, moves the cursor on and does not count the gate as answered', async () => {
     const world = build([{ rows: [answer(1), answer(2)], next: null }], async () => ({
       refused: 'only the owner answers',
@@ -154,7 +196,7 @@ describe('AnswerFeed drain (C1b)', () => {
   });
 
   it('a feed that repeats the very cursor it started from stops after one read', async () => {
-    const start: AnswersFile = { format: 1, cursor: 'c0', answered: {} };
+    const start: AnswersFile = { format: 1, cursor: 'c0', answered: {}, retrying: null };
     const world = build([{ rows: [], next: 'c0' }], async () => 'applied', logOf(start));
     should(await world.drain()).equal(0);
     should(world.asked).eql(['c0']);
@@ -221,7 +263,7 @@ describe('AnswerFeed drain (C1b)', () => {
   });
 
   it('answered() reads the recorded entries by task', async () => {
-    const log = logOf({ format: 1, cursor: 'c', answered: { [CARD]: [ENTRY] } });
+    const log = logOf({ format: 1, cursor: 'c', answered: { [CARD]: [ENTRY] }, retrying: null });
     const feed = new AnswerFeed(
       feedOf([]).asks,
       log.log,

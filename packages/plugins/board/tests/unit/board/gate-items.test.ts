@@ -3,7 +3,9 @@ import type { Task, TaskActionRequest, TaskId } from '../../../contract/index.ts
 import should from 'should';
 import {
   type BoardCaller,
+  BoardError,
   BoardService,
+  BoardUnavailableError,
   type TaskObligations,
   type GateAnswer,
   type GateAskDraft,
@@ -162,6 +164,8 @@ const fixture = (
     readonly toldFails?: boolean;
     readonly carryFails?: boolean;
     readonly actFails?: (request: TaskActionRequest) => boolean;
+    /** What a failing `act` throws (the board's own verdict, a lost race, or a failure of the store); a plain error when omitted. */
+    readonly actError?: Error;
     readonly yieldToLoop?: () => Promise<void>;
   } = {},
 ) => {
@@ -200,7 +204,7 @@ const fixture = (
     cards: async () =>
       (await Promise.all([...store.cards.keys()].map(read))).flatMap(each => (each === undefined ? [] : [each])),
     act: async (id, request, caller, expect) => {
-      if (options.actFails?.(request) === true) throw new Error('the board refused');
+      if (options.actFails?.(request) === true) throw options.actError ?? new Error('the board refused');
       await service.act(id, request, caller, expect);
     },
     closeNothingToTry: async (id, expect, reason) => await service.closeWhereNothingToTry(id, expect, reason),
@@ -790,9 +794,29 @@ describe('an answer the board or the ferret does not take', () => {
 
     const outcome = await w.answer(open?.entry ?? '', { choice: 'Done' });
 
-    should(outcome).match({ handled: true, refused: { code: 'not-moved' } });
+    should(outcome).match({ handled: true, refused: { code: 'not-moved', retry: true } });
     should(JSON.stringify(outcome)).containEql('the board refused');
     should(w.stored().laneId).equal('tested');
+  });
+
+  it('should refuse for good (no retry) when the board itself gives its verdict, and retry a lost race', async () => {
+    for (const [error, retry] of [
+      [new BoardError('invalid', 'already in that lane'), false],
+      [new BoardError('forbidden', 'not yours to move'), false],
+      [new BoardError('reason-required', 'say why'), false],
+      [new BoardError('not-found', 'no such task'), false],
+      [new BoardError('version-conflict', 'read it again'), true],
+      [new BoardUnavailableError('the store is damaged'), true],
+    ] as const) {
+      const w = fixture([external()], { actFails: request => request.action === 'move', actError: error });
+      await w.service.trigger('F1', 'release.running');
+      const [open] = await w.obligations.open('F1');
+
+      const outcome = await w.answer(open?.entry ?? '', { choice: 'Done' });
+
+      should(outcome).match({ handled: true, refused: { code: 'not-moved' } });
+      should('retry' in (outcome as { refused: object }).refused).equal(retry);
+    }
   });
 
   it('should warn that the ferret was not told of a Done, and still apply it', async () => {
@@ -866,7 +890,7 @@ describe('the files a Not good brings', () => {
 
     const outcome = await w.answer(open?.entry ?? '', { choice: 'Not good', text: 'clipped', attachments: att });
 
-    should(outcome).match({ handled: true, refused: { code: 'not-moved' } });
+    should(outcome).match({ handled: true, refused: { code: 'not-moved', retry: true } });
     should(JSON.stringify(outcome)).containEql('a file could not be carried');
     should(w.stored().laneId).equal('tested');
   });
