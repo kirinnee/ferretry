@@ -1,0 +1,6 @@
+# Descriptor-parity changes for packages/plugins/tidy. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/tidy/worktrees/:project	added	G3 U6: read-only project worktree verdicts with positive merged PR and local safety evidence; filesystem.configure matches the repository disk-mapping list; no checkout or registry writes
+route	POST /v1/tidy/worktrees/:project/remove	added	G3 U6: recheck exact reviewed paths and remove only clean pushed tracked merged heads through the existing identity-proving service; filesystem.configure, no discard or unpushed overrides
+route	POST /v1/tidy/worktrees/:project/clean-merged	added	G3 U6: bulk apply over only reviewed paths, fresh PR and local checks per row, removed/skipped results; filesystem.configure, existing removal path only
