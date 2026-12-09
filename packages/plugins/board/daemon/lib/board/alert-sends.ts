@@ -65,8 +65,8 @@ export class BoardAlerts {
 }
 
 export interface AlertSurfacePorts {
-  /** Every readable task, archived ones included, with every board's lanes. */
-  snapshot(): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }>;
+  /** A task with its ancestors and the rest of its neighbourhood, with their boards' lanes: never the whole board. */
+  around(id: TaskId): Promise<{ readonly cards: readonly Task[]; readonly laneSets: LaneSets }>;
   /** Writes a note on a task's history as the daemon. */
   note(task: TaskId, text: string): Promise<void>;
   machineId(): string | undefined;
@@ -98,7 +98,7 @@ export class AlertSurface {
   constructor(private readonly ports: AlertSurfacePorts) {}
 
   async surface(id: TaskId, message: string): Promise<void> {
-    const { cards: tasks, laneSets } = await this.ports.snapshot();
+    const { cards: tasks, laneSets } = await this.ports.around(id);
     const task = tasks.find(entry => entry.id === id);
     if (task === undefined || taskVisibility(task) === 'public') return;
     const ancestor = visibleAncestor(task, new BoardIndex(tasks, this.ports.machineId() ?? ''), laneSets);

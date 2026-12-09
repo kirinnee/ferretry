@@ -264,7 +264,9 @@ export interface BoardSweepPorts {
   readonly board: {
     sweepBoard(signal?: AbortSignal): Promise<SweepBoard>;
     /** Closes a helper whose ferret ended; `true` when it closed. */
-    closeEndedHelper(id: TaskId): Promise<boolean>;
+    closeEndedHelper(id: TaskId, cause?: string): Promise<boolean>;
+    /** Delivers the effects the board's writes left in its outbox (retries included); optional so a test board need not. */
+    drainEffects?(): Promise<unknown>;
     /**
      * Hands a task whose ferret ended to its live lead; `true` when it moved. `settle` holds the standing of the
      * sessions the return rests on and hands the task's write a fresh roster of them (see {@link FerretLivenessGuard}).
@@ -273,6 +275,7 @@ export interface BoardSweepPorts {
       id: TaskId,
       plan: { readonly lead: string; readonly from: string },
       settle: <T>(work: (fresh: FerretRoster) => Promise<T>) => Promise<T>,
+      cause?: string,
     ): Promise<boolean>;
   };
   readonly sessions: FerretLivenessSource;
@@ -322,6 +325,8 @@ export class BoardSweep {
     ]);
     signal?.throwIfAborted();
     const now = this.ports.clock.now();
+    // The outbox first: what the last tick (or a crash) left undelivered goes out before this tick plans anything.
+    await this.ports.board.drainEffects?.();
     const plan = planSweep(memory, board, roster, now);
     const nudged: TaskId[] = [];
     const unblocked: TaskId[] = [];
@@ -339,7 +344,7 @@ export class BoardSweep {
     }
     const closed: TaskId[] = [];
     for (const id of plan.closes) {
-      await this.ports.board.closeEndedHelper(id).then(
+      await this.ports.board.closeEndedHelper(id, `sweep:${now}`).then(
         done => {
           if (done) closed.push(id);
         },
@@ -351,7 +356,7 @@ export class BoardSweep {
       const line = lineageThrough(roster, from, lead);
       if (line === null) continue;
       await this.ports.board
-        .returnToLead(id, { lead, from }, async work => await this.ports.guard.settled(line, work))
+        .returnToLead(id, { lead, from }, async work => await this.ports.guard.settled(line, work), `sweep:${now}`)
         .then(
           done => {
             if (done) returned.push(id);

@@ -69,6 +69,8 @@ export const PROMPT_TEXT: string = PROMPT;
 export interface FreeOptions {
   /** The environment a command starts from; the process's own when absent. */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /** A live record of values to mask besides `env`'s (the provider key, a renewed key); never handed to a command. */
+  readonly maskEnv?: Readonly<Record<string, string | undefined>>;
   /** Names of variables that must not reach a command, besides the ones the provider plan names. */
   readonly secretVars?: readonly string[];
   /** The account commands run as, for the tool's description. */
@@ -365,6 +367,7 @@ export class FreeDriver implements ModeDriver {
   private mask(): Masker {
     this.masker ??= createMasker({
       shellEnv: this.options.env ?? process.env,
+      ...(this.options.maskEnv === undefined ? {} : { maskEnv: this.options.maskEnv }),
       secretEnvNames: this.removedVars(),
     });
     return this.masker;

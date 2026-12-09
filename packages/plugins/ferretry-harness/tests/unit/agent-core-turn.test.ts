@@ -342,6 +342,42 @@ describe('limits, cancel and failure', () => {
 const providerFailure = (kind: string, sentence: string): Error => Object.assign(new Error('raw'), { kind, sentence });
 
 describe('the mode seam', () => {
+  it('tells the mode the loop’s step limit, and sends the tool choice it asks for on that call only', async () => {
+    const seen: { step: number; maxSteps: number }[] = [];
+    const driver = {
+      ...plainDriver,
+      prepareCall: async ({
+        messages,
+        step,
+        maxSteps,
+      }: {
+        messages: readonly ModelMessage[];
+        step: number;
+        maxSteps: number;
+      }) => {
+        seen.push({ step, maxSteps });
+        return step === 2 ? { messages, toolChoice: 'none' as const } : { messages };
+      },
+    };
+    const model = fakeModel([callTool('read_file', {}), say('summary')]);
+    const w = open(
+      world({
+        model,
+        driver,
+        limits: { maxSteps: 2 },
+        tools: fakeTools([spec('read_file', 'read')], async () => ({ ok: true, text: 'x' })),
+      }),
+    );
+    const sid = await start(w);
+    await prompt(w, sid, 'x');
+    should(seen).eql([
+      { step: 1, maxSteps: 2 },
+      { step: 2, maxSteps: 2 },
+    ]);
+    should(model.requests[0]).not.have.property('toolChoice');
+    should(model.requests[1]?.toolChoice).equal('none');
+  });
+
   it('replaces its history with what prepareCall returns, journals it, and shows a compaction divider', async () => {
     const driver = {
       ...plainDriver,

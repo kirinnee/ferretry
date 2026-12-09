@@ -45,19 +45,17 @@ const world = async () => {
 };
 
 describe('BoardApi.laneSets', () => {
-  test('lists the lane set of every project that has a card, and nothing when there is no card', async () => {
+  test('lists the lane set of the board a card is on, without reading a card', async () => {
     // Arrange
     const { board, made } = await world();
-    expect(await board.laneSets()).toEqual([]);
 
     // Act
     const task = await made('owner');
     const sets = await board.laneSets();
 
     // Assert
-    expect(sets).toHaveLength(1);
-    expect(sets[0]?.projectId).toBe(task.projectId);
-    expect(sets[0]?.lanes.some(lane => lane.id === task.laneId)).toBe(true);
+    const own = sets.find(set => set.projectId === task.projectId);
+    expect(own?.lanes.some(lane => lane.id === task.laneId)).toBe(true);
   });
 });
 

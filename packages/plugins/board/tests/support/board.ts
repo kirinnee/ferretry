@@ -7,12 +7,14 @@ import {
   type Task,
   type TaskId,
   defaultLaneTargets,
+  factsFromHistory,
   LANE_TEMPLATES,
   type Lane,
   type LaneSet,
   type LaneTemplateName,
   type TaskKind,
   type TaskRef,
+  TASK_KIND_PREFIX,
   WorkflowSchema,
   taskIdPrefix,
 } from '../../contract/index.ts';
@@ -22,7 +24,16 @@ import {
   type BoardChangeSink,
   type BoardServiceDependencies,
   type BoardSnapshot,
+  type BoardScope,
+  BoardUnavailableError,
+  type BoardCreated,
+  type BoardEventsPage,
+  type BoardEffect,
+  type ClosedCountScope,
+  type LeasedBoardEffect,
+  BoardError,
   type BoardStore,
+  type WriteStamp,
   type BoardWrite,
   type DoneNotice,
   type DoneNotifier,
@@ -160,7 +171,7 @@ const ferret = ferretActor;
 export const boardTask = (overrides: Partial<Task> = {}): Task => {
   const id = overrides.id ?? 'F1';
   const laneId = overrides.laneId ?? 'todo';
-  return {
+  const built: Task = {
     format: 1,
     id,
     machineId: MACHINE,
@@ -191,7 +202,16 @@ export const boardTask = (overrides: Partial<Task> = {}): Task => {
     history: [{ seq: 1, at: NOW, actor: ferret('lead'), type: 'created', laneId }],
     ...overrides,
   };
+  // The card's facts are what its history gives, unless a test names them: the store keeps them with every event.
+  return { ...built, facts: overrides.facts ?? factsFromHistory(built.history) };
 };
+
+/** The task with this history and the facts that history gives (the store keeps them with every event it writes). */
+export const withHistory = (task: Task, history: Task['history']): Task => ({
+  ...task,
+  history,
+  facts: factsFromHistory(history),
+});
 
 /** A store in memory with the port's contract: per-id writes, quarantine refusals, a counter. */
 export class MemoryBoardStore implements BoardStore {
@@ -206,8 +226,58 @@ export class MemoryBoardStore implements BoardStore {
     for (const entry of tasks) this.cards.set(entry.id, entry);
   }
 
-  async read(): Promise<BoardSnapshot> {
-    return { cards: [...this.cards.values()], quarantined: this.quarantined };
+  async read(scope: BoardScope = 'all'): Promise<BoardSnapshot> {
+    const cards = [...this.cards.values()];
+    // The real store's open scope needs the lane's category, which the memory store does not know: every card the
+    // tests hold that is not dropped reads as open (a closed one is still resolved through `get`/`many`).
+    return {
+      cards: scope === 'open' ? cards.filter(task => task.dropped === null) : cards,
+      quarantined: this.quarantined,
+    };
+  }
+
+  async get(id: TaskId): Promise<Task | undefined> {
+    return this.cards.get(id);
+  }
+
+  async many(ids: readonly TaskId[]): Promise<readonly Task[]> {
+    return ids.flatMap(id => this.cards.get(id) ?? []);
+  }
+
+  /** The card, its ancestors, its live descendants, and what it depends on and what depends on it. */
+  async neighbourhood(id: TaskId): Promise<readonly Task[]> {
+    const card = this.cards.get(id);
+    if (card === undefined && this.quarantined.some(entry => entry.id === id))
+      throw new BoardError('not-found', `task &${id} is quarantined: its card is damaged and kept as evidence`);
+    if (card === undefined) return [];
+    const seen = new Map<TaskId, Task>([[id, card]]);
+    for (
+      let parent = card.parent === null ? undefined : this.cards.get(card.parent.id);
+      parent !== undefined && !seen.has(parent.id);
+    ) {
+      seen.set(parent.id, parent);
+      parent = parent.parent === null ? undefined : this.cards.get(parent.parent.id);
+    }
+    for (let queue = [card]; queue.length > 0; ) {
+      const next: Task[] = [];
+      for (const each of this.cards.values())
+        if (
+          each.dropped === null &&
+          each.parent !== null &&
+          queue.some(q => q.id === each.parent?.id) &&
+          !seen.has(each.id)
+        ) {
+          seen.set(each.id, each);
+          next.push(each);
+        }
+      queue = next;
+    }
+    for (const dependency of card.dependsOn) {
+      const found = this.cards.get(dependency.task.id);
+      if (found !== undefined) seen.set(found.id, found);
+    }
+    for (const each of this.cards.values()) if (each.dependsOn.some(d => d.task.id === id)) seen.set(each.id, each);
+    return [...seen.values()];
   }
 
   async allocateId(kind: TaskKind): Promise<TaskId> {
@@ -221,11 +291,112 @@ export class MemoryBoardStore implements BoardStore {
     return `${prefix}${next}`;
   }
 
-  async write<T>(id: TaskId, decide: (current: Task | undefined) => Promise<BoardWrite<T>>): Promise<T> {
+  /** The requests answered, by caller and id: a replay answers the first one's id and decides nothing (the real contract). */
+  private readonly requests = new Map<string, { readonly digest: string; readonly id: TaskId }>();
+
+  /** The effects written with changes and not yet completed (the real outbox, without leases' clock). */
+  readonly outbox: { readonly effect: BoardEffect; attempts: number; dueAt: number; dead: boolean }[] = [];
+
+  async childrenOf(ids: readonly TaskId[]): Promise<readonly Task[]> {
+    return [...this.cards.values()].filter(
+      task => task.dropped === null && task.parent !== null && ids.includes(task.parent.id),
+    );
+  }
+
+  async cardEvents(id: TaskId, page: { readonly before?: number; readonly limit: number }): Promise<BoardEventsPage> {
+    const found = (this.cards.get(id)?.history ?? [])
+      .filter(event => page.before === undefined || event.seq < page.before)
+      .reverse();
+    const shown = found.slice(0, page.limit);
+    return { events: shown, before: found.length > shown.length ? (shown.at(-1)?.seq ?? null) : null };
+  }
+
+  /** Closed here means a card in a lane called `closed` (the memory store knows no lane sets). */
+  async closedCount(scope: ClosedCountScope): Promise<number> {
+    return [...this.cards.values()].filter(
+      task =>
+        task.laneId === 'closed' &&
+        task.dropped === null &&
+        (scope.project === undefined || task.projectId === scope.project) &&
+        (scope.ferret === undefined || task.owner === scope.ferret || task.assignee === scope.ferret) &&
+        (scope.kind === undefined || task.id.startsWith(TASK_KIND_PREFIX[scope.kind])),
+    ).length;
+  }
+
+  async answered(stamp: WriteStamp): Promise<TaskId | undefined> {
+    const seen = this.requests.get(`${stamp.caller}/${stamp.requestId}`);
+    if (seen === undefined) return undefined;
+    if (seen.digest !== stamp.digest) throw new Error('request id reused for another request');
+    return seen.id;
+  }
+
+  async create<T>(
+    kind: TaskKind,
+    make: (id: TaskId) => Promise<BoardWrite<T>>,
+    stamp?: WriteStamp,
+  ): Promise<BoardCreated<T>> {
+    const seen = stamp === undefined ? undefined : await this.answered(stamp);
+    if (seen !== undefined) return { id: seen, replayed: true, result: undefined };
+    const id = await this.allocateId(kind);
+    if (this.cards.has(id)) throw new BoardUnavailableError(`the counter issued ${id}, which a task already holds`);
+    const decision = await make(id);
+    if (decision.task === null) throw new Error('a create stored nothing');
+    this.cards.set(id, decision.task);
+    this.writes.push(decision.task);
+    this.enqueue(decision.effects);
+    if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
+    return { id, replayed: false, result: decision.result };
+  }
+
+  private enqueue(effects: readonly BoardEffect[] | undefined): void {
+    for (const effect of effects ?? [])
+      if (!this.outbox.some(entry => entry.effect.effectId === effect.effectId))
+        this.outbox.push({ effect, attempts: 0, dueAt: 0, dead: false });
+  }
+
+  async claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]> {
+    const now = Date.now();
+    const due = this.outbox.filter(entry => !entry.dead && entry.dueAt <= now).slice(0, limit);
+    for (const entry of due) {
+      entry.attempts += 1;
+      entry.dueAt = now + leaseMs;
+    }
+    return due.map(entry => ({ ...entry.effect, token: entry.attempts }));
+  }
+
+  async completeEffect(effect: LeasedBoardEffect): Promise<void> {
+    const at = this.outbox.findIndex(
+      entry => entry.effect.effectId === effect.effectId && entry.attempts === effect.token,
+    );
+    if (at >= 0) this.outbox.splice(at, 1);
+  }
+
+  /** The tries an effect gets before a release kills it (the kernel's own cap, which a test can lower). */
+  maxAttempts = Number.POSITIVE_INFINITY;
+
+  async releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<{ readonly dead: boolean }> {
+    const entry = this.outbox.find(each => each.effect.effectId === effect.effectId && each.attempts === effect.token);
+    if (entry === undefined) return { dead: false };
+    entry.dueAt = retryAtMs;
+    entry.dead = entry.attempts >= this.maxAttempts;
+    return { dead: entry.dead };
+  }
+
+  async write<T>(
+    id: TaskId,
+    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+    stamp?: WriteStamp,
+  ): Promise<T> {
+    if (stamp !== undefined && (await this.answered(stamp)) !== undefined) {
+      stamp.onReplay?.();
+      return undefined as T;
+    }
     const decision = await decide(this.cards.get(id));
+    if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
     if (decision.task !== null) {
       this.cards.set(id, decision.task);
       this.writes.push(decision.task);
+      this.enqueue(decision.effects);
     }
     return decision.result;
   }

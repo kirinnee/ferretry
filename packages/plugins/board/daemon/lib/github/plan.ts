@@ -14,6 +14,7 @@ import {
   type BoardProjectId,
   type Task,
   categoryOf,
+  factsOf,
   formatTaskRef,
   type LaneCategory,
   type PrLink,
@@ -87,10 +88,7 @@ export const prKey = (repo: string, number: number): string => `${repoKey(repo)}
  * Whether someone, not the daemon, put the task on the Unfiled board on purpose: its last refile there was
  * theirs. Such a task stays where it was put, so the daemon never refiles it back and forth.
  */
-export const unfiledOnPurpose = (task: Task): boolean => {
-  const refiled = task.history.findLast(event => event.type === 'refiled' && event.toProject === UNFILED_PROJECT_ID);
-  return refiled !== undefined && refiled.actor.kind !== 'daemon';
-};
+export const unfiledOnPurpose = (task: Task): boolean => factsOf(task).unfiledOnPurpose;
 
 /** Whether a task is an Unfiled task the daemon may refile: still open, and not put there on purpose. */
 export const isRefilable = (task: Task, laneSets: LaneSets): boolean =>

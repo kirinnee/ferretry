@@ -36,6 +36,14 @@ export const MAX_APP_BYTES = 2 * 1024 * 1024;
 /** Spec limits on an app-initiated `tools/call` (MCP Apps `2026-01-26`): its deadline, and the most of one result kept. */
 export const APP_CALL_TIMEOUT_MS = 30_000;
 /**
+ * How long the daemon waits for the agent to answer one `_ferretry/app_call` (the whole request: the ferret's ask for the person, then the
+ * tool call). 120 s is the runner's own cap for an extension request, so this is as long as the runner allows: under `ask` a person needs
+ * time to read the card, and a deadline shorter than that told the app "failed" for a call the person then allowed and that ran anyway.
+ */
+export const APP_CALL_DEADLINE_MS = 120_000;
+/** The agent ends its own work this long BEFORE the daemon's deadline, so the answer (a refusal) is on the wire before the daemon gives up. */
+export const APP_CALL_MARGIN_MS = 5_000;
+/**
  * Half the ACP runner's 8 MiB line cap (`MAX_LINE_BYTES`), so a result and its framing (JSON-RPC envelope, JSON escaping of quotes and control
  * characters, which grow the bytes) still fit one line; the spec asks for no particular size.
  */

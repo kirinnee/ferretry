@@ -238,6 +238,8 @@ const deps = (over: { date?: string; reply?: () => Promise<{ text: string }>; sk
     },
     readInstructions: async () => [],
     now: () => 1_000,
+    shellEnv: {},
+    secretVars: [],
   };
   return { value, requests };
 };
@@ -269,6 +271,7 @@ describe('strictMode on the edges', () => {
       messages: [ask('s'), call('a'), result('a', 'x'), ask('more')],
       step: 2,
       contextTokens: 175_000,
+      maxSteps: 50,
       signal: signal(),
     });
     expect(prepared.compaction).toBeDefined();
@@ -285,6 +288,7 @@ describe('strictMode on the edges', () => {
       totals: TOTALS,
       messages: [ask('s'), call('a'), result('a', ofTokens(20_000))],
       step: 1,
+      maxSteps: 50,
       signal: signal(),
     });
     expect(await mode.compactNow(signal())).toBeUndefined();
@@ -298,6 +302,7 @@ describe('strictMode on the edges', () => {
       totals: TOTALS,
       messages: [ask('one')],
       step: 1,
+      maxSteps: 50,
       signal: signal(),
     });
     expect(first.messages).toHaveLength(1);
@@ -306,6 +311,7 @@ describe('strictMode on the edges', () => {
       totals: TOTALS,
       messages: [ask('two')],
       step: 1,
+      maxSteps: 50,
       signal: signal(),
     });
     expect(second.messages).toEqual([ask('two')]);

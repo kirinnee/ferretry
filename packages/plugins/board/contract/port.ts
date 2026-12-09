@@ -49,8 +49,9 @@ export interface BoardApi {
    */
   cardsPage(query: BoardQuery): Promise<TaskPage>;
   /**
-   * The lane set of every project that has a task, so a consumer can name a lane (`laneName`) from a task's
-   * `projectId` and `laneId`. A project with no lane set is not listed.
+   * The lane set of every board there is (each registered project's, and Unfiled's), so a consumer can name a lane
+   * (`laneName`) from a task's `projectId` and `laneId`. No task is read to answer. A project with no lane set is not
+   * listed.
    */
   laneSets(): Promise<readonly LaneSet[]>;
   /**

@@ -20,6 +20,11 @@ export type StrictToolContext = ToolContext & {
   readonly skillsDir?: string;
   /** The environment a bash call gets. Default: the process environment minus credential-looking names. */
   readonly shellEnv?: Readonly<Record<string, string | undefined>>;
+  /**
+   * A LIVE record whose values are masked too (read on every use): the launch's whole environment, the provider key included, and the key a
+   * renewal brought later. Never handed to bash. Absent, only `shellEnv` and the process environment are read.
+   */
+  readonly maskEnv?: Readonly<Record<string, string | undefined>>;
   /** Exact variable names never handed to bash (the provider key variable, …). */
   readonly secretEnvNames?: readonly string[];
   /** Path to `rg`; default: looked up on PATH; `false` forces the JavaScript fallback (tests). */

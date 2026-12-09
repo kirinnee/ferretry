@@ -109,30 +109,39 @@ function world() {
   };
 }
 
-test('r3 marylouise A / calvin 1: every archived successor renews to one answerable successor after restart', async () => {
-  const w = world();
-  await w.call();
-  const seen: string[] = [];
-  for (let generation = 0; generation < 3; generation++) {
-    const [current] = await w.open();
-    expect(current).toBeDefined();
-    seen.push(current!.id);
-    const ref = { ferret: 's1', id: current!.id };
-    await w.asks.close(ref, 'expired');
-    await w.archive();
-    expect(await w.asks.get(ref)).toBeUndefined();
+// Three generations of `archive()`: 100 raises and 100 closes each, in series, every one rewriting the whole in-memory ledger.
+// That is ~600 serial agenda writes of pure CPU (~1.5 s on a quiet machine, against ~0.3 s for the one-archive tests in this
+// file), so a CI runner several times slower than this one passes 5 s. The 100 per archive is the size that pushes an ask
+// out of the live set, which is what the test is about, so the work cannot shrink: the bound is what moves.
+const THREE_ARCHIVES_TIMEOUT_MS = 30_000;
+test(
+  'r3 marylouise A / calvin 1: every archived successor renews to one answerable successor after restart',
+  async () => {
+    const w = world();
+    await w.call();
+    const seen: string[] = [];
+    for (let generation = 0; generation < 3; generation++) {
+      const [current] = await w.open();
+      expect(current).toBeDefined();
+      seen.push(current!.id);
+      const ref = { ferret: 's1', id: current!.id };
+      await w.asks.close(ref, 'expired');
+      await w.archive();
+      expect(await w.asks.get(ref)).toBeUndefined();
+      await Promise.all([w.call(w.api()), w.call(w.api()), w.call(w.api())]);
+      const opened = await w.open();
+      expect(opened).toHaveLength(1);
+      expect(seen).not.toContain(opened[0]!.id);
+      expect(w.submissions()).toBe(0);
+    }
+    const [last] = await w.open();
+    await w.answer({ ferret: 's1', id: last!.id }, 'approve');
     await Promise.all([w.call(w.api()), w.call(w.api()), w.call(w.api())]);
-    const opened = await w.open();
-    expect(opened).toHaveLength(1);
-    expect(seen).not.toContain(opened[0]!.id);
-    expect(w.submissions()).toBe(0);
-  }
-  const [last] = await w.open();
-  await w.answer({ ferret: 's1', id: last!.id }, 'approve');
-  await Promise.all([w.call(w.api()), w.call(w.api()), w.call(w.api())]);
-  expect(w.submissions()).toBe(1);
-  expect(w.lines()).toHaveLength(1);
-});
+    expect(w.submissions()).toBe(1);
+    expect(w.lines()).toHaveLength(1);
+  },
+  THREE_ARCHIVES_TIMEOUT_MS,
+);
 
 test.each(['approve', 'reject'] as const)(
   'r3 marylouise B: %s belongs only to its ferret, including durable receipts',

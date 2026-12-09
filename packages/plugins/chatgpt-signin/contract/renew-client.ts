@@ -6,7 +6,7 @@ import { type RenewAnswer, RenewAnswerSchema, renewPath } from './wire.ts';
  * ferret's own id and a `post` that carries the ferret's session credential; the provider adapter calls `renewKey()` on a
  * 401 or shortly before `expiresAt` and uses the answer for the next request ONLY (never stored, never logged).
  *
- * Wiring it into the agent (`createProvider(plan, env, { renewKey })`) is a one-line follow-up after A, B and L merge.
+ * `fy acp`'s slim root composes it (`packages/cli/src/lib/entry/acp-renewal.ts`) and the agent hands it to `createProvider` as `renewKey`.
  */
 export interface RenewTransport {
   /** POSTs JSON to the daemon as the ferret (its own credential). `status` 0 means "could not reach the daemon". */

@@ -229,7 +229,7 @@ describe('POST an app’s call', () => {
         ferret: 'f1',
         method: '_ferretry/app_call',
         params: { sha256: HASH, server: 'charts', method: 'tools/call', params: toolCall.params },
-        deadlineMs: 30_000,
+        deadlineMs: 120_000,
       },
     ]);
     expect(answer.body).not.toContain('hunter2');
