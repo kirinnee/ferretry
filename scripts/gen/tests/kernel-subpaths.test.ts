@@ -238,3 +238,21 @@ describe('context-imports: Create’s real paid-approval regressions', () => {
     ).toBeDefined();
   });
 });
+
+describe('context-imports: the kernel worker-db subpath', () => {
+  test('a daemon half and a test may import @ferretry/kernel/worker-db; an app half, a contract and a CLI may not', () => {
+    const specifier = '@ferretry/kernel/worker-db';
+    expect(edge('connections', 'daemon/lib/store.ts', specifier).toArea).toBe('kernel-worker');
+    expect(refusal(edge('connections', 'daemon/lib/store.ts', specifier))).toBeUndefined();
+    expect(refusal(edge('connections', 'tests/unit/store.test.ts', specifier))).toBeUndefined();
+    for (const from of ['app/index.ts', 'contract/index.ts', 'cli/index.ts'])
+      expect(refusal(edge('connections', from, specifier))).toBeDefined();
+  });
+
+  test('the folder is the worker-db area, so its own files may import the kernel contract and host by path', () => {
+    const kernel = ws.byId('kernel');
+    if (kernel === undefined) throw new Error('no kernel package');
+    expect(areaOf(kernel, join(kernel.dir, 'worker-db/client.ts'))).toBe('kernel-worker');
+    expect(areaOf(kernel, join(kernel.dir, 'worker.ts'))).toBe('kernel-worker');
+  });
+});

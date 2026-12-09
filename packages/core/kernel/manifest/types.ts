@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import type { Op } from '../contract/act.ts';
 import type { ConfigDef, EventDef, HookDef, PortToken, StateFileDef } from '../contract/define.ts';
 import type { ItemKind, PluginApi } from '../contract/ids.ts';
+import type { ManifestKernelFields } from '../contract/kernel.ts';
 import type { PublicDoorPermission, RootName, RouteKey } from '../contract/ports.ts';
 import type { MemberRouteDescriptor, RouteDescriptor, ScopedRoute } from '../contract/route.ts';
 import type { SocketDescriptor } from '../contract/socket.ts';
@@ -503,7 +504,7 @@ export interface PrivacyDecl {
 // the manifest ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The one declaration (§3.3). Plain data; every field of the "Every field" table. */
-export interface Manifest {
+export interface Manifest extends ManifestKernelFields {
   // identity
   readonly id: string;
   readonly title: string;

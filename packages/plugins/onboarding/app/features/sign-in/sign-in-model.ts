@@ -43,6 +43,10 @@ export interface SignInRow {
   readonly key: string;
   readonly label: string;
   readonly state: RowState;
+  /** The login the row stands for (the one that works, else the first one switched on): what a Personal / Work mark is written to. Absent: no login yet. */
+  readonly loginId?: string;
+  /** Who it is, for the mark's name: its email or its own label. */
+  readonly who?: string;
 }
 
 /** A login that is switched on: a switched-off one refuses every start, so it never counts. */
@@ -86,7 +90,15 @@ export function rowOf(tool: Pick<HarnessView, 'key' | 'label' | 'signIn'>, list:
     if (fixed !== undefined && !fixed.signIn.available) return { kind: 'fixed', words: fixed.signIn.reason };
     return { kind: 'needs-sign-in', words: `No ${tool.label} sign-in on this machine yet` };
   })();
-  return { key: tool.key, label: tool.label, state };
+  const login = ready ?? live[0];
+  const who = login?.email ?? login?.label;
+  return {
+    key: tool.key,
+    label: tool.label,
+    state,
+    ...(login === undefined ? {} : { loginId: login.id }),
+    ...(who === undefined ? {} : { who }),
+  };
 }
 
 /** The keys the picker left ticked (`agentsOn` in the run's memory), or, when the memory is gone (a reload), every installed tool. */

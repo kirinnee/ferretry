@@ -90,10 +90,27 @@ export interface RouteResponseFlags {
   readonly keep?: true;
 }
 
+/** See {@link RouteDescriptor.idempotent}. */
+export interface IdempotentRoute {
+  /** How long a receipt is kept, in hours; default 24. */
+  readonly windowHours?: number;
+  /** The read route (`'GET /v1/…'`) a client calls after `409 outcome_unknown`. */
+  readonly reconcile: string;
+}
+
 /** What a manifest declares for one route: the full descriptor, no handler. */
 export interface RouteDescriptor extends ScopedRoute, RouteResponseFlags {
   /** Served only on a public listener, never on the API listener or inside a sealed session. */
   readonly door?: 'public';
+  /**
+   * A non-GET route's repeat rule (CORE-6b), optional until CORE-8 fails a non-GET route with neither this nor
+   * `naturallyIdempotent` (a route names one, never both). The kernel keeps a receipt for the (caller, route, request
+   * id) key for `windowHours` (default 24; agenda answers 168), and a client that gets `409 outcome_unknown` calls
+   * `reconcile` (a READ route's key, `'GET /v1/…'`) instead of sending a new id.
+   */
+  readonly idempotent?: IdempotentRoute;
+  /** The route repeats harmlessly, and this says why. See {@link RouteDescriptor.idempotent}. */
+  readonly naturallyIdempotent?: string;
 }
 
 /**
