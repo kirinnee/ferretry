@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { PALETTES, STYLES } from '@ferretry/app';
+import { SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import {
   actionsAttached,
   blockCentred,
@@ -489,6 +490,157 @@ describe('Antigravity row: every palette on one style', () => {
         try {
           for (const palette of PALETTES) {
             const row = await measureAgy(tab, 'pressed', width, 'studio', palette.id, mode, false);
+            rows.push(row);
+            if (row.fails.length > 0) failed.push(`${palette.id}: ${row.fails.join('; ')}`);
+          }
+        } finally {
+          await context.close();
+        }
+        expect(failed.join('\n'), 'palettes that failed a hard check').toBe('');
+      });
+});
+
+// ── The built-in Ferretry row: keys only, and the subscription sentence (PR K3) ──────────────────────────────────────────────────────
+
+const BUILTIN_SCENES = ['alone', 'key', 'beside'] as const;
+type BuiltinScene = (typeof BUILTIN_SCENES)[number];
+
+const loadBuiltin = async (
+  tab: Page,
+  scene: BuiltinScene,
+  style: string,
+  palette: string,
+  mode: 'light' | 'dark',
+): Promise<void> => {
+  await tab.goto(
+    `${server?.url.origin ?? ''}/?state=${scene === 'beside' ? 'builtin-claude' : 'builtin'}&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
+  );
+  await tab.waitForSelector('[data-choice="ferretry"]');
+  if (scene === 'key') {
+    await tab.locator('[data-sign-in-detail="ferretry"] [data-sign-in-way="key"]').click();
+    await tab.waitForSelector('[data-sign-in-builtin-keys]');
+  }
+  await tab.waitForTimeout(300);
+};
+
+/** One built-in-row look through every hard and soft check. */
+const measureBuiltin = async (
+  tab: Page,
+  scene: BuiltinScene,
+  width: number,
+  style: string,
+  palette: string,
+  mode: 'light' | 'dark',
+  loud: boolean,
+): Promise<Row> => {
+  await loadBuiltin(tab, scene, style, palette, mode);
+  const fails: string[] = [];
+  const warns: string[] = [];
+  const centre = await blockCentred(tab);
+  const attached = await actionsAttached(tab);
+  if (!centre.overflows) {
+    if (centre.share < 0.3 || centre.share > 0.6) fails.push(`centred ${centre.share.toFixed(3)}`);
+    if (Math.abs(centre.offset) > 2) fails.push(`offset ${centre.offset.toFixed(1)}`);
+    if (Math.abs(attached.gap - 32) > 2) fails.push(`actions gap ${attached.gap.toFixed(1)}`);
+  } else if (!attached.inViewport) fails.push('the actions are not in view on a long page');
+  const overflow = await tab.evaluate(() =>
+    Math.max(
+      document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      document.body.scrollWidth - document.body.clientWidth,
+    ),
+  );
+  if (overflow > 0) fails.push(`sideways overflow ${overflow}px`);
+  const primaries = await onePrimary(tab);
+  if (primaries.count !== 1) fails.push(`${primaries.count} primaries, not 1 (${primaries.labels.join(', ')})`);
+
+  const page = await tab.evaluate(() => {
+    const sentence = document.querySelector<HTMLElement>('[data-sign-in-refusal]');
+    const box = sentence?.getBoundingClientRect();
+    return {
+      rows: [...document.querySelectorAll<HTMLElement>('[data-choice]')].map(row => ({
+        id: row.getAttribute('data-choice') ?? '',
+        height: Math.round(row.getBoundingClientRect().height),
+        pills: [...row.querySelectorAll('.fy-cl__pill')].map(pill => pill.textContent ?? ''),
+        text: row.textContent ?? '',
+      })),
+      ways: [...document.querySelectorAll('[data-sign-in-detail="ferretry"] [data-sign-in-way]')].map(way =>
+        way.getAttribute('data-sign-in-way'),
+      ),
+      sentence: sentence?.textContent ?? null,
+      sentenceInside: box === undefined || (box.left >= 0 && box.right <= document.documentElement.clientWidth),
+      keysHint: document.querySelector('[data-sign-in-builtin-keys]') !== null,
+      subscriptionButtons: document.querySelectorAll('[data-sign-in-way="sign-in"]').length,
+    };
+  });
+  const expectedRows = scene === 'beside' ? 2 : 1;
+  if (page.rows.length !== expectedRows) fails.push(`${page.rows.length} rows, not ${expectedRows}`);
+  const builtin = page.rows.find(row => row.id === 'ferretry');
+  if (builtin === undefined) fails.push('no built-in Ferretry row');
+  else {
+    if (!builtin.text.includes('Ferretry (built in)')) fails.push('the row is not named Ferretry (built in)');
+    if (builtin.pills.length !== 1) fails.push(`${builtin.pills.length} pills`);
+    if (builtin.height < 44) fails.push(`the row is ${builtin.height}px tall`);
+  }
+  if (page.subscriptionButtons > 0) fails.push('a subscription Sign in button is offered');
+  if (scene === 'key' ? page.ways.join(',') !== '' : page.ways.join(',') !== 'key')
+    fails.push(`the built-in row offers ${page.ways.join(',') || 'nothing'}`);
+  if (page.sentence !== SUBSCRIPTION_REFUSAL) fails.push(`the sentence is ${page.sentence ?? 'missing'}`);
+  if (!page.sentenceInside) fails.push('the sentence runs off the screen');
+  if (page.keysHint !== (scene === 'key')) fails.push(`the keys hint is ${page.keysHint ? 'shown' : 'missing'}`);
+
+  const text = await textContrast(tab, { within: '[data-step-page]', floor: 4.5 });
+  if (text.checked < 3) fails.push(`contrast measured only ${text.checked} text runs`);
+  for (const line of text.failures) (loud ? warns : fails).push(`contrast ${line}`);
+  const walk = await walkFocusRings(tab);
+  for (const stop of walk.stops) if (!stop.painted) fails.push(`no focus ring on ${stop.label}`);
+  for (const line of walk.violations)
+    if (!(centre.overflows && line.endsWith('on its bottom'))) fails.push(`focus ring clipped: ${line}`);
+  if (walk.stops.length < 1) fails.push(`the keyboard reached ${walk.stops.length} controls`);
+  return { style, palette, mode, width, scene: `builtin-${scene}`, fails, warns };
+};
+
+describe('Built-in row: the Sign in page, in every style, light and dark, at four widths', () => {
+  for (const width of WIDTHS)
+    for (const mode of ['light', 'dark'] as const)
+      for (const scene of BUILTIN_SCENES)
+        it(`${width}-${mode}: ${scene} in ${STYLES.length} styles`, async () => {
+          const { context, tab } = await session(width, mode);
+          const failed: string[] = [];
+          try {
+            for (const entry of STYLES) {
+              const row = await measureBuiltin(
+                tab,
+                scene,
+                width,
+                entry.id,
+                entry.defaultPalette,
+                mode,
+                entry.loud === true,
+              );
+              rows.push(row);
+              if (row.fails.length > 0) failed.push(`${entry.id}: ${row.fails.join('; ')}`);
+              if (
+                shotsDir !== '' &&
+                ((width === 390 && mode === 'dark') || (width === 1_440 && mode === 'light') || entry.id === 'studio')
+              )
+                await tab.screenshot({ path: join(shotsDir, `builtin-${scene}-${entry.id}-${width}-${mode}.png`) });
+            }
+          } finally {
+            await context.close();
+          }
+          expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
+        });
+});
+
+describe('Built-in row: every palette on one style', () => {
+  for (const width of [390, 1_440] as const)
+    for (const mode of ['light', 'dark'] as const)
+      it(`${width}-${mode}: the row in ${PALETTES.length} palettes of studio`, async () => {
+        const { context, tab } = await session(width, mode);
+        const failed: string[] = [];
+        try {
+          for (const palette of PALETTES) {
+            const row = await measureBuiltin(tab, 'alone', width, 'studio', palette.id, mode, false);
             rows.push(row);
             if (row.fails.length > 0) failed.push(`${palette.id}: ${row.fails.join('; ')}`);
           }
