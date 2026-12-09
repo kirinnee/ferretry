@@ -40,6 +40,7 @@ import {
 import type { RefusalNote } from './refusal-log.ts';
 import { orderRoutesBySpecificity, Router } from './router.ts';
 import { PublicRouter } from './public-router.ts';
+import type { SliceLog } from './pacer.ts';
 import { timedRoute, type WorkFeed } from './work-feed.ts';
 
 /** How one plugin is serving right now. Read on every call, so a failure or damage after mount is honoured. */
@@ -92,6 +93,8 @@ export interface DispatchBindings {
   readonly failed?: (note: FailureNote) => void;
   /** Hears each served route, by template, with its wall time ({@link WorkFeed}); absent: nothing is measured. */
   readonly work?: WorkFeed;
+  /** Times each handler's synchronous prologue, so a slice over 100 ms is logged with its route; absent: untimed. */
+  readonly slices?: SliceLog;
 }
 
 /**
@@ -194,6 +197,11 @@ export function notServing(owner: Owner): PlainApiResponse | undefined {
     case 'damaged':
       return storeDamagedResponse(owner.title, serving.files);
   }
+}
+
+/** The handler's synchronous part, timed under its route when the host keeps a slice log. */
+function prologue<T>(bindings: DispatchBindings, route: RouteDescriptor | MemberRouteDescriptor, call: () => T): T {
+  return bindings.slices === undefined ? call() : bindings.slices.route(`${route.method} ${route.path}`, call);
 }
 
 /**
@@ -396,7 +404,7 @@ export class Dispatcher {
         found.route,
         () => {
           executed = true;
-          return handle(call);
+          return prologue(this.bindings, found.route, () => handle(call));
         },
         found.route.owner,
         // Decided once, after the handler (and any 304 it chose), before the final check publishes it: only an
@@ -494,7 +502,7 @@ export class Dispatcher {
         found.route,
         () => {
           executed = true;
-          return handle(call);
+          return prologue(this.bindings, found.route, () => handle(call));
         },
         found.route.owner,
       ),
