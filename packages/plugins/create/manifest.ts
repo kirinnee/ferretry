@@ -1,4 +1,4 @@
-import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { AskAnsweredV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { cap } from '@ferretry/core-gate/contract';
 import { definePlugin, tool } from '@ferretry/kernel/manifest';
@@ -138,7 +138,7 @@ export default definePlugin({
   data: {
     state: [SPEND_DECISIONS, SPEND_LEDGER, VIDEO_JOBS, AVATAR_JOBS],
     config: [CreateConfigDef],
-    subscribes: [FerretsChanged],
+    subscribes: [FerretsChanged, AskAnsweredV2],
   },
 
   // What was spent is the owner's to read, never a ferret's to edit.

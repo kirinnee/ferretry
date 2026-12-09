@@ -198,10 +198,13 @@ describe('TidyService.plan', () => {
         { kind: 'task', title: 'other', why: 'w', from: OTHER, raisedBy: 'agent' },
         { requestId: 'c2', by: OTHER },
       );
-    expect(await service.close(ME, 'A99999' as never, undefined)).toMatchObject({ ok: false, reason: 'not-closeable' });
-    expect(await service.close(ME, theirs, undefined)).toMatchObject({ ok: false, reason: 'not-closeable' });
-    expect(await service.close(ME, mine, 'done')).toEqual({ ok: true });
-    expect(await service.close(ME, mine, undefined)).toMatchObject({ ok: false, reason: 'not-closeable' });
+    expect(await service.close(ME, 'A99999' as never, undefined, ME)).toMatchObject({
+      ok: false,
+      reason: 'not-closeable',
+    });
+    expect(await service.close(ME, theirs, undefined, ME)).toMatchObject({ ok: false, reason: 'not-closeable' });
+    expect(await service.close(ME, mine, 'done', ME)).toEqual({ ok: true });
+    expect(await service.close(ME, mine, undefined, ME)).toMatchObject({ ok: false, reason: 'not-closeable' });
     const broken = new TidyService({
       ferrets: new FakeFerrets(),
       asks: {
@@ -214,7 +217,7 @@ describe('TidyService.plan', () => {
       },
       board: () => undefined,
     });
-    expect(await broken.close(ME, mine, undefined)).toEqual({
+    expect(await broken.close(ME, mine, undefined, ME)).toEqual({
       ok: false,
       reason: 'unavailable',
       message: 'asks are damaged',

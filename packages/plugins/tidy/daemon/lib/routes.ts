@@ -66,6 +66,7 @@ export interface TidyPlanner {
     ferret: NonNullable<ReturnType<typeof ferretOf>>,
     id: AskId,
     note: string | undefined,
+    by: string,
   ): Promise<TidyCloseResult>;
 }
 
@@ -119,6 +120,14 @@ async function planRequest(request: ApiRequest): Promise<TidyPlanRequest> {
  * device) has no work of its own, so it must name the ferret to tidy (v4's `--session`) and is refused with how to when it
  * does not.
  */
+/** Who closes: the calling ferret from its credential, else the caller's own owner actor (`host`, or `device:<id>`). `body.ferret` only scopes WHICH ferret's asks may be closed, never who closes. */
+const closerOf = (call: CallContext, ferret: string): string =>
+  ferretOf(call) !== undefined
+    ? ferret
+    : call.credential?.tokenClass === 'device'
+      ? `device:${String(call.credential.principal.holder)}`
+      : 'host';
+
 export function tidyRoutes(collector: ScratchCollector, planner: TidyPlanner) {
   /** The ferret a tidy call is for: the caller's own, or (owner only) the one it names; the same rule for plan and close. */
   const targetOf = async (call: CallContext, requested: TidyPlanRequest) => {
@@ -150,7 +159,7 @@ export function tidyRoutes(collector: ScratchCollector, planner: TidyPlanner) {
     'POST /v1/tidy/close': async (call: CallContext) => {
       const body = await closeRequest(call.request);
       const ferret = await targetOf(call, { ...(body.ferret === undefined ? {} : { ferret: body.ferret }) });
-      const result = await planner.close(ferret, body.id, body.note);
+      const result = await planner.close(ferret, body.id, body.note, closerOf(call, ferret));
       if (!result.ok)
         throw new ApiError(
           result.reason === 'not-closeable' ? 409 : 503,

@@ -119,3 +119,45 @@ test('an owner dismissing the cancel task while Create retires it (race) still c
   await w.agenda.close(cancel!.id, { reason: 'dismissed' }, { requestId: 'd1', by: 'host' });
   expect(await approvalFor(view, details, ledger)).toEqual({ kind: 'declined' });
 });
+
+test('a lead ferret’s approve of its sub-ferret’s paid call never approves it', async () => {
+  const w = world();
+  w.store.leads.set('f1', 'lead');
+  await approvalFor(w.asks, details, w.ledger());
+  const [row] = (await w.asks.find({ state: ['open'] })).rows;
+  await w.store.view('lead').answer(row!.id, { effect: 'approve' }, { requestId: 'l1', by: 'lead' });
+  const after = await approvalFor(w.asks, details, w.ledger());
+  expect(after.kind).not.toBe('approved');
+});
+
+test('durable answers cursor: after a restart only newer answers are read, and each applies once', async () => {
+  const w = world();
+  await approvalFor(w.asks, details, w.ledger());
+  const [row] = (await w.asks.find({ state: ['open'] })).rows;
+  await w.agenda.answer(row!.id, { effect: 'approve' }, { requestId: 'o1', by: 'host' });
+  expect(await approvalFor(w.asks, details, w.ledger())).toEqual({ kind: 'approved' });
+  const cursor = (await w.records()).find(record => record.decision === 'cursor')?.cursor;
+  expect(cursor).toBeDefined();
+  const seen: Array<string | undefined> = [];
+  const spy = new Proxy(w.asks, {
+    get: (target, key) =>
+      key === 'answers'
+        ? (scope: object, after?: string) => (seen.push(after), target.answers(scope, after))
+        : Reflect.get(target, key),
+  });
+  await approvalFor(spy, details, w.ledger());
+  expect(seen).toEqual([cursor]);
+  expect((await w.records()).filter(record => record.decision === 'approved')).toHaveLength(1);
+});
+
+test('a dismissal in the answers feed is not a spend answer: it neither approves nor declines', async () => {
+  const w = world();
+  await approvalFor(w.asks, details, w.ledger());
+  const [row] = (await w.asks.find({ state: ['open'] })).rows;
+  await w.agenda.answer(row!.id, { effect: 'dismiss' }, { requestId: 'o9', by: 'host' });
+  const after = await approvalFor(w.asks, details, w.ledger());
+  expect(after.kind).not.toBe('approved');
+  expect((await w.records()).filter(record => record.decision === 'declined' && record.answerId !== undefined)).toEqual(
+    [],
+  );
+});

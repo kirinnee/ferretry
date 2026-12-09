@@ -10,7 +10,7 @@ export const SpendDecisionSchema = z
     entry: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$/u),
     attempt: z.number().int().nonnegative(),
     /** `released`: the ferret ended, which lifts every rejection held against it (it names no ask). */
-    decision: z.enum(['pending', 'approved', 'declined', 'closed', 'released']),
+    decision: z.enum(['pending', 'approved', 'declined', 'closed', 'released', 'cursor']),
     /** Owner answer time, including recovery cancellations read from the resolved board item. */
     answeredAt: z.iso.datetime().optional(),
     /** Durable owner order, or a conservative machine-order barrier when cancellation metadata is absent. */
@@ -25,13 +25,22 @@ export const SpendDecisionSchema = z
     recovery: z.strictObject({ ask: AskIdSchema.optional() }).optional(),
     /** The owner answer this record learned: each answer is applied once, by this id. */
     answerId: AnswerIdSchema.optional(),
+    /** `cursor`: the answers feed is read up to here (an answer cursor); it names no ask and no ferret's request. */
+    cursor: z.string().min(1).optional(),
     why: z
       .enum(['withdrawn', 'superseded', 'source-gone', 'expired', 'dismissed', 'answered', 'gone', 'unknown'])
       .optional(),
   })
-  .refine(record => record.ask !== undefined || record.decision === 'released' || record.decision === 'pending', {
-    message: 'a final decision names its landed ask; a pending obligation can precede raise',
-  });
+  .refine(
+    record =>
+      record.ask !== undefined ||
+      record.decision === 'released' ||
+      record.decision === 'cursor' ||
+      record.decision === 'pending',
+    {
+      message: 'a final decision names its landed ask; a pending obligation can precede raise',
+    },
+  );
 export type SpendDecision = z.infer<typeof SpendDecisionSchema>;
 
 export const SPEND_DECISIONS = defineState({

@@ -4,7 +4,15 @@
  * Reject by the owner); Create raises it as the `create-spend` source and reads the owner's answer back. Nothing here
  * can spend: it says go, ask or refuse, and the caller does the one thing it says.
  */
-import type { AskAnswerV2, AskId, CloseReason, AsksApiV2, RaiseInput } from '@ferretry/core-asks/contract/v2';
+import {
+  type AskAnswerV2,
+  type AskId,
+  answerCursor,
+  type CloseReason,
+  type AsksApiV2,
+  isOwner,
+  type RaiseInput,
+} from '@ferretry/core-asks/contract/v2';
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
   CREATE_SPEND_SOURCE,
@@ -30,6 +38,9 @@ import {
 const MICRO = 1_000_000;
 
 const decisionKey = (ferret: string, entry: string): string => JSON.stringify([ferret, entry]);
+const CURSOR_FERRET = '-';
+const CURSOR_ENTRY = 'answers-cursor';
+const CURSOR_KEY = decisionKey(CURSOR_FERRET, CURSOR_ENTRY);
 
 /** `YYYY-MM-DD` of an instant in an IANA zone. */
 export function dayOf(instant: Date, timeZone: string): string {
@@ -75,6 +86,11 @@ export class SpendLedger {
     const { records, unreadable } = await this.state.records(SPEND_DECISIONS);
     if (unreadable > 0) throw new Error('the creative approval history cannot be read, so nothing may be spent');
     return new Map(records.map(record => [decisionKey(record.ferret, record.entry), record]));
+  }
+
+  /** Where the answers feed was last read to, durably: only newer pages are read. */
+  async answersCursor(): Promise<string | undefined> {
+    return (await this.decisions()).get(CURSOR_KEY)?.cursor;
   }
 
   async remember(decision: SpendDecision): Promise<void> {
@@ -172,16 +188,83 @@ export interface AskDetails {
 
 const PROMPT_SHOWN = 400;
 
-/** Every answer of this plugin's asks, oldest first, across pages. */
-async function allAnswers(asks: SpendAsks): Promise<AskAnswerV2[]> {
+/** Every answer of this plugin's asks after the stored cursor, oldest first, across pages. */
+async function allAnswers(asks: SpendAsks, from: string | undefined): Promise<AskAnswerV2[]> {
   const out: AskAnswerV2[] = [];
-  let after: string | undefined;
+  let after: string | undefined = from;
   do {
     const page = await asks.answers({}, after);
     out.push(...page.rows);
     after = page.next ?? undefined;
   } while (after !== undefined);
   return out;
+}
+
+/** The feed lists every owner act (dismiss, done, choose...): only an approve or a reject is a say on spending. */
+const MEANS_SOMETHING: ReadonlySet<string> = new Set(['approve', 'reject']);
+
+/** Whether an answer will never be applied again: applied, not ours, a non-owner approval, or its request is final. */
+function settled(answer: AskAnswerV2, decisions: ReadonlyMap<string, SpendDecision>): boolean {
+  const entry = entryOf(answer.raiseKey);
+  if (entry === undefined) return true;
+  if (!MEANS_SOMETHING.has(answer.answer.effect)) return true;
+  if (answer.answer.effect === 'approve' && !isOwner(answer.by)) return true;
+  const records = [...decisions.values()];
+  if (records.some(record => record.answerId === answer.answerId)) return true;
+  const base = entry.replace(/-r\d+$/u, '');
+  return records.some(
+    record => record.entry === base && (record.decision === 'declined' || record.decision === 'closed'),
+  );
+}
+
+/** Moves the durable cursor over the leading answers that are settled; one that is not yet applied is read again. */
+async function advanceCursor(
+  all: readonly AskAnswerV2[],
+  decisions: ReadonlyMap<string, SpendDecision>,
+  remember: (record: SpendDecision) => Promise<void>,
+): Promise<void> {
+  let last: AskAnswerV2 | undefined;
+  for (const answer of all) {
+    if (!settled(answer, decisions)) break;
+    last = answer;
+  }
+  if (last !== undefined)
+    await remember({
+      ferret: CURSOR_FERRET,
+      entry: CURSOR_ENTRY,
+      attempt: 0,
+      decision: 'cursor',
+      cursor: answerCursor(last),
+    });
+}
+
+/**
+ * Reads the answers after the cursor at boot and on `asks.v2.answered`: an answer to an ask this plugin already knows
+ * (its landed, pending decision) is applied once by `answerId`, so one committed while nobody listened is not lost.
+ */
+export async function catchUpAnswers(asks: SpendAsks, ledger: SpendLedger): Promise<void> {
+  const decisions = new Map(await ledger.decisions());
+  const remember = async (record: SpendDecision): Promise<void> => {
+    await ledger.remember(record);
+    decisions.set(decisionKey(record.ferret, record.entry), record);
+  };
+  const all = await allAnswers(asks, decisions.get(CURSOR_KEY)?.cursor);
+  for (const answer of all) {
+    if (settled(answer, decisions)) continue;
+    const approve = answer.answer.effect === 'approve';
+    const record = [...decisions.values()].find(
+      each => each.decision === 'pending' && each.ask === answer.ask && each.recovery === undefined,
+    );
+    if (record === undefined) continue;
+    await remember({
+      ...record,
+      decision: approve ? 'approved' : 'declined',
+      answeredAt: answer.at,
+      answerSequence: answer.sequence,
+      answerId: answer.answerId,
+    });
+  }
+  await advanceCursor(all, decisions, remember);
 }
 
 /**
@@ -262,7 +345,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     // A rejection holds across ALL receipts; an approval covers only its own, still-unspent receipt.
     let all: AskAnswerV2[];
     try {
-      all = await allAnswers(asks);
+      all = await allAnswers(asks, decisions.get(CURSOR_KEY)?.cursor);
     } catch (error) {
       const pending = [...decisions.values()].find(
         record => record.ferret === details.ferret && record.entry.startsWith(stem) && record.decision === 'pending',
@@ -278,8 +361,11 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       if (applied.has(answer.answerId)) continue;
       const answered = entryOf(answer.raiseKey);
       if (answered === undefined || !answered.startsWith(stem)) continue;
+      if (!MEANS_SOMETHING.has(answer.answer.effect)) continue;
       const approve = answer.answer.effect === 'approve';
       if (approve && !answered.startsWith(prefix)) continue;
+      // Spend is the owner's money: only the owner's approval counts (a lead's never); a non-owner reject still declines.
+      if (approve && !isOwner(answer.by)) continue;
       const parsed = /^(\d+-\d+)(?:-r(\d+))?$/u.exec(answered.slice(stem.length));
       if (parsed === null) continue;
       const base = stem + parsed[1];
@@ -320,6 +406,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         answerId: answer.answerId,
       });
     }
+    await advanceCursor(all, decisions, remember);
     // An unread answer may have disappeared with its ask. Preserve that uncertainty as a durable
     // hold before considering cheaper calls or older approvals; only a fresh owner answer can clear it.
     for (let record of decisions.values()) {

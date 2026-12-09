@@ -3,7 +3,13 @@
  * caller through the task drop and the ask close the ferret could have used itself. Copied from today's
  * `lib/tidy/service.ts`, reading Board (optional), Asks and Ferrets through their ports instead of the daemon's own.
  */
-import { askRefText, type AskId, type AskRow, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import {
+  AskForbiddenError,
+  askRefText,
+  type AskId,
+  type AskRow,
+  type AsksApiV2,
+} from '@ferretry/core-asks/contract/v2';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
@@ -65,7 +71,7 @@ export class TidyService {
    * read a moment ago cannot reach another ferret's ask. The close is the v2 `close` (reason `withdrawn`), which is a
    * no-op on a closed ask; the request id is the ask's own so a retry is a replay.
    */
-  async close(ferret: FerretId, id: AskId, note: string | undefined): Promise<TidyCloseResult> {
+  async close(ferret: FerretId, id: AskId, note: string | undefined, by: string): Promise<TidyCloseResult> {
     try {
       const ask = await this.ports.asks.show(id);
       if (ask === undefined || ask.from !== ferret || ask.raisedBy !== 'agent' || ask.state !== 'open')
@@ -73,10 +79,11 @@ export class TidyService {
       await this.ports.asks.close(
         id,
         { reason: 'withdrawn', ...(note === undefined ? {} : { note }) },
-        { requestId: `tidy-close-${id}`, by: ferret },
+        { requestId: `tidy-close-${id}`, by },
       );
       return { ok: true };
     } catch (error) {
+      if (error instanceof AskForbiddenError) return { ok: false, reason: 'not-closeable', message: error.message };
       return { ok: false, reason: 'unavailable', message: error instanceof Error ? error.message : String(error) };
     }
   }

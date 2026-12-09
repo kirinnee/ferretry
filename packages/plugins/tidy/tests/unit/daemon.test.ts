@@ -254,6 +254,41 @@ describe('tidy on the test host', () => {
     await h.stop();
   });
 
+  test('POST /v1/tidy/close: a ferret naming another ferret is refused 403', async () => {
+    const h = await host();
+    const response = await h.request('POST', '/v1/tidy/close', { body: { id: 'A1', ferret: 'someone-else' } });
+    expect([response.status, response.json<{ code: string }>().code]).toEqual([403, 'not_yours']);
+    await h.stop();
+  });
+
+  test('POST /v1/tidy/close: a device closing ferret X’s ask is recorded as the device, not X', async () => {
+    const closed: Array<{ ferret: string; by: string }> = [];
+    const planner = {
+      plan: async () => ({ ok: false as const, message: 'unused' }),
+      known: async () => true,
+      close: async (ferret: string, _id: unknown, _note: unknown, by: string) => {
+        closed.push({ ferret, by });
+        return { ok: true as const };
+      },
+    };
+    const r = tidyRoutes({} as ScratchCollector, planner as never);
+    const withCredential = (credential: unknown, ferret?: string) =>
+      ({
+        ...call({ body: { id: 'A1', ...(ferret === undefined ? {} : { ferret }) } }),
+        credential,
+      }) as unknown as CallContext;
+    await r['POST /v1/tidy/close'](
+      withCredential({ kind: 'authenticated', tokenClass: 'device', principal: { holder: 'phone' } }, 'x'),
+    );
+    await r['POST /v1/tidy/close'](withCredential({ kind: 'authenticated', tokenClass: 'admin' }, 'x'));
+    await r['POST /v1/tidy/close'](withCredential({ kind: 'authenticated', tokenClass: 'ferret', ferret: 'x' }));
+    expect(closed).toEqual([
+      { ferret: 'x', by: 'device:phone' },
+      { ferret: 'x', by: 'host' },
+      { ferret: 'x', by: 'x' },
+    ]);
+  });
+
   test('POST /v1/tidy/close refuses another ferret’s ask, even one on this ferret’s board', async () => {
     const store = new StubAsksV2Store();
     const theirs = await store
