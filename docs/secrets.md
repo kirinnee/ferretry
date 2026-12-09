@@ -130,11 +130,16 @@ most 64 KiB and throws above that (a programming error, never a silent pass); a 
 is masked through `linesAsync`, sliced by the same work budget. A **diff** is made of one small call per line, so no
 call reaches that budget; `redactedDiff` hands the event loop a turn itself every 32 K characters of diff (M, a 1 MiB
 diff: max gap in the PR body). Each HMAC is charged its fixed cost (512) besides its bytes, so a short value's hits are
-not free. **Declared gap:** the file reader's OWN passes (four UTF-16 decodes and the per-unit row building: a 1 MiB
-ordinary file holds the main thread about 99-130 ms, M) stay synchronous, in the code the vault calls are made from, and
-move to CORE-4b with `cells` and `text`/`data`. **Declared gap:** `cells` (a terminal capture, which
-carries up to 5,000 lines of scrollback) and `text`/`data` (a transcript or tool output) stay synchronous and unbounded; a text flooded with a key's public prefix costs
-roughly 100-150 ms of main thread per MiB masked (M, 1 MiB flooded transcript 98-152 ms; a 5,000-line terminal capture 173-250 ms), and a self-similar vault value (a x 4096) far more. A build yields
+not free. **The file reader's own passes** (the UTF-16 decodes and their unnamed-secret scans, the three looks' line building, the
+coverage and the starring) hand the event loop a turn wherever they have held it for 8 ms, and a line the looks left as it
+was costs one string compare, not a step per unit (CORE-4b; M, a 1 MiB ordinary file: max gap in the PR body). No regular
+expression touches an unmasked line of a file or a diff. A **terminal capture** (up to 5,000 lines of scrollback) is masked
+through `RedactionScope.cellsAsync` and a **transcript or tool output** through `textAsync` / `dataAsync` (and the
+redactor's `redact` / `redactData`), sliced by the same work budget; the synchronous `cells` takes at most 64 KiB of
+joined cells and throws above that, like `lines`. **Declared gap:** the synchronous `text`/`data` stay unbounded for
+the callers that have not moved to the async ones (each is listed in the CORE-4b PR body with its largest input), and a
+single token longer than 128 KiB with no separator in a file is scanned for the unnamed-secret rule as one run (about
+30 ms per MiB, M). A build yields
 between secrets once it has held the thread for 16 ms. Nothing a log, route or event carries holds a digest or the key.
 
 ### Browser captures

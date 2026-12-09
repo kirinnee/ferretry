@@ -250,9 +250,17 @@ export interface RedactionScope {
    * Async because a large file is scanned in slices with the event loop handed back between them; await it inside the read.
    */
   holdsEncodedValue?(bytes: Uint8Array, minimumValueLength?: number, wideOnly?: boolean): Promise<boolean>;
+  /** Every known value replaced by its marker. Synchronous: a caller whose text may be large (a transcript, a tool output) asks {@link textAsync} when the scope has it. */
   text(s: string): string;
-  /** Same-width `*` over exactly the matched cells. */
+  /** {@link text} for a text of any size, sliced by work with the event loop handed back between slices. Absent on a provider without the optimization: its `text` is then unbounded and the caller uses it. */
+  textAsync?(s: string): Promise<string>;
+  /**
+   * Same-width `*` over exactly the matched cells. Synchronous, so the vault's accepts at most 64 KiB of joined cells and
+   * throws above that; a terminal capture (up to 5,000 lines of scrollback) is masked through {@link cellsAsync}.
+   */
   cells(grid: CellGrid): CellGrid;
+  /** {@link cells} for a grid of any size, sliced by work. Absent on a provider without the optimization: its `cells` is then unbounded and the caller uses it. */
+  cellsAsync?(grid: CellGrid): Promise<CellGrid>;
   /**
    * A value wrapped across rows is masked in each row. A minimum filters individual values BEFORE merging matches:
    * media may ignore incidental short values without mistaking adjacent short matches for a credential.
@@ -260,7 +268,7 @@ export interface RedactionScope {
   lines(lines: readonly string[], minimumValueLength?: number): readonly string[];
   /**
    * {@link lines} for text of any size. `lines` is synchronous and cannot hand the event loop back, so the vault's accepts
-   * at most 64 KiB of joined text and throws above that (`cells` is not bounded: a terminal capture carries its scrollback); a file or a diff (up to a mebibyte) is masked through this one, which
+   * at most 64 KiB of joined text and throws above that; a file or a diff (up to a mebibyte) is masked through this one, which
    * is sliced by work. Absent on a provider without the optimization: its `lines` is then unbounded and the caller uses it.
    */
   linesAsync?(lines: readonly string[], minimumValueLength?: number): Promise<readonly string[]>;

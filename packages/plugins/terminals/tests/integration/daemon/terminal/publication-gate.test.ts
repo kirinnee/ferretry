@@ -45,7 +45,7 @@ const holdsOf = (state: { held: boolean; generation: number }) => {
   const act: StreamAct = async (_s, _t, read, capture) => {
     if (state.held) return { held: true };
     await capture();
-    return { shown: read(PLAIN) };
+    return { shown: await read(PLAIN) };
   };
   return {
     act,
