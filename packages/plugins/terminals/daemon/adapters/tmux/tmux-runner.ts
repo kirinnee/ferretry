@@ -1124,6 +1124,8 @@ export class TmuxRunner implements Runner {
     const names = spec.env.names.filter(name => ENVIRONMENT_NAME.test(name));
     if (names.length !== spec.env.names.length) return err('failed');
     const session = ferretTmuxSession(spec.ferret);
+    // Only names this launch carries, and only plain names (the same test as above): nothing else is ever removed.
+    const scrub = (spec.sessionScrub ?? []).filter(name => names.includes(name));
     try {
       await this.options.launchGuard?.check({
         session,
@@ -1204,6 +1206,8 @@ export class TmuxRunner implements Runner {
         program,
         ...args,
       ]),
+      // The pane has copied its environment at fork: what the spec says must not outlive that is removed from the SESSION now.
+      ...scrub.map(name => scriptLine(['set-environment', '-t', `=${session}`, '-u', name])),
       scriptLine(['set-option', '-g', 'update-environment', kept.join(' ')]),
       scriptLine(['set-option', '-s', 'exit-empty', exitEmpty]),
     ].join('');
