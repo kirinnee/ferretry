@@ -62,13 +62,10 @@ describe('board daemon half', () => {
     expect(first.id).not.toBe(second.id);
   });
 
-  test('a card is stored one file per card, format first', async () => {
-    const { host } = await boot();
+  test('a card is a row of board.sqlite, format first', async () => {
+    const { host, store } = await boot();
     const made = await makeTask(host);
-    const id = made.id;
-    const text = host.state('board').files.get(`cards/${id}.json`);
-    expect(text).toBeDefined();
-    expect(JSON.parse(text as string).format).toBe(1);
+    expect((await store.get(made.id as never))?.format).toBe(1);
   });
 
   test('a body that is not a card is a 400 and writes nothing', async () => {
@@ -253,17 +250,31 @@ describe('board daemon half', () => {
     expect(read.json<{ task: { laneId: string } }>().task.laneId).toBe('doing');
   });
 
-  test('a card survives a restart, and a damaged card file is quarantined: listed, never served, never overwritten', async () => {
-    const { host } = await boot();
+  test('a card survives a restart, and a damaged task row is quarantined: listed, never served, never overwritten', async () => {
+    const { host, db } = await boot();
     const kept = await makeTask(host);
-    host.state('board').files.set('cards/F77.json', '{ this is not a card');
+    const broken = await db.mutate({
+      request: { caller: 'test', requestId: 'break', digest: 'd', result: 'null' },
+      statements: [
+        {
+          sql: `INSERT INTO tasks (id, idk, project, category, lane, ord_key, visibility, owner, assignee, parent, dropped, title, summary, created_at, updated_at, version, body)
+                VALUES ('F77', 'F000000077', 'unfiled', NULL, 'todo', 2147483647, 'private', 'lead', NULL, NULL, 0, 'broken', '', '', '', 1, '{ this is not a card')`,
+          expectChanges: 1,
+        },
+      ],
+    });
+    expect(broken.ok).toBe(true);
     const again = await host.restart();
     const board = await again.request('GET', '/v1/board', { headers: as('owner') });
     const body = board.json<{ tasks: { id: string }[]; quarantined: { id: string }[] }>();
     expect(body.tasks.map(each => each.id)).toContain(kept.id);
     expect(body.quarantined.map(each => each.id)).toEqual(['F77']);
-    expect(again.state('board').files.get('cards/F77.json')).toBe('{ this is not a card');
-    // The damaged task's number is skipped, never handed out again.
+    // The damaged row is left exactly where it is: a write to it is refused.
+    const refused = await again.request('POST', '/v1/board/tasks/F77', {
+      body: { action: 'note', text: 'x' },
+      headers: as('owner'),
+    });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
     const next = await again.request('POST', '/v1/board/tasks', { body: NEW_TASK, headers: as('owner') });
     expect(next.status).toBe(200);
     expect(next.json<{ task: { id: string } }>().task.id).not.toBe('F77');

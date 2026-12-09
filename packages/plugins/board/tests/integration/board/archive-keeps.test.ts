@@ -17,6 +17,7 @@ import daemon from '../../../daemon/index.ts';
 import manifest from '../../../manifest.ts';
 import type { LaneSets } from '../../../daemon/lib/board/index.ts';
 import { boardTask, lanes, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { boardTestDb } from '../../support/board-db-rig.ts';
 
 /**
  * Board's half of `session.archive-keeps` (ruling #46). The archive is OFF by default today and in 5.0 (no `afterHours`
@@ -247,7 +248,11 @@ describe('AK-B Board takes session.archive-keeps through Ferrets’ contract onl
     const capturing = {
       ...daemon,
       build: (ctx: never) => {
-        const half = (daemon.build as (ctx: never) => { hooks: Record<string, unknown> })(ctx);
+        const withWorkers = {
+          ...(ctx as { kernel: object }),
+          kernel: { ...(ctx as { kernel: object }).kernel, workers: boardTestDb().workers },
+        };
+        const half = (daemon.build as (ctx: never) => { hooks: Record<string, unknown> })(withWorkers as never);
         taken.hooks = half.hooks;
         return half;
       },

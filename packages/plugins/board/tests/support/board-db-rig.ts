@@ -1,0 +1,109 @@
+/**
+ * The board's database as the daemon runs it: a real worker thread on a real sqlite file in a temp home, granted the
+ * way the kernel grants it. Tests read the file through the same worker (`db.read`), so what they see is what is stored.
+ */
+import { mkdtempSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { bunWorkers, systemClock, workersFor, state } from '@ferretry/kernel/host';
+import type { StateFileDef, WorkersPort } from '@ferretry/kernel/contract';
+import { BoardDbFile } from '../../contract/board-db.ts';
+import { type BoardDb, type LazyBoardDb, lazyBoardDb } from '../../daemon/adapters/store/lazy-db.ts';
+import { SqliteTaskStore } from '../../daemon/adapters/store/sqlite-task-store.ts';
+import { KeyedSerial } from '../../daemon/lib/lanes/index.ts';
+import type { BoardDiagnostics } from '../../daemon/lib/board/index.ts';
+import { MACHINE } from './board.ts';
+
+export interface BoardDbRig {
+  readonly home: string;
+  /** Every `read` and `mutate` that reached the worker, in order: the statement's SQL. */
+  readonly calls: string[];
+  readonly db: BoardDb;
+  readonly store: SqliteTaskStore;
+  readonly warnings: string[];
+  /** A store over the same file with its own counters: what a restarted daemon builds. */
+  reopen(): { readonly store: SqliteTaskStore; readonly db: LazyBoardDb };
+  dispose(): Promise<void>;
+}
+
+export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
+  const home = existingHome ?? (await mkdtemp(`${tmpdir()}/fy-board-db-`));
+  const port = state.createStatePort({
+    home,
+    pluginId: 'board',
+    fs: state.createMemoryHostFs(),
+    files: [BoardDbFile as unknown as StateFileDef],
+  });
+  const workers = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
+  const calls: string[] = [];
+  const warnings: string[] = [];
+  const opened: LazyBoardDb[] = [];
+  const build = () => {
+    const lazy = lazyBoardDb({ workers, clock: systemClock() });
+    opened.push(lazy);
+    const db: BoardDb = {
+      read: (sql, params, options) => {
+        calls.push(sql);
+        return lazy.read(sql, params, options);
+      },
+      mutate: (mutation, options) => {
+        calls.push(mutation.statements.map(statement => statement.sql).join(' ; '));
+        return lazy.mutate(mutation, options);
+      },
+    };
+    const diagnostics: BoardDiagnostics = { warn: message => void warnings.push(message) };
+    const store = new SqliteTaskStore({
+      db,
+      serial: new KeyedSerial(),
+      diagnostics,
+      machineId: () => MACHINE,
+      categoryOf: async task => (task.laneId === 'closed' ? 'closed' : task.laneId === 'todo' ? 'backlog' : 'active'),
+    });
+    return { store, db, lazy };
+  };
+  const first = build();
+  return {
+    home,
+    calls,
+    db: first.db,
+    store: first.store,
+    warnings,
+    reopen: () => {
+      const next = build();
+      return { store: next.store, db: next.lazy };
+    },
+    dispose: async () => {
+      for (const lazy of opened) await lazy.close();
+      if (existingHome === undefined) await rm(home, { recursive: true, force: true });
+    },
+  };
+}
+
+/**
+ * Real worker threads over a fresh temp home, for a test that boots the whole daemon half (the test host starts no
+ * workers), and a store over the SAME file for the test to seed and read through. The threads are never stopped:
+ * `bun test` ends the process, and the temp folder is the OS's to sweep.
+ */
+export function boardTestDb(): {
+  readonly workers: WorkersPort;
+  readonly store: SqliteTaskStore;
+  readonly db: BoardDb;
+} {
+  const home = mkdtempSync(`${tmpdir()}/fy-board-daemon-`);
+  const port = state.createStatePort({
+    home,
+    pluginId: 'board',
+    fs: state.createMemoryHostFs(),
+    files: [BoardDbFile as unknown as StateFileDef],
+  });
+  const workers = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
+  const db = lazyBoardDb({ workers, clock: systemClock() });
+  const store = new SqliteTaskStore({
+    db,
+    serial: new KeyedSerial(),
+    diagnostics: { warn: () => undefined },
+    machineId: () => MACHINE,
+    categoryOf: async task => (task.laneId === 'closed' ? 'closed' : task.laneId === 'todo' ? 'backlog' : 'active'),
+  });
+  return { workers, store, db };
+}

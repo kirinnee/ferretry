@@ -599,9 +599,13 @@ not match.
 
 ## Tasks and their fields
 
-A task is stored as `BoardTaskSchema` (version 1) at `<state>/board/cards/<id>.json`; the counters are in
-`<state>/board/counters.json` and the lane sets under `<home>/board/lanes`. Reads return the **view**, the stored
-fields plus the ones the daemon derives.
+Tasks live in ONE sqlite file, `<state>/board/board.sqlite`, opened on a worker thread (`kernel/worker-db`): a `tasks`
+row per task (without its history), a `card_events` row per history entry, `card_links` rows (PRs, branch,
+commits, docs, dependency edges, file claims) and the id counter; the lane sets stay under `<home>/board/lanes`.
+Nothing is held in memory and booting reads no task. A write is ONE mutation (the task row guarded on its `version`,
+the new history rows, a change mark and the request row); a retry that carries the same `x-fy-request-id` and body
+answers the first write and decides nothing twice, and a stale write is a `version-conflict` that stores nothing.
+Reads return the **view**, the stored fields plus the ones the daemon derives.
 
 | Field                   | Meaning                                                                          |
 | ----------------------- | -------------------------------------------------------------------------------- |

@@ -73,7 +73,7 @@ import { BoardError, BoardUnavailableError } from './errors.ts';
 import { gateEntry, nothingToTryReason, stageGateLanes, tryItVerdict } from './gate-policy.ts';
 import { BoardIndex, blockedBy, taskCategory, type LaneSets, stillBuilding } from './graph.ts';
 import { ancestorsOf } from './lineage.ts';
-import { approvalProblem, taskLicence, offBoardRefusal } from './opt-in.ts';
+import { requireLicence } from './licence.ts';
 import { taskAudience, decideAskedBy } from './origin.ts';
 import type {
   ActivityDeriver,
@@ -83,8 +83,8 @@ import type {
   BoardClock,
   BoardDiagnostics,
   BoardOptIn,
-  BoardSnapshot,
   BoardStore,
+  WriteStamp,
   BoardThreads,
   BoardWrite,
   DoneNotice,
@@ -104,6 +104,7 @@ import { doneLane, doneMove, doneNote } from './signal-done.ts';
 import { helperCloseReason } from './sub-task-close.ts';
 import { defaultVisibility, visibilityVerdict } from './visibility.ts';
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { namedByAction, namedByCreate, readsOpenBoard, workingIndex, writeStamp } from './working-index.ts';
 
 /** Runs work one at a time per key; work under different keys runs together (the kernel's keyed serial). */
 interface BoardSerial {
@@ -337,20 +338,28 @@ export class BoardService {
    * THE one write of a task: the store's read-decide-write, with `card.moving` asked of any lane change inside it (a
    * no refuses the write in words, nothing stored) and `board.card-moved` told once it landed.
    */
-  private async write<T>(id: TaskId, decide: (current: Task | undefined) => Promise<BoardWrite<T>>): Promise<T> {
+  private async write<T>(
+    id: TaskId,
+    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+    stamp?: WriteStamp,
+  ): Promise<T> {
     let landed: Omit<TaskMoveInput, 'by'> | undefined;
-    const result = await this.ports.store.write(id, async current => {
-      const decision = await decide(current);
-      const next = decision.task;
-      landed = undefined;
-      if (next === null || current === undefined || next.laneId === current.laneId) return decision;
-      const move = { card: id, from: current.laneId, to: next.laneId };
-      const by = next.history.at(-1)?.actor ?? { kind: 'daemon' as const };
-      const verdict = (await this.ports.moving?.({ ...move, by })) ?? { allow: true as const };
-      if (!verdict.allow) throw new BoardError('forbidden', verdict.reason);
-      landed = move;
-      return decision;
-    });
+    const result = await this.ports.store.write(
+      id,
+      async current => {
+        const decision = await decide(current);
+        const next = decision.task;
+        landed = undefined;
+        if (next === null || current === undefined || next.laneId === current.laneId) return decision;
+        const move = { card: id, from: current.laneId, to: next.laneId };
+        const by = next.history.at(-1)?.actor ?? { kind: 'daemon' as const };
+        const verdict = (await this.ports.moving?.({ ...move, by })) ?? { allow: true as const };
+        if (!verdict.allow) throw new BoardError('forbidden', verdict.reason);
+        landed = move;
+        return decision;
+      },
+      stamp,
+    );
     if (landed !== undefined) {
       try {
         this.ports.moved?.(landed);
@@ -538,7 +547,7 @@ export class BoardService {
 
   /** One task, in full, with its board's lanes. */
   async card(id: TaskId): Promise<TaskResponse> {
-    return await this.view(await this.ports.store.read(), id);
+    return await this.view(id);
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -567,14 +576,13 @@ export class BoardService {
     }
     const projectId = request.projectId ?? (await this.projectOf(caller));
     const laneSet = await this.requireLaneSet(projectId);
-    const snapshot = await this.ports.store.read();
-    const index = new BoardIndex(snapshot.cards, machineId);
+    const index = await workingIndex(this.ports.store, this.requireMachine(), undefined, namedByCreate(request));
     const parent = request.parent === null ? undefined : requireLocalTask(index, request.parent, 'parent');
     if (parent !== undefined) requireStanding('adopt', await this.standing(caller, parent), parent);
-    const approval = await this.requireLicence(caller, projectId, {
+    const approval = await requireLicence(this.ports.optIn, task => this.live(task), caller, projectId, {
       parent,
       named: request.approval,
-      cards: snapshot.cards,
+      cards: async () => (await this.ports.store.read()).cards,
     });
     const thread = await this.requireThread(caller, request.thread);
     const id = await this.ports.store.allocateId(request.kind);
@@ -594,7 +602,7 @@ export class BoardService {
     );
     await this.afterWrite(caller, task, [task.projectId], true);
     if (unlinked !== undefined) throw unlinked;
-    return await this.view(await this.ports.store.read(), id);
+    return await this.view(id);
   }
 
   /** The next id of a kind from the machine-wide counter, for a task a caller must name before it exists. */
@@ -616,7 +624,7 @@ export class BoardService {
   ): Promise<Task> {
     const machineId = this.requireMachine();
     const laneSet = await this.requireLaneSet(spawn.projectId);
-    const index = new BoardIndex((await this.ports.store.read()).cards, machineId);
+    const index = await workingIndex(this.ports.store, this.requireMachine(), undefined, namedByCreate(request));
     if (request.parent !== null) requireLocalTask(index, request.parent, 'parent');
     const caller: BoardCaller = { kind: 'daemon', ferret: spawn.by };
     const task = await this.insert(id, request, {
@@ -641,8 +649,8 @@ export class BoardService {
    * and the lead may reassign it. Throws the refusal otherwise; changes nothing.
    */
   async requireHandOver(id: TaskId, lead: string): Promise<Task> {
-    const machineId = this.requireMachine();
-    const task = new BoardIndex((await this.ports.store.read()).cards, machineId).get({ id });
+    this.requireMachine();
+    const task = await this.ports.store.get(id);
     if (task === undefined)
       throw new BoardError('not-found', `there is no task ${formatTaskRef({ id })} on this machine`);
     if (task.dropped !== null) {
@@ -769,6 +777,7 @@ export class BoardService {
     request: TaskActionRequest,
     caller: BoardCaller,
     expect?: { readonly laneId: string; readonly entry: number },
+    requestId?: string,
   ): Promise<TaskResponse> {
     // An assign is judged inside the write: a helper that is the task's assignee may hand it down (`decide`).
     // A drop and an assign are judged inside the write (`decide`): a helper that leads a subtree may plan it.
@@ -779,21 +788,37 @@ export class BoardService {
     if (request.action === 'focus' && caller.kind !== 'ferret') {
       throw new BoardError('invalid', 'focus is for a ferret: it names the task its session works on');
     }
+    // A retried request (the same id and body) is answered from the first write: nothing is decided or written twice,
+    // and none of what follows a write is done twice either.
+    let replayed = false;
+    const stamp =
+      requestId === undefined
+        ? undefined
+        : writeStamp(caller, requestId, { id, request, expect }, () => (replayed = true));
     const write = async (hold?: AdoptionHold) =>
-      await this.write(id, async current => {
-        const task = this.requireCard(current, id);
-        if (expect !== undefined && (task.laneId !== expect.laneId || gateEntry(task) !== expect.entry)) {
-          throw new BoardError('invalid', `${formatTaskRef(task)} has moved on from the gate the answer was about`);
-        }
-        const outcome = await this.decide(task, request, caller, hold);
-        return { task: outcome.task === null ? null : requireValidTask(outcome.task), result: { card: task, outcome } };
-      });
-    const { card: task, outcome } =
+      await this.write(
+        id,
+        async current => {
+          const task = this.requireCard(current, id);
+          if (expect !== undefined && (task.laneId !== expect.laneId || gateEntry(task) !== expect.entry)) {
+            throw new BoardError('invalid', `${formatTaskRef(task)} has moved on from the gate the answer was about`);
+          }
+          const outcome = await this.decide(task, request, caller, hold);
+          return {
+            task: outcome.task === null ? null : requireValidTask(outcome.task),
+            result: { card: task, outcome },
+          };
+        },
+        stamp,
+      );
+    const written =
       request.action === 'depend' || (request.action === 'file' && request.release !== true)
         ? await this.ports.serial.run(DEPENDENCY_SECTION, write)
         : request.action === 'adopt'
           ? await this.holdingAdopters(id, caller, write)
           : await write();
+    if (replayed) return await this.view(id);
+    const { card: task, outcome } = written;
     if (request.action === 'focus') {
       if (
         !(await this.ports.focus.setFocus((caller as { ferret: string }).ferret, { id: task.id }, task.title, {
@@ -808,7 +833,7 @@ export class BoardService {
       await this.deliverReopen(caller, outcome, outcome.task);
       await this.deliverDone(caller, request, task, outcome.task);
     }
-    return await this.view(await this.ports.store.read(), id);
+    return await this.view(id);
   }
 
   /**
@@ -846,7 +871,7 @@ export class BoardService {
     });
     if (moved === null) return null;
     await this.afterWrite(caller, moved, [moved.projectId]);
-    return await this.view(await this.ports.store.read(), id);
+    return await this.view(id);
   }
 
   /**
@@ -1043,7 +1068,7 @@ export class BoardService {
     write: (hold?: AdoptionHold) => Promise<T>,
   ): Promise<T> {
     const guard = this.ports.liveness;
-    const task = (await this.ports.store.read()).cards.find(each => each.id === id);
+    const task = await this.ports.store.get(id);
     if (guard === undefined || task === undefined || caller.kind !== 'ferret') return await write();
     const held = [...new Set([task.owner, effectiveAssignee(task), caller.ferret])];
     return await guard.settled(held, async fresh => await write({ fresh, held }));
@@ -1069,7 +1094,13 @@ export class BoardService {
       await this.refuseSubFerret(caller, subFerretDoing(request), async () => await this.claimCommand(caller, task));
     }
     const adoptedFrom = request.action === 'adopt' ? await this.orphanedOwner(caller, task, hold) : undefined;
-    const context = await this.context(task, caller, request.action === 'assign' ? request.assignee : undefined);
+    const context = await this.context(
+      task,
+      caller,
+      request.action === 'assign' ? request.assignee : undefined,
+      namedByAction(request),
+      readsOpenBoard(request),
+    );
     const plans = request.action === 'drop' || (request.action === 'assign' && context.handsDown !== true);
     if (plans && !(await this.inSubtree(caller, task))) {
       await this.refuseSubFerret(
@@ -1280,9 +1311,14 @@ export class BoardService {
    * `assignee` is the session an assign would name: when the caller is the task's assignee and that session is one of
    * its own descendants, the context says the task is handed down.
    */
-  private async context(task: Task, caller: BoardCaller, assignee?: string | null) {
-    const snapshot = await this.ports.store.read();
-    const index = new BoardIndex(snapshot.cards, this.requireMachine());
+  private async context(
+    task: Task,
+    caller: BoardCaller,
+    assignee?: string | null,
+    named: readonly TaskId[] = [],
+    openBoard = true,
+  ) {
+    const index = await workingIndex(this.ports.store, this.requireMachine(), task.id, named, openBoard);
     const laneSet = await this.requireLaneSet(task.projectId);
     const projects = task.dependsOn.map(dependency => index.get(dependency.task)?.projectId);
     const laneSets = await this.laneSetsOf(
@@ -1355,44 +1391,6 @@ export class BoardService {
   }
 
   /**
-   * The board is opt-in (`opt-in.ts`): a ferret's task on a board that is off needs a live parent it holds on that
-   * board, or the owner's Yes (`named`, judged here; `carried` when the task already rests on one), else it is
-   * refused with what to do instead. Answers the approval a NEW task rests on, when that is what let it through;
-   * nobody but a ferret is asked.
-   */
-  private async requireLicence(
-    caller: BoardCaller,
-    projectId: BoardProjectId,
-    proof: {
-      readonly parent: Task | undefined;
-      readonly named?: string;
-      readonly carried?: boolean;
-      readonly cards: readonly Task[];
-    },
-  ): Promise<AskRef | undefined> {
-    const optIn = this.ports.optIn;
-    if (caller.kind !== 'ferret' || optIn === undefined) return undefined;
-    // A switch that cannot be read is off (docs/board.md): the rule fails closed, never open.
-    const boardOn = await optIn.isOn(projectId).catch(() => false);
-    const named = boardOn ? undefined : proof.named;
-    let problem: string | undefined;
-    if (named !== undefined) {
-      const item = await optIn.answered(caller.ferret, named).catch(() => undefined);
-      const usedBy = proof.cards.find(task => task.approval?.ferret === caller.ferret && task.approval.id === named);
-      problem = approvalProblem(named, item, caller.ferret, usedBy) ?? undefined;
-    }
-    const licence = taskLicence({
-      boardOn,
-      parent: proof.parent !== undefined && proof.parent.projectId === projectId && (await this.live(proof.parent)),
-      approved: proof.carried === true || (named !== undefined && problem === undefined),
-    });
-    if (licence === 'approval' && named !== undefined) return { ferret: caller.ferret, id: named };
-    if (licence !== null) return undefined;
-    const board = await optIn.nameOf(projectId).catch(() => projectId);
-    throw new BoardError('forbidden', offBoardRefusal(board, problem));
-  }
-
-  /**
    * The thread a new task is made to carry out, when it names one: an OPEN item on the CALLER's own agenda that the
    * caller raised, neither a gate item nor a notice, and not linked to a task already. Throws the refusal.
    */
@@ -1440,10 +1438,10 @@ export class BoardService {
   ): Promise<void> {
     const parent = task.parent === null ? undefined : index.get(task.parent);
     const held = parent !== undefined && mayDo('adopt', await this.standing(caller, parent)) ? parent : undefined;
-    await this.requireLicence(caller, projectId, {
+    await requireLicence(this.ports.optIn, task => this.live(task), caller, projectId, {
       parent: held,
       carried: task.approval !== undefined,
-      cards: [],
+      cards: async () => [],
     });
   }
 
@@ -1459,7 +1457,7 @@ export class BoardService {
    * standing on it admits a child. `fy new` asks it before it makes a helper's task under the task a brief names.
    */
   async mayAdoptUnder(ferret: string, id: TaskId): Promise<boolean> {
-    const task = (await this.ports.store.read()).cards.find(each => each.id === id);
+    const task = await this.ports.store.get(id);
     if (task === undefined || !(await this.live(task))) return false;
     return mayDo('adopt', await this.standing({ kind: 'ferret', ferret }, task));
   }
@@ -1525,19 +1523,13 @@ export class BoardService {
     return new Map(found.filter((entry): entry is readonly [BoardProjectId, LaneSet] => entry[1] !== null));
   }
 
-  private async view(snapshot: BoardSnapshot, id: TaskId): Promise<TaskResponse> {
-    const task = snapshot.cards.find(candidate => candidate.id === id);
-    if (task === undefined) {
-      const damaged = snapshot.quarantined.some(entry => entry.id === id);
-      throw new BoardError(
-        'not-found',
-        damaged
-          ? `task &${id} is quarantined: its file is damaged and kept as evidence`
-          : `there is no task &${id} on this machine`,
-      );
-    }
-    const laneSets = await this.laneSetsOf(snapshot.cards.map(entry => entry.projectId));
-    const index = new BoardIndex(snapshot.cards, this.ports.machineId() ?? '');
+  private async view(id: TaskId): Promise<TaskResponse> {
+    // One indexed read of the card and what its view derives from; never the whole board.
+    const around = await this.ports.store.neighbourhood(id);
+    const task = around.find(candidate => candidate.id === id);
+    if (task === undefined) throw new BoardError('not-found', `there is no task &${id} on this machine`);
+    const laneSets = await this.laneSetsOf(around.map(entry => entry.projectId));
+    const index = new BoardIndex(around, this.ports.machineId() ?? '');
     // One task derives only what its view reads, never the whole board.
     const derivation = await gatherDerivation(neighbourhoodOf(task, index), index, laneSets, this.ports);
     return { card: deriveView(task, derivation), laneSet: laneSets.get(task.projectId) ?? null };

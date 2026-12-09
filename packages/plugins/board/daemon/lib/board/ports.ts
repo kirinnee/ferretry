@@ -9,7 +9,7 @@
  *   task (`TaskAskLinkSource`), a yes/no the owner answered (`BoardOptIn.answered`), the threads a task may carry out
  *   (`BoardThreads`).
  * - Projects (`ProjectsApi`, optional `uses`): a project's name and folder; absent, only the Unfiled board exists.
- * - Board's own state (`kernel.state`): the tasks (`BoardStore`), the sweep memory, each board's switch and lane set.
+ * - Board's own state (`kernel.state`, and the cards in `board.sqlite` on a worker): the tasks (`BoardStore`), the sweep memory, each board's switch and lane set.
  */
 import type {
   AskRef,
@@ -46,18 +46,42 @@ export interface BoardWrite<T> {
   readonly result: T;
 }
 
+/** Which cards a scan reads: every card, or only the open ones (not closed, dropped or archived). */
+export type BoardScope = 'all' | 'open';
+
 /**
- * The cards: one document per card, written atomically, serialized per task.
+ * A write's request: who asked, the id they sent and a digest of what they asked. The same caller, id and digest
+ * answers the first write's stored result and writes nothing (`decide` is not run again); the same id with another
+ * digest is refused. A write that carries none (the daemon's own) is not replayable.
+ */
+export interface WriteStamp {
+  readonly caller: string;
+  readonly requestId: string;
+  readonly digest: string;
+  /** Called instead of `decide` when the stored answer is returned, so the caller can skip what follows a write. */
+  readonly onReplay?: () => void;
+}
+
+/**
+ * The cards, in `board.sqlite` on a worker. Nothing is held in memory: every read is one indexed query (or a paged
+ * scan whose pages are dropped as it goes), and boot reads no card.
  *
- * A quarantined id is refused by {@link write} with `BoardUnavailableError`, so damage is preserved as
- * evidence and never replaced by a task rebuilt from nothing.
+ * - {@link get} / {@link many}: point reads. {@link neighbourhood}: a card with the ancestors, live descendants,
+ *   dependencies and dependents its view derives from.
+ * - {@link read}: a scan in pages (the whole-board derivations; they scale with the open set until lane pages and the
+ *   archive land). A card that no longer parses is reported in `quarantined`, left where it is and refused a write.
+ * - {@link write}: ONE mutation per task write: the guarded card row, the new history rows, the change mark and the
+ *   request row. A stale version is `version-conflict` and nothing is written.
  */
 export interface BoardStore {
-  read(): Promise<BoardSnapshot>;
-  /** The next id for a kind from the machine-wide counter. Never reused, even after a damaged counter. */
+  read(scope?: BoardScope): Promise<BoardSnapshot>;
+  get(id: TaskId): Promise<Task | undefined>;
+  many(ids: readonly TaskId[]): Promise<readonly Task[]>;
+  neighbourhood(id: TaskId): Promise<readonly Task[]>;
+  /** The next id for a kind from the machine-wide counter. Never reused. */
   allocateId(kind: TaskKind): Promise<TaskId>;
   /** One task's read-decide-write, inside that task's serial section. `current` is undefined for a new id. */
-  write<T>(id: TaskId, decide: (current: Task | undefined) => Promise<BoardWrite<T>>): Promise<T>;
+  write<T>(id: TaskId, decide: (current: Task | undefined) => Promise<BoardWrite<T>>, stamp?: WriteStamp): Promise<T>;
 }
 
 // ---------------------------------------------------------------------------------------------------

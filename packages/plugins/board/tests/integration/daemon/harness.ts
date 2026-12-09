@@ -3,6 +3,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { Admission, ApiRequest } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
 import daemon from '../../../daemon/index.ts';
+import { boardTestDb } from '../../support/board-db-rig.ts';
 import type { AskAnswer } from '@ferretry/core-asks/contract';
 
 /**
@@ -61,6 +62,8 @@ export const boot = async (
   const taken: { half?: { hooks: Record<string, unknown> } } = {};
   // The jobs the half registers, so a test can run one with a signal of its own.
   const jobs = new Map<string, TakenJob>();
+  // The cards are in a sqlite file on a worker thread, which the test host does not start: give it real ones.
+  const { workers, store, db } = boardTestDb();
   const capturing = {
     ...daemon,
     build: (ctx: never) => {
@@ -71,6 +74,7 @@ export const boot = async (
         kernel: {
           ...kernel,
           identity: TEST_IDENTITY,
+          workers,
           jobs: {
             ...kernel.jobs,
             add: (job: TakenJob) => {
@@ -101,7 +105,8 @@ export const boot = async (
     await (taken.half?.hooks[hook] as ((payload: unknown) => Promise<void>) | undefined)?.(payload);
   /** What one of the half's contribute hooks answers (`search.sources`, `sitrep.lines`). */
   const contribution = (hook: string): unknown => (taken.half?.hooks[hook] as (() => unknown) | undefined)?.();
-  return { asks, ferrets, host, apply, observe, contribution, jobs };
+  // `store` reads and writes the same file the daemon half's own store does: a test seeds cards through it.
+  return { asks, ferrets, host, apply, observe, contribution, jobs, store, db };
 };
 
 /** Makes a task as the owner; a refusal fails the test with the daemon's own words. */

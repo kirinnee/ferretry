@@ -1036,6 +1036,7 @@ describe('a session started with a brief', () => {
     store.read = async () => {
       throw new TypeError('the board is unreadable');
     };
+    store.get = store.read as never;
     const { subject } = build({ world: { store } });
 
     // Act

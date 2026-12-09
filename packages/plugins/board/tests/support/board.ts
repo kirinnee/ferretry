@@ -22,7 +22,10 @@ import {
   type BoardChangeSink,
   type BoardServiceDependencies,
   type BoardSnapshot,
+  type BoardScope,
+  BoardError,
   type BoardStore,
+  type WriteStamp,
   type BoardWrite,
   type DoneNotice,
   type DoneNotifier,
@@ -206,8 +209,58 @@ export class MemoryBoardStore implements BoardStore {
     for (const entry of tasks) this.cards.set(entry.id, entry);
   }
 
-  async read(): Promise<BoardSnapshot> {
-    return { cards: [...this.cards.values()], quarantined: this.quarantined };
+  async read(scope: BoardScope = 'all'): Promise<BoardSnapshot> {
+    const cards = [...this.cards.values()];
+    // The real store's open scope needs the lane's category, which the memory store does not know: every card the
+    // tests hold that is not dropped reads as open (a closed one is still resolved through `get`/`many`).
+    return {
+      cards: scope === 'open' ? cards.filter(task => task.dropped === null) : cards,
+      quarantined: this.quarantined,
+    };
+  }
+
+  async get(id: TaskId): Promise<Task | undefined> {
+    return this.cards.get(id);
+  }
+
+  async many(ids: readonly TaskId[]): Promise<readonly Task[]> {
+    return ids.flatMap(id => this.cards.get(id) ?? []);
+  }
+
+  /** The card, its ancestors, its live descendants, and what it depends on and what depends on it. */
+  async neighbourhood(id: TaskId): Promise<readonly Task[]> {
+    const card = this.cards.get(id);
+    if (card === undefined && this.quarantined.some(entry => entry.id === id))
+      throw new BoardError('not-found', `task &${id} is quarantined: its card is damaged and kept as evidence`);
+    if (card === undefined) return [];
+    const seen = new Map<TaskId, Task>([[id, card]]);
+    for (
+      let parent = card.parent === null ? undefined : this.cards.get(card.parent.id);
+      parent !== undefined && !seen.has(parent.id);
+    ) {
+      seen.set(parent.id, parent);
+      parent = parent.parent === null ? undefined : this.cards.get(parent.parent.id);
+    }
+    for (let queue = [card]; queue.length > 0; ) {
+      const next: Task[] = [];
+      for (const each of this.cards.values())
+        if (
+          each.dropped === null &&
+          each.parent !== null &&
+          queue.some(q => q.id === each.parent?.id) &&
+          !seen.has(each.id)
+        ) {
+          seen.set(each.id, each);
+          next.push(each);
+        }
+      queue = next;
+    }
+    for (const dependency of card.dependsOn) {
+      const found = this.cards.get(dependency.task.id);
+      if (found !== undefined) seen.set(found.id, found);
+    }
+    for (const each of this.cards.values()) if (each.dependsOn.some(d => d.task.id === id)) seen.set(each.id, each);
+    return [...seen.values()];
   }
 
   async allocateId(kind: TaskKind): Promise<TaskId> {
@@ -221,8 +274,24 @@ export class MemoryBoardStore implements BoardStore {
     return `${prefix}${next}`;
   }
 
-  async write<T>(id: TaskId, decide: (current: Task | undefined) => Promise<BoardWrite<T>>): Promise<T> {
+  /** The requests answered, by caller and id: a replay returns the first answer and decides nothing (the real contract). */
+  private readonly answered = new Map<string, { readonly digest: string; readonly result: unknown }>();
+
+  async write<T>(
+    id: TaskId,
+    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+    stamp?: WriteStamp,
+  ): Promise<T> {
+    const key = stamp === undefined ? undefined : `${stamp.caller}/${stamp.requestId}`;
+    const seen = key === undefined ? undefined : this.answered.get(key);
+    if (seen !== undefined) {
+      if (seen.digest !== stamp?.digest) throw new Error('request id reused for another request');
+      stamp?.onReplay?.();
+      return seen.result as T;
+    }
     const decision = await decide(this.cards.get(id));
+    if (key !== undefined && stamp !== undefined)
+      this.answered.set(key, { digest: stamp.digest, result: decision.result });
     if (decision.task !== null) {
       this.cards.set(id, decision.task);
       this.writes.push(decision.task);
