@@ -40,7 +40,12 @@ export class GitHubLatestRelease implements LatestReleaseSource {
       return { kind: 'failed', reason: 'could not reach GitHub' };
     }
     if (!response.ok) return { kind: 'failed', reason: `GitHub answered ${String(response.status)}` };
-    const body = await readCappedText(response, MAX_ANSWER_BYTES);
+    let body: string | undefined;
+    try {
+      body = await readCappedText(response, MAX_ANSWER_BYTES);
+    } catch {
+      return { kind: 'failed', reason: 'could not read the GitHub answer' };
+    }
     if (body === undefined) return { kind: 'failed', reason: 'GitHub answer too large' };
     const release = parseGitHubLatestRelease(parseJson(body));
     return release === undefined

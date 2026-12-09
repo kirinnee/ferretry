@@ -63,4 +63,15 @@ describe('the GitHub latest-release read', () => {
       reason: 'GitHub answer too large',
     });
   });
+
+  it('turns a body that breaks mid-read into a failure, never a throw', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('{"tag_'));
+        c.error(new Error('reset'));
+      },
+    });
+    const { port } = answering(() => new Response(body, { status: 200 }));
+    should(await source(port).latest()).deepEqual({ kind: 'failed', reason: 'could not read the GitHub answer' });
+  });
 });
