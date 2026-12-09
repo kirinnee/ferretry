@@ -71,6 +71,11 @@ export const AskRowSchema = z.strictObject({
   about: AskAboutSchema,
   from: z.string().max(128).optional(),
   raisedBy: RaisedBySchema,
+  /**
+   * The caller that raised it: a plugin id, or a ferret id (what the store's raiser column holds; the actor a transport
+   * carried). The store and the stub always fill it; only a hand-built row may leave it out.
+   */
+  raiser: z.string().min(1).max(128).optional(),
   at: z.string(),
   summary: z.string().max(200).optional(),
 });

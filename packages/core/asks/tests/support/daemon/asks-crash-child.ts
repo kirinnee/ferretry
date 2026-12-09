@@ -7,13 +7,19 @@
  *   close   closes asks A1..A<count> as the owner (request id c<i>)
  *   tell    tells ferrets (send id s<i>)
  *   drain   drains the outbox; the delivery appends each send id to <log-dir>/sent.log
+ *   deliver one ferret's ask, raised, answered by the owner, delivered, killing ITSELF (SIGKILL) at the named point <kill-at>:
+ *             after-ask     the ask is written, nothing answered yet
+ *             after-outbox  the answer, its act and its outbox row are committed, nothing delivered
+ *             in-delivery   the outbox row is claimed (lease held) and the send is under way, before it reached the ferret
+ *             after-send    the ferret has the text; the effect is not yet completed
+ *         Usage: `asks-crash-child <home> deliver 1 <log-dir> <kill-at>`; the delivery appends each send id to <log-dir>/sent.log
  */
 import { appendFileSync } from 'node:fs';
 import type { AskRef } from '../../../contract/v2/index.ts';
 import { OutboxDrainer } from '../../../daemon/lib/drainer.ts';
 import { asksRig } from './asks-db-rig.ts';
 
-const [home, scenario, countText, logDir] = process.argv.slice(2);
+const [home, scenario, countText, logDir, killAt] = process.argv.slice(2);
 if (home === undefined || scenario === undefined || countText === undefined)
   throw new Error('usage: <home> <scenario> <count>');
 const count = Number(countText);
@@ -57,6 +63,41 @@ else if (scenario === 'tell') {
     console.log(`done ${n}`);
     await Bun.sleep(3);
   }
+} else if (scenario === 'deliver') {
+  const die = (point: string): void => {
+    if (point === killAt) process.kill(process.pid, 'SIGKILL');
+  };
+  const own = service.view('s1');
+  const ref = await own.raise(
+    { kind: 'yesno', title: 'Ask', why: 'why', raisedBy: 'agent', from: 's1' },
+    { requestId: 'r1' },
+  );
+  die('after-ask');
+  await owner.answer(ref, { effect: 'approve' }, { requestId: 'a1', by: 'host' });
+  die('after-outbox');
+  const real = rig.store();
+  const guarded = Object.create(real) as typeof real;
+  Object.defineProperty(guarded, 'db', {
+    value: {
+      claim: (n: number, leaseMs: number) => real.db.claim(n, leaseMs),
+      release: (id: string, attempts: number, at: number) => real.db.release(id, attempts, at),
+      complete: (id: string, attempts: number) => {
+        die('after-send');
+        return real.db.complete(id, attempts);
+      },
+    },
+  });
+  await new OutboxDrainer({
+    store: guarded,
+    nowMs: () => Date.now(),
+    warn: () => undefined,
+    delivery: () => ({
+      send: async (_ferret, _text, sendId) => {
+        die('in-delivery');
+        appendFileSync(`${logDir}/sent.log`, `${sendId}\n`);
+      },
+    }),
+  }).drain();
 } else if (scenario === 'drain') {
   const drainer = new OutboxDrainer({
     store: rig.store(),

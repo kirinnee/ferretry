@@ -34,7 +34,7 @@ export interface AskDb {
 
 /** The columns a LIST needs: never the body (`why`, `context`, `options`, tabs). */
 export const ROW_COLUMNS =
-  'id, kind, state, title, urgency, waiting, snoozed_until, about_kind, about_ref, from_ferret, raised_by, raised_at, summary';
+  'id, kind, state, title, urgency, waiting, snoozed_until, about_kind, about_ref, from_ferret, raised_by, raiser, raised_at, summary';
 
 export type AskListDb = Pick<
   AskDb,
@@ -49,6 +49,7 @@ export type AskListDb = Pick<
   | 'about_ref'
   | 'from_ferret'
   | 'raised_by'
+  | 'raiser'
   | 'raised_at'
   | 'summary'
 >;
@@ -87,6 +88,7 @@ export function toRow(row: AskListDb, now: string): AskRow {
     about: aboutOf(row.about_kind, row.about_ref),
     ...(row.from_ferret === null ? {} : { from: row.from_ferret }),
     raisedBy: row.raised_by,
+    raiser: row.raiser,
     at: row.raised_at,
     ...(row.summary === '' ? {} : { summary: row.summary }),
   });

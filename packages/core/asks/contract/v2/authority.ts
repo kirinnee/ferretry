@@ -82,10 +82,21 @@ export async function requireOwnerOrLead(
     throw new AskForbiddenError(`${what} is the owner's, or its lead's over a sub-ferret; "${by}" may not`);
 }
 
-/** An agent raise is the ferret's own: `from` must be the caller's ferret, so an agent writes only its own asks. */
-export function checkRaiseAuthority(input: Pick<RaiseParsed, 'raisedBy' | 'from'>, by: string): void {
+/**
+ * An agent raise is the ferret's own: `from` must be the caller's ferret, so an agent writes only its own asks. And a
+ * non-owner `by` a TRANSPORT carried (`by !== caller`: a ferret reached through a route) may raise ONLY as itself — an agent
+ * ask from its own ferret — never as `human` or `daemon`, and never in another ferret's name. `caller` is the id the kernel
+ * handed the view to; a plugin raising as itself keeps its own rules.
+ */
+export function checkRaiseAuthority(
+  input: Pick<RaiseParsed, 'raisedBy' | 'from'>,
+  by: string,
+  caller: string = by,
+): void {
   if (input.raisedBy === 'agent' && input.from !== by)
     throw new AskForbiddenError(`an agent raise is the ferret's own: "${by}" may not raise as "${input.from ?? ''}"`);
+  if (by !== caller && !isOwner(by) && input.raisedBy !== 'agent')
+    throw new AskForbiddenError(`"${by}" is a ferret and may raise only as itself, never as "${input.raisedBy}"`);
 }
 
 /** `close`, whatever its reason, is the owner's or the raiser's. A raiser is one that raised it through this API. */

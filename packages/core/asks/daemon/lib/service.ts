@@ -145,6 +145,8 @@ export class AsksService {
   readonly #deps: AsksServiceDeps;
   readonly #receipts = new InMemoryReceipts<unknown>();
   readonly #sources = new Map<string, AskSourceV2>();
+  /** The tail of each ask's queue of acts in this process (see {@link AsksService.#single}). */
+  readonly #flights = new Map<number, Promise<unknown>>();
 
   constructor(deps: AsksServiceDeps) {
     this.#deps = deps;
@@ -178,7 +180,7 @@ export class AsksService {
     const parsed = RaiseInputSchema.parse(input);
     const { requestId, raiseKey, mode } = RaiseMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'raise');
-    checkRaiseAuthority(parsed, by);
+    checkRaiseAuthority(parsed, by, caller);
     if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task')
       throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
     const digest = digestOf('raise', [parsed, raiseKey ?? null, mode ?? null]);
@@ -287,7 +289,7 @@ export class AsksService {
           const answer: AnswerInput = { effect: 'dismiss' };
           const act = this.#act0(by, requestId, row, answer, at);
           statements.push(...insertAct(act));
-          outbox.push(...this.#deliver(row, act.answerId, answer));
+          outbox.push(...this.#deliver(row, by, act.answerId, answer));
         }
         return { statements, changes: [mark(row.id)], outbox };
       },
@@ -319,6 +321,8 @@ export class AsksService {
         if (parsed.action === 'unsnooze') return this.#decideSnooze(row, null);
         if (row.state !== 'open') return { statements: [] };
         const at = this.#deps.clock.now();
+        // By design: these are the MACHINE agenda's own asks (checked above), so there is no raiser world to move: `apply` is not
+        // run and no `AskAnsweredV2` wake-up is published for `done`; a raiser that wants to know reads the feed (the act is in it).
         const answer: AnswerInput = { effect: parsed.action === 'dismiss' ? 'dismiss' : 'done' };
         const act = this.#act0(by, requestId, row, answer, at);
         const statements: Statement[] = [
@@ -416,27 +420,53 @@ export class AsksService {
       const { store } = this.#deps;
       if ((await this.#replayed(by, requestId, digest)) !== undefined) return undefined;
       const id = askNumber(ref);
-      for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-        const row = await store.ask(id);
-        if (row === undefined) throw new AskNotFoundError(ref);
-        await step.authorize(row);
-        const decision = await step.decide(row);
-        const done = await store.commit({
-          request: { caller: by, requestId, digest, result: JSON.stringify(decision.result ?? {}) },
-          statements: decision.statements,
-          ...(decision.changes === undefined ? {} : { changes: decision.changes }),
-          ...(decision.outbox === undefined ? {} : { outbox: decision.outbox }),
-        });
-        if (!done.ok && done.error.kind === 'stale') continue;
-        const answer: MutationAnswer = unwrap(done);
-        if (!answer.replayed && decision.statements.length > 0) {
-          this.#deps.publish.changed({ ask: idText(id) });
-          if (decision.answered !== undefined) this.#deps.publish.answered({ ask: idText(id), ...decision.answered });
+      // One act at a time per ask: the second act reads the ask AFTER the first has committed, so a loser is refused before `apply`.
+      return await this.#single(id, async () => {
+        // A copy of this very request may have finished while this one waited its turn.
+        if ((await this.#replayed(by, requestId, digest)) !== undefined) return undefined;
+        for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+          const row = await store.ask(id);
+          if (row === undefined) throw new AskNotFoundError(ref);
+          await step.authorize(row);
+          const decision = await step.decide(row);
+          const done = await store.commit({
+            request: { caller: by, requestId, digest, result: JSON.stringify(decision.result ?? {}) },
+            statements: decision.statements,
+            ...(decision.changes === undefined ? {} : { changes: decision.changes }),
+            ...(decision.outbox === undefined ? {} : { outbox: decision.outbox }),
+          });
+          if (!done.ok && done.error.kind === 'stale') continue;
+          const answer: MutationAnswer = unwrap(done);
+          if (!answer.replayed && decision.statements.length > 0) {
+            this.#deps.publish.changed({ ask: idText(id) });
+            if (decision.answered !== undefined) this.#deps.publish.answered({ ask: idText(id), ...decision.answered });
+          }
+          return undefined;
         }
-        return undefined;
-      }
-      throw new AskRefusedError('the ask kept changing while you acted on it; read it again', 'busy');
+        throw new AskRefusedError('the ask kept changing while you acted on it; read it again', 'busy');
+      });
     });
+  }
+
+  /**
+   * Runs `run` after every act already queued on ask `id` has settled (a refusal or a failure frees the next one). Asks.sqlite has
+   * ONE writer daemon, so a queue per ask in this process is the whole of "one act at a time": `#decideAnswer` reads the row,
+   * calls the raiser's `apply` and only then commits, and without the queue two different answers would both reach `apply`
+   * while one of them loses the commit (a lead's refused approve landing after the owner's reject).
+   */
+  async #single<T>(id: number, run: () => Promise<T>): Promise<T> {
+    const queued = this.#flights.get(id) ?? Promise.resolve();
+    const turn = queued.then(run, run);
+    const tail = turn.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#flights.set(id, tail);
+    try {
+      return await turn;
+    } finally {
+      if (this.#flights.get(id) === tail) this.#flights.delete(id);
+    }
   }
 
   #act0(
@@ -458,7 +488,7 @@ export class AsksService {
   }
 
   /** An answer reaches its ferret ONCE: one outbox effect, its id the downstream send id. Only a ferret's own ask has a terminal to type into. */
-  #deliver(row: AskDb, answerId: AnswerId, answer: AnswerInput): NonNullable<Decision['outbox']>[number][] {
+  #deliver(row: AskDb, by: string, answerId: AnswerId, answer: AnswerInput): NonNullable<Decision['outbox']>[number][] {
     if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
     return [
       {
@@ -466,7 +496,7 @@ export class AsksService {
         kind: 'deliver',
         payload: JSON.stringify({
           ferret: row.from_ferret,
-          text: deliveryText(`^${idText(row.id)}`, row.title, answer),
+          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by),
         }),
       },
     ];
@@ -489,13 +519,13 @@ export class AsksService {
           ...talk,
         ],
         changes: [mark(row.id)],
-        outbox: this.#deliver(row, act.answerId, answer),
+        outbox: this.#deliver(row, by, act.answerId, answer),
       };
     if (answer.effect === 'needs-info')
       return {
         statements: [moveAsk(row.id, row.version, { waiting: 'ferret' }), ...insertAct(act), ...talk],
         changes: [mark(row.id)],
-        outbox: this.#deliver(row, act.answerId, answer),
+        outbox: this.#deliver(row, by, act.answerId, answer),
       };
     const applying: ApplyingAnswer = {
       answerId: act.answerId,
@@ -516,7 +546,7 @@ export class AsksService {
         ...talk,
       ],
       changes: [mark(row.id)],
-      outbox: this.#deliver(row, act.answerId, answer),
+      outbox: this.#deliver(row, by, act.answerId, answer),
       answered: { answerId: act.answerId, raiser: row.raiser },
     };
   }

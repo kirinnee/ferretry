@@ -8,6 +8,7 @@ import {
   AskRefusedError,
   type RaiseInput,
 } from '../../../../contract/v2/index.ts';
+import { failure } from '../../../../contract/testing/v2.ts';
 import { AsksService } from '../../../../daemon/lib/service.ts';
 import { AskUnavailableError, type AsksStorePort } from '../../../../daemon/lib/store/ports.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -112,7 +113,7 @@ describe('find', () => {
     const api = rig.service().view('plugin-a');
     await api.raise(ask(1), { requestId: 'r1' });
     await api.raise(ask(2), { requestId: 'r2' });
-    await expect(api.find({ cursor: 'nope', limit: 1 })).rejects.toBeInstanceOf(AskQueryError);
+    expect(await failure(api.find({ cursor: 'nope', limit: 1 }))).toBeInstanceOf(AskQueryError);
   });
 });
 
@@ -127,11 +128,17 @@ describe('answers, closes and the machine’s own verbs', () => {
     expect([shown?.state, shown?.waiting]).toEqual(['open', 'ferret']);
     expect((await api.answers({})).rows.map(row => row.answer.effect)).toEqual(['needs-info']);
     expect((await api.child(ref, 'messages')).rows.map(row => row.text)).toEqual(['which one?']);
-    await expect(
-      owner.answer(ref, { effect: 'approve', version: (shown?.version as number) + 7 }, { requestId: 'a2', ...OWNER }),
-    ).rejects.toMatchObject({ code: 'ask_changed' });
+    expect(
+      await failure(
+        owner.answer(
+          ref,
+          { effect: 'approve', version: (shown?.version as number) + 7 },
+          { requestId: 'a2', ...OWNER },
+        ),
+      ),
+    ).toMatchObject({ code: 'ask_changed' });
     await owner.answer(ref, { effect: 'approve' }, { requestId: 'a3', ...OWNER });
-    await expect(owner.answer(ref, { effect: 'reject' }, { requestId: 'a4', ...OWNER })).rejects.toMatchObject({
+    expect(await failure(owner.answer(ref, { effect: 'reject' }, { requestId: 'a4', ...OWNER }))).toMatchObject({
       code: 'closed',
     });
   });
@@ -179,16 +186,16 @@ describe('answers, closes and the machine’s own verbs', () => {
   test('an ask nobody raised is not found, and neither is a malformed reference', async () => {
     const rig = await fresh();
     const owner = rig.service().view('agenda');
-    await expect(
-      owner.answer('A99' as AskRef, { effect: 'approve' }, { requestId: 'a1', ...OWNER }),
-    ).rejects.toBeInstanceOf(AskNotFoundError);
-    await expect(
-      owner.answer('nope' as AskRef, { effect: 'approve' }, { requestId: 'a2', ...OWNER }),
-    ).rejects.toBeInstanceOf(AskNotFoundError);
+    expect(
+      await failure(owner.answer('A99' as AskRef, { effect: 'approve' }, { requestId: 'a1', ...OWNER })),
+    ).toBeInstanceOf(AskNotFoundError);
+    expect(
+      await failure(owner.answer('nope' as AskRef, { effect: 'approve' }, { requestId: 'a2', ...OWNER })),
+    ).toBeInstanceOf(AskNotFoundError);
     expect(await owner.show('nope' as AskRef)).toBeUndefined();
-    await expect(owner.child('nope' as AskRef, 'tabs')).rejects.toBeInstanceOf(AskNotFoundError);
-    await expect(owner.child('A1' as AskRef, 'tabs', { limit: 0 })).rejects.toBeInstanceOf(AskQueryError);
-    await expect(owner.answers({ ask: 'A1' as never }, 'garbage')).rejects.toBeInstanceOf(AskQueryError);
+    expect(await failure(owner.child('nope' as AskRef, 'tabs'))).toBeInstanceOf(AskNotFoundError);
+    expect(await failure(owner.child('A1' as AskRef, 'tabs', { limit: 0 }))).toBeInstanceOf(AskQueryError);
+    expect(await failure(owner.answers({ ask: 'A1' as never }, 'garbage'))).toBeInstanceOf(AskQueryError);
   });
 
   test('a standing re-word keeps a version row and the tabs of the new words; answers narrow by about', async () => {
@@ -212,7 +219,7 @@ describe('answers, closes and the machine’s own verbs', () => {
     const vault = rig.service().view('vault');
     expect(await vault.tell?.('s1', 'hello', 'send-1')).toBe('queued');
     expect(await vault.tell?.('s1', 'hello', 'send-1')).toBe('known');
-    await expect(vault.tell?.('s1', 'other', 'send-1')).rejects.toBeInstanceOf(AskConflictError);
+    expect(await failure(vault.tell?.('s1', 'other', 'send-1'))).toBeInstanceOf(AskConflictError);
   });
 });
 
@@ -247,9 +254,9 @@ describe('a store that keeps changing under the service, or is gone', () => {
       .view('plugin-a')
       .raise(ask(1, { kind: 'permission' }), { requestId: 'r1' });
     const service = lying(rig, { ask: row => ({ ...(row as object), version: 99 }) });
-    await expect(
-      service.view('agenda').answer(ref, { effect: 'approve' }, { requestId: 'a1', by: 'host' }),
-    ).rejects.toBeInstanceOf(AskRefusedError);
+    expect(
+      await failure(service.view('agenda').answer(ref, { effect: 'approve' }, { requestId: 'a1', by: 'host' })),
+    ).toBeInstanceOf(AskRefusedError);
   });
 
   test('a raise whose key keeps being taken by somebody else, or whose standing ask keeps moving, gives up too', async () => {
@@ -257,30 +264,34 @@ describe('a store that keeps changing under the service, or is gone', () => {
     const real = rig.service().view('plugin-a');
     await real.raise(ask(1, { kind: 'notice' }), { requestId: 'r1', raiseKey: 'k', mode: 'standing' });
     const hidden = lying(rig, { keyed: () => undefined });
-    await expect(
-      hidden.view('plugin-a').raise(ask(2, { kind: 'notice' }), { requestId: 'r2', raiseKey: 'k' }),
-    ).rejects.toBeInstanceOf(AskRefusedError);
+    expect(
+      await failure(hidden.view('plugin-a').raise(ask(2, { kind: 'notice' }), { requestId: 'r2', raiseKey: 'k' })),
+    ).toBeInstanceOf(AskRefusedError);
     const moving = lying(rig, { keyed: row => (row === undefined ? undefined : { ...(row as object), version: 99 }) });
-    await expect(
-      moving.view('plugin-a').raise(ask(3, { kind: 'notice' }), { requestId: 'r3', raiseKey: 'k', mode: 'standing' }),
-    ).rejects.toBeInstanceOf(AskRefusedError);
+    expect(
+      await failure(
+        moving.view('plugin-a').raise(ask(3, { kind: 'notice' }), { requestId: 'r3', raiseKey: 'k', mode: 'standing' }),
+      ),
+    ).toBeInstanceOf(AskRefusedError);
   });
 
   test('a database that is gone says so: unavailable, retry with the same request id', async () => {
     const rig = await fresh();
     const api = rig.service().view('plugin-a');
     await rig.db().close();
-    await expect(api.raise(ask(1), { requestId: 'r1' })).rejects.toBeInstanceOf(AskUnavailableError);
-    await expect(api.find({})).rejects.toBeInstanceOf(AskUnavailableError);
+    expect(await failure(api.raise(ask(1), { requestId: 'r1' }))).toBeInstanceOf(AskUnavailableError);
+    expect(await failure(api.find({}))).toBeInstanceOf(AskUnavailableError);
   });
 
   test('an agent can not raise as another ferret, and a plugin can not answer', async () => {
     const rig = await fresh();
-    await expect(
-      rig
-        .service()
-        .view('s2')
-        .raise(ask(1, { raisedBy: 'agent', from: 's1' }), { requestId: 'r1' }),
-    ).rejects.toBeInstanceOf(AskForbiddenError);
+    expect(
+      await failure(
+        rig
+          .service()
+          .view('s2')
+          .raise(ask(1, { raisedBy: 'agent', from: 's1' }), { requestId: 'r1' }),
+      ),
+    ).toBeInstanceOf(AskForbiddenError);
   });
 });

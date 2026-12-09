@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { appendFile as appendFileAsync, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { AskRef } from '../../../../contract/v2/index.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -181,3 +181,75 @@ test('drain: killed between a send and its complete, the replay re-sends the SAM
     await rig.dispose();
   }
 }, 90_000);
+
+/** Runs the `deliver` scenario to the named point, where the child kills ITSELF with SIGKILL; the exit status proves it did. */
+async function deliverAndDie(home: string, killAt: string): Promise<void> {
+  const child = Bun.spawn(['bun', CHILD, home, 'deliver', '1', home, killAt], { stdout: 'pipe', stderr: 'inherit' });
+  await child.exited;
+  expect(child.signalCode).toBe('SIGKILL');
+}
+
+/**
+ * One ferret's ask, answered by the owner, killed at a NAMED point; then the same process steps replayed from a fresh
+ * process (a daemon restart whose database clock is past the dead holder's lease). Whatever the point, the ferret is
+ * delivered ONE distinct send id, the ask is answered once with one act, and nothing is left in the outbox.
+ */
+async function replayAfter(point: string): Promise<{ sent: string[]; sendIds: Set<string> }> {
+  const home = await fresh();
+  await deliverAndDie(home, point);
+  const rig = await asksRig({ home, clockSkewMs: 120_000 });
+  try {
+    const own = rig.service().view('s1');
+    const owner = rig.service().view('agenda');
+    const ref = await own.raise(
+      { kind: 'yesno', title: 'Ask', why: 'why', raisedBy: 'agent', from: 's1' },
+      { requestId: 'r1' },
+    );
+    expect(`${ref}`).toBe('A1');
+    await owner.answer(ref, { effect: 'approve' }, { requestId: 'a1', by: 'host' });
+    const { OutboxDrainer } = await import('../../../../daemon/lib/drainer.ts');
+    const drainer = new OutboxDrainer({
+      store: rig.store(),
+      nowMs: () => Date.now(),
+      warn: () => undefined,
+      delivery: () => ({
+        send: async (_ferret, _text, sendId) => await appendFileAsync(`${home}/sent.log`, `${sendId}\n`),
+      }),
+    });
+    for (let round = 0; round < 3; round += 1) await drainer.drain();
+    const shown = await own.show(ref);
+    expect([shown?.state, shown?.version]).toEqual(['answered', 2]);
+    const acts = await rig.db().read<{ n: number }>('SELECT count(*) AS n FROM ask_acts');
+    expect(acts.ok && acts.value[0]?.n).toBe(1);
+    const left = await rig.db().read<{ n: number }>('SELECT count(*) AS n FROM outbox');
+    expect(left.ok && left.value[0]?.n).toBe(0);
+    const sent = await lines(`${home}/sent.log`);
+    return { sent, sendIds: new Set(sent) };
+  } finally {
+    await rig.dispose();
+  }
+}
+
+test('kill -9 right after the ask is written: the answer replays and the ferret hears it once', async () => {
+  const { sent, sendIds } = await replayAfter('after-ask');
+  expect(sendIds.size).toBe(1);
+  expect(sent).toHaveLength(1);
+}, 60_000);
+
+test('kill -9 right after the answer and its outbox row commit: the drain delivers the one queued effect once', async () => {
+  const { sent, sendIds } = await replayAfter('after-outbox');
+  expect(sendIds.size).toBe(1);
+  expect(sent).toHaveLength(1);
+}, 60_000);
+
+test('kill -9 while delivering with the lease held: the lease runs out, one delivery, nothing was sent twice', async () => {
+  const { sent, sendIds } = await replayAfter('in-delivery');
+  expect(sendIds.size).toBe(1);
+  expect(sent).toHaveLength(1);
+}, 60_000);
+
+test('kill -9 after the delivery, before complete: the same send id goes out again (the ferret dedupes on it), one distinct delivery', async () => {
+  const { sent, sendIds } = await replayAfter('after-send');
+  expect(sendIds.size).toBe(1);
+  expect(sent).toEqual([...sendIds, ...sendIds]);
+}, 60_000);
