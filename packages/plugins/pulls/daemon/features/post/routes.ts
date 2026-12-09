@@ -2,6 +2,7 @@ import { type AuditActor, type AuditDraft, auditKind } from '@ferretry/core-gate
 import {
   type CallContext,
   decodeParameter,
+  headerValue,
   jsonResponse,
   type Log,
   NoEffectError,
@@ -80,7 +81,6 @@ export function postRoutes(services: PostServices) {
   const post =
     <
       S extends z.ZodType<{
-        requestId: string;
         body: string;
         postAnyway?: boolean | undefined;
         account: { id: string; login: string };
@@ -93,11 +93,14 @@ export function postRoutes(services: PostServices) {
       const request = (await parseBody(call.request, schema, BODY_LIMIT)) as z.output<S>;
       const { target, repo, number } = await addressOf(services, call);
       const record = services.record();
+      // The id is the kernel's receipt key and has no other home: the audit line names it from the header (the route is
+      // `idempotent`, so the kernel has refused a call without one before this runs).
+      const requestId = headerValue(call.request, 'x-fy-request-id')?.trim() ?? '';
       const detailOf = (extra: Record<string, string | number | boolean>) => ({
         repo: `${repo.owner}/${repo.name}`,
         number,
         kind,
-        requestId: request.requestId,
+        requestId,
         account: target.account,
         ...extra,
       });
@@ -126,7 +129,7 @@ export function postRoutes(services: PostServices) {
         services.log.error('a post went out (or was refused) and its audit line could not be written', {
           kind,
           outcome,
-          requestId: request.requestId,
+          requestId,
           project: target.project,
         });
       };

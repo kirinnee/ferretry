@@ -54,11 +54,14 @@ async function boot(
   });
   const logs = () => host.logs;
   // The tap's one id travels as the header the kernel keeps its receipt under, and in the body as before.
-  const post = async (leaf: string, body: unknown, headers: Record<string, string> = {}) =>
-    await host.request('POST', `${BASE}/${leaf}`, {
+  // `requestId` in what a test passes is the tap's id: it goes in the header, the only place the daemon reads it.
+  const post = async (leaf: string, given: object, headers: Record<string, string> = {}) => {
+    const { requestId = ID, ...body } = given as { requestId?: string };
+    return await host.request('POST', `${BASE}/${leaf}`, {
       body,
-      headers: { 'x-fy-request-id': (body as { requestId: string }).requestId, ...headers },
+      headers: { 'x-fy-request-id': requestId, ...headers },
     });
+  };
   return {
     host,
     logs,
@@ -72,7 +75,7 @@ async function boot(
   };
 }
 
-const comment = (extra: object = {}) => ({ requestId: ID, body: 'Looks good to me.', account: SHOWN, ...extra });
+const comment = (extra: object = {}) => ({ body: 'Looks good to me.', account: SHOWN, ...extra });
 const posted = (w: { github: FakeGithub }) => w.github.seen.filter(call => call.method === 'POST');
 /** The lines a post leaves on the log: the intent before it is sent, and the outcome after. */
 const lines = (w: { gate: FakeGate | null }, event: 'pulls.comment.intent' | 'pulls.comment.posted') =>
@@ -100,7 +103,7 @@ describe('POST …/comment', () => {
     const again = await w.post('comment', comment());
     expect(again.status).toBe(201);
     // The kernel answers a repeat from its receipt: the first answer again, never a second post.
-    expect(again.json()).toEqual(first.json());
+    expect(again.json()).toEqual({ ...(first.json() as object), replayed: true });
     const both = await Promise.all([
       w.post('comment', comment({ requestId: 'req-bbbbbbbbbbbbbbbb' })),
       w.post('comment', comment({ requestId: 'req-bbbbbbbbbbbbbbbb' })),

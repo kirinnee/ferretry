@@ -21,6 +21,7 @@ const SECRET = 'my key is ghp_0123456789abcdefghijklmnopqrstuvwxyzAB';
 interface Call {
   readonly route: string;
   readonly body: Record<string, unknown> | undefined;
+  readonly headers: Record<string, string> | undefined;
 }
 
 const PAGE = PullPageAnswerSchema.parse({
@@ -67,7 +68,7 @@ function scripted(
   const calls: Call[] = [];
   const reads: string[] = [];
   const client: PullsClient = {
-    call: (async (route: string, init?: { body?: Record<string, unknown> }) => {
+    call: (async (route: string, init?: { body?: Record<string, unknown>; headers?: Record<string, string> }) => {
       if (route.startsWith('GET') && route.endsWith('/poster')) {
         if (login instanceof Error) throw login;
         return { id: 'gha_4242', login: typeof login === 'function' ? login() : login };
@@ -76,8 +77,8 @@ function scripted(
         reads.push(route);
         return await read(route, reads.length);
       }
-      calls.push({ route, body: init?.body });
-      return await onPost({ route, body: init?.body }, calls.length);
+      calls.push({ route, body: init?.body, headers: init?.headers });
+      return await onPost({ route, body: init?.body, headers: init?.headers }, calls.length);
     }) as PullsClient['call'],
   };
   return { client, calls, reads };
@@ -230,10 +231,10 @@ describe('the comment box', () => {
     await settled(mounted, '[data-compose-posted]');
     expect(calls).toHaveLength(1);
     expect(calls[0]?.route).toBe('POST /v1/pulls/:project/:repo/:number/comment');
-    expect(Object.keys(calls[0]?.body ?? {}).sort()).toEqual(['account', 'body', 'requestId']);
+    expect(Object.keys(calls[0]?.body ?? {}).sort()).toEqual(['account', 'body']);
     expect(calls[0]?.body?.account).toEqual({ id: 'gha_4242', login: 'octo-fake' });
     expect(calls[0]?.body?.body).toBe('Looks good to me.');
-    expect(String(calls[0]?.body?.requestId)).toMatch(/^[A-Za-z0-9_-]{16,64}$/u);
+    expect(String(calls[0]?.headers?.['x-fy-request-id'])).toMatch(/^[A-Za-z0-9_-]{16,64}$/u);
     expect(mounted.container.querySelector<HTMLTextAreaElement>('[data-compose-box]')?.value).toBe('');
     expect(mounted.container.querySelector('[data-compose-posted] a')?.getAttribute('href')).toBe(POSTED.url);
     expect(changed.length).toBeGreaterThan(0);
@@ -276,7 +277,7 @@ describe('the comment box', () => {
     await type(mounted, '+1');
     await tap(mounted);
     await settleUntil(() => calls.length === 2, 'second post', interact);
-    expect(calls[0]?.body?.requestId).not.toBe(calls[1]?.body?.requestId);
+    expect(calls[0]?.headers?.['x-fy-request-id']).not.toBe(calls[1]?.headers?.['x-fy-request-id']);
     await mounted.unmount();
   });
 
@@ -322,7 +323,7 @@ describe('the comment box', () => {
     await interact(() => anyway.click());
     await settled(mounted, '[data-compose-posted]');
     expect(calls).toHaveLength(2);
-    expect(calls[1]?.body?.requestId).toBe(calls[0]?.body?.requestId);
+    expect(calls[1]?.headers?.['x-fy-request-id']).toBe(calls[0]?.headers?.['x-fy-request-id']);
     await mounted.unmount();
   });
 
@@ -347,7 +348,7 @@ describe('the comment box', () => {
     await tap(mounted);
     await settled(mounted, '[data-compose-posted]');
     expect(calls).toHaveLength(2);
-    expect(calls[1]?.body?.requestId).not.toBe(calls[0]?.body?.requestId);
+    expect(calls[1]?.headers?.['x-fy-request-id']).not.toBe(calls[0]?.headers?.['x-fy-request-id']);
     await mounted.unmount();
   });
 

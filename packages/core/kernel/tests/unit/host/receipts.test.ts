@@ -114,7 +114,8 @@ describe('exactly-once mutating routes (CORE-6b)', () => {
     const again = await send(dispatcher, 'id-1', { a: 1 });
     expect(world.effects).toHaveLength(1);
     expect(first.status).toBe(200);
-    expect(json(again)).toEqual({ applied: 1 });
+    expect(json(again)).toEqual({ applied: 1, replayed: true });
+    expect(json(first)).toEqual({ applied: 1 });
     expect(again.headers.get('x-fy-replayed')).toBe('true');
   });
 
@@ -131,7 +132,7 @@ describe('exactly-once mutating routes (CORE-6b)', () => {
     await send(dispatcher, 'id-1', { a: 1 });
     world.now += 6 * 24 * HOUR;
     const sixDays = await send(dispatcher, 'id-1', { a: 1 });
-    expect(json(sixDays)).toEqual({ applied: 1 });
+    expect(json(sixDays)).toEqual({ applied: 1, replayed: true });
     expect(world.effects).toHaveLength(1);
     world.now += 2 * 24 * HOUR;
     const eight = await send(dispatcher, 'id-1', { a: 1 });
@@ -199,7 +200,7 @@ describe('exactly-once mutating routes (CORE-6b)', () => {
     expect(world.effects).toEqual(['ran']);
     release();
     expect(json(await first)).toEqual({ done: true });
-    expect(json(await send(dispatcher, 'slow', { a: 1 }))).toEqual({ done: true });
+    expect(json(await send(dispatcher, 'slow', { a: 1 }))).toEqual({ done: true, replayed: true });
   });
 
   test('a repeat that waits inside the deadline is handed the first answer', async () => {
@@ -216,7 +217,7 @@ describe('exactly-once mutating routes (CORE-6b)', () => {
     await new Promise(resolve => setTimeout(resolve, 2));
     const waiting = send(dispatcher, 'slow', { a: 1 });
     setTimeout(() => release(), 5);
-    expect(json(await waiting)).toEqual({ done: true });
+    expect(json(await waiting)).toEqual({ done: true, replayed: true });
     await first;
     expect(world.effects).toEqual(['ran']);
   });
@@ -264,7 +265,7 @@ describe('exactly-once mutating routes (CORE-6b)', () => {
     expect((await send(dispatcher, 'fix', { v: 'soft' })).status).toBe(409);
     expect((await send(dispatcher, 'fix', { v: 'good' })).status).toBe(200);
     expect(world.effects).toHaveLength(1);
-    expect(json(await send(dispatcher, 'fix', { v: 'good' }))).toEqual({ ok: true });
+    expect(json(await send(dispatcher, 'fix', { v: 'good' }))).toEqual({ ok: true, replayed: true });
     expect(world.effects).toHaveLength(1);
   });
 
@@ -288,7 +289,7 @@ describe('exactly-once mutating routes (CORE-6b)', () => {
     const full = await send(dispatcher, 'three', { a: 1 });
     expect(full.status).toBe(503);
     expect(json(full).code).toBe('receipts_full');
-    expect(json(await send(dispatcher, 'one', { a: 1 }))).toEqual({ applied: 1 });
+    expect(json(await send(dispatcher, 'one', { a: 1 }))).toEqual({ applied: 1, replayed: true });
     expect(world.effects).toHaveLength(2);
     // Age is the only way out: once the window ends a new id fits again.
     world.now += 8 * 24 * HOUR;

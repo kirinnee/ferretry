@@ -133,11 +133,24 @@ function stored(response: ApiResponse): StoredAnswer | undefined {
   return { status: response.status, headers: [...response.headers], body: response.body };
 }
 
-const replayed = (answer: StoredAnswer): ApiResponse => ({
-  status: answer.status,
-  headers: new Map([...answer.headers, ['x-fy-replayed', 'true']]),
-  body: answer.body,
-});
+/**
+ * A repeat is the first answer again, marked: the header `x-fy-replayed: true`, and `replayed: true` in a JSON object body
+ * (the convention the agenda's own resend answer had), so a client that reads only the body can say "this was already done".
+ */
+function marked(response: ApiResponse): ApiResponse {
+  let body = response.body;
+  try {
+    const parsed: unknown = JSON.parse(response.body);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed))
+      body = JSON.stringify({ ...(parsed as Record<string, unknown>), replayed: true });
+  } catch {
+    // Not JSON: the header alone says it.
+  }
+  return { ...response, body, headers: new Map([...response.headers, ['x-fy-replayed', 'true']]) };
+}
+
+const replayed = (answer: StoredAnswer): ApiResponse =>
+  marked({ status: answer.status, headers: new Map(answer.headers), body: answer.body });
 
 export class ExactlyOnce {
   readonly #options: ExactlyOnceOptions;
@@ -309,7 +322,7 @@ export class ExactlyOnce {
         return errorResponse(409, 'that request is still being applied; try again shortly', RECEIPT_CODES.inFlight);
       if (settled.kind === 'released') return 'again';
       if (settled.kind === 'unknown') return unknown();
-      return { ...settled.response, headers: new Map([...settled.response.headers, ['x-fy-replayed', 'true']]) };
+      return marked(settled.response);
     } finally {
       cancel();
     }
