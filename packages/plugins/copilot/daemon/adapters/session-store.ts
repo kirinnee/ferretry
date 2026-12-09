@@ -10,11 +10,6 @@ const POLL_MS = 1000;
 
 const scrub = async (value: JsonValue, mask: (text: string) => Promise<string>): Promise<JsonValue> => {
   if (typeof value === 'string') return await mask(value);
-  if (Array.isArray(value)) {
-    const items: JsonValue[] = [];
-    for (const item of value) items.push(await scrub(item, mask));
-    return items;
-  }
   if (typeof value === 'object' && value !== null) {
     const fields: Array<[string, JsonValue]> = [];
     for (const [key, item] of Object.entries(value)) fields.push([key, await scrub(item, mask)]);

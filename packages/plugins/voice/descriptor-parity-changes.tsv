@@ -2,15 +2,4 @@
 # table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
 # scripts/validate/descriptor-parity.ts.
 route	POST /v1/stt/enhance	changed	tightened by lead decision (R-0400): today caller=any, 5.0 caller=person; enhancement spends the operator's provider key, and a ferret must not trigger a paid call unattended
-route	GET /v1/voice/engine	added	new in 5.0: voice mode runs speech on the machine (card F1268); the app reads what is installed on it (design: docs/design/voice-modes.md section 2)
-route	POST /v1/voice/engine/install	added	new in 5.0: voice mode runs speech on the machine (card F1268); a person installs its pinned, hash-checked model files
-route	DELETE /v1/voice/engine	added	new in 5.0: voice mode runs speech on the machine (card F1268); a person removes the files it installed
-route	GET /v1/voice/reply-voice	added	new in 5.0: voice mode speaks a ferret's reply with Kokoro on the machine (card F1268, unit 6); the app reads what is installed on it
-route	POST /v1/voice/reply-voice/install	added	new in 5.0: voice mode speaks a ferret's reply with Kokoro on the machine (card F1268, unit 6); a person installs its pinned, hash-checked voice files
-route	DELETE /v1/voice/reply-voice	added	new in 5.0: voice mode speaks a ferret's reply with Kokoro on the machine (card F1268, unit 6); a person removes the files it installed
-route	GET /v1/voice/reply-voice/elevenlabs	added	new in 5.0: ElevenLabs is an optional reply voice (card F1268, unit 10); the app reads which voice is chosen, whether a key name exists and how many characters were spoken today; it opens no key
-route	GET /v1/voice/reply-voice/elevenlabs/voices	added	new in 5.0: ElevenLabs is an optional reply voice (card F1268, unit 10); a person's secrets.use reads the account's voices through the Vault's outbound holder (one key use, audited as secrets.used, nothing spoken or billed)
 socket	GET /v1/voice/stream	added	new in 5.0: voice mode streams the microphone to the machine and the machine sends each finished turn to the ferret (card F1268, unit 4; design: docs/design/voice-modes.md section 3); a person-only voice.use socket
-route	POST /v1/voice/entry	added	new in 5.0: voice mode tells a ferret once per chat (card F6418, V1); a phone on its own speech has no stream to carry the entry message, so it asks the machine, which holds one claim per chat for the machine's stream and every phone engine; a fleet.use person act with a fixed sentence and none of the person's words
-route	POST /v1/voice/kept/:turn/send	added	new in 5.0 (voice round V-0, declared now and built in V-5): offers back the words of a turn that was not sent because the phone went silent, under the turn's own send id; a person's, voice.use; answers 501 until V-5
-route	POST /v1/voice/kept/:turn/drop	added	new in 5.0 (voice round V-0, declared now and built in V-5): forgets the kept words of one turn; a person's, voice.use; answers 501 until V-5

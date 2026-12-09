@@ -278,3 +278,35 @@ it('concurrent reclaimers never remove or share a freshly acquired live lease', 
     delayedRemove.mockRestore();
   }
 });
+
+it('fails loudly, naming the errno, when the mutex cannot be taken for a reason other than another holder', () => {
+  const failure = (): unknown => {
+    try {
+      tryProfileReclaimLock(-1, process.platform);
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  };
+
+  expect(failure()).toMatchObject({ message: 'browser reclaim mutex failed', errno: os.constants.errno.EBADF });
+});
+
+it('reclaims a lease whose daemon and recorded Chrome are both gone, and says when a profile was last used', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ferretry-profile-dead-chrome-'));
+  roots.push(root);
+  const subject = new BrowserProfileStore(root, { daemonPid: 1001, isProcessAlive: pid => pid === 1001 });
+  expect(await subject.lastUsedAt('work')).toBeUndefined();
+  await (await subject.acquire('work', { sessionId: 'seed' })).release();
+  expect(new Date((await subject.lastUsedAt('work')) as string).getTime()).toBeGreaterThan(Date.now() - 60_000);
+  const paths = subject.paths('work');
+  await fs.writeFile(
+    paths.leaseFile,
+    JSON.stringify({ sessionId: 'dead', daemonPid: 9999, chromePid: 9998, acquiredAt: new Date(0).toISOString() }),
+  );
+
+  const lease = await subject.acquire('work', { sessionId: 'next' });
+
+  expect(lease.recoveredDeadOwner).toBe(true);
+  await lease.release();
+});
