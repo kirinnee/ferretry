@@ -25,7 +25,7 @@ interface Rule {
   /** Literals every match contains: a text without one of them is not read at all (one `includes` is far cheaper than a lookbehind at every character). */
   readonly contains?: readonly string[];
   readonly pattern: RegExp;
-  readonly replace: string | ((substring: string, ...groups: string[]) => string);
+  readonly replace: string;
 }
 
 /**
@@ -42,9 +42,7 @@ const replacing = (rule: Rule): Pass =>
   function* (text) {
     yield;
     if (rule.contains?.some(literal => !text.includes(literal)) === true) return text;
-    return typeof rule.replace === 'string'
-      ? text.replace(rule.pattern, rule.replace)
-      : text.replace(rule.pattern, rule.replace);
+    return text.replace(rule.pattern, rule.replace);
   };
 
 /**

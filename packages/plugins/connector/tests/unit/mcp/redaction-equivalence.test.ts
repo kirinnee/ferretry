@@ -1,4 +1,4 @@
-import { describe, it } from 'bun:test';
+import { describe, it, spyOn } from 'bun:test';
 import should from 'should';
 import {
   ConnectorTextGuard,
@@ -266,6 +266,18 @@ describe('the linear shape rules mask exactly what the old ones masked', () => {
   it('through the sliced pass too', async () => {
     const inputs = [...FIXTURES, ...generated(200, 99)];
     for (const input of inputs) should(await redactCredentialPatternsSliced(input)).equal(legacy(input));
+  });
+
+  it('hands the thread back between steps once a slice has run out, and still masks the same', async () => {
+    // A clock that jumps 100 ms on every read: every step finds the slice spent, so the pass yields as often as it can.
+    let now = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => (now += 100));
+    try {
+      const inputs = [...FIXTURES, ...generated(50, 7)];
+      for (const input of inputs) should(await redactCredentialPatternsSliced(input)).equal(legacy(input));
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('with several large texts paused mid-pass at once, each is still masked as if it ran alone', async () => {
