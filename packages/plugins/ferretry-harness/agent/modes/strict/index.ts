@@ -1,6 +1,12 @@
-import type { ModeDeps, ModeDriver } from '../../../contract/index.ts';
-
-/** The OpenCode port: per-family prompts, reminders, prune, auto-compaction. Built by the strict-session PR (E). */
-export function strictMode(_deps: ModeDeps): ModeDriver {
-  throw new Error('not built yet');
-}
+export { calculateCeiling, UNKNOWN_WINDOW } from './compaction/ceiling.ts';
+export { compact, compactionDue, ContextTooLongError } from './compaction/compact.ts';
+export type { CompactOutcome, Summarize, SummaryReply, SummaryRequest } from './compaction/compact.ts';
+export { strictMode } from './driver.ts';
+export { familyOf, familyPrompt } from './families.ts';
+export type { Message, ModelInfo } from './model.ts';
+export { prune } from './prune.ts';
+export { applyReminders } from './reminders.ts';
+export { createStrictSession } from './session.ts';
+export type { PreparedCall, StrictConfig, StrictSession } from './session.ts';
+export { MAX_STEPS_PROMPT } from './steps.ts';
+export { STRICT_TOOL_NAMES, strictTools } from './tools.ts';
