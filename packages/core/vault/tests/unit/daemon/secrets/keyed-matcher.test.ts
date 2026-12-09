@@ -209,11 +209,17 @@ describe('no regular expression keeps a value after the build (RegExp.input)', (
   }, 120_000);
 
   it('the check can see the leak it guards against: a successful regex on a value pins it until the build resets it', async () => {
-    const leak = async (): Promise<void> => {
+    const leak = (): void => {
       /\n/u.test(pem());
     };
-    await leak();
-    expect((await snapshotText()).includes(pemMark())).toBe(true);
+    // The regex and the snapshot run in ONE synchronous step: any await between them would let other work in this process
+    // (a timed-out test still running, a timer) run its own regex and replace RegExp.input, which made this flaky on CI.
+    // Turns of the event loop first, so earlier garbage is gone.
+    await snapshotText();
+    leak();
+    Bun.gc(true);
+    const snapshot = generateHeapSnapshot('v8');
+    expect(String(typeof snapshot === 'string' ? snapshot : JSON.stringify(snapshot)).includes(pemMark())).toBe(true);
     /(?:)/u.exec('');
     expect((await snapshotText()).includes(pemMark())).toBe(false);
   }, 120_000);
