@@ -151,6 +151,24 @@ describe('the machine speaks the ferret lines from its tail', () => {
     expect(out.said.note()?.text).toContain('Narration words heard.');
   });
 
+  test('the begun lines are bounded: past 64, the oldest is forgotten and the newest are kept', async () => {
+    const r = await rig();
+    const out = (
+      r.stream as unknown as {
+        replyOut: { markBegan(id: number): void; hasStarted(id: number): boolean };
+      }
+    ).replyOut;
+    for (let id = 0; id <= 64; id += 1) out.markBegan(id);
+    expect(out.hasStarted(0)).toBe(false);
+    expect(out.hasStarted(1)).toBe(true);
+    expect(out.hasStarted(64)).toBe(true);
+    // A line marked again moves to the newest end, so it outlives one marked once before it.
+    out.markBegan(1);
+    out.markBegan(65);
+    expect(out.hasStarted(1)).toBe(true);
+    expect(out.hasStarted(2)).toBe(false);
+  });
+
   test('a tool result and its body are never spoken, tag or not', async () => {
     const r = await rig();
     r.feed.push(user(), record('tool-result', 'r1', '<voice>LEAK.</voice> body'), said('<voice>Fine.</voice>'));
