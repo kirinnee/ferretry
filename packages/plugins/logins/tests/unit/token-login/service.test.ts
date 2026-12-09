@@ -34,6 +34,7 @@ function fakeWorld(
     readonly putFails?: boolean;
     readonly write?: LoginWriteResult;
     readonly existing?: Record<string, { harness: string; token?: string }>;
+    readonly killThrows?: boolean;
   } = {},
 ) {
   const timers: { at: number; run: () => void; live: boolean }[] = [];
@@ -70,6 +71,7 @@ function fakeWorld(
       kill: () => {
         record.killed = true;
         end(143);
+        if (options.killThrows === true) throw new Error('already gone');
       },
       exited,
     };
@@ -253,6 +255,60 @@ describe('the Claude 1-year token login', () => {
     const answer = await exchange;
     should(answer.ok).be.false();
     should((answer as { reason: string }).reason).containEql('waiting for the owner');
+  });
+});
+
+describe('the corners of the flow', () => {
+  it('should refuse a second code while one is being exchanged', async () => {
+    const world = fakeWorld();
+    await started(world);
+    const first = world.service.submitCode('work-2', CODE);
+    await tick();
+    const second = await world.service.submitCode('work-2', `${CODE}2`).catch(error => error);
+    should((second as TokenLoginRefusal).code).equal('busy');
+    world.children[0]!.say(SUCCESS);
+    should(await first).eql({ ok: true });
+  });
+
+  it('should say Claude has stopped listening when the child takes no more input', async () => {
+    const world = fakeWorld();
+    await started(world);
+    world.children[0]!.killed = true;
+    const answer = await world.service.submitCode('work-2', CODE);
+    should(answer.ok).be.false();
+    should((answer as { reason: string }).reason).containEql('stopped listening');
+  });
+
+  it('should end only the flow it is asked about on cancel, and everything on shutdown', async () => {
+    const world = fakeWorld();
+    await started(world);
+    world.service.cancel('someone-else');
+    should(world.children[0]!.killed).be.false();
+    world.service.cancel('work-2');
+    should(world.children[0]!.killed).be.true();
+    await started(world);
+    world.service.shutdown();
+    should(world.children[1]!.killed).be.true();
+  });
+
+  it('should say the login file could not be written when the write conflicts', async () => {
+    const world = fakeWorld({ write: 'conflict' });
+    await started(world);
+    const exchange = world.service.submitCode('work-2', CODE);
+    await tick();
+    world.children[0]!.say(SUCCESS);
+    const answer = await exchange;
+    should(answer.ok).be.false();
+    should((answer as { reason: string }).reason).containEql('could not be written');
+  });
+
+  it('should end a flow whose child cannot be killed any more', async () => {
+    const world = fakeWorld({ killThrows: true });
+    await started(world);
+    should(() => world.service.shutdown()).not.throw();
+    should(((await world.service.submitCode('work-2', CODE).catch(error => error)) as TokenLoginRefusal).code).equal(
+      'no_flow',
+    );
   });
 });
 

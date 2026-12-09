@@ -66,6 +66,21 @@ describe('the two token routes', () => {
     should(error.message).equal('the login taken already exists');
   });
 
+  it('should let an error that is no refusal through as it is', async () => {
+    const broken = tokenRoutes({
+      start: async () => {
+        throw new Error('the pty broke');
+      },
+      submitCode: async () => ({ ok: true }),
+    });
+    const error = await call(broken, 'POST /v1/logins/:loginId/token/start', {
+      path: '/v1/logins/work/token/start',
+      body: {},
+    }).catch(caught => caught);
+    should(error).not.be.instanceOf(ApiError);
+    should((error as Error).message).equal('the pty broke');
+  });
+
   it('should name its two audit words, with no value in either', () => {
     should(LOGINS_AUDIT.tokenStart).equal('fleet.configured:token-start');
     should(LOGINS_AUDIT.tokenCode).equal('fleet.configured:token-code');
