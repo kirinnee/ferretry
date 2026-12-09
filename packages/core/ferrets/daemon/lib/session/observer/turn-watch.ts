@@ -294,6 +294,9 @@ export class PacedTurnWatcher implements SessionTurnWatcher {
       return undefined;
     }
     const recorded = await this.ports.record(session.id, change, this.ports.clock.now());
+    // A write that missed (the turn moved under the lock) never sent the hint: forget its bit, so the next look raises it again.
+    if (!recorded && change.loginEndedHint === true && step.observation !== undefined)
+      this.previous.set(session.id, { ...step.observation, loginEndedHint: undefined });
     // The writer read the document under its lock and did not throw: whatever was wrong with it has been mended.
     this.told.delete(session.id);
     return recorded ? change : undefined;

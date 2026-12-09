@@ -157,3 +157,124 @@ describe('a machine with no history, and no relay to fall back on, is tried a se
     r.fx.layer.close();
   });
 });
+
+describe('a round trip measured on another link is a guess too: profile B after a clean-link visit', () => {
+  /** The first dial is still handshaking when its deadline runs out (B: 2 s RTT, 10% loss); every later one reaches the daemon. */
+  const firstSilent = (network: BrowserNetwork, fx: ConstructorParameters<typeof BrowserNetwork>[0]) => {
+    let dials = 0;
+    const dead = new BrowserNetwork(fx, { [DIRECT_HOST]: { kind: 'silent' } });
+    return (url: string): BrowserSocket => {
+      dials += 1;
+      return dials === 1 ? dead.openSocket(url) : network.openSocket(url);
+    };
+  };
+  /** The page last measured this machine over a clean LAN: 5 ms, so the first dial is given the 4 s floor. */
+  const cleanHistory = (fx: { readonly daemonId: string }) => {
+    const machineRtt = new MachineRttLog(null);
+    machineRtt.record(fx.daemonId, 5);
+    return { machineRtt };
+  };
+
+  test('5 ms history, direct only: 4 s, then once more at 15 s, which succeeds', async () => {
+    const hosts = { [DIRECT_HOST]: { kind: 'carries', carrier: 'direct' } } as const;
+    const r = await rig(hosts, DIRECT_ONLY, 'auto', null, firstSilent, cleanHistory);
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+
+    const pending = outcome(transport.request(request));
+    await pause();
+    expect(r.timers.pending.map(timer => timer.ms)).toContain(4_000);
+    r.timers.fireExactly(4_000);
+    await pause();
+    expect(r.timers.pending.map(timer => timer.ms)).toContain(DIRECT_ACCEPT_CAP_MS);
+
+    expect(await pending).toBe(200);
+    expect(carriedOver(r.fx)).toEqual(['/v1/carriers direct']);
+    r.fx.layer.close();
+  });
+
+  test('5 ms history with a relay after it: 4 s, then the relay, never a second direct dial', async () => {
+    const hosts = { [DIRECT_HOST]: { kind: 'silent' }, [RELAY_HOST]: { kind: 'carries', carrier: 'relay' } } as const;
+    const r = await rig(hosts, DIRECT_AND_RELAY, 'auto', null, undefined, cleanHistory);
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+
+    const pending = outcome(transport.request(request));
+    await pause();
+    r.timers.fireExactly(4_000);
+
+    expect(await pending).toBe(200);
+    expect(r.network.dialled.map(url => new URL(url).host)).toEqual([DIRECT_HOST, RELAY_HOST]);
+    expect(r.timers.pending.map(timer => timer.ms)).not.toContain(DIRECT_ACCEPT_CAP_MS);
+    r.fx.layer.close();
+  });
+});
+
+describe('a session that had to handshake slowly tells the machine, so the next session is not given the 4 s floor', () => {
+  /** A clock the test moves by hand: the router reads it as both clocks. */
+  const handClock = () => {
+    let at = 0;
+    return {
+      now: () => at,
+      set: (ms: number): void => {
+        at = ms;
+      },
+    };
+  };
+
+  test('5 ms remembered, accepted 6 s after its dial: the machine now remembers 6 s, so the next direct dial gets 15 s', async () => {
+    const clock = handClock();
+    let release = (): void => undefined;
+    let machineRtt: MachineRttLog | undefined;
+    const r = await rig(
+      { [DIRECT_HOST]: { kind: 'carries', carrier: 'direct' } },
+      DIRECT_ONLY,
+      'auto',
+      null,
+      network => url => {
+        const gated = slow(network.openSocket(url));
+        release = gated.release;
+        return gated.socket;
+      },
+      fx => {
+        machineRtt = new MachineRttLog(null);
+        machineRtt.record(fx.daemonId, 5);
+        // The hand timers fire nothing by themselves, so the 4 s floor never closes this leg: only the handshake is measured.
+        return { machineRtt, now: clock.now, monotonic: clock.now };
+      },
+    );
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+
+    const pending = outcome(transport.request(request));
+    await pause();
+    clock.set(6_000);
+    release();
+
+    expect(await pending).toBe(200);
+    expect(machineRtt?.last(r.fx.daemonId)).toBe(6_000);
+    r.fx.layer.close();
+  });
+
+  test('a handshake quicker than the remembered round trip leaves it alone: only a pong lowers it', async () => {
+    const clock = handClock();
+    let machineRtt: MachineRttLog | undefined;
+    const r = await rig(
+      { [DIRECT_HOST]: { kind: 'carries', carrier: 'direct' } },
+      DIRECT_ONLY,
+      'auto',
+      null,
+      undefined,
+      fx => {
+        machineRtt = new MachineRttLog(null);
+        machineRtt.record(fx.daemonId, 2_000);
+        return { machineRtt, now: clock.now, monotonic: clock.now };
+      },
+    );
+    const transport = await r.connect();
+    if (transport === undefined) throw new Error('no transport');
+    expect(await outcome(transport.request(request))).toBe(200);
+    expect(machineRtt?.last(r.fx.daemonId)).toBe(2_000);
+    r.fx.layer.close();
+  });
+});
