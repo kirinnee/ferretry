@@ -228,8 +228,9 @@ export function capRecordText(text: string): string {
   if (typeof text !== 'string') return '';
   // Three bytes cover any UTF-16 unit: a text this short cannot be over the limit.
   if (text.length * 3 <= RECORD_TEXT_MAX_BYTES) return text;
-  const bytes = encoder.encode(text);
-  if (bytes.byteLength <= RECORD_TEXT_MAX_BYTES) return text;
+  // Every UTF-16 unit is at least one byte, so the first RECORD_TEXT_MAX_BYTES units hold the whole head: only that is encoded.
+  const bytes = encoder.encode(text.slice(0, RECORD_TEXT_MAX_BYTES));
+  if (text.length <= RECORD_TEXT_MAX_BYTES && bytes.byteLength <= RECORD_TEXT_MAX_BYTES) return text;
   // The decoder turns a character cut in half into U+FFFD at the end; that is dropped.
   const head = decoder.decode(bytes.subarray(0, RECORD_TEXT_MAX_BYTES)).replace(/�+$/u, '');
   let cut = -1;
@@ -300,6 +301,8 @@ export function createTailReader(closedLines: ClosedLines): TailReader {
       }
       if (input.kind === 'turn') {
         const looked = look();
+        // Core's tail names two labels, `start` and `end` (`contract/tail/feed.ts`): only `end` is the end of a turn.
+        if (input.text !== 'end') return looked;
         if (!open) return looked;
         open = false;
         return { ...looked, reading: reader.unsaid(reply()) };

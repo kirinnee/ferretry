@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { TICK_MS } from '../../../contract/index.ts';
-import { paragraphsToSpeak } from '../../../daemon/lib/stream/tail-speak.ts';
 import { CHAT, call, fakeFeed, record, rig, said, settle, turn, user } from '../../support/daemon/tail-rig.ts';
 
 /**
@@ -74,11 +73,21 @@ describe('the machine speaks the ferret lines from its tail', () => {
     expect(second.spoken).toEqual(['Fresh.']);
   });
 
-  test('an untagged reply is read whole at the end of the turn', async () => {
+  test('an untagged reply is shown as text at the end of the turn: the daemon reads only closed <voice> lines (no second markdown rule)', async () => {
     const r = await rig();
     r.feed.push(user(), said('Everything **passed**, see `run.sh`.\n\n```sh\nls\n```\n\nNothing else.'), turn('end'));
     await r.run(1_000);
-    expect(r.spoken).toEqual(['Everything passed, see run.sh.', 'Nothing else.']);
+    expect(r.spoken).toEqual([]);
+  });
+
+  test('the tagged lines not said live are read at the end of the turn', async () => {
+    const r = await rig();
+    r.feed.push(user(), said('<voice>One.</voice>'));
+    await r.run(400);
+    // A line that was open while the turn ran and is closed only in the final record is still said once, at the end.
+    r.feed.push(said('<voice>One.</voice> <voice>Two.</voice>'), turn('end'));
+    await r.run(1_000);
+    expect(r.spoken).toEqual(['One.', 'Two.']);
   });
 
   test('a tagged reply that was all said live is not read again at the end', async () => {
@@ -112,6 +121,34 @@ describe('the machine speaks the ferret lines from its tail', () => {
     r.feed.push(call(), said('<voice>Result.</voice>', 'a3'));
     await r.run(3_000);
     expect(r.spoken).toEqual(['First.', 'Narration here.', 'Result.']);
+  });
+
+  test('a line fully heard is never taken back: line, tool call, result line keeps the narration in the cut note', async () => {
+    const r = await rig();
+    const out = (
+      r.stream as unknown as {
+        replyOut: {
+          said: { skip(id: number): void; cut(cut: unknown): boolean; note(): { text: string } | undefined };
+        };
+      }
+    ).replyOut;
+    const skipped: number[] = [];
+    const skip = out.said.skip.bind(out.said);
+    out.said.skip = (id: number): void => {
+      skipped.push(id);
+      skip(id);
+    };
+    r.feed.push(user(), said('<voice>First words here.</voice>'), said('<voice>Narration words heard.</voice>', 'a2'));
+    await r.run(8_000);
+    expect(r.audibleIds()).toEqual([0, 1]);
+    // The narration finished playing, then the ferret used a tool, then the result line arrived.
+    r.feed.push(call());
+    await r.run(1_000);
+    r.feed.push(said('<voice>Result words.</voice>', 'a3'));
+    await r.run(400);
+    expect(skipped).toEqual([]);
+    out.said.cut({ id: 2, samples: 1 });
+    expect(out.said.note()?.text).toContain('Narration words heard.');
   });
 
   test('a tool result and its body are never spoken, tag or not', async () => {
@@ -163,15 +200,5 @@ describe('the machine speaks the ferret lines from its tail', () => {
     await rig({ feed, start: { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' } });
     await rig({ feed, noTail: true });
     expect(feed.subscribed).toEqual([]);
-  });
-});
-
-describe('a reply as the paragraphs a person would say aloud', () => {
-  test('code, links, marks and tags are dropped; a paragraph with no words is skipped', () => {
-    expect(
-      paragraphsToSpeak(
-        '# Title\n\n- one **bold** item\n- two\n\n[docs](http://x.y) and `code`\n\n```\nskip me\n```\n\n---\n\n<voice>Said.</voice>',
-      ),
-    ).toEqual(['Title', 'one bold item', 'two', 'docs and code', 'Said.']);
   });
 });

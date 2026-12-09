@@ -107,6 +107,17 @@ describe('the reader over tail records', () => {
     expect(reader.record(said('<voice>New.</voice>', 'a10')).lines.map(line => line.text)).toEqual(['New.']);
   });
 
+  test('only the `end` label ends a turn: any other turn label (interrupted, aborted, ...) reads nothing', () => {
+    const reader = createTailReader(closed);
+    reader.record(user());
+    reader.record(said('Plain untagged reply.'));
+    for (const text of ['aborted', 'interrupted', 'error', '', 'START'])
+      expect(reader.record({ recordId: 'x9', kind: 'turn', text }).reading).toBeUndefined();
+    // No label at all is no end either, and the real end still reads the reply once.
+    expect(reader.record({ recordId: 'x9', kind: 'turn' }).reading).toBeUndefined();
+    expect(reader.record(turn('end')).reading).toBe('Plain untagged reply.');
+  });
+
   test('a record without text, and a very long history, are handled', () => {
     const reader = createTailReader(closed);
     reader.record(user());
@@ -117,6 +128,17 @@ describe('the reader over tail records', () => {
 });
 
 describe('a record that is too long', () => {
+  test('multi-byte text is cut on the byte limit from the head alone, and a text of exactly the limit is whole', () => {
+    const exact = 'a'.repeat(RECORD_TEXT_MAX_BYTES);
+    expect(capRecordText(exact)).toBe(exact);
+    const wide = 'é'.repeat(RECORD_TEXT_MAX_BYTES);
+    const cut = capRecordText(wide);
+    expect(new TextEncoder().encode(cut).byteLength).toBeLessThanOrEqual(RECORD_TEXT_MAX_BYTES);
+    expect(cut.length).toBe(RECORD_TEXT_MAX_BYTES / 2);
+    const mixed = 'é'.repeat(RECORD_TEXT_MAX_BYTES / 2 + 1);
+    expect(capRecordText(mixed)).toBe(mixed.slice(0, RECORD_TEXT_MAX_BYTES / 2));
+  });
+
   test('text within the limit is whole; over it is cut at the end of a sentence, never past the limit', () => {
     expect(capRecordText('Short.')).toBe('Short.');
     const sentence = 'This is one sentence of words. ';

@@ -17,7 +17,12 @@ import {
  * them (never a replay), gives each record to the shared reader (`contract/voice-reader.ts`: the rules the phone's fallback runs
  * too), and hands every line the reader says is new to the stream's reply voice. It is event driven: one `for await` over the
  * feed, started when the stream has claimed its ferret and aborted when the stream ends. Nothing here pages a feed or loops
- * without waiting for the next event, so it costs the daemon's main thread one bounded step per record.
+ * without waiting for the next event. The cost of one record is the turn so far, not one line: the reader re-splits every
+ * assistant row of the turn (at most 256 rows of 16 KiB each, see `contract/voice-reader.ts`), so the step is bounded but not tiny.
+ *
+ * AT THE END OF A TURN only the closed `<voice>` lines not said live are read. A reply that used no tags is shown as text: reading
+ * markdown aloud is the app's rule (`app/lib/voice-chat/speakable.ts`: code, tables and links described, one reading capped), and a
+ * second copy of it here would sound different. It joins the daemon path with the move of that rule (V-3b).
  *
  * A tail rebuilt under the stream (`reset`) is re-anchored at the end with a fresh reader. A feed that fails ends the following
  * and says so in the log (a code, never words); what the machine did not say stays text for the device to read.
@@ -48,21 +53,6 @@ const WAITING_MAX = 16;
 const closedLines = (text: string): readonly string[] =>
   splitVoice(text).flatMap(piece => (piece.kind === 'voice' && !piece.open ? [piece.text] : []));
 
-/** What a person would say aloud of a markdown reply: no code, no marks, no tags; one entry per paragraph. */
-export function paragraphsToSpeak(markdown: string): readonly string[] {
-  return markdown
-    .replace(/```[\s\S]*?```/gu, ' ')
-    .replace(/<\/?voice>/gu, ' ')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
-    .replace(/`([^`]*)`/gu, '$1')
-    .replace(/\n(?=[ \t]*(?:[-*+]|\d+[.)])[ \t])/gu, '\n\n')
-    .replace(/^[ \t]*(?:#{1,6}|>|[-*+]|\d+[.)])[ \t]+/gmu, '')
-    .replace(/(?<![\p{L}\p{N}])[*_]+|[*_]+(?![\p{L}\p{N}])/gu, '')
-    .split(/\n[ \t]*\n/u)
-    .map(paragraph => paragraph.replace(/\s+/gu, ' ').trim())
-    .filter(paragraph => /[\p{L}\p{N}]/u.test(paragraph));
-}
-
 /** Starts following the ferret. Returns the stop: after it nothing more is said and the feed is let go. */
 export function startTailSpeak(host: TailSpeakHost): () => void {
   const abort = new AbortController();
@@ -90,9 +80,8 @@ export function startTailSpeak(host: TailSpeakHost): () => void {
     for (const entry of waiting) if (known.has(entry.readerId)) entry.progress = true;
     prune();
     if (looked.reading === undefined || looked.reading === '') return;
-    // The end of the turn: the reply nobody said live (the whole of it when it used no tags, or the lines not said).
-    const lines = closedLines(looked.reading);
-    for (const text of lines.length > 0 ? lines : paragraphsToSpeak(looked.reading)) host.out.say(text);
+    // The end of the turn: the tagged lines nobody said live. An untagged reply has none, and stays text.
+    for (const text of closedLines(looked.reading)) host.out.say(text);
   };
 
   const follow = async (): Promise<void> => {

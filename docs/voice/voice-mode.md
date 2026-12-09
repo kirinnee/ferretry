@@ -148,20 +148,25 @@ browser, the idle watcher, the byte formatting, and the counter across a reopene
 A `chat` stream that asked for `reply: 'machine'` can follow its ferret's **Tail records** (`TailFeed`, Ferrets' port) from the
 **end** and speak each `<voice>` line as the ferret finishes it, with no help from the phone: `daemon/lib/stream/tail-speak.ts`,
 one `for await` over `subscribe(ferretId, 'end')`, started once the stream has claimed its ferret and aborted when the stream ends
-(event driven: nothing is paged or drained, one bounded step per record).
+(event driven: nothing is paged or drained; the step per record costs the turn so far, bounded at 256 rows of 16 KiB).
 
 - **One reader.** The rules live once, in `contract/voice-reader.ts` (`createTailReader`, over the same `createReader` the phone's
-  fallback uses): end-of-turn reading when no line was said live (an untagged reply is read whole, a tagged one only for the lines
-  not said); a line is progress only once a tool call follows it; lines that finished while nobody was looking, or that existed at
+  fallback uses): at the end of a turn (the tail's `end` label, and only that one) the daemon reads the tagged lines that were not
+  said live. **An untagged reply is not read by the daemon**: reading markdown aloud is the app's rule
+  (`app/lib/voice-chat/speakable.ts`, which a contract cannot import), so until V-3b it is read at the end of the turn by the phone
+  path, and the daemon path leaves it as text. A line is progress only once a tool call follows it; lines that finished while nobody was looking, or that existed at
   entry, are consumed in silence. A line is `recordId#index` (a record keeps its id as its text grows).
 - **A fresh cursor never replays.** It starts at the end, and a cursor that joins in the middle of a turn (a daemon restart, a new
   stream) reads the rest of that turn in silence until it witnesses a turn begin (a person's message or a turn-start record): no
   line is said twice, and what was missed is **shown as text, not sound**. A `reset` (the tail was rebuilt) re-anchors at the end
   with a fresh reader, after one tick so a feed that keeps resetting cannot spin.
+- **A line that was talked over or failed is shown as text, not read again** on the daemon path: every line handed to the voice
+  counts as said, unlike the phone reader, which reads an `unplayed` or `failed` line again at the end of the turn.
 - **Size.** Only assistant text and tool-call markers reach the reader; a `tool-result` is ignored whole (its body is never read). A
   record's text over **16 KiB** is cut at a sentence and the rest is shown, not spoken.
 - **Queue policy** (moved from the phone): a newer line takes back an older one that is known to be progress, is not the first of
-  the turn and has not begun to go down (`ReplyOut.say` / `dropLine` / `hasStarted`).
+  the turn and has not begun to go down (`ReplyOut.say` / `dropLine` / `hasStarted`). A line stays "begun" after it finishes, until a
+  hush or drop, so a line the person fully heard is never taken back and the barge-in note still quotes it.
 - **What is built, and what is not.** `StreamParts.tail` is wired `undefined` today (no port gives plugins a `TailFeed` until core's
   Wave C), so a machine speaks only what the phone sends as `speak` frames. The daemon path is proved against a fake feed
   (`tests/unit/daemon/stream-tail-speak.test.ts`); the phone stops sending `speak` in voice mode, `live-lines.ts` goes and a `speak`
