@@ -137,7 +137,7 @@ expression match is left holding an unmasked line of a file, a diff or a termina
 scans that must use one (the unnamed-secret rule, a hunk header, a terminal's escape codes) reset `RegExp.input` when they return. A **terminal capture** (up to 5,000 lines of scrollback) is masked
 through `RedactionScope.cellsAsync` and a **transcript or tool output** through `textAsync` / `dataAsync` (and the
 redactor's `redact` / `redactData`), sliced by the same work budget; the synchronous `cells` takes at most 64 KiB of
-joined cells and throws above that, like `lines`. **Declared gap:** the synchronous `text`/`data` stay unbounded for
+joined cells and throws above that, like `lines`; the throw says only the two sizes, and every caller that can reach it ends in a refusal (a closed stream, an unread screen, a failed capture), never in the raw text (tests drive a 76,800-cell capture through the real Vault and through the terminal reader without the sliced readers). **Declared gap:** the synchronous `text`/`data` stay unbounded for
 the callers that have not moved to the async ones (each is listed in the CORE-4b PR body with its largest input), and a
 single token longer than 128 KiB with no separator in a file is scanned for the unnamed-secret rule as one run (about
 30 ms per MiB, M). A build yields

@@ -57,10 +57,21 @@ interface SliceCounters {
 }
 
 export interface SliceLog {
-  /** Runs `step` (a job step) and times its synchronous part. Returns what it returns; throws what it throws. */
+  /**
+   * Runs `step` (a job step) and times its synchronous part. Returns what it returns; throws what it throws. A step that
+   * answers a promise is IN FLIGHT until the promise settles.
+   */
   job<T>(id: string, step: () => T): T;
-  /** Runs `prologue` (a route handler's call) and times its synchronous part. */
+  /** Runs `prologue` (a route handler's call) and times its synchronous part; in flight until a returned promise settles. */
   route<T>(id: string, prologue: () => T): T;
+  /** How many jobs and route handlers are in flight now, however long they have waited. */
+  inFlight(): number;
+  /**
+   * Whether any job or route handler STARTED less than `ageMs` ago and is still in flight: what the loop meter reads to tick
+   * fast. A promise open for longer is almost always parked on I/O (a long poll, a watch loop), not using the thread, so it
+   * never holds the meter at its fast tick.
+   */
+  working(ageMs: number): boolean;
   /**
    * One loop tick, `lagMs` late. A long one no timed slice covers is logged `unattributed`, with the work in flight
    * (`during`, read only then) when there is some. Says what it did: `covered` (a timed slice accounts for the tick and
@@ -88,6 +99,8 @@ export function createSliceLog(options: {
   /** Told each slice over the threshold, as the log line it writes. */
   readonly onLong?: (line: string, slice: LoggedSlice) => void;
   readonly thresholdMs?: number;
+  /** Told at EVERY start (a parked wait must not hide new work), so a slow meter can speed up at once. */
+  readonly onBusy?: () => void;
 }): SliceLog {
   const threshold = options.thresholdMs ?? LONG_SLICE_MS;
   let longSlices = 0;
@@ -97,6 +110,9 @@ export function createSliceLog(options: {
   let longestMs = 0;
   /** Long timed slices since the last tick: a late tick they account for is not "unattributed". */
   let coveredSinceTick = 0;
+  /** Jobs and route handlers in flight: token to the monotonic ms they started. As small as the number of open requests. */
+  const open = new Map<number, number>();
+  let nextToken = 0;
 
   const finish = (slice: LoggedSlice): void => {
     const took = slice.took as number;
@@ -111,13 +127,25 @@ export function createSliceLog(options: {
   };
 
   const timed = <T>(slice: Pick<SliceRecord, 'job' | 'route' | 'attribution'>, step: () => T): T => {
+    // Counted before the step runs: the meter sees the work from its first line, and a step that throws still leaves.
     const started = options.nowMs();
+    const token = nextToken++;
+    open.set(token, started);
+    options.onBusy?.();
+    const left = (): void => void open.delete(token);
     const end = (): void => finish({ ...slice, took: milliseconds(options.nowMs() - started) as Duration });
+    let result: T;
     try {
-      return step();
+      result = step();
+    } catch (error) {
+      left();
+      throw error;
     } finally {
       end();
     }
+    if (typeof (result as PromiseLike<unknown> | undefined)?.then !== 'function') left();
+    else (result as PromiseLike<unknown>).then(left, left);
+    return result;
   };
 
   return {
@@ -130,6 +158,12 @@ export function createSliceLog(options: {
       if (covered) return 'covered';
       finish({ took: milliseconds(lagMs), attribution: 'unattributed', during: during?.() ?? [] });
       return 'unattributed';
+    },
+    inFlight: () => open.size,
+    working(ageMs) {
+      const now = options.nowMs();
+      for (const at of open.values()) if (now - at < ageMs) return true;
+      return false;
     },
     counters: () => ({ longSlices, jobSlices, routeSlices, unattributed, longestMs }),
   };
