@@ -125,9 +125,9 @@ export const defaultQueueDeliverySettings: QueueDeliverySettings = {
   recheckMs: 60_000,
 };
 
-/** Waits a look cannot clear sooner: the screen is unreadable (its own backoff) or the session is stopped (a state change frees it). */
 /** What a message shows when its big text was lost or damaged: it is not typed in part. */
 const UNREADABLE_TEXT = 'The text of this message is missing or damaged, so it was not sent.';
+/** Waits a look cannot clear sooner: the screen is unreadable (its own backoff) or the session is stopped (a state change frees it). */
 const SLOW_GATES: ReadonlySet<QueueWaitReason> = new Set(['unreadable', 'stopped']);
 
 export class QueueDeliverer {
