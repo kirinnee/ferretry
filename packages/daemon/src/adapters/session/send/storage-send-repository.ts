@@ -148,6 +148,7 @@ export class StorageSendRepository implements SendRepository {
       ...(typeof state.promptReady === 'boolean' ? { promptReady: state.promptReady } : {}),
       ...(text(state.turnState) === undefined ? {} : { turnState: text(state.turnState) }),
       ...(text(state.turnStateAt) === undefined ? {} : { turnStateAt: text(state.turnStateAt) }),
+      ...(text(state.finishedAt) === undefined ? {} : { finishedAt: text(state.finishedAt) }),
       ...(text(state.needsHumanKind) === undefined ? {} : { needsHumanKind: text(state.needsHumanKind) }),
       ...(toolUseId === undefined ? {} : { pendingQuestion: { toolUseId } }),
       ...(count(config.directSendMaxChars) === undefined

@@ -275,6 +275,8 @@ export interface SendTarget {
   readonly turnStateAt?: string | undefined;
   /** A declared wait, so a reply from the session it names can end it. */
   readonly waiting?: { readonly peer?: string | undefined; readonly peerName?: string | undefined } | undefined;
+  /** When the session last ended (stopped or failed), so a message queued BEFORE a stop can be told from one after it. */
+  readonly finishedAt?: string | undefined;
 }
 
 /**

@@ -95,6 +95,17 @@ export type PlanView = { readonly target: SendTarget };
 const isStopped = (target: SendTarget): boolean => TERMINAL_SEND_STATUSES.has(target.status);
 
 /**
+ * Whether a message was accepted before the session was stopped on purpose (`fy stop`). That backlog stays
+ * queued: delivering it would revive the ferret that was just stopped (9 Dec 2026: 62 held board nudges
+ * undid a stop at once). Only a message accepted AFTER the stop revives it, as a person's send does. A
+ * `failed` or `completed` session is not a stop on purpose, and one running again has nothing to hold.
+ */
+function queuedBeforeStop(message: QueuedMessage, target: SendTarget): boolean {
+  if (target.status !== 'stopped' || target.finishedAt === undefined) return false;
+  return Date.parse(message.enqueuedAt) <= Date.parse(target.finishedAt);
+}
+
+/**
  * WHAT TO DELIVER NEXT, and whether to deliver yet — the one decision for a session's queue. Pure: the
  * clock and the receiver's live state come in as arguments.
  *
@@ -118,8 +129,9 @@ export function planDelivery(
   settings: QueueCoalesceSettings,
 ): DeliveryPlan | undefined {
   if (messages.some(message => message.state === 'typing')) return undefined;
-  const waiting = deliveryOrder(messages, view.target.mode);
-  if (waiting.length === 0) return undefined;
+  const ordered = deliveryOrder(messages, view.target.mode);
+  const waiting = ordered.filter(message => !queuedBeforeStop(message, view.target));
+  if (waiting.length === 0) return ordered.length === 0 ? undefined : { kind: 'hold', reason: 'stopped' };
   const human = waiting.find(message => message.sender === 'human');
   if (human !== undefined) return { kind: 'single', message: human };
 

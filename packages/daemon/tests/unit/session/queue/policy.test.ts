@@ -200,6 +200,42 @@ describe('what to deliver next, and when', () => {
     should(ids(plan([ferret('f', 0, 'fyi'), ferret('a', 10, 'blocker')], 700, { status: 'stopped' }))).eql(['f', 'a']);
   });
 
+  describe('a session stopped on purpose (`fy stop`)', () => {
+    // 9 Dec 2026: `fy stop` on a ferret holding 62 board nudges revived it at once (session.stopped, then
+    // send_accepted path=revive). Only a message accepted AFTER the stop may revive it.
+    const stoppedAt = { status: 'stopped', finishedAt: at(100) } as const;
+
+    it('should keep the backlog queued instead of reviving the session, and say why', () => {
+      const backlog = [
+        message('nudge-1', 'daemon', 10),
+        message('nudge-2', 'daemon', 20),
+        ferret('peer', 30, 'blocker'),
+      ];
+
+      should(plan(backlog, 700, stoppedAt)).eql({ kind: 'hold', reason: 'stopped' });
+    });
+
+    it("should keep a person's earlier-queued message waiting too", () => {
+      should(plan([message('owner', 'human', 50)], 700, stoppedAt)).eql({ kind: 'hold', reason: 'stopped' });
+    });
+
+    it('should still revive for a message accepted after the stop', () => {
+      const queue = [message('nudge-1', 'daemon', 10), message('owner', 'human', 200)];
+
+      should(ids(plan(queue, 700, stoppedAt))).eql(['owner']);
+      should(ids(plan([message('nudge', 'daemon', 10), message('later', 'daemon', 300)], 700, stoppedAt))).eql([
+        'later',
+      ]);
+    });
+
+    it('should deliver the backlog as before to a session that failed, and once it is running again', () => {
+      const backlog = [message('nudge-1', 'daemon', 10)];
+
+      should(ids(plan(backlog, 700, { status: 'failed', finishedAt: at(100) }))).eql(['nudge-1']);
+      should(ids(plan(backlog, 700, { status: 'running', finishedAt: at(100) }))).eql(['nudge-1']);
+    });
+  });
+
   it('should not let an expired FYI hold a Warden alert behind it on a stopped session', () => {
     const queue = [ferret('f', 0, 'fyi'), message('warden', 'daemon', 650)];
     const stopped = { status: 'stopped' } as const;
