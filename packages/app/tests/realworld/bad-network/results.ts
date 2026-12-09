@@ -214,7 +214,11 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ],
   [
     'warmOrderN1',
-    'W … the first routes the daemon answered, in order, with seconds from the navigation (the daemon’s clock, not the phone’s)',
+    'W … every route the open asked, once, in the order the daemon first answered it, with seconds from the navigation (the daemon’s clock, not the phone’s)',
+  ],
+  [
+    'warmTailN1',
+    'W … navigation → the daemon answered the chat’s tail read (the daemon’s clock, not the phone’s; a failure means it never had)',
   ],
   [
     'warmPaintN5',
@@ -242,7 +246,11 @@ export const METRICS: readonly (readonly [key: string, label: string])[] = [
   ],
   [
     'warmOrderN5',
-    'W … the first routes the daemon answered, in order, with seconds from the navigation (the daemon’s clock, not the phone’s)',
+    'W … every route the open asked, once, in the order the daemon first answered it, with seconds from the navigation (the daemon’s clock, not the phone’s)',
+  ],
+  [
+    'warmTailN5',
+    'W … navigation → the daemon answered the chat’s tail read (the daemon’s clock, not the phone’s; a failure means it never had)',
   ],
 ];
 

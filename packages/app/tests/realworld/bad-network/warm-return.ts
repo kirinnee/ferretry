@@ -68,6 +68,7 @@ export const warmKeys = (count: number): readonly (readonly [string, Mutable['ki
   [`warmQuietRoutesN${count}`, 'text'],
   [`warmSocketsN${count}`, 'text'],
   [`warmOrderN${count}`, 'text'],
+  [`warmTailN${count}`, 'ms'],
 ];
 
 /**
@@ -98,20 +99,36 @@ export const describeSockets = (marks: readonly SocketMark[], navigatedAt: numbe
 };
 
 /**
- * The first `limit` answers of the open in the order the daemon gave them, each with seconds from the navigation and its size:
- * which route answered when. A route's time is when the DAEMON answered it (the phone has it later), so on a slow link this is
- * an order and a lower bound, not what the phone saw.
+ * Each route the open asked, once, in the order the daemon FIRST answered it: seconds from the navigation, the answer bytes and how
+ * many answers (so thirty small answers are fifteen routes). A route's time is when the DAEMON answered it (the phone has it later),
+ * so on a slow link this is an order and a lower bound, not what the phone saw.
  */
-export const describeOrder = (routes: readonly RouteEntry[], navigatedAt: number, limit: number): string => {
+export const describeOrder = (routes: readonly RouteEntry[], navigatedAt: number): string => {
   const mine = routes.filter(entry => entry.startedAt >= navigatedAt).sort((a, b) => a.endedAt - b.endedAt);
   if (mine.length === 0) return 'no request answered';
-  const shown = mine
-    .slice(0, limit)
+  const byRoute = new Map<string, { first: number; bytes: number; count: number }>();
+  for (const entry of mine) {
+    const seen = byRoute.get(entry.route);
+    byRoute.set(entry.route, {
+      first: seen?.first ?? entry.endedAt,
+      bytes: (seen?.bytes ?? 0) + entry.bytes,
+      count: (seen?.count ?? 0) + 1,
+    });
+  }
+  return [...byRoute]
     .map(
-      entry =>
-        `${entry.route.replace('GET /v1/', '')} ${((entry.endedAt - navigatedAt) / 1000).toFixed(1)} s (${Math.max(1, Math.round(entry.bytes / 1024))} KB)`,
-    );
-  return mine.length > limit ? `${shown.join('; ')}; +${mine.length - limit} more` : shown.join('; ');
+      ([route, row]) =>
+        `${route.replace('GET /v1/', '')} ${((row.first - navigatedAt) / 1000).toFixed(1)} s (${Math.max(1, Math.round(row.bytes / 1024))} KB${row.count > 1 ? ` ×${row.count}` : ''})`,
+    )
+    .join('; ');
+};
+
+/** Milliseconds from the navigation until the daemon first answered the chat's tail read; undefined when it never did. */
+export const tailAnsweredAt = (routes: readonly RouteEntry[], navigatedAt: number): number | undefined => {
+  const answered = routes
+    .filter(entry => entry.route === TAIL_ROUTE && entry.startedAt >= navigatedAt)
+    .map(entry => entry.endedAt);
+  return answered.length === 0 ? undefined : Math.min(...answered) - navigatedAt;
 };
 
 /** The page-side eye: serialised into the page BEFORE the document exists. Plain JavaScript on purpose (no imports at runtime). */
@@ -254,7 +271,11 @@ export const warmReturn = async (chat: Chat, out: Out): Promise<void> => {
         cell(out, `warmSiteDeliveredN${count}`, 'bytes').values.push(atShown.siteDelivered);
         cell(out, `warmRoutesN${count}`, 'text').values.push(atShown.routes);
         cell(out, `warmSocketsN${count}`, 'text').values.push(describeSockets(sockets, navigatedAt, shownAtMs));
-        cell(out, `warmOrderN${count}`, 'text').values.push(describeOrder(atShownRoutes, navigatedAt, 8));
+        const tailAt = tailAnsweredAt(atShownRoutes, navigatedAt);
+        if (tailAt === undefined)
+          cell(out, `warmTailN${count}`, 'ms').failures.push('the daemon had not answered the chat tail read');
+        else cell(out, `warmTailN${count}`, 'ms').values.push(tailAt);
+        cell(out, `warmOrderN${count}`, 'text').values.push(describeOrder(atShownRoutes, navigatedAt));
         // The whole return: until the link is quiet again (or the cap), so what else the open asked for is counted too.
         await quiet(world, 3000, QUIET_CAP_MS);
         const whole = snapshot(world);

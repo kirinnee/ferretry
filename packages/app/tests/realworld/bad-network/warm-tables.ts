@@ -12,6 +12,7 @@ const PROFILES = ['clean', 'A', 'B'] as const;
 const COLUMNS = (count: number): readonly (readonly [header: string, key: string])[] => [
   ['Held chat drawn', `warmPaintN${count}`],
   ['From the held copy?', `warmFromN${count}`],
+  ['Daemon answered the chat tail read', `warmTailN${count}`],
   ['LAST new message drawn', `warmLastN${count}`],
   ['Bytes to phone when it showed (delivered)', `warmDeliveredN${count}`],
   ['… offered', `warmOfferedN${count}`],
@@ -37,28 +38,35 @@ export const renderWarmTable = (run: Readonly<Record<string, ProfileResults>>): 
   return `${lines.join('\n')}\n`;
 };
 
-/** The routes under each row: which route spent the bytes (top eight by bytes, as the daemon's meter saw them). */
+/** One text cell's value for run `index` (the reason, if that run failed to produce one). */
+const runText = (cell: Cell | undefined, index: number): string =>
+  String(cell?.values[index] ?? cell?.failures[index - (cell?.values.length ?? 0)] ?? 'not recorded');
+
+/**
+ * What each RUN did, as lists (a route table would be a wall): per profile and N, per run, the answer bytes by route until the last
+ * message showed and until the link was quiet, the page's sockets, and the routes in the order the daemon first answered them.
+ */
 export const renderWarmRoutes = (run: Readonly<Record<string, ProfileResults>>): string => {
-  const lines = [
-    '| Profile | New messages | Answer bytes by route until the last message showed | … until the link was quiet | The page’s sockets to the daemon when it ended | The first routes answered, in order |',
-    '| --- | --- | --- | --- | --- | --- |',
-  ];
+  const out: string[] = [];
   for (const profile of PROFILES) {
     const cells = run[profile];
     if (cells === undefined) continue;
     for (const count of WARM_COUNTS) {
-      const row = [
-        profile,
-        String(count),
-        formatCell(cells[`warmRoutesN${count}`] as Cell | undefined),
-        formatCell(cells[`warmQuietRoutesN${count}`] as Cell | undefined),
-        formatCell(cells[`warmSocketsN${count}`] as Cell | undefined),
-        formatCell(cells[`warmOrderN${count}`] as Cell | undefined),
-      ];
-      lines.push(`| ${row.map(escapeCell).join(' | ')} |`);
+      out.push(`#### Profile ${profile}, ${count} new message${count === 1 ? '' : 's'}\n`);
+      const runs = Math.max(
+        cells[`warmRoutesN${count}`]?.values.length ?? 0,
+        cells[`warmSocketsN${count}`]?.values.length ?? 0,
+      );
+      for (let index = 0; index < runs; index += 1) {
+        out.push(
+          `- **Run ${index + 1}.** By route, until the last message showed: ${runText(cells[`warmRoutesN${count}`], index)}. Until quiet: ${runText(cells[`warmQuietRoutesN${count}`], index)}. Sockets: ${runText(cells[`warmSocketsN${count}`], index)}. In the order the daemon first answered them: ${runText(cells[`warmOrderN${count}`], index)}.`,
+        );
+      }
+      if (runs === 0) out.push('- No run got far enough to record its routes.');
+      out.push('');
     }
   }
-  return `${lines.join('\n')}\n`;
+  return `${out.join('\n')}\n`;
 };
 
 if (import.meta.main) {

@@ -2,7 +2,13 @@
 import { describe, expect, test } from 'bun:test';
 import type { RouteEntry, SocketMark } from '../../realworld/bad-network/phases.ts';
 import type { ProfileResults } from '../../realworld/bad-network/results.ts';
-import { describeOrder, describeSockets, paintedFrom, warmKeys } from '../../realworld/bad-network/warm-return.ts';
+import {
+  describeOrder,
+  describeSockets,
+  paintedFrom,
+  tailAnsweredAt,
+  warmKeys,
+} from '../../realworld/bad-network/warm-return.ts';
 import { renderWarmRoutes, renderWarmTable } from '../../realworld/bad-network/warm-tables.ts';
 
 const TAIL = 'GET /v1/ferrets/:ferretId/log-page';
@@ -81,11 +87,22 @@ describe('what the page’s sockets had done', () => {
 });
 
 describe('which route answered when', () => {
-  test('lists the answers in the order the daemon gave them, with seconds from the navigation', () => {
-    const routes = [answer('GET /v1/grants', 3500), answer(TAIL, 2100), answer('GET /v1/plugins', 900)];
-    expect(describeOrder(routes, 0, 2)).toBe('plugins 0.9 s (1 KB); ferrets/:ferretId/log-page 2.1 s (1 KB); +1 more');
+  test('lists each route once, in the order the daemon first answered it, with its seconds and answers', () => {
+    const routes = [
+      answer('GET /v1/grants', 3500),
+      answer(TAIL, 2100),
+      answer('GET /v1/plugins', 900),
+      answer('GET /v1/grants', 4000),
+    ];
+    expect(describeOrder(routes, 0)).toBe(
+      'plugins 0.9 s (1 KB); ferrets/:ferretId/log-page 2.1 s (1 KB); grants 3.5 s (1 KB ×2)',
+    );
   });
   test('says so when nothing was answered', () => {
-    expect(describeOrder([], 0, 8)).toBe('no request answered');
+    expect(describeOrder([], 0)).toBe('no request answered');
+  });
+  test('the chat tail read’s time is the first answer after the navigation, or undefined when it never came', () => {
+    expect(tailAnsweredAt([answer(TAIL, 7000), answer(TAIL, 9000)], 1000)).toBe(6000);
+    expect(tailAnsweredAt([answer('GET /v1/grants', 10)], 0)).toBeUndefined();
   });
 });
