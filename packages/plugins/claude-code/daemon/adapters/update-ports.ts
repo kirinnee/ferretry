@@ -1,6 +1,6 @@
 import type { FetchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { harnessFallbackDirectories } from '@ferretry/plugin-runtimes/contract';
+import { harnessFallbackDirectories } from '@ferretry/core-ferrets/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import {
   passesThroughHomeManagerPath,

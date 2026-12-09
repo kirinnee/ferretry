@@ -58,17 +58,27 @@ it('withholds a rendered transient secret even after the field is cleared before
 
 it('primes before the first real screencast frame of a static clean page', async () => {
   await withCapture(async (page, session, capture) => {
-    await capture.prepareFrames(page);
-    const first = new Promise<{ data: string; sessionId: number; metadata: { timestamp?: number } }>(resolve => {
-      session.once('Page.screencastFrame', resolve);
-    });
-    await session.send('Page.startScreencast', { format: 'jpeg', quality: 50 });
-    const event = await first;
-    try {
-      expect(await capture.frame(page, event.data, event.metadata.timestamp)).toBe(event.data);
-    } finally {
-      await session.send('Page.screencastFrameAck', { sessionId: event.sessionId });
-      await session.send('Page.stopScreencast');
+    // Chrome stamps a frame with its own render clock, which on a loaded runner can precede the moment the prime scan
+    // completed. The guard withholds such a frame by design (capture/frame-window.ts) and the worker's CastRearm restarts
+    // the cast — stop, prime, start — until one passes. The test models that same bounded restart: it asserts the primed
+    // static page yields an accepted native frame within the re-arm budget, not that attempt one always wins the race.
+    const MAX_ATTEMPTS = 8;
+    for (let attempt = 1; ; attempt++) {
+      await capture.prepareFrames(page);
+      const first = new Promise<{ data: string; sessionId: number; metadata: { timestamp?: number } }>(resolve => {
+        session.once('Page.screencastFrame', resolve);
+      });
+      await session.send('Page.startScreencast', { format: 'jpeg', quality: 50 });
+      const event = await first;
+      try {
+        expect(await capture.frame(page, event.data, event.metadata.timestamp)).toBe(event.data);
+        return;
+      } catch (error) {
+        if (attempt >= MAX_ATTEMPTS) throw error;
+      } finally {
+        await session.send('Page.screencastFrameAck', { sessionId: event.sessionId });
+        await session.send('Page.stopScreencast');
+      }
     }
   });
 }, 15_000);
