@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { boardErr, boardOk } from '../../../contract/index.ts';
 import { NO_BOARD_FILTERS, toServerQuery } from '../../../app/lib/board-model.ts';
+import { laneKeyOf } from '../../../app/lib/board-model.ts';
 import { BOARD_DERIVE_MS, DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import type { DaemonId } from '../../../app/lib/machine.ts';
 import {
-  boardAnswer,
   boardTask,
   deferred,
+  fakeDaemon,
   fakeEnvironment,
   fakePort,
   flush,
@@ -29,13 +30,14 @@ const open = (port = fakePort(), environment = fakeEnvironment()) => {
 const tasksOf = (store: DaemonBoardStore, key: string, daemonId: DaemonId) =>
   [...(store.view(key)?.slices.get(daemonId)?.cards.values() ?? [])].map(entry => `${entry.id}:${entry.laneId}`);
 
+const pagesOf = (port: ReturnType<typeof fakePort>) => port.calls.filter(call => call.startsWith('find:'));
+
 describe('DaemonBoardStore reads', () => {
   it('reads every machine and keeps a same-numbered card on each, apart', async () => {
-    const port = fakePort({
-      board: async daemon =>
-        boardAnswer([boardTask('F12', { title: daemon.daemonId })], { projectId: PROJECT, laneSet: lanes }),
-    });
-    const { store } = open(port);
+    const daemon = fakeDaemon();
+    daemon.on(laptop).set(boardTask('F12', { title: laptop.daemonId }));
+    daemon.on(workstation).set(boardTask('F12', { title: workstation.daemonId }));
+    const { store } = open(fakePort({ ...daemon.port }));
     const { key } = store.watch(query, [laptop, workstation]);
     await flush();
     expect(store.view(key)?.slices.get(laptop.daemonId)?.cards.get('F12')?.title).toBe(laptop.daemonId);
@@ -46,12 +48,13 @@ describe('DaemonBoardStore reads', () => {
   });
 
   it('shares one view between pages asking the same thing and drops it when the last lets go', async () => {
-    const { store, port } = open();
+    const daemon = fakeDaemon([boardTask('F1')]);
+    const { store, port } = open(fakePort({ ...daemon.port }));
     const first = store.watch(query, [laptop]);
     const second = store.watch(query, [laptop]);
     await flush();
     expect(first.key).toBe(second.key);
-    expect(port.calls.filter(call => call.startsWith('board:'))).toHaveLength(1);
+    expect(pagesOf(port)).toHaveLength(1);
     first.release();
     expect(store.view(first.key)).not.toBeNull();
     second.release();
@@ -59,35 +62,89 @@ describe('DaemonBoardStore reads', () => {
     expect(store.view(first.key)).toBeNull();
   });
 
-  it('asks a project with no served lane set for its lanes, one tiny read each', async () => {
-    const port = fakePort({
-      board: async (_daemon, asked, _cursor, limit) =>
-        limit === 1 ? boardAnswer([], { projectId: asked.project, laneSet: lanes }) : boardAnswer([boardTask('F1')]),
-    });
-    const { store } = open(port);
+  it('reads one page of each lane that holds tasks, and none of the lanes the counts say are empty', async () => {
+    const daemon = fakeDaemon([
+      boardTask('F1', { laneId: 'implement' }),
+      boardTask('F2', { laneId: 'review' }),
+      boardTask('F3', { laneId: 'closed' }),
+    ]);
+    const { store, port } = open(fakePort({ ...daemon.port }));
     const { key } = store.watch(query, [laptop]);
     await flush();
-    expect(store.view(key)?.slices.get(laptop.daemonId)?.laneSets.get(PROJECT)).toEqual(lanes);
+    // The open board: backlog…verify lanes with tasks in them; Closed is not on it, and Todo / Plan hold nothing.
+    expect(
+      pagesOf(port)
+        .map(call => call.split(':')[2])
+        .sort(),
+    ).toEqual(['implement/public', 'review/public']);
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:review']);
+    expect(store.view(key)?.slices.get(laptop.daemonId)?.laneCounts.get(PROJECT)?.get('implement')).toBe(1);
   });
 
-  it('uses the projects route when the daemon serves it', async () => {
-    const port = fakePort({
-      board: async () => boardAnswer([boardTask('F1')]),
-      projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/x', laneSet: lanes }],
-    });
-    const { store } = open(port);
+  it('reads the private page of each lane too when Show private is on', async () => {
+    const daemon = fakeDaemon([boardTask('F1'), boardTask('F2', { askedBy: 'agent' })]);
+    const { store, port } = open(fakePort({ ...daemon.port }));
+    const { key } = store.watch({ ...query, agents: true }, [laptop]);
+    await flush();
+    // Private tasks are not counted, so each shown lane has a private page; the public pages are the ones that hold tasks.
+    const asked = pagesOf(port).map(call => call.split(':')[2]);
+    expect(asked).toContain('implement/private');
+    expect(asked).toContain('implement/public');
+    expect(asked.filter(page => page?.endsWith('/public'))).toEqual(['implement/public']);
+    expect(tasksOf(store, key, laptop.daemonId).sort()).toEqual(['F1:implement', 'F2:implement']);
+  });
+
+  it('reads the lane under a phone’s strip, and the children of a task, as asked', async () => {
+    const daemon = fakeDaemon([
+      boardTask('F1', { laneId: 'implement' }),
+      boardTask('F2', { laneId: 'review' }),
+      boardTask('F3', { parent: { id: 'F1' } }),
+    ]);
+    const { store, port } = open(fakePort({ ...daemon.port }));
+    store.watch({ ...query, laneIds: ['review'] }, [laptop]);
+    await flush();
+    expect(pagesOf(port).map(call => call.split(':')[2])).toEqual(['review/public']);
+    const family = fakeDaemon([boardTask('F1'), boardTask('F3', { parent: { id: 'F1' } })]);
+    const scoped = open(fakePort({ ...family.port }));
+    const { key } = scoped.store.watch({ ...query, state: 'all', agents: true, parent: 'F1' }, [laptop]);
+    await flush();
+    expect(pagesOf(scoped.port).map(call => call.split(':')[2])).toEqual(['parent']);
+    expect(tasksOf(scoped.store, key, laptop.daemonId)).toEqual(['F3:implement']);
+  });
+
+  it('reads a page at a time and shows more on request, never reading what was not asked for', async () => {
+    const daemon = fakeDaemon(
+      Array.from({ length: 5 }, (_, index) => boardTask(`F${index + 1}`)),
+      { pageSize: 2 },
+    );
+    const { store, port } = open(fakePort({ ...daemon.port }));
     const { key } = store.watch(query, [laptop]);
     await flush();
-    expect(store.view(key)?.slices.get(laptop.daemonId)?.laneSets.get(PROJECT)).toEqual(lanes);
-    expect(port.calls.some(call => call.startsWith('board:') && call.endsWith(`:${PROJECT}:`))).toBe(false);
+    const slice = () => store.view(key)?.slices.get(laptop.daemonId);
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:implement']);
+    expect(slice()?.truncated).toBe(true);
+    expect(slice()?.moreLanes.has(laneKeyOf(PROJECT, 'implement'))).toBe(true);
+    await store.loadMore(key, laptop.daemonId, PROJECT, 'implement');
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual([
+      'F1:implement',
+      'F2:implement',
+      'F3:implement',
+      'F4:implement',
+    ]);
+    await store.loadMoreAll(key, laptop.daemonId);
+    expect(tasksOf(store, key, laptop.daemonId)).toHaveLength(5);
+    expect(slice()?.truncated).toBe(false);
+    expect(pagesOf(port).map(call => call.split(':')[3])).toEqual(['', 'o2', 'o4']);
   });
 
   it('says a machine failed without blanking the cards it already had', async () => {
+    const daemon = fakeDaemon([boardTask('F1')]);
     let fail = false;
     const port = fakePort({
-      board: async () => {
+      ...daemon.port,
+      find: async (...asked) => {
         if (fail) throw new Error('daemon down');
-        return boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: lanes });
+        return await (daemon.port.find as NonNullable<typeof daemon.port.find>)(...asked);
       },
     });
     const { store, environment } = open(port);
@@ -103,80 +160,152 @@ describe('DaemonBoardStore reads', () => {
     expect(slice?.cards.has('F1')).toBe(true);
   });
 
-  it('marks a board longer than the pages read as truncated and never deletes what it did not read', async () => {
-    let pages = 0;
+  it('is an error, not an empty board, when the machine cannot say its projects', async () => {
     const port = fakePort({
-      board: async () => {
-        pages += 1;
-        return boardAnswer([boardTask(`F${pages}`)], { projectId: PROJECT, laneSet: lanes, nextCursor: 'more' });
+      projects: async () => {
+        throw new Error('no projects');
       },
     });
-    const { store, environment } = open(port);
+    const { store } = open(port);
     const { key } = store.watch(query, [laptop]);
     await flush();
-    expect(store.view(key)?.slices.get(laptop.daemonId)?.truncated).toBe(true);
-    const firstPage = [...(store.view(key)?.slices.get(laptop.daemonId)?.cards.keys() ?? [])];
-    expect(firstPage).toEqual(['F1', 'F2', 'F3', 'F4']);
-    pages = 100;
+    expect(store.view(key)?.slices.get(laptop.daemonId)?.status).toBe('error');
+  });
+
+  it('paints what the device holds before the daemon answers, and the answer replaces it', async () => {
+    const daemon = fakeDaemon([boardTask('F1', { title: 'fresh' })]);
+    const answered = deferred<void>();
+    const port = fakePort({
+      ...daemon.port,
+      peekFind: async (_daemon, _query, unit) =>
+        unit.kind === 'lane' && unit.lane === 'implement'
+          ? { v: 1, tasks: [boardTask('F1', { title: 'held' })], next: null, version: 1, category: null, laneSet: null }
+          : undefined,
+      counts: async () => {
+        await answered.promise;
+        return {
+          counts: { closedHidden: 0, stale: 0, orphaned: 0, active: 0 },
+          lanes: {},
+          version: 1,
+          quarantined: [],
+        };
+      },
+    });
+    const { store } = open(port);
+    const { key } = store.watch(query, [laptop]);
+    await flush();
+    expect(store.view(key)?.slices.get(laptop.daemonId)?.cards.get('F1')?.title).toBe('held');
+    expect(store.view(key)?.slices.get(laptop.daemonId)?.status).toBe('loading');
+    answered.resolve();
+    await flush();
+    expect(store.view(key)?.slices.get(laptop.daemonId)?.cards.get('F1')?.title).toBe('fresh');
+    expect(store.view(key)?.slices.get(laptop.daemonId)?.status).toBe('ready');
+  });
+
+  it('takes out of the view a task a re-read no longer finds, and keeps one it did not read', async () => {
+    const daemon = fakeDaemon([boardTask('F1'), boardTask('F2')]);
+    const { store, environment } = open(fakePort({ ...daemon.port }));
+    const { key } = store.watch(query, [laptop]);
+    await flush();
+    daemon.on(laptop).remove('F2');
     environment.advance(BOARD_DERIVE_MS);
     environment.fire();
     await flush();
-    expect(store.view(key)?.slices.get(laptop.daemonId)?.cards.has('F1')).toBe(true);
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement']);
   });
 });
 
 describe('DaemonBoardStore live updates', () => {
   const live = async (initial = [boardTask('F1'), boardTask('F2')]) => {
-    const served = new Map(initial.map(entry => [entry.id, entry]));
-    const port = fakePort({
-      board: async () => boardAnswer([...served.values()], { projectId: PROJECT, laneSet: lanes }),
-      card: async (daemon, id) => {
-        port.calls.push(`card:${daemon.daemonId}:${id}`);
-        const found = served.get(id);
-        return found === undefined ? null : { card: found, laneSet: lanes };
-      },
-    });
+    const daemon = fakeDaemon(initial);
+    const port = fakePort({ ...daemon.port });
     const harness = open(port);
     const { key } = harness.store.watch(query, [laptop]);
     await flush();
-    return { ...harness, served, key };
+    return { ...harness, daemon, served: daemon.on(laptop), key };
   };
 
-  it('re-reads only the cards a board.changed names, not the board', async () => {
+  it('asks once what changed since it last looked, not for the cards a board.changed names or for the board', async () => {
     const { store, port, served, key } = await live();
-    const boardReads = port.calls.filter(call => call.startsWith('board:')).length;
-    served.set('F2', boardTask('F2', { laneId: 'review' }));
+    const pages = pagesOf(port).length;
+    served.set(boardTask('F2', { laneId: 'review' }));
     store.noteEvent(laptop.daemonId, event(['F2', 'F2']));
     await flush();
     expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:review']);
-    expect(port.calls.filter(call => call.startsWith('card:'))).toEqual([`card:${laptop.daemonId}:F2`]);
-    expect(port.calls.filter(call => call.startsWith('board:'))).toHaveLength(boardReads);
+    expect(port.calls.filter(call => call.startsWith('changes:'))).toEqual([`changes:${laptop.daemonId}:2`]);
+    expect(port.calls.filter(call => call.startsWith('card:'))).toEqual([]);
+    expect(pagesOf(port)).toHaveLength(pages);
   });
 
   it('reads a board.changed from a daemon one build behind, which still says cardIds', async () => {
-    const { store, port, served, key } = await live();
-    served.set('F2', boardTask('F2', { laneId: 'review' }));
+    const { store, served, key } = await live();
+    served.set(boardTask('F2', { laneId: 'review' }));
     store.noteEvent(laptop.daemonId, { projectId: PROJECT, cardIds: ['F2'] });
     await flush();
     expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:review']);
-    expect(port.calls.filter(call => call.startsWith('card:'))).toEqual([`card:${laptop.daemonId}:F2`]);
   });
 
-  it('adds a new card, and takes out one the machine no longer has', async () => {
+  it('adds a new task, and takes out one the machine no longer has', async () => {
     const { store, served, key } = await live();
-    served.set('F3', boardTask('F3'));
-    served.delete('F1');
+    served.set(boardTask('F3'));
+    served.remove('F1');
     store.noteEvent(laptop.daemonId, event(['F3', 'F1']));
     await flush();
     expect(tasksOf(store, key, laptop.daemonId).sort()).toEqual(['F2:implement', 'F3:implement']);
   });
 
-  it('takes a card out of a board it no longer belongs to (closed, on the open board)', async () => {
+  it('takes a task out of a board it no longer belongs to (closed, on the open board)', async () => {
     const { store, served, key } = await live();
-    served.set('F1', boardTask('F1', { laneId: 'closed' }));
+    served.set(boardTask('F1', { laneId: 'closed' }));
     store.noteEvent(laptop.daemonId, event(['F1']));
     await flush();
     expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F2:implement']);
+  });
+
+  it('asks again from where it got to, so a second event reads only what is newer', async () => {
+    const { store, port, served } = await live();
+    served.set(boardTask('F1', { title: 'one' }));
+    store.noteEvent(laptop.daemonId, event(['F1']));
+    await flush();
+    served.set(boardTask('F2', { title: 'two' }));
+    store.noteEvent(laptop.daemonId, event(['F2']));
+    await flush();
+    expect(port.calls.filter(call => call.startsWith('changes:'))).toEqual([
+      `changes:${laptop.daemonId}:2`,
+      `changes:${laptop.daemonId}:3`,
+    ]);
+  });
+
+  it('asks one question at a time and once more for the events that came meanwhile', async () => {
+    const { store, port, served } = await live();
+    const held = deferred<void>();
+    const changes = port.changes;
+    let first = true;
+    port.changes = async (...asked) => {
+      if (first) {
+        first = false;
+        await held.promise;
+      }
+      return await changes(...asked);
+    };
+    served.set(boardTask('F1', { title: 'one' }));
+    store.noteEvent(laptop.daemonId, event(['F1']));
+    store.noteEvent(laptop.daemonId, event(['F1']));
+    store.noteEvent(laptop.daemonId, event(['F1']));
+    held.resolve();
+    await flush();
+    expect(port.calls.filter(call => call.startsWith('changes:'))).toHaveLength(2);
+  });
+
+  it('reads the pages again when the daemon says its feed cannot serve the cursor', async () => {
+    const { store, port, served, key } = await live();
+    const pages = pagesOf(port).length;
+    served.set(boardTask('F2', { laneId: 'review' }));
+    port.changes = async () => ({ v: 1, tasks: [], gone: [], reset: true, version: 99 });
+    store.noteEvent(laptop.daemonId, event(['F2']));
+    await flush();
+    expect(pagesOf(port).length).toBeGreaterThan(pages);
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:review']);
   });
 
   it('ignores other events, malformed ones, and machines nothing is watching', async () => {
@@ -189,9 +318,9 @@ describe('DaemonBoardStore live updates', () => {
     expect(port.calls).toHaveLength(before);
   });
 
-  it('leaves the board alone when a card read fails', async () => {
+  it('leaves the board alone when the question fails', async () => {
     const { store, port, key } = await live();
-    port.card = async () => {
+    port.changes = async () => {
       throw new Error('boom');
     };
     store.noteEvent(laptop.daemonId, event(['F1']));
@@ -199,15 +328,17 @@ describe('DaemonBoardStore live updates', () => {
     expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:implement']);
   });
 
-  it('does not let a whole-board read issued before an event overwrite the newer card', async () => {
-    const held = deferred<ReturnType<typeof boardAnswer>>();
+  it('does not let a page read issued before an event overwrite the newer task', async () => {
+    const daemon = fakeDaemon([boardTask('F1')]);
+    const held = deferred<void>();
     let slow = false;
     const port = fakePort({
-      board: async () => {
-        if (!slow) return boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: lanes });
-        return await held.promise;
+      ...daemon.port,
+      find: async (...asked) => {
+        const page = await (daemon.port.find as NonNullable<typeof daemon.port.find>)(...asked);
+        if (slow) await held.promise;
+        return page;
       },
-      card: async () => ({ card: boardTask('F1', { laneId: 'review' }), laneSet: lanes }),
     });
     const { store, environment } = open(port);
     const { key } = store.watch(query, [laptop]);
@@ -216,24 +347,27 @@ describe('DaemonBoardStore live updates', () => {
     environment.advance(BOARD_DERIVE_MS);
     environment.fire();
     await flush();
+    // The beat's read has the task where it was; the event's answer says it moved, and is newer.
+    daemon.on(laptop).set(boardTask('F1', { laneId: 'review' }));
     store.noteEvent(laptop.daemonId, event(['F1']));
     await flush();
     expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:review']);
-    // The older read settles last, still describing the task where it was.
-    held.resolve(boardAnswer([boardTask('F1', { laneId: 'implement' })], { projectId: PROJECT, laneSet: lanes }));
+    held.resolve();
     await flush();
     expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:review']);
   });
 
-  it('does not let an older whole-board read bring back a card an event removed', async () => {
-    const held = deferred<ReturnType<typeof boardAnswer>>();
+  it('does not let an older page read bring back a task an event removed', async () => {
+    const daemon = fakeDaemon([boardTask('F1')]);
+    const held = deferred<void>();
     let slow = false;
     const port = fakePort({
-      board: async () => {
-        if (!slow) return boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: lanes });
-        return await held.promise;
+      ...daemon.port,
+      find: async (...asked) => {
+        const page = await (daemon.port.find as NonNullable<typeof daemon.port.find>)(...asked);
+        if (slow) await held.promise;
+        return page;
       },
-      card: async () => null,
     });
     const { store, environment } = open(port);
     const { key } = store.watch(query, [laptop]);
@@ -242,39 +376,31 @@ describe('DaemonBoardStore live updates', () => {
     environment.advance(BOARD_DERIVE_MS);
     environment.fire();
     await flush();
+    daemon.on(laptop).remove('F1');
     store.noteEvent(laptop.daemonId, event(['F1']));
     await flush();
     expect(tasksOf(store, key, laptop.daemonId)).toEqual([]);
-    held.resolve(boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: lanes }));
+    held.resolve();
     await flush();
     expect(tasksOf(store, key, laptop.daemonId)).toEqual([]);
   });
 
-  it('lets a whole-board read issued after an event win, including a removal', async () => {
+  it('lets a page read issued after an event win, including a removal', async () => {
     const { store, served, key, environment } = await live();
-    served.delete('F2');
+    served.remove('F2');
     environment.advance(BOARD_DERIVE_MS);
     environment.fire();
     await flush();
     expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement']);
   });
-
-  it('carries a returned lane set into the view', async () => {
-    const wider = { ...lanes, version: 2 };
-    const { store, port, key } = await live();
-    port.card = async () => ({ card: boardTask('F1', { laneId: 'review' }), laneSet: wider });
-    store.noteEvent(laptop.daemonId, event(['F1']));
-    await flush();
-    expect(store.view(key)?.slices.get(laptop.daemonId)?.laneSets.get(PROJECT)?.version).toBe(2);
-  });
 });
 
 describe('DaemonBoardStore cadence', () => {
-  it('re-reads the whole board every thirty seconds while a page is open, and stops when it closes', async () => {
-    const { store, port, environment } = open(fakePort());
+  it('re-reads the open pages every thirty seconds while a page is open, and stops when it closes', async () => {
+    const { store, port, environment } = open(fakePort({ ...fakeDaemon([boardTask('F1')]).port }));
     const watching = store.watch(query, [laptop]);
     await flush();
-    const reads = () => port.calls.filter(call => call.startsWith('board:')).length;
+    const reads = () => pagesOf(port).length;
     expect(reads()).toBe(1);
     environment.fire();
     await flush();
@@ -291,8 +417,25 @@ describe('DaemonBoardStore cadence', () => {
     expect(environment.pending()).toBe(0);
   });
 
+  it('re-reads as many pages of a lane as the person has opened', async () => {
+    const daemon = fakeDaemon(
+      Array.from({ length: 5 }, (_, index) => boardTask(`F${index + 1}`)),
+      { pageSize: 2 },
+    );
+    const { store, port, environment } = open(fakePort({ ...daemon.port }));
+    const { key } = store.watch(query, [laptop]);
+    await flush();
+    await store.loadMore(key, laptop.daemonId, PROJECT, 'implement');
+    const before = pagesOf(port).length;
+    environment.advance(BOARD_DERIVE_MS);
+    environment.fire();
+    await flush();
+    expect(pagesOf(port).length - before).toBe(2);
+    expect(tasksOf(store, key, laptop.daemonId)).toHaveLength(4);
+  });
+
   it('holds a view asked for without a beat by events alone, and a beat from any watcher keeps it', async () => {
-    const { store, port, environment } = open(fakePort());
+    const { store, port, environment } = open(fakePort({ ...fakeDaemon([boardTask('F1')]).port }));
     const quiet = store.watch(query, [laptop], { beat: false });
     await flush();
     expect(environment.pending()).toBe(0);
@@ -301,69 +444,74 @@ describe('DaemonBoardStore cadence', () => {
     environment.advance(BOARD_DERIVE_MS);
     environment.fire();
     await flush();
-    expect(port.calls.filter(call => call.startsWith('board:'))).toHaveLength(2);
+    expect(pagesOf(port)).toHaveLength(2);
     beating.release();
     quiet.release();
     expect(environment.pending()).toBe(0);
   });
 
-  it('stops the whole-board beat when the last beating watcher lets go, though a quiet one stays', async () => {
-    const { store, port, environment } = open(fakePort());
+  it('stops the beat when the last beating watcher lets go, though a quiet one stays', async () => {
+    const { store, port, environment } = open(fakePort({ ...fakeDaemon([boardTask('F1')]).port }));
     const quiet = store.watch(query, [laptop], { beat: false });
     const beating = store.watch(query, [laptop]);
     await flush();
     expect(environment.pending()).toBe(1);
     beating.release();
     expect(environment.pending()).toBe(0);
-    const reads = port.calls.filter(call => call.startsWith('board:')).length;
+    const reads = pagesOf(port).length;
     environment.advance(BOARD_DERIVE_MS * 3);
     environment.fire();
     await flush();
-    expect(port.calls.filter(call => call.startsWith('board:'))).toHaveLength(reads);
+    expect(pagesOf(port)).toHaveLength(reads);
     quiet.release();
   });
 
   it('reads nothing while the page is hidden and the next beat after it is shown', async () => {
-    const { store, port, environment } = open(fakePort());
+    const { store, port, environment } = open(fakePort({ ...fakeDaemon([boardTask('F1')]).port }));
     store.watch(query, [laptop]);
     await flush();
     environment.show(false);
     environment.advance(BOARD_DERIVE_MS);
     environment.fire();
     await flush();
-    expect(port.calls.filter(call => call.startsWith('board:'))).toHaveLength(1);
+    expect(pagesOf(port)).toHaveLength(1);
     environment.show(true);
     environment.advance(BOARD_DERIVE_MS);
     environment.fire();
     await flush();
-    expect(port.calls.filter(call => call.startsWith('board:'))).toHaveLength(2);
+    expect(pagesOf(port)).toHaveLength(2);
   });
 
   it('refreshes one machine on demand', async () => {
-    const { store, port } = open(fakePort());
+    const { store, port } = open(fakePort({ ...fakeDaemon([boardTask('F1')]).port }));
     const { key } = store.watch(query, [laptop, workstation]);
     await flush();
     await store.refresh(key, laptop.daemonId);
     await store.refresh('missing', laptop.daemonId);
-    expect(port.calls.filter(call => call === `board:${laptop.daemonId}:*:`)).toHaveLength(2);
-    expect(port.calls.filter(call => call === `board:${workstation.daemonId}:*:`)).toHaveLength(1);
+    expect(pagesOf(port).filter(call => call.startsWith(`find:${laptop.daemonId}:`))).toHaveLength(2);
+    expect(pagesOf(port).filter(call => call.startsWith(`find:${workstation.daemonId}:`))).toHaveLength(1);
   });
 });
 
 describe('DaemonBoardStore forgetting a machine', () => {
   it('drops its slices and ignores what it was still being asked', async () => {
-    const held = deferred<ReturnType<typeof boardAnswer>>();
+    const daemon = fakeDaemon();
+    daemon.on(laptop).set(boardTask('F1'));
+    daemon.on(workstation).set(boardTask('F2'));
+    const held = deferred<void>();
     const port = fakePort({
-      board: async daemon =>
-        daemon.daemonId === laptop.daemonId
-          ? await held.promise
-          : boardAnswer([boardTask('F2')], { projectId: PROJECT, laneSet: lanes }),
+      ...daemon.port,
+      find: async (machine, ...asked) => {
+        const page = await (daemon.port.find as NonNullable<typeof daemon.port.find>)(machine, ...asked);
+        if (machine.daemonId === laptop.daemonId) await held.promise;
+        return page;
+      },
     });
     const { store } = open(port);
     const { key } = store.watch(query, [laptop, workstation]);
     await flush();
     store.clearDaemon(laptop.daemonId);
-    held.resolve(boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: lanes }));
+    held.resolve();
     await flush();
     expect(store.view(key)?.slices.has(laptop.daemonId)).toBe(false);
     expect(tasksOf(store, key, workstation.daemonId)).toEqual(['F2:implement']);
@@ -377,7 +525,7 @@ describe('DaemonBoardStore writes', () => {
   it('puts the card the daemon answers into every view and page showing it', async () => {
     const moved = boardTask('F1', { laneId: 'review' });
     const port = fakePort({
-      board: async () => boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: lanes }),
+      ...fakeDaemon([boardTask('F1')]).port,
       card: async () => ({ card: boardTask('F1'), laneSet: lanes }),
       act: async () => boardOk({ card: moved, laneSet: lanes }),
     });
@@ -392,10 +540,24 @@ describe('DaemonBoardStore writes', () => {
     releaseTask();
   });
 
+  it('takes a task out of a view the daemon says it no longer belongs to (moved to Closed on the open board)', async () => {
+    const closed = boardTask('F1', { laneId: 'closed' });
+    const daemon = fakeDaemon([boardTask('F1'), boardTask('F2')]);
+    const port = fakePort({
+      ...daemon.port,
+      act: async () => boardOk({ card: closed, laneSet: lanes }),
+    });
+    const { store } = open(port);
+    const { key } = store.watch(query, [laptop]);
+    await flush();
+    await store.act(laptop, 'F1', { action: 'move', to: 'closed' });
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F2:implement']);
+  });
+
   it('changes nothing when the daemon refuses, and hands the refusal back', async () => {
     const refusal = { status: 409, message: 'needs a reason', boardCode: 'reason-required' as const };
     const port = fakePort({
-      board: async () => boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: lanes }),
+      ...fakeDaemon([boardTask('F1')]).port,
       act: async () => boardErr(refusal),
     });
     const { store } = open(port);
@@ -412,7 +574,7 @@ describe('DaemonBoardStore create', () => {
 
   it('puts the card the daemon opened into the views showing that machine', async () => {
     const port = fakePort({
-      board: async () => boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: lanes }),
+      ...fakeDaemon([boardTask('F1')]).port,
       create: async () => boardOk({ card: boardTask('F9'), laneSet: lanes }),
     });
     const { store } = open(port);
@@ -426,7 +588,7 @@ describe('DaemonBoardStore create', () => {
   it('changes nothing when the daemon refuses, and hands the refusal back', async () => {
     const refusal = { status: 403, message: 'owner only', boardCode: 'owner-gate' as const };
     const port = fakePort({
-      board: async () => boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: lanes }),
+      ...fakeDaemon([boardTask('F1')]).port,
       create: async () => boardErr(refusal),
     });
     const { store } = open(port);
@@ -439,7 +601,7 @@ describe('DaemonBoardStore create', () => {
   it('does not place a card the machine was forgotten before it was opened', async () => {
     const opened = deferred<ReturnType<typeof boardOk>>();
     const port = fakePort({
-      board: async () => boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: lanes }),
+      ...fakeDaemon([boardTask('F1')]).port,
       create: async () => (await opened.promise) as never,
     });
     const { store } = open(port);
@@ -454,7 +616,7 @@ describe('DaemonBoardStore create', () => {
 
   it('skips views that do not show the machine', async () => {
     const port = fakePort({
-      board: async () => boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: lanes }),
+      ...fakeDaemon([boardTask('F1')]).port,
       create: async () => boardOk({ card: boardTask('F9'), laneSet: lanes }),
     });
     const { store } = open(port);
@@ -486,6 +648,24 @@ describe('DaemonBoardStore one card and projects', () => {
     release();
     expect(environment.pending()).toBe(0);
     expect(store.taskState(laptop.daemonId, 'F1').status).toBe('idle');
+  });
+
+  it('keeps the task it holds when the event’s re-read fails', async () => {
+    let fail = false;
+    const port = fakePort({
+      card: async () => {
+        if (fail) throw new Error('down');
+        return { card: boardTask('F1'), laneSet: lanes };
+      },
+    });
+    const { store } = open(port);
+    const release = store.watchTask(laptop, 'F1');
+    await flush();
+    fail = true;
+    store.noteEvent(laptop.daemonId, event(['F1']));
+    await flush();
+    expect(store.taskState(laptop.daemonId, 'F1')).toMatchObject({ status: 'ready', task: { id: 'F1' } });
+    release();
   });
 
   it('holds a card watched without a beat by events alone, and a later beat from any watcher arms the timer', async () => {
@@ -598,7 +778,6 @@ describe('DaemonBoardStore lanes', () => {
         { id: PROJECT, name: 'ferretry', path: null, laneSet: lanes },
         { id: OTHER_PROJECT, name: 'other', path: null, laneSet: null },
       ],
-      board: async () => boardAnswer([], { projectId: PROJECT, laneSet: lanes }),
       lanes: async (_daemon, projectId, request) => {
         port.calls.push(`lanes:${projectId}:${request.action}`);
         return boardOk({ laneSet: changed, ask: 'not-needed' });
@@ -670,19 +849,6 @@ describe('DaemonBoardStore odds and ends', () => {
     stop();
     store.clearDaemon(laptop.daemonId);
     expect(heard).toBe(before);
-  });
-
-  it('falls back to no lane set when the one-card lane read fails', async () => {
-    const port = fakePort({
-      board: async (_daemon, _asked, _cursor, limit) => {
-        if (limit === 1) throw new Error('no');
-        return boardAnswer([boardTask('F1')]);
-      },
-    });
-    const { store } = open(port);
-    const { key } = store.watch(query, [laptop]);
-    await flush();
-    expect(store.view(key)?.slices.get(laptop.daemonId)?.laneSets.get(PROJECT)).toBeNull();
   });
 
   it('drops a card watch with its machine and ignores that card’s late answer', async () => {

@@ -1644,6 +1644,9 @@ The routes behind them, all needing the `fleet` capability at operator minimum f
 | Route                                           | Does                                                                          |
 | ----------------------------------------------- | ----------------------------------------------------------------------------- |
 | `GET /v1/board`                                 | the board view; `visibility=public\|private\|all` (default `all`)             |
+| `GET /v1/board/find`                            | one page of tasks (a lane, a parent, ferrets), or `since=N`: what changed     |
+| `GET /v1/board/counts`                          | the header's counts and each lane's count                                     |
+| `GET /v1/board/tasks/:taskId/history`           | a task's history behind its window, newest first                              |
 | `GET /v1/board/ids`                             | every task id on the machine, ids only: what `&F12` is proved against         |
 | `GET /v1/board/merge-gate?pr=`                  | whether a PR may merge as far as the queue goes, from one read of the board   |
 | `POST /v1/board/tasks`                          | create a task                                                                 |
@@ -1661,6 +1664,23 @@ The routes behind them, all needing the `fleet` capability at operator minimum f
 
 A write that fails answers with one of these codes: `invalid`, `not-found`, `forbidden`, `reason-required`,
 `owner-gate`, `blocked-by`, `cycle`, `unknown-lane`, `no-lane-set`, `version-conflict`.
+
+**The app reads the board one page at a time; it never reads it whole.** `GET /v1/board/find` answers one
+scope: a lane of a project (`project` + `lane`), a task's live children (`parent`) or the tasks some ferrets own or hold
+(`ferrets`). A page is 25 tasks by default and never more than 50; `next` is an opaque cursor that names the filter it was
+made for (another filter refuses it), and a filter that matches almost nothing is paid for at four batches a call, so the page
+may be short and still name a `next`. `version` is read BEFORE the rows, so `GET /v1/board/find?since=<version>` can never
+miss a write: it answers the tasks as they are now (`tasks`) and the ids that are `gone` (archived, or no longer in the
+scope), and `reset: true` when it cannot serve the cursor (ahead of the board, or over 200 changes waiting): the client reads
+its pages again. The client rule is to replace a task by id, remove any task that no longer matches its query, drop `gone`,
+and keep `version` as the next `since`. A task in a page carries its structural history and its newest five events
+(`historyBefore` names the older page, read from `GET /v1/board/tasks/:taskId/history`). `GET /v1/board/counts` answers the
+header's numbers and each lane's count over the open set (at most 5,000 public open tasks by design, from the `tasks_open`
+index), cached for 30 s. The page, the counts and one task's read are **held** on the device and answer an etag over their
+body ([the Board's held pages](security/held-board.md)). `GET /v1/board` and `GET /v1/board/ids` remain for the CLI and the
+reference proof; the app calls neither for a board. **Declared gaps:** a deep-linked open task outside every loaded page has no
+"running on"; the chat's focus task is found only when it is owned or assigned to that ferret or its relatives; the archive's
+"dropped" list scans lanes at no more than four batches a call.
 
 The PWA shows the board as kanban, list, tree, dependencies and archive views, and opens a task from `&F412`
 wherever it appears ([reference-standard.md](reference-standard.md)). It is **read-only for the owner**

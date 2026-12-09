@@ -42,8 +42,10 @@ export const useChatTask = ({
   // Every task is read, agent tasks too: the header chip must find a helper's own focus task. What the panel
   // draws is `chatTasks`' business.
   const filters = useMemo(() => ({ ...NO_BOARD_FILTERS, project: null, agents: true }), []);
-  const board = useBoard(store, machines, filters);
   const relatives = useMemo(() => descendantSessionIds(ferrets ?? [], ferret), [ferrets, ferret]);
+  // One page of this ferret's tasks and its sub-ferrets' (the daemon names at most 32 ferrets), never the board.
+  const scope = useMemo(() => ({ ferrets: [ferret, ...relatives].slice(0, 32) }), [ferret, relatives]);
+  const board = useBoard(store, machines, filters, { scope });
   const { model, status } = board;
   const daemonId = connection.daemonId;
   const tasks = useMemo(

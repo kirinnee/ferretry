@@ -23,6 +23,7 @@ import {
   laneSetFor,
   OTHER_PROJECT,
   PROJECT,
+  servedBoard,
 } from '../../../unit/app/board-support.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -55,11 +56,12 @@ const projects = [
 const env = fakeEnvironment();
 const store = new DaemonBoardStore(
   fakePort({
-    board: async (_daemon, query) =>
+    ...servedBoard(async (_daemon, query) =>
       boardAnswer(
         tasks.filter(task => query.project === null || query.project === undefined || task.projectId === query.project),
         { laneSet: null, projectId: null },
       ),
+    ),
     projects: async () => projects,
   }),
   env,

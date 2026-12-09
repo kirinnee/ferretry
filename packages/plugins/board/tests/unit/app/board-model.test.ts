@@ -5,7 +5,10 @@ import {
   type BoardMachineData,
   boardTaskKey,
   boardFiltersToSearch,
-  boardQueryParams,
+  changesParams,
+  countsParams,
+  findParams,
+  unitKey,
   taskMatchesQuery,
   checkMove,
   inDateRange,
@@ -43,6 +46,8 @@ const data = (machine: typeof laptop, name: string, tasks: ReturnType<typeof boa
     laneSets: new Map([[PROJECT, laneSetFor()]]),
     counts: { ...COUNTS, active: tasks.length },
     quarantined: [],
+    laneCounts: new Map(),
+    moreLanes: new Set<string>(),
   }) satisfies BoardMachineData;
 
 describe('mergeBoard', () => {
@@ -382,14 +387,57 @@ describe('filters and the URL', () => {
       pr: 'ci_red',
       state: 'all',
       activity: 'blocked',
+      agents: true,
+      laneIds: null,
+      parent: null,
+      ferrets: null,
+      limit: null,
     });
     expect(serverQueryKey(query)).toBe(serverQueryKey(toServerQuery({ ...full, machine: null, mine: false })));
-    const params = boardQueryParams(query, 'cursor-1', 25);
+    const lane = { kind: 'lane', project: PROJECT, lane: 'review', visibility: 'public' } as const;
+    const params = findParams({ ...query, limit: 25 }, lane, 'cursor-1');
     expect(params.get('prState')).toBe('ci_red');
     expect(params.get('cursor')).toBe('cursor-1');
     expect(params.get('limit')).toBe('25');
+    expect(params.get('lane')).toBe('review');
+    expect(params.get('visibility')).toBe('public');
     expect(params.get('machine')).toBeNull();
-    expect(boardQueryParams(toServerQuery(NO_BOARD_FILTERS)).get('state')).toBe('open');
+    expect(findParams(toServerQuery(NO_BOARD_FILTERS), lane).get('state')).toBe('open');
+  });
+
+  it('names a page by its unit, and a delta and the counts by their scope', () => {
+    const open = toServerQuery(NO_BOARD_FILTERS);
+    expect(unitKey({ kind: 'parent', parent: 'F1' })).not.toBe(unitKey({ kind: 'ferrets', ferrets: ['F1'] }));
+    expect(findParams(open, { kind: 'parent', parent: 'F9' }).get('parent')).toBe('F9');
+    expect(findParams(open, { kind: 'ferrets', ferrets: ['a', 'b'] }).get('ferrets')).toBe('a,b');
+    expect(changesParams(open, 7).toString()).toBe(`visibility=public&since=7`);
+    expect(changesParams({ ...open, project: PROJECT, agents: true }, 7).toString()).toBe(
+      `project=${PROJECT}&visibility=all&since=7`,
+    );
+    expect(changesParams({ ...open, parent: 'F1' }, 3).toString()).toBe('parent=F1&since=3');
+    expect(changesParams({ ...open, ferrets: ['a'] }, 3).toString()).toBe('ferrets=a&since=3');
+    expect(countsParams({ ...open, project: PROJECT, kind: 'bug' }).toString()).toBe(
+      `project=${PROJECT}&kind=bug&state=open`,
+    );
+  });
+});
+
+describe('taskMatchesQuery scopes', () => {
+  const lanes = laneSetFor();
+  const base = toServerQuery(NO_BOARD_FILTERS);
+
+  it('keeps a task a ferrets scope names, by owner or assignee, and drops the rest', () => {
+    const scope = { ...base, ferrets: [CHILD] };
+    expect(taskMatchesQuery(boardTask('F1', { owner: CHILD }), lanes, scope)).toBe(true);
+    expect(taskMatchesQuery(boardTask('F2', { assignee: CHILD }), lanes, scope)).toBe(true);
+    expect(taskMatchesQuery(boardTask('F3', { owner: 'someone-else' }), lanes, scope)).toBe(false);
+  });
+
+  it('keeps a private task out of a lane view unless Show private is on, and in a parent or ferrets scope always', () => {
+    const hidden = boardTask('F1', { askedBy: 'agent' });
+    expect(taskMatchesQuery(hidden, lanes, base)).toBe(false);
+    expect(taskMatchesQuery(hidden, lanes, { ...base, agents: true })).toBe(true);
+    expect(taskMatchesQuery({ ...hidden, parent: { id: 'F9' } } as never, lanes, { ...base, parent: 'F9' })).toBe(true);
   });
 });
 

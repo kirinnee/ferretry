@@ -6,6 +6,7 @@
 
 - [What a compressed agenda answer's size can say](agenda-answer-size.md): Agenda lists are compressed, so their size depends on their words; what is kept out and what is accepted.
 - [What this device keeps of what you answered](held-answers.md): Answers and chat messages kept until the machine has them; not encrypted.
+- [The Board's held pages on this device](held-board.md): The Board's lane pages, lane counts and one task's read held on this device, and why that may be held.
 - [The chat's held tail on this device](held-chat-tail.md): The chat's transcript tail, send ledger and queue held on this device.
 - [The Inbox's held roll-up on this device](held-inbox-roll-up.md): The Inbox's open and parked asks held as summary rows, and why that may be held.
 - [The device's held reads](held-reads.md): What this browser keeps of the last answer of a read, sealed, and when it is wiped.

@@ -6,12 +6,17 @@
  * page lets go; two pages asking the same thing share one view. A machine's slice is its own: tasks keyed
  * by task id WITHIN that machine, so `(daemonId, taskId)` is the identity everywhere above this file.
  *
+ * A PAGE AT A TIME, NEVER THE BOARD WHOLE. A view reads its lanes: the first page (25 or 50 tasks) of each lane that
+ * holds any, a task's children, or some ferrets' tasks; "Show more" reads the next page of one lane. A phone reads
+ * the one lane under its strip, and the strip's numbers are the counts.
+ *
  * LIVE, WITHOUT RE-READING THE BOARD. The daemon publishes `board.changed {projectId, taskIds}` on the
- * fleet feed. `noteEvent` re-reads exactly those tasks (`GET /v1/board/tasks/:id`) and drops each into
- * every view it belongs to — or out of those it no longer belongs to, which is how a task moving lanes or
- * closing leaves a filtered board. What an event cannot say is time: a task going stale is no change in
- * any file. So an open page re-reads its whole board every {@link BOARD_DERIVE_MS}, no oftener, and that
- * read also refreshes the header's counts. Nothing here works out liveness; `activity` is the daemon's.
+ * fleet feed. `noteEvent` asks ONE question, `GET /v1/board/find?since=<version>`: the tasks that changed, as they are
+ * now, and the ids that are gone. Each goes into the views it belongs to by id, or out of those it no longer belongs
+ * to, which is how a task moving lanes or closing leaves a filtered board. What an event cannot say is time: a task
+ * going stale is no change in any file. So an open page re-reads the pages it has open every {@link BOARD_DERIVE_MS},
+ * no oftener (each a conditional read: `304` when nothing moved), and that read also refreshes the header's counts.
+ * Nothing here works out liveness; `activity` is the daemon's.
  *
  * READS RACE, AND THE NEWEST ISSUED WINS. A full read, a task read and a write's answer all describe a
  * task at the moment the request was MADE, and they settle in any order. Each is stamped when it is issued;
@@ -27,6 +32,7 @@ import type { ReadPress } from '@ferretry/app/ui';
 import type { AskListSnapshot } from '@ferretry/core-asks/contract';
 import {
   type BoardCounts,
+  type BoardCountsResponse,
   type BoardProject,
   type BoardProjectId,
   type BoardQuarantinedTask,
@@ -39,19 +45,21 @@ import {
   type TaskView,
   boardErr,
   boardOk,
+  type LaneCategory,
   type LaneSet,
   type LaneSetActionRequestInput,
   type LaneSetChangeResponse,
   safeReadChanged,
 } from '../../contract/index.ts';
+import type { BoardPort, BoardWriteError, LaneWriteError } from './board-client.ts';
 import {
-  type BoardPort,
-  type BoardRead,
-  type BoardWriteError,
-  type LaneWriteError,
-  readWholeBoard,
-} from './board-client.ts';
-import { type BoardServerQuery, taskMatchesQuery, serverQueryKey } from './board-model.ts';
+  laneKeyOf,
+  type BoardServerQuery,
+  type BoardUnit,
+  taskMatchesQuery,
+  serverQueryKey,
+  unitKey,
+} from './board-model.ts';
 import type { DaemonConnection, DaemonId } from './machine.ts';
 
 /** The longest an open page goes without re-reading its whole board. */
@@ -67,7 +75,11 @@ export interface BoardMachineSlice {
   readonly laneSets: ReadonlyMap<BoardProjectId, LaneSet | null>;
   readonly counts: BoardCounts | null;
   readonly quarantined: readonly BoardQuarantinedTask[];
-  /** The board has more tasks than the pages read. */
+  /** How many tasks each lane of each project holds (from the counts), whatever pages are read. */
+  readonly laneCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
+  /** The lanes (`project\u0000lane`) that have another page to read. */
+  readonly moreLanes: ReadonlySet<string>;
+  /** Some unit has another page to read: the view holds some of its tasks, not all. */
   readonly truncated: boolean;
   readonly version: string | null;
   /** When the whole board was last read (the store's clock); `null` before the first read. */
@@ -127,10 +139,50 @@ const IDLE_SLICE: BoardMachineSlice = Object.freeze({
   laneSets: new Map(),
   counts: null,
   quarantined: [],
+  laneCounts: new Map<BoardProjectId, ReadonlyMap<string, number>>(),
+  moreLanes: new Set<string>(),
   truncated: false,
   version: null,
   readAt: null,
 });
+
+/** What one unit (a lane, a task's children, some ferrets' tasks) holds of what the view has read. */
+interface UnitState {
+  readonly unit: BoardUnit;
+  readonly ids: readonly TaskId[];
+  /** The cursor of the next page, or `null` when the unit has been read to its end. */
+  readonly next: string | null;
+  /** The pages read: a re-read reads as many. */
+  readonly pages: number;
+}
+
+interface UnitRead {
+  readonly tasks: readonly TaskView[];
+  readonly next: string | null;
+  readonly pages: number;
+  /** The change counter the oldest page of this read was made at: a `since` from it cannot miss a write. */
+  readonly version: number;
+}
+
+/** A children or ferrets scope reads up to this many pages at once (a task has a few dozen children); a lane reads one. */
+const SCOPE_PAGES = 4;
+const scopePages = (unit: BoardUnit): number => (unit.kind === 'lane' ? 1 : SCOPE_PAGES);
+
+/** Whether a state filter shows the lanes of a category: open hides closed lanes, closed shows only them. */
+const showsCategory = (state: BoardServerQuery['state'], category: LaneCategory): boolean =>
+  state === 'open' ? category !== 'closed' : state === 'closed' ? category === 'closed' : true;
+
+const laneCountsOf = (counts: BoardCountsResponse): BoardMachineSlice['laneCounts'] =>
+  new Map(
+    Object.entries(counts.lanes).map(([project, lanes]) => [project as BoardProjectId, new Map(Object.entries(lanes))]),
+  );
+
+const moreOf = (units: ReadonlyMap<string, UnitState>): ReadonlySet<string> =>
+  new Set(
+    [...units.values()].flatMap(state =>
+      state.next !== null && state.unit.kind === 'lane' ? [laneKeyOf(state.unit.project, state.unit.lane)] : [],
+    ),
+  );
 
 export const IDLE_BOARD_TASK: BoardTaskState = Object.freeze({
   status: 'idle' as const,
@@ -161,8 +213,13 @@ interface View {
   beats: number;
   /** The stamp of whatever last set (or removed) each task, per machine. */
   readonly stamps: Map<DaemonId, Map<TaskId, number>>;
-  /** The stamp of the newest whole-board read applied, per machine. */
-  readonly fullStamp: Map<DaemonId, number>;
+  /** What each unit holds, per machine. */
+  readonly units: Map<DaemonId, Map<string, UnitState>>;
+  /** The change counter this view has caught up to, per machine: the `since` of its next delta. */
+  readonly since: Map<DaemonId, number>;
+  /** Machines with a delta in flight, and those woken again while it was. */
+  readonly catching: Set<DaemonId>;
+  readonly again: Set<DaemonId>;
 }
 
 /** One ferret's agenda, watched: its last good read, a stamp that moves with every read that lands, and who holds it. */
@@ -255,7 +312,10 @@ export class DaemonBoardStore {
         timer: undefined,
         beats: 0,
         stamps: new Map(),
-        fullStamp: new Map(),
+        units: new Map(),
+        since: new Map(),
+        catching: new Set(),
+        again: new Set(),
       };
       this.#views.set(key, view);
     }
@@ -291,7 +351,7 @@ export class DaemonBoardStore {
     };
   }
 
-  /** Re-reads one machine's whole board in a view now, ahead of the 30-second beat. */
+  /** Re-reads the pages one machine's view has open now, ahead of the 30-second beat. */
   refresh(key: string, daemonId: DaemonId, press: ReadPress = {}): Promise<void> {
     const view = this.#views.get(key);
     return view === undefined ? Promise.resolve() : this.#readWhole(view, daemonId, press);
@@ -371,7 +431,37 @@ export class DaemonBoardStore {
     watch.stamp += 1;
     this.#publish();
   }
-  /** The whole board of one machine, with its lane sets and version. */
+  /** Planned reads of a view on one machine: what it shows, from the lane sets and (when read) the lanes' counts. */
+  #plan(
+    query: BoardServerQuery,
+    laneSets: ReadonlyMap<BoardProjectId, LaneSet | null>,
+    counts: BoardCountsResponse | null,
+  ): readonly BoardUnit[] {
+    if (query.parent !== null) return [{ kind: 'parent', parent: query.parent }];
+    if (query.ferrets !== null) return [{ kind: 'ferrets', ferrets: query.ferrets }];
+    const units: BoardUnit[] = [];
+    // A lane with nothing in it is not asked for (the counts say so): a board of 30 lanes reads the handful that hold tasks.
+    const countable = query.state === 'open' || query.state === 'closed';
+    for (const [project, laneSet] of laneSets) {
+      if (laneSet === null || (query.project !== null && project !== query.project)) continue;
+      for (const lane of laneSet.lanes) {
+        if (query.laneIds !== null ? !query.laneIds.includes(lane.id) : !showsCategory(query.state, lane.category))
+          continue;
+        // The counts name the lanes that hold tasks: in a project they cover, a lane they leave out holds none.
+        const byLane = counts?.lanes[project];
+        const held = byLane === undefined ? undefined : (byLane[lane.id] ?? 0);
+        if (!countable || held !== 0) units.push({ kind: 'lane', project, lane: lane.id, visibility: 'public' });
+        if (query.agents) units.push({ kind: 'lane', project, lane: lane.id, visibility: 'private' });
+      }
+    }
+    return units;
+  }
+
+  /**
+   * One machine's view, read a page at a time: the projects (their lanes), the counts, and the first page of every lane
+   * (or the children / ferrets scope) the view shows. A re-read keeps as many pages of each unit as the person has
+   * opened. Nothing here reads the board whole.
+   */
   async #readWhole(view: View, daemonId: DaemonId, press: ReadPress = {}): Promise<void> {
     const machine = view.machines.get(daemonId);
     if (machine === undefined) return;
@@ -380,14 +470,48 @@ export class DaemonBoardStore {
     const before = this.#slice(view, daemonId);
     if (before.status !== 'ready') this.#setSlice(view, daemonId, { ...before, status: 'loading', error: null });
     try {
-      const [read, listed, version] = await Promise.all([
-        readWholeBoard(this.#port, machine, view.query, press),
-        this.#port.projects(machine).catch(() => null),
+      const lanesView = view.query.parent === null && view.query.ferrets === null;
+      const [listing, version] = await Promise.all([
+        this.#port.projects(machine, press).then(
+          listed => ({ listed, failure: null }),
+          (reason: unknown) => ({ listed: null, failure: reason }),
+        ),
         this.#port.version(machine),
       ]);
-      const laneSets = await this.#laneSetsFor(machine, view.query, read, listed);
+      // A machine that cannot say its projects, to a view that knows none of its lanes, has nothing to read: that is a failure.
+      if (listing.failure !== null && before.laneSets.size === 0 && lanesView) throw listing.failure;
+      const { listed } = listing;
+      const laneSets = new Map<BoardProjectId, LaneSet | null>(before.laneSets);
+      for (const project of listed ?? []) laneSets.set(project.id, project.laneSet);
+      // The planned units before the counts: what the device holds paints at once, then the daemon's answer replaces it.
+      const first = this.#plan(view.query, laneSets, null);
+      if (before.status === 'idle') await this.#paintHeld(view, daemonId, machine, stamp, laneSets, first);
+      const counts = lanesView ? await this.#port.counts(machine, view.query, press).catch(() => null) : null;
+      let pressed = true;
+      const units = counts === null ? first : this.#plan(view.query, laneSets, counts);
+      const known = view.units.get(daemonId) ?? new Map<string, UnitState>();
+      const reads = await Promise.allSettled(
+        units.map(async unit => {
+          const kept = known.get(unitKey(unit));
+          // Only the first request is a person's press: once it is answered, the rest follow on the same confirmation.
+          const first = pressed ? press : {};
+          pressed = false;
+          return {
+            unit,
+            read: await this.#readUnit(machine, view.query, unit, kept?.pages ?? scopePages(unit), first),
+          };
+        }),
+      );
       if (!this.#publishes(view, daemonId, generation)) return;
-      this.#applyWhole(view, daemonId, stamp, read, laneSets, version);
+      const failed = reads.find(read => read.status === 'rejected');
+      this.#applyRead(view, daemonId, stamp, {
+        reads: reads.flatMap(read => (read.status === 'fulfilled' ? [read.value] : [])),
+        failed: failed === undefined ? null : failureMessage((failed as PromiseRejectedResult).reason),
+        counts,
+        laneSets,
+        version,
+        planned: units,
+      });
     } catch (reason) {
       if (!this.#publishes(view, daemonId, generation)) return;
       // A failed read never blanks a good board: the tasks stay and the page is told the refresh failed.
@@ -397,85 +521,250 @@ export class DaemonBoardStore {
     this.#arm(view);
   }
 
+  /** The pages of one unit: the first, then as many more as were open (`pages`), following each cursor. */
+  async #readUnit(
+    machine: DaemonConnection,
+    query: BoardServerQuery,
+    unit: BoardUnit,
+    pages: number,
+    press: ReadPress = {},
+  ): Promise<UnitRead> {
+    const tasks: TaskView[] = [];
+    let cursor: string | undefined;
+    let next: string | null = null;
+    let version = Number.POSITIVE_INFINITY;
+    for (let page = 0; page < pages; page += 1) {
+      const answer = await this.#port.find(machine, query, unit, cursor, page === 0 ? press : {});
+      tasks.push(...answer.tasks);
+      version = Math.min(version, answer.version);
+      next = answer.next;
+      if (next === null) break;
+      cursor = next;
+    }
+    return { tasks, next, pages: Math.max(1, pages), version };
+  }
+
+  /** What the device holds for the units' first pages, drawn before the daemon has said anything. */
+  async #paintHeld(
+    view: View,
+    daemonId: DaemonId,
+    machine: DaemonConnection,
+    stamp: number,
+    laneSets: ReadonlyMap<BoardProjectId, LaneSet | null>,
+    units: readonly BoardUnit[],
+  ): Promise<void> {
+    const peeks = await Promise.all(
+      units.map(async unit => ({
+        unit,
+        page: await this.#port.peekFind(machine, view.query, unit).catch(() => undefined),
+      })),
+    );
+    const held = peeks.flatMap(({ page }) => (page === undefined ? [] : page.tasks));
+    if (held.length === 0 || !this.#publishes(view, daemonId, this.#generation(daemonId))) return;
+    const stamps = this.#stampsOf(view, daemonId);
+    const current = this.#slice(view, daemonId);
+    const tasks = new Map(current.cards);
+    // What the device holds is the oldest word there is: it claims nothing, so this read's own answer (same stamp) replaces it.
+    for (const task of held) if (stamp > (stamps.get(task.id) ?? 0)) tasks.set(task.id, task);
+    this.#setSlice(view, daemonId, { ...current, cards: tasks, laneSets: new Map([...current.laneSets, ...laneSets]) });
+  }
+
+  #stampsOf(view: View, daemonId: DaemonId): Map<TaskId, number> {
+    const stamps = view.stamps.get(daemonId) ?? new Map<TaskId, number>();
+    view.stamps.set(daemonId, stamps);
+    return stamps;
+  }
+
   #publishes(view: View, daemonId: DaemonId, generation: number): boolean {
     return this.#views.get(view.key) === view && this.#generation(daemonId) === generation;
   }
 
-  /**
-   * Each project's lane set on this machine: the project's own answer when `/v1/board/projects` is served,
-   * the one-project board's when the read was scoped to it, and otherwise one tiny scoped read per
-   * project the tasks name. A project with no confirmed lanes stays `null` and is shown unplaced.
-   */
-  async #laneSetsFor(
-    machine: DaemonConnection,
-    query: BoardServerQuery,
-    read: BoardRead,
-    listed: readonly BoardProject[] | null,
-  ): Promise<ReadonlyMap<BoardProjectId, LaneSet | null>> {
-    const laneSets = new Map<BoardProjectId, LaneSet | null>();
-    for (const project of listed ?? []) laneSets.set(project.id, project.laneSet);
-    const scoped = read.response;
-    if (scoped.projectId !== null && scoped.laneSet !== null) laneSets.set(scoped.projectId, scoped.laneSet);
-    const missing = [
-      ...new Set(scoped.cards.map(task => task.projectId).filter(projectId => !laneSets.has(projectId))),
-    ];
-    await Promise.all(
-      missing.map(async projectId => {
-        try {
-          const one = await this.#port.board(machine, { ...query, project: projectId, state: 'all' }, undefined, 1);
-          laneSets.set(projectId, one.laneSet);
-        } catch {
-          laneSets.set(projectId, null);
-        }
-      }),
-    );
-    return laneSets;
-  }
-
-  #applyWhole(
+  /** Puts what a read found into the slice: the tasks it read, the ones its units no longer hold, the lanes' counts and "more". */
+  #applyRead(
     view: View,
     daemonId: DaemonId,
     stamp: number,
-    read: BoardRead,
-    laneSets: ReadonlyMap<BoardProjectId, LaneSet | null>,
-    version: string | null,
+    read: {
+      readonly reads: readonly { readonly unit: BoardUnit; readonly read: UnitRead }[];
+      readonly failed: string | null;
+      readonly counts: BoardCountsResponse | null;
+      readonly laneSets: ReadonlyMap<BoardProjectId, LaneSet | null>;
+      readonly version: string | null;
+      readonly planned: readonly BoardUnit[];
+    },
   ): void {
-    const stamps = view.stamps.get(daemonId) ?? new Map<TaskId, number>();
-    view.stamps.set(daemonId, stamps);
+    const stamps = this.#stampsOf(view, daemonId);
     const current = this.#slice(view, daemonId);
     const tasks = new Map(current.cards);
-    const incoming = new Set<TaskId>();
-    for (const task of read.response.cards) {
-      incoming.add(task.id);
-      if (stamp > (stamps.get(task.id) ?? 0)) {
-        tasks.set(task.id, task);
-        stamps.set(task.id, stamp);
-      }
+    const before = view.units.get(daemonId) ?? new Map<string, UnitState>();
+    const after = new Map<string, UnitState>();
+    // A unit that failed to read keeps what it held; a unit no longer planned (an emptied lane) holds nothing.
+    const failedKeys = new Set(read.planned.map(unitKey));
+    for (const { unit } of read.reads) failedKeys.delete(unitKey(unit));
+    for (const key of failedKeys) {
+      const kept = before.get(key);
+      if (kept !== undefined) after.set(key, kept);
     }
-    // A board that ran past its last page cannot say a task is gone, only that it was not read.
-    if (!read.truncated) {
-      for (const id of current.cards.keys()) {
-        if (!incoming.has(id) && stamp > (stamps.get(id) ?? 0)) {
+    for (const { unit, read: unitRead } of read.reads) {
+      const ids: TaskId[] = [];
+      for (const task of unitRead.tasks) {
+        ids.push(task.id);
+        if (stamp > (stamps.get(task.id) ?? 0)) {
+          tasks.set(task.id, task);
+          stamps.set(task.id, stamp);
+        }
+      }
+      after.set(unitKey(unit), { unit, ids, next: unitRead.next, pages: unitRead.pages });
+    }
+    const claimed = new Set([...after.values()].flatMap(state => state.ids));
+    for (const state of before.values()) {
+      for (const id of state.ids) {
+        if (!claimed.has(id) && stamp > (stamps.get(id) ?? 0)) {
           tasks.delete(id);
           stamps.set(id, stamp);
         }
       }
     }
-    view.fullStamp.set(daemonId, Math.max(view.fullStamp.get(daemonId) ?? 0, stamp));
+    view.units.set(daemonId, after);
+    const versions = read.reads.map(entry => entry.read.version);
+    if (read.counts !== null) versions.push(read.counts.version);
+    if (versions.length > 0 && read.failed === null) view.since.set(daemonId, Math.min(...versions));
+    else if (!view.since.has(daemonId) && versions.length > 0) view.since.set(daemonId, Math.min(...versions));
     this.#setSlice(view, daemonId, {
-      status: 'ready',
-      error: null,
+      status: read.failed === null ? 'ready' : 'error',
+      error: read.failed,
       cards: tasks,
-      laneSets: new Map([...current.laneSets, ...laneSets]),
-      counts: read.response.counts,
-      quarantined: read.response.quarantined,
-      truncated: read.truncated,
-      version,
+      laneSets: new Map([...current.laneSets, ...read.laneSets]),
+      counts: read.counts?.counts ?? current.counts,
+      quarantined: read.counts?.quarantined ?? current.quarantined,
+      laneCounts: read.counts === null ? current.laneCounts : laneCountsOf(read.counts),
+      moreLanes: moreOf(after),
+      truncated: [...after.values()].some(state => state.next !== null),
+      version: read.version,
       readAt: this.#env.now(),
     });
   }
 
-  /** The next whole-board read of a view, one beat after the last; a hidden page waits a beat. */
+  /** Reads the next page of one lane (every unit of it that has one), into the view. */
+  async loadMore(key: string, daemonId: DaemonId, project: BoardProjectId, lane: string): Promise<void> {
+    const view = this.#views.get(key);
+    const machine = view?.machines.get(daemonId);
+    if (view === undefined || machine === undefined) return;
+    const states = [...(view.units.get(daemonId)?.values() ?? [])].filter(
+      state =>
+        state.next !== null && state.unit.kind === 'lane' && state.unit.project === project && state.unit.lane === lane,
+    );
+    await this.#loadPages(view, daemonId, machine, states);
+  }
+
+  /** Reads the next page of every unit that has one: a list or an embed that wants all it can have. */
+  async loadMoreAll(key: string, daemonId: DaemonId): Promise<void> {
+    const view = this.#views.get(key);
+    const machine = view?.machines.get(daemonId);
+    if (view === undefined || machine === undefined) return;
+    await this.#loadPages(
+      view,
+      daemonId,
+      machine,
+      [...(view.units.get(daemonId)?.values() ?? [])].filter(state => state.next !== null),
+    );
+  }
+
+  async #loadPages(
+    view: View,
+    daemonId: DaemonId,
+    machine: DaemonConnection,
+    states: readonly UnitState[],
+  ): Promise<void> {
+    const generation = this.#generation(daemonId);
+    const stamp = ++this.#clock;
+    const answers = await Promise.allSettled(
+      states.map(async state => ({
+        state,
+        page: await this.#port.find(machine, view.query, state.unit, state.next ?? undefined),
+      })),
+    );
+    if (!this.#publishes(view, daemonId, generation)) return;
+    const stamps = this.#stampsOf(view, daemonId);
+    const current = this.#slice(view, daemonId);
+    const tasks = new Map(current.cards);
+    const units = new Map(view.units.get(daemonId) ?? []);
+    for (const answer of answers) {
+      if (answer.status !== 'fulfilled') continue;
+      const { state, page } = answer.value;
+      for (const task of page.tasks) {
+        if (stamp > (stamps.get(task.id) ?? 0)) {
+          tasks.set(task.id, task);
+          stamps.set(task.id, stamp);
+        }
+      }
+      units.set(unitKey(state.unit), {
+        unit: state.unit,
+        ids: [...state.ids, ...page.tasks.map(task => task.id)],
+        next: page.next,
+        pages: state.pages + 1,
+      });
+    }
+    view.units.set(daemonId, units);
+    this.#setSlice(view, daemonId, {
+      ...current,
+      cards: tasks,
+      moreLanes: moreOf(units),
+      truncated: [...units.values()].some(state => state.next !== null),
+    });
+  }
+
+  /**
+   * What changed on one machine since the view last looked (\`GET /v1/board/find?since=\`): the tasks as they are now go in
+   * by id, the ones that left the board go out, and one that no longer belongs to the view is dropped. A cursor the daemon
+   * cannot serve (older than it keeps, or ahead of it) re-reads the pages the person has open. Only one is in flight per
+   * view and machine; a wake-up that arrives meanwhile asks once more when it lands.
+   */
+  async #catchUp(view: View, daemonId: DaemonId): Promise<void> {
+    const machine = view.machines.get(daemonId);
+    const since = view.since.get(daemonId);
+    if (machine === undefined || since === undefined) return;
+    if (view.catching.has(daemonId)) {
+      view.again.add(daemonId);
+      return;
+    }
+    view.catching.add(daemonId);
+    const generation = this.#generation(daemonId);
+    try {
+      const stamp = ++this.#clock;
+      const delta = await this.#port.changes(machine, view.query, since);
+      if (!this.#publishes(view, daemonId, generation)) return;
+      if (delta.reset) {
+        view.since.delete(daemonId);
+        await this.#readWhole(view, daemonId);
+        return;
+      }
+      const stamps = this.#stampsOf(view, daemonId);
+      const current = this.#slice(view, daemonId);
+      const tasks = new Map(current.cards);
+      for (const task of delta.tasks) {
+        if (stamp <= (stamps.get(task.id) ?? 0)) continue;
+        stamps.set(task.id, stamp);
+        const laneSet = current.laneSets.get(task.projectId) ?? null;
+        if (taskMatchesQuery(task, laneSet, view.query)) tasks.set(task.id, task);
+        else tasks.delete(task.id);
+      }
+      for (const id of delta.gone) {
+        if (stamp <= (stamps.get(id) ?? 0)) continue;
+        stamps.set(id, stamp);
+        tasks.delete(id);
+      }
+      view.since.set(daemonId, delta.version);
+      this.#setSlice(view, daemonId, { ...current, cards: tasks });
+    } catch {
+      // A failed read changes nothing; the next beat re-reads the pages the person has open.
+    } finally {
+      view.catching.delete(daemonId);
+      if (view.again.delete(daemonId)) void this.#catchUp(view, daemonId);
+    }
+  }
+
+  /** The next re-read of a view, one beat after the last; a hidden page waits a beat. */
   #arm(view: View): void {
     if (view.timer !== undefined) this.#env.clearTimeout(view.timer);
     if (view.beats === 0) return;
@@ -506,28 +795,26 @@ export class DaemonBoardStore {
     const changed = safeReadChanged(payload);
     if (!changed.success) return;
     this.#noteIds(daemonId, changed.data.taskIds);
+    for (const view of this.#views.values()) if (view.machines.has(daemonId)) void this.#catchUp(view, daemonId);
     void this.reconcile(daemonId, changed.data.taskIds);
   }
 
-  /** Re-reads these tasks of one machine, and only these, into every view and task page that holds them. */
+  /** Re-reads these tasks of one machine, and only these, for the task pages that hold them (a view's tasks come by `since`). */
   async reconcile(daemonId: DaemonId, taskIds: readonly TaskId[]): Promise<void> {
     const machine = this.#connections.get(daemonId);
     if (machine === undefined) return;
     const generation = this.#generation(daemonId);
-    const watching = [...this.#views.values()].filter(view => view.machines.has(daemonId));
     await Promise.all(
       [...new Set(taskIds)].map(async id => {
         const stamp = ++this.#clock;
         const holders = [...this.#tasks.values()].filter(watch => watch.daemonId === daemonId && watch.id === id);
-        if (watching.length === 0 && holders.length === 0) return;
+        if (holders.length === 0) return;
         try {
           const answer = await this.#port.card(machine, id);
           if (this.#generation(daemonId) !== generation) return;
-          for (const view of watching)
-            if (this.#views.get(view.key) === view) this.#placeCard(view, daemonId, id, stamp, answer);
           for (const watch of holders) this.#setTask(watch, stamp, answer);
         } catch {
-          // A failed task read changes nothing; the next beat re-reads the whole board.
+          // A failed task read changes nothing; the next beat reads it again.
         }
       }),
     );
@@ -537,7 +824,7 @@ export class DaemonBoardStore {
   #placeCard(view: View, daemonId: DaemonId, id: TaskId, stamp: number, answer: TaskResponse | null): void {
     const stamps = view.stamps.get(daemonId) ?? new Map<TaskId, number>();
     view.stamps.set(daemonId, stamps);
-    if (stamp <= Math.max(stamps.get(id) ?? 0, view.fullStamp.get(daemonId) ?? 0)) return;
+    if (stamp <= (stamps.get(id) ?? 0)) return;
     const current = this.#slice(view, daemonId);
     const laneSets =
       answer?.laneSet == null ? current.laneSets : new Map(current.laneSets).set(answer.card.projectId, answer.laneSet);
@@ -841,7 +1128,8 @@ export class DaemonBoardStore {
     for (const view of this.#views.values()) {
       view.machines.delete(daemonId);
       view.stamps.delete(daemonId);
-      view.fullStamp.delete(daemonId);
+      view.units.delete(daemonId);
+      view.since.delete(daemonId);
       const slices = new Map(view.state.slices);
       slices.delete(daemonId);
       view.state = { key: view.key, query: view.query, slices };

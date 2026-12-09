@@ -15,7 +15,14 @@ import { useBoard, useBoardFilters, useBoardProjects, type BoardMachine } from '
 import { useNow } from '@ferretry/app/ui';
 import type { DaemonBoardStore } from '../lib/board-store.ts';
 import type { DaemonId, FerretScope } from '../lib/machine.ts';
-import { type BoardFilters, boardFiltersToSearch, NO_BOARD_FILTERS } from '../lib/board-model.ts';
+import {
+  type BoardFilters,
+  boardFiltersToSearch,
+  DESKTOP_PAGE,
+  NO_BOARD_FILTERS,
+  PHONE_PAGE,
+} from '../lib/board-model.ts';
+import { UNPLACED_LANE } from '../lib/board-phone.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import {
   archivePage,
@@ -175,14 +182,24 @@ export function BoardPage({
     () => (archive ? { ...filters, state: 'open' } : filters),
     [archive, filters],
   );
-  const board = useBoard(store, machines, openFilters);
+  // A page at a time: a phone reads the one lane under its strip (25 tasks), a desktop each lane that holds any (50).
+  const atLane = params.get('at');
+  const pageScope = useMemo(
+    () => ({
+      limit: phone ? PHONE_PAGE : DESKTOP_PAGE,
+      ...(phone && atLane !== null && atLane !== UNPLACED_LANE ? { laneIds: [atLane] } : {}),
+    }),
+    [phone, atLane],
+  );
+  const board = useBoard(store, machines, openFilters, { scope: pageScope });
   // The Archive's two extra reads; an empty machine list reads nothing.
   const wantClosed = (archive && filters.state !== 'dropped') || view === 'list';
   const wantDropped = archive && filters.state !== 'closed';
   const closedFilters = useMemo<BoardFilters>(() => ({ ...filters, state: 'closed' }), [filters]);
   const droppedFilters = useMemo<BoardFilters>(() => ({ ...filters, state: 'dropped' }), [filters]);
-  const closed = useBoard(store, wantClosed ? machines : NO_MACHINES, closedFilters);
-  const dropped = useBoard(store, wantDropped ? machines : NO_MACHINES, droppedFilters);
+  const archiveScope = useMemo(() => ({ limit: phone ? PHONE_PAGE : DESKTOP_PAGE }), [phone]);
+  const closed = useBoard(store, wantClosed ? machines : NO_MACHINES, closedFilters, { scope: archiveScope });
+  const dropped = useBoard(store, wantDropped ? machines : NO_MACHINES, droppedFilters, { scope: archiveScope });
 
   const connections = useMemo(() => machines.map(machine => machine.connection), [machines]);
   const projects = useBoardProjects(store, connections);
@@ -216,11 +233,22 @@ export function BoardPage({
       now,
       showMachine: model.multiMachine || machines.length > 1,
       touch: phone,
+      loadMore: (group: BoardGroupOf, laneId: string) =>
+        (group.lanes.find(lane => lane.id === laneId)?.category === 'closed' ? closed : board).loadMore(
+          group.daemonId,
+          group.projectId,
+          laneId,
+        ),
+      loadMoreAll: () => {
+        board.loadMoreAll();
+        closed.loadMoreAll();
+      },
+      moreAny: model.groups.some(group => group.lanes.some(lane => lane.more)),
       hrefFor: task => boardTaskPath(task.daemonId, task.task.id),
       onNavigate,
       places,
     }),
-    [names, now, model.multiMachine, machines.length, onNavigate, places, phone],
+    [names, now, model.multiMachine, model.groups, machines.length, onNavigate, places, phone, board, closed],
   );
 
   const [archiveQuery, setArchiveQuery] = useState('');
@@ -255,21 +283,23 @@ export function BoardPage({
   // machine with every state and every sub-card in, which only an open task pays for.
   const detailMachines = useMemo(() => (detailMachine === undefined ? NO_MACHINES : [detailMachine]), [detailMachine]);
   const detailFilters = useMemo<BoardFilters>(() => ({ ...NO_BOARD_FILTERS, state: 'all', agents: true }), []);
-  const detailRead = useBoard(store, detailMachines, detailFilters, { beat: false });
+  const detailScope = useMemo(() => (openTask === null ? {} : { parent: openTask.taskId }), [openTask]);
+  const detailRead = useBoard(store, detailMachines, detailFilters, { beat: false, scope: detailScope });
   const detailPlaces = useMemo(() => taskPlaces(detailRead.model), [detailRead.model]);
-  const siblings = useMemo(
-    () =>
-      openTask === null
-        ? []
-        : detailRead.model.cards
-            .filter(task => task.daemonId === openTask.daemonId)
-            .map(task => ({
-              task: task.task,
-              laneName: detailPlaces.get(task.key)?.laneName ?? task.task.laneId,
-              runningOn: task.runningOn,
-            })),
-    [detailRead.model.cards, detailPlaces, openTask],
-  );
+  const siblings = useMemo(() => {
+    if (openTask === null) return [];
+    // The open task's children, and the task itself when a page the board has read holds it (its "running on" comes from there).
+    const own = [...model.cards, ...closed.model.cards, ...dropped.model.cards].find(
+      task => task.daemonId === openTask.daemonId && task.task.id === openTask.taskId,
+    );
+    return [...(own === undefined ? [] : [own]), ...detailRead.model.cards]
+      .filter(task => task.daemonId === openTask.daemonId)
+      .map(task => ({
+        task: task.task,
+        laneName: (places.get(task.key) ?? detailPlaces.get(task.key))?.laneName ?? task.task.laneId,
+        runningOn: task.runningOn,
+      }));
+  }, [model.cards, closed.model.cards, dropped.model.cards, detailRead.model.cards, detailPlaces, places, openTask]);
   const closeDetail = useCallback(() => {
     if (openTask !== null) onNavigate(boardPath(openTask.daemonId));
   }, [openTask, onNavigate]);
