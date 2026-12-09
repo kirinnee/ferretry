@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { ConfigCollectionDef } from '@ferretry/kernel/contract';
-import { harnessFallbackDirectories } from '../../../contract/index.ts';
+import { harnessFallbackDirectories } from '@ferretry/core-ferrets/contract';
 import { CommandCache } from '../../../daemon/adapters/command-cache.ts';
 import { harnessAwareWhich } from '../../../daemon/adapters/harness-lookup.ts';
 import { fleetSetupRoutes } from '../../../daemon/routes/fleet-setup.ts';

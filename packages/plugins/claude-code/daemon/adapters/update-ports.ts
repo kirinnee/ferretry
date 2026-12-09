@@ -1,6 +1,6 @@
 import type { FetchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { harnessFallbackDirectories } from '@ferretry/plugin-runtimes/contract';
+import { harnessFallbackDirectories } from '@ferretry/core-ferrets/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import {
   passesThroughHomeManagerPath,
@@ -95,11 +95,18 @@ export function hostFacts(spawn: SpawnPort): {
   stateHome(): Promise<string>;
 } {
   let home: Promise<string> | undefined;
-  let platform: Promise<string> | undefined;
+  let platform: string | undefined;
   let stateHome: Promise<string> | undefined;
   return {
     home: () => (home ??= fact(spawn, 'printenv', ['HOME']).then(out => (out ?? '').trim())),
-    platform: () => (platform ??= fact(spawn, 'uname', ['-s']).then(out => (out ?? '').trim().toLowerCase())),
+    // Only an ANSWER is kept: a failed or timed-out `uname -s` (an overloaded box at boot) is asked again next time, so it cannot
+    // make every token launch 'unavailable' until the daemon restarts (security review 3, LOW 1).
+    platform: async () => {
+      if (platform !== undefined) return platform;
+      const answer = ((await fact(spawn, 'uname', ['-s'])) ?? '').trim().toLowerCase();
+      if (answer !== '') platform = answer;
+      return answer;
+    },
     stateHome: () => (stateHome ??= fact(spawn, 'printenv', ['XDG_STATE_HOME']).then(out => (out ?? '').trim())),
   };
 }
@@ -112,13 +119,14 @@ const expandHome = (value: string, home: string): string | undefined => {
 
 /**
  * THE ONE RULE (`docs/harness-paths.md`): the exact file the config names, then the config's search
- * directories in order, then the inherited `PATH`. A named path that resolves to nothing fails loudly and
+ * directories in order, then the copy Ferretry installed (`pinned`), then the inherited `PATH`. A named path that resolves to nothing fails loudly and
  * searches no further. A candidate is found by starting it with `--version`, in the throwaway environment.
  */
 export function locationSource(
   spawn: SpawnPort,
   config: () => HarnessConfig | undefined,
   host: ReturnType<typeof hostFacts>,
+  pinned?: { readonly path: () => Promise<string | undefined> },
 ): LocationSource {
   const starts = async (path: string): Promise<boolean> => {
     const run = await spawnRun(
@@ -159,6 +167,10 @@ export function locationSource(
         if (await starts(path))
           return { outcome: 'located', path, rule: 'search directory', declaredBy: `${key} searchPaths[${index}]` };
       }
+      // The copy Ferretry itself installed (already checked to print the pinned version): after what the operator named, before PATH.
+      const installed = await pinned?.path();
+      if (installed !== undefined)
+        return { outcome: 'located', path: installed, rule: 'pinned copy', declaredBy: 'Ferretry install' };
       const onPath = (await fact(spawn, 'which', ['claude']))?.trim();
       if (onPath !== undefined && onPath !== '')
         return { outcome: 'located', path: onPath, rule: 'inherited environment', declaredBy: 'PATH' };

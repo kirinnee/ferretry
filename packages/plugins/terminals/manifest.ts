@@ -21,6 +21,7 @@ import {
   TerminalSendInputSchema,
   TerminalsConfigSchema,
   terminalsLoosens,
+  PlacementPort,
   TerminalsPort,
   TerminalsStateSchema,
   TerminalWaitInputSchema,
@@ -67,7 +68,7 @@ export default definePlugin({
   kinds: ['tool', 'runner', 'command', 'view'],
   words: TERMINALS_WORDS,
 
-  provides: { terminals: TerminalsPort },
+  provides: { terminals: TerminalsPort, placement: PlacementPort },
   /** Who holds terminals and where a ferret works (Ferrets); input cards a ferret raises (Vault). */
   needs: { ferrets: FerretsPort, vault: VaultPort },
   /**

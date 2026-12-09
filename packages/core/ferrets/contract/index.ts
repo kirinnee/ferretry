@@ -26,6 +26,8 @@ export * from './ids.ts';
 export * from './last-words.ts';
 export * from './pinned-archive.ts';
 export * from './pinned-program.ts';
+export * from './harness-fallback.ts';
+export * from './which-harness.ts';
 export * from './kinds.ts';
 export * from './launch-origin.ts';
 export * from './live-read.ts';
@@ -62,9 +64,11 @@ export {
   FerretLiveActivitySchema,
 } from './view/session-live.ts';
 export * from './view/session-search.ts';
+export { LOGIN_ENDED_CODE } from './view/session-dialog.ts';
 export * from './pins.ts';
 export * from './session-restart.ts';
 export * from './worktrees.ts';
 export * from './worktree-move.ts';
 export * from './view/event-stream.ts';
 export * from './view/runtime-control.ts';
+export * from './tail/index.ts';

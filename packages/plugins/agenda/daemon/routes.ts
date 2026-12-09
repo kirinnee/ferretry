@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   AskOwnerActionError,
   askBuzzKind,
@@ -16,6 +17,7 @@ import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import {
   ApiError,
   type CallContext,
+  conditionalTag,
   decodeParameter,
   type FerretId,
   headerValue,
@@ -47,6 +49,9 @@ import type { AgendaRollup } from './lib/rollup.ts';
 import { markSeen, type SeenStore, tagsToClear } from './lib/seen.ts';
 
 const OWNER_ONLY = 'only the owner answers the machine agenda';
+
+/** A strong validator over the page's exact JSON as served. */
+const entityTag = (body: string): string => `"${createHash('sha256').update(body).digest('base64url')}"`;
 
 /** What the routes are built from. */
 export interface AgendaRouteParts {
@@ -85,6 +90,8 @@ const queryOf = (call: CallContext) => {
   if (after !== undefined && after !== '') input.after = after;
   const limit = queryValue(call.request, 'limit');
   if (limit !== undefined && limit !== '') input.limit = /^[0-9]+$/u.test(limit) ? Number(limit) : limit;
+  const view = queryValue(call.request, 'view');
+  if (view !== undefined && view !== '') input.view = view;
   const parsed = AgendaOpenQuerySchema.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -148,7 +155,17 @@ export function agendaRoutes(parts: AgendaRouteParts) {
   return {
     'GET /v1/agenda/open': (async call => {
       const page = AgendaOpenPageSchema.parse(await parts.rollup.page(queryOf(call)));
-      return jsonResponse(page);
+      // The tag is a digest of the exact page served, so it moves when anything an item says moves, and a device that
+      // holds this page asks again for the cost of a header (`304`).
+      const answer = jsonResponse(page);
+      const { etag, held } = conditionalTag(call.request, entityTag(answer.body));
+      const headers = new Map(answer.headers);
+      headers.set('etag', etag);
+      if (held) {
+        headers.delete('content-type');
+        return { status: 304, headers, body: '' };
+      }
+      return { ...answer, headers };
     }) satisfies RouteHandler,
 
     'POST /v1/agenda/clear-agents': (async call => {
