@@ -55,6 +55,10 @@ const PILL: Readonly<Record<string, string | undefined>> = {
   fixed: 'Needs a login',
 };
 
+/** A row that takes keys only has no sign-in to press, so its pill never says "Sign in". */
+const pillOf = (row: SignInRow): string | undefined =>
+  row.keysOnly === true && row.state.kind === 'needs-sign-in' ? 'Needs a login' : PILL[row.state.kind];
+
 export function SignInPage({
   step,
   readTools,
@@ -187,11 +191,19 @@ export function SignInPage({
       value: state.kind === 'checking' ? 'Checking this sign-in…' : state.words,
       ...(STATUS[state.kind] === undefined
         ? {}
-        : { status: STATUS[state.kind], ...(PILL[state.kind] === undefined ? {} : { statusLabel: PILL[state.kind] }) }),
+        : {
+            status: STATUS[state.kind],
+            ...(pillOf(row) === undefined ? {} : { statusLabel: pillOf(row) }),
+          }),
       ...(open
         ? {
             detail: (
               <div className="flex min-w-0 flex-col gap-3 px-4 pb-3" data-sign-in-detail={row.key}>
+                {row.refusal === undefined ? null : (
+                  <p className="m-0 text-cell text-muted" data-sign-in-refusal="">
+                    {row.refusal}
+                  </p>
+                )}
                 {way === undefined ? null : state.kind === 'machine' ? (
                   commands[row.key] === undefined ? null : (
                     <MachineSignIn label={row.label} command={commands[row.key] ?? undefined} onCheck={check} />
