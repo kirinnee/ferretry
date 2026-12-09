@@ -7,5 +7,5 @@ export const Logins = defineHook('logins', {
   mode: 'provide',
   key: LoginKindKeySchema,
   value: z.custom<LoginKind>(),
-  takers: ['logins'],
+  takers: ['logins', 'chatgpt-signin'],
 });

@@ -488,6 +488,9 @@ export const Markdown = memo(function Markdown({
       case 'attention':
         onAgendaOpen?.(target.id, opener);
         break;
+      case 'loop':
+        // No opener until the Loops screens (L4) lend one: a proved loop is not yet a click target.
+        break;
       case 'surface':
         onSurfaceOpen?.(target, opener);
         break;
@@ -510,6 +513,8 @@ export const Markdown = memo(function Markdown({
         return onTaskOpen !== undefined;
       case 'attention':
         return onAgendaOpen !== undefined;
+      case 'loop':
+        return false;
       case 'surface':
         return onSurfaceOpen !== undefined;
       case 'skill':

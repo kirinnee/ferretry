@@ -786,6 +786,20 @@ describe('ruling #45 (a): one look before deliver, so a send to a working ferret
     expect(w.runner.deliveries).toEqual([]);
   });
 
+  test('a working look with a login-ended dialog hint is still busy at once: the hint never slows the send lane', async () => {
+    const w = await world();
+    const id = await started(w);
+    const handle = w.registry.get(id as never)?.handle as RunnerHandle;
+    w.runner.screens.set(handle, { ...WORKING, dialog: { kind: 'login-ended' } });
+    failsIfReadinessEntered(w);
+    const seam = await w.service.harness(id as never);
+
+    expect(await seam!.deliver({ text: 'FIXTURE report to a busy lead' })).toEqual(
+      err({ refused: 'not_ready', why: 'busy' }),
+    );
+    expect(w.runner.deliveries).toEqual([]);
+  });
+
   test('m2 a pane parked on a permission prompt is answered not_ready dialog at once: nothing typed, the readiness wait never entered', async () => {
     const w = await world();
     const id = await started(w);

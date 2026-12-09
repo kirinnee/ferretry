@@ -145,24 +145,6 @@ const insideScreen = async (tab: Page, selector: string, width: number): Promise
 describe('the machine-setup steps', () => {
   for (const viewport of VIEWPORTS)
     for (const mode of ['light', 'dark'] as const) {
-      it(`Start page: two cards, and a copy with no other machine paired (${viewport.name}, ${mode})`, async () => {
-        const context = await newContext(viewport, mode);
-        const tab = await open(context, 'start', mode);
-        await tab.waitForSelector('[data-onboarding-step-body="start"]');
-        if (shotsDir !== '')
-          await tab.screenshot({ path: join(shotsDir, `start-from-fresh-${viewport.name}-${mode}.png`) });
-        await tab.locator('[data-choice="clone"]').click();
-        await tab.waitForSelector('[data-copy-no-sources]');
-        // The choose animation plays once; the shot is the settled card, never a frame in the middle of it.
-        await tab.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished)));
-        // With no machine to copy from there is no Review button to look pressable.
-        expect(await tab.locator('[data-copy-read]').count()).toBe(0);
-        await insideScreen(tab, '[data-onboarding-step-body="start"] *', viewport.width);
-        if (shotsDir !== '')
-          await tab.screenshot({ path: join(shotsDir, `start-from-copy-${viewport.name}-${mode}.png`) });
-        await context.close();
-      }, 60_000);
-
       it(`Copy review: every command and script in full, with its tick (${viewport.name}, ${mode})`, async () => {
         const context = await newContext(viewport, mode);
         const tab = await open(context, 'copy-first', mode);

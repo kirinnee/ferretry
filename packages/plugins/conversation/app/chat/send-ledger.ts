@@ -360,7 +360,7 @@ export const parseLedgerSendRecord = (raw: unknown): LedgerSendRecord | null => 
 };
 
 /** The rows of the endpoint envelope, or of a bare array (an older or hand-rolled daemon). */
-const ledgerRows = (raw: unknown): readonly unknown[] =>
+export const ledgerRows = (raw: unknown): readonly unknown[] =>
   Array.isArray(raw)
     ? raw
     : raw !== null && typeof raw === 'object' && Array.isArray((raw as { sends?: unknown }).sends)

@@ -30,8 +30,7 @@
   },
   "overrides": {
     "chart.js": "4.6.1",
-    "onnxruntime-web": "1.24.1",
-    "onnxruntime-node": "file:./packages/plugins/voice/vendor/onnxruntime-node",
-    "sharp": "file:./packages/plugins/voice/vendor/sharp"
-  }
+    "onnxruntime-web": "1.24.1"
+  },
+  "license": "AGPL-3.0-only"
 }

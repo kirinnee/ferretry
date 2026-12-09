@@ -1,24 +1,13 @@
-import {
-  AskOwnerActionError,
-  askBuzzKind,
-  type AskId,
-  type AsksApi,
-  listedBoard,
-  MISSING_REQUEST_ID,
-  REQUEST_ID_HEADER,
-  REQUEST_ID_REUSED,
-  type RequestCall,
-  RequestIdSchema,
-  requestPrincipal,
-} from '@ferretry/core-asks/contract';
+import { createHash } from 'node:crypto';
+import { AskOwnerActionError, askBuzzKind, type AskId, type AsksApi, listedBoard } from '@ferretry/core-asks/contract';
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import {
   ApiError,
   type CallContext,
+  conditionalTag,
   decodeParameter,
   type FerretId,
-  headerValue,
   jsonResponse,
   queryValue,
   type RouteHandler,
@@ -47,6 +36,9 @@ import type { AgendaRollup } from './lib/rollup.ts';
 import { markSeen, type SeenStore, tagsToClear } from './lib/seen.ts';
 
 const OWNER_ONLY = 'only the owner answers the machine agenda';
+
+/** A strong validator over the page's exact JSON as served. */
+const entityTag = (body: string): string => `"${createHash('sha256').update(body).digest('base64url')}"`;
 
 /** What the routes are built from. */
 export interface AgendaRouteParts {
@@ -85,6 +77,8 @@ const queryOf = (call: CallContext) => {
   if (after !== undefined && after !== '') input.after = after;
   const limit = queryValue(call.request, 'limit');
   if (limit !== undefined && limit !== '') input.limit = /^[0-9]+$/u.test(limit) ? Number(limit) : limit;
+  const view = queryValue(call.request, 'view');
+  if (view !== undefined && view !== '') input.view = view;
   const parsed = AgendaOpenQuerySchema.safeParse(input);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -97,21 +91,6 @@ const queryOf = (call: CallContext) => {
   return parsed.data;
 };
 
-/** The id an answer carries, or the 400 that says it must. */
-function requestIdOf(call: CallContext): RequestCall {
-  const given = headerValue(call.request, REQUEST_ID_HEADER)?.trim() ?? '';
-  if (given === '')
-    throw new ApiError(
-      400,
-      `an answer must carry ${REQUEST_ID_HEADER}: without it a resent answer is applied twice`,
-      MISSING_REQUEST_ID,
-    );
-  const id = RequestIdSchema.safeParse(given);
-  if (!id.success) throw new ApiError(400, `${REQUEST_ID_HEADER} is not a usable request id`, 'invalid_request');
-  // WHO sent it is decided from the credential the connection proved, never from a header (requestPrincipal).
-  return { id: id.data, by: requestPrincipal(call.credential) };
-}
-
 function machineFailure(error: unknown): never {
   if (error instanceof MachineAgendaError || error instanceof AskOwnerActionError) {
     const reason = error instanceof MachineAgendaError ? error.reason : error.code;
@@ -120,7 +99,7 @@ function machineFailure(error: unknown): never {
         ? 404
         : reason === 'forbidden'
           ? 403
-          : ['read-only', 'full', 'ask_changed', 'stale', REQUEST_ID_REUSED].includes(reason)
+          : ['read-only', 'full', 'ask_changed', 'stale'].includes(reason)
             ? 409
             : reason === 'rate-limited'
               ? 429
@@ -148,7 +127,17 @@ export function agendaRoutes(parts: AgendaRouteParts) {
   return {
     'GET /v1/agenda/open': (async call => {
       const page = AgendaOpenPageSchema.parse(await parts.rollup.page(queryOf(call)));
-      return jsonResponse(page);
+      // The tag is a digest of the exact page served, so it moves when anything an item says moves, and a device that
+      // holds this page asks again for the cost of a header (`304`).
+      const answer = jsonResponse(page);
+      const { etag, held } = conditionalTag(call.request, entityTag(answer.body));
+      const headers = new Map(answer.headers);
+      headers.set('etag', etag);
+      if (held) {
+        headers.delete('content-type');
+        return { status: 304, headers, body: '' };
+      }
+      return { ...answer, headers };
     }) satisfies RouteHandler,
 
     'POST /v1/agenda/clear-agents': (async call => {
@@ -208,11 +197,8 @@ export function agendaRoutes(parts: AgendaRouteParts) {
     'POST /v1/machine/agenda': (async call => {
       ownerOnly(call, OWNER_ONLY);
       const action = await parseBody(call.request, DaemonAgendaActionSchema);
-      // An answer to the machine agenda (a resolve or a dismiss) is applied once per request id, as a ferret's is.
-      const request = action.action === 'resolve' || action.action === 'dismiss' ? requestIdOf(call) : undefined;
-      return jsonResponse(
-        DaemonAgendaAnswerSchema.parse(await parts.machine.act(action, request).catch(machineFailure)),
-      );
+      // Applied once per request id by the kernel (the route is `idempotent`).
+      return jsonResponse(DaemonAgendaAnswerSchema.parse(await parts.machine.act(action).catch(machineFailure)));
     }) satisfies RouteHandler,
   } as const;
 }

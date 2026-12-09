@@ -9,13 +9,6 @@ import { agendaBatchMessage } from '../protocol/agenda-message.ts';
 import { InstantSchema } from '../protocol/common.ts';
 import { z } from 'zod';
 import type { SerialExecutor } from '../ports.ts';
-import {
-  RequestIdReusedError,
-  RequestReceiptSchema,
-  type RequestStamp,
-  receiptFor,
-  withReceipt,
-} from './request-receipts.ts';
 
 /**
  * THE OWNER'S ANSWERS, BATCHED PER FERRET, DELIVERED ON PROOF (docs/agenda.md § Delivery).
@@ -109,9 +102,6 @@ const SendingBatchSchema = z.strictObject({
 });
 export type SendingBatch = z.infer<typeof SendingBatchSchema>;
 
-/** How many Send now ids an outbox remembers (the same age as a board's receipts, `request-receipts.ts`). */
-const MAX_SEND_RECEIPTS = 128;
-
 export const AgendaOutboxSchema = z.strictObject({
   v: z.literal(1),
   sessionId: z.string().min(1),
@@ -119,29 +109,11 @@ export const AgendaOutboxSchema = z.strictObject({
   /** Batches handed to the send path and not yet confirmed; each re-sent under its own id on start. */
   sending: z.array(SendingBatchSchema).max(MAX_AGENDA_PENDING_REPLIES),
   delivered: z.array(ReplyKeySchema).max(MAX_DELIVERED_IDS),
-  /**
-   * The Send now requests already taken, by id: written in the SAME write as the outbox transition they caused (a batch
-   * begun, a composer hold, or an empty selection), so a resent request never flushes what was queued after it.
-   */
-  sends: z.array(RequestReceiptSchema).max(MAX_SEND_RECEIPTS).optional(),
 });
 export type AgendaOutbox = z.infer<typeof AgendaOutboxSchema>;
 
 export function emptyAgendaOutbox(sessionId: string): AgendaOutbox {
   return { v: 1, sessionId, pending: [], sending: [], delivered: [] };
-}
-
-/** Whether this Send now request was already taken; another caller's use of its id is refused. */
-function sendTaken(outbox: AgendaOutbox, stamp: RequestStamp, now: string): boolean {
-  const taken = receiptFor(outbox.sends, stamp.id, now);
-  if (taken === undefined) return false;
-  if (taken.key !== stamp.key) throw new RequestIdReusedError();
-  return true;
-}
-
-/** The outbox with this Send now request recorded, to be written WITH the transition it caused. */
-function withSend(outbox: AgendaOutbox, stamp: RequestStamp | undefined, now: string): AgendaOutbox {
-  return stamp === undefined ? outbox : { ...outbox, sends: withReceipt(outbox.sends, stamp, now, MAX_SEND_RECEIPTS) };
 }
 
 /** The outbox with one more delivery, or `null` when that key is already queued, sending or delivered. */
@@ -352,11 +324,10 @@ export interface AgendaRepliesSubsystem {
   /** The answers on their way and not yet proven to arrive, or `undefined` when there are none. */
   delivery(sessionId: string): Promise<AgendaDelivery | undefined>;
   /**
-   * Delivers what is held now. Returns once the batch is taken; the send itself is detached. With a request, the
-   * request is taken ONCE: a resend of it (`'replayed'`) flushes nothing, whatever was queued since, and another
-   * caller's use of its id throws {@link RequestIdReusedError}.
+   * Delivers what is held now. Returns once the batch is taken; the send itself is detached. A resent request is the
+   * kernel's to answer from its receipt (the route is `idempotent`), so it never reaches here twice.
    */
-  sendNow(sessionId: string, request?: RequestStamp): Promise<'replayed' | undefined>;
+  sendNow(sessionId: string): Promise<void>;
 }
 
 /** Ports that never hold anything back: an empty composer, every send delivered, nothing to report. */
@@ -434,40 +405,33 @@ export class AgendaReplyBatcher implements AgendaReplyQueue, AgendaRepliesSubsys
     return { sending, ...(held ? { heldForComposer: true as const } : {}) };
   }
 
-  async sendNow(sessionId: string, request?: RequestStamp): Promise<'replayed' | undefined> {
+  async sendNow(sessionId: string): Promise<void> {
     // What the outside world says is read BEFORE the lock (a lifecycle and a composer are other subsystems' answers); the
-    // outbox itself is read, checked and changed ONCE, under the lock, so a twin of this request cannot slip between the
-    // receipt check and the changes it guards.
+    // outbox itself is read and changed ONCE, under the lock.
     const stopped = await this.ferretIsStopped(sessionId);
     const composer = await this.ports.composer.state(sessionId).catch(() => 'unreadable' as const);
     const outcome = await this.locked(sessionId, async outbox => {
       const now = this.clock.now();
-      // A resend of a request already taken touches nothing: not the timer, not the hold, not what was queued since,
-      // and not the closings a stopped ferret's lifecycle would drop (the winner already did).
-      if (request !== undefined && sendTaken(outbox, request, now)) return { replayed: true as const };
       const closed = stopped ? withoutClosings(outbox) : outbox;
       // "Send now" skips the wait, never the composer: a draft (or a screen that cannot be read) holds the answers,
       // still queued and in order, and the recheck delivers them once the composer is empty.
       if (composer !== 'empty') {
-        const held = withSend(closed, request, now);
-        if (held !== outbox) await this.outboxes.write(held);
-        return { replayed: false as const, held: true as const };
+        if (closed !== outbox) await this.outboxes.write(closed);
+        return { held: true as const };
       }
       const begun = beginAgendaBatch(closed, now);
-      if (begun === undefined && request === undefined) {
+      if (begun === undefined) {
         if (closed !== outbox) await this.outboxes.write(closed);
-        return { replayed: false as const, held: false as const };
+        return { held: false as const };
       }
-      await this.outboxes.write(withSend(begun?.outbox ?? closed, request, now));
-      return { replayed: false as const, held: false as const, batch: begun?.batch };
+      await this.outboxes.write(begun.outbox);
+      return { held: false as const, batch: begun.batch };
     });
-    if (outcome.replayed) return 'replayed';
-    // Only the request that won touches the timer and the hold.
     this.timers.cancel(sessionId);
     if (outcome.held) {
       this.#heldForComposer.add(sessionId);
       this.recheck(sessionId);
-      return undefined;
+      return;
     }
     this.#heldForComposer.delete(sessionId);
     if ('batch' in outcome && outcome.batch !== undefined) void this.deliver(sessionId, outcome.batch);
@@ -494,7 +458,7 @@ export class AgendaReplyBatcher implements AgendaReplyQueue, AgendaRepliesSubsys
     }
     this.#heldForComposer.delete(sessionId);
     const batch = await this.begin(sessionId);
-    if (batch !== undefined && batch !== 'replayed') await this.deliver(sessionId, batch);
+    if (batch !== undefined) await this.deliver(sessionId, batch);
   }
 
   /**
@@ -541,18 +505,13 @@ export class AgendaReplyBatcher implements AgendaReplyQueue, AgendaRepliesSubsys
     }
   }
 
-  /**
-   * Moves what is held into one batch. With a request, its receipt is written in the SAME write as the transition (also
-   * when nothing is held: an empty selection is a taken request too), and a request already taken begins nothing.
-   */
-  private async begin(sessionId: string, request?: RequestStamp): Promise<SendingBatch | 'replayed' | undefined> {
+  /** Moves what is held into one batch. */
+  private async begin(sessionId: string): Promise<SendingBatch | undefined> {
     return await this.locked(sessionId, async outbox => {
-      const now = this.clock.now();
-      if (request !== undefined && sendTaken(outbox, request, now)) return 'replayed' as const;
-      const begun = beginAgendaBatch(outbox, now);
-      if (begun === undefined && request === undefined) return undefined;
-      await this.outboxes.write(withSend(begun?.outbox ?? outbox, request, now));
-      return begun?.batch;
+      const begun = beginAgendaBatch(outbox, this.clock.now());
+      if (begun === undefined) return undefined;
+      await this.outboxes.write(begun.outbox);
+      return begun.batch;
     });
   }
 

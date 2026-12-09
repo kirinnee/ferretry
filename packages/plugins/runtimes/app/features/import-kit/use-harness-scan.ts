@@ -23,7 +23,7 @@ const UPDATE_ROUTE: Readonly<Record<string, string>> = {
   codex: 'GET /v1/codex/update',
 };
 
-export type ScanRead =
+type ScanRead =
   | { readonly kind: 'idle' }
   | { readonly kind: 'reading' }
   /** The machine wants a passkey before it shows the setup; nothing asks until the person presses the button. */

@@ -80,7 +80,7 @@ const STEPS: Record<string, readonly SummaryStep[]> = {
     device('layout', 'Layout', 'done'),
     device('voice', 'Voice', 'done'),
     device('speedups', 'Speed-ups', 'done'),
-    device('projects', 'Add your projects', 'done'),
+    device('projects', 'Your first ferret', 'done'),
     device('github', 'Connect GitHub', 'later'),
   ],
   clean: [

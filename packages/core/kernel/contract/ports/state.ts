@@ -42,6 +42,40 @@ export interface JsonlRecords<Shape> {
 /** The most `tail` reads from the end of a file. */
 export const MAX_STATE_TAIL_BYTES = 64 * 1024 * 1024;
 
+/** The most one {@link StatePort.range} reads: two whole records at their cap, so any one line always fits a window. */
+export const MAX_STATE_RANGE_BYTES = 2 * 1024 * 1024;
+
+/** Where an appended line landed: its first byte, and its bytes without the newline that ends it. */
+export interface StateAppended {
+  readonly offset: number;
+  readonly length: number;
+}
+
+/** One line of a {@link StateRange}: the checked record and the bytes it occupies (its newline is not in `length`). */
+export interface StateLine<Shape> {
+  readonly value: Shape;
+  readonly offset: number;
+  readonly length: number;
+}
+
+/**
+ * The whole lines inside one window of a JSONL file, each with where it sits, and the file's version when the window
+ * was read, so a caller that indexed these bytes can prove they are still the ones it indexed.
+ */
+export interface StateRange<Shape> {
+  readonly lines: readonly StateLine<Shape>[];
+  /** Lines in the window that were not JSON, not UTF-8, too large, or failed the format check (never their text). */
+  readonly unreadable: number;
+  /**
+   * Where the next window starts: just past the last whole line the window held (a bad line is passed, a line the
+   * window cut is not), so it is `offset` itself when not one whole line fit and the file goes on.
+   */
+  readonly next: number;
+  /** The window reached the end of the file: nothing more follows `next` but, perhaps, a torn last line. */
+  readonly end: boolean;
+  readonly version: StateVersion;
+}
+
 /**
  * `state/<id>/` and nothing else: atomic JSON/JSONL, SQLite transactions, each declared file's format check. `name`
  * fills the `*` of a collection path. Writes stamp `format` first.
@@ -63,7 +97,8 @@ export interface StatePort {
     fn: (current: Shape | undefined) => Shape | Promise<Shape>,
     name?: string,
   ): Promise<Result<Shape, StateDamage>>;
-  append<Shape>(file: StateFileDef<string, Shape>, entry: Shape, name?: string): Promise<void>;
+  /** Adds one record on a line of its own, and says where the line landed (a torn last line is cut off first). */
+  append<Shape>(file: StateFileDef<string, Shape>, entry: Shape, name?: string): Promise<StateAppended>;
   /**
    * Each record in order. A line that does not parse or check is SKIPPED and reading goes on (today's journal read);
    * `records()` says how many were skipped. Only an io fault or a missing `required` file is damage.
@@ -95,6 +130,17 @@ export interface StatePort {
     file: StateFileDef<string, Shape>,
     options: { readonly maxBytes: number; readonly name?: string },
   ): Promise<JsonlRecords<Shape>>;
+  /**
+   * The whole lines inside `[offset, offset + length)` of a JSONL file (`length` is 1 to {@link MAX_STATE_RANGE_BYTES}):
+   * reads no more than that from disk, whatever the file's size. `offset` is where a line begins (an `offset` inside a
+   * line yields what that line's tail happens to be: the caller proves every line it takes). A line the window cuts is
+   * left for the next one; the file's last line with no newline counts only if it parses. `undefined` when the file
+   * is absent. A fault is always thrown (a cursor cannot truthfully read an unreadable window as "no more").
+   */
+  range<Shape>(
+    file: StateFileDef<string, Shape>,
+    options: { readonly offset: number; readonly length: number; readonly name?: string },
+  ): Promise<StateRange<Shape> | undefined>;
   list(file: StateFileDef): Promise<readonly string[]>;
   /** Own opaque named trees only. Metadata of the entry itself via lstat; a symlink is never followed. */
   stat(

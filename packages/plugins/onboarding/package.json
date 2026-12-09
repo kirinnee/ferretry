@@ -23,6 +23,7 @@
     "zod": "4.4.3",
     "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/core-gate": "workspace:*",
+    "@ferretry/plugin-ferretry-harness": "workspace:*",
     "@ferretry/plugin-logins": "workspace:*",
     "@ferretry/plugin-runtimes": "workspace:*",
     "@ferretry/app": "workspace:*"

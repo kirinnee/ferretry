@@ -200,12 +200,12 @@ describe('<VoiceStep> over the real voice store', () => {
       </StoreProvider>,
     );
     await settle();
-    const input = radio(view.container, 'sherpa-zipformer-en');
+    const input = radio(view.container, 'google-audio-transcriber');
     expect(input.disabled).toBe(false);
     await interact(() => input.click());
     expect(store.stt.get().engine).toBeNull();
     await interact(async () => await save()?.());
-    expect(store.stt.get()).toMatchObject({ enabled: true, engine: 'sherpa-zipformer-en' });
+    expect(store.stt.get()).toMatchObject({ enabled: true, engine: 'google-audio-transcriber' });
     await view.unmount();
   });
 });
@@ -227,11 +227,11 @@ describe('<VoiceStep> when the browser denies storage', () => {
       </StoreProvider>,
     );
     await settle();
-    await interact(() => radio(view.container, 'sherpa-zipformer-en').click());
+    await interact(() => radio(view.container, 'google-audio-transcriber').click());
     await interact(async () => await save()?.().catch(() => undefined));
     // The first Next was refused with the reason, and the store says nothing was kept.
     expect(denying.persisted).toBe(false);
-    expect(denying.get()).toMatchObject({ enabled: true, engine: 'sherpa-zipformer-en' });
+    expect(denying.get()).toMatchObject({ enabled: true, engine: 'google-audio-transcriber' });
     await settle();
     expect(save()).not.toBeNull();
     const refusals: string[] = [];
@@ -262,7 +262,7 @@ describe('<VoiceStep> when the browser denies storage', () => {
     );
     const view = await mount(draw(first.host));
     await settle();
-    await interact(() => radio(view.container, 'sherpa-zipformer-en').click());
+    await interact(() => radio(view.container, 'google-audio-transcriber').click());
     await interact(
       async () =>
         await first
@@ -275,7 +275,7 @@ describe('<VoiceStep> when the browser denies storage', () => {
     const second = fakeHost();
     const again = await mount(draw(second.host));
     await settle();
-    expect(radio(again.container, 'sherpa-zipformer-en').checked).toBe(true);
+    expect(radio(again.container, 'google-audio-transcriber').checked).toBe(true);
     // It must register a commit (null would let Next advance with nothing kept), and that commit must reject again.
     expect(second.save()).not.toBeNull();
     const refusals: string[] = [];
@@ -302,7 +302,7 @@ describe('<SpeedupsStep> over a real vault', () => {
   it('answers the step once a key is really saved, never before, and not for a refused paste', async () => {
     const keys = vault();
     const store = storeOver(catalog(true), keys);
-    store.stt.update({ enabled: true, engine: 'sherpa-zipformer-en' });
+    store.stt.update({ enabled: true, engine: 'google-audio-transcriber' });
     const { calls, host } = fakeHost();
     const view = await mount(draw(store, host));
     await settle();
@@ -326,7 +326,7 @@ describe('<SpeedupsStep> over a real vault', () => {
     const keys = vault();
     await keys.save('groq', KEY);
     const store = storeOver(catalog(true), keys);
-    store.stt.update({ enabled: true, engine: 'sherpa-zipformer-en' });
+    store.stt.update({ enabled: true, engine: 'google-audio-transcriber' });
     const { calls, host } = fakeHost();
     const view = await mount(draw(store, host));
     await settle();

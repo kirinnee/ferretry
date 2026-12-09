@@ -11,16 +11,12 @@ import {
   ENHANCEMENT_SOURCES_EXPLANATION,
   ENHANCEMENT_TOGGLE_EXPLANATION,
   GROQ_ENHANCEMENT_EXPLANATION,
-  LIVE_WORDS_EXPLANATION,
   LOCAL_ENHANCEMENT_HISTORY_DISCLOSURE,
   providerChoicePatch,
   SPEEDUP_KEY_HINT,
   USER_CONTEXT_EXPLANATION,
 } from '../../../../../app/features/settings/dictation-settings.tsx';
-import {
-  BROWSER_ACTIVE_NOTE,
-  PARAKEET_ACTIVE_NOTE,
-} from '../../../../../app/features/settings/voice-engine-choice.tsx';
+import { BROWSER_ACTIVE_NOTE } from '../../../../../app/features/settings/voice-engine-choice.tsx';
 import { defaultEngineNote } from '../../../../../app/features/settings/engine-section.tsx';
 import { ON_DEVICE_MODELS } from '../../../../../app/lib/stt/model-catalog.ts';
 import {
@@ -70,12 +66,6 @@ const reveal = async (container: HTMLElement): Promise<void> => {
     if (info.getAttribute('aria-expanded') !== 'true') await interact(() => info.click());
   }
 };
-
-/** The short list hides the large Parakeet 0.6B; one press shows every engine. */
-const showEveryEngine = async (container: HTMLElement): Promise<void> =>
-  await interact(() =>
-    must(container.querySelector<HTMLButtonElement>('[data-engine-show-all]'), 'show every engine').click(),
-  );
 
 const engineSection = (container: HTMLElement): HTMLElement =>
   must(container.querySelector('[data-engine-section]'), 'the voice engine section');
@@ -141,11 +131,8 @@ describe('<DictationSettings> after dictating', () => {
 describe('<DictationSettings>', () => {
   it('offers every catalog model and browser voice side by side, the browser one labelled with where its audio goes', async () => {
     const view = await mount(<DictationSettings {...settingsProps({ deviceClass: 'computer' })} />);
-    // The list is short on purpose; every engine is one press away.
-    expect(view.container.querySelectorAll('.fy-engine-card').length).toBeLessThan(ON_DEVICE_MODELS.length);
-    await interact(() =>
-      must(view.container.querySelector<HTMLButtonElement>('[data-engine-show-all]'), 'show every engine').click(),
-    );
+    // Exactly three engines: Parakeet 110M, Google live words and the browser's own.
+    expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(ON_DEVICE_MODELS.length + 1);
     const section = engineSection(view.container);
     for (const model of ON_DEVICE_MODELS) {
       expect(section.querySelector(`[data-engine="${model.id}"]`)).not.toBeNull();
@@ -153,7 +140,6 @@ describe('<DictationSettings>', () => {
     }
     expect(section.querySelector('[data-engine="browser"]')?.textContent).toContain('Not on device');
     // Nobody has chosen yet: Parakeet 110M reads as selected, and the screen names what this device dictates with meanwhile.
-    expect(radio(view.container, 'parakeet').checked).toBe(false);
     expect(radio(view.container, 'browser').checked).toBe(false);
     expect(section.textContent).toContain(defaultEngineNote('computer'));
     await view.unmount();
@@ -177,17 +163,17 @@ describe('<DictationSettings>', () => {
   it('reads Parakeet from the app store, and says so when there is none', async () => {
     // Outside a store (this suite) the on-device engine is honestly unavailable, never a crash.
     const view = await mount(<DictationSettings {...settingsProps()} />);
-    await showEveryEngine(view.container);
-    expect(engineSection(view.container).textContent).toContain('Parakeet is not available in this copy of Ferretry.');
+    expect(engineSection(view.container).textContent).toContain(
+      'Parakeet 110M is not available in this copy of Ferretry.',
+    );
     await view.unmount();
   });
 
   it('records the chosen engine through the one update port', async () => {
     const patches: SttSettingsPatch[] = [];
     const view = await mount(<DictationSettings {...settingsProps({ update: patch => patches.push(patch) })} />);
-    await showEveryEngine(view.container);
     // A card that cannot work here (Parakeet, outside a store) cannot be chosen (r10 O15): its radio is disabled.
-    expect(radio(view.container, 'parakeet').disabled).toBe(true);
+    expect(radio(view.container, 'parakeet-tdt-110m').disabled).toBe(true);
     await interact(() => radio(view.container, 'browser').click());
     expect(patches).toEqual([{ engine: 'browser' }]);
     await view.unmount();
@@ -201,9 +187,9 @@ describe('<DictationSettings>', () => {
     expect(view.container.textContent).toContain(BROWSER_ACTIVE_NOTE);
 
     await view.render(
-      <DictationSettings {...settingsProps({ settings: { ...DEFAULT_STT_SETTINGS, engine: 'parakeet' } })} />,
+      <DictationSettings {...settingsProps({ settings: { ...DEFAULT_STT_SETTINGS, engine: 'parakeet-tdt-110m' } })} />,
     );
-    expect(view.container.textContent).toContain(PARAKEET_ACTIVE_NOTE);
+    expect(view.container.textContent).toContain('Parakeet 110M is active: audio never leaves this device.');
     await view.unmount();
   });
 
@@ -287,39 +273,11 @@ describe('<DictationSettings>', () => {
     await view.unmount();
   });
 
-  it('offers Live words (experimental) only while Parakeet is the engine, off by default, through the one update port', async () => {
-    const patches: SttSettingsPatch[] = [];
+  it('offers no Live words switch: the one engine that needed it is gone', async () => {
     const view = await mount(
-      <DictationSettings
-        {...settingsProps({ settings: { ...DEFAULT_STT_SETTINGS, engine: 'browser' }, voice: null })}
-      />,
+      <DictationSettings {...settingsProps({ settings: { ...DEFAULT_STT_SETTINGS, engine: 'parakeet-tdt-110m' } })} />,
     );
-    expect(view.container.querySelector('section[aria-label="Live words (experimental)"]')).toBeNull();
-    await view.render(
-      <DictationSettings
-        {...settingsProps({
-          settings: { ...DEFAULT_STT_SETTINGS, engine: 'parakeet' },
-          voice: null,
-          update: patch => patches.push(patch),
-        })}
-      />,
-    );
-    const live = switchNamed(view.container, 'Live words (experimental)');
-    expect(live.getAttribute('aria-checked')).toBe('false');
-    await reveal(view.container);
-    expect(view.container.textContent).toContain(LIVE_WORDS_EXPLANATION);
-    expect(LIVE_WORDS_EXPLANATION).toContain('Off by default');
-    await interact(() => live.click());
-    expect(patches).toEqual([{ liveWordsOptIn: true }]);
-    await view.render(
-      <DictationSettings
-        {...settingsProps({
-          settings: { ...DEFAULT_STT_SETTINGS, engine: 'parakeet', liveWordsOptIn: true },
-          voice: null,
-        })}
-      />,
-    );
-    expect(switchNamed(view.container, 'Live words (experimental)').getAttribute('aria-checked')).toBe('true');
+    expect(view.container.textContent).not.toContain('Live words (experimental)');
     await view.unmount();
   });
 

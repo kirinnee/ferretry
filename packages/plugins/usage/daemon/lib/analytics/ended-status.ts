@@ -25,6 +25,7 @@ export function endedStatus(cause: FerretEndCause | undefined, watched: WatchedO
       return 'completed';
     case 'stopped':
     case 'clean_exit':
+    case 'login_ended':
       return 'stopped';
     case 'tmux_crashed':
     case 'terminal_gone':
