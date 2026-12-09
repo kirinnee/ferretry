@@ -65,7 +65,7 @@ import type { ToolHandler } from '@ferretry/kernel/manifest';
 /**
  * The access codec's `PAIRING_FRAGMENT_PATTERN` (packages/plugins/access/contract/pairing.ts), which owns the fact.
  * It is spelled here, not imported, because a plugin-to-plugin package dependency changes the pinned Bun install
- * (`nix/bun-deps.inputs`) for one regular expression. `tests/unit/address-rule.test.ts` reads that file's source and
+ * (`nix/bun-deps.hashes`) for one regular expression. `tests/unit/address-rule.test.ts` reads that file's source and
  * fails when this literal and the owner's differ, so the two cannot drift apart unnoticed.
  */
 export const PAIRING_FRAGMENT_PATTERN = /^#?v1(?:;|$)/u;
