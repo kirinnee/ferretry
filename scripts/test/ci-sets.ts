@@ -110,12 +110,16 @@ const event = (eventName: string, action = '', labels: string[] = [], label = ''
 });
 // `proof` runs on the events that run anything (quick's guard) and answers "no" off main (scripts/ci/proof-reuse.sh).
 const fullJobs = Object.keys(ci.jobs).filter(
-  name => !['quick', 'static', 'perf', 'full-pending', 'full', 'proof'].includes(name),
+  name => !['quick', 'static', 'counters', 'perf', 'full-pending', 'full', 'proof'].includes(name),
 );
 // Static Checks is half of the quick set (`quick.sh --static`): it runs on EXACTLY Quick's events, never scoped, and is
 // skipped by a sealed proof exactly when Quick is. The perf tier runs on Quick's events too but is NEVER skipped by a
 // proof (see "Perf is never reused" below).
 assert.equal(conditionOf(ci, 'static'), conditionOf(ci, 'quick'), 'Static Checks must run whenever Quick runs');
+// The counter gates are counts, never timings, so unlike the perf tier they BLOCK a pull request: their own job (a step
+// of the perf job would not count on a PR), on exactly Quick's events, in Full CI's needs.
+assert.equal(conditionOf(ci, 'counters'), conditionOf(ci, 'quick'), 'the counter gates must run whenever Quick runs');
+assert.ok(needsOf('full').includes('counters'), 'Full CI must wait for the counter gates');
 const successful = Object.fromEntries(
   Object.keys(ci.jobs).map(name => [name, { result: 'success', outputs: { run: 'true' } }]),
 );
@@ -123,6 +127,7 @@ for (const action of ['opened', 'synchronize', 'reopened']) {
   const quick = event('pull_request', action);
   assert.equal(evaluate(conditionOf(ci, 'quick'), quick, successful), true);
   assert.equal(evaluate(conditionOf(ci, 'static'), quick, successful), true);
+  assert.equal(evaluate(conditionOf(ci, 'counters'), quick, successful), true);
   assert.equal(evaluate(conditionOf(ci, 'perf'), quick, successful), true);
   assert.equal(evaluate(conditionOf(ci, 'full-pending'), quick, successful), true);
   for (const name of [...fullJobs, 'full'])
@@ -294,6 +299,15 @@ const judge = (needs: object, macos = '', eventName = 'pull_request', strictSwit
     stderr: 'pipe',
   }).exitCode;
 assert.equal(judge(successful), 0);
+// A failed counter gate fails Full CI on a pull request (the perf tier, report-only there, cannot), and on a push.
+for (const result of ['failure', 'cancelled', 'skipped']) {
+  assert.notEqual(judge({ ...successful, counters: { result } }), 0, `a ${result} counter gate passed Full CI on a PR`);
+  assert.notEqual(
+    judge({ ...successful, counters: { result } }, '', 'push'),
+    0,
+    `main accepted a ${result} counter gate`,
+  );
+}
 // `proof` is not a gate: when it did not prove anything the verdict judges the jobs exactly as before.
 for (const name of needsOf('full').filter(dependency => dependency !== 'proof' && dependency !== 'perf')) {
   for (const result of ['failure', 'cancelled', 'skipped']) {
