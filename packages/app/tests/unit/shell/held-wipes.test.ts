@@ -1,5 +1,5 @@
 /**
- * WHEN THE DEVICE'S HELD READS ARE WIPED (every trigger, `docs/security.md`): the machine is unpaired, forgotten, removed
+ * WHEN THE DEVICE'S HELD READS ARE WIPED (every trigger, `docs/security/held-reads.md`): the machine is unpaired, forgotten, removed
  * or re-paired; it refuses this device (`4403`); the daemon at its address is not the one paired (`4405`); and a plugin's
  * standing there changes. A standing that did not change wipes nothing.
  */

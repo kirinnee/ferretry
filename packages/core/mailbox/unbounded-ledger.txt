@@ -1,0 +1,4 @@
+# packages/core/mailbox: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+2 packages/core/mailbox/manifest.ts::unmarked-write  # interrupt and send retry press keys into the pane on every call; their clients (conversation app, fy interrupt) send no request id

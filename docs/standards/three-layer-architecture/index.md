@@ -243,6 +243,19 @@ captured IO (`SIT_DRIVER=inprocess`) for the coverage ledger. Every journey asse
 
 ---
 
+## Shells reach plugins only through generated registries
+
+The two shells (`packages/cli`, `packages/app`) hold no feature, so they import no plugin by hand: a plugin is reached only
+through a generated registry (a file under a `generated/` folder that `scripts/gen` writes from the plugins' manifests).
+Four kinds of hand coupling are counted — an import into `packages/plugins/*`, a literal that spells a plugin's state folder
+(`state/<id>/`, `internalRootFolder('<id>'`), a `package.json` script that names `plugins/`, and a plugin in a shell's
+dependencies. What exists today is the baseline in `scripts/validate/shell-plugin-allowlist.d/cli.txt` and `app.txt` (one line
+per coupling, each shell's own file), checked by `shell-plugin-ratchet`: a new coupling is refused, and a listed one that is gone
+is refused too, so removing a coupling must delete its line; against the base ref a line may not be added. When a refusal
+fires, take one of the cuts instead of listing it: move the shared fact into the kernel contract or the app shell, move the verb
+into the plugin's own `cli/` half, or read it from a generated registry. A shell's own `tests/` are not read — they follow the
+code they test when it moves.
+
 ## Quick Checklist
 
 - [ ] Controllers handle type enforcement, validation, mapping, and serialization — no business
