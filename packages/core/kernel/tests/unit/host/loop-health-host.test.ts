@@ -92,12 +92,12 @@ test('J-0039 a blocked loop is counted and told on /healthz, with the disk when 
   const outcome = await boot(setup, [admission]);
   if (outcome.kind !== 'running') throw new Error(outcome.sentence);
   hosts.push(outcome.host);
-  // Serving with nothing in flight: the first fast tick finds it idle, and ticks are 100 ms apart from then on (CORE-2b).
+  // Serving with nothing in flight: the first fast tick finds it idle, and ticks are 1,000 ms apart from then on (CORE-2c).
   await setup.fixed.advance(10);
   setup.reading.current = { some: { avg10: 50, avg60: 1, avg300: 1 }, full: { avg10: 20, avg60: 1, avg300: 1 } };
   // The loop was "blocked" for 700 ms: the next tick fires 700 ms late.
   setup.blocked.ms += 700;
-  await setup.fixed.advance(100);
+  await setup.fixed.advance(1_000);
   const answer = JSON.parse((await outcome.host.dispatch(request('GET', '/healthz', { local: true }))).body);
   expect(answer.eventLoop).toMatchObject({
     // The request that asks is itself work in flight, so it ticks once more (on time): the stall is in the max and the record.
@@ -158,7 +158,7 @@ test('a host with no disk reader and no watchdog still measures the loop', async
   const host = await bootBare(setup, {});
   await setup.fixed.advance(10);
   setup.blocked.ms += 400;
-  await setup.fixed.advance(100);
+  await setup.fixed.advance(1_000);
   const answer = JSON.parse((await host.dispatch(request('GET', '/healthz', { local: true }))).body);
   expect(answer.eventLoop).toMatchObject({ maxLagMs: 400, stalls: 1 });
   expect(answer.eventLoop).not.toHaveProperty('io');
@@ -192,14 +192,14 @@ test('J-0039 a plugin with no permission reads kernel.loop.blockedMs(): the mete
   const read = blockedMs as () => number;
   expect(read()).toBe(0);
   await ticking.fixed.advance(10);
-  ticking.blocked.ms += 700;
-  // Counted at once, through now (less the 100 ms an idle tick is due): the late tick has not fired yet.
-  expect(read()).toBe(600);
-  await ticking.fixed.advance(100);
+  ticking.blocked.ms += 1_700;
+  // Counted at once, through now (less the 1,000 ms an idle tick is due): the late tick has not fired yet.
   expect(read()).toBe(700);
+  await ticking.fixed.advance(1_000);
+  expect(read()).toBe(1_700);
   ticking.blocked.ms += 100;
-  await ticking.fixed.advance(100);
-  expect(read()).toBe(800);
+  await ticking.fixed.advance(1_000);
+  expect(read()).toBe(1_800);
 
   // No loop health on this host: the meter is never ticked, so it reports no blocking rather than uptime.
   const bare = rig();
