@@ -66,6 +66,8 @@ const fakeStep = (memory: Record<string, unknown>) => {
 interface Options {
   /** What each login's file names (`null`: no file of its own); a login not listed names none. */
   readonly pools?: Readonly<Record<string, 'personal' | 'work' | null>>;
+  readonly commandOf?: (key: string) => Promise<string | undefined>;
+  readonly readCount?: { tools: number };
   readonly tools?: readonly HarnessView[];
   readonly memory?: Record<string, unknown>;
   readonly logins?: () => ReturnType<typeof loginList>;
@@ -96,7 +98,10 @@ const mountPage = async (options: Options = {}) => {
   view = await mount(
     <SignInPage
       step={fake.step}
-      readTools={async () => options.tools ?? [CLAUDE, CODEX]}
+      readTools={async () => {
+        if (options.readCount !== undefined) options.readCount.tools += 1;
+        return options.tools ?? [CLAUDE, CODEX];
+      }}
       readLogins={async () => current.read()}
       subscribe={onChange => {
         subscribers.add(onChange);
@@ -104,6 +109,7 @@ const mountPage = async (options: Options = {}) => {
       }}
       flowOf={flowOf}
       pools={files}
+      {...(options.commandOf === undefined ? {} : { commandOf: options.commandOf })}
     />,
   );
   await settle();
@@ -357,5 +363,81 @@ describe('Personal / Work on a login', () => {
     await mountPage({ logins: () => loginList(ready('claude-code')) });
     const buttons = [...(view?.container.querySelectorAll('button:not([role="radio"])') ?? [])];
     expect(buttons.map(button => button.textContent)).toEqual(['Sign in', 'Use an API key']);
+  });
+});
+
+const AGY: HarnessView = {
+  key: 'antigravity',
+  label: 'Antigravity',
+  signIn: 'machine',
+  install: { found: true, version: '1.5.26' },
+};
+const PINNED = '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
+
+describe('a tool that signs in through its own CLI on this machine', () => {
+  it('has a row with one button, Sign in; nothing is shown or started until the press', async () => {
+    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' } });
+    expect(row('antigravity')).toContain('Ferretry stores nothing');
+    expect(row('antigravity')).toContain('Sign in');
+    expect(view?.container.querySelector('[data-sign-in-way="key"]')).toBeNull();
+    expect(view?.container.querySelector('[data-sign-in-command]')).toBeNull();
+    expect(opened).toEqual([]);
+  });
+
+  it('gets no Personal / Work choice: it holds no login of ours, so there is no file to mark', async () => {
+    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => PINNED });
+    await press('sign-in');
+    await settle();
+    expect(view?.container.querySelector('[data-pool-choice]')).toBeNull();
+    expect(view?.container.querySelector('[data-sign-in-pools]')).toBeNull();
+    expect(written).toEqual([]);
+  });
+
+  it('on the press shows the exact command with a Copy button and says to run it in a terminal; no flow is opened', async () => {
+    await mountPage({
+      tools: [AGY],
+      memory: { agentsOn: 'antigravity' },
+      commandOf: async key => (key === 'antigravity' ? PINNED : undefined),
+    });
+    await press('sign-in');
+    await settle();
+    expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe(PINNED);
+    expect(view?.container.querySelector('[data-onboarding-copy]')).not.toBeNull();
+    expect(view?.container.textContent).toContain('terminal on this machine');
+    expect(view?.container.textContent).toContain('Check again');
+    expect(opened).toEqual([]);
+  });
+
+  it('says to run its own command when the machine could not name a path', async () => {
+    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => undefined });
+    await press('sign-in');
+    await settle();
+    expect(view?.container.querySelector('[data-sign-in-command]')).toBeNull();
+    expect(view?.container.textContent).toContain('its own command');
+  });
+
+  it('Check again reads the tools once more', async () => {
+    const readCount = { tools: 0 };
+    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => PINNED, readCount });
+    await press('sign-in');
+    await settle();
+    const before = readCount.tools;
+    await interact(() =>
+      must(view?.container.querySelector<HTMLElement>('[data-sign-in-check]'), 'check again').click(),
+    );
+    await settle();
+    expect(readCount.tools).toBe(before + 1);
+  });
+
+  it('never holds Next on its own: nothing is committed, and the page still shows', async () => {
+    const { held, calls } = await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' } });
+    expect(calls).toContain('ready');
+    expect(calls).not.toContain('notNeeded');
+    expect(held.save).toBeNull();
+  });
+
+  it('beside a tool that does need a login, only that tool is named when Next is refused', async () => {
+    const { held } = await mountPage({ tools: [AGY, CODEX], memory: { agentsOn: 'antigravity,codex' } });
+    await expect(held.save?.()).rejects.toThrow('Sign in to Codex, or press Later.');
   });
 });

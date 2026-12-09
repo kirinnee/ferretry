@@ -67,6 +67,11 @@ export const HarnessViewSchema = z.strictObject({
    */
   accepts: z.array(z.string().min(1)).optional(),
   /**
+   * `'machine'`: the tool's own CLI holds its sign-in for the whole machine (`HarnessRuntimeDescriptor.signIn`), so Ferretry holds
+   * no credential and Sign in only tells the person which command to run. Absent for every other tool.
+   */
+  signIn: z.literal('machine').optional(),
+  /**
    * Whether the tool is on this machine, from its own cached `discover()` (never taken on this request). ABSENT means "still
    * checking": the first answer after the daemon starts the read, and a later one carries it. `found: true` names the
    * version; `found: false` carries the harness's own sentence (Antigravity: how to get it); that sentence may name the binary's path (claude-code and codex do), as the same reason already does on `GET /v1/runtimes` under the same `fleet.use` gate.

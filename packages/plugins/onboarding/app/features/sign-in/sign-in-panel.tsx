@@ -11,6 +11,7 @@ import {
   LoginChanged,
   LoginListSchema,
 } from '@ferretry/plugin-logins/contract';
+import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { z } from 'zod';
 import { HarnessViewSchema } from '../../../contract/index.ts';
@@ -29,6 +30,11 @@ export function createSignInPanel(client: PluginClient) {
       .object({ harnesses: z.array(HarnessViewSchema).optional() })
       .parse(await client.call('GET /v1/onboarding', { quiet: true })).harnesses ?? [];
   const readLogins = async () => LoginListSchema.parse(await client.call('GET /v1/logins', { quiet: true }));
+  /** The absolute command this machine resolves for a tool (`GET /v1/runtimes/machine`: nothing is run to find it), or nothing when it cannot say. */
+  const commandOf = async (key: string): Promise<string | undefined> =>
+    MachineViewSchema.parse(await client.call('GET /v1/runtimes/machine', { quiet: true })).tools.find(
+      tool => tool.harness === key,
+    )?.command;
   const subscribe = (onChange: () => void) => client.subscribe(LoginChanged, onChange);
   const pools = poolFilesOf(client);
   return function SignInPanel({ step }: PanelProps): ReactNode {
@@ -51,7 +57,7 @@ export function createSignInPanel(client: PluginClient) {
       },
       [daemon],
     );
-    const stable = useMemo(() => ({ readTools, readLogins, subscribe, pools }), []);
+    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, pools }), []);
     return <SignInPage step={step} {...stable} flowOf={flowOf} />;
   };
 }
