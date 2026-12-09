@@ -14,6 +14,7 @@ export default fragment({
       guard: { none: 'answers the old and new checkout paths, no file contents' },
     }),
     route('POST /v1/worktrees/adopt', {
+      naturallyIdempotent: 'an already-adopted checkout is answered as it stands',
       minimum: 'operator',
       caller: 'any',
       capability: { capability: CAPABILITIES.filesystem, axis: 'configure' },
@@ -43,6 +44,7 @@ export default fragment({
     }),
     // R-0411
     route('POST /v1/worktrees/remove', {
+      naturallyIdempotent: 'a checkout that is already removed is refused and nothing changes',
       minimum: 'operator',
       caller: 'any',
       capability: { capability: CAPABILITIES.filesystem, axis: 'configure' },

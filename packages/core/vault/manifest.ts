@@ -88,11 +88,14 @@ export default definePlugin({
         audit: INPUT_READ,
       }),
       route('POST /v1/ferrets/:ferretId/input-requests/:requestId/observe', {
+        naturallyIdempotent: 'it looks at the target again and changes only the held facts; a repeat is the same look',
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_READ,
       }),
       route('POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver', {
+        naturallyIdempotent:
+          "deliveries are keyed on the body's deliveryId: a repeat returns the first delivery and types nothing again",
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_BY_SERVICE,
@@ -103,11 +106,14 @@ export default definePlugin({
         audit: INPUT_READ,
       }),
       route('POST /v1/ferrets/:ferretId/input-quarantines/:key/end', {
+        naturallyIdempotent:
+          'ending a quarantine that is already ended is refused (not quarantined) and changes nothing',
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_BY_SERVICE,
       }),
       route('POST /v1/ferrets/:ferretId/input-requests/:requestId/cancel', {
+        naturallyIdempotent: 'a request that is already final is refused and changes nothing',
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_BY_SERVICE,
@@ -129,6 +135,7 @@ export default definePlugin({
         guard: { none: "a use child's own output, masked with the values that use opened; never pane or page text" },
       }),
       route('POST /v1/secrets', {
+        naturallyIdempotent: 'it sets the named secret to the value given; the same value again leaves the same secret',
         minimum: 'operator',
         caller: 'person',
         capability: cap('secrets', 'configure'),
@@ -137,6 +144,7 @@ export default definePlugin({
         guard: { none: 'answers a name and two instants; a value goes in and never comes back' },
       }),
       route('DELETE /v1/secrets/:name', {
+        naturallyIdempotent: 'deleting a secret that is already gone is refused (unknown_secret) and changes nothing',
         minimum: 'operator',
         caller: 'person',
         capability: cap('secrets', 'configure'),
@@ -153,6 +161,8 @@ export default definePlugin({
         guard: { none: 'a signed offer of public keys, an id and an expiry' },
       }),
       route('POST /v1/secrets/imports/:importId', {
+        naturallyIdempotent:
+          'an import is spent by its first attempt; a repeat is refused (import_spent) and files nothing',
         minimum: 'operator',
         caller: 'person',
         capability: cap('secrets', 'configure'),
@@ -161,6 +171,8 @@ export default definePlugin({
         guard: { none: 'answers the names filed and kept, never a value' },
       }),
       route('POST /v1/secrets/exports/:importId', {
+        naturallyIdempotent:
+          'it seals a copy of the chosen secrets to the named import and changes nothing on this machine',
         minimum: 'operator',
         caller: 'person',
         capability: cap('secrets', 'configure'),

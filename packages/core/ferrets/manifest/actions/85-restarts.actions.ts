@@ -21,6 +21,7 @@ export default fragment({
     }),
     // R-0023
     route('DELETE /v1/restarts', {
+      naturallyIdempotent: 'clearing a queue that is already empty clears nothing',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_CONFIGURE,
