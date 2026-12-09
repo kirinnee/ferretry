@@ -12,6 +12,7 @@ import {
   OpenFileTabs,
   SourceLines,
 } from '../../../../app/features/files/files-views.tsx';
+import { langFromPath } from '../../../../app/features/files/seams.tsx';
 import { interact, mount, must } from '../support/dom.ts';
 
 const byLabel = (container: HTMLElement, label: string): HTMLElement =>
@@ -249,13 +250,14 @@ describe('the file body', () => {
     await view.unmount();
   });
 
-  // GAP(app: Markdown, highlighter): until the shared renderer and highlighter are exported from @ferretry/app, a Markdown
-  // file and recognised code show their text exactly as the daemon answered it. These pin that safe subset.
-  it('shows a Markdown file’s source as text, and as numbered source lines the moment a line is selected', async () => {
+  it('renders a Markdown file as Markdown, and as numbered source lines the moment a line is selected', async () => {
     const view = await mount(<FileBody file={file({ content: '# Title\n\nbody' })} path="README.md" />);
     expect(view.container.querySelector('.kt-fs-md')).not.toBeNull();
-    expect(view.container.querySelector('h1')).toBeNull();
-    expect(must(view.container.querySelector('.kt-fs-md pre'), 'the source text').textContent).toBe('# Title\n\nbody');
+    expect(must(view.container.querySelector('.kt-fs-md h1'), 'the heading').textContent).toBe('Title');
+
+    await view.render(<FileBody file={file({ content: '# Title\n\nbody' })} path="README.md" raw />);
+    expect(view.container.querySelector('.kt-fs-md')).toBeNull();
+    expect(must(view.container.querySelector('pre'), 'the raw source').textContent).toBe('# Title\n\nbody');
 
     await view.render(
       <FileBody file={file({ content: '# Title\n\nbody' })} path="README.md" selection={{ line: 1 }} />,
@@ -265,9 +267,10 @@ describe('the file body', () => {
     await view.unmount();
   });
 
-  it('shows recognised code as escaped plain text, normally and raw', async () => {
+  it('highlights recognised code, and shows it as escaped plain text when raw', async () => {
     const view = await mount(<FileBody file={file()} path="src/a.ts" />);
-    expect(view.container.querySelector('code')).toBeNull();
+    expect(view.container.querySelector('code.hljs.language-typescript')).not.toBeNull();
+    expect(view.container.querySelectorAll('.hljs-keyword').length).toBeGreaterThan(0);
     expect(must(view.container.querySelector('pre'), 'the block').textContent).toBe('const a = 1;');
 
     await view.render(<FileBody file={file()} path="src/a.ts" raw />);
@@ -291,6 +294,17 @@ describe('the file body', () => {
     expect(view.container.querySelector('code')).toBeNull();
     expect(view.container.textContent).toContain('plain words');
     await view.unmount();
+  });
+});
+
+describe('langFromPath', () => {
+  it('names a registered language for a known extension and Dockerfile, and nothing otherwise', () => {
+    expect(langFromPath('src/a.ts')).toBe('typescript');
+    expect(langFromPath('README.MD')).toBe('markdown');
+    expect(langFromPath('deploy/Dockerfile')).toBe('dockerfile');
+    expect(langFromPath('notes.txt')).toBeUndefined();
+    expect(langFromPath('LICENSE')).toBeUndefined();
+    expect(langFromPath(undefined)).toBeUndefined();
   });
 });
 
