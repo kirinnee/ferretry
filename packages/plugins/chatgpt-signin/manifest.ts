@@ -43,6 +43,8 @@ export default definePlugin({
           skip: 'the sign-in service records the outcome itself (fleet.configured:chatgpt-sign-in), names only',
         },
         guard: { none: 'a flow state names an authorization link and a state value, which authorize nothing alone' },
+        naturallyIdempotent:
+          'one attempt per login: a repeat replaces the waiting attempt with a fresh link; nothing is sent to OpenAI and no token is made',
       }),
       route('GET /v1/chatgpt-signin/sign-in/:flowId', {
         minimum: 'operator',
@@ -63,6 +65,8 @@ export default definePlugin({
         guard: {
           none: 'the pasted address carries a one-use code that only the PKCE verifier held here can redeem; it is kept nowhere',
         },
+        naturallyIdempotent:
+          'the first paste moves the attempt past awaiting-address; a repeat finds it there and answers its state without a second code exchange',
       }),
       route('DELETE /v1/chatgpt-signin/sign-in/:flowId', {
         minimum: 'operator',
@@ -71,6 +75,8 @@ export default definePlugin({
         noStore: true,
         audit: audit('fleet.configured:chatgpt-sign-in-cancel'),
         guard: { none: 'ends an attempt held in memory; it carries nothing' },
+        naturallyIdempotent:
+          'a repeat finds the attempt already cancelled and answers the same; once it has expired the answer is 404 and nothing else changes',
       }),
       route('GET /v1/chatgpt-signin/logins/:login', {
         minimum: 'operator',
@@ -89,6 +95,8 @@ export default definePlugin({
           skip: 'the sign-in service records the outcome itself (fleet.configured:chatgpt-sign-out), names only',
         },
         guard: { none: 'an outcome word and one sentence' },
+        naturallyIdempotent:
+          'the first sign-out revokes and clears every token; a repeat finds none left, asks OpenAI nothing and ends in the same signed-out state',
       }),
       route('POST /v1/chatgpt-signin/logins/:login/welcome-seen', {
         minimum: 'operator',
@@ -97,6 +105,7 @@ export default definePlugin({
         noStore: true,
         audit: { skip: 'clears the first-sign-in notice; nothing else changes' },
         guard: { none: 'carries nothing' },
+        naturallyIdempotent: 'clears one first-sign-in flag; a repeat finds it already clear and changes nothing',
       }),
       // THE SECOND DOCUMENTED EXCEPTION (docs/secrets.md › The one exception): a running ferret gets the renewed access token of
       // the ChatGPT login its own runtime spends. The handler refuses every caller but that ferret's own session credential.
@@ -109,6 +118,8 @@ export default definePlugin({
         guard: {
           none: 'the second sanctioned exception: the answering ferret’s own ChatGPT access token, to that ferret only',
         },
+        naturallyIdempotent:
+          'a repeat answers the login’s current token: a renewal runs at most once at a time per login and only inside the expiry margin, so a repeat gets the same renewed token; no receipt is kept because it would store the token',
       }),
     ],
   },
