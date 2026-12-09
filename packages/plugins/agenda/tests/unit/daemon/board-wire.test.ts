@@ -51,3 +51,50 @@ describe('the roll-up and the machine agenda keep their v1 wire shape, built fro
     expect(AskListSnapshotSchema.safeParse(board).error).toBeUndefined();
   });
 });
+
+describe('wireItem reads the parts of a row a kind needs', () => {
+  const row = (over: Record<string, unknown>) =>
+    ({
+      id: 'A1',
+      ref: '^A1',
+      type: 'choice',
+      state: 'open',
+      title: 'Pick one',
+      urgency: 1,
+      waiting: 'owner',
+      about: { kind: 'ferret', ref: 'f1' },
+      from: 'f1',
+      raisedBy: 'agent',
+      at: '2026-12-09T09:00:00.000Z',
+      ...over,
+    }) as never;
+
+  test('a choice with two or more options is a multiple choice with their words; fewer is a plain task', () => {
+    const full = { options: [{ label: 'A', description: 'first' }, { label: 'B' }] } as never;
+    expect(wireItem(row({}), full)).toMatchObject({
+      ask: { kind: 'multiple-choice', options: [{ label: 'A', description: 'first' }, { label: 'B' }] },
+    });
+    expect(wireItem(row({}), { options: [{ label: 'A' }] } as never)).toMatchObject({ ask: { kind: 'task' } });
+    expect(wireItem(row({}))).toMatchObject({ ask: { kind: 'task' } });
+  });
+
+  test('an ask resting on its ferret says so, and a snoozed one says until when', () => {
+    expect(wireItem(row({ type: 'task', waiting: 'ferret' }))).toMatchObject({ waitingOn: 'ferret' });
+    expect(wireItem(row({ type: 'task', waiting: 'snoozed', snoozedUntil: '2026-12-10T00:00:00.000Z' }))).toMatchObject(
+      { parked: { reason: 'snoozed' } },
+    );
+  });
+});
+
+describe('readRows', () => {
+  test('stops at its page bound and says it was cut', async () => {
+    const store = new StubAsksV2Store();
+    for (let n = 0; n < 5; n += 1) await raiseAsk(store, 'f1', `k${String(n)}`);
+    const cut = await readRows(store.view('agenda'), { in: 'ferret:f1', state: ['open'], limit: 2 }, 2);
+    expect(cut.rows).toHaveLength(4);
+    expect(cut.truncated).toBe(true);
+    const whole = await readRows(store.view('agenda'), { in: 'ferret:f1', state: ['open'], limit: 2 }, 5);
+    expect(whole).toMatchObject({ truncated: false });
+    expect(whole.rows).toHaveLength(5);
+  });
+});
