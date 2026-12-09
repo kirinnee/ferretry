@@ -160,6 +160,48 @@ describe('the browser microphone', () => {
     expect(contexts).toBe(0);
   });
 
+  test('stopped while the encoder is still opening: it is closed, the tracks are released and nothing is sent', async () => {
+    const f = fake(16_000);
+    let release!: (opened: Awaited<ReturnType<OpenEncoder>>) => void;
+    let closed = 0;
+    const mic = browserMic(f.environment, () => new Promise(resolve => (release = resolve)));
+    const units: MicUnit[] = [];
+    const starting = mic.start(unit => void units.push(unit), 'clean', FAILED);
+    await flush();
+    mic.stop();
+    release({
+      engine: 'wasm',
+      encode: async () => Uint8Array.of(0),
+      close: () => {
+        closed += 1;
+      },
+    });
+    await starting;
+    expect(closed).toBe(1);
+    expect(f.trackStops()).toBe(1);
+    expect(units).toHaveLength(0);
+  });
+
+  test('stopped while the silence packet is still being made: the encoder is closed and the tracks are released', async () => {
+    const f = fake(16_000);
+    let release!: (packet: Uint8Array) => void;
+    let closed = 0;
+    const mic = browserMic(f.environment, async () => ({
+      engine: 'wasm',
+      encode: () => new Promise<Uint8Array>(resolve => (release = resolve)),
+      close: () => {
+        closed += 1;
+      },
+    }));
+    const starting = mic.start(() => undefined, 'clean', FAILED);
+    await flush();
+    mic.stop();
+    release(Uint8Array.of(0));
+    await starting;
+    expect(closed).toBeGreaterThanOrEqual(1);
+    expect(f.trackStops()).toBe(1);
+  });
+
   test('a stop before the answer does not poison a microphone started afterwards', async () => {
     const f = fake(16_000);
     const mic = browserMic(f.environment, encoder);

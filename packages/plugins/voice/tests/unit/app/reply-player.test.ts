@@ -114,6 +114,17 @@ describe('the reply player', () => {
     expect(started[0]?.seconds).toBeCloseTo(700 / 16_000, 6);
   });
 
+  test('a decoder that could not open is left alone at close', async () => {
+    const { context } = fakeContext();
+    const player = createReplyPlayer(context, async () => {
+      throw new Error('no decoder');
+    });
+    player.play(sound(640), 640, 0);
+    await flush();
+    expect(() => player.close()).not.toThrow();
+    await flush();
+  });
+
   test('the decoder opens once, on the first sound, and close closes it with the context', async () => {
     const { context, state } = fakeContext();
     const { player, decoder } = make(context);

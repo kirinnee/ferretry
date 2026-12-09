@@ -40,11 +40,14 @@ export interface FakeCodecs extends CodecPort {
   failDecodes(): void;
   /** Makes encodes fail. */
   failEncodes(): void;
+  /** Makes decodes answer fewer samples than the packets hold. */
+  shortDecodes(): void;
 }
 
 export function fakeCodecs(): FakeCodecs {
   let decodeFails = false;
   let encodeFails = false;
+  let decodeShort = false;
   const opened: FakeCodecs['opened'] = [];
   return {
     opened,
@@ -54,12 +57,16 @@ export function fakeCodecs(): FakeCodecs {
     failEncodes: () => {
       encodeFails = true;
     },
+    shortDecodes: () => {
+      decodeShort = true;
+    },
     open(linkClass): StreamCodec {
       const record = { linkClass, closed: false, encoded: [] as number[] };
       opened.push(record);
       return {
         async decode(packets) {
           if (decodeFails) throw new Error('the codec stopped');
+          if (decodeShort) return new Int16Array(Math.max(0, packets.length * UNIT_SAMPLES - 1));
           const out = new Int16Array(packets.length * UNIT_SAMPLES);
           for (const [frame, packet] of packets.entries())
             if (packet[0] === 1)

@@ -9,8 +9,8 @@ declare module '*?url' {
   export default url;
 }
 
-declare module '*?inline' {
-  /** A file's bytes as a `data:` URL the build wrote into the script itself: no request is ever made for it. */
-  const dataUrl: string;
-  export default dataUrl;
+declare module '*.wasm?bytes' {
+  /** A WebAssembly file's bytes, written into the module by `vite-voice.ts` (`wasmBytes`): no request is ever made for them. */
+  const bytes: Uint8Array;
+  export default bytes;
 }

@@ -14,8 +14,6 @@ import {
   TICK_MS,
   TURN_MAX_MS,
   type TurnOutcome,
-  UNIT_SAMPLES,
-  type UplinkUnit,
   UnitAssembler,
   CLASS_UNIT_SIZES,
   backlogLimitBytesOf,
@@ -37,6 +35,7 @@ import { type KeptEntry, KeptOffer } from './kept.ts';
 import { ReplyOut } from './reply-out.ts';
 import type { CodecPort, StreamCodec } from './opus.ts';
 import { SampleBuffer, SECOND } from './samples.ts';
+import { Uplink } from './uplink.ts';
 import { MAX_BUFFERED, NonceLedger, type PendingWords, UplinkRate, newWords, packUnit } from './units.ts';
 
 /** Sentences a person reads, one per refusal code. None carries a transcript. */
@@ -133,10 +132,15 @@ export class VoiceStream implements SocketHandler {
   /** Cuts the uplink into this class's units; known once the start record has named the class. */
   private assembler: UnitAssembler | undefined;
   private codec: StreamCodec | undefined;
-  /** Uplink units that arrived and are waiting for their sound to be decoded, in order. */
-  private readonly inbox: UplinkUnit[] = [];
-  private pumping = false;
   private readonly samples = new SampleBuffer();
+  /** Uplink units waiting for their sound to be decoded in the voice host; it also holds the mute and the count. */
+  private readonly uplink = new Uplink({
+    codec: () => this.codec,
+    stopped: () => this.ended,
+    failed: () => this.refuse('codec_failed'),
+    samples: this.samples,
+    cap: SAMPLES_CAP,
+  });
   private readonly cancels: (() => void)[] = [];
   private readonly nonces = new NonceLedger();
   private readonly rate = new UplinkRate();
@@ -148,11 +152,9 @@ export class VoiceStream implements SocketHandler {
   private releaseFerret: (() => void) | undefined;
   private ferretId: string | undefined;
   private phase: Phase = 'loading';
-  private muted = false;
   private ended = false;
   private stepping = false;
-  /** Uplink units received, and how many of them an idle pass has looked at (never advanced while a turn is open). */
-  private unitsIn = 0;
+  /** How many uplink units an idle pass has looked at (never advanced while a turn is open); the count received is `uplink.unitsIn`. */
   private unitsScanned = 0;
   private fatal: { code: string; message: string } | undefined;
   private openedAt = 0;
@@ -359,51 +361,7 @@ export class VoiceStream implements SocketHandler {
       return;
     }
     if (unit.packet.length === 0) throw new StreamProtocolError('an uplink unit holds no sound');
-    this.inbox.push(unit);
-    void this.pump();
-  }
-
-  /**
-   * The sound of the uplink, decoded in the voice host in arrival order (one call takes everything that has waited): a unit counts
-   * as received, and its control (mute, unmute) takes effect, only when its sound is in the buffer, so what the machine says it
-   * has looked at (`scanned`) never runs ahead of the audio.
-   */
-  private async pump(): Promise<void> {
-    if (this.pumping) return;
-    this.pumping = true;
-    try {
-      while (!this.ended && this.inbox.length > 0) {
-        const batch = this.inbox.splice(0);
-        const codec = this.codec;
-        if (codec === undefined) return;
-        let decoded: Int16Array;
-        try {
-          decoded = await codec.decode(batch.map(unit => unit.packet));
-        } catch {
-          this.refuse('codec_failed');
-          return;
-        }
-        if (this.ended) return;
-        if (decoded.length !== batch.length * UNIT_SAMPLES) {
-          this.refuse('codec_failed');
-          return;
-        }
-        for (const [index, unit] of batch.entries()) {
-          this.unitsIn += 1;
-          if (unit.control === 'muted') this.muted = true;
-          if (unit.control === 'unmuted') this.muted = false;
-          // Muted time is silence by contract, so it is dropped here rather than listened to.
-          // The buffer is capped, so a stuck engine call cannot grow memory without bound: the excess is dropped.
-          if (this.muted || unit.control === 'muted') continue;
-          const samples = decoded.subarray(index * UNIT_SAMPLES, (index + 1) * UNIT_SAMPLES);
-          const room = SAMPLES_CAP - this.samples.length;
-          if (room >= samples.length) this.samples.append(samples);
-          else if (room > 0) this.samples.append(samples.subarray(0, room));
-        }
-      }
-    } finally {
-      this.pumping = false;
-    }
+    this.uplink.push(unit);
   }
 
   // ─── the loop ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -440,12 +398,12 @@ export class VoiceStream implements SocketHandler {
   private async step(): Promise<void> {
     if (this.stepping) return;
     this.stepping = true;
-    const mutedBefore = this.muted;
+    const mutedBefore = this.uplink.muted;
     try {
       // Muting ends an open utterance; audio buffered before the mute is looked at before it is acknowledged.
-      if (this.phase === 'hearing') await this.hear(this.muted);
+      if (this.phase === 'hearing') await this.hear(this.uplink.muted);
       else if (this.phase === 'idle') {
-        if (this.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.unitsIn;
+        if (this.uplink.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.uplink.unitsIn;
         else await this.scanIdle();
         // A dictation that was already muted when this pass began has had everything it sent looked at: no voice means no words.
         if (this.phase === 'idle' && mutedBefore && isDictation(this.start) && this.last === undefined)
@@ -460,7 +418,7 @@ export class VoiceStream implements SocketHandler {
 
   /** An idle pass: what arrived before it read the buffer is seen (an opened turn's outcome is its acknowledgment). */
   private async scanIdle(): Promise<void> {
-    const mark = this.unitsIn;
+    const mark = this.uplink.unitsIn;
     await this.listen();
     if (this.phase === 'idle') this.unitsScanned = mark;
   }
@@ -648,7 +606,7 @@ export class VoiceStream implements SocketHandler {
 
   private state(): StreamState {
     if (this.phase === 'loading') return 'loading';
-    if (this.muted) return 'muted';
+    if (this.uplink.muted) return 'muted';
     return this.phase === 'idle' ? 'listening' : this.phase;
   }
 

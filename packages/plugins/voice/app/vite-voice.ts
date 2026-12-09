@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
@@ -15,15 +16,33 @@ import { dirname, join } from 'node:path';
  */
 const SHERPA_DIST = dirname(createRequire(import.meta.url).resolve('@sherpaw/asr'));
 
+/** A module id that asks for a `.wasm` file's bytes (`import bytes from 'x.wasm?bytes'`). */
+const WASM_BYTES = /\.wasm\?bytes$/u;
+
+/**
+ * `<file>.wasm?bytes` is the file's bytes written into the module as base64 and decoded where the module runs. libopus's Emscripten
+ * loader makes its instance synchronously from bytes it is given, and the worker may spell no request of its own, so the bytes ride
+ * in the worker's script (hashed into the signed release with it) instead of being fetched.
+ */
+export const wasmBytes = {
+  name: 'fy-wasm-bytes',
+  enforce: 'pre' as const,
+  async load(id: string): Promise<string | undefined> {
+    if (!WASM_BYTES.test(id)) return undefined;
+    const bytes = await readFile(id.slice(0, -'?bytes'.length));
+    return `export default Uint8Array.from(atob(${JSON.stringify(bytes.toString('base64'))}), c => c.charCodeAt(0));`;
+  },
+};
+
 /**
  * WHAT THE SHELL'S VITE CONFIG TAKES FROM VOICE (the part of today's PWA `vite.config.ts` that was about speech):
  *
- *   - `worker`: a MODULE worker, which the sherpa and Google speech workers are built as. Workers are bundled by a build
- *     of their own, so a transform one of them needs would be named HERE (`plugins`); none needs one today.
+ *   - `worker`: a MODULE worker, which the sherpa, Google and Opus workers are built as. Workers are bundled by a build
+ *     of their own, so a transform one of them needs is named HERE (`plugins`): {@link wasmBytes}, for the Opus worker.
  *   - `alias`: the sherpa pair names the loader and binary {@link SHERPA_DIST} holds.
  */
 export const voiceBuild = {
-  worker: { format: 'es' as const, plugins: (): never[] => [] },
+  worker: { format: 'es' as const, plugins: () => [wasmBytes] },
   alias: [
     { find: /^sherpa-glue$/u, replacement: join(SHERPA_DIST, 'asr-B3QtWJoU.js') },
     { find: /^sherpa-runtime-wasm/u, replacement: join(SHERPA_DIST, 'prebuilt', 'asr.wasm') },

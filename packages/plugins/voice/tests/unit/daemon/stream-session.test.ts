@@ -1536,6 +1536,17 @@ describe('V-2: the v2 wire, per link class', () => {
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.failed);
   });
 
+  test('a decode that answers fewer samples than the packets hold is a codec failure, not a short turn', async () => {
+    const codecs = fakeCodecs();
+    const r = await rig({ codecs });
+    r.start(test_);
+    await r.talk(600);
+    codecs.shortDecodes();
+    await r.talk(200, { loud: true });
+    expect(r.snapshots().some(snapshot => snapshot.error?.code === 'codec_failed')).toBe(true);
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.failed);
+  });
+
   test('a turn is heard through the codec: speech then a pause becomes words', async () => {
     const r = await rig();
     r.start(test_);

@@ -1,16 +1,44 @@
 import { describe, expect, test } from 'bun:test';
+import { type LinkMode, publishLinkMode } from '@ferretry/plugin-connections/contract';
 import {
   BACKLOG_FOR_MS,
   BACKLOG_UNITS,
   backlogWatch,
   CLASS_SWITCH_MS,
   createLinkSwitch,
+  currentPlace,
   placeOf,
   REOPEN_AFTER_MS,
   testClassOf,
 } from '../../../app/lib/voice-mode/link-switch.ts';
 
 const FREE = { turnInFlight: false, backlogged: false } as const;
+
+describe('the slow-link mode', () => {
+  test('saver mode is the phone whatever the link class reads; otherwise the class decides', () => {
+    let mode: LinkMode = 'saver';
+    const withdraw = publishLinkMode({ linkMode: () => mode, subscribe: () => () => undefined });
+    try {
+      expect(currentPlace()).toBe('phone');
+      mode = 'normal';
+      expect(['clean', 'a', 'phone']).toContain(currentPlace());
+    } finally {
+      withdraw();
+    }
+  });
+
+  test('the backlog watch forgets what it saw on reset, and a phone-bound loop cannot step down further', () => {
+    const watch = backlogWatch();
+    const behind = { sent: BACKLOG_UNITS + 10, scanned: 0, idle: true } as const;
+    watch.observe({ nowMs: 0, ...behind });
+    watch.reset();
+    expect(watch.observe({ nowMs: BACKLOG_FOR_MS, ...behind })).toBe(false);
+    const s = createLinkSwitch('phone');
+    expect(s.boundary(CLASS_SWITCH_MS, { turnInFlight: false, backlogged: true, reading: 'a' })).toEqual({
+      kind: 'stay',
+    });
+  });
+});
 
 describe('which stream place a link class buys', () => {
   test('clean is the clean unit sizes, A the A sizes, B has no machine stream', () => {
