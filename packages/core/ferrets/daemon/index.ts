@@ -431,7 +431,9 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         if ((await sessionStore.readState(id).catch(() => undefined)) === undefined) return;
         await sessionStore.updateState(id, raw => {
           const current = SessionStateSchema.safeParse(raw);
-          const next = current.success ? lifecycleStatus(current.data.status, state, cause) : undefined;
+          const next = current.success
+            ? lifecycleStatus(current.data.status, state, cause, registry.get(ferret)?.cause?.kind === 'login_ended')
+            : undefined;
           return next === undefined
             ? raw
             : withLifecycleStatus(raw as Record<string, unknown>, next, kernel.clock.now());
@@ -605,6 +607,17 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         return await launch.call(kind.value, login, harness);
       } catch {
         return err(`the login ${login} could not be read, so the ferret was not started`);
+      }
+    },
+    // A harness's `login-ended` dialog, passed to the kind that holds the login (`LoginKind.hintEnded`): Logins reads its file
+    // soon and only that read decides. Nothing awaited, nothing quoted; a kind with no entry ignores it.
+    loginHint: login => {
+      const kind = loginKindOf(login);
+      if (!kind.ok) return;
+      try {
+        kind.value.hintEnded?.(login);
+      } catch {
+        // A hint that cannot be passed on changes nothing: Logins' own health pass reads the file anyway.
       }
     },
     // The sign-in FILE a login hands its harness (`LoginKind.credential`), through the SAME kind resolver; a kind with none

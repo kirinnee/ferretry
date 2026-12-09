@@ -8,13 +8,13 @@ import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { createSpendExemption } from './create-spend-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
+import { acpSeamExemption } from './acp-seam-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-claude-code',
   '@ferretry/plugin-codex',
   '@ferretry/plugin-warden',
 ]);
-
 const CONTRACT_EXTERNALS = new Set(['zod']);
 const MANIFEST_EXTERNALS = new Set(['zod']);
 
@@ -278,7 +278,7 @@ export function refusal(edge: ImportEdge): string | undefined {
     return undefined;
   if (isMoveRelayFixtureImport(edge)) return undefined;
   if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
-  if (kiroLoginExemption(edge)) return undefined; // Kiro's launch SIT adds its login through the CLI verb
+  if (kiroLoginExemption(edge) || acpSeamExemption(edge)) return undefined; // Kiro's launch SIT login; the fy acp slim root's seam
   if (boardPerfExemption(edge)) return undefined; // Board's perf tests boot Asks' real daemon half, named in its own file
   // Another package.
   switch (to) {
