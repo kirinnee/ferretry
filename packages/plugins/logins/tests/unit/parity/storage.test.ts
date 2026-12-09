@@ -28,6 +28,7 @@ describe('the files Logins stores', () => {
       'models',
       'model-lists',
       'passive-assignments',
+      'health',
     ]);
   });
 });

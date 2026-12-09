@@ -1,11 +1,132 @@
 import type { DaemonContext } from '@ferretry/kernel/manifest';
+import { milliseconds } from '@ferretry/std';
+import { LoginChanged, type LoginId } from '../../../contract/index.ts';
 import type manifest from '../../../manifest.ts';
+import type { CredentialEntry, FleetCredentialCatalog } from '../credentials/credentials-service.ts';
+import type { CredentialStatusService } from '../credentials/credential-status.ts';
+import {
+  type HealthLogin,
+  type HealthReading,
+  HEALTH_INTERVAL_MS,
+  LoginHealth,
+  type LoginHealthPorts,
+} from './health.ts';
+import { RefreshLeases } from './refresh-leases.ts';
 
 /** What Logins' `build` hands a module: its needs, uses, kernel ports and hooks. */
 export type LoginsDaemonContext = DaemonContext<typeof manifest>;
 
+/** The kernel jobs. */
+const LOGIN_HEALTH_JOB = 'logins.health';
+const LOGIN_HEALTH_FIRST_JOB = 'logins.health-first';
+
+/** The services `build` made, which the health job reads through: nothing here is a new authority. */
+export interface HealthDeps {
+  readonly catalog: Pick<FleetCredentialCatalog, 'entries' | 'entry'>;
+  readonly status: Pick<CredentialStatusService, 'healthRead'>;
+  /** Renews one login with its harness's own command, to its end (`checkForLaunch`): shares the per-credential lock. */
+  readonly renew: (id: string) => Promise<unknown>;
+  /** Drops the kept logins list, so the next read shows the counter and ended level just stored. */
+  readonly forgetLists: () => void;
+  /** Where the counter and ended level are kept (an adapter over the kernel's state port, built by `build`). */
+  readonly store: LoginHealthPorts['store'];
+  /** Random in [0, 1): the one-time jitter of the cadence. */
+  readonly random?: () => number;
+}
+
+/** What the job leaves for the rest of Logins to hold on to. */
+export interface RegisteredHealth {
+  readonly health: LoginHealth;
+  readonly leases: RefreshLeases;
+}
+
+const ownedStore = (entry: CredentialEntry): boolean =>
+  entry.resolution.store === 'ferretry' && !('unavailable' in entry.resolution);
+
 /**
- * The login health job's registration seam (P1 fills this file; `daemon/index.ts` calls it once). Today it registers
- * nothing: no job runs, no login is read, nothing changes.
+ * Registers the login health job (`logins.health`: every 15 minutes plus a one-time jitter of up to a minute, on the
+ * housekeeping lane, 45 s per pass) and a first pass shortly after start, and builds the service Logins' rows, its kinds'
+ * hint door and its Codex launch hook share.
  */
-export function registerHealth(_context: LoginsDaemonContext): void {}
+export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): RegisteredHealth {
+  const { kernel, uses } = context;
+  const { clock, events, jobs, log } = kernel;
+  const leases = new RefreshLeases(clock);
+  const ferrets = () => uses.ferrets.current();
+
+  const entryOf = async (id: string): Promise<CredentialEntry | undefined> => {
+    try {
+      return await deps.catalog.entry(id);
+    } catch {
+      return undefined;
+    }
+  };
+
+  const health = new LoginHealth(
+    {
+      logins: async (): Promise<readonly HealthLogin[]> =>
+        (await deps.catalog.entries()).entries
+          .filter(ownedStore)
+          .map(entry => ({ id: entry.id, harness: entry.resolution.harness })),
+      read: async (id): Promise<HealthReading | undefined> => {
+        const entry = await entryOf(id);
+        if (entry === undefined) return undefined;
+        const { view, local } = await deps.status.healthRead({ id, resolution: entry.resolution });
+        const { status } = view;
+        const lastRefreshAt = local?.codex?.state === 'tokens' ? local.codex.lastRefreshAt : undefined;
+        const observation =
+          status.ended !== undefined
+            ? ({ kind: 'ended', reason: status.ended } as const)
+            : // A file that could not be read, or a login nobody signed in, condemns and restores nothing.
+              status.word === 'needs_sign_in' || status.reason === 'credential_unreadable'
+              ? ({ kind: 'unknown' } as const)
+              : ({ kind: 'alive' } as const);
+        return { observation, ...(lastRefreshAt === undefined ? {} : { lastRefreshAt }) };
+      },
+      liveFerrets: async id => {
+        const api = ferrets();
+        if (api === undefined) return undefined;
+        return (await api.list()).filter(ferret => ferret.login === id && ferret.state !== 'stopped').length;
+      },
+      refresh: async id => {
+        await deps.renew(id);
+      },
+      marks: {
+        ended: async (loginId, signIn, reason) => {
+          await ferrets()?.markLoginEnded?.(loginId, signIn, reason);
+        },
+        restored: async (loginId, signIn) => {
+          await ferrets()?.markLoginRestored?.(loginId, signIn);
+        },
+      },
+      store: deps.store,
+      changed: id => {
+        deps.forgetLists();
+        events.publish(LoginChanged, { loginId: id as LoginId, change: 'status' });
+      },
+      warn: (message, fields) => log.warn(message, fields),
+    },
+    { clock, leases },
+  );
+
+  const jitterMs = Math.floor((deps.random ?? Math.random)() * 60_000);
+  jobs.add({
+    id: LOGIN_HEALTH_JOB,
+    schedule: { every: milliseconds(HEALTH_INTERVAL_MS + jitterMs) },
+    lane: 'worker',
+    run: async signal => {
+      await health.pass(signal);
+    },
+  });
+  // A login that ended while the daemon was down is seen soon after start, not a whole interval later.
+  jobs.add({
+    id: LOGIN_HEALTH_FIRST_JOB,
+    schedule: { onceAfterStart: true, delay: milliseconds(20_000) },
+    lane: 'worker',
+    run: async signal => {
+      await health.pass(signal);
+    },
+  });
+  void health.load();
+  return { health, leases };
+}
