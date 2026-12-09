@@ -284,6 +284,9 @@ class WalkingSocket implements ScopedSocket {
   #rtts: number[] = [];
   /** The leg this session is dialling or bound to: the one dialled again when its link says it is full. */
   #leg: WalkLeg | undefined;
+  /** When the leg this session is bound to was dialled, and when the daemon accepted it (monotonic): its own handshake. */
+  #dialledAt: number | undefined;
+  #acceptedAt: number | undefined;
   /** Pongs still to arrive for pings that fell off the full queue: they are read, and never measured. */
   #pongsUnmatched = 0;
   #stopKeepalive: (() => void) | undefined;
@@ -441,6 +444,7 @@ class WalkingSocket implements ScopedSocket {
       }
       this.#socket = socket;
       this.#leg = leg;
+      this.#dialledAt = this.#mono();
       let opened = false;
       let stage: 'dialling' | 'carrying' | 'over' = 'dialling';
       /** The walk moves past this leg: nothing it carried reached the session. */
@@ -551,6 +555,7 @@ class WalkingSocket implements ScopedSocket {
     this.#cancelAcceptance?.();
     this.#cancelAcceptance = undefined;
     this.#phase = 'accepted';
+    this.#acceptedAt = this.#mono();
     this.#servingSince = this.deps.now();
     // The walk of an ended pairing publishes nothing, nor does a session being closed under it. A walk whose entry a
     // republish replaced is only stale (it dials nothing more): the session it carried is still counted.
@@ -649,13 +654,17 @@ class WalkingSocket implements ScopedSocket {
 
   /**
    * How long the next ping may go unanswered: from the median of the round trips this session has measured, or — before
-   * it has measured one — from the last one known to this machine. Nothing known is the unmeasured floor, and the cap
+   * it has measured one — from the larger of the last one known to this machine and this socket's own handshake. The
+   * machine's may have been measured over another link (a clean LAN, then a 2 s mobile one), and the handshake took
+   * several round trips of THIS link, so it is never less than one. Nothing known is the unmeasured floor, and the cap
    * holds for any sample, so a dead socket is always found within it.
    */
   #keepaliveDeadline(): number {
     if (this.#rtts.length > 0) return keepaliveDeadlineMs(this.#rtts);
     const known = this.walk.observer.knownRtt?.();
-    return keepaliveDeadlineMs(known === undefined ? [] : [known]);
+    const handshake = this.#dialledAt === undefined ? undefined : (this.#acceptedAt ?? this.#mono()) - this.#dialledAt;
+    const seeds = [known, handshake].filter((ms): ms is number => ms !== undefined);
+    return keepaliveDeadlineMs(seeds.length === 0 ? [] : [Math.max(...seeds)]);
   }
 
   #ping(withinMs: number): void {
