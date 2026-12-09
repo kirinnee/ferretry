@@ -215,7 +215,12 @@ async function readCapped(
   const cap = limit ?? DEFAULT_READ_BYTES;
   const bytes = await file.read(cap + 1);
   if (bytes.byteLength <= cap) return { bytes, truncated: false };
-  if (limits?.allowTruncated !== true) return refuse('too_large');
+  if (limits?.allowTruncated !== true)
+    throw new RootError(
+      'too_large',
+      `the file is longer than this read's limit of ${String(cap)} bytes${limit === undefined ? ' (the default)' : ''}. ` +
+        'Raise the limit (the limitBytes argument), or pass { allowTruncated: true } to accept the first bytes only.',
+    );
   return { bytes: bytes.subarray(0, cap), truncated: true };
 }
 
@@ -223,7 +228,17 @@ async function readCapped(
 async function withinDeadline<T>(limits: RootReadLimits | undefined, run: () => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new RootError('timed_out')), limits?.timeout ?? DEFAULT_READ_DEADLINE_MS);
+    const ms = limits?.timeout ?? DEFAULT_READ_DEADLINE_MS;
+    timer = setTimeout(
+      () =>
+        reject(
+          new RootError(
+            'timed_out',
+            `the read did not finish within ${String(ms)} ms. Raise it with { timeout } in the read's limits.`,
+          ),
+        ),
+      ms,
+    );
   });
   try {
     return await Promise.race([run(), late]);
@@ -266,8 +281,12 @@ export type RootRefusal =
   | 'timed_out';
 
 export class RootError extends Error {
-  constructor(readonly refusal: RootRefusal) {
-    super(`root refused: ${refusal}`);
+  constructor(
+    readonly refusal: RootRefusal,
+    /** What to do about it; never a path (a root's error carries none). */
+    detail?: string,
+  ) {
+    super(detail === undefined ? `root refused: ${refusal}` : `root refused: ${refusal}: ${detail}`);
     this.name = 'RootError';
   }
 }

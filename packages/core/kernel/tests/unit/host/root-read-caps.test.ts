@@ -71,6 +71,16 @@ describe('root reads are capped (CORE-1)', () => {
     expect(whole?.truncated).toBeUndefined();
   });
 
+  test('the sentence says the limit and how to raise it, and names no path', async () => {
+    const { root, names } = await rootWith({ f: 100 });
+    const cut = await failureOf(() => root.readBytes(names.f!, 10));
+    expect((cut as Error).message).toContain('limit of 10 bytes');
+    expect((cut as Error).message).toContain('allowTruncated');
+    expect((cut as Error).message).not.toContain('/');
+    const slow = await failureOf(() => root.readBytes(names.f!, undefined, { timeout: 0 as never }));
+    expect((slow as Error).message).toContain('timeout');
+  });
+
   test('a window and a tail are exact reads, never a cut', async () => {
     const { root, names } = await rootWith({ f: 100 });
     expect((await root.readBytes(names.f!, { offset: 0, length: 10 })).byteLength).toBe(10);

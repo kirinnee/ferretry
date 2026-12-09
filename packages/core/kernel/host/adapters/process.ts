@@ -286,7 +286,6 @@ export function bunSpawn(
     program: string,
     args: readonly string[],
     options?: SpawnOptions,
-    timeout: Duration | undefined = options?.timeout,
   ): { readonly handle: ChildHandle; readonly signalCode: () => string | null } => {
     const cwd = options?.cwd;
     // A pin is installed for exactly the one spawn statement, no await inside the bracket, and the child is given
@@ -304,7 +303,7 @@ export function bunSpawn(
           ? { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' }
           : { stdio: ['pipe', 'pipe', 'pipe', ...Array.from({ length: extra }, () => 'pipe' as const)] }),
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
-        ...(timeout === undefined ? {} : { timeout }),
+        ...(options?.timeout === undefined ? {} : { timeout: options.timeout }),
         ...(options?.ownGroup === true ? { detached: true } : {}),
       });
     } finally {
@@ -359,7 +358,8 @@ export function bunSpawn(
       // The timeout is ours (SIGKILL, then stop reading): a grandchild holding the pipe cannot hang the caller.
       const { timeout = defaults.timeout, signal, ...rest } = options ?? {};
       signal?.throwIfAborted();
-      const child = start(program, args, rest as SpawnBytesOptions);
+      // The child leads its own process group, so every kill below takes its grandchildren with it (CORE-1).
+      const child = start(program, args, { ...(rest as SpawnBytesOptions), ownGroup: true });
       let timedOut = false;
       const abandoned = Promise.withResolvers<typeof ABANDONED>();
       const stop = () => {
@@ -403,19 +403,35 @@ export function bunSpawn(
     },
     run: async (program, args, options): Promise<SpawnResult> => {
       if (detachedAsked(options)) throw new Error('A detached child is started with start, never run.');
-      const timeout = options?.timeout ?? defaults.timeout;
       const maxBytes = checkedLimit(options?.maxBytes, defaults.maxBytes, 'maxBytes');
-      const { handle: child, signalCode } = spawnChild(program, args, options, timeout);
-      // The child is killed at the cap (no blocked pipe), and a grandchild holding a pipe past a kill or the deadline
-      // cannot keep the caller: the reads are abandoned a moment after the deadline.
+      const { signal: aborter, timeout: named, ...rest } = options ?? {};
+      const timeout = named ?? defaults.timeout;
+      aborter?.throwIfAborted();
+      // The child leads its own process group and the deadline, the cap and an abort are ours: each kill signals the
+      // whole group, so no grandchild is left running (CORE-1). Bun's own `timeout` / `signal` reach only the child.
+      const { handle: child, signalCode } = spawnChild(program, args, { ...rest, ownGroup: true });
       const abandoned = Promise.withResolvers<typeof ABANDONED>();
       let capped = false;
+      let ended = false;
+      let hardKill: ReturnType<typeof setTimeout> | undefined;
+      /** SIGTERM the group now; whatever still holds a pipe a moment later is SIGKILLed and the reads are given up. */
+      const end = (): void => {
+        if (ended) return;
+        ended = true;
+        child.kill('SIGTERM');
+        hardKill = setTimeout(() => {
+          child.kill('SIGKILL');
+          abandoned.resolve(ABANDONED);
+        }, PIPE_GRACE_MS);
+      };
       const stop = (): void => {
         capped = true;
+        ended = true;
         child.kill('SIGKILL');
         abandoned.resolve(ABANDONED);
       };
-      const give = setTimeout(() => abandoned.resolve(ABANDONED), timeout + PIPE_GRACE_MS);
+      const deadline = setTimeout(end, timeout);
+      aborter?.addEventListener('abort', end, { once: true });
       try {
         const [stdout, stderr, exited] = await Promise.all([
           readCapped(child.stdout, maxBytes, abandoned.promise, stop),
@@ -424,7 +440,8 @@ export function bunSpawn(
         ]);
         if (capped && (stdout.truncated || stderr.truncated) && options?.allowTruncated !== true)
           throw new Error(
-            `${programName(program)} wrote output over ${String(maxBytes)} bytes, so it was stopped and its output is not used.`,
+            `${programName(program)} wrote more than ${String(maxBytes)} bytes of output, so it was stopped and its output is not used. ` +
+              'Raise the limit with maxBytes in the run options, or pass allowTruncated: true to accept a cut answer.',
           );
         const decoder = new TextDecoder();
         const out = decoder.decode(stdout.bytes);
@@ -437,7 +454,11 @@ export function bunSpawn(
           ? { exitCode: exited as number, signal: null, stdout: out, stderr: err, ...cut }
           : { exitCode: null, signal, stdout: out, stderr: err, ...cut };
       } finally {
-        clearTimeout(give);
+        clearTimeout(deadline);
+        clearTimeout(hardKill);
+        aborter?.removeEventListener('abort', end);
+        // A deadline, cap or abort leaves nothing of the group behind, even a grandchild that holds no pipe.
+        if (ended) child.kill('SIGKILL');
       }
     },
   };

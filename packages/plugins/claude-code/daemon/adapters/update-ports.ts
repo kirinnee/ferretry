@@ -63,6 +63,7 @@ export function spawnRun(spawn: SpawnPort, env: Readonly<Record<string, string>>
     try {
       const result = await spawn.run(request.program, request.args, {
         timeout: milliseconds(request.timeoutMs),
+        maxBytes: 16 * 1024 * 1024,
         env: { NONINTERACTIVE: '1', ...env },
       });
       const tail = tailOf(result.stdout, result.stderr);
