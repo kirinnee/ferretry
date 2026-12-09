@@ -16,6 +16,11 @@ describe('conversation manifest', () => {
     }
     expect(new Set(routes.map(route => route.key)).size).toBe(routes.length);
   });
+  test('only the transcript tail is held on the device: no other Conversation read is keep:true (perf PR 5)', () => {
+    expect(routes.filter(route => route.keep === true).map(route => route.key)).toEqual([
+      'GET /v1/ferrets/:ferretId/log-page',
+    ]);
+  });
   test('no route keeps the old session or import spelling', () => {
     for (const route of [...routes, ...manifest.actions.sockets])
       expect(route.path).not.toMatch(/\/v1\/sessions\/|\/v1\/imports\//);

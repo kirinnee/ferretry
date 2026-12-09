@@ -2,20 +2,31 @@ import { err, type Instant, ok, type Result } from '@ferretry/std';
 import {
   type Clock,
   type JsonlRecords,
+  MAX_STATE_RANGE_BYTES,
   MAX_STATE_TAIL_BYTES,
   type SqliteHandle,
   type StateDamage,
   type StateFileDef,
+  type StateAppended,
+  type StateLine,
   type StatePort,
+  type StateRange,
   type StateRead,
   type StateVersion,
 } from '../../contract/index.ts';
 import { StoreDamagedError, UndeclaredStateFileError } from './errors.ts';
-import { encodeDocument, stateLabel } from './format.ts';
+import { damageOf, describeFault, encodeDocument, openDocument, shapeOf, stateLabel } from './format.ts';
 import type { HostFileInfo, HostFs } from './host-fs.ts';
 import { isInternalRootFolder } from '../../contract/internal-roots.ts';
-import { assertRecordSize } from './jsonl-scan.ts';
-import { readBytesFile, readJsonDocument, readJsonlLines, readJsonlRecords } from './readers.ts';
+import { assertRecordSize, scanJsonlWindow } from './jsonl-scan.ts';
+import {
+  readBytesFile,
+  readJsonDocument,
+  readJsonlLines,
+  readJsonlRecords,
+  type JsonReadMeter,
+  type SlowJsonRead,
+} from './readers.ts';
 import { KeyedSerialExecutor } from './serial-executor.ts';
 import { streamJsonlLines } from './stream-lines.ts';
 import { nodeSqliteFiles, openSqlite, type SqliteFiles } from './sqlite-store.ts';
@@ -34,6 +45,12 @@ function settled(info: HostFileInfo): boolean {
   const changed = info.changedAtNs;
   if (changed === undefined || info.device === undefined) return false;
   return changed % 1_000_000n !== 0n && BigInt(Date.now()) * 1_000_000n - changed > RACY_NS;
+}
+
+/** The version stamp a read answers for the file as it stood: from one `lstat`/`fstat`, never a read. */
+function versionOf(info: HostFileInfo): StateVersion {
+  const stamp = info.changedAtNs === undefined ? '' : `:${String(info.device)}:${String(info.changedAtNs)}`;
+  return { size: info.size, etag: `${info.inode}:${info.size}:${info.modifiedAtMs}${stamp}`, settled: settled(info) };
 }
 
 export interface StateDamageEvent {
@@ -59,6 +76,10 @@ export interface StatePortOptions {
   readonly sqliteFiles?: SqliteFiles;
   /** Told each time a file is found damaged (logging, audit). */
   readonly report?: (event: StateDamageEvent) => void;
+  /** Told each time reading and parsing one JSON document took over 20 ms, with the store's id (CORE-1b). */
+  readonly onSlowJsonRead?: (event: SlowJsonRead) => void;
+  /** The monotonic clock, in milliseconds, that times a JSON read; `performance.now` when absent. */
+  readonly monotonicMs?: () => number;
   /**
    * The fence's pin on the home's private places. Absent: nothing is private here (the kernel's own state, a unit test).
    * Present: a create of a private place is pinned by identity before the create is reported done (§7.7).
@@ -127,6 +148,10 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   const root = pluginStateRoot(home, pluginId);
   const sqliteFiles = options.sqliteFiles ?? nodeSqliteFiles;
   const serial = new KeyedSerialExecutor();
+  const meter: JsonReadMeter | undefined =
+    options.onSlowJsonRead === undefined
+      ? undefined
+      : { now: options.monotonicMs ?? (() => performance.now()), slow: options.onSlowJsonRead };
   const declared = new Map<string, StateFileDef>();
   const paths = new Map<string, string>();
   for (const def of options.files) {
@@ -212,7 +237,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       def.store === 'jsonl'
         ? await readJsonlRecords(fs, def, at.path, at.label)
         : def.store === 'json'
-          ? await readJsonDocument(fs, def, at.path, at.label)
+          ? await readJsonDocument(fs, def, at.path, at.label, meter)
           : ok(undefined);
     if (!again.ok) throw new StoreDamagedError(again.error);
     healthy(at.label);
@@ -230,7 +255,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     def.store === 'secret' ? PRIVATE_FILE_MODE : (def.mode ?? PRIVATE_FILE_MODE);
 
   const readRaw = async <Shape>(def: StateFileDef<string, Shape>, at: Located): Promise<StateRead<Shape>> => {
-    if (def.store === 'json') return await readJsonDocument(fs, def, at.path, at.label);
+    if (def.store === 'json') return await readJsonDocument(fs, def, at.path, at.label, meter);
     if (def.store === 'secret' || def.store === 'opaque')
       return (await readBytesFile(fs, def, at.path, at.label)) as StateRead<Shape>;
     throw new TypeError(`state ${def.name}: a ${def.store} file is not read with read()`);
@@ -345,7 +370,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       const at = locate(def, name);
       if (def.store !== 'json') throw new TypeError(`state ${def.name}: only a json file is updated in place`);
       return await serial.run(at.path, async () => {
-        const current = await readJsonDocument(fs, def, at.path, at.label);
+        const current = await readJsonDocument(fs, def, at.path, at.label, meter);
         // Damaged is not empty: a read-modify-write never starts from a file it could not read.
         if (!current.ok) {
           note(def, current.error);
@@ -361,18 +386,19 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       });
     },
 
-    async append<Shape>(def: StateFileDef<string, Shape>, entry: Shape, name?: string): Promise<void> {
+    async append<Shape>(def: StateFileDef<string, Shape>, entry: Shape, name?: string): Promise<StateAppended> {
       const at = locate(def, name);
       if (def.store !== 'jsonl') throw new TypeError(`state ${def.name}: only a jsonl file is appended to`);
       const line = encodeDocument(def, entry, false);
       assertRecordSize(line);
-      await serial.run(at.path, async () => {
+      return await serial.run(at.path, async () => {
         await guardWrite(def, at);
         // An append keeps its file's inode: only the one that makes the file is a new place to pin.
         const made =
           options.pin?.holds(`${pluginId}/${at.relative}`) === true && (await fs.info(at.path)) === undefined;
-        await fs.appendLine(at.path, line, fileMode(def));
+        const placed = await fs.appendLine(at.path, line, fileMode(def));
         if (made) await pinned(at);
+        return placed;
       });
     },
 
@@ -405,13 +431,46 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     async version(def: StateFileDef, name?: string): Promise<StateVersion | undefined> {
       const at = locate(def, name);
       const info = await fs.info(at.path);
-      if (info === undefined) return undefined;
-      const stamp = info.changedAtNs === undefined ? '' : `:${String(info.device)}:${String(info.changedAtNs)}`;
-      return {
-        size: info.size,
-        etag: `${info.inode}:${info.size}:${info.modifiedAtMs}${stamp}`,
-        settled: settled(info),
-      };
+      return info === undefined ? undefined : versionOf(info);
+    },
+
+    async range<Shape>(
+      def: StateFileDef<string, Shape>,
+      options: { readonly offset: number; readonly length: number; readonly name?: string },
+    ): Promise<StateRange<Shape> | undefined> {
+      const { offset, length } = options;
+      if (!Number.isSafeInteger(offset) || offset < 0)
+        throw new TypeError(`state ${def.name}: a range starts at a non-negative byte`);
+      if (!Number.isInteger(length) || length < 1 || length > MAX_STATE_RANGE_BYTES)
+        throw new TypeError(`state ${def.name}: range reads 1 to ${MAX_STATE_RANGE_BYTES} bytes`);
+      const at = locate(def, options.name);
+      if (def.store !== 'jsonl') throw new TypeError(`state ${def.name}: only a jsonl file is read by range`);
+      let read: Awaited<ReturnType<HostFs['readRange']>>;
+      try {
+        read = await fs.readRange(at.path, offset, length);
+      } catch (error) {
+        const damage = damageOf(at.label, 'io', describeFault(error));
+        note(def, damage);
+        throw new StoreDamagedError(damage);
+      }
+      if (read === undefined) {
+        if (def.required !== true) return undefined;
+        const damage = damageOf(at.label, 'missing');
+        note(def, damage);
+        throw new StoreDamagedError(damage);
+      }
+      const atEnd = offset + read.bytes.byteLength >= read.info.size;
+      const window = scanJsonlWindow(read.bytes, offset, atEnd);
+      let unreadable = window.problems;
+      const lines: StateLine<Shape>[] = [];
+      for (const record of window.records) {
+        const place = `${at.label} byte ${record.byteOffset}`;
+        const opened = openDocument(def, place, record.value);
+        const shape = opened.ok ? shapeOf(def, place, opened.value) : opened;
+        if (shape.ok) lines.push({ value: shape.value, offset: record.byteOffset, length: record.byteLength });
+        else unreadable += 1;
+      }
+      return { lines, unreadable, next: window.next, end: atEnd, version: versionOf(read.info) };
     },
 
     async records<Shape>(def: StateFileDef<string, Shape>, name?: string): Promise<JsonlRecords<Shape>> {

@@ -35,7 +35,8 @@ function rig(wheel: Uint8Array, options: { held?: Uint8Array; writeFails?: boole
   const counted: number[] = [];
   const files: EngineFilesPort = {
     size: async () => options.held?.byteLength,
-    read: async () => options.held,
+    verify: async () => [],
+    put: async () => undefined,
     write: async (_file, bytes) => {
       if (options.writeFails === true) throw new Error('disk full');
       written.push(bytes);

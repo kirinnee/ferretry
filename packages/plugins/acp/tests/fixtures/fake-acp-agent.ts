@@ -4,8 +4,16 @@
  * `script.log`; the `session/new` / `resume` / `load` params are written to `script.received` so a test can prove what the
  * runner SENT (and that it wrote nowhere else).
  *
- * Script: { log, received, session?, newError?, newErrorCode?, holdInitialize?, replay?: update[], stderr?: string, prompts: Step[][] }
- * Step:   { update } | { permission } | { wait: ms } | { hang } | { crash: code } | { garbage } | { closeStdout } | { orphan } | { fail: code } | { end: stopReason }
+ * The Ferretry extensions (`_meta["ferretry.dev"]`): a step's `seq` numbers its update and `meta` adds members (`app`, `compaction`); a
+ * `session/resume` or `load` re-sends the script's `journal` entries numbered above the `lastSeq` it was given (all of them with
+ * `resendAll`, an agent that ignores it); `_ferretry/echo` answers its params, `_ferretry/fail` answers an error, `_ferretry/hang`
+ * never answers; `cgroup` is a file the agent writes its own `/proc/self/cgroup` to when it initializes.
+ *
+ * `resumePermission` is a permission request the agent asks DURING a `session/resume` / `load` and waits on before it answers the handshake
+ * (the way dsh / OpenCode can); what it was answered is logged as `resumePermissionAnswer`.
+ *
+ * Script: { log, received, session?, newError?, newErrorCode?, holdInitialize?, replay?: update[], journal?: { seq, update }[], resendAll?: boolean, cgroup?: string, stderr?: string, prompts: Step[][] }
+ * Step:   { update, seq?, meta? } | { permission } | { wait: ms } | { hang } | { crash: code } | { garbage } | { closeStdout } | { orphan } | { fail: code } | { end: stopReason }
  */
 import { appendFileSync, closeSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,6 +26,10 @@ interface Script {
   newErrorCode?: number;
   holdInitialize?: boolean;
   replay?: unknown[];
+  journal?: { seq: number; update: unknown }[];
+  resendAll?: boolean;
+  resumePermission?: Record<string, unknown>;
+  cgroup?: string;
   stderr?: string;
   orphanPid?: string;
   prompts: Record<string, unknown>[][];
@@ -31,6 +43,15 @@ const waiting = new Map<string | number, (result: unknown) => void>();
 
 /** Writes straight to fd 1 (no stream wrapper), so the `closeStdout` step really closes the pipe. */
 const out = (text: string): void => void writeSync(1, text);
+const NS = 'ferretry.dev';
+/** An update with its `_meta["ferretry.dev"]`: absent when there is nothing to say, so a plain agent's frames are as they were. */
+const numbered = (update: unknown, seq?: unknown, meta?: unknown): unknown =>
+  seq === undefined && meta === undefined
+    ? update
+    : {
+        ...(update as object),
+        _meta: { [NS]: { ...(seq === undefined ? {} : { seq }), ...(meta as object | undefined) } },
+      };
 const send = (message: Record<string, unknown>): void => {
   out(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
 };
@@ -43,7 +64,11 @@ async function runPrompt(id: string | number): Promise<void> {
     cancel = () => resolve('cancelled');
   });
   for (const step of steps) {
-    if ('update' in step) send({ method: 'session/update', params: { sessionId: SESSION, update: step.update } });
+    if ('update' in step)
+      send({
+        method: 'session/update',
+        params: { sessionId: SESSION, update: numbered(step.update, step.seq, step.meta) },
+      });
     else if ('permission' in step) {
       const requestId = nextId++;
       const answered = new Promise<unknown>(resolve => waiting.set(requestId, resolve));
@@ -81,10 +106,11 @@ function handle(message: {
   method?: string;
   params?: Record<string, unknown>;
   result?: unknown;
+  error?: unknown;
 }): void {
   const { id, method, params } = message;
   if (method === undefined) {
-    if (id !== undefined) waiting.get(id)?.(message.result);
+    if (id !== undefined) waiting.get(id)?.(message.error === undefined ? message.result : { error: message.error });
     return;
   }
   log({ method });
@@ -92,6 +118,7 @@ function handle(message: {
     case 'initialize':
       // Never answered: a start stays in its handshake for as long as the test wants it to.
       if (script.holdInitialize === true) break;
+      if (script.cgroup !== undefined) writeFileSync(script.cgroup, readFileSync('/proc/self/cgroup', 'utf8'));
       send({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
       break;
     case 'session/new':
@@ -109,7 +136,31 @@ function handle(message: {
       if (method === 'session/load')
         for (const update of script.replay ?? [])
           send({ method: 'session/update', params: { sessionId: SESSION, update } });
-      send({ id, result: {} });
+      {
+        const last = ((params?._meta as Record<string, { lastSeq?: number }> | undefined)?.[NS]?.lastSeq ??
+          0) as number;
+        for (const entry of script.journal ?? [])
+          if (script.resendAll === true || entry.seq > last)
+            send({
+              method: 'session/update',
+              params: { sessionId: SESSION, update: numbered(entry.update, entry.seq) },
+            });
+      }
+      if (script.resumePermission === undefined) send({ id, result: {} });
+      else {
+        const requestId = nextId++;
+        const answered = new Promise<unknown>(resolve => waiting.set(requestId, resolve));
+        send({
+          id: requestId,
+          method: 'session/request_permission',
+          params: { sessionId: SESSION, ...script.resumePermission },
+        });
+        // The handshake is answered only once the person's answer (or a refusal) comes back: a held request stalls it.
+        void answered.then(result => {
+          log({ resumePermissionAnswer: result });
+          send({ id, result: {} });
+        });
+      }
       break;
     case 'session/set_config_option':
       send({ id, result: {} });
@@ -123,6 +174,17 @@ function handle(message: {
     case 'session/close':
       send({ id, result: {} });
       process.exit(0);
+      break;
+    case '_ferretry/echo':
+      send({ id, result: { echo: params } });
+      break;
+    case '_ferretry/fail':
+      send({ id, error: { code: -32000, message: `secret detail ${JSON.stringify(params)}` } });
+      break;
+    case '_ferretry/big':
+      send({ id, result: { blob: 'x'.repeat(5 * 1024 * 1024) } });
+      break;
+    case '_ferretry/hang':
       break;
     default:
       send({ id, error: { code: -32601, message: 'method not found' } });

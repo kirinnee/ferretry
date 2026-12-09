@@ -203,6 +203,7 @@ export function runnerLookCases(): void {
         awaiting_user: ['-', '-', '-', 'stopped'],
         interrupted: ['-', '-', '-', 'stopped'],
         rate_limited: ['-', '-', '-', 'stopped'],
+        login_ended: ['starting', '-', '-', 'stopped'],
         waiting: ['-', '-', '-', 'stopped'],
         // Revivable (`reviveRuling`): a revive brings each back, and the ferret is watched again.
         // Revived only by the start edge (proof of a new run); a plain turn edge never revives them (BG-039).

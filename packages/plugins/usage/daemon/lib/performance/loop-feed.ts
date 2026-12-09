@@ -5,7 +5,7 @@ import type { PerformanceProbe, PerformanceRecorder } from './recorder.ts';
 export const STALL_RECORDED_MS = 100;
 
 /**
- * THE EVENT-LOOP METER, HANDED TO THE PROFILE. The kernel ticks every quarter second and tells each observer how late the tick
+ * THE EVENT-LOOP METER, HANDED TO THE PROFILE. The kernel ticks every 10 ms and tells each observer how late the tick
  * fired; this feeds that into the probe, so a profile window reports ticks, lag percentiles and the stalls with the work that
  * was in flight (the boot step or the jobs still running).
  *

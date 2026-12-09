@@ -1,6 +1,6 @@
 /**
  * THE END-TO-END PROOF of on-device dictation — manual, and NEVER in CI: it downloads the real ~683 MB
- * model from Hugging Face (docs/voice.md).
+ * model from Hugging Face (docs/voice/dictation.md).
  *
  *   cd packages/pwa && bunx vite build && bun harness/parakeet-smoke.ts
  *

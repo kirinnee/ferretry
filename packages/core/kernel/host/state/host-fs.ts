@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { type BigIntStats, constants } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { chmod, lstat, mkdir, open, readdir, rename, rm, rmdir } from 'node:fs/promises';
 import { AtomicFileWriter } from './atomic-file.ts';
@@ -46,6 +46,15 @@ export interface HostFs {
    */
   readTail(path: string, maxBytes: number): Promise<{ readonly bytes: Uint8Array; readonly from: number } | undefined>;
   /**
+   * The bytes of `[offset, offset + length)` of a regular file (fewer when it ends sooner) with the file's identity as
+   * that same open file stood: `undefined` when it does not exist. A link is refused, never followed.
+   */
+  readRange(
+    path: string,
+    offset: number,
+    length: number,
+  ): Promise<{ readonly bytes: Uint8Array; readonly info: HostFileInfo } | undefined>;
+  /**
    * Hands a regular file to `onChunk` in pieces of at most `chunkBytes`, in order, holding only one piece: `false`
    * when the file does not exist. A piece is reused after `onChunk` returns, so it must be copied to be kept. A
    * link is refused, never followed; a fault, or a throw from `onChunk`, ends the read and rejects.
@@ -68,8 +77,11 @@ export interface HostFs {
   list(directory: string): Promise<readonly HostDirEntry[]>;
   /** Temp file, flush, rename over the target, flush the directory (creates the directory `0700`). */
   writeAtomic(path: string, data: string | Uint8Array, mode: number): Promise<void>;
-  /** Appends one record on a line of its own: a complete last record is closed with a newline, a torn one (cut short by a crash) is cut off first. */
-  appendLine(path: string, line: string, mode: number): Promise<void>;
+  /**
+   * Appends one record on a line of its own: a complete last record is closed with a newline, a torn one (cut short by a
+   * crash) is cut off first. Answers where the line began and how many bytes it holds (its newline excluded).
+   */
+  appendLine(path: string, line: string, mode: number): Promise<{ readonly offset: number; readonly length: number }>;
   ensureDirectory(path: string, mode: number): Promise<void>;
   createPrivateDirectory(path: string): Promise<void>;
   removeEmptyDirectory(path: string): Promise<void>;
@@ -103,6 +115,19 @@ export function isCompleteRecord(bytes: Uint8Array): boolean {
 
 const isMissing = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && (error as { code?: string }).code === 'ENOENT';
+
+function infoOf(stats: BigIntStats): HostFileInfo {
+  return {
+    size: Number(stats.size),
+    modifiedAtMs: Number(stats.mtimeNs) / 1_000_000,
+    inode: Number(stats.ino),
+    regularFile: stats.isFile(),
+    directory: stats.isDirectory(),
+    symlink: stats.isSymbolicLink(),
+    device: stats.dev,
+    changedAtNs: stats.ctimeNs,
+  };
+}
 
 export interface NodeHostFsOptions {
   /** Fault tests wrap the file operations; production uses the node ones. */
@@ -141,6 +166,30 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
           read += bytesRead;
         }
         return { bytes: bytes.subarray(0, read), from };
+      } finally {
+        await handle.close();
+      }
+    },
+    async readRange(path, offset, length) {
+      let handle: FileHandle;
+      try {
+        handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      } catch (error) {
+        if (isMissing(error)) return undefined;
+        throw error;
+      }
+      try {
+        const stats = await handle.stat({ bigint: true });
+        if (!stats.isFile()) throw new Error('not a regular file');
+        const size = Number(stats.size);
+        const bytes = new Uint8Array(Math.max(0, Math.min(length, size - offset)));
+        let read = 0;
+        while (read < bytes.byteLength) {
+          const { bytesRead } = await handle.read(bytes, read, bytes.byteLength - read, offset + read);
+          if (bytesRead === 0) break;
+          read += bytesRead;
+        }
+        return { bytes: bytes.subarray(0, read), info: infoOf(stats) };
       } finally {
         await handle.close();
       }
@@ -188,17 +237,7 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
     },
     async info(path) {
       try {
-        const stats = await lstat(path, { bigint: true });
-        return {
-          size: Number(stats.size),
-          modifiedAtMs: Number(stats.mtimeNs) / 1_000_000,
-          inode: Number(stats.ino),
-          regularFile: stats.isFile(),
-          directory: stats.isDirectory(),
-          symlink: stats.isSymbolicLink(),
-          device: stats.dev,
-          changedAtNs: stats.ctimeNs,
-        };
+        return infoOf(await lstat(path, { bigint: true }));
       } catch (error) {
         if (isMissing(error)) return undefined;
         throw error;
@@ -232,21 +271,26 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
         // A file somebody loosened by hand is tightened back to what this log asks for (bits only ever removed).
         if ((found & 0o777 & ~mode) !== 0) await handle.chmod(found & mode & 0o777);
         let prefix = '';
+        let start = size;
         if (size > 0) {
           const last = new Uint8Array(1);
           await handle.read(last, 0, 1, size - 1);
           if (last[0] !== 0x0a) {
             // The last record has no newline. A complete one is kept and closed; a torn one (a crash cut it
             // short, nothing was ever acknowledged for it) is cut off, so it cannot turn into a bad line.
-            const start = await startOfLastLine(handle, size);
-            const tail = new Uint8Array(size - start);
-            await handle.read(tail, 0, tail.byteLength, start);
+            const lineStart = await startOfLastLine(handle, size);
+            const tail = new Uint8Array(size - lineStart);
+            await handle.read(tail, 0, tail.byteLength, lineStart);
             if (isCompleteRecord(tail)) prefix = '\n';
-            else await handle.truncate(start);
+            else {
+              await handle.truncate(lineStart);
+              start = lineStart;
+            }
           }
         }
         await handle.appendFile(`${prefix}${line}\n`, 'utf8');
         await handle.sync();
+        return { offset: start + prefix.length, length: Buffer.byteLength(line, 'utf8') };
       } finally {
         await handle.close();
       }

@@ -1,0 +1,193 @@
+import type { Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
+import {
+  DOWNLINK_JSON_MAX_BYTES,
+  PROOF_WINDOW_MS,
+  type ReplyAudio,
+  type ReplyState,
+  type StreamSnapshot,
+  UNIT_MS,
+  WORDS_MAX_CHARS,
+  encodeDownlinkUnit,
+  encodeReplyDownlinkUnit,
+  snapshotBytes,
+} from '../../../contract/index.ts';
+import type { KeptEntry, KeptOffer } from './kept.ts';
+
+/**
+ * The unit framing of a stream, moved out of the dispatcher unchanged (V-0): what rate an uplink may arrive at, which nonce a
+ * device echoed, how the transcript is cut to fit the 1,024-byte snapshot slot, and how one downlink unit is packed. Nothing
+ * here knows about turns, ferrets or the engine.
+ */
+
+/** Units allowed in any 5 s: the nominal 125, with a quarter of headroom (design §3.1). */
+const RATE_WINDOW_MS = 5_000;
+const RATE_LIMIT = Math.floor((RATE_WINDOW_MS / UNIT_MS) * 1.25);
+const ISSUED_KEPT = 32;
+/** A backed-up socket (the browser stopped reading) ends the stream rather than growing without bound. */
+export const MAX_BUFFERED = 64 * 1024;
+
+export const toPcm16 = (samples: Float32Array): Int16Array => {
+  const out = new Int16Array(samples.length);
+  for (let index = 0; index < samples.length; index += 1)
+    out[index] = Math.max(-32768, Math.min(32767, Math.round((samples[index] ?? 0) * 32767)));
+  return out;
+};
+
+/** How many uplink units arrived in the last 5 s: a stream that sends faster than real time is closed. */
+export class UplinkRate {
+  private readonly arrivals: number[] = [];
+
+  /** Records one arrival; `false` when the stream is past its allowance. */
+  admit(now: number): boolean {
+    this.arrivals.push(now);
+    while (this.arrivals.length > 0 && (this.arrivals[0] ?? now) <= now - RATE_WINDOW_MS) this.arrivals.shift();
+    return this.arrivals.length <= RATE_LIMIT;
+  }
+}
+
+/**
+ * The nonces this stream issued, and which of them the device has echoed back. A send waits for an echo of a nonce issued AFTER
+ * the pause (O1); {@link proof} is that wait.
+ */
+export class NonceLedger {
+  private readonly issued = new Map<string, number>();
+  private emitSeq = 0;
+  private echoSeq = -1;
+  private wake: (() => void) | undefined;
+
+  /** The sequence the NEXT unit gets: what a turn records when its pause is heard. */
+  get seq(): number {
+    return this.emitSeq;
+  }
+
+  issue(nonce: string): void {
+    this.issued.set(nonce, this.emitSeq);
+    this.emitSeq += 1;
+    if (this.issued.size > ISSUED_KEPT) this.issued.delete(this.issued.keys().next().value as string);
+  }
+
+  /** The device says it saw this nonce. An unknown or older one changes nothing. */
+  echo(nonce: string): void {
+    const seq = this.issued.get(nonce);
+    if (seq === undefined || seq <= this.echoSeq) return;
+    this.echoSeq = seq;
+    this.wake?.();
+  }
+
+  /** Waits for an echo of a nonce issued after `after`, for at most {@link PROOF_WINDOW_MS}. */
+  async proof(after: number, clock: Pick<Clock, 'after'>): Promise<boolean> {
+    if (this.echoSeq > after) return true;
+    return await new Promise<boolean>(resolve => {
+      const done = (value: boolean): void => {
+        cancel();
+        this.wake = undefined;
+        resolve(value);
+      };
+      const cancel = clock.after(milliseconds(PROOF_WINDOW_MS), () => done(this.echoSeq > after));
+      this.wake = () => {
+        if (this.echoSeq > after) done(true);
+      };
+    });
+  }
+
+  /** The stream is over: a send that is still waiting is answered now. */
+  release(): void {
+    this.wake?.();
+  }
+}
+
+/** The transcript of the turn being sent to the device, a fragment at a time. */
+export interface PendingWords {
+  readonly turn: number;
+  readonly rev: number;
+  readonly text: string;
+  /** How much of `text` has gone down already. */
+  offset: number;
+  readonly final: boolean;
+}
+
+export const newWords = (
+  words: PendingWords | undefined,
+  turn: number,
+  text: string,
+  final: boolean,
+): PendingWords | undefined => {
+  const rev = (words?.rev ?? -1) + 1;
+  if (words?.text === text && words.final === final) return words;
+  return { turn, rev, text: text.slice(0, WORDS_MAX_CHARS), offset: 0, final };
+};
+
+/** The next piece of the words that fits in this unit's snapshot slot, advancing the words' offset. */
+function withWords(base: StreamSnapshot, words: PendingWords | undefined): StreamSnapshot {
+  if (words === undefined || words.offset >= words.text.length) return base;
+  const fits = (length: number): StreamSnapshot => ({
+    ...base,
+    words: {
+      turn: words.turn,
+      rev: words.rev,
+      offset: words.offset,
+      total: words.text.length,
+      text: words.text.slice(words.offset, words.offset + length),
+      final: words.final,
+    },
+  });
+  let low = 0;
+  let high = words.text.length - words.offset;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (snapshotBytes(fits(middle)) <= DOWNLINK_JSON_MAX_BYTES) low = middle;
+    else high = middle - 1;
+  }
+  // Never cut a surrogate pair in half: the other half would not be valid text on its own.
+  const edge = words.text.charCodeAt(words.offset + low - 1);
+  if (low > 1 && edge >= 0xd800 && edge <= 0xdbff) low -= 1;
+  if (low === 0) return base;
+  const chunk = fits(low);
+  words.offset += low;
+  return chunk;
+}
+
+/** What one downlink unit is made of beyond the base snapshot. */
+export interface UnitParts {
+  readonly base: StreamSnapshot;
+  readonly words: PendingWords | undefined;
+  /** This device's kept words (V-5): the next piece rides in a unit that carries no words piece. */
+  readonly kept?: { readonly offer: KeptOffer; readonly entry: KeptEntry | undefined } | undefined;
+  /** `undefined`: the stream did not ask for the reply voice, so its unit has no audio slot. */
+  readonly reply:
+    | {
+        readonly state: ReplyState | undefined;
+        readonly sound: { readonly audio: ReplyAudio; readonly pcm: Int16Array } | undefined;
+      }
+    | undefined;
+}
+
+/** The next piece of the kept words that fits `snapshot`'s slot, when the unit carries no piece of the words. */
+function withKept(snapshot: StreamSnapshot, kept: UnitParts['kept']): StreamSnapshot {
+  if (kept === undefined || snapshot.words !== undefined) return snapshot;
+  const fragment = kept.offer.next(
+    kept.entry,
+    each => snapshotBytes({ ...snapshot, kept: each }) <= DOWNLINK_JSON_MAX_BYTES,
+  );
+  return fragment === undefined ? snapshot : { ...snapshot, kept: fragment };
+}
+
+/** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits. */
+export function packUnit(parts: UnitParts): Uint8Array {
+  if (parts.reply === undefined) return encodeDownlinkUnit(withKept(withWords(parts.base, parts.words), parts.kept));
+  const { state, sound } = parts.reply;
+  // A stream that asked for the voice always sends the larger unit, with its audio slot filled or zero.
+  const snapshot = withKept(
+    withWords(
+      {
+        ...parts.base,
+        ...(state === undefined ? {} : { reply: state }),
+        ...(sound === undefined ? {} : { audio: sound.audio }),
+      },
+      parts.words,
+    ),
+    parts.kept,
+  );
+  return encodeReplyDownlinkUnit(snapshot, sound?.pcm ?? new Int16Array(0));
+}

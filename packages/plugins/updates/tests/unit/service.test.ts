@@ -244,6 +244,18 @@ describe('starting an update', () => {
     should(launched).deepEqual([]);
   });
 
+  it("never offers, auto-installs or starts a lower version to a 5.0 pre-release: GitHub's latest is 4.x while one runs", async () => {
+    const w = world({ current: '5.0.0-rc.1', answers: [{ kind: 'ok', release: LATEST }] });
+    const { service, launched } = w;
+    await turnOn(w);
+    await service.tick();
+    should((await service.view()).available).be.false();
+    should((await refusal(service.start({ target: '4.29.0', when: 'now' }))).code).equal(
+      DAEMON_UPDATE_CODES.notAvailable,
+    );
+    should(launched).deepEqual([]);
+  });
+
   it('refuses a method that cannot update itself', async () => {
     const { service } = world({ facts: MODULE_FACTS });
     await service.tick();

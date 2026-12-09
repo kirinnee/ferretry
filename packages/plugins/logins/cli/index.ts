@@ -18,6 +18,7 @@ import {
   loginTest,
   type VerbBody,
 } from './lib/commands.ts';
+import { tokenVerbs } from './token.ts';
 import { type ILoginsOutput, type LoginsCommandDeps, LoginsCommandError } from './lib/ports.ts';
 
 /**
@@ -106,9 +107,12 @@ function handler(ctx: CliContext<typeof manifest>, body: VerbBody): VerbHandler 
  */
 export default implementCli(manifest, {
   build: ctx => ({
-    verbs: Object.fromEntries(Object.entries(VERB_BODIES).map(([verb, body]) => [verb, handler(ctx, body)])) as Record<
-      keyof typeof VERB_BODIES,
-      VerbHandler
-    >,
+    verbs: {
+      ...tokenVerbs(ctx),
+      ...(Object.fromEntries(Object.entries(VERB_BODIES).map(([verb, body]) => [verb, handler(ctx, body)])) as Record<
+        keyof typeof VERB_BODIES,
+        VerbHandler
+      >),
+    },
   }),
 });

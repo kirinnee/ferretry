@@ -11,9 +11,12 @@ import {
   LoginChanged,
   LoginListSchema,
 } from '@ferretry/plugin-logins/contract';
+import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { z } from 'zod';
 import { HarnessViewSchema } from '../../../contract/index.ts';
+import { BUILTIN_ROW } from '../agents/agents-model.ts';
+import { poolFilesOf } from './pool-files.ts';
 import { type FlowOf, SignInPage } from './sign-in-page.tsx';
 
 /** What each tool opens: its own sign-in slot (Logins fills it), and the subject that locks Logins' add-login panel to its keys. */
@@ -28,11 +31,25 @@ export function createSignInPanel(client: PluginClient) {
       .object({ harnesses: z.array(HarnessViewSchema).optional() })
       .parse(await client.call('GET /v1/onboarding', { quiet: true })).harnesses ?? [];
   const readLogins = async () => LoginListSchema.parse(await client.call('GET /v1/logins', { quiet: true }));
+  /** The absolute command this machine resolves for a tool (`GET /v1/runtimes/machine`: nothing is run to find it), or nothing when it cannot say. */
+  const commandOf = async (key: string): Promise<string | undefined> =>
+    MachineViewSchema.parse(await client.call('GET /v1/runtimes/machine', { quiet: true })).tools.find(
+      tool => tool.harness === key,
+    )?.command;
   const subscribe = (onChange: () => void) => client.subscribe(LoginChanged, onChange);
+  const pools = poolFilesOf(client);
   return function SignInPanel({ step }: PanelProps): ReactNode {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
       (row, way, onAct) => {
+        // The built-in agent takes keys only. Logins' keys-only chooser is locked to Claude Code and Codex and its unlocked chooser also
+        // offers a subscription sign-in, so until Logins can lock to this tool the page points at Settings instead of mounting either.
+        if (row.key === BUILTIN_ROW)
+          return (
+            <p className="m-0 text-cell text-muted" data-sign-in-builtin-keys="">
+              Add an API key or an endpoint in Settings › Logins, then come back: this row turns Ready by itself.
+            </p>
+          );
         const opens = OPENS[row.key];
         if (daemon === undefined || opens === undefined) return null;
         return way === 'sign-in' ? (
@@ -49,7 +66,7 @@ export function createSignInPanel(client: PluginClient) {
       },
       [daemon],
     );
-    const stable = useMemo(() => ({ readTools, readLogins, subscribe }), []);
+    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, pools }), []);
     return <SignInPage step={step} {...stable} flowOf={flowOf} />;
   };
 }

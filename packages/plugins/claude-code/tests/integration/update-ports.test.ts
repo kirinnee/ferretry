@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FetchPort } from '@ferretry/kernel/contract';
 import { bunSpawn } from '@ferretry/kernel/host';
-import { harnessFallbackDirectories } from '@ferretry/plugin-runtimes/contract';
+import { harnessFallbackDirectories } from '@ferretry/core-ferrets/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import {
   factsSource,
@@ -82,6 +82,20 @@ describe('hostFacts', () => {
 
     expect(await host.home()).toBe('/placeholder/home/me');
     expect(await host.home()).toBe('/placeholder/home/me');
+    expect(await host.platform()).toBe('linux');
+    expect(await host.platform()).toBe('linux');
+
+    expect((await readFile(calls, 'utf8')).trim().split('\n')).toHaveLength(2);
+  });
+
+  it('does not keep a failed platform read: the next ask runs uname again and keeps the answer (security review 3, LOW 1)', async () => {
+    const calls = join(folder, 'uname-calls.txt');
+    const flag = join(folder, 'uname-ok');
+    await standIn('uname', 'echo x >> "$CALLS"; [ -e "$FLAG" ] || exit 1; echo Linux');
+    const host = hostFacts(spawnWith({ CALLS: calls, FLAG: flag }));
+
+    expect(await host.platform()).toBe('');
+    await writeFile(flag, '');
     expect(await host.platform()).toBe('linux');
     expect(await host.platform()).toBe('linux');
 
@@ -217,6 +231,61 @@ describe('locationSource', () => {
       path: '/placeholder/bin/claude',
       rule: 'inherited environment',
       declaredBy: 'PATH',
+    });
+  });
+
+  describe('the pinned copy Ferretry installed', () => {
+    /** The pinned source: `pinnedClaude().located` has already checked the copy prints the pinned version (pinned-install.test.ts). */
+    const pinnedAt = async (): Promise<{ path: () => Promise<string | undefined> }> => {
+      const path = await standIn('pinned-claude', 'echo "2.1.337 (Claude Code)"');
+      return { path: async () => path };
+    };
+
+    it('is found after the search directories and BEFORE PATH, and names its own rule', async () => {
+      await standIn('which', 'echo /placeholder/bin/claude');
+      const pinned = await pinnedAt();
+
+      const found = await locationSource(spawnWith(), () => undefined, homeFacts('/x'), pinned).locate();
+
+      expect(found).toEqual({
+        outcome: 'located',
+        path: join(folder, 'pinned-claude'),
+        rule: 'pinned copy',
+        declaredBy: 'Ferretry install',
+      });
+    });
+
+    it('loses to a search directory the config names, and to an explicit binary', async () => {
+      const good = join(folder, 'good');
+      await mkdir(good);
+      await standIn('claude', 'exit 0', good);
+      const pinned = await pinnedAt();
+
+      const viaDirectory = await locationSource(
+        spawnWith(),
+        () => config({ searchPaths: [good] }),
+        homeFacts('/x'),
+        pinned,
+      ).locate();
+      const viaBinary = await locationSource(
+        spawnWith(),
+        () => config({ binary: `${good}/claude` }),
+        homeFacts('/x'),
+        pinned,
+      ).locate();
+
+      expect(viaDirectory).toMatchObject({ rule: 'search directory' });
+      expect(viaBinary).toMatchObject({ rule: 'explicit path' });
+    });
+
+    it('is not asked about when nothing was installed', async () => {
+      await standIn('which', 'exit 1');
+
+      const found = await locationSource(spawnWith(), () => undefined, homeFacts('/x'), {
+        path: async () => undefined,
+      }).locate();
+
+      expect(found).toMatchObject({ outcome: 'absent' });
     });
   });
 

@@ -199,6 +199,7 @@ const SWEEP: readonly Entry[] = [
   ['catalogs', 'link-keys.json', false],
   ['catalogs', 'member-passkeys.json', false],
   ['catalogs', 'member-unlocks.json', false],
+  ['chatgpt-signin', 'tokens.json', false],
   ['browsers', 'data', true],
   ['browsers', 'x11', true],
   ['terminals', 'tmux.sock', false],
@@ -250,7 +251,10 @@ describe('PF-real the real workspace', () => {
     const publics = manifests.flatMap(manifest =>
       (manifest.privacy?.public ?? []).map(entry => ({ plugin: manifest.id, ...entry })),
     );
-    expect(publics.map(entry => `${entry.plugin}/${entry.path}`)).toEqual(['mcp/oauth.json']);
+    expect(publics.map(entry => `${entry.plugin}/${entry.path}`)).toEqual([
+      'chatgpt-signin/accounts.json',
+      'mcp/oauth.json',
+    ]);
     for (const entry of publics) expect(entry.reason.length).toBeGreaterThan(20);
   });
 });
