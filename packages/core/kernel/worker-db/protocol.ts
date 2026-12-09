@@ -45,6 +45,8 @@ export type DbFailure =
   | { readonly kind: 'busy' }
   /** The same caller and request id arrived with another digest: answer 409. */
   | { readonly kind: 'conflict'; readonly caller: string; readonly requestId: string }
+  /** A caller already holds as many request ids as one caller may (`ONCE_CAPS`): this id is new, so nothing ran. */
+  | { readonly kind: 'caller-full'; readonly caller: string; readonly rows: number; readonly bytes: number }
   /** A guarded statement (`expectChanges`) changed another number of rows: the whole mutation rolled back. */
   | { readonly kind: 'stale'; readonly statement: number; readonly expected: number; readonly changes: number }
   /** The effect is no longer this holder's (its lease ran out and another claim took it, or it is gone). */
@@ -171,6 +173,18 @@ export type DbRequest =
       readonly maxAttempts: number;
     }
   | { readonly op: 'changes'; readonly since: number; readonly limit: number }
+  /**
+   * Ends or rewrites ONE request row without writing a new one: `result` replaces what a repeat answers (the kernel's
+   * receipts settle an `in-flight` row this way), `null` forgets the row (an id released after a refusal). `digest`, when
+   * given, must match the row's, so a different request's row is never touched. The answer is the rows changed.
+   */
+  | {
+      readonly op: 'settle';
+      readonly caller: string;
+      readonly requestId: string;
+      readonly digest?: string;
+      readonly result: string | null;
+    }
   | { readonly op: 'sweep' };
 
 /**

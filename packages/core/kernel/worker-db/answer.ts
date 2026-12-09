@@ -6,7 +6,16 @@
  */
 import type { SqliteHandle, StateDamage } from '../contract/index.ts';
 import { StoreDamagedError } from '../host/state/errors.ts';
-import { changesSince, claimOutbox, completeOutbox, mutate, readRows, releaseOutbox, sweepChunk } from './ops.ts';
+import {
+  changesSince,
+  claimOutbox,
+  completeOutbox,
+  mutate,
+  readRows,
+  releaseOutbox,
+  settleRequest,
+  sweepChunk,
+} from './ops.ts';
 import { DB_LIMITS, type DbFailure, OpFailure, type WireReply, type WireRequest } from './protocol.ts';
 
 export function failureOf(error: unknown): DbFailure {
@@ -30,6 +39,8 @@ function run(db: SqliteHandle, request: WireRequest): unknown {
       return releaseOutbox(db, request.effectId, request.leaseToken, request.retryAt, request.maxAttempts);
     case 'changes':
       return changesSince(db, request.since, request.limit);
+    case 'settle':
+      return settleRequest(db, request.caller, request.requestId, request.digest, request.result);
     case 'sweep':
       return sweepChunk(db, request.at);
   }

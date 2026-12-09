@@ -5,6 +5,7 @@ const routeOf = (key: string) => manifest.actions?.routes?.find(route => `${rout
 
 test('the owner answer and Send now are applied once per request id (the agenda keeps its receipts a week)', () => {
   expect(routeOf('POST /v1/ferrets/:ferretId/agenda')?.idempotent).toEqual({
+    via: 'kernel',
     windowHours: 168,
     reconcile: 'GET /v1/ferrets/:ferretId/agenda',
   });

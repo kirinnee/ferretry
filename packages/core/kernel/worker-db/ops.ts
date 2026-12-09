@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { SqliteHandle } from '../contract/index.ts';
+import { capsOf } from '../contract/once.ts';
 import { StoreDamagedError } from '../host/state/errors.ts';
 import { STANDARD_SCHEMA } from './schema.ts';
 import {
@@ -16,6 +17,7 @@ import {
   type MutationAnswer,
   OpFailure,
   type ReleaseAnswer,
+  SELF_CALLER,
   type StatementAnswer,
   type SweepAnswer,
 } from './protocol.ts';
@@ -158,6 +160,7 @@ export function mutate(db: SqliteHandle, now: number, mutation: Mutation): Mutat
         throw new OpFailure({ kind: 'conflict', caller: request.caller, requestId: request.requestId });
       return { replayed: true, result: seen.result, version: seen.version, statements: [] };
     }
+    if (request.caller !== SELF_CALLER) checkCallerCap(db, now, request.caller);
     const answers: StatementAnswer[] = [];
     let returned = 0;
     mutation.statements.forEach((statement, index) => {
@@ -321,4 +324,37 @@ export function sweepChunk(db: SqliteHandle, now: number): SweepAnswer {
     ]);
     return { deleted, more: deleted >= DB_LIMITS.sweepChunk };
   });
+}
+
+/**
+ * A caller's own cap (no global one): at most `rows` request ids and `bytes` of stored results inside the caller's window.
+ * Counted on the (caller, request_id) key, over at most `rows` rows, so the cost is bounded by the cap and never by the
+ * history. Only a NEW id is refused: a held id replays before this runs.
+ */
+function checkCallerCap(db: SqliteHandle, now: number, caller: string): void {
+  const caps = capsOf(caller);
+  const since = now - caps.windowHours * 3_600_000;
+  const held = db.query<{ rows: number; bytes: number | null }>(
+    'SELECT count(*) AS rows, sum(length(result)) AS bytes FROM (SELECT result FROM requests WHERE caller = ? AND at >= ? LIMIT ?)',
+    [caller, since, caps.rows],
+  )[0];
+  const rows = held?.rows ?? 0;
+  const bytes = held?.bytes ?? 0;
+  if (rows >= caps.rows || bytes >= caps.bytes) throw new OpFailure({ kind: 'caller-full', caller, rows, bytes });
+}
+
+/** One request row rewritten or forgotten (see the `settle` request). The rows changed. */
+export function settleRequest(
+  db: SqliteHandle,
+  caller: string,
+  requestId: string,
+  digest: string | undefined,
+  result: string | null,
+): number {
+  if (result !== null) checkWrite(result);
+  const guard = digest === undefined ? '' : ' AND digest = ?';
+  const key = digest === undefined ? [caller, requestId] : [caller, requestId, digest];
+  return result === null
+    ? db.run(`DELETE FROM requests WHERE caller = ? AND request_id = ?${guard}`, key).changes
+    : db.run(`UPDATE requests SET result = ? WHERE caller = ? AND request_id = ?${guard}`, [result, ...key]).changes;
 }

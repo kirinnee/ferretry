@@ -1857,11 +1857,11 @@ does not send it: the call is `400` `missing_request_id`, a refusal that applied
 | a call with no id                                                  | `400` `missing_request_id`, nothing applied, no receipt                                            |
 | an id this caller has not used on this route                       | applied; a receipt written **before** the effect and finished after it                             |
 | the same id, same caller, same bytes, answered                     | the first answer again, with `x-fy-replayed: true` (and `"replayed": true` in a JSON object body)  |
-| the same, but the first success was too big to keep (over 256 KiB) | `200`, `x-fy-replayed: true`, `x-fy-reconcile` naming the read; the body says so — never "unknown" |
+| the same, but the first success was too big to keep (over 200 KiB) | `200`, `x-fy-replayed: true`, `x-fy-reconcile` naming the read; the body says so — never "unknown" |
 | the same id while the first attempt is still running               | waits for it up to the route deadline, then `409` `in_flight`: send the SAME id again              |
 | the same id after a restart found the first attempt unfinished     | `409` `outcome_unknown`: it is never run again; read the route's `reconcile`, never send a new id  |
 | the same id with other bytes, path or query                        | `422` `request_id_reused`; one fixed sentence, nothing of the first                                |
-| a refusal that certainly did nothing (`ask_changed`, not found, …) | the refusal as before; no receipt is kept, so the id may be sent again with a fixed body           |
+| a refusal (any 4xx: `ask_changed`, not found, …)                   | the refusal as before; it is never kept, so the same id may be sent again once the cause is fixed  |
 | another caller using the same id                                   | its own request: a different key, so it neither reads nor blocks the first caller's receipt        |
 | a call while the receipt file cannot be used                       | `503` `receipts_unavailable`, nothing applied; the sentence names the file and the remedy (below)  |
 
@@ -1876,21 +1876,21 @@ never shown as a refusal.
 parsed or re-spelled, so a body as big as the wire allows costs the main thread a hash and nothing else (31 MB: 45 ms, M). A
 client's resend is the same bytes, so another spelling of the same JSON is a different request (`422`).
 
-**The receipt** is in the kernel's own file, `state/kernel/receipts.sqlite` (one sqlite file, WAL, created `0600` with its
-`-wal` and `-shm`). A row is the key (caller, route, request id), the fingerprint, the state (`in-flight`, `done`, `done-unkept`,
-`unknown`) and, for `done`, the answer exactly as it was given, up to 256 KiB. It holds no request body, only its hash. The caller
-is the authenticated credential (never a header): the host's admin token is ONE identity (`fy` and the app are the same host), a
-paired device is its holder, a connector is its grant, a ferret is its id; the relay, a direct link and WebRTC give the same
-device the same key, so a retry on another carrier is a replay.
+**The receipt** is one `requests` row in the kernel's own worker database, `state/kernel/receipts.db` (created `0600`, on its own
+thread, so a receipt costs the main thread a posted message and never a synchronous sqlite call). The row is the key (caller, route,
+request id), the fingerprint, the state (`in-flight`, `done`, `unkept`, `unknown`) and, for `done`, the answer exactly as it was
+given, up to 200 KiB. It holds no request body, only its hash. The caller is the authenticated credential (never a header): the
+host's admin token is ONE identity (`fy` and the app are the same host), a paired device is its holder, a connector is its grant, a
+ferret is its id; the relay, a direct link and WebRTC give the same device the same key, so a retry on another carrier is a replay.
+The agenda's routes are `via: 'kernel'` (their data is not in a worker store); the whole model, the `via: 'store'` kind and the
+rule for a refusal are [docs/exactly-once.md](exactly-once.md).
 
-**How long, and how much.** Receipts leave **by age only** — never to make room. The window is **168 hours for a person** (the
-host and a paired device: the phone's outbox retries after days offline) and **24 hours for every other caller** (a ferret, the
-warden, a connector). It is wall-clock time: a clock set forward ends windows early. Two bounds refuse a NEW id with `503`
-`receipts_full` and still answer an id already held: 200,000 receipts in all, and **one caller at most a tenth of that** (a runaway
-ferret is refused alone and never takes the owner's room). **Bytes never refuse an id**: 256 MiB of kept answers in all, and **one
-caller at most a tenth of that**; an answer that would pass either is kept as `done-unkept`, so a runaway ferret loses its own
-replays' bodies and never the owner's room. The file follows the live rows down (`auto_vacuum = incremental`, a bounded slice of freed pages
-returned at each sweep). Every figure is wall-clock and measured on one box, not promised.
+**How long, and how much.** The window is **168 hours for a person** (the host and a paired device: the phone's outbox retries
+after days offline) and **24 hours for every other caller** (a ferret, the warden, a connector). It is wall-clock time: a clock set
+forward ends windows early. A receipt past its window is replaced by the next call that uses its id, and the store's own 7-day sweep
+removes the rest. There is **no global bound**: a caller over ITS cap (a ferret: 4,096 ids and 1 MiB of kept answers inside its
+window; a person: 20,000 ids and 32 MiB) is refused a NEW id with `429` `receipts_caller_full` and a sentence, and nobody else
+is affected; an id it already holds still replays. Every figure is a guess until measured (G).
 
 **What a crash costs.** The in-flight receipt is written before the effect, so a kill between the effect and its finish leaves
 `in-flight`, and the retry is `409 outcome_unknown`. `synchronous = NORMAL` is a declared trade-off: on a **power loss** (not a
@@ -1898,11 +1898,13 @@ process crash) the in-flight insert of the last moments can be lost after its ef
 runs again. The answers that move a task are applied inside the same exactly-once call, so a resend after a lost response or a
 restart is a replay and never "moved on".
 
-**An unusable file is never dropped.** A file of another format, a foreign or a corrupt file is **refused with a sentence**, never
-deleted or rebuilt: the rows it holds may be the only record of an effect in flight. Every mutating call then answers `503`
-`receipts_unavailable` (nothing applied), the cause is logged once, and the doctor and `fyd --check` each say a line naming
-`state/kernel/receipts.sqlite`. The remedy is the same in all three: stop the daemon, move the file (and its `-wal` and `-shm`)
-aside, start it again; the requests that were in flight then are unknown, so read the board to see what they did.
+**An unusable file is never dropped.** A `receipts.db` of another format or built from another schema is refused with the same
+damage sentence every worker store gives, never deleted or rebuilt: the rows it holds may be the only record of an effect in
+flight. Every `via: 'kernel'` mutating call then answers `503` `receipts_unavailable` (nothing applied), the cause is logged
+once, and the doctor says a line naming `state/kernel/receipts.db`; stop the daemon, move the file (and its `-wal` and `-shm`)
+aside and start it again, and the requests that were in flight are unknown. The doctor also warns when the file passes 1 GiB. The
+file the previous model used, `state/kernel/receipts.sqlite`, is never opened or converted (there is no migration): the doctor and
+`fyd --check` say it is unused and may be deleted.
 
 **Send now.** The id is the call's own: a resend flushes nothing, whatever was queued since — a reply queued after the first Send
 now keeps its own settle window and the ferret's turn — because the repeat is answered from its receipt and never reaches the outbox.

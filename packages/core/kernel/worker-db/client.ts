@@ -87,6 +87,21 @@ export interface WorkerDb {
   close(): Promise<void>;
 }
 
+/**
+ * A `WorkerDb` that can also end a request row on its own: what the kernel's receipts use (`openWorkerDb` returns it, so a
+ * plugin's fake of `WorkerDb` need not know it). `result` rewrites what a repeat answers, `null` forgets the row; `digest`
+ * guards it to that request; the answer is the rows changed.
+ */
+export interface SettlingWorkerDb extends WorkerDb {
+  settle(
+    caller: string,
+    requestId: string,
+    digest: string | undefined,
+    result: string | null,
+    options?: CallOptions,
+  ): Promise<DbResult<number>>;
+}
+
 interface Waiting {
   settled: boolean;
   readonly settle: (result: DbResult<unknown>) => void;
@@ -106,7 +121,7 @@ interface Running {
 const failed = (message: string): DbFailure => ({ kind: 'failed', message });
 
 /** Opens the store's worker. A damaged file throws the kernel's `StoreDamagedError`; nothing is wiped or migrated. */
-export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<WorkerDb> {
+export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<SettlingWorkerDb> {
   if (options.def.store !== 'sqlite')
     throw new Error(
       `worker-db needs a \`store: 'sqlite'\` file, not '${options.def.store}': a cache file is wiped on a format change, which would lose the request log and the outbox`,
@@ -341,6 +356,8 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Worker
       if (answer.ok) deadEffects = answer.value.deadTotal;
       return answer;
     },
+    settle: (caller, requestId, digest, result, o) =>
+      call({ op: 'settle', caller, requestId, ...(digest === undefined ? {} : { digest }), result }, o),
     changesSince: (since, limit, o) => call({ op: 'changes', since, limit }, o),
     sweep,
     inflight: () => waiting.size + parked.length,

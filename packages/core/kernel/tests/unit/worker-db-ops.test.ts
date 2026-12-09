@@ -14,6 +14,7 @@ import {
   mutate,
   readRows,
   releaseOutbox,
+  settleRequest,
   schemaHash,
   sweepChunk,
 } from '../../worker-db/ops.ts';
@@ -590,5 +591,114 @@ describe('worker-db answers: every answer is capped, an overdue request is not r
       ok: false,
       failure: { kind: 'too-large', cap: DB_LIMITS.answerCapBytes },
     });
+  });
+});
+
+describe('worker-db per-caller caps and settle (CORE-6d)', () => {
+  const at = (caller: string, id: string, result = 'r') => ({ caller, requestId: id, digest: 'd', result });
+  const write = (db: SqliteHandle, now: number, caller: string, id: string, result = 'r') =>
+    mutate(db, now, { request: at(caller, id, result), statements: [] });
+  const rows = (db: SqliteHandle) => db.query<{ n: number }>('SELECT count(*) AS n FROM requests')[0]?.n;
+
+  test('a ferret holds at most 4,096 ids in its 24 h window: the next new id is caller-full, a held id replays, another caller is free', () => {
+    const db = fresh();
+    db.transaction(() => {
+      for (let i = 0; i < 4_096; i += 1)
+        db.run(
+          "INSERT INTO requests (caller, request_id, digest, result, version, at) VALUES ('ferret:a', ?, 'd', 'r', 0, ?)",
+          [`o${i}`, T0],
+        );
+    });
+    expect(failure(() => write(db, T0, 'ferret:a', 'new'))).toMatchObject({
+      kind: 'caller-full',
+      caller: 'ferret:a',
+      rows: 4_096,
+    });
+    expect(write(db, T0, 'ferret:a', 'o7')).toMatchObject({ replayed: true });
+    expect(write(db, T0, 'ferret:b', 'new')).toMatchObject({ replayed: false });
+    expect(write(db, T0, 'device:p', 'new')).toMatchObject({ replayed: false }); // a person has 20,000
+    // An id older than the window no longer counts against the cap.
+    expect(write(db, T0 + 25 * 3_600_000, 'ferret:a', 'new')).toMatchObject({ replayed: false });
+  });
+
+  test('the byte budget counts stored results: a ferret at 1 MiB is full, a person at 1 MiB is not', () => {
+    const db = fresh();
+    const big = 'x'.repeat(200 * 1024);
+    for (let i = 0; i < 6; i += 1) {
+      write(db, T0, 'ferret:big', `k${i}`, big);
+      write(db, T0, 'device:big', `k${i}`, big);
+    }
+    expect(failure(() => write(db, T0, 'ferret:big', 'more'))).toMatchObject({
+      kind: 'caller-full',
+      caller: 'ferret:big',
+    });
+    expect(write(db, T0, 'device:big', 'more')).toMatchObject({ replayed: false });
+  });
+
+  test('a write the store makes for itself (SELF_CALLER) is never capped', () => {
+    const db = fresh();
+    db.transaction(() => {
+      for (let i = 0; i < 5_000; i += 1)
+        db.run("INSERT INTO requests (caller, request_id, digest, result, version, at) VALUES (?, ?, 'd', 'r', 0, ?)", [
+          SELF_CALLER,
+          `s${i}`,
+          T0,
+        ]);
+    });
+    expect(write(db, T0, SELF_CALLER, 'one-more')).toMatchObject({ replayed: false });
+  });
+
+  test('a refused (caller-full) write stores nothing, request row included', () => {
+    const db = fresh();
+    db.transaction(() => {
+      for (let i = 0; i < 4_096; i += 1)
+        db.run(
+          "INSERT INTO requests (caller, request_id, digest, result, version, at) VALUES ('ferret:a', ?, 'd', 'r', 0, ?)",
+          [`o${i}`, T0],
+        );
+    });
+    const before = rows(db);
+    expect(() => mutate(db, T0, { request: at('ferret:a', 'new'), statements: [insert('c1')] })).toThrow();
+    expect(rows(db)).toBe(before);
+    expect(count(db)).toBe(0);
+  });
+
+  test('settle rewrites one request row (digest-guarded), forgets it with null, and never writes a new row', () => {
+    const db = fresh();
+    write(db, T0, 'host', 'r1', '{"s":"in-flight"}');
+    expect(settleRequest(db, 'host', 'r1', 'other-digest', '{"s":"done"}')).toBe(0);
+    expect(settleRequest(db, 'host', 'r1', 'd', '{"s":"done"}')).toBe(1);
+    expect(write(db, T0, 'host', 'r1', 'ignored')).toMatchObject({ replayed: true, result: '{"s":"done"}' });
+    expect(settleRequest(db, 'host', 'missing', 'd', '{}')).toBe(0);
+    expect(rows(db)).toBe(1);
+    expect(settleRequest(db, 'host', 'r1', 'other-digest', null)).toBe(0);
+    expect(settleRequest(db, 'host', 'r1', 'd', null)).toBe(1);
+    expect(rows(db)).toBe(0);
+    write(db, T0, 'host', 'r2');
+    expect(settleRequest(db, 'host', 'r2', undefined, null)).toBe(1); // unguarded: the expired-row cleanup
+  });
+
+  test('settle refuses a result over the write cap, and answers through answerRequest', () => {
+    const db = fresh();
+    write(db, T0, 'host', 'r1');
+    expect(failure(() => settleRequest(db, 'host', 'r1', 'd', 'x'.repeat(DB_LIMITS.writeCapBytes + 1)))).toMatchObject({
+      kind: 'too-large',
+    });
+    const reply = answerRequest(
+      db,
+      {
+        id: 1,
+        at: T0,
+        startedAt: Date.now(),
+        deadlineMs: 60_000,
+        op: 'settle',
+        caller: 'host',
+        requestId: 'r1',
+        digest: 'd',
+        result: null,
+      },
+      Date.now(),
+    );
+    expect(reply).toMatchObject({ kind: 'answer', ok: true, value: 1 });
   });
 });
