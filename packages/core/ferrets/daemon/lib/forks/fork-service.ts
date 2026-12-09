@@ -12,7 +12,7 @@ import type {
   StartRequest,
   TurnRef,
 } from '../../../contract/index.ts';
-import type { StartAdmission } from '../ferrets/service.ts';
+import type { StartAdmission } from '../ferrets/start-admission.ts';
 
 /** What a fork reads of the ferret it forks: where it works and on what, never its conversation. */
 export interface ForkSource {

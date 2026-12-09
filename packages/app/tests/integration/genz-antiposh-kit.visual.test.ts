@@ -627,8 +627,12 @@ describe('the Gen Z and Anti-Posh spinners are really moving (live animations an
  * on a page of each of the others, and the two must match whole (ring, parts, every animation, every part's geometry). So the two
  * new styles' page rules must not reach a swatch of another style, and a swatch of theirs must draw whole on another style's page.
  */
+// The computed transform of a RUNNING animation depends on when it is read, and two page loads never read at the same instant (a CI
+// run saw 0 against 0.136358 on the swiss lead bar). So every animation under the swatch is frozen at its start before the read: the
+// names, durations, delays and the geometry are still compared whole, and the phase no longer is.
 const FINGERPRINT = `((selector) => {
   const svg = document.querySelector(selector);
+  for (const animation of svg.getAnimations({ subtree: true })) { animation.pause(); animation.currentTime = 0; }
   const props = (el) => { const c = getComputedStyle(el); return [c.display, c.animationName, c.animationDuration, c.animationDelay, c.animationTimingFunction, c.width, c.height, c.rx, c.transform, c.strokeWidth, c.strokeDasharray, c.scale, c.transformOrigin].join('/'); };
   return [props(svg), ...[...svg.querySelectorAll('*')].map((el) => (el.getAttribute('class') ?? '') + ':' + props(el))].join('|');
 })`;

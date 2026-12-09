@@ -150,6 +150,14 @@ done < <(jq -r 'to_entries[] | select(.key != "schemaVersion") | .key as $tier |
   then "int group \"\(.name)\" has processes \(.processes); it must be an integer from 2 to 4"
   else empty end' "${groups}")
 
+# The integration job runs every int group AT ONCE on one 8x16 runner (scripts/ci/integration.sh: a pool of FY_INT_MAX_STREAMS, 6). A seventh
+# stream OOM-killed a shard (run 48268618789, 233 MB free), and a pool smaller than the group count queues a group and doubles the wall time.
+max_streams="${FY_INT_MAX_STREAMS:-6}"
+int_groups="$(jq -r '.int | length' "${groups}")"
+if [[ ${int_groups} -gt ${max_streams} ]]; then
+  refuse "${groups}: ${int_groups} int groups but at most ${max_streams} run at once on one runner (FY_INT_MAX_STREAMS; more streams ran out of memory, run 48268618789); move a matrix to tests/realworld instead of adding a group"
+fi
+
 # A group's "folderDefault" says it takes the plugin and core folders no pin places (scripts/ci/test-group-owners.ts); int only, a boolean.
 while IFS= read -r problem; do
   [[ -n ${problem} ]] && refuse "${groups}: ${problem}"

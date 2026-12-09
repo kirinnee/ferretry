@@ -38,6 +38,7 @@ export * from './records.ts';
 export * from './skill-home.ts';
 export * from './history-pool-home.ts';
 export * from './slots.ts';
+export * from './start-fingerprint.ts';
 export * from './state.ts';
 export { type CompactAtParse, checkCompactAt, parseCompactAt } from './view/compact-at.ts';
 export * from './transfer.ts';

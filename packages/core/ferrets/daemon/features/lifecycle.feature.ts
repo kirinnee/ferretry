@@ -1,20 +1,13 @@
 import { createHash } from 'node:crypto';
 import {
   ApiError,
-  type ApiResponse,
   type CallContext,
   decodeParameter,
   headerValue,
   jsonResponse,
   queryValue,
 } from '@ferretry/kernel/contract';
-import {
-  type FerretId,
-  lookupStartRequest,
-  StartRequestsFile,
-  startFingerprintText,
-  withStartRequest,
-} from '../../contract/index.ts';
+import { type FerretId, startFingerprintText } from '../../contract/index.ts';
 import { agentAddressName, ambiguousAgentAddressMessage } from '../../contract/agent-address.ts';
 import { confirmRestore } from '../lib/route-security/restore.ts';
 import { conversationCopyRefusal } from '../lib/route-security/conversation-copy.ts';
@@ -28,8 +21,23 @@ import { parseRenameBody, parseResumeBody, parseStartBody, parseStopBody } from 
 import { callerFerret, resumeActorOf } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
+/** Who asked, as Gate stamped it (device, ferret or admin): a request id is a namespace per principal. */
+const principalOf = (call: CallContext): string => `http:${call.actor}`;
+
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { kernel, registry, service, ready, pathFerret, mayAct, body, parseJson, stateHomeReach, knownLaunchRoots } = f;
+  const {
+    registry,
+    service,
+    startGate,
+    reservations,
+    ready,
+    pathFerret,
+    mayAct,
+    body,
+    parseJson,
+    stateHomeReach,
+    knownLaunchRoots,
+  } = f;
   const noticeOf = (id: FerretId): { readonly notice?: string } => {
     const notice = registry.detailsOf(id)?.notice;
     return notice === undefined ? {} : { notice };
@@ -53,20 +61,6 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   /** SHA-256 hex of the exact body text, matching the digest the protocol client computes (today's `payloadDigests`). */
   const payloadDigest = (text: string): string =>
     createHash('sha256').update(startFingerprintText(text), 'utf8').digest('hex');
-  /** Starts under one request id run one at a time, so a retry racing its original cannot start a second ferret. */
-  const startsInFlight = new Map<string, Promise<unknown>>();
-  const oneAtATime = async <T>(requestId: string, work: () => Promise<T>): Promise<T> => {
-    const before = startsInFlight.get(requestId) ?? Promise.resolve();
-    const run = before.then(work, work);
-    const settled = run.catch(() => undefined);
-    startsInFlight.set(requestId, settled);
-    try {
-      return await run;
-    } finally {
-      if (startsInFlight.get(requestId) === settled) startsInFlight.delete(requestId);
-    }
-  };
-
   const startFailure = (failure: { readonly code: string; readonly reason: string }): never => {
     const status =
       failure.code === 'refused' || failure.code === 'unservable_model'
@@ -115,25 +109,10 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         await terminalLaunchRefusal(call, parsed, knownLaunchRoots);
         // Copying the owner's computer history in is its own act: a device is stepped up for it, not only for the start.
         conversationCopyRefusal(call, parsed);
-        let startedFerret: FerretId | undefined;
-        const start = async (): Promise<ApiResponse> => {
-          const started = await service.start(
-            {
-              ...parsed,
-              // A ferret's start is its helper: the parent is the caller, never a value from the request.
-              ...(own === undefined ? {} : { parent: own }),
-              by: own === undefined ? 'owner' : 'ferret',
-            },
-            // Who the start is FOR is the admitted credential's, as the state-home check above judged it.
-            launchOriginOf(call),
-          );
-          if (!started.ok) return startFailure(started.error);
-          startedFerret = started.value;
-          const notice = registry.detailsOf(started.value)?.notice;
-          return jsonResponse({ id: started.value, ...(notice === undefined ? {} : { notice }) }, 201);
-        };
         // A start is IDEMPOTENT on its request id (today's retry contract): the same id and body answer the ferret it
-        // already started; the same id with another body is a conflict, never a second ferret.
+        // already started; the same id with another body is a conflict, never a second ferret. The gate (not this route)
+        // reserves the id before anything is spawned and runs one start per id at a time, so a loop's in-process start is
+        // held to the same rule and a crash between the pane and the record replays onto the one ferret.
         const requestId = headerValue(call.request, FY_REQUEST_ID_HEADER)?.trim();
         if (requestId === undefined || requestId === '')
           throw new ApiError(
@@ -141,26 +120,28 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             `a start must carry ${FY_REQUEST_ID_HEADER}: without it a retried request starts a second session`,
             'missing_request_id',
           );
-        const digest = payloadDigest(text);
-        return await oneAtATime(requestId, async () => {
-          const held = await kernel.state.read(StartRequestsFile);
-          const seen = lookupStartRequest(held.ok ? held.value : undefined, requestId, digest);
-          if (seen.kind === 'same') return jsonResponse({ id: seen.ferret, ...noticeOf(seen.ferret) });
-          if (seen.kind === 'conflict')
+        const gated = await startGate.start(
+          {
+            ...parsed,
+            // A ferret's start is its helper: the parent is the caller, never a value from the request.
+            ...(own === undefined ? {} : { parent: own }),
+            by: own === undefined ? 'owner' : 'ferret',
+          },
+          // Who the start is FOR is the admitted credential's, as the state-home check above judged it.
+          launchOriginOf(call),
+          { principal: principalOf(call), requestId, digest: payloadDigest(text) },
+        );
+        if (!gated.ok) {
+          if (gated.error.code === 'digest-mismatch')
             throw new ApiError(
               409,
               `request id ${JSON.stringify(requestId)} already started a different ferret`,
               'request_id_reused',
             );
-          const answer = await start();
-          const ferret = startedFerret;
-          if (ferret !== undefined) {
-            await kernel.state.update(StartRequestsFile, current =>
-              withStartRequest(current, { requestId, digest, ferret, at: kernel.clock.now() }),
-            );
-          }
-          return answer;
-        });
+          return startFailure(gated.error);
+        }
+        const answer = { id: gated.value.ferret, ...noticeOf(gated.value.ferret) };
+        return gated.value.replayed ? jsonResponse(answer) : jsonResponse(answer, 201);
       },
       // Four segments deep with a literal third, so `by-request` can never be mistaken for a ferret id (R-0187).
       'GET /v1/ferrets/by-request/:requestId': async call => {
@@ -175,11 +156,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             'a recovery read must carry ?payload=<sha-256 of the start body>: without it any caller could ask which session a request id produced',
             'missing_payload_digest',
           );
-        const held = await kernel.state.read(StartRequestsFile);
-        const seen = lookupStartRequest(held.ok ? held.value : undefined, id, digest);
-        if (seen.kind === 'conflict')
+        const held = await reservations.peek(principalOf(call), id);
+        if (!held.ok) throw new ApiError(503, held.error.reason, held.error.code);
+        if (held.value !== undefined && held.value.digest !== digest)
           throw new ApiError(409, `request id ${JSON.stringify(id)} started a different ferret`, 'request_id_reused');
-        const summary = seen.kind === 'same' ? await service.get(seen.ferret) : undefined;
+        const summary = held.value === undefined ? undefined : await service.get(held.value.ferret);
         if (summary === undefined)
           throw new ApiError(404, `no start by this daemon carries request id ${JSON.stringify(id)}`, 'not-found');
         return jsonResponse(summary);
