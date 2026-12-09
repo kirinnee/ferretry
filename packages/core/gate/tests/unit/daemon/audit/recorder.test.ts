@@ -161,6 +161,22 @@ describe('Admission.recorded: today’s audited-route rules, after the handler',
     expect(JSON.stringify(draft)).not.toContain('hunter2');
   });
 
+  test('the ChatGPT token route records the ferret and the variable NAME as chatgpt-token, never the token', () => {
+    const draft = recordedCallDraft(
+      told('POST', '/v1/ferrets/:ferretId/chatgpt/token', {
+        params: { ferretId: 'F7' },
+        body: { variable: 'OPENAI_API_KEY', token: 'eyJcanary', expiresAt: '2026-12-09T00:00:00Z' },
+      }),
+    );
+    expect(draft).toMatchObject({
+      event: AUDIT_KINDS['secrets.used'],
+      subject: 'F7',
+      detail: { action: 'chatgpt-token' },
+    });
+    expect(JSON.stringify(draft)).toContain('OPENAI_API_KEY');
+    expect(JSON.stringify(draft)).not.toContain('eyJcanary');
+  });
+
   test('a refusal’s code is kept only where the rule asks for it (refusalCode)', () => {
     const install = recordedCallDraft(
       told('POST', '/v1/catalog-installs/project', { status: 409, body: { error: 'x', code: 'signature_invalid' } }),

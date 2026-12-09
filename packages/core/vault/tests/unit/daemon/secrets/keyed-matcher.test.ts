@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import type { Clock } from '@ferretry/kernel/contract';
 import type { SecretName } from '../../../../contract/index.ts';
 import { KeyedMatcher } from '../../../../daemon/lib/secrets/keyed-matcher.ts';
@@ -209,6 +209,48 @@ describe('KeyedMatcher', () => {
     expect(await lines.holds(Buffer.from('line-one-of-key\r\nline-two-of-key\r\n'))).toBe(true);
     expect(await lines.holds(Buffer.from('line-one-of-key\nline-two-of-key'))).toBe(true);
     expect(await lines.holds(Buffer.from('line-one-of-key!line-two-of-key'))).toBe(false);
+  });
+
+  it('forms a multi-line value stored with CRLF, or with no trailing break, in its other line-break spellings', async () => {
+    const crlf = await KeyedMatcher.build(new Map([['CRLF', 'crlf-one-of-key\r\ncrlf-two-of-key\r\n']]));
+    expect(await crlf.holds(Buffer.from('crlf-one-of-key\ncrlf-two-of-key\n'))).toBe(true);
+    expect(await crlf.holds(Buffer.from('crlf-one-of-key\r\ncrlf-two-of-key'))).toBe(true);
+    const bare = await KeyedMatcher.build(new Map([['BARE', 'bare-one-of-key\nbare-two-of-key']]));
+    expect(await bare.holds(Buffer.from('bare-one-of-key\r\nbare-two-of-key'))).toBe(true);
+    expect(await bare.holds(Buffer.from('bare-one-of-key\nbare-two-of-key\n'))).toBe(true);
+  });
+
+  it('names every secret that shares one non-ASCII value, in the UTF-8 bytes of a file', async () => {
+    const value = 'ключ-🔐-shared-value';
+    const both = await KeyedMatcher.build(
+      new Map([
+        ['FIRST', value],
+        ['SECOND', value],
+      ]),
+    );
+    expect(await both.namesIn(Buffer.from(`before ${value} after`, 'utf8'))).toEqual(['FIRST', 'SECOND']);
+  });
+
+  it('hands the event loop a turn while building once it has held the thread for a slice', async () => {
+    const real = performance.now.bind(performance);
+    let clock = 0;
+    // Every read of the clock is 20 ms later than the last, so the build is always past its 16 ms slice.
+    performance.now = () => (clock += 20);
+    const sleeps = spyOn(Bun, 'sleep');
+    try {
+      const built = await KeyedMatcher.build(
+        new Map([
+          ['A', 'yield-test-value-a-0123456789'],
+          ['B', 'yield-test-value-b-0123456789'],
+          ['C', 'yield-test-value-c-0123456789'],
+        ]),
+      );
+      expect(await built.holds(Buffer.from('xx yield-test-value-c-0123456789 xx'))).toBe(true);
+    } finally {
+      performance.now = real;
+    }
+    expect(sleeps).toHaveBeenCalled();
+    sleeps.mockRestore();
   });
 
   it('reads an ASCII, a latin1 and a multi-line value in every spelling, at both byte alignments', async () => {
