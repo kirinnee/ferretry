@@ -404,7 +404,10 @@ function redactOutput(text: string, masks: Masks, cut: boolean): string {
  * characters are set aside before matching — otherwise one would shield the prefix in front of it.
  */
 function cutValue(text: string, values: readonly MaskValue[]): Match | undefined {
-  const body = text.replace(/\uFFFD+$/u, '');
+  // A loop, not a regex: a regular expression that matches keeps its input reachable (`RegExp.input`), and this input is unmasked.
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 0xfffd) end--;
+  const body = text.slice(0, end);
   let longest: { readonly entry: MaskValue; readonly length: number } | undefined;
   for (const entry of values) {
     const { value } = entry;

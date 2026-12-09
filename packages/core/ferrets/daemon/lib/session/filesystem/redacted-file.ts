@@ -96,9 +96,15 @@ export async function redactedFileBase64(
   if (media) {
     const original = scope;
     const inspect = original.holdsEncodedValue;
+    const sliced = original.linesAsync;
     scope = {
       ...original,
       lines: lines => original.lines(lines, MIN_SECRET_VALUE_LENGTH),
+      // `...original` carries the sliced reader too, and `scopeLines` prefers it: without the floor here every short
+      // value would be starred inside binary media.
+      ...(sliced === undefined
+        ? {}
+        : { linesAsync: async lines => await sliced.call(original, lines, MIN_SECRET_VALUE_LENGTH) }),
       ...(inspect === undefined
         ? {}
         : {

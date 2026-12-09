@@ -8,7 +8,7 @@ import { z } from 'zod';
  * every read and every run, and the snapshot lives only for that one read or run. The VAULT's own secrets are retained
  * only as a keyed matcher (owner decision Q1): one per vault version, holding a random per-boot key, one HMAC-SHA256 digest
  * per value (never of a part of one), one 32-bit rolling number per value over its first 12 characters, lengths and
- * names — no plaintext, no way to read a value back, and no regular expression ever runs over a value. A rotation or a new secret builds a new one before the next read masks; a launch still decrypts per use.
+ * names — no plaintext, no way to read a value back, and no regular expression runs over a vault value (no live object holds one after a build; garbage is not zeroed). A rotation or a new secret builds a new one before the next read masks; a launch still decrypts per use.
  * Declared gaps: a heap-holder (who also holds the key) can test a guess against a digest, so a value shorter than 12
  * characters or of low entropy is recoverable by brute force, and a longer one of n characters leaves that person ONE 32-bit
  * equation on its first 12 characters plus its full digest: about 1.3e14 x 95^(n-12) guesses for printable ASCII, so only

@@ -205,6 +205,9 @@ const WORK_BUDGET = 2 << 20;
 /** What an HMAC byte costs against a scanned byte: measured at roughly this ratio, and a bound is only a bound if it is high. */
 const HMAC_WEIGHT = 4;
 
+/** What one HMAC costs before its first byte (key setup, the window string, the result): a short value's hits are not free. */
+const HMAC_SETUP = 512;
+
 /** Positions a hot loop scans before it reports back to its driver (which then decides whether to hand the loop a turn). */
 const CHUNK = 1 << 14;
 
@@ -215,9 +218,9 @@ const BUILD_SLICE_MS = 16;
 class Meter {
   work = 0;
 
-  /** Charges the hashing of `bytes` bytes. */
+  /** Charges one HMAC of `bytes` bytes: its fixed cost and its length. */
   hashed(bytes: number): void {
-    this.work += HMAC_WEIGHT * bytes;
+    this.work += HMAC_WEIGHT * bytes + HMAC_SETUP;
   }
 
   /** Whether a budget has passed; the caller then yields, and the count starts again. */
@@ -627,7 +630,14 @@ export class KeyedMatcher {
   async holds(bytes: Uint8Array, minimumLength = 0, wideOnly = false): Promise<boolean> {
     const meter = new Meter();
     return await drive(
-      this.byteJobs(bytes, minimumLength, wideOnly, () => true, meter),
+      this.byteJobs(
+        bytes,
+        minimumLength,
+        wideOnly,
+        () => true,
+        () => false,
+        meter,
+      ),
       meter,
     );
   }
@@ -645,6 +655,8 @@ export class KeyedMatcher {
           for (const name of entry.names) names.add(name);
           return false;
         },
+        // An entry whose names are all found has nothing left to say: its hits are not hashed.
+        entry => entry.names.every(name => names.has(name)),
         meter,
       ),
       meter,
@@ -664,12 +676,13 @@ export class KeyedMatcher {
     minimumLength: number,
     wideOnly: boolean,
     stopAt: (entry: Entry) => boolean,
+    skip: (entry: Entry) => boolean,
     meter: Meter,
   ): Generator<Job> {
     const reach = Math.max(0, this.longestBytes - 1);
     for (let start = 0; start < bytes.length; start += SLICE_BYTES) {
       const end = Math.min(bytes.length, start + SLICE_BYTES + reach);
-      yield* this.sliceJobs(bytes.subarray(start, end), minimumLength, wideOnly, stopAt, meter);
+      yield* this.sliceJobs(bytes.subarray(start, end), minimumLength, wideOnly, stopAt, skip, meter);
       if (end === bytes.length) break;
     }
   }
@@ -679,6 +692,7 @@ export class KeyedMatcher {
     minimumLength: number,
     wideOnly: boolean,
     stopAt: (entry: Entry) => boolean,
+    skip: (entry: Entry) => boolean,
     meter: Meter,
   ): Generator<Job> {
     if (!wideOnly) {
@@ -686,7 +700,7 @@ export class KeyedMatcher {
       for (const anchors of this.narrow.all) {
         const cursor: Cursor = { at: 0, hash: 0, started: false };
         const visit = (at: number, entry: Entry): boolean => {
-          if (entry.chars < minimumLength || at + entry.length > bytes.length) return false;
+          if (entry.chars < minimumLength || at + entry.length > bytes.length || skip(entry)) return false;
           meter.hashed(entry.length);
           return spellsText(bytes.subarray(at, at + entry.length), entry) && stopAt(entry);
         };
@@ -696,7 +710,7 @@ export class KeyedMatcher {
       for (const anchors of this.utf8.all) {
         const cursor: Cursor = { at: 0, hash: 0, started: false };
         const visit = (at: number, entry: Entry): boolean => {
-          if (entry.chars < minimumLength || at + entry.length > bytes.length) return false;
+          if (entry.chars < minimumLength || at + entry.length > bytes.length || skip(entry)) return false;
           meter.hashed(entry.length);
           const actual = digestOfBytes(bytes.subarray(at, at + entry.length));
           return timingSafeEqual(actual, entry.digest) && stopAt(entry);
@@ -714,7 +728,7 @@ export class KeyedMatcher {
         const visit = (unitAt: number, entry: Entry, bigEndian: boolean): boolean => {
           const byteAt = align + 2 * unitAt;
           const size = 2 * entry.length;
-          if (entry.chars < minimumLength || byteAt + size > bytes.length) return false;
+          if (entry.chars < minimumLength || byteAt + size > bytes.length || skip(entry)) return false;
           meter.hashed(size);
           const window = bytes.subarray(byteAt, byteAt + size);
           // A text digest is an HMAC of the text's UTF-16LE bytes, so a big-endian window is swapped on a copy first.

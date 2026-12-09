@@ -252,4 +252,26 @@ describe('the outbound file projection, base64 (R-0151)', () => {
     should(diff.covered).be.true();
     should(await strict(scope => fileHoldsValue(Buffer.from(big), scope))).be.true();
   });
+
+  it('CORE-4 r3 the media floor holds on linesAsync too: a 3-character value stays in invalid-UTF-8 media, and is starred in a file', async () => {
+    // As the vault's scope: `linesAsync` exists, `scopeLines` prefers it, and `...original` copies it into the media wrapper.
+    const bin = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]),
+      Buffer.from('xxbobxx'),
+      Buffer.from([0xc3, 0x28]),
+    ]);
+    const run = async (media: boolean) =>
+      await new FakeRedaction(new Map([['V' as never, 'bob']])).read(
+        async scope =>
+          await redactedFileBase64(
+            bin.toString('base64'),
+            { ...scope, linesAsync: async (lines, minimum) => scope.lines(lines, minimum) },
+            media,
+          ),
+      );
+    should(Buffer.from((await run(true)).base64, 'base64').equals(bin)).be.true();
+    const file = await run(false);
+    should(file.covered).be.true();
+    should(Buffer.from(file.base64, 'base64').includes('bob')).be.false();
+  });
 });

@@ -94,8 +94,12 @@ cannot scrub is text it must not serve.
 Masking does not open the vault per read. The vault is decrypted **once per vault version** into a keyed matcher
 (`KeyedMatcher`): a random per-boot key, HMAC-SHA256 digests of each value (and of its LF/CRLF forms), one 32-bit
 rolling number per value over its first 12 characters, lengths and secret names — **no plaintext is kept**, and
-no digest of a part of a value exists. No regular expression ever touches a value (a successful match would leave the
-whole value in the engine's `RegExp.input`), so not even a PEM key stays on the heap after the build. A rotation, a new secret or a delete builds the next
+no digest of a part of a value exists. No regular expression touches a vault value or the text a cut mask reads (a successful match would leave the
+whole input in the engine's `RegExp.input`), so no live object holds a value after the build, not even a PEM key. That is
+about LIVE objects: the decrypted strings and buffers of a build become garbage and are not zeroed, so a raw memory or
+core-dump reader can still find them until the memory is reused; a V8 heap snapshot cannot. A typed numeric input (a
+value of digits that may be spaced or dashed) is matched with its own pattern against caller text; that input is not
+a vault value, and the claim does not reach it. A rotation, a new secret or a delete builds the next
 matcher before the next read masks, and a whole page of a journal or a transcript is scrubbed against it
 (`SecretRedactor.batch`). A launch still decrypts per use. Values that are not the vault's (saved logins, 2FA seeds,
 typed input, injected values) are still opened for one read and let go when it returns.
@@ -123,7 +127,12 @@ the value's whole length, and the first 12 characters of most real keys are publ
 for by its hits), then the scan resumes at the same position. The verdict and the names-in-bytes check are therefore
 asynchronous and are awaited inside the read. A **text** is the same: the synchronous `RedactionScope.lines` accepts at
 most 64 KiB and throws above that (a programming error, never a silent pass); a larger text (a file or a diff up to 1 MiB)
-is masked through `linesAsync`, sliced by the same work budget. **Declared gap:** `cells` (a terminal capture, which
+is masked through `linesAsync`, sliced by the same work budget. A **diff** is made of one small call per line, so no
+call reaches that budget; `redactedDiff` hands the event loop a turn itself every 32 K characters of diff (M, a 1 MiB
+diff: max gap in the PR body). Each HMAC is charged its fixed cost (512) besides its bytes, so a short value's hits are
+not free. **Declared gap:** the file reader's OWN passes (four UTF-16 decodes and the per-unit row building: a 1 MiB
+ordinary file holds the main thread about 99-130 ms, M) stay synchronous, in the code the vault calls are made from, and
+move to CORE-4b with `cells` and `text`/`data`. **Declared gap:** `cells` (a terminal capture, which
 carries up to 5,000 lines of scrollback) and `text`/`data` (a transcript or tool output) stay synchronous and unbounded; a text flooded with a key's public prefix costs
 roughly 100-150 ms of main thread per MiB masked (M, 1 MiB flooded transcript 98-152 ms; a 5,000-line terminal capture 173-250 ms), and a self-similar vault value (a x 4096) far more. A build yields
 between secrets once it has held the thread for 16 ms. Nothing a log, route or event carries holds a digest or the key.
