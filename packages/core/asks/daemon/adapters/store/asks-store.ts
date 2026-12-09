@@ -1,0 +1,104 @@
+import {
+  type DbResult,
+  type Mutation,
+  type MutationAnswer,
+  SELF_CALLER,
+  type WorkerDb,
+  requestDigest,
+} from '@ferretry/kernel/worker-db';
+import { type Plan, CHILD_SQL } from '../../lib/store/queries.ts';
+import { type AsksStorePort, type RequestSeen, unwrap } from '../../lib/store/ports.ts';
+import type { AskDb } from '../../lib/store/rows.ts';
+
+/** The thin end over the worker: every call is one message, deadline-bound, answering a typed failure. */
+export class AsksStore implements AsksStorePort {
+  constructor(readonly db: WorkerDb) {}
+
+  /** The store's write counter: the last `changes` version (every committed write counts). */
+  async version(): Promise<number> {
+    const rows = unwrap(
+      await this.db.read<{ v: number }>(
+        "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'changes'), 0) AS v",
+      ),
+    );
+    return rows[0]?.v ?? 0;
+  }
+
+  /** The next machine-wide ask number. A gap (a crash, a replay) is safe; a reuse never happens. */
+  async nextId(): Promise<number> {
+    const done = unwrap(
+      await this.db.mutate({
+        request: {
+          caller: SELF_CALLER,
+          requestId: `ask-id:${crypto.randomUUID()}`,
+          digest: requestDigest('ask-id'),
+          result: '{}',
+        },
+        statements: [
+          { sql: "UPDATE counters SET value = value + 1 WHERE name = 'ask-id' RETURNING value", returning: true },
+        ],
+      }),
+    );
+    return (done.statements[0]?.rows?.[0] as { value: number } | undefined)?.value as number;
+  }
+
+  /** A fresh owner-order number, above every act so far: the barrier a consumer holds its undated decisions behind. */
+  async barrier(): Promise<number> {
+    const done = unwrap(
+      await this.db.mutate({
+        request: {
+          caller: SELF_CALLER,
+          requestId: `barrier:${crypto.randomUUID()}`,
+          digest: requestDigest('barrier'),
+          result: '{}',
+        },
+        statements: [
+          { sql: "UPDATE counters SET value = value + 1 WHERE name = 'owner-seq' RETURNING value", returning: true },
+        ],
+      }),
+    );
+    return (done.statements[0]?.rows?.[0] as { value: number } | undefined)?.value as number;
+  }
+
+  /** What `(actor, requestId)` already did, if anything: a retry is answered from here before any other work. */
+  async seen(actor: string, requestId: string): Promise<RequestSeen | undefined> {
+    const rows = unwrap(
+      await this.db.read<RequestSeen>(
+        'SELECT digest, result FROM requests WHERE caller = ? AND request_id = ? LIMIT 1',
+        [actor, requestId],
+      ),
+    );
+    return rows[0];
+  }
+
+  async ask(id: number): Promise<AskDb | undefined> {
+    return unwrap(await this.db.read<AskDb>('SELECT * FROM asks WHERE id = ? LIMIT 1', [id]))[0];
+  }
+
+  /** The ask a raise key names for this raiser (one row: the key ledger is unique per `(raiser, key)`). */
+  async keyed(raiser: string, raiseKey: string): Promise<AskDb | undefined> {
+    return unwrap(
+      await this.db.read<AskDb>(
+        'SELECT a.* FROM raise_keys k JOIN asks a ON a.id = k.ask_id WHERE k.raiser = ? AND k.raise_key = ? LIMIT 1',
+        [raiser, raiseKey],
+      ),
+    )[0];
+  }
+
+  async rows<Row>(plan: Plan): Promise<readonly Row[]> {
+    return unwrap(await this.db.page<Row>(plan.sql, plan.params));
+  }
+
+  async one<Row>(plan: Plan): Promise<Row | undefined> {
+    return unwrap(await this.db.read<Row>(plan.sql, plan.params))[0];
+  }
+
+  async child<Row>(which: keyof typeof CHILD_SQL, id: number, limit: number, offset: number): Promise<readonly Row[]> {
+    return unwrap(await this.db.page<Row>(CHILD_SQL[which], [id, limit, offset]));
+  }
+
+  /** One transaction. The caller handles `stale` (a guard that missed); every other failure is `unwrap`'s. */
+  async commit(mutation: Mutation): Promise<DbResult<MutationAnswer>> {
+    return await this.db.mutate(mutation);
+  }
+}

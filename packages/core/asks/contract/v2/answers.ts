@@ -11,8 +11,11 @@ export const AnswerIdSchema = z
   .regex(/^an_[0-9a-f]{24}$/u, 'an answer id is an_ and 24 hex digits')
   .transform(value => value as AnswerId);
 
-/** Who answered: the owner at the machine (`host`) or from a paired device (`device:<holder>`). Never a ferret, never a plugin. */
-export const AnswererV2Schema = z.string().regex(/^(host|device:[^\s]{1,128})$/u, 'host or device:<holder>');
+/**
+ * Who answered: the owner at the machine (`host`), from a paired device (`device:<holder>`), or a LEAD ferret over its
+ * sub-ferret's ask (its ferret id). The feed says which, so a reader checks `isOwner(by)` before it treats an answer as the owner's.
+ */
+export const AnswererV2Schema = z.string().regex(/^[^\s]{1,160}$/u, 'host, device:<holder> or a lead ferret id');
 
 /** One answer a raiser reads back (§2.1): what `AskFull.answer` holds, with the ids a source needs to apply it once. */
 export const AskAnswerV2Schema = z.strictObject({

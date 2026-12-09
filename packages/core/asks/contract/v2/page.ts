@@ -132,7 +132,7 @@ export function findRows(
   };
 }
 
-const offsetOf = (cursor: string | undefined): number => {
+export const offsetOf = (cursor: string | undefined): number => {
   if (cursor === undefined) return 0;
   try {
     const parsed = z
@@ -198,3 +198,6 @@ export function answersPage(
     indexedAt: meta.now,
   };
 }
+
+/** The cursor of the next offset page (the inverse of {@link offsetOf}). */
+export const encodeOffset = (offset: number): string => Buffer.from(JSON.stringify(offset)).toString('base64url');

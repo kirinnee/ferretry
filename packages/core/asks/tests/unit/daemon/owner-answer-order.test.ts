@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { MACHINE_AGENDA_ID } from '../../../contract/index.ts';
+import { thrower } from '../../../contract/testing/v2.ts';
 import { answerOf } from '../../../daemon/adapters/asks-port.ts';
 import { nextOwnerAnswerSequence, orderedOwnerAnswer } from '../../../daemon/lib/agenda/owner-answer-order.ts';
 import { SerialQueue } from '../../../daemon/lib/agenda/serial-queue.ts';
@@ -55,19 +56,22 @@ test('owner order reserves durable machine ids across concurrent answers, restar
 test('a failed durable reservation and an exhausted counter cannot assign an order', async () => {
   const refusal = { ok: false as const, error: { code: 'corrupt' as const, message: 'cannot commit' } };
   expect(await nextOwnerAnswerSequence({ read: async () => null, transact: async () => refusal }, at)).toEqual(refusal);
-  await expect(
-    agendaService({ read: async () => null, transact: async () => refusal }).ownerAnswerBarrier(),
-  ).rejects.toThrow('cannot commit');
-  await expect(
-    nextOwnerAnswerSequence(
-      {
-        read: async () => null,
-        transact: async (_id, apply) =>
-          apply({ ...emptyAgendaLedger(MACHINE_AGENDA_ID, at), nextId: Number.MAX_SAFE_INTEGER }),
-      },
-      at,
+  // Awaited and asserted on, never `expect(promise).rejects`: Bun 1.4.4 does not credit the throwing line to coverage then.
+  expect(
+    await thrower(agendaService({ read: async () => null, transact: async () => refusal }).ownerAnswerBarrier()),
+  ).toThrow('cannot commit');
+  expect(
+    await thrower(
+      nextOwnerAnswerSequence(
+        {
+          read: async () => null,
+          transact: async (_id, apply) =>
+            apply({ ...emptyAgendaLedger(MACHINE_AGENDA_ID, at), nextId: Number.MAX_SAFE_INTEGER }),
+        },
+        at,
+      ),
     ),
-  ).rejects.toThrow('exhausted');
+  ).toThrow('exhausted');
 });
 
 test('owner answer order survives board serialization and is exposed by the Asks contract', async () => {
@@ -103,4 +107,19 @@ test('owner answer order survives board serialization and is exposed by the Asks
   expect(orderedOwnerAnswer(raised.ledger, raised.item!.id, undefined)).toBe(raised.ledger);
   expect(orderedOwnerAnswer(null, undefined, 43)).toBeNull();
   expect(orderedOwnerAnswer(ordered.ledger, 'A99', 43)?.entries).toEqual(ordered.ledger.entries);
+});
+
+test('the owner-answer barrier is the next durable machine order, one more each time', async () => {
+  let disk: string | undefined;
+  const repository: AgendaLedgerRepository = {
+    read: async () => (disk === undefined ? null : parseAgendaLedger(JSON.parse(disk), MACHINE_AGENDA_ID)),
+    transact: async (id, apply) => {
+      const mutation = apply(disk === undefined ? null : parseAgendaLedger(JSON.parse(disk), id));
+      if (mutation.ok) disk = agendaLedgerDocument(mutation.ledger);
+      return mutation;
+    },
+  };
+  const service = agendaService(repository);
+  expect(await service.ownerAnswerBarrier()).toBe(1);
+  expect(await service.ownerAnswerBarrier()).toBe(2);
 });
