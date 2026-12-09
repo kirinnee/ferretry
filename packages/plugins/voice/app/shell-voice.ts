@@ -10,7 +10,7 @@
  *
  * Where each lives today, and where it comes from:
  *   - cn, Button, Textarea, BottomSheet, useDocumentVisible, isKeyboardCaptured,
- *     trustedWorkerUrl, isSpeechWorkerScriptUrl, createTrustedTypes, isWorkerScriptUrl
+ *     trustedWorkerUrl
  *         ........ pwa shell primitives / hooks / trusted types ...... `@ferretry/app/ui` (app-shell-fill)
  *   - findReferences, parseReferenceToken, Reference
  *         ........ pwa/src/lib/references.ts ........................ `@ferretry/app` (the reference grammar)
@@ -32,10 +32,7 @@ export {
   BottomSheet,
   Button,
   cn,
-  createTrustedTypes,
   isKeyboardCaptured,
-  isSpeechWorkerScriptUrl,
-  isWorkerScriptUrl,
   SecretInput,
   SelectBox,
   Textarea,
@@ -356,12 +353,6 @@ export function parseFyRender(
   if (!(FY_RENDER_TYPES as readonly string[]).includes(type)) return { ok: false };
   return { ok: true, block: { type, alt } };
 }
-
-/**
- * STAND-IN for the Release keeper's cache-name prefix: the release caches the keeper prunes begin with this, so a
- * speech-model cache (`fy:voice:<model>`, §9.4) must not.
- */
-export const RELEASE_CACHE_PREFIX = 'fy-release:';
 
 /** The words of a message a person could have spoken: a pasted block is unwrapped; Ferretry's own plumbing is not words. */
 export function readUserMessage(

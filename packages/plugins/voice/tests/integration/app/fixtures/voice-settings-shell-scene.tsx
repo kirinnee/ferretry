@@ -8,7 +8,7 @@
  *   /d/ws/settings/voice/voice-cleanup    Voice clean-up (the machine's prompts)
  *   /d/ws/settings/voice/speedups         Speed-ups (the machine's keys)
  *   ?style=off|fix|polish   the machine's saved clean-up style (default: fix)
- *   ?theme=<family>-<mode>   ?engine=<id>|none   the chosen engine (default: sherpa-zipformer-en; none = a fresh device)   ?off=1  dictation off
+ *   ?theme=<family>-<mode>   ?engine=<id>|none   the chosen engine (default: parakeet-tdt-110m; none = a fresh device)   ?off=1  dictation off
  *   ?device=phone|computer   the device class the page reports (default: computer)
  *   ?machine=browser|parakeet   the machine's `voice.yaml` defaultEngine, read through a fake daemon (default: none named)
  *
@@ -42,7 +42,7 @@ import { DeviceSpeedupKeys } from '../../../../app/lib/stt/speedup-keys.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
-const engineParam = params.get('engine') ?? 'sherpa-zipformer-en';
+const engineParam = params.get('engine') ?? 'parakeet-tdt-110m';
 const engine = (engineParam === 'none' ? null : engineParam) as DictationEngineId | null;
 const off = params.get('off') === '1';
 const machine = params.get('machine');
@@ -77,12 +77,12 @@ class FakeStore implements ModelInstaller {
   }
 }
 
-// Zipformer is downloaded and Whisper tiny is half-way; every other engine is not installed.
+// Parakeet 110M is downloaded; every other engine is not installed.
 const voices = new OnDeviceVoices(
   ON_DEVICE_MODELS.map(model => {
     const bytes = modelDownloadBytes(model);
     const status: ModelStoreStatus =
-      model.id === 'sherpa-zipformer-en'
+      model.id === 'parakeet-tdt-110m'
         ? { state: 'installed', version: 'fake', bytes, installedAt: '2026-10-22T00:00:00.000Z' }
         : { state: 'absent' };
     return new OnDeviceVoice({
