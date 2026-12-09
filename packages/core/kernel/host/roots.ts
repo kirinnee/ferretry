@@ -14,7 +14,6 @@ import {
   type PinnedTarget,
 } from '../contract/pinned.ts';
 import { insideFence, internalRootFolder } from '../contract/home.ts';
-import { MAX_ROOT_WINDOW_BYTES } from '../contract/ports.ts';
 import type {
   DirectoryChainProblem,
   RootEntry,
@@ -32,6 +31,7 @@ import type {
   RootPublished,
   RootPublishOptions,
   RootReadLimits,
+  RootReadWindow,
   RootWriteOptions,
   SharedCredential,
   SharedCredentialSource,
@@ -39,6 +39,16 @@ import type {
 } from '../contract/ports.ts';
 import type { FileIdentity, HostFs, OpenedDirectory, OpenedFile } from './adapters/node-fs.ts';
 import { rootQuarantine, rootRemoval } from './root-removal.ts';
+import {
+  readBytesOf,
+  readCapped,
+  readTailOf,
+  readTextOf,
+  RootError,
+  type RootRefusal,
+  windowOk,
+  withinDeadline,
+} from './root-reads.ts';
 import { createPrivateDirectory } from './root-directory.ts';
 import {
   absolute,
@@ -199,60 +209,6 @@ export function scopedSubfolder(name: RootName, subfolder: string | undefined): 
   return subfolder;
 }
 export const DEFAULT_COPY_ENTRIES = 10_000;
-/** What a read that names no byte cap or deadline is given (CORE-1). */
-export const DEFAULT_READ_BYTES = 1024 * 1024;
-export const DEFAULT_READ_DEADLINE_MS = 60_000;
-
-/**
- * One whole-file read under a byte cap: asks for one byte more than the cap, so a file past it is KNOWN to be cut. A cut is
- * refused `too_large` unless the caller allowed it, so a cut answer is never parsed as whole.
- */
-async function readCapped(
-  file: OpenedFile,
-  limit: number | undefined,
-  limits: RootReadLimits | undefined,
-): Promise<{ readonly bytes: Uint8Array; readonly truncated: boolean }> {
-  const cap = limit ?? DEFAULT_READ_BYTES;
-  const bytes = await file.read(cap + 1);
-  if (bytes.byteLength <= cap) return { bytes, truncated: false };
-  if (limits?.allowTruncated !== true)
-    throw new RootError(
-      'too_large',
-      `the file is longer than this read's limit of ${String(cap)} bytes${limit === undefined ? ' (the default)' : ''}. ` +
-        'Raise the limit (the limitBytes argument), or pass { allowTruncated: true } to accept the first bytes only.',
-    );
-  return { bytes: bytes.subarray(0, cap), truncated: true };
-}
-
-/** Runs one read within its deadline (60 s unless named); a read still going at it is refused `timed_out` and finishes on its own. */
-async function withinDeadline<T>(limits: RootReadLimits | undefined, run: () => Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    const ms = limits?.timeout ?? DEFAULT_READ_DEADLINE_MS;
-    timer = setTimeout(
-      () =>
-        reject(
-          new RootError(
-            'timed_out',
-            `the read did not finish within ${String(ms)} ms. Raise it with { timeout } in the read's limits.`,
-          ),
-        ),
-      ms,
-    );
-  });
-  try {
-    return await Promise.race([run(), late]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-const windowOk = (offset: number, length: number): boolean =>
-  Number.isSafeInteger(offset) &&
-  offset >= 0 &&
-  Number.isSafeInteger(length) &&
-  length >= 0 &&
-  length <= MAX_ROOT_WINDOW_BYTES;
-
 export interface RootLayout {
   readonly home: string;
   readonly plugin: string;
@@ -260,36 +216,7 @@ export interface RootLayout {
   readonly worktrees: string;
 }
 
-/**
- * Why a root refused, host-side: the contract's {@link FolderRefusal}, plus today's guard rules a handle's caller
- * meets only as this error — `hard_link` (a file with another name that could be anywhere), `changed` (what was
- * opened is not what was checked), `not_a_file`, `no_descriptor_reach` (a folder remove, any remove of an owner
- * root, or any `rename`, on a host that cannot reach an entry through its checked folder, S44), and `not_empty` (a
- * `remove` with `onlyIfEmpty` of a folder that holds an entry).
- */
-export type RootRefusal =
-  | FolderRefusal
-  | 'read_only'
-  | 'not_declared'
-  | 'hard_link'
-  | 'changed'
-  | 'cross_device'
-  | 'not_a_file'
-  | 'no_descriptor_reach'
-  | 'not_empty'
-  | 'too_large'
-  | 'timed_out';
-
-export class RootError extends Error {
-  constructor(
-    readonly refusal: RootRefusal,
-    /** What to do about it; never a path (a root's error carries none). */
-    detail?: string,
-  ) {
-    super(detail === undefined ? `root refused: ${refusal}` : `root refused: ${refusal}: ${detail}`);
-    this.name = 'RootError';
-  }
-}
+export { RootError, type RootRefusal };
 
 const refuse = (refusal: RootRefusal): never => {
   throw new RootError(refusal);
@@ -1339,8 +1266,6 @@ const leafOf = (info: FileIdentity): RootLstat => ({
   links: info.links,
 });
 
-const decoder = new TextDecoder();
-
 /** One path checked in one root: where it is, and what the operation on it knows. */
 interface Checked {
   readonly full: string;
@@ -2040,26 +1965,9 @@ function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
       const info = await leafIdentity(scope, full);
       return info === undefined ? undefined : leafOf(info);
     },
-    readText: async (limit?: number, limits?: RootReadLimits) =>
-      await withinDeadline(limits, async () =>
-        decoder.decode((await read(async file => await readCapped(file, limit, limits))).bytes),
-      ),
-    readBytes: async (
-      limit?: number | { readonly offset: number; readonly length: number },
-      limits?: RootReadLimits,
-    ) => {
-      if (typeof limit === 'object') {
-        if (!windowOk(limit.offset, limit.length)) refuse('outside');
-        return (
-          await withinDeadline(
-            limits,
-            async () => await read(async file => await file.readWindow(limit.offset, limit.length)),
-          )
-        ).bytes;
-      }
-      return (await withinDeadline(limits, async () => await read(async file => await readCapped(file, limit, limits))))
-        .bytes;
-    },
+    readText: async (limit?: number, limits?: RootReadLimits) => await readTextOf(read, limit, limits),
+    readBytes: async (limit?: number | RootReadWindow, limits?: RootReadLimits) =>
+      await readBytesOf(read, limit, limits),
     fileIdentity: identityNow,
     readDurable: async <T>(
       limit?: number,
@@ -2535,31 +2443,9 @@ function rootHandle(setup: HandleSetup): RootHandle {
       if (!lexical.ok) return lexical;
       return check(lexical.value) ?? lexical;
     },
-    readText: async (path, limit, limits) =>
-      await withinDeadline(limits, async () =>
-        decoder.decode((await read(path, async file => await readCapped(file, limit, limits))).bytes),
-      ),
-    readBytes: async (path, limit, limits) => {
-      if (typeof limit === 'object') {
-        if (!windowOk(limit.offset, limit.length)) refuse('outside');
-        return (
-          await withinDeadline(
-            limits,
-            async () => await read(path, async file => await file.readWindow(limit.offset, limit.length)),
-          )
-        ).bytes;
-      }
-      return (
-        await withinDeadline(limits, async () => await read(path, async file => await readCapped(file, limit, limits)))
-      ).bytes;
-    },
-    readTail: async (path, maxBytes, limits) => {
-      if (!windowOk(0, maxBytes)) refuse('outside');
-      return await withinDeadline(
-        limits,
-        async () => await read(path, async file => await file.readWindow(-maxBytes, maxBytes)),
-      );
-    },
+    readText: async (path, limit, limits) => await readTextOf(use => read(path, use), limit, limits),
+    readBytes: async (path, limit, limits) => await readBytesOf(use => read(path, use), limit, limits),
+    readTail: async (path, maxBytes, limits) => await readTailOf(use => read(path, use), maxBytes, limits),
     openBytes,
     writeText: async (path, text, options) => await write(path, text, options),
     writeBytes: async (path, bytes, options) => await write(path, bytes, options),
