@@ -2,17 +2,26 @@
   "name": "@ferretry/plugin-loops",
   "version": "5.0.0",
   "private": true,
-  "description": "Loops (plugins piece of Ferretry 5): repeating work toward one outcome. Contract only until L1 adds the manifest",
+  "description": "Loops (plugins piece of Ferretry 5): repeating work toward one outcome. L1: loop files, project settings, the machine ceiling, the fy loop verbs and loops.sqlite; the runner is L2",
   "type": "module",
   "exports": {
-    "./contract": "./contract/index.ts"
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
   },
   "dependencies": {
     "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/core-gate": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "@ferretry/plugin-board": "workspace:*",
     "@ferretry/std": "workspace:*",
     "zod": "4.4.3"
   },
-  "sideEffects": false
+  "sideEffects": false,
+  "ferretry": {
+    "id": "loops",
+    "manifest": "./manifest.ts"
+  }
 }
