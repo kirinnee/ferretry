@@ -172,7 +172,8 @@ export const closedScopeOf = (query: BoardQuery): ClosedCountScope => ({
   ...(query.project === undefined ? {} : { project: query.project }),
   ...(query.ferret === undefined ? {} : { ferret: query.ferret }),
   ...(query.kind === undefined ? {} : { kind: query.kind }),
-  ...(query.visibility === 'public' || query.visibility === 'private' ? { visibility: query.visibility } : {}),
+  // Steps are never counted unless the query asks for the private ones.
+  visibility: query.visibility === 'private' ? 'private' : 'public',
 });
 
 /**

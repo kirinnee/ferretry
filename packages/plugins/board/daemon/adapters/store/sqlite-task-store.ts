@@ -758,7 +758,7 @@ const linkStatements = (id: string, rows: readonly LinkRow[]) => [
   })),
 ];
 
-function refusalOf(failure: DbFailure): Error {
+export function refusalOf(failure: DbFailure): Error {
   switch (failure.kind) {
     case 'stale':
       return staleError();

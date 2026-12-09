@@ -632,6 +632,19 @@ the columns and indexes the archive and the steps read by (`closed_at`, `ferret`
 `(category, closed_at)`; the 30-day purge and the removal of an archived task's events use `archived_at` (`tasks_archived`,
 archived rows only). A scan of every task (`'all'`) never reads an archived row.
 
+**Steps and retention (B4).** A step is a private task (a ferret's own bookkeeping). It is never in the board count (a
+count excludes private tasks unless the query asks for them), never on a lane page, and **never keeps a ferret live**:
+the board's answer to `session.archive-keeps` leaves private tasks out. A ferret's archive (`ferret.changed`,
+`change: archived`) archives that ferret's steps in any state and deletes its focus row in ONE transaction; the id comes
+from the parsed hook payload and no route does it, so a ferret cannot archive another ferret's steps or a person's task.
+The board offers retention the kernel's `Archivable` of kind `task`: closed or dropped tasks are archived (one id per
+call, never an open task), and an archived task's history rows are deleted in transactions of at most 500 rows (the task
+row stays, so `&F123` still opens). `due` pages are at most 500 and read `tasks_archive` / `tasks_archived`; the ages are
+retention's (`retention.yaml`, CORE-20). A ferret's focus is a `focus_rows` row (not `focus.json`, which is deleted),
+removed by the same archive. **Declared GAPs:** Ferrets emits `archived` nowhere until CORE-21, and nothing registers the
+board's `Archivable` until CORE-20's runner exists, so neither fires yet; `answers.json` moves into `board.sqlite` after
+the asks train merges.
+
 **Declared GAPs** (the whole-board reads that still scan every unarchived task, none on a hot path): the search index
 (`work-source`, closed tasks are searchable), `GET /v1/board/ids`, the approval licence check (one Yes makes one task,
 whichever lane it is in now) and a lane relocation (it moves closed tasks too). The rest of the board reads one task
