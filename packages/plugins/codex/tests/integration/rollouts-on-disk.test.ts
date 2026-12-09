@@ -127,6 +127,20 @@ describe('Codex rollouts on a real folder', () => {
     expect(await w.rollouts.transcript.read('f1' as FerretId, 'no-such-entry')).toEqual([]);
   });
 
+  test('CORE-1 B3: a rollout over 16 MiB says so, and usage is empty; a smaller one reads whole', async () => {
+    const w = await world();
+    await w.rollouts.launched(w.specOf('f1'));
+    await w.write('f1', 'rollout-a.jsonl', `${header('native-a', w.agent('f1'))}${said('x'.repeat(17 * 1024 * 1024))}`);
+
+    const entries = await w.rollouts.transcript.read('f1' as FerretId);
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.role).toBe('system');
+    expect(entries[0]?.text).toContain('over 16 MiB');
+    expect(await w.rollouts.transcript.read('f1' as FerretId, entries[0]?.id)).toEqual([]);
+    expect(await w.rollouts.usage.turns('f1' as FerretId)).toEqual([]);
+  });
+
   test('a tail skips a line that is not a record and keeps the record before it', async () => {
     const w = await world();
     await w.rollouts.launched(w.specOf('f1'));

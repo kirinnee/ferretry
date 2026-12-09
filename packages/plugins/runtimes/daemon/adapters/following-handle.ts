@@ -42,7 +42,7 @@
  * name there (never a sign-in file's name, never outside the home, never the daemon's home).
  */
 import { basename, join, relative, sep } from 'node:path';
-import type { FencedPath, RootEntry, RootHandle, RootsPort } from '@ferretry/kernel/contract';
+import type { FencedPath, RootEntry, RootHandle, RootReadLimits, RootsPort } from '@ferretry/kernel/contract';
 import { isSignInName } from '../lib/account/credentials.ts';
 
 /** A harness's own sign-in file (the one list in `account/credentials.ts`): never listed, never read. */
@@ -53,7 +53,8 @@ export interface ReadHandle {
   resolve: RootHandle['resolve'];
   entries(path: FencedPath): Promise<readonly RootEntry[]>;
   readText(path: FencedPath, limitBytes?: number): Promise<string>;
-  readBytes(path: FencedPath, limitBytes?: number): Promise<Uint8Array>;
+  /** `limits.allowTruncated`: a caller that asks for one byte past its bound and judges the length itself (CORE-1). */
+  readBytes(path: FencedPath, limitBytes?: number, limits?: RootReadLimits): Promise<Uint8Array>;
 }
 
 const refused = (): Error => new Error('the file is not read (a sign-in file, or not the file that was judged)');
@@ -104,7 +105,7 @@ export function followingHandle(
    * The bytes of `path`: judged by real path, read through the real path, kept only when the real path's name still reaches
    * the file that was opened. With `follow` off no link may be anywhere in the path.
    */
-  const checked = async (path: FencedPath, limitBytes?: number): Promise<Uint8Array> => {
+  const checked = async (path: FencedPath, limitBytes?: number, limits?: RootReadLimits): Promise<Uint8Array> => {
     const target = await real(path);
     if (target === undefined || isSignIn(basename(target))) throw refused();
     if (!follow) {
@@ -113,8 +114,11 @@ export function followingHandle(
     }
     const placed = at(target);
     if (!placed.ok) throw refused();
-    const bytes = await reach.readDurable(placed.value, limitBytes, async held =>
-      (await held.stillNames()) ? held.bytes : undefined,
+    const bytes = await reach.readDurable(
+      placed.value,
+      limitBytes,
+      async held => ((await held.stillNames()) ? held.bytes : undefined),
+      limits,
     );
     if (bytes === undefined) throw refused();
     return bytes;
@@ -138,7 +142,8 @@ export function followingHandle(
     },
     readText: async (path: FencedPath, limitBytes?: number) =>
       new TextDecoder().decode(await checked(path, limitBytes)),
-    readBytes: async (path: FencedPath, limitBytes?: number) => await checked(path, limitBytes),
+    readBytes: async (path: FencedPath, limitBytes?: number, limits?: RootReadLimits) =>
+      await checked(path, limitBytes, limits),
   });
 }
 
