@@ -118,6 +118,26 @@ describe('POST /v1/tidy/close reads its body before anything else', () => {
   });
 });
 
+describe('POST /v1/tidy/close answers an ask it could not close', () => {
+  test('503 unavailable when the asks cannot be reached', async () => {
+    const planner = {
+      plan: async () => ({ ok: false as const, message: 'unused' }),
+      known: async () => true,
+      close: async () => ({ ok: false as const, reason: 'unavailable' as const, message: 'asks offline' }),
+    };
+    const collector = new ScratchCollector({
+      ferrets: new FakeFerrets(),
+      worktrees: new MemoryFolders(),
+      nowMs: () => NOW,
+      config: () => SCRATCH_DEFAULTS,
+      record: async () => {},
+    });
+    const r = tidyRoutes(collector, planner);
+    const owner = { ...call({ body: { id: 'A1', ferret: 'lead' } }), standing: ownerStanding() } as CallContext;
+    await expect(r['POST /v1/tidy/close'](owner)).rejects.toMatchObject({ status: 503, code: 'unavailable' });
+  });
+});
+
 describe('tidy on the test host', () => {
   /** Gate's stand-in admission: who calls is whatever the test says, as the real Gate would stamp it. */
   const gateFor = (standing: () => CallStanding) => new StandInAdmission(() => standing());

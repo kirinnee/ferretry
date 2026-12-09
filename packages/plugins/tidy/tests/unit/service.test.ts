@@ -220,4 +220,35 @@ describe('TidyService.plan', () => {
       message: 'asks are damaged',
     });
   });
+
+  test('a store that ignores the state filter cannot make a closed ask part of the plan; gates are read across pages', async () => {
+    const { store, board: _unused } = { store: new StubAsksV2Store(), board: undefined };
+    const view = store.view(ME);
+    await view.raise(
+      { kind: 'task', title: 'open', why: 'w', from: ME, raisedBy: 'agent' },
+      { requestId: 'p1', by: ME },
+    );
+    const [row] = (await view.find({ state: ['open'] })).rows;
+    const closed = { ...row!, id: 'A7' as never, state: 'dismissed' as const };
+    let read = 0;
+    const asks = {
+      find: async (query: { in?: string }) => {
+        const own = query.in !== 'machine';
+        if (!own) read++;
+        return {
+          v: 1 as const,
+          entity: 'ask',
+          version: 1,
+          indexedAt: '',
+          rows: own ? [closed, row!] : [],
+          next: own || read > 1 ? null : 'page-2',
+        };
+      },
+      show: async () => undefined,
+      close: async () => {},
+    };
+    const result = await new TidyService({ ferrets: new FakeFerrets(), asks, board: () => board() }).plan(ME);
+    expect(result.ok && result.plan.close.map(close => close.id)).toEqual([row!.id]);
+    expect(read).toBeGreaterThanOrEqual(2);
+  });
 });
