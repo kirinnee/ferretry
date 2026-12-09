@@ -1514,11 +1514,14 @@ command says so at the moment somebody might be tempted to do that instead.
   `fleet.use`, a person's call, and needs an unlock from a governed device. The "Allow this tool" sheet is drawn by the page and
   is only a convenience. **Closed:** the agent now turns every app `tools/call` into its own `session/request_permission`,
   on the ferret that showed the app, so a device posting the route directly (**including one paired with `fy pair --limited`**)
-  no longer goes around the ferret's permission mode, and the Warden sees the ask like any other tool's. **What is left, exactly:**
+  no longer goes around the ferret's permission mode, and the ask is recorded like any other tool's ask (under `ask` a person sees it, and so does the Warden's view of a held ferret; under `allow-once` it is only the automatic "chose" line in the transcript). **What is left, exactly:**
   the answer is the ferret's own mode's. A ferret on `ask` shows its person the ask and nothing runs without their allow; a
   ferret on `allow-once` (the free mode's default) allows it at once, as it allows its own tools, so on such a ferret **`fleet.use`
   on a device still means it can run every app-visible tool of the MCP servers that ferret has connected**, with the person's
-  attention only where the ferret's mode puts it. The call is bound to the server that served the app, and it is recorded
+  attention only where the ferret's mode puts it. **An ask ends with its request:** the daemon waits 120 s for the whole call, and the
+  agent ends its ask 35 s early (the 30 s call's own time and a 5 s margin kept back), so a question left unanswered is refused,
+  never allowed late, and a tool the app was told had failed never runs. **One app ask is held at a time:** while one is held, a
+  second concurrent app call is refused, the same way the runner refuses a second held question of any kind. The call is bound to the server that served the app, and it is recorded
   (`ferretry-harness.app-called`, the ferret and the tool name). The tool's `app` visibility is checked only by the agent: the daemon
   has no tool list.
 

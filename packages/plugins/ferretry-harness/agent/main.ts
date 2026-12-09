@@ -140,6 +140,7 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
       createDriver: modeFor,
       shellEnv,
       secretVars: secretEnvNames,
+      maskEnv: maskVars,
       provider,
       defaultModel: plan.defaultModel ?? '',
       modelInfo: () => ({
@@ -172,6 +173,7 @@ export async function runAcpAgent(io: AgentIo, env: AgentEnv, session: AgentSess
           home,
           skillsDir: join(home, 'skills'),
           shellEnv,
+          maskEnv: maskVars,
           secretEnvNames,
         };
         const connected = mcp.servers.filter(server => server.connected).map(server => server.name);

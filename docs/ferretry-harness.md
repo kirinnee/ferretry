@@ -79,13 +79,19 @@ routes answer `503` until the daemon half is built.
 - **An app's tool call is asked of the ferret's own permission layer; on `allow-once` that is an automatic yes.** The consent sheet
   is drawn by the page, so it is not the gate. The agent finds the app by the hash in the session's own journal, then sends
   `session/request_permission` (kind `other`, the server, the tool and its arguments, one-time options only) on THAT session, and
-  calls the MCP server only on an explicit allow. A ferret on `ask` shows its person the question and the Warden sees it, so a
+  calls the MCP server only on an explicit allow. A ferret on `ask` shows its person the question (recorded like any other tool's ask; under `allow-once` it is only the automatic "chose" line), so a
   device that posts `POST /v1/ferrets/:ferretId/apps/:sha256/call` directly (including one paired with `fy pair --limited`) can no
   longer run a tool unseen. A ferret on `allow-once` (free mode's default) answers yes by itself, exactly as it does for its own
   tools, so on such a ferret an unlocked `fleet.use` device can still run an app-visible tool of that app's server with any
   arguments (visibility defaults to `["model","app"]`, so that is most tools). Every call is audited and bound to the server that
   served the app. A `resources/read` of the app's own `ui://` resource is a read and is not asked. Do not give `fleet.use` to a
   device you would not trust with the tools of an `allow-once` ferret.
+- **An app's ask ends with its request, and only one is held at a time.** The daemon waits 120 s (the runner's own cap) for the whole
+  call. The agent ends its ask 35 s before that (the call's own 30 s and a 5 s margin kept back), and when the request ends, for any
+  reason, the runner answers a question still held for it `cancelled` and drops it. So an Allow that comes too late finds no question and
+  nothing runs, an app that was told "failed" never has the tool run behind its back, and the model's own asks are not blocked by a
+  stale one. The runner holds one question per ferret, so while one app ask is held a second concurrent app call (or a model ask) is
+  refused `invalid params` and the app sees the one fixed refusal; nothing queues.
 - **The agent's home is writable by the model.** Bash runs as the owner in both modes, so a prompt-injected ferret can rewrite
   `apps/<sha>.json`, the file that records which MCP server served an app. Before the server was bound that would have sent an
   app's calls to a different connected server than the one its `AppRef` and the sheet name. Now the daemon sends the server from
@@ -104,7 +110,7 @@ sign-in's client where this plugin may not: it posts `{variable: "OPENAI_API_KEY
 ferret's own `fys_` credential as the bearer, and that credential never leaves the slim root's transport (the agent does not hold
 it). The route decides again whether this launch would bind that variable to a ChatGPT login (harness, login kind, binding), so a
 plan edited to say `renew` gains nothing. The fresh key is held in memory only: it replaces the key the next call starts with,
-and is masked like the first; it is never logged, journaled, put in a tool's environment or in an error. Any other answer
+and is masked in every tool's output (strict tools, free mode's bash, MCP output) like the first; it is never logged, journaled, put in a tool's environment or in an error. Any other answer
 (a refusal, a sign-in that must be redone, a limit, a daemon that is away) gives no key and the person sees the provider's own 401.
 `chatgpt` is **not** in the harness's `accepts` yet (the approved sign-in button and the plan notices come first), so no ferret
 carries the marker today.
@@ -112,8 +118,10 @@ carries the marker today.
 ## The last step may not call a tool
 
 The loop hands every mode its own step limit (`PrepareCallInput.maxSteps`). On the last allowed step strict mode adds its
-MAX-STEPS reminder and returns `toolChoice: "none"`, which the three wires send (`tool_choice` `none`; the tools stay declared so
-the cached prefix is unchanged), so a model that would rather call one is told, and made, to answer in text.
+MAX-STEPS reminder and returns `toolChoice: "none"`, which the wires send **to the two first-party APIs only** (`api.anthropic.com`, `api.openai.com`; `tool_choice` `none`, the tools
+stay declared so the cached prefix is unchanged), so a model that would rather call one is told, and made, to answer in text.
+A compatible service (DeepSeek, GLM, MiniMax, a local server) may answer that field with a 400 or ignore it, so it is never sent
+there; the reminder still reads the same and the turn loop's own step cap ends the turn if the model calls a tool anyway.
 
 ## Strict tools: what bash sees, what output shows
 

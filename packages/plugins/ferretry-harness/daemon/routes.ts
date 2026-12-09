@@ -11,7 +11,7 @@ import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import type { JsonValue } from '@ferretry/std';
 import {
-  APP_CALL_TIMEOUT_MS,
+  APP_CALL_DEADLINE_MS,
   AppCallRequestSchema,
   HARNESS_KEYS,
   MAX_APP_CALL_BYTES,
@@ -79,7 +79,7 @@ export interface RouteDeps {
  *   hash, and the agent refuses the call unless it is the server that served the app, so the server a consent sheet names is
  *   provably the one called. A `resources/read` is `ui://` only. The tool's `app` visibility is checked ONLY by the agent: this
  *   daemon has no tool list, so the route cannot check it (a gap the docs declare: the agent's own check is the only one). The
- *   30 s and 10 MB bounds are enforced here as well.
+ *   request's own 120 s deadline (the ferret's ask for the person, then the 30 s call) and the 10 MB bound are enforced here as well.
  * - What leaves is masked by the kernel's redaction, key by key and value by value, and a failure of the agent is a fixed
  *   sentence, never the agent's own text.
  */
@@ -143,7 +143,7 @@ export function appRoutes(deps: RouteDeps) {
         '_ferretry/app_call',
         // The server is the app record's, never the caller's; the agent checks it equals the server that served the app.
         { sha256, server: app.server, method: request.method, params: request.params },
-        APP_CALL_TIMEOUT_MS,
+        APP_CALL_DEADLINE_MS,
       );
       if (!answered.ok) {
         if (answered.error.code === -32601)

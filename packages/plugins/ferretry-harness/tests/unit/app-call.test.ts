@@ -1,6 +1,16 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { APP_CALL_METHOD, type AppCallRequest, type AppRef, type McpHost } from '../../contract/index.ts';
+import {
+  APP_CALL_DEADLINE_MS,
+  APP_CALL_MARGIN_MS,
+  APP_CALL_METHOD,
+  APP_CALL_TIMEOUT_MS,
+  type AppCallRequest,
+  type AppRef,
+  type McpHost,
+} from '../../contract/index.ts';
+import { APP_CALL_LIMITS, type AppCallSession, handleAppCall } from '../../agent/core/app-call.ts';
+import type { RpcError } from '../../agent/core/rpc.ts';
 import {
   callTool,
   cleanup,
@@ -180,5 +190,75 @@ describe('an app call goes through the ferret’s own permission path', () => {
     await second.call('session/resume', { sessionId: first.sessionId, cwd: '/work', mcpServers: [] });
     should((await second.call(APP_CALL_METHOD, toolsCall())).result).eql({ content: [] });
     should(calls).have.length(1);
+  });
+});
+
+describe('an ask ends with its request', () => {
+  const app: AppRef = APP;
+  const session = (over: Partial<AppCallSession>) => {
+    const called: unknown[] = [];
+    const made: AppCallSession = {
+      signal: new AbortController().signal,
+      appOf: () => app,
+      // Like the agent's peer: an aborted signal ends the wait as `cancelled`.
+      ask: (_toolCall, signal) =>
+        new Promise(resolve => {
+          signal.addEventListener('abort', () => resolve('cancelled'), { once: true });
+        }),
+      call: async input => {
+        called.push(input);
+        return { ok: true, result: { content: [] } };
+      },
+      ...over,
+    };
+    return { made, called };
+  };
+  const params = toolsCall();
+
+  it('refuses without calling the tool when the person answers after the ask’s deadline', async () => {
+    const { made, called } = session({});
+    // The ask is held with no answer: it ends at its own deadline and is refused.
+    await handleAppCall(params, () => made, { requestMs: 200, askMs: 20 }).then(
+      () => {
+        throw new Error('it ran');
+      },
+      (error: RpcError) => should(error.message).equal('the app’s tool call was not allowed'),
+    );
+    should(called).have.length(0);
+  });
+
+  it('refuses a late Allow that arrives after the whole request’s deadline, and never calls the tool', async () => {
+    const { made, called } = session({
+      // An ask that ignores its own signal and answers Allow only after the request deadline.
+      ask: async () => {
+        await new Promise(resolve => setTimeout(resolve, 40));
+        return { result: { outcome: { outcome: 'selected', optionId: 'allow_once' } } };
+      },
+    });
+    await handleAppCall(params, () => made, { requestMs: 10, askMs: 5 }).then(
+      () => {
+        throw new Error('it ran');
+      },
+      (error: RpcError) => should(error.code).equal(-32003),
+    );
+    should(called).have.length(0);
+  });
+
+  it('bounds the call by the request’s deadline and by the session’s lifetime', async () => {
+    const lifetime = new AbortController();
+    const { made, called } = session({
+      signal: lifetime.signal,
+      ask: async () => ({ result: { outcome: { outcome: 'selected', optionId: 'allow_once' } } }),
+    });
+    await handleAppCall(params, () => made, { requestMs: 1_000, askMs: 500 });
+    const input = called[0] as { signal: AbortSignal };
+    should(input.signal.aborted).equal(false);
+    lifetime.abort();
+    should(input.signal.aborted).equal(true);
+  });
+
+  it('keeps the ask’s time short of the request’s, with the call’s own time and a margin held back', () => {
+    should(APP_CALL_LIMITS.askMs + APP_CALL_TIMEOUT_MS + APP_CALL_MARGIN_MS).equal(APP_CALL_DEADLINE_MS);
+    should(APP_CALL_DEADLINE_MS).equal(120_000);
   });
 });

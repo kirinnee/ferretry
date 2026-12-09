@@ -70,6 +70,8 @@ export interface AgentDeps {
   /** What a tool's shell may see, and the NAMES of the variables whose values are masked: handed to every mode (`ModeDeps`). */
   readonly shellEnv: Readonly<Record<string, string>>;
   readonly secretVars: readonly string[];
+  /** A live record of values to mask (`ModeDeps.maskEnv`). */
+  readonly maskEnv?: Readonly<Record<string, string>>;
   readonly compactAt?: number;
   /** The facts about a work folder. */
   readonly facts: (cwd: string) => Promise<WorkFacts>;
@@ -369,6 +371,7 @@ export class AcpAgent implements RpcHandlers {
       now: () => this.deps.now().getTime(),
       shellEnv: this.deps.shellEnv,
       secretVars: this.deps.secretVars,
+      ...(this.deps.maskEnv === undefined ? {} : { maskEnv: this.deps.maskEnv }),
     });
     // A mode shapes its tools once, before its first `prepareCall` (free mode builds its bash tool and shim from this).
     live.driver = { driver, env, tools: driver.tools(live.tools.host) };

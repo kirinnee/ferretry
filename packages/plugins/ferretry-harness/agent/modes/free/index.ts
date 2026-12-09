@@ -15,5 +15,10 @@ export const FREE_PROMPT: string = PROMPT_TEXT;
 export function freeMode(deps: ModeDeps, options: FreeOptions = {}): ModeDriver {
   // The environment a command starts from and the names whose values are masked come typed on `ModeDeps`; `options` (tests,
   // embedding) still win over them.
-  return new FreeDriver(deps, { env: deps.shellEnv, secretVars: deps.secretVars, ...options });
+  return new FreeDriver(deps, {
+    env: deps.shellEnv,
+    secretVars: deps.secretVars,
+    ...(deps.maskEnv === undefined ? {} : { maskEnv: deps.maskEnv }),
+    ...options,
+  });
 }

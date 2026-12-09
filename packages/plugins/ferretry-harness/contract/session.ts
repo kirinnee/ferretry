@@ -68,6 +68,11 @@ export interface ModeDeps {
    * builds it for both modes). Free mode's one bash tool runs with it; strict mode's tools are given the same by the composition.
    */
   readonly shellEnv: Readonly<Record<string, string>>;
+  /**
+   * A live record (read on every use) of the values to mask: the launch's whole environment and any key a renewal brought later. Read by the
+   * masker only, never handed to a shell. Absent, `shellEnv` and the process environment are masked.
+   */
+  readonly maskEnv?: Readonly<Record<string, string>>;
   /** NAMES (never values) of the variables whose values are masked wherever they would reach the chat: the provider key and the credentials. */
   readonly secretVars: readonly string[];
 }

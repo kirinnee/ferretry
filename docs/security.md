@@ -187,7 +187,7 @@ server**, and it is drawn inside your chat.
 - **What it cannot do by itself.** Reach another server, another ferret's app, a file, a secret, or any route of the daemon.
 - **Residuals, said plainly.**
   - The **consent sheet is a convenience of the page, not the gate.** Every app `tools/call` is also a `session/request_permission`
-    from the agent, under that ferret's permission mode and visible to the Warden, so posting the route directly no longer skips
+    from the agent, under that ferret's permission mode and recorded like any other tool's ask, so posting the route directly no longer skips
     the ferret's permission layer. What is left: a ferret on `allow-once` (free mode's default) allows it without a person
     looking, so on such a ferret any unlocked `fleet.use` device (including one paired with `fy pair --limited`) can still
     run an app-visible tool of its connected servers. See [grants.md](grants.md#declared-gaps).
