@@ -15,6 +15,7 @@ import { type ProviderPreset, presetHarnesses } from '../../daemon/lib/presets/s
 import {
   ANTHROPIC_SUBSCRIPTION_SENTENCE,
   OPENAI_SUBSCRIPTION_SENTENCE,
+  ferretryHarnessKeys,
   planProvider,
 } from '../../daemon/lib/provider-plan/index.ts';
 import { emptyVault } from '../support/fake-vault.ts';
@@ -163,6 +164,39 @@ test('a Claude half wins over a Codex half, and a placeholder that is not a plai
   expect(outcome.ok).toBe(false);
 });
 
+test('a Codex provider with query parameters is refused: the built-in agent does not send them', () => {
+  const login = {
+    harness: 'codex',
+    store: 'environment',
+    env: { K: '${secret:K}' },
+    codexProvider: {
+      id: 'acme',
+      baseUrl: 'https://x.example/v1',
+      keyVariable: 'K',
+      queryParams: { 'api-version': '2024' },
+    },
+  };
+  expect(planProvider('az', login as never)).toEqual(
+    err(
+      'the login az adds query parameters to its provider address (acme), which the built-in agent does not send, so it cannot spend it',
+    ),
+  );
+  const plain = { ...login, codexProvider: { ...login.codexProvider, queryParams: {} } };
+  expect(planProvider('az', plain as never).ok).toBe(true);
+  expect(ferretryHarnessKeys(login as never)).toEqual([]);
+  // One of Codex's own providers carries no address the agent can reach.
+  const own = {
+    harness: 'codex',
+    store: 'environment',
+    env: { K: '${secret:K}' },
+    codexProvider: { id: 'ollama', keyVariable: 'K' },
+  };
+  expect(planProvider('own', own as never)).toEqual(
+    err('the login own uses ollama, a provider Codex configures itself, with no address the built-in agent can reach'),
+  );
+  expect(ferretryHarnessKeys(plain as never)).toEqual(['ferretry-free', 'ferretry-strict']);
+});
+
 // ── through the kinds and the real port ──────────────────────────────────────────────────────────
 
 const REFERENCE = '${secret:DEEPSEEK_API_KEY}';
@@ -282,6 +316,14 @@ test('the real Logins port plans a login, refuses a sign-in and a cloud login, a
       expect(await api.launchRefusal('bedrock', harness)).toContain('the login bedrock');
       expect(await api.launchRefusal('nobody', harness)).toBeDefined();
     }
+    // A login is listed for the built-in agent only when it can be planned.
+    const listed = new Map<string, readonly string[]>(
+      (await api.list()).logins.map(login => [login.id, login.harnesses]),
+    );
+    expect(listed.get('ds')).toEqual(expect.arrayContaining(['ferretry-free', 'ferretry-strict']));
+    expect(listed.get('key')).toEqual(expect.arrayContaining(['ferretry-free', 'ferretry-strict']));
+    for (const id of ['bedrock', 'subscription', 'chatgpt']) expect(listed.get(id)).not.toContain('ferretry-free');
+    await expect(kinds.endpoint.env('bedrock', 'ferretry-free')).rejects.toThrow('cannot be spent by ferretry-free');
     // Everything else is as it was: Claude Code on its own sign-in still starts.
     expect(await api.launchRefusal('subscription', 'claude-code')).toBeUndefined();
   } finally {

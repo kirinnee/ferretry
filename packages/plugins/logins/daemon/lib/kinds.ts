@@ -32,6 +32,7 @@ import {
 import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
 import {
   ANTHROPIC_SUBSCRIPTION_SENTENCE,
+  ferretryHarnessKeys,
   FERRETRY_KEYS,
   isFerretryKey,
   OPENAI_SUBSCRIPTION_SENTENCE,
@@ -131,6 +132,10 @@ const OTHER_TOOLS: readonly string[] = [
   ...SPENDER_TOOLS,
   ...KEY_TOOLS.map(item => item.tool),
 ];
+
+/** Whether the login can be spent by `harness`: a tool its own halves name, or the built-in agent when the login can be planned. */
+const spendableBy = (file: Parameters<typeof credentialHarnessKeys>[0], harness: string): boolean =>
+  [...credentialHarnessKeys(file), ...ferretryHarnessKeys(file)].includes(harness);
 
 const POLL_MS = 250;
 const POLLS = 20;
@@ -303,7 +308,7 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
         throw new Error('OpenCode refuses an Anthropic subscription; choose an API key or endpoint login');
       if (harness === 'opencode' && file.store !== 'environment')
         throw new Error('OpenCode accepts API-key and endpoint logins only');
-      if (kind === undefined || !credentialHarnessKeys({ ...file, harness: kind }).includes(harness))
+      if (kind === undefined || !spendableBy({ ...file, harness: kind }, harness))
         throw new Error(`Login ${login} cannot be spent by ${harness}`);
       // A tool of a shared provider key (dsh) is handed that one variable and nothing else of the login.
       // (The check above proved the login carries it, so the variable is there.)

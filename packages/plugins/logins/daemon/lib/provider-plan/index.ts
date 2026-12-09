@@ -83,6 +83,11 @@ function codexPlan(login: string, half: CredentialHalf): Result<ProviderPlan, st
   const keyVar = provider.keyVariable;
   if (keyVar === undefined || !isReference(half.env[keyVar]))
     return refuse(login, `sends no API key to its provider (${provider.id}), so the built-in agent cannot spend it`);
+  if (Object.keys(provider.queryParams ?? {}).length > 0)
+    return refuse(
+      login,
+      `adds query parameters to its provider address (${provider.id}), which the built-in agent does not send, so it cannot spend it`,
+    );
   const template = provider.baseUrl ?? BUILT_IN_ADDRESS[provider.id];
   if (template === undefined)
     return refuse(
@@ -129,8 +134,7 @@ export function planProvider(id: string, file: PlannableLogin): Result<ProviderP
   const claude = credentialHalf(file, 'claude');
   if (claude !== undefined) return claudePlan(id, claude);
   const codex = credentialHalf(file, 'codex');
-  if (codex !== undefined) return codexPlan(id, codex);
-  return refuse(id, 'has nothing the built-in agent can spend');
+  return codex === undefined ? refuse(id, 'has nothing the built-in agent can spend') : codexPlan(id, codex);
 }
 
 /** The login file of a stored word a plugin key names: a file's `harness` is a plugin key (`claude-code`, `codex`). */
@@ -151,4 +155,9 @@ export function ferretryLaunchRefusal(
   if (login === undefined) return `Login ${id} cannot be spent by the built-in agent`;
   const planned = planProvider(id, login);
   return planned.ok ? undefined : planned.error;
+}
+
+/** The built-in agent's harness keys a login is offered to: both when it can be planned, none when it cannot. */
+export function ferretryHarnessKeys(file: PlannableLogin): readonly string[] {
+  return planProvider('', file).ok ? FERRETRY_KEYS : [];
 }
