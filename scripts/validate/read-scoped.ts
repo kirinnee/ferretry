@@ -74,9 +74,12 @@ export const check: Check = {
       if (pkg.id === 'vault' || pkg.id === 'kernel') continue;
       if (ctx.packageId !== undefined && pkg.id !== ctx.packageId) continue;
       for (const file of sourceFiles(pkg, { tests: false }))
-        if (areaOf(pkg, file) === 'daemon')
-          findings.push(...readScopedIn(file, relative(ws.root, file).split(sep).join('/')));
+        if (areaOf(pkg, file) === 'daemon') {
+          const where = relative(ws.root, file).split(sep).join('/');
+          findings.push(...ctx.cache.get('read-scoped', file, where, () => readScopedIn(file, where)));
+        }
     }
+    ctx.cache.flush();
     return findings;
   },
 };

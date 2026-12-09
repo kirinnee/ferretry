@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseSync } from 'oxc-parser';
 import { type Model, buildModel } from '../registries.ts';
+import { type FileCache, fileCacheFor } from './file-cache.ts';
 import type { Finding } from './graph.ts';
 
 export type { Finding };
@@ -14,6 +15,8 @@ export type { Finding };
 export interface CheckContext {
   readonly root: string;
   model(): Promise<Model>;
+  /** What a check finds in one file, by that file's bytes: only for a check that is a pure function of the file. */
+  readonly cache: FileCache;
   /** `--package <id>`: restrict findings to one package where the check can. */
   readonly packageId?: string;
   /** The git ref the `ports-pending/` ledger may not grow from (default `origin/rebuild/5.0`). */
@@ -51,6 +54,7 @@ export function contextFor(
   let model: Promise<Model> | undefined;
   return {
     root,
+    cache: fileCacheFor(root),
     model: () => {
       model ??= buildModel(root);
       return model;
@@ -138,12 +142,17 @@ export interface ParsedFile {
   line(offset: number): number;
 }
 
+/** One parse per file per process: the checks read the same files, and the source is compared, so an edit is seen. */
+const parsedFiles = new Map<string, ParsedFile>();
+
 export function parseFile(file: string): ParsedFile {
   const source = readFileSync(file, 'utf8');
+  const hit = parsedFiles.get(file);
+  if (hit !== undefined && hit.source === source) return hit;
   const parsed = parseSync(file, source, { sourceType: 'module' });
   const starts: number[] = [0];
   for (let i = 0; i < source.length; i++) if (source.charCodeAt(i) === 10) starts.push(i + 1);
-  return {
+  const result: ParsedFile = {
     file,
     source,
     program: parsed.program as unknown as AstNode,
@@ -158,6 +167,8 @@ export function parseFile(file: string): ParsedFile {
       return lo + 1;
     },
   };
+  parsedFiles.set(file, result);
+  return result;
 }
 
 /** Depth-first over every AST node; `visit` gets the node and its parent chain (nearest last). */
