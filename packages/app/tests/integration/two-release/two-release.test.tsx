@@ -101,7 +101,7 @@ interface Scenario {
 async function pairDevice(daemon: StartedDaemon, grants: 'full' | 'limited', appBuild?: number): Promise<Scenario> {
   const session = await openApp(daemon, A, { grants, ...(appBuild === undefined ? {} : { appBuild }) });
   try {
-    await session.ready();
+    await session.ready({ daemonVersion: true });
   } catch (error) {
     session.close();
     throw error;
