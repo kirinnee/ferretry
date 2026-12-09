@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { InstantSchema, NonNegativeIntegerSchema } from '@ferretry/std';
-import { AskIdSchema } from '@ferretry/core-asks/contract';
+import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 
 // ─── tidy plan (`POST /v1/tidy/plan`) ─────────────────────────────────────────────────────────────────────────────

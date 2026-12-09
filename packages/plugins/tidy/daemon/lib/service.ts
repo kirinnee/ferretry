@@ -3,7 +3,7 @@
  * caller through the task drop and the ask close the ferret could have used itself. Copied from today's
  * `lib/tidy/service.ts`, reading Board (optional), Asks and Ferrets through their ports instead of the daemon's own.
  */
-import { type AskSummary, type AsksApi, SourceKeySchema } from '@ferretry/core-asks/contract';
+import type { AskRow, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
@@ -13,7 +13,7 @@ import { planTidy, type TidyAskFact, type TidyTaskFact } from './plan.ts';
 /** What the service reads; `board` is `undefined` while the Board plugin is off. */
 export interface TidyPorts {
   readonly ferrets: Pick<FerretsApi, 'get'>;
-  readonly asks: Pick<AsksApi, 'open'>;
+  readonly asks: Pick<AsksApiV2, 'find'>;
   readonly board: () => Pick<BoardApi, 'cards' | 'switchOf'> | undefined;
 }
 
@@ -23,23 +23,13 @@ export type TidyPlanResult =
 
 /** Board pages hold at most this many tasks (`MAX_BOARD_PAGE`); one ferret's open tasks are far fewer. */
 const TASK_LIMIT = 500;
-const TASK_SOURCE = SourceKeySchema.parse('card');
+/** At most this many pages of open asks are read for task gates (200 rows each). */
+const GATE_PAGES = 5;
 
-/** Whether a card-gate ask (its entry names the task) is about this task. */
-const entryNames = (entry: string, taskId: string): boolean =>
-  entry.split(/[:._-]/u).some(part => part === taskId) || entry === taskId;
-
-const askFactOf = (ask: AskSummary): TidyAskFact | undefined =>
-  ask.state === 'closed'
-    ? undefined
-    : {
-        id: ask.id,
-        subject: ask.subject,
-        kind: ask.kind,
-        source: ask.source,
-        raisedBy: ask.raisedBy,
-        state: ask.state,
-      };
+const askFactOf = (ask: AskRow): TidyAskFact | undefined =>
+  ask.state === 'open' || ask.state === 'answered'
+    ? { id: ask.id, subject: ask.title, kind: ask.type, raisedBy: ask.raisedBy, state: ask.state }
+    : undefined;
 
 export class TidyService {
   constructor(private readonly ports: TidyPorts) {}
@@ -48,14 +38,34 @@ export class TidyService {
     return (await this.ports.ferrets.get(ferret)) !== undefined;
   }
 
+  /** The tasks an open ask the daemon raised waits on: a bounded walk of the open asks (a task ref is read as is, whatever its prefix). */
+  private async gateRefs(): Promise<ReadonlySet<string>> {
+    const refs = new Set<string>();
+    let cursor: string | undefined;
+    for (let pages = 0; pages < GATE_PAGES; pages++) {
+      const page = await this.ports.asks.find({
+        in: 'machine',
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.rows) if (row.raisedBy === 'daemon' && row.about.kind === 'task') refs.add(row.about.ref);
+      if (page.next === null) break;
+      cursor = page.next;
+    }
+    return refs;
+  }
+
   async plan(ferret: FerretId): Promise<TidyPlanResult> {
     const board = this.ports.board();
     if (board === undefined) return { ok: false, message: 'the board is not running, so there is no task to read' };
-    let own: readonly AskSummary[];
+    let own: readonly AskRow[];
     let tasks: Awaited<ReturnType<typeof board.cards>>;
     try {
       [own, tasks] = await Promise.all([
-        this.ports.asks.open({ ferret }),
+        this.ports.asks
+          .find({ in: `ferret:${ferret}`, state: ['open', 'answered'], limit: 200 })
+          .then(page => page.rows),
         board.cards({ ferret, state: 'open', limit: TASK_LIMIT }),
       ]);
     } catch (error) {
@@ -82,7 +92,7 @@ export class TidyService {
     const switches = await Promise.all(
       projects.map(async project => [project, await board.switchOf(project).catch(() => undefined)] as const),
     );
-    const gates = await this.ports.asks.open({ source: TASK_SOURCE, state: 'open' });
+    const gated = await this.gateRefs();
     return {
       ok: true,
       plan: planTidy({
@@ -91,7 +101,7 @@ export class TidyService {
         cards: facts,
         boardsOn: new Set(switches.filter(([, state]) => state?.on === true).map(([project]) => project)),
         liveFerrets: live,
-        gateCards: new Set(facts.filter(task => gates.some(gate => entryNames(gate.entry, task.id))).map(c => c.id)),
+        gateCards: new Set(facts.filter(task => gated.has(task.id)).map(task => task.id)),
         asks: own.flatMap(ask => askFactOf(ask) ?? []),
       }),
     };

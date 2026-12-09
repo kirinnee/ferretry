@@ -14,7 +14,7 @@
  * never produced here, though the code stays in the wire. An ask is "being answered" once it is `answered` and not yet
  * closed, which is where today's pending-reply and undelivered flags ended up.
  */
-import type { AskKind, AskRaiser } from '@ferretry/core-asks/contract';
+import type { AskKind, RaisedBy } from '@ferretry/core-asks/contract/v2';
 import type { TidyClose, TidyDrop, TidyKeep, TidyPlan } from '../../contract/index.ts';
 
 /** What the decision needs to know about one task. */
@@ -33,8 +33,7 @@ export interface TidyAskFact {
   readonly id: string;
   readonly subject: string;
   readonly kind: AskKind;
-  readonly source: string;
-  readonly raisedBy: AskRaiser;
+  readonly raisedBy: RaisedBy;
   /** `answered`: the owner has answered and the answer is not applied yet. */
   readonly state: 'open' | 'answered';
 }
@@ -96,11 +95,10 @@ const keepsAsk = (ask: TidyAskFact, code: AskKeep['code'], why: string): TidyKee
 
 type AskVerdict = { readonly close: TidyClose } | { readonly keep: TidyKeep };
 
-const judgeAsk = (ask: TidyAskFact, facts: TidyFacts): AskVerdict => {
-  if (ask.source === 'card' || ask.raisedBy.kind === 'daemon')
+const judgeAsk = (ask: TidyAskFact): AskVerdict => {
+  if (ask.raisedBy === 'daemon')
     return { keep: keepsAsk(ask, 'gate', 'the daemon raised it for a task gate; the owner answers it') };
-  if (ask.raisedBy.kind !== 'ferret' || ask.raisedBy.ferret !== facts.ferret)
-    return { keep: keepsAsk(ask, 'not-yours', 'you did not raise it') };
+  if (ask.raisedBy !== 'agent') return { keep: keepsAsk(ask, 'not-yours', 'you did not raise it') };
   if (ask.state === 'answered') return { keep: keepsAsk(ask, 'owner-replying', 'the owner is answering it now') };
   if (asksOwner(ask))
     return {
@@ -129,7 +127,7 @@ export const planTidy = (facts: TidyFacts): TidyPlan => {
   }
   const close: TidyClose[] = [];
   for (const ask of facts.asks) {
-    const verdict = judgeAsk(ask, facts);
+    const verdict = judgeAsk(ask);
     if ('close' in verdict) close.push(verdict.close);
     else keep.push(verdict.keep);
   }

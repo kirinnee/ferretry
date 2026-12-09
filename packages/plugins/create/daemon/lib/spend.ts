@@ -4,14 +4,7 @@
  * Reject by the owner); Create raises it as the `create-spend` source and reads the owner's answer back. Nothing here
  * can spend: it says go, ask or refuse, and the caller does the one thing it says.
  */
-import {
-  type AskDraft,
-  type AsksApi,
-  type CloseReason,
-  type EntryId,
-  EntryIdSchema,
-  type SourceKey,
-} from '@ferretry/core-asks/contract';
+import type { AskAnswerV2, AskId, AsksApiV2, RaiseInput } from '@ferretry/core-asks/contract/v2';
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
   CREATE_SPEND_SOURCE,
@@ -25,11 +18,17 @@ import {
   usdWords,
 } from '../../contract/index.ts';
 import { holdsAny, requestStem, standingOf, type Standing } from './spend-holds.ts';
-import { bindRecovery, readApproval, recoveryAnswer, recoveryState, showRecovery } from './spend-recovery.ts';
+import {
+  bindRecovery,
+  readApproval,
+  recoveryAnswer,
+  recoveryEntry,
+  recoveryState,
+  showRecovery,
+} from './spend-recovery.ts';
 
 const MICRO = 1_000_000;
 
-const SOURCE = CREATE_SPEND_SOURCE as SourceKey;
 const decisionKey = (ferret: string, entry: string): string => JSON.stringify([ferret, entry]);
 
 /** `YYYY-MM-DD` of an instant in an IANA zone. */
@@ -90,7 +89,7 @@ export class SpendLedger {
   /** The ferret ended: every rejection held against it is lifted (appended once, only when it held any). */
   async release(ferret: string): Promise<void> {
     if (holdsAny(await this.journal(), ferret))
-      await this.remember({ ferret, entry: EntryIdSchema.parse('released'), attempt: 0, decision: 'released' });
+      await this.remember({ ferret, entry: 'released', attempt: 0, decision: 'released' });
   }
 
   private async journal(): Promise<readonly SpendDecision[]> {
@@ -140,14 +139,18 @@ export type Approval =
   | { readonly kind: 'closed'; readonly ask: string; readonly why: ClosedWhy }
   | { readonly kind: 'unavailable'; readonly sentence: string };
 
-/** Why an ask ended with no approval: the daemon's own close reasons, plus `gone` (its item could not be read) and `unknown`. */
-export type ClosedWhy = CloseReason | 'gone' | 'unknown';
+/** Why an ask ended with no approval. v2 says only that it was dismissed or archived; `gone` is an unreadable ask. */
+export type ClosedWhy = 'dismissed' | 'answered' | 'expired' | 'gone' | 'unknown';
 
-/** What this plugin asks of Asks. */
-export type SpendAsks = Pick<
-  AsksApi,
-  'raise' | 'answers' | 'get' | 'snapshots' | 'standing' | 'close' | 'ownerAnswerBarrier'
->;
+/** What this plugin asks of Asks. No `apply` source is registered: Create reads the answers back, each once by `answerId`. */
+export type SpendAsks = Pick<AsksApiV2, 'raise' | 'answers' | 'show' | 'find' | 'close' | 'ownerAnswerBarrier'>;
+
+/** One ask's raise key: `create-spend:<entry>`. The same entry is the same ask, however often it is raised. */
+export const askKey = (entry: string): string => `${CREATE_SPEND_SOURCE}:${entry}`;
+/** A raise's request id: deterministic from the entry, so a retry is a replay. */
+export const askRequestId = (entry: string): string => `${CREATE_SPEND_SOURCE}.${entry}`;
+const entryOf = (key: string | undefined): string | undefined =>
+  key?.startsWith(`${CREATE_SPEND_SOURCE}:`) === true ? key.slice(CREATE_SPEND_SOURCE.length + 1) : undefined;
 
 export interface AskDetails {
   readonly tool: SpendTool;
@@ -169,47 +172,58 @@ export interface AskDetails {
 
 const PROMPT_SHOWN = 400;
 
+/** Every answer of this plugin's asks, oldest first, across pages. */
+async function allAnswers(asks: SpendAsks): Promise<AskAnswerV2[]> {
+  const out: AskAnswerV2[] = [];
+  let after: string | undefined;
+  do {
+    const page = await asks.answers({}, after);
+    out.push(...page.rows);
+    after = page.next ?? undefined;
+  } while (after !== undefined);
+  return out;
+}
+
 /**
  * The owner's say on one dear call. The ask is named by (ferret, request, gross reservations, the price
  * asked, renewal), so a ferret that asks again finds the same ask, an answered ask is spent by the one call it approved, the same
  * words asked for a second time ask a second time, and an approval holds only up to the price it was given for: a live
- * price above it asks again, one at or below it goes through.
+ * price above it asks again, one at or below it goes through. Each owner answer is applied once, by its `answerId`.
  */
 export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: SpendLedger): Promise<Approval> {
-  // Asks obligations are globally keyed by (source, entry), even across different boards.
   const stem = requestStem(details.ferret, details.request);
   const prefix = `${stem}${details.receiptSequence}-`;
-  const entry = EntryIdSchema.safeParse(`${prefix}${details.cost}`);
-  if (!entry.success) return { kind: 'unavailable', sentence: 'the approval could not be named, so nothing was sent' };
+  const entry = `${prefix}${details.cost}`;
   const shown = details.prompt.length > PROMPT_SHOWN ? `${details.prompt.slice(0, PROMPT_SHOWN - 1)}…` : details.prompt;
-  let draft: AskDraft = {
-    source: SOURCE,
-    ref: { tool: details.tool, request: details.request },
-    entry: entry.data as EntryId,
+  let draft: RaiseInput = {
     kind: 'permission',
-    subject: `Spend ${usdWords(details.cost)} on ${details.what} (${details.model})?`,
+    title: `Spend ${usdWords(details.cost)} on ${details.what} (${details.model})?`,
     why: `A ferret asked for ${details.what} that costs ${usdWords(details.cost)}, over your ${usdWords(details.threshold)} limit for one creative call. Nothing is spent until you approve.`,
     howToResolve:
       'Approve to let the ferret make it, or reject to refuse. Approving spends once; asking again asks again.',
     context: `${details.promptLabel}:\n${shown}`,
-    raisedBy: { kind: 'daemon' },
-    ferret: details.ferret,
-    blocking: true,
+    raisedBy: 'daemon',
+    from: details.ferret,
+    urgency: 2,
   };
-  const draftFor = (attempt: number, base: EntryId = entry.data): AskDraft => {
+  const entryAt = (attempt: number, base = entry): string => (attempt === 0 ? base : `${base}-r${attempt}`);
+  const raiseAt = (attempt: number, base = entry): Promise<AskId> => {
     // A lost initial receipt may be reconciled by a retry at another price. Keep the ask's original
     // amount: its entry is the upper bound an eventual approval can authorize.
     const price = usdWords(Number(base.slice(base.lastIndexOf('-') + 1)));
-    return {
-      ...draft,
-      subject: draft.subject.replace(usdWords(details.cost), price),
-      why: draft.why.replace(usdWords(details.cost), price),
-      entry: EntryIdSchema.parse(attempt === 0 ? base : `${base}-r${attempt}`),
-    };
+    const name = entryAt(attempt, base);
+    return asks.raise(
+      {
+        ...draft,
+        title: draft.title.replace(usdWords(details.cost), price),
+        why: draft.why.replace(usdWords(details.cost), price),
+      },
+      { requestId: askRequestId(name), raiseKey: askKey(name) },
+    );
   };
   try {
     const decisions = new Map(await ledger.decisions());
-    const knownAt = (entry: string): SpendDecision | undefined => decisions.get(decisionKey(details.ferret, entry));
+    const knownAt = (at: string): SpendDecision | undefined => decisions.get(decisionKey(details.ferret, at));
     const remember = async (record: SpendDecision): Promise<void> => {
       const key = decisionKey(record.ferret, record.entry);
       if (JSON.stringify(decisions.get(key)) === JSON.stringify(record)) return;
@@ -235,7 +249,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         record.decision === 'declined'
       )
         continue;
-      record = await bindRecovery(asks, draft, record, remember);
+      record = await bindRecovery(asks, record, remember);
       if (record.recovery === undefined) continue;
       const state = await recoveryState(asks, record);
       if (state === 'cleared') {
@@ -246,9 +260,9 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       if (state === 'cancelled') await cancel(record);
     }
     // A rejection holds across ALL receipts; an approval covers only its own, still-unspent receipt.
-    let all: Awaited<ReturnType<SpendAsks['answers']>>;
+    let all: AskAnswerV2[];
     try {
-      all = await asks.answers({ source: SOURCE });
+      all = await allAnswers(asks);
     } catch (error) {
       const pending = [...decisions.values()].find(
         record => record.ferret === details.ferret && record.entry.startsWith(stem) && record.decision === 'pending',
@@ -256,28 +270,38 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       if (pending !== undefined) return await showRecovery(asks, draft, pending, remember);
       throw error;
     }
-    for (const answer of [...all].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
-      if (!answer.entry.startsWith(stem)) continue;
-      if (answer.effect === 'approve' && !answer.entry.startsWith(prefix)) continue;
-      const parsed = /^(\d+-\d+)(?:-r(\d+))?$/u.exec(answer.entry.slice(stem.length));
+    const applied = new Set(
+      [...decisions.values()].flatMap(record => (record.answerId === undefined ? [] : [record.answerId])),
+    );
+    for (const answer of all) {
+      // Exactly once: an answer read again (the feed twice, a restart, a wake-up) changes nothing.
+      if (applied.has(answer.answerId)) continue;
+      const answered = entryOf(answer.raiseKey);
+      if (answered === undefined || !answered.startsWith(stem)) continue;
+      const approve = answer.answer.effect === 'approve';
+      if (approve && !answered.startsWith(prefix)) continue;
+      const parsed = /^(\d+-\d+)(?:-r(\d+))?$/u.exec(answered.slice(stem.length));
       if (parsed === null) continue;
-      const base = EntryIdSchema.parse(stem + parsed[1]);
+      const base = stem + parsed[1];
       const attempt = Number(parsed[2] ?? 0);
       const known = knownAt(base);
       if (known?.decision === 'declined' || known?.decision === 'closed') continue;
       // Once renewed, only the successor can authorize the call; late answers to its predecessor do not.
       if (attempt !== (known?.attempt ?? 0)) continue;
-      // A daemon ask about a child lands on its lineage home. Match BOTH parts of the returned
-      // ref, never the requester or the entry alone: another board can contain the same entry/id.
-      const landed = known?.ask ?? (await asks.raise(draftFor(attempt, base)));
-      if (answer.ferret !== landed.ferret || answer.ask !== landed.id) continue;
+      const landed = known?.ask ?? (await raiseAt(attempt, base));
+      if (answer.ask !== landed) continue;
       if (known?.recovery !== undefined) {
         // Only a verified matching answer can retire the owner's cancel action. Re-check both sides
         // of the close so an owner cancellation during the answer read or retirement still wins.
         let state = await recoveryState(asks, known);
         if (state === 'open') {
-          await asks.close(known.recovery.ask!, 'superseded');
-          state = await recoveryState(asks, known);
+          await remember({ ...known, recovery: { ...known.recovery, retiring: true } });
+          await asks.close(
+            known.recovery.ask!,
+            { reason: 'superseded' },
+            { requestId: askRequestId(`retire-${recoveryEntry(known)}`) },
+          );
+          state = await recoveryState(asks, { ...known, recovery: { ...known.recovery, retiring: true } });
         }
         if (state === 'cancelled') {
           await cancel(known);
@@ -291,18 +315,18 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         entry: base,
         attempt,
         ask: landed,
-        decision: answer.effect === 'approve' ? 'approved' : 'declined',
+        decision: approve ? 'approved' : 'declined',
         answeredAt: answer.at,
-        ...(answer.sequence === undefined ? {} : { answerSequence: answer.sequence }),
+        answerSequence: answer.sequence,
+        answerId: answer.answerId,
       });
     }
-    // An unread answer may have disappeared with its board. Preserve that uncertainty as a durable
+    // An unread answer may have disappeared with its ask. Preserve that uncertainty as a durable
     // hold before considering cheaper calls or older approvals; only a fresh owner answer can clear it.
     for (let record of decisions.values()) {
       if (record.ferret !== details.ferret || !record.entry.startsWith(stem) || record.decision !== 'pending') continue;
-      // An initial raise may have committed without returning its receipt. Reconcile its deterministic
-      // name before the threshold, including when retrying at a different price.
-      const ref = record.ask ?? record.predecessor ?? (await asks.raise(draftFor(record.attempt, record.entry)));
+      // An initial raise may have committed without returning its receipt: the key names the same ask.
+      const ref = record.ask ?? record.predecessor ?? (await raiseAt(record.attempt, record.entry));
       if (record.ask === undefined && record.predecessor === undefined) {
         record = { ...record, ask: ref };
         await remember(record);
@@ -310,8 +334,8 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
       const pending = await readApproval(asks, ref);
       if (pending === 'unavailable') return await showRecovery(asks, draft, record, remember);
       if (pending?.state === 'open') continue;
-      // A known daemon closure at any price leaves the normal threshold/renewal policy in effect.
-      if (pending?.state === 'closed' && pending.closedAs !== undefined) continue;
+      // A closed ask (dismissed or archived) leaves the normal threshold/renewal policy in effect.
+      if (pending !== undefined && pending.state !== 'answered') continue;
       // An answer committed after the bulk read has no learned receipt yet. Recover before any auto-approval.
       if (pending !== undefined) return await showRecovery(asks, draft, record, remember);
       await remember({
@@ -319,7 +343,7 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         ask: record.ask ?? record.predecessor,
         decision: 'declined',
         why: 'gone',
-        ...(asks.ownerAnswerBarrier === undefined ? {} : { answerSequence: await asks.ownerAnswerBarrier() }),
+        answerSequence: await asks.ownerAnswerBarrier(),
       });
     }
     // A rejection (or cancel) of this request holds at ANY price, checked before the threshold or an older approval.
@@ -330,9 +354,9 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         ...draft,
         why: `A ferret asked again for ${details.what} at ${usdWords(details.cost)}. You rejected this same request earlier, so it asks again at any price. Nothing is spent until you approve.`,
       };
-    const current = knownAt(entry.data);
+    const current = knownAt(entry);
     if (current?.decision === 'declined' && current.why !== 'gone') return { kind: 'declined' };
-    if (current?.decision === 'closed') return { kind: 'closed', ask: current.ask!.id, why: current.why ?? 'unknown' };
+    if (current?.decision === 'closed') return { kind: 'closed', ask: current.ask!, why: current.why ?? 'unknown' };
     const covered = [...decisions.values()].some(
       record =>
         !held &&
@@ -344,42 +368,34 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     if (covered) return { kind: 'approved' };
     const attempt = current?.attempt ?? 0;
     // Persist the initial obligation before raise too: losing its receipt must never lose a rejection.
-    if (current === undefined)
-      await remember({ ferret: details.ferret, entry: entry.data, attempt, decision: 'pending' });
-    const raised = current?.ask ?? (await asks.raise(draftFor(attempt)));
+    if (current === undefined) await remember({ ferret: details.ferret, entry, attempt, decision: 'pending' });
+    const raised = current?.ask ?? (await raiseAt(attempt));
     if (current === undefined || (current.decision === 'pending' && current.ask === undefined))
-      await remember({
-        ...current,
-        ferret: details.ferret,
-        entry: entry.data,
-        attempt,
-        decision: 'pending',
-        ask: raised,
-      });
+      await remember({ ...current, ferret: details.ferret, entry, attempt, decision: 'pending', ask: raised });
     const now = await readApproval(asks, raised);
     const recover = () =>
       showRecovery(
         asks,
         draft,
-        { ...current, ferret: details.ferret, entry: entry.data, attempt, ask: raised, decision: 'pending' },
+        { ...current, ferret: details.ferret, entry, attempt, ask: raised, decision: 'pending' },
         remember,
       );
     if (now === 'unavailable') return await recover();
     if (now?.state === 'open')
       return current?.why === undefined
-        ? { kind: 'waiting', ask: raised.id, ...(held ? { held: true as const } : {}) }
-        : { kind: 'renewed', ask: raised.id, why: current.why };
-    // The answer list and item read can race or one board read can fail. An answered item without its
-    // receipt cannot authorize spending and must not be remembered as a terminal refusal.
+        ? { kind: 'waiting', ask: raised, ...(held ? { held: true as const } : {}) }
+        : { kind: 'renewed', ask: raised, why: current.why };
+    // The answer list and item read can race. An answered item without its receipt cannot authorize spending
+    // and must not be remembered as a terminal refusal.
     if (now?.state === 'answered') return await recover();
-    const why = now?.closedAs ?? (now === undefined ? 'gone' : 'unknown');
-    if (why === 'dismissed' || why === 'answered' || why === 'unknown') {
-      await remember({ ferret: details.ferret, entry: entry.data, attempt, ask: raised, decision: 'closed', why });
-      return { kind: 'closed', ask: raised.id, why };
+    const why: ClosedWhy = now === undefined ? 'gone' : now.state === 'dismissed' ? 'dismissed' : 'expired';
+    if (why === 'dismissed' || why === 'gone') {
+      await remember({ ferret: details.ferret, entry, attempt, ask: raised, decision: 'closed', why });
+      return { kind: 'closed', ask: raised, why };
     }
     const successor: SpendDecision = {
       ferret: details.ferret,
-      entry: entry.data,
+      entry,
       attempt: attempt + 1,
       decision: 'pending',
       predecessor: raised,
@@ -388,9 +404,9 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
     };
     // Write the deterministic successor name BEFORE raising it: a crash/retry still raises the same ask.
     await remember(successor);
-    const fresh = await asks.raise(draftFor(successor.attempt));
+    const fresh = await raiseAt(successor.attempt);
     await remember({ ...successor, ask: fresh });
-    return { kind: 'renewed', ask: fresh.id, why };
+    return { kind: 'renewed', ask: fresh, why };
   } catch (error) {
     return {
       kind: 'unavailable',

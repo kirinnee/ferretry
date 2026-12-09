@@ -36,9 +36,6 @@ import {
 /** What happened to an ask that ended with no approval, in a sentence that completes "the owner's approval (A3) …". */
 const CLOSED_WORDS: Readonly<Record<ClosedWhy, string>> = {
   expired: 'closed without an answer (it expired)',
-  withdrawn: 'was withdrawn before the owner answered it',
-  superseded: 'was replaced by a newer ask before the owner answered it',
-  'source-gone': 'was closed because Create’s spend approvals were switched off or are no longer registered',
   dismissed: 'was dismissed without an answer',
   answered: 'was closed by the system as answered, but holds no approval from the owner',
   gone: 'could not be read; it may be unavailable or no longer on the board',

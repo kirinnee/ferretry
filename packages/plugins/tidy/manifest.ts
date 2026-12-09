@@ -1,5 +1,5 @@
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
-import { AsksPort } from '@ferretry/core-asks/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
@@ -25,7 +25,7 @@ export default definePlugin({
   core: false,
   kinds: ['command', 'view'],
 
-  needs: { ferrets: FerretsPort, asks: AsksPort },
+  needs: { ferrets: FerretsPort, asks: AsksPortV2 },
   uses: { board: BoardPort, projects: ProjectsPort, pulls: PullsPort },
   provides: { tidy: TidyPort },
 

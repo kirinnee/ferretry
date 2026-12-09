@@ -18,8 +18,7 @@ const ask = (id: string, extra: Partial<TidyAskFact> = {}): TidyAskFact => ({
   id,
   subject: `Ask ${id}`,
   kind: 'task',
-  source: 'ferret',
-  raisedBy: { kind: 'ferret', ferret: ME },
+  raisedBy: 'agent',
   state: 'open',
   ...extra,
 });
@@ -94,21 +93,21 @@ describe('planTidy: asks', () => {
       expect([kind, kept(plan)]).toEqual([kind, ['A1:needs-owner']]);
     }
   });
-  test('keeps a card-gate ask and a daemon-raised ask', () => {
+  test('keeps a daemon-raised ask (a task gate)', () => {
     const plan = planTidy(
       facts({
-        asks: [ask('A1', { source: 'card' }), ask('A2', { raisedBy: { kind: 'daemon' } })],
+        asks: [ask('A1', { raisedBy: 'daemon' })],
       }),
     );
-    expect(kept(plan)).toEqual(['A1:gate', 'A2:gate']);
+    expect(kept(plan)).toEqual(['A1:gate']);
   });
-  test('keeps an ask the owner or another ferret raised', () => {
+  test('keeps an ask the owner raised', () => {
     const plan = planTidy(
       facts({
-        asks: [ask('A1', { raisedBy: { kind: 'owner' } }), ask('A2', { raisedBy: { kind: 'ferret', ferret: OTHER } })],
+        asks: [ask('A1', { raisedBy: 'human' })],
       }),
     );
-    expect(kept(plan)).toEqual(['A1:not-yours', 'A2:not-yours']);
+    expect(kept(plan)).toEqual(['A1:not-yours']);
   });
   test('keeps an ask the owner has answered and the ferret has not been told of', () => {
     expect(kept(planTidy(facts({ asks: [ask('A1', { kind: 'notice', state: 'answered' })] })))).toEqual([

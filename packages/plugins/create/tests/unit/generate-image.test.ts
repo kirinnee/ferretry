@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { AgendaWorld } from './support.ts';
 import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { CallStanding } from '@ferretry/kernel/contract';
@@ -81,7 +81,7 @@ class FakeFal {
 
 interface World {
   readonly fal: FakeFal;
-  readonly asks: FakeAsks;
+  readonly asks: AgendaWorld;
   readonly delivered: { ferret: string; name: string; bytes: number }[];
   readonly host: Awaited<ReturnType<typeof testHost>>;
   readonly standing: { current: CallStanding };
@@ -97,7 +97,7 @@ async function world(
 ): Promise<World> {
   const standing: { current: CallStanding } = { current: ferretStanding(ferretId('test-ferret')) };
   const fal = new FakeFal();
-  const asks = new FakeAsks();
+  const asks = new AgendaWorld();
   const delivered: World['delivered'] = [];
   const ferrets = {
     harness: async (ferret: string) =>
@@ -118,7 +118,7 @@ async function world(
   const host = await testHost({
     plugins: [daemon],
     gate: new StandInAdmission(() => standing.current),
-    fakes: { asks, ferrets },
+    fakes: { asks: asks.port, ferrets },
     fetch: fal.fetch,
     vault: { FAL_KEY: KEY },
     config: { 'create.yaml': config },
@@ -414,13 +414,13 @@ describe('a call over the one-call limit asks the owner first, through Asks', ()
     expect(waiting.text).toContain('Not sent yet');
     expect(waiting.text).toContain('$0.05');
     expect(w.fal.runs()).toBe(0);
-    const [open] = await w.asks.open({});
-    expect(open).toMatchObject({ source: 'create-spend', kind: 'permission', ferret: 'test-ferret', blocking: true });
+    const [open] = await w.asks.open();
+    expect(open).toMatchObject({ type: 'permission', from: 'test-ferret', raisedBy: 'daemon' });
     // asking again before the owner answers raises no second ask
     await ask(w, dear);
-    expect(await w.asks.open({})).toHaveLength(1);
+    expect(await w.asks.open()).toHaveLength(1);
 
-    w.asks.answerAs({ ferret: 'test-ferret', id: open!.id }, 'approve');
+    await w.asks.answerAs(open!.id, 'approve');
     const made = await ask(w, dear);
     expect(made.isError).toBeUndefined();
     expect(made.text).toContain('Made one picture with flux-pro');
@@ -430,22 +430,22 @@ describe('a call over the one-call limit asks the owner first, through Asks', ()
     const again = await ask(w, dear);
     expect(again.text).toContain('Not sent yet');
     expect(w.fal.runs()).toBe(1);
-    expect(await w.asks.open({})).toHaveLength(1);
+    expect(await w.asks.open()).toHaveLength(1);
   });
 
   test('an approval holds for the price it was asked at: a dearer call asks again, a cheaper one goes', async () => {
     const w = await world({ limits: { askAboveUsd: 0.01 } });
     w.fal.price = { unit_price: 0.04, unit: 'megapixels' };
     await ask(w, dear);
-    const [first] = await w.asks.open({});
-    w.asks.answerAs({ ferret: 'test-ferret', id: first!.id }, 'approve');
+    const [first] = await w.asks.open();
+    await w.asks.answerAs(first!.id, 'approve');
     // fal's live price has since gone UP: the approval was for the old price, so the owner is asked again
     w.fal.price = { unit_price: 0.08, unit: 'megapixels' };
     const dearer = await ask(w, dear);
     expect(dearer.text).toContain('Not sent yet');
     expect(w.fal.runs()).toBe(0);
     // a NEW ask, for the new price (the approved one is answered, so it is no longer open)
-    expect(await w.asks.open({})).toHaveLength(1);
+    expect(await w.asks.open()).toHaveLength(1);
     // back at the approved price (or below it) the first approval still lets the call through
     w.fal.price = { unit_price: 0.04, unit: 'megapixels' };
     const made = await ask(w, dear);
@@ -457,77 +457,32 @@ describe('a call over the one-call limit asks the owner first, through Asks', ()
     const w = await world({ limits: { askAboveUsd: 0.01 } });
     w.fal.price = { unit_price: 0.04, unit: 'megapixels' };
     await ask(w, dear);
-    const [open] = await w.asks.open({});
-    w.asks.answerAs({ ferret: 'test-ferret', id: open!.id }, 'reject');
+    const [open] = await w.asks.open();
+    await w.asks.answerAs(open!.id, 'reject');
     const answer = await ask(w, dear);
     expect(answer.isError).toBe(true);
     expect(answer.text).toContain('declined');
     expect(w.fal.runs()).toBe(0);
   });
 
-  test('an ask that expired unanswered says so on retry and raises one fresh ask without spending', async () => {
+  test('an ask the owner dismissed says so on retry and spends nothing', async () => {
     const w = await world({ limits: { askAboveUsd: 0.01 } });
     w.fal.price = { unit_price: 0.04, unit: 'megapixels' };
     await ask(w, dear);
-    const [open] = await w.asks.open({});
-    await w.asks.close({ ferret: 'test-ferret', id: open!.id }, 'expired');
+    const [open] = await w.asks.open();
+    await w.asks.dismiss(open!.id);
     const answer = await ask(w, dear);
-    expect(answer.isError).toBeUndefined();
-    expect(answer.text).toContain('closed without an answer');
-    expect(answer.text).toContain('fresh ask');
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toContain('was dismissed without an answer');
     expect(answer.text).not.toContain('Not sent yet');
-    expect((await ask(w, dear)).text).toBe(answer.text);
     expect(w.fal.runs()).toBe(0);
-    expect(await w.asks.open({})).toHaveLength(1);
-  });
-
-  test.each([
-    ['expired', 'closed without an answer (it expired)'],
-    ['withdrawn', 'was withdrawn'],
-    ['superseded', 'was replaced by a newer ask'],
-    ['source-gone', 'switched off or are no longer registered'],
-    ['dismissed', 'was dismissed without an answer'],
-    ['answered', 'holds no approval from the owner'],
-  ] as const)('an ask closed as %s says so on retry and spends nothing', async (reason, words) => {
-    const w = await world({ limits: { askAboveUsd: 0.01 } });
-    w.fal.price = { unit_price: 0.04, unit: 'megapixels' };
-    await ask(w, dear);
-    const [open] = await w.asks.open({});
-    await w.asks.close({ ferret: 'test-ferret', id: open!.id }, reason);
-    const answer = await ask(w, dear);
-    const renewed = !['dismissed', 'answered'].includes(reason);
-    expect(answer.isError).toBe(renewed ? undefined : true);
-    expect(answer.text).toContain(words);
-    expect(answer.text).not.toContain('Not sent yet');
-    if (reason !== 'expired') expect(answer.text).not.toContain('it expired');
-    expect(w.fal.runs()).toBe(0);
-    expect(await w.asks.open({})).toHaveLength(renewed ? 1 : 0);
-  });
-
-  test('an ask the board archived (a hundred closes later) gets one fresh ask, never spends, and reuses that ask', async () => {
-    const w = await world({ limits: { askAboveUsd: 0.01 } });
-    w.fal.price = { unit_price: 0.04, unit: 'megapixels' };
-    await ask(w, dear);
-    const [open] = await w.asks.open({});
-    await w.asks.close({ ferret: 'test-ferret', id: open!.id }, 'expired');
-    w.asks.archive({ ferret: 'test-ferret', id: open!.id });
-    const answer = await ask(w, dear);
-    expect(answer.isError).toBeUndefined();
-    expect(answer.text).toContain('could not be read');
-    expect(answer.text).not.toContain('archived');
-    expect(answer.text).not.toContain('Not sent yet');
-    expect(answer.text).toContain('fresh ask');
-    expect((await ask(w, dear)).text).toBe(answer.text);
-    expect(w.fal.runs()).toBe(0);
-    expect(await w.asks.open({})).toHaveLength(1);
+    expect(await w.asks.open()).toHaveLength(0);
   });
 
   test('an agenda that cannot take the ask sends nothing', async () => {
     const w = await world({ limits: { askAboveUsd: 0.01 } });
     w.fal.price = { unit_price: 0.04, unit: 'megapixels' };
-    (w.asks as unknown as { raise: () => Promise<never> }).raise = async () => {
-      throw new Error('full');
-    };
+    w.asks.refuse = true;
     const answer = await ask(w, dear);
     expect(answer.isError).toBe(true);
     expect(w.fal.runs()).toBe(0);
@@ -536,6 +491,6 @@ describe('a call over the one-call limit asks the owner first, through Asks', ()
   test('a call under the limit never asks', async () => {
     const w = await world();
     await ask(w);
-    expect(await w.asks.open({})).toHaveLength(0);
+    expect(await w.asks.open()).toHaveLength(0);
   });
 });

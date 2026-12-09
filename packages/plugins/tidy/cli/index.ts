@@ -2,7 +2,7 @@ import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import { type ScratchPlanView, type ScratchSweepView, TIDY_CODES, type TidyPlan } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { renderApplied, renderDryRun, renderScratchPlan, renderScratchSweep, type TidyOutcome } from './lib/render.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { askRefText } from '@ferretry/core-asks/contract/v2';
 
 const OK = 0;
 const FAILED = 1;
@@ -109,7 +109,7 @@ export default implementCli(manifest, {
         }
         const closed: TidyOutcome[] = [];
         for (const each of plan.close) {
-          const outcome = { reference: `${ASK_REFERENCE_SIGIL}${each.id}`, title: each.subject };
+          const outcome = { reference: askRefText(each.id), title: each.subject };
           try {
             await client.call('POST /v1/ferrets/:ferretId/agenda', {
               params: { ferretId: plan.ferret },

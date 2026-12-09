@@ -1,12 +1,7 @@
 import { ferretOf } from '@ferretry/core-gate/contract';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import {
-  CreateConfigFile,
-  CreateConfigSchema,
-  CreateSpendRefSchema,
-  type ResolvedCreateConfig,
-} from '../contract/index.ts';
+import { CreateConfigFile, CreateConfigSchema, type ResolvedCreateConfig } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { avatarVideoTools } from './lib/heygen.ts';
 import { generateAudioTools } from './lib/generate-audio.ts';
@@ -81,9 +76,6 @@ export default implementDaemon(manifest, {
         'ferrets.changed': async ({ ferret, state, gone }) => {
           if (gone === true || state === 'stopped') await deps.serial(() => deps.ledger.release(ferret));
         },
-      },
-      hooks: {
-        'ask.sources:create-spend': { schema: CreateSpendRefSchema, title: 'Spend on a creative tool', form: false },
       },
     };
   },

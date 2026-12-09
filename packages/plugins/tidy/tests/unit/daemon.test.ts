@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { ApiRequest, CallContext } from '@ferretry/kernel/contract';
 import { deviceStanding, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -139,7 +139,7 @@ describe('tidy on the test host', () => {
     return await testHost({
       plugins: [daemon],
       gate: gateFor(standing),
-      fakes: { ferrets, asks: new FakeAsks() },
+      fakes: { ferrets, asks: new StubAsksV2() },
       uses: { board },
     });
   }
@@ -204,7 +204,7 @@ describe('tidy on the test host', () => {
     const h = await testHost({
       plugins: [daemon],
       gate: gateFor(() => ferretStanding(ferretId('lead'))),
-      fakes: { ferrets, asks: new FakeAsks() },
+      fakes: { ferrets, asks: new StubAsksV2() },
     });
     const plan = await h.request('POST', '/v1/tidy/plan');
     expect([plan.status, plan.json<{ code: string }>().code]).toEqual([503, 'unavailable']);
@@ -214,7 +214,7 @@ describe('tidy on the test host', () => {
 
   test('the port reports the totals the sweeps kept, and the sweep is a job', async () => {
     const ferrets = new FakeFerrets();
-    const h = await testHost({ plugins: [daemon], fakes: { ferrets, asks: new FakeAsks() } });
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets, asks: new StubAsksV2() } });
     expect(await h.provided(TidyPort).totals()).toEqual({ enabled: true, reclaimedFerrets: 0, reclaimedBytes: 0 });
     h.state('tidy').plant(HousekeepingFile, JSON.stringify({ format: 1, reclaimedFerrets: 3, reclaimedBytes: 900 }));
     const totals = await h.provided(TidyPort).totals();
