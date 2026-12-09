@@ -21,17 +21,23 @@
  *   unmarked-write  a route declaration `route('POST|PUT|PATCH|DELETE /…', descriptor)` (also `taskRoute` and `ferretRead`, the
  *               wrappers that pass the key through) whose descriptor declares neither `idempotent: { windowHours, reconcile }`
  *               nor `naturallyIdempotent: <reason>` (kernel contract route.ts): a write that, repeated after a lost answer or
- *               a retry, has no stated rule. The descriptor is read through an object literal, a const bound in the same file
- *               and `...spread` of either; one it cannot follow counts as unmarked (fails closed). A wrapper that makes two
- *               routes from one call (`taskRoute`) is one hit. `memberRoute` is another table and is not counted.
+ *               a retry, has no stated rule. It fails closed on BOTH halves of the declaration. The descriptor is read through an
+ *               object literal, a const bound in the same file and `...spread` of either; one it cannot follow counts as
+ *               unmarked. The KEY is read through a string, a same-file const, a relative import of an `export const` (followed
+ *               through `export { K } from` / `export * from` a few hops) and a template or `+` head; a key it cannot read counts
+ *               as a write, unless it is the parameter of a function named like a route call (`taskRoute(key, …)`, judged at its
+ *               call sites) or its head says GET/HEAD. A route call through a namespace import (`m.route(…)`) counts like a bare
+ *               one. A wrapper that makes two routes from one call (`taskRoute`) is one hit.
+ *               GAP: `memberRoute` is another table with no mark field in the contract yet, so member WRITES (join, unlock,
+ *               passkeys: 6 routes today) have no repeat rule and are NOT counted here. That is a gap, not a clearance.
  *
  * The first three read daemon halves and the kernel host (the code that serves requests); `json-state` and
  * `unmarked-write` read every non-test package file, because a state def and a route declaration live in a contract
  * or a manifest, not in a daemon.
  *
  * WHAT IS REFUSED OUTRIGHT. Binding a counted function to ANOTHER NAME (`import { readdir as ls }`,
- * `const { readdir: ls } = fs`, `const ls = readdir`, `const read = fs.readFile`): every later call of the new
- * name would be invisible to the count. A route that declares BOTH `idempotent` and `naturallyIdempotent` is refused too
+ * `const { readdir: ls } = fs`, `const ls = readdir`, `const read = fs.readFile`) and the same for the route calls
+ * (`route`, `taskRoute`, `ferretRead`, `memberRoute`): every later call of the new name would be invisible to the count. A route that declares BOTH `idempotent` and `naturallyIdempotent` is refused too
  * (a route names one, never both): that is a contradiction, not a count, so no ledger line can allow it.
  *
  * THE LEDGER (`scripts/validate/unbounded-allowlist.txt`): `<count> <path>::<rule>  # <why>`, EXACT BOTH WAYS, like the
@@ -41,7 +47,7 @@
  * exits 0 clean, 1 a violation, 2 a broken gate.
  */
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import { parseSync } from 'oxc-parser';
 import { parseLedger } from './no-sync-io.ts';
 
@@ -73,9 +79,20 @@ const COUNTED_NAMES: ReadonlySet<string> = new Set([...WALK_NAMES, ...READ_NAMES
 const FILE_BODY_METHODS: ReadonlySet<string> = new Set(['text', 'json', 'bytes', 'arrayBuffer']);
 const SQL_METHODS: ReadonlySet<string> = new Set(['query', 'prepare']);
 /** Calls that declare a route from `(key, descriptor)`: the kernel's `route` and the two wrappers that pass the key on. */
-// `memberRoute` is left out on purpose: a member route has no `idempotent` field to declare (MemberRouteDescriptor), so no mark can be asked of it.
+// `memberRoute` is left out of the count on purpose (header GAP): MemberRouteDescriptor has no `idempotent` field to ask for.
 const ROUTE_CALLS: ReadonlySet<string> = new Set(['route', 'taskRoute', 'ferretRead']);
+/** Names that may not be bound to another name: the counted functions and every route call, `memberRoute` included. */
+const ALIAS_NAMES: ReadonlySet<string> = new Set([...COUNTED_NAMES, ...ROUTE_CALLS, 'memberRoute']);
 const WRITE_KEY = /^(POST|PUT|PATCH|DELETE) \//u;
+/** A key head that is surely a read: only then may a key with a hole in it be skipped. */
+const READ_HEAD = /^(GET|HEAD) /u;
+/** How many `export … from` hops an imported key is followed through. */
+const EXPORT_HOPS = 4;
+
+/** Reads a repo-relative file's text, or `undefined` when it is not there. */
+export type SourceReader = (path: string) => string | undefined;
+/** The string an imported name spells: `(importing file, specifier, imported name)` → its literal, or `undefined`. */
+export type KeyResolver = (from: string, specifier: string, name: string) => string | undefined;
 
 export interface Hit {
   readonly rule: Rule;
@@ -210,6 +227,98 @@ const unwrap = (node: Node): Node => {
   return at;
 };
 
+/** The leading text of a key that has a hole in it: `\`POST /v1/${id}\`` → `'POST /v1/'`, `'POST ' + p` → `'POST '`. */
+function keyHead(node: unknown): string | undefined {
+  if (!isNode(node)) return undefined;
+  const at = unwrap(node);
+  if (at.type === 'Literal' && typeof at.value === 'string') return at.value;
+  if (at.type === 'TemplateLiteral') {
+    const cooked = ((at.quasis as Node[] | undefined)?.[0]?.value as { cooked?: unknown } | undefined)?.cooked;
+    return typeof cooked === 'string' ? cooked : undefined;
+  }
+  if (at.type === 'BinaryExpression' && at.operator === '+') return keyHead(at.left);
+  return undefined;
+}
+
+/** A first argument shaped like a route key: a string, template or `+` concatenation that starts `METHOD …` (not `context.route('**'`). */
+const isKeyShaped = (node: unknown): boolean => /^[A-Z]+ /u.test(keyHead(node) ?? '');
+
+/** Whether an expression mentions one of the names (a wrapper's parameters): `key`, `formerPath(key)`. */
+function mentions(node: unknown, names: readonly string[]): boolean {
+  if (!isNode(node)) return false;
+  if (node.type === 'Identifier') return names.includes(String(node.name));
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'type' || key === 'start' || key === 'end') continue;
+    if (Array.isArray(value) ? value.some(item => mentions(item, names)) : mentions(value, names)) return true;
+  }
+  return false;
+}
+
+/** The resolver over a set of files: reads and parses each once, and follows `export const`, `export { K } from` and `export * from`. */
+export function makeKeyResolver(read: SourceReader): KeyResolver {
+  const parsedFiles = new Map<string, { program: Node; bound: ReadonlyMap<string, Node | null> } | null>();
+  const load = (path: string): { program: Node; bound: ReadonlyMap<string, Node | null> } | null => {
+    const known = parsedFiles.get(path);
+    if (known !== undefined) return known;
+    const source = read(path);
+    let loaded: { program: Node; bound: ReadonlyMap<string, Node | null> } | null = null;
+    if (source !== undefined) {
+      const parsed = parseSync(path, source, { lang: 'ts', sourceType: 'module' });
+      if (parsed.errors.length === 0) {
+        const program = parsed.program as unknown as Node;
+        loaded = { program, bound: constBindings(program) };
+      }
+    }
+    parsedFiles.set(path, loaded);
+    return loaded;
+  };
+  /** The file a relative specifier names: `./x.ts`, `./x` (→ `./x.ts`) or `./x` (→ `./x/index.ts`). */
+  const locate = (from: string, specifier: string): string | undefined => {
+    if (!specifier.startsWith('.')) return undefined;
+    const base = posix.normalize(posix.join(posix.dirname(from), specifier));
+    const candidates = base.endsWith('.ts') ? [base] : [`${base}.ts`, posix.join(base, 'index.ts')];
+    return candidates.find(candidate => load(candidate) !== null);
+  };
+  const exported = (file: string, name: string, hops: number): string | undefined => {
+    const loaded = load(file);
+    if (loaded === null || hops < 0) return undefined;
+    for (const statement of (loaded.program.body as Node[] | undefined) ?? []) {
+      if (statement.type === 'ExportNamedDeclaration') {
+        const declaration = statement.declaration as Node | undefined;
+        if (declaration?.type === 'VariableDeclaration') {
+          for (const declarator of (declaration.declarations as Node[] | undefined) ?? []) {
+            const id = declarator.id as Node | undefined;
+            const init = declarator.init as Node | undefined;
+            if (id?.type === 'Identifier' && id.name === name && isNode(init)) return staticName(unwrap(init));
+          }
+        }
+        for (const specifier of (statement.specifiers as Node[] | undefined) ?? []) {
+          if (staticName(specifier.exported) !== name) continue;
+          const local = staticName(specifier.local);
+          const source = isNode(statement.source) ? staticName(statement.source) : undefined;
+          if (local === undefined) return undefined;
+          if (source === undefined) {
+            const init = loaded.bound.get(local);
+            return isNode(init) ? staticName(unwrap(init)) : undefined;
+          }
+          const target = locate(file, source);
+          return target === undefined ? undefined : exported(target, local, hops - 1);
+        }
+      } else if (statement.type === 'ExportAllDeclaration' && !isNode(statement.exported)) {
+        const source = isNode(statement.source) ? staticName(statement.source) : undefined;
+        const target = source === undefined ? undefined : locate(file, source);
+        const found = target === undefined ? undefined : exported(target, name, hops - 1);
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  };
+  return (from, specifier, name) => {
+    const target = locate(from, specifier);
+    return target === undefined ? undefined : exported(target, name, EXPORT_HOPS);
+  };
+}
+
 /** A string a node spells, through `as const` and a same-file const: `'POST /v1/x'`, `const KEY = 'POST /v1/x'`. */
 function routeKeyText(node: unknown, bound: ReadonlyMap<string, Node | null>): string | undefined {
   if (!isNode(node)) return undefined;
@@ -244,6 +353,29 @@ function marksOf(node: unknown, bound: ReadonlyMap<string, Node | null>, depth =
   return marks;
 }
 
+/** The parameter names of a function that is named like a route call (`function taskRoute(key, …)`, `const ferretRead = (key, …) =>`). */
+function routeWrapperParams(node: Node): readonly string[] {
+  let name: string | undefined;
+  let fn: Node | undefined;
+  if (node.type === 'FunctionDeclaration') {
+    name = staticName(node.id);
+    fn = node;
+  } else if (node.type === 'VariableDeclarator') {
+    const init = node.init as Node | undefined;
+    if (isNode(init) && (init.type === 'ArrowFunctionExpression' || init.type === 'FunctionExpression')) {
+      name = staticName(node.id);
+      fn = init;
+    }
+  }
+  if (name === undefined || !ROUTE_CALLS.has(name) || fn === undefined) return [];
+  const names: string[] = [];
+  for (const param of (fn.params as Node[] | undefined) ?? []) {
+    const target = param.type === 'AssignmentPattern' ? (param.left as Node | undefined) : param;
+    if (target?.type === 'Identifier') names.push(String(target.name));
+  }
+  return names;
+}
+
 /** Names bound to `Bun.file(…)` anywhere in the file: `const file = Bun.file(p)` — the exists-check-first idiom. */
 function bunFileNames(root: Node): ReadonlySet<string> {
   const names = new Set<string>();
@@ -266,7 +398,12 @@ function bunFileNames(root: Node): ReadonlySet<string> {
 }
 
 /** Every counted use and every rebinding in one file's text. */
-export function scanSource(fileName: string, text: string, rules: ReadonlySet<Rule>): FileScan {
+export function scanSource(
+  fileName: string,
+  text: string,
+  rules: ReadonlySet<Rule>,
+  resolveKey?: KeyResolver,
+): FileScan {
   const parsed = parseSync(fileName, text, { lang: 'ts', sourceType: 'module' });
   if (parsed.errors.length > 0)
     return { hits: [], aliases: [], bothMarks: [], unparsable: parsed.errors[0]?.message ?? 'parse error' };
@@ -291,9 +428,36 @@ export function scanSource(fileName: string, text: string, rules: ReadonlySet<Ru
   let bunFiles: ReadonlySet<string> = new Set();
   /** Same-file consts, for a route's key and descriptor that are named rather than written in the call. */
   let bound: ReadonlyMap<string, Node | null> = new Map();
+  /** `import { K } from './rel'` by local name, and the local names of `import * as m`. */
+  const imported = new Map<string, { readonly source: string; readonly name: string }>();
+  const namespaces = new Set<string>();
+  for (const statement of ((parsed.program as unknown as Node).body as Node[] | undefined) ?? []) {
+    if (statement.type !== 'ImportDeclaration') continue;
+    const source = isNode(statement.source) ? staticName(statement.source) : undefined;
+    if (source === undefined) continue;
+    for (const specifier of (statement.specifiers as Node[] | undefined) ?? []) {
+      const local = staticName(specifier.local);
+      if (local === undefined) continue;
+      if (specifier.type === 'ImportNamespaceSpecifier') namespaces.add(local);
+      else if (specifier.type === 'ImportSpecifier') {
+        const name = staticName(specifier.imported);
+        if (name !== undefined) imported.set(local, { source, name });
+      }
+    }
+  }
+  /** Parameter names of the function being walked when it is named like a route call: their keys are judged at its call sites. */
+  const wrapperParams: string[] = [];
   const hit = (rule: Rule, node: Node): void => {
     if (rules.has(rule))
       hits.push({ rule, line: lineOf(node.start), text: text.slice(node.start, Math.min(node.end, node.start + 60)) });
+  };
+  /** A key spelled in the file, or by a relative import of an `export const`. */
+  const keyOf = (node: unknown): string | undefined => {
+    const direct = routeKeyText(node, bound);
+    if (direct !== undefined || resolveKey === undefined || !isNode(node)) return direct;
+    const at = unwrap(node);
+    const from = at.type === 'Identifier' && !bound.has(String(at.name)) ? imported.get(String(at.name)) : undefined;
+    return from === undefined ? undefined : resolveKey(fileName, from.source, from.name);
   };
   const alias = (node: Node): void => {
     aliases.push({ line: lineOf(node.start), text: text.slice(node.start, node.end) });
@@ -304,8 +468,15 @@ export function scanSource(fileName: string, text: string, rules: ReadonlySet<Ru
     if (callee === undefined) return;
     const args = (node.arguments as unknown[] | undefined) ?? [];
     const name = lastName(callee);
-    if (callee.type === 'Identifier' && name !== undefined && ROUTE_CALLS.has(name) && args.length >= 2)
-      onRouteDecl(node, args);
+    if (name !== undefined && ROUTE_CALLS.has(name) && args.length >= 2) {
+      if (callee.type === 'Identifier') onRouteDecl(node, args);
+      else if (callee.type === 'MemberExpression' && callee.computed !== true) {
+        // `m.route(key, d)`: a namespace import's member, or any member given a key-shaped string, is a route call.
+        const object = callee.object as Node | undefined;
+        const viaNamespace = object?.type === 'Identifier' && namespaces.has(String(object.name));
+        if (viaNamespace || isKeyShaped(args[0]) || keyOf(args[0]) !== undefined) onRouteDecl(node, args);
+      }
+    }
     if (callee.type === 'MemberExpression' && staticName(callee.property) === 'get' && isNode(callee.object))
       oneRow.add(callee.object.start);
     if (name !== undefined && WALK_NAMES.has(name)) hit('walk', node);
@@ -335,12 +506,24 @@ export function scanSource(fileName: string, text: string, rules: ReadonlySet<Ru
     }
   };
 
-  /** `route('POST /v1/x', descriptor)`: a write needs exactly one repeat mark. A key that is not written out (a wrapper's parameter) is judged at the wrapper's call site. */
+  /**
+   * `route('POST /v1/x', descriptor)`: a write needs exactly one repeat mark. A key this cannot read is a write (fails closed),
+   * except a wrapper's own parameter (judged at the wrapper's call sites) and a key whose head says GET/HEAD.
+   */
   const onRouteDecl = (node: Node, args: readonly unknown[]): void => {
-    const key = routeKeyText(args[0], bound);
-    if (key === undefined || !WRITE_KEY.test(key)) return;
+    const key = keyOf(args[0]);
+    if (key !== undefined) {
+      if (!WRITE_KEY.test(key)) return;
+    } else {
+      const head = keyHead(args[0]);
+      if (head !== undefined && READ_HEAD.test(head)) return;
+      // A key made only from a wrapper's own parameter (`key`, `formerPath(key)`) is judged at the wrapper's call sites.
+      if ((head === undefined || head === '') && mentions(args[0], wrapperParams)) return;
+    }
     const marks = marksOf(args[1], bound);
-    if (marks.idempotent && marks.natural)
+    // A spread that could not be read may carry either mark: with an explicit one beside it, the route may name both.
+    const both = (marks.idempotent && marks.natural) || (marks.unknown && (marks.idempotent || marks.natural));
+    if (both)
       bothMarks.push({ line: lineOf(node.start), text: text.slice(node.start, Math.min(node.end, node.start + 60)) });
     else if (!marks.idempotent && !marks.natural) hit('unmarked-write', node);
   };
@@ -360,34 +543,38 @@ export function scanSource(fileName: string, text: string, rules: ReadonlySet<Ru
   const visit = (node: Node): void => {
     if (TYPE_ONLY.has(node.type)) return;
     if (node.type === 'ImportSpecifier') {
-      const imported = staticName(node.imported);
-      if (imported !== undefined && COUNTED_NAMES.has(imported) && staticName(node.local) !== imported) alias(node);
+      const importedName = staticName(node.imported);
+      if (importedName !== undefined && ALIAS_NAMES.has(importedName) && staticName(node.local) !== importedName)
+        alias(node);
       return;
     }
     if (node.type === 'VariableDeclarator') {
       // `const ls = readdir`, `const read = fs.readFile`: the function itself, not a call, bound to a new name.
       const init = node.init as Node | undefined;
       const initName = isNode(init) && init.type !== 'CallExpression' ? lastName(init) : undefined;
-      if (initName !== undefined && COUNTED_NAMES.has(initName) && isNode(init)) alias(init);
+      if (initName !== undefined && ALIAS_NAMES.has(initName) && isNode(init)) alias(init);
     }
     if (node.type === 'ObjectPattern') {
       for (const property of (node.properties as Node[] | undefined) ?? []) {
         if (property.type !== 'Property') continue;
         const key = staticName(property.key);
         const value = property.value as Node | undefined;
-        const bound = value?.type === 'AssignmentPattern' ? (value.left as Node | undefined) : value;
-        if (key !== undefined && COUNTED_NAMES.has(key) && !(bound?.type === 'Identifier' && bound.name === key))
+        const target = value?.type === 'AssignmentPattern' ? (value.left as Node | undefined) : value;
+        if (key !== undefined && ALIAS_NAMES.has(key) && !(target?.type === 'Identifier' && target.name === key))
           alias(property);
       }
     }
     if (node.type === 'CallExpression') onCall(node);
     else if (node.type === 'NewExpression') onNew(node);
+    const params = routeWrapperParams(node);
+    wrapperParams.push(...params);
     for (const [key, value] of Object.entries(node)) {
       if (key === 'type' || key === 'start' || key === 'end') continue;
       if (Array.isArray(value)) {
         for (const item of value) if (isNode(item)) visit(item);
       } else if (isNode(value)) visit(value);
     }
+    wrapperParams.length -= params.length;
   };
   bunFiles = bunFileNames(parsed.program as unknown as Node);
   bound = constBindings(parsed.program as unknown as Node);
@@ -421,6 +608,13 @@ export function countRepository(root: string): {
   const daemon = new Set(trackedFiles(root, DAEMON_SCOPES));
   const defs = new Set(trackedFiles(root, DEF_SCOPES));
   const daemonRules: ReadonlySet<Rule> = new Set(['walk', 'whole-read', 'sqlite']);
+  const resolveKey = makeKeyResolver(path => {
+    try {
+      return readFileSync(resolve(root, path), 'utf8');
+    } catch {
+      return undefined;
+    }
+  });
   for (const path of new Set([...daemon, ...defs])) {
     let source: string;
     try {
@@ -432,7 +626,7 @@ export function countRepository(root: string): {
       ...(daemon.has(path) ? daemonRules : []),
       ...(defs.has(path) ? (['json-state', 'unmarked-write'] as const) : []),
     ]);
-    const scan = scanSource(path, source, rules);
+    const scan = scanSource(path, source, rules, resolveKey);
     if (scan.unparsable !== undefined) {
       console.error(`❌ ${path} would not parse, so its unbounded reads cannot be counted: ${scan.unparsable}`);
       process.exit(2);
@@ -496,13 +690,15 @@ if (import.meta.main) {
     }
   }
   if (drift.length > 0) {
-    console.error(`❌ unbounded reads in daemon code do not match ${LEDGER}:\n${drift.join('\n')}`);
+    console.error(`❌ unbounded reads and unmarked write routes do not match ${LEDGER}:\n${drift.join('\n')}`);
     console.error(`
 The daemon's main thread answers every client, and a read that grows with history (a whole folder or collection,
-a whole file, a json document with no maxBytes, a query with no LIMIT) costs more every day. A write route with no
-repeat rule (\`idempotent\` or \`naturallyIdempotent\`) is counted here too: declare one on the route itself. Read one page: an index,
+a whole file, a json document with no maxBytes, a query with no LIMIT) costs more every day. Read one page: an index,
 a cursor, a bounded tail or a LIMIT. If it truly cannot be bounded (boot, a bounded folder, a one-row table), add or
-adjust its ledger line with the reason.`);
+adjust its ledger line with the reason.
+
+An \`unmarked-write\` line is a write route (POST/PUT/PATCH/DELETE, also one whose key this gate cannot read) with no repeat rule:
+declare \`idempotent: { windowHours, reconcile }\` or \`naturallyIdempotent: <reason>\` on the route itself, never a ledger line for a NEW route.`);
     process.exit(1);
   }
   const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
