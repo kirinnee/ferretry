@@ -91,7 +91,20 @@ export function decodeJson<Shape>(
   return opened.ok ? shapeOf(def, label, opened.value) : opened;
 }
 
-/** The document text a write lands: `"format"` first, then the value's own keys, one record per line for JSONL. */
+/** The most bytes one JSON document may hold when its store declares no `maxBytes` (CORE-1b): the host parses it on the main thread. */
+export const DEFAULT_MAX_JSON_BYTES = 4 * 1024 * 1024;
+
+/** The most bytes one document of this store may hold. */
+export const jsonCapOf = (def: StateFileDef): number => def.maxBytes ?? DEFAULT_MAX_JSON_BYTES;
+
+/** A size in words a person reads: `4 MiB`, `1 KiB`, `300 bytes`. */
+export function describeBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MiB`;
+  if (bytes >= 1024) return `${Math.round((bytes / 1024) * 10) / 10} KiB`;
+  return `${bytes} bytes`;
+}
+
+/** The document text a write lands: `"format"` first, then the value's own keys, one record per line for JSONL. A json document over its store's cap is refused. */
 export function encodeDocument(def: StateFileDef, value: unknown, pretty: boolean): string {
   if (!isRecord(value)) throw new TypeError(`state ${def.name}: a JSON document is an object (it carries "format")`);
   if (def.schema !== undefined) {
@@ -100,5 +113,16 @@ export function encodeDocument(def: StateFileDef, value: unknown, pretty: boolea
       throw new TypeError(`state ${def.name}: the value does not satisfy its schema`);
   }
   const { format: _dropped, ...rest } = value;
-  return JSON.stringify({ format: def.format, ...rest }, null, pretty ? 2 : undefined);
+  const text = JSON.stringify({ format: def.format, ...rest }, null, pretty ? 2 : undefined);
+  if (def.store === 'json') {
+    const cap = jsonCapOf(def);
+    // A JSON document is mostly ASCII, so the length is a floor: only a text that might be over the cap is counted exactly.
+    // The file is the text plus the newline every json write ends with, so that byte counts: what lands must read back.
+    const size = (text.length > cap / 4 ? new TextEncoder().encode(text).byteLength : text.length) + 1;
+    if (size > cap)
+      throw new RangeError(
+        `state ${def.name} (${def.path}) would hold ${describeBytes(size)}, over its ${describeBytes(cap)} limit, so Ferretry did not write it. Nothing was changed: keep less in this one document, or split it into several.`,
+      );
+  }
+  return text;
 }

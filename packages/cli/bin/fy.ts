@@ -6,13 +6,18 @@
  *
  * Nothing is imported statically but the pure routing rule, because everything imported here is evaluated by EVERY `fy`
  * process before it reads its arguments. A ferret's `fy mcp serve`, which lives as long as its pane, loads the slim root
- * (`bin/mcp-serve.ts`); every other invocation loads the full program, `bin/program.ts`, exactly as before. The rule and
+ * (`bin/mcp-serve.ts`) and a ferret's `fy acp` the agent's (`bin/acp.ts`); every other invocation loads the full program, `bin/program.ts`, exactly as before. The rule and
  * why it is narrow: `src/lib/entry/route.ts`.
  */
 import { entrySlice } from '../src/lib/entry/route.ts';
 
 if (import.meta.main) {
   const slice = entrySlice(process.argv.slice(2));
-  const { execute } = slice === 'mcp-serve' ? await import('./mcp-serve.ts') : await import('./program.ts');
+  const { execute } =
+    slice === 'mcp-serve'
+      ? await import('./mcp-serve.ts')
+      : slice === 'agent-stdio'
+        ? await import('./acp.ts')
+        : await import('./program.ts');
   process.exitCode = await execute(process.argv);
 }

@@ -58,6 +58,15 @@ interface InventoryRefusal {
   readonly reason?: string;
 }
 
+/**
+ * Whether the daemon said nothing about its plugins: no list yet, or a read that failed on the way (no connection, a
+ * timeout, a `5xx`, a `4426`, a damaged body: a daemon restarting after an update). That is not a verdict, so it moves no
+ * standing the device keeps anything under. A `401`/`403` refusal and another protocol ARE answers.
+ */
+export function saidNothing(inventory: Inventory | undefined): boolean {
+  return inventory === undefined || (inventory.kind === 'unreadable' && inventory.refusal === undefined);
+}
+
 /** The longest cause kept: a sentence to read to someone, not a log line. */
 const CAUSE_MAX = 240;
 

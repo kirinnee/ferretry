@@ -408,6 +408,15 @@ describe('latest release', () => {
     should(isUpdateAvailable('4.28.0', undefined)).be.false();
   });
 
+  it('never offers a lower version to a pre-release, and offers the final release over its own pre-release', () => {
+    // A 5.0 pre-release runs while GitHub's latest stable release is still 4.x (a pre-release is never "latest").
+    should(isUpdateAvailable('5.0.0-rc.1', { ...latest, version: '4.296.2' })).be.false();
+    should(isUpdateAvailable('5.0.0-rc.1', { ...latest, version: '4.999.999' })).be.false();
+    should(isUpdateAvailable('5.0.0-rc.2', { ...latest, version: '5.0.0-rc.1' })).be.false();
+    should(isUpdateAvailable('5.0.0-rc.1', { ...latest, version: '5.0.0' })).be.true();
+    should(isUpdateAvailable('5.0.0-rc.1', { ...latest, version: '5.0.1' })).be.true();
+  });
+
   it('offers only updates within the installed major version', () => {
     should(isUpdateAvailable('4.291.9', { ...latest, version: '5.0.0' })).be.false();
     should(isUpdateAvailable('4.291.9', { ...latest, version: '5.0.0-rc.1' })).be.false();

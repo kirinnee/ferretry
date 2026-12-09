@@ -18,6 +18,7 @@ import {
 import { REPLY_FILES, REPLY_NATIVE_MODEL, REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
+import { putHeld, verifyHeld } from '../../support/daemon/engine-files.ts';
 
 /**
  * The native engine's install and load, for both engines, against fakes: the files are tiny, the threads are scripted, and
@@ -57,17 +58,9 @@ const SPEECH_CATALOG: readonly EngineFile[] = LOAD_ROLES.map(role => served(pin(
 
 class Files implements EnginePathsPort {
   readonly held = new Map<string, Uint8Array>();
-  /** Which files were read back, in order: verification reads a file it has not already proved. */
-  readonly reads: string[] = [];
-  /** A file's identity as the disk would give it: it moves when the file is written or replaced, not when it is read. */
-  private readonly stamps = new Map<string, number>();
-  async identity(file: { role: string }) {
-    return this.held.has(file.role) ? `${file.role}:${this.stamps.get(file.role) ?? 0}` : undefined;
-  }
-  /** Another program writes a file in place: its identity moves with its bytes. */
+  /** Another program writes a file in place. */
   replaceOnDisk(role: string, bytes: Uint8Array) {
     this.held.set(role, bytes);
-    this.stamps.set(role, (this.stamps.get(role) ?? 0) + 1);
   }
   free: number | undefined = undefined;
   pathOf(file: { role: string }) {
@@ -79,12 +72,14 @@ class Files implements EnginePathsPort {
   async size(file: { role: string }) {
     return this.held.get(file.role)?.byteLength;
   }
-  async read(file: { role: string }) {
-    this.reads.push(file.role);
-    return this.held.get(file.role)?.slice();
-  }
   async write(file: { role: string }, bytes: Uint8Array) {
     this.replaceOnDisk(file.role, bytes);
+  }
+  async verify(wanted: readonly EngineFile[]) {
+    return verifyHeld(this.held, wanted);
+  }
+  async put(file: EngineFile, chunks: AsyncIterable<Uint8Array>) {
+    await putHeld(this.held, file, chunks);
   }
   async remove(file: { role: string }) {
     this.held.delete(file.role);
@@ -191,7 +186,6 @@ function replyEngine(
     machine: () => 'Studio Mac',
     clock: { after: () => () => undefined },
     start: () => new ReplyThreadFake(requests, options.script ?? {}),
-    availableMemory: () => undefined,
     log: { info: m => void logged.push(m), warn: m => void logged.push(m) },
     catalog: REPLY_CATALOG,
     nativeModel: REPLY_FP32,
@@ -516,7 +510,6 @@ function speechEngine(
     machine: () => 'Studio Mac',
     clock: { after: () => () => undefined },
     start: () => new SpeechThreadFake(requests, options.script ?? {}),
-    availableMemory: () => undefined,
     log: { info: () => undefined, warn: () => undefined },
     catalog: SPEECH_CATALOG,
     native: nativeParts('target' in options ? options.target : TARGET),
@@ -635,30 +628,6 @@ describe('the speech engine, native first', () => {
     alone.files.replaceOnDisk('libonnxruntime.so', body('the runtimX'));
     const later = speechEngine({ files: alone.files });
     await expect(later.engine.transcribe(new Float32Array(16_000))).rejects.toBeInstanceOf(VoiceEngineError);
-  });
-
-  test('a file proved once is not read back again while it stays the same file, and a changed one is checked again', async () => {
-    const first = speechEngine();
-    await first.engine.install();
-    await first.engine.settled();
-    await first.engine.transcribe(new Float32Array(16_000));
-    const nativeRoles = TARGET.files.map(file => file.role);
-    // A later load in the same daemon (a restart of the engine on the same disk) finds every file as it was proved.
-    first.files.reads.length = 0;
-    const same = speechEngine({ files: first.files });
-    expect((await same.engine.transcribe(new Float32Array(16_000))).text).toBe('hello');
-    // Only the two small files the engine sends as bytes are read; no model and no library is hashed again.
-    expect(first.files.reads.filter(role => !['ort-wasm', 'vad'].includes(role))).toEqual([]);
-    expect(same.requests.filter(r => r.kind === 'load').map(r => (r as { engine: string }).engine)).toEqual(['native']);
-
-    // Same length, different bytes, and the file's identity moved: it is read, hashed, refused and deleted.
-    first.files.replaceOnDisk('libonnxruntime.so', body('the runtimX'));
-    first.files.reads.length = 0;
-    const changed = speechEngine({ files: first.files });
-    await expect(changed.engine.transcribe(new Float32Array(16_000))).rejects.toBeInstanceOf(VoiceEngineError);
-    expect(first.files.reads).toContain('libonnxruntime.so');
-    expect(first.files.has('libonnxruntime.so')).toBe(false);
-    expect(nativeRoles).toContain('libonnxruntime.so');
   });
 
   test('a voice installed on WebAssembly can be upgraded; one whose native start failed stays on WebAssembly and says why', async () => {

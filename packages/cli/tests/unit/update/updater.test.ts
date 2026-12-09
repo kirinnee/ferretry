@@ -2,7 +2,7 @@ import { decodeJson } from '../../../../core/kernel/host/state/format.ts';
 import { describe, it } from 'bun:test';
 import { UPDATES_REPORT } from '@ferretry/plugin-updates/contract';
 import { CommandPackageManagers } from '../../../src/adapters/update/package-managers.ts';
-import type { IPackageManagerPort } from '../../../src/lib/update/ports.ts';
+import type { IPackageManagerPort, LatestReleaseAnswer } from '../../../src/lib/update/ports.ts';
 import should from 'should';
 import type { IDaemonPrompt } from '../../../src/lib/update/machine.ts';
 import type { IProgress } from '../../../src/lib/update/progress.ts';
@@ -947,6 +947,19 @@ describe('DaemonUpdater — what it checks first', () => {
     await h.run();
     should(h.host.trail).be.empty();
     should(h.report()).match({ outcome: 'succeeded', message: 'fyd 1.3.0 is already up to date' });
+  });
+
+  it('never moves a 5.0 pre-release down to the 4.x that GitHub names latest while it runs', async () => {
+    const stable4: LatestReleaseAnswer = {
+      kind: 'found',
+      release: { version: '4.296.2', url: 'https://github.com/kirinnee/ferretry/releases/tag/v4.296.2' },
+    };
+    for (const kind of ['homebrew', 'nix-profile', 'standalone']) {
+      const h = harness(kind, { version: '5.0.0-rc.1', latest: new FakeLatest(stable4, stable4) });
+      await h.run();
+      should(h.host.trail).be.empty();
+      should(h.report()).match({ outcome: 'succeeded', message: 'fyd 5.0.0-rc.1 is already up to date' });
+    }
   });
 
   it('restarts an up-to-date daemon whose service definition is stale, so the remedy status names works', async () => {

@@ -124,7 +124,9 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   each, so six parallel streams on the 8x16 need ~26 min: that is why the `int` job ceiling is 40, not 15 (`int-after.yaml` allows 60: it runs the set once a day and a timeout there is red). Fitting 15 min would need ~11 parallel streams, i.e. a bigger runner. A plugin stays whole (the ledger passes an
   adapters file only when ONE shard covers it 100%); `packages/app` has no `adapters/` directory, so its files are split by
   the first letter of the file name. **The shards partition the tier**: `scripts/validate/test-tiers.sh` refuses an
-  integration test that no shard or more than one shard claims. A new `packages/app/tests/integration/<letter>…` file whose
+  integration test that no shard or more than one shard claims. A plugin or core folder no prefix pins is placed by a
+  stable hash of the folder among the `folderDefault` shards (`scripts/ci/test-group-owners.ts`), so a new plugin
+  edits nothing here. A new `packages/app/tests/integration/<letter>…` file whose
   first letter no shard lists fails that gate: add the letter to the lightest shard. Re-balance from per-file timings in
   the `integration-parts` artifact, never by guessing.
 - **Why the cap is now 60, round-safe has its own shard, and a shard runs in chunks (measured 2026-12-05).** Run
@@ -409,6 +411,9 @@ repository variable **`MACOS_SMOKE`** is the owner's way out, the macOS twin of 
   skips both and `goreleaser` starts at once instead of waiting 1.5-2.5 minutes for a build nobody uses. The gate
   has two exclusive halves: switch off, `compile` AND the smoke both `success`; switch on, both `skipped`. A mixed
   state (a variable flipped mid-run) publishes nothing.
+- **It never skips a pre-release.** A tag with a `-` (`vX.Y.Z-rc.N`) runs `compile` and `smoke-darwin` whatever the
+  switch says, and `goreleaser` publishes it only after both pass: a release candidate is never published with its
+  darwin binary unproven. (`sign` does not run for it either.)
 - **It ships an unproven darwin binary.** Nothing else runs the cross-compiled darwin binary, so while the switch is
   on, a release is published without the darwin binary having started once on a Mac.
 - **It is never silent.** `compile` (`ci.yaml`) and `goreleaser` (`cd.yaml`) run

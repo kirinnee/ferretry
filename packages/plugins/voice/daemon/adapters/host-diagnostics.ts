@@ -30,7 +30,7 @@ export function hostDiagnostics(log: DiagnosticLog | undefined, host: { readonly
     },
     end: stream => {
       if (bytes[stream] === 0 || log === undefined) return;
-      log.info('speech host printed on a stream that is not for answers (its text is not logged)', {
+      log.info('voice host printed on a stream that is not for answers (its text is not logged)', {
         pid: host.pid,
         stream,
         lines: lines[stream] + (open[stream] ? 1 : 0),

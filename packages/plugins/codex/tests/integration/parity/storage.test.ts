@@ -74,7 +74,7 @@ describe('codex storage parity', () => {
   });
 
   test('F-0089 the rollout-format probe finds config.toml in the same home root the launch writes it to', () => {
-    expect(manifest.permissions?.roots).toEqual(['agent-homes', 'harness-history']);
+    expect(manifest.permissions?.roots).toEqual(['agent-homes', 'downloads', 'harness-history']);
     expect(RUNTIME_SETTINGS_FILE).toBe('config.toml');
   });
 

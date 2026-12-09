@@ -32,7 +32,9 @@ const table: Record<string, () => unknown> = {
     state: 'ok',
   }),
 };
-for (const [route, answer] of Object.entries(importRoutes(scanOf())))
+// Claude Code is NOT on this machine: the Install page decides alone and draws nothing for a machine that has it (the shell is told to
+// move on), and this test times a page that has a body.
+for (const [route, answer] of Object.entries(importRoutes(scanOf({ installed: false }))))
   table[route] = typeof answer === 'function' ? (answer as () => unknown) : () => answer;
 const client = {
   call: async (route: string) => {
@@ -95,6 +97,8 @@ function Fallback() {
 (window as unknown as { __fallbacks: number }).__fallbacks = 0;
 
 let move: (subject: string) => void = () => undefined;
+/** Leaves every Claude page (a subject none of them draws for), so the next `__walk` is a move TO a page, as the shell's Next is. */
+(window as unknown as { __park: () => void }).__park = () => flushSync(() => move('claude-code.parked'));
 function Slot() {
   const [subject, setSubject] = useState('claude-code.installed');
   move = setSubject;

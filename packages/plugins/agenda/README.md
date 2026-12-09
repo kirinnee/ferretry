@@ -12,24 +12,19 @@ Two pieces in the app half keep the Inbox usable on a slow, lossy phone link.
   `askVersion`, `waitingSince`. A ferret's whole board (`GET /v1/ferrets/:id/agenda`: resolved records, history, versions,
   over a megabyte for a lead) is read when you open that task, once. The machine's own ledger is still read. No new route.
   What waits for the tap: the history and versions of an item, the conversation, and the title of an item merged into
-  another (the bare id shows until then). In the normal mode nothing changes.
-- **Offline copy** (`app/features/offline-copy/`). After each roll-up read that landed to the end, the open items on the
-  machine are kept in the browser's IndexedDB `fy-agenda-offline`, one sealed row per machine. When the machine cannot be
-  reached (its roll-up failed, or has been pending for 1.5 s) and the Inbox holds nothing live for it, the copy is drawn under
-  "Can't reach <machine>" with "Offline copy, as of 3:42 PM" (Pacific time) until the live read lands. **It is read only:**
-  an answer is never given from a copy, because the ask may have changed while this device was away.
-  - **What is kept:** `select-items.ts` is a whitelist, rebuilt field by field: the title (`subject`), the body (`why`, at
-    most 2,000 characters), the labels of a multiple-choice ask's options, whether it is an open item or a notice, and when
-    it began waiting. At most 100 items per machine. Never kept, by construction: history, versions, answers, replies,
-    delivery state, attachments, related tasks, an `input` ask (a secure entry's target and form), a parked (snoozed or
-    replied) item, an item on the ferret's turn. Agenda items are authored text: the roll-up route's guard says it holds "no
-    pane, page or vault text" (`manifest/actions/10-roll-up.actions.ts`).
-  - **Wipe:** the person's own unpair (the shell's `forget`) AND a `4403` refusal (the shell's `refused` hook) delete a
-    machine's row and key; the database itself goes with the last machine. The answer outbox (`fy-agenda-outbox`) is wiped on
-    the person's own unpair only, **never** on a refusal, which a relay can forge. The refusal wipe happens when this device
-    next reaches the machine and is refused; a device that never comes back online keeps its copy, as any offline copy does.
-  - **THE HONEST LIMIT.** Each row is sealed with AES-GCM under a non-extractable WebCrypto key, but the browser keeps that key
-    in the same database as the data. The seal stops a casual read of the raw IndexedDB files and a page-less backup. It does
-    **not** stop script running on this origin, or anyone holding the unlocked phone. It is a speed bump, not a vault. A ferret
-    can quote anything it saw in an ask's words, and that text is in the copy: an accepted risk (100 items per machine, text
-    only). See [docs/security.md](../../../docs/security.md).
+  another (the bare id shows until then). In the normal mode the boards are read as ever (see the held roll-up below).
+- **The held roll-up** (`app/features/held-inbox/`, `app/lib/agenda-rollup.ts`). The Inbox reads the roll-up as list rows
+  (`GET /v1/agenda/open?view=summary`: the item without the long prose a list row never draws; a lead's ten long asks go from over
+  a megabyte to a few kilobytes) through a held read, and the route is `keep: true`: each page is held in the device's sealed
+  store (docs/security.md "The Inbox's held roll-up"), asked for again with its etag, and answered `304` when nothing moved. A new
+  page draws the held rows at once, read only and "As of 3:42 PM" when old, until the machine's own read lands and replaces them;
+  held rows are never counted and never make "Nothing needs you" true. In the normal mode the tasks are drawn from the
+  roll-up's rows until a ferret's board lands, as the high performance mode always did. With no view the roll-up answers every item
+  whole, which `fy agenda open` and the connector read.
+  - **What is drawn** (`held-rows.ts`) is a whitelist, rebuilt field by field: the title (`subject`), the body (`why`, at most
+    2,000 characters), the labels of a multiple-choice ask's options, whether it is an open item or a notice, and when it began
+    waiting; at most 100 per machine; no `input` ask, parked item or item on the ferret's turn.
+  - **Wipe** is the shell's: an unpair, a `4403`, or a narrowed standing wipes the machine's held reads. The answer outbox
+    (`fy-agenda-outbox`) is wiped on the person's own unpair only, **never** on a refusal, which a relay can forge.
+  - **The honest limit** is the held reads': sealed under a key the browser keeps beside the data, so a speed bump, not a vault,
+    and a ferret can quote anything it saw in an ask's words. See [docs/security.md](../../../docs/security.md).

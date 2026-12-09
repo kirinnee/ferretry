@@ -325,7 +325,19 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     });
     expect(await raw.title()).toBe(VALUE);
     expect(raw.url()).toContain(VALUE);
-    const reply = await client.location(pageId);
+    // The page above changed its own title and URL, and Chrome reports those a moment later (late on a loaded runner). A scan that
+    // meets one of those reports mid-way refuses the read as "related pages changed during sensitive field inspection": a
+    // fail-closed answer that asks to be asked again, not a leak. The next scan sees a settled page.
+    const reply = await (async () => {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          return await client.location(pageId);
+        } catch (error) {
+          if (attempt >= 5 || !String(error).includes('related pages changed during sensitive field inspection'))
+            throw error;
+        }
+      }
+    })();
     expect(reply.url).toContain('/reflected');
     expect(reply.pages.find(page => page.id === pageId)?.url).toContain('/reflected');
     expect(JSON.stringify(reply)).not.toContain(VALUE);

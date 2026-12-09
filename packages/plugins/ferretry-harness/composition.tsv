@@ -1,0 +1,2 @@
+kind	path	limit	expires	reason
+composition	daemon/index.ts	-	-	the harness daemon assembles its two Harness values, their homes and the two app routes
