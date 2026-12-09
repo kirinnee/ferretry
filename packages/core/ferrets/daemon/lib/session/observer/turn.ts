@@ -12,6 +12,7 @@ import {
   type TurnObservation,
   type TurnPaneEvidence,
   transcriptTurnPhase,
+  transcriptLoginEnded,
   transcriptUsageLimit,
   type UsageLimit,
 } from '../peers/turn.ts';
@@ -79,7 +80,7 @@ export function stepTurn(
   look: TurnLook | undefined,
 ): TurnStep {
   const live = isTurnStatus(facts.status);
-  const observation =
+  const observed =
     live && look !== undefined
       ? observeTurn({
           state: facts,
@@ -88,6 +89,12 @@ export function stepTurn(
           questionOpen: look.questionOpen,
         })
       : undefined;
+  // A transcript tail that says the turn failed because the sign-in ended is the same HINT as the pane dialog (Codex writes no
+  // dialog): carried on the observation, so it is edge-triggered once per failed turn. It never touches the turn state.
+  const observation =
+    observed !== undefined && look?.transcript !== undefined && transcriptLoginEnded(look.transcript)
+      ? { ...observed, loginEndedHint: true as const }
+      : observed;
   const next = settleTurnState(facts.turnState, observation, previous, live);
   const prompt = settleTurnPrompt(facts.turnPrompt, next, observation);
   const request = settlePermissionRequest(facts.permissionRequest, next, observation);

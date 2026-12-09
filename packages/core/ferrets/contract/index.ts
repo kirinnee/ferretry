@@ -62,6 +62,7 @@ export {
   FerretLiveActivitySchema,
 } from './view/session-live.ts';
 export * from './view/session-search.ts';
+export { LOGIN_ENDED_CODE } from './view/session-dialog.ts';
 export * from './pins.ts';
 export * from './session-restart.ts';
 export * from './worktrees.ts';

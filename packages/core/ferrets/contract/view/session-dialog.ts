@@ -39,6 +39,13 @@ const HarnessDialogKindSchema = z.enum([
   'other',
 ]);
 
+/**
+ * The error code a harness's transcript tail carries on a turn that failed because its sign-in ended (Codex writes it
+ * after the turn boundary; its classifier is the codex plugin's). Spelled once here, beside the `login-ended` dialog kind:
+ * Ferrets reads it as a HINT only (`transcriptLoginEnded`), never a status.
+ */
+export const LOGIN_ENDED_CODE = 'login-ended';
+
 const HarnessDialogOptionSchema = z.strictObject({
   /** Its position in the list, from 1 — the harness's own digit where it draws one. */
   number: z.number().int().min(1).max(9),

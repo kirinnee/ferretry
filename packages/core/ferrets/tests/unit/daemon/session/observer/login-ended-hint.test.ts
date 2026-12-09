@@ -6,7 +6,15 @@ import {
 } from '../../../../../daemon/adapters/session/observer/session-observation-applier.ts';
 import { stepTurn } from '../../../../../daemon/lib/session/observer/turn.ts';
 import { PacedTurnWatcher } from '../../../../../daemon/lib/session/observer/turn-watch.ts';
-import { isLoginEndedHint, limitPatch, observeTurn } from '../../../../../daemon/lib/session/peers/turn.ts';
+import {
+  isLoginEndedHint,
+  limitPatch,
+  observeTurn,
+  transcriptLoginEnded,
+} from '../../../../../daemon/lib/session/peers/turn.ts';
+import type { TranscriptEvent } from '../../../../../daemon/lib/session/peers/transcript.ts';
+import { LOGIN_ENDED_CODE } from '../../../../../contract/index.ts';
+import { FakeLoginKind } from '../../../../../contract/testing/index.ts';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';
 
 const AT = '2026-10-30T10:00:00.000Z';
@@ -179,5 +187,59 @@ describe('a hint is never lost for the whole appearance (L1)', () => {
     await watcher.tick();
     // The first write missed, so the next look hints again; once it lands, the still-showing dialog hints no more.
     should(recorded).eql([false, true]);
+  });
+});
+
+describe('a Codex turn that failed because its sign-in ended (the transcript tail, no dialog)', () => {
+  const event = (kind: 'turn' | 'error', fields: object): TranscriptEvent =>
+    ({ harness: 'codex', role: 'system', timestamp: AT, kind, ...fields }) as TranscriptEvent;
+  const turn = (state: 'started' | 'completed') => event('turn', { state });
+  const failed = (code: string, message = 'Your access token could not be refreshed. Please sign in again.') => [
+    turn('started'),
+    turn('completed'),
+    event('error', { error: { message, code, recoverable: false } }),
+  ];
+  const facts = { status: 'running' as const, turn: 3, turnState: 'working' as const };
+  const look = (events: readonly TranscriptEvent[]) => ({ transcript: events, pane: undefined }) as never;
+
+  /** Every look the watcher would make, each change recorded the way the daemon does, the hint going to the kind. */
+  async function hintsFor(events: readonly TranscriptEvent[][]): Promise<{ hints: string[]; status: unknown }> {
+    const kind = new FakeLoginKind('openai');
+    const { state, storage } = memory({ id: 'ended-1', status: 'running', turn: 3, turnState: 'working' });
+    let previous: ReturnType<typeof stepTurn>['observation'];
+    for (const tail of events) {
+      const step = stepTurn(facts, previous, look(tail));
+      previous = step.observation;
+      if (step.change !== undefined)
+        await recordTurnChange(storage, ID, step.change, AT, false, () => kind.hintEnded('codex-x'));
+    }
+    return { hints: [...kind.hinted], status: state.value.status };
+  }
+
+  it('should read only the newest turn failing with the login-ended code', () => {
+    should(transcriptLoginEnded(failed(LOGIN_ENDED_CODE))).be.true();
+    should(transcriptLoginEnded(failed('usage_limit_exceeded'))).be.false();
+    should(transcriptLoginEnded(failed('other', 'unexpected status 502 Bad Gateway'))).be.false();
+    should(transcriptLoginEnded([turn('started'), turn('completed')])).be.false();
+    // A later turn (started again, or a message) means the failure is no longer the newest.
+    should(transcriptLoginEnded([...failed(LOGIN_ENDED_CODE), turn('started')])).be.false();
+    should(transcriptLoginEnded([])).be.false();
+  });
+
+  it('should hint exactly once for one failed turn, however many looks it stays the newest, and change no status', async () => {
+    const tail = failed(LOGIN_ENDED_CODE);
+    const seen = await hintsFor([tail, tail, tail]);
+    should(seen.hints).eql(['codex-x']);
+    should(seen.status).equal('running');
+  });
+
+  it('should hint again for a later failed turn, after one that did not fail that way', async () => {
+    const seen = await hintsFor([failed(LOGIN_ENDED_CODE), [turn('started')], failed(LOGIN_ENDED_CODE)]);
+    should(seen.hints).eql(['codex-x', 'codex-x']);
+  });
+
+  it('should not hint for a usage-limit tail or a 502 tail', async () => {
+    should((await hintsFor([failed('usage_limit_exceeded'), failed('usage_limit_exceeded')])).hints).eql([]);
+    should((await hintsFor([failed('other', 'unexpected status 502 Bad Gateway')])).hints).eql([]);
   });
 });

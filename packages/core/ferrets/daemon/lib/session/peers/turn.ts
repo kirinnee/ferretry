@@ -8,7 +8,7 @@
  * reader (`PaneFrames`) are interfaces with factories the host supplies.
  */
 
-import type { HarnessDialog } from '../../protocol/session-dialog.ts';
+import { type HarnessDialog, LOGIN_ENDED_CODE } from '../../protocol/session-dialog.ts';
 import type { PermissionRequest } from '../../protocol/session-permission.ts';
 import type { SessionState, SessionStatus, SessionTurnState } from '../../protocol/session.ts';
 import type { ClockPort } from '../../ports.ts';
@@ -323,6 +323,26 @@ export function transcriptUsageLimit(events: readonly TranscriptEvent[]): UsageL
     return event.kind === 'turn' && event.state !== 'started' ? limit : undefined;
   }
   return undefined;
+}
+
+/**
+ * Whether the transcript's NEWEST turn failed with the harness's `login-ended` error code ({@link LOGIN_ENDED_CODE}): its refresh
+ * token expired, was revoked or was rejected. Read from the end exactly as {@link transcriptUsageLimit} reads: the error is
+ * written right after its boundary, bookkeeping is skipped, and a message, a tool call or a new `started` means a later
+ * turn and so no hint. A HINT for Logins to read the login's own file: it sets no status and decides nothing.
+ */
+export function transcriptLoginEnded(events: readonly TranscriptEvent[]): boolean {
+  let ended = false;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index] as TranscriptEvent;
+    if (event.kind === 'usage' || event.kind === 'settings' || event.kind === 'attachment') continue;
+    if (event.kind === 'error') {
+      if (event.error.code === LOGIN_ENDED_CODE) ended = true;
+      continue;
+    }
+    return event.kind === 'turn' && event.state !== 'started' ? ended : false;
+  }
+  return false;
 }
 
 /** The quota fields this module owns: the ones it sets and the ones it removes again. */
