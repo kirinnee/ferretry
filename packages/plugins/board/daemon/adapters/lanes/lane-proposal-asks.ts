@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { AsksApiV2, RaiseInput } from '@ferretry/core-asks/contract/v2';
 import type { LaneProposalTask } from '../../lib/lanes/lane-proposal-task.ts';
+import { boardKeyOf } from '../asks.ts';
 import { LANE_ASK_WITHDRAWN } from '../../lib/lanes/lane-set-service.ts';
 import type { LaneProposalAsks } from '../../lib/lanes/ports.ts';
 
@@ -32,7 +33,7 @@ export class AsksLaneProposals implements LaneProposalAsks {
     };
     await this.asks.raise(input, {
       requestId: requestIdOf('lanes', reference, JSON.stringify(input)),
-      raiseKey: reference,
+      raiseKey: boardKeyOf(reference),
     });
   }
 
@@ -41,7 +42,7 @@ export class AsksLaneProposals implements LaneProposalAsks {
    * newer proposal replaced it (`superseded`), or it was withdrawn.
    */
   async withdraw(ferretId: string, reference: string, note: string): Promise<void> {
-    const open = await this.asks.find({ key: reference, state: ['open'] });
+    const open = await this.asks.find({ key: boardKeyOf(reference), state: ['open'] });
     for (const ask of open.rows) {
       if (ask.from !== undefined && ask.from !== ferretId) continue;
       const reason = note === LANE_ASK_WITHDRAWN.replaced ? 'superseded' : 'withdrawn';

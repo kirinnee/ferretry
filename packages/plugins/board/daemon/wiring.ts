@@ -27,6 +27,7 @@ import {
   parseGateReference,
   parseLaneProposalReference,
   type SweepFile,
+  type AnswersFile,
 } from '../contract/index.ts';
 import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
@@ -38,7 +39,10 @@ import {
   AsksTaskAskReader,
   AsksOptIn,
   AsksThreads,
+  isBoardKey,
 } from './adapters/asks.ts';
+import { AnswerFeed } from './adapters/answer-feed.ts';
+import { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
 import {
@@ -114,6 +118,7 @@ export interface BoardDefs {
   readonly counters: StateFileDef<string, Counters>;
   readonly boards: StateFileDef<string, z.infer<typeof BoardFileSchema>>;
   readonly sweep: StateFileDef<string, SweepFile>;
+  readonly answers: StateFileDef<string, AnswersFile>;
   readonly focus: StateFileDef<string, FocusFile>;
   readonly config: ConfigFileDef<BoardConfig>;
 }
@@ -159,6 +164,8 @@ export interface BoardWorld {
   readonly gateReconcile: (signal?: AbortSignal) => Promise<void>;
   /** The owner's answer to an ask the board raised (a gate, a lane proposal): applied once by its answer id, however often it arrives. */
   readonly applyAnswer: (answer: ApplyingAnswer) => Promise<'applied' | { readonly refused: string }>;
+  /** Reads the owner's answers after the durable cursor and applies each once; run at boot, on `asks.v2.answered` and in each sweep. */
+  readonly drainAnswers: (signal?: AbortSignal) => Promise<number>;
   readonly sweepTick: (signal?: AbortSignal) => Promise<void>;
   readonly lines: (ferret: string) => Promise<readonly SitrepLine[]>;
   readonly heldBy: (ferret: string) => Promise<readonly TaskView[]>;
@@ -265,7 +272,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const done: DoneNotifier = new DoneDeliveryLadder(messages, diagnostics);
 
   // ── the service ───────────────────────────────────────────────────────────────────────────────────────────────
-  const obligations = new AsksTaskObligations(asks);
+  const answerLog = new KernelAnswerLog(kernel.state, defs.answers, diagnostics);
+  const obligations = new AsksTaskObligations(asks, async () => await answerFeed.answered());
   const optIn = new AsksOptIn(asks).with({
     isOn: async project => await switches.isOn(project),
     nameOf: async project => (await lanes.project(project))?.name ?? project,
@@ -626,6 +634,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const appliedProposals = new Set<string>();
   const applyAnswer = async (answer: ApplyingAnswer): Promise<'applied' | { readonly refused: string }> => {
     const entry = entryOfKey(answer.raiseKey ?? '');
+    // The board applies only answers to asks in its own key namespace.
+    if (!isBoardKey(answer.raiseKey ?? ''))
+      return { refused: 'that question is not one the board raised, so nothing was moved' };
     // A lane proposal's Accept (a daemon ask whose key names the project and version), once per answer id.
     if (parseGateReference(entry) === undefined) {
       if (parseLaneProposalReference(entry) === undefined)
@@ -651,6 +662,19 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     return { refused: outcome.refused.message };
   };
 
+  // The answers feed: the apply hook above is the fast path, this is the truth (an answer committed while the board was off is owed).
+  const answerFeed: AnswerFeed = new AnswerFeed(
+    asks,
+    answerLog,
+    applyAnswer,
+    async answer => {
+      // Now that it is recorded (and Asks' turn is over), the task's asks follow the task.
+      askLinks.invalidate();
+      await gates.recorded(entryOfKey(answer.raiseKey ?? ''));
+    },
+    diagnostics,
+  );
+
   const heldBy = async (ferret: string): Promise<readonly TaskView[]> =>
     (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
 
@@ -671,11 +695,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     parents,
     watchEnabled: () => kernel.config.file(defs.config)?.github.watch ?? true,
     gateReconcile: async signal => {
+      await answerFeed.drain(signal);
       await gates.backfill(signal);
     },
     applyAnswer,
+    drainAnswers: async signal => await answerFeed.drain(signal),
     sweepTick: async signal => {
       await sweep.tick(signal);
+      await answerFeed.drain(signal);
       await gates.sweep(signal);
     },
     lines: async ferret => {

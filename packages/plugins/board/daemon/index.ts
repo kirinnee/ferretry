@@ -20,7 +20,6 @@ import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
 import { boardCompactionParts } from './lib/compaction.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
-import { entryOfKey } from './adapters/asks.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
@@ -67,6 +66,7 @@ export default implementDaemon(manifest, {
       counters: stateOf('counters') as BoardDefs['counters'],
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
+      answers: stateOf('answers') as BoardDefs['answers'],
       focus: stateOf('focus') as BoardDefs['focus'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
@@ -216,16 +216,10 @@ export default implementDaemon(manifest, {
         'asks.v2.changed': () => world.asksChanged(),
         'asks.v2.answered': async wake => {
           if (wake.raiser !== manifest.id) return;
-          // The answer was applied by the board's own `apply` before Asks recorded it. It is read back here and run through
-          // the SAME function, so an answer that arrives twice (apply, then this wake-up) changes the board once, by its
-          // answer id. (Events are in-process and at-most-once: an answer recorded while the board was off is not redelivered.)
-          const page = await ctx.needs.asks.answers({ ask: wake.ask });
-          const answer = page.rows.find(each => each.answerId === wake.answerId);
-          if (answer === undefined) return;
-          await world.applyAnswer(answer);
-          // Now that it is recorded (and Asks' turn is over), the task's asks follow the task.
-          world.asksChanged();
-          await world.gates.recorded(entryOfKey(answer.raiseKey ?? ''));
+          // A wake-up is never the truth: the answers feed is read from the board's durable cursor, and every answer past
+          // it (this one, and any recorded while the board was off) goes through the SAME apply as the hook, once by its
+          // answer id; the tasks' asks then follow.
+          await world.drainAnswers();
         },
       },
     };

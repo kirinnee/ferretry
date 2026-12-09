@@ -33,10 +33,16 @@ const MAX_GENERATIONS = 256;
 
 /** A gate asked again after it was withdrawn is `key:r2`, `key:r3`…: a plain raise key names ONE ask for life. */
 const GENERATION = /:r[1-9][0-9]*$/u;
+/** Every raise key the board makes starts with its plugin id; the board reads and closes only keys in its own namespace. */
+const BOARD_KEY_NAMESPACE = 'board.';
+export const isBoardKey = (key: string): boolean => key.startsWith(BOARD_KEY_NAMESPACE);
+/** The raise key of an entry (a gate's `gate:…`, a lane proposal's `lanes:…`): `board.<entry>`. */
+export const boardKeyOf = (entry: string): string => `${BOARD_KEY_NAMESPACE}${entry}`;
 const keyOf = (entry: string, generation: number): string =>
-  generation === 1 ? entry : `${entry}:r${String(generation)}`;
-/** The gate entry (`gate:<card>:<lane>:<n>`) a raise key names, whatever generation it is. */
-export const entryOfKey = (key: string): string => key.replace(GENERATION, '');
+  boardKeyOf(generation === 1 ? entry : `${entry}:r${String(generation)}`);
+/** The entry (`gate:<card>:<lane>:<n>`) a raise key names, whatever generation it is; empty for a key that is not the board's. */
+export const entryOfKey = (key: string): string =>
+  isBoardKey(key) ? key.slice(BOARD_KEY_NAMESPACE.length).replace(GENERATION, '') : '';
 
 /** A request id that is the same for the same act: a retry is a replay, never a second ask. Fixed width, within the id alphabet. */
 const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
@@ -78,7 +84,11 @@ export class AsksTaskObligations implements TaskObligations {
   /** An ask's raise key, which never changes: `show` is paid once per ask. */
   private readonly keys = new Map<string, string | undefined>();
 
-  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close'>) {}
+  constructor(
+    private readonly asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close'>,
+    /** The gate entries the owner has answered, by task: read from the answers feed (`AnswerFeed`), not from every answered ask. */
+    private readonly answeredFeed: () => Promise<ReadonlyMap<TaskId, ReadonlySet<string>>>,
+  ) {}
 
   /** Where an entry stands: asked (open or answered), or free to ask under `generation`. */
   private async stand(
@@ -114,7 +124,7 @@ export class AsksTaskObligations implements TaskObligations {
         .filter(row => row.raisedBy === 'daemon' && row.about.kind === 'task')
         .map(async row => {
           const key = await this.keyOfAsk(row.id);
-          const reference = key === undefined ? undefined : parseGateReference(entryOfKey(key));
+          const reference = key === undefined || !isBoardKey(key) ? undefined : parseGateReference(entryOfKey(key));
           return reference === undefined || (task !== undefined && reference.cardId !== task)
             ? []
             : [{ row, entry: entryOfKey(key as string), cardId: reference.cardId as TaskId }];
@@ -160,10 +170,7 @@ export class AsksTaskObligations implements TaskObligations {
   }
 
   async answeredAll(): Promise<ReadonlyMap<TaskId, ReadonlySet<string>>> {
-    const byTask = new Map<TaskId, Set<string>>();
-    for (const { entry, cardId } of await this.gates(['answered']))
-      byTask.set(cardId, (byTask.get(cardId) ?? new Set<string>()).add(entry));
-    return byTask;
+    return await this.answeredFeed();
   }
 }
 

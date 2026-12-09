@@ -101,14 +101,14 @@ describe('the board gate list through the real wiring (G1)', () => {
     // Act: the gate reconcile, whose task list is `gateBoard.cards()`
     await driven(world.host, job.run(new AbortController().signal));
 
-    // Assert: a constant number of whole-board reads (three of the open asks, one of the answered ones: the pass's own
-    // `openAll` and `answeredAll`, and the two a derivation and the stray sweep make), then each of the 5 raises looks
-    // only at its OWN gate key (one indexed Find). A per-card derivation reads 3000 times that.
-    should(calls.get('find')).equal(3 + 1 + 5);
+    // Assert: a constant number of whole-board reads (three of the open asks: the pass's own `openAll`, and the two a
+    // derivation and the stray sweep make; the answered ones come from the answers feed, not a scan), then each of the 5
+    // raises looks only at its OWN gate key (one indexed Find). A per-card derivation reads 3000 times that.
+    should(calls.get('find')).equal(3 + 5);
     // And the tasks at a gate came out of that one list with their content: each asks the owner about its own task
     const raised = world.openAsks();
     should(raised.map(each => each.raiseKey).sort()).eql(
-      [1, 2, 3, 4, 5].map(n => `gate:F${String(n)}:to-test:1`).sort(),
+      [1, 2, 3, 4, 5].map(n => `board.gate:F${String(n)}:to-test:1`).sort(),
     );
     should(raised.map(each => each.title).sort()).eql(
       [1, 2, 3, 4, 5].map(n => `Try it: Gate card ${String(n)}`).sort(),
@@ -157,7 +157,7 @@ describe('the board sweep reads the board afresh on every pass (G3)', () => {
     // judge it by Todo and raise nothing)
     const open = world.openAsks();
     should(open).have.length(1);
-    should(open[0]?.raiseKey?.startsWith(`gate:${made.id}:to-test:`)).be.true();
+    should(open[0]?.raiseKey?.startsWith(`board.gate:${made.id}:to-test:`)).be.true();
   }, 120_000);
 });
 

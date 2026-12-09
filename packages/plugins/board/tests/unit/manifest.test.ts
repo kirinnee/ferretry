@@ -83,12 +83,13 @@ describe('board manifest', () => {
     expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual(['task.moving']);
     expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation']);
   });
-  test('state files are the §9.2 five plus the ferret focus, all format 1', () => {
+  test('state files are the §9.2 five plus the answers cursor and the ferret focus, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
       ['cards/*.json', 1],
       ['counters.json', 1],
       ['boards/*.json', 1],
       ['sweep.json', 1],
+      ['answers.json', 1],
       ['focus.json', 1],
       ['github.json', 1],
     ]);

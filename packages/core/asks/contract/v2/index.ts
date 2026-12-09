@@ -23,6 +23,9 @@ export {
   stripAskReferenceSigil,
 } from '../snapshot/ask-reference.ts';
 export { type AgendaBoardContext, AgendaContext } from '../context.ts';
+
+// G1 DEBT: the v4 per-ferret agenda snapshot, under the name the board app reads it by. It is v1 data (not v2), so it is
+// not moved into v2: G1 deletes this line with the snapshot. Kept on its own line so another PR's edit above merges cleanly.
 export {
   AgendaListSnapshotSchema as AskListSnapshotSchema,
   type AgendaListSnapshot as AskListSnapshot,

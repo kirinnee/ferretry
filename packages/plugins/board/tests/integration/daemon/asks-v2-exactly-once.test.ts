@@ -37,7 +37,7 @@ describe('the board on Asks v2 applies an owner answer once', () => {
     const { made, ask } = await atTryIt(world);
 
     expect(ask.about).toEqual({ kind: 'task', ref: made.id });
-    expect(ask.raiseKey).toMatch(new RegExp(`^gate:${made.id}:to-test:[1-9][0-9]*$`, 'u'));
+    expect(ask.raiseKey).toMatch(new RegExp(`^board\\.gate:${made.id}:to-test:[1-9][0-9]*$`, 'u'));
     expect(ask.raisedBy).toBe('daemon');
     expect(ask.from).toBe('f1');
     expect(ask.type).toBe('choice');
@@ -78,7 +78,7 @@ describe('the board on Asks v2 applies an owner answer once', () => {
       by: 'host',
       answer: { effect: 'choose' as const, choice: 'Accept' },
       at: '2026-12-09T00:00:00.000Z' as never,
-      raiseKey: 'lanes:6f2c2f1e-0000-4000-8000-000000000000:1',
+      raiseKey: 'board.lanes:6f2c2f1e-0000-4000-8000-000000000000:1',
     });
 
     expect(await apply?.(proposal('an_000000000000000000000001'))).toBe('applied');
@@ -96,7 +96,7 @@ describe('the board on Asks v2 applies an owner answer once', () => {
       by,
       answer: { effect: 'choose' as const, choice: 'Accept' },
       at: '2026-12-09T00:00:00.000Z' as never,
-      raiseKey: 'lanes:6f2c2f1e-0000-4000-8000-000000000000:1',
+      raiseKey: 'board.lanes:6f2c2f1e-0000-4000-8000-000000000000:1',
     });
 
     expect(await apply?.(proposal('an_000000000000000000000002', 'lead-1'))).toEqual({
@@ -131,5 +131,59 @@ describe('the board on Asks v2 applies an owner answer once', () => {
 
     const read = await world.host.request('GET', `/v1/board/tasks/${made.id}`, { headers: as('owner') });
     expect(read.status).toBe(200);
+  });
+
+  test('an answer committed while the board was off is read from the feed after a restart, and moves the task once', async () => {
+    const world = await boot();
+    const { made, ask } = await atTryIt(world);
+    const before = movesOf(world, made.id);
+
+    // The board is off (no source registered) when the owner answers: Asks commits the answer with no apply.
+    const saved = world.asks.sources.get('board');
+    world.asks.sources.delete('board');
+    await world.ownerAnswer(ask.id, 'Not good', 'clipped');
+    await world.host.settle();
+    expect(movesOf(world, made.id)).toBe(before);
+    expect(await laneOf(world, made.id)).toBe('to-test');
+    if (saved === undefined) throw new Error('the board registered no source');
+
+    // (A restarted host starts a fresh event log, so its moves count from zero.)
+    // The board comes back: its boot reconcile reads the feed from the durable cursor.
+    const restarted = { ...world, host: await world.host.restart() };
+    await world.jobs.get('board-gates')?.run(AbortSignal.timeout(5000));
+    await restarted.host.settle();
+    expect(await laneOf(restarted, made.id)).not.toBe('to-test');
+    const moved = movesOf(restarted, made.id);
+    expect(moved).toBe(1);
+
+    // The cursor is durable and the entry is recorded as answered: reading again moves nothing.
+    const file = JSON.parse(restarted.host.state('board').files.get('answers.json') ?? '{}') as {
+      cursor: string | null;
+      answered: Record<string, string[]>;
+    };
+    expect(file.cursor).not.toBeNull();
+    expect(file.answered[made.id]?.[0]).toMatch(new RegExp(`^gate:${made.id}:to-test:`, 'u'));
+    await world.jobs.get('board-gates')?.run(AbortSignal.timeout(5000));
+    await restarted.host.settle();
+    expect(movesOf(restarted, made.id)).toBe(moved);
+  }, 60000);
+
+  test('an answer to a key outside the board’s namespace is refused, not applied', async () => {
+    const world = await boot();
+    const { made } = await atTryIt(world);
+    const before = movesOf(world, made.id);
+    const apply = world.asks.sources.get('board')?.apply;
+
+    const result = await apply?.({
+      answerId: 'an_000000000000000000000009' as never,
+      ask: 'A79' as never,
+      by: 'host',
+      answer: { effect: 'choose' as const, choice: 'Not good' },
+      at: '2026-12-09T00:00:00.000Z' as never,
+      raiseKey: `gate:${made.id}:to-test:1`,
+    });
+
+    expect(result).toMatchObject({ refused: expect.stringContaining('not one the board raised') });
+    expect(movesOf(world, made.id)).toBe(before);
   });
 });

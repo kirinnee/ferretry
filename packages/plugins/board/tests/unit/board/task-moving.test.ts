@@ -73,7 +73,7 @@ describe('an answer to a `card` entry that is not a gate’s', () => {
         from: 'f1',
         raisedBy: 'daemon',
       },
-      { requestId: 'not-a-gate', raiseKey: 'not-a-gate' },
+      { requestId: 'board.not-a-gate', raiseKey: 'not-a-gate' },
     );
 
     const outcome = await world_.asks.sources.get('board')?.apply?.({
@@ -82,7 +82,7 @@ describe('an answer to a `card` entry that is not a gate’s', () => {
       by: 'host',
       answer: { effect: 'choose', choice: 'Yes' },
       at: '2026-11-07T09:00:00.000Z' as never,
-      raiseKey: 'not-a-gate',
+      raiseKey: 'board.not-a-gate',
     });
 
     should(outcome).match({ refused: /not a task’s gate/u });

@@ -242,7 +242,7 @@ describe('lane proposals through Asks, over the stored board file', () => {
     should(change.ok && change.value.ask).equal('raised');
     should(raised).have.length(1);
     const [{ input, meta }] = raised as [(typeof raised)[number]];
-    should(meta.raiseKey).equal(laneProposalReference(FERRETRY_ID, 1));
+    should(meta.raiseKey).equal(`board.${laneProposalReference(FERRETRY_ID, 1)}`);
     should(input.kind).equal('choice');
     should(input.from).equal('koen');
     should(input.about).eql({ kind: 'ferret', ref: 'koen' });
@@ -303,14 +303,14 @@ describe('lane proposals through Asks, over the stored board file', () => {
 
     await acceptance.answered({
       source: LANE_PROPOSAL_SOURCE,
-      entry: raised[0]?.meta.raiseKey ?? '',
+      entry: (raised[0]?.meta.raiseKey ?? '').replace(/^board\./u, ''),
       effect: 'choose',
       choice: 'Edit',
     });
     should((await lanes.read(FERRETRY_ID))?.confirmedBy).equal(null);
     await acceptance.answered({
       source: LANE_PROPOSAL_SOURCE,
-      entry: raised[0]?.meta.raiseKey ?? '',
+      entry: (raised[0]?.meta.raiseKey ?? '').replace(/^board\./u, ''),
       effect: 'choose',
       choice: 'Accept',
     });
@@ -319,7 +319,7 @@ describe('lane proposals through Asks, over the stored board file', () => {
     should(
       acceptedProposal({
         source: LANE_PROPOSAL_SOURCE,
-        entry: raised[0]?.meta.raiseKey ?? '',
+        entry: (raised[0]?.meta.raiseKey ?? '').replace(/^board\./u, ''),
         effect: 'choose',
         choice: 'Accept',
       }),

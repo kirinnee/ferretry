@@ -42,6 +42,7 @@ import {
   formerPath,
   GithubFileSchema,
   LANES_CHANGED_AUDIT,
+  AnswersFileSchema,
   SweepFileSchema,
 } from './contract/index.ts';
 
@@ -63,6 +64,14 @@ const BOARDS = defineState({
   schema: BoardFileSchema,
 });
 const SWEEP = defineState({ name: 'sweep', path: 'sweep.json', store: 'json', format: 1, schema: SweepFileSchema });
+/** How far the board has read Asks' answers, and the gate entries already answered (an answer committed while the board was off is owed). */
+const ANSWERS = defineState({
+  name: 'answers',
+  path: 'answers.json',
+  store: 'json',
+  format: 1,
+  schema: AnswersFileSchema,
+});
 /** Which task each ferret works on, its delegation anchor and its standing skip (Ferrets keeps none of it). */
 const FOCUS = defineState({ name: 'focus', path: 'focus.json', store: 'json', format: 1, schema: FocusFileSchema });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
@@ -769,7 +778,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [TASKS, COUNTERS, BOARDS, SWEEP, FOCUS, GITHUB],
+    state: [TASKS, COUNTERS, BOARDS, SWEEP, ANSWERS, FOCUS, GITHUB],
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],

@@ -167,7 +167,7 @@ describe('board daemon half', () => {
     await host.settle();
     const open = openAsks();
     expect(open).toHaveLength(1);
-    expect(open[0]?.raiseKey?.startsWith(`gate:${made.id}:to-test:`)).toBe(true);
+    expect(open[0]?.raiseKey?.startsWith(`board.gate:${made.id}:to-test:`)).toBe(true);
     expect(open[0]?.type).toBe('choice');
 
     // Another write of the same task, still at the gate, asks nothing new.

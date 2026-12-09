@@ -60,7 +60,7 @@ const machine = () => {
 describe('a card gate as an ask in Asks v2', () => {
   test('withdrawing a gate closes its one open ask as withdrawn, and leaves other gates open', async () => {
     const { board } = machine();
-    const obligations = new AsksTaskObligations(board);
+    const obligations = new AsksTaskObligations(board, async () => new Map());
     await obligations.raise(gateDraft('F1'));
     await obligations.raise(gateDraft('F2', 1, 'f2'));
 
@@ -72,7 +72,7 @@ describe('a card gate as an ask in Asks v2', () => {
 
   test('raising the same gate entry twice is one ask, and an entry already answered is never asked again', async () => {
     const { board, answerAs } = machine();
-    const obligations = new AsksTaskObligations(board);
+    const obligations = new AsksTaskObligations(board, async () => new Map());
 
     expect(await obligations.raise(gateDraft('F1'))).toBe(true);
     expect(await obligations.raise(gateDraft('F1'))).toBe(false);
@@ -85,7 +85,7 @@ describe('a card gate as an ask in Asks v2', () => {
 
   test('a gate withdrawn and then due again is asked once more, under the next generation of its key', async () => {
     const { board, store } = machine();
-    const obligations = new AsksTaskObligations(board);
+    const obligations = new AsksTaskObligations(board, async () => new Map());
     await obligations.raise(gateDraft('F1'));
     await obligations.withdraw(gate('F1'), 'withdrawn');
     expect(await obligations.open('F1' as never)).toEqual([]);
@@ -95,17 +95,19 @@ describe('a card gate as an ask in Asks v2', () => {
 
     const [again] = await obligations.open('F1' as never);
     expect(again?.entry).toBe(gate('F1'));
-    expect(store.asks.get(again!.ask)?.full.raiseKey).toBe(`${gate('F1')}:r2`);
-    expect(entryOfKey(`${gate('F1')}:r2`)).toBe(gate('F1'));
+    expect(store.asks.get(again!.ask)?.full.raiseKey).toBe(`board.${gate('F1')}:r2`);
+    expect(entryOfKey(`board.${gate('F1')}:r2`)).toBe(gate('F1'));
     // …and a third time after another withdrawal.
     await obligations.withdraw(gate('F1'), 'superseded');
     expect(await obligations.raise(gateDraft('F1'))).toBe(true);
-    expect(store.asks.get((await obligations.open('F1' as never))[0]!.ask)?.full.raiseKey).toBe(`${gate('F1')}:r3`);
+    expect(store.asks.get((await obligations.open('F1' as never))[0]!.ask)?.full.raiseKey).toBe(
+      `board.${gate('F1')}:r3`,
+    );
   });
 
   test('the open gates are listed with the card each names, optionally for one card, and other asks are left out', async () => {
     const { board, raiseBy } = machine();
-    const obligations = new AsksTaskObligations(board);
+    const obligations = new AsksTaskObligations(board, async () => new Map());
     await obligations.raise(gateDraft('F1'));
     await obligations.raise(gateDraft('F2', 1, 'f2'));
     // The daemon's own ask about a task that is not a gate, and a ferret's ask about one: neither is a gate.
@@ -121,7 +123,7 @@ describe('a card gate as an ask in Asks v2', () => {
 
   test('a gate for a bug, an infra task or a chore is filed like a feature’s', async () => {
     const { board } = machine();
-    const obligations = new AsksTaskObligations(board);
+    const obligations = new AsksTaskObligations(board, async () => new Map());
     for (const id of ['B12', 'I3', 'C9']) await obligations.raise(gateDraft(id));
 
     expect([...(await obligations.openAll()).keys()].sort()).toEqual(['B12', 'C9', 'I3']);
@@ -130,7 +132,7 @@ describe('a card gate as an ask in Asks v2', () => {
 
   test('every open gate is grouped under the card it names, and a card with two gates holds both', async () => {
     const { board } = machine();
-    const obligations = new AsksTaskObligations(board);
+    const obligations = new AsksTaskObligations(board, async () => new Map());
     await obligations.raise(gateDraft('F1', 1));
     await obligations.raise(gateDraft('F1', 2));
     await obligations.raise(gateDraft('F2', 1, 'f2'));
@@ -159,11 +161,11 @@ describe('a card gate as an ask in Asks v2', () => {
         return await board.find(query);
       },
     };
-    const obligations = new AsksTaskObligations(counting);
+    const obligations = new AsksTaskObligations(counting, async () => new Map());
 
     await obligations.raise(gateDraft('F1'));
     expect(finds).toHaveLength(1);
-    expect(finds[0]).toMatchObject({ key: gate('F1') });
+    expect(finds[0]).toMatchObject({ key: `board.${gate('F1')}` });
     await obligations.open('F1' as never);
     expect(finds[1]).toMatchObject({ in: 'task:F1' });
     expect(finds).toHaveLength(2);
@@ -173,7 +175,7 @@ describe('a card gate as an ask in Asks v2', () => {
 describe('the open card asks, read for the cards they are about', () => {
   test('the gate asks name their card in one read; a plain ask and a notice are left out', async () => {
     const { board, raiseBy } = machine();
-    const obligations = new AsksTaskObligations(board);
+    const obligations = new AsksTaskObligations(board, async () => new Map());
     await obligations.raise(gateDraft('F1'));
     await raiseBy('f1', 1, { kind: 'notice', about: { kind: 'task', ref: 'F1' } });
     await obligations.raise(gateDraft('F2', 1, 'f2'));
@@ -193,7 +195,7 @@ describe('the open card asks, read for the cards they are about', () => {
 describe('the asks a card carries, through the real Asks reader', () => {
   test('a card shows the gate asks on any ferret’s board, and an answered one is gone', async () => {
     const { board, answerAs } = machine();
-    const obligations = new AsksTaskObligations(board);
+    const obligations = new AsksTaskObligations(board, async () => new Map());
     await obligations.raise(gateDraft('F1', 1, 'owner'));
     await obligations.raise(gateDraft('F1', 2, 'stranger'));
     await obligations.raise(gateDraft('F2', 1, 'helper'));
@@ -224,7 +226,7 @@ describe('the asks a card carries, through the real Asks reader', () => {
 describe('the asks a ferret raised about a task', () => {
   test('task show lists the open ferret-raised asks and the gate ask, and not the answered one', async () => {
     const { board, raiseBy, answerAs } = machine();
-    const obligations = new AsksTaskObligations(board);
+    const obligations = new AsksTaskObligations(board, async () => new Map());
     await obligations.raise(gateDraft('F9', 1, 'lanie'));
     const about = { about: { kind: 'task', ref: 'F9' } } as const;
     const open = await raiseBy('lanie', 1, about);
@@ -246,7 +248,7 @@ describe('the asks a ferret raised about a task', () => {
 
   test('asks that cannot be read cost the card its asks, never the board read', async () => {
     const { board } = machine();
-    const obligations = new AsksTaskObligations(board);
+    const obligations = new AsksTaskObligations(board, async () => new Map());
     const warnings: string[] = [];
     const links = new TaskAskLinks(
       new AsksTaskAskReader(obligations, { find: async () => Promise.reject(new Error('no asks')) }),
@@ -385,14 +387,14 @@ describe('the answer Asks is applying for a gate', () => {
     by: 'host',
     answer: { effect: 'choose', choice: 'Yes', text: 'ship it' },
     at: '2026-12-09T00:00:00.000Z' as never,
-    raiseKey: gate('F1'),
+    raiseKey: `board.${gate('F1')}`,
     ...answer,
   });
 
   test('is shaped with the choice and words, as the owner’s, and is nothing once its ask is gone', async () => {
     const { board } = machine();
-    await new AsksTaskObligations(board).raise(gateDraft('F1'));
-    const [open] = await new AsksTaskObligations(board).open();
+    await new AsksTaskObligations(board, async () => new Map()).raise(gateDraft('F1'));
+    const [open] = await new AsksTaskObligations(board, async () => new Map()).open();
     const ref = open!.ask as AskId;
 
     expect(await gateAnswerOf(board, applying({ ask: ref }))).toMatchObject({
@@ -410,7 +412,7 @@ describe('the answer Asks is applying for a gate', () => {
     // A lead's answer over its sub-ferret is not a human's: the board refuses it.
     expect(await gateAnswerOf(board, applying({ ask: ref, by: 'lead-1' }))).toMatchObject({ human: false });
     // The generation of a re-asked gate's key is not part of its entry.
-    expect(await gateAnswerOf(board, applying({ ask: ref, raiseKey: `${gate('F1')}:r2` }))).toMatchObject({
+    expect(await gateAnswerOf(board, applying({ ask: ref, raiseKey: `board.${gate('F1')}:r2` }))).toMatchObject({
       entry: gate('F1'),
     });
     expect(await gateAnswerOf(board, applying({ ask: 'A99' as never }))).toBeUndefined();
