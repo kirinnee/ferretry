@@ -1,0 +1,125 @@
+import { AnthropicUsageProbe, quotaFetch } from '../adapters/credentials/anthropic-usage-probe.ts';
+import { CodexUsageProbe } from '../adapters/credentials/codex-usage-probe.ts';
+import { housekeepingClient } from '../adapters/credentials/housekeeping-client.ts';
+import { OwnedLoginStore } from '../adapters/credentials/owned-store.ts';
+import { codexTokenRefresh } from '../adapters/credentials/token-refresh.ts';
+import { LoginsBudget, LoginsQuota, LoginsUsedBy } from '../../contract/index.ts';
+import { CREDENTIAL_LIST_FRESH_MS, FleetCredentialsService } from '../lib/credentials/credentials-service.ts';
+import { CredentialStatusService } from '../lib/credentials/credential-status.ts';
+import { loginRoutes } from '../lib/routes/logins.ts';
+import { registeredTools } from '../lib/registered-tools.ts';
+import { sanitizeHarnessEnv } from '../lib/shared/harness-env.ts';
+import { PROGRAMS } from './programs.ts';
+import { type LoginsFeature, type SharedLoginsApi, built } from './types.ts';
+
+/**
+ * THE LOGINS THEMSELVES: the owned login stores, their catalog, the status and usage reads, and the list with Check now and
+ * Test. The owned login stores live in the kernel's `credentials` internal root (§7.7), declared in the manifest and given
+ * to Logins alone: its base is `<home>/state/logins/credentials`, and a linked, foreign or missing base is refused on
+ * every call. Nothing here, in config, a route or a caller names that folder.
+ */
+export default {
+  id: 'credentials',
+  register: f => {
+    const { kernel, needs, hooks, files, late } = f;
+    const { clock, lifecycle } = kernel;
+    const store = new OwnedLoginStore(kernel.roots.root('credentials'), () => clock.nowMs());
+    // Which runtimes launch on a login is Runtimes' to say; the list only DISPLAYS it, so no provider (Runtimes off) or
+    // one that cannot answer reads as none rather than failing the whole list (a removal asks again and fails closed).
+    const catalog = store.catalog(files, async id => {
+      const users = hooks.provider(LoginsUsedBy, 'runtimes');
+      if (users === 'unavailable') return [];
+      try {
+        return await users.of(id);
+      } catch {
+        return [];
+      }
+    });
+    const quota = quotaFetch(kernel.fetch, clock);
+    // The free usage read happens on the housekeeping worker, which reads the sign-in itself (read-only grant).
+    const housekeeping = housekeepingClient({ workers: kernel.workers, clock });
+    lifecycle.onStop(() => housekeeping.stop());
+    const vaultNames = async (): Promise<ReadonlySet<string>> =>
+      new Set((await needs.vault.names()).map(summary => String(summary.name)));
+    const status = new CredentialStatusService(
+      store.statusPorts({
+        anthropic: new AnthropicUsageProbe({ fetch: quota }),
+        codex: new CodexUsageProbe({ fetch: quota, now: () => clock.nowMs() }),
+        activeUsage: async resolution =>
+          await housekeeping.activeUsage(resolution.harness, store.signInFile(resolution)),
+        refresh: codexTokenRefresh(kernel.spawn, clock),
+        usageIntervalMs: 60_000,
+        secretNames: vaultNames,
+      }),
+    );
+    const credentials = new FleetCredentialsService({
+      catalog,
+      status,
+      email: async source => await store.email(source),
+      organizationType: async source => await store.organizationType(source),
+      machineName: () => 'this machine',
+      locate: harness => PROGRAMS[harness],
+      run: async spec => {
+        const [program, ...args] = spec.command as [string, ...string[]];
+        const env: Record<string, string> = {};
+        for (const [name, value] of Object.entries(spec.environment)) if (value !== undefined) env[name] = value;
+        const ended = await kernel.spawn.run(program, args, { env });
+        return ended.exitCode ?? ended.signal ?? 'a signal';
+      },
+      baseEnvironment: () => sanitizeHarnessEnv({}),
+      environment: {
+        catalog: () => built(late.presets, 'presets').catalog(),
+        presets: () => built(late.presets, 'presets').presets(),
+        secretNames: vaultNames,
+        test: (subject, consent) => built(late.providerProbe, 'provider probe').test(subject, consent),
+      },
+      listCache: { now: () => clock.nowMs(), freshMs: CREDENTIAL_LIST_FRESH_MS },
+      // A row carries the sign-in counter and the ended level the health job holds.
+      health: { peek: id => late.health?.health.peek(id) },
+      // What a row's "Used by" shows is what Runtimes lists (files plus derived); no provider keeps the files' answer.
+      shownUsers: async logins => {
+        const users = hooks.provider(LoginsUsedBy, 'runtimes');
+        if (users === 'unavailable' || users.listed === undefined) throw new Error('nothing lists the runtimes');
+        return await users.listed(logins);
+      },
+      // Usage reads the provider quotas: an environment login's last reading rides on its row (none when it is off).
+      providerQuota: {
+        peek: id => {
+          const quotas = hooks.provider(LoginsQuota, 'usage');
+          return quotas === 'unavailable' ? undefined : quotas.peek(id);
+        },
+      },
+      // Usage owns the budgets and meters the spend: the standing shown is the one it measures (none when it is off).
+      budget: {
+        view: id => {
+          const budgets = hooks.provider(LoginsBudget, 'usage');
+          return budgets === 'unavailable' ? undefined : budgets.view(id);
+        },
+      },
+    });
+    late.store = store;
+    late.catalog = catalog;
+    late.status = status;
+    late.credentials = credentials;
+    const view: SharedLoginsApi['get'] = async id => (await credentials.list()).logins.find(login => login.id === id);
+    late.view = view;
+
+    return {
+      routes: loginRoutes(
+        credentials,
+        async () => {
+          // Somebody is reading the list: the quotas that are due are read first, so the row shows them now.
+          const quotas = hooks.provider(LoginsQuota, 'usage');
+          if (quotas !== 'unavailable') await quotas.watch().catch(() => undefined);
+        },
+        () => registeredTools(f.uses.ferrets.current()),
+      ),
+      port: {
+        list: () => credentials.list(),
+        get: view,
+        quota: async id => (await credentials.list()).logins.find(login => login.id === id)?.usage,
+        presets: () => credentials.presets(),
+      },
+    };
+  },
+} satisfies LoginsFeature;
