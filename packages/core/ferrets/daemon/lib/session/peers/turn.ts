@@ -8,7 +8,8 @@
  * reader (`PaneFrames`) are interfaces with factories the host supplies.
  */
 
-import { type HarnessDialog, LOGIN_ENDED_CODE } from '../../protocol/session-dialog.ts';
+import { LOGIN_ENDED_CODE } from '../../../../contract/view/login-ended-code.ts';
+import type { HarnessDialog } from '../../protocol/session-dialog.ts';
 import type { PermissionRequest } from '../../protocol/session-permission.ts';
 import type { SessionState, SessionStatus, SessionTurnState } from '../../protocol/session.ts';
 import type { ClockPort } from '../../ports.ts';
