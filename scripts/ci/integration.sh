@@ -66,7 +66,9 @@ for group in "${groups[@]}"; do
 done
 bun scripts/ci/int-progress.ts coverage/ci/int "${FY_INT_HEARTBEAT_SECONDS:-300}" "${groups[@]}" &
 progress=$!
-./scripts/ci/parallel.sh coverage/ci/int 6 ./scripts/ci/test.sh int -- "${groups[@]}" || status=1
+# EVERY group at once: the limit is the number of groups (seven since 2026-12-09), so a group is never queued behind another one
+# (a pool of six with seven groups would start the seventh when the first ended and double the wall time).
+./scripts/ci/parallel.sh coverage/ci/int "${#groups[@]}" ./scripts/ci/test.sh int -- "${groups[@]}" || status=1
 # The follower ends on its own once every shard's exit file is read; it never holds the job past 30 s more.
 for _ in $(seq 1 30); do
   kill -0 "${progress}" 2>/dev/null || break

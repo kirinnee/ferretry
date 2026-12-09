@@ -33,85 +33,85 @@
   ],
   "int": [
     {
-      "name": "shard-4",
-      "prefixes": [
-        "packages/app/tests/integration/round-safe-",
-        "packages/app/tests/integration/c",
-        "packages/app/tests/integration/g",
-        "packages/app/tests/integration/st",
-        "packages/app/tests/integration/z",
-        "packages/plugins/codex/",
-        "packages/plugins/connector/",
-        "packages/plugins/lessons/",
-        "packages/plugins/packs/",
-        "packages/plugins/updates/",
-        "packages/plugins/voice/"
-      ]
-    },
-    {
       "name": "shard-1",
       "prefixes": [
+        "packages/app/tests/integration/b",
+        "packages/app/tests/integration/h",
+        "packages/app/tests/integration/o",
         "packages/app/tests/integration/re",
-        "packages/app/tests/integration/u",
-        "packages/cli/",
-        "packages/core/gate/",
-        "packages/plugins/board/",
-        "packages/plugins/layouts/",
-        "packages/plugins/onboarding/",
-        "packages/plugins/relocate/",
-        "packages/plugins/search/"
+        "packages/app/tests/integration/sw",
+        "packages/plugins/claude-code/",
+        "packages/plugins/onboarding/tests/integration/app/setup-",
+        "packages/plugins/projects/"
       ],
       "folderDefault": true
     },
     {
       "name": "shard-2",
       "prefixes": [
-        "packages/app/tests/integration/d",
+        "packages/app/tests/integration/a",
         "packages/app/tests/integration/e",
-        "packages/app/tests/integration/l",
-        "packages/app/tests/integration/sc",
-        "packages/app/tests/integration/sh",
-        "packages/core/ferrets/",
-        "packages/core/vault/",
-        "packages/plugins/claude-code/",
-        "packages/plugins/logins/",
-        "packages/plugins/projects/"
+        "packages/app/tests/integration/st",
+        "packages/app/tests/integration/z",
+        "packages/core/asks/",
+        "packages/core/kernel/",
+        "packages/plugins/connections/",
+        "packages/plugins/git-accounts/",
+        "packages/plugins/onboarding/tests/integration/app/agents-step",
+        "packages/plugins/usage/"
       ],
       "folderDefault": true
     },
     {
       "name": "shard-3",
       "prefixes": [
-        "packages/app/tests/integration/b",
-        "packages/app/tests/integration/n",
-        "packages/app/tests/integration/p",
+        "packages/app/tests/integration/m",
+        "packages/app/tests/integration/sc",
         "packages/app/tests/integration/se",
-        "packages/core/asks/",
-        "packages/plugins/connections/",
-        "packages/plugins/mcp/",
-        "packages/plugins/runtimes/",
+        "packages/app/tests/integration/sp",
+        "packages/core/ferrets/",
+        "packages/core/mailbox/",
+        "packages/plugins/access/",
+        "packages/plugins/acp/",
+        "packages/plugins/ferretry-harness/",
+        "packages/plugins/onboarding/tests/integration/app/stepper",
+        "packages/plugins/onboarding/tests/integration/onboarding-host",
+        "packages/plugins/packs/",
         "packages/plugins/shells/",
-        "packages/plugins/usage/"
+        "packages/plugins/terminals/",
+        "packages/plugins/warden/"
       ],
       "folderDefault": true
     },
     {
+      "name": "shard-4",
+      "prefixes": [
+        "packages/app/tests/integration/round-safe-",
+        "packages/app/tests/integration/c",
+        "packages/app/tests/integration/d",
+        "packages/app/tests/integration/g",
+        "packages/app/tests/integration/l",
+        "packages/app/tests/integration/sh",
+        "packages/app/tests/integration/u",
+        "packages/plugins/accounts/",
+        "packages/plugins/agenda/",
+        "packages/plugins/lessons/"
+      ]
+    },
+    {
       "name": "shard-5",
       "prefixes": [
-        "packages/app/tests/integration/a",
-        "packages/app/tests/integration/o",
-        "packages/app/tests/integration/ra",
-        "packages/app/tests/integration/so",
-        "packages/app/tests/integration/sp",
-        "packages/core/mailbox/",
-        "packages/plugins/access/",
-        "packages/plugins/agenda/",
+        "packages/app/tests/integration/p",
+        "packages/app/tests/integration/t",
+        "packages/core/gate/",
         "packages/plugins/conversation/",
         "packages/plugins/dsh/",
-        "packages/plugins/ferretry-harness/",
-        "packages/plugins/git-accounts/",
+        "packages/plugins/logins/",
+        "packages/plugins/onboarding/tests/integration/app/living-background",
+        "packages/plugins/onboarding/tests/integration/app/permissions-step",
         "packages/plugins/pulls/",
-        "packages/plugins/terminals/"
+        "packages/plugins/skills/",
+        "packages/plugins/voice/"
       ],
       "folderDefault": true
     },
@@ -119,17 +119,31 @@
       "name": "shard-6",
       "prefixes": [
         "packages/app/tests/integration/f",
-        "packages/app/tests/integration/h",
-        "packages/app/tests/integration/m",
-        "packages/app/tests/integration/sw",
-        "packages/app/tests/integration/t",
-        "packages/core/kernel/",
-        "packages/plugins/accounts/",
-        "packages/plugins/acp/",
+        "packages/app/tests/integration/n",
+        "packages/app/tests/integration/ra",
+        "packages/cli/",
+        "packages/plugins/codex/",
+        "packages/plugins/layouts/",
+        "packages/plugins/relocate/",
+        "packages/plugins/runtimes/",
+        "packages/plugins/search/"
+      ],
+      "folderDefault": true
+    },
+    {
+      "name": "shard-7",
+      "prefixes": [
+        "packages/app/tests/integration/so",
+        "packages/core/vault/",
+        "packages/plugins/board/",
         "packages/plugins/browsers/",
         "packages/plugins/catalogs/",
-        "packages/plugins/skills/",
-        "packages/plugins/warden/"
+        "packages/plugins/connector/",
+        "packages/plugins/mcp/",
+        "packages/plugins/onboarding/tests/integration/app/appearance-step",
+        "packages/plugins/onboarding/tests/integration/app/end-page",
+        "packages/plugins/onboarding/tests/integration/app/sign-in-step",
+        "packages/plugins/updates/"
       ],
       "folderDefault": true
     }
