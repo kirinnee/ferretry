@@ -66,3 +66,16 @@ describe('RefreshLeases', () => {
     should(leases.launching('a')).be.false();
   });
 });
+
+describe('RefreshLeases — releasing a start’s hold', () => {
+  it('a second release of the same hold changes nothing (the other start keeps the login)', async () => {
+    const leases = new RefreshLeases(fixedClock());
+    const first = await leases.holdLaunch('a');
+    const second = await leases.holdLaunch('a');
+    first();
+    first();
+    should(leases.launching('a')).be.true();
+    second();
+    should(leases.launching('a')).be.false();
+  });
+});

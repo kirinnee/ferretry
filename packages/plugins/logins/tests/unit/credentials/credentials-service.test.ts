@@ -769,3 +769,16 @@ describe('FleetCredentialsService — an environment login in the list, and the 
     should(seen.length).be.above(asked);
   });
 });
+
+describe('FleetCredentialsService — the kept list after the health job moved a counter', () => {
+  it('forgetKeptLists drops the fresh list, so the next list is made again', async () => {
+    const { service, seen } = serviceOf({ listCache: { now: () => 1_000, freshMs: 100_000 } });
+    await service.list();
+    const asked = seen.length;
+    await service.list();
+    should(seen.length).equal(asked);
+    service.forgetKeptLists();
+    await service.list();
+    should(seen.length).be.above(asked);
+  });
+});

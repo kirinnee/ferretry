@@ -76,3 +76,17 @@ describe('a Codex start claims the login for its duration', () => {
     should(events).eql([]);
   });
 });
+
+describe('a start refused for a reason that is not an Error', () => {
+  it('is answered as unavailable with the default sentence', async () => {
+    const kinds = kindsWith({
+      holdLaunch: async () => {
+        throw 'busy';
+      },
+    });
+    should(await kinds.openai.credential?.('team', 'codex')).eql({
+      kind: 'unavailable',
+      sentence: 'the login team is being renewed, so the ferret was not started',
+    });
+  });
+});
