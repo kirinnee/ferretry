@@ -209,6 +209,29 @@ describe('the Codex harness', () => {
     should(seen[0]?.call).equal('start');
   });
 
+  it('starts Ferretry’s own pinned copy with its codex-path folder first on PATH, so rg is found', async () => {
+    const pinned = '/downloads/codex/0.174.0/vendor/x86_64-unknown-linux-musl/bin/codex';
+    const { harness } = harnessOver({
+      ...LOCATED,
+      path: pinned,
+      rule: 'pinned copy',
+      declaredBy: 'the copy Ferretry installed',
+    });
+    const { runner, seen } = fakeRunner();
+    should((await harness.start(specOf(), runner, ENV)).ok).be.true();
+    const command = seen[0]?.spec.command ?? [];
+    should(command.slice(0, 7)).eql([
+      'env',
+      `CODEX_HOME=${HOME}`,
+      'sh',
+      '-c',
+      'PATH="$1${PATH:+:$PATH}"; export PATH; shift; exec "$@"',
+      'sh',
+      '/downloads/codex/0.174.0/vendor/x86_64-unknown-linux-musl/codex-path',
+    ]);
+    should(command[7]).equal(pinned);
+  });
+
   describe('the start’s fast mode (U0c)', () => {
     const tiers = (command: readonly string[]): string[] => command.filter(word => word.startsWith('service_tier='));
 

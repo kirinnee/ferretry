@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { interact, mount, must } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must } from '@ferretry/app/testing';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { FerretId } from '@ferretry/kernel/contract';
@@ -56,11 +56,41 @@ const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 30; turn += 1) await Promise.resolve();
   });
 };
-const sleep = (milliseconds: number): Promise<void> => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+/**
+ * Takes over `setInterval` so the section's "read again while a row is starting" poll is cranked by the test, not
+ * waited for on the wall clock. `fire()` runs every interval the page still holds (one it cleared is gone).
+ */
+const heldIntervals = () => {
+  const real = { setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
+  const live = new Map<number, () => void>();
+  let next = 1;
+  globalThis.setInterval = ((run: () => void) => {
+    const id = next++;
+    live.set(id, run);
+    return id;
+  }) as unknown as typeof setInterval;
+  globalThis.clearInterval = ((id: number) => {
+    live.delete(id);
+  }) as unknown as typeof clearInterval;
+  return {
+    live: (): number => live.size,
+    fire: (): void => {
+      for (const run of [...live.values()]) run();
+    },
+    release: (): void => {
+      globalThis.setInterval = real.setInterval;
+      globalThis.clearInterval = real.clearInterval;
+    },
+  };
+};
 
 describe('Settings › Browser › Identities with the daemon’s real identity route', () => {
   let host: TestHost | undefined;
+  let intervals: ReturnType<typeof heldIntervals> | undefined;
   afterEach(async () => {
+    intervals?.release();
+    intervals = undefined;
     await host?.stop();
     host = undefined;
   });
@@ -87,6 +117,8 @@ describe('Settings › Browser › Identities with the daemon’s real identity 
       if (route === 'GET /v1/secrets') return { health: 'ready', secrets: [] };
       return new Error(`no route ${route}`);
     });
+    ensureDom(); // the DOM replaces the timer globals when it registers: take the interval over after that
+    intervals = heldIntervals();
     const view = await mount(<BrowserTab client={recorded.client} />);
     await settle();
     const row = (): Element | null => view.container.querySelector('[data-browser-identity="docs"]');
@@ -96,8 +128,10 @@ describe('Settings › Browser › Identities with the daemon’s real identity 
     built.reject('chrome would not start');
     await settled;
     await settle();
-    for (let waited = 0; waited < 3000 && (row()?.textContent ?? '').includes('Starting…'); waited += 100) {
-      await interact(() => sleep(100));
+    // The page reads again on its own interval while a row starts: crank it, bounded by turns and never by time.
+    expect(intervals.live()).toBe(1);
+    for (let turn = 0; turn < 20 && (row()?.textContent ?? '').includes('Starting…'); turn += 1) {
+      await interact(async () => intervals?.fire());
       await settle();
     }
 
