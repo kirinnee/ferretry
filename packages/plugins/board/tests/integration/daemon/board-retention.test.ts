@@ -18,6 +18,7 @@ import {
   DUE_CARDS_SQL,
   DUE_EVENTS_SQL,
   PURGE_EVENTS_SQL,
+  REVIVE_STEPS_SQL,
   SqliteRetentionStore,
 } from '../../../daemon/adapters/store/retention-db.ts';
 import { archiveStepsOnFerretArchive, boardTaskArchivable } from '../../../daemon/lib/retention/index.ts';
@@ -296,6 +297,7 @@ describe('the sweep at scale', () => {
     await explain('events-purge', PURGE_EVENTS_SQL, 'F1', 500);
     await explain('mark', ADVANCE_MARK_SQL, 'events-from', 'F1');
     await explain('steps', ARCHIVE_STEPS_SQL, 'x', 'f-a');
+    await explain('revive', REVIVE_STEPS_SQL, 'f-a');
     await explain('focus', DELETE_FOCUS_SQL, 'f-a');
 
     for (const [name, plan] of Object.entries(plans)) {
@@ -305,6 +307,7 @@ describe('the sweep at scale', () => {
     should(plans.cards).containEql('tasks_archive');
     should(plans['events-due']).containEql('tasks_archived');
     should(plans.steps).containEql('tasks_ferret');
+    should(plans.revive).containEql('tasks_ferret');
   });
 });
 
@@ -353,5 +356,177 @@ describe('the focus table', () => {
     should(all.size).equal(1200);
     should(await focusOver(rig, false).focus.setFocus('f-x', ref)).equal(false);
     should(await focusOver(rig, false).focus.skip('f-x', { reason: 'r', at: '2026-12-20T00:00:00.000Z' })).equal(false);
+  });
+});
+
+describe('a task that comes back (B4 fix1: H1)', () => {
+  const closedFixture = async (rig: BoardDbRig, id: string) => {
+    await rig.store.write(id as TaskId, async () => ({
+      task: boardTask({ id: id as TaskId, laneId: 'closed' }),
+      result: null,
+    }));
+    await run(rig, 'UPDATE tasks SET closed_at = ? WHERE id = ?', at(8), id);
+  };
+  /** A write that moves the task to `laneId`, and adds a note when given one. */
+  const moveTo = (rig: BoardDbRig, id: string, laneId: string, note?: string) =>
+    rig.store.write(id as TaskId, async current => {
+      const task = current as NonNullable<typeof current>;
+      const history =
+        note === undefined
+          ? task.history
+          : [
+              ...task.history,
+              {
+                seq: task.history.length + 1,
+                at: task.createdAt,
+                actor: task.createdBy,
+                type: 'note' as const,
+                text: note,
+              },
+            ];
+      return { task: { ...task, laneId, history }, result: null };
+    });
+
+  it('should show a card again when a write reopens it, refuse to remove its history and keep its notes', async () => {
+    const rig = await open();
+    await closedFixture(rig, 'F12');
+    const before = await n(rig, "SELECT count(*) AS n FROM card_events WHERE card_id = 'F12'");
+    await sweep(rig, 'archive', 7);
+    should(await n(rig, "SELECT count(*) AS n FROM tasks WHERE id = 'F12' AND archived_at IS NOT NULL")).equal(1);
+
+    await moveTo(rig, 'F12', 'doing', 'after the reopen');
+
+    should(await n(rig, "SELECT count(*) AS n FROM tasks WHERE id = 'F12' AND archived_at IS NULL")).equal(1);
+    should((await rig.store.read('open')).cards.map(card => card.id)).containEql('F12');
+    should(await retention(rig).remove('F12')).containEql({ done: false, why: 'not_archived' });
+    should(await retention(rig).due('delete', by(0), 500)).have.length(0);
+    should(before).be.above(0);
+    should(await n(rig, "SELECT count(*) AS n FROM card_events WHERE card_id = 'F12'")).equal(before + 1);
+    should((await rig.store.get('F12' as TaskId))?.history.at(-1)).containEql({
+      type: 'note',
+      text: 'after the reopen',
+    });
+  });
+
+  it('should archive it again only once it is closed again, and re-stamp the time', async () => {
+    const rig = await open();
+    await closedFixture(rig, 'F12');
+    await sweep(rig, 'archive', 7);
+    await moveTo(rig, 'F12', 'doing');
+    should(await retention(rig).archive('F12')).containEql({ done: false, why: 'refused' });
+
+    await moveTo(rig, 'F12', 'closed');
+
+    should(await retention(rig).due('archive', by(0), 500)).have.length(1);
+  });
+
+  it('should never purge or offer an archived row that is open (a legacy row), however old', async () => {
+    const rig = await open();
+    await seed(rig, { from: 1, count: 1, category: 'active', closedAt: null, archivedAt: at(90) });
+    await event(rig, 'F1', 3);
+
+    should(await retention(rig).remove('F1')).containEql({ done: false, why: 'not_archived' });
+    should(await retention(rig).due('delete', by(30), 500)).have.length(0);
+    should(await n(rig, "SELECT count(*) AS n FROM card_events WHERE card_id = 'F1'")).equal(3);
+  });
+});
+
+describe("a ferret's steps after a revive (B4 fix1: M2, L2)", () => {
+  const observe = (rig: BoardDbRig) =>
+    archiveStepsOnFerretArchive({
+      store: new SqliteRetentionStore(rig.db),
+      now: () => new Date(NOW).toISOString(),
+    });
+  const change = (kind: string) => ({ ferret: 'f-a1', state: 'running', change: kind });
+
+  it('should give back the still-open steps of a revived ferret, leave its closed steps archived and touch no other ferret', async () => {
+    const rig = await open();
+    await seed(rig, { from: 1, count: 3, visibility: 'private', category: 'active', ferret: 'f-a1' });
+    await seed(rig, { from: 10, count: 2, visibility: 'private', category: 'closed', ferret: 'f-a1', closedAt: at(1) });
+    await seed(rig, { from: 20, count: 2, visibility: 'private', category: 'active', ferret: 'f-b2' });
+    await observe(rig)(change('archived'));
+    await observe(rig)({ ferret: 'f-b2', state: 'stopped', change: 'archived' });
+
+    should(await observe(rig)(change('revived'))).equal(3);
+
+    should(await n(rig, "SELECT count(*) AS n FROM tasks WHERE ferret = 'f-a1' AND archived_at IS NULL")).equal(3);
+    should(await n(rig, "SELECT count(*) AS n FROM tasks WHERE ferret = 'f-a1' AND archived_at IS NOT NULL")).equal(2);
+    should(await n(rig, "SELECT count(*) AS n FROM tasks WHERE ferret = 'f-b2' AND archived_at IS NOT NULL")).equal(2);
+    should(await observe(rig)(change('revived'))).equal(0);
+  });
+
+  it('should treat a removed ferret like an archived one', async () => {
+    const rig = await open();
+    await seed(rig, { from: 1, count: 2, visibility: 'private', category: 'active', ferret: 'f-a1' });
+    await run(rig, "INSERT INTO focus_rows (ferret, task) VALUES ('f-a1', '{}')");
+
+    should(await observe(rig)(change('removed'))).equal(2);
+    should(await n(rig, 'SELECT count(*) AS n FROM focus_rows')).equal(0);
+  });
+
+  it('should refuse a revive for a payload with no ferret id and ignore any other change', async () => {
+    const rig = await open();
+    await seed(rig, {
+      from: 1,
+      count: 2,
+      visibility: 'private',
+      category: 'active',
+      ferret: 'f-a1',
+      archivedAt: at(1),
+    });
+
+    should(await observe(rig)({ ferret: 'not a ferret id', change: 'revived' })).equal(0);
+    should(await observe(rig)(change('renamed'))).equal(0);
+    should(await observe(rig)(null)).equal(0);
+    should(await n(rig, 'SELECT count(*) AS n FROM tasks WHERE archived_at IS NULL')).equal(0);
+  });
+});
+
+describe('a person-asked private task is not a step (B4 fix1: M3)', () => {
+  it("should archive an agent's helper task with its ferret and leave the owner's private sub-card alone", async () => {
+    const rig = await open();
+    await rig.store.write('F1' as TaskId, async () => ({
+      task: boardTask({
+        id: 'F1' as TaskId,
+        laneId: 'todo',
+        owner: 'f-a1',
+        askedBy: 'agent',
+        visibility: 'private',
+        ask: { text: 'helper', source: 'session:f-lead' },
+      }),
+      result: null,
+    }));
+    await rig.store.write('F2' as TaskId, async () => ({
+      task: boardTask({
+        id: 'F2' as TaskId,
+        laneId: 'todo',
+        owner: 'f-a1',
+        askedBy: 'person',
+        visibility: 'private',
+        ask: { text: 'owner words', source: 'owner' },
+      }),
+      result: null,
+    }));
+    await rig.store.write('F3' as TaskId, async () => ({
+      task: boardTask({
+        id: 'F3' as TaskId,
+        laneId: 'todo',
+        owner: 'f-a1',
+        visibility: 'private',
+        ask: { text: 'owner words, old row', source: 'owner via lead jaeda' },
+      }),
+      result: null,
+    }));
+
+    const archivedSteps = await archiveStepsOnFerretArchive({
+      store: new SqliteRetentionStore(rig.db),
+      now: () => new Date(NOW).toISOString(),
+    })({ ferret: 'f-a1', state: 'stopped', change: 'archived' });
+
+    should(archivedSteps).equal(1);
+    should(await n(rig, "SELECT count(*) AS n FROM tasks WHERE id = 'F1' AND archived_at IS NOT NULL")).equal(1);
+    should(await n(rig, "SELECT count(*) AS n FROM tasks WHERE id IN ('F2', 'F3') AND archived_at IS NOT NULL")).equal(
+      0,
+    );
   });
 });

@@ -13,4 +13,6 @@ export interface RetentionStore {
    * A step is a private task; a public task and another ferret's steps are never touched.
    */
   archiveFerretSteps(input: { readonly ferret: string; readonly at: string }): Promise<number>;
+  /** Un-archives a revived ferret's still-OPEN steps (closed ones stay archived); answers the steps given back. */
+  reviveFerretSteps(input: { readonly ferret: string }): Promise<number>;
 }

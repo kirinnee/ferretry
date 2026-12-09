@@ -25,18 +25,32 @@ export const ARCHIVE_CARD_SQL =
   'UPDATE tasks SET archived_at = ?, version = version + 1 WHERE id = ? AND archived_at IS NULL AND closed_at IS NOT NULL';
 
 export const DUE_EVENTS_SQL = `SELECT id, archived_at AS at FROM tasks INDEXED BY tasks_archived
-   WHERE archived_at IS NOT NULL AND archived_at >= ? AND archived_at <= ?
+   WHERE archived_at IS NOT NULL AND closed_at IS NOT NULL AND archived_at >= ? AND archived_at <= ?
      AND EXISTS (SELECT 1 FROM card_events WHERE card_id = tasks.id)
    ORDER BY archived_at LIMIT ?`;
 
-export const PURGE_EVENTS_SQL =
-  'DELETE FROM card_events WHERE (card_id, seq) IN (SELECT card_id, seq FROM card_events WHERE card_id = ? LIMIT ?)';
+/** The delete re-checks the task in the SAME transaction: only a task that is closed AND archived loses history. */
+export const PURGE_EVENTS_SQL = `DELETE FROM card_events WHERE (card_id, seq) IN (SELECT card_id, seq FROM card_events
+   WHERE card_id = ? AND EXISTS (SELECT 1 FROM tasks WHERE id = card_events.card_id AND closed_at IS NOT NULL AND archived_at IS NOT NULL)
+   LIMIT ?)`;
 
 export const ADVANCE_MARK_SQL = `INSERT INTO retention_marks (name, value) SELECT ?, archived_at FROM tasks WHERE id = ? AND archived_at IS NOT NULL
    ON CONFLICT (name) DO UPDATE SET value = max(value, excluded.value)`;
 
+/**
+ * A step is a PRIVATE task that no person asked for. The ask is read from the row's own body (`askedBy`, else the ask's
+ * source naming the owner, as `taskAskedBy` reads it, only looser: any "owner" in the source counts, so an unsure row is
+ * kept rather than archived). No column of its own.
+ */
+const NOT_PERSON_ASKED = `COALESCE(json_extract(body, '$.askedBy'),
+     CASE WHEN lower(COALESCE(json_extract(body, '$.ask.source'), '')) LIKE '%owner%' THEN 'person' ELSE 'agent' END) <> 'person'`;
+
 export const ARCHIVE_STEPS_SQL = `UPDATE tasks SET archived_at = ?, version = version + 1
-   WHERE id IN (SELECT id FROM tasks INDEXED BY tasks_ferret WHERE ferret = ? AND visibility = 'private' AND archived_at IS NULL)`;
+   WHERE id IN (SELECT id FROM tasks INDEXED BY tasks_ferret WHERE ferret = ? AND visibility = 'private' AND archived_at IS NULL AND ${NOT_PERSON_ASKED})`;
+
+/** A revive gives back a ferret's OPEN steps (closed ones stay archived; focus stays lost). */
+export const REVIVE_STEPS_SQL = `UPDATE tasks SET archived_at = NULL, version = version + 1
+   WHERE id IN (SELECT id FROM tasks INDEXED BY tasks_ferret WHERE ferret = ? AND visibility = 'private' AND archived_at IS NOT NULL AND closed_at IS NULL AND ${NOT_PERSON_ASKED})`;
 
 export const DELETE_FOCUS_SQL = 'DELETE FROM focus_rows WHERE ferret = ?';
 
@@ -89,14 +103,14 @@ export class SqliteRetentionStore implements RetentionStore {
   }
 
   async purgeEvents(input: { readonly id: string; readonly limit: number }) {
-    const row = await this.db.read<{ archived_at: string | null }>(
-      'SELECT archived_at FROM tasks WHERE id = ? LIMIT 1',
+    const row = await this.db.read<{ archived_at: string | null; closed_at: string | null }>(
+      'SELECT archived_at, closed_at FROM tasks WHERE id = ? LIMIT 1',
       [input.id],
     );
     if (!row.ok) throw refusalOf(row.error);
     const found = row.value[0];
     if (found === undefined) return 'gone' as const;
-    if (found.archived_at === null) return 'not_archived' as const;
+    if (found.archived_at === null || found.closed_at === null) return 'not_archived' as const;
     return await this.mutate(`purge-events:${input.id}`, [
       { sql: PURGE_EVENTS_SQL, params: [input.id, input.limit] },
       { sql: ADVANCE_MARK_SQL, params: [EVENTS_MARK, input.id] },
@@ -108,6 +122,10 @@ export class SqliteRetentionStore implements RetentionStore {
       { sql: ARCHIVE_STEPS_SQL, params: [input.at, input.ferret] },
       { sql: DELETE_FOCUS_SQL, params: [input.ferret] },
     ]);
+  }
+
+  async reviveFerretSteps(input: { readonly ferret: string }): Promise<number> {
+    return await this.mutate(`revive-steps:${input.ferret}`, [{ sql: REVIVE_STEPS_SQL, params: [input.ferret] }]);
   }
 
   /** One transaction; its request id is unique per call (a repeated key would be answered from the log and run nothing). */

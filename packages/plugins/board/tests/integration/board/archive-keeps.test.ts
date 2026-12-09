@@ -83,11 +83,27 @@ describe('AK-B Board answers the archive: every card, as today read it', () => {
   test('AK-B1b a step (a private card) is not answered, so it never keeps its ferret live', async () => {
     const standings = await answer(
       snapshotOf([
-        boardTask({ id: 'F1', owner: 'lead', laneId: 'implement', visibility: 'private' }),
+        boardTask({
+          id: 'F1',
+          owner: 'lead',
+          laneId: 'implement',
+          visibility: 'private',
+          askedBy: 'agent',
+          ask: { text: 'helper work', source: 'session:lead' },
+        }),
         boardTask({ id: 'F2', owner: 'other', laneId: 'implement', visibility: 'public' }),
       ]),
     );
     expect(plain(standings)).toEqual([{ owner: 'other', assignee: null, dropped: false, category: 'active' }]);
+  });
+
+  test("AK-B1c a private card a person asked for (the owner's sub-card) is not a step: it keeps its ferret live", async () => {
+    const standings = await answer(
+      snapshotOf([
+        boardTask({ id: 'F1', owner: 'lead', laneId: 'implement', visibility: 'private', askedBy: 'person' }),
+      ]),
+    );
+    expect(plain(standings)).toEqual([{ owner: 'lead', assignee: null, dropped: false, category: 'active' }]);
   });
 
   test('AK-B2 a dropped card is answered dropped, so it keeps nobody, whatever lane it sits in', async () => {

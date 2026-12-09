@@ -9,8 +9,10 @@
  * - `remove`: deletes an ARCHIVED task's history rows in transactions of at most {@link RETENTION_PAGE} rows; the task
  *   row stays. A task that is not archived is refused (`not_archived`).
  *
- * `due` takes `now` as the instant the rule has already aged: a task closed at or before `now` is due to archive.
- * (G: CORE-20 may pass `now − archiveAfter`; the board reads it either way as "this instant or earlier".)
+ * `due` takes a CUTOFF (core's answer, CORE-20a renames the parameter `now` → `cutoff`): the runner passes
+ * `now − archiveAfter` (`deleteAfter` for delete). The board returns the tasks whose own time (`closed_at` to archive,
+ * `archived_at` to delete) is at or before it, oldest first. It adds NO age of its own and never reads `retention.yaml`.
+ * Only a task that is closed AND archived can lose its history; a write that reopens a task un-archives it (fix1 H1).
  */
 import type { Archivable, RetentionAction, RetentionCandidate, RetentionOutcome } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
@@ -21,11 +23,13 @@ const RETENTION_PAGE = 500;
 
 export const boardTaskArchivable = (store: RetentionStore, now: () => string): Archivable => ({
   kind: 'task',
-  due: async (action: RetentionAction, by: Instant, limit: number): Promise<readonly RetentionCandidate[]> => {
+  due: async (action: RetentionAction, cutoff: Instant, limit: number): Promise<readonly RetentionCandidate[]> => {
     const page = Math.max(0, Math.min(limit, RETENTION_PAGE));
     if (page === 0) return [];
     const rows =
-      action === 'archive' ? await store.dueToArchive(by as string, page) : await store.dueToDelete(by as string, page);
+      action === 'archive'
+        ? await store.dueToArchive(cutoff as string, page)
+        : await store.dueToDelete(cutoff as string, page);
     return rows.map(row => ({ id: row.id, due: row.at as Instant }));
   },
   archive: async (id: string): Promise<RetentionOutcome> => {

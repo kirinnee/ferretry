@@ -18,6 +18,7 @@ const fake = (over: Partial<RetentionStore> = {}) => {
     dueToDelete: async (by, limit) => (asked.push(`delete<=${by}:${limit}`), [{ id: 'F2', at: 'b' }]),
     purgeEvents: async ({ id }) => (asked.push(`purge ${id}`), 0),
     archiveFerretSteps: async ({ ferret }) => (asked.push(`steps ${ferret}`), 3),
+    reviveFerretSteps: async ({ ferret }) => (asked.push(`revive ${ferret}`), 2),
     ...over,
   };
   return { store, asked };
@@ -76,6 +77,18 @@ describe("a ferret's archive", () => {
     expect(await observe(undefined)).toBe(0);
     expect(asked).toEqual(['steps f-a1']);
   });
+
+  test('treats a removed ferret like an archived one and gives a revived ferret its open steps back', async () => {
+    const { store, asked } = fake();
+    const observe = archiveStepsOnFerretArchive({ store, now: () => NOW });
+
+    expect(await observe({ ...change, change: 'removed' })).toBe(3);
+    expect(await observe({ ...change, change: 'revived' })).toBe(2);
+    expect(await observe({ ferret: 'not a ferret id', change: 'revived' })).toBe(0);
+    expect(await observe({ ferret: 'f-a1', change: 7 })).toBe(0);
+    expect(await observe('f-a1')).toBe(0);
+    expect(asked).toEqual(['steps f-a1', 'revive f-a1']);
+  });
 });
 
 describe('steps', () => {
@@ -86,5 +99,17 @@ describe('steps', () => {
     expect(holdsFerretLive(agent)).toBe(false);
     expect(isStepTask(person)).toBe(false);
     expect(holdsFerretLive(person)).toBe(true);
+  });
+
+  test("a private task a person asked for is not a step: the owner's sub-card, a private ask, an older row by its source", () => {
+    const base = { ask: { text: 'x', source: 'owner' }, parent: null, visibility: 'private' };
+    const ownerSubCard = { ...base, askedBy: 'person', parent: { id: 'F1' } } as never;
+    const oldRow = { ...base, askedBy: undefined, ask: { text: 'x', source: 'owner via lead jaeda' } } as never;
+    const helper = { ...base, askedBy: undefined, ask: { text: 'x', source: 'session:lead' } } as never;
+    expect(isStepTask(ownerSubCard)).toBe(false);
+    expect(holdsFerretLive(ownerSubCard)).toBe(true);
+    expect(isStepTask(oldRow)).toBe(false);
+    expect(isStepTask(helper)).toBe(true);
+    expect(holdsFerretLive(helper)).toBe(false);
   });
 });

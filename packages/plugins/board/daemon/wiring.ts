@@ -157,7 +157,7 @@ export interface BoardWorld {
   readonly sweepTick: (signal?: AbortSignal) => Promise<void>;
   /** What the board offers retention for the `task` kind (`Archivable`): CORE-20's runner takes it; nothing registers it before. */
   readonly archivable: Archivable;
-  /** `ferret.changed`: a ferret's archive archives its steps and drops its focus row. */
+  /** `ferret.changed`: a ferret archive or removal archives its steps and drops its focus row; a revive gives back its open steps. */
   readonly ferretArchived: (payload: unknown) => Promise<number>;
   readonly lines: (ferret: string) => Promise<readonly SitrepLine[]>;
   readonly heldBy: (ferret: string) => Promise<readonly TaskView[]>;
