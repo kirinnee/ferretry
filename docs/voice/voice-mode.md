@@ -180,6 +180,15 @@ Proof: `tests/integration/app/voice-mode-setup.visual.test.ts` over a fake machi
 1440 px, light and dark: install is one call and ends Ready, the reply voice installs and Hear it speaks, the device is
 written nothing and Next's commit is unchanged, the test stops itself in about 10 s, no sideways scroll, 44 px controls.
 
+### Sounds: "I heard you" and "it is speaking"
+
+Two short, quiet sounds make voice mode feel instant (V-4). Both are made in WebAudio on this device (no file), at most **once per turn** each, and never while Mute is on:
+
+- **Heard** (880 Hz, 120 ms, about -18 dBFS): the first snapshot whose state turns `working` for the turn. The machine sets that at the pause, before it decodes, so the tick arrives about one downlink unit after the pause rather than after the send (D).
+- **Speaking** (1175 Hz): the first sound of the first reply line of the turn.
+
+The sounds come from one audio context made inside the tap that starts voice mode (`unlockEarconContext`, called by the Voice button), because a browser, iOS above all, lets sound start only from a gesture. Settings › Voice › Voice mode › **Sounds** turns both off for this device (on by default; `voiceModeSounds` in the device's live-voice settings). The code is `app/lib/voice-mode/earcon.ts` (the sounds) and `app/features/settings/earcon-row.tsx` (the switch and the listener, registered into V-0's `banner` and settings-row slots). Not yet measured: last word to earcon on the V-8 rig (target: pause + 0.3 s on a clean link).
+
 ## Pause detection (the end of a spoken turn)
 
 **Dropped by the owner (!A525).** v4 built a turn endpointer (_has this person finished their turn?_) and
