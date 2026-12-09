@@ -22,7 +22,8 @@ import { type LoginsClient, refusalSentence } from '../lib/client.ts';
 import { useLoginChanges } from '../lib/login-changes.ts';
 import { lockedSummary } from '../lib/locked-summary.ts';
 import { readLogins, readPresets } from '../lib/logins-api.ts';
-import { harnessKeyOfCommand, harnessName } from '../../contract/harness-words.ts';
+import { presetsSpentBy, toolKeyOfWord } from '../lib/tool-keys.ts';
+import { harnessKeyOfCommand, harnessName, isSupportedHarnessKey } from '../../contract/harness-words.ts';
 import { HARNESSES, type HarnessKind, loginKindOf, suggestLoginId } from '../lib/logins-view.ts';
 import { type Prefill, withheldSentence } from '../lib/paste-model.ts';
 import { isSecretReference, nonReferenceSlots, SECRET_VALUE_SENTENCE } from '../lib/secret-slot.ts';
@@ -40,11 +41,16 @@ const HARNESS_SUBJECT_PREFIX = 'harness:';
 /** The subject that locks the panel to one tool's API keys alone (first-run "Sign in": the tool's own sign-in is a different press). */
 const KEYS_SUBJECT_PREFIX = 'keys:';
 
-/** The tool a `keys:<command>` subject names; `undefined` for any other subject. */
-export const keysOfSubject = (subject: string | undefined): HarnessKind | undefined =>
-  subject?.startsWith(KEYS_SUBJECT_PREFIX) === true
-    ? harnessKeyOfCommand(subject.slice(KEYS_SUBJECT_PREFIX.length))
-    : undefined;
+/**
+ * The tool a `keys:<command>` subject names; `undefined` for any other subject. `claude` and `codex` are the two CLIs'
+ * command words; any other well-shaped word is a registered tool's own harness key (`keys:ferretry-free`), which the panel
+ * resolves against the daemon's list of tools when it reads the providers.
+ */
+export const keysOfSubject = (subject: string | undefined): HarnessKind | undefined => {
+  if (subject?.startsWith(KEYS_SUBJECT_PREFIX) !== true) return undefined;
+  const word = subject.slice(KEYS_SUBJECT_PREFIX.length);
+  return harnessKeyOfCommand(word) ?? toolKeyOfWord(word);
+};
 
 /** The tool a panel subject locks the panel to; `undefined` for any other subject (Settings has none: the full chooser). */
 export const harnessOfSubject = (subject: string | undefined): HarnessKind | undefined =>
@@ -85,6 +91,7 @@ function PresetForm({
   preset,
   prefill,
   lock,
+  spenderTool,
   onAdded,
   onCancel,
 }: {
@@ -92,6 +99,8 @@ function PresetForm({
   readonly preset: ProviderPresetView;
   /** The tool the panel is locked to: the form is for that tool and never asks which. */
   readonly lock?: HarnessKind;
+  /** Keys for a tool that spends the login by its provider variables (not one CLI's half): every half, and no "Listed under" picker. */
+  readonly spenderTool?: boolean;
   /** A paste's plain values, when the form was reached from Paste variables…. */
   readonly prefill?: Prefill;
   readonly onAdded: (id: string) => void;
@@ -149,7 +158,7 @@ function PresetForm({
       store: 'environment',
       preset: preset.id,
       // Locked to one tool: the login drives that tool's half alone (absent, the daemon enables every half it offers).
-      ...(lock === undefined ? {} : { halves: [harness] }),
+      ...(lock === undefined || spenderTool === true ? {} : { halves: [harness] }),
       env: given,
       ...(label.trim() === '' ? {} : { label: label.trim() }),
       ...(cloud.trim() === '' ? {} : { cloudCredential: cloud.trim() }),
@@ -170,7 +179,7 @@ function PresetForm({
           {withheld}
         </p>
       )}
-      {harnesses.length > 1 && lock === undefined ? (
+      {harnesses.length > 1 && lock === undefined && spenderTool !== true ? (
         <HarnessChoice label="Listed under" harnesses={harnesses} value={harness} onChange={setHarness} />
       ) : null}
       <div className="fy-lg-fields">
@@ -361,6 +370,8 @@ function AddAnyLogin({
   /** Offer only this tool's providers, and make every login for it. */
   readonly lock?: HarnessKind;
 }) {
+  // A lock that is not one of the two CLIs is a registered tool's key: its providers are the ones that tool says it spends.
+  const spenderTool = lock !== undefined && !isSupportedHarnessKey(lock);
   const [catalog, setCatalog] = useState<ProviderPresetCatalog | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [choosing, setChoosing] = useState<string | null>(null);
@@ -380,12 +391,14 @@ function AddAnyLogin({
           setCatalog(
             lock === undefined
               ? read
-              : {
-                  ...read,
-                  presets: read.presets
-                    .filter(preset => usableHarnesses(preset).includes(lock))
-                    .map(preset => lockedPreset(preset, lock)),
-                },
+              : spenderTool
+                ? { ...read, presets: presetsSpentBy(read, lock) }
+                : {
+                    ...read,
+                    presets: read.presets
+                      .filter(preset => usableHarnesses(preset).includes(lock))
+                      .map(preset => lockedPreset(preset, lock)),
+                  },
           );
       },
       (error: unknown) => {
@@ -395,7 +408,7 @@ function AddAnyLogin({
     return () => {
       alive = false;
     };
-  }, [client, lock]);
+  }, [client, lock, spenderTool]);
 
   const done = (id: string): void => {
     setAdded(id);
@@ -452,6 +465,7 @@ function AddAnyLogin({
               onCancel={close}
               onMore={() => setMore(picked.id)}
               {...(lock === undefined ? {} : { lock })}
+              {...(spenderTool ? { spenderTool } : {})}
             />
           ) : (
             <PresetForm
@@ -459,6 +473,7 @@ function AddAnyLogin({
               preset={picked}
               {...(held === undefined || held.presetId !== picked.id ? {} : { prefill: held.prefill })}
               {...(lock === undefined ? {} : { lock })}
+              {...(spenderTool ? { spenderTool } : {})}
               onAdded={done}
               onCancel={close}
             />

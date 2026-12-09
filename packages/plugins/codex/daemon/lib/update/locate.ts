@@ -2,7 +2,7 @@
  * Where Codex is on this host, and WHY it is that file.
  *
  * The ONE resolution rule, in the order an operator would expect it: what they named, then where they said to look, then
- * what this daemon happened to inherit. NOTHING IS LAUNCHED HERE. Every step is a lookup or a stat — see
+ * the copy Ferretry installed itself (only when somebody asked for it), then what this daemon happened to inherit. NOTHING IS LAUNCHED HERE. Every step is a lookup or a stat — see
  * {@link ExecutableResolverPort} — so this is safe to call from a report a browser asks for.
  *
  * The operator says it in one place, `config/harness-codex.yaml` (`binary`, `searchPaths`). A path written there is an
@@ -38,6 +38,8 @@ export async function locateCodex(
   homeDirectory: string,
   /** Where installers put `codex`, tried after the inherited `PATH` (Runtimes' one list); none: not searched. */
   fallbackDirectories: readonly string[] = [],
+  /** The copy Ferretry itself installed, if it is on disk (a stat): tried after the operator's own paths and before `PATH`. */
+  pinned: () => Promise<string | undefined> = async () => undefined,
 ): Promise<HarnessLocation> {
   const binary = paths.binary?.trim();
   if (binary !== undefined && binary !== '') {
@@ -57,6 +59,9 @@ export async function locateCodex(
     if (await executables.runnable(candidate))
       return { outcome: 'located', path: candidate, rule: 'extra search path', declaredBy: SEARCH_PATHS_KEY };
   }
+  const installed = await pinned();
+  if (installed !== undefined)
+    return { outcome: 'located', path: installed, rule: 'pinned copy', declaredBy: 'the copy Ferretry installed' };
   const inherited = await executables.resolve('codex');
   if (inherited !== undefined)
     return { outcome: 'located', path: inherited, rule: 'inherited environment', declaredBy: 'PATH' };

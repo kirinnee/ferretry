@@ -111,18 +111,18 @@ One **Security** section per machine, in the app (Settings › ‹machine› ›
 
 ## Threats, and what happens
 
-| If…                                                                                     | What the attacker can do                                                                                                                                               | What they can't do                                                                                                                       |
-| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| **Your phone is stolen, and it's locked**                                               | Nothing.                                                                                                                                                               | Use the app's key — it only works in the unlocked browser.                                                                               |
-| **Your phone is stolen, unlocked, but no machine is unlocked**                          | Nothing on your machines. Every request is refused until someone unlocks with your passkey.                                                                            | Unlock without your face, finger or PIN.                                                                                                 |
-| **Your phone is stolen, unlocked, and a machine is unlocked**                           | **Everything you could do on that machine** until the unlock ends: terminals, secrets, starting agents.                                                                | Pair a device of their own or give one more access (fresh passkey). Loosen settings (only `fy`). Outlast a revoke.                       |
-| **Someone copies your browser storage or a backup**                                     | Nothing.                                                                                                                                                               | Sign in. The device key can't be exported, so a copy is useless.                                                                         |
-| **The relay or Cloudflare is hacked**                                                   | See when you connect, from which IP, for how long, and message sizes and timing (keystroke rhythm on a terminal). Drop or delay traffic.                               | Read or change anything you send. Pretend to be your machine. Learn your device id, codes or keys.                                       |
-| **The app's web deploy is poisoned**                                                    | If you have **never installed** the app, or the deploy ships a **new service worker**, run its own code in the app — with full access on any machine that is unlocked. | Silently replace an app you already installed with different files: the signed release check refuses it. Add a device without a passkey. |
-| **A malicious website**                                                                 | Nothing special. It is a different site.                                                                                                                               | Read the app's keys or storage. Embed the app (it refuses to be framed). Use your passkey (passkeys are tied to the app's address).      |
-| **A local tunnel or proxy to the machine** (`ssh -L`, `cloudflared`, `tailscale serve`) | Reach the machine as an ordinary **device**: it must pair and unlock like any device.                                                                                  | Count as "at the machine". Only the `fy` token file does that.                                                                           |
-| **One of your machines is hacked**                                                      | See [below](#if-one-machine-is-hacked).                                                                                                                                | See below.                                                                                                                               |
-| **You lose your passkey**                                                               | Nothing — this is a lockout, not an attack.                                                                                                                            | —                                                                                                                                        |
+| If…                                                                                     | What the attacker can do                                                                                                                                                                                                                                                                                    | What they can't do                                                                                                                       |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Your phone is stolen, and it's locked**                                               | Nothing.                                                                                                                                                                                                                                                                                                    | Use the app's key — it only works in the unlocked browser.                                                                               |
+| **Your phone is stolen, unlocked, but no machine is unlocked**                          | Nothing on your machines is **done**: every request is refused until someone unlocks with your passkey. The thief **can read, read-only,** the copy the app already held for those machines (the Inbox's open asks and the ferret list: names, titles, folders, states): reads are not the risk, acting is. | Unlock without your face, finger or PIN.                                                                                                 |
+| **Your phone is stolen, unlocked, and a machine is unlocked**                           | **Everything you could do on that machine** until the unlock ends: terminals, secrets, starting agents.                                                                                                                                                                                                     | Pair a device of their own or give one more access (fresh passkey). Loosen settings (only `fy`). Outlast a revoke.                       |
+| **Someone copies your browser storage or a backup**                                     | Nothing.                                                                                                                                                                                                                                                                                                    | Sign in. The device key can't be exported, so a copy is useless.                                                                         |
+| **The relay or Cloudflare is hacked**                                                   | See when you connect, from which IP, for how long, and message sizes and timing (keystroke rhythm on a terminal). Drop or delay traffic.                                                                                                                                                                    | Read or change anything you send. Pretend to be your machine. Learn your device id, codes or keys.                                       |
+| **The app's web deploy is poisoned**                                                    | If you have **never installed** the app, or the deploy ships a **new service worker**, run its own code in the app — with full access on any machine that is unlocked.                                                                                                                                      | Silently replace an app you already installed with different files: the signed release check refuses it. Add a device without a passkey. |
+| **A malicious website**                                                                 | Nothing special. It is a different site.                                                                                                                                                                                                                                                                    | Read the app's keys or storage. Embed the app (it refuses to be framed). Use your passkey (passkeys are tied to the app's address).      |
+| **A local tunnel or proxy to the machine** (`ssh -L`, `cloudflared`, `tailscale serve`) | Reach the machine as an ordinary **device**: it must pair and unlock like any device.                                                                                                                                                                                                                       | Count as "at the machine". Only the `fy` token file does that.                                                                           |
+| **One of your machines is hacked**                                                      | See [below](#if-one-machine-is-hacked).                                                                                                                                                                                                                                                                     | See below.                                                                                                                               |
+| **You lose your passkey**                                                               | Nothing — this is a lockout, not an attack.                                                                                                                                                                                                                                                                 | —                                                                                                                                        |
 
 ### If one machine is hacked
 
@@ -164,6 +164,61 @@ full path-by-path check is [cross-daemon.md](cross-daemon.md).
 inside the app (a poisoned deploy, or a bug), it would have **full access on every machine you have
 unlocked**, until each unlock ends — even after you close and reopen the page. It still can't copy the
 keys or add a device.
+
+## MCP Apps, and the two token exceptions
+
+Both belong to the Ferretry harness ([ferretry-harness.md](ferretry-harness.md)). The contracts are in
+[grants.md](grants.md), [secrets.md](secrets.md) and [audit.md](audit.md); this is the summary.
+
+### MCP Apps: someone else's code, in your chat
+
+An MCP server can answer a tool with a small web page (an "MCP App"). **That page is code written by whoever runs the MCP
+server**, and it is drawn inside your chat.
+
+- **Where it runs.** In a frame with no origin of its own (`sandbox="allow-scripts"` only), under a policy that denies every
+  ordinary request, form, popup, download and permission. It holds no credential, session id or daemon address, and the page
+  re-checks its bytes against their hash. An app that asks for network access is shown as text, never run. A declaration the
+  host cannot read exactly (or more than 64 domains) counts as asking for network.
+- **What it can ask.** Only to call a tool of **its own** MCP server, or read a `ui://` resource of it. Every call opens a
+  consent sheet showing the tool and its arguments ("Allow once" is never remembered). The daemon checks the app belongs to
+  that ferret, the agent checks the call is for the server that served the app and for a tool the server offers apps, and the
+  answer is masked like any other output.
+- **What it cannot do by itself.** Reach another server, another ferret's app, a file, a secret, or any route of the daemon.
+- **Residuals, said plainly.**
+  - The **consent sheet is a client-side control.** Any unlocked device that holds `fleet.use` (including one paired with
+    `fy pair --limited`) can post an app call directly. That goes around the ferret's permission mode and the Warden. Routing
+    app calls through the agent's own permission path is planned. See [grants.md](grants.md#declared-gaps).
+  - **A prompt-injected ferret can rewrite the agent's home** (it is writable by the model). That can make an app's calls
+    refuse; it cannot send them to another server, add an app or change an app's HTML.
+  - **A request that escapes the frame** (self-navigation, prerender, WebRTC) now has a third-party author. It can carry the
+    viewing device's IP address, the time you looked, the tool input and the masked results the app was given. See
+    `docs/mcp-apps-frame.md` (the frame pull request).
+
+### Two places a ferret is handed a renewed token
+
+"No route returns a secret value" ([secrets.md](secrets.md)) has **exactly two exceptions**. Each is for a running ferret, about
+itself, and about a token its own launch already holds:
+
+1. **MCP renewal** — `POST /v1/ferrets/:ferretId/mcp/token`: the renewed sign-in token of an MCP server its launch already
+   binds, so a ferret that outlives a twelve-hour token keeps working.
+2. **ChatGPT sign-in renewal** — `POST /v1/ferrets/:ferretId/chatgpt/token` (once the ChatGPT sign-in is set up): the current
+   ChatGPT access token, for the one variable `OPENAI_API_KEY`, so a running Ferretry-harness agent keeps working after the
+   one-hour access token expires. It answers only a `ferretry-free` or `ferretry-strict` ferret whose runtime's login is a
+   ChatGPT sign-in that binds `OPENAI_API_KEY` for that harness (what its launch would bind now, the same shape as MCP's).
+   The daemon does the refreshing; **the refresh token never leaves the daemon**.
+
+For both: only the ferret's own session credential is accepted (the owner, a device, the Warden and every other ferret are
+refused), the route is `secrets.use`, the variable must be one this launch binds now, the answer is never cached, calls are
+limited (30 per 60 seconds for ChatGPT), and the log records the ferret and the variable **name**, never the token
+([audit.md](audit.md)). The Vault has no general getter: the one reader is keyed to what the calling plugin itself wrote, and
+only these two plugins may ask for it.
+
+**What is left:** the agent holds the renewed token in memory and can read its own environment, so a ferret that is tricked
+into printing it can leak the token. Both exceptions extend that existing boundary in time (a renewed token), not in kind.
+
+Two more things about the ChatGPT sign-in itself: the browser that opens the sign-in address keeps OpenAI's `id_token_hint` in its
+history (Ferretry writes it nowhere), and a daemon that dies after OpenAI rotated the refresh token but before it was sealed is
+signed out and needs a new sign-in. A sign-in or sign-out is recorded as the **device that did it**, not as "this computer".
 
 ## What to do when something goes wrong
 
@@ -230,6 +285,9 @@ Said plainly, because "zero trust" sounds like more than it is:
   A deploy that ships a new service worker can replace the checker; this is only sometimes detected.
 - **Chatting with agents.** An agent that is allowed to use tools will run commands when asked. Access
   settings don't change what an agent will do.
+- **An MCP App is somebody else's code.** The frame it runs in is locked down and every call it makes asks you first, but
+  the sheet is only the page's own control: a device you gave `fleet.use` can make the same call without it.
+  [Details](#mcp-apps-and-the-two-token-exceptions).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.
 - **The 30-day idle window.** A device used once a month never expires. Revoke devices you stopped
@@ -291,21 +349,27 @@ Said plainly, because "zero trust" sounds like more than it is:
   began before a wipe cannot write itself back. Clearing site data does the same
   by the browser's own hand. A narrowed device grant that leaves every plugin's standing alone is **not** a wipe trigger: the
   held body is drawn until the live read is refused (a declared gap).
-- **The chat's offline copy on this device.** So a chat opens on a bad link, the app keeps the last 50 text messages of
-  each of the 10 most recent ferrets, per machine, in this browser (`fy-conversation-offline`) and shows them with
-  "Offline copy, as of 3:42 PM" until the live read arrives. It is **sealed with AES-GCM under a non-extractable key, but the
-  browser keeps that key next to the data**, so it is a speed bump: it stops a casual read of the raw browser files and a
-  backup taken without the page, and it does **not** stop code running on this origin or anyone holding your unlocked phone.
-  What goes in is the text of your messages and the ferret's replies as the chat shows it — only values the Vault already
-  knows are masked there, so **a ferret's reply can quote anything the ferret saw** and that is in the copy too. No tool output, images,
-  attachments, `fy-render` blocks, terminal previews, questions, permission or sign-in prompts, input requests or vault
-  material, and never the words you typed that have not been sent yet. **Accepted risk:** your own messages hold whatever you
-  typed or pasted into them, so a password you pasted into a message is in the copy (50 messages at most, 10 ferrets at most,
-  text only); **don't paste secrets into a chat.** The copy is deleted when you unpair the machine **and** when the machine
-  refuses this device (a refusal can be forged by a relay, and a copy is only a cache). **The refusal wipe happens when this
-  device next reaches the machine and is refused** — on whatever the app reads first, not only inside a chat. A device that never
-  comes back online keeps its copy until it does, or until you unpair: that is true of any offline copy. The messages you typed
-  and have not sent are a separate store, deleted only when you unpair, never on a refusal.
+- **The chat's held tail on this device.** So a chat opens on a bad link, the chat's three reads — the transcript tail
+  (`GET /v1/ferrets/:ferretId/log-page`, the tail only; an older page is never held), the send ledger (`…/sends`) and the
+  queue (`…/queue`) — are `keep: true` reads held in the device's held store (above: sealed, a speed bump, wiped on
+  unpair, `4403`, a changed standing and a grant refusal (a `403 grant_*` other than a step-up request: the held read is dropped
+  from the store and the chat stops drawing it, however the refusal and the first paint ordered), bounded). They were `noStore`; each dropped it and says why in its manifest entry.
+  The chat draws them with "As of 3:42 PM" (Pacific) until the live read lands. **A return reads only what is new:** the first
+  live read starts from the held tail and asks for the records after its `end` (`?from=<end>&file=<token>`, the daemon's own
+  earlier answer, which the daemon proves again: another file or a place past its end is a `409` and the whole tail is read);
+  the tail it then holds again is the held one joined to what came back, written to the same sealed key (so every wipe above
+  drops it). **Declared gap:** that return skips the whole-tail read whose tag changes when a Vault mask changes, so a value
+  masked AFTER a line was held is not re-masked in that line until the next whole-tail read; the held text was already drawn
+  from the store before this, so no new text reaches the screen. **What is at rest is the transcript as the chat shows it, not only text:**
+  the daemon's redacted tail (only values the Vault already knows are masked), so tool-call and tool-result rows, a
+  ferret's replies that **quote anything the ferret saw**, and the words of your sent and queued messages are in it. That is
+  wider than the 50-text-message copy it replaces (no tool output); it is bounded by the entry limit (a tail over 512 KiB is
+  not held) and it is the same text you can read in the chat. **Accepted risk:** your own messages hold whatever you typed
+  or pasted into them; **don't paste secrets into a chat.** Not held: questions, permission or sign-in prompts, input
+  requests, attachments or images, terminals, vault material, and never the words you typed that have not been sent yet
+  (the outbox, a separate store, not encrypted, wiped only by your own unpair). **Held rows are display only:** nothing
+  drawn from the store is ever sent or queued again — the outbox is the only sender — and a held ledger row still open is
+  marked unread from the moment the store saw it, so it never claims the daemon's current word. **It also stays readable, read-only, on a locked machine:** the chat drops its held tail only on a grant refusal, never on a lock.
 - **The Inbox's held roll-up on this device.** So the Inbox draws what waits on you before the machine has answered, the roll-up
   read (`GET /v1/agenda/open`, `keep: true`, no longer `noStore`) is one of the device's held reads (above). The app asks for it
   as `view=summary`: every open and parked ask as a list row, which leaves off the long prose a list row never draws (premise,
@@ -321,7 +385,7 @@ Said plainly, because "zero trust" sounds like more than it is:
   one the Inbox's old offline copy carried. What is **drawn** from a held roll-up is a smaller whitelist than what is held:
   title, reason (2,000 characters), option labels, when it began waiting, for an open item or notice on your turn, newest 100
   per machine, read only with no answer control, under "As of 3:42 PM" when it is more than 10 seconds old, and gone the moment
-  the machine's own read lands. Held rows are never counted and never make "Nothing needs you" true. Bounds and wipes are the
+  the machine's own read lands. **A machine that wants its unlock (the 8 h ended) still draws its held rows,** read-only, beside its one Unlock: the owner's ruling is that reads are not what is risky, writes are, and every act still needs the passkey. Held rows are never counted and never make "Nothing needs you" true. Bounds and wipes are the
   held reads' own (unpair, `4403`, a narrowed standing); the old `fy-agenda-offline` database and its own key are no longer
   written or read. The answers you gave and have not got through are a separate store (below), never wiped by a refusal.
 - **What this device keeps of what you answered.** An agenda answer you give is kept in this browser (`fy-agenda-outbox`, IndexedDB)
@@ -341,6 +405,7 @@ Said plainly, because "zero trust" sounds like more than it is:
 | Gap                                                                                                       | Where it is declared                |
 | --------------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | Code in the app has full access on every unlocked machine                                                 | [zero-trust](design/zero-trust.md)  |
+| An MCP App's call can skip the consent sheet (any `fleet.use` device)                                     | [grants](grants.md#declared-gaps)   |
 | A refusal before a route runs (no credential, switched-off grant, missing step-up) isn't in the audit log | [audit](audit.md)                   |
 | A real authenticator's passkey ceremony is tested only with software authenticators                       | [zero-trust](design/zero-trust.md)  |
 | A clone made with `fy` (no browser) records the source only by the name it gave itself                    | [cross-daemon](cross-daemon.md)     |

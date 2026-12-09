@@ -306,9 +306,21 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'voice',
-      folder: 'daemon/worker/speech-host.ts',
+      folder: 'daemon/worker/voice-host.ts',
       reason:
-        'the native speech host is its own child process: it writes its answers to fd 3, the frame pipe the daemon gave it, so a native library printing on stdout cannot be read as a broken frame',
+        'the voice host is its own child process: it writes its answers to fd 3, the frame pipe the daemon gave it, so a native library printing on stdout cannot be read as a broken frame',
+    },
+    {
+      pkg: 'voice',
+      folder: 'daemon/worker/bulk-ops.ts',
+      reason:
+        "the voice host's bulk lane (a thread of the host child, never the daemon's loop): it hashes a model file and writes a download 64 KiB at a time under the models folder the daemon names, so no file is ever held whole in the daemon; no kernel port reads or writes a file by piece",
+    },
+    {
+      pkg: 'voice',
+      folder: 'daemon/worker/pinned.ts',
+      reason:
+        'an engine worker (a thread of the voice host child) reads the model file it was told the path and pin of, and hashes the bytes it just read, so what it loads is exactly what it checked and the daemon never holds a model',
     },
     {
       pkg: 'voice',
@@ -340,9 +352,15 @@ export const check: Check = {
     for (const pkg of ws.packages) {
       if (ctx.packageId !== undefined && pkg.id !== ctx.packageId) continue;
       for (const file of sourceFiles(pkg))
-        if (bannedScope(pkg, file))
-          findings.push(...bannedIn(file, relative(ws.root, file).split(sep).join('/'), areaOf(pkg, file) === 'app'));
+        if (bannedScope(pkg, file)) {
+          const where = relative(ws.root, file).split(sep).join('/');
+          const browser = areaOf(pkg, file) === 'app';
+          findings.push(
+            ...ctx.cache.get('banned-globals', file, `${where}\0${browser}`, () => bannedIn(file, where, browser)),
+          );
+        }
     }
+    ctx.cache.flush();
     return findings;
   },
 };

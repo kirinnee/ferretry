@@ -1,5 +1,12 @@
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
+import { modeOfKey, STRONG_MODELS, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import type { HarnessView } from '../../contract/index.ts';
+
+/** The built-in agent's mode for a key and the contract's strong-model list as sources (the page tests a model; it never holds a list of its own). */
+const builtinOf = (key: string): NonNullable<HarnessView['builtin']> => ({
+  mode: modeOfKey(key) ?? 'strict',
+  strongModels: STRONG_MODELS.map(pattern => ({ source: pattern.source, flags: pattern.flags })),
+});
 
 /**
  * The harnesses installed on this machine, as the registry lists them (`FerretsApi.harnesses`), each with the name its own
@@ -23,6 +30,9 @@ export function installedHarnesses(
           label,
           ...(ferrets.harnessRuntime?.(key)?.signIn === 'machine' ? { signIn: 'machine' as const } : {}),
           ...(facts === undefined ? {} : { accepts: [...facts.accepts] }),
+          ...(modeOfKey(key) === undefined
+            ? {}
+            : { subscriptionRefusal: SUBSCRIPTION_REFUSAL, builtin: builtinOf(key) }),
           ...(facts?.install === undefined ? {} : { install: facts.install }),
         },
       ];

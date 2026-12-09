@@ -18,6 +18,16 @@
  */
 import { HARNESS_SIGN_IN_SLOTS, type LoginList, type LoginView } from '@ferretry/plugin-logins/contract';
 import type { HarnessView } from '../../../contract/index.ts';
+import { BUILTIN_ROW, BUILTIN_TITLE, isBuiltin, isOffered } from '../agents/agents-model.ts';
+
+/** The login kinds that are a subscription sign-in (a Claude / ChatGPT account), as opposed to a key, proxy or endpoint. */
+const SUBSCRIPTION_KINDS: readonly string[] = ['anthropic', 'openai'];
+
+/** Whether a tool can only be given a key / proxy / endpoint: its own `accepts` list (the wire carries it from the harness) names no subscription. */
+const takesKeysOnly = (tool: Pick<HarnessView, 'accepts'>): boolean =>
+  tool.accepts !== undefined &&
+  tool.accepts.length > 0 &&
+  !tool.accepts.some(kind => SUBSCRIPTION_KINDS.includes(kind));
 
 /**
  * The tools Ferretry drives a sign-in for: the ones Logins fills a sign-in slot for (`<tool>.sign-in`). There is one flow PER HARNESS
@@ -43,6 +53,14 @@ export interface SignInRow {
   readonly key: string;
   readonly label: string;
   readonly state: RowState;
+  /** The login the row stands for (the one that works, else the first one switched on): what a Personal / Work mark is written to. Absent: no login yet. */
+  readonly loginId?: string;
+  /** Who it is, for the mark's name: its email or its own label. */
+  readonly who?: string;
+  /** The sentence the built-in agent refuses a subscription sign-in with, as its harness gave it (shown word for word). */
+  readonly refusal?: string;
+  /** The tool takes only a key, proxy or endpoint (the built-in Ferretry agent): the row never offers a subscription **Sign in**. */
+  readonly keysOnly?: true;
 }
 
 /** A login that is switched on: a switched-off one refuses every start, so it never counts. */
@@ -52,7 +70,7 @@ const enabled = (login: LoginView): boolean => login.disabled === undefined;
 const works = (login: LoginView): boolean =>
   enabled(login) && (login.status.word === 'ready' || login.status.word === 'refresh_due');
 
-const drives = (login: LoginView, key: string): boolean => login.harnesses.includes(key);
+const drives = (login: LoginView, keys: readonly string[]): boolean => keys.some(key => login.harnesses.includes(key));
 
 /** What a working login says about itself, and where it comes from when that is not Ferretry's own sign-in. */
 const readyWords = (login: LoginView, label: string): string => {
@@ -63,7 +81,11 @@ const readyWords = (login: LoginView, label: string): string => {
 };
 
 /** One tool's row: the first login that works wins, then one still being checked, then one that can be signed in. */
-export function rowOf(tool: Pick<HarnessView, 'key' | 'label' | 'signIn'>, list: LoginList): SignInRow {
+export function rowOf(
+  tool: Pick<HarnessView, 'key' | 'label' | 'signIn'>,
+  list: LoginList,
+  keys: readonly string[] = [tool.key],
+): SignInRow {
   if (tool.signIn === 'machine')
     return {
       key: tool.key,
@@ -73,7 +95,7 @@ export function rowOf(tool: Pick<HarnessView, 'key' | 'label' | 'signIn'>, list:
         words: `${tool.label} signs in with its own CLI on this machine. Ferretry stores nothing.`,
       },
     };
-  const mine = list.logins.filter(login => drives(login, tool.key));
+  const mine = list.logins.filter(login => drives(login, keys));
   const live = mine.filter(enabled);
   const ready = live.find(works);
   const state = ((): RowState => {
@@ -86,7 +108,34 @@ export function rowOf(tool: Pick<HarnessView, 'key' | 'label' | 'signIn'>, list:
     if (fixed !== undefined && !fixed.signIn.available) return { kind: 'fixed', words: fixed.signIn.reason };
     return { kind: 'needs-sign-in', words: `No ${tool.label} sign-in on this machine yet` };
   })();
-  return { key: tool.key, label: tool.label, state };
+  const login = ready ?? live[0];
+  const who = login?.email ?? login?.label;
+  return {
+    key: tool.key,
+    label: tool.label,
+    state,
+    ...(login === undefined ? {} : { loginId: login.id }),
+    ...(who === undefined ? {} : { who }),
+  };
+}
+
+/** What the built-in row says while it has no login: it takes a key or an endpoint, never a subscription. */
+const BUILTIN_NEEDS_WORDS = 'Ferretry needs an API key or an endpoint';
+
+/** The ONE row for the built-in Ferretry agent (both its keys): logins that drive either key count, and only keys are offered. */
+function builtinRowOf(tools: readonly HarnessView[], list: LoginList): SignInRow {
+  const row = rowOf(
+    { key: BUILTIN_ROW, label: BUILTIN_TITLE },
+    list,
+    tools.map(tool => tool.key),
+  );
+  const refusal = tools.find(tool => tool.subscriptionRefusal !== undefined)?.subscriptionRefusal;
+  return {
+    ...row,
+    state: row.state.kind === 'needs-sign-in' ? { kind: 'needs-sign-in', words: BUILTIN_NEEDS_WORDS } : row.state,
+    ...(tools.every(takesKeysOnly) ? { keysOnly: true as const } : {}),
+    ...(refusal === undefined ? {} : { refusal }),
+  };
 }
 
 /** The keys the picker left ticked (`agentsOn` in the run's memory), or, when the memory is gone (a reload), every installed tool. */
@@ -100,7 +149,9 @@ export function tickedKeys(
       ? said.split(',').filter(key => key !== '')
       : tools.filter(tool => tool.install?.found === true).map(tool => tool.key);
   return tools
-    .filter(tool => keys.includes(tool.key) && (SIGN_IN_TOOLS.includes(tool.key) || isMachineSignIn(tool)))
+    .filter(
+      tool => keys.includes(tool.key) && (SIGN_IN_TOOLS.includes(tool.key) || isMachineSignIn(tool) || isOffered(tool)),
+    )
     .map(tool => tool.key);
 }
 
@@ -111,7 +162,12 @@ export function rowsOf(
   list: LoginList,
 ): readonly SignInRow[] {
   const ticked = tickedKeys(memory, tools);
-  return tools.filter(tool => ticked.includes(tool.key)).map(tool => rowOf(tool, list));
+  const shown = tools.filter(tool => ticked.includes(tool.key));
+  const builtin = shown.filter(isBuiltin);
+  return [
+    ...shown.filter(tool => !isBuiltin(tool)).map(tool => rowOf(tool, list)),
+    ...(builtin.length === 0 ? [] : [builtinRowOf(builtin, list)]),
+  ];
 }
 
 /** A row that needs the person: anything but a login that works. */
@@ -125,7 +181,7 @@ export const blocksNext = (row: SignInRow): boolean => needsLogin(row) && row.st
 
 /** Whether a row offers **Sign in** (a flow to open, or for a machine sign-in the command to run): a login that cannot be signed in here, or one being checked, does not. */
 export const offersSignIn = (row: SignInRow): boolean =>
-  row.state.kind === 'needs-sign-in' || row.state.kind === 'machine';
+  row.keysOnly !== true && (row.state.kind === 'needs-sign-in' || row.state.kind === 'machine');
 
 /**
  * The command as it is shown and copied: a path with a space or a quote is single-quoted for a POSIX shell (a quote inside becomes

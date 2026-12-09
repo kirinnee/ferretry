@@ -17,7 +17,8 @@ export default definePlugin({
   // `downloads` holds the one pinned release this plugin installs; `tar` unpacks the verified bytes (size and SHA-256 matched) from stdin.
   permissions: {
     roots: ['agent-homes', 'downloads'],
-    spawn: ['kiro-cli', 'env', 'which', 'tar', 'uname'],
+    spawn: ['kiro-cli', 'env', 'printenv', 'tar', 'uname'],
+    which: true,
     secrets: [],
     network: [KIRO_RELEASE_HOST],
   },

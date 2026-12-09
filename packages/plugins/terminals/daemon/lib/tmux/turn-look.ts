@@ -1,7 +1,7 @@
 import { RUNNER_LOOK_STATUS_BYTES, RUNNER_LOOK_STATUS_LINES, type RunnerLook } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
 import type { PaneState } from './contracts.ts';
-import { parseHarnessDialog } from './harness-dialog.ts';
+import { parseHarnessDialog, parseLoginEnded } from './harness-dialog.ts';
 import { idlePromptShown, paneActiveWork, paneBlockingPrompt, paneShowsPermissionPrompt } from './pane.ts';
 import { parsePermissionPrompt } from './permission-prompt.ts';
 
@@ -32,7 +32,8 @@ export function turnLookOf(pane: PaneState, digest: FrameDigest): RunnerLook {
   const request = parsePermissionPrompt(pane.visible);
   const work = paneActiveWork(pane.visible);
   const prompt = paneBlockingPrompt(pane.visible);
-  const dialog = parseHarnessDialog(pane.visible);
+  // A modal first; else Claude's ended-login line, which is a HINT only (it never blocks a send, so it is not in the modal parser).
+  const dialog = parseHarnessDialog(pane.visible) ?? parseLoginEnded(pane.visible);
   const status = statusLinesOf(pane.visible);
   return {
     frame: digest(pane.visible),

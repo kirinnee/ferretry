@@ -7,8 +7,6 @@
 
 /** localStorage: this device's dictation settings. */
 export const STT_SETTINGS_STORAGE_KEY = 'fy:voice:stt-settings';
-/** localStorage: what this device learned about which engines run well. */
-export const SPEED_MEMORY_STORAGE_KEY = 'fy:voice:speed-memory';
 /** localStorage: this device's Auto-read replies, voice and rate. */
 export const LIVE_VOICE_STORAGE_KEY = 'fy:voice:live-settings';
 /** localStorage: the dictation debug switch. */

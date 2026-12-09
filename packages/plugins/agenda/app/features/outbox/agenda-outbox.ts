@@ -11,6 +11,11 @@
  *   - A FAILURE THAT SAYS NOTHING ABOUT THE ANSWER (no carrier, a timeout, a busy or restarting machine, a locked one)
  *     keeps it queued and tries again by full-jitter backoff (1 s base, 60 s cap), and at every moment it could now get
  *     through (`drainDaemon`: the browser is online, the event feed is live again).
+ *   - `409 in_flight` is the retry of an answer whose first attempt is STILL RUNNING on the daemon (a dropped response, a
+ *     second tab): it waits and tries again under the SAME id, exactly like a timeout. It is never a refusal.
+ *   - `409 outcome_unknown` is the daemon saying the first attempt may have happened and it cannot say what it answered (it
+ *     restarted mid-answer, or the answer was too big to keep). The entry is over WITHOUT a new id and WITHOUT a refusal: it
+ *     settles as {@link MAY_HAVE_APPLIED} and the caller reads the route the daemon names (the board) and shows it.
  *   - AN ANSWER THE DAEMON REFUSED (`409 ask_changed`, any other 4xx) is over: it says the daemon's own words and stops.
  *
  * What is stored is what was sent: the request body (an answer's text, its option, attachment ids) beside the ids that say
@@ -110,6 +115,12 @@ export const browserAgendaOutboxLocks = (
  */
 export const SETTLED_ELSEWHERE: unique symbol = Symbol('agenda-outbox-settled-elsewhere');
 
+/**
+ * What a waiting caller is told when the daemon said the answer MAY have been applied (`409 outcome_unknown`): there is no
+ * answer to apply, the caller reads the board (the daemon's `reconcile` route) and shows "may have applied — here is the board".
+ */
+export const MAY_HAVE_APPLIED: unique symbol = Symbol('agenda-outbox-may-have-applied');
+
 /** How a machine is asked: ONE entry, under its own request id. Resolves with the daemon's raw answer. */
 interface AgendaOutboxSender {
   /** `signal` aborts when this try has waited past its deadline: the request must end then. */
@@ -173,15 +184,29 @@ const statusOf = (error: unknown): number | undefined => {
   return undefined;
 };
 
+const codeOf = (error: unknown): string | undefined => {
+  let current = error;
+  for (let depth = 0; depth < 4 && typeof current === 'object' && current !== null; depth += 1) {
+    const code = (current as { readonly code?: unknown }).code;
+    if (typeof code === 'string') return code;
+    current = (current as { readonly cause?: unknown }).cause;
+  }
+  return undefined;
+};
+
+/** The daemon says the first attempt of this very request id may have happened and it cannot say what it answered. */
+const isOutcomeUnknown = (error: unknown): boolean => statusOf(error) === 409 && codeOf(error) === 'outcome_unknown';
+
 /**
  * A failure that says nothing about the answer: no answer at all (a dropped session, a timeout, a thrown non-object), the
  * client's own refusal before sending (`0`), a machine that asks for a sign-in or an unlock (401), asked too early or too
- * often (408/425/429) or failing on its side (5xx). Every other status is the daemon having read the answer and said no:
+ * often (408/425/429), failing on its side (5xx) or still applying the first attempt of this same id (`409 in_flight`). Every other status is the daemon having read the answer and said no:
  * waiting would not change it — a 403 (this device's grant does not allow answers) included, which stops and says why.
  */
 export const isWaitingFailure = (error: unknown): boolean => {
   const status = statusOf(error);
   if (status === undefined) return true;
+  if (status === 409) return codeOf(error) === 'in_flight';
   return status === 0 || status === 401 || status === 408 || status === 425 || status === 429 || status >= 500;
 };
 
@@ -510,6 +535,16 @@ export class AgendaOutbox {
           this.#retryLater(key, daemonId, ferretId);
           this.#publish();
           return;
+        }
+        if (isOutcomeUnknown(failure)) {
+          // May have applied: over, with no new id and no refusal. The board is the daemon's own reconcile read.
+          await this.#finish(next);
+          const waiter = this.#waiters.get(next.id);
+          this.#waiters.delete(next.id);
+          waiter?.queued();
+          if (waiter === undefined) this.#onAcknowledged?.(next, undefined);
+          else waiter.resolve(MAY_HAVE_APPLIED);
+          continue;
         }
         await this.#refuse(next, failure);
         continue;

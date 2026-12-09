@@ -56,6 +56,7 @@ import {
   type DictationHandle,
   type DictationPhase,
   useDictation,
+  useMachineVoice,
 } from '../hooks/use-dictation.ts';
 import { browserShortcutHost, type ShortcutHost, useDictationShortcut } from '../hooks/use-dictation-shortcut.ts';
 import { cn } from '../shell-voice.ts';
@@ -78,6 +79,9 @@ import { DictationDebugSheet } from './dictation-debug-sheet.tsx';
 import { DictationInsertedToast } from './dictation-inserted-toast.tsx';
 import { DictationSheet, type DictationStage, dictationStage } from './dictation-sheet.tsx';
 import type { InputWaveformRuntime } from './input-waveform.tsx';
+
+/** The on-device engine "Use Parakeet and record again" switches to (Parakeet 110M, `engine-defaults.ts`). */
+const DEFAULT_ENGINE = 'parakeet-tdt-110m';
 
 export interface DictationControlProps {
   /** The paired daemon this dictation belongs to. */
@@ -206,7 +210,7 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [wasCapturing, setWasCapturing] = useState(false);
   const [detailsFor, setDetailsFor] = useState<string | null>(null);
-  const [retryOnParakeet, setRetryOnParakeet] = useState(false);
+  const [retryOnDefault, setRetryOnParakeet] = useState(false);
   const [autoInserted, setAutoInserted] = useState<DictationAutoInsertion | null>(null);
   const dismissInserted = useCallback(() => setAutoInserted(null), []);
   const sttStore = useSttSettingsStore();
@@ -238,8 +242,12 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
     if (effectiveDisabled) closePanel();
   }, [closePanel, effectiveDisabled]);
 
+  // The mic is the one caller that opts in to the machine's transcriber (for a device with no fitting engine); voice mode's phone
+  // fallback never does, so "keep audio on this phone" is kept.
+  const machine = useMachineVoice(props.daemon.daemonName);
   const dictation = useDictation({
     daemon: props.daemon,
+    machine,
     ...(props.sessionId === undefined ? {} : { sessionId: props.sessionId }),
     ...(props.api === undefined ? {} : { api: props.api }),
     ...(props.readConversation === undefined ? {} : { readConversation: props.readConversation }),
@@ -301,15 +309,15 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
 
   // The inline engine switch: the store write re-renders with the new engine, and only then does the take restart.
   useEffect(() => {
-    if (!retryOnParakeet || settings.engine !== 'parakeet') return;
+    if (!retryOnDefault || settings.engine !== DEFAULT_ENGINE) return;
     setRetryOnParakeet(false);
     beginRecording();
-  }, [beginRecording, retryOnParakeet, settings.engine]);
+  }, [beginRecording, retryOnDefault, settings.engine]);
 
-  const switchToParakeet = useCallback(() => {
+  const switchToDefaultEngine = useCallback(() => {
     if (sttStore === null) return;
     setRetryOnParakeet(true);
-    sttStore.update({ engine: 'parakeet' });
+    sttStore.update({ engine: DEFAULT_ENGINE });
   }, [sttStore]);
 
   const openAndRecord = useCallback(() => {
@@ -363,9 +371,11 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
           ? 'Show the active dictation recorder'
           : dictation.supported
             ? `Dictate — ${dictationShortcutLabel(settings.shortcut)}. ${
-                isOnDeviceEngine(dictation.engine)
-                  ? `${onDeviceModel(dictation.engine)?.shortName ?? 'The model'} transcribes on this device`
-                  : 'Your browser’s speech service transcribes it'
+                dictation.dictatingOn !== null
+                  ? `${dictation.dictatingOn}: no speech engine fits this device, so your voice goes to your machine, encrypted`
+                  : isOnDeviceEngine(dictation.engine)
+                    ? `${onDeviceModel(dictation.engine)?.shortName ?? 'The model'} transcribes on this device`
+                    : 'Your browser’s speech service transcribes it'
               }; ${
                 settings.afterDictation === 'insert'
                   ? 'the text goes into your draft when it is ready, with Undo'
@@ -408,7 +418,7 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
         onDiscard={reset}
         onCancel={reset}
         onRetry={beginRecording}
-        {...(sttStore === null ? {} : { onSwitchEngine: switchToParakeet })}
+        {...(sttStore === null ? {} : { onSwitchEngine: switchToDefaultEngine })}
       />
       <DictationInsertedToast
         insertion={autoInserted}

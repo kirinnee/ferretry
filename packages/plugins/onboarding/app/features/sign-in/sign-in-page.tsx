@@ -8,12 +8,19 @@
  * It decides itself on mount, the way every conditional page does: nothing to ask (no ticked tool, or each already works) is
  * `notNeeded()` before anything is drawn. A page that was shown stays: signing in flips its rows to Ready, it never hides itself.
  * Next is REFUSED while a ticked tool has no login that works; Later is the shell's and never runs the save.
+ *
+ * Under the rows each login that exists gets one compact **Personal / Work** choice (`PoolChoice`): nothing chosen until pressed,
+ * a press writes that login's `pool`, and it never holds, answers or refuses the page.
  */
 import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import { Button, ChoiceList, type ChoiceListOption } from '@ferretry/app';
 import type { LoginList } from '@ferretry/plugin-logins/contract';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { HarnessView } from '../../../contract/index.ts';
+import { BUILTIN_ROW } from '../agents/agents-model.ts';
+import type { BuiltinRuntimesAnswer } from './builtin-runtimes.ts';
+import { PoolChoice } from './pool-choice.tsx';
+import type { PoolFiles } from './pool-files.ts';
 import { MachineSignIn } from './machine-sign-in.tsx';
 import {
   type SignInRow,
@@ -50,13 +57,19 @@ const PILL: Readonly<Record<string, string | undefined>> = {
   fixed: 'Needs a login',
 };
 
+/** A row that takes keys only has no sign-in to press, so its pill never says "Sign in". */
+const pillOf = (row: SignInRow): string | undefined =>
+  row.keysOnly === true && row.state.kind === 'needs-sign-in' ? 'Needs a login' : PILL[row.state.kind];
+
 export function SignInPage({
   step,
   readTools,
   readLogins,
   subscribe,
   flowOf,
+  pools,
   commandOf,
+  makeRuntimes,
 }: {
   readonly step: StepHost | undefined;
   /** The registry's tools with their labels and install facts (`GET /v1/onboarding` `harnesses`). */
@@ -66,11 +79,18 @@ export function SignInPage({
   /** Told whenever a login changes (signed in, added, switched); returns how to stop listening. */
   readonly subscribe: (onChange: () => void) => () => void;
   readonly flowOf: FlowOf;
+  /** The logins' files, for the Personal / Work choice. */
+  readonly pools: PoolFiles;
   /**
    * The absolute command this machine resolves for a tool whose own CLI holds its sign-in, read only when the person presses Sign in
    * (`undefined`: it could not say, and the page says to run the tool's own command). Absent: the same.
    */
   readonly commandOf?: (key: string) => Promise<string | undefined>;
+  /**
+   * Makes the built-in agent's runtime(s) for the key login that made its row Ready (`ensureBuiltinRuntimes`). Run by Next, the person's act, so a
+   * passkey step-up can be asked; an answer that refuses stops Next and says why. Absent: nothing is made.
+   */
+  readonly makeRuntimes?: (loginId: string) => Promise<BuiltinRuntimesAnswer>;
 }): ReactNode {
   const [read, setRead] = useState<Read>({ kind: 'reading' });
   const [chosen, setChosen] = useState<string | undefined>(undefined);
@@ -139,18 +159,26 @@ export function SignInPage({
   // Next is the answer: refused while a ticked tool has no login that works (Later never asks).
   const blocked = read.kind === 'ready' && rows.some(blocksNext);
   const words = holdWords(rows);
+  /** The key login that made the built-in row Ready: Next then makes its runtime(s). Later never has one, so it makes nothing. */
+  const builtinLogin = rows.find(row => row.key === BUILTIN_ROW && row.state.kind === 'ready')?.loginId;
   const holding = useRef(false);
   useEffect(() => {
-    if (!blocked && !holding.current) return;
-    holding.current = blocked;
+    const making = !blocked && !passed && builtinLogin !== undefined && makeRuntimes !== undefined;
+    if (!blocked && !making && !holding.current) return;
+    holding.current = blocked || making;
     host.current?.commit(
       blocked
         ? async () => {
             throw new Error(words);
           }
-        : null,
+        : making
+          ? async () => {
+              const answer = await makeRuntimes(builtinLogin);
+              if (answer.kind === 'refused') throw new Error(answer.sentence);
+            }
+          : null,
     );
-  }, [blocked, words]);
+  }, [blocked, passed, words, builtinLogin, makeRuntimes]);
 
   const onAct = useCallback((spec: StepAct | null) => host.current?.act?.(spec), []);
 
@@ -165,6 +193,7 @@ export function SignInPage({
       </p>
     );
 
+  const marked = rows.flatMap(row => (row.loginId === undefined ? [] : [{ ...row, loginId: row.loginId }]));
   const current = chosen ?? rows.find(needsLogin)?.key ?? null;
   const way = opened?.key === current ? opened?.way : undefined;
   const optionOf = (row: SignInRow): ChoiceListOption => {
@@ -178,11 +207,19 @@ export function SignInPage({
       value: state.kind === 'checking' ? 'Checking this sign-in…' : state.words,
       ...(STATUS[state.kind] === undefined
         ? {}
-        : { status: STATUS[state.kind], ...(PILL[state.kind] === undefined ? {} : { statusLabel: PILL[state.kind] }) }),
+        : {
+            status: STATUS[state.kind],
+            ...(pillOf(row) === undefined ? {} : { statusLabel: pillOf(row) }),
+          }),
       ...(open
         ? {
             detail: (
               <div className="flex min-w-0 flex-col gap-3 px-4 pb-3" data-sign-in-detail={row.key}>
+                {row.refusal === undefined ? null : (
+                  <p className="m-0 text-cell text-muted" data-sign-in-refusal="">
+                    {row.refusal}
+                  </p>
+                )}
                 {way === undefined ? null : state.kind === 'machine' ? (
                   commands[row.key] === undefined ? null : (
                     <MachineSignIn label={row.label} command={commands[row.key] ?? undefined} onCheck={check} />
@@ -222,6 +259,23 @@ export function SignInPage({
         value={current}
         onChange={setChosen}
       />
+      {marked.length === 0 ? null : (
+        <section
+          aria-label="Personal or work"
+          className="flex min-w-0 flex-col gap-3 rounded-panel border border-border p-3"
+          data-sign-in-pools=""
+        >
+          <p className="m-0 text-cell text-muted">Is each sign-in personal or for work? You can skip this.</p>
+          {marked.map(row => (
+            <PoolChoice
+              key={row.loginId}
+              loginId={row.loginId}
+              name={row.who === undefined ? row.label : `${row.label} · ${row.who}`}
+              pools={pools}
+            />
+          ))}
+        </section>
+      )}
     </div>
   );
 }

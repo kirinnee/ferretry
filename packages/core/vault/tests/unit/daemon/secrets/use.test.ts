@@ -183,7 +183,8 @@ describe('use without read', () => {
     const service = new SecretUseService(vault, runner, ENVS, NO_RECIPES, masks);
     const result = await service.run(request({ secrets: ['TOKEN'] }));
     should(result.stdout).equal('[redacted:TOKEN] [redacted:MASK_ONLY]');
-    should(result.stderr).equal('before [redacted:MASK_ONLY]');
+    // The cut blanks the last 11 characters of any cut output, whatever they are, so no partial value leaves.
+    should(result.stderr).equal('before…[cut]');
     await should(service.run(request({ secrets: ['MASK_ONLY'] }))).be.rejectedWith(UnknownSecretError);
   });
 
@@ -356,7 +357,7 @@ describe('a value the output limit cut in half', () => {
     run: async (): Promise<SecretChildOutcome> => ({ outcome: 'exited', exitCode: 0, stdout, stderr: '', truncated }),
   });
 
-  it('should mask the beginning of a value the cut left at the very end', async () => {
+  it('should blank the last 11 characters of a cut output, so the beginning of a value the cut left cannot leave', async () => {
     // Arrange — the cap fell eight characters into the token, so no whole-value match can see it.
     const service = useService(await vaultHolding({ TOKEN }), cutAt(`key=${TOKEN.slice(0, 8)}`, true));
 
@@ -364,12 +365,18 @@ describe('a value the output limit cut in half', () => {
     const result = await service.run(request({ secrets: ['TOKEN'] }));
 
     // Assert
-    should(result.stdout).equal('key=[redacted:TOKEN]');
+    should(result.stdout).equal('k…[cut]');
     should(result.stdout).not.containEql(TOKEN.slice(0, 8));
     should(result.truncated).be.true();
   });
 
-  it('should mask a prefix hidden behind a character the byte cut split', async () => {
+  it('should name the whole value when a cut leaves 12 or more of its characters, by the vault matcher', async () => {
+    const service = useService(await vaultHolding({ TOKEN }), cutAt(`key=${TOKEN.slice(0, 15)}`, true));
+    const result = await service.run(request({ secrets: ['TOKEN'] }));
+    should(result.stdout).equal('key=[redacted:TOKEN]');
+  });
+
+  it('should blank a prefix hidden behind a character the byte cut split', async () => {
     // Arrange — a multi-byte character cut in half decodes as U+FFFD, which would shield what precedes it.
     const service = useService(await vaultHolding({ TOKEN: 'pässwörd-0123' }), cutAt('pw=p�', true));
 
@@ -377,7 +384,7 @@ describe('a value the output limit cut in half', () => {
     const result = await service.run(request({ secrets: ['TOKEN'] }));
 
     // Assert
-    should(result.stdout).equal('pw=[redacted:TOKEN]');
+    should(result.stdout).equal('…[cut]');
   });
 
   it('should leave the end of an output that was not cut, and of one with no partial value, alone', async () => {
@@ -391,7 +398,8 @@ describe('a value the output limit cut in half', () => {
 
     // Assert
     should(wholeResult.stdout).equal(`tail ${TOKEN.slice(0, 8)}`);
-    should(unrelatedResult.stdout).equal('nothing secret here�');
+    // A cut output always loses its last 11 characters before any trailing U+FFFD (the cost of not needing to know any value to hide a partial one).
+    should(unrelatedResult.stdout).equal('nothing …[cut]');
   });
 });
 

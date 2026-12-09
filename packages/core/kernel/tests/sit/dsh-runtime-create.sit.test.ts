@@ -223,7 +223,7 @@ describe('a DeepSeek login to a running dsh ferret', () => {
     const api = host.provided(LoginsPort);
     const held = (await api.list()).logins.find(login => login.id === 'ds');
     // The persisted file has a claude half and a codex half (the preset's own); Claude Code, Codex, OpenCode and dsh all spend it.
-    expect(held?.harnesses).toEqual(['claude-code', 'codex', 'opencode', 'dsh']);
+    expect(held?.harnesses).toEqual(['claude-code', 'codex', 'opencode', 'dsh', 'ferretry-free', 'ferretry-strict']);
     expect(await api.launchRefusal('ds', 'dsh')).toBeUndefined();
     expect(await api.launchRefusal('ds', 'opencode')).toBeUndefined();
     expect(JSON.stringify(held)).not.toContain(CANARY);

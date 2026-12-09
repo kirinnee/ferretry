@@ -8,6 +8,8 @@ import { PRODUCT_BINARIES } from './binaries.ts';
 import { checkHost, processAlive, tcpProbe } from './check.ts';
 import { inEffectConfigReader } from './check-config.ts';
 import { checkDeadlineMs, loadRegistry, runPluginChecks } from './check-plugins.ts';
+import { receiptFileProblem } from './receipts/store.ts';
+import { join } from 'node:path';
 
 export interface CheckRun {
   readonly home: string;
@@ -64,6 +66,10 @@ export async function runCheck(run: CheckRun): Promise<number> {
     alive: processAlive,
     say: line => void process.stdout.write(`${line}\n`),
     plugins: async (say, verdict) => {
+      // The receipt file is read as bytes (nothing is opened or created): a file this daemon cannot use refuses every
+      // mutating request, so it is said here with its remedy. The home and address verdict stands.
+      const receipts = receiptFileProblem(join(home, 'state', 'kernel', 'receipts.sqlite'));
+      if (receipts !== undefined) say(`receipts     ! ${receipts}`);
       // Armed BEFORE the plugins are imported or asked anything, so `--check` can never hang on one of them.
       const stopLoading = stopAt(
         REGISTRY_LOAD_DEADLINE_MS,

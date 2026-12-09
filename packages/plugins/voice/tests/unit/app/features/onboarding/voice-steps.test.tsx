@@ -11,7 +11,6 @@ import type { StepHost } from '@ferretry/kernel/contract';
 import {
   choiceOf,
   patchFor,
-  shortListOf,
   VoiceStep,
   type VoiceStepProps,
 } from '../../../../../app/features/onboarding/voice-step.tsx';
@@ -105,7 +104,7 @@ const engines = (container: HTMLElement): string[] =>
   [...container.querySelectorAll<HTMLElement>('.fy-engine-card')].map(node => node.dataset.engine ?? '');
 
 describe('<VoiceStep>', () => {
-  it('shows at once with no title or button of its own, Parakeet 110M chosen, and a short set of cards with Off', async () => {
+  it('shows at once with no title or button of its own, Parakeet 110M chosen, and the three engines with Off', async () => {
     const { calls, host } = fakeHost();
     const view = await mount(<VoiceStep {...voiceProps({ step: host })} />);
     expect(view.container.querySelector('h2')).toBeNull();
@@ -114,13 +113,7 @@ describe('<VoiceStep>', () => {
       'true',
     );
     expect(calls).toEqual(['ready']);
-    expect(engines(view.container)).toEqual([
-      'parakeet-tdt-110m',
-      'sherpa-zipformer-en',
-      'moonshine-base-en',
-      'browser',
-      'off',
-    ]);
+    expect(engines(view.container)).toEqual(['parakeet-tdt-110m', 'google-audio-transcriber', 'browser', 'off']);
     await view.unmount();
   });
 
@@ -217,22 +210,6 @@ describe('<VoiceStep>', () => {
     await view.unmount();
   });
 
-  it('opens the whole catalog on request, once', async () => {
-    const view = await mount(<VoiceStep {...voiceProps()} />);
-    const more = must(view.container.querySelector<HTMLDetailsElement>('details.fy-voice-more'), 'the disclosure');
-    expect(more.querySelector('summary')?.textContent).toBe('Show every engine');
-    await interact(() => {
-      more.open = true;
-      more.dispatchEvent(new Event('toggle'));
-    });
-    expect(engines(view.container)).toEqual([...ON_DEVICE_MODELS.map(model => model.id), 'browser', 'off']);
-    expect(more.querySelector('summary')?.textContent).toBe('Show fewer engines');
-    expect(
-      [...view.container.querySelectorAll('button')].some(button => button.textContent === 'Show every engine'),
-    ).toBe(false);
-    await view.unmount();
-  });
-
   it('draws with no host at all (a page rendered by itself)', async () => {
     const view = await mount(<VoiceStep {...voiceProps()} />);
     expect(view.container.querySelectorAll('.fy-engine-card').length).toBeGreaterThan(0);
@@ -241,11 +218,10 @@ describe('<VoiceStep>', () => {
 
   it('keeps the pure choices pure', () => {
     expect(choiceOf(settingsOf())).toBeNull();
-    expect(choiceOf(settingsOf({ engine: 'parakeet' }))).toBe('parakeet');
-    expect(choiceOf(settingsOf({ enabled: false, engine: 'parakeet' }))).toBe('off');
+    expect(choiceOf(settingsOf({ engine: 'parakeet-tdt-110m' }))).toBe('parakeet-tdt-110m');
+    expect(choiceOf(settingsOf({ enabled: false, engine: 'parakeet-tdt-110m' }))).toBe('off');
     expect(patchFor('off')).toEqual({ enabled: false });
     expect(patchFor('browser')).toEqual({ enabled: true, engine: 'browser' });
-    expect(shortListOf('phone')).toEqual(['parakeet-tdt-110m', 'sherpa-zipformer-en', 'moonshine-base-en']);
   });
 });
 
@@ -258,7 +234,7 @@ describe('<SpeedupsStep>', () => {
     for (const settings of [
       settingsOf(),
       settingsOf({ engine: 'browser' }),
-      settingsOf({ enabled: false, engine: 'parakeet' }),
+      settingsOf({ enabled: false, engine: 'parakeet-tdt-110m' }),
     ]) {
       const { calls, host } = fakeHost();
       const view = await mount(draw(settings, host));
@@ -270,7 +246,7 @@ describe('<SpeedupsStep>', () => {
 
   it('shows once a local engine is picked, and says it is optional', async () => {
     const { calls, host } = fakeHost();
-    const view = await mount(draw(settingsOf({ engine: 'sherpa-zipformer-en' }), host));
+    const view = await mount(draw(settingsOf({ engine: 'google-audio-transcriber' }), host));
     expect(view.container.querySelector('h2')).toBeNull();
     expect(view.container.textContent).toContain('Optional');
     expect(calls).toEqual(['ready']);
@@ -278,7 +254,7 @@ describe('<SpeedupsStep>', () => {
   });
 
   it('decides from the same settings the Voice step writes', () => {
-    expect(needsSpeedups(settingsOf({ engine: 'parakeet' }))).toBe(true);
+    expect(needsSpeedups(settingsOf({ engine: 'parakeet-tdt-110m' }))).toBe(true);
     expect(needsSpeedups(settingsOf({ engine: null }))).toBe(false);
   });
 });

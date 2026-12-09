@@ -108,7 +108,7 @@ function handler(ctx: CliContext<typeof manifest>, body: VerbBody): VerbHandler 
 export default implementCli(manifest, {
   build: ctx => ({
     verbs: {
-      ...tokenVerbs(),
+      ...tokenVerbs(ctx),
       ...(Object.fromEntries(Object.entries(VERB_BODIES).map(([verb, body]) => [verb, handler(ctx, body)])) as Record<
         keyof typeof VERB_BODIES,
         VerbHandler

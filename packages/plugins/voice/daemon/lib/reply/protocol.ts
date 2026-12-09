@@ -1,8 +1,10 @@
+import type { PinnedFile } from '../engine/protocol.ts';
+
 /**
- * What the main thread and the reply voice's worker say to each other. The model files are NEVER sent: both runtimes read
- * them from their own paths, so the 114 MB (WebAssembly) or 326 MB (native) model is never copied into a second buffer.
- * The WebAssembly runtime's bytes cross as a transferred ArrayBuffer; the native engine is a path, verified by the main
- * thread against its pinned hashes before it is named here.
+ * What the daemon and the reply voice's worker (in the voice host) say to each other. The model files are NEVER sent: both
+ * runtimes read them from their own paths, so the 114 MB (WebAssembly) or 326 MB (native) model is never copied into a second
+ * buffer. The WebAssembly runtime is read, and hashed as it is read, by the worker itself; the native engine is a path, hashed
+ * against its pin by the voice host's bulk lane before it is named here.
  */
 interface ReplyPaths {
   readonly model: string;
@@ -16,7 +18,8 @@ export type ReplyRequest =
       readonly id: number;
       readonly kind: 'load';
       readonly engine: 'wasm';
-      readonly runtime: ArrayBuffer;
+      /** The WebAssembly runtime: the worker reads it itself and checks it against the pin as it reads. */
+      readonly runtime: PinnedFile;
       readonly paths: ReplyPaths;
     }
   | {

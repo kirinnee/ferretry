@@ -18,16 +18,14 @@
  *     transcribed by the pick, and hear a sample read aloud. It changes nothing and is never needed to go on.
  *   - "Voice mode" (`voiceMode`, `voice-mode-setup.tsx`) is the optional set-up of hands-free chat on the machine: its speech
  *     engine, the reply voice, a 10 s test. The person can leave it for Settings › Voice; Next never waits for it.
- *   - The list is short on purpose: this device's default first, then the fastest, a balanced one, the browser's own and
- *     Off. "Show every engine" (a disclosure, not a button) opens the whole catalog, the same cards Settings › Voice draws.
+ *   - The list is the three engines (Parakeet 110M, Google live words, the browser's own) and Off.
  */
 
 import { StepDemo } from '@ferretry/app';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { SttSettings, SttSettingsPatch } from '../../lib/stt/stt-settings.ts';
 import type { BrowserRecognitionSupport } from '../../lib/stt/browser-recognition.ts';
 import { DEFAULT_ON_DEVICE_ENGINE, type DeviceClass } from '../../lib/stt/engine-defaults.ts';
-import { ON_DEVICE_MODELS, type OnDeviceModel, type OnDeviceModelId } from '../../lib/stt/model-catalog.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
 import { EngineCardGrid, type EngineChoice } from '../engine-card/engine-card-grid.tsx';
 import type { StepHost } from '@ferretry/kernel/contract';
@@ -38,11 +36,6 @@ import { useStepReady } from './use-step-ready.ts';
 import './voice-step.css';
 
 const VOICE_STEP_LINE = 'This device only.';
-
-/** The few engines the short list shows, in order: the device's default, then the fastest and a balanced one. */
-export const shortListOf = (device: DeviceClass): readonly OnDeviceModelId[] => [
-  ...new Set<OnDeviceModelId>([DEFAULT_ON_DEVICE_ENGINE[device], 'sherpa-zipformer-en', 'moonshine-base-en']),
-];
 
 /** What the cards show as chosen: Off when dictation is off, else the engine (or nothing before a choice). */
 export const choiceOf = (settings: SttSettings): EngineChoice | null => (settings.enabled ? settings.engine : 'off');
@@ -86,7 +79,6 @@ export function VoiceStep({
   voiceMode,
 }: VoiceStepProps) {
   useStepReady(step);
-  const [all, setAll] = useState(false);
   const saved = choiceOf(settings);
   // Until a card is pressed the pick is what the device holds, and nothing held yet reads as this device's default, shown
   // chosen so Next accepts it, when this browser can run it (a default that cannot run here is never chosen for anyone).
@@ -109,11 +101,6 @@ export function VoiceStep({
           },
     );
   }, [pick, pressed, saved, step]);
-  const models = useMemo((): readonly OnDeviceModel[] => {
-    if (all) return ON_DEVICE_MODELS;
-    const wanted = shortListOf(deviceClass);
-    return wanted.flatMap(id => ON_DEVICE_MODELS.filter(model => model.id === id));
-  }, [all, deviceClass]);
   return (
     <section className="fy-voice-step" aria-label="Voice" data-voice-step="">
       <EngineCardGrid
@@ -122,18 +109,10 @@ export function VoiceStep({
         voices={voices}
         browserSupport={browserSupport}
         deviceClass={deviceClass}
-        models={models}
         brief
         onBusy={label => step?.busy(label)}
       />
       <p className="fy-voice-step-line">{VOICE_STEP_LINE}</p>
-      <details
-        className="fy-voice-more"
-        open={all}
-        onToggle={event => setAll((event.currentTarget as HTMLDetailsElement).open)}
-      >
-        <summary>{all ? 'Show fewer engines' : 'Show every engine'}</summary>
-      </details>
       {/* Keyed by the pick: a new pick starts a new test, so what the last engine heard is never shown under this one. */}
       <VoiceTest key={pick ?? 'none'} pick={pick} voices={voices} mic={mic} />
       {voiceMode}

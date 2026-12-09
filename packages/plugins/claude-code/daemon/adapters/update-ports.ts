@@ -1,6 +1,6 @@
 import type { FetchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { harnessFallbackDirectories } from '@ferretry/plugin-runtimes/contract';
+import { harnessFallbackDirectories } from '@ferretry/core-ferrets/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
 import {
   passesThroughHomeManagerPath,
@@ -95,11 +95,18 @@ export function hostFacts(spawn: SpawnPort): {
   stateHome(): Promise<string>;
 } {
   let home: Promise<string> | undefined;
-  let platform: Promise<string> | undefined;
+  let platform: string | undefined;
   let stateHome: Promise<string> | undefined;
   return {
     home: () => (home ??= fact(spawn, 'printenv', ['HOME']).then(out => (out ?? '').trim())),
-    platform: () => (platform ??= fact(spawn, 'uname', ['-s']).then(out => (out ?? '').trim().toLowerCase())),
+    // Only an ANSWER is kept: a failed or timed-out `uname -s` (an overloaded box at boot) is asked again next time, so it cannot
+    // make every token launch 'unavailable' until the daemon restarts (security review 3, LOW 1).
+    platform: async () => {
+      if (platform !== undefined) return platform;
+      const answer = ((await fact(spawn, 'uname', ['-s'])) ?? '').trim().toLowerCase();
+      if (answer !== '') platform = answer;
+      return answer;
+    },
     stateHome: () => (stateHome ??= fact(spawn, 'printenv', ['XDG_STATE_HOME']).then(out => (out ?? '').trim())),
   };
 }
