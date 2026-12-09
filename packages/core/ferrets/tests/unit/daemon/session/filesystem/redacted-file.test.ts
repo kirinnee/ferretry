@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import should from 'should';
+import { redactedDiff } from '../../../../../daemon/lib/session/filesystem/redacted-diff.ts';
 import {
   fileHoldsValue,
   redactedFile,
@@ -19,22 +20,22 @@ for (const fake of [
   '0123456789abcdef'.repeat(4),
 ])
   it(`SEC-PF2 masks copied unnamed ${fake.length}-character runs even when no vault knows them`, async () => {
-    await new FakeRedaction(new Map()).read(scope => {
-      const text = redactedFile(`copied: ${fake}\npublic note`, scope);
+    await new FakeRedaction(new Map()).read(async scope => {
+      const text = await redactedFile(`copied: ${fake}\npublic note`, scope);
       should(text.covered).be.true();
       should(text.text.includes(fake)).be.false();
       should(text.text.endsWith('\npublic note')).be.true();
-      const encoded = redactedFileBase64(Buffer.from(fake).toString('base64'), scope);
+      const encoded = await redactedFileBase64(Buffer.from(fake).toString('base64'), scope);
       should(encoded.covered).be.true();
       should(Buffer.from(encoded.base64, 'base64').includes(fake)).be.false();
-      should(fileHoldsValue(Buffer.from(fake), scope)).be.true();
+      should(await fileHoldsValue(Buffer.from(fake), scope)).be.true();
     });
   });
 
 const mask = async (bytes: Buffer, value: string): Promise<Buffer> =>
   Buffer.from(
     await new FakeRedaction(new Map([['V' as never, value]])).read(
-      scope => redactedFileBase64(bytes.toString('base64'), scope).base64,
+      async scope => (await redactedFileBase64(bytes.toString('base64'), scope)).base64,
     ),
     'base64',
   );
@@ -50,7 +51,7 @@ describe('the outbound file projection, base64 (R-0151)', () => {
           bytes.toString('base64'),
           {
             ...scope,
-            holdsEncodedValue: (input, minimum, wideOnly) => {
+            holdsEncodedValue: async (input, minimum, wideOnly) => {
               should(minimum).equal(8);
               should(wideOnly).equal(true);
               should(Buffer.from(input).equals(bytes)).be.true();
@@ -224,5 +225,53 @@ describe('the outbound file projection, base64 (R-0151)', () => {
     should(await holds(Buffer.from(`\0x ${ONE_LINE}\n`), ONE_LINE)).be.true();
     should(await holds(Buffer.concat([Buffer.from([0xff]), Buffer.from(ONE_LINE)]), ONE_LINE)).be.true();
     should(await holds(Buffer.from('nothing here\n'), ONE_LINE)).be.false();
+  });
+
+  it('CORE-4 a file or diff over 64 KiB is masked through the sliced linesAsync of the scope, never the bounded sync lines', async () => {
+    const big = `${'filler line of a large file\n'.repeat(5000)}KEY=${ONE_LINE}\n${'more filler\n'.repeat(5000)}`;
+    should(big.length > 64 * 1024).be.true();
+    const strict = async <T>(
+      use: (scope: Parameters<Parameters<FakeRedaction['read']>[0]>[0]) => Promise<T>,
+    ): Promise<T> =>
+      await new FakeRedaction(new Map([['ONE' as never, ONE_LINE]])).read(async scope => {
+        // As the vault's scope: the sync `lines` refuses a large text (it cannot hand the event loop back).
+        const bounded = {
+          ...scope,
+          lines: (lines: readonly string[], minimum?: number) => {
+            if (lines.join('').length > 64 * 1024) throw new Error('sync lines over 64 KiB');
+            return scope.lines(lines, minimum);
+          },
+          linesAsync: async (lines: readonly string[], minimum?: number) => scope.lines(lines, minimum),
+        };
+        return await use(bounded);
+      });
+    const masked = await strict(scope => redactedFile(big, scope));
+    should(masked.covered).be.true();
+    should(masked.text.includes(ONE_LINE)).be.false();
+    const diff = await strict(scope => redactedDiff(`@@ -1 +1 @@\n+${big.replaceAll('\n', '')}\n`, scope));
+    should(diff.covered).be.true();
+    should(await strict(scope => fileHoldsValue(Buffer.from(big), scope))).be.true();
+  });
+
+  it('CORE-4 r3 the media floor holds on linesAsync too: a 3-character value stays in invalid-UTF-8 media, and is starred in a file', async () => {
+    // As the vault's scope: `linesAsync` exists, `scopeLines` prefers it, and `...original` copies it into the media wrapper.
+    const bin = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]),
+      Buffer.from('xxbobxx'),
+      Buffer.from([0xc3, 0x28]),
+    ]);
+    const run = async (media: boolean) =>
+      await new FakeRedaction(new Map([['V' as never, 'bob']])).read(
+        async scope =>
+          await redactedFileBase64(
+            bin.toString('base64'),
+            { ...scope, linesAsync: async (lines, minimum) => scope.lines(lines, minimum) },
+            media,
+          ),
+      );
+    should(Buffer.from((await run(true)).base64, 'base64').equals(bin)).be.true();
+    const file = await run(false);
+    should(file.covered).be.true();
+    should(Buffer.from(file.base64, 'base64').includes('bob')).be.false();
   });
 });
