@@ -34,6 +34,8 @@ export interface TidyAskFact {
   readonly subject: string;
   readonly kind: AskKind;
   readonly raisedBy: RaisedBy;
+  /** The ferret the ask is from; `find({ in: 'ferret:<me>' })` also returns other ferrets' asks about this one. */
+  readonly from: string | undefined;
   /** `answered`: the owner has answered and the answer is not applied yet. */
   readonly state: 'open' | 'answered';
 }
@@ -95,10 +97,11 @@ const keepsAsk = (ask: TidyAskFact, code: AskKeep['code'], why: string): TidyKee
 
 type AskVerdict = { readonly close: TidyClose } | { readonly keep: TidyKeep };
 
-const judgeAsk = (ask: TidyAskFact): AskVerdict => {
+const judgeAsk = (ask: TidyAskFact, ferret: string): AskVerdict => {
   if (ask.raisedBy === 'daemon')
     return { keep: keepsAsk(ask, 'gate', 'the daemon raised it for a task gate; the owner answers it') };
-  if (ask.raisedBy !== 'agent') return { keep: keepsAsk(ask, 'not-yours', 'you did not raise it') };
+  if (ask.raisedBy !== 'agent' || ask.from !== ferret)
+    return { keep: keepsAsk(ask, 'not-yours', 'you did not raise it') };
   if (ask.state === 'answered') return { keep: keepsAsk(ask, 'owner-replying', 'the owner is answering it now') };
   if (asksOwner(ask))
     return {
@@ -127,7 +130,7 @@ export const planTidy = (facts: TidyFacts): TidyPlan => {
   }
   const close: TidyClose[] = [];
   for (const ask of facts.asks) {
-    const verdict = judgeAsk(ask);
+    const verdict = judgeAsk(ask, facts.ferret);
     if ('close' in verdict) close.push(verdict.close);
     else keep.push(verdict.keep);
   }

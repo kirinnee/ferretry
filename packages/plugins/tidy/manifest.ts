@@ -70,6 +70,14 @@ export default definePlugin({
         audit: AUDIT_SKIP.sweep,
         guard: GUARD_NONE,
       }),
+      route('POST /v1/tidy/close', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.fleet,
+        noStore: true,
+        audit: AUDIT_SKIP.close,
+        guard: GUARD_NONE,
+      }),
       route('POST /v1/tidy/plan', {
         minimum: 'operator',
         caller: 'any',

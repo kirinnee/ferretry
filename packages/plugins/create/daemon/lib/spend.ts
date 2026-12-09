@@ -295,13 +295,12 @@ export async function approvalFor(asks: SpendAsks, details: AskDetails, ledger: 
         // of the close so an owner cancellation during the answer read or retirement still wins.
         let state = await recoveryState(asks, known);
         if (state === 'open') {
-          await remember({ ...known, recovery: { ...known.recovery, retiring: true } });
           await asks.close(
             known.recovery.ask!,
             { reason: 'superseded' },
             { requestId: askRequestId(`retire-${recoveryEntry(known)}`) },
           );
-          state = await recoveryState(asks, { ...known, recovery: { ...known.recovery, retiring: true } });
+          state = await recoveryState(asks, known);
         }
         if (state === 'cancelled') {
           await cancel(known);

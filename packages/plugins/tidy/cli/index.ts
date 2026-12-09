@@ -111,11 +111,7 @@ export default implementCli(manifest, {
         for (const each of plan.close) {
           const outcome = { reference: askRefText(each.id), title: each.subject };
           try {
-            await client.call('POST /v1/ferrets/:ferretId/agenda', {
-              params: { ferretId: plan.ferret },
-              body: { action: 'resolve', id: each.id, note: why },
-              headers: { 'x-fy-request-id': crypto.randomUUID() },
-            });
+            await client.call('POST /v1/tidy/close', { body: { ferret: plan.ferret, id: each.id, note: why } });
             closed.push(outcome);
           } catch (error) {
             closed.push({ ...outcome, error: messageOf(error) });

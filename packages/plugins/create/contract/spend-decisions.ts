@@ -21,8 +21,8 @@ export const SpendDecisionSchema = z
     ask: AskIdSchema.optional(),
     /** A pending renewal is journaled before raise; its predecessor binds that intent until raise returns. */
     predecessor: AskIdSchema.optional(),
-    /** Cancel-only recovery task. A missing receipt (or legacy interrupted flag) requires complete board reconciliation. */
-    recovery: z.strictObject({ ask: AskIdSchema.optional(), retiring: z.literal(true).optional() }).optional(),
+    /** Cancel-only recovery task. A missing receipt requires complete board reconciliation. */
+    recovery: z.strictObject({ ask: AskIdSchema.optional() }).optional(),
     /** The owner answer this record learned: each answer is applied once, by this id. */
     answerId: AnswerIdSchema.optional(),
     why: z

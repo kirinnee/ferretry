@@ -12,6 +12,9 @@ export const AUDIT_SKIP = {
   plan: {
     skip: 'a read: a POST only so a plan is never cached by a proxy; it decides what one ferret could tidy and changes nothing',
   },
+  close: {
+    skip: 'closes one open ask the named ferret itself raised; the ask engine keeps the close and who made it',
+  },
   read: { skip: 'a read: it changes nothing' },
 } as const satisfies Readonly<Record<string, AuditDeclaration>>;
 

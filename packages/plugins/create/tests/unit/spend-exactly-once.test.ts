@@ -70,3 +70,52 @@ test('an approval that cannot be read raises one standing cancel task; the owner
   await w.agenda.ownerAction({ action: 'resolve', ask: tasks[0]!.id }, { requestId: 'cancel-1', by: 'host' });
   expect(await approvalFor(w.asks, details, ledger)).toEqual({ kind: 'declined' });
 });
+
+/** An asks view whose `show` and `close` can be made to fail, to play out a flaky daemon. */
+const flaky = (asks: ReturnType<typeof world>['asks']) => {
+  const broken = { show: false, close: false };
+  const view = new Proxy(asks, {
+    get: (target, key) => {
+      if (key === 'show' && broken.show) return async () => Promise.reject(new Error('offline'));
+      if (key === 'close' && broken.close) return async () => Promise.reject(new Error('close failed'));
+      return ((target as never)[key] as () => unknown).bind(target);
+    },
+  });
+  return { view, broken };
+};
+
+test('an owner dismissing the cancel task after a failed retirement is a cancel, not a retirement', async () => {
+  const w = world();
+  const ledger = w.ledger();
+  const { view, broken } = flaky(w.asks);
+  await approvalFor(view, details, ledger);
+  const [original] = (await w.asks.find({ state: ['open'] })).rows;
+  broken.show = true;
+  expect((await approvalFor(view, details, ledger)).kind).toBe('unavailable');
+  broken.show = false;
+  const [cancel] = (await w.asks.find({ type: ['task'], state: ['open'] })).rows;
+  await w.agenda.answer(original!.id, { effect: 'approve' }, { requestId: 'o1', by: 'host' });
+  // the retirement close fails: nothing was cleared
+  broken.close = true;
+  await approvalFor(view, details, ledger).catch(() => undefined);
+  broken.close = false;
+  // the owner then dismisses the cancel task: that is a cancel
+  await w.agenda.close(cancel!.id, { reason: 'dismissed' }, { requestId: 'd1', by: 'host' });
+  expect(await approvalFor(view, details, ledger)).toEqual({ kind: 'declined' });
+});
+
+test('an owner dismissing the cancel task while Create retires it (race) still cancels', async () => {
+  const w = world();
+  const ledger = w.ledger();
+  const { view, broken } = flaky(w.asks);
+  await approvalFor(view, details, ledger);
+  const [original] = (await w.asks.find({ state: ['open'] })).rows;
+  broken.show = true;
+  await approvalFor(view, details, ledger);
+  broken.show = false;
+  const [cancel] = (await w.asks.find({ type: ['task'], state: ['open'] })).rows;
+  await w.agenda.answer(original!.id, { effect: 'approve' }, { requestId: 'o1', by: 'host' });
+  // the owner's dismissal lands first; Create's own `superseded` close is then a no-op on a closed ask
+  await w.agenda.close(cancel!.id, { reason: 'dismissed' }, { requestId: 'd1', by: 'host' });
+  expect(await approvalFor(view, details, ledger)).toEqual({ kind: 'declined' });
+});

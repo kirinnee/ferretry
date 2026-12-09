@@ -179,6 +179,8 @@ describe('TidyService.plan', () => {
       find: async () => {
         throw new Error('asks are damaged');
       },
+      show: async () => undefined,
+      close: async () => {},
     };
     const result = await new TidyService({ ferrets: new FakeFerrets(), asks, board: () => board() }).plan(ME);
     expect(result).toEqual({ ok: false, message: 'asks are damaged' });

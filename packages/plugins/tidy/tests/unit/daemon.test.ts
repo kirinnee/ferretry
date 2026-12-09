@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import { StubAsksV2, StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { ApiRequest, CallContext } from '@ferretry/kernel/contract';
 import { deviceStanding, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -40,7 +40,11 @@ function routes() {
     config: () => SCRATCH_DEFAULTS,
     record: async () => {},
   });
-  const planner = { plan: async () => ({ ok: false as const, message: 'unused' }), known: async () => true };
+  const planner = {
+    plan: async () => ({ ok: false as const, message: 'unused' }),
+    known: async () => true,
+    close: async () => ({ ok: true as const }),
+  };
   return tidyRoutes(collector, planner);
 }
 
@@ -104,7 +108,10 @@ describe('tidy on the test host', () => {
   /** Gate's stand-in admission: who calls is whatever the test says, as the real Gate would stamp it. */
   const gateFor = (standing: () => CallStanding) => new StandInAdmission(() => standing());
 
-  async function host(standing: () => CallStanding = () => ferretStanding(ferretId('lead'))) {
+  async function host(
+    standing: () => CallStanding = () => ferretStanding(ferretId('lead')),
+    store = new StubAsksV2Store(),
+  ) {
     const ferrets = new FakeFerrets();
     ferrets.add({ id: ferretId('lead') });
     const base = fakeBoard();
@@ -139,7 +146,7 @@ describe('tidy on the test host', () => {
     return await testHost({
       plugins: [daemon],
       gate: gateFor(standing),
-      fakes: { ferrets, asks: new StubAsksV2() },
+      fakes: { ferrets, asks: store.view('tidy') },
       uses: { board },
     });
   }
@@ -195,6 +202,33 @@ describe('tidy on the test host', () => {
     const own = await h.request('POST', '/v1/tidy/plan', { body: { ferret: 'lead' } });
     expect(own.status).toBe(200);
     expect(own.json<{ ferret: string }>().ferret).toBe('lead');
+    await h.stop();
+  });
+
+  test('POST /v1/tidy/close closes the calling ferret’s own open ask, as that ferret', async () => {
+    const store = new StubAsksV2Store();
+    const mine = await store
+      .view('lead')
+      .raise(
+        { kind: 'task', title: 'track', why: 'w', from: 'lead', raisedBy: 'agent' },
+        { requestId: 'r1', by: 'lead' },
+      );
+    const h = await host(undefined, store);
+    const response = await h.request('POST', '/v1/tidy/close', { body: { id: mine, note: 'tidy' } });
+    expect(response.status).toBe(200);
+    expect((await store.view('lead').show(mine))?.state).toBe('dismissed');
+    await h.stop();
+  });
+
+  test('POST /v1/tidy/close refuses another ferret’s ask, even one on this ferret’s board', async () => {
+    const store = new StubAsksV2Store();
+    const theirs = await store
+      .view('sub')
+      .raise({ kind: 'task', title: 'sub', why: 'w', from: 'sub', raisedBy: 'agent' }, { requestId: 'r2', by: 'sub' });
+    const h = await host(undefined, store);
+    const response = await h.request('POST', '/v1/tidy/close', { body: { id: theirs } });
+    expect([response.status, response.json<{ code: string }>().code]).toEqual([409, 'not_closeable']);
+    expect((await store.view('sub').show(theirs))?.state).toBe('open');
     await h.stop();
   });
 

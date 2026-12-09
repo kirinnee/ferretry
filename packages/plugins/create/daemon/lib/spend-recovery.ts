@@ -37,8 +37,8 @@ export async function recoveryState(
   if (ref === undefined) return 'unbound';
   const item = await readApproval(asks, ref);
   if (item === 'unavailable') return item;
-  // Only Create's own retirement (marked in the journal first) makes a dismissal "cleared"; the owner's done is a cancel.
-  if (record.recovery?.retiring === true && item?.state === 'dismissed') return 'cleared';
+  // Only Create's own retirement (closed as `superseded`) clears the task; a dismissal or done by anyone else is a cancel.
+  if (item?.state === 'dismissed' && item.closeReason === 'superseded') return 'cleared';
   return item?.state === 'open' ? 'open' : 'cancelled';
 }
 

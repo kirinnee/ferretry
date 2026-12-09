@@ -3,11 +3,11 @@ import type { RaiseParsed } from './input.ts';
 
 /**
  * Who may speak for someone else (PLAN §4 / W0b fix M2). `by` on a call is a TRANSPORT's decision: only the plugins named
- * here (Asks' own routes and the Agenda plugin's, which carry the owner's or a device's act) are believed when they pass
+ * here (Asks' own routes and the Agenda plugin's, which carry the owner's or a device's act, and Tidy's close route, which passes the verified calling ferret) are believed when they pass
  * one. Every other caller is pinned to its own id, whatever its payload says, so a plugin cannot answer, snooze or dismiss
  * as the owner by writing `by: 'host'`. A1 inherits this list from the contract, like v1's `TELLING_PLUGINS`.
  */
-export const TRANSPORT_PLUGINS: ReadonlySet<string> = new Set(['asks', 'agenda']);
+export const TRANSPORT_PLUGINS: ReadonlySet<string> = new Set(['asks', 'agenda', 'tidy']);
 
 /** The actor a call acts as: the transport's `by`, else the caller's own id. */
 export const actorOf = (caller: string, by: string | undefined): string =>

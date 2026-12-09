@@ -19,6 +19,7 @@ const ask = (id: string, extra: Partial<TidyAskFact> = {}): TidyAskFact => ({
   subject: `Ask ${id}`,
   kind: 'task',
   raisedBy: 'agent',
+  from: ME,
   state: 'open',
   ...extra,
 });
@@ -32,6 +33,14 @@ const facts = (extra: Partial<TidyFacts> = {}): TidyFacts => ({
   gateCards: new Set(),
   asks: [],
   ...extra,
+});
+
+describe('whose asks are closed', () => {
+  test('an ask from another ferret that is about this one is kept, not closed', () => {
+    const plan = planTidy(facts({ asks: [ask('A1', { from: OTHER }), ask('A2')] }));
+    expect(closed(plan)).toEqual(['A2']);
+    expect(plan.keep.map(each => `${each.id}:${each.code}`)).toEqual(['A1:not-yours']);
+  });
 });
 
 const dropped = (plan: ReturnType<typeof planTidy>) => plan.drop.map(each => String(each.id));
