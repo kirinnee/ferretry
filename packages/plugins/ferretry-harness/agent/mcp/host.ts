@@ -262,6 +262,7 @@ export class Host implements McpHost {
 
   async callFromApp(input: {
     readonly sha256: string;
+    readonly server?: string;
     readonly request: AppCallRequest;
     readonly signal: AbortSignal;
   }): Promise<AppAnswer> {
@@ -276,6 +277,10 @@ export class Host implements McpHost {
     if (servers.size > 1)
       return refuse('that app was served by more than one MCP server, so its calls cannot be tied to one');
     const [server = ''] = servers;
+    // The caller (the daemon, from the app record) names the server the sheet showed; it must be the server that served the app.
+    if (input.server === undefined) return refuse('the app call does not say which MCP server it is for');
+    if (input.server !== server)
+      return refuse('the app call is for another MCP server than the one that served the app');
     const live = this.live.get(server);
     if (live === undefined) return refuse(`the MCP server ${server} is not connected`);
     if (live.state !== 'up') return refuse(`the MCP server ${server} is not running`);

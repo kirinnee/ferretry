@@ -49,34 +49,41 @@ export function toolUi(meta: unknown): ToolUi {
 
 const MAX_DOMAINS = 64;
 const MAX_DOMAIN_CHARS = 256;
-/** A CSP source that could smuggle a second directive or break a header is dropped, never repaired. */
+/** A CSP source that could smuggle a second directive or break a header is never repaired, never dropped: the app is treated as wanting network. */
 const SAFE_DOMAIN = /^[^\s;'",]+$/u;
-
-const domains = (value: unknown): readonly string[] | undefined => {
-  if (!Array.isArray(value)) return undefined;
-  const kept = value
-    .filter(
-      (item): item is string =>
-        typeof item === 'string' && item.length <= MAX_DOMAIN_CHARS && SAFE_DOMAIN.test(item) && !hasControl(item),
-    )
-    .slice(0, MAX_DOMAINS);
-  return kept.length > 0 ? kept : undefined;
-};
 
 const cspSchema = z.looseObject({ connectDomains: z.unknown().optional(), resourceDomains: z.unknown().optional() });
 
 type Csp = NonNullable<AppRef['csp']>;
 
-/** The union of what the resource and the tool declared: this host never loosens, and a surplus declaration only makes the app refused. */
+/**
+ * What an app that declared something this host cannot read exactly is recorded as: "wants network". The renderer shows any app
+ * with a `csp` as text (never in a frame), so a malformed or surplus declaration can only make the app refused, never strict.
+ */
+const WANTS_NETWORK: Csp = { connectDomains: ['*'] };
+
+const validDomain = (item: unknown): item is string =>
+  typeof item === 'string' && item.length <= MAX_DOMAIN_CHARS && SAFE_DOMAIN.test(item) && !hasControl(item);
+
+/** The union of what the resource and the tool declared: this host never loosens. Anything unreadable, or over the runner's cap, is "wants network". */
 export function appCsp(...metas: readonly unknown[]): Csp | undefined {
   const connect = new Set<string>();
   const resource = new Set<string>();
   for (const meta of metas) {
-    const parsed = cspSchema.safeParse(record(record(meta)?.ui)?.csp);
-    if (!parsed.success) continue;
-    for (const d of domains(parsed.data.connectDomains) ?? []) connect.add(d);
-    for (const d of domains(parsed.data.resourceDomains) ?? []) resource.add(d);
+    const declared = record(record(meta)?.ui)?.csp;
+    if (declared === undefined) continue;
+    const parsed = cspSchema.safeParse(declared);
+    if (!parsed.success) return WANTS_NETWORK;
+    for (const [value, into] of [
+      [parsed.data.connectDomains, connect],
+      [parsed.data.resourceDomains, resource],
+    ] as const) {
+      if (value === undefined) continue;
+      if (!Array.isArray(value) || !value.every(validDomain)) return WANTS_NETWORK;
+      for (const d of value) into.add(d);
+    }
   }
+  if (connect.size > MAX_DOMAINS || resource.size > MAX_DOMAINS) return WANTS_NETWORK;
   if (connect.size === 0 && resource.size === 0) return undefined;
   return {
     ...(connect.size > 0 ? { connectDomains: [...connect] } : {}),

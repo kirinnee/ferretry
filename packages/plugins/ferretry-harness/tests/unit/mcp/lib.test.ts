@@ -51,21 +51,40 @@ describe('toolUi', () => {
 });
 
 describe('appCsp and friends', () => {
-  it('keeps clean domains, drops anything that could add a directive, and unions the resource and the tool', () => {
-    const resource = {
-      ui: {
-        csp: {
-          connectDomains: ['https://a.example', 'x; script-src *', "'unsafe-eval'", 'has space', 3],
-          resourceDomains: [],
-        },
-      },
-    };
+  it('keeps clean domains and unions the resource and the tool', () => {
+    const resource = { ui: { csp: { connectDomains: ['https://a.example'], resourceDomains: [] } } };
     const tool = { ui: { csp: { connectDomains: ['https://b.example'], resourceDomains: ['https://*.cdn.example'] } } };
     should(appCsp(resource, tool)).eql({
       connectDomains: ['https://a.example', 'https://b.example'],
       resourceDomains: ['https://*.cdn.example'],
     });
-    should(appCsp({ ui: {} }, undefined, { ui: { csp: 'nope' } })).be.undefined();
+    should(appCsp({ ui: {} }, undefined, { ui: { csp: {} } })).be.undefined();
+  });
+  it('treats a csp it cannot read exactly as "wants network", never as strict', () => {
+    const wants = { connectDomains: ['*'] };
+    should(appCsp({ ui: { csp: { connectDomains: ['https://a.example', 'x; script-src *'] } } })).eql(wants);
+    should(appCsp({ ui: { csp: { resourceDomains: ["'unsafe-eval'"] } } })).eql(wants);
+    should(appCsp({ ui: { csp: { connectDomains: [3] } } })).eql(wants);
+    should(appCsp({ ui: { csp: { connectDomains: 'https://a.example' } } })).eql(wants);
+    should(appCsp({ ui: { csp: { connectDomains: null } } })).eql(wants);
+    should(appCsp({ ui: { csp: 'nope' } })).eql(wants);
+    should(appCsp({ ui: {} }, { ui: { csp: 'nope' } })).eql(wants);
+  });
+  it('caps the union of tool and resource domains at the runner\'s 64: over the cap is "wants network"', () => {
+    const list = (from: number, count: number): string[] =>
+      Array.from({ length: count }, (_, index) => `https://d${from + index}.example`);
+    should(appCsp({ ui: { csp: { connectDomains: list(0, 64) } } })).eql({ connectDomains: list(0, 64) });
+    should(
+      appCsp({ ui: { csp: { connectDomains: list(0, 40) } } }, { ui: { csp: { connectDomains: list(40, 24) } } }),
+    ).eql({
+      connectDomains: list(0, 64),
+    });
+    const over = appCsp(
+      { ui: { csp: { connectDomains: list(0, 40) } } },
+      { ui: { csp: { connectDomains: list(40, 25) } } },
+    );
+    should(over).eql({ connectDomains: ['*'] });
+    should(appCsp({ ui: { csp: { resourceDomains: list(0, 65) } } })).eql({ connectDomains: ['*'] });
   });
   it('reads prefersBorder only when boolean, and compares the MIME without case or spaces', () => {
     should(prefersBorder({ ui: { prefersBorder: false } })).equal(false);

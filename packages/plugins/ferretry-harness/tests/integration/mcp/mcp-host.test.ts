@@ -56,9 +56,16 @@ afterEach(async () => {
 });
 
 const names = (host: McpHost): string[] => host.tools.list().map(tool => tool.name);
-const callTool = (host: McpHost, hash: string | undefined, name: string, args?: Record<string, unknown>) =>
+const callTool = (
+  host: McpHost,
+  hash: string | undefined,
+  name: string,
+  args?: Record<string, unknown>,
+  server = 'apps',
+) =>
   host.callFromApp({
     sha256: hash ?? '',
+    server,
     request: { method: 'tools/call', params: { name, ...(args === undefined ? {} : { arguments: args }) } },
     signal: NEVER,
   });
@@ -126,6 +133,7 @@ describe('connectMcp over stdio against an MCP App server', () => {
     const app = await shownApp(host);
     const read = await host.callFromApp({
       sha256: app?.sha256 ?? '',
+      server: 'apps',
       request: { method: 'resources/read', params: { uri: 'ui://apps/get-time.html' } },
       signal: NEVER,
     });
@@ -137,6 +145,7 @@ describe('connectMcp over stdio against an MCP App server', () => {
     });
     const missing = await host.callFromApp({
       sha256: app?.sha256 ?? '',
+      server: 'apps',
       request: { method: 'resources/read', params: { uri: 'ui://apps/none.html' } },
       signal: NEVER,
     });
@@ -168,6 +177,16 @@ describe('connectMcp over stdio against an MCP App server', () => {
       signal: NEVER,
     });
     should(message(named)).containEql('not a tools/call');
+    // the server the daemon names (from the app record) must be the one that served the app, else nothing runs
+    should(message(await callTool(host, app?.sha256, 'refresh-time', { value: '2' }, 'other'))).containEql(
+      'another MCP server',
+    );
+    const unnamed = await host.callFromApp({
+      sha256: app?.sha256 ?? '',
+      request: { method: 'tools/call', params: { name: 'refresh-time' } },
+      signal: NEVER,
+    });
+    should(message(unnamed)).containEql('does not say which MCP server');
   });
 
   it('refuses an app served by two servers (its calls cannot be tied to one)', async () => {
@@ -221,13 +240,11 @@ describe('connectMcp over stdio against an MCP App server', () => {
     should(await readdir(join(home, 'apps')).catch(() => [])).eql([]);
   });
 
-  it('carries the csp domains an app declares (sanitised, never loosened) so the host can refuse to render it', async () => {
+  it('records an app that declares network as "wants network"; one entry it cannot read never leaves it strict', async () => {
     const { host } = await rig([stdio('apps')]);
     const outcome = await host.tools.call('apps__network-app', {}, NEVER);
-    should(outcome.ok && outcome.app?.csp).eql({
-      connectDomains: ['https://api.example.com'],
-      resourceDomains: ['https://cdn.example.com'],
-    });
+    // the fixture declares 'https://evil.example; script-src *' beside clean domains: the whole declaration is "wants network"
+    should(outcome.ok && outcome.app?.csp).eql({ connectDomains: ['*'] });
   });
 
   it('fetches and stores nothing when "show interactive apps" is off', async () => {

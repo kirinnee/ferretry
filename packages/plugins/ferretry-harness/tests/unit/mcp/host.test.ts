@@ -75,7 +75,8 @@ const call = (name: string, args?: Record<string, unknown>): AppCallRequest => (
   method: 'tools/call',
   params: { name, ...(args === undefined ? {} : { arguments: args }) },
 });
-const ask = async (h: Host, request: AppCallRequest, sha256 = SHA) => h.callFromApp({ sha256, request, signal: NEVER });
+const ask = async (h: Host, request: AppCallRequest, server: string | null = 's', sha256 = SHA) =>
+  h.callFromApp({ sha256, ...(server === null ? {} : { server }), request, signal: NEVER });
 const why = (answer: { ok: boolean } & Record<string, unknown>): string => String(answer.message ?? '');
 
 describe('Host tool table', () => {
@@ -150,6 +151,18 @@ describe('Host callFromApp', () => {
     should(o.calls.length).equal(0);
   });
 
+  it('requires the call to name the server the app was served by, and refuses any other or none', async () => {
+    const s = fake([tool('refresh')]);
+    const o = fake([tool('refresh')]);
+    const h = await host({ s, o }, ['s']);
+    should((await ask(h, call('refresh'), 's')).ok).be.true();
+    should(why(await ask(h, call('refresh'), 'o'))).containEql('another MCP server');
+    should(why(await ask(h, call('refresh'), ''))).containEql('another MCP server');
+    should(why(await ask(h, call('refresh'), null))).containEql('does not say which MCP server');
+    should(s.calls.length).equal(1);
+    should(o.calls.length).equal(0);
+  });
+
   it('does not call a server that has stopped or is not connected', async () => {
     const s = fake([tool('refresh', { ui: { visibility: ['app'] } })]);
     const h = await host({ s });
@@ -157,7 +170,7 @@ describe('Host callFromApp', () => {
     should(why(await ask(h, call('refresh')))).containEql('not running');
     should(s.calls).eql([]);
     const gone = await host({ s: fake([tool('refresh')]) }, ['elsewhere']);
-    should(why(await ask(gone, call('refresh')))).containEql('not connected');
+    should(why(await ask(gone, call('refresh'), 'elsewhere'))).containEql('not connected');
   });
 
   it('names a server failure in one masked sentence', async () => {
