@@ -114,6 +114,11 @@ export interface WalkObserver {
   rtt?(method: ConnectionMethod, ms: number): void;
   /** The last round trip known to this machine, in ms: what a session's keepalive assumes before it has measured one. */
   knownRtt?(): number | undefined;
+  /**
+   * How long the daemon took to accept this session, from its leg's dial, in ms: several round trips of THIS link, so
+   * never less than one. Not a round trip itself, and never reported as one (`rtt`).
+   */
+  handshake?(method: ConnectionMethod, ms: number): void;
 }
 
 export interface CarrierSocketDependencies {
@@ -560,6 +565,13 @@ class WalkingSocket implements ScopedSocket {
     // The walk of an ended pairing publishes nothing, nor does a session being closed under it. A walk whose entry a
     // republish replaced is only stale (it dials nothing more): the session it carried is still counted.
     if (this.walk.scope.pairingEnded() !== undefined) return;
+    if (this.#dialledAt !== undefined) {
+      try {
+        this.walk.observer.handshake?.(this.#method, this.#acceptedAt - this.#dialledAt);
+      } catch {
+        // Whatever the reader does with it, the accepted carrier is unaffected.
+      }
+    }
     this.#onEnded = this.walk.observer.committed(this.#method);
   }
 

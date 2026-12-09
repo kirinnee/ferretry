@@ -925,6 +925,13 @@ export class CarrierRouter {
         this.deps.machineRtt?.record(daemonId, ms);
       },
       knownRtt: () => this.deps.machineRtt?.last(daemonId),
+      // A handshake slower than the remembered round trip says that number came from another link (a clean LAN, then a
+      // 2 s mobile one): the next session's direct deadline and keepalive start from it instead of the 4 s floor. A
+      // quicker one says nothing a pong will not say better, so only a pong lowers it.
+      handshake: (_method: ConnectionMethod, ms: number) => {
+        const known = this.deps.machineRtt?.last(daemonId);
+        if (known === undefined || ms > known) this.deps.machineRtt?.record(daemonId, ms);
+      },
     };
   }
 
