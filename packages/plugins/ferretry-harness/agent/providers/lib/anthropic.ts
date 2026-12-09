@@ -5,6 +5,7 @@ import {
   isAnthropicHost,
   isClaudeName,
   lacksAdaptiveThinking,
+  oldClaudeMaxTokens,
   sanitizeSurrogates,
   scrubClaudeId,
   type Target,
@@ -17,7 +18,6 @@ type ApiMessage = { role: 'user' | 'assistant'; content: Block[] };
 
 const CACHE: Json = { type: 'ephemeral' };
 const NEW_CLAUDE_MAX_TOKENS = 128_000;
-const OLD_CLAUDE_MAX_TOKENS = 64_000;
 const OTHER_MAX_TOKENS = 32_000;
 
 const KEPT_BLOCK = (b: Block): boolean => {
@@ -145,7 +145,7 @@ export function buildAnthropic(req: ModelRequest, o: AnthropicOptions): Anthropi
   const body: Record<string, unknown> = {
     model: o.model,
     max_tokens:
-      req.maxOutputTokens ?? (claude ? (old ? OLD_CLAUDE_MAX_TOKENS : NEW_CLAUDE_MAX_TOKENS) : OTHER_MAX_TOKENS),
+      req.maxOutputTokens ?? (claude ? (old ? oldClaudeMaxTokens(o.model) : NEW_CLAUDE_MAX_TOKENS) : OTHER_MAX_TOKENS),
     messages,
     stream: true,
   };
@@ -235,7 +235,8 @@ export function createAnthropicDecoder(): Decoder {
   let done = false;
 
   const readUsage = (u: Json): void => {
-    if ('input_tokens' in u) usage.input = num(u.input_tokens);
+    // A later `message_delta` may repeat input_tokens as 0; the count never goes down.
+    if ('input_tokens' in u) usage.input = Math.max(usage.input, num(u.input_tokens));
     if ('cache_read_input_tokens' in u) usage.cacheRead = num(u.cache_read_input_tokens);
     if ('cache_creation_input_tokens' in u) usage.cacheWrite = num(u.cache_creation_input_tokens);
     if ('output_tokens' in u) usage.output = num(u.output_tokens);

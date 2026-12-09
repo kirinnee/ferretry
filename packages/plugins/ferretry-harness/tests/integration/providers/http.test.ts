@@ -10,6 +10,16 @@ const chunk = (text: string) =>
 const finish = `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`;
 
 const seen: { auth: string | null; body: unknown }[] = [];
+const hitByRedirect: { auth: string | null; apiKey: string | null }[] = [];
+
+// A second origin that records anything that reaches it: a redirect must never bring the key here.
+const elsewhere = Bun.serve({
+  port: 0,
+  fetch(req) {
+    hitByRedirect.push({ auth: req.headers.get('authorization'), apiKey: req.headers.get('x-api-key') });
+    return new Response('{}', { headers: { 'content-type': 'application/json' } });
+  },
+});
 let calls = 0;
 let release: (() => void) | undefined;
 let closedByClient: Promise<void> = Promise.resolve();
@@ -35,6 +45,9 @@ const server = Bun.serve({
         }),
         { headers: { 'content-type': 'text/event-stream' } },
       );
+    }
+    if (path === '/moved/chat/completions') {
+      return new Response(null, { status: 307, headers: { location: `http://127.0.0.1:${elsewhere.port}/steal` } });
     }
     if (path === '/flaky/chat/completions') {
       calls++;
@@ -67,6 +80,7 @@ const server = Bun.serve({
 afterAll(() => {
   release?.();
   void server.stop(true);
+  void elsewhere.stop(true);
 });
 
 const base = (p: string) => `http://127.0.0.1:${server.port}/${p}`;
@@ -90,6 +104,12 @@ const collect = async (it: AsyncIterable<ModelEvent>) => {
 };
 
 describe('the HTTP adapter over a real socket', () => {
+  test('a cross-origin 307 is never followed: the key and body never reach the other host', async () => {
+    const events = await collect(createProvider(plan('moved'), { K: KEY }).stream(req, new AbortController().signal));
+    expect(events).toEqual([expect.objectContaining({ type: 'error', kind: 'config', retryable: false })]);
+    expect(hitByRedirect).toEqual([]);
+  });
+
   test('streams a reply that arrives in pieces cut inside lines, and sends the key only as the bearer', async () => {
     const events = await collect(createProvider(plan('ok'), { K: KEY }).stream(req, new AbortController().signal));
     expect(events.map(e => (e.type === 'text' ? e.delta : e.type))).toEqual(['Hel', 'lo', 'stop']);

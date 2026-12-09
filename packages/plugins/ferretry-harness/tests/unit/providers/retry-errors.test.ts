@@ -54,6 +54,8 @@ describe('errors', () => {
     expect(kindForStatus(502, '')).toBe('server');
     expect(kindForStatus(413, '')).toBe('context-length');
     expect(kindForStatus(400, 'prompt is too long: 250000 tokens')).toBe('context-length');
+    expect(kindForStatus(400, 'input length and max_tokens exceed context limit: 1+2 > 3')).toBe('context-length');
+    expect(kindForStatus(400, 'prompt exceeded the context limit')).toBe('context-length');
     expect(kindForStatus(400, 'something else')).toBe('bad-request');
     expect(kindForStatus(409, '')).toBe('server');
     expect(kindForStatus(418, '')).toBe('bad-request');

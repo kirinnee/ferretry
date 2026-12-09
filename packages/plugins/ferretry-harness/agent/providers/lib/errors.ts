@@ -19,7 +19,7 @@ export const toProviderError = (f: Failure): ProviderError =>
   });
 
 const CONTEXT_PATTERN =
-  /context[_ ](?:length|window)|maximum context|too many tokens|prompt is too long|input is too long|exceeds? the (?:model'?s )?(?:context|maximum)|request too large|string_above_max_length|context_length_exceeded/i;
+  /context[_ ](?:length|window)|maximum context|too many tokens|prompt is too long|input is too long|exceeds? the (?:model'?s )?(?:context|maximum)|exceed(?:s|ed)? (?:the )?context limit|request too large|string_above_max_length|context_length_exceeded/i;
 
 const SENTENCES: Readonly<Record<ErrorKind, string>> = {
   auth: 'The provider rejected the sign-in or key for this login; check that it is valid and has access to the model.',

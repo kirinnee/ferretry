@@ -82,6 +82,15 @@ const NO_ADAPTIVE_THINKING = [
 export const lacksAdaptiveThinking = (model: string): boolean =>
   NO_ADAPTIVE_THINKING.some(p => claudeName(model).toLowerCase().startsWith(p));
 
+/** A safe `max_tokens` for a Claude model that lacks adaptive thinking; the smallest one when the model is not recognised. */
+export function oldClaudeMaxTokens(model: string): number {
+  const m = claudeName(model).toLowerCase();
+  if (/^claude-3-[57]-/.test(m)) return 8192;
+  if (m.startsWith('claude-3')) return 4096;
+  if (m.startsWith('claude-opus-4-0') || m.startsWith('claude-opus-4-1')) return 32_000;
+  return 64_000;
+}
+
 /**
  * `[send earlier reasoning back, fill an empty `reasoning_content` on tool-call turns]`. DeepSeek, Moonshot/Kimi, Z.ai/GLM,
  * MiniMax and Qwen expect earlier reasoning back during tool-call turns (DeepSeek and Kimi answer 400 when the field is

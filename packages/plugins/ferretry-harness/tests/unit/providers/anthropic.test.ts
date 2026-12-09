@@ -473,3 +473,33 @@ describe('the Anthropic Messages request', () => {
     expect(bare.body).not.toHaveProperty('system');
   });
 });
+
+describe('usage and max_tokens', () => {
+  test('a message_delta that repeats input_tokens as 0 does not zero the input count', () => {
+    const events = decode(
+      sse([
+        start({ usage: { input_tokens: 40, output_tokens: 1 } }),
+        [
+          'message_delta',
+          { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { input_tokens: 0, output_tokens: 3 } },
+        ],
+        ['message_stop', { type: 'message_stop' }],
+      ]),
+    );
+    expect(events.find(e => e.type === 'usage')).toMatchObject({ usage: { input: 40, output: 3 } });
+  });
+
+  test('older Claude gets a max_tokens its model accepts; an unknown old model gets the smallest', () => {
+    const max = (model: string) => buildAnthropic(request({ model }), opts({ model })).body.max_tokens;
+    expect(max('claude-3-haiku-20240307')).toBe(4096);
+    expect(max('claude-3-opus-20240229')).toBe(4096);
+    expect(max('claude-3-sonnet-20240229')).toBe(4096);
+    expect(max('claude-3-future')).toBe(4096);
+    expect(max('claude-3-5-sonnet-20241022')).toBe(8192);
+    expect(max('claude-3-7-sonnet-20250219')).toBe(8192);
+    expect(max('claude-opus-4-0')).toBe(32_000);
+    expect(max('gw-claude-opus-4-1-20250805')).toBe(32_000);
+    expect(max('claude-opus-4-5')).toBe(64_000);
+    expect(max('claude-haiku-4-5')).toBe(64_000);
+  });
+});

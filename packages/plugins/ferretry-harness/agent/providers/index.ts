@@ -40,8 +40,8 @@ export function createProvider(
       if (apiKey === undefined || apiKey === '') throw config(`set ${plan.keyVar}`);
       const model = req.model !== '' ? req.model : (plan.defaultModel ?? '');
       if (model === '') throw config('no model is chosen');
-      const baseUrl =
-        plan.baseUrl ?? (plan.baseUrlVar === undefined ? undefined : env[plan.baseUrlVar]) ?? DEFAULT_BASE[plan.wire];
+      // The default host applies only when the plan names no base URL at all: a declared variable that is empty never falls back to it.
+      const baseUrl = plan.baseUrl ?? (plan.baseUrlVar === undefined ? DEFAULT_BASE[plan.wire] : env[plan.baseUrlVar]);
       if (baseUrl === undefined || baseUrl === '') {
         throw config(plan.baseUrlVar === undefined ? 'this login has no base URL' : `set ${plan.baseUrlVar}`);
       }

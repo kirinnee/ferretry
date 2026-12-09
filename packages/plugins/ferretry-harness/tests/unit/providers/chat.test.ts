@@ -481,3 +481,21 @@ describe('what each service wants for reasoning (Freehand _chat_effort)', () => 
     expect(targetOf('not a url', 'A/B@acct')).toEqual({ host: '', raw: 'a/b@acct', slug: 'b' });
   });
 });
+
+describe('tool-call deltas without an index', () => {
+  test('a delta without index continues the last open call; a new id opens a new one', () => {
+    const events = decode(
+      sse([
+        chunk({ tool_calls: [{ id: 'call_a', function: { name: 'bash', arguments: '{"command":' } }] }),
+        chunk({ tool_calls: [{ function: { arguments: '"ls"}' } }] }),
+        chunk({ tool_calls: [{ id: 'call_b', function: { name: 'read', arguments: '{"path":"a"}' } }] }, 'tool_calls'),
+        [undefined, '[DONE]'],
+      ]),
+    );
+    const calls = events.filter(e => e.type === 'tool-call');
+    expect(calls).toEqual([
+      expect.objectContaining({ id: 'call_a', name: 'bash', input: { command: 'ls' } }),
+      expect.objectContaining({ id: 'call_b', name: 'read', input: { path: 'a' } }),
+    ]);
+  });
+});

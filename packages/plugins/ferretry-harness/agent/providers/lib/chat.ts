@@ -201,6 +201,7 @@ export function createChatDecoder(): Decoder {
   let done = false;
   const details: Msg[] = [];
   const slots = new Map<number, Slot>();
+  let lastIndex: number | undefined;
 
   const complete = (): Decoded[] => {
     done = true;
@@ -290,7 +291,12 @@ export function createChatDecoder(): Decoder {
         }
         for (const tc of arr(delta.tool_calls)) {
           const t = rec(tc);
-          const index = typeof t.index === 'number' ? t.index : slots.size;
+          // No index: the delta continues the last open call (so its arguments are not split) unless it opens a new one with its own id.
+          const last = lastIndex === undefined ? undefined : slots.get(lastIndex);
+          const continues = last !== undefined && (str(t.id) === undefined || str(t.id) === last.id);
+          const index =
+            typeof t.index === 'number' ? t.index : continues && lastIndex !== undefined ? lastIndex : slots.size;
+          lastIndex = index;
           const slot = slots.get(index) ?? { id: undefined, name: '', args: '', native: {} };
           slot.id = str(t.id) ?? slot.id;
           const fn = rec(t.function);

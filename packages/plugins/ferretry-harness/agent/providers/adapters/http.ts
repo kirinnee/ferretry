@@ -103,10 +103,22 @@ export async function* runCall(first: WireCall, deps: HttpDeps, signal: AbortSig
           headers: { ...call.headers },
           body: JSON.stringify(call.body),
           signal: linked,
+          // Never follow a redirect: it would carry the key and body to whatever host the base URL points at.
+          redirect: 'manual',
         }),
         deps.idleTimeoutMs,
         stall,
       );
+      if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+        await res.body?.cancel().catch(() => undefined);
+        throw toProviderError(
+          errorEvent(
+            'config',
+            undefined,
+            `${new URL(call.url).host} answered with a redirect, which is never followed`,
+          ),
+        );
+      }
       if (!res.ok) {
         const text = (await res.text().catch(() => '')).slice(0, MAX_ERROR_BODY);
         const next = res.status === 400 && !triedFallback ? call.fallback?.(res.status, text) : undefined;

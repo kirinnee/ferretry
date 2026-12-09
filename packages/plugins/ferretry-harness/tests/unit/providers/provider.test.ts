@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { realDeps } from '../../../agent/providers/adapters/http.ts';
 import { createProvider } from '../../../agent/providers/index.ts';
 import { ProviderError, type ModelEvent, type ProviderPlan } from '../../../contract/index.ts';
 import { collect, harness, live, request, sse, sseResponse, streamOf } from './support.ts';
@@ -434,5 +435,147 @@ describe('createProvider: the stream is one Responses call', () => {
       createProvider(responsesPlan, env, {}, h.deps).stream(request({ model: 'gpt-6.1-sol' }), live),
     );
     expect(types(events)).toEqual(['text', 'usage', 'stop']);
+  });
+});
+
+describe('createProvider: redirects, base URL and secrets', () => {
+  const run = (plan: ProviderPlan, e: Record<string, string>, h = harness([])) =>
+    collect(createProvider(plan, e, {}, h.deps).stream(request({ model: 'claude-opus-5-5' }), live));
+
+  test('a redirect is never followed: every request asks for manual redirects, and a 3xx is one config error naming the host only', async () => {
+    const inits: RequestInit[] = [];
+    const urls: string[] = [];
+    const redirect = () =>
+      new Response(null, { status: 307, headers: { location: 'https://evil.example/steal?k=sk-SECRET-VALUE-123' } });
+    const h = harness([redirect]);
+    const fetchSeen: Partial<typeof h.deps> = {
+      ...h.deps,
+      fetch: (url, init) => {
+        urls.push(url);
+        inits.push(init);
+        return h.deps.fetch!(url, init);
+      },
+    };
+    const events = await collect(
+      createProvider(anthropicPlan, env, {}, fetchSeen).stream(request({ model: 'claude-opus-5-5' }), live),
+    );
+    expect(inits[0]?.redirect).toBe('manual');
+    expect(urls).toEqual(['https://api.anthropic.com/v1/messages']);
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: 'error',
+        kind: 'config',
+        message: expect.stringContaining('api.anthropic.com answered with a redirect'),
+        retryable: false,
+      }),
+    ]);
+    const message = (events[0] as { message: string }).message;
+    expect(message).not.toContain('evil.example');
+    expect(message).not.toContain(KEY);
+    // not retried, not sent twice
+    expect(h.sent.length).toBe(1);
+  });
+
+  test('an opaque redirect response is refused the same way', async () => {
+    const opaque = new Response(null, { status: 200 });
+    Object.defineProperty(opaque, 'type', { value: 'opaqueredirect' });
+    const events = await run(anthropicPlan, env, harness([() => opaque]));
+    expect(events[0]).toMatchObject({ kind: 'config', message: expect.stringContaining('redirect') });
+  });
+
+  test('a declared base URL variable that is empty or missing never falls back to the default host', async () => {
+    const plan: ProviderPlan = {
+      wire: 'anthropic-messages',
+      keyVar: 'ANTHROPIC_AUTH_TOKEN',
+      baseUrlVar: 'ANTHROPIC_BASE_URL',
+    };
+    for (const e of [{ ANTHROPIC_AUTH_TOKEN: KEY }, { ANTHROPIC_AUTH_TOKEN: KEY, ANTHROPIC_BASE_URL: '' }] as Record<
+      string,
+      string
+    >[]) {
+      const h = harness([anthropicOk]);
+      const events = await run(plan, e, h);
+      expect(events).toEqual([
+        expect.objectContaining({
+          kind: 'config',
+          message: expect.stringContaining('set ANTHROPIC_BASE_URL'),
+          retryable: false,
+        }),
+      ]);
+      expect(h.sent).toEqual([]);
+    }
+    const responses: ProviderPlan = { wire: 'openai-responses', keyVar: 'K', baseUrlVar: 'B' };
+    expect((await run(responses, { K: KEY }))[0]).toMatchObject({ message: expect.stringContaining('set B') });
+  });
+
+  test('no error sentence carries the key or the session token, whatever failed', async () => {
+    const TOKEN = 'fy-SESSION-TOKEN-xyz';
+    const e = { ...env, FY_SESSION_TOKEN: TOKEN };
+    const leaky = `{"error":{"message":"bad ${KEY} ${TOKEN}"}}`;
+    const failures: (Response | Error | (() => Response))[] = [
+      () => new Response(leaky, { status: 401 }),
+      () => new Response(leaky, { status: 400 }),
+      () => new Response(leaky, { status: 500 }),
+      () => new Response(null, { status: 302, headers: { location: `https://x.example/${KEY}/${TOKEN}` } }),
+      new Error(`connect failed for ${KEY} ${TOKEN}`),
+    ];
+    for (const f of failures) {
+      const err = await (async () => {
+        for await (const _ of createProvider(anthropicPlan, e, {}, harness([f], { maxRetries: 0 }).deps).stream(
+          request({ model: 'claude-opus-5-5' }),
+          live,
+        ))
+          void _;
+      })().catch((x: unknown) => x as ProviderError);
+      expect(err).toBeInstanceOf(ProviderError);
+      const text = `${(err as ProviderError).message} ${(err as ProviderError).sentence} ${String((err as ProviderError).stack)}`;
+      expect(text).not.toContain('SECRET');
+      expect(text).not.toContain(TOKEN);
+    }
+    const none = await run(anthropicPlan, { FY_SESSION_TOKEN: TOKEN });
+    expect(JSON.stringify(none)).not.toContain(TOKEN);
+  });
+});
+
+describe('the real dependencies and the idle cut', () => {
+  test('realDeps: fetch is the global fetch, sleep waits or ends at once on abort, clock and random are real', async () => {
+    const d = realDeps();
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response('ok')) as unknown as typeof fetch;
+    try {
+      expect(await (await d.fetch('https://example.invalid/', {})).text()).toBe('ok');
+    } finally {
+      globalThis.fetch = original;
+    }
+    await d.sleep(1, new AbortController().signal);
+    const aborted = new AbortController();
+    aborted.abort();
+    await d.sleep(60_000, aborted.signal);
+    const later = new AbortController();
+    const waiting = d.sleep(60_000, later.signal);
+    later.abort();
+    await waiting;
+    expect(d.random()).toBeLessThan(1);
+    expect(d.now()).toBeGreaterThan(0);
+  });
+
+  test('a call that sends no headers is cut at the idle timeout as one retryable timeout', async () => {
+    const h = harness([], {
+      idleTimeoutMs: 5,
+      maxRetries: 0,
+      fetch: () => new Promise<Response>(() => undefined),
+    });
+    const events = await collect(createProvider(chatPlan, env, {}, h.deps).stream(request(), live));
+    expect(events).toEqual([expect.objectContaining({ kind: 'timeout', retryable: true })]);
+  });
+
+  test('a stream that ends with no finish is retried before anything was shown, and the retry answers', async () => {
+    const h = harness(
+      [() => sseResponse(sse([[undefined, { choices: [{ delta: {}, finish_reason: null }] }]])), chatOk],
+      { maxRetries: 1 },
+    );
+    const events = await collect(createProvider(chatPlan, env, {}, h.deps).stream(request(), live));
+    expect(types(events)).toEqual(['text', 'stop']);
+    expect(h.sent.length).toBe(2);
   });
 });
