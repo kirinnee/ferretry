@@ -303,7 +303,7 @@ describe('OpenCode private launches', () => {
     expect(
       OPENCODE_CONFIG.loosens({ permissionMode: 'skip' }, { permissionMode: 'skip', binary: '/other' }),
     ).toHaveLength(1);
-    expect(OPENCODE_SESSIONS.path).toBe('sessions/*.json');
+    expect(OPENCODE_SESSIONS.path).toBe('bindings/*.json');
     const f = await fixture();
     f.host.setConfig('harness-opencode.yaml', { binary: '/fake/opencode', permissionMode: 'auto' });
     let argv: readonly string[] = [];

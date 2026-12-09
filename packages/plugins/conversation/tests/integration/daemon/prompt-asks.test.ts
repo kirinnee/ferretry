@@ -716,4 +716,25 @@ describe('the ferrets that still owe a card', () => {
     await prompts.sweep([{ id: 'f1', state: 'stopped' }, ...idle('f2')]);
     expect(await prompts.owed()).toEqual(['f2']);
   });
+
+  test('are none while the records cannot be read, said once, and named again when they can', async () => {
+    const store = records();
+    store.files.set('f1', { waiting: true } as PromptWaitRecord);
+    let broken = true;
+    const { prompts, said } = harness(
+      {},
+      {
+        ...store,
+        list: async () => {
+          if (broken) throw new Error('state folder unreadable');
+          return await store.list();
+        },
+      },
+    );
+
+    expect(await prompts.owed()).toEqual([]);
+    expect(said.join('\n')).toContain('state folder unreadable');
+    broken = false;
+    expect(await prompts.owed()).toEqual(['f1']);
+  });
 });

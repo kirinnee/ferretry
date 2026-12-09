@@ -109,3 +109,44 @@ describe('a transcript format a harness declares', () => {
     expect(body).not.toContain('hello from the third harness');
   });
 });
+
+describe('a declared parser that fails on a record', () => {
+  test('answers a forward read as a cursor that no longer holds (409), never as a server error, and a later read works again', async () => {
+    let failing = false;
+    const base = thirdParser();
+    const parser: TranscriptParser = {
+      ...base,
+      parse: (input, observer) => {
+        if (failing) throw new Error('the declared parser cannot read this record');
+        return base.parse(input, observer);
+      },
+      parseRecord: (value, context) => {
+        if (failing) throw new Error('the declared parser cannot read this record');
+        return base.parseRecord(value, context);
+      },
+    };
+    const { routes } = reader(THIRD_FORMAT, [parser]);
+    const page = async (query: Record<string, string>) =>
+      await routes['GET /v1/ferrets/:ferretId/log-page']({
+        request: {
+          query: new Map(Object.entries(query).map(([key, value]) => [key, [value]])),
+          headers: { get: () => undefined },
+          text: async () => '',
+        } as unknown as ApiRequest,
+        params: new Map([['ferretId', 'third']]),
+      } as never);
+    const first = JSON.parse((await page({})).body as string) as { file: string; end: number };
+
+    failing = true;
+    const refused = await page({ from: '0', file: first.file }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    failing = false;
+    const again = await page({ from: '0', file: first.file });
+
+    expect(refused).toMatchObject({ status: 409, code: 'log_cursor_stale' });
+    expect(JSON.parse(again.body as string)).toMatchObject({ end: first.end });
+    expect(again.body).toContain('hello from the third harness');
+  });
+});

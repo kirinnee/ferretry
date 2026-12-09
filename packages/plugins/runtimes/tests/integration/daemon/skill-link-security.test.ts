@@ -1,6 +1,6 @@
 /** Security regressions over real kernel roots; every home and credential-shaped fixture is synthetic. */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { chmod, mkdir, rename, symlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, rename, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
 import { REAL_KITS as KITS } from '../../support/real-kits.ts';
@@ -303,6 +303,72 @@ describe('linked skill security policy at scan and apply', () => {
     await expect(disk.copyInto(real, destination, 0o755)).rejects.toThrow(/private folder/u);
     expect(await files.lstat(destination)).toBeUndefined();
   });
+
+  it('refuses a followed skill when the host cannot create a new folder exclusively, rather than copying into one it did not make', async () => {
+    const world = await fleetWorld();
+    const real = join(world.person, 'checkout/skills/review');
+    await put(join(real, 'SKILL.md'));
+    await link(world, real);
+    const { claude, links } = setup(world);
+    expect((await claude())?.skills).toHaveLength(1);
+    const { createDirectory: _unsupported, ...withoutCreate } = world.roots.root('fleet');
+    const disk = new FleetDisk({
+      fleet: withoutCreate,
+      directory: world.fleet,
+      sources: sourceMounts(
+        world.roots,
+        world.fleet,
+        [join(world.person, '.claude'), join(world.person, '.codex')],
+        links.mounts(),
+      ),
+    });
+    const destination = join(world.fleet, 'assets/skills/test');
+    await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+
+    await expect(disk.copyInto(real, destination, 0o755)).rejects.toThrow(/cannot create a new skill folder safely/u);
+    expect(await lstat(destination).catch(() => undefined)).toBeUndefined();
+  });
+
+  const notRoot = process.getuid?.() !== 0;
+
+  it.skipIf(!notRoot)('says a link it cannot resolve could not be resolved, rather than guessing why', async () => {
+    const world = await fleetWorld();
+    const locked = join(world.person, 'checkout/locked');
+    const real = join(locked, 'review');
+    await put(join(real, 'SKILL.md'));
+    await link(world, real);
+    await chmod(locked, 0o000);
+    try {
+      const { claude } = setup(world);
+      const scan = await claude();
+      expect(scan?.skills).toEqual([]);
+      expect(scan?.problems.join('\n')).toContain('it could not be resolved');
+    } finally {
+      await chmod(locked, 0o755);
+    }
+  });
+
+  it.skipIf(!notRoot)(
+    'refuses a followed skill when a private folder cannot be checked, rather than assuming it is clear',
+    async () => {
+      const world = await fleetWorld();
+      const real = join(world.person, 'checkout/skills/review');
+      await put(join(real, 'SKILL.md'));
+      await link(world, real);
+      const locked = join(world.person, 'elsewhere/locked');
+      await put(join(locked, 'inner/keep'));
+      await symlink(join(locked, 'inner'), join(world.person, '.ssh'));
+      await chmod(locked, 0o000);
+      try {
+        const { claude } = setup(world);
+        const scan = await claude();
+        expect(scan?.skills).toEqual([]);
+        expect(scan?.problems.join('\n')).toContain('a private folder or harness home could not be checked');
+      } finally {
+        await chmod(locked, 0o755);
+      }
+    },
+  );
 
   it('a linked collection is browse-only and its children still require regular markers', async () => {
     const world = await fleetWorld();
