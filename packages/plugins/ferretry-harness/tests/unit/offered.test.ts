@@ -26,17 +26,17 @@ const build = (mode: AgentMode, offered?: boolean, placed = true) =>
   });
 
 describe('the offered gate', () => {
-  test('the shipped constant is false: the harness is built in but not yet offered', () => {
-    expect(FERRETRY_HARNESS_OFFERED).toBe(false);
+  test('the shipped constant is true: the harness is built in and offered', () => {
+    expect(FERRETRY_HARNESS_OFFERED).toBe(true);
   });
 
   for (const mode of ['free', 'strict'] as const) {
     describe(`${HARNESS_KEYS[mode]}`, () => {
-      test('by default it follows the constant: discover and detect say it is coming', async () => {
+      test('by default it follows the constant: discover and detect find the built-in harness', async () => {
         const harness = build(mode);
-        const answer = { found: false as const, reason: FERRETRY_HARNESS_NOT_OFFERED };
+        const answer = { found: true as const, binary: FY, version: VERSION, source: 'builtin' as const };
         expect(await harness.discover()).toEqual(answer);
-        expect(await harness.runtime?.detect()).toEqual(answer);
+        expect(await harness.runtime?.detect()).toMatchObject({ found: true });
       });
 
       test('offered: false answers the sentence and never looks the client up', async () => {

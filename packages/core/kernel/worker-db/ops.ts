@@ -23,11 +23,27 @@ import {
 const tablesIn = (db: SqliteHandle): number =>
   db.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'")[0]?.n ?? 0;
 
+const SEPARATOR = '\n;\n';
+
 /** A hash of the whole schema (standard + plugin): a file built from another one is not this store's file. */
 export const schemaHash = (plugin: readonly string[]): string =>
   createHash('sha256')
-    .update([...STANDARD_SCHEMA, ...plugin].join('\n;\n'), 'utf8')
+    .update([...STANDARD_SCHEMA, ...plugin].join(SEPARATOR), 'utf8')
     .digest('hex');
+
+/**
+ * `schemaHash` of every prefix of the plugin list, shortest first (`[0]` is the standard tables alone), computed in one
+ * pass: each prefix hash is the running hash plus one more statement, so the strings are never rebuilt.
+ */
+function prefixHashes(plugin: readonly string[]): readonly string[] {
+  const running = createHash('sha256').update(STANDARD_SCHEMA.join(SEPARATOR), 'utf8');
+  const hashes = [running.copy().digest('hex')];
+  for (const statement of plugin) {
+    running.update(SEPARATOR + statement, 'utf8');
+    hashes.push(running.copy().digest('hex'));
+  }
+  return hashes;
+}
 
 function storedSchemaHash(db: SqliteHandle): string | undefined {
   try {
@@ -38,24 +54,51 @@ function storedSchemaHash(db: SqliteHandle): string | undefined {
   }
 }
 
+/** What a tail statement may be: CREATE TABLE / INDEX / VIEW / TRIGGER (never ALTER, DROP or a write), read off its head. */
+const CREATE_HEAD = /^create\s+(?:unique\s+)?(?:table|index|view|trigger)\b/iu;
+const LEADING_NOISE = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/u;
+const isCreate = (statement: string): boolean => CREATE_HEAD.test(statement.replace(LEADING_NOISE, ''));
+
 /**
- * The standard tables and the plugin's own are built only in a file that holds no table at all, with the schema's hash.
- * A file that holds tables must carry the same hash: any other is `damaged` (never wiped, never migrated).
+ * The plugin's schema is an APPEND-ONLY list: add a table or an index by appending its CREATE; never edit or reorder a
+ * statement. The standard tables and the plugin's own are built in a file that holds no table at all, with the hash of
+ * the full list (that list may hold anything). A file that holds tables must carry the hash of the plugin list or of a
+ * PREFIX of it: the longest matching prefix is what the file already has, and only the tail after it is run, in ONE
+ * transaction, ending with the new hash. A tail statement must be a CREATE TABLE / INDEX / VIEW / TRIGGER; anything else
+ * is refused by sentence before anything runs. A hash that matches no prefix (an edit, a reorder, a removal, a file this
+ * store did not build) is `damaged`, never wiped, never migrated.
+ *
+ * It runs in the database worker (`serveWorkerDb` calls it on open), so a tail `CREATE INDEX` over a large table is the
+ * worker's time and never holds the daemon's main thread.
  */
 export function installSchema(db: SqliteHandle, plugin: readonly string[], file = 'worker-db'): void {
-  const expected = schemaHash(plugin);
+  const hashes = prefixHashes(plugin);
+  const expected = hashes[plugin.length] as string;
   if (tablesIn(db) === 0)
     db.transaction(() => {
       if (tablesIn(db) > 0) return;
       for (const statement of [...STANDARD_SCHEMA, ...plugin]) db.run(statement);
       db.run("INSERT INTO meta (key, value) VALUES ('schema_hash', ?)", [expected]);
     });
-  if (storedSchemaHash(db) !== expected)
+  const stored = storedSchemaHash(db);
+  if (stored === expected) return;
+  const have = stored === undefined ? -1 : hashes.lastIndexOf(stored);
+  if (have < 0)
     throw new StoreDamagedError({
       file,
       reason: 'schema',
       sentence: `${file} was not built from this schema (its stored schema hash differs); it is left untouched`,
     });
+  const tail = plugin.slice(have);
+  const refused = tail.find(statement => !isCreate(statement));
+  if (refused !== undefined)
+    throw new Error(
+      `${file}: a schema statement added to an existing file must be CREATE TABLE, INDEX, VIEW or TRIGGER; refused, nothing was run: ${refused.trim()}`,
+    );
+  db.transaction(() => {
+    for (const statement of tail) db.run(statement);
+    db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [expected]);
+  });
 }
 
 const LIMITED = /\blimit\s+(\d+|\?)/iu;
