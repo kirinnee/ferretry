@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { KeyedMatcher } from '../../../../daemon/lib/secrets/keyed-matcher.ts';
 import { VaultRedaction } from '../../../../daemon/lib/secrets/read-scope.ts';
 import { SecretRedactor } from '../../../../daemon/lib/secrets/redaction.ts';
@@ -110,5 +110,30 @@ describe('the async text, data and cells give the synchronous masks, at every sl
     const sync = await new SecretRedactor(await matchers()).batch(s => s.data(tree));
     expect(await redactor.redactData(tree)).toEqual(sync);
     expect(JSON.stringify(sync).includes(KEY)).toBe(false);
+  }, 60_000);
+
+  it('a slow walk hands the loop a turn between steps and still gives the same masks (cellsAsync, dataAsync)', async () => {
+    // Every clock read is 9 ms later than the last, so the 8 ms slice has always passed: every pace point really yields.
+    const { text } = flooded(20_000, 313, 4);
+    const grid = {
+      columns: 200,
+      rows: Array.from({ length: 100 }, (_, row) => [...text.slice(row * 200, row * 200 + 200)]),
+    };
+    const tree = {
+      list: Array.from({ length: 40 }, (_, index) => `item ${index} ${KEY}`),
+      nested: { text: text.slice(0, 3000) },
+    };
+    const scope = await redaction();
+    const redactor = new SecretRedactor(await matchers());
+    const expected = await scope.read(s => s.cells(grid));
+    const expectedTree = await redactor.batch(s => s.data(tree));
+    let now = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => (now += 9));
+    try {
+      expect(await scope.read(async s => await s.cellsAsync?.(grid))).toEqual(expected);
+      expect(await redactor.redactData(tree)).toEqual(expectedTree);
+    } finally {
+      clock.mockRestore();
+    }
   }, 60_000);
 });

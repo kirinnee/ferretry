@@ -1,4 +1,5 @@
 import { ApiError, type HeldRoot, type KernelPorts } from '@ferretry/kernel/contract';
+import { minutes } from '@ferretry/std';
 import type { ProjectFolders } from '../lib/ports.ts';
 
 const refused = (message: string) => new ApiError(422, message, 'project_clone_failed');
@@ -68,6 +69,7 @@ export const kernelCloneInto =
       const done = await kernel.spawn.run('git', ['clone', '--', url, '.'], {
         cwd: destination.policyCwd,
         env: { GIT_ALLOW_PROTOCOL: 'https:ssh' },
+        timeout: minutes(30),
       });
       if (done.exitCode !== 0) throw refused('git clone failed. Check Accounts and secrets, then try again.');
     } catch (error) {

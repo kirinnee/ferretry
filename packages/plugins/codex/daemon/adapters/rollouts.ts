@@ -24,6 +24,12 @@ import { forkSource, forkWindow, holdForkSource } from './fork-source.ts';
 /** The largest rollout copy-on-link copies: a copy is held whole in memory (the owner's rollouts are tens of MB at most). */
 const MAX_IMPORT_BYTES = 256 * 1024 * 1024;
 
+/**
+ * The largest rollout a transcript or usage read takes whole (G: other machines; M on one box: p99 9.1 MB, max 540 MB).
+ * A cut rollout would keep its head and lose the newest turns, so a longer one is said to be too long, never cut.
+ */
+const MAX_ROLLOUT_BYTES = 16 * 1024 * 1024;
+
 /** Said when a copy is asked for while the owner's own Codex history is switched off (or its setting cannot be trusted). */
 const HOST_HISTORY_OFF = "Showing Codex's conversations from this computer is turned off.";
 const MAX_ROLLOUTS = 4_000;
@@ -64,6 +70,15 @@ interface Rollout {
 interface OwnedRollout extends Rollout {
   readonly text: string;
 }
+
+/** A rollout over {@link MAX_ROLLOUT_BYTES}: the transcript says so instead of showing nothing. */
+interface TooLargeRollout extends Rollout {
+  readonly tooLarge: true;
+}
+
+const isTooLarge = (rollout: OwnedRollout | TooLargeRollout): rollout is TooLargeRollout => 'tooLarge' in rollout;
+
+const ROLLOUT_TOO_LARGE = `This Codex session's log is over ${String(MAX_ROLLOUT_BYTES / (1024 * 1024))} MiB, so its transcript is not shown.`;
 
 /** `length` bytes from `offset`, or nothing when the file is gone or refused. */
 async function window(root: RootHandle, file: FencedPath, offset: number, length: number): Promise<string | undefined> {
@@ -521,10 +536,14 @@ export class CodexRollouts {
     }
   }
 
-  private async owned(ferret: FerretId): Promise<OwnedRollout | undefined> {
+  private async owned(ferret: FerretId): Promise<OwnedRollout | TooLargeRollout | undefined> {
     const found = await this.proved(ferret);
     if (found === undefined) return undefined;
-    const text = await found.root.readText(found.rollout.file).catch(() => undefined);
+    const text = await found.root.readText(found.rollout.file, MAX_ROLLOUT_BYTES).catch((error: unknown) => {
+      if ((error as { refusal?: string } | undefined)?.refusal === 'too_large') return null;
+      return undefined;
+    });
+    if (text === null) return { ...found.rollout, tooLarge: true };
     return text === undefined ? undefined : { ...found.rollout, text };
   }
 
@@ -637,6 +656,17 @@ export class CodexRollouts {
     read: async (ferret, after, limit) => {
       const rollout = await this.owned(ferret);
       if (rollout === undefined) return [];
+      if (isTooLarge(rollout))
+        return after === undefined
+          ? [
+              {
+                id: `${rollout.id}:too-large`,
+                at: rollout.modified,
+                role: 'system',
+                text: ROLLOUT_TOO_LARGE,
+              },
+            ]
+          : [];
       const entries = this.events(rollout).map(
         (event, index): TranscriptEntry => ({
           id: `${rollout.id}:${event.line}:${event.blockIndex ?? index}:${event.kind}`,
@@ -683,7 +713,7 @@ export class CodexRollouts {
   readonly usage: Harness['usage'] = {
     turns: async (ferret, since) => {
       const rollout = await this.owned(ferret);
-      if (rollout === undefined) return [];
+      if (rollout === undefined || isTooLarge(rollout)) return [];
       const turns: TurnUsage[] = [];
       let model: string | undefined;
       let turn = 0;

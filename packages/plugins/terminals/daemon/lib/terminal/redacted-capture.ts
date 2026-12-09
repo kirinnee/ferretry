@@ -134,8 +134,8 @@ async function redactRows(capture: TerminalCapture, scope: RedactionScope): Prom
     await pace();
   }
   const grid: CellGrid = { columns: capture.cols, rows: [flat] };
-  const run = ((await (scope.cellsAsync === undefined ? scope.cells(grid) : scope.cellsAsync(grid))).rows[0] ??
-    []) as readonly string[];
+  const answer = await (scope.cellsAsync === undefined ? scope.cells(grid) : scope.cellsAsync(grid));
+  const run: readonly string[] = answer.rows[0] ?? [];
   const lines: string[] = [];
   for (const [rowIndex, line] of capture.lines.entries()) {
     const row = cellsOf(line);

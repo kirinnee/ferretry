@@ -1,9 +1,9 @@
-import { describe, it } from 'bun:test';
+import { describe, it, spyOn } from 'bun:test';
 import should from 'should';
 import type { SecretName } from '@ferretry/core-vault/contract';
 import { FakeRedaction } from '@ferretry/core-vault/contract/testing';
 import type { Redaction } from '@ferretry/kernel/contract';
-import { redactCapture as redactWithScope } from '../../../../daemon/lib/terminal/redacted-capture.ts';
+import { maskedText, redactCapture as redactWithScope } from '../../../../daemon/lib/terminal/redacted-capture.ts';
 import type { TerminalCapture } from '../../../../daemon/lib/terminal/redraw.ts';
 
 const ESC = '\u001b';
@@ -262,5 +262,34 @@ describe('redactCapture leaves no unmasked row in a RegExp static', () => {
       '\u0000',
     );
     should(held.includes(mark)).be.false();
+  });
+});
+
+describe('redactCapture pacing and maskedText', () => {
+  it('a slow read hands the loop a turn between rows and masks the same', async () => {
+    const rows = Array.from({ length: 60 }, (_, at) => (at % 2 === 0 ? 'pw: hunt' : 'er2 done'));
+    const redaction = redactorOf('hunter2');
+    const fast = await redaction.read(async scope => await redactWithScope(captureOf(rows), scope));
+    let now = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => (now += 9));
+    try {
+      const slow = await redaction.read(async scope => await redactWithScope(captureOf(rows), scope));
+      should(slow.lines).eql(fast.lines);
+      should(slow.lines[0]).equal('pw: ****');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('maskedText asks textAsync when the scope has it, and text when it has not', async () => {
+    const plain = {
+      text: (s: string) => s.replaceAll('hunter2', '[x]'),
+      cells: (g: never) => g,
+      lines: (l: never) => l,
+    };
+    should(await maskedText(plain as never, 'a hunter2')).equal('a [x]');
+    should(await maskedText({ ...plain, textAsync: async (s: string) => `async:${s}` } as never, 'a hunter2')).equal(
+      'async:a hunter2',
+    );
   });
 });
