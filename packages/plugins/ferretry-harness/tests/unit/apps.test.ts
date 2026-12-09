@@ -28,13 +28,20 @@ const harnessOwner = implementDaemon(
   { build: () => ({}) },
 );
 
-const appRecord = (hash: string, server = 'charts', seq = 1): AcpRecord => ({
+const appRecord = (hash: string, server = 'charts', seq = 1, serverDigest?: string): AcpRecord => ({
   v: 1,
   at: '2026-12-02T09:00:01.000Z',
   kind: 'app',
   id: 't1',
   seq,
-  app: { server, tool: 'plot', resourceUri: 'ui://charts/plot', sha256: hash, bytes: HTML.length },
+  app: {
+    server,
+    tool: 'plot',
+    resourceUri: 'ui://charts/plot',
+    sha256: hash,
+    bytes: HTML.length,
+    ...(serverDigest === undefined ? {} : { serverDigest }),
+  },
 });
 
 interface Sent {
@@ -132,6 +139,17 @@ describe('GET an app', () => {
     expect(answer.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
     expect(answer.headers.get('cache-control')).toBe('no-store');
     await host.stop();
+  });
+
+  test('carries the server digest of this ferret’s own record of the app, and none when the record has none', async () => {
+    const digest = 'f'.repeat(64);
+    const withDigest = await fixture({ records: { f1: [appRecord(HASH, 'charts', 1, digest)] } });
+    const answer = await withDigest.host.request('GET', get(HASH), { as: owner() });
+    expect(answer.json()).toEqual({ html: HTML, serverDigest: digest });
+    await withDigest.host.stop();
+    const without = await fixture();
+    expect((await without.host.request('GET', get(HASH), { as: owner() })).json()).toEqual({ html: HTML });
+    await without.host.stop();
   });
 
   test('a file whose bytes do not hash to its name is refused, and its bytes are not in the answer', async () => {
