@@ -87,6 +87,9 @@ export default implementDaemon(manifest, {
     });
     const { service } = world;
 
+    // Retention (CORE-20) takes the task kind from here; the host withdraws it on stop, and the cancel does the same.
+    kernel.lifecycle.onStop(kernel.retention.offer(world.archivable));
+
     const acting = {
       board: (query: Parameters<typeof service.board>[0]) => service.board(query),
       ids: () => service.ids(),

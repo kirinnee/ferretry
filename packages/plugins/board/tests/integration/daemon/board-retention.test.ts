@@ -408,6 +408,34 @@ describe('a task that comes back (B4 fix1: H1)', () => {
     });
   });
 
+  it('should restart the purge clock when a note is added to a card that stays closed and archived (B4b: N1)', async () => {
+    const rig = await open();
+    await closedFixture(rig, 'F12');
+    await retention(rig, NOW - 40 * DAY).archive('F12');
+    const before = await n(rig, "SELECT count(*) AS n FROM card_events WHERE card_id = 'F12'");
+    rig.setNow(NOW);
+
+    await moveTo(rig, 'F12', 'closed', 'a late note');
+
+    should(
+      await n(rig, "SELECT count(*) AS n FROM tasks WHERE id = 'F12' AND archived_at = ?", new Date(NOW).toISOString()),
+    ).equal(1);
+    should(await sweep(rig, 'delete', 30)).equal(0);
+    should(await n(rig, "SELECT count(*) AS n FROM card_events WHERE card_id = 'F12'")).equal(before + 1);
+    should((await rig.store.get('F12' as TaskId))?.history.at(-1)).containEql({ type: 'note', text: 'a late note' });
+    // 30 days after the LAST write the history is due again.
+    should(await retention(rig).due('delete', new Date(NOW).toISOString() as Instant, 500)).have.length(1);
+  });
+
+  it('should leave a never-archived closed card unarchived when a note is added to it', async () => {
+    const rig = await open();
+    await closedFixture(rig, 'F12');
+
+    await moveTo(rig, 'F12', 'closed', 'early note');
+
+    should(await n(rig, "SELECT count(*) AS n FROM tasks WHERE id = 'F12' AND archived_at IS NULL")).equal(1);
+  });
+
   it('should archive it again only once it is closed again, and re-stamp the time', async () => {
     const rig = await open();
     await closedFixture(rig, 'F12');

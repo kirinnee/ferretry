@@ -155,7 +155,7 @@ export interface BoardWorld {
   readonly gateReconcile: (signal?: AbortSignal) => Promise<void>;
   readonly applyAnswer: (answer: AskAnswer) => Promise<'applied' | { readonly refused: string }>;
   readonly sweepTick: (signal?: AbortSignal) => Promise<void>;
-  /** What the board offers retention for the `task` kind (`Archivable`): CORE-20's runner takes it; nothing registers it before. */
+  /** What the board offers retention for the `task` kind (`Archivable`): `build` offers it to the kernel, and CORE-20's runner takes it from there. */
   readonly archivable: Archivable;
   /** `ferret.changed`: a ferret archive or removal archives its steps and drops its focus row; a revive gives back its open steps. */
   readonly ferretArchived: (payload: unknown) => Promise<number>;
@@ -245,6 +245,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     serial,
     diagnostics,
     machineId,
+    now: clock.now,
     // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit).
     categoryOf: async task => {
       const laneSet = await lanes.laneSet(task.projectId);
