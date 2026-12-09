@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { StatePort } from '@ferretry/kernel/contract';
-import { FerretFiles, type FerretId, type FerretRecord } from '../../../../contract/index.ts';
+import { FerretDetailsFile, FerretFiles, type FerretId, type FerretRecord } from '../../../../contract/index.ts';
 import { T0 } from '../../../../contract/testing/index.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 
@@ -164,6 +164,38 @@ describe('the boot reads only the ferrets that are live', () => {
     expect(registry.lineage.size()).toBe(2);
     expect(roster.indexed).toBe(0);
     expect(warned).toHaveLength(1);
+  });
+
+  test('a record that cannot be read, one that is gone and a document that cannot be read all make the roster incomplete', async () => {
+    const warned: string[] = [];
+    const port = {
+      list: async () => ['bad', 'gone', 'half'],
+      read: async (file: unknown, name?: string) => {
+        if (file === FerretFiles) {
+          if (name === 'bad') return { ok: false, error: { file: 'ferrets/bad/ferret.json' } };
+          return { ok: true, value: name === 'half' ? record('half', { state: 'working' }) : undefined };
+        }
+        if (file === FerretDetailsFile && name === 'half')
+          return { ok: false, error: { file: 'ferrets/half/details.json' } };
+        return { ok: true, value: undefined };
+      },
+    } as unknown as Pick<StatePort, 'read' | 'list'>;
+    const registry = new FerretRegistry();
+    const roster = await loadRoster({
+      state: port,
+      registry,
+      store: storeOf([]),
+      sessionArchived: () => false,
+      sessionArchivedCount: () => 0,
+      attach: () => undefined,
+      log: { warn: (message, fields) => void warned.push(`${message} ${JSON.stringify(fields)}`) },
+    });
+    expect(roster.incomplete).toBe(true);
+    expect(registry.list().map(each => each.id)).toEqual([id('half')]);
+    expect(warned).toEqual([
+      'a ferret record could not be read {"file":"ferrets/bad/ferret.json"}',
+      'a ferret document could not be read {"file":"ferrets/half/details.json"}',
+    ]);
   });
 
   test('a row whose ferret is gone from disk is forgotten; the live ferrets keep their rows', async () => {

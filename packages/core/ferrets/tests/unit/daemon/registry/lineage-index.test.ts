@@ -77,6 +77,13 @@ describe('the lineage index is the authority for who started whom', () => {
     expect(registry.children(id('root'))).toEqual([]);
   });
 
+  test('evicting a ferret the registry does not hold still marks its row archived', () => {
+    const registry = new FerretRegistry();
+    registry.lineage.load([{ id: id('away'), state: 'stopped', createdAtMs: 1, endedAtMs: 2, archived: false }]);
+    expect(registry.evict(id('away'))).toBe(false);
+    expect(registry.lineage.isArchived(id('away'))).toBe(true);
+  });
+
   test('a write brings it back: put holds it again and the row is live', () => {
     const registry = new FerretRegistry([record('lead', undefined, { state: 'stopped' }), record('child', 'lead')]);
     registry.evict(id('lead'));

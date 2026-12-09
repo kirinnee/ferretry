@@ -550,7 +550,8 @@ export class SqliteTaskStore implements BoardStore {
             expectChanges: 1,
           }
         : {
-            sql: `UPDATE tasks SET ${UPDATE_COLUMNS}, version = version + 1 WHERE id = ? AND version = ?`,
+            // A write that leaves the card OPEN brings it back from the archive (H1, as a session's archive does).
+            sql: `UPDATE tasks SET ${UPDATE_COLUMNS}${row.closed_at === null ? ', archived_at = NULL' : ''}, version = version + 1 WHERE id = ? AND version = ?`,
             params: [...cardParams(row).slice(1), task.id, loaded.version],
             expectChanges: 1,
           },
@@ -758,7 +759,7 @@ const linkStatements = (id: string, rows: readonly LinkRow[]) => [
   })),
 ];
 
-function refusalOf(failure: DbFailure): Error {
+export function refusalOf(failure: DbFailure): Error {
   switch (failure.kind) {
     case 'stale':
       return staleError();

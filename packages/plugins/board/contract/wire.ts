@@ -1220,20 +1220,6 @@ export const SweepFileSchema = z.strictObject({
 });
 export type SweepFile = z.infer<typeof SweepFileSchema>;
 
-/**
- * `state/board/focus.json`: the task each ferret works on, the task its delegations go under, and why its work has no
- * task. Ferrets keeps no such fact, so Board holds it (today's `config.focusTask`, `focusAnchor`, `boardSkip`).
- */
-export const FerretFocusEntrySchema = z.strictObject({
-  card: CardRefSchema.nullable(),
-  anchor: CardRefSchema.nullable(),
-  skip: z.strictObject({ reason: z.string(), at: InstantSchema }).nullable(),
-});
-export const FocusFileSchema = z.strictObject({
-  format: z.literal(1),
-  ferrets: z.record(z.string(), FerretFocusEntrySchema),
-});
-export type FocusFile = z.infer<typeof FocusFileSchema>;
 export const GithubFileSchema = z.strictObject({
   format: z.literal(1),
   prs: z.record(z.string(), PrLinkSchema),

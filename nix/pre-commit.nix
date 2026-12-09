@@ -484,7 +484,10 @@ pre-commit-lib.run {
     a-shellcheck = {
       enable = true;
       name = "Shellcheck";
-      entry = "${packages.shellcheck}/bin/shellcheck";
+      # `-x -P .`: follow a `# shellcheck source=<repo path>` directive from the repository root. Without it a sourced file is
+      # only found when it lands in the SAME batch of files pre-commit hands shellcheck, so adding or removing any .sh file moved
+      # the batch boundary and turned scripts/validate/typecheck.sh red (SC1091) with no change to it.
+      entry = "${packages.shellcheck}/bin/shellcheck -x -P .";
       files = "(.*\\.sh|^scripts/host/ferretry-loopback-firewall)$";
       pass_filenames = true;
       language = "system";

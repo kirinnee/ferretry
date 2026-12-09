@@ -8,6 +8,7 @@ import {
   durableLineage,
   LINEAGE_PAGE,
   type LineageChange,
+  lazyLineageStore,
   loadLineage,
   revivalAnnouncer,
   workerLineageStore,
@@ -130,6 +131,57 @@ describe('the lineage store over its sqlite table', () => {
     const index = new LineageIndex();
     expect((await loadLineage(down, index)).ok).toBe(false);
     expect(index.size()).toBe(0);
+  });
+});
+
+describe('a store that cannot answer', () => {
+  test('a failed read is the caller’s typed failure, and the rows are never half-parsed', async () => {
+    const down = { ok: false, error: { kind: 'timeout' } } as const;
+    const store = workerLineageStore({ page: async () => down as never, mutate: async () => down as never }, () => 0);
+    expect((await store.page(undefined, 10)).ok).toBe(false);
+    expect((await store.due(1, 10)).ok).toBe(false);
+  });
+
+  test('the store opened lazily answers a typed failure for every call when its database cannot be opened', async () => {
+    const lazy = lazyLineageStore({ workers: {} as never, url: new URL('file:///none'), clock: {} as never });
+    expect((await lazy.page(undefined, 10)).ok).toBe(false);
+    expect((await lazy.due(1, 10)).ok).toBe(false);
+    expect((await lazy.write([])).ok).toBe(false);
+    await expect(lazy.sweep()).rejects.toThrow();
+    await lazy.stop();
+  });
+
+  test('loading stops at the page bound even when every page is full and advancing', async () => {
+    let served = 0;
+    const store = {
+      page: async () => {
+        const first = served;
+        served += LINEAGE_PAGE;
+        return {
+          ok: true,
+          value: Array.from({ length: LINEAGE_PAGE }, (_, at) => row(`f${String(first + at).padStart(8, '0')}`)),
+        } as never;
+      },
+    };
+    const loaded = await loadLineage(store, new LineageIndex(), 2);
+    expect(loaded).toEqual({ ok: true, value: LINEAGE_PAGE * 2 });
+  });
+
+  test('a write that throws is a failed write: the change stays pending and nothing throws', async () => {
+    const warned: string[] = [];
+    const mirror = durableLineage(
+      {
+        write: async () => {
+          throw new Error('worker gone');
+        },
+      },
+      { after: () => () => undefined } as never,
+      { warn: message => void warned.push(message) },
+    );
+    mirror.sink.upsert(row('a'));
+    expect(await mirror.flush()).toBe(false);
+    expect(mirror.pending()).toBe(1);
+    expect(warned).toHaveLength(1);
   });
 });
 
