@@ -17,6 +17,7 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import voice from '../../../daemon/index.ts';
 import { auditActorOf, sentAuditDraft, sentRecorder, voiceStreamAccept } from '../../../daemon/lib/stream/accept.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
+import { fakeCodecs } from '../../support/daemon/stream-codec.ts';
 import manifest from '../../../manifest.ts';
 
 const refused = (url: URL): Response => new Response(`no ${url.pathname}`, { status: 503 });
@@ -75,6 +76,7 @@ describe('the accept step (everything said as a status before the protocol switc
   });
   const deps = (state: 'ready' | 'not_installed', registry = new StreamRegistry()) => ({
     engine: engine(state),
+    codecs: fakeCodecs(),
     clock: fixedClock(),
     send: () => undefined,
     resolveFerret: async (reference: string) => reference,
@@ -142,6 +144,7 @@ describe('voice chat needs fleet.use as well as voice.use (review 2481, blocking
     };
     const accept = voiceStreamAccept({
       engine: ready,
+      codecs: fakeCodecs(),
       clock: fixedClock(),
       send: () => async () => ({ ok: true }),
       resolveFerret: async reference => reference,
@@ -160,9 +163,18 @@ describe('voice chat needs fleet.use as well as voice.use (review 2481, blocking
     await stream.open();
     return { stream, frames, closes };
   };
-  const chat = JSON.stringify({ t: 'start', v: 1, purpose: 'chat', ferretId: 'fer-1', session: 'vm-test-session' });
-  const test_ = JSON.stringify({ t: 'start', v: 1, purpose: 'test' });
-  const error = (frames: Uint8Array[]) => frames.map(decodeDownlinkUnit).find(snapshot => snapshot.error)?.error;
+  const chat = JSON.stringify({
+    t: 'start',
+    v: 2,
+    codec: 'opus',
+    class: 'clean',
+    purpose: 'chat',
+    ferretId: 'fer-1',
+    session: 'vm-test-session',
+  });
+  const test_ = JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' });
+  const error = (frames: Uint8Array[]) =>
+    frames.map(frame => decodeDownlinkUnit('clean', frame).snapshot).find(snapshot => snapshot.error)?.error;
 
   test('RED→GREEN: fleet.use off, voice.use on: a chat start is refused with a sentence and closed', async () => {
     const grants = { ...FULL_DEVICE_GRANTS, fleet: { use: false, configure: false } } as CapabilityGrants;

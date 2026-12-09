@@ -37,6 +37,7 @@ import type {
   ForksApi,
   RuntimeControlApi,
   Sitrep,
+  StartCall,
   StartFailure,
   StartRequest,
 } from '../../contract/port.ts';
@@ -67,8 +68,8 @@ interface FerretsApiAtBase {
   historySources?(): Promise<
     readonly { readonly harness: HarnessKey; readonly sources: readonly HarnessHistorySource[] }[]
   >;
-  start(request: StartRequest, origin: LaunchOrigin): Promise<Result<FerretId, StartFailure>>;
-  reserve?(
+  start(request: StartRequest, origin: LaunchOrigin, call?: StartCall): Promise<Result<FerretId, StartFailure>>;
+  reserve(
     requestId: string,
     digest: string,
   ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;

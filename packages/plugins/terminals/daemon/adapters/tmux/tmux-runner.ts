@@ -455,6 +455,37 @@ export class TmuxRunner implements Runner {
   }
 
   /**
+   * The live pane of the ferret's own session (`Runner.paneOf`): asked by the session name, every target the exact `=name`.
+   * A server or session that is proved not there, or one that holds only dead panes, is `'gone'`; any refusal that proves
+   * nothing (a socket this daemon may not open, a server that went away mid-request) is `undefined`. Only asks. It trusts
+   * the session name alone: ids carry random bytes, and only a process on the daemon's own tmux socket could pre-create `fy-<id>`,
+   * which could already drive every pane there.
+   */
+  async paneOf(ferret: FerretId): Promise<RunnerHandle | 'gone' | undefined> {
+    let session: string;
+    try {
+      session = ferretTmuxSession(ferret);
+    } catch {
+      return undefined;
+    }
+    const listed = await this.options.tmux
+      .execute(['list-panes', '-s', '-t', `=${session}`, '-F', '#{pane_id}|#{pane_dead}'])
+      .catch(() => undefined);
+    if (listed === undefined) return undefined;
+    if (listed.code !== 0)
+      return /can't find session/iu.test(listed.stderr) ||
+        isServerEmpty(listed.stderr) ||
+        isTmuxServerAbsent(listed.stderr)
+        ? 'gone'
+        : undefined;
+    const live = listed.stdout
+      .split('\n')
+      .map(line => line.trim().split('|'))
+      .find(([id, dead]) => id !== undefined && PANE_ID.test(id) && dead === '0');
+    return live === undefined ? 'gone' : (live[0] as RunnerHandle);
+  }
+
+  /**
    * Whether the pane `handle` of `ferret` is PROVEN to be there with its program ended (`Runner.exited`): the session is
    * the ferret's own (named by the ferret, every target the exact `=name`), and `list-panes -s` lists that exact pane id
    * with `pane_dead` 1. A live pane, a pane id the session does not hold (a relaunch replaced it), a session that is not

@@ -166,12 +166,6 @@ export interface StartRequest {
    * never written into the ferret's `details.json`.
    */
   readonly detach?: boolean;
-  /**
-   * The start's idempotency key, additive and types only: F0 implements it and makes it required for an in-process start (today
-   * only the HTTP route keeps one, `x-fy-request-id`). It is NOT part of the request's digest. A loop run's id is its request id,
-   * so a restart that replays the start re-attaches to the one ferret instead of spawning a second.
-   */
-  readonly requestId?: string;
   /** How to start it beyond who and where ({@link StartOptionsSchema}). */
   readonly options?: StartOptions;
 }
@@ -262,20 +256,30 @@ export interface MoveOptions {
   readonly movedBy?: string;
 }
 
+/**
+ * What makes a start idempotent. With a `requestId` the start uses its reservation (made here if `reserve` was not called):
+ * the same id twice, even at the same moment or across a daemon crash, is ONE ferret. A loop run's id is its request id.
+ * `digest` is of the request: when `reserve` was called first, its digest stands; without either, the daemon digests the request.
+ */
+export interface StartCall {
+  readonly requestId: string;
+  readonly digest?: string;
+}
+
 /** Starting, stopping, resuming, adopting and moving a ferret: the lifecycle the Ferrets service owns. */
 export interface LifecycleApi {
   /**
    * Starts a ferret FOR `origin`: who the start is for, as the admitted credential decided it (required, no default). An
    * agent's start never binds a folder inside the daemon's state home.
    */
-  start(request: StartRequest, origin: LaunchOrigin): Promise<Result<FerretId, StartFailure>>;
+  start(request: StartRequest, origin: LaunchOrigin, call?: StartCall): Promise<Result<FerretId, StartFailure>>;
   /**
-   * Additive, types only (F0 implements it and makes `reserve` required): reserves the id a start with this `requestId` WILL have,
-   * durably and idempotently, BEFORE anything is spawned. The same `requestId` and `digest` (of the request) answer the same id;
-   * the same `requestId` with another digest is refused `digest-mismatch`. A caller that crashes between `reserve` and `start` replays both and
-   * re-attaches to the one ferret.
+   * Reserves the id a start with this `requestId` WILL have, durably and idempotently, BEFORE anything is spawned (kept
+   * until the start finishes and 7 days after). The same `requestId` and `digest` answer the same id; the same `requestId`
+   * with another digest is refused `digest-mismatch`. A caller that crashes between `reserve` and `start` replays both and
+   * the start re-attaches to the one ferret: it probes the runner for the pre-minted id's pane, and only spawns when none is there.
    */
-  reserve?(
+  reserve(
     requestId: string,
     digest: string,
   ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HarnessSchema } from './session-base.ts';
+import { OpenRecordedHarnessSchema } from '../records.ts';
 
 /**
  * A HARNESS DIALOG, read off the agent's own pane.
@@ -58,7 +58,8 @@ const HarnessDialogIdSchema = z.string().regex(/^[0-9a-f]{16}$/u);
 export const HarnessDialogSchema = z
   .strictObject({
     id: HarnessDialogIdSchema,
-    harness: HarnessSchema,
+    /** A family (`claude`, `codex`) or a third harness's own registered key (`kiro`): the same open word a session and a permission carry. */
+    harness: OpenRecordedHarnessSchema,
     kind: HarnessDialogKindSchema,
     /** The dialog's own title or first line. */
     title: z.string().min(1).max(300),

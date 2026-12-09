@@ -40,6 +40,7 @@ import './voice-mode.css';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { ReplyState, StreamSnapshot, StreamState, TurnOutcome } from '../../contract/index.ts';
+import type { LinkClass } from '../../contract/index.ts';
 import { useLinkMode } from '../hooks/use-link-mode.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { browserMic } from '../lib/stream/mic-source.ts';
@@ -51,6 +52,14 @@ import {
   type VoiceStreamHandle,
 } from '../lib/stream/voice-stream.ts';
 import { createBargeInDetector } from '../lib/voice-mode/barge-in.ts';
+import {
+  backlogWatch,
+  CLASS_SWITCH_MS,
+  createLinkSwitch,
+  currentPlace,
+  type StreamPlace,
+  testClassOf,
+} from '../lib/voice-mode/link-switch.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
 import { createMachineSpeaker } from '../lib/voice-mode/machine-speaker.ts';
 import './kept-words.tsx'; // fills the `belowStatus` slot (V-5)
@@ -124,7 +133,21 @@ export interface VoiceModeSlotProps {
   readonly renderPhone?: (props: PhoneSlotProps) => ReactNode;
   /** The most a slow-link handoff waits for a turn in flight to settle (a suite shortens it). */
   readonly handoffWaitMs?: number;
+  /** A suite shortens the class-switch timer and says where the link reads. */
+  readonly classSwitch?: ClassSwitchSource;
 }
+
+/** When a machine stream may change class, where the link says it should be, and the class it opens in: the page's own, which a suite replaces. */
+interface ClassSwitchSource {
+  readonly everyMs: number;
+  readonly place: () => StreamPlace;
+  readonly start: () => LinkClass;
+}
+const PAGE_CLASS_SWITCH: ClassSwitchSource = {
+  everyMs: CLASS_SWITCH_MS,
+  place: currentPlace,
+  start: () => testClassOf(),
+};
 
 /** What the page's phone-engine panel is handed. */
 export interface PhoneSlotProps {
@@ -145,10 +168,27 @@ export function VoiceModeSlot({
   createPlayer = createReplyPlayer,
   renderPhone,
   handoffWaitMs = HANDOFF_WAIT_MS,
+  classSwitch = PAGE_CLASS_SWITCH,
 }: VoiceModeSlotProps) {
   const state = useVoiceMode(store, ferretId);
   // Leaving the chat (or a question taking the composer's place) ends voice mode: it never resumes by itself on return.
   useEffect(() => () => store.end(ferretId), [store, ferretId]);
+  // A loop that went to the phone because the LINK was bad comes back when the link has been better for 60 s, on the same 10 s
+  // timer the class switches on (never when a turn ends, so open and close times say nothing of when anyone stopped talking).
+  const awayForLink = state.active && state.engine === 'phone' && state.viaLink === true;
+  useEffect(() => {
+    if (!awayForLink) return undefined;
+    const switcher = createLinkSwitch('phone');
+    const timer = setInterval(() => {
+      const decision = switcher.boundary(Date.now(), {
+        reading: classSwitch.place(),
+        turnInFlight: false,
+        backlogged: false,
+      });
+      if (decision.kind === 'reopen') store.reopen(ferretId);
+    }, classSwitch.everyMs);
+    return () => clearInterval(timer);
+  }, [awayForLink, classSwitch, store, ferretId]);
   return (
     <>
       {state.notice === null ? null : (
@@ -164,6 +204,7 @@ export function VoiceModeSlot({
       ) : state.active ? (
         <VoiceModeSession
           canFallBack={renderPhone !== undefined}
+          classSwitch={classSwitch}
           client={client}
           createMic={createMic}
           createPlayer={createPlayer}
@@ -202,6 +243,7 @@ interface SessionProps {
   /** Whether a lost machine hands the loop to the phone's own engine (the page supplies one). */
   readonly canFallBack: boolean;
   readonly handoffWaitMs: number;
+  readonly classSwitch: ClassSwitchSource;
 }
 
 function VoiceModeSession({
@@ -216,6 +258,7 @@ function VoiceModeSession({
   turn,
   canFallBack,
   handoffWaitMs,
+  classSwitch,
 }: SessionProps) {
   const [state, setState] = useState<StreamState>('loading');
   const [heard, setHeard] = useState<Heard | null>(null);
@@ -234,6 +277,13 @@ function VoiceModeSession({
   /** How many units had gone to the machine when the handoff was first wanted: all of them must be seen before the stream is left. */
   const owed = useRef<number | null>(null);
   const handle = useRef<VoiceStreamHandle | null>(null);
+  /** The class this machine stream is in: from the link when it opens, and changed only on the 10 s boundary (`link-switch.ts`). */
+  const [streamClass, setStreamClass] = useState<LinkClass>(classSwitch.start);
+  /** A class change the boundary decided on, waiting for the units already sent to be looked at (the same drain as the hand-off). */
+  const [pendingClass, setPendingClass] = useState<{ readonly to: LinkClass; readonly owed: number } | null>(null);
+  /** Counts the switches that gave up waiting, so the switcher forgets them and asks again at the next boundary. */
+  const [switchEpoch, setSwitchEpoch] = useState(0);
+  const classNow = useRef({ inFlight: false, backlogged: false });
   /** The open stream, for the panel's slots (a ref cannot say it changed). */
   const [stream, setStream] = useState<VoiceStreamHandle | null>(null);
   const applied = useRef(false);
@@ -269,7 +319,9 @@ function VoiceModeSession({
   // drops audio the machine has not reached, and the phone would start fresh, losing the utterance. The wait is bounded by
   // `handoffWaitMs`: past it the stream is left anyway and the banner says delivery could not be confirmed. Leaving stops the
   // stream with the normal close (1000).
-  const wantsPhone = useLinkMode() === 'saver' && canFallBack;
+  // The backlog trigger and a link that reads as B take the loop to the phone the same way, and with the same wait.
+  const [linkSaysPhone, setLinkSaysPhone] = useState(false);
+  const wantsPhone = (useLinkMode() === 'saver' || linkSaysPhone) && canFallBack;
   if (!wantsPhone) owed.current = null;
   else if (owed.current === null) {
     owed.current = handle.current?.unitsSent() ?? 0;
@@ -293,8 +345,52 @@ function VoiceModeSession({
     return () => clearTimeout(timer);
   }, [wantsPhone, handoffWaitMs]);
   useEffect(() => {
-    if (leaveForPhone) store.fallBack(ferretId, notSent ?? (settled ? slowLinkBanner : slowLinkUnconfirmedBanner));
+    if (leaveForPhone)
+      store.fallBack(ferretId, notSent ?? (settled ? slowLinkBanner : slowLinkUnconfirmedBanner), true);
   }, [leaveForPhone, settled, notSent, store, ferretId]);
+
+  // The class changes only on a fixed timer boundary, and a turn in flight at it is settled first (the next boundary asks again).
+  // The boundary only DECIDES: the stream is closed and reopened once the machine has looked at every unit sent by then and no
+  // line of its voice is playing, because ending a stream drops audio the machine has not reached and cuts a line mid-word. That
+  // wait is bounded by `handoffWaitMs`; past it the switch is given up (never the audio) and the next boundary asks again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `switchEpoch` only restarts the switcher, so it forgets a switch that was given up.
+  useEffect(() => {
+    const switcher = createLinkSwitch(streamClass);
+    const timer = setInterval(() => {
+      const decision = switcher.boundary(Date.now(), {
+        reading: classSwitch.place(),
+        turnInFlight: classNow.current.inFlight,
+        backlogged: classNow.current.backlogged,
+      });
+      if (decision.kind === 'switch') setPendingClass({ to: decision.to, owed: handle.current?.unitsSent() ?? 0 });
+      else if (decision.kind === 'phone') setLinkSaysPhone(true);
+    }, classSwitch.everyMs);
+    return () => clearInterval(timer);
+  }, [streamClass, switchEpoch, classSwitch]);
+  const switchDrained =
+    pendingClass !== null &&
+    !wantsPhone &&
+    (pendingClass.owed === 0 || (scanned !== undefined && scanned >= pendingClass.owed)) &&
+    !machineVoice &&
+    !inFlight;
+  useEffect(() => {
+    if (pendingClass === null || !switchDrained) return;
+    setStreamClass(pendingClass.to);
+    setPendingClass(null);
+  }, [pendingClass, switchDrained]);
+  // The hand-off to the phone wins: a switch still pending is dropped, so the stream is never reopened in the new class only to leave.
+  useEffect(() => {
+    if (wantsPhone) setPendingClass(null);
+  }, [wantsPhone]);
+  const waitingToSwitch = pendingClass !== null;
+  useEffect(() => {
+    if (!waitingToSwitch) return undefined;
+    const timer = setTimeout(() => {
+      setPendingClass(null);
+      setSwitchEpoch(epoch => epoch + 1);
+    }, handoffWaitMs);
+    return () => clearTimeout(timer);
+  }, [waitingToSwitch, handoffWaitMs]);
 
   useEffect(() => {
     if (client.socket === undefined) {
@@ -336,11 +432,18 @@ function VoiceModeSession({
           });
     if (lines !== undefined) store.attachLive(ferretId, lines);
     if (speaker !== undefined) reader.attach(speaker);
+    const backlog = backlogWatch();
+    classNow.current = { inFlight: false, backlogged: false };
+    // A new stream has been told nothing yet: the old one's counts must not stand in for it.
+    setScanned(undefined);
+    setInFlight(false);
     const opened = openVoiceStream(
       client,
       {
         t: 'start',
-        v: 1,
+        v: 2,
+        codec: 'opus',
+        class: streamClass,
         purpose: 'chat',
         ferretId,
         session,
@@ -360,6 +463,15 @@ function VoiceModeSession({
           setState(snapshot.state);
           turnOpen = turnInFlight(snapshot);
           setInFlight(turnOpen);
+          classNow.current = {
+            inFlight: turnOpen,
+            backlogged: backlog.observe({
+              nowMs: Date.now(),
+              sent: handle.current?.unitsSent() ?? 0,
+              scanned: snapshot.scanned,
+              idle: snapshot.state === 'listening' || snapshot.state === 'muted',
+            }),
+          };
           setScanned(snapshot.scanned);
           setLastTurn(snapshot.last);
           if (snapshot.turn !== turnNumber) {
@@ -393,9 +505,9 @@ function VoiceModeSession({
       {
         ...(player === undefined ? {} : { player }),
         // Talking over the machine's voice stops it; the device's own voice is never talked over (the microphone is muted).
-        onMicUnit: pcm => {
+        onMicUnit: samples => {
           // The machine's voice is being heard, whether it reads a whole reply or says a line the ferret just finished.
-          if (!detector.push(pcm, live.current.machineVoice)) return;
+          if (!detector.push(samples, live.current.machineVoice)) return;
           reader.stop('person');
           lines?.hush();
           setInterrupted(true);
@@ -416,7 +528,7 @@ function VoiceModeSession({
       setMachineVoice(false);
       opened.stop();
     };
-  }, [canFallBack, client, createMic, ferretId, leaveForPhone, machine, player, reader, session, store]);
+  }, [canFallBack, client, createMic, ferretId, leaveForPhone, machine, player, reader, session, store, streamClass]);
 
   // A new reading starts a clean slate for the "stopped" note.
   useEffect(() => {

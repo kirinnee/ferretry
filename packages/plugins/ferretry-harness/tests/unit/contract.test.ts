@@ -211,6 +211,18 @@ describe('the MCP App routes', () => {
     same(AppCallParamsSchema.parse(params), params);
     expect(AppCallParamsSchema.safeParse({ method: 'tools/call', params: { name: 'refresh' } }).success).toBe(false);
   });
+  test("the params carry the app record's server (optional on the wire, required by the agent), and the answer may name the tool", () => {
+    const named = { sha256: SHA, server: 'charts', method: 'tools/call', params: { name: 'refresh' } };
+    same(AppCallParamsSchema.parse(named), named);
+    const read = { sha256: SHA, server: 'charts', method: 'resources/read', params: { uri: 'ui://charts/x' } };
+    same(AppCallParamsSchema.parse(read), read);
+    expect(AppCallParamsSchema.safeParse({ ...named, server: '' }).success).toBe(false);
+    expect(AppCallParamsSchema.safeParse({ ...named, server: 'x'.repeat(201) }).success).toBe(false);
+    const answer = { result: { content: [{ type: 'text', text: 'ok' }] }, tool: 'refresh' };
+    expect(AppCallResponseSchema.parse(answer)).toEqual(answer);
+    expect(AppCallResponseSchema.safeParse({ ...answer, tool: '' }).success).toBe(false);
+    expect(AppCallResponseSchema.safeParse({ ...answer, arguments: {} }).success).toBe(false);
+  });
 });
 
 describe('MCP servers as session/new spells them', () => {

@@ -80,6 +80,7 @@ import { parseSessionId, type SessionId, tryParseSessionId } from '../contract/i
 import type { ClockPort } from '../contract/index.ts';
 import type { SessionView } from '../contract/index.ts';
 import { handoffReader } from './handoff.ts';
+import { oneSendAtATime } from './send-serial.ts';
 
 const pending = (sentence: string): never => {
   throw new ApiError(503, sentence, 'conversation_terminal_unavailable');
@@ -1426,7 +1427,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     interruptFerret,
     mayGo,
     deliverAttachments,
-    submit,
+    submit: oneSendAtATime(submit),
     keptSend,
     turnsOf,
     sendsStamp,

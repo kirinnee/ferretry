@@ -1,4 +1,8 @@
-import { posix } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, posix } from 'node:path';
+import { bunWorkers } from '../host/adapters/process.ts';
+import { workersFor } from '../host/permissions.ts';
 import { testPublicDoor } from './public-door.ts';
 import { MAX_ROOT_WINDOW_BYTES } from '../contract/ports.ts';
 import { beforeListen } from '../host/before-listen.ts';
@@ -497,6 +501,9 @@ interface World {
   generation: number;
   readonly roots: Map<string, string>;
   readonly config: Map<string, unknown>;
+  /** Where worker-db files live (made on first use); a restart keeps it, the last `stop()` removes it. */
+  workerHome?: string;
+  restarting?: boolean;
 }
 
 const actorScope = new AsyncLocalStorage<{ readonly actor: Actor; readonly standing?: CallStanding }>();
@@ -515,7 +522,7 @@ function maskScope(secrets: readonly string[]): RedactionScope {
   const text = (s: string): string =>
     secrets.reduce((out, secret) => (secret === '' ? out : out.split(secret).join('*'.repeat(secret.length))), s);
   return {
-    secretNamesIn: bytes =>
+    secretNamesIn: async bytes =>
       secrets.flatMap((secret, i) =>
         secret !== '' && Buffer.from(bytes).includes(Buffer.from(secret)) ? [`TEST_SECRET_${String(i)}`] : [],
       ),
@@ -617,6 +624,14 @@ async function start(world: World): Promise<TestHost> {
   };
   const stopHandlers: (() => void | Promise<void>)[] = [];
   const stopController = new AbortController();
+  /** The worker threads plugins started and the temp folder their files live in (ended by `host.stop()`). */
+  const workerThreads = {
+    live: new Set<{ terminate(): Promise<void> }>(),
+    add<Handle extends { terminate(): Promise<void> }>(handle: Handle): Handle {
+      this.live.add(handle);
+      return handle;
+    },
+  };
   const jobs = new Map<string, (signal: AbortSignal) => Promise<void>>();
   const configListeners = new Map<string, Set<() => void>>();
   /** The value of the edit held at each config path (`write` keeps it so the next edit is made to it, as on a disk). */
@@ -2537,11 +2552,17 @@ async function start(world: World): Promise<TestHost> {
           if (run !== undefined) track(run(stopController.signal));
         },
       },
-      workers: {
-        start() {
-          throw new Error('the test host starts no workers; test the worker module directly');
+      // A REAL worker thread over a real temp folder, so a plugin that keeps a worker-db file runs as it does in the daemon.
+      // Granted only what the manifest declares (`workersFor`); every thread and the folder end with `host.stop()`.
+      workers: workersFor(
+        { start: (url, workerOptions) => workerThreads.add(bunWorkers().start(url, workerOptions)) },
+        () => (def, name) => {
+          world.workerHome ??= mkdtempSync(join(tmpdir(), 'fy-test-workers-'));
+          const path = join(world.workerHome, manifest.id, name ?? def.path);
+          mkdirSync(dirname(path), { recursive: true });
+          return { path, label: `${manifest.id}/${def.name}` };
         },
-      },
+      ),
       spawn: {
         async run(program, args, spawnOptions) {
           args = Object.freeze([...args]);
@@ -3216,7 +3237,9 @@ async function start(world: World): Promise<TestHost> {
       for (const state of world.states.values()) state.armCrash();
     },
     async restart() {
+      world.restarting = true;
       await host.stop().catch(() => undefined);
+      world.restarting = false;
       return start(world);
     },
     provided<Api>(token: PortToken<Api>, as?: string | Needer): Api {
@@ -3297,6 +3320,9 @@ async function start(world: World): Promise<TestHost> {
       if (stopController.signal.aborted) return;
       stopController.abort();
       for (const fn of [...stopHandlers].reverse()) await fn();
+      for (const handle of workerThreads.live) await handle.terminate().catch(() => undefined);
+      if (world.workerHome !== undefined && world.restarting !== true)
+        rmSync(world.workerHome, { recursive: true, force: true });
     },
   };
   return host;

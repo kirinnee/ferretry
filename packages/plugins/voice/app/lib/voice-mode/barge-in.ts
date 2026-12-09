@@ -30,16 +30,16 @@ export interface BargeInDetector {
    * One unit of the microphone. `armed` is true while a reply is being played; the room's level is learned either way, but
    * only an armed detector fires. Returns true at the unit that completes {@link BARGE_IN_MS} of speech, and then starts over.
    */
-  push(pcm: Int16Array, armed: boolean): boolean;
+  push(samples: Int16Array, armed: boolean): boolean;
   /** Forget the speech heard so far (a reply ended, or voice mode was muted). The room's level is kept. */
   reset(): void;
 }
 
-const levelOf = (pcm: Int16Array): number => {
-  if (pcm.length === 0) return 0;
+const levelOf = (samples: Int16Array): number => {
+  if (samples.length === 0) return 0;
   let energy = 0;
-  for (const sample of pcm) energy += (sample / 32768) ** 2;
-  const level = Math.sqrt(energy / pcm.length);
+  for (const sample of samples) energy += (sample / 32768) ** 2;
+  const level = Math.sqrt(energy / samples.length);
   return Number.isFinite(level) ? level : 0;
 };
 
@@ -53,8 +53,8 @@ export function createBargeInDetector(): BargeInDetector {
     return sorted[Math.floor(sorted.length * 0.1)] ?? 0;
   };
   return {
-    push(pcm, armed) {
-      const level = levelOf(pcm);
+    push(samples, armed) {
+      const level = levelOf(samples);
       const loud = level >= Math.max(MIN_SPEECH_RMS, floor() * FLOOR_MULTIPLIER);
       history.push(level);
       if (history.length > HISTORY_UNITS) history.shift();

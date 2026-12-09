@@ -101,9 +101,9 @@ describe('the Voice app half in the built app', () => {
     expect(config).toContain('alias: voiceBuild.alias');
   });
 
-  test('the worker build is ES modules; the aliases name the sherpa loader and binary', () => {
+  test('the worker build is ES modules with the wasm-bytes plugin; the aliases name the sherpa loader and binary', () => {
     expect(voiceBuild.worker.format).toBe('es');
-    expect(voiceBuild.worker.plugins()).toEqual([]);
+    expect(voiceBuild.worker.plugins().map(plugin => plugin.name)).toEqual(['fy-wasm-bytes']);
     const replacements = voiceBuild.alias.map(entry => entry.replacement);
     expect(replacements.some(path => path.includes('onnxruntime'))).toBe(false);
     expect(replacements.some(path => path.endsWith('/prebuilt/asr.wasm'))).toBe(true);

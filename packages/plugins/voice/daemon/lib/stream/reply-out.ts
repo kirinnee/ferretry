@@ -1,9 +1,10 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
-  REPLY_AUDIO_SAMPLES,
+  FRAMES_PER_TICK,
   SPEAK_QUEUE_MAX,
   TICK_MS,
+  UNIT_SAMPLES,
   type ReplyAudio,
   type ReplySpeakerApi,
   type ReplyState,
@@ -13,7 +14,7 @@ import {
 import { splitForSpeech } from '../reply/chunks.ts';
 import { createSaid, type Said } from './said.ts';
 import { SECOND } from './samples.ts';
-import { toPcm16 } from './units.ts';
+import { toInt16 } from './units.ts';
 
 /**
  * THE REPLY VOICE OF A STREAM, moved out of the dispatcher unchanged (V-0): the lines the device sent to be spoken, the machine
@@ -28,14 +29,29 @@ const LINE_QUEUE_FULL = 'queue_full';
 /** The most sound waiting to be sent down: more than this and the next line is not made until some has gone. */
 const OUTGOING_MAX = 30 * SECOND;
 
-/** Sound made for one line, waiting for its place in the downlink. An empty one is a line's end or its failure. */
+/**
+ * Sound made for one line, waiting for its place in the downlink, already Opus: one packet per 40 ms frame. `samples` is how much
+ * of it is sound (only a line's last piece ends in a part frame, zero padded). An empty one is a line's end or its failure.
+ */
 interface Outgoing {
   readonly id: number;
-  readonly pcm: Int16Array;
-  offset: number;
+  readonly packets: readonly Uint8Array[];
+  readonly samples: number;
+  /** The next packet to go down. */
+  at: number;
   readonly last: boolean;
   readonly failed?: string;
 }
+
+/** A piece with nothing to say: a line's end or its failure. */
+const none = (id: number, failed?: string): Outgoing => ({
+  id,
+  packets: [],
+  samples: 0,
+  at: 0,
+  last: true,
+  ...(failed === undefined ? {} : { failed }),
+});
 
 /** What the reply voice needs from the stream that owns it. */
 export interface ReplyOutHost {
@@ -48,6 +64,13 @@ export interface ReplyOutHost {
   readonly noteSoon: (ms: number) => void;
   /** The pause that ends a turn, in milliseconds (the cut-off note waits for it). */
   readonly pauseMs: () => number;
+  /** Samples (any number: the last frame is zero padded) to Opus packets, one per 40 ms frame, in order. Rejects when the codec is gone. */
+  readonly encode: (samples: Int16Array) => Promise<Uint8Array[]>;
+  /** Bytes the socket holds that have not gone yet, and how many is too many (2 s of units): beyond it no new sound is made. */
+  readonly backlogBytes: () => number;
+  readonly backlogLimitBytes: () => number;
+  /** The audio area of this stream's downlink unit, in bytes: the packets of one unit never exceed it. */
+  readonly areaBytes: () => number;
 }
 
 export class ReplyOut {
@@ -112,7 +135,7 @@ export class ReplyOut {
           ? LINE_QUEUE_FULL
           : undefined;
     if (refusal !== undefined) {
-      this.queueSound({ id: frame.id, pcm: new Int16Array(0), offset: 0, last: true, failed: refusal });
+      this.queueSound(none(frame.id, refusal));
       return;
     }
     this.said.line(frame.id, frame.text);
@@ -149,7 +172,7 @@ export class ReplyOut {
     for (let at = this.outgoing.length - 1; at >= 0; at -= 1) {
       const sound = this.outgoing[at];
       if (sound?.id !== id) continue;
-      this.outgoingSamples -= sound.pcm.length - sound.offset;
+      this.outgoingSamples -= Math.max(0, sound.samples - sound.at * UNIT_SAMPLES);
       this.outgoing.splice(at, 1);
     }
     // Only the line being made still has to remember it was dropped; for any other there is nothing left to throw away.
@@ -157,13 +180,27 @@ export class ReplyOut {
   }
 
   private failQueued(code: string): void {
-    for (const line of this.spokenQueue.splice(0))
-      this.queueSound({ id: line.id, pcm: new Int16Array(0), offset: 0, last: true, failed: code });
+    for (const line of this.spokenQueue.splice(0)) this.queueSound(none(line.id, code));
   }
 
   private queueSound(sound: Outgoing): void {
     this.outgoing.push(sound);
-    this.outgoingSamples += sound.pcm.length;
+    this.outgoingSamples += sound.samples;
+  }
+
+  private congested(): boolean {
+    return this.host.backlogBytes() > this.host.backlogLimitBytes();
+  }
+
+  /**
+   * Waits while the socket holds more than 2 s of units (back-pressure with no kernel edit: `bufferedBytes()` is already there).
+   * Only NEW synthesis waits: a line already being made finishes, and nothing already queued is dropped. Ends at once when the
+   * stream does or the person hushes.
+   */
+  private async room(hushes: number): Promise<void> {
+    // Not congested (the usual case): no wait at all, not even a turn of the event loop.
+    while (!this.host.ended() && hushes === this.hushes && this.congested())
+      await new Promise<void>(resolve => this.host.clock.after(milliseconds(TICK_MS), resolve));
   }
 
   /** Lines are made one at a time, in the order they were sent, and no faster than the downlink can carry them away. */
@@ -178,6 +215,10 @@ export class ReplyOut {
         if (this.outgoingSamples > OUTGOING_MAX) {
           await new Promise<void>(resolve => this.host.clock.after(milliseconds(TICK_MS), resolve));
           continue;
+        }
+        if (this.congested()) {
+          await this.room(this.hushes);
+          if (this.spokenQueue[0] !== next) continue;
         }
         this.spokenQueue.shift();
         await this.speakLine(next.id, next.text);
@@ -207,59 +248,81 @@ export class ReplyOut {
     pieces: readonly string[],
   ): Promise<void> {
     if (reply === undefined || pieces.length === 0) {
-      this.queueSound({
-        id,
-        pcm: new Int16Array(0),
-        offset: 0,
-        last: true,
-        ...(reply === undefined ? { failed: LINE_ABSENT } : {}),
-      });
+      this.queueSound(none(id, reply === undefined ? LINE_ABSENT : undefined));
       return;
     }
+    // Sound short of a whole 40 ms frame waits for the line's next piece, so a frame never straddles a gap; the last piece pads its own.
+    let carry = new Int16Array(0);
     for (const [index, piece] of pieces.entries()) {
+      if (index > 0 && this.congested()) await this.room(hushes);
       let made: Awaited<ReturnType<typeof reply.speak>>;
       try {
         made = await reply.speak(piece);
       } catch {
         if (!this.host.ended() && hushes === this.hushes) {
           if (index === 0) this.said.skip(id);
-          this.queueSound({ id, pcm: new Int16Array(0), offset: 0, last: true, failed: LINE_FAILED });
+          this.queueSound(none(id, LINE_FAILED));
         }
         return;
       }
       if (this.host.ended() || hushes !== this.hushes) return;
       if (this.dropped.has(id)) return;
-      const pcm = toPcm16(made.samples);
+      const samples = toInt16(made.samples);
       // Milliseconds and counts only: what was said never reaches a log.
       this.host.log.info('voice.stream.spoke', {
         stream: this.host.streamId,
         line: id,
         piece: index,
         speakMs: Math.round(made.speakMs),
-        audioMs: Math.round((pcm.length / SECOND) * 1000),
+        audioMs: Math.round((samples.length / SECOND) * 1000),
       });
-      this.said.made(id, pcm.length);
-      this.queueSound({ id, pcm, offset: 0, last: index === pieces.length - 1 });
+      const last = index === pieces.length - 1;
+      const joined = new Int16Array(carry.length + samples.length);
+      joined.set(carry, 0);
+      joined.set(samples, carry.length);
+      const whole = last ? joined.length : joined.length - (joined.length % UNIT_SAMPLES);
+      carry = joined.slice(whole);
+      let packets: Uint8Array[] = [];
+      try {
+        if (whole > 0) packets = await this.host.encode(joined.subarray(0, whole));
+      } catch {
+        if (!this.host.ended() && hushes === this.hushes) {
+          if (index === 0) this.said.skip(id);
+          this.queueSound(none(id, LINE_FAILED));
+        }
+        return;
+      }
+      if (this.host.ended() || hushes !== this.hushes || this.dropped.has(id)) return;
+      this.said.made(id, samples.length);
+      if (whole > 0 || last) this.queueSound({ id, packets, samples: whole, at: 0, last });
     }
   }
 
-  /** The next 200 ms of sound for the downlink: one line's, from as many of its pieces as fill the slot. */
-  nextSound(): { readonly audio: ReplyAudio; readonly pcm: Int16Array } | undefined {
+  /** The next 200 ms of sound for the downlink: one line's, up to five 40 ms packets from as many of its pieces as fill the unit. */
+  nextSound(): { readonly audio: ReplyAudio; readonly packets: readonly Uint8Array[] } | undefined {
     const head = this.outgoing[0];
     if (head === undefined) return undefined;
-    const pcm = new Int16Array(REPLY_AUDIO_SAMPLES);
-    let filled = 0;
+    const packets: Uint8Array[] = [];
+    const area = this.host.areaBytes();
+    let bytes = 0;
+    let samples = 0;
     let last = false;
     let failed: string | undefined;
-    while (this.outgoing[0]?.id === head.id) {
+    while (this.outgoing[0]?.id === head.id && packets.length < FRAMES_PER_TICK) {
       const piece = this.outgoing[0];
       if (piece === undefined) break;
-      const take = Math.min(REPLY_AUDIO_SAMPLES - filled, piece.pcm.length - piece.offset);
-      pcm.set(piece.pcm.subarray(piece.offset, piece.offset + take), filled);
-      piece.offset += take;
-      filled += take;
-      this.outgoingSamples -= take;
-      if (piece.offset < piece.pcm.length) break;
+      const packet = piece.packets[piece.at];
+      if (packet !== undefined) {
+        // A packet never makes a unit bigger than its area: it waits for the next unit.
+        if (bytes + packet.length > area) break;
+        packets.push(packet);
+        bytes += packet.length;
+        const take = Math.min(UNIT_SAMPLES, piece.samples - piece.at * UNIT_SAMPLES);
+        samples += take;
+        this.outgoingSamples -= take;
+        piece.at += 1;
+        if (piece.at < piece.packets.length) continue;
+      }
       this.outgoing.shift();
       if (piece.failed !== undefined) failed = piece.failed;
       if (piece.last) {
@@ -268,9 +331,6 @@ export class ReplyOut {
       }
     }
     if (last) this.dropped.delete(head.id);
-    return {
-      audio: { id: head.id, samples: filled, last, ...(failed === undefined ? {} : { failed }) },
-      pcm: pcm.subarray(0, filled),
-    };
+    return { audio: { id: head.id, samples, last, ...(failed === undefined ? {} : { failed }) }, packets };
   }
 }

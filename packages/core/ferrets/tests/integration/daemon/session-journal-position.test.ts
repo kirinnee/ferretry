@@ -276,19 +276,20 @@ describe('session journal — replay by pages', () => {
         return await state.tail(file, options);
       },
     };
+    // A slice is the work between two hand-backs, counted in page reads — a count, so a loaded box cannot fail it.
     const slices: number[] = [];
-    let sliceStart = performance.now();
+    let sliceStart = 0;
     const yieldToLoop = async () => {
-      slices.push(performance.now() - sliceStart);
+      slices.push(spy.ranges - sliceStart);
       await new Promise<void>(resolve => setImmediate(resolve));
-      sliceStart = performance.now();
+      sliceStart = spy.ranges;
     };
     const index = new ListedSessionIndex(
       new StateSqliteIndex(new MemoryStateFolder().port(SESSION_STORE_FILES).sqlite(FerretIndexFile)),
     );
     const storage = new DaemonStorage(spied, { now: () => T0 }, new RecordingLog(), index, undefined, yieldToLoop);
     await storage.loadArchive();
-    return { storage, spy, slices, count, begin: () => (sliceStart = performance.now()) };
+    return { storage, spy, slices, count, begin: () => (sliceStart = spy.ranges) };
   }
 
   it('should replay a 100k-line journal a page at a time: no read over a page, no whole-journal read, the loop handed back between pages', async () => {
@@ -306,8 +307,8 @@ describe('session journal — replay by pages', () => {
     const pages = Math.floor((Buffer.byteLength(line(LINES)) * LINES) / JOURNAL_PAGE_BYTES);
     should(spy.maxLines).be.belowOrEqual(Math.ceil(JOURNAL_PAGE_BYTES / (Buffer.byteLength(line(1)) + 1)));
     should(slices.length).be.aboveOrEqual(pages - 2);
-    // The longest stretch of work between two hand-backs (M: measured on this build; the bound is generous for a loaded box).
-    should(Math.max(...slices)).be.below(100);
+    // The loop is handed back after every page: no stretch of work between two hand-backs reads more than one page (M).
+    should(Math.max(...slices)).be.belowOrEqual(1);
     should(storage.findSession(id)?.lastSequence).equal(LINES);
   });
 
