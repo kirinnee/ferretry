@@ -14,9 +14,15 @@ name: CI
 # It was a third of the `main` runs (170 of 513 in two weeks), each billing every Namespace job:
 # its parent has a run of its own, and Release has nothing left to release. A commit that changes any
 # other file as well still runs everything.
+#
+# `rebuild/5.0-after` also runs on push, but ONLY Quick Checks (and the Proof Reuse job Quick needs): the BASE PUSH GATE
+# (docs/standards/ci-cd, "Base push gate"). The branch takes pull requests whose checks ran on their own head, not on
+# the tree that landed, so two green PRs can merge red; this run says whether the base itself is red, and a person or
+# a lane lead's script reads it. Every other job skips on that push (`github.ref == 'refs/heads/main'` in its `if`),
+# Static Checks included: it is a pull-request gate (the ruleset requires it there), not a per-commit base report.
 on:
   push:
-    branches: [main]
+    branches: [main, rebuild/5.0-after]
     paths-ignore:
       - 'Casks/**'
       - 'VERSION'
@@ -49,14 +55,19 @@ on:
 # nothing: Release releases `main`'s head, and the newer run proves every commit the older one held.
 # A run already in progress is never cancelled, so a steady stream of merges cannot starve Release.
 # Manual dispatch keeps a group of its own run id.
+#
+# `rebuild/5.0-after` has a group of its own too, and there a newer push CANCELS the run in progress: only the newest
+# base commit is tested (a verdict on a commit that is already two behind is no use to anyone). The commits the
+# cancelled run held are inside the newer one's tree, so the newer run proves them all.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{
-      github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && format('pr-{0}', github.event.pull_request.number)
+      (github.event_name == 'push' && github.ref == 'refs/heads/rebuild/5.0-after') && 'base'
+      || github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && format('pr-{0}', github.event.pull_request.number)
       || (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main'
       || github.run_id
     }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+  cancel-in-progress: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/rebuild/5.0-after') || (github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
 
 # THE ONE SWITCH of the strict Appendix D report (the `strict-guarantees` job below). Workflow-level, so the job that
 # counts and the `Full CI` verdict (scripts/ci/full-status.sh) read the same value. See docs/standards/ci-cd.
@@ -208,7 +219,7 @@ jobs:
   static:
     name: Static Checks
     needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref == 'refs/heads/main') && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -263,7 +274,7 @@ jobs:
   counters:
     name: Counter Gates
     needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref == 'refs/heads/main') && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -296,7 +307,7 @@ jobs:
   # neighbour. The 4x8 also starts within seconds where an 8x16 queued a median ~5 minutes.
   perf:
     name: Performance Tests
-    if: ${{ !cancelled() && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && (github.event_name != 'push' || github.ref == 'refs/heads/main') && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -353,7 +364,7 @@ jobs:
   int:
     name: Integration Tests
     needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event_name != 'push' || github.ref == 'refs/heads/main')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     # 40 minutes, up from 20: the six shards hold ~9,400 s of test time (880 files; 208 visual files ~37 s each in Chrome),
     # so six parallel streams need ~26 min even perfectly balanced. The old single `all` group never got past 31 files in
     # 20 min (run 45041640864). Shrinking it needs more parallel streams (a bigger runner), not a different split.
@@ -410,7 +421,7 @@ jobs:
   strict-guarantees:
     name: Strict Guarantees
     needs: [quick, int, proof]
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event_name != 'push' || github.ref == 'refs/heads/main')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -455,7 +466,7 @@ jobs:
   # its own, in the verdict's needs, so it overlaps compile instead of lengthening the critical path.
   full-gates:
     needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event_name != 'push' || github.ref == 'refs/heads/main')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 15
     name: Full Gates
     permissions:
@@ -478,7 +489,7 @@ jobs:
 
   compile:
     needs: proof
-    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event_name != 'push' || github.ref == 'refs/heads/main')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 20
     name: Compile Binaries + SIT
     permissions:
@@ -531,7 +542,7 @@ jobs:
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/test.sh sit
 
   smoke:
-    if: ${{ !cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    if: ${{ !cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event_name != 'push' || github.ref == 'refs/heads/main')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
     timeout-minutes: 10
     name: Smoke ${{ matrix.target }}
     needs: [compile, proof]
@@ -583,7 +594,7 @@ jobs:
   smoke-darwin:
     name: Smoke darwin-arm64
     needs: [compile, proof]
-    if: ${{ !cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (vars.MACOS_SMOKE != 'skip' && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null))) }}
+    if: ${{ !cancelled() && needs.compile.result == 'success' && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (vars.MACOS_SMOKE != 'skip' && (((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event_name != 'push' || github.ref == 'refs/heads/main')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null))) }}
     permissions:
       contents: read
     uses: ./.github/workflows/smoke-darwin.yaml
@@ -607,7 +618,7 @@ jobs:
         smoke,
         smoke-darwin,
       ]
-    if: ${{ always() && ((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
+    if: ${{ always() && (((github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event_name != 'push' || github.ref == 'refs/heads/main')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)) }}
     timeout-minutes: 5
     permissions:
       contents: read

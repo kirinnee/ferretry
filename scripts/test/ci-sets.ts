@@ -17,7 +17,7 @@ type Job = {
   steps?: { id?: string; if?: string; name?: string; env?: Record<string, string> }[];
 };
 type Workflow = {
-  on?: { pull_request?: { types?: string[] } };
+  on?: { pull_request?: { types?: string[] }; push?: { branches?: string[] } };
   jobs: Record<string, Job>;
   env?: Record<string, string>;
   concurrency: { group: string; 'cancel-in-progress': string };
@@ -115,10 +115,24 @@ const fullJobs = Object.keys(ci.jobs).filter(
 // Static Checks is half of the quick set (`quick.sh --static`): it runs on EXACTLY Quick's events, never scoped, and is
 // skipped by a sealed proof exactly when Quick is. The perf tier runs on Quick's events too but is NEVER skipped by a
 // proof (see "Perf is never reused" below).
-assert.equal(conditionOf(ci, 'static'), conditionOf(ci, 'quick'), 'Static Checks must run whenever Quick runs');
+// ...except on a push to `rebuild/5.0-after`, which runs Quick alone ("Base push gate" below).
+const notOnBasePush = (condition: string) =>
+  condition.replace(
+    '${{ !cancelled() && ',
+    "${{ !cancelled() && (github.event_name != 'push' || github.ref == 'refs/heads/main') && ",
+  );
+assert.equal(
+  conditionOf(ci, 'static'),
+  notOnBasePush(conditionOf(ci, 'quick')),
+  'Static Checks must run whenever Quick runs, except on a push to the base branch',
+);
 // The counter gates are counts, never timings, so unlike the perf tier they BLOCK a pull request: their own job (a step
 // of the perf job would not count on a PR), on exactly Quick's events, in Full CI's needs.
-assert.equal(conditionOf(ci, 'counters'), conditionOf(ci, 'quick'), 'the counter gates must run whenever Quick runs');
+assert.equal(
+  conditionOf(ci, 'counters'),
+  notOnBasePush(conditionOf(ci, 'quick')),
+  'the counter gates must run whenever Quick runs, except on a push to the base branch',
+);
 assert.ok(needsOf('full').includes('counters'), 'Full CI must wait for the counter gates');
 const successful = Object.fromEntries(
   Object.keys(ci.jobs).map(name => [name, { result: 'success', outputs: { run: 'true' } }]),
@@ -661,6 +675,48 @@ const judgeProof = (needs: object, env: Record<string, string>, eventName = 'pus
     judge({ ...successful, int: { result: 'failure' }, proof: { result: 'success', outputs: { proved: 'true' } } }),
     0,
     'a failed proof never excuses a failed gate',
+  );
+}
+
+// ─── The base push gate ───────────────────────────────────────────────────────────────────────────
+// A push to `rebuild/5.0-after` (docs/standards/ci-cd, "Base push gate") runs Quick Checks and the Proof Reuse job Quick
+// needs, and NOTHING else: not Static, not the counter gates or the perf tier, not the full set, not the verdict. A push
+// to `main` is untouched (every assertion above runs it). Newer base pushes cancel older ones.
+{
+  assert.deepEqual(
+    need(ci.on?.push?.branches, 'on.push.branches'),
+    ['main', 'rebuild/5.0-after'],
+    'CI runs on a push to main and to the base branch, and to no other branch (one run per commit)',
+  );
+  const basePush = { ...event('push'), ref: 'refs/heads/rebuild/5.0-after' };
+  for (const proof of [
+    { result: 'success', outputs: { decided: 'true', proved: 'false', proof: '' } },
+    { result: 'failure', outputs: {} },
+    { result: 'success', outputs: { proved: 'true', proof: 'https://x' } }, // a failed proof job reads success, undecided
+  ])
+    for (const name of Object.keys(ci.jobs).filter(job => job !== 'proof'))
+      assert.equal(
+        starts(conditionOf(ci, name), needsList(jobOf(ci, name)), basePush, { ...successful, proof }, {}),
+        name === 'quick',
+        `${name} on a push to the base branch with proof ${proof.result}/${JSON.stringify(proof.outputs)}`,
+      );
+  assert.equal(
+    evaluate(conditionOf(ci, 'proof'), basePush),
+    true,
+    'Quick needs the proof job, which answers "no" off main',
+  );
+  assert.equal(evaluate(groupOf(ci), basePush), 'base', 'the base branch has one group of its own');
+  assert.equal(evaluate(ci.concurrency['cancel-in-progress'], basePush), true, 'only the newest base commit is tested');
+  assert.notEqual(evaluate(groupOf(ci), basePush), evaluate(groupOf(ci), event('push')), 'main keeps its own group');
+  assert.equal(evaluate(ci.concurrency['cancel-in-progress'], event('push')), false, 'main never cancels in progress');
+  // Quick is the FULL form there: scope.ts scopes a pull request only (scope.test.ts holds the push case).
+  assert.equal(
+    need(
+      need(jobOf(ci, 'quick').steps, 'steps of quick').find(step => step.name === 'Run the quick set'),
+      'quick set step',
+    ).env?.FY_CI_MAIN,
+    "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}",
+    'only main empties the tsc cache and prunes the store; a base push does neither',
   );
 }
 

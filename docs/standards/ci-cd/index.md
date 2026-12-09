@@ -462,16 +462,16 @@ vars.MACOS_SMOKE=skip (owner); darwin binary released unproven`.
 
 ## Workflow split
 
-| Workflow                      | Trigger                                                                                                   | Responsibility                                                                                                                                                          |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CI                            | PR opened/pushed/reopened; `full-ci` labeled; base changed; `main`; dispatch                              | Quick every push; Full on labeled PRs and every non-PR run; exact-head Full CI status                                                                                   |
-| Integration (5.0-after)       | nightly (10:00 UTC), dispatch, and the first push a day to `rebuild/5.0-after` (`int-after.yaml`)         | the full integration set on the rebuild branch, 60 min; red includes a timeout, and a red night opens the `nightly-red` issue "Nightly full CI red" (closed when green) |
-| E2E Slow                      | nightly, dispatch, relevant PRs with `full-ci`                                                            | slow journeys, existing advisory summary                                                                                                                                |
-| Realworld                     | nightly, dispatch (timing tests); `main` and relevant PRs with `full-ci` (macOS and tmux 3.8 proofs only) | machine budgets (nightly), macOS proofs and pinned harness contract; advisory                                                                                           |
-| Harness Contract (latest)     | nightly, dispatch                                                                                         | upstream drift and issue reports                                                                                                                                        |
-| Smoke darwin-arm64 (reusable) | called by CI and CD                                                                                       | existing advisory PR / required release policy                                                                                                                          |
-| Release                       | successful CI on `main`                                                                                   | version, changelog and release tag                                                                                                                                      |
-| CD                            | release tag                                                                                               | compile, required darwin smoke, publish                                                                                                                                 |
+| Workflow                      | Trigger                                                                                                        | Responsibility                                                                                                                                                          |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CI                            | PR opened/pushed/reopened; `full-ci` labeled; base changed; `main`; `rebuild/5.0-after` (Quick only); dispatch | Quick every push; Full on labeled PRs and every non-PR run; exact-head Full CI status                                                                                   |
+| Integration (5.0-after)       | nightly (10:00 UTC), dispatch, and the first push a day to `rebuild/5.0-after` (`int-after.yaml`)              | the full integration set on the rebuild branch, 60 min; red includes a timeout, and a red night opens the `nightly-red` issue "Nightly full CI red" (closed when green) |
+| E2E Slow                      | nightly, dispatch, relevant PRs with `full-ci`                                                                 | slow journeys, existing advisory summary                                                                                                                                |
+| Realworld                     | nightly, dispatch (timing tests); `main` and relevant PRs with `full-ci` (macOS and tmux 3.8 proofs only)      | machine budgets (nightly), macOS proofs and pinned harness contract; advisory                                                                                           |
+| Harness Contract (latest)     | nightly, dispatch                                                                                              | upstream drift and issue reports                                                                                                                                        |
+| Smoke darwin-arm64 (reusable) | called by CI and CD                                                                                            | existing advisory PR / required release policy                                                                                                                          |
+| Release                       | successful CI on `main`                                                                                        | version, changelog and release tag                                                                                                                                      |
+| CD                            | release tag                                                                                                    | compile, required darwin smoke, publish                                                                                                                                 |
 
 The fast E2E jobs now live in `ci.yaml`; there is no separate `e2e.yaml`.
 Realworld and Slow remain advisory and outside the Full CI verdict. Release still
@@ -920,7 +920,7 @@ crashed and the whole step was SIGKILLed at 33 min, all six shards at once, so n
 
 `CI` runs once for each commit under test: a pull request through its `pull_request` run, `main`
 through its `push` run (the run `Release` waits on), and anything else through `workflow_dispatch`.
-`push` is filtered to `main` on purpose. When it fired for every branch and tag, each PR ran every
+`push` is filtered to `main` and `rebuild/5.0-after` on purpose (the latter runs Quick alone: [Base push gate](#base-push-gate)). When it fired for every branch and tag, each PR ran every
 job twice — the branch push and the PR — and each release ran them a third time on the tag, whose
 tree the `main` run of the release commit had already proved. The duplicates drew on the same
 runner pool as the runs that mattered, and macOS runners are the scarcest part of it.
@@ -932,6 +932,77 @@ by `CD` after a release has shipped, and no job reads it. It ignores semantic-re
 (the `@semantic-release/git` assets in `.releaserc.yaml`), over a tree whose parent has a run of its
 own, and `Release` has nothing left to release for it. It was a third of all `main` runs — 170 of
 513 in two weeks, each billing every Namespace job. A commit that touches any other file runs everything.
+
+## Base push gate
+
+`rebuild/5.0-after` takes pull requests whose checks ran on **their own head**, not on the tree that landed. Two green
+PRs can therefore merge into a red base (this happened: F0). GitHub's merge queue would test the landed tree first, but it
+needs an organization and this repository is a personal-account repository, so the gate runs **after** the merge instead:
+a push to `rebuild/5.0-after` runs `Quick Checks` on the new tip, and its colour says whether **the base is red**.
+It detects; it does not prevent.
+
+- **What runs on that push:** `Proof Reuse` (a second; it answers "no" off `main`) and `Quick Checks`. Every other job skips
+  (its `if` holds `github.event_name != 'push' || github.ref == 'refs/heads/main'`), `Static Checks` included: Static is a
+  pull-request gate, required by the ruleset below, not a per-commit base report. A push to `main` is unchanged.
+- **Quick runs its FULL form.** `scripts/ci/scope.ts` scopes a `pull_request` only, and a push has no PR diff to read, so every
+  unit group runs. A diff scope over `github.event.before..after` was rejected: the scope's rules are an allowlist over a PR's
+  merge-base diff, a push can hold several merges, and a wrong filter skips tests silently. A base-red verdict has to be the
+  whole set.
+- **Cost, measured.** Quick on 8 recent pull requests (2026-12-09, runs 48364201291 to 48375561773) took 487-776 s, median
+  about 630 s, and every one of them logged `scope: FULL`, so that is the full form: **about 10.5 minutes on an 8x16,
+  about 85 vCPU-minutes, per base push**. `Proof Reuse` adds 5-9 s on GitHub's runner. At
+  one base push per merged PR this is one extra Quick per merge.
+- **Only the newest base commit is tested.** The push has a concurrency group of its own (`CI-base`) with `cancel-in-progress`,
+  so a newer push cancels the run in progress; the cancelled run's commits are inside the newer tree. A cancelled run is
+  "no verdict yet", not red. `Release` never reads these runs (it waits for `main` only).
+- **The only-down checks** compare against the push's `before` commit (`check-base.sh`), as a push to `main` does. A force push
+  makes `before` unreachable and fails the job on the fetch: the ruleset below blocks force pushes for that reason.
+- **Notifying lane leads** of a red or green base is a local script outside this repository; the repository only
+  produces the run it reads (`gh run list --workflow ci.yaml --branch rebuild/5.0-after --event push`).
+
+### What "base is red" means for merging
+
+A red `Quick Checks` push run on the newest `rebuild/5.0-after` commit means the tree that is on the branch fails its
+own unit set, whatever the PR that landed it showed. Then:
+
+1. No PR merges except the one that makes the base green again (the fix, or a revert of the landed PR).
+2. A PR's own green checks prove nothing about a red base until it is merged with the fix underneath it: update it with the
+   base (`git merge`, never a rebase) and let its checks run again.
+3. A cancelled run is not red; wait for the newest run.
+4. Base red is a statement about `Quick Checks` only: `Static Checks` and the full set are not run on the push.
+
+### The ruleset the owner applies
+
+Settings > Rules > Rulesets > New ruleset > New branch ruleset:
+
+| Setting                                          | Value                                                                                               |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| Enforcement status                               | Active                                                                                              |
+| Target branches                                  | Add target > Include by pattern: `rebuild/5.0-after`                                                |
+| Require a pull request before merging            | on (no required approvals needed to start)                                                          |
+| Require status checks to pass                    | on; add `Quick Checks` and `Static Checks` (the job names, exactly)                                 |
+| Require branches to be up to date before merging | **off** (every PR would need a re-run after every other merge; the push gate is the answer instead) |
+| Block force pushes                               | on                                                                                                  |
+| Restrict deletions                               | on (the default)                                                                                    |
+
+Merge with `gh pr merge --merge` once both checks are green (add `--auto` to merge when they turn green); merge commits only,
+never a squash or a rebase onto the base.
+
+### Which jobs run where
+
+| Job (check name)                                                             | `pull_request`                              | push to `rebuild/5.0-after` |
+| ---------------------------------------------------------------------------- | ------------------------------------------- | --------------------------- |
+| `proof` (Proof Reuse)                                                        | runs                                        | runs (answers "no")         |
+| `quick` (Quick Checks)                                                       | runs, scoped by `scope.ts` unless `full-ci` | **runs, full form**         |
+| `static` (Static Checks)                                                     | runs                                        | skips                       |
+| `counters` (Counter Gates)                                                   | runs                                        | skips                       |
+| `perf` (Performance Tests)                                                   | runs, report-only                           | skips                       |
+| `full-pending` (Full CI Pending)                                             | runs                                        | skips (pull request only)   |
+| `int`, `strict-guarantees`, `full-gates`, `compile`, `smoke`, `smoke-darwin` | only with the `full-ci` label               | skip                        |
+| `full` (Full CI)                                                             | only with the `full-ci` label               | skips                       |
+| One Folder (`one-folder.yaml`)                                               | runs                                        | no such trigger             |
+
+`scripts/test/ci-sets.ts` evaluates every `if` above for both events, so the table cannot drift from the workflow.
 
 ## Superseded runs
 
