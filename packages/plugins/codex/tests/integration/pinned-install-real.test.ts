@@ -101,11 +101,18 @@ describe('the pinned Codex install, for real', () => {
     );
     expect(located).toMatchObject({ outcome: 'located', path, rule: 'pinned copy' });
     expect(pinnedLaunchPrefix(path).at(-1)).toBe(join(w.downloads, `codex/${folder}/vendor/${w.triple}/codex-path`));
-    // A second install replaces it and sweeps the first.
+    // A second install keeps the first as the previous generation (wrappers baked at boot and running ferrets still point into it).
     expect(await installer.run()).toEqual({ installed: true });
-    const again = (await readdir(join(w.downloads, 'codex'))).filter(name => name !== 'current');
-    expect(again).toHaveLength(1);
-    expect(again[0]).not.toBe(folder);
+    const second = (await readdir(join(w.downloads, 'codex'))).filter(name => name !== 'current');
+    expect(second).toHaveLength(2);
+    expect(second).toContain(folder);
+    const newest = second.find(name => name !== folder) as string;
+    // A third install sweeps the first and keeps the second as the previous generation.
+    expect(await installer.run()).toEqual({ installed: true });
+    const third = (await readdir(join(w.downloads, 'codex'))).filter(name => name !== 'current');
+    expect(third).toHaveLength(2);
+    expect(third).toContain(newest);
+    expect(third).not.toContain(folder);
   });
 
   test('a program that prints another version is refused: nothing is found and no folder stays', async () => {

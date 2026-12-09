@@ -88,6 +88,20 @@ describe('hostFacts', () => {
     expect((await readFile(calls, 'utf8')).trim().split('\n')).toHaveLength(2);
   });
 
+  it('does not keep a failed platform read: the next ask runs uname again and keeps the answer (security review 3, LOW 1)', async () => {
+    const calls = join(folder, 'uname-calls.txt');
+    const flag = join(folder, 'uname-ok');
+    await standIn('uname', 'echo x >> "$CALLS"; [ -e "$FLAG" ] || exit 1; echo Linux');
+    const host = hostFacts(spawnWith({ CALLS: calls, FLAG: flag }));
+
+    expect(await host.platform()).toBe('');
+    await writeFile(flag, '');
+    expect(await host.platform()).toBe('linux');
+    expect(await host.platform()).toBe('linux');
+
+    expect((await readFile(calls, 'utf8')).trim().split('\n')).toHaveLength(2);
+  });
+
   it('knows neither when the programs are missing or fail', async () => {
     const empty = join(folder, 'empty');
     await mkdir(empty);

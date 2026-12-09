@@ -115,7 +115,7 @@ let
     outputHashAlgo = "sha256";
     # When a build reports a hash mismatch here, the install inputs changed what it installs: take the
     # `got:` hash. It is the same on every builder, so a mismatch is never fixed by rerunning.
-    outputHash = "sha256-m+nJN5HKOOyvhAMBd4cBhzygzHBXwa1tZFcsAot6+lQ=";
+    outputHash = "sha256-N4JrWJEzjIgZyIY0vIz6yH9E5TLJNb+M5ZfLjhwTLBU=";
     dontFixup = true;
 
     # Read by scripts/validate/bun-deps-hash.sh, which fails a change to the install inputs that did not

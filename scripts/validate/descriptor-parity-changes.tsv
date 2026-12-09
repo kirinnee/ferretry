@@ -574,3 +574,5 @@ route	POST /v1/loops/:loopId/stop	added	new in 5.0 (L1, loops): writes enabled:f
 route	POST /v1/loops/:loopId/resume	added	new in 5.0 (L1, loops): owner only (person): resumes a paused, halted or finished loop; fleet configure
 route	PATCH /v1/loop-settings/:scope	added	new in 5.0 (L1, loops): owner only (person): project or machine loop limits; a raise is held by the config writer; fleet configure
 route	POST /v1/loop-halt	added	new in 5.0 (L1, loops): owner only (person): the brake, one row read before any config; fleet configure
+route	POST /v1/logins/:loginId/token/start	added	new in C58 (logins P2): starts `claude setup-token` on a private pty and answers its sign-in link; person only, fleet configure (passkey step-up), noStore, audited as fleet.configured:token-start; no token or code in the answer
+route	POST /v1/logins/:loginId/token/code	added	new in C58 (logins P2): forwards the one code a person brings back to that child and files the token it prints in the Vault; person only, fleet configure (passkey step-up), noStore, audited as fleet.configured:token-code with ids only; the answer is {ok} or a refusal sentence, never the token
