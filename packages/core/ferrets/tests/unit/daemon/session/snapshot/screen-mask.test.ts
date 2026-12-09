@@ -360,3 +360,50 @@ describe('C58-15 a big screen is masked in slices that give the event loop back'
     expect(result).toBe('refused');
   });
 });
+
+describe('CORE-4c-1 the final marker pass is sliced when the scope can slice', () => {
+  const filler = (rows: number): string[] => Array.from({ length: rows }, () => 'ordinary output row');
+  test('a scope with textAsync answers exactly what a scope with only text answered, and asks it once', async () => {
+    const screen = `$ echo ${SHORT}\n${filler(300).join('\n')}\nkey ${SHORT} again`;
+    const plain = vault({ TOKEN: SHORT });
+    const expected = await plain.read(scope => maskedScreen(scope, screen));
+    let asked = 0;
+    const sliced = await plain.read(scope =>
+      maskedScreen(
+        {
+          ...scope,
+          textAsync: async (text: string) => {
+            asked += 1;
+            await Bun.sleep(0);
+            return scope.text(text);
+          },
+        },
+        screen,
+      ),
+    );
+    expect(sliced).toBe(expected);
+    expect(sliced).not.toContain(SHORT);
+    expect(asked).toBe(1);
+  });
+
+  test('a textAsync that fails fails the masking: nothing is handed on unmasked', async () => {
+    const screen = `${SHORT}\n${filler(10).join('\n')}`;
+    const result = await vault({ TOKEN: SHORT })
+      .read(scope =>
+        maskedScreen(
+          {
+            ...scope,
+            textAsync: async () => {
+              throw new Error('the vault is locked');
+            },
+          },
+          screen,
+        ),
+      )
+      .then(
+        () => 'handed on',
+        () => 'refused',
+      );
+    expect(result).toBe('refused');
+  });
+});
