@@ -207,3 +207,13 @@ console.log(JSON.stringify(out));`,
     expect(out.content).not.toContain(KEY);
   });
 });
+
+describe('a live mask record (maskEnv)', () => {
+  test('masks a value the shell never held, including one added after the masker was built', () => {
+    const maskEnv: Record<string, string> = { OPENAI_API_KEY: 'launch-key-0123456789' };
+    const mask = createMasker({ maskEnv, shellEnv: {}, secretEnvNames: ['OPENAI_API_KEY'] });
+    expect(mask.apply('a launch-key-0123456789')).toBe('a [redacted:OPENAI_API_KEY]');
+    maskEnv.OPENAI_API_KEY = 'renewed-key-0123456789';
+    expect(mask.apply('b renewed-key-0123456789')).toBe('b [redacted:OPENAI_API_KEY]');
+  });
+});

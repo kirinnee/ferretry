@@ -4,7 +4,6 @@ import { ProviderError } from '../../../contract/index.ts';
 import { calculateCeiling } from '../../../agent/modes/strict/compaction/ceiling.ts';
 import { strictMode } from '../../../agent/modes/strict/driver.ts';
 import { CLEARED_OUTPUT } from '../../../agent/modes/strict/prune.ts';
-import { MAX_STEPS_PROMPT } from '../../../agent/modes/strict/steps.ts';
 import { FILLED, ofTokens, signal } from './support.ts';
 
 const usage = (input: number, output = 0): Usage => ({ input, output, cacheRead: 0, cacheWrite: 0 });
@@ -38,6 +37,8 @@ const fake = (opts: { context?: number; compactAt?: number; reply?: () => Promis
     ...(opts.compactAt === undefined ? {} : { compactAt: opts.compactAt }),
     readInstructions: async () => [{ path: '/work/AGENTS.md', scope: 'project', text: 'Be careful.' }],
     now: () => 1_000,
+    shellEnv: {},
+    secretVars: [],
   };
   return { deps, requests };
 };
@@ -77,6 +78,7 @@ describe('strictMode', () => {
         totals: TOTALS,
         messages: [ask('start')],
         step: 1,
+        maxSteps: 50,
         signal: signal(),
       });
       const next = await mode.prepareCall({
@@ -84,6 +86,7 @@ describe('strictMode', () => {
         totals: TOTALS,
         messages: [...ready.messages, call('a'), result('a', 'one')],
         step: 2,
+        maxSteps: 50,
         signal: signal(),
         lastUsage: usage(measured),
       });
@@ -115,6 +118,7 @@ describe('strictMode', () => {
         totals: TOTALS,
         messages: [ask('s'), call('a'), result('a', 'x'), ask('more')],
         step: 1,
+        maxSteps: 50,
         signal: signal(),
       });
       const b = await mode.prepareCall({
@@ -122,6 +126,7 @@ describe('strictMode', () => {
         totals: TOTALS,
         messages: [...a.messages, call('b'), result('b', 'y')],
         step: 2,
+        maxSteps: 50,
         signal: signal(),
         lastUsage: usage(150_000),
       });
@@ -137,7 +142,14 @@ describe('strictMode', () => {
     const calls: ModelMessage[][] = [];
     let history: ModelMessage[] = [ask('hello')];
     for (let step = 1; step <= 3; step += 1) {
-      const prepared = await mode.prepareCall({ turn: 1, totals: TOTALS, messages: history, step, signal: signal() });
+      const prepared = await mode.prepareCall({
+        turn: 1,
+        totals: TOTALS,
+        messages: history,
+        step,
+        maxSteps: 50,
+        signal: signal(),
+      });
       calls.push([...prepared.messages]);
       history = [...prepared.messages, call(`c${step}`), result(`c${step}`, `out ${step}`)];
     }
@@ -158,6 +170,7 @@ describe('strictMode', () => {
           totals: TOTALS,
           messages: history,
           step: 1,
+          maxSteps: 50,
           signal: signal(),
         });
         history = [...prepared.messages, call(id), result(id, ofTokens(30_000))];
@@ -167,7 +180,14 @@ describe('strictMode', () => {
     await turn('t1', ['a', 'b']);
     await turn('t2', ['c']);
     await turn('t3', ['d']);
-    const prepared = await mode.prepareCall({ turn: 1, totals: TOTALS, messages: history, step: 1, signal: signal() });
+    const prepared = await mode.prepareCall({
+      turn: 1,
+      totals: TOTALS,
+      messages: history,
+      step: 1,
+      maxSteps: 50,
+      signal: signal(),
+    });
     const outputs = prepared.messages.filter(message => message.role === 'tool').map(message => message.text);
     expect(outputs.includes(CLEARED_OUTPUT)).toBe(true);
     expect(outputs.at(-1)).not.toBe(CLEARED_OUTPUT);
@@ -189,6 +209,7 @@ describe('strictMode', () => {
         result('b', ofTokens(20_000)),
       ],
       step: 1,
+      maxSteps: 50,
       signal: signal(),
     });
     const compacted = await mode.compactNow(signal());
@@ -214,6 +235,7 @@ describe('strictMode', () => {
       totals: TOTALS,
       messages: [ask('s'), call('a'), result('a', ofTokens(20_000))],
       step: 1,
+      maxSteps: 50,
       signal: signal(),
     });
     const compacted = await mode.compactNow(signal());
@@ -222,19 +244,19 @@ describe('strictMode', () => {
     expect(requests[0]?.tools).toEqual([]);
   });
 
-  it('appends the last-step prompt to the call only, never to the history it keeps', async () => {
+  it('on the loop’s last step adds the last-step prompt to the call and asks for no tool call; before it, neither', async () => {
     const { deps } = fake();
     const mode = strictMode(deps);
-    // no maxSteps limit is set by the contract: the prompt must NOT appear
-    const prepared = await mode.prepareCall({
-      turn: 1,
-      totals: TOTALS,
-      messages: [ask('hi')],
-      step: 99,
-      signal: signal(),
-    });
-    expect(prepared.messages.some(message => message.role === 'assistant')).toBe(false);
-    expect(MAX_STEPS_PROMPT.length).toBeGreaterThan(0);
+    const call = (step: number) =>
+      mode.prepareCall({ turn: 1, totals: TOTALS, messages: [ask('hi')], step, maxSteps: 50, signal: signal() });
+    const early = await call(49);
+    expect(early.toolChoice).toBeUndefined();
+    expect(JSON.stringify(early.messages)).not.toContain('MAXIMUM STEPS REACHED');
+    const last = await call(50);
+    expect(last.toolChoice).toBe('none');
+    expect(JSON.stringify(last.messages)).toContain('MAXIMUM STEPS REACHED');
+    // The reminder rides the call only: the next, earlier step starts from history without it.
+    expect((await call(1)).toolChoice).toBeUndefined();
   });
 
   it('hides the tools upstream leaves out and keeps the rest', () => {

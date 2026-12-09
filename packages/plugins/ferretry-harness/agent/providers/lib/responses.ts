@@ -103,6 +103,7 @@ export function buildResponses(req: ModelRequest, o: ResponsesOptions): Response
     include: ['reasoning.encrypted_content'],
     stream: true,
   };
+  if (req.toolChoice === 'none') body.tool_choice = 'none';
   if (req.sessionId !== undefined) body.prompt_cache_key = req.sessionId;
   if (req.maxOutputTokens !== undefined) body.max_output_tokens = req.maxOutputTokens;
   Object.assign(body, req.extra ?? {});
