@@ -86,8 +86,9 @@ export function lifecycleStatus(
     case 'idle':
       return ON_ITS_WAY_UP.has(current) ? 'running' : undefined;
     case 'stopped':
-      // An agent that died on an ended login keeps the status: it is what Warden moves and the restore resumes by.
-      if (current === 'login_ended') return endedOnLogin ? undefined : 'stopped';
+      // An agent that died on an ended login keeps (or, when the sweep missed it, takes) the status: it is what Warden moves and the restore resumes by.
+      if (endedOnLogin) return current === 'login_ended' ? undefined : 'login_ended';
+      if (current === 'login_ended') return 'stopped';
       return ended ? undefined : 'stopped';
   }
 }

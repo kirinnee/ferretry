@@ -207,6 +207,10 @@ test('H2 an agent that dies on an ended login keeps its login_ended document thr
   expect(lifecycleStatus('login_ended', 'stopped', 'lifecycle', endedOnLogin)).toBeUndefined();
   // A stop that is anyone's own decision still ends the document, and a new run (after the restore) revives it.
   expect(lifecycleStatus('login_ended', 'stopped', 'lifecycle', false)).toBe('stopped');
+  // L1 (review 2): a ferret the sweep missed (still `starting`/`running`) that dies on the ended login becomes `login_ended`, not `stopped`.
+  expect(lifecycleStatus('starting', 'stopped', 'lifecycle', true)).toBe('login_ended');
+  expect(lifecycleStatus('running', 'stopped', 'lifecycle', true)).toBe('login_ended');
+  expect(lifecycleStatus('kill_failed', 'stopped', 'lifecycle', true)).toBeUndefined();
   expect(lifecycleStatus('login_ended', 'starting', 'lifecycle', true)).toBe('starting');
   expect(lifecycleStatus('login_ended', 'starting', 'reconcile', true)).toBeUndefined();
 });
