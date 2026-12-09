@@ -8,32 +8,23 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   modelBundle,
-  modelDownloadBytes,
   ON_DEVICE_MODEL_IDS,
   ON_DEVICE_MODELS,
   type OnDeviceModel,
   onDeviceModel,
-  PARAKEET_CATALOG_MODEL,
-  type ParakeetCatalogModel,
   runtimeBundle,
   SPEECH_RUNTIMES,
   type SpeechRuntime,
-  VOSK_CATALOG_MODEL,
   validateModelCatalog,
 } from '../../../../app/lib/stt/model-catalog.ts';
-import {
-  PARAKEET_CACHE,
-  PARAKEET_TOTAL_BYTES,
-  PARAKEET_VERSION_LABEL,
-} from '../../../../app/lib/stt/parakeet-model.ts';
-import { VOSK_CACHE, VOSK_RUNTIME_FILE, VOSK_RUNTIME_VERSION } from '../../../../app/lib/stt/vosk-model.ts';
+import { PARAKEET_TDT_110M_MODEL, type SherpaCatalogModel } from '../../../../app/lib/stt/sherpa-models.ts';
 
 const COMMIT = 'a'.repeat(40);
 const SHA = 'b'.repeat(64);
 
 const model = (overrides: Partial<OnDeviceModel> = {}): OnDeviceModel =>
   ({
-    ...PARAKEET_CATALOG_MODEL,
+    ...PARAKEET_TDT_110M_MODEL,
     source: { repository: 'org/model', revision: COMMIT },
     files: [
       {
@@ -48,7 +39,7 @@ const model = (overrides: Partial<OnDeviceModel> = {}): OnDeviceModel =>
   }) as OnDeviceModel;
 
 const sharedRuntime: SpeechRuntime = {
-  id: 'onnxruntime-web',
+  id: 'sherpa-onnx',
   label: 'Test runtime',
   version: '1.0.0',
   licence: 'MIT',
@@ -74,53 +65,35 @@ describe('the shipped catalog', () => {
     should(ON_DEVICE_MODELS.map(entry => entry.id)).eql([...ON_DEVICE_MODEL_IDS]);
   });
 
-  it('keeps Parakeet exactly where it was before the catalog existed', () => {
-    should(PARAKEET_CATALOG_MODEL.cache).equal(PARAKEET_CACHE);
-    should(PARAKEET_CATALOG_MODEL.keyRoot).equal('/fy-stt/parakeet');
-    should(PARAKEET_CATALOG_MODEL.versionLabel).equal(PARAKEET_VERSION_LABEL);
-    should(modelDownloadBytes(PARAKEET_CATALOG_MODEL)).equal(PARAKEET_TOTAL_BYTES);
+  it('ships exactly the two on-device engines: Parakeet 110M and Google live words', () => {
+    should([...ON_DEVICE_MODEL_IDS]).eql(['parakeet-tdt-110m', 'google-audio-transcriber']);
+    should(Object.keys(SPEECH_RUNTIMES)).eql(['sherpa-onnx', 'mediapipe-audio']);
+  });
+
+  it('keeps Parakeet 110M in its own cache', () => {
+    should(PARAKEET_TDT_110M_MODEL.cache).equal('fy:voice:parakeet-tdt-110m');
+    should(PARAKEET_TDT_110M_MODEL.keyRoot).equal('/fy-stt/parakeet-tdt-110m');
   });
 
   it('finds an entry by id, and nothing for browser voice or an unknown id', () => {
-    should(onDeviceModel('parakeet')).equal(PARAKEET_CATALOG_MODEL);
+    should(onDeviceModel('parakeet-tdt-110m')).equal(PARAKEET_TDT_110M_MODEL);
+    should(onDeviceModel('parakeet')).be.null();
+    should(onDeviceModel('moonshine-tiny-en')).be.null();
     should(onDeviceModel('browser')).be.null();
     should(onDeviceModel('nope')).be.null();
     should(onDeviceModel(null)).be.null();
     should(onDeviceModel(undefined)).be.null();
   });
-
-  it('lists Vosk small English as the streaming light floor, on its own runtime', () => {
-    should(onDeviceModel('vosk-small-en')).equal(VOSK_CATALOG_MODEL);
-    should(VOSK_CATALOG_MODEL).match({
-      family: 'vosk',
-      licence: 'Apache-2.0',
-      languages: ['en'],
-      runtime: 'vosk-wasm',
-      streaming: true,
-      nearLive: false,
-      cache: VOSK_CACHE,
-    });
-    should(SPEECH_RUNTIMES['vosk-wasm']).eql({
-      id: 'vosk-wasm',
-      label: `Vosk WebAssembly ${VOSK_RUNTIME_VERSION}`,
-      version: VOSK_RUNTIME_VERSION,
-      licence: 'Apache-2.0',
-      file: VOSK_RUNTIME_FILE,
-      shared: null,
-    });
-    should(modelDownloadBytes(VOSK_CATALOG_MODEL)).equal(41_205_931 + VOSK_RUNTIME_FILE.bytes);
-    should(modelDownloadBytes(VOSK_CATALOG_MODEL)).be.below(modelDownloadBytes(PARAKEET_CATALOG_MODEL));
-  });
 });
 
 describe('modelBundle / runtimeBundle', () => {
   it('turns a model into the store bundle its install uses', () => {
-    should(modelBundle(PARAKEET_CATALOG_MODEL)).eql({
-      name: 'Parakeet',
-      cache: PARAKEET_CACHE,
-      keyRoot: '/fy-stt/parakeet',
-      versionLabel: PARAKEET_VERSION_LABEL,
-      files: PARAKEET_CATALOG_MODEL.files,
+    should(modelBundle(PARAKEET_TDT_110M_MODEL)).eql({
+      name: 'Parakeet 110M',
+      cache: 'fy:voice:parakeet-tdt-110m',
+      keyRoot: '/fy-stt/parakeet-tdt-110m',
+      versionLabel: PARAKEET_TDT_110M_MODEL.versionLabel,
+      files: PARAKEET_TDT_110M_MODEL.files,
     });
   });
 
@@ -132,7 +105,7 @@ describe('modelBundle / runtimeBundle', () => {
       versionLabel: 'Test runtime',
       files: [{ role: 'runtime', label: 'Speech runtime', bytes: 5, sha256: SHA, url: '/assets/runtime.wasm' }],
     });
-    should(runtimeBundle(SPEECH_RUNTIMES['onnxruntime-web'], '/assets/ort.wasm')).be.null();
+    should(runtimeBundle({ ...sharedRuntime, shared: null }, '/assets/x.wasm')).be.null();
   });
 });
 
@@ -150,14 +123,14 @@ describe('validateModelCatalog', () => {
     ]) {
       const [file] = model().files;
       should(validateModelCatalog([model({ files: [{ ...only(file), url }] })])).eql([
-        `parakeet: encoder is not pinned at org/model@${COMMIT}.`,
+        `parakeet-tdt-110m: encoder is not pinned at org/model@${COMMIT}.`,
       ]);
     }
   });
 
   it('refuses a revision that is a branch or tag, not a commit', () => {
     const problems = validateModelCatalog([model({ source: { repository: 'org/model', revision: 'main' } })]);
-    should(problems).containEql('parakeet: the revision is not a 40-hex commit.');
+    should(problems).containEql('parakeet-tdt-110m: the revision is not a 40-hex commit.');
   });
 
   it('refuses a missing or malformed digest and an impossible size', () => {
@@ -173,21 +146,21 @@ describe('validateModelCatalog', () => {
         }),
       ]),
     ).eql([
-      "parakeet: encoder's SHA-256 is not 64 hex digits.",
-      "parakeet: decoder's size is not a positive whole number of bytes.",
-      "parakeet: joiner's size is not a positive whole number of bytes.",
+      "parakeet-tdt-110m: encoder's SHA-256 is not 64 hex digits.",
+      "parakeet-tdt-110m: decoder's size is not a positive whole number of bytes.",
+      "parakeet-tdt-110m: joiner's size is not a positive whole number of bytes.",
     ]);
   });
 
   it('refuses a role, an id, a cache or a key root used twice', () => {
     const [file] = model().files;
     should(validateModelCatalog([model({ files: [only(file), only(file)] })])).eql([
-      'parakeet: role encoder is used twice.',
+      'parakeet-tdt-110m: role encoder is used twice.',
     ]);
     should(validateModelCatalog([model(), model()])).eql([
-      'parakeet: id parakeet is used twice.',
-      'parakeet: cache fy:voice:parakeet is used twice.',
-      'parakeet: key root /fy-stt/parakeet is used twice.',
+      'parakeet-tdt-110m: id parakeet-tdt-110m is used twice.',
+      'parakeet-tdt-110m: cache fy:voice:parakeet-tdt-110m is used twice.',
+      'parakeet-tdt-110m: key root /fy-stt/parakeet-tdt-110m is used twice.',
     ]);
   });
 
@@ -195,7 +168,7 @@ describe('validateModelCatalog', () => {
     const broken = model({
       id: 'browser' as OnDeviceModel['id'],
       cache: 'models',
-      runtime: 'nope' as ParakeetCatalogModel['runtime'],
+      runtime: 'nope' as SherpaCatalogModel['runtime'],
       languages: [],
       files: [],
     });
@@ -210,19 +183,19 @@ describe('validateModelCatalog', () => {
 
   it('holds a runtime to the same rules, and a shared one to a cache of its own', () => {
     const runtimes = {
-      'onnxruntime-web': {
+      'sherpa-onnx': {
         ...sharedRuntime,
         file: { ...sharedRuntime.file, sha256: 'x', bytes: -1 },
-        shared: { cache: 'fy:voice:parakeet', keyRoot: '/fy-stt/parakeet' },
+        shared: { cache: 'fy:voice:parakeet-tdt-110m', keyRoot: '/fy-stt/parakeet-tdt-110m' },
       },
-      other: { ...sharedRuntime, id: 'onnxruntime-web' as const, shared: { cache: 'bad', keyRoot: '/r' } },
+      other: { ...sharedRuntime, id: 'sherpa-onnx' as const, shared: { cache: 'bad', keyRoot: '/r' } },
     };
-    should(validateModelCatalog([PARAKEET_CATALOG_MODEL], runtimes)).eql([
-      "onnxruntime-web: the runtime's SHA-256 is not 64 hex digits.",
-      "onnxruntime-web: the runtime's size is not a positive whole number of bytes.",
-      'onnxruntime-web: cache bad is not fy:voice:<model>.',
-      'parakeet: cache fy:voice:parakeet is used twice.',
-      'parakeet: key root /fy-stt/parakeet is used twice.',
+    should(validateModelCatalog([PARAKEET_TDT_110M_MODEL], runtimes)).eql([
+      "sherpa-onnx: the runtime's SHA-256 is not 64 hex digits.",
+      "sherpa-onnx: the runtime's size is not a positive whole number of bytes.",
+      'sherpa-onnx: cache bad is not fy:voice:<model>.',
+      'parakeet-tdt-110m: cache fy:voice:parakeet-tdt-110m is used twice.',
+      'parakeet-tdt-110m: key root /fy-stt/parakeet-tdt-110m is used twice.',
     ]);
   });
 });

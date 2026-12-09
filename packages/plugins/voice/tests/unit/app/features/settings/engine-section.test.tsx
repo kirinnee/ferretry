@@ -11,11 +11,7 @@ import {
   type EngineSectionProps,
   type TrialClock,
 } from '../../../../../app/features/settings/engine-section.tsx';
-import {
-  BROWSER_ACTIVE_NOTE,
-  NO_ENGINE_NOTE,
-  PARAKEET_ACTIVE_NOTE,
-} from '../../../../../app/features/settings/voice-engine-choice.tsx';
+import { BROWSER_ACTIVE_NOTE, NO_ENGINE_NOTE } from '../../../../../app/features/settings/voice-engine-choice.tsx';
 import { ON_DEVICE_MODELS, type OnDeviceModel } from '../../../../../app/lib/stt/model-catalog.ts';
 import type { ModelInstaller, ModelInstallOptions, ModelStoreStatus } from '../../../../../app/lib/stt/model-store.ts';
 import {
@@ -33,8 +29,8 @@ import { interact, mount, must } from '../../../../support/app/dom.ts';
 
 // A real catalog engine (the cards read its measured numbers by id), backed by the fakes below.
 const STREAMING: OnDeviceModel = must(
-  ON_DEVICE_MODELS.find(model => model.id === 'sherpa-zipformer-en') ?? null,
-  'the Zipformer model',
+  ON_DEVICE_MODELS.find(model => model.id === 'google-audio-transcriber') ?? null,
+  'the Google live words model',
 );
 
 class Store implements ModelInstaller {
@@ -143,13 +139,8 @@ describe('<EngineSection>', () => {
   it('draws the cards, the Try it row and the downloaded list, and chooses through the one change port', async () => {
     const chosen: string[] = [];
     const view = await mount(<EngineSection {...props({ onChange: engine => chosen.push(engine) })} />);
-    // Short on purpose: this device's default, two more and the browser's own; the rest is one press away.
-    expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(4);
-    await interact(() =>
-      must(view.container.querySelector<HTMLButtonElement>('[data-engine-show-all]'), 'show all').click(),
-    );
-    expect(view.container.querySelectorAll('.fy-engine-card').length).toBeGreaterThan(5);
-    expect(view.container.querySelector('[data-engine-show-all]')).toBeNull();
+    // Exactly the shipped engines: Parakeet 110M, Google live words, and the browser's own.
+    expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(3);
     expect(view.container.querySelector('[data-engine="off"]')).toBeNull();
     const radio = must(
       view.container.querySelector<HTMLInputElement>('input[type="radio"][value="browser"]'),
@@ -169,8 +160,11 @@ describe('<EngineSection>', () => {
       <EngineSection {...props({ models: [STREAMING], voices: new OnDeviceVoices([voice]) })} />,
     );
     await settle();
-    const row = must(view.container.querySelector<HTMLElement>('[data-downloaded="sherpa-zipformer-en"]'), 'the row');
-    expect(row.textContent).toContain('Zipformer');
+    const row = must(
+      view.container.querySelector<HTMLElement>('[data-downloaded="google-audio-transcriber"]'),
+      'the row',
+    );
+    expect(row.textContent).toContain('Google live words');
     await interact(() => button(row, 'Remove').click());
     expect(store.removes).toBe(1);
     await settle();
@@ -186,7 +180,7 @@ describe('<EngineSection>', () => {
     const view = await mount(
       <EngineSection
         {...props({
-          value: 'sherpa-zipformer-en' as never,
+          value: 'google-audio-transcriber' as never,
           models: [STREAMING],
           voices: new OnDeviceVoices([voice]),
           clock: time.clock,
@@ -212,7 +206,7 @@ describe('<EngineSection>', () => {
     const view = await mount(
       <EngineSection
         {...props({
-          value: 'sherpa-zipformer-en' as never,
+          value: 'google-audio-transcriber' as never,
           models: [STREAMING],
           voices: new OnDeviceVoices([voiceFor(store)]),
         })}
@@ -230,7 +224,7 @@ describe('the engine sentences', () => {
   it('promises the audio stays here only for an on-device engine', () => {
     expect(activeEngineNote(null)).toBe(NO_ENGINE_NOTE);
     expect(activeEngineNote('browser')).toBe(BROWSER_ACTIVE_NOTE);
-    expect(activeEngineNote('parakeet')).toBe(PARAKEET_ACTIVE_NOTE);
+    expect(activeEngineNote('parakeet-tdt-110m')).toBe('Parakeet 110M is active: audio never leaves this device.');
     expect(activeEngineNote('unknown' as never)).toBe('This engine is active: audio never leaves this device.');
   });
 
@@ -286,9 +280,9 @@ describe('the engine sentences', () => {
     expect(checked()).toEqual(['parakeet-tdt-110m']);
     // An engine the device chose wins over the machine's default.
     await view.render(
-      <EngineSection {...props({ ...withVoices, machineDefault: 'browser', value: 'sherpa-zipformer-en' })} />,
+      <EngineSection {...props({ ...withVoices, machineDefault: 'browser', value: 'google-audio-transcriber' })} />,
     );
-    expect(checked()).toEqual(['sherpa-zipformer-en']);
+    expect(checked()).toEqual(['google-audio-transcriber']);
     await view.unmount();
   });
 });

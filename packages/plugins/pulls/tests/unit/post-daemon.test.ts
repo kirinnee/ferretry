@@ -6,7 +6,6 @@ import type { GitAccountsApi } from '@ferretry/plugin-git-accounts/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { MAX_POST_BODY, NO_SECRET_FIELDS, POST_CODES } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
-import { LEDGER_MAX_ENTRIES } from '../../daemon/features/post/ledger.ts';
 import { FakeGithub, servePosts } from '../fixtures/fake-github/index.ts';
 
 const P1 = '11111111-1111-4111-8111-111111111111';
@@ -54,7 +53,15 @@ async function boot(
     ...(gate === null ? {} : { uses: { gate } }),
   });
   const logs = () => host.logs;
-  const post = async (leaf: string, body: unknown) => await host.request('POST', `${BASE}/${leaf}`, { body });
+  // The tap's one id travels as the header the kernel keeps its receipt under, and in the body as before.
+  // `requestId` in what a test passes is the tap's id: it goes in the header, the only place the daemon reads it.
+  const post = async (leaf: string, given: object, headers: Record<string, string> = {}) => {
+    const { requestId = ID, ...body } = given as { requestId?: string };
+    return await host.request('POST', `${BASE}/${leaf}`, {
+      body,
+      headers: { 'x-fy-request-id': requestId, ...headers },
+    });
+  };
   return {
     host,
     logs,
@@ -68,7 +75,7 @@ async function boot(
   };
 }
 
-const comment = (extra: object = {}) => ({ requestId: ID, body: 'Looks good to me.', account: SHOWN, ...extra });
+const comment = (extra: object = {}) => ({ body: 'Looks good to me.', account: SHOWN, ...extra });
 const posted = (w: { github: FakeGithub }) => w.github.seen.filter(call => call.method === 'POST');
 /** The lines a post leaves on the log: the intent before it is sent, and the outcome after. */
 const lines = (w: { gate: FakeGate | null }, event: 'pulls.comment.intent' | 'pulls.comment.posted') =>
@@ -95,7 +102,8 @@ describe('POST …/comment', () => {
     const first = await w.post('comment', comment());
     const again = await w.post('comment', comment());
     expect(again.status).toBe(201);
-    expect(again.json()).toMatchObject({ id: (first.json() as { id: string }).id, replayed: true });
+    // The kernel answers a repeat from its receipt: the first answer again, never a second post.
+    expect(again.json()).toEqual({ ...(first.json() as object), replayed: true });
     const both = await Promise.all([
       w.post('comment', comment({ requestId: 'req-bbbbbbbbbbbbbbbb' })),
       w.post('comment', comment({ requestId: 'req-bbbbbbbbbbbbbbbb' })),
@@ -108,12 +116,12 @@ describe('POST …/comment', () => {
     expect(lines(w, 'pulls.comment.intent')).toHaveLength(2);
   });
 
-  test('a request id used for a different comment is refused and sends nothing', async () => {
+  test('a request id used for a different comment is refused (422) and sends nothing', async () => {
     const w = await boot();
     await w.post('comment', comment());
     const other = await w.post('comment', comment({ body: 'something else' }));
-    expect(other.status).toBe(409);
-    expect(other.json()).toMatchObject({ code: POST_CODES.requestReused });
+    expect(other.status).toBe(422);
+    expect(other.json()).toMatchObject({ code: 'request_id_reused' });
     expect(w.posts.posted).toHaveLength(1);
   });
 
@@ -238,17 +246,30 @@ describe('POST …/comment', () => {
 
   test('a project without that repository, an unknown project and a bad number are refused', async () => {
     const w = await boot();
-    expect((await w.host.request('POST', `/v1/pulls/${P1}/octo~other/7/comment`, { body: comment() })).status).toBe(
-      404,
-    );
+    expect(
+      (
+        await w.host.request('POST', `/v1/pulls/${P1}/octo~other/7/comment`, {
+          body: comment(),
+          headers: { 'x-fy-request-id': ID },
+        })
+      ).status,
+    ).toBe(404);
     expect(
       (
         await w.host.request('POST', `/v1/pulls/33333333-3333-4333-8333-333333333333/octo~demo/7/comment`, {
           body: comment(),
+          headers: { 'x-fy-request-id': ID },
         })
       ).status,
     ).toBe(404);
-    expect((await w.host.request('POST', `/v1/pulls/${P1}/octo~demo/0/comment`, { body: comment() })).status).toBe(400);
+    expect(
+      (
+        await w.host.request('POST', `/v1/pulls/${P1}/octo~demo/0/comment`, {
+          body: comment(),
+          headers: { 'x-fy-request-id': ID },
+        })
+      ).status,
+    ).toBe(400);
     expect(w.github.seen).toHaveLength(0);
   });
 });
@@ -519,22 +540,5 @@ describe('the audit trail of a post', () => {
     expect(said).toHaveLength(1);
     expect(JSON.stringify(said)).toContain(ID);
     expect(JSON.stringify(said)).not.toContain('Looks good');
-  });
-});
-
-describe('a full ledger', () => {
-  test('a new id is refused busy once the ledger holds as many live posts as it may; a held id is still answered', async () => {
-    const w = await boot();
-    const id = (n: number) => `req-fill-${String(n).padStart(8, '0')}`;
-    for (let n = 0; n < LEDGER_MAX_ENTRIES; n += 1)
-      expect((await w.post('comment', comment({ requestId: id(n) }))).status).toBe(201);
-    const full = await w.post('comment', comment({ requestId: id(LEDGER_MAX_ENTRIES) }));
-    expect(full.status).toBe(503);
-    expect(full.json()).toMatchObject({ code: POST_CODES.busy });
-    // The oldest is the one a retry would be: it is still there, and is answered, not posted again.
-    const retry = await w.post('comment', comment({ requestId: id(0) }));
-    expect(retry.status).toBe(201);
-    expect(retry.json()).toMatchObject({ replayed: true });
-    expect(w.posts.posted).toHaveLength(LEDGER_MAX_ENTRIES);
   });
 });

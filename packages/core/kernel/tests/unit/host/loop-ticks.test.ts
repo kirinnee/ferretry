@@ -1,6 +1,6 @@
-/** CORE-2b: the loop meter ticks every 10 ms only while something is in flight, and every 100 ms when nothing is. Driven clock, counts only. */
+/** CORE-2b: the loop meter ticks every 10 ms only while work that started in the last BUSY_AGE_MS is in flight, and every 100 ms otherwise. Driven clock, counts only. */
 import { expect, test } from 'bun:test';
-import { createLoopMeter, startLoopTicks } from '../../../host/loop-health.ts';
+import { BUSY_AGE_MS, createLoopMeter, startLoopTicks } from '../../../host/loop-health.ts';
 import { createSliceLog } from '../../../host/pacer.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 
@@ -21,7 +21,7 @@ function rig() {
   const ticks = startLoopTicks({
     meter,
     every: (ms, fn) => driven.every(ms, fn),
-    busy: () => slices.inFlight() > 0,
+    busy: () => slices.working(BUSY_AGE_MS),
   });
   /** How many ticks the meter hears while the clock moves `ms`. */
   const heardIn = async (ms: number): Promise<number> => {
@@ -42,12 +42,39 @@ test('idle: one tick per 100 ms; a route starts: one per 10 ms within a tick; it
   // The edge itself ticks once, and the next period is 10 ms.
   expect(lags.length - before).toBe(1);
   expect(await heardIn(100)).toBe(10);
-  expect(await heardIn(1_000)).toBe(100);
 
   finish();
   await route;
   // One more fast tick notices the work is over; after that it is 100 ms again.
   await heardIn(10);
+  expect(await heardIn(1_000)).toBe(10);
+  ticks.stop();
+});
+
+test('a job that never settles is fast for BUSY_AGE_MS and one tick, then ticks are 100 ms apart', async () => {
+  const { slices, heardIn, ticks } = rig();
+  slices.job('board-github-watch', () => new Promise<void>(() => {}));
+  await heardIn(BUSY_AGE_MS + 10);
+  expect(slices.inFlight()).toBe(1);
+  expect(await heardIn(10_000)).toBe(100);
+  ticks.stop();
+});
+
+test('a route that never settles is open, then a second route starts: 10 ms again within one tick', async () => {
+  const { slices, lags, heardIn, ticks } = rig();
+  slices.route('POST /v1/agent/tools', () => new Promise<void>(() => {}));
+  await heardIn(BUSY_AGE_MS + 10);
+  expect(await heardIn(1_000)).toBe(10);
+
+  let finish: () => void = () => {};
+  const before = lags.length;
+  const second = slices.route('GET /v1/y', () => new Promise<void>(resolve => (finish = resolve)));
+  // The start wakes the slow meter even though a parked wait is already open.
+  expect(lags.length - before).toBe(1);
+  expect(await heardIn(100)).toBe(10);
+  finish();
+  await second;
+  await heardIn(BUSY_AGE_MS + 10);
   expect(await heardIn(1_000)).toBe(10);
   ticks.stop();
 });

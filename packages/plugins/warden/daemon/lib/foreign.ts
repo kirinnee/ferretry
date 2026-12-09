@@ -16,6 +16,8 @@ export const SessionStatusSchema = z.enum([
   'awaiting_user',
   'interrupted',
   'rate_limited',
+  // Its login ended: NOT terminal (`WARDEN_TERMINAL_STATUSES`), because `loginEndedSubjects` drops terminal statuses.
+  'login_ended',
   'retrying',
   'kill_failed',
   'waiting',

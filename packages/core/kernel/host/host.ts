@@ -1,4 +1,4 @@
-import { relative } from 'node:path';
+import { join, relative } from 'node:path';
 import type {
   BinaryNames,
   BoundAddress,
@@ -136,6 +136,7 @@ import { undeclaredHostFacts } from './adapters/host-facts.ts';
 import { NO_SELF_COUNTERS, undeclaredSelfCounters } from './adapters/self-counters.ts';
 import { NO_FILE_EVENTS, polledOnly, undeclaredFileEvents } from './adapters/file-events.ts';
 import {
+  BUSY_AGE_MS,
   createLoopMeter,
   describeLoopStall,
   type IoPressureSource,
@@ -165,6 +166,8 @@ import {
 import type { HostStatePort, PrivatePin } from './state/state-port.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
+import { ExactlyOnce } from './receipts/exactly-once.ts';
+import { ReceiptStore, receiptFileProblem } from './receipts/store.ts';
 import { composePrivateFiles, privacyRefusals } from '../manifest/privacy.ts';
 import { ensureInternalRootBases, ensureWorktreesBase, ownFolderSpellings, rootsPortFor } from './roots.ts';
 import { NO_PROCESS_TABLE, type ProcessTable, processesPortFor } from './processes.ts';
@@ -590,12 +593,12 @@ async function bootLocked(
   });
   let serving = false;
   const stopIoPressure = ioPressure?.start();
-  // Fast (10 ms) while booting or while a job or a route is in flight (an open stream is not work: the app is open nearly always); 100 ms with nothing in flight.
+  // Fast (10 ms) while booting or while a job or a route STARTED within BUSY_AGE_MS is in flight (a parked wait, a long poll or an open stream is not work); 100 ms otherwise.
   if (adapters.loopHealth !== undefined)
     loopTicks = startLoopTicks({
       meter: loop,
       every: (interval, fn) => clock.every(interval, fn),
-      busy: () => !serving || slices.inFlight() > 0,
+      busy: () => !serving || slices.working(BUSY_AGE_MS),
       // What the watchdog quotes if it has to end the process: the boot step still running, never a path or value.
       onTick: () => watchdog?.beat(serving ? [] : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]),
     });
@@ -1464,6 +1467,7 @@ async function bootLocked(
         ...bootNotes,
         ...leftoverNotes(),
         ...pastBudgetLines(home, pastBudget.current),
+        ...receiptLines(),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
         ...(await programLines()),
       ]),
@@ -1548,7 +1552,23 @@ async function bootLocked(
     },
     ...(adapters.compressor === undefined ? {} : { compressor: adapters.compressor }),
   };
-  const dispatcher = new Dispatcher(bindings, { routes, sockets, memberRoutes });
+  // The receipts of idempotent routes (CORE-6b): opened by the first call that needs one, closed with the host.
+  let receiptStore: ReceiptStore | undefined;
+  const receiptPath = join(home, 'state', 'kernel', 'receipts.sqlite');
+  const receipts = new ExactlyOnce({
+    store: () => (receiptStore ??= new ReceiptStore({ path: receiptPath })),
+    nowMs: () => clock.nowMs(),
+    after: (ms, fn) => clock.after(milliseconds(ms), fn),
+    // Said once per cause: every mutating request is refused (503, no effect) until the file is dealt with.
+    troubled: cause => log.warn(cause),
+  });
+  receipts.warm();
+  /** The receipt store's standing doctor line: only when it cannot be used (a store that works says nothing). */
+  const receiptLines = (): readonly DoctorLine[] => {
+    const problem = receipts.trouble ?? (receiptStore === undefined ? receiptFileProblem(receiptPath) : undefined);
+    return problem === undefined ? [] : [{ plugin: 'kernel', state: 'fail', name: 'receipts', detail: problem }];
+  };
+  const dispatcher = new Dispatcher({ ...bindings, receipts }, { routes, sockets, memberRoutes });
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
     const entry = tools.get(`${plugin}/${name}`);
@@ -1712,6 +1732,7 @@ async function bootLocked(
       ...bootNotes,
       ...leftoverNotes(),
       ...pastBudgetLines(home, pastBudget.current),
+      ...receiptLines(),
       ...(await doctorLines(records, hooks, jobs, data.refused)),
       ...(await programLines()),
     ],
@@ -1785,6 +1806,8 @@ async function bootLocked(
         watched = undefined;
         trace.push('stop:jobs');
         await jobs.stop();
+        receiptStore?.close();
+        receiptStore = undefined;
         for (const manifest of [...order].reverse()) {
           const record = records.get(manifest.id) as PluginRecord;
           trace.push(`stop:${manifest.id}`);

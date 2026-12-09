@@ -104,7 +104,7 @@ export interface LoopStall {
 }
 
 export interface EventLoopView {
-  /** How late the most recent tick fired. */
+  /** How late the most recent tick fired. Asking from idle wakes the meter, so a `/healthz` read is that wake tick: near 0. `maxLagMs`, `p99Ms` and `lastStall` carry a stall. */
   readonly lagMs: number;
   /** The worst lateness since this process started. */
   readonly maxLagMs: number;
@@ -128,6 +128,8 @@ type LoopObserver = (lagMs: number, atMs: number, during: () => readonly string[
 const LOOP_INTERVAL_MS = 10;
 /** The tick with nothing in flight: a tenth of the wakeups, and a stall still shows (as coarsely as this). */
 const LOOP_IDLE_INTERVAL_MS = 100;
+/** Work counts toward the fast tick for this long after it starts: a promise open longer is parked on I/O, not using the thread. */
+export const BUSY_AGE_MS = 250;
 const LOOP_STALL_MS = 100;
 /** How many ticks the p99 is read over: ten seconds of the default tick. */
 export const LAG_WINDOW = 1_024;
@@ -225,10 +227,11 @@ export function createLoopMeter(options: {
 }
 
 /**
- * Drives {@link LoopMeter.tick}: every {@link LOOP_INTERVAL_MS} while `busy()` (work in flight, or the daemon booting),
- * every {@link LOOP_IDLE_INTERVAL_MS} while it is not, so an idle daemon wakes a tenth as often. `wake()` is the
- * nothing-to-something edge: it ticks at once (so a stall that has already happened is on the record) and goes fast without
- * waiting out a slow period; the way back is noticed by the next fast tick.
+ * Drives {@link LoopMeter.tick}: every {@link LOOP_INTERVAL_MS} while `busy()` (work that started lately is in flight, or the daemon booting),
+ * every {@link LOOP_IDLE_INTERVAL_MS} while it is not, so an idle daemon wakes a tenth as often. `wake()` is every start of work: while slow it ticks at once (so a stall that has already happened is on the record) and goes fast without
+ * waiting out a slow period; the way back is noticed by the next fast tick. An idle stall reads coarser: a hold that
+ * starts partway through a 100 ms wait reads as about its length minus the wait left, so one a little over the stall
+ * threshold can read under it.
  */
 export function startLoopTicks(options: {
   readonly meter: LoopMeter;

@@ -320,12 +320,40 @@ export const askVerb: ShellVerb = async ctx => {
       throw new ShellError(`usage: ${identity.binary} ask answer <ask> <text>  (or --text "...")`, EXIT.usage);
     const body = answerOf(ctx, rest.slice(1));
     const { ferretId, id } = await resolveRef(ctx, word);
+    // ONE id for every send of this answer: `409 in_flight` waits and sends the same id again; `409 outcome_unknown` reads the
+    // board (the route's reconcile read) and prints it, never a new id.
+    const headers = { 'x-fy-request-id': crypto.randomUUID() };
     try {
-      await ctx.client(ASKS).call(ASK_ROUTES.answer, {
-        params: { ferretId },
-        body: { action: 'resolve', id, ...body },
-        headers: { 'x-fy-request-id': crypto.randomUUID() },
-      });
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await ctx.client(ASKS).call(ASK_ROUTES.answer, {
+            params: { ferretId },
+            body: { action: 'resolve', id, ...body },
+            headers,
+          });
+          break;
+        } catch (error) {
+          const code = error instanceof DaemonRefusal && error.status === 409 ? error.code : undefined;
+          if (code === 'in_flight' && attempt < 3) {
+            await new Promise<void>(resolve => setTimeout(resolve, 1_000));
+            continue;
+          }
+          if (code !== 'outcome_unknown') throw error;
+          const board = await ctx
+            .client(ASKS)
+            .call<{ readonly items?: readonly { readonly id?: unknown }[] }>(ASK_ROUTES.board, {
+              params: { ferretId },
+            });
+          const held = (board.items ?? []).find(entry => entry.id === id);
+          io.err(
+            `the machine cannot say whether that answer went through (it may have been applied before it restarted); the ask reads below. Nothing was sent twice.\n`,
+          );
+          io.out(
+            `${held === undefined ? `${ferretId}/${id} is no longer on the board` : JSON.stringify(held, null, 2)}\n`,
+          );
+          return EXIT.failure;
+        }
+      }
     } catch (error) {
       const words = (body.response as { kind?: unknown } | undefined)?.kind === 'open-question';
       if (words && error instanceof DaemonRefusal && WANTS_A_CHOICE.test(error.message))

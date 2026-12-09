@@ -11,7 +11,8 @@ export class MaskSourceUnavailableError extends Error {
 /**
  * The hook provider's values, asked fresh on EVERY call and kept by nothing — as today, which opened the login vault
  * and the 2FA seeds on every read. The snapshot lives only as long as the one read or one run that took it (S20),
- * like `SecretRedactor.batch`. Only masking holds this source; nothing that resolves a named secret receives it.
+ * like `SecretRedactor.batch`. These are NOT the Vault's secrets: the Vault's are matched by digest (`KeyedMatcher`),
+ * and this source's values stay per-read plaintext because they change outside the Vault's versioning. Only masking holds this source; nothing that resolves a named secret receives it.
  *
  * A DECLARED provider that is unavailable, throws or has lost its handler REFUSES (fails closed, S19): the daemon
  * cannot know what to hide, and serving text it cannot scrub would be the leak. Its error is never exposed — it may

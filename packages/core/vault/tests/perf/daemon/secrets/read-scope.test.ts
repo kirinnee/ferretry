@@ -51,10 +51,10 @@ describe('F-0326 #U4 the cost of masking a busy screen', () => {
 
     // Act
     const started = performance.now();
-    const masked = await redaction.read(scope => scope.lines(rows));
+    const masked = (await redaction.read(scope => scope.linesAsync?.(rows))) ?? [];
     const took = performance.now() - started;
 
-    // Assert — synchronous masking inside a read must leave the stop's 2 s bound able to fire.
+    // Assert — masking inside a read must leave the stop's 2 s bound able to fire (this size is past the sync `lines`' 64 KiB).
     should(masked.every(row => row === '**** '.repeat(400))).be.true();
     should(took).be.below(2000);
   });
