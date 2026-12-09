@@ -854,7 +854,7 @@ export class TmuxRunner implements Runner {
           };
         const [visible, history, cursor] = await Promise.all([
           tmux.execute(['capture-pane', '-p', '-t', handle]),
-          tmux.execute(['capture-pane', '-p', '-S', '-', '-t', handle]),
+          tmux.execute(['capture-pane', '-p', '-S', `-${String(FORM_HISTORY_LINES)}`, '-t', handle]),
           tmux.execute(['display-message', '-p', '-t', handle, '#{cursor_x}|#{cursor_y}']),
         ]);
         const [cursorX, cursorY] = cursor.code === 0 ? cursorOf(cursor.stdout) : [];
@@ -1297,6 +1297,12 @@ export class TmuxRunner implements Runner {
 
 /** The most scrollback characters a form capture masks: the masker refuses a screen past its cap, so the tail is kept. */
 const FORM_HISTORY_CHARS = 200_000;
+
+/**
+ * The scrollback LINES a form capture asks tmux for (the tail only, not the whole history): the characters above
+ * at 80 columns (D: 200,000 / 80); a wider pane reaches the character cap first, and `tailAtLine` still applies it.
+ */
+const FORM_HISTORY_LINES = 2_500;
 
 /** The last `max` characters of `text`, starting at a line boundary so no half line is read. */
 function tailAtLine(text: string, max: number): string {

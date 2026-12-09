@@ -51,4 +51,8 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   'CREATE INDEX card_links_ref ON card_links (kind, ref)',
   'CREATE INDEX card_links_state ON card_links (kind, state)',
   'CREATE TABLE counters (prefix TEXT PRIMARY KEY, next INTEGER NOT NULL) WITHOUT ROWID',
+  // B4 (appended, CORE-9a): a ferret's focus, one row per ferret that is not archived; the ferret's archive deletes it.
+  'CREATE TABLE focus_rows (ferret TEXT PRIMARY KEY, task TEXT, anchor TEXT, skip_reason TEXT, skip_at TEXT) WITHOUT ROWID',
+  // B4 (appended): the retention job's own memory (when it last ran, how far the event purge has read).
+  'CREATE TABLE retention_marks (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID',
 ];

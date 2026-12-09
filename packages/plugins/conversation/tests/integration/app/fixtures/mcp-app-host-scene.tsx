@@ -12,10 +12,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { McpAppGrants } from '../../../../app/render/mcp-app-bridge.ts';
 import { McpAppHost, type McpAppHostProps } from '../../../../app/render/mcp-app-host.tsx';
 import type { McpAppPorts } from '../../../../app/render/mcp-app-ports.ts';
-import type { McpAppRef } from '../../../../app/render/mcp-app-wire.ts';
+import type { AppRef } from '../../../../app/render/mcp-app-wire.ts';
 
 interface Config {
-  readonly app: McpAppRef;
+  readonly app: AppRef;
   readonly html: string;
   readonly toolInput?: Record<string, unknown>;
   readonly resultText?: string | null;

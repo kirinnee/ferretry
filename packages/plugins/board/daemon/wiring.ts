@@ -8,7 +8,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { ProjectIdSchema } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import type { ConfigFileDef, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
+import type { Archivable, ConfigFileDef, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
 import {
   type BoardChangedEvent,
   type BoardConfig,
@@ -21,7 +21,6 @@ import {
   UNFILED_PROJECT_ID,
   type TaskView,
   type FocusTask,
-  type FocusFile,
   type LaneSet,
   type OrphanedTasks,
   BoardQuerySchema,
@@ -55,7 +54,9 @@ import {
 import { ConversationMessages } from './adapters/messages.ts';
 import { ConversationOwnerWords } from './adapters/owner-words.ts';
 import { BoardWorkSource } from './adapters/work-source.ts';
-import { KernelFerretFocus } from './adapters/store/focus-store.ts';
+import { SqliteFerretFocus } from './adapters/store/focus-store.ts';
+import { SqliteRetentionStore } from './adapters/store/retention-db.ts';
+import { archiveStepsOnFerretArchive, boardTaskArchivable } from './lib/retention/index.ts';
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
@@ -110,7 +111,6 @@ import {
 export interface BoardDefs {
   readonly boards: StateFileDef<string, z.infer<typeof BoardFileSchema>>;
   readonly sweep: StateFileDef<string, SweepFile>;
-  readonly focus: StateFileDef<string, FocusFile>;
   readonly config: ConfigFileDef<BoardConfig>;
 }
 
@@ -139,7 +139,7 @@ export interface BoardWorld {
   readonly switches: BoardSwitchService;
   readonly gates: GateItems;
   readonly obligations: TaskObligations;
-  readonly focus: KernelFerretFocus;
+  readonly focus: SqliteFerretFocus;
   readonly watch: GithubWatch;
   readonly sweep: BoardSweep;
   readonly start: (
@@ -155,6 +155,10 @@ export interface BoardWorld {
   readonly gateReconcile: (signal?: AbortSignal) => Promise<void>;
   readonly applyAnswer: (answer: AskAnswer) => Promise<'applied' | { readonly refused: string }>;
   readonly sweepTick: (signal?: AbortSignal) => Promise<void>;
+  /** What the board offers retention for the `task` kind (`Archivable`): `build` offers it to the kernel, and CORE-20's runner takes it from there. */
+  readonly archivable: Archivable;
+  /** `ferret.changed`: a ferret archive or removal archives its steps and drops its focus row; a revive gives back its open steps. */
+  readonly ferretArchived: (payload: unknown) => Promise<number>;
   readonly lines: (ferret: string) => Promise<readonly SitrepLine[]>;
   readonly heldBy: (ferret: string) => Promise<readonly TaskView[]>;
   /** The lane set of every project that has a task (`BoardApi.laneSets`). */
@@ -199,7 +203,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // The cards live in `board.sqlite` on a worker, opened by the first call that needs it: boot reads no card.
   const cardsDb = lazyBoardDb({ workers: kernel.workers, clock: kernel.clock });
   kernel.lifecycle.onStop(async () => await cardsDb.close());
-  const focus = new KernelFerretFocus(kernel.state, defs.focus, ferrets, serial, diagnostics);
+  const focus = new SqliteFerretFocus(cardsDb, ferrets, serial, diagnostics);
+  const retention = new SqliteRetentionStore(cardsDb);
   const sweepMemory = new KernelSweepMemory(kernel.state, defs.sweep, diagnostics);
 
   // ── ferrets ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -240,6 +245,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     serial,
     diagnostics,
     machineId,
+    now: clock.now,
     // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit).
     categoryOf: async task => {
       const laneSet = await lanes.laneSet(task.projectId);
@@ -676,6 +682,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       await gates.backfill(signal);
     },
     applyAnswer,
+    archivable: boardTaskArchivable(retention, () => kernel.clock.now() as string),
+    ferretArchived: archiveStepsOnFerretArchive({ store: retention, now: () => kernel.clock.now() as string }),
     sweepTick: async signal => {
       await sweep.tick(signal);
       await gates.sweep(signal);

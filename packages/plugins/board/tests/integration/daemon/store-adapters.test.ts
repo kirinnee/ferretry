@@ -1,19 +1,20 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import type { BoardProjectId } from '../../../contract/index.ts';
 import { BoardFiles, BoardSwitchFiles, LaneSetFiles } from '../../../daemon/adapters/lanes/index.ts';
-import { KernelFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
+import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
+import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
 import { KernelSweepMemory } from '../../../daemon/adapters/store/sweep-memory.ts';
 import { BoardUnavailableError, EMPTY_SWEEP_MEMORY } from '../../../daemon/lib/board/index.ts';
 import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
 import manifest from '../../../manifest.ts';
+import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
 const file = (name: string): StateFileDef<string, never> =>
   manifest.data.state.find(candidate => candidate.name === name) as never;
 const SWEEP = file('sweep');
-const FOCUS = file('focus');
 const BOARDS = file('boards');
 
 const warnings = () => {
@@ -22,39 +23,33 @@ const warnings = () => {
 };
 
 describe('where each ferret’s work is focused', () => {
-  const setup = (folder = new MemoryStateFolder()) => {
+  const rigs: BoardDbRig[] = [];
+  afterEach(async () => {
+    for (const rig of rigs.splice(0)) await rig.dispose();
+  });
+  const over = (db: BoardDb, onTitle: (ferret: string, title: string) => Promise<void> = async () => undefined) => {
     const ferrets = new FakeFerrets();
     ferrets.add({ id: ferretId('f1') });
     const { said, diagnostics } = warnings();
-    const titles: string[] = [];
-    let failTitle = false;
-    const focus = new KernelFerretFocus(
-      folder.port([FOCUS]),
-      FOCUS as never,
-      ferrets,
-      new KeyedSerial(),
-      diagnostics,
-      async (ferret, title) => {
-        titles.push(`${ferret}:${title}`);
-        if (failTitle) throw new Error('rename refused');
-      },
-    );
-    return { folder, focus, said, titles, failTitles: () => (failTitle = true) };
+    return { said, focus: new SqliteFerretFocus(db, ferrets, new KeyedSerial(), diagnostics, onTitle) };
+  };
+  const setup = async () => {
+    const rig = await boardDbRig();
+    rigs.push(rig);
+    return { rig, ...over(rig.db) };
   };
 
   test('a focus, its anchor and a skip are kept per ferret and survive a restart', async () => {
-    const { folder, focus } = setup();
+    const { rig, focus } = await setup();
     expect(await focus.focusOf('f1')).toBeNull();
     expect(await focus.anchorOf('f1')).toBeNull();
     expect(await focus.skipOf('f1')).toBeNull();
 
     expect(await focus.setFocus('f1', { id: 'F1' } as never, undefined, { anchor: true })).toBe(true);
     expect(await focus.setFocus('f1', { id: 'F2' } as never)).toBe(true);
-    expect(await focus.skip('f1', { reason: 'docs only', at: '2026-11-07T09:00:00.000Z', extra: 1 } as never)).toBe(
-      true,
-    );
+    expect(await focus.skip('f1', { reason: 'docs only', at: '2026-11-07T09:00:00.000Z' })).toBe(true);
 
-    const again = setup(folder).focus;
+    const again = over(rig.reopen().db).focus;
     expect(await again.focusOf('f1')).toEqual({ id: 'F2' });
     expect(await again.anchorOf('f1')).toEqual({ id: 'F1' });
     expect(await again.skipOf('f1')).toEqual({ reason: 'docs only', at: '2026-11-07T09:00:00.000Z' });
@@ -63,32 +58,65 @@ describe('where each ferret’s work is focused', () => {
   });
 
   test('a ferret that does not exist, or is no ferret id, cannot be focused or skipped', async () => {
-    const { focus } = setup();
+    const { focus } = await setup();
 
     expect(await focus.setFocus('ghost', { id: 'F1' } as never)).toBe(false);
     expect(await focus.setFocus('not a ferret id!', { id: 'F1' } as never)).toBe(false);
-    expect(await focus.skip('ghost', { reason: 'x', at: '2026-11-07T09:00:00.000Z' } as never)).toBe(false);
+    expect(await focus.skip('ghost', { reason: 'x', at: '2026-11-07T09:00:00.000Z' })).toBe(false);
   });
 
   test('a title names the ferret’s work, and a title that cannot be set never undoes the focus', async () => {
-    const { focus, titles, failTitles } = setup();
+    const rig = await boardDbRig();
+    rigs.push(rig);
+    const titles: string[] = [];
+    const { focus } = over(rig.db, async (ferret, title) => {
+      titles.push(`${ferret}:${title}`);
+      if (title === 'Other') throw new Error('rename refused');
+    });
 
     await focus.setFocus('f1', { id: 'F1' } as never, 'Badge colour');
-    failTitles();
     expect(await focus.setFocus('f1', { id: 'F2' } as never, 'Other')).toBe(true);
 
     expect(titles).toEqual(['f1:Badge colour', 'f1:Other']);
     expect(await focus.focusOf('f1')).toEqual({ id: 'F2' });
   });
 
-  test('a damaged focus file is never read as no focus and a write is never reported done, and both are warned about', async () => {
-    const { folder, focus, said } = setup();
-    folder.plant(FOCUS, '{ not json');
+  test('a focus that cannot be read is never read as no focus and a write is never reported done, and both are warned about', async () => {
+    const broken = { ok: false, error: { kind: 'failed', message: 'disk gone' } } as never;
+    const { focus, said } = over({ read: async () => broken, mutate: async () => broken } as never);
 
     await expect(focus.focusOf('f1')).rejects.toBeInstanceOf(BoardUnavailableError);
+    await expect(focus.focusOfAll()).rejects.toBeInstanceOf(BoardUnavailableError);
     await expect(focus.setFocus('f1', { id: 'F1' } as never)).rejects.toBeInstanceOf(BoardUnavailableError);
     expect(said.some(line => line.includes('could not be read'))).toBe(true);
     expect(said.some(line => line.includes('could not be written'))).toBe(true);
+  });
+
+  test('a focus with no title hook set still works (the default title hook does nothing)', async () => {
+    const rig = await boardDbRig();
+    rigs.push(rig);
+    const ferrets = new FakeFerrets();
+    ferrets.add({ id: ferretId('f1') });
+    const focus = new SqliteFerretFocus(rig.db, ferrets, new KeyedSerial(), { warn: () => undefined });
+
+    expect(await focus.setFocus('f1', { id: 'F1' } as never, 'A title')).toBe(true);
+  });
+
+  test('a page that is too large is read again in halves, and a stored ref that does not parse reads as no task', async () => {
+    const reads: number[] = [];
+    const db = {
+      read: async (sql: string) => {
+        const limit = Number(/LIMIT (\d+)/u.exec(sql)?.[1]);
+        reads.push(limit);
+        if (limit > 250) return { ok: false, error: { kind: 'too-large', bytes: 1, cap: 0 } };
+        return { ok: true, value: [{ ferret: 'f1', task: '{ nope', anchor: null, skip_reason: null, skip_at: null }] };
+      },
+    } as never;
+
+    const all = await over(db).focus.focusOfAll();
+
+    expect(reads.slice(0, 2)).toEqual([500, 250]);
+    expect(all.get('f1')).toBeNull();
   });
 });
 

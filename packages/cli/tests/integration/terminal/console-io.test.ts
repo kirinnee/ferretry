@@ -46,6 +46,29 @@ describe('ConsoleIo', () => {
     should(err.mock.calls).eql([['note\n']]);
   });
 
+  /** An error as the stream reports it: a message and a `code`. */
+  const failure = (code: string) => Object.assign(new Error(code), { code });
+
+  it('drops a broken pipe on stdout, so `fy --help | head` carries on to its own exit code', () => {
+    const out = spyOn(process.stdout, 'write').mockImplementation(() => {
+      throw failure('EPIPE');
+    });
+    restores.push(() => out.mockRestore());
+
+    should(() => new ConsoleIo().out('answer\n')).not.throw();
+    // The same pipe failing later, once the write has returned, is also dropped rather than left uncaught.
+    should(() => process.stdout.emit('error', failure('EPIPE'))).not.throw();
+  });
+
+  it('still fails when stdout breaks for any other reason', () => {
+    const out = spyOn(process.stdout, 'write').mockImplementation(() => {
+      throw failure('ENOSPC');
+    });
+    restores.push(() => out.mockRestore());
+
+    should(() => new ConsoleIo().out('answer\n')).throw('ENOSPC');
+  });
+
   it('can ask a question only where stdin and stdout are both a terminal, so a script is never asked', () => {
     const io = new ConsoleIo();
     setTty(process.stdin, true);

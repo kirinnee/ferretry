@@ -21,6 +21,8 @@ export interface BoardDbRig {
   readonly db: BoardDb;
   readonly store: SqliteTaskStore;
   readonly warnings: string[];
+  /** Sets the clock the store stamps a restarted archive with (epoch ms); the real time until set. */
+  setNow(epochMs: number): void;
   /** A store over the same file with its own counters: what a restarted daemon builds. */
   reopen(): { readonly store: SqliteTaskStore; readonly db: LazyBoardDb };
   dispose(): Promise<void>;
@@ -37,6 +39,7 @@ export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
   const workers = workersFor(bunWorkers(), () => (def, name) => port.sqliteGrant(def, name));
   const calls: string[] = [];
   const warnings: string[] = [];
+  let nowMs: number | undefined;
   const opened: LazyBoardDb[] = [];
   const build = () => {
     const lazy = lazyBoardDb({ workers, clock: systemClock() });
@@ -64,6 +67,7 @@ export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
       serial: new KeyedSerial(),
       diagnostics,
       machineId: () => MACHINE,
+      now: () => new Date(nowMs ?? Date.now()).toISOString(),
       categoryOf: async task => (task.laneId === 'closed' ? 'closed' : task.laneId === 'todo' ? 'backlog' : 'active'),
     });
     return { store, db, lazy };
@@ -75,6 +79,9 @@ export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
     db: first.db,
     store: first.store,
     warnings,
+    setNow: (epochMs: number) => {
+      nowMs = epochMs;
+    },
     reopen: () => {
       const next = build();
       return { store: next.store, db: next.lazy };
@@ -110,6 +117,7 @@ export function boardTestDb(): {
     serial: new KeyedSerial(),
     diagnostics: { warn: () => undefined },
     machineId: () => MACHINE,
+    now: () => new Date().toISOString(),
     categoryOf: async task => (task.laneId === 'closed' ? 'closed' : task.laneId === 'todo' ? 'backlog' : 'active'),
   });
   return { workers, store, db };
