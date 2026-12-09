@@ -10,17 +10,19 @@ import { DEFAULT_STT_SETTINGS, type SttSettings } from '../../../app/lib/stt/stt
 import type { MicSource } from '../../../app/lib/stream/voice-stream.ts';
 import {
   keptOnPhoneBanner,
+  lostATurn,
   lostBanner,
   PAUSE_MS,
   PauseWatcher,
+  RESTART_SENTENCE,
   shouldFallBack,
   SPEECH_LEVEL,
   unreachableBanner,
 } from '../../../app/lib/voice-mode/phone-loop.ts';
-import { sendIdOf } from '../../../app/lib/voice-mode/phone-send.ts';
+import { type EnqueueSend, sendIdOf } from '../../../app/lib/voice-mode/phone-send.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { IDLE, type ReadAloudController, type ReadAloudState } from '../../../app/lib/voice-chat/read-aloud.ts';
-import { daemonConnection } from '../../../app/shell-voice.ts';
+import { daemonConnection, VoiceClientProvider, type VoicePluginClient } from '../../../app/shell-voice.ts';
 import { fakeRecognitionProvider } from '../../support/app/browser-recognition.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
@@ -34,6 +36,23 @@ let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+});
+
+describe('lostATurn: when a closed stream took a turn with it', () => {
+  test('an abrupt close with a turn open and no outcome is a lost turn', () => {
+    expect(lostATurn({ code: 1006 }, true)).toBe(true);
+    expect(lostATurn({ code: undefined }, true)).toBe(true);
+    expect(lostATurn({ code: 1012 }, true)).toBe(true);
+  });
+
+  test('nothing open, a normal End, a refusal, or a close the machine explained is not', () => {
+    expect(lostATurn({ code: 1006 }, false)).toBe(false);
+    expect(lostATurn({ code: 1000 }, true)).toBe(false);
+    expect(lostATurn({ code: 4403 }, true)).toBe(false);
+    expect(lostATurn({ code: 4408 }, true)).toBe(false);
+    expect(lostATurn({ code: 4450 }, true)).toBe(false);
+    expect(lostATurn({ code: 1006, sentence: 'Speech could not start.' }, true)).toBe(false);
+  });
 });
 
 describe('PauseWatcher', () => {
@@ -138,20 +157,17 @@ const phone = () => {
         entries.push({ route, ferretId: ask.ferretId, session: ask.session });
         return { sent: true } as never;
       }
-      const body = init?.body as { message: string; sendId: string };
-      calls.push({
-        route,
-        ferretId: init?.params?.['ferretId'],
-        message: body.message,
-        sendId: body.sendId,
-        header: (init?.headers as Record<string, string> | undefined)?.['x-fy-request-id'],
-      });
-      if (refusals.count > 0) {
-        refusals.count -= 1;
-        throw Object.assign(new Error(refusals.message), { status: 503, code: 'offline' });
-      }
-      return { ferret: 'ferret-1', disposition: 'delivered' } as never;
+      throw new Error(`the phone called a route it must not: ${route}`);
     },
+  };
+  /** Conversation's `enqueue-send`: what the phone hands the durable outbox (kept apart from the entry asks). */
+  const enqueueSend: EnqueueSend = async (ferretId, message, sendId) => {
+    calls.push({ route: 'conversation.enqueue-send', ferretId, message, sendId, header: undefined });
+    if (refusals.count > 0) {
+      refusals.count -= 1;
+      return { refused: refusals.message };
+    }
+    return { queued: true };
   };
   let reading: ReadAloudState = IDLE;
   const heard = new Set<() => void>();
@@ -168,6 +184,7 @@ const phone = () => {
     calls,
     entries,
     client,
+    enqueueSend,
     refusals,
     reader,
     dictation: { recognition: provider, meter: port },
@@ -210,6 +227,7 @@ const phoneTree = (
       client={p.client}
       daemon={daemon}
       dictation={p.dictation}
+      enqueueSend={p.enqueueSend}
       ferretId="ferret-1"
       machine="desk"
       now={p.now}
@@ -267,6 +285,43 @@ describe('V1: the phone engine tells the ferret too', () => {
   }, 20_000);
 });
 
+describe('the phone’s own engine never streams the microphone to the machine (V-6a H1)', () => {
+  test('on a device where no engine fits, voice mode on the phone opens no machine stream and names no machine', async () => {
+    const p = phone();
+    let sockets = 0;
+    const client: VoicePluginClient = {
+      call: p.client.call as VoicePluginClient['call'],
+      socket: (() => {
+        sockets += 1;
+        return { send: () => undefined, close: () => undefined };
+      }) as unknown as VoicePluginClient['socket'],
+    };
+    const store = createVoiceModeStore();
+    store.start('ferret-1', 'desk', keptOnPhoneBanner);
+    mounted = await mount(
+      <VoiceClientProvider client={client}>
+        <ReadAloudProvider controller={p.reader}>
+          <PhoneSession
+            banner={keptOnPhoneBanner}
+            client={p.client}
+            daemon={daemon}
+            dictation={{ ...p.dictation, voices: null, parakeet: null, deviceMemoryGb: null }}
+            ferretId="ferret-1"
+            machine="desk"
+            now={p.now}
+            settings={settings({ engine: 'parakeet' })}
+            store={store}
+            turn={{ state: 'your-turn', live: true }}
+          />
+        </ReadAloudProvider>
+      </VoiceClientProvider>,
+    );
+    await wait(300);
+    expect(sockets).toBe(0);
+    expect(p.calls).toEqual([]);
+  });
+});
+
 describe('the panel on the phone’s own engine', () => {
   test('it says why it is on the phone, listens by itself, and sends each utterance once as (voice) words with a stable id', async () => {
     const p = phone();
@@ -278,11 +333,10 @@ describe('the panel on the phone’s own engine', () => {
     await say(p, 'fix the login redirect');
     await until(() => p.calls.length === 1, 'the utterance to be sent');
     const [call] = p.calls;
-    expect(call?.route).toBe('POST /v1/ferrets/:ferretId/send');
+    expect(call?.route).toBe('conversation.enqueue-send');
     expect(call?.ferretId).toBe('ferret-1');
     expect(call?.message).toBe('(voice) fix the login redirect');
-    expect(call?.header).toBe(call?.sendId);
-    expect(call?.sendId.endsWith(':1')).toBe(true);
+    expect(call?.sendId).toMatch(/^phone-[0-9a-f-]{36}:1$/u);
     await until(() => text('[data-voice-mode-outcome]') === 'Sent.', 'the Sent note');
     // The loop carries on: a second utterance is a second message under the next id of the same session.
     await say(p, 'and run the tests');
@@ -294,21 +348,44 @@ describe('the panel on the phone’s own engine', () => {
     expect(text('[data-voice-mode-banner]')).toBe(keptOnPhoneBanner);
   }, 20_000);
 
-  test('a send that fails is tried again with the very same id, and one that still fails says so and keeps listening', async () => {
+  test('a refused send says so and keeps listening; the phone has no retry of its own (the outbox is the one that retries)', async () => {
     const p = phone();
     p.refusals.count = 1;
     mounted = await mount(phoneTree(p));
     await say(p, 'first words');
-    await until(() => p.calls.length === 2, 'the retry');
-    expect(p.calls[1]?.sendId).toBe(p.calls[0]?.sendId);
-    await until(() => text('[data-voice-mode-outcome]') === 'Sent.', 'the Sent note after the retry');
-    p.refusals.count = 2;
-    await say(p, 'second words');
     await until(() => text('[data-voice-mode-outcome]').startsWith('Not sent'), 'the Not sent note');
     expect(text('[data-voice-mode-outcome]')).toBe('Not sent: The machine is not answering.');
-    expect(p.calls.length).toBe(4);
-    expect(p.calls[3]?.sendId).toBe(p.calls[2]?.sendId);
+    expect(p.calls).toHaveLength(1);
     expect(q('[data-engine="phone"]')).not.toBeNull();
+    // The next turn is a new message under the next id of the same loop.
+    await say(p, 'second words');
+    await until(() => text('[data-voice-mode-outcome]') === 'Sent.', 'the Sent note');
+    expect(p.calls).toHaveLength(2);
+    expect(p.calls[1]?.sendId).toBe(sendIdOf((p.calls[0]?.sendId ?? '').replace(/:1$/u, ''), 2));
+  }, 20_000);
+
+  test('a phone with no Conversation outbox says so, and sends nothing', async () => {
+    const p = phone();
+    mounted = await mount(
+      <ReadAloudProvider controller={p.reader}>
+        <PhoneSession
+          banner={keptOnPhoneBanner}
+          client={p.client}
+          daemon={daemon}
+          dictation={p.dictation}
+          ferretId="ferret-1"
+          machine="desk"
+          now={p.now}
+          settings={settings()}
+          store={createVoiceModeStore()}
+          turn={{ state: 'your-turn', live: true }}
+        />
+      </ReadAloudProvider>,
+    );
+    await say(p, 'first words');
+    await until(() => text('[data-voice-mode-outcome]').startsWith('Not sent'), 'the Not sent note');
+    expect(text('[data-voice-mode-outcome]')).toContain('Conversation');
+    expect(p.calls).toEqual([]);
   }, 20_000);
 
   test('Mute stops the take; while a reply is read aloud nothing is heard; both give the microphone back after', async () => {
@@ -398,6 +475,7 @@ const machineRig = () => {
             client={p.client}
             daemon={daemon}
             dictation={p.dictation}
+            enqueueSend={p.enqueueSend}
             now={p.now}
             settings={settings()}
           />
@@ -434,6 +512,26 @@ describe('a machine lost in the middle of a voice chat', () => {
     await say(r.p, 'are you still there');
     await until(() => r.p.calls.length === 1, 'the phone to send');
     expect(r.p.calls[0]?.message).toBe('(voice) are you still there');
+  }, 20_000);
+
+  test('a stream that dropped with a turn open says the turn was lost, once, in the banner', async () => {
+    const r = machineRig();
+    mounted = await mount(r.tree());
+    await interact(() => r.store.start('ferret-1', 'desk'));
+    await interact(() => r.listeners().onOpen?.());
+    await interact(() => r.listeners().onFrame(unit({ state: 'working', turn: 1 })));
+    await interact(() => r.listeners().onClose('lost', 1006));
+    expect(text('[data-voice-mode-banner]')).toBe(`${lostBanner('desk', 1006, undefined)} ${RESTART_SENTENCE}`);
+  }, 20_000);
+
+  test('a stream that dropped with no turn open, or whose turn had its outcome, says nothing extra', async () => {
+    const r = machineRig();
+    mounted = await mount(r.tree());
+    await interact(() => r.store.start('ferret-1', 'desk'));
+    await interact(() => r.listeners().onOpen?.());
+    await interact(() => r.listeners().onFrame(unit({ turn: 1, last: { turn: 1, outcome: 'sent', sendId: 's:1' } })));
+    await interact(() => r.listeners().onClose('lost', 1006));
+    expect(text('[data-voice-mode-banner]')).toBe(lostBanner('desk', 1006, undefined));
   }, 20_000);
 
   test('the machine’s own refusal sentence is carried into the banner', async () => {

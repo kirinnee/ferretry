@@ -5,7 +5,7 @@
 ### The reply voice (Kokoro, on the machine)
 
 Voice mode's default reply voice is **Kokoro-82M (fp32, Apache 2.0)** on **native sherpa-onnx 2.0.3**, in its own
-**child process** using the existing speech host (`daemon/worker/speech-host.ts`). The speech engine keeps listening while
+own worker thread of **the voice host** (`daemon/worker/voice-host.ts`, [host.md](host.md)). The speech engine keeps listening while
 a reply is being made. The reply takes about a quarter of the machine's available CPUs, clamped to **2–8 threads** and
 reserving a CPU where possible (one thread on a one/two-core machine). On this 32-core Xeon that is eight threads; speech
 recognition keeps its separate four-thread cap. An unbroken 14-word sentence still lands on the one-second wire boundary
@@ -100,6 +100,9 @@ the voice picker, the day's use, and its own **Hear it**.
   is 16 kHz PCM16: **already the stream's own sample rate, so there is no decoder and no resampling** (the same endpoint Create's
   `generate_speech` uses, which asks for MP3). A reply that is not JSON (raw audio, or one that echoes the key) is the holder's
   `unreadable`: **no sound, the device's voice reads the line**, and the failure is logged as a code, never the text.
+  **The daemon keeps the call** (the Vault's holder is its own) and does one bounded job with the answer: it base64-decodes at most
+  **30 s of audio** (`MAX_LINE_BASE64_CHARS`; longer is refused before it is decoded, `malformed`). The audio stays raw 16 kHz PCM16; nothing is
+  resampled or encoded on the daemon's thread, and the voice host's real-time lane is where Opus encoding happens once the stream carries Opus (V-2).
 - **Where the choice lives.** `voice.yaml` › `replyVoice` (`provider: kokoro | elevenlabs`, `elevenlabs: { voiceId, voiceName,
 model, dailyChars }`). It is read **at each line**, so a change is heard from the next one with no stream reopened. **No key
   lives in the file**: a key-shaped field is refused by the schema, and a voice id must be 8–40 letters or digits before it is

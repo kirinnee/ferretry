@@ -71,11 +71,20 @@ export interface LoginKindDeps {
   launchStore(id: string): Promise<LaunchStore>;
 }
 
+/**
+ * The variable a token login's `${secret:NAME}` reference is handed to the launch under. The Claude Code launch
+ * (`claude-code/daemon/lib/harness/launch.ts`) reads it from ITS OWN environment, opens a pipe, unsets it and execs claude
+ * with the pipe as `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`: the two files agree on this one name (each pins it in a test).
+ */
+export const CLAUDE_TOKEN_HANDOFF_ENV = 'CLAUDE_FY_TOKEN_HANDOFF';
+
 /** Presets whose login is an endpoint behind another company's gateway (a proxy), not the provider's own key. */
 const PROXY_PRESETS: ReadonlySet<string> = new Set(['litellm', 'custom-gateway', 'vercel-ai-gateway', 'openrouter']);
 
 /** Which kind a login file is. A sign-in is its harness's; an environment login is a key, a proxy or an endpoint. */
 export function kindOf(file: LoginFile): KindKey {
+  // A Claude 1-year token login is a Claude SUBSCRIPTION login that lives in the Vault, not a key or an endpoint.
+  if (file.token !== undefined && file.provider === 'anthropic') return 'anthropic';
   if (file.store !== 'environment')
     return byHarness(file.harness, { claude: () => 'anthropic', codex: () => 'openai' });
   if (file.preset !== undefined && PROXY_PRESETS.has(file.preset)) return 'proxy';
@@ -193,6 +202,9 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
       default:
         return err(isFerretryKey(harness) ? ANTHROPIC_SUBSCRIPTION_SENTENCE : unsupportedHarnessSentence(harness));
     }
+    // A token login's token is a Vault secret the launch moves into a pipe: the reference leaves here, never the value.
+    const token = deps.files().get(login)?.token;
+    if (token !== undefined) return ok({ [CLAUDE_TOKEN_HANDOFF_ENV]: token });
     const view = await viewOf(login, 'anthropic');
     const store = await deps.launchStore(login);
     if (store.kind === 'host') return ok(store.variables);

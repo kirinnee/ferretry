@@ -3,8 +3,6 @@ import type { ReplyThread, SpeechThread } from '../../daemon/lib/engine/ports.ts
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bunWorkers } from '../../../../core/kernel/host/adapters/process.ts';
-import { startReplyThread, startSpeechThread } from '../../daemon/adapters/worker-speech-thread.ts';
 import { SpeechEngine } from '../../daemon/lib/engine/engine.ts';
 import { ReplyVoiceEngine } from '../../daemon/lib/reply/engine.ts';
 import { DiskFiles, liveHosts, nativeFor, nativeHost } from './disk-files.ts';
@@ -46,8 +44,7 @@ describe.skipIf(!ASKED)('the native engines give their memory back on unload', (
       files: new DiskFiles(process.env.FY_REPLY_VOICE_DIR ?? ''),
       clock,
       machine: () => 'this box',
-      start: kind => (kind === 'native' ? (nativeHost('reply') as ReplyThread) : startReplyThread(bunWorkers(), clock)),
-      availableMemory: () => undefined,
+      start: () => nativeHost('reply') as ReplyThread,
       log: { info: quiet, warn: quiet },
       native,
     });
@@ -72,9 +69,7 @@ describe.skipIf(!ASKED)('the native engines give their memory back on unload', (
       files: new DiskFiles(process.env.FY_VOICE_ENGINE_DIR ?? ''),
       clock,
       machine: () => 'this box',
-      start: kind =>
-        kind === 'native' ? (nativeHost('speech') as SpeechThread) : startSpeechThread(bunWorkers(), clock),
-      availableMemory: () => undefined,
+      start: () => nativeHost('speech') as SpeechThread,
       log: { info: quiet, warn: quiet },
       native,
     });
