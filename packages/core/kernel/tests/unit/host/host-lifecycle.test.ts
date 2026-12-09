@@ -537,7 +537,7 @@ describe('live host ownership (§7.1, §9.3)', () => {
     await w.clock.advance(100);
     expect(runs).toBe(0);
     expect(stops).toBe(1);
-    expect(host.jobs.reports()).toEqual([]);
+    expect(host.jobs.reports().filter(job => job.plugin !== 'kernel')).toEqual([]);
     expect(host.plugins.get('board')?.status).toBe('failed');
     expect(host.plugins.get('agenda')?.status).toBe('failed');
   });

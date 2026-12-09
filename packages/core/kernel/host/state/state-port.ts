@@ -20,6 +20,7 @@ import type { HostFileInfo, HostFs } from './host-fs.ts';
 import { isInternalRootFolder } from '../../contract/internal-roots.ts';
 import { assertRecordSize, scanJsonlWindow } from './jsonl-scan.ts';
 import {
+  inspectStateFile,
   readBytesFile,
   readJsonDocument,
   readJsonlLines,
@@ -29,7 +30,7 @@ import {
 } from './readers.ts';
 import { KeyedSerialExecutor } from './serial-executor.ts';
 import { streamJsonlLines } from './stream-lines.ts';
-import { nodeSqliteFiles, openSqlite, type SqliteFiles } from './sqlite-store.ts';
+import { checkSqlite, nodeSqliteFiles, openSqlite, type SqliteFiles } from './sqlite-store.ts';
 
 const PRIVATE_FILE_MODE = 0o600;
 const PRIVATE_DIRECTORY_MODE = 0o700;
@@ -101,7 +102,34 @@ export interface HostStatePort extends StatePort {
   narrowed(): readonly StateDamage[];
   /** Where a DECLARED sqlite file lives, for a worker to open itself; anything else throws. */
   sqliteGrant(def: StateFileDef, name?: string): { readonly path: string; readonly label: string };
+  /**
+   * One slice of the background check of every collection member boot did not look at (CORE-70): at most `limit`
+   * members from `cursor` (absent: the start), each checked as boot would have and any damage noted exactly as a read
+   * notes it. Answers where the next slice starts, or `next: undefined` when every member has been looked at.
+   */
+  checkPage(cursor: StateCheckCursor | undefined, limit: number): Promise<StateCheckPage>;
 }
+
+/** Where the background check stands in one plugin: opaque to the caller, which only hands it back. */
+export interface StateCheckCursor {
+  /** The declared file being walked (its index in the plugin's list). */
+  readonly file: number;
+  /** The member names of that file, listed once when the walk reached it. */
+  readonly names?: readonly string[];
+  /** How many of `names` have been looked at. */
+  readonly at: number;
+}
+
+export interface StateCheckPage {
+  /** Absent when nothing is left to check. */
+  readonly next?: StateCheckCursor;
+  /** Members looked at by this slice (those a read had already verified are not counted). */
+  readonly checked: number;
+}
+
+/** Whether the cursor moved on: the background job stops when a slice leaves it where it was. */
+export const checkCursorAdvanced = (before: StateCheckCursor | undefined, after: StateCheckCursor): boolean =>
+  before === undefined || after.file > before.file || (after.file === before.file && after.at > before.at);
 
 interface Located {
   readonly path: string;
@@ -163,6 +191,13 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     declared.set(def.name, def);
     paths.set(def.path, def.name);
   }
+  /**
+   * Collection members whose file was looked at whole since the daemon started (CORE-70: boot looks at none): a jsonl
+   * member is checked, once, before its first read; the background job marks what it has been through. A member that was
+   * found damaged is never in it, so it is looked at again by the next read (a repaired file clears at once).
+   */
+  const verified = new Set<string>();
+  const verifying = new Map<string, Promise<StateDamage | undefined>>();
   const damaged = new Map<string, StateDamage>((options.initialDamage ?? []).map(damage => [damage.file, damage]));
   const narrowed = new Map<string, StateDamage>((options.initialNarrowed ?? []).map(damage => [damage.file, damage]));
 
@@ -213,6 +248,28 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     if (repaired) options.changed?.([...damaged.values()]);
   };
 
+  /**
+   * The check boot used to make of every collection member, made at the member's first read instead: a jsonl member is
+   * streamed once through the same inspection (format and schema of every line); concurrent first readers share one
+   * pass. A damage is noted exactly as boot noted it (the plugin goes `damaged`, the log and the doctor say so) and
+   * answered, so the read refuses it by sentence. A JSON document, a secret and a database are checked by their own
+   * read or open already, and a single file at boot, so only a jsonl member is looked at here.
+   */
+  const verifyMember = async (def: StateFileDef, at: Located): Promise<StateDamage | undefined> => {
+    if (def.store !== 'jsonl' || !def.path.includes('*') || verified.has(at.label)) return undefined;
+    let pass = verifying.get(at.label);
+    if (pass === undefined) {
+      pass = inspectStateFile(fs, def, at.path, at.label, sqliteFiles).finally(() => verifying.delete(at.label));
+      verifying.set(at.label, pass);
+    }
+    const damage = await pass;
+    if (damage === undefined) {
+      verified.add(at.label);
+      healthy(at.label);
+    } else note(def, damage);
+    return damage;
+  };
+
   /** Line-by-line reading (`records` / `tail`): only an io fault or a missing required file is a damage. */
   const lenient = async <Shape>(
     def: StateFileDef<string, Shape>,
@@ -221,6 +278,11 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   ): Promise<JsonlRecords<Shape>> => {
     const at = locate(def, name);
     if (def.store !== 'jsonl') throw new TypeError(`state ${def.name}: only a jsonl file is read line by line`);
+    const found = await verifyMember(def, at);
+    if (found !== undefined) {
+      if (def.onDamaged === 'subsystem') throw new StoreDamagedError(found);
+      return { records: [], unreadable: 0 };
+    }
     const read = await readJsonlLines(fs, def, at.path, at.label, maxBytes);
     if (!read.ok) {
       note(def, read.error);
@@ -327,6 +389,16 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
         throw new TypeError(
           `state ${def.name}: a database cannot be a private place, as it cannot be pinned before it opens`,
         );
+      // The worker opens the file itself, so its first grant is where the member is looked at (a cheap read of its header).
+      if (def.path.includes('*') && !verified.has(at.label)) {
+        const damage = checkSqlite(def, at.path, at.label, sqliteFiles);
+        if (damage !== undefined) {
+          note(def, damage);
+          throw new StoreDamagedError(damage);
+        }
+        verified.add(at.label);
+        healthy(at.label);
+      }
       return { path: at.path, label: at.label };
     },
     async read<Shape>(def: StateFileDef<string, Shape>, name?: string): Promise<StateRead<Shape>> {
@@ -408,6 +480,11 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       // (records() counts what was skipped).
       const at = locate(def, name);
       if (def.store !== 'jsonl') throw new TypeError(`state ${def.name}: only a jsonl file is read line by line`);
+      const found = await verifyMember(def, at);
+      if (found !== undefined) {
+        if (def.onDamaged === 'subsystem') throw new StoreDamagedError(found);
+        return;
+      }
       const stream = streamJsonlLines(fs, def, at.path, at.label);
       try {
         for (;;) {
@@ -445,6 +522,11 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
         throw new TypeError(`state ${def.name}: range reads 1 to ${MAX_STATE_RANGE_BYTES} bytes`);
       const at = locate(def, options.name);
       if (def.store !== 'jsonl') throw new TypeError(`state ${def.name}: only a jsonl file is read by range`);
+      const found = await verifyMember(def, at);
+      if (found !== undefined) {
+        if (def.onDamaged === 'subsystem') throw new StoreDamagedError(found);
+        return undefined;
+      }
       let read: Awaited<ReturnType<HostFs['readRange']>>;
       try {
         read = await fs.readRange(at.path, offset, length);
@@ -535,6 +617,46 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
         if (error instanceof StoreDamagedError) note(def, error.damage);
         throw error;
       }
+    },
+
+    async checkPage(cursor, limit) {
+      let file = cursor?.file ?? 0;
+      let names = cursor?.names;
+      let from = cursor?.at ?? 0;
+      let checked = 0;
+      while (file < options.files.length) {
+        const def = options.files[file] as StateFileDef;
+        // A single file was checked at boot; a cache is rebuilt; a secret or an opaque file is only looked for when it must be there.
+        const walked =
+          def.path.includes('*') &&
+          def.store !== 'sqlite-cache' &&
+          ((def.store !== 'secret' && def.store !== 'opaque') || def.required === true);
+        if (!walked) {
+          file += 1;
+          names = undefined;
+          from = 0;
+          continue;
+        }
+        names ??= await listCollection(fs, root, def);
+        while (from < names.length && checked < limit) {
+          const name = names[from] as string;
+          from += 1;
+          const relative = def.path.replace('*', name);
+          const label = stateLabel(pluginId, relative);
+          if (verified.has(label)) continue;
+          checked += 1;
+          const damage =
+            def.store === 'jsonl'
+              ? await verifyMember(def, { path: `${root}/${relative}`, relative, label })
+              : await inspectStateFile(fs, def, `${root}/${relative}`, label, sqliteFiles);
+          if (damage !== undefined && def.store !== 'jsonl') note(def, damage);
+        }
+        if (from < names.length) return { next: { file, names, at: from }, checked };
+        file += 1;
+        names = undefined;
+        from = 0;
+      }
+      return { checked };
     },
 
     damaged: () => [...damaged.values()],

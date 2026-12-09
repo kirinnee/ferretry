@@ -164,7 +164,8 @@ import {
   restrictWebSocket,
   workersFor,
 } from './permissions.ts';
-import type { HostStatePort, PrivatePin } from './state/state-port.ts';
+import type { HostStatePort, PrivatePin, StateCheckCursor, StateCheckPage } from './state/state-port.ts';
+import { StateCheck } from './state-check.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
@@ -202,8 +203,10 @@ import {
 /** What the store opens for one plugin (the store slice's `openPluginState`). */
 export interface PluginStateHandle {
   readonly port: StatePort;
-  /** Checks every declared file's format (§9.3); answers the damage found. */
+  /** Checks every declared single file's format (§9.3; a collection's members are checked later, CORE-70); answers the damage found. */
   open(): Promise<readonly StateDamage[]>;
+  /** One slice of the background check of the collection members boot did not look at (CORE-70). Absent: nothing to check. */
+  checkPage?(cursor: StateCheckCursor | undefined, limit: number): Promise<StateCheckPage>;
   close(): Promise<void>;
   /** The real state port reports both subsystem damage and a successful repair synchronously. */
   onDamageChanged?(listener: (damage: readonly StateDamage[]) => void): () => void;
@@ -1791,6 +1794,25 @@ async function bootLocked(
 
   // 8. Start jobs in start order.
   phases.mark('jobs');
+  // The members of every collection, which boot did not look at (CORE-70): a page at a time under the Pacer, after listen.
+  const stateCheck = new StateCheck(
+    order.flatMap(manifest => {
+      const handle = records.get(manifest.id)?.state;
+      const checkPage = handle?.checkPage?.bind(handle);
+      return checkPage === undefined ? [] : [{ plugin: manifest.id, checkPage }];
+    }),
+    log.child('state'),
+  );
+  const checkJobs = jobs.portFor('kernel');
+  checkJobs.add({
+    id: 'state-check',
+    schedule: { onceAfterStart: true },
+    lane: 'worker',
+    run: async () => {
+      // One page per run: the Pacer spaces the runs, and a fire while this one runs queues exactly one more.
+      if (await stateCheck.step()) checkJobs.kick('state-check');
+    },
+  });
   jobs.start();
   phase = 'started';
   serving = true;

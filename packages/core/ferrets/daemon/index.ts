@@ -13,7 +13,7 @@ import { lazyReservations } from './lib/ferrets/reservations.ts';
 import { forkPortFor } from './features/forks.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
-import { err, milliseconds, ok, type Result } from '@ferretry/std';
+import { err, mapLimit, milliseconds, ok, type Result } from '@ferretry/std';
 import {
   type FerretId,
   type Runner,
@@ -120,6 +120,9 @@ const mintId = (nowMs: number): FerretId => `${nowMs.toString(36)}-${randomBytes
  */
 const FERRETS_READY_WAIT_MS = 4_000;
 
+/** How many ferrets' records are read at once while the registry fills at boot (CORE-70). */
+const HYDRATE_LIMIT = 16;
+
 /** The start reservations' database thread (`workers/reservations.worker.ts`; embedded in the binary by its declaration). */
 const RESERVATIONS_WORKER_URL = new URL('./workers/reservations.worker.ts', import.meta.url);
 
@@ -160,8 +163,19 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // launch changes the incarnation, so a ferret in here is never adopted again; its launch already bound its own pane.
   const launchedHere = new Set<FerretId>();
   const loaded = (async () => {
-    for (const name of await kernel.state.list(FerretFiles)) {
-      const read = await kernel.state.read(FerretFiles, name);
+    // Three reads per ferret, HYDRATE_LIMIT ferrets at a time (CORE-70): the reads overlap, then the answers are applied
+    // one by one in name order, so the registry is built exactly as the serial loop built it.
+    const names = await kernel.state.list(FerretFiles);
+    const reads = await mapLimit(names, HYDRATE_LIMIT, async name => {
+      const record = await kernel.state.read(FerretFiles, name);
+      if (!record.ok || record.value === undefined) return { name, record };
+      // Its start options and title, kept beside the record so a list or a read stays memory-only.
+      const details = await kernel.state.read(FerretDetailsFile, name);
+      // Its declared wait, if it was parked when the daemon last ran.
+      const wait = await kernel.state.read(FerretWaitFiles, name);
+      return { name, record, details, wait };
+    });
+    for (const { record: read, details, wait } of reads) {
       if (read.ok && read.value !== undefined) {
         registry.put(read.value);
         if (read.value.handle !== undefined && read.value.state !== 'stopped')
@@ -171,18 +185,15 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         missingRecord = true;
         continue;
       }
-      // Its start options and title, kept beside the record so a list or a read stays memory-only.
-      const details = await kernel.state.read(FerretDetailsFile, name);
-      if (details.ok && details.value !== undefined) registry.putDetails(read.value.id, details.value);
-      else if (!details.ok) {
+      if (details?.ok && details.value !== undefined) registry.putDetails(read.value.id, details.value);
+      else if (details !== undefined && !details.ok) {
         missingRecord = true;
         log.warn('a ferret details file could not be read', { file: details.error.file });
       }
-      // Its declared wait, if it was parked when the daemon last ran.
-      const wait = await kernel.state.read(FerretWaitFiles, name);
-      if (wait.ok && wait.value?.waiting !== undefined) registry.putWaiting(read.value.id, wait.value.waiting);
-      if (wait.ok && wait.value?.finishedAt !== undefined) registry.putFinished(read.value.id, wait.value.finishedAt);
-      if (!wait.ok) log.warn('a ferret waiting file could not be read', { file: wait.error.file });
+      if (wait?.ok && wait.value?.waiting !== undefined) registry.putWaiting(read.value.id, wait.value.waiting);
+      if (wait?.ok && wait.value?.finishedAt !== undefined) registry.putFinished(read.value.id, wait.value.finishedAt);
+      if (wait !== undefined && !wait.ok)
+        log.warn('a ferret waiting file could not be read', { file: wait.error.file });
     }
     const held = await kernel.state.read(FerretTokensFile);
     // An unreadable/missing token document beside existing records cannot prove no owner cut-off was held.
