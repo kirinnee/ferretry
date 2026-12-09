@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import type { HarnessScreenReading } from '@ferretry/core-ferrets/contract';
 import should from 'should';
 import { ComposerActs } from '../../../../daemon/adapters/tmux/composer-acts.ts';
 import { TmuxController } from '../../../../daemon/lib/tmux/controller.ts';
@@ -325,5 +326,49 @@ describe('ComposerActs', () => {
       should(actual).equal('holding');
       should(server.calls.filter(call => call.at(-1) === 'Enter')).have.length(1);
     });
+  });
+});
+
+/** The same acts over a controller whose harness reader states what the screen is (the production binding for a registered harness). */
+function actsReadBy(server: FakeTmuxServer, reading: HarnessScreenReading): ComposerActs {
+  return new ComposerActs(
+    new TmuxController(server, undefined, { key: 'fixture', read: () => reading }),
+    SESSION,
+    async milliseconds => server.advance(milliseconds),
+    KEYS,
+  );
+}
+
+describe('ComposerActs over a harness that says what its screen is', () => {
+  it('should press no Enter while the harness says it is working or is not at its prompt, whatever the text shows', async () => {
+    for (const reading of [
+      { working: true, atPrompt: true, composer: null },
+      { working: false, atPrompt: false, composer: null },
+    ] satisfies HarnessScreenReading[]) {
+      const server = new FakeTmuxServer();
+      server.composer = 'ship it';
+
+      const actual = await actsReadBy(server, reading).submitComposer('ship it');
+
+      should(actual).equal('absent');
+      should(server.calls.some(call => call.at(-1) === 'Enter')).equal(false);
+      should(server.composer).equal('ship it');
+    }
+  });
+
+  it('should leave the composer alone, as stuck, while the harness says it is working or is not at its prompt', async () => {
+    for (const reading of [
+      { working: true, atPrompt: true, composer: null },
+      { working: false, atPrompt: false, composer: null },
+    ] satisfies HarnessScreenReading[]) {
+      const server = new FakeTmuxServer();
+      server.composer = 'one line payload';
+
+      const actual = await actsReadBy(server, reading).clearComposer('one line payload');
+
+      should(actual).equal('stuck');
+      should(server.calls.some(call => call.at(-1) === 'C-u')).equal(false);
+      should(server.composer).equal('one line payload');
+    }
   });
 });

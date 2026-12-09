@@ -253,3 +253,20 @@ describe('JobService attachments: what registers and what is swept', () => {
     should(await service.sweepOrphans()).equal(0);
   });
 });
+
+describe("JobService's completion backstop cut-over", () => {
+  it('should be written by the first call and returned unchanged by every later one, across the registry traffic between them', async () => {
+    const { service, clock, starts } = memoryService();
+    const first = clock.now;
+
+    const written = await service.backstopCutOver();
+    clock.now += 3_600_000;
+    const job = await service.start('f1', { command: 'sleep 99' }, person);
+    starts.set(3001, 'start-3001');
+    await service.registerAttachment('f1', { jobId: job.id, pid: 3001 });
+    const again = await service.backstopCutOver();
+
+    should(written).equal(first);
+    should(again).equal(first);
+  });
+});
