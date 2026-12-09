@@ -223,7 +223,16 @@ class Seen {
 
   add(event: Extract<ModelEvent, { type: 'tool-call' }>, firstSeq: number, taken: (id: string) => boolean): void {
     let id = event.id;
-    if (id === '' || taken(id) || this.#used.has(id)) id = `call_${firstSeq}_${this.calls.length}`;
+    if (id === '' || taken(id) || this.#used.has(id)) {
+      // A made-up id is checked too: a provider whose ids are model-written could spell `call_<seq>_<n>` ahead of time, and two
+      // calls that share an id would be one call to everything that pairs by it.
+      let next = this.calls.length;
+      id = `call_${firstSeq}_${next}`;
+      while (taken(id) || this.#used.has(id)) {
+        next += 1;
+        id = `call_${firstSeq}_${next}`;
+      }
+    }
     this.#used.add(id);
     this.#renamed.set(event.id, id);
     this.calls.push({

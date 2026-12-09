@@ -165,6 +165,35 @@ describe('prompt → tool → answer', () => {
     should(answered).eql(ids);
   });
 
+  it('never hands out a made-up id a provider already spelled: two calls never share an id', async () => {
+    // The first call of this turn is at seq 3 (`call_3_<n>`): a provider that spells the id the core would make next is renamed again.
+    const model = fakeModel([
+      [
+        { type: 'tool-call', id: 'call_3_1', name: 'read_file', input: {} },
+        { type: 'tool-call', id: 'call_3_1', name: 'read_file', input: {} },
+        {
+          type: 'stop',
+          reason: 'tool-use',
+          message: [
+            { type: 'tool-call', id: 'call_3_1', name: 'read_file', input: {} },
+            { type: 'tool-call', id: 'call_3_1', name: 'read_file', input: {} },
+          ],
+        },
+      ],
+      say('ok'),
+    ]);
+    const w = open(
+      world({ model, tools: fakeTools([spec('read_file', 'read')], async () => ({ ok: true, text: 'x' })) }),
+    );
+    const sid = await start(w);
+    await prompt(w, sid, 'x');
+    const ids = w
+      .updates()
+      .filter(update => update.sessionUpdate === 'tool_call')
+      .map(update => update.toolCallId);
+    should(ids).eql(['call_3_1', 'call_3_2']);
+  });
+
   it('does not run a call the provider says is invalid, and says why', async () => {
     const model = fakeModel([
       [

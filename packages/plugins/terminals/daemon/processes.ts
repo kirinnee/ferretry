@@ -134,7 +134,12 @@ export interface Processes {
 
 /** Every vault-scrubbed string in the Processes tab goes through ONE `Redaction.read` per answer (S17). */
 export function redactorOf(read: KernelPorts['redaction']['read']): ProcessTextRedactor {
-  return { batch: async work => await read((scope: RedactionScope) => work({ text: text => scope.text(text) })) };
+  return {
+    batch: async work =>
+      await read((scope: RedactionScope) =>
+        work({ text: async text => (scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text)) }),
+      ),
+  };
 }
 
 /** A nonce per launch, so a relaunch cannot collide with a scope that is still deactivating. */
