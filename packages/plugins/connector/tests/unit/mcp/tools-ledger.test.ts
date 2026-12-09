@@ -89,6 +89,7 @@ describe('get_ferret, in full', () => {
       [{ kind: 'signal', signal: 9 }, 'its agent was killed'],
       [{ kind: 'terminal_gone' }, 'its terminal went away'],
       [{ kind: 'tmux_crashed' }, 'its terminal went away'],
+      [{ kind: 'login_ended' }, 'its login ended'],
     ];
     for (const [cause, said] of causes) {
       const r = rig();

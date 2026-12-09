@@ -2,36 +2,65 @@
  * How the phone hands a spoken turn to the ferret when the machine is not the one sending.
  *
  * On the machine's engine the MACHINE sends each utterance (`(voice) <words>`, a stable send id). On the phone's engine the
- * phone does the same thing through the ordinary send route, with the same shape: the `(voice) ` prefix the ferret was
- * taught to read (`instructions/voice.md`), and a send id of its own that makes a repeat of one call ONE message (the send route's `sendId`):
- * the id is minted once per turn and a retry reuses it.
+ * phone puts the same message in CONVERSATION'S durable outbox (`conversation.enqueue-send`), under an id of its own: the
+ * outbox is the one writer of a message from this device, so it is saved on this device first, retried until the machine has
+ * it, and sent under that id even after a reload. The id is `phone-<loopKey>:<n>`, the loop key random per loop instance, so
+ * a repeat of one turn is ONE message and a new loop never reuses an old turn's id. There is no retry of the phone's own.
  */
+import {
+  CONVERSATION_ENQUEUE_SEND_HOOK,
+  CONVERSATION_PROVIDED_APP_HOOKS,
+  type EnqueueSendResult,
+} from '@ferretry/plugin-conversation/contract';
+import { useAppHook, useViewPlace } from '@ferretry/app';
 import { ENTRY_RENEW_MS, type VoiceEntryRequest } from '../../../contract/index.ts';
 import type { VoicePluginClient } from '../../shell-voice.ts';
 
 const SPOKEN_PREFIX = '(voice) ';
-const SEND_ROUTE = 'POST /v1/ferrets/:ferretId/send';
 const ENTRY_ROUTE = 'POST /v1/voice/entry';
 
-/** One id for this voice session, so no two sessions (or devices) ever share a send id. */
+/** The sentence when Conversation does not offer the outbox (not installed on this machine, or not loaded yet). */
+const NO_OUTBOX = 'Voice mode needs Conversation on this machine to send what you say.';
+
+/** One id for this voice loop, so no two loops (or devices) ever share a send id. */
 export const newSessionKey = (): string => `phone-${globalThis.crypto.randomUUID()}`;
 
-/** The send id of the nth turn of a session. At most 128 characters, which the route enforces. */
+/** The send id of the nth turn of a loop. At most 128 characters, which the route enforces. */
 export const sendIdOf = (sessionKey: string, turn: number): string => `${sessionKey}:${turn}`;
 
 export type PhoneSendResult = { readonly ok: true } | { readonly ok: false; readonly sentence: string };
 
+/** Conversation's `enqueue-send`: put one message in this device's durable outbox under the caller's own id. */
+export type EnqueueSend = (ferretId: string, text: string, sendId: string) => Promise<EnqueueSendResult>;
+
 /**
- * Sends one turn. A failure is tried once more with the SAME id, so a lost answer after the machine accepted the message
- * never sends it twice. A refusal comes back as a sentence the panel can say; no transcript is in it.
+ * The outbox of the machine this view is drawn for, from Conversation's app hook (`undefined` while it is not offered). The
+ * value is checked against the hook's own narrowing, so a provider with another shape is no provider. (The daemon is the
+ * view's place: the `daemon` prop of a voice surface is only an identity stand-in.)
+ */
+export function useEnqueueSend(): EnqueueSend | undefined {
+  const provided = useAppHook(useViewPlace()?.daemon, CONVERSATION_ENQUEUE_SEND_HOOK, 'conversation');
+  if (!CONVERSATION_PROVIDED_APP_HOOKS[CONVERSATION_ENQUEUE_SEND_HOOK](provided)) return undefined;
+  return provided.enqueueSend;
+}
+
+/**
+ * Hands one turn to the outbox. A refusal comes back as a sentence the panel can say (the machine's own, as a typed send's
+ * refusal is); no transcript is in it.
  */
 export async function sendSpoken(
-  client: Pick<VoicePluginClient, 'call'>,
+  enqueue: EnqueueSend | undefined,
   ferretId: string,
   text: string,
   sendId: string,
 ): Promise<PhoneSendResult> {
-  return await post(client, ferretId, `${SPOKEN_PREFIX}${text}`, sendId);
+  if (enqueue === undefined) return { ok: false, sentence: NO_OUTBOX };
+  try {
+    const result = await enqueue(ferretId, `${SPOKEN_PREFIX}${text}`, sendId);
+    return 'queued' in result ? { ok: true } : { ok: false, sentence: result.refused };
+  } catch {
+    return { ok: false, sentence: 'This device could not keep that message.' };
+  }
 }
 
 /**
@@ -51,31 +80,4 @@ export async function enterVoice(
   } catch {
     // Not shown: see above.
   }
-}
-
-async function post(
-  client: Pick<VoicePluginClient, 'call'>,
-  ferretId: string,
-  words: string,
-  sendId: string,
-): Promise<PhoneSendResult> {
-  let failure: unknown;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      await client.call(SEND_ROUTE, {
-        params: { ferretId },
-        body: { message: words, sendId },
-        // The route refuses a send without it, and one whose body names another id.
-        headers: { 'x-fy-request-id': sendId },
-      });
-      return { ok: true };
-    } catch (error) {
-      failure = error;
-    }
-  }
-  const message = (failure as { message?: unknown } | null)?.message;
-  return {
-    ok: false,
-    sentence: typeof message === 'string' && message !== '' ? message : 'The machine did not answer.',
-  };
 }

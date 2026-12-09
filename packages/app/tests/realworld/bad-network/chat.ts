@@ -20,11 +20,11 @@ import { emptyCell } from './results.ts';
 import { TALK_FERRET, wordsOf } from './talk.ts';
 import type { World } from './world.ts';
 
-type Mutable = ReturnType<typeof emptyCell>;
-type Out = Record<string, Mutable>;
-const cell = (table: Out, key: string, kind: Mutable['kind']): Mutable => (table[key] ??= emptyCell(kind));
+export type Mutable = ReturnType<typeof emptyCell>;
+export type Out = Record<string, Mutable>;
+export const cell = (table: Out, key: string, kind: Mutable['kind']): Mutable => (table[key] ??= emptyCell(kind));
 
-const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+export const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 interface ChatOptions {
   readonly runs: number;
@@ -32,7 +32,7 @@ interface ChatOptions {
   readonly log: (line: string) => void;
 }
 
-interface Chat {
+export interface Chat {
   readonly world: World;
   readonly context: BrowserContext;
   readonly options: ChatOptions;
@@ -51,26 +51,29 @@ const TAIL_PROOF_MS = 15_000;
  * same shaped links), derived from the link and never picked by hand. Setup, not a row: the rows start once the page is up (its own
  * time is the `chatOpen` cells).
  */
-const openCapMs = (world: World): number => Math.max(CHAT_FLOOR_MS, loadCapMs(world.siteShaper.profile()));
+export const openCapMs = (world: World): number => Math.max(CHAT_FLOOR_MS, loadCapMs(world.siteShaper.profile()));
 
 /** How long a send may take to settle and a line to show: the same cap as the open, derived from the link (a send that settles later than the page could open is not a measurement). */
 const chatCapMs = (world: World): number => openCapMs(world);
 
-const chatUrl = (world: World): string =>
+export const chatUrl = (world: World): string =>
   `${world.siteOrigin}/d/${encodeURIComponent(world.daemonId)}/ferrets/${TALK_FERRET}/chat`;
 
-const talkOf = (world: World): NonNullable<World['talk']> => {
+export const talkOf = (world: World): NonNullable<World['talk']> => {
   if (world.talk === undefined) throw new Error('the talking ferret is not running in this world');
   return world.talk;
 };
 
-const shortId = (): string => Math.random().toString(36).slice(2, 8);
+export const shortId = (): string => Math.random().toString(36).slice(2, 8);
 
 /**
  * Brings the conversation to a known shape: the last `TAIL_EVENTS` events are filler of one size, ending in a marker the page
  * must show to count as loaded. Returns the marker and what the daemon serves as that tail (the bytes the phone reads).
  */
-const padTail = async (world: World, tag: string): Promise<{ readonly marker: string; readonly tailBytes: number }> => {
+export const padTail = async (
+  world: World,
+  tag: string,
+): Promise<{ readonly marker: string; readonly tailBytes: number }> => {
   const { transcript } = talkOf(world);
   const marker = `READY-${tag}-${shortId()}`;
   const filler = Array.from({ length: TAIL_EVENTS }, (_, index) =>
@@ -95,7 +98,7 @@ interface Opened {
  * A fresh chat page, loaded when the marker is on screen. `typeReady`: also proves the composer lives, as a person does by
  * typing: a letter makes Send light up, then the box is emptied again (a page still reading its session has Send off).
  */
-const openChat = async (
+export const openChat = async (
   world: World,
   context: BrowserContext,
   marker: string,
@@ -165,7 +168,7 @@ const openChat = async (
 };
 
 /** Pushes the same failure into every named cell. */
-const failAll = (out: Out, keys: readonly (readonly [string, Mutable['kind']])[], reason: string): void => {
+export const failAll = (out: Out, keys: readonly (readonly [string, Mutable['kind']])[], reason: string): void => {
   for (const [key, kind] of keys) cell(out, key, kind).failures.push(reason);
 };
 
@@ -504,7 +507,7 @@ export const chatReopen = async (chat: Chat, out: Out): Promise<void> => {
  * seconds, so a link that moves nothing at all never comes; a read still in flight moves more than that every window.
  */
 const QUIET_BYTES = 8 * 1024;
-const quiet = async (world: World, windowMs: number, capMs: number): Promise<void> => {
+export const quiet = async (world: World, windowMs: number, capMs: number): Promise<void> => {
   const deadline = performance.now() + capMs;
   const samples: { at: number; down: number }[] = [];
   while (performance.now() < deadline) {

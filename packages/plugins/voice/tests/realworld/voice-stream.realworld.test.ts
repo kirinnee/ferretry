@@ -4,9 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
-import { bunWorkers } from '../../../../core/kernel/host/adapters/process.ts';
 import { UNIT_SAMPLES, decodeDownlinkUnit, encodeUplinkUnit, type StreamSnapshot } from '../../contract/index.ts';
-import { startSpeechThread } from '../../daemon/adapters/worker-speech-thread.ts';
 import { SpeechEngine } from '../../daemon/lib/engine/engine.ts';
 import { VoiceStream } from '../../daemon/lib/stream/session.ts';
 import { DiskFiles, nativeFor, nativeHost } from './disk-files.ts';
@@ -49,10 +47,7 @@ describe.skipIf(!ASKED)('the voice stream with the real speech engine', () => {
       clock: { after: (delay, fn) => realClock.after(delay as number, fn) },
       machine: () => 'this box',
       start: kind =>
-        kind === 'native'
-          ? (nativeHost('speech') as SpeechThread)
-          : startSpeechThread(bunWorkers(), { after: (delay, fn) => realClock.after(delay as number, fn) }),
-      availableMemory: () => undefined,
+        kind === 'native' ? (nativeHost('speech') as SpeechThread) : (nativeHost('speech') as SpeechThread),
       log: { info: () => undefined, warn: () => undefined },
     });
     try {

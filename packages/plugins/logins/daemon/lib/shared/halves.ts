@@ -81,6 +81,9 @@ const EXCLUSIVE: readonly { readonly tool: string; readonly preset: string; read
   { tool: 'kiro', preset: 'kiro-api-key', variable: 'KIRO_API_KEY' },
 ];
 
+/** The built-in agent's two harness keys (`ferretry-free`, `ferretry-strict`): listed for a login only when `provider-plan` can plan it, never by `credentialHarnessKeys`. */
+export const FERRETRY_HARNESS_KEYS: readonly string[] = ['ferretry-free', 'ferretry-strict'];
+
 /** Those tools: the registered tools beyond Claude Code and Codex that a login can be made for by its key. */
 export const SPENDER_TOOLS: readonly string[] = EXCLUSIVE.map(item => item.tool);
 

@@ -4,7 +4,7 @@
  *
  * voice-6 uses NO browser: two real `VoiceStream`s (the machine's maximum, D) are fed the clip in real time as units, the way
  * a phone sends it, and the loop meter reads this process's event loop through three windows: the streams alone, the streams
- * while the engine's OWN verify path (`unverified`, the one every load runs) hashes the encoder (its size is read from the engine catalog), and the streams while
+ * while the engine's OWN verify path (`verify`, the one every load runs) hashes the encoder (its size is read from the engine catalog), and the streams while
  * a 20 MB tool result is appended to a transcript and a STAND-IN tail reader (the last 512 KiB window read and parsed line by line,
  * as the claude-code turn watch does every couple of seconds; the product reader is another package's, so it is not imported: G) reads it. THIS PROCESS STANDS IN FOR `fyd`: it also runs the bridge and the
  * recorder, so what it reads is an upper bound on what the stream code alone costs.
@@ -14,9 +14,8 @@ import { join } from 'node:path';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import { UNIT_SAMPLES, encodeUplinkUnit } from '../../../contract/index.ts';
 import { ENGINE_FILES } from '../../../daemon/lib/engine/catalog.ts';
-import { unverified } from '../../../daemon/lib/native/verify.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
-import { DiskFiles, liveHosts } from '../disk-files.ts';
+import { liveHosts, verifyOnDisk } from '../disk-files.ts';
 import { startLoopMeter, type LoopReading } from './loop-meter.ts';
 import { newNonce, realClock, snapshotOf, type Engines } from './world.ts';
 
@@ -157,8 +156,8 @@ export async function loadRows(options: {
       windows[`2 streams + ${ENCODER_LABEL} verify`] = { why: 'no encoder in the engine catalog' };
     else
       await measure(`2 streams + ${ENCODER_LABEL} verify`, async () => {
-        // A fresh files object: its proof memo is empty, so the verify path reads and hashes the whole file, as at boot.
-        const bad = await unverified(new DiskFiles(dir), [encoder]);
+        // No memo: the verify path reads and hashes the whole file, as at boot.
+        const bad = await verifyOnDisk(dir, [encoder]);
         if (bad.length > 0) throw new Error('the encoder on disk is not the pinned one');
       });
 

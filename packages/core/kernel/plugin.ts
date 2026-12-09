@@ -90,7 +90,8 @@ export default definePlugin({
   words: [
     { word: 'home', means: 'the folder a daemon keeps everything in', insteadOf: ['state home', 'FY_HOME'] },
     { word: 'data', means: 'what a plugin keeps in its folder', insteadOf: ['store', 'db'] },
-    { word: 'job', means: 'background work a plugin runs', insteadOf: ['timer', 'loop'] },
+    { word: 'job', means: 'background work a plugin runs', insteadOf: ['timer'] },
+    { word: 'loop', means: 'repeating work toward one outcome (the Loops plugin)' },
     { word: 'identity', means: "the daemon's own signing key", insteadOf: ['fingerprint'] },
   ],
   actions: {

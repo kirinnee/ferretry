@@ -41,6 +41,7 @@ import type { RefusalNote } from './refusal-log.ts';
 import { orderRoutesBySpecificity, Router } from './router.ts';
 import { PublicRouter } from './public-router.ts';
 import { callerOf, type ExactlyOnce, RECEIPT_CODES } from './receipts/exactly-once.ts';
+import type { SliceLog } from './pacer.ts';
 import { timedRoute, type WorkFeed } from './work-feed.ts';
 
 /** How one plugin is serving right now. Read on every call, so a failure or damage after mount is honoured. */
@@ -98,6 +99,8 @@ export interface DispatchBindings {
    * runs: a repeat could not be told from a second request.
    */
   readonly receipts?: ExactlyOnce;
+  /** Times each handler's synchronous prologue, so a slice over 100 ms is logged with its route; absent: untimed. */
+  readonly slices?: SliceLog;
 }
 
 /**
@@ -200,6 +203,11 @@ export function notServing(owner: Owner): PlainApiResponse | undefined {
     case 'damaged':
       return storeDamagedResponse(owner.title, serving.files);
   }
+}
+
+/** The handler's synchronous part, timed under its route when the host keeps a slice log. */
+function prologue<T>(bindings: DispatchBindings, route: RouteDescriptor | MemberRouteDescriptor, call: () => T): T {
+  return bindings.slices === undefined ? call() : bindings.slices.route(`${route.method} ${route.path}`, call);
 }
 
 /**
@@ -395,9 +403,11 @@ export class Dispatcher {
       );
     const call = { request, params: found.params, ...decision.standing } as CallContext;
     let executed = false;
+    // The receipt sits OUTSIDE the slice timing: a replay, a refusal or a waiter never reaches `effect`, so it runs no
+    // handler and logs no slice; only the first call is timed as a route slice.
     const effect = (given: CallContext): Promise<ApiResponse> => {
       executed = true;
-      return handle(given);
+      return prologue(this.bindings, found.route, () => handle(given));
     };
     const response = await runInCall({ actor: decision.actor, standing: decision.standing }, () =>
       run(
@@ -532,8 +542,9 @@ export class Dispatcher {
         'member',
         found.route,
         () => {
+          // A member route is never `idempotent` (MemberRouteDescriptor has no such field), so it needs no receipt.
           executed = true;
-          return handle(call);
+          return prologue(this.bindings, found.route, () => handle(call));
         },
         found.route.owner,
       ),

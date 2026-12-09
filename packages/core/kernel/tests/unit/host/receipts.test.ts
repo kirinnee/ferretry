@@ -11,6 +11,7 @@ import type { CallStanding, RouteDescriptor } from '../../../contract/route.ts';
 import { Dispatcher, type MountedRoute } from '../../../host/dispatch.ts';
 import { localArrival } from '../../../host/listener.ts';
 import { ExactlyOnce } from '../../../host/receipts/exactly-once.ts';
+import { createSliceLog } from '../../../host/pacer.ts';
 import {
   MAX_ANSWER_BYTES,
   ReceiptStore,
@@ -633,6 +634,56 @@ describe('the receipt files are private (CORE-6b r1 B6)', () => {
     expect(statSync(path).mode & 0o777).toBe(0o600);
     store.close();
     chmodSync(path, 0o600);
+  });
+});
+
+describe('exactly-once under the pacer (CORE-6b over CORE-2)', () => {
+  /** A dispatcher whose idempotent handler spends 150 ms of (fake) synchronous time and counts its runs. */
+  function timed() {
+    const store = new ReceiptStore({ path: join(world.dir, 'receipts.sqlite') });
+    const receipts = new ExactlyOnce({
+      store: () => store,
+      nowMs: () => world.now,
+      after: (ms, fn) => {
+        const timer = setTimeout(fn, ms);
+        return () => clearTimeout(timer);
+      },
+    });
+    let clock = 0;
+    let handled = 0;
+    const lines: string[] = [];
+    const slices = createSliceLog({ nowMs: () => clock, onLong: line => lines.push(line) });
+    const route: MountedRoute = {
+      ...descriptor(),
+      owner,
+      handle: async () => {
+        handled += 1;
+        clock += 150;
+        return jsonResponse({ applied: handled });
+      },
+    };
+    const dispatcher = new Dispatcher(
+      { admission: () => admission, outputGuard: () => undefined, version: '5.0.0', receipts, slices },
+      { routes: [route], sockets: [], memberRoutes: [] },
+    );
+    return { dispatcher, handled: () => handled, lines };
+  }
+
+  test('the first call is timed as a route slice under its route', async () => {
+    const { dispatcher, handled, lines } = timed();
+    const first = await send(dispatcher, 'id-1', { a: 1 });
+    expect(first.status).toBe(200);
+    expect(handled()).toBe(1);
+    expect(lines).toEqual(['slice=150ms route=POST /v1/answers/:id']);
+  });
+
+  test('a replay never calls the handler and logs no slice', async () => {
+    const { dispatcher, handled, lines } = timed();
+    await send(dispatcher, 'id-1', { a: 1 });
+    const again = await send(dispatcher, 'id-1', { a: 1 });
+    expect(json(again)).toEqual({ applied: 1, replayed: true });
+    expect(handled()).toBe(1);
+    expect(lines).toHaveLength(1);
   });
 });
 
