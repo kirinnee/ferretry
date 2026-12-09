@@ -163,6 +163,43 @@ describe('the latest release read, with a loopback server where GitHub would be'
     should(await draft.latest()).deepEqual({ kind: 'failed', reason: 'GitHub did not name a published release' });
     should(await unreachable.latest()).deepEqual({ kind: 'failed', reason: 'could not reach GitHub' });
   });
+
+  it('should refuse an answer larger than the cap, whether it declares its size or streams past it unannounced', async () => {
+    const declared = github(() => new Response('x'.repeat(70 * 1024)));
+    const streamed = github(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('x'.repeat(40 * 1024)));
+              controller.enqueue(new TextEncoder().encode('x'.repeat(40 * 1024)));
+              controller.close();
+            },
+          }),
+        ),
+    );
+
+    should(await declared.latest()).deepEqual({ kind: 'failed', reason: 'GitHub answer too large' });
+    should(await streamed.latest()).deepEqual({ kind: 'failed', reason: 'GitHub answer too large' });
+  });
+
+  it('should say it could not read the answer when the connection breaks mid-body', async () => {
+    // A real socket that promises 500 bytes, sends 12 and hangs up: the headers arrive, the body never completes.
+    const socket = Bun.listen({
+      hostname: '127.0.0.1',
+      port: 0,
+      socket: {
+        data(connection) {
+          connection.write('HTTP/1.1 200 OK\r\ncontent-length: 500\r\n\r\n{"tag_name":');
+          connection.end();
+        },
+      },
+    });
+    servers.push({ stop: () => socket.stop(true) });
+    const broken = new GitHubLatestRelease(toLoopback(socket.port), { userAgent: 'fyd/4.28.0', timeoutMs: 1_000 });
+
+    should(await broken.latest()).deepEqual({ kind: 'failed', reason: 'could not read the GitHub answer' });
+  });
 });
 
 describe('the install facts, from real links and real programs', () => {
