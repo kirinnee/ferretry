@@ -39,6 +39,7 @@ import {
   isTightening,
   movedPairs,
   readAllChanges,
+  withImplicitAdded,
 } from './descriptor-parity.ts';
 import { type JunitCase, inTier, junitCases, resultFiles } from './guarantees.ts';
 import { helperBinding, helperCallTitles } from './test-titles.ts';
@@ -444,8 +445,9 @@ export async function loadWorld(
   model: () => ReturnType<typeof import('../gen/registries.ts').buildModel>,
 ) {
   const today = (JSON.parse(readFileSync(join(root, TODAY_ROUTES), 'utf8')) as { rows: DescriptorRow[] }).rows;
-  const changes = readAllChanges(root);
-  const next = (await model()).loaded.flatMap(s => rowsOf(s.manifest));
+  const packages = (await model()).loaded.map(s => ({ pkg: s.pkg.rel, rows: rowsOf(s.manifest) }));
+  const changes = withImplicitAdded(readAllChanges(root), today, packages);
+  const next = packages.flatMap(p => p.rows);
   return routeWorld(today, next, changes);
 }
 

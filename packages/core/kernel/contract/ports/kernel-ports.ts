@@ -21,6 +21,7 @@ import type { LoopPort } from './loop.ts';
 import type { PathsPort } from './paths.ts';
 import type { ProcessesPort } from './processes.ts';
 import type { PublicDoorPort } from './public-door.ts';
+import type { RetentionPort } from './retention.ts';
 import type { RootsPort } from './roots.ts';
 import type { ScratchPort } from './scratch.ts';
 import type { SelfCountersPort } from './self-counters.ts';
@@ -46,6 +47,8 @@ export interface KernelPorts {
   readonly roots: RootsPort;
   readonly events: EventsPort;
   readonly jobs: JobsPort;
+  /** Offers this plugin's `Archivable` to retention, one per kind; it records the offer and runs nothing (CORE-20a). */
+  readonly retention: RetentionPort;
   readonly workers: WorkersPort;
   readonly spawn: SpawnPort;
   /** Fresh private (0700) folders for staging files a child reads (today's diff scratch), removed on close. */

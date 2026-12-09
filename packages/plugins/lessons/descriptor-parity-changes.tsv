@@ -2,36 +2,20 @@
 # table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
 # scripts/validate/descriptor-parity.ts.
 route	GET /v1/learning/config	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
-route	GET /v1/lessons/config	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	PATCH /v1/learning/config	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
-route	PATCH /v1/lessons/config	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	GET /v1/learning/status	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
-route	GET /v1/lessons/status	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	GET /v1/learning/proposals	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
-route	GET /v1/lessons/proposals	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	POST /v1/learning/proposals/:id	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
-route	POST /v1/lessons/proposals/:id	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	GET /v1/learning/proposals/:id/patch	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
-route	GET /v1/lessons/proposals/:id/patch	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	GET /v1/learning/proposals/:id/apply-preview	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
-route	GET /v1/lessons/proposals/:id/apply-preview	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	POST /v1/learning/proposals/:id/apply	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
-route	POST /v1/lessons/proposals/:id/apply	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	POST /v1/learning/run	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	POST /v1/lessons/run	moved-changed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; 5.0 adds the fleet configure capability (c58-sec3 r1): with spawn it starts a miner ferret, so it asks what POST /v1/ferrets asks; a tightening only: a device holding fleet use only (--limited) can no longer do it and a governed caller needs the live step-up; a ferret's own credential is never grant-governed and the owner's loopback admin token is ungoverned
 route	GET /v1/learning/sessions	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged; sessions are ferrets (design §1.4)
-route	GET /v1/lessons/ferrets	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged; sessions are ferrets (design §1.4)
 route	PATCH /v1/sessions/:sessionId/learning	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged; session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/…
 route	PATCH /v1/ferrets/:ferretId/lessons	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged; session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/…
 route	POST /v1/learning/scan/estimate	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
-route	POST /v1/lessons/scan/estimate	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	GET /v1/learning/scan	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
-route	GET /v1/lessons/scan	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	POST /v1/learning/scan/cancel	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
-route	POST /v1/lessons/scan/cancel	added	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	POST /v1/learning/scan	removed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; descriptor fields unchanged
 route	POST /v1/lessons/scan	moved-changed	learning is lessons (design §1.4): /v1/learning/… is /v1/lessons/…; 5.0 adds the fleet configure capability (c58-sec3 r1): a scan starts a miner ferret per batch, so it asks what POST /v1/ferrets asks; a tightening only: a device holding fleet use only (--limited) can no longer do it and a governed caller needs the live step-up; a ferret's own credential is never grant-governed and the owner's loopback admin token is ungoverned
-route	POST /v1/lessons/suggest	added	learning is lessons and /v1/agent/… is replaced (agent word, design §1.4): the ferret files a lesson at /v1/lessons/suggest; Gate admits the ferret credential, so minimum none becomes authenticated and the handler still refuses any caller without a ferret credential (403 forbidden)
-route	GET /v1/lessons/directory	added	new in 5.0: the ferrets a Lessons view names (id, name, folder); the screens used the sessions list for this, and a half talks only to its own plugin; asks fleet use (c58-sec1), the fleet list's own demand, because it names every ferret's id, name and folder
-route	GET /v1/lessons/global	added	new in 5.0: the Global lessons document is the plugin's own state, not a file the owner opens in an editor (today <assets>/instructions/lessons.md), so the owner reads it here
-route	PUT /v1/lessons/global	added	new in 5.0: how the owner changes or removes an applied Global lesson (today: edit the file); the whole document against its etag, fleet.configure, a person only
