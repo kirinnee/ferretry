@@ -14,7 +14,7 @@ export interface CellLaunch {
 }
 
 export interface RunDeps {
-  readonly launch: (cell: Cell, repo: string) => CellLaunch;
+  readonly launch: (cell: Cell, repo: string) => CellLaunch | Promise<CellLaunch>;
   readonly prices: PriceTable;
   readonly timeoutMs: number;
   readonly now?: () => number;
@@ -25,7 +25,7 @@ export async function runCell(cell: Cell, deps: RunDeps): Promise<RunRecord> {
   const repo = await createThrowawayRepo();
   const started = now();
   try {
-    const launch = deps.launch(cell, repo);
+    const launch = await deps.launch(cell, repo);
     const run = await runPrompt({
       argv: launch.argv,
       cwd: repo,
@@ -33,7 +33,7 @@ export async function runCell(cell: Cell, deps: RunDeps): Promise<RunRecord> {
       prompt: TASK_PROMPT,
       timeoutMs: deps.timeoutMs,
     });
-    const verdict = await judge(repo);
+    const verdict = await judge(repo, Object.values(launch.env));
     return {
       id: cellId(cell),
       agent: 'ferretry',

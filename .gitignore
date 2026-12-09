@@ -46,3 +46,6 @@ packages/core/kernel/src/generated/
 packages/cli/src/generated/
 packages/app/src/generated/
 scripts/gen/tests/.tmp/
+
+### Ferretry harness benchmark output (task bench:fyh; results are attached to PRs, never committed)
+bench-out/

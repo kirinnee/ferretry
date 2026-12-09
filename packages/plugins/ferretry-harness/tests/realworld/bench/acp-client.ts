@@ -1,16 +1,14 @@
 // A minimal ACP v1 client over a child's stdio: just enough to run ONE prompt and count what happened.
-// The benchmark drives a real `fy acp` child this way (PLAN §1.2); the fake path drives bench/fake-agent.ts the same way.
+// The benchmark drives a real `fy acp` child this way (PLAN §1.2), for the fake-provider path and the real matrix alike.
+import { COMPACTION_UPDATE, META_NS } from '../../../contract/index.ts';
+import { maskValues } from './mask.ts';
 import { NO_USAGE, addUsage, readUsage, type Usage } from './metrics.ts';
-
-/** The namespaced `_meta` key every Ferretry ACP extension travels under (contract META_NS, PLAN §1.2). */
-const META_KEY = 'ferretry.dev';
 
 export interface AcpRun {
   readonly stopReason: string;
   readonly usage: Usage;
   readonly toolCalls: number;
   readonly compactions: number;
-  readonly stderr: string;
 }
 
 export interface AcpOptions {
@@ -29,6 +27,8 @@ type Message = {
   error?: { message?: string };
 };
 
+const STDERR_TAIL = 300;
+
 export async function runPrompt(options: AcpOptions): Promise<AcpRun> {
   const child = Bun.spawn([...options.argv], {
     cwd: options.cwd,
@@ -37,39 +37,58 @@ export async function runPrompt(options: AcpOptions): Promise<AcpRun> {
     stdout: 'pipe',
     stderr: 'pipe',
   });
+  const secrets = Object.values(options.env);
   const stderr = new Response(child.stderr).text();
-  const pending = new Map<number, (message: Message) => void>();
+  const pending = new Map<number, { resolve: (message: Message) => void; reject: (error: Error) => void }>();
   let toolCalls = 0;
   let compactions = 0;
   let streamed: Usage = NO_USAGE;
   let nextId = 1;
+  let timedOut = false;
+  let gone: Error | undefined;
   const send = (message: Record<string, unknown>): void => {
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+    try {
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+    } catch {
+      /* the child is gone: its exit rejects whatever is waiting */
+    }
   };
   const request = (method: string, params: unknown): Promise<Message> =>
-    new Promise(resolve => {
+    new Promise((resolve, reject) => {
+      if (gone !== undefined) return reject(gone);
       const id = nextId++;
-      pending.set(id, resolve);
+      pending.set(id, { resolve, reject });
       send({ id, method, params });
     });
+  // A child that ends (or is killed by the timeout) before it answers must fail the waiting request, never leave it hanging.
+  const exited = child.exited.then(async code => {
+    const tail = maskValues((await stderr).trim().slice(-STDERR_TAIL), secrets);
+    const why = timedOut ? `timed out after ${options.timeoutMs} ms` : `exited with code ${code}`;
+    gone = new Error(`the agent ${why} before it answered${tail === '' ? '' : `: ${tail}`}`);
+    for (const waiting of pending.values()) waiting.reject(gone);
+    pending.clear();
+  });
 
   const onMessage = (message: Message): void => {
     if (message.method === undefined) {
-      if (typeof message.id === 'number') pending.get(message.id)?.(message);
+      if (typeof message.id === 'number') {
+        pending.get(message.id)?.resolve(message);
+        pending.delete(message.id);
+      }
       return;
     }
     if (message.method === 'session/update') {
       const update = (message.params?.update ?? {}) as Record<string, unknown>;
       const kind = update.sessionUpdate;
       if (kind === 'tool_call') toolCalls += 1;
-      if (kind === 'compaction') compactions += 1;
-      const meta = (update._meta as Record<string, unknown> | undefined)?.[META_KEY] as
+      if (kind === COMPACTION_UPDATE) compactions += 1;
+      const meta = (update._meta as Record<string, unknown> | undefined)?.[META_NS] as
         | Record<string, unknown>
         | undefined;
       if (meta?.usage !== undefined) streamed = addUsage(streamed, readUsage(meta.usage));
     } else if (message.method === 'session/request_permission' && message.id !== undefined) {
-      const options_ = (message.params?.options ?? []) as { optionId?: string; kind?: string }[];
-      const allow = options_.find(option => option.kind === 'allow_once') ?? options_[0];
+      const choices = (message.params?.options ?? []) as { optionId?: string; kind?: string }[];
+      const allow = choices.find(option => option.kind === 'allow_once') ?? choices[0];
       send({
         id: message.id,
         result: {
@@ -96,7 +115,10 @@ export async function runPrompt(options: AcpOptions): Promise<AcpRun> {
     }
   })();
 
-  const timer = setTimeout(() => child.kill(), options.timeoutMs);
+  const timer = setTimeout(() => {
+    timedOut = true;
+    child.kill();
+  }, options.timeoutMs);
   try {
     const init = await request('initialize', { protocolVersion: 1, clientCapabilities: {} });
     if (init.error !== undefined) throw new Error(`initialize failed: ${init.error.message ?? 'unknown'}`);
@@ -106,16 +128,19 @@ export async function runPrompt(options: AcpOptions): Promise<AcpRun> {
     const answer = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text: options.prompt }] });
     if (answer.error !== undefined) throw new Error(`prompt failed: ${answer.error.message ?? 'unknown'}`);
     const result = (answer.result ?? {}) as { stopReason?: string; usage?: unknown };
-    const final = result.usage === undefined ? NO_USAGE : readUsage(result.usage);
     // A prompt result's usage is the turn's total; per-update usage is only used when the result carries none.
-    const usage = result.usage === undefined ? streamed : final;
+    const usage = result.usage === undefined ? streamed : readUsage(result.usage);
     send({ id: nextId++, method: 'session/close', params: { sessionId } });
-    return { stopReason: result.stopReason ?? 'unknown', usage, toolCalls, compactions, stderr: '' };
+    return {
+      stopReason: result.stopReason ?? 'unknown',
+      usage,
+      toolCalls,
+      compactions,
+    };
   } finally {
     clearTimeout(timer);
     child.stdin.end();
     child.kill();
-    await Promise.allSettled([reading, child.exited]);
-    void stderr;
+    await Promise.allSettled([reading, exited]);
   }
 }

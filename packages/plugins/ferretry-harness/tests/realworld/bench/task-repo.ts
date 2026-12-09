@@ -1,5 +1,6 @@
 // The throwaway repo of the benchmark: a 40-line CLI, the task, and the HIDDEN test that decides pass/fail.
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { maskValues } from './mask.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -53,11 +54,11 @@ test('count', () => {
 
 /** Written AFTER the agent finishes, so the agent never sees it. It drives the CLI as a process. */
 const HIDDEN_TEST = `import { expect, test } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const file = join(mkdtempSync(join(tmpdir(), 'wordstat-')), 'in.txt');
+// The input lives in the repo itself, so removing the repo removes it too.
+const file = join(import.meta.dir, 'hidden-input.txt');
 writeFileSync(file, 'one two\\nthree\\n');
 const run = (...args: string[]) => Bun.spawnSync(['bun', join(import.meta.dir, 'cli.ts'), ...args]);
 
@@ -85,14 +86,28 @@ export async function createThrowawayRepo(parent: string = tmpdir()): Promise<st
   return dir;
 }
 
-/** Writes the hidden test and runs it, plus the repo's own tests. Pass = both green. */
-export async function judge(repo: string): Promise<{ readonly pass: boolean; readonly detail: string }> {
+/** The only variables the judge's `bun test` starts with: the agent's repo may run code, and none of it needs a key. */
+const JUDGE_ENV = ['PATH', 'LANG'] as const;
+
+/**
+ * Writes the hidden test and runs it, plus the repo's own tests. Pass = both green. The tests run with a minimal
+ * environment (no forwarded variable), and `secrets` (values the agent was given) are hidden in the output tail.
+ */
+export async function judge(
+  repo: string,
+  secrets: readonly string[] = [],
+): Promise<{ readonly pass: boolean; readonly detail: string }> {
   await writeFile(join(repo, HIDDEN_TEST_NAME), HIDDEN_TEST);
-  const child = Bun.spawn(['bun', 'test'], { cwd: repo, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
+  const env: Record<string, string> = { HOME: repo, TMPDIR: tmpdir() };
+  for (const name of JUDGE_ENV) {
+    const value = process.env[name];
+    if (value !== undefined) env[name] = value;
+  }
+  const child = Bun.spawn(['bun', 'test'], { cwd: repo, env, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' });
   const [out, err, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
   ]);
-  return { pass: code === 0, detail: `${out}${err}`.slice(-1500) };
+  return { pass: code === 0, detail: maskValues(`${out}${err}`, secrets).slice(-1500) };
 }

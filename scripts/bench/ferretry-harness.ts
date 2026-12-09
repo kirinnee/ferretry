@@ -1,7 +1,11 @@
 // `task bench:fyh` — the Ferretry harness benchmark (PLAN §2, PR Z).
-//   bun scripts/bench/ferretry-harness.ts --fake               fake-provider path (CI): no network, no key
-//   FY_REALWORLD=1 FY_BENCH_RUNTIMES=anthropic-api=<runtime>,… bun scripts/bench/ferretry-harness.ts [--baseline]
-// Writes bench-fyh.md and bench-fyh.json into --out (default: ./bench-out). Personal logins only.
+//   bun scripts/bench/ferretry-harness.ts --fake               fake-provider path: the REAL `fy acp` agent (free and strict)
+//                                                              against a loopback fake provider; no network, no key, no spend
+//   FY_REALWORLD=1 FY_BENCH_RUNTIMES=anthropic-api=<model>,… FY_BENCH_PLAN_<KIND>='<provider plan JSON>' \
+//     FY_BENCH_ENV_<KIND>=<VARIABLE NAMES> bun scripts/bench/ferretry-harness.ts [--baseline]
+//     (a baseline also needs FY_BENCH_BASELINE_MODELS and FY_BENCH_BASELINE_CLAUDE=1 / FY_BENCH_BASELINE_CODEX=1)
+// Writes bench-fyh.md and bench-fyh.json into --out (default: ./bench-out, git-ignored). Personal logins only.
+// The real matrix spends money: nothing but this script, run by hand with FY_REALWORLD=1, ever starts it.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runBench } from '../../packages/plugins/ferretry-harness/tests/realworld/bench/main.ts';

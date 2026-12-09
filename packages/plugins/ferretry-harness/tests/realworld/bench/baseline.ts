@@ -1,10 +1,26 @@
-// Baselines: the SAME task on Claude Code and Codex where the same model exists. Opt-in (FY_BENCH_BASELINE=1) and personal
-// logins only. Neither CLI reports provider usage in a stable shape here, so usage and cost are n/a, never guessed.
+// Baselines: the SAME task on Claude Code and Codex where the same model exists. Opt-in three times over — the run needs
+// FY_REALWORLD=1 and --baseline, and each CLI needs its own switch (FY_BENCH_BASELINE_CLAUDE=1, FY_BENCH_BASELINE_CODEX=1) —
+// and personal logins only. Neither CLI reports provider usage in a stable shape here, so usage and cost are n/a, never guessed.
 import type { RunRecord } from './report.ts';
 import { TASK_PROMPT, createThrowawayRepo, judge } from './task-repo.ts';
 import { rm } from 'node:fs/promises';
 
 export type BaselineAgent = 'claude-code' | 'codex';
+
+const SWITCH: Readonly<Record<BaselineAgent, string>> = {
+  'claude-code': 'FY_BENCH_BASELINE_CLAUDE',
+  codex: 'FY_BENCH_BASELINE_CODEX',
+};
+
+/** The baselines this run may start: none on the fake path, none without FY_REALWORLD=1, and only the CLIs switched on. */
+export function selectBaselines(
+  env: Readonly<Record<string, string | undefined>>,
+  baseline: boolean,
+  fake: boolean,
+): readonly BaselineAgent[] {
+  if (!baseline || fake || env.FY_REALWORLD !== '1') return [];
+  return (Object.keys(SWITCH) as BaselineAgent[]).filter(agent => env[SWITCH[agent]] === '1');
+}
 
 /** Headless, non-interactive argv of each CLI. The runtime (login) is chosen by the owner's environment, not here. */
 function baselineArgv(agent: BaselineAgent, model: string): readonly string[] {
