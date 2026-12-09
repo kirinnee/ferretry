@@ -14,8 +14,11 @@ const ROW = 40;
 
 const options = Array.from({ length: 60 }, (_, index) => ({ value: `o${index}`, label: `Option ${index}` }));
 
+// `getBoundingClientRect` is inherited from Element.prototype, so it is put back by DELETING the own property this file
+// adds: assigning the inherited function back would leave an own copy on HTMLElement.prototype that shadows any later
+// file's Element.prototype stub in the same process.
 const originals = {
-  rect: HTMLElement.prototype.getBoundingClientRect,
+  rect: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'getBoundingClientRect'),
   observer: globalThis.ResizeObserver,
 };
 
@@ -48,7 +51,8 @@ describe('SelectBox placement', () => {
   afterEach(async () => {
     await mounted?.unmount();
     mounted = undefined;
-    HTMLElement.prototype.getBoundingClientRect = originals.rect;
+    if (originals.rect === undefined) Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect');
+    else Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', originals.rect);
     globalThis.ResizeObserver = originals.observer;
     Reflect.deleteProperty(document.documentElement, 'clientWidth');
     Reflect.deleteProperty(document.documentElement, 'clientHeight');
