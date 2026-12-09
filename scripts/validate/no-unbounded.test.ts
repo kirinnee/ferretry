@@ -11,7 +11,8 @@ setDefaultTimeout(60_000);
 const root = join(import.meta.dir, '../..');
 const GATE = 'scripts/validate/no-unbounded.sh';
 const FILES = [GATE, 'scripts/validate/no-unbounded.ts', 'scripts/validate/no-sync-io.ts'];
-const LEDGER = 'scripts/validate/unbounded-allowlist.txt';
+// One ledger per package, in the package's own folder: the fixture plugin's is this one.
+const LEDGER = 'packages/plugins/fixture/unbounded-ledger.txt';
 const ALL: ReadonlySet<Rule> = new Set(['walk', 'whole-read', 'sqlite', 'json-state', 'unmarked-write']);
 
 const scratch: string[] = [];
@@ -20,12 +21,19 @@ afterEach(() => {
 });
 
 /** A throwaway git repo holding the gate, a ledger and the planted sources; returns the gate's run. */
-const run = (files: Record<string, string>, ledger = ''): { status: number | null; stderr: string; stdout: string } => {
+const run = (
+  files: Record<string, string>,
+  ledger = '',
+  otherLedgers: Record<string, string> = {},
+): { status: number | null; stderr: string; stdout: string } => {
   const dir = mkdtempSync(join(tmpdir(), 'fy-no-unbounded-'));
   scratch.push(dir);
   mkdirSync(join(dir, 'scripts/validate'), { recursive: true });
   for (const file of FILES) copyFileSync(join(root, file), join(dir, file));
-  writeFileSync(join(dir, LEDGER), ledger);
+  for (const [path, text] of Object.entries({ [LEDGER]: ledger, ...otherLedgers })) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
@@ -45,6 +53,29 @@ const WALK = `import { readdir } from 'node:fs/promises';\nexport const all = as
 describe('the unbounded-read gate', () => {
   test('is clean on this repository', () => {
     const result = spawnSync('bash', [join(root, GATE)], { cwd: root, encoding: 'utf8' });
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(0);
+  });
+
+  test('a line in the wrong package ledger is refused, with the sentence saying where it goes', () => {
+    const line = `1 ${PLUGIN}::walk  # today: fixture\n`;
+    const result = run({ [PLUGIN]: WALK }, '', { 'packages/plugins/other/unbounded-ledger.txt': line });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('packages/plugins/other/unbounded-ledger.txt');
+    expect(result.stderr).toContain(`${PLUGIN}::walk belongs in ${LEDGER}`);
+  });
+
+  test('a line for a path no package owns is refused wherever it is filed', () => {
+    const result = run({}, '', { 'packages/plugins/other/unbounded-ledger.txt': '1 scripts/x.ts::walk  # today: x\n' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('scripts/x.ts::walk belongs to no package');
+  });
+
+  test('each package ledger counts for its own files, and the right file passes', () => {
+    const other = 'packages/plugins/other/daemon/lib/scan.ts';
+    const result = run({ [PLUGIN]: WALK, [other]: WALK }, `1 ${PLUGIN}::walk  # today: fixture\n`, {
+      'packages/plugins/other/unbounded-ledger.txt': `1 ${other}::walk  # today: other\n`,
+    });
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
   });

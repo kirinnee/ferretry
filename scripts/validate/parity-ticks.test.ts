@@ -14,7 +14,11 @@ import {
   movedFindings,
   movedPairs,
   keptRouteFindings,
+  CHANGES_FILE,
+  misfiledRecords,
+  ownersOf,
   readChanges,
+  RETIRED_CHANGES,
   restoredActFindings,
 } from './descriptor-parity.ts';
 import { junitCases } from './guarantees.ts';
@@ -762,5 +766,57 @@ describe('parity-ticks: every open row’s check cell is a tracked test or a lit
       .stdout.toString()
       .split('\n');
     expect(checkCellFindings(rows, new Set(files))).toEqual([]);
+  });
+});
+
+describe('descriptor-parity changes: one file per package, a record only in its own', () => {
+  const A = 'packages/plugins/alpha';
+  const B = 'packages/plugins/beta';
+  const owners = ownersOf([
+    { pkg: A, rows: [{ table: 'route', key: 'GET /v1/alpha/a' }] },
+    {
+      pkg: B,
+      rows: [
+        { table: 'route', key: 'GET /v1/ferrets/:ferretId/q' },
+        { table: 'tool', key: 'beta_tool' },
+      ],
+    },
+  ]);
+  const fileOf = (pkg: string) => `${pkg}/${CHANGES_FILE}`;
+
+  test('a record in the package that declares its route is clean', () => {
+    expect(misfiledRecords(fileOf(A), 'route\tGET /v1/alpha/a\tadded\twhy\n', owners)).toEqual([]);
+    expect(misfiledRecords(fileOf(B), 'tool\tbeta_tool\tadded\twhy\n', owners)).toEqual([]);
+  });
+
+  test('a record in another package file is refused, and the sentence says where it goes', () => {
+    expect(misfiledRecords(fileOf(B), 'route\tGET /v1/alpha/a\tadded\twhy\n', owners)).toEqual([
+      `${fileOf(B)}: route GET /v1/alpha/a belongs in ${fileOf(A)}, the package that declares it`,
+    ]);
+  });
+
+  test('a moved record belongs with the NEW key, not the old one', () => {
+    const line = 'route\tGET /v1/sessions/:sessionId/q\tmoved\tGET /v1/ferrets/:ferretId/q\twhy\n';
+    expect(misfiledRecords(fileOf(B), line, owners)).toEqual([]);
+    expect(misfiledRecords(fileOf(A), line, owners)).toEqual([expect.stringContaining(`belongs in ${fileOf(B)}`)]);
+  });
+
+  test('a removed record goes where its renamed route lives, else in the retired file', () => {
+    const renamed = 'route\tGET /v1/sessions/:sessionId/q\tremoved\twhy\n';
+    expect(misfiledRecords(fileOf(B), renamed, owners)).toEqual([]);
+    expect(misfiledRecords(RETIRED_CHANGES, renamed, owners)).toEqual([
+      expect.stringContaining(`belongs in ${fileOf(B)}`),
+    ]);
+    const gone = 'route\tGET /v1/old/shim\tremoved\twhy\n';
+    expect(misfiledRecords(RETIRED_CHANGES, gone, owners)).toEqual([]);
+    expect(misfiledRecords(fileOf(A), gone, owners)).toEqual([
+      expect.stringContaining(`belongs in ${RETIRED_CHANGES}`),
+    ]);
+  });
+
+  test('an added or changed record for a route no package declares is refused', () => {
+    expect(misfiledRecords(fileOf(A), 'route\tGET /v1/nobody\tadded\twhy\n', owners)).toEqual([
+      expect.stringContaining('no package declares it'),
+    ]);
   });
 });

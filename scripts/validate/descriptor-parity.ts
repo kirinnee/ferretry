@@ -2,7 +2,8 @@
  * `descriptor-parity` (§7.1, §7.9): a route, socket, member route or agent tool differs from today's table, until the
  * change is recorded with a reason. Today's table is `scripts/gen/today/routes.json`, extracted from the 4.x
  * reference checkout by `scripts/gen/today/extract.ts`. Deliberate changes are lines of
- * `scripts/validate/descriptor-parity-changes.tsv`: `table<TAB>key<TAB>change<TAB>reason`, where `change` is
+ * one `descriptor-parity-changes.tsv` PER PACKAGE (in the package's own folder, so a PR that adds a route touches no shared
+ * file): `table<TAB>key<TAB>change<TAB>reason`, where `change` is
  * `moved` (a `removed` that names its 5.0 key, `table<TAB>old<TAB>moved<TAB>new<TAB>reason`: the new key must exist
  * with the same method and be recorded `added` or `moved-changed`, one old key per new key, and the pair is judged
  * exactly like a derived one, so a record never blesses a loosening),
@@ -16,6 +17,11 @@
  * `audit` and `guard` fields have no counterpart today and are not compared. A field today's extractor could not
  * resolve (`unresolved:…`) is not compared and is counted in the output.
  *
+ * A record lives only in the file of the package that owns it: the package whose manifest declares the 5.0 key (for `moved`,
+ * the NEW key), and for `removed` the package that declares the same route under its renamed words (`shape`). A `removed`
+ * record no package replaces (a shim, a deleted feature) lives in `scripts/validate/descriptor-parity-retired.tsv`, the one
+ * shared file. A record in the wrong file is refused with a sentence saying which file it goes in.
+ *
  *   bun scripts/validate/descriptor-parity.ts [--report]   (--report prints every difference as a table and exits 0)
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -28,9 +34,13 @@ import {
   rowsOf,
 } from '../../packages/core/kernel/testing/parity.ts';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
+import { packageRoots } from '../ci/one-folder.ts';
 
 export const TODAY_ROUTES = 'scripts/gen/today/routes.json';
-export const PARITY_CHANGES = 'scripts/validate/descriptor-parity-changes.tsv';
+/** A package's records: `<package>/descriptor-parity-changes.tsv`. */
+export const CHANGES_FILE = 'descriptor-parity-changes.tsv';
+/** The records no package owns: a `removed` route with no 5.0 counterpart. */
+export const RETIRED_CHANGES = 'scripts/validate/descriptor-parity-retired.tsv';
 
 // ─── moved routes ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -371,6 +381,82 @@ export function movedFindings(
   return out;
 }
 
+/** Which package declares each 5.0 row, by exact key and by `shape` (a route under its renamed words). */
+export interface RouteOwners {
+  readonly byKey: ReadonlyMap<string, string>;
+  readonly byShape: ReadonlyMap<string, readonly string[]>;
+}
+
+export function ownersOf(
+  packages: readonly { readonly pkg: string; readonly rows: readonly DescriptorRow[] }[],
+): RouteOwners {
+  const byKey = new Map<string, string>();
+  const byShape = new Map<string, string[]>();
+  for (const { pkg, rows } of packages)
+    for (const row of rows) {
+      byKey.set(`${row.table}\t${row.key}`, pkg);
+      const at = `${row.table}\t${shape(row.key)}`;
+      const owned = byShape.get(at) ?? [];
+      if (!owned.includes(pkg)) byShape.set(at, [...owned, pkg]);
+    }
+  return { byKey, byShape };
+}
+
+/**
+ * The records of `text` (the content of `file`) that are in the wrong file: one sentence each, saying where the record goes.
+ * A record goes to the package that declares its 5.0 key (`moved`: the new key); a `removed` one to the package that declares
+ * its route under the renamed words, else to the retired file; an `added`, `changed` or `moved-changed` one for a route no
+ * package declares goes nowhere, which is the finding.
+ */
+export function misfiledRecords(file: string, text: string, owners: RouteOwners): string[] {
+  const out: string[] = [];
+  for (const line of text.split('\n')) {
+    if (line.trim() === '' || line.startsWith('#')) continue;
+    const [table, key, kind, to] = line.split('\t');
+    if (table === undefined || key === undefined || kind === undefined) continue; // readChanges names a malformed line
+    const own = owners.byKey.get(`${table}\t${kind === 'moved' ? (to ?? '') : key}`);
+    const renamed = kind === 'removed' ? (owners.byShape.get(`${table}\t${shape(key)}`) ?? []) : [];
+    const homes =
+      kind === 'removed'
+        ? renamed.length > 0
+          ? renamed.map(pkg => `${pkg}/${CHANGES_FILE}`)
+          : [RETIRED_CHANGES]
+        : own === undefined
+          ? []
+          : [`${own}/${CHANGES_FILE}`];
+    if (homes.length === 0)
+      out.push(
+        `${file}: ${table} ${key} is recorded but no package declares it (a \`${kind}\` record needs its 5.0 route to exist)`,
+      );
+    else if (!homes.includes(file))
+      out.push(
+        `${file}: ${table} ${key} belongs in ${homes.join(' or ')}, ${
+          homes[0] === RETIRED_CHANGES
+            ? 'where no package declares a route for it'
+            : kind === 'removed'
+              ? 'the package that declares its renamed route'
+              : 'the package that declares it'
+        }`,
+      );
+  }
+  return out;
+}
+
+/** Every changes file that exists, with its text: each package's own, then the retired one. */
+export function changeFiles(root: string): { readonly file: string; readonly text: string }[] {
+  return [...packageRoots(root).map(pkg => join(pkg, CHANGES_FILE)), RETIRED_CHANGES]
+    .filter(file => existsSync(join(root, file)))
+    .map(file => ({ file, text: readFileSync(join(root, file), 'utf8') }));
+}
+
+/** All the records, from every file together (a key recorded in two files is the same refusal as one recorded twice). */
+export const readAllChanges = (root: string): Map<string, ChangeRecord> =>
+  readChanges(
+    changeFiles(root)
+      .map(({ text }) => text)
+      .join('\n'),
+  );
+
 export function readChanges(text: string): Map<string, ChangeRecord> {
   const out = new Map<string, ChangeRecord>();
   for (const line of text.split('\n')) {
@@ -391,10 +477,12 @@ export function readChanges(text: string): Map<string, ChangeRecord> {
       (explicit && (to === undefined || to.trim() === '' || table === 'tool'))
     )
       throw new Error(
-        `${PARITY_CHANGES}: "${line}" is not table<TAB>key<TAB>change<TAB>reason (or table<TAB>old<TAB>moved<TAB>new<TAB>reason)`,
+        `descriptor-parity changes: "${line}" is not table<TAB>key<TAB>change<TAB>reason (or table<TAB>old<TAB>moved<TAB>new<TAB>reason)`,
       );
     if (out.has(`${table}\t${key}`))
-      throw new Error(`${PARITY_CHANGES}: ${table} ${key} is recorded twice (a later line would shadow the first)`);
+      throw new Error(
+        `descriptor-parity changes: ${table} ${key} is recorded twice (a later line would shadow the first)`,
+      );
     out.set(`${table}\t${key}`, { change: explicit ? 'removed' : kind, reason, to });
   }
   return out;
@@ -414,9 +502,13 @@ export const check: Check = {
         },
       ];
     const today = (JSON.parse(readFileSync(fixture, 'utf8')) as { rows: DescriptorRow[] }).rows;
-    const changesFile = join(ctx.root, PARITY_CHANGES);
-    const changes = existsSync(changesFile) ? readChanges(readFileSync(changesFile, 'utf8')) : new Map();
     const model = await ctx.model();
+    const owners = ownersOf(model.loaded.map(s => ({ pkg: s.pkg.rel, rows: rowsOf(s.manifest) })));
+    const texts = changeFiles(ctx.root);
+    const misfiled = texts.flatMap(({ file, text }) =>
+      misfiledRecords(file, text, owners).map(message => ({ check: 'descriptor-parity', where: file, message })),
+    );
+    const changes = readAllChanges(ctx.root);
     const next = model.loaded.flatMap(s => rowsOf(s.manifest));
     const keeps = new Set(
       model.loaded.flatMap(s =>
@@ -425,6 +517,7 @@ export const check: Check = {
     );
     const result = parity(today, next, changes);
     const findings = [
+      ...misfiled,
       ...result.findings,
       ...movedFindings(today, next, changes),
       ...restoredActFindings(ctx.root, next),
