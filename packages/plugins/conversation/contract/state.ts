@@ -1,4 +1,4 @@
-import { type ConfigDef, defineConfig, defineState, neverLoosens } from '@ferretry/kernel/contract';
+import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { StoredRenderMetaSchema } from './wire-media.ts';
 import { FinderFileSchema, LinksFileSchema } from './wire-link.ts';
@@ -247,12 +247,21 @@ export const CONVERSATION_STATE = [
  */
 export const ConversationConfigSchema = z.strictObject({
   keepInSync: z.boolean().default(true),
+  /** Settings › MCP › "Show MCP apps in chat": whether an MCP App a tool returned runs in the chat. OFF by default: it is a third party's code. */
+  mcpApps: z.boolean().default(false),
 });
 export type ConversationConfig = z.infer<typeof ConversationConfigSchema>;
 
+/** The file `CONVERSATION_CONFIG` is. */
+export const CONVERSATION_CONFIG_FILE = 'conversation.yaml';
+
 export const CONVERSATION_CONFIG = defineConfig({
-  file: 'conversation.yaml',
+  file: CONVERSATION_CONFIG_FILE,
   schema: ConversationConfigSchema,
   axis: 'configure',
-  loosens: neverLoosens,
+  // Turning MCP apps ON lets a third party's page run in the chat and ask for tool calls: a loosening, held for the owner when it comes from a file edit.
+  loosens: (before, after) => (after.mcpApps && before?.mcpApps !== true ? ['MCP apps now run in the chat'] : []),
 }) as ConfigDef;
+
+/** The key of `conversation.yaml` the Settings › MCP switch edits; its file is `CONVERSATION_CONFIG_FILE`. */
+export const MCP_APPS_KEY = 'mcpApps';

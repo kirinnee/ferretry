@@ -72,10 +72,12 @@ describe('the transcript shows an app’s sandbox rules and an error as the reco
           bytes: 10,
           csp: { connectDomains: ['https://api.example'], resourceDomains: ['https://cdn.example'] },
           prefersBorder: true,
+          serverDigest: 'abcdef0123456789',
         },
       },
     ];
     const text = JSON.stringify(transcriptEntries(records));
+    expect(text).toContain('abcdef0123456789');
     expect(text).toContain('https://api.example');
     expect(text).toContain('https://cdn.example');
     expect(text).toContain('prefersBorder');

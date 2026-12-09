@@ -84,7 +84,7 @@ export function transcriptEntries(records: readonly AcpRecord[]): readonly Trans
           },
         ];
       case 'app': {
-        const { server, tool, resourceUri, sha256, bytes, csp, prefersBorder } = record.app;
+        const { server, tool, resourceUri, sha256, bytes, csp, prefersBorder, serverDigest } = record.app;
         const app: Record<string, JsonValue> = {
           server,
           tool,
@@ -100,6 +100,7 @@ export function transcriptEntries(records: readonly AcpRecord[]): readonly Trans
                 },
               }),
           ...(prefersBorder === undefined ? {} : { prefersBorder }),
+          ...(serverDigest === undefined ? {} : { serverDigest }),
         };
         return [
           {

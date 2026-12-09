@@ -1,7 +1,14 @@
 import type { ReadPress } from '@ferretry/app/ui';
 import { isGrantRefusal, type PluginClient } from '@ferretry/kernel/manifest';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
-import { type LogPageOptions, splitTranscriptImageMarkers, type TranscriptImageMarker } from '../../contract/index.ts';
+import type { AppRef } from '@ferretry/plugin-acp/contract';
+import { parseAppRef } from '../render/mcp-app-wire.ts';
+import {
+  type LogPageOptions,
+  splitAppMarker,
+  splitTranscriptImageMarkers,
+  type TranscriptImageMarker,
+} from '../../contract/index.ts';
 import { cancelSend, retrySend, submitSend } from './chat-reads.ts';
 import type { ChatSession } from './chat-session.ts';
 import { projectDeliveries } from './peer-delivery.ts';
@@ -242,6 +249,7 @@ interface ToolRun {
     result?: ToolResultData;
     ts?: string;
     orphanResult?: boolean;
+    app?: AppRef;
   }[];
 }
 
@@ -304,6 +312,15 @@ const followedByImages = (records: readonly LogRecord[], index: number, skipped:
     return showsImages(record);
   }
   return false;
+};
+
+/**
+ * The call an app belongs to: the newest call of the run that has no app yet and whose name carries the app's tool (the
+ * harness names a tool by its server and tool), else the newest call that has none. Nothing when the run has no call to own it.
+ */
+const appOwner = (calls: ToolRun['calls'], app: AppRef): ToolRun['calls'][number] | undefined => {
+  const free = calls.filter(call => call.app === undefined && call.orphanResult !== true);
+  return free.findLast(call => call.use.name?.includes(app.tool) === true) ?? free[free.length - 1];
 };
 
 /** Adds pictures to the run's image read, opening it when the run has none yet. */
@@ -565,6 +582,14 @@ const projectRecords = (records: readonly LogRecord[], now: number): readonly Tr
       if (record.kind === 'tool-call') {
         const at = instants[index];
         run.calls.push({ key, use: toolUse(text), ...(at === undefined ? {} : { ts: new Date(at).toISOString() }) });
+        return;
+      }
+      // An app entry is a second answer to a call that already has one: it names the app that call produced and never takes a waiting call.
+      const named = splitAppMarker(text, parseAppRef);
+      if (named.app !== undefined) {
+        const owner = appOwner(run.calls, named.app);
+        if (owner === undefined) run.calls.push({ key, use: { name: 'result' }, app: named.app, orphanResult: true });
+        else owner.app = named.app;
         return;
       }
       const waiting = run.calls.find(call => call.result === undefined && call.orphanResult !== true);

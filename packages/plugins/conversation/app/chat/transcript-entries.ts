@@ -7,6 +7,7 @@ import type { PeerFrom } from './peer-message.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import type { SlashCommand } from '@ferretry/app';
 import type { SystemBlockInfo } from './system-blocks.ts';
+import type { AppRef } from '@ferretry/plugin-acp/contract';
 import type { ToolResultData, ToolUseData } from './tool-extract.ts';
 
 /**
@@ -24,6 +25,8 @@ export interface ToolCall {
   /** ISO instant the call started; drives the running tool's elapsed label. */
   readonly ts?: string;
   readonly orphanResult?: boolean;
+  /** The MCP App this call's result named (`[fy-app …]`, `wire-app-marker.ts`): mounted under the row when apps are shown. */
+  readonly app?: AppRef;
 }
 
 /**

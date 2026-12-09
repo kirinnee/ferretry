@@ -257,6 +257,9 @@ describe('the one app reference, held by two contracts', () => {
       { ...app, bytes: MAX_APP_BYTES + 1 },
       { ...app, extra: 1 },
       { ...app, csp: { connectDomains: [''] } },
+      { ...app, serverDigest: 'abcdef0123456789' },
+      { ...app, serverDigest: 'short' },
+      { ...app, serverDigest: 'd'.repeat(129) },
     ];
     for (const sample of samples)
       expect(AppRefSchema.safeParse(sample).success).toBe(AcpAppRefSchema.safeParse(sample).success);

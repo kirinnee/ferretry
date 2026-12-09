@@ -40,6 +40,8 @@ import {
   parsePoint,
 } from './session/protocol.ts';
 import { markerMediaType, numberRecordImages, type RecordImage } from './transcript/images.ts';
+import { appMarkerOf } from './transcript/app-marker.ts';
+import { neutraliseAppMarkers } from '../../../contract/wire-app-marker.ts';
 import { isOwnerMessage } from './transcript/owner.ts';
 import { snippetAround } from './transcript/search.ts';
 import type { TranscriptEvent } from './transcript/types.ts';
@@ -378,10 +380,15 @@ function body(event: TranscriptEvent, images: readonly RecordImage[] = [], mark:
       return `${event.call.name}(${JSON.stringify(event.call.input)})`;
     case 'tool-result': {
       const prefix = event.result.isError ? 'error ' : '';
-      if (images.length === 0) return `${prefix}${event.result.text ?? JSON.stringify(event.result.content)}`;
-      return [`${prefix}${event.result.text ?? ''}`.trimEnd(), ...images.map(mark)]
-        .filter(line => line !== '')
-        .join('\n');
+      // A tool's own words can never spell the app marker (`wire-app-marker.ts`); the one this daemon writes comes last.
+      const marker = appMarkerOf(event);
+      const said =
+        images.length === 0
+          ? `${prefix}${neutraliseAppMarkers(event.result.text ?? JSON.stringify(event.result.content))}`
+          : [`${prefix}${neutraliseAppMarkers(event.result.text ?? '')}`.trimEnd(), ...images.map(mark)]
+              .filter(line => line !== '')
+              .join('\n');
+      return marker === undefined ? said : `${said}\n${marker}`;
     }
     case 'attachment': {
       const marker = images[0];

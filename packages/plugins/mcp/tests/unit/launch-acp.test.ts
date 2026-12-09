@@ -95,6 +95,7 @@ describe('the production wiring: the MCP daemon half asks the harness what it ta
       needs: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
       uses: {
         claudeCode: { current: () => undefined },
+        conversation: { current: () => undefined },
         logins: { current: () => undefined },
         projects: { current: () => undefined },
         runtimes: { current: () => runtimes },

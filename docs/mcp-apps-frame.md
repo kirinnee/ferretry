@@ -72,6 +72,40 @@ works as-is.
 - **Watchdogs** (wall-clock life only, never CPU or memory): handshake, initialise (10 s), stall (heartbeat), hard
   lifetime; a **second `load`** tears the frame down.
 
+## Mounted in the chat
+
+`McpAppMount` (`render/mcp-app-mount.tsx`) draws an app under the tool row whose result named it, outside the collapsed
+"N tools" line (an app is content). The page lends its rows one scope (`chat/mcp-app-scope.ts`):
+
+| Piece               | Where it comes from                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| the app reference   | the shared `AppRef` (`@ferretry/plugin-acp/contract`) the runner recorded, carried as one `[fy-app …]` line         |
+| `runId`, the grants | `McpAppRuns`, fed by the ferret's own status in the page — **a row never clears a grant**                           |
+| the ports           | `daemonMcpAppPorts` over the harness's `APP_GET_ROUTE` / `APP_CALL_ROUTE` (declared as app actions in the manifest) |
+| `ui/message`        | a **draft** appended to that ferret's own message box (`composer/mcp-app-draft.ts`); there is no send path          |
+| `ui/open-link`      | the existing confirmation sheet, then `window.open` with `noopener,noreferrer`                                      |
+| the switch          | `mcpApps` in `conversation.yaml`, edited from Settings › MCP › **Show MCP apps in chat**                            |
+
+**The switch is OFF by default.** The page is a third party's code and it can ask for tool calls (each one asks first), so an
+owner opts in once per machine. Off, the row shows one line saying an app is available and where the switch is; nothing is
+fetched and no frame exists. Turning it ON is a _loosening_ (`CONVERSATION_CONFIG`): an edit that arrives as a file edit is
+held for the owner, and the Settings switch says "held" rather than "on" when that happens.
+
+### How the reference reaches the browser — and why a tool cannot forge it
+
+The harness records an app as its own entry, and the log shows a tool result as text. The daemon appends ONE last line to the
+result of an app entry: `[fy-app <base64url of the AppRef JSON>]` (`contract/wire-app-marker.ts`), the way a picture rides as
+`[fy-image …]`. It is a pointer; the page is fetched by its hash and re-hashed. Two rules close forgery, both tested:
+
+1. The daemon **neutralises** any `[fy-app` already in a tool result's text or content (writes `[ fy-app`) before it writes its
+   own, and writes its own only for an entry whose id is the harness's app-entry id and whose content is exactly a valid `AppRef`.
+2. The browser takes a marker **only** from the last line of a tool-result record, only when it is the **only** one in that
+   record, and only when the payload parses as the strict `AppRef`. A marker in a message, in the middle of a result or twice is
+   plain text. Even a surviving forgery could only name an app the daemon already holds for THAT ferret (the daemon checks the
+   hash against that ferret's own records).
+
+The marker also appears in `fy logs` and in text search, as a line a person can ignore.
+
 ## Measured
 
 Real Chromium, the real shell and the shipped host: `packages/plugins/conversation/tests/integration/app/mcp-app.security.test.ts`
@@ -79,7 +113,7 @@ Real Chromium, the real shell and the shipped host: `packages/plugins/conversati
 daemon, Allow is disabled at first and an early click never answers, the sheet is a fixed overlay the app's height
 cannot move, a layout change disarms it again, grants end with the run, over-long arguments are denied unseen,
 `ui/message` is a draft, link confirmation, `-32601`, size clamp, network apps not run, lifetime / stall /
-never-starting / self-navigation kills). Unit: `tests/unit/app/render/mcp-app-*.test.ts*`.
+never-starting / self-navigation kills). Unit: `tests/unit/app/render/mcp-app-*.test.ts*`. The mount, in the same real Chromium over the real rows and page scope: `tests/integration/app/mcp-app.mount.test.ts` (5 tests: the frame under its row with the switch on, one quiet line and no fetch with it off, a forged marker never mounts, `ui/message` is a composer draft with nothing sent, "Allow this tool" ends at the ferret's own stop).
 
 ### R11 — apps that break because the origin is opaque
 
@@ -117,8 +151,10 @@ A wrapper that guards `localStorage` in `try`/`catch` is enough for most real ap
   calls; mitigated by one sheet per call, same-server scoping and no network.
 - Deliberate deviation: the spec asks for `allow-scripts allow-same-origin` on a _different_ origin; Ferretry uses an
   opaque origin, which is also different and stricter. Cost: the R11 table above.
-- Mounting in the tool row, the composer's draft port and the Settings › MCP "Show interactive apps" switch are not in
-  this PR (`McpAppHost` takes `ports` and `enabled`).
-- For J2 (the mount): pass `McpAppHost` the ferret's **`runId`** and an `app` whose **`serverDigest`** is filled (an
-  optional field on J's local `McpAppRef`; G / F should carry it on `AppRef`), and call `grants.clearRun(runId)` on the
-  ferret's stopped event. Without them every call asks and "this tool" is not offered.
+- **The run id is the page's own count of the ferret's runs, not a launch stamp.** The ferret summary the chat reads carries
+  no launch time, so the chat page counts runs itself: a run ends when the ferret is _seen_ stopped, and a status of
+  `starting` after a running one is a new launch. A stop and restart that both fall between two reads of the summary are not
+  seen, so a grant could live into the restarted run — but only inside this page's memory (grants are never stored). Putting
+  `launchedAt` on the summary would close it.
+- `AppRef.serverDigest` is optional on the shared schema and **nothing fills it yet** (the agent's MCP host does, later).
+  Until then "Allow this tool until the ferret stops" is **not offered** and every call asks.
