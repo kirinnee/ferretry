@@ -1,4 +1,4 @@
-import { AskSources, AsksPort, type SourceKey } from '@ferretry/core-asks/contract';
+import { AskAnsweredV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { cap } from '@ferretry/core-gate/contract';
 import { definePlugin, tool } from '@ferretry/kernel/manifest';
@@ -6,10 +6,8 @@ import {
   AVATAR_JOBS,
   AvatarVideoStatusInputSchema,
   CREATE_AUDIT,
-  CREATE_SPEND_SOURCE,
   CREATE_WORDS,
   CreateConfigDef,
-  CreateSpendRefSchema,
   GenerateAvatarVideoInputSchema,
   GenerateImageInputSchema,
   GenerateMusicInputSchema,
@@ -49,7 +47,7 @@ export default definePlugin({
   words: CREATE_WORDS,
 
   // Ferrets: the one seam that hands a ferret a file. Asks: the ask the owner answers.
-  needs: { ferrets: FerretsPort, asks: AsksPort },
+  needs: { ferrets: FerretsPort, asks: AsksPortV2 },
   provides: {},
 
   actions: {
@@ -140,15 +138,11 @@ export default definePlugin({
   data: {
     state: [SPEND_DECISIONS, SPEND_LEDGER, VIDEO_JOBS, AVATAR_JOBS],
     config: [CreateConfigDef],
-    subscribes: [FerretsChanged],
+    subscribes: [FerretsChanged, AskAnsweredV2],
   },
 
   // What was spent is the owner's to read, never a ferret's to edit.
   privacy: { private: ['spend-decisions.jsonl', 'ledger.jsonl', 'jobs.jsonl', 'avatar-jobs.jsonl'] },
-
-  hooks: {
-    takes: [{ hook: AskSources, key: CREATE_SPEND_SOURCE as SourceKey, schema: CreateSpendRefSchema }],
-  },
 
   permissions: {
     // A key is only ever placed on the exact hosts; the CDN is a wildcard, which the kernel never lets a key reach.

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { MemoryStateFolder, testHost } from '@ferretry/kernel/testing';
-import { AskOwnerActionError, EntryIdSchema } from '@ferretry/core-asks/contract';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { SPEND_DECISIONS, type SpendDecision } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
@@ -16,10 +16,10 @@ const at = '2026-11-28T00:00:00.000Z';
 const later = '2026-11-28T00:00:01.000Z';
 const decision = (patch: Partial<SpendDecision>): SpendDecision => ({
   ferret,
-  entry: EntryIdSchema.parse(`${requestStem(ferret, request)}0-1200000`),
+  entry: `${requestStem(ferret, request)}0-1200000`,
   attempt: 0,
   decision: 'declined',
-  ask: { ferret: 'lead', id: 'A1' as never },
+  ask: 'A1' as never,
   ...patch,
 });
 
@@ -70,43 +70,24 @@ test('a completely undated legacy decline cannot be cleared by an unverifiable a
   ).toBe(true);
 });
 
-test('missing and unreadable recovery snapshots supply no invented owner time or order', async () => {
-  const record = decision({ recovery: { ask: { ferret: 'lead', id: 'A2' as never } } });
-  for (const boards of [
-    [],
-    [{ sessionId: 'lead', parseErrors: 1, resolved: [] }],
-    [{ sessionId: 'lead', parseErrors: 0, resolved: [] }],
-  ]) {
-    expect(await recoveryAnswer({ snapshots: async () => boards } as never, record)).toEqual({});
-  }
-});
-
-test('missing recovery metadata reserves durable order, including confirmed removed owners; transient failures stay unavailable', async () => {
-  const record = decision({ recovery: { ask: { ferret: 'lead', id: 'A2' as never } } });
+test('a recovery cancel with no answer on the agenda reserves a durable owner order, never an invented time', async () => {
+  const record = decision({ recovery: { ask: 'A2' as never } });
   let order = 10;
   const asks = {
-    snapshots: async (filter: unknown) => {
-      expect(filter).toEqual({ ferret: 'lead', complete: true });
-      return [];
-    },
+    answers: async () => ({ rows: [] }),
     ownerAnswerBarrier: async () => ++order,
   };
   expect(await recoveryAnswer(asks as never, record)).toEqual({ answerSequence: 11 });
-  const removed = {
-    ...asks,
-    snapshots: async () => {
-      throw new AskOwnerActionError('owner-removed', 'removed');
-    },
-  };
-  expect(await recoveryAnswer(removed as never, record)).toEqual({ answerSequence: 12 });
+  // the owner's own answer carries its time and order
+  const answered = { ...asks, answers: async () => ({ rows: [{ at, sequence: 7 }] }) };
+  expect(await recoveryAnswer(answered as never, record)).toEqual({ answeredAt: at, answerSequence: 7 });
   const unavailable = {
     ...asks,
-    snapshots: async () => {
+    answers: async () => {
       throw new Error('offline');
     },
   };
   await expect(recoveryAnswer(unavailable as never, record)).rejects.toThrow('offline');
-  expect(order).toBe(12);
   const refused = {
     ...asks,
     ownerAnswerBarrier: async () => {
@@ -120,16 +101,14 @@ test('ending a ferret lifts an unverifiable legacy cancellation durably; sibling
   for (const end of [{ state: 'stopped' as const }, { gone: true as const }]) {
     const host = await testHost({
       plugins: [daemon],
-      fakes: { asks: new FakeAsks(), ferrets: {} },
+      fakes: { asks: new StubAsksV2(), ferrets: {} },
       fetch: async () => {
         throw new Error('no provider calls');
       },
     });
     const ledger = new SpendLedger(host.state('create').port(manifest.data.state));
     await ledger.remember(decision({ learnedAt: at }));
-    await ledger.remember(
-      decision({ ferret: 'sibling', entry: EntryIdSchema.parse(`${requestStem('sibling', request)}0-1200000`) }),
-    );
+    await ledger.remember(decision({ ferret: 'sibling', entry: `${requestStem('sibling', request)}0-1200000` }));
     host.emit(FerretsChanged, { ferret, generation: 1, state: 'working' });
     await host.settle();
     expect((await ledger.standing(ferret, request)).held).toBe(true);
@@ -142,4 +121,21 @@ test('ending a ferret lifts an unverifiable legacy cancellation durably; sibling
     expect((await ledger.standing('sibling', request)).held).toBe(true);
     await restarted.stop();
   }
+});
+
+test('the answers catch-up runs as a job and on each asks.v2.answered wake-up, and an empty feed changes nothing', async () => {
+  const host = await testHost({
+    plugins: [daemon],
+    fakes: { asks: new StubAsksV2(), ferrets: {} },
+    fetch: async () => {
+      throw new Error('no provider calls');
+    },
+  });
+  expect(host.jobIds()).toContain('catch-up-answers');
+  await host.runJob('catch-up-answers');
+  host.emit(AskAnsweredV2, { ask: 'A1' as never, answerId: 'an_000000000000000000000001' as never, raiser: 'create' });
+  await host.settle();
+  const ledger = new SpendLedger(host.state('create').port(manifest.data.state));
+  expect([...(await ledger.decisions()).values()]).toEqual([]);
+  await host.stop();
 });

@@ -7,6 +7,7 @@ describe('tidy manifest', () => {
       'GET /v1/gc',
       'GET /v1/tidy/worktrees/:project',
       'POST /v1/gc',
+      'POST /v1/tidy/close',
       'POST /v1/tidy/plan',
       'POST /v1/tidy/worktrees/:project/clean-merged',
       'POST /v1/tidy/worktrees/:project/remove',
