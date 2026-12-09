@@ -64,9 +64,9 @@ export function releaseReader(
 /**
  * THE `tmux-release` SELFTEST (`fyd --check` only; ruling #27 Q1). Two read-only questions and nothing else: `tmux -V`,
  * and `display-message` on THIS daemon's own socket in its own state folder, through a spawn that may run tmux and
- * nothing else. The line is today's doctor row text. The one documented difference from today: a missing server is a
- * failed line (Q1) — and never a new server: no `new-session`, no `start-server`, no attach. The kernel's timeout
- * kills the children.
+ * nothing else. The line is today's doctor row text; a missing server is said on it, not failed (a fresh machine has
+ * none until its first terminal) — and never a new server: no `new-session`, no `start-server`, no attach. The
+ * kernel's timeout kills the children.
  */
 export const tmuxReleaseSelftest: SelftestProbe = {
   label: 'tmux',
@@ -78,10 +78,12 @@ export const tmuxReleaseSelftest: SelftestProbe = {
     const reading = await releaseReader(spawn, tmuxSocketIn(stateDir), (ms, fn) =>
       clock.after(milliseconds(ms), fn),
     ).read();
-    if (reading.server === undefined)
-      throw new Error('no tmux server is running on the daemon socket; none was started');
     const row = tmuxReleaseRow(reading);
     if (row === undefined) throw new Error('tmux did not name its release');
+    // No server yet is a healthy fresh machine (the first terminal starts one), so it is said, never failed: only a
+    // tmux that is missing or cannot name its release fails the line, so a fresh install's `fyd --check` exits 0.
+    if (reading.server === undefined)
+      return `${renderTmuxReleaseRow(row)}; no server on the daemon socket yet — the first terminal starts one`;
     return renderTmuxReleaseRow(row);
   },
 };

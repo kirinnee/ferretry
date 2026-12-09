@@ -374,6 +374,20 @@ describe('workers: the kernel starts and stops each embedded worker', () => {
     ]);
   });
 
+  test('every worker that did not start is named, not only the first, after the ones that did', async () => {
+    const mixed = fakeWorkers((_, h) => h.message({ kind: 'ready' }));
+    const ok = fakeWorkers((_, h) => h.message({ probe: true }));
+    const port: WorkersPort = {
+      start: (url, options) => (url.href === 'file:///ok.ts' ? ok.port : mixed.port).start(url, options),
+    };
+    const workers = { a: new URL('file:///a.ts'), ok: new URL('file:///ok.ts'), b: new URL('file:///b.ts') };
+    expect(await lines(deps(withWorkers(workers), { workers: port }))).toEqual([
+      'workers      ok ready',
+      'workers      ! a did not start — it started but did not answer the probe.',
+      'workers      ! b did not start — it started but did not answer the probe.',
+    ]);
+  });
+
   test('R689 no embedded worker means no workers line at all, so a binary that carries none is seen', async () => {
     expect(await lines(deps([implementation('none', {})]))).toEqual([]);
   });
@@ -432,7 +446,7 @@ describe('nothing here runs at boot, and the check changes no exit code', () => 
     expect(calls).toEqual([]);
   });
 
-  test('R689 checkHost prints the home line, then the plugin lines, and a failed plugin line leaves the exit code alone', async () => {
+  test('R689 checkHost prints the home line, then the plugin lines, and a failed plugin line makes the exit non-zero', async () => {
     const root = mkdtempSync(join(tmpdir(), 'check-plugins-host-'));
     scratch.push(root);
     const out: string[] = [];
@@ -465,7 +479,7 @@ describe('nothing here runs at boot, and the check changes no exit code', () => 
         );
       },
     });
-    expect(code).toBe(0);
+    expect(code).toBe(1);
     expect(seenVerdict).toBe(0);
     expect(out[0]).toStartWith('state home');
     expect(out.at(-1)).toBe('webrtc       ! down');

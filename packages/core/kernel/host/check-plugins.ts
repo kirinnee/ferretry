@@ -396,16 +396,21 @@ async function probeWorker(name: string, url: URL, deps: PluginCheckDeps): Promi
   }
 }
 
-/** The `workers` line of `fyd --check`: every worker that started, or the first that did not and why (today's sentence). */
-function describeWorkerProbes(reports: readonly WorkerReport[]): string {
-  const failed = reports.find(report => !report.ready);
+/**
+ * The `workers` lines of `fyd --check`: one naming every worker that started, then one per worker that did not and why
+ * — EVERY failure, never only the first, so one broken worker cannot hide the next.
+ */
+function describeWorkerProbes(reports: readonly WorkerReport[]): readonly string[] {
+  const ready = reports.filter(report => report.ready).map(report => report.name);
   // The kernel owns the sentence: a failure ends in a full stop, so a reason that ends in " ready" can never satisfy the
   // smoke's `ready$` check for a worker that did not start.
-  if (failed !== undefined) {
-    const reason = (failed.reason ?? 'no reason was given').replace(/[.\s]+$/u, '');
-    return `! ${failed.name} did not start — ${reason}.`;
-  }
-  return `${reports.map(report => report.name).join(', ')} ready`;
+  const failures = reports
+    .filter(report => !report.ready)
+    .map(failed => {
+      const reason = (failed.reason ?? 'no reason was given').replace(/[.\s]+$/u, '');
+      return `! ${failed.name} did not start — ${reason}.`;
+    });
+  return [...(ready.length > 0 ? [`${ready.join(', ')} ready`] : []), ...failures];
 }
 
 async function runWorkerProbes(deps: PluginCheckDeps, say: Say): Promise<void> {
@@ -413,5 +418,5 @@ async function runWorkerProbes(deps: PluginCheckDeps, say: Say): Promise<void> {
   for (const implementation of deps.implementations)
     for (const [id, url] of Object.entries(implementation.workers ?? {}))
       reports.push(await probeWorker(id, url, deps));
-  if (reports.length > 0) say(lineOf('workers', describeWorkerProbes(reports)));
+  for (const text of describeWorkerProbes(reports)) say(lineOf('workers', text));
 }
