@@ -168,6 +168,26 @@ describe('the board on Asks v2 applies an owner answer once', () => {
     expect(movesOf(restarted, made.id)).toBe(moved);
   }, 60000);
 
+  test('an owner dismissal of a gate is not an answer: it moves no task and does not count the gate as answered', async () => {
+    const world = await boot();
+    const { made, ask } = await atTryIt(world);
+    const before = movesOf(world, made.id);
+    const apply = world.asks.sources.get('board')?.apply;
+
+    const result = await apply?.({
+      answerId: 'an_00000000000000000000000a' as never,
+      ask: ask.id,
+      by: 'host',
+      answer: { effect: 'dismiss' as const, text: 'Not good' },
+      at: '2026-12-09T00:00:00.000Z' as never,
+      raiseKey: ask.raiseKey as never,
+    });
+
+    expect(result).toBe('applied');
+    expect(movesOf(world, made.id)).toBe(before);
+    expect(await laneOf(world, made.id)).toBe('to-test');
+  });
+
   test('an answer to a key outside the board’s namespace is refused, not applied', async () => {
     const world = await boot();
     const { made } = await atTryIt(world);

@@ -1,6 +1,6 @@
 import { type AskAnswerV2, type AsksApiV2, answerCursor } from '@ferretry/core-asks/contract/v2';
 import { type TaskId, parseGateReference } from '../../contract/index.ts';
-import { entryOfKey } from './asks.ts';
+import { entryOfKey, isGateEffect } from './asks.ts';
 import type { KernelAnswerLog } from './store/answer-log.ts';
 
 /**
@@ -43,14 +43,17 @@ export class AnswerFeed {
   private async drainAlone(signal?: AbortSignal): Promise<number> {
     let state = await this.log.read();
     let done = 0;
+    let after = state.cursor ?? undefined;
     for (;;) {
       signal?.throwIfAborted();
-      const page = await this.asks.answers({}, state.cursor ?? undefined);
-      if (page.rows.length === 0) return done;
+      const page = await this.asks.answers({}, after);
       for (const answer of page.rows) {
         signal?.throwIfAborted();
         await this.apply(answer);
-        const reference = parseGateReference(entryOfKey(answer.raiseKey ?? ''));
+        // Only an owner act that answers a gate marks its entry asked for good; a dismissal leaves it free to ask again.
+        const reference = isGateEffect(answer.answer.effect)
+          ? parseGateReference(entryOfKey(answer.raiseKey ?? ''))
+          : undefined;
         const known = reference === undefined ? [] : (state.answered[reference.cardId] ?? []);
         state = {
           ...state,
@@ -66,6 +69,8 @@ export class AnswerFeed {
           this.diagnostics.warn(`the asks of a task could not follow an answer: ${String(error)}`),
         );
       }
+      if (page.next === null) return done;
+      after = page.next;
     }
   }
 }

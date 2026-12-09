@@ -35,6 +35,11 @@ const MAX_GENERATIONS = 256;
 const GENERATION = /:r[1-9][0-9]*$/u;
 /** Every raise key the board makes starts with its plugin id; the board reads and closes only keys in its own namespace. */
 const BOARD_KEY_NAMESPACE = 'board.';
+/**
+ * The owner acts the answers feed lists that mean something for a gate: a chosen option (`choose`) or the owner's own
+ * words (`clarify`). A dismissal, a done or an approve is never the words of an answer, so it moves no task.
+ */
+export const isGateEffect = (effect: string): boolean => effect === 'choose' || effect === 'clarify';
 export const isBoardKey = (key: string): boolean => key.startsWith(BOARD_KEY_NAMESPACE);
 /** The raise key of an entry (a gate's `gate:…`, a lane proposal's `lanes:…`): `board.<entry>`. */
 export const boardKeyOf = (entry: string): string => `${BOARD_KEY_NAMESPACE}${entry}`;

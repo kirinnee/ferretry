@@ -40,6 +40,7 @@ import {
   AsksOptIn,
   AsksThreads,
   isBoardKey,
+  isGateEffect,
 } from './adapters/asks.ts';
 import { AnswerFeed } from './adapters/answer-feed.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
@@ -653,6 +654,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       });
       return 'applied';
     }
+    // Any other act of the owner (a dismissal, a done, an approve) is not an answer to a gate: nothing to apply.
+    if (!isGateEffect(answer.answer.effect)) return 'applied';
     const shaped = await gateAnswerOf(asks, answer);
     if (shaped === undefined) return { refused: 'that question can no longer be read, so nothing was moved' };
     const outcome = await gates.answer(shaped);
