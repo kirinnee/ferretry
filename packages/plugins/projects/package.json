@@ -20,6 +20,7 @@
     "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/core-gate": "workspace:*",
     "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-runtimes": "workspace:*",
     "@ferretry/std": "workspace:*",
     "zod": "4.4.3",
     "react": "^19.0.0",

@@ -74,8 +74,8 @@ import { daemonSessionKey, daemonSessionScope } from '../shell.ts';
 import type { DaemonFleetStore } from '../lib/ferret-store.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { type AgendaFleet, mergedFleet } from '../lib/agenda-fleet.ts';
-import { daemonId as toDaemonId } from '../lib/machine.ts';
-import { useEveryDaemon } from '@ferretry/app';
+import { daemonConnection, daemonId as toDaemonId } from '../lib/machine.ts';
+import { type DaemonReach, useEveryDaemon } from '@ferretry/app';
 import type { AgendaLaneEditor as LaneEditor } from '../../contract/app-hooks.ts';
 import { type BoardReadFailure, InboxBoardReads, retryDelay } from '../lib/inbox-board-reads.ts';
 import { boardWithRollup, useSaverMode } from '../lib/saver-mode.ts';
@@ -201,6 +201,31 @@ interface LockedInboxMachine {
 }
 
 const NO_LOCKED: readonly LockedInboxMachine[] = [];
+const NO_LOCKED_ROWS: readonly DaemonReach[] = [];
+
+/**
+ * What this device holds of the machines it has not unlocked, drawn READ-ONLY (owner ruling: a locked machine hides
+ * nothing the device already holds; what is risky is acting, and every act still needs the passkey). It looks at the
+ * device's own store and asks the machine nothing: a read would only wait for the unlock. Unlocking makes the machine an
+ * ordinary one, and its live read replaces these rows.
+ */
+const useLockedHeld = (agenda: DaemonAgendaClient, locked: readonly DaemonReach[]): readonly HeldMachineRows[] => {
+  const rollup = useSyncExternalStore(agenda.rollup.subscribe, agenda.rollup.getSnapshot, agenda.rollup.getSnapshot);
+  useEffect(() => {
+    for (const row of locked) agenda.rollup.peek(daemonConnection({ daemonId: toDaemonId(row.daemon) }), row.client);
+  }, [agenda, locked]);
+  return useMemo(
+    () =>
+      locked.length === 0
+        ? []
+        : heldMachines(
+            locked.map(row => ({ daemonId: toDaemonId(row.daemon), name: row.machine })),
+            rollup,
+            new Set(),
+          ),
+    [locked, rollup],
+  );
+};
 
 /** One paired machine to count Attention on: its pairing and the name the reader knows it by. */
 export interface InboxMachinePairing {
@@ -692,6 +717,7 @@ export const useRuntimeInbox = (
         runtimes: [runtime],
         pairings: [{ connection: runtime.connection, name: runtime.name }],
         locked: NO_LOCKED,
+        lockedRows: NO_LOCKED_ROWS,
         agenda: runtime.agenda,
       };
     const open = rows.filter(row => !row.locked);
@@ -702,6 +728,7 @@ export const useRuntimeInbox = (
       locked: rows
         .filter(row => row.locked)
         .map(row => ({ daemonId: toDaemonId(row.daemon), name: row.machine, unlock: () => void row.unlock() })),
+      lockedRows: rows.filter(row => row.locked),
       agenda: fleet.agenda,
     };
   }, [fleet, rows, runtime]);
@@ -714,6 +741,7 @@ export const useRuntimeInbox = (
   );
   const machines = useInboxMachines(store, reach.pairings);
   const inbox = useAgendaInboxModel(reach.agenda, machines);
+  const lockedHeld = useLockedHeld(reach.agenda, reach.lockedRows);
   // A rule suggestion the owner answered elsewhere leaves the Inbox: each machine's owner list is read through that
   // machine's own client (Accounts' `GET /v1/sign-in-rules/suggestions`); a machine that cannot answer hides nothing.
   const ruleClientFor = useCallback(
@@ -739,9 +767,10 @@ export const useRuntimeInbox = (
       ...inbox,
       settled,
       ...(reach.locked.length === 0 ? {} : { locked: reach.locked }),
+      ...(lockedHeld.length === 0 ? {} : { held: [...(inbox.held ?? []), ...lockedHeld] }),
       ...(laneEditor === undefined ? {} : { laneEditor }),
     }),
-    [inbox, settled, reach.locked, laneEditor],
+    [inbox, settled, reach.locked, lockedHeld, laneEditor],
   );
 };
 

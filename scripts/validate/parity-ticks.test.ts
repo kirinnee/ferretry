@@ -342,18 +342,24 @@ describe('parity-ticks: a route also needs descriptor-parity', () => {
       );
     });
 
-    test('the shipped list names the ferret list and the agenda roll-up, and each one’s proof and keep: true exist in this repository', () => {
-      expect(KEPT_ROUTES.map(kept => `${kept.table} ${kept.key}`)).toEqual([
-        'route GET /v1/ferrets',
-        'route GET /v1/agenda/open',
-      ]);
+    test('the shipped list names the ferret list, the agenda roll-up and the chat tail, ledger and queue, and their proofs and keep: true exist in this repository', () => {
+      const keys = [
+        'GET /v1/ferrets',
+        'GET /v1/agenda/open',
+        'GET /v1/ferrets/:ferretId/log-page',
+        'GET /v1/ferrets/:ferretId/sends',
+        'GET /v1/ferrets/:ferretId/queue',
+      ];
+      expect(KEPT_ROUTES.map(kept => `${kept.table} ${kept.key}`)).toEqual(keys.map(key => `route ${key}`));
       const root = join(import.meta.dir, '..', '..');
-      const keeps = new Set(['route\tGET /v1/ferrets', 'route\tGET /v1/agenda/open']);
-      expect(keptRouteFindings(root, keeps)).toEqual([]);
+      expect(keptRouteFindings(root, new Set(keys.map(key => `route\t${key}`)))).toEqual([]);
       // Each entry is judged on its own: with the roll-up no longer `keep: true`, only the roll-up is a finding.
-      expect(keptRouteFindings(root, new Set(['route\tGET /v1/ferrets'])).map(finding => finding.where)).toEqual([
-        'route GET /v1/agenda/open',
-      ]);
+      expect(
+        keptRouteFindings(
+          root,
+          new Set(keys.filter(key => key !== 'GET /v1/agenda/open').map(key => `route\t${key}`)),
+        ).map(finding => finding.where),
+      ).toEqual(['route GET /v1/agenda/open']);
     });
 
     test('an entry holds only while its proof test exists and the route is still keep: true', () => {
