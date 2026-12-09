@@ -527,12 +527,18 @@ describe('a ferret leaves memory only after the archived mark is committed (CORE
     const registry = new FerretRegistry([record('aa-1')]);
     const steps: string[] = [];
     const evict = registry.evict.bind(registry);
-    registry.evict = ferret => (
-      steps.push(`evict ${ferret} (committed: ${String(registry.lineage.isArchived(ferret))})`), evict(ferret)
-    );
+    registry.evict = ferret => {
+      steps.push(`evict ${ferret} (committed: ${String(registry.lineage.isArchived(ferret))})`);
+      return evict(ferret);
+    };
     const left = await evictArchived({
       registry,
-      flush: async () => (steps.push('commit'), true),
+      flush: async () => {
+        steps.push('commit');
+        return true;
+      },
+      sessionArchived: () => true,
+      retain: async () => undefined,
       announce: (ferret, state) => steps.push(`announce ${ferret} ${state}`),
       log: { warn: () => undefined },
     })(['aa-1']);
@@ -549,6 +555,8 @@ describe('a ferret leaves memory only after the archived mark is committed (CORE
     const left = await evictArchived({
       registry,
       flush: async () => false,
+      sessionArchived: () => true,
+      retain: async () => undefined,
       announce: ferret => announced.push(ferret),
       log: { warn: message => void warned.push(message) },
     })(['aa-1']);
@@ -559,12 +567,83 @@ describe('a ferret leaves memory only after the archived mark is committed (CORE
     expect(warned).toHaveLength(1);
   });
 
+  /** A world where `during` runs at the named point; the session store says archived until `retain` is called. */
+  const racing = (during: 'flush' | 'before', race: (registry: FerretRegistry) => void) => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    const announced: string[] = [];
+    const retained: string[] = [];
+    const storeSays = new Set<string>(['aa-1']);
+    const warned: string[] = [];
+    const run = evictArchived({
+      registry,
+      flush: async () => {
+        if (during === 'flush') race(registry);
+        return true;
+      },
+      sessionArchived: id => storeSays.has(id),
+      retain: async id => {
+        retained.push(id);
+        storeSays.delete(id);
+      },
+      announce: (ferret, state) => announced.push(`${ferret} ${state}`),
+      log: { warn: message => void warned.push(message) },
+    });
+    if (during === 'before') race(registry);
+    return { registry, announced, retained, warned, run };
+  };
+  const working = (registry: FerretRegistry) =>
+    registry.put({ ...registry.get(fid('aa-1')), state: 'working' } as never);
+
+  test('a write that lands INSIDE the commit keeps the ferret running: no eviction, no announce, not archived, token still authenticates', async () => {
+    const w = racing('flush', working);
+    expect(await w.run(['aa-1'])).toEqual([]);
+    expect(w.announced).toEqual([]);
+    expect(w.registry.get(fid('aa-1'))?.state).toBe('working');
+    expect(w.registry.lineage.get(fid('aa-1'))?.archived).toBe(false);
+    expect(w.retained).toEqual(['aa-1']);
+  });
+
+  test('a write that lands before the mark is committed (the late keeps window) is not evicted either', async () => {
+    const w = racing('before', working);
+    expect(await w.run(['aa-1'])).toEqual([]);
+    expect(w.announced).toEqual([]);
+    expect(w.registry.get(fid('aa-1'))?.state).toBe('working');
+    expect(w.registry.lineage.get(fid('aa-1'))?.archived).toBe(false);
+    expect(w.retained).toEqual(['aa-1']);
+  });
+
+  test('a session store that no longer says archived keeps the ferret in memory and un-marks it', async () => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    const announced: string[] = [];
+    const left = await evictArchived({
+      registry,
+      flush: async () => true,
+      sessionArchived: () => false,
+      retain: async () => undefined,
+      announce: ferret => announced.push(ferret),
+      log: { warn: () => undefined },
+    })(['aa-1']);
+    expect(left).toEqual([]);
+    expect(announced).toEqual([]);
+    expect(registry.get(fid('aa-1'))).toBeDefined();
+    expect(registry.lineage.get(fid('aa-1'))?.archived).toBe(false);
+  });
+
+  test('the registry itself refuses to evict a held record that is not stopped', () => {
+    const registry = new FerretRegistry([{ ...(record('aa-1') as object), state: 'working' } as never]);
+    expect(registry.evict(fid('aa-1'))).toBe(false);
+    expect(registry.get(fid('aa-1'))?.state).toBe('working');
+    expect(registry.lineage.isArchived(fid('aa-1'))).toBe(false);
+  });
+
   test('an id the index does not know is neither marked nor announced', async () => {
     const registry = new FerretRegistry();
     const announced: string[] = [];
     const left = await evictArchived({
       registry,
       flush: async () => true,
+      sessionArchived: () => true,
+      retain: async () => undefined,
       announce: ferret => announced.push(ferret),
       log: { warn: () => undefined },
     })(['ghost']);

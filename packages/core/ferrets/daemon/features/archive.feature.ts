@@ -1,6 +1,7 @@
 import { milliseconds } from '@ferretry/std';
 import { ArchiveConfigFile, ArchiveKeeps, FerretChanged, type FerretId } from '../../contract/index.ts';
 import { sessionArchiveRoutes } from '../lib/runtime/mounts/session-archive.ts';
+import { tryParseSessionId } from '../lib/session-id.ts';
 import { ARCHIVE_PASS_JOB, ARCHIVE_TICK_MS, buildArchive, evictArchived } from '../modules/archive.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -16,6 +17,14 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     archived: evictArchived({
       registry,
       flush: lineageFlush,
+      sessionArchived: id => {
+        const session = tryParseSessionId(id);
+        return session !== undefined && sessionStore.isArchived(session);
+      },
+      retain: async id => {
+        const session = tryParseSessionId(id);
+        if (session !== undefined) await sessionStore.retainSession(session);
+      },
       announce: (ferret, state) => hooks.observe(FerretChanged, { ferret, state, change: 'archived' }),
       log,
     }),

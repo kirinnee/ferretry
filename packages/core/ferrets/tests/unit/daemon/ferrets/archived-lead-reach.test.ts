@@ -31,7 +31,8 @@ const record = (name: FerretId, parent?: FerretId): FerretRecord => ({
   harness: 'claude-code',
   runner: 'tmux',
   folder: `/work/${name}`,
-  state: 'working',
+  // An archived ferret is a stopped one: the lead the tests evict has ended, its helpers are still running.
+  state: name === LEAD ? 'stopped' : 'working',
   createdAt: T0,
   stateAt: T0,
 });

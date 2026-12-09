@@ -229,6 +229,9 @@ export class FerretRegistry {
    * Takes an ARCHIVED ferret out of memory: its record, summary, details and wait are dropped, its lineage row stays
    * (marked archived), so it still answers as a lead and as a child. Its full record is read from disk by id on demand
    * and a write brings it back with {@link put}. Answers whether it was held.
+   *
+   * A held record that is NOT stopped is running (a write brought it back, or it never ended): it is refused, nothing is
+   * dropped or marked, so no path can leave a running ferret out of memory with its token unable to authenticate.
    */
   evict(ferret: FerretId): boolean {
     const record = this.records.get(ferret);
@@ -236,6 +239,7 @@ export class FerretRegistry {
       this.lineage.setArchived(ferret, true);
       return false;
     }
+    if (record.state !== 'stopped') return false;
     this.records.delete(ferret);
     this.summaries.delete(ferret);
     this.details.delete(ferret);

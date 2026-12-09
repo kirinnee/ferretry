@@ -28,6 +28,9 @@ const rowOf = (row: LineageDbRow): LineageRow | undefined => {
   const id = FerretIdSchema.safeParse(row.id);
   if (!id.success) return undefined;
   const parent = row.parent === null ? undefined : FerretIdSchema.safeParse(row.parent);
+  // FAIL CLOSED: a damaged parent must not turn a helper into a lead (that would change who may touch it). The whole row is
+  // dropped: an unknown ferret is touched by nobody, and the boot reads that ferret's own record instead.
+  if (parent !== undefined && !parent.success) return undefined;
   return {
     id: id.data as FerretId,
     ...(parent?.success === true ? { parent: parent.data as FerretId } : {}),
@@ -120,6 +123,42 @@ export interface LineageDurable {
   /** Writes everything pending now; answers whether it is COMMITTED (nothing pending afterwards). */
   flush(): Promise<boolean>;
   readonly pending: () => number;
+  /** Runs `listener` every time a flush ends with everything committed (nothing pending). */
+  onCommitted(listener: () => void): void;
+}
+
+/**
+ * Announces that an archived ferret was revived, only AFTER the "not archived" row is committed. A flush that did not commit
+ * warns once and keeps the announcement; the next commit (any flush that ends with nothing pending) sends it, exactly once.
+ */
+export function revivalAnnouncer(deps: {
+  readonly flush: () => Promise<boolean>;
+  readonly onCommitted: (listener: () => void) => void;
+  readonly announce: (ferret: FerretId, state: FerretState) => void;
+  readonly log: Pick<Log, 'warn'>;
+}): (ferret: FerretId, state: FerretState) => Promise<void> {
+  const waiting = new Map<FerretId, FerretState>();
+  let warned = false;
+  const drain = (): void => {
+    warned = false;
+    for (const [ferret, state] of [...waiting]) {
+      waiting.delete(ferret);
+      deps.announce(ferret, state);
+    }
+  };
+  deps.onCommitted(() => {
+    if (waiting.size > 0) drain();
+  });
+  return async (ferret, state) => {
+    waiting.set(ferret, state);
+    if (await deps.flush()) {
+      if (waiting.size > 0) drain();
+      return;
+    }
+    if (warned) return;
+    warned = true;
+    deps.log.warn('the lineage index could not commit a revival, so it is announced after the next commit', { ferret });
+  };
 }
 
 /**
@@ -132,6 +171,7 @@ export function durableLineage(
   log: Pick<Log, 'warn'>,
 ): LineageDurable {
   const pending = new Map<FerretId, LineageChange>();
+  const committed: (() => void)[] = [];
   let timer: (() => void) | undefined;
   let flushing: Promise<void> | undefined;
   const arm = (delayMs: number): void => {
@@ -142,6 +182,11 @@ export function durableLineage(
     });
   };
   const flush = async (): Promise<boolean> => {
+    const done = await write();
+    if (done) for (const listener of committed) listener();
+    return done;
+  };
+  const write = async (): Promise<boolean> => {
     // One write at a time: a caller that finds one in flight waits for it, then writes what is still pending.
     while (flushing !== undefined) await flushing;
     if (pending.size === 0) return true;
@@ -185,6 +230,7 @@ export function durableLineage(
     },
     flush,
     pending: () => pending.size,
+    onCommitted: listener => void committed.push(listener),
   };
 }
 

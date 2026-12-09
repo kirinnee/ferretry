@@ -264,8 +264,12 @@ export function buildArchive(deps: ArchiveDeps): MountedArchive {
  * unmarked; an index that cannot commit evicts nothing and says so once. Answers the ferrets that really left memory.
  */
 export function evictArchived(deps: {
-  readonly registry: Pick<FerretRegistry, 'lineage' | 'evict'>;
+  readonly registry: Pick<FerretRegistry, 'lineage' | 'evict' | 'get'>;
   readonly flush: () => Promise<boolean>;
+  /** Whether the session store's own archive still says this ferret is archived. */
+  readonly sessionArchived: (ferret: string) => boolean;
+  /** Takes a ferret back out of the session store's archive (what a write does), so both halves agree. */
+  readonly retain: (ferret: string) => Promise<void>;
   readonly announce: (ferret: FerretId, state: FerretState) => void;
   readonly log: Pick<Log, 'warn'>;
 }): (ids: readonly string[]) => Promise<readonly string[]> {
@@ -277,12 +281,28 @@ export function evictArchived(deps: {
       deps.log.warn('the lineage index could not commit the archive, so no ferret was evicted from memory this time');
       return [];
     }
+    // The commit took time: a resume or prompt may have put the record back meanwhile (that resets the row to not archived
+    // and holds it running). Every id is checked AGAIN, right before it leaves; one that is no longer a stopped, archived
+    // ferret in BOTH halves is un-marked and kept, and the session store is told so its archive agrees.
+    const left: string[] = [];
     for (const id of marked) {
-      const state = deps.registry.lineage.get(id as FerretId)?.state ?? 'stopped';
-      deps.registry.evict(id as FerretId);
-      deps.announce(id as FerretId, state);
+      const ferret = id as FerretId;
+      const held = deps.registry.get(ferret);
+      const still =
+        deps.registry.lineage.isArchived(ferret) &&
+        (held === undefined || held.state === 'stopped') &&
+        deps.sessionArchived(id);
+      if (!still) {
+        deps.registry.lineage.setArchived(ferret, false);
+        await deps.retain(id);
+        continue;
+      }
+      const state = deps.registry.lineage.get(ferret)?.state ?? 'stopped';
+      deps.registry.evict(ferret);
+      deps.announce(ferret, state);
+      left.push(id);
     }
-    return marked;
+    return left;
   };
 }
 

@@ -35,7 +35,11 @@ function recording(): LineageSink & { readonly upserts: LineageRow[]; readonly r
 
 describe('the lineage index is the authority for who started whom', () => {
   test('an archived lead still answers: a live child keeps the SAME reach before and after the lead left memory', () => {
-    const registry = new FerretRegistry([record('lead'), record('child', 'lead'), record('grand', 'child')]);
+    const registry = new FerretRegistry([
+      record('lead', undefined, { state: 'stopped' }),
+      record('child', 'lead'),
+      record('grand', 'child'),
+    ]);
     const asked = (): readonly boolean[] => [
       registry.mayTouch(id('lead'), id('child')),
       registry.mayTouch(id('lead'), id('grand')),
@@ -61,7 +65,11 @@ describe('the lineage index is the authority for who started whom', () => {
   });
 
   test('an archived MIDDLE ferret does not cut the chain: its live child is still the root’s descendant', () => {
-    const registry = new FerretRegistry([record('root'), record('middle', 'root'), record('leaf', 'middle')]);
+    const registry = new FerretRegistry([
+      record('root'),
+      record('middle', 'root', { state: 'stopped' }),
+      record('leaf', 'middle'),
+    ]);
     registry.evict(id('middle'));
     expect(registry.isAncestorOf(id('root'), id('leaf'))).toBe(true);
     expect(registry.depths(id('root')).get(id('leaf'))).toBe(2);
@@ -70,7 +78,7 @@ describe('the lineage index is the authority for who started whom', () => {
   });
 
   test('a write brings it back: put holds it again and the row is live', () => {
-    const registry = new FerretRegistry([record('lead'), record('child', 'lead')]);
+    const registry = new FerretRegistry([record('lead', undefined, { state: 'stopped' }), record('child', 'lead')]);
     registry.evict(id('lead'));
     registry.put(record('lead'));
     expect(registry.get(id('lead'))).toBeDefined();

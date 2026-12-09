@@ -50,11 +50,15 @@ export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
     ports.sessionArchivedCount() === 0
       ? ({ ok: true, value: 0 } as const)
       : await loadLineage(ports.store, registry.lineage);
-  if (!loaded.ok)
+  if (!loaded.ok) {
+    // A failure part-way leaves the pages already read in the index: they would still make the boot skip records. Cleared
+    // BEFORE the mirror attaches (nothing is written back), so "cannot load" is exactly "no eviction, every record read".
+    for (const ferret of registry.lineage.ids()) registry.lineage.delete(ferret);
     log.warn(
       'the lineage index could not be read, so no ferret is archived this run and every ferret is read from its own record',
       { error: loaded.error.kind },
     );
+  }
   ports.attach(registry.lineage);
   const panes = new Map<FerretId, string>();
   const seen = new Set<string>();
@@ -62,7 +66,7 @@ export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
   let recordsRead = 0;
   for (const name of names) {
     seen.add(name);
-    if (registry.lineage.isArchived(name as FerretId) && ports.sessionArchived(name)) continue;
+    if (loaded.ok && registry.lineage.isArchived(name as FerretId) && ports.sessionArchived(name)) continue;
     recordsRead += 1;
     const read = await readFerretDocuments(state, name);
     if (read.kind === 'unreadable') {
@@ -83,7 +87,7 @@ export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
     }
     // Only a STOPPED ferret leaves: one the record says is running stays live whatever the archive record says (an adopted
     // live pane writes only the record).
-    if (ports.sessionArchived(name) && record.state === 'stopped') registry.evict(record.id);
+    if (loaded.ok && ports.sessionArchived(name) && record.state === 'stopped') registry.evict(record.id);
   }
   // A row whose ferret has no record any more (removed from disk) is forgotten: the index never outlives its ferrets.
   if (loaded.ok) for (const id of registry.lineage.ids()) if (!seen.has(id)) registry.lineage.delete(id);

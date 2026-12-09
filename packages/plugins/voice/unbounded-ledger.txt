@@ -1,0 +1,5 @@
+# packages/plugins/voice: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+1 packages/plugins/voice/daemon/worker/bulk-ops.ts::walk  # .part-* sweep: opendir stops after SWEEP_MAX_ENTRIES (1024), so the folder is never listed whole
+1 packages/plugins/voice/daemon/worker/pinned.ts::whole-read  # bounded: the binary's own embedded .wasm, refused before the read unless its size is the pinned one (readEmbeddedPinned)

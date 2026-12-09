@@ -9,6 +9,7 @@ import {
   LINEAGE_PAGE,
   type LineageChange,
   loadLineage,
+  revivalAnnouncer,
   workerLineageStore,
 } from '../../../../daemon/lib/registry/lineage-store.ts';
 
@@ -57,6 +58,19 @@ describe('the lineage store over its sqlite table', () => {
     await store.write([{ remove: id('a') }]);
     const after = await store.page(undefined, 10);
     expect(after.ok && after.value.map(each => each.id)).toEqual([id('b')]);
+  });
+
+  test('a row whose parent is not a ferret id is DROPPED (unknown: touched by nobody), never read as a lead', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    await store.write([{ row: row('good', { parent: id('lead') }) }, { row: row('bad', { parent: id('x') }) }]);
+    db.raw.run("UPDATE lineage SET parent = 'not a ferret id!' WHERE id = 'bad'");
+    const page = await store.page(undefined, 10);
+    expect(page.ok && page.value.map(each => each.id)).toEqual([id('good')]);
+    const index = new LineageIndex();
+    await loadLineage(store, index);
+    expect(index.has(id('bad'))).toBe(false);
+    expect(index.mayTouch(id('lead'), id('bad'))).toBe(false);
   });
 
   test('due is ONE index range: autonomous, stopped, not archived, ended by the cutoff, oldest first, keyset-paged', async () => {
@@ -119,10 +133,70 @@ describe('the lineage store over its sqlite table', () => {
   });
 });
 
+describe('the revival announcement waits for the committed row (N2)', () => {
+  const quiet = { warn: () => undefined };
+
+  test('announces only when the flush committed; a failed one warns once and the next commit announces it', async () => {
+    let commit = false;
+    const listeners: (() => void)[] = [];
+    const announced: string[] = [];
+    const warned: string[] = [];
+    const announce = revivalAnnouncer({
+      flush: async () => commit,
+      onCommitted: listener => void listeners.push(listener),
+      announce: (ferret, state) => announced.push(`${ferret} ${state}`),
+      log: { warn: message => void warned.push(message) },
+    });
+    await announce(id('a'), 'stopped');
+    await announce(id('b'), 'stopped');
+    expect(announced).toEqual([]);
+    expect(warned).toHaveLength(1);
+    commit = true;
+    for (const listener of listeners) listener();
+    expect(announced.sort()).toEqual(['a stopped', 'b stopped']);
+    // exactly once: a later commit announces nothing more
+    for (const listener of listeners) listener();
+    expect(announced).toHaveLength(2);
+  });
+
+  test('a committed flush announces at once', async () => {
+    const announced: string[] = [];
+    const announce = revivalAnnouncer({
+      flush: async () => true,
+      onCommitted: () => undefined,
+      announce: ferret => announced.push(ferret),
+      log: quiet,
+    });
+    await announce(id('a'), 'stopped');
+    expect(announced).toEqual(['a']);
+  });
+
+  test('the durable mirror tells its listeners when a flush committed', async () => {
+    let seen = 0;
+    const mirror = durableLineage(
+      { write: async () => ({ ok: true, value: {} }) as never },
+      { after: () => () => undefined } as never,
+      quiet,
+    );
+    mirror.onCommitted(() => {
+      seen += 1;
+    });
+    mirror.sink.upsert(row('a'));
+    await mirror.flush();
+    expect(seen).toBeGreaterThan(0);
+  });
+});
+
 describe('the durable mirror', () => {
   const clock = () => {
     const timers: (() => void)[] = [];
-    return { timers, after: (_ms: unknown, fire: () => void) => (timers.push(fire), () => undefined) };
+    return {
+      timers,
+      after: (_ms: unknown, fire: () => void) => {
+        timers.push(fire);
+        return () => undefined;
+      },
+    };
   };
   const log = { warn: () => undefined };
 
@@ -130,7 +204,12 @@ describe('the durable mirror', () => {
     const writes: (readonly LineageChange[])[] = [];
     const timer = clock();
     const mirror = durableLineage(
-      { write: async changes => (writes.push(changes), { ok: true, value: {} }) as never },
+      {
+        write: async changes => {
+          writes.push(changes);
+          return { ok: true, value: {} } as never;
+        },
+      },
       timer as never,
       log,
     );
@@ -166,7 +245,12 @@ describe('the durable mirror', () => {
   test('a long backlog is written in bounded transactions', async () => {
     const sizes: number[] = [];
     const mirror = durableLineage(
-      { write: async changes => (sizes.push(changes.length), { ok: true, value: {} }) as never },
+      {
+        write: async changes => {
+          sizes.push(changes.length);
+          return { ok: true, value: {} } as never;
+        },
+      },
       clock() as never,
       log,
     );

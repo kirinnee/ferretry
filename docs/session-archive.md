@@ -32,12 +32,16 @@ turns and compact-at, the Mailbox harness seam, forks, folder listing, restarts)
   unchanged; a lead still leaves only after its helpers.
 - **Order (security):** the row that says archived is committed to the index's database before the record is evicted and
   `FerretChanged` `archived` is announced. A crash in between leaves the ferret live. An index that cannot commit evicts
-  nothing.
+  nothing. **The commit takes time, so every ferret is checked AGAIN right before it leaves:** one that a resume or prompt
+  put back running meanwhile (its row is reset to not archived), or that the session store no longer calls archived, is
+  un-marked, kept in memory and retained in the session store, and nothing is announced; the registry itself refuses to
+  evict a held record that is not `stopped`.
 - **Reads** of an archived ferret (`GET /v1/ferrets/:id`, a pin, the agenda context) are answered from its documents on
   disk and bring nothing back. **A write brings it back:** a non-GET route naming it, a `FerretsApi` call that writes
   (resume, attach, rename, the Mailbox harness seam, ...), or any write to its session files; the record is read by id,
   once, however many writers race. The revival is announced once as `FerretChanged` `revived` (never `started`), after the
-  "no longer archived" row is committed to the lineage database; Board un-archives that ferret's open steps on it.
+  "no longer archived" row is committed to the lineage database (a commit that failed warns once and the announcement
+  follows the next commit); Board un-archives that ferret's open steps on it.
 
 ## What it does
 
@@ -239,8 +243,14 @@ leaves, so a standing Ferrets would refuse is a rejection there too (keep live).
 - **The session store's `archive.json` still records the journal-side archive** (the name, the configuration times, the index
   row), and the archived name claims are read from it, until `retention.yaml` (CORE-20) replaces it. It is a small row per
   archived ferret in memory; the ferret records themselves are gone.
-- **Restart and signal by NAME of an archived ferret** resolve the name but do not revive it (they run through the in-process
-  resolver, not a route); `fy resume` / `fy send` do.
+- **Restart by NAME or id of an archived ferret** brings it back first (after the lineage check, so only a caller that may
+  touch it does), then answers as for any stopped ferret ("not running"). **Signal by name** resolves the name but does not
+  revive it (it runs through the in-process resolver, not a route); `fy resume` / `fy send` do.
+- **Warden's auto-revive reads a lead missing from the fleet list as stopped.** The fleet list leaves out an archived lead,
+  so its dead helper is not auto-revived under it (an archived ferret is a stopped one). A lead gone for good reads the same.
+- **A damaged lineage row is dropped, never read as a lead:** a `parent` that is not a ferret id drops the whole row (the
+  ferret is then unknown to the index, touched by nobody, and its record is read at boot). An index that fails part-way
+  clears what it had read, so the boot reads every record and evicts nothing.
 - **Board and Agenda do not revive.** A task or an agenda item attached to an archived ferret does not bring it back
   (above); a write or a pin does. Today a task write (`fyd.ts:2087`) and an agenda ledger write (`fyd.ts:9746`) both
   revived the session and its leads; that is NOT carried, because it needs a retain or revive port in Ferrets' contract,

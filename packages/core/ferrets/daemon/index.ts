@@ -13,7 +13,7 @@ import { lazyReservations } from './lib/ferrets/reservations.ts';
 import { archivedAccess, revivingService } from './lib/registry/archived-access.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
-import { durableLineage, lazyLineageStore } from './lib/registry/lineage-store.ts';
+import { durableLineage, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
 import { forkPortFor } from './features/forks.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
@@ -288,10 +288,16 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   };
   // A write (or a pin, a card, an agenda item) that brings an archived session back brings its record back into memory.
   // The revival is announced once, AFTER the "no longer archived" row is committed to the lineage database.
-  const revive = ferretReviver(kernel.state, registry, async (ferret, state) => {
-    await lineageDurable.flush();
-    hooks.observe(FerretChanged, { ferret, state, change: 'revived' });
-  });
+  const revive = ferretReviver(
+    kernel.state,
+    registry,
+    revivalAnnouncer({
+      flush: async () => await lineageDurable.flush(),
+      onCommitted: listener => lineageDurable.onCommitted(listener),
+      announce: (ferret, state) => hooks.observe(FerretChanged, { ferret, state, change: 'revived' }),
+      log,
+    }),
+  );
   sessionStore.onRetained(async ids => {
     for (const id of ids) await revive(id as unknown as FerretId);
   });
@@ -1023,6 +1029,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     ingestEvidenceOf,
     outdated: { sections: outdatedFor, marks: outdatedMarks },
     resolveFerret,
+    reviveForWrite,
     // Reads its own writes: what the index holds in memory is committed before the database is asked who is due.
     lineageStore: {
       due: async (cutoffMs, limit, after) => {

@@ -6,6 +6,7 @@ import { type Instant, instantFromEpochMs } from '@ferretry/std';
 
 const iso = (value: string): Instant => instantFromEpochMs(Date.parse(value));
 import type { LineageIndex, LineageRow } from '../../../../daemon/lib/registry/lineage-index.ts';
+import { LINEAGE_PAGE } from '../../../../daemon/lib/registry/lineage-store.ts';
 import { loadRoster } from '../../../../daemon/lib/registry/roster-load.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 
@@ -139,6 +140,32 @@ describe('the boot reads only the ferrets that are live', () => {
     ]);
   });
 
+  test('an index that fails PART-WAY: no eviction, nothing skipped, the partial rows are cleared, the boot reads every record', async () => {
+    const warned: string[] = [];
+    const first = Array.from({ length: LINEAGE_PAGE }, (_, at) => archivedRow(`old-${String(at).padStart(4, '0')}`));
+    let pages = 0;
+    const { port, reads } = disk([record('old-0000'), record('live', { state: 'working' })]);
+    const registry = new FerretRegistry();
+    const roster = await loadRoster({
+      state: port,
+      registry,
+      store: {
+        page: async () =>
+          (pages++ === 0 ? { ok: true, value: first } : { ok: false, error: { kind: 'damaged' } }) as never,
+      },
+      sessionArchived: ferret => ferret.startsWith('old'),
+      sessionArchivedCount: () => 1,
+      attach: () => undefined,
+      log: { warn: message => void warned.push(message) },
+    });
+    expect(reads.sort()).toEqual(['live', 'old-0000']);
+    expect(registry.get(id('old-0000'))).toBeDefined();
+    expect(registry.lineage.isArchived(id('old-0000'))).toBe(false);
+    expect(registry.lineage.size()).toBe(2);
+    expect(roster.indexed).toBe(0);
+    expect(warned).toHaveLength(1);
+  });
+
   test('a row whose ferret is gone from disk is forgotten; the live ferrets keep their rows', async () => {
     const { port } = disk([record('here', { state: 'working' })]);
     const registry = new FerretRegistry();
@@ -185,7 +212,12 @@ describe('the boot reads only the ferrets that are live', () => {
     await loadRoster({
       state: port,
       registry,
-      store: { page: async () => (pages++, { ok: true as const, value: [] }) },
+      store: {
+        page: async () => {
+          pages += 1;
+          return { ok: true as const, value: [] };
+        },
+      },
       sessionArchived: () => false,
       sessionArchivedCount: () => 0,
       attach: () => undefined,

@@ -124,6 +124,8 @@ export interface FerretsContext {
   readonly lineageStore: Pick<LineageStore, 'due'>;
   /** Commits every pending lineage change to the index's database; whether it is all committed. */
   readonly lineageFlush: () => Promise<boolean>;
+  /** A write to an archived ferret brings its record back first (a no-op for a held one or for a read method). */
+  readonly reviveForWrite: (ferret: FerretId, method: string) => Promise<void>;
   /** The ferret an id or a name addresses, or none. */
   readonly resolveFerret: (reference: string) => FerretId | undefined;
   /** The ferret a path names (`:ferretId`): an id or a name; refuses with 400, 404 or 409. */

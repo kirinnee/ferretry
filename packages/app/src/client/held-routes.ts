@@ -1,5 +1,5 @@
 /**
- * WHICH READS MAY BE HELD ON THIS DEVICE (the one rule; `docs/security.md` says why).
+ * WHICH READS MAY BE HELD ON THIS DEVICE (the one rule; `docs/security/held-reads.md` says why).
  *
  * A route is held in the device's sealed store only when ALL of these are true:
  *

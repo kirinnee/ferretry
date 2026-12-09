@@ -16,6 +16,7 @@ import {
   MCP_APP_LIMITS,
   type McpAppCallRequest,
   type AppRef,
+  parseAppMarker,
   parseMcpAppShellMessage,
 } from '../../../../app/render/mcp-app-wire.ts';
 
@@ -319,6 +320,40 @@ describe('McpAppBridge tools/call', () => {
     expect(grants.has(scope(), 'a')).toBe(true);
     expect(grants.has(scope({ serverDigest: 'e'.repeat(64) }), 'a')).toBe(false);
     expect(grants.has(scope({ runId: 'run-9' }), 'a')).toBe(false);
+  });
+
+  test('should offer "this tool" for an app the Ferretry harness stamped with its config digest, and remember it under that digest only', async () => {
+    // The harness's `serverDigest` is 64 lowercase hex (a SHA-256 of the server's config): the same fact the wire schema accepts.
+    const stamped = { ...APP, serverDigest: '3f'.repeat(32) };
+    expect(parseAppMarker({ call: 'c1', app: stamped })?.app.serverDigest).toBe(stamped.serverDigest);
+    const asked: boolean[] = [];
+    const grants = new McpAppGrants();
+    const bridge = createMcpAppBridge({
+      app: stamped,
+      appName: 'Chart',
+      askConsent: async (_request, options) => {
+        asked.push(options.canRemember);
+        return 'tool';
+      },
+      call: async () => ({}),
+      confirmLink: async () => true,
+      context: () => ({ locale: 'en', theme: 'light', width: 1 }),
+      draft: () => undefined,
+      ferretId: 'ferret-1',
+      grants,
+      openLink: () => undefined,
+      resize: () => undefined,
+      runId: () => 'run-1',
+    });
+    bridge.attach(() => undefined);
+    await bridge.receive(request(1, 'ui/initialize', {}));
+    await bridge.receive(note('ui/notifications/initialized'));
+    await bridge.receive(request(2, 'tools/call', { name: 'a' }));
+    await bridge.receive(request(3, 'tools/call', { name: 'a' }));
+    expect(asked).toEqual([true]);
+    expect(grants.has(scope({ serverDigest: stamped.serverDigest }), 'a')).toBe(true);
+    // a server re-pointed at another command or address digests differently: the old grant no longer matches
+    expect(grants.has(scope({ serverDigest: '4e'.repeat(32) }), 'a')).toBe(false);
   });
 
   test('should remember nothing, and not offer "this tool", without a run id or a server digest', async () => {
