@@ -2,6 +2,8 @@ import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import {
   AgendaIdSchema,
+  AskFullSchema,
+  AskRowSchema,
   AskItemSchema,
   AskListSnapshotSchema,
   MAX_AGENDA_SUBJECT_LENGTH,
@@ -267,3 +269,46 @@ export const SessionAgendaSummarySchema = z.object({
   stopped: z.literal(true).optional(),
 });
 export type SessionAgendaSummary = z.infer<typeof SessionAgendaSummarySchema>;
+
+// ─── the ask reads (G1): Find pages, one ask, and its child pages ───────────────────────────────────────────────────
+/** The most rows the Agenda's first screen asks for (PLAN §8: 25 rows ≈ 13 KiB). */
+export const AGENDA_FIRST_PAGE = 25;
+/** The most rows of a child page (messages) one read asks for. */
+export const AGENDA_CHILD_PAGE = 25;
+
+/** What an unknown cursor or a `since` the store cannot serve says: re-read page one. */
+const PageShape = {
+  v: z.literal(1),
+  entity: z.string().min(1),
+  next: z.string().min(1).nullable(),
+  version: z.number().int().nonnegative(),
+  indexedAt: z.string().min(1),
+  total: z.strictObject({ n: z.number().int().nonnegative(), exact: z.boolean() }).optional(),
+  stale: z.strictObject({ reason: z.string() }).optional(),
+  reset: z.literal(true).optional(),
+};
+
+/** `GET /v1/agenda/asks`: one v2 Find page of summary rows. */
+export const AskRowsPageSchema = z.strictObject({ ...PageShape, rows: z.array(AskRowSchema) });
+export type AskRowsPage = z.infer<typeof AskRowsPageSchema>;
+
+const AskTabSchema = z.strictObject({ tab: z.string(), body: z.string() });
+const AskMessageSchema = z.strictObject({
+  seq: z.number().int(),
+  who: z.string(),
+  text: z.string(),
+  at: z.string(),
+});
+const AskVersionSchema = z.strictObject({ v: z.number().int(), at: z.string(), summary: z.string() });
+
+/** `GET /v1/agenda/asks/:ask/tabs|messages|versions`: a child page of one ask. */
+export const AskTabsPageSchema = z.strictObject({ ...PageShape, rows: z.array(AskTabSchema) });
+export const AskMessagesPageSchema = z.strictObject({ ...PageShape, rows: z.array(AskMessageSchema) });
+export const AskVersionsPageSchema = z.strictObject({ ...PageShape, rows: z.array(AskVersionSchema) });
+export type AskTabsPage = z.infer<typeof AskTabsPageSchema>;
+export type AskMessagesPage = z.infer<typeof AskMessagesPageSchema>;
+export type AskVersionsPage = z.infer<typeof AskVersionsPageSchema>;
+
+/** `GET /v1/agenda/asks/:ask`: the full ask. */
+export { AskFullSchema };
+export type { AskFull, AskRow } from '@ferretry/core-asks/contract/v2';

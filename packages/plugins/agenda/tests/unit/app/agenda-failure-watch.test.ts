@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'bun:test';
 import { daemonId } from '../../../app/lib/machine.ts';
-import { ferretViews, parseFerretList } from '../../../app/lib/ferret-view.ts';
+import { ferretViews } from '../../../app/lib/ferret-view.ts';
 import { DeviceNotificationFilterStore } from '../../../app/lib/notification-filter.ts';
 import {
   type NotificationSpec,
@@ -22,7 +22,7 @@ const row = (state: string, cause?: unknown) => ({
   state,
   ...(cause === undefined ? {} : { cause }),
 });
-const sessionsOf = (...rows: readonly unknown[]) => ferretViews(parseFerretList(rows), new Map());
+const sessionsOf = (...rows: readonly unknown[]) => ferretViews(rows);
 
 const watch = (first: unknown) => {
   let sessions = sessionsOf(first);

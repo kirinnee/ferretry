@@ -121,9 +121,15 @@ function world(store: StubAsksV2Store) {
 
 const plainOf = (response: ApiResponse): string =>
   response.gzip === undefined ? response.body : gunzipSync(response.gzip).toString('utf8');
-test('the compression opt-in is declared on exactly the roll-up and the daemon agenda here', () => {
+test('the compression opt-in is declared on exactly the roll-up, the ask reads and the daemon agenda here', () => {
   const flagged = (manifest.actions?.routes ?? []).filter(route => route.compress === true).map(route => route.key);
-  expect(flagged.sort()).toEqual([OPEN, MACHINE]);
+  expect(flagged.sort()).toEqual([
+    'GET /v1/agenda/asks',
+    'GET /v1/agenda/asks/:ask',
+    'GET /v1/agenda/asks/:ask/:child',
+    OPEN,
+    MACHINE,
+  ]);
 });
 
 for (const [key, path, ferrets] of [

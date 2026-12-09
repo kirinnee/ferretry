@@ -1,0 +1,158 @@
+/**
+ * WHAT ANSWERING AN ASK MEANS (G1), as pure decisions: an ask's kind decides which answers it offers, and each answer is
+ * the one request body the daemon's existing answer route takes (`POST /v1/ferrets/:ferretId/agenda`, or the machine's own
+ * `POST /v1/machine/agenda` for an ask about the machine itself). Nothing here sends: the outbox does, under one request id.
+ *
+ * | kind                     | answers                                                       |
+ * | ------------------------ | ------------------------------------------------------------- |
+ * | task                     | Done · Need more info                                         |
+ * | yesno                    | Yes · No                                                      |
+ * | permission               | Approve · Reject                                              |
+ * | choice                   | one button per option                                         |
+ * | review                   | Good · Not good (needs the reply: it IS the clarification)    |
+ * | notice                   | Got it                                                        |
+ * | reply · form · input     | the owner's words (a form's fields are not on the ask: its words answer it) |
+ *
+ * Every ask can also be skipped (dismissed) or snoozed, and a typed note travels with whichever answer is given.
+ */
+
+import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract/v2';
+import type { AskFull, AskRow } from '../../contract/index.ts';
+
+/** The response an answer carries (the daemon's `AgendaResponse` shapes this half uses). */
+type AnswerResponse =
+  | { readonly kind: 'permission'; readonly decision: 'approve' | 'reject' }
+  | { readonly kind: 'multiple-choice'; readonly choice: string }
+  | { readonly kind: 'answer-review'; readonly verdict: 'good' }
+  | { readonly kind: 'answer-review'; readonly verdict: 'clarify'; readonly clarification: string }
+  | { readonly kind: 'open-question'; readonly answer: string };
+
+/** The one body of an answer request. `askVersion` makes the daemon refuse an answer to an ask the ferret has since replaced. */
+export type AnswerBody =
+  | {
+      readonly action: 'resolve';
+      readonly id: string;
+      readonly note?: string;
+      readonly response?: AnswerResponse;
+      readonly askVersion?: number;
+    }
+  | { readonly action: 'dismiss'; readonly id: string; readonly note?: string; readonly askVersion?: number }
+  | { readonly action: 'needs-info'; readonly id: string; readonly note?: string }
+  | { readonly action: 'snooze'; readonly id: string; readonly until: string }
+  | { readonly action: 'unsnooze'; readonly id: string };
+
+/** One answer the screen offers: its words, and how it is sent. */
+export interface AskAnswer {
+  readonly key: string;
+  readonly label: string;
+  /** The most important answer of the ask: drawn as the primary button. */
+  readonly primary: boolean;
+  /** It cannot be sent without the owner's words (a Not good, a reply). */
+  readonly needsText: boolean;
+  /** The request body for this answer, with the owner's words (`text`, may be empty). */
+  readonly body: (text: string) => AnswerBody;
+}
+
+type AnswerSource = Pick<AskRow, 'id' | 'type' | 'from' | 'about'> & {
+  readonly options?: AskFull['options'];
+  readonly version?: number;
+};
+
+const note = (text: string): { readonly note?: string } => (text.trim() === '' ? {} : { note: text.trim() });
+
+/** The ask's version when the screen read it whole, so a replaced ask refuses the answer instead of taking it. */
+const versioned = (source: AnswerSource): { readonly askVersion?: number } =>
+  source.version === undefined ? {} : { askVersion: source.version };
+
+/** Whether the ask is about the machine itself (no ferret raised it): its answers go to the machine agenda route. */
+export const isMachineAsk = (source: Pick<AskRow, 'from' | 'about'>): boolean =>
+  source.from === undefined && source.about.kind === 'machine';
+
+/** The board an ask's answer is sent to: the ferret that raised it (or it is about), or the machine's own reserved id. */
+export const boardOf = (source: Pick<AskRow, 'from' | 'about'>): string =>
+  source.from ?? (source.about.kind === 'ferret' ? source.about.ref : MACHINE_AGENDA_ID);
+
+const resolveWith =
+  (source: AnswerSource, response: AnswerResponse | undefined) =>
+  (text: string): AnswerBody => ({
+    action: 'resolve',
+    id: source.id,
+    ...note(text),
+    ...(response === undefined || isMachineAsk(source) ? {} : { response }),
+    ...(isMachineAsk(source) ? {} : versioned(source)),
+  });
+
+const answer = (
+  key: string,
+  label: string,
+  primary: boolean,
+  needsText: boolean,
+  body: AskAnswer['body'],
+): AskAnswer => ({ key, label, primary, needsText, body });
+
+/** The answers an ask offers, most important first. A machine's own ask takes only Got it / Done. */
+export const askAnswers = (source: AnswerSource): readonly AskAnswer[] => {
+  const resolve = (key: string, label: string, primary: boolean, response?: AnswerResponse): AskAnswer =>
+    answer(key, label, primary, false, resolveWith(source, response));
+  if (isMachineAsk(source)) return [resolve('done', source.type === 'notice' ? 'Got it' : 'Done', true)];
+  switch (source.type) {
+    case 'notice':
+      return [resolve('got-it', 'Got it', true)];
+    case 'yesno':
+      return [
+        resolve('yes', 'Yes', true, { kind: 'multiple-choice', choice: 'Yes' }),
+        resolve('no', 'No', false, { kind: 'multiple-choice', choice: 'No' }),
+      ];
+    case 'permission':
+      return [
+        resolve('approve', 'Approve', true, { kind: 'permission', decision: 'approve' }),
+        resolve('reject', 'Reject', false, { kind: 'permission', decision: 'reject' }),
+      ];
+    case 'choice':
+      return (source.options ?? []).map((option, index) =>
+        resolve(`choice-${index}`, option.label, index === 0, { kind: 'multiple-choice', choice: option.label }),
+      );
+    case 'review':
+      return [
+        resolve('good', 'Good', true, { kind: 'answer-review', verdict: 'good' }),
+        answer('not-good', 'Not good', false, true, text => ({
+          action: 'resolve',
+          id: source.id,
+          response: { kind: 'answer-review', verdict: 'clarify', clarification: text.trim() },
+          ...versioned(source),
+        })),
+      ];
+    case 'reply':
+    case 'form':
+    case 'input':
+      return [
+        answer('reply', 'Send', true, true, text => ({
+          action: 'resolve',
+          id: source.id,
+          response: { kind: 'open-question', answer: text.trim() },
+          ...versioned(source),
+        })),
+      ];
+    default:
+      return [
+        resolve('done', 'Done', true),
+        answer('needs-info', 'Need more info', false, false, text => ({
+          action: 'needs-info',
+          id: source.id,
+          ...note(text),
+        })),
+      ];
+  }
+};
+
+/** Skip: close it unanswered. */
+export const skipBody = (source: AnswerSource, text = ''): AnswerBody => ({
+  action: 'dismiss',
+  id: source.id,
+  ...note(text),
+  ...(isMachineAsk(source) ? {} : versioned(source)),
+});
+
+/** Snooze until a time still ahead, or bring it back (`until: null`). */
+export const snoozeBody = (source: Pick<AnswerSource, 'id'>, until: string | null): AnswerBody =>
+  until === null ? { action: 'unsnooze', id: source.id } : { action: 'snooze', id: source.id, until };

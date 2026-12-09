@@ -1,26 +1,30 @@
 /**
- * WHAT AGENDA PROVES IN AN ASK'S WORDS (`^A3`, `:agent`, `@file`): each only from the evidence in hand, on top of the
- * surface the ask sits in, and never over a kind that surface already proves.
+ * WHAT AGENDA PROVES IN AN ASK'S WORDS (`:agent`, `@file`): each only from the evidence in hand, on top of the surface the
+ * ask sits in, and never over a kind that surface already proves.
  */
-import { describe, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import type { FerretsFileOpen } from '@ferretry/core-ferrets/contract';
-import should from 'should';
 import {
   type AgendaFerretReferences,
   type AgendaReferenceFacts,
   agendaReferenceSurface,
-  referenceFleetKey,
+  referenceNamesKey,
 } from '../../../app/lib/agenda-references.ts';
-import type { FerretView } from '../../../app/lib/ferret-view.ts';
+import type { FerretName } from '../../../app/lib/ferret-names.ts';
 import { daemonId } from '../../../app/shell.ts';
 
 const DAEMON = daemonId('d1');
-const view = (id: string, teammate: string, status: FerretView['state']['status'], cwd?: string): FerretView => ({
-  config: { id, teammate, ...(cwd === undefined ? {} : { cwd }) },
-  state: { status },
+const name = (handle: string, status: string, cwd?: string): FerretName => ({
+  callsign: handle,
+  handle,
+  status,
+  ...(cwd === undefined ? {} : { cwd }),
 });
-const FLEET = [view('f1', 'aniya', 'working', '/repo'), view('f2', 'torrey', 'stopped')];
+const NAMES = new Map<string, FerretName>([
+  ['f1', name('aniya', 'working', '/repo')],
+  ['f2', name('torrey', 'stopped')],
+]);
 
 const client = (listings: Readonly<Record<string, unknown>>) => {
   const calls: Array<Record<string, string> | undefined> = [];
@@ -39,7 +43,7 @@ const FILE_OPEN: FerretsFileOpen = { open: () => true };
 
 const facts = (over: Partial<AgendaReferenceFacts> = {}): AgendaReferenceFacts => ({
   daemonId: DAEMON,
-  fleet: FLEET,
+  names: NAMES,
   client: client({}),
   fileOpen: undefined,
   onNavigate: () => undefined,
@@ -48,91 +52,64 @@ const facts = (over: Partial<AgendaReferenceFacts> = {}): AgendaReferenceFacts =
 
 const ferretPage = (over: Partial<AgendaFerretReferences> = {}): AgendaFerretReferences => ({
   id: 'f1',
-  ledger: ['A1', 'A3'],
-  openAsk: () => undefined,
   showFiles: () => undefined,
   ...over,
 });
 
-describe('referenceFleetKey', () => {
-  test('should read liveness, callsigns and the one ferret’s folder, and nothing else', () => {
-    const base = referenceFleetKey(FLEET, 'f1');
-
-    should(referenceFleetKey(undefined, 'f1')).equal('');
-    should(referenceFleetKey(null, 'f1')).equal('');
-    // working <-> awaiting a question moves nothing the proofs read; a ferret finishing, a new callsign or the folder does
-    should(referenceFleetKey([view('f1', 'aniya', 'idle', '/repo'), FLEET[1] as FerretView], 'f1')).equal(base);
-    should(referenceFleetKey([view('f1', 'aniya', 'stopped', '/repo'), FLEET[1] as FerretView], 'f1')).not.equal(base);
-    should(referenceFleetKey([view('f1', 'kim', 'working', '/repo'), FLEET[1] as FerretView], 'f1')).not.equal(base);
-    should(referenceFleetKey([view('f1', 'aniya', 'working', '/moved'), FLEET[1] as FerretView], 'f1')).not.equal(base);
-    // another ferret's folder is not read, and a page with no ferret of its own reads none
-    should(referenceFleetKey([FLEET[0] as FerretView, view('f2', 'torrey', 'stopped', '/x')], 'f1')).equal(base);
-    should(referenceFleetKey(FLEET, undefined)).not.equal(base);
+describe('referenceNamesKey', () => {
+  test('reads liveness, callsigns and the one ferret’s folder, and nothing else', () => {
+    const base = referenceNamesKey(NAMES, 'f1');
+    const with1 = (entry: FerretName) => new Map([...NAMES, ['f1', entry]]);
+    // working <-> idle moves nothing the proofs read; a ferret finishing, a new callsign or the folder does
+    expect(referenceNamesKey(with1(name('aniya', 'idle', '/repo')), 'f1')).toBe(base);
+    expect(referenceNamesKey(with1(name('aniya', 'stopped', '/repo')), 'f1')).not.toBe(base);
+    expect(referenceNamesKey(with1(name('kim', 'working', '/repo')), 'f1')).not.toBe(base);
+    expect(referenceNamesKey(with1(name('aniya', 'working', '/moved')), 'f1')).not.toBe(base);
+    expect(referenceNamesKey(new Map([...NAMES, ['f2', name('torrey', 'stopped', '/x')]]), 'f1')).toBe(base);
+    expect(referenceNamesKey(NAMES, undefined)).not.toBe(base);
+    expect(referenceNamesKey(new Map([['f3', { callsign: 'F3' }]]), 'f3')).toContain('f3');
   });
 });
 
 describe('agendaReferenceSurface :agent', () => {
-  test('should prove a ferret of the fleet and stamp this daemon', () => {
+  test('proves a ferret of the list and stamps this daemon', () => {
     const surface = agendaReferenceSurface({}, facts());
-
-    should(surface.agentReferenceResolver?.({ name: 'aniya' })).deepEqual({
+    expect(surface.agentReferenceResolver?.({ name: 'aniya' })).toEqual({
       daemonId: DAEMON,
       sessionId: 'f1',
       name: 'aniya',
     });
-    should(surface.agentReferenceResolver?.({ sessionId: 'f2' })).deepEqual({
+    expect(surface.agentReferenceResolver?.({ sessionId: 'f2' })).toEqual({
       daemonId: DAEMON,
       sessionId: 'f2',
       name: 'torrey',
     });
-    should(surface.agentReferenceResolver?.({ name: 'nobody' })).be.null();
+    expect(surface.agentReferenceResolver?.({ name: 'nobody' })).toBeNull();
   });
 
-  test('should prove nothing before the fleet is read', () => {
-    should(agendaReferenceSurface({}, facts({ fleet: null })).agentReferenceResolver).be.undefined();
+  test('takes a ferret whose state is not known as idle', () => {
+    const surface = agendaReferenceSurface({}, facts({ names: new Map([['f3', { callsign: 'F3', handle: 'zed' }]]) }));
+    expect(surface.agentReferenceResolver?.({ name: 'zed' })?.sessionId).toBe('f3');
   });
 
-  test('should offer navigation, and leave the surface’s own proof and navigation alone', () => {
+  test('proves nothing before the names are read', () => {
+    expect(agendaReferenceSurface({}, facts({ names: new Map() })).agentReferenceResolver).toBeUndefined();
+  });
+
+  test('offers navigation, and leaves the surface’s own proof and navigation alone', () => {
     const own = () => ({ daemonId: DAEMON, sessionId: 'x', name: 'own' });
     const navigate = () => undefined;
     const surface = agendaReferenceSurface({ agentReferenceResolver: own, onNavigate: navigate }, facts());
-
-    should(surface.agentReferenceResolver).equal(own);
-    should(surface.onNavigate).equal(navigate);
-    should(typeof agendaReferenceSurface({}, facts()).onNavigate).equal('function');
-  });
-});
-
-describe('agendaReferenceSurface ^A3', () => {
-  test('should prove an item on the ferret’s own ledger, open or resolved, and open it', () => {
-    const opened: string[] = [];
-    const surface = agendaReferenceSurface({}, facts({ ferret: ferretPage({ openAsk: id => opened.push(id) }) }));
-
-    should(surface.agendaReferenceResolver?.('A3')).be.true();
-    should(surface.agendaReferenceResolver?.('A9')).be.false();
-    surface.onAgendaOpen?.('A3');
-    should(opened).deepEqual(['A3']);
-  });
-
-  test('should prove none on a page with no ferret of its own (the machine-wide Inbox)', () => {
-    const surface = agendaReferenceSurface({}, facts());
-
-    should(surface.agendaReferenceResolver).be.undefined();
-    should(surface.onAgendaOpen).be.undefined();
-  });
-
-  test('should leave a surface that already proves attention items as it is', () => {
-    const own = () => true;
-    const surface = agendaReferenceSurface({ agendaReferenceResolver: own }, facts({ ferret: ferretPage() }));
-
-    should(surface.agendaReferenceResolver).equal(own);
+    expect(surface.agentReferenceResolver).toBe(own);
+    expect(surface.onNavigate).toBe(navigate);
+    expect(typeof agendaReferenceSurface({}, facts()).onNavigate).toBe('function');
   });
 });
 
 describe('agendaReferenceSurface @file', () => {
   const listed = { src: { entries: [{ name: 'a.ts', type: 'file' }] } };
 
-  test('should prove a listed file of this ferret and open it in Files, then show Files', async () => {
+  test('proves a listed file of this ferret and opens it in Files, then shows Files', async () => {
     const asked: Array<[string, string]> = [];
     let shown = 0;
     const surface = agendaReferenceSurface(
@@ -143,43 +120,36 @@ describe('agendaReferenceSurface @file', () => {
         ferret: ferretPage({ showFiles: () => (shown += 1) }),
       }),
     );
-
     const proved = await surface.resolveFilePaths?.(['/repo/src/a.ts'], new AbortController().signal);
     surface.onCodeReferenceOpen?.({ path: 'src/a.ts' });
-
-    should([...(proved ?? [])]).deepEqual([['/repo/src/a.ts', 'src/a.ts']]);
-    should(asked).deepEqual([['f1', 'src/a.ts']]);
-    should(shown).equal(1);
+    expect([...(proved ?? [])]).toEqual([['/repo/src/a.ts', 'src/a.ts']]);
+    expect(asked).toEqual([['f1', 'src/a.ts']]);
+    expect(shown).toBe(1);
   });
 
-  test('should not show Files when the opener refused the path', () => {
+  test('does not show Files when the opener refused the path', () => {
     let shown = 0;
     const surface = agendaReferenceSurface(
       {},
       facts({ fileOpen: { open: () => false }, ferret: ferretPage({ showFiles: () => (shown += 1) }) }),
     );
-
     surface.onCodeReferenceOpen?.({ path: '../x' });
-
-    should(shown).equal(0);
+    expect(shown).toBe(0);
   });
 
-  test('should prove nothing without the ferrets.file-open hook, and ask the daemon nothing', () => {
+  test('proves nothing without the ferrets.file-open hook, and asks the daemon nothing', () => {
     const asked = client(listed);
     const surface = agendaReferenceSurface({}, facts({ client: asked, ferret: ferretPage() }));
-
-    should(surface.resolveFilePaths).be.undefined();
-    should(surface.onCodeReferenceOpen).be.undefined();
-    should((asked as unknown as { calls: unknown[] }).calls.length).equal(0);
+    expect(surface.resolveFilePaths).toBeUndefined();
+    expect(surface.onCodeReferenceOpen).toBeUndefined();
+    expect((asked as unknown as { calls: unknown[] }).calls).toHaveLength(0);
   });
 
-  test('should prove nothing on a page with no ferret of its own', () => {
-    const surface = agendaReferenceSurface({}, facts({ fileOpen: FILE_OPEN }));
-
-    should(surface.resolveFilePaths).be.undefined();
+  test('proves nothing on an ask with no ferret of its own', () => {
+    expect(agendaReferenceSurface({}, facts({ fileOpen: FILE_OPEN })).resolveFilePaths).toBeUndefined();
   });
 
-  test('should prove nothing when the listing is refused for want of the filesystem grant', async () => {
+  test('proves nothing when the listing is refused for want of the filesystem grant', async () => {
     const surface = agendaReferenceSurface(
       {},
       facts({
@@ -188,33 +158,27 @@ describe('agendaReferenceSurface @file', () => {
         ferret: ferretPage(),
       }),
     );
-
     const proved = await surface.resolveFilePaths?.(['src/a.ts'], new AbortController().signal);
-
-    should(proved?.size).equal(0);
+    expect(proved?.size).toBe(0);
   });
 
-  test('should make an absolute path relative only to the ferret’s own folder', async () => {
+  test('makes an absolute path relative only to the ferret’s own folder', async () => {
     const asked = client({ '': { entries: [{ name: 'a.ts', type: 'file' }] } });
     const surface = agendaReferenceSurface(
       {},
       facts({ client: asked, fileOpen: FILE_OPEN, ferret: ferretPage({ id: 'f2' }) }),
     );
-
-    // f2 has no folder in the fleet, so an absolute path names nothing for it.
     const proved = await surface.resolveFilePaths?.(['/repo/a.ts'], new AbortController().signal);
-
-    should(proved?.size).equal(0);
-    should((asked as unknown as { calls: unknown[] }).calls.length).equal(0);
+    expect(proved?.size).toBe(0);
+    expect((asked as unknown as { calls: unknown[] }).calls).toHaveLength(0);
   });
 
-  test('should leave a surface that already proves files as it is', () => {
+  test('leaves a surface that already proves files as it is', () => {
     const own = async () => new Map<string, string>();
     const surface = agendaReferenceSurface(
       { resolveFilePaths: own },
       facts({ fileOpen: FILE_OPEN, ferret: ferretPage() }),
     );
-
-    should(surface.resolveFilePaths).equal(own);
+    expect(surface.resolveFilePaths).toBe(own);
   });
 });

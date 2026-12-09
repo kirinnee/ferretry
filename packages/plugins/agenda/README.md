@@ -1,30 +1,36 @@
 # Agenda
 
-What waits on you: the ferrets' asks, the Inbox that lists them and the tasks you answer them with.
+What waits on you: the ferrets' asks, listed in three groups, and the answer buttons that settle them.
 
-## On a slow link (high performance mode)
+## The screen reads asks through Find
 
-Two pieces in the app half keep the Inbox usable on a slow, lossy phone link.
+The app half reads asks through **one seam**, `app/lib/ask-find.ts`. Nothing else in the half knows a route, a query string
+or a page shape. The daemon serves three pass-through reads of Asks v2 (`daemon/lib/ask-reads.ts`):
 
-- **Text first** (`app/lib/saver-mode.ts`). When the device's link mode (read from
-  `@ferretry/plugin-connections/contract`, never published here) is `saver`, the Inbox and the nav count read only the
-  machine's roll-up (`GET /v1/agenda/open`, paged) and draw each task from the roll-up's item: title, body, options,
-  `askVersion`, `waitingSince`. A ferret's whole board (`GET /v1/ferrets/:id/agenda`: resolved records, history, versions,
-  over a megabyte for a lead) is read when you open that task, once. The machine's own ledger is still read. No new route.
-  What waits for the tap: the history and versions of an item, the conversation, and the title of an item merged into
-  another (the bare id shows until then). In the normal mode the boards are read as ever (see the held roll-up below).
-- **The held roll-up** (`app/features/held-inbox/`, `app/lib/agenda-rollup.ts`). The Inbox reads the roll-up as list rows
-  (`GET /v1/agenda/open?view=summary`: the item without the long prose a list row never draws; a lead's ten long asks go from over
-  a megabyte to a few kilobytes) through a held read, and the route is `keep: true`: each page is held in the device's sealed
-  store (docs/security.md "The Inbox's held roll-up"), asked for again with its etag, and answered `304` when nothing moved. A new
-  page draws the held rows at once, read only and "As of 3:42 PM" when old, until the machine's own read lands and replaces them;
-  held rows are never counted and never make "Nothing needs you" true. In the normal mode the tasks are drawn from the
-  roll-up's rows until a ferret's board lands, as the high performance mode always did. With no view the roll-up answers every item
-  whole, which `fy agenda open` and the connector read.
-  - **What is drawn** (`held-rows.ts`) is a whitelist, rebuilt field by field: the title (`subject`), the body (`why`, at most
-    2,000 characters), the labels of a multiple-choice ask's options, whether it is an open item or a notice, and when it began
-    waiting; at most 100 per machine; no `input` ask, parked item or item on the ferret's turn.
-  - **Wipe** is the shell's: an unpair, a `4403`, or a narrowed standing wipes the machine's held reads. The answer outbox
-    (`fy-agenda-outbox`) is wiped on the person's own unpair only, **never** on a refusal, which a relay can forge.
-  - **The honest limit** is the held reads': sealed under a key the browser keeps beside the data, so a speed bump, not a vault,
-    and a ferret can quote anything it saw in an ask's words. See [docs/security.md](../../../docs/security.md).
+| Route                             | v2 call | Used by                         |
+| --------------------------------- | ------- | ------------------------------- |
+| `GET /v1/agenda/asks`             | `find`  | the Agenda, the badge, the line |
+| `GET /v1/agenda/asks/:ask`        | `show`  | one ask's page                  |
+| `GET /v1/agenda/asks/:ask/:child` | `child` | (paused: the item view)         |
+
+- **Three groups** (`app/lib/group-asks.ts`): _Needs you_ (waiting on the owner), _Waiting on a ferret_ (resting on its
+  ferret, or snoozed) and _For your information_ (notices). The first screen is **one request** (`AGENDA_QUERY`: open asks,
+  urgent first, one page of 25); later pages are read on demand or by a bounded idle walk.
+- **Held first** (`app/lib/ask-store.ts`). The list route is `keep: true`: each page is held in the device's sealed store,
+  asked for again with its etag and answered `304` when nothing moved. A new page paints the held page at once (`peekHeld`),
+  read only, never counted and never making "Nothing needs you" true, until the machine's own read replaces it.
+- **Ferret names** are read after the first paint (`app/lib/ferret-names.ts`), never needed for it.
+- **A2's seam**: summary rows and `since=` deltas plug in at `readAskPage` and nowhere else.
+
+## Answering
+
+`app/lib/ask-answer.ts` turns an ask into its answer buttons; the bodies are the daemon's existing answer routes
+(`POST /v1/ferrets/:ferretId/agenda`, `POST /v1/machine/agenda`). The **answer outbox** (`app/features/outbox/`) mints one
+request id per answer, resends with the same id, and the daemon replays; it is wiped on the person's own unpair only,
+**never** on a refusal, which a relay can forge. A plugin's own ask is drawn by its **raiser** (`app/features/agenda/ask-renderers.tsx`),
+never by a key prefix, and is handed its `raiseKey`.
+
+## Paused
+
+The ask **item view** (recommendation, the ferret's notes, messages, the conversation panel) is paused: it becomes the topic
+document view. The ask page is title, words and answer buttons only.
