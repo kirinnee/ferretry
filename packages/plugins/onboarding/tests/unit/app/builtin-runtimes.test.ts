@@ -8,7 +8,6 @@ import { STRONG_MODELS } from '@ferretry/plugin-ferretry-harness/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { HarnessView } from '../../../contract/index.ts';
 import {
-  BUILTIN_RUNTIME_NAMES,
   ensureBuiltinRuntimes,
   isStrongChoice,
   planBuiltinRuntimes,
@@ -31,9 +30,7 @@ const TOOLS = [CODEX, FREE, STRICT];
 describe('which runtimes a key login for the built-in agent makes', () => {
   it('a weak model makes the strict runtime only', () => {
     const plan = planBuiltinRuntimes({ tools: TOOLS, loginId: 'key-1', model: 'claude-haiku-4-5', existing: [] });
-    expect(plan.map(change => [change.harness, change.name])).toEqual([
-      ['ferretry-strict', BUILTIN_RUNTIME_NAMES.strict],
-    ]);
+    expect(plan.map(change => [change.harness, change.name])).toEqual([['ferretry-strict', 'ferretry-strict']]);
   });
 
   it('no chosen model is the safe default: strict only', () => {
@@ -45,13 +42,9 @@ describe('which runtimes a key login for the built-in agent makes', () => {
   it('a strong model makes both, free named first', () => {
     const plan = planBuiltinRuntimes({ tools: TOOLS, loginId: 'key-1', model: 'claude-opus-4-5', existing: [] });
     expect(plan.map(change => [change.harness, change.name])).toEqual([
-      ['ferretry-free', 'Ferretry free'],
-      ['ferretry-strict', 'Ferretry strict'],
+      ['ferretry-free', 'ferretry-free'],
+      ['ferretry-strict', 'ferretry-strict'],
     ]);
-  });
-
-  it('plain names a person understands', () => {
-    expect(BUILTIN_RUNTIME_NAMES).toEqual({ free: 'Ferretry free', strict: 'Ferretry strict' });
   });
 
   it('never makes a runtime the login already has, so running setup again adds nothing', () => {
@@ -79,8 +72,9 @@ describe('which runtimes a key login for the built-in agent makes', () => {
 /** A machine stand-in that answers the reads and records every write. */
 function machine(options: {
   profiles?: string[];
-  runtimes?: { harness: string; credential: string }[];
+  runtimes?: { name?: string; harness: string; credential: string }[];
   refuse?: string;
+  executed?: boolean;
 }) {
   const calls: { route: string; body?: unknown; params?: unknown }[] = [];
   let proposal = 0;
@@ -94,7 +88,11 @@ function machine(options: {
       if (route === 'GET /v1/onboarding') return { steps: [], harnesses: TOOLS };
       if (route === 'GET /v1/runtimes')
         return {
-          runtimes: (options.runtimes ?? []).map(r => ({ harness: r.harness, credential: { id: r.credential } })),
+          runtimes: (options.runtimes ?? []).map(r => ({
+            name: r.name ?? r.harness,
+            harness: r.harness,
+            credential: { id: r.credential },
+          })),
         };
       if (route === 'GET /v1/runtimes/profiles') return { profiles: (options.profiles ?? []).map(name => ({ name })) };
       if (route === 'POST /v1/runtimes/proposals') {
@@ -103,7 +101,9 @@ function machine(options: {
         return { id: `p${proposal}` };
       }
       if (route === 'POST /v1/runtimes/proposals/:proposalId/apply')
-        return { outcome: 'applied', apply: { outcome: 'committed' } };
+        return options.executed === true
+          ? { outcome: 'executed' }
+          : { outcome: 'applied', apply: { outcome: 'committed' } };
       throw new Error(`unexpected ${route}`);
     },
   } as unknown as Pick<PluginClient, 'call'>;
@@ -120,17 +120,16 @@ describe('making them through the one runtimes create path', () => {
   it('a weak key makes one runtime: a staged runtime.put, then its apply, on that login and a new plain profile', async () => {
     const { client, calls } = machine({});
     const answer = await ensureBuiltinRuntimes(client, { loginId: 'key-1', model: 'gpt-4o' });
-    expect(answer).toEqual({ kind: 'made', names: ['Ferretry strict'] });
+    expect(answer).toEqual({ kind: 'made', names: ['ferretry-strict'] });
     expect(changes(calls)).toEqual([
       {
         kind: 'runtime.put',
-        name: 'Ferretry strict',
+        name: 'ferretry-strict',
         credential: 'key-1',
         profile: 'plain',
         createPlainProfile: true,
         harness: 'ferretry-strict',
         create: true,
-        namedByOwner: true,
       },
     ]);
     expect(writes(calls).map(call => call.route)).toEqual([
@@ -142,13 +141,42 @@ describe('making them through the one runtimes create path', () => {
   it('a strong key makes free first, then strict; the second reuses the profile the first made', async () => {
     const { client, calls } = machine({});
     const answer = await ensureBuiltinRuntimes(client, { loginId: 'key-1', model: 'glm-5' });
-    expect(answer).toEqual({ kind: 'made', names: ['Ferretry free', 'Ferretry strict'] });
+    expect(answer).toEqual({ kind: 'made', names: ['ferretry-free', 'ferretry-strict'] });
     const staged = changes(calls);
     expect(staged.map(change => [change.name, change.createPlainProfile])).toEqual([
-      ['Ferretry free', true],
-      ['Ferretry strict', undefined],
+      ['ferretry-free', true],
+      ['ferretry-strict', undefined],
     ]);
     expect(staged.every(change => change.profile === 'plain')).toBe(true);
+  });
+
+  it("a runtime the harness's own executor wrote (executed) counts as made", async () => {
+    const { client } = machine({ executed: true });
+    expect(await ensureBuiltinRuntimes(client, { loginId: 'key-1', model: undefined })).toEqual({
+      kind: 'made',
+      names: ['ferretry-strict'],
+    });
+  });
+
+  it('a change that did not commit is said, not claimed', async () => {
+    const { client } = machine({});
+    const failing = {
+      call: async (route: string, init?: unknown) =>
+        route === 'POST /v1/runtimes/proposals/:proposalId/apply'
+          ? { outcome: 'applied', apply: { outcome: 'rolled-back' } }
+          : await client.call(route, init as never),
+    } as unknown as Pick<PluginClient, 'call'>;
+    expect(await ensureBuiltinRuntimes(failing, { loginId: 'key-1', model: undefined })).toEqual({
+      kind: 'refused',
+      sentence: 'ferretry-strict could not be made. Add it in Settings › Machines.',
+    });
+  });
+
+  it('a second key login gets its own names: the first login already holds the plain ones', async () => {
+    const existing = [{ name: 'ferretry-strict', harness: 'ferretry-strict', credential: 'key-1' }];
+    expect(
+      planBuiltinRuntimes({ tools: TOOLS, loginId: 'key-2', model: 'gpt-5.1', existing }).map(change => change.name),
+    ).toEqual(['ferretry-free', 'ferretry-strict-key-2']);
   });
 
   it('a profile that is already there is reused, not made again', async () => {

@@ -508,7 +508,7 @@ describe('the built-in Ferretry row', () => {
       const asked: string[] = [];
       const { held } = await addKey(async loginId => {
         asked.push(loginId);
-        return { kind: 'made', names: ['Ferretry strict'] };
+        return { kind: 'made', names: ['ferretry-strict'] };
       });
       expect(asked).toEqual([]);
       await held.save?.();

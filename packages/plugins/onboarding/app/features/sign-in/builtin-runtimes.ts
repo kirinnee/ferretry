@@ -21,9 +21,6 @@ import { AccountChangeRequestSchema, ProposalApplyRequestSchema } from '@ferretr
 import { z } from 'zod';
 import { HarnessViewSchema, type HarnessView } from '../../../contract/index.ts';
 
-/** The names a person reads for the two runtimes (O9-5): plain words, never the stored harness key. */
-export const BUILTIN_RUNTIME_NAMES = { free: 'Ferretry free', strict: 'Ferretry strict' } as const;
-
 /** The plain profile the built-in runtimes start with: nothing layered, so nothing of anybody's setup is copied in. */
 const PROFILE = 'plain';
 
@@ -50,8 +47,8 @@ export interface BuiltinPlanInput {
   readonly tools: readonly HarnessView[];
   readonly loginId: string;
   readonly model: string | undefined;
-  /** The runtimes the machine already has, by harness and login. */
-  readonly existing: readonly { readonly harness: string; readonly credential: string }[];
+  /** The runtimes the machine already has: their names (a name is one runtime's id), harness and login. */
+  readonly existing: readonly { readonly name?: string; readonly harness: string; readonly credential: string }[];
 }
 
 /** The runtimes to make for one key login, free first. Pure. */
@@ -67,7 +64,11 @@ export function planBuiltinRuntimes(input: BuiltinPlanInput): readonly BuiltinRu
     .filter(tool => !input.existing.some(item => item.harness === tool.key && item.credential === input.loginId))
     .map(tool => {
       const mode = tool.builtin?.mode ?? 'strict';
-      return { harness: tool.key, mode, name: BUILTIN_RUNTIME_NAMES[mode] };
+      // The stored name is a lowercase slug (the daemon refuses a typed phrase) and every screen reads the runtime in words from the harness's
+      // own name (O9-5), "Ferretry Free" / "Ferretry Strict". It is the harness key, and the key then the login when a second key login needs one.
+      const taken = new Set(input.existing.flatMap(item => (item.name === undefined ? [] : [item.name])));
+      const name = taken.has(tool.key) ? `${tool.key}-${input.loginId}` : tool.key;
+      return { harness: tool.key, mode, name };
     });
 }
 
@@ -89,7 +90,7 @@ const ROUTES = {
 
 const ToolsSchema = z.object({ harnesses: z.array(HarnessViewSchema).optional() });
 const RuntimesSchema = z.object({
-  runtimes: z.array(z.object({ harness: z.string(), credential: z.object({ id: z.string() }) })),
+  runtimes: z.array(z.object({ name: z.string(), harness: z.string(), credential: z.object({ id: z.string() }) })),
 });
 const ProfilesSchema = z.object({ profiles: z.array(z.object({ name: z.string() })) });
 /** Only what this reads of a staged change and of its apply: the id to apply, and whether the write committed. */
@@ -119,7 +120,11 @@ export async function ensureBuiltinRuntimes(
       tools,
       loginId: login.loginId,
       model: login.model,
-      existing: runtimes.map(runtime => ({ harness: runtime.harness, credential: runtime.credential.id })),
+      existing: runtimes.map(runtime => ({
+        name: runtime.name,
+        harness: runtime.harness,
+        credential: runtime.credential.id,
+      })),
     });
     // The first change makes the plain profile when the machine has none; the rest reuse it.
     let profileExists = profiles.some(profile => profile.name === PROFILE);
@@ -133,7 +138,6 @@ export async function ensureBuiltinRuntimes(
         ...(profileExists ? {} : { createPlainProfile: true as const }),
         harness: item.harness,
         create: true,
-        namedByOwner: true as const,
       };
       const staged = StagedSchema.parse(
         await client.call(ROUTES.stage, { body: AccountChangeRequestSchema.parse({ change }) }),
@@ -144,8 +148,10 @@ export async function ensureBuiltinRuntimes(
           body: ProposalApplyRequestSchema.parse({}),
         }),
       );
-      if (outcome.outcome !== 'applied' || outcome.apply?.outcome !== 'committed')
-        return { kind: 'refused', sentence: `${item.name} could not be made. Add it in Settings › Machines.` };
+      // A runtime of a harness other than Claude Code and Codex is written by its own executor (`executed`); the fleet's own is `applied`.
+      const done =
+        outcome.outcome === 'executed' || (outcome.outcome === 'applied' && outcome.apply?.outcome === 'committed');
+      if (!done) return { kind: 'refused', sentence: `${item.name} could not be made. Add it in Settings › Machines.` };
       profileExists = true;
       names.push(item.name);
     }
