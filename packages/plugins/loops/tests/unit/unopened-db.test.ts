@@ -34,12 +34,22 @@ describe('the database could not be opened', () => {
     expect(damaged.ok ? '' : damaged.error.kind).toBe('damaged');
   });
 
-  test('the daemon as the host builds it opens the kernel worker; with none running, a read answers 503 rather than empty', async () => {
+  test('the daemon as the host builds it opens the kernel worker; a read answers 200 with an empty page', async () => {
     const gate = new StandInAdmission(() => ownerStanding());
     const host = await testHost({ plugins: [loopsDaemonAsBuilt], gate, fakes: { ferrets: new FakeFerrets() } });
     const answer = await host.request('GET', '/v1/loops', {});
-    expect(answer.status).toBe(503);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.body as string)).toEqual({ rows: [], nextCursor: null, halted: null });
     await host.stop();
     expect(typeof loopsDaemon).toBe('function');
+  });
+
+  test('when the worker cannot start, a read answers 503 rather than an empty list', async () => {
+    const gate = new StandInAdmission(() => ownerStanding());
+    const cannotStart = loopsDaemon(() => Promise.reject(new Error('no worker')));
+    const host = await testHost({ plugins: [cannotStart], gate, fakes: { ferrets: new FakeFerrets() } });
+    const answer = await host.request('GET', '/v1/loops', {});
+    expect(answer.status).toBe(503);
+    await host.stop();
   });
 });
