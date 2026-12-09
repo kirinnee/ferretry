@@ -42,6 +42,7 @@ import { check as portsPending } from '../validate/ports-pending.ts';
 import { check as readScoped } from '../validate/read-scoped.ts';
 import { check as registriesFresh } from '../validate/registries-fresh.ts';
 import { check as screenPaths } from '../validate/screen-paths.ts';
+import { check as shellPluginRatchet } from '../validate/shell-plugin-ratchet.ts';
 import { check as shellProvides } from '../validate/shell-provides.ts';
 import { check as unwiredSeams } from '../validate/unwired-seams.ts';
 import { check as vocabulary } from '../validate/vocabulary.ts';
@@ -52,6 +53,7 @@ import { generatePackage, writeFiles } from './registries.ts';
 /** Every §7.9 check, in the order the table lists them. */
 export const CHECKS: readonly Check[] = [
   contextImports,
+  shellPluginRatchet,
   contractConsumes,
   contractGraph,
   pluginGraph,

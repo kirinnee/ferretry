@@ -144,7 +144,7 @@ export class CodexRelocation {
         resolved[0] !== place.value ||
         (await rollouts.has(spec.ferret, moved.id)) !== true
       ) {
-        await root.unlink(place.value).catch(() => undefined);
+        await root.remove(place.value).catch(() => undefined);
         return refuse(
           'the conversation was written, but Codex would not find it from this ferret’s home, so it was taken back',
         );
