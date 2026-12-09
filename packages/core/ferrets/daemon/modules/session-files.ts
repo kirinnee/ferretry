@@ -50,6 +50,7 @@ import type { SessionSpawnRequest } from '../lib/session/provenance/types.ts';
 import { SessionConfigSchema, SessionStateSchema } from '../lib/protocol/session.ts';
 import { currentLaunchFast } from '../lib/session/launch/index.ts';
 import { markedHealth } from '../lib/ferrets/health-mark.ts';
+import { endedDocument, restoredDocument } from '../lib/ferrets/login-ended.ts';
 import { MEDIA_FOLDER, QUESTION_ASKED_FILE } from '../lib/ferrets/session-stores/pane-files.ts';
 import { repointedSessionConfig, sessionRuntimeFacts } from '../lib/ferrets/runtime-repoint.ts';
 
@@ -243,6 +244,16 @@ export class SessionFiles {
         let changed = false;
         await this.deps.storage.updateState(parseSessionId(ferret), current => {
           const next = markedHealth(current, stalled);
+          changed = next !== undefined;
+          return next ?? current;
+        });
+        return changed;
+      },
+      // Logins' mark: the `login_ended` status alone, decided on what the locked read-modify-write reads.
+      markLogin: async (ferret, mark) => {
+        let changed = false;
+        await this.deps.storage.updateState(parseSessionId(ferret), current => {
+          const next = mark === 'ended' ? endedDocument(current) : restoredDocument(current);
           changed = next !== undefined;
           return next ?? current;
         });
