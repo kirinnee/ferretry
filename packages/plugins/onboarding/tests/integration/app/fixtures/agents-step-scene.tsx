@@ -5,8 +5,10 @@
  * install route.
  *
  *   ?theme=<family>-<mode>   or   ?style=<id>&palette=<id>&mode=<light|dark>   (the three theme axes)
- *   &facts=checking|all|mixed   no install fact has arrived yet (every row "Checking…") | every tool installed | a mix: installed,
- *                               installable (one pinned), and one Ferretry cannot install (default mixed)
+ *   &facts=checking|all|mixed|none   no install fact has arrived yet (every row "Checking…") | every tool installed | a mix: installed,
+ *                               installable (one pinned), and one Ferretry cannot install (default mixed) | no other tool is on this
+ *                               computer, so the built-in Ferretry row is the ticked one
+ *                               (every state also lists the built-in "Ferretry (built in)" row)
  *   &motion=reduced             the app's own Motion = Reduced
  */
 import { LivingBackground } from '@ferretry/app/ui';
@@ -36,7 +38,14 @@ const facts = params.get('facts') ?? 'mixed';
 const found = (version: string) => ({ found: true as const, version });
 const missing = (reason: string) => ({ found: false as const, reason });
 const ANTIGRAVITY = 'Install it yourself: antigravity.google/download · needs a Google sign-in';
-const HARNESSES =
+/** Ferretry's own agent: always found (nothing to install), one row for both keys. */
+const BUILTIN = ['ferretry-free', 'ferretry-strict'].map(key => ({
+  key,
+  label: key === 'ferretry-free' ? 'Ferretry (free)' : 'Ferretry (strict)',
+  accepts: ['api-key', 'proxy', 'endpoint'],
+  install: found('5.0.0'),
+}));
+const TOOLS =
   facts === 'checking'
     ? [
         { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic', 'api-key'] },
@@ -45,31 +54,43 @@ const HARNESSES =
         { key: 'copilot', label: 'GitHub Copilot', accepts: ['api-key'] },
         { key: 'antigravity', label: 'Antigravity', accepts: [] },
       ]
-    : facts === 'all'
+    : facts === 'none'
       ? [
-          { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic', 'api-key'], install: found('2.1.0') },
-          { key: 'codex', label: 'Codex', accepts: ['openai', 'api-key'], install: found('0.71.0') },
-          { key: 'opencode', label: 'OpenCode', accepts: ['api-key', 'proxy', 'endpoint'], install: found('2.0.4') },
-          { key: 'copilot', label: 'GitHub Copilot', accepts: ['api-key'], install: found('1.0.9') },
-          { key: 'antigravity', label: 'Antigravity', accepts: [], install: found('1.5.24') },
-        ]
-      : [
-          { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic', 'api-key'], install: found('2.1.0') },
-          { key: 'codex', label: 'Codex', accepts: ['openai', 'api-key'], install: found('0.71.0') },
           {
-            key: 'opencode',
-            label: 'OpenCode',
-            accepts: ['api-key', 'proxy', 'endpoint'],
-            install: missing('OpenCode is not installed'),
+            key: 'claude-code',
+            label: 'Claude Code',
+            accepts: ['anthropic', 'api-key'],
+            install: missing('Claude Code is not installed'),
           },
-          {
-            key: 'copilot',
-            label: 'GitHub Copilot',
-            accepts: ['api-key'],
-            install: missing('GitHub Copilot is not installed'),
-          },
+          { key: 'codex', label: 'Codex', accepts: ['openai', 'api-key'], install: missing('Codex is not installed') },
           { key: 'antigravity', label: 'Antigravity', accepts: [], install: missing(ANTIGRAVITY) },
-        ];
+        ]
+      : facts === 'all'
+        ? [
+            { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic', 'api-key'], install: found('2.1.0') },
+            { key: 'codex', label: 'Codex', accepts: ['openai', 'api-key'], install: found('0.71.0') },
+            { key: 'opencode', label: 'OpenCode', accepts: ['api-key', 'proxy', 'endpoint'], install: found('2.0.4') },
+            { key: 'copilot', label: 'GitHub Copilot', accepts: ['api-key'], install: found('1.0.9') },
+            { key: 'antigravity', label: 'Antigravity', accepts: [], install: found('1.5.24') },
+          ]
+        : [
+            { key: 'claude-code', label: 'Claude Code', accepts: ['anthropic', 'api-key'], install: found('2.1.0') },
+            { key: 'codex', label: 'Codex', accepts: ['openai', 'api-key'], install: found('0.71.0') },
+            {
+              key: 'opencode',
+              label: 'OpenCode',
+              accepts: ['api-key', 'proxy', 'endpoint'],
+              install: missing('OpenCode is not installed'),
+            },
+            {
+              key: 'copilot',
+              label: 'GitHub Copilot',
+              accepts: ['api-key'],
+              install: missing('GitHub Copilot is not installed'),
+            },
+            { key: 'antigravity', label: 'Antigravity', accepts: [], install: missing(ANTIGRAVITY) },
+          ];
+const HARNESSES = [...TOOLS, ...BUILTIN];
 
 const SCAN = (() => {
   const scan = hostScan(true);

@@ -12,11 +12,14 @@ import type { StepHost } from '@ferretry/kernel/contract';
 import { ChoiceList, type ChoiceListGroup, type ChoiceListOption } from '@ferretry/app';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  BUILTIN_ROW,
+  BUILTIN_TITLE,
   type Harness,
   type HostTool,
   type Pick,
   type Provider,
   installTargets,
+  isBuiltin,
   isChecking,
   isEmptyPick,
   isInstalled,
@@ -27,8 +30,10 @@ import {
   resolvedPick,
   rowFacts,
   statusLine,
+  tickedRows,
   withHarness,
   withProvider,
+  withTickedRows,
 } from './agents-model.ts';
 
 /** How long after the first answer the page asks the registry once more for the tools it was still checking. */
@@ -107,9 +112,17 @@ function toolGroups(
     };
   };
   const listed = listedHarnesses(installed);
+  const tools = listed.filter(harness => !isBuiltin(harness));
+  // ONE row covers both built-in keys; its words are the first key's (both say the same thing).
+  const builtin = listed.find(isBuiltin);
   return [
-    { id: 'here', label: 'On this computer', options: listed.filter(isInstalled).map(option) },
-    { id: 'more', label: 'More tools', options: listed.filter(harness => !isInstalled(harness)).map(option) },
+    { id: 'here', label: 'On this computer', options: tools.filter(isInstalled).map(option) },
+    { id: 'more', label: 'More tools', options: tools.filter(harness => !isInstalled(harness)).map(option) },
+    {
+      id: 'builtin',
+      label: 'Built in',
+      options: builtin === undefined ? [] : [{ ...option(builtin), id: BUILTIN_ROW, title: BUILTIN_TITLE }],
+    },
   ].filter(group => group.options.length > 0);
 }
 
@@ -140,8 +153,8 @@ function AgentsChoices({
         mode="many"
         label="Which AI tools should your ferrets use?"
         groups={groups}
-        value={pick.ticked}
-        onChange={ids => onPick({ ...pick, ticked: ids, decided: true })}
+        value={tickedRows(pick, installed)}
+        onChange={ids => onPick(withTickedRows(pick, ids, installed))}
         disabled={busy}
         {...(othersOpen
           ? {}
@@ -296,7 +309,7 @@ export function AgentsPage({
   }, [pick, providers, harnessRead]);
   const empty = harnessRead.kind === 'ready' && isEmptyPick(pick, providers, installed);
   const nothingListed = harnessRead.kind === 'ready' && installed.length === 0;
-  const anyInstalled = installed.some(isInstalled);
+  const anyInstalled = installed.some(harness => !isBuiltin(harness) && isInstalled(harness));
   const emptyWords = nothingListed
     ? 'No AI tool is installed on this machine, so there is nothing to set up here yet. Choose Later.'
     : checking && !rechecked.current

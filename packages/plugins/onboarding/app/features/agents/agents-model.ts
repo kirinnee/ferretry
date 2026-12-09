@@ -11,6 +11,9 @@
  *   - THE TICK RULE: a tool is ticked iff it is installed (`install.found === true`), until the person chooses. A tool whose
  *     `install` is still absent is "Checking…" and ticked by nothing; the page asks once more shortly after, so the tick arrives with
  *     the fact. Signed in or not only changes the row's words.
+ *   - FERRETRY (BUILT IN) is ONE row that covers both of its harness keys (`ferretry-free`, `ferretry-strict`): there is nothing to
+ *     install, so ticking it installs nothing. It is ticked by default iff no other tool is installed (and none is still being
+ *     checked, so the tick never flips a moment later); installed tools keep the tick rule above.
  *   - A tool that is not installed is pickable only when Ferretry can install it (the machine scan's plan is runnable);
  *     otherwise the row says how to get it and is left alone. No package manager is ever named: a plan is "we install it", and
  *     "(pinned)" when it is Ferretry's own pinned, verified download (the plan's `pinned` fact).
@@ -37,6 +40,22 @@ export const listedHarnesses = (installed: readonly Harness[]): readonly Harness
   ...installed.filter(harness => harness.key === LEADING_HARNESS),
   ...installed.filter(harness => harness.key !== LEADING_HARNESS),
 ];
+
+/**
+ * The two harness keys of Ferretry's own agent. The ferretry-harness contract owns them (`HARNESS_KEYS`); they are spelled here
+ * because importing that contract would add a workspace dependency and a `consumes` line to this plugin. The install fact on the
+ * wire carries no `source` yet, so the key is what says "built in". A declared GAP until the wire carries the source.
+ */
+const BUILTIN_KEYS: readonly string[] = ['ferretry-free', 'ferretry-strict'];
+
+/** The id of the ONE page row that stands for both built-in keys. */
+export const BUILTIN_ROW = 'ferretry';
+
+/** The row's title: the product's own agent, with nothing to install. */
+export const BUILTIN_TITLE = 'Ferretry (built in)';
+
+/** Whether a harness is Ferretry's own, built-in agent. */
+export const isBuiltin = (harness: { readonly key: string }): boolean => BUILTIN_KEYS.includes(harness.key);
 
 /** Whether the daemon has answered, and said the tool is on this machine. */
 export const isInstalled = (harness: Harness): boolean => harness.install?.found === true;
@@ -97,12 +116,36 @@ export interface Pick {
 
 /** What a first-time run starts with: every tool that is installed, ticked. Nothing is ticked while the facts are still being read. */
 export function defaultPick(installed: readonly Harness[]): Pick {
-  return {
-    ticked: listedHarnesses(installed)
-      .filter(isInstalled)
-      .map(harness => harness.key),
-    others: {},
-  };
+  const listed = listedHarnesses(installed);
+  const others = listed.filter(harness => !isBuiltin(harness));
+  const found = others.filter(isInstalled).map(harness => harness.key);
+  // Ferretry is ticked only when no other tool is installed AND none is still being checked.
+  const builtIn =
+    found.length === 0 && !others.some(isChecking) ? listed.filter(isBuiltin).map(harness => harness.key) : [];
+  return { ticked: [...found, ...builtIn], others: {} };
+}
+
+/** The built-in row and the harness keys it covers, or nothing when the registry lists neither key. */
+export function builtinRowOf(
+  installed: readonly Harness[],
+): { readonly id: string; readonly keys: readonly string[] } | undefined {
+  const keys = listedHarnesses(installed)
+    .filter(isBuiltin)
+    .map(harness => harness.key);
+  return keys.length === 0 ? undefined : { id: BUILTIN_ROW, keys };
+}
+
+/** The ids of the page rows that are ticked: a harness by its key, both built-in keys as the one built-in row. */
+export function tickedRows(pick: Pick, installed: readonly Harness[]): readonly string[] {
+  const builtin = builtinRowOf(installed);
+  const all = builtin !== undefined && builtin.keys.every(key => pick.ticked.includes(key));
+  return [...pick.ticked.filter(key => !BUILTIN_KEYS.includes(key)), ...(all ? [BUILTIN_ROW] : [])];
+}
+
+/** The pick after the page's ticked rows changed: the built-in row ticks or unticks both of its keys together. */
+export function withTickedRows(pick: Pick, rows: readonly string[], installed: readonly Harness[]): Pick {
+  const builtin = rows.includes(BUILTIN_ROW) ? (builtinRowOf(installed)?.keys ?? []) : [];
+  return { ...pick, decided: true, ticked: [...rows.filter(id => id !== BUILTIN_ROW), ...builtin] };
 }
 
 /** The pick as the page shows it: the person's own choice when they made one, otherwise the tick rule over the facts known now. */
@@ -242,6 +285,9 @@ export interface RowFacts {
 
 /** What one registry harness says, from the daemon's own install fact and the scan's plan. */
 export function rowFacts(harness: Harness, host: HostTool | undefined, installing: boolean): RowFacts {
+  // Built in: no download, no package manager, nothing to plan, whatever the install fact says.
+  if (isBuiltin(harness))
+    return { status: 'ready', statusLabel: 'Built in', value: 'Nothing to install', disabled: false };
   const fact = harness.install;
   if (fact === undefined) return { value: 'Checking…', disabled: false };
   if (fact.found) {
@@ -302,7 +348,7 @@ export function statusLine(
       harness => on.includes(harness.key) && hosts[harness.key] !== undefined && hosts[harness.key]?.stage !== 'ready',
     )
     .map(harness => harness.label);
-  const head = `${on.length} selected`;
+  const head = `${new Set(on.map(key => (BUILTIN_KEYS.includes(key) ? BUILTIN_ROW : key))).size} selected`;
   if (signIn.length === 0) return head;
   const names =
     signIn.length === 1 ? (signIn[0] ?? '') : `${signIn.slice(0, -1).join(', ')} and ${signIn.at(-1) ?? ''}`;
