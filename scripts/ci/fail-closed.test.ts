@@ -26,7 +26,12 @@ const repo = (): string => {
   // Setup stubs: only the runner under test is real.
   for (const path of ['scripts/ci/setup.sh', 'scripts/validate/pinned-toolchain.sh', 'scripts/local/gen.sh'])
     put(root, path, '#!/usr/bin/env bash\nexit 0\n', true);
-  for (const path of ['scripts/ci/test.sh', 'scripts/ci/group-files.sh', 'scripts/ci/scope.ts'])
+  for (const path of [
+    'scripts/ci/test.sh',
+    'scripts/ci/group-files.sh',
+    'scripts/ci/test-group-owners.ts',
+    'scripts/ci/scope.ts',
+  ])
     put(root, path, spawnSync('cat', [join(SCRIPTS, '..', path)], { encoding: 'utf8' }).stdout, true);
   return root;
 };
@@ -43,7 +48,12 @@ const unitWorkspace = (): { root: string; scope: string } => {
   put(root, 'packages/plugins/x/tests/unit/x.test.ts', "test('must run', () => {});\n");
   const scope = put(root, 'scope.json', JSON.stringify({ mode: 'scoped', skipped: [], alwaysRun: [] }));
   // \`bun\` itself is shimmed: the scope filter dies (137, the OOM killer's status) while everything else is untouched.
-  put(root, 'bin/bun', '#!/usr/bin/env bash\necho "simulated scope.ts crash" >&2\nexit 137\n', true);
+  put(
+    root,
+    'bin/bun',
+    `#!/usr/bin/env bash\ncase "$*" in *scope.ts*) echo "simulated scope.ts crash" >&2; exit 137 ;; esac\nexec ${process.execPath} "$@"\n`,
+    true,
+  );
   return { root, scope };
 };
 
