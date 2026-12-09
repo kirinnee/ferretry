@@ -15,6 +15,8 @@ import type { OutdatedMark } from '../lib/fleet-list/outdated-mark.ts';
 import type { BootPassGate } from '../lib/session/auto-resume/boot-gate.ts';
 import type { LaunchStepRegistrar } from '../lib/ferrets/launch-steps.ts';
 import type { FerretsService } from '../lib/ferrets/service.ts';
+import type { ReservationStore } from '../lib/ferrets/reservations.ts';
+import type { StartGate } from '../lib/ferrets/start-gate.ts';
 import type { LaunchInstructionSectionId } from '../lib/protocol/session.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
 import type { StateHomeLaunchReach } from '../lib/route-security/state-home.ts';
@@ -76,6 +78,10 @@ export interface FerretsContext {
   readonly runnerOf: (ferret: FerretId) => Runner | undefined;
   readonly registry: FerretRegistry;
   readonly service: FerretsService;
+  /** Every start that carries a request id goes through this gate (reserved, one at a time, a replay adopts). */
+  readonly startGate: StartGate;
+  /** The durable reservations behind the gate (the recovery read asks them). */
+  readonly reservations: ReservationStore;
   /** The session store (documents, config, state, archive) and the ferret's private session files. */
   readonly sessionStore: DaemonStorage;
   readonly sessionFiles: SessionFiles;

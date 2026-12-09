@@ -167,6 +167,6 @@ export function additivesFixture(options: AdditivesOptions = {}) {
     /** The queueing act runner the runner writes through, when `queueing` was asked for. */
     act,
     /** The service as the port other plugins see. */
-    api: service as FerretsApi,
+    api: service as unknown as FerretsApi,
   };
 }

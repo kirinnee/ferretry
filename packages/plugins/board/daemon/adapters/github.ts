@@ -49,7 +49,11 @@ export class GhSpawnRunner implements GhRunner {
     });
     let result: Awaited<ReturnType<SpawnPort['run']>>;
     try {
-      result = await this.spawn.run('gh', args, { env: GH_ENVIRONMENT, signal: deadline.signal });
+      result = await this.spawn.run('gh', args, {
+        env: GH_ENVIRONMENT,
+        signal: deadline.signal,
+        maxBytes: 8 * 1024 * 1024,
+      });
     } catch {
       // The kernel's spawn REJECTS when the program cannot start at all (no `gh` on the PATH).
       return deadline.signal.aborted ? this.timedOut() : { kind: 'missing' };
