@@ -146,6 +146,8 @@ function intendedHold(message: QueuedMessage, view: WardenSessionView): boolean 
   if (message.state !== 'queued') return false;
   // Only its answer may go into a pane with a question on it; the owner already has the question.
   if (message.waitReason === 'question') return true;
+  // A backlog held on a ferret stopped on purpose waits for someone to resume it, whoever sent it.
+  if (message.waitReason === 'stopped' && view.state.status === 'stopped') return true;
   // An FYI never revives a stopped ferret.
   const fyi = message.sender === 'agent' && message.label === 'fyi';
   return fyi && (message.waitReason === 'stopped' || isTerminalStatus(view.state.status));

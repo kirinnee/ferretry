@@ -149,6 +149,21 @@ describe('inbox_stuck: what is undelivered, and when it is stuck', () => {
     should(inboxStuckOf(stopped, [message('act', 30)], [], NOW)?.cause).equal('no_reason');
   });
 
+  it('should leave out a backlog held on a ferret stopped on purpose, whoever sent it', () => {
+    const stopped = ferret('f', { status: 'stopped' });
+    const held = (id: string, over: Partial<QueuedMessage>) => message(id, 120, { waitReason: 'stopped', ...over });
+    const backlog = [
+      held('nudge', { sender: 'daemon' }),
+      held('blocker', { label: 'blocker' }),
+      held('person', { sender: 'human' }),
+    ];
+
+    should(inboxStuckOf(stopped, backlog, [], NOW)).be.undefined();
+    // The same messages on a ferret that is not stopped on purpose are still stuck.
+    should(inboxStuckOf(ferret('f', { status: 'failed' }), backlog, [], NOW)?.cause).equal('no_reason');
+    should(inboxStuckOf(ferret('f'), backlog, [], NOW)?.cause).equal('no_reason');
+  });
+
   it('should never count a message that has left the queue, or one so old it is wreckage', () => {
     const gone = (['delivered', 'unconfirmed', 'read', 'cancelled', 'failed'] as const).map(state =>
       message(state, 120, { state }),
