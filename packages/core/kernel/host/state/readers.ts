@@ -14,6 +14,9 @@ import { checkSqlite, type SqliteFiles } from './sqlite-store.ts';
 /** A JSON read+parse longer than this is a slice the log names (CORE-1b): the parse runs on the main thread. */
 export const SLOW_JSON_READ_MS = 20;
 
+/** Thrown inside the bounded read when the file turned out bigger than its cap; never leaves this module. */
+class GrewPastCap extends Error {}
+
 /** One JSON document whose read+parse took longer than {@link SLOW_JSON_READ_MS}. */
 export interface SlowJsonRead {
   /** The declared store's name. */
@@ -55,18 +58,26 @@ export async function readJsonDocument<Shape>(
   const cap = jsonCapOf(def);
   if (size !== undefined && size > cap)
     throw new RangeError(
-      `${label} (state ${def.name}) holds ${describeBytes(size)}, over its ${describeBytes(cap)} limit, so Ferretry did not read it. Nothing was changed or deleted.`,
+      `${label} (state ${def.name}) holds ${describeBytes(size)}, over its ${describeBytes(cap)} limit, so Ferretry did not read it and will not use it. Nothing was changed or deleted. To use this part again, make the file smaller or move it out of the way, then restart Ferretry; everything else keeps running.`,
     );
   try {
-    text = await fs.readText(path);
+    // Bounded: a file that grew (or was replaced by a bigger one) since the stat above is never read whole.
+    const tail = await fs.readTail(path, cap + 1);
+    if (tail === undefined) text = undefined;
+    else if (tail.from > 0 || tail.bytes.byteLength > cap) throw new GrewPastCap();
+    else text = new TextDecoder().decode(tail.bytes);
   } catch (error) {
+    if (error instanceof GrewPastCap)
+      throw new RangeError(
+        `${label} (state ${def.name}) holds more than its ${describeBytes(cap)} limit (it grew while being read), so Ferretry did not read it and will not use it. Nothing was changed or deleted. To use this part again, make the file smaller or move it out of the way, then restart Ferretry; everything else keeps running.`,
+      );
     return err(damageOf(label, 'io', describeFault(error)));
   }
   if (text === undefined) return def.required === true ? err(damageOf(label, 'missing')) : ok(undefined);
   const decoded = decodeJson(def, label, text);
   if (meter !== undefined && began !== undefined) {
     const ms = meter.now() - began;
-    if (ms > SLOW_JSON_READ_MS) meter.slow({ store: def.name, label, bytes: text.length, ms });
+    if (ms > SLOW_JSON_READ_MS) meter.slow({ store: def.name, label, bytes: size ?? 0, ms });
   }
   return decoded;
 }
@@ -209,7 +220,8 @@ export async function inspectStateFile(
         const read = await readJsonDocument(fs, def, path, label);
         return read.ok ? undefined : read.error;
       } catch (error) {
-        return damageOf(label, 'io', describeFault(error));
+        // The refusal already says the store, the size, the cap and the way out; it is the whole sentence.
+        return { file: label, reason: 'io', sentence: describeFault(error) };
       }
     }
     case 'jsonl':

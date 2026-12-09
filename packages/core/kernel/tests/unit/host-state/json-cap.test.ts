@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { instantFromEpochMs } from '@ferretry/std';
 import { z } from 'zod';
 import { defineState } from '../../../contract/index.ts';
 import { DEFAULT_MAX_JSON_BYTES } from '../../../host/state/format.ts';
 import { SLOW_JSON_READ_MS, type SlowJsonRead } from '../../../host/state/readers.ts';
-import { counterFile, memoryStore } from './support.ts';
+import { openPluginState } from '../../../host/state/open-plugin-state.ts';
+import { counterFile, HOME, memoryStore } from './support.ts';
 
 const MIB = 1024 * 1024;
 const Blob = z.strictObject({ text: z.string() });
@@ -17,6 +19,22 @@ const blobDoc = (name: string, maxBytes?: number) =>
     ...(maxBytes === undefined ? {} : { maxBytes }),
   });
 const textOf = (bytes: number) => ({ text: 'x'.repeat(bytes) });
+
+const spyOn = (fs: ReturnType<typeof memoryStore>['fs']) => {
+  const reads: string[] = [];
+  const watch = <K extends 'readText' | 'readBytes' | 'readTail' | 'streamBytes'>(name: K) => {
+    const real = fs[name].bind(fs) as (...args: unknown[]) => unknown;
+    (fs as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
+      reads.push(name);
+      return real(...args);
+    };
+  };
+  watch('readText');
+  watch('readBytes');
+  watch('readTail');
+  watch('streamBytes');
+  return reads;
+};
 
 describe('json state: the byte cap', () => {
   test('the default is 4 MiB', () => expect(DEFAULT_MAX_JSON_BYTES).toBe(4 * MIB));
@@ -63,22 +81,6 @@ describe('json state: the byte cap', () => {
 });
 
 describe('json state: a read over the cap is refused unread', () => {
-  const spyOn = (fs: ReturnType<typeof memoryStore>['fs']) => {
-    const reads: string[] = [];
-    const watch = <K extends 'readText' | 'readBytes' | 'readTail' | 'streamBytes'>(name: K) => {
-      const real = fs[name].bind(fs) as (...args: unknown[]) => unknown;
-      (fs as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
-        reads.push(name);
-        return real(...args);
-      };
-    };
-    watch('readText');
-    watch('readBytes');
-    watch('readTail');
-    watch('streamBytes');
-    return reads;
-  };
-
   test('a 5 MiB document on disk is refused with the store, the size and the cap; it is never read and never touched', async () => {
     const big = blobDoc('big');
     const { port, fs, path } = memoryStore({ files: [big] });
@@ -157,5 +159,96 @@ describe('json state: parse time is logged', () => {
     const { port } = memoryStore({ monotonicMs: clockOf(0, 500), onSlowJsonRead: event => seen.push(event) });
     expect((await port.read(counterFile)).ok).toBe(true);
     expect(seen).toEqual([]);
+  });
+});
+
+describe('json state: a document that was written is always readable', () => {
+  test('a write whose text plus its newline is exactly the cap lands and reads back; one byte more is refused', async () => {
+    const edge = blobDoc('edge', 200);
+    const { port, fs, path } = memoryStore({ files: [edge] });
+    const bare = (n: number) => `${JSON.stringify({ format: 1, text: 'x'.repeat(n) }, null, 2)}\n`;
+    const fit = bare(0).length;
+    const n = 200 - fit;
+    expect(new TextEncoder().encode(bare(n)).byteLength).toBe(200);
+    await port.write(edge, textOf(n));
+    expect(fs.snapshot().get(path('edge.json'))?.length).toBe(200);
+    expect(await port.read(edge)).toEqual({ ok: true, value: textOf(n) });
+    await expect(port.write(edge, textOf(n + 1))).rejects.toThrow('200 bytes');
+  });
+});
+
+describe('json state: the cap holds on the read itself', () => {
+  test('a file that is over the cap when read, though its stat said small, is refused as it grew', async () => {
+    const big = blobDoc('big', 1024);
+    const { port, fs, path } = memoryStore({ files: [big] });
+    const text = JSON.stringify({ format: 1, ...textOf(5000) });
+    fs.seed(path('big.json'), text);
+    const info = fs.info.bind(fs);
+    fs.info = async p => {
+      const real = await info(p);
+      return real === undefined ? undefined : { ...real, size: 10 };
+    };
+    const whole: string[] = [];
+    const readText = fs.readText.bind(fs);
+    fs.readText = async p => {
+      whole.push(p);
+      return await readText(p);
+    };
+    const refusal = await port.read(big).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(refusal).toBeInstanceOf(RangeError);
+    expect((refusal as Error).message).toContain('it grew while being read');
+    expect((refusal as Error).message).toContain('1 KiB');
+    expect(whole).toEqual([]);
+    expect(fs.snapshot().get(path('big.json'))).toBe(text);
+    expect(port.damaged()).toEqual([]);
+  });
+
+  test('a slow read reports the stat size in bytes, not the text length', async () => {
+    const big = blobDoc('big');
+    const seen: SlowJsonRead[] = [];
+    const { port, fs, path } = memoryStore({
+      files: [big],
+      monotonicMs: (() => {
+        let at = 0;
+        return () => (at += 25);
+      })(),
+      onSlowJsonRead: event => seen.push(event),
+    });
+    const text = JSON.stringify({ format: 1, text: 'é'.repeat(1000) });
+    fs.seed(path('big.json'), text);
+    await port.read(big);
+    expect(seen[0]?.bytes).toBe(new TextEncoder().encode(text).byteLength);
+  });
+});
+
+describe('json state: an oversize document never bricks boot', () => {
+  test('boot reports the one file with a sentence that says the store, size, cap and way out; the daemon is not stopped and the file is untouched', async () => {
+    const big = blobDoc('big');
+    const { fs, path } = memoryStore({ files: [big] });
+    const text = JSON.stringify({ format: 1, ...textOf(5 * MIB) });
+    fs.seed(path('big.json'), text);
+    const reads = spyOn(fs);
+    const opened = await openPluginState({
+      home: HOME,
+      pluginId: 'demo',
+      files: [big],
+      fs,
+      clock: { now: () => instantFromEpochMs(0) },
+      kind: 'core',
+      liveTargets: true,
+    });
+    expect(opened.damaged).toHaveLength(1);
+    const [damage] = opened.damaged;
+    expect(damage?.file).toBe('state/demo/big.json');
+    expect(damage?.sentence).toContain('5 MiB');
+    expect(damage?.sentence).toContain('4 MiB');
+    expect(damage?.sentence).toContain('move it out of the way');
+    // Not a "lower format": nothing is moved aside, nothing is rewritten, nothing is read.
+    expect(opened.moveAside).toBeUndefined();
+    expect(reads).toEqual([]);
+    expect(fs.snapshot().get(path('big.json'))).toBe(text);
   });
 });

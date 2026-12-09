@@ -133,7 +133,6 @@
 2 packages/plugins/packs/daemon/lib/cleanup/service.ts::whole-read  # today: whole file read
 1 packages/plugins/projects/contract/state-def.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/projects/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
-1 packages/plugins/pulls/contract/watch.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/pulls/daemon/features/watch/store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 7 packages/plugins/pulls/daemon/lib/cache/store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 2 packages/plugins/relocate/contract/wire.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)

@@ -117,7 +117,8 @@ export function encodeDocument(def: StateFileDef, value: unknown, pretty: boolea
   if (def.store === 'json') {
     const cap = jsonCapOf(def);
     // A JSON document is mostly ASCII, so the length is a floor: only a text that might be over the cap is counted exactly.
-    const size = text.length > cap / 4 ? new TextEncoder().encode(text).byteLength : text.length;
+    // The file is the text plus the newline every json write ends with, so that byte counts: what lands must read back.
+    const size = (text.length > cap / 4 ? new TextEncoder().encode(text).byteLength : text.length) + 1;
     if (size > cap)
       throw new RangeError(
         `state ${def.name} (${def.path}) would hold ${describeBytes(size)}, over its ${describeBytes(cap)} limit, so Ferretry did not write it. Nothing was changed: keep less in this one document, or split it into several.`,
