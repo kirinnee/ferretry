@@ -92,7 +92,7 @@ export async function world(
             text: text => text,
             cells: grid => grid,
             lines: lines => lines,
-            secretNamesIn: bytes =>
+            secretNamesIn: async bytes =>
               [...(options.knownSecrets ?? [])]
                 .filter(([, value]) => Buffer.from(bytes).includes(Buffer.from(value)))
                 .map(([name]) => name),

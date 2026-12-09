@@ -58,6 +58,8 @@ import type { DaemonContext } from '../manifest/implement.ts';
 import { projectFilesScope } from '../manifest/project-files.ts';
 import { PROJECT_SOURCES, projectFileKey, projectFilesHandle } from './project-files.ts';
 import { failureResponse } from '../host/responses.ts';
+import { callerOf, ExactlyOnce } from '../host/receipts/exactly-once.ts';
+import { ReceiptStore } from '../host/receipts/store.ts';
 import type {
   ContractSurface,
   FetchPort,
@@ -520,7 +522,7 @@ function maskScope(secrets: readonly string[]): RedactionScope {
   const text = (s: string): string =>
     secrets.reduce((out, secret) => (secret === '' ? out : out.split(secret).join('*'.repeat(secret.length))), s);
   return {
-    secretNamesIn: bytes =>
+    secretNamesIn: async bytes =>
       secrets.flatMap((secret, i) =>
         secret !== '' && Buffer.from(bytes).includes(Buffer.from(secret)) ? [`TEST_SECRET_${String(i)}`] : [],
       ),
@@ -3047,6 +3049,16 @@ async function start(world: World): Promise<TestHost> {
     return { ...built, late: late as never };
   };
 
+  // The receipts of `idempotent` routes, as the daemon keeps them (CORE-6b), in memory and on the test clock.
+  const receipts = new ExactlyOnce({
+    store: (() => {
+      let store: ReceiptStore | undefined;
+      return () => (store ??= new ReceiptStore({ path: ':memory:' }));
+    })(),
+    nowMs: () => clock.nowMs(),
+    after: (ms, fn) => clock.after(milliseconds(ms), fn),
+  });
+
   const host: TestHost = {
     identity,
     clock,
@@ -3103,9 +3115,26 @@ async function start(world: World): Promise<TestHost> {
         return toTestResponse(errorResponse(500, `no handler for ${route.key}`, 'internal_error'));
       const call = { request, params: found.params, ...decision.standing } as CallContext;
       const caller = callers.get(request) ?? owner();
+      const idempotent = route.idempotent;
       return toTestResponse(
         await actorScope.run({ actor: actorOf(caller), standing: decision.standing }, () =>
-          runHandler(() => handler(call), route.guard, route.noStore),
+          runHandler(
+            () =>
+              idempotent === undefined
+                ? handler(call)
+                : receipts.run(
+                    {
+                      request,
+                      route: `${route.method} ${route.path}`,
+                      caller: callerOf(decision.standing, request),
+                      windowHours: idempotent.windowHours,
+                      reconcile: idempotent.reconcile,
+                    },
+                    given => handler({ ...call, request: given }),
+                  ),
+            route.guard,
+            route.noStore,
+          ),
         ),
       );
     },

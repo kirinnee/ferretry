@@ -15,7 +15,25 @@ import type { ModelCacheLike } from '../../../../app/lib/stt/model-store.ts';
 import { readOnDeviceSupport } from '../../../../app/lib/stt/on-device-host.ts';
 import { SherpaEngineError } from '../../../../app/lib/stt/sherpa-engine.ts';
 import { ParakeetRecognitionSession } from '../../../../app/lib/stt/parakeet-session.ts';
-import { MOONSHINE_TINY_MODEL, SHERPA_RUNTIME, SHERPA_ZIPFORMER_MODEL } from '../../../../app/lib/stt/sherpa-models.ts';
+import {
+  PARAKEET_TDT_110M_MODEL,
+  SHERPA_RUNTIME,
+  type SherpaCatalogModel,
+} from '../../../../app/lib/stt/sherpa-models.ts';
+
+/** A streaming, all-capitals model of the kind the catalog no longer ships: the worker still serves one, so a fixture keeps its behaviour proven. */
+const SHERPA_ZIPFORMER_MODEL = {
+  ...PARAKEET_TDT_110M_MODEL,
+  id: 'sherpa-zipformer-en',
+  label: 'Zipformer test',
+  shortName: 'Sherpa Zipformer',
+  streaming: true,
+  cache: 'fy:voice:sherpa-zipformer-en',
+  keyRoot: '/fy-stt/sherpa-zipformer-en',
+  recognizer: { kind: 'online-transducer' },
+  textCase: 'upper',
+} as unknown as SherpaCatalogModel;
+
 import { browserSherpaVoice, type SherpaGlobalLike, sherpaFailure } from '../../../../app/lib/stt/sherpa-voice.ts';
 import { StreamingRecognitionSession } from '../../../../app/lib/stt/streaming-session.ts';
 
@@ -143,7 +161,7 @@ describe('browserSherpaVoice', () => {
     const snapshot = voice.getSnapshot();
     should(snapshot.phase).equal('absent');
     should(snapshot.totalBytes).equal(
-      SHERPA_RUNTIME.file.bytes + SHERPA_ZIPFORMER_MODEL.files.reduce((total, file) => total + file.bytes, 0),
+      SHERPA_RUNTIME.file.bytes + SHERPA_ZIPFORMER_MODEL.files.reduce((total: number, file) => total + file.bytes, 0),
     );
     should([...caches.caches.keys()].sort()).eql([SHERPA_ZIPFORMER_MODEL.cache, 'fy:voice:runtime-sherpa'].sort());
     should(requested).eql([]);
@@ -181,13 +199,13 @@ describe('browserSherpaVoice', () => {
 describe('a whole-take sherpa model', () => {
   it('dictates through a batch session: records, then decodes once on Stop with no stream', async () => {
     FakeWorker.made.length = 0;
-    const voice = browserSherpaVoice(MOONSHINE_TINY_MODEL, page(), ASSETS, () => false);
-    const session = voice.createSession({ ...sessionOptions(), liveWords: true });
+    const voice = browserSherpaVoice(PARAKEET_TDT_110M_MODEL, page(), ASSETS, () => false);
+    const session = voice.createSession(sessionOptions());
     should(session).be.instanceOf(ParakeetRecognitionSession);
     session.start();
     await flush();
-    should(FakeWorker.made[0]?.options).eql({ type: 'module', name: 'fy-moonshine-tiny-en' });
-    should(FakeWorker.made[0]?.worker.posted).eql([{ type: 'load', model: 'moonshine-tiny-en' }]);
+    should(FakeWorker.made[0]?.options).eql({ type: 'module', name: 'fy-parakeet-tdt-110m' });
+    should(FakeWorker.made[0]?.worker.posted).eql([{ type: 'load', model: 'parakeet-tdt-110m' }]);
     session.cancel();
   });
 });

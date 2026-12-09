@@ -2,6 +2,7 @@ import type { Credential } from '../shared/credential.ts';
 import type { ProviderPreset } from '../presets/schema.ts';
 import type { LoginId, LoginTestCode, LoginTestResult } from '../../../contract/index.ts';
 import type { AuthorizedOutcome } from '@ferretry/core-vault/contract';
+import { planDerivedModelList } from './derived-list.ts';
 import { planProviderProbe, type ProviderProbePlan } from './plan.ts';
 import type { ProviderProbeClock, ProviderProbePort } from './ports.ts';
 import type { ModelListReadNote } from '../model-lists/audit.ts';
@@ -145,9 +146,13 @@ export class ProviderProbeService {
    * caller keeps the list it had. Nothing is spent, and the body goes no further than the caller.
    */
   async listModels(subject: ProviderProbeSubject): Promise<{ readonly payload: unknown } | 'failed' | undefined> {
-    if (subject.credential.store !== 'environment' || subject.preset === undefined) return undefined;
-    const plan = planProviderProbe(subject.preset, subject.credential);
-    if ('reason' in plan || !asksModelList(plan)) return undefined;
+    if (subject.credential.store !== 'environment') return undefined;
+    // A login made from no preset asks its own address (a keys-only add); one made from a preset asks as the preset says.
+    const plan =
+      subject.preset === undefined
+        ? planDerivedModelList(subject.credential)
+        : planProviderProbe(subject.preset, subject.credential);
+    if (plan === undefined || 'reason' in plan || !asksModelList(plan)) return undefined;
     const outcome = await this.parts.probe.probe(plan);
     // The Vault placed the key on that request (or refused before it did): say so, by name and host, once per read. A
     // refusal, a missing secret or a damaged store put nothing on a request and writes nothing.

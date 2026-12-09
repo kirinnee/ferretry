@@ -79,6 +79,11 @@ export interface ApiResponse {
   readonly bytes?: Uint8Array;
   /** The sealed session ends after this response (a revoke of the caller's own device). */
   readonly endsSession?: true;
+  /**
+   * A refusal that CERTAINLY did nothing (CORE-6b): an `idempotent` route keeps no receipt for it, so the same request
+   * id may be sent again with a fixed body. Set it only where the refusal came before the first effect.
+   */
+  readonly noEffect?: true;
 }
 
 export interface PlainApiResponse extends ApiResponse {
@@ -106,6 +111,24 @@ export class ApiError extends Error {
   ) {
     super(message);
     this.name = 'ApiError';
+  }
+}
+
+/**
+ * A refusal that certainly did nothing (CORE-6b): thrown before the first effect, so an `idempotent` route keeps no receipt
+ * for it and the same request id may retry with a fixed body. Every other `ApiError` is an answer of the request and
+ * is kept: the same id gets the same refusal again.
+ */
+export class NoEffectError extends ApiError {
+  constructor(
+    status: number,
+    message: string,
+    code?: string,
+    validationIssues?: readonly ApiValidationIssue[],
+    extra?: Readonly<Record<string, unknown>>,
+  ) {
+    super(status, message, code, validationIssues, extra);
+    this.name = 'NoEffectError';
   }
 }
 

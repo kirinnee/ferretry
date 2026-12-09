@@ -82,7 +82,7 @@ export function browserSherpaVoice(
         : // A whole-take model: record, then decode once on Stop — Parakeet's session, without near-live words.
           new ParakeetRecognitionSession(
             { ...host, engine, model: model.versionLabel, failure: sherpaFailure },
-            { ...options, liveWords: false },
+            options,
           ),
     unload: () => engine.unload(),
   });

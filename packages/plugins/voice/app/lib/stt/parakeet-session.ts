@@ -1,18 +1,14 @@
 /**
- * One on-device dictation: open the microphone, record, then transcribe with Parakeet in the speech
- * worker. Audio never leaves this device: the recording goes from the microphone to this page's
+ * One on-device whole-take dictation: open the microphone, record, then transcribe once on Stop in the
+ * speech worker (the Parakeet 110M's sherpa worker). Audio never leaves this device: the recording goes from the microphone to this page's
  * memory to the worker, and the only thing that comes back is text.
  *
  * It speaks the same contract as the browser-speech session (`browser-recognition.ts`) — `start`,
  * `finish`, `cancel`, and the same callbacks — so `hooks/use-dictation.ts` drives either engine with
- * one state machine. Parakeet is not a streaming model, so live words are NEAR-live: with the
- * per-device "Live words" setting on, `near-live.ts` re-transcribes a rolling window while the
- * person speaks and reports committed and interim words through `onLive`; Stop transcribes only what
- * is not committed yet. With it off, words appear when Stop transcribes the whole take.
+ * one state machine. The model is not a streaming one: words appear when Stop transcribes the whole take.
  *
- * EARLY FINISH (`tentative-take.ts`). With live words off, `beginFinish()` starts decoding what has
- * been recorded while the caller still confirms the pause; `finish()` then reuses that answer when the
- * audio since is only quiet. The same session serves the sherpa batch models.
+ * EARLY FINISH (`tentative-take.ts`). `beginFinish()` starts decoding what has been recorded while the
+ * caller still confirms the pause; `finish()` then reuses that answer when the audio since is only quiet.
  */
 
 import type { AudioCapturePort, AudioRecording } from './audio-capture.ts';
@@ -20,12 +16,9 @@ import {
   BrowserRecognitionError,
   type BrowserRecognitionSessionLike,
   type BrowserRecognitionSessionOptions,
-  browserRecognitionErrorFrom,
 } from './browser-recognition.ts';
 import type { SessionTimings } from './dictation-timeline.ts';
-import { MIN_SPEECH_SAMPLES, type NearLiveState, NearLiveTranscriber } from './near-live.ts';
-import { type ParakeetEngine, ParakeetEngineError } from './parakeet-engine.ts';
-import { PARAKEET_VERSION_LABEL } from './parakeet-model.ts';
+import { MIN_SPEECH_SAMPLES } from './near-live.ts';
 import { type TentativeTake, TentativeTranscriber } from './tentative-take.ts';
 
 const MAX_DICTATION_MS = 120_000;
@@ -34,44 +27,25 @@ const BYTES_PER_SAMPLE = 4;
 
 export interface ParakeetSessionPorts {
   readonly capture: AudioCapturePort;
-  /** `transcribeTimed` only for an engine that offers near-live words. */
-  readonly engine: Pick<ParakeetEngine, 'preload' | 'transcribe'> &
-    Partial<Pick<ParakeetEngine, 'transcribeTimed' | 'consumeLoadMs'>>;
+  readonly engine: {
+    preload(): void;
+    transcribe(samples: Float32Array, signal?: AbortSignal): Promise<string>;
+    consumeLoadMs?(): number | undefined;
+  };
   watchHidden(onHidden: () => void): () => void;
   setTimeout(callback: () => void, milliseconds: number): unknown;
   clearTimeout(handle: unknown): void;
-  /** Milliseconds on a monotonic clock, for pacing near-live passes. */
+  /** Milliseconds on a monotonic clock. */
   now(): number;
-  /**
-   * For another whole-take engine dictating through this session (a sherpa batch model,
-   * `sherpa-voice.ts`): what the timeline names its model, and how its failures read. Parakeet's own
-   * when omitted.
-   */
-  readonly model?: string;
-  failure?(error: unknown): BrowserRecognitionError;
+  /** What the timeline names the model. */
+  readonly model: string;
+  /** How the engine's failures read in the dictation panel. */
+  failure(error: unknown): BrowserRecognitionError;
 }
 
-/** What only an on-device session can do on top of the shared contract. */
-export interface ParakeetSessionOptions extends BrowserRecognitionSessionOptions {
-  /** Near-live words while recording (the per-device "Live words (experimental)" setting, off by default). */
-  readonly liveWords?: boolean;
-  /** Committed and interim words as they change. Never the output seam: Stop's result is. */
-  onLive?(state: NearLiveState): void;
-}
-
-type TimedTranscribe = NonNullable<ParakeetSessionPorts['engine']['transcribeTimed']>;
+export type ParakeetSessionOptions = BrowserRecognitionSessionOptions;
 
 type State = 'opening' | 'recording' | 'finishing' | 'finished' | 'failed' | 'cancelled';
-
-/** Engine failures → the dictation panel's vocabulary. */
-export const parakeetFailure = (error: unknown): BrowserRecognitionError => {
-  if (error instanceof ParakeetEngineError) {
-    if (error.code === 'cancelled') return new BrowserRecognitionError('aborted', error.message);
-    if (error.code === 'not-installed') return new BrowserRecognitionError('model-not-installed', error.message);
-    return new BrowserRecognitionError('recognition-failed', error.message);
-  }
-  return browserRecognitionErrorFrom(error);
-};
 
 export class ParakeetRecognitionSession implements BrowserRecognitionSessionLike {
   readonly #ports: ParakeetSessionPorts;
@@ -79,7 +53,6 @@ export class ParakeetRecognitionSession implements BrowserRecognitionSessionLike
   readonly #abort = new AbortController();
   #state: State = 'opening';
   #recording: Promise<AudioRecording> | null = null;
-  #live: NearLiveTranscriber | null = null;
   #limitTimer: unknown = null;
   #unwatchHidden: (() => void) | null = null;
   #finishing: Promise<string> | null = null;
@@ -102,11 +75,10 @@ export class ParakeetRecognitionSession implements BrowserRecognitionSessionLike
 
   /**
    * Begin an early finish (`tentative-take.ts`): the words so far are worked out while the caller
-   * confirms the pause. `null` unless the microphone is open, and `null` with near-live words on, which
-   * already re-read a window of their own.
+   * confirms the pause. `null` unless the microphone is open.
    */
   beginFinish(): TentativeTake | null {
-    if (this.#state !== 'recording' || this.#live !== null) return null;
+    if (this.#state !== 'recording') return null;
     return this.#tentative.begin();
   }
 
@@ -146,9 +118,6 @@ export class ParakeetRecognitionSession implements BrowserRecognitionSessionLike
         } catch {
           // The same failure reaches `finish`, where the reader sees it.
         }
-        const timed = this.#ports.engine.transcribeTimed;
-        if (this.#options.liveWords === true && timed !== undefined)
-          this.#startLive(opened, (samples, passSignal) => timed.call(this.#ports.engine, samples, passSignal));
       },
       (error: unknown) => this.#fail(this.#failure(error)),
     );
@@ -180,7 +149,7 @@ export class ParakeetRecognitionSession implements BrowserRecognitionSessionLike
     return this.#finishing;
   }
 
-  /** What the last `finish` measured, on the same monotonic clock the near-live pacing reads. */
+  /** What the last `finish` measured, on the ports' monotonic clock. */
   timings(): SessionTimings | undefined {
     return this.#timings;
   }
@@ -190,7 +159,6 @@ export class ParakeetRecognitionSession implements BrowserRecognitionSessionLike
     this.#state = 'cancelled';
     this.#abort.abort();
     this.#options.onMonitor?.(null);
-    this.#live?.cancel();
     this.#tentative.clear();
     this.#clearLimit();
     void this.#recording?.then(
@@ -218,7 +186,7 @@ export class ParakeetRecognitionSession implements BrowserRecognitionSessionLike
         audioBytes,
         prepareMs,
         transcribeMs,
-        model: this.#ports.model ?? PARAKEET_VERSION_LABEL,
+        model: this.#ports.model,
         ...(loadMs === undefined ? {} : { loadMs }),
       };
     };
@@ -227,14 +195,6 @@ export class ParakeetRecognitionSession implements BrowserRecognitionSessionLike
     if (early !== null) {
       measured(now() - transcribingAt);
       return early;
-    }
-    const live = this.#live;
-    if (live !== null) {
-      try {
-        return await live.finish(samples);
-      } finally {
-        measured(now() - transcribingAt);
-      }
     }
     if (samples.length < MIN_SPEECH_SAMPLES) {
       measured(0);
@@ -248,27 +208,7 @@ export class ParakeetRecognitionSession implements BrowserRecognitionSessionLike
   }
 
   #failure(error: unknown): BrowserRecognitionError {
-    return (this.#ports.failure ?? parakeetFailure)(error);
-  }
-
-  /** Near-live passes over the open recording, until Stop or cancel. */
-  #startLive(recording: AudioRecording, transcribeTimed: TimedTranscribe): void {
-    const { engine } = this.#ports;
-    const signal = this.#abort.signal;
-    const live = new NearLiveTranscriber({
-      peek: () => recording.peek(),
-      transcribeTimed,
-      // The final pass answers to the session's own cancel, like the single pass it replaces.
-      transcribe: samples => engine.transcribe(samples, signal),
-      now: () => this.#ports.now(),
-      setTimeout: (callback, milliseconds) => this.#ports.setTimeout(callback, milliseconds),
-      clearTimeout: handle => this.#ports.clearTimeout(handle),
-      onChange: state => {
-        if (this.#state === 'recording') this.#options.onLive?.(state);
-      },
-    });
-    this.#live = live;
-    live.start();
+    return this.#ports.failure(error);
   }
 
   #fail(failure: BrowserRecognitionError): void {

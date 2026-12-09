@@ -12,7 +12,6 @@ import {
   useLiveVoiceSettingsStore,
   useOnDeviceVoices,
   useOptionalAppStore,
-  useParakeetVoice,
   useSpeedupKeys,
   useSttSettingsStore,
   useTranscriptionLog,
@@ -26,7 +25,6 @@ const member = (name: string) => ({ name }) as never;
 const fakeStore = (extra: Partial<VoiceStore> = {}): VoiceStore => ({
   stt: member('stt'),
   liveVoice: member('liveVoice'),
-  voice: member('voice'),
   voices: member('voices'),
   speedupKeys: member('speedupKeys'),
   dictationDebug: {
@@ -47,7 +45,6 @@ function readHooks() {
     seen.stt = useSttSettingsStore();
     seen.liveVoice = useLiveVoiceSettingsStore();
     seen.transcriptionLog = useTranscriptionLog();
-    seen.voice = useParakeetVoice();
     seen.voices = useOnDeviceVoices();
     return null;
   }
@@ -64,7 +61,6 @@ describe('the voice store hooks outside a store', () => {
     expect(seen.stt).toBeNull();
     expect(seen.liveVoice).toBeNull();
     expect(seen.transcriptionLog).toBeNull();
-    expect(seen.voice).toBeNull();
     expect(seen.voices).toBeNull();
     expect(seen.snapshot).toEqual({ enabled: false, records: [] });
     await view.unmount();
@@ -86,7 +82,6 @@ describe('the voice store hooks under a StoreProvider', () => {
     expect(seen.stt).toBe(store.stt);
     expect(seen.liveVoice).toBe(store.liveVoice);
     expect(seen.transcriptionLog).toBe(store.transcriptionLog);
-    expect(seen.voice).toBe(store.voice);
     expect(seen.voices).toBe(store.voices);
     expect(seen.snapshot).toEqual({ enabled: true, records: [] });
     await view.unmount();

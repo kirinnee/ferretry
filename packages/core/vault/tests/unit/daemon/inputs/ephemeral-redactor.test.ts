@@ -61,6 +61,15 @@ describe('EphemeralAwareRedactor', () => {
     ]);
   });
 
+  it('should cover the union of both stores by position through the async cover too', async () => {
+    const redactor = new EphemeralAwareRedactor(vault, values);
+
+    should(await redactor.batch(scrub => scrub.coverAsync('VAULT JUST-TYPED'))).eql([
+      { start: 0, end: 5 },
+      { start: 6, end: 16 },
+    ]);
+  });
+
   it('I102 masks original cut prefixes that contain a whole typed value', async () => {
     const typed = new EphemeralValues({ now: () => 1 });
     typed.hold('s1', 'fixture-secret', '^A0');
