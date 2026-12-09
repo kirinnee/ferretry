@@ -28,6 +28,20 @@ describe('answerAsk is exactly-once (CORE-6b r1 B3)', () => {
     ]);
   });
 
+  test('a 200 "applied, answer not kept" resolves applied after the reconcile read, with no second POST (X2)', async () => {
+    const { client, calls } = scripted(() => ({
+      replayed: true,
+      answerKept: false,
+      reconcile: 'GET /v1/ferrets/:ferretId/agenda',
+      note: 'too big to keep',
+    }));
+    await expect(answerAsk(client, 'f1', { action: 'dismiss', id: 'A1' })).resolves.toBe('applied');
+    expect(calls.map(call => call.route)).toEqual([
+      'POST /v1/ferrets/:ferretId/agenda',
+      'GET /v1/ferrets/:ferretId/agenda',
+    ]);
+  });
+
   test('a refusal that is not a receipt answer rejects with the daemon’s own sentence', async () => {
     const { client } = scripted(() => {
       throw Object.assign(new Error('That ask was answered already.'), { status: 409, code: 'ask_changed' });

@@ -419,6 +419,22 @@ describe('exactly-once agenda acts (CORE-6b r1 B3)', () => {
     should(posted[1]?.call.requestId).equal('req-1');
   });
 
+  it('a 200 "applied, answer not kept" is applied: the board is not parsed from it and no new id is sent (X2)', async () => {
+    const delegate = new FakeDelegate().on(call =>
+      call.method === 'POST'
+        ? ok({
+            replayed: true,
+            answerKept: false,
+            reconcile: 'GET /v1/ferrets/:ferretId/agenda',
+            note: 'too big to keep',
+          })
+        : ok(snapshot('machine-agenda')),
+    );
+    const outcome = await gateway(delegate).snoozeAgenda('machine-agenda', 'A3', '2026-11-24T14:00:00.000Z');
+    should(outcome).eql({ kind: 'applied' });
+    should(delegate.calls.filter(entry => entry.call.method === 'POST')).have.length(1);
+  });
+
   it('on a 409 outcome_unknown reads the reconcile route and returns the board, never sending a new id', async () => {
     const delegate = new FakeDelegate().on(call =>
       call.method === 'POST' ? refusal(409, 'outcome_unknown') : ok(snapshot('machine-agenda')),

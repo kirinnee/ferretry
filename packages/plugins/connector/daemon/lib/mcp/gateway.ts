@@ -14,6 +14,7 @@ import {
   AgendaListSnapshotSchema,
   MACHINE_AGENDA_ID,
   isMachineAgendaId,
+  isUnkeptReplay,
 } from '@ferretry/core-asks/contract';
 import type { AgendaItem, AgendaListSnapshot, AgendaResponse } from '@ferretry/core-asks/contract';
 import {
@@ -256,7 +257,9 @@ export class FleetGateway {
     const requestId = this.newRequestId();
     for (let attempt = 0; ; attempt += 1) {
       try {
-        await this.json({ method: 'POST', path: agendaPath(sessionId), body, requestId }, AgendaListSnapshotSchema);
+        const answer = await this.json({ method: 'POST', path: agendaPath(sessionId), body, requestId }, z.unknown());
+        // An answer the daemon applied but did not keep (too big) is a success with no board in it.
+        if (!isUnkeptReplay(answer)) AgendaListSnapshotSchema.parse(answer);
         return { kind: 'applied' };
       } catch (error) {
         if (!(error instanceof ToolFailure)) throw error;

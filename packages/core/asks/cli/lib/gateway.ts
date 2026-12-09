@@ -66,7 +66,8 @@ export class RouteAgendaGateway implements IAgendaGateway {
       pause: this.pause ?? (async () => undefined),
     });
     if (result.kind === 'done') return AgendaListSnapshotSchema.parse(result.answer);
-    this.said(MAY_HAVE_APPLIED_WORDS);
+    // An answer the daemon did not keep (too big) is still a success: the board it names is the answer.
+    if (result.kind === 'may-have-applied') this.said(MAY_HAVE_APPLIED_WORDS);
     return result.reconciled;
   }
 

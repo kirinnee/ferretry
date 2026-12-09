@@ -154,6 +154,22 @@ describe('RouteAgendaGateway is exactly-once (CORE-6b r1 B3)', () => {
     expect(replies.sessionId).toBe(SESSION);
   });
 
+  test('a 200 "applied, answer not kept" returns the reconcile board, says nothing doubtful and sends no new id (X2)', async () => {
+    const { gateway, calls, said } = scripted(() => ({
+      replayed: true,
+      answerKept: false,
+      reconcile: 'GET /v1/ferrets/:ferretId/agenda',
+      note: 'too big to keep',
+    }));
+    const after = await gateway.apply(SESSION, { action: 'dismiss', id: 'A1' });
+    expect(after.sessionId).toBe(SESSION);
+    expect(calls.map(call => call.route)).toEqual([
+      'POST /v1/ferrets/:ferretId/agenda',
+      'GET /v1/ferrets/:ferretId/agenda',
+    ]);
+    expect(said).toEqual([]);
+  });
+
   test('a refusal that is not a receipt answer goes on as it came', async () => {
     const { gateway } = scripted(() => {
       throw Object.assign(new Error('ask changed'), { status: 409, code: 'ask_changed' });

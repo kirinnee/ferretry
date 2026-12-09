@@ -128,7 +128,7 @@ export default implementCli(manifest, {
                 ),
               { pause: async ms => void (await sleep?.(milliseconds(ms))) },
             );
-            if (sent.kind === 'done' || !(sent.reconciled.items ?? []).some(item => item.id === each.id))
+            if (sent.kind !== 'may-have-applied' || !(sent.reconciled.items ?? []).some(item => item.id === each.id))
               closed.push(outcome);
             else
               closed.push({

@@ -17,7 +17,9 @@ import { chmodSync, closeSync, openSync, readSync } from 'node:fs';
  * - rows: {@link DEFAULT_MAX_RECEIPTS} in all, and {@link CALLER_QUOTA_DIVISOR}th of that for any ONE caller, so a runaway
  *   caller is refused alone and never takes the owner's room;
  * - bytes: {@link DEFAULT_MAX_BYTES} of kept answers in all (the sum of the stored headers and bodies, loaded once when the
- *   file is opened); an answer that would pass it is kept as `done-unkept`;
+ *   file is opened), and a {@link CALLER_QUOTA_DIVISOR}th of that for any ONE caller. An answer that would pass either is
+ *   kept as `done-unkept`. Bytes NEVER refuse a new id (only rows do), so a runaway caller loses its own replays' bodies and
+ *   never the owner's room;
  * - file: `auto_vacuum = INCREMENTAL`, and each sweep returns up to {@link VACUUM_PAGES} freed pages to the disk, so the
  *   file follows the live rows down instead of staying at its high-water mark.
  *
@@ -146,11 +148,10 @@ export class ReceiptStore {
   readonly #max: number;
   readonly #maxBytes: number;
   readonly #quota: number;
-  /** Room left for one more answer: a new id is refused once the kept bytes are this near the budget. */
-  readonly #slack: number;
   readonly #insert: Statement;
   readonly #select: Statement;
   readonly #replace: Statement;
+  readonly #caller: Statement;
   readonly #finalise: Statement;
   readonly #unkept: Statement;
   readonly #unknown: Statement;
@@ -160,11 +161,12 @@ export class ReceiptStore {
   #bytes = 0;
   /** Rows held per caller (in-flight and answered, expired ones until swept). */
   readonly #perCaller = new Map<string, number>();
+  /** Bytes of kept answers per caller (expired ones until swept). */
+  readonly #callerBytes = new Map<string, number>();
 
   constructor(options: ReceiptStoreOptions) {
     this.#max = options.maxReceipts ?? DEFAULT_MAX_RECEIPTS;
     this.#maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
-    this.#slack = Math.min(MAX_ANSWER_BYTES, Math.floor(this.#maxBytes / 10));
     this.#quota = options.callerQuota ?? Math.max(1, Math.floor(this.#max / CALLER_QUOTA_DIVISOR));
     const onDisk = options.path !== ':memory:';
     if (onDisk) {
@@ -222,6 +224,7 @@ export class ReceiptStore {
       this.#replace = this.#database.query(
         "UPDATE receipts SET fingerprint = ?, state = 'in-flight', status = NULL, bytes = 0, headers = NULL, body = NULL, expires_ms = ? WHERE key = ? AND expires_ms <= ?",
       );
+      this.#caller = this.#database.query('SELECT caller FROM receipts WHERE key = ? LIMIT 1');
       this.#finalise = this.#database.query(
         "UPDATE receipts SET state = 'done', status = ?, bytes = ?, headers = ?, body = ? WHERE key = ?",
       );
@@ -236,6 +239,7 @@ export class ReceiptStore {
         .all() as { caller: string; n: number; bytes: number }[];
       for (const row of held) {
         this.#perCaller.set(row.caller, row.n);
+        if (row.bytes > 0) this.#callerBytes.set(row.caller, row.bytes);
         this.#live += row.n;
         this.#bytes += row.bytes;
       }
@@ -262,10 +266,18 @@ export class ReceiptStore {
 
   #shrink(caller: string, bytes: number): void {
     this.#live -= 1;
-    this.#bytes -= bytes;
+    this.#unbyte(caller, bytes);
     const left = (this.#perCaller.get(caller) ?? 1) - 1;
     if (left <= 0) this.#perCaller.delete(caller);
     else this.#perCaller.set(caller, left);
+  }
+
+  #unbyte(caller: string, bytes: number): void {
+    if (bytes === 0) return;
+    this.#bytes -= bytes;
+    const left = (this.#callerBytes.get(caller) ?? 0) - bytes;
+    if (left <= 0) this.#callerBytes.delete(caller);
+    else this.#callerBytes.set(caller, left);
   }
 
   /**
@@ -287,7 +299,7 @@ export class ReceiptStore {
       }
       if (held.expires_ms <= nowMs) {
         if (this.#replace.run(fingerprint, nowMs + windowMs, key, nowMs).changes === 1) {
-          this.#bytes -= held.bytes;
+          this.#unbyte(caller, held.bytes);
           return { kind: 'new' };
         }
         continue;
@@ -315,25 +327,35 @@ export class ReceiptStore {
     return { kind: 'unknown' };
   }
 
-  /** Which bound a NEW id from this caller would pass, if any. */
+  /** Which ROW bound a NEW id from this caller would pass, if any (bytes never refuse an id: `finalise` keeps or drops the body). */
   #fullFor(caller: string): 'caller' | 'store' | undefined {
-    if (this.#live >= this.#max || this.#bytes >= this.#maxBytes - this.#slack) return 'store';
+    if (this.#live >= this.#max) return 'store';
     if ((this.#perCaller.get(caller) ?? 0) >= this.#quota) return 'caller';
     return undefined;
   }
 
   /**
-   * The effect has an answer worth replaying. Returns `kept: false` when keeping it would pass the byte budget: the
-   * receipt is then `done-unkept` (the effect still succeeded; a repeat says so and names the reconcile route).
+   * The effect has an answer worth replaying. Returns `kept: false` when keeping it would pass the byte budget, or this
+   * caller's tenth of it: the receipt is then `done-unkept` (the effect still succeeded; a repeat says so and names the
+   * reconcile route).
    */
   finalise(key: string, answer: StoredAnswer): { readonly kept: boolean } {
     const headers = JSON.stringify(answer.headers);
     const bytes = Buffer.byteLength(headers) + Buffer.byteLength(answer.body);
-    if (this.#bytes + bytes > this.#maxBytes) {
+    const owner = (this.#caller.get(key) as { caller: string } | null)?.caller;
+    const mine = owner === undefined ? 0 : (this.#callerBytes.get(owner) ?? 0);
+    if (
+      owner === undefined ||
+      this.#bytes + bytes > this.#maxBytes ||
+      mine + bytes > this.#maxBytes / CALLER_QUOTA_DIVISOR
+    ) {
       this.#unkept.run(answer.status, key);
       return { kept: false };
     }
-    if (this.#finalise.run(answer.status, bytes, headers, answer.body, key).changes === 1) this.#bytes += bytes;
+    if (this.#finalise.run(answer.status, bytes, headers, answer.body, key).changes === 1) {
+      this.#bytes += bytes;
+      this.#callerBytes.set(owner, mine + bytes);
+    }
     return { kept: true };
   }
 

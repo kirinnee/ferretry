@@ -111,7 +111,7 @@ export async function answerAsk(
     () => client.call(BOARD_ROUTE, { params: { ferretId } }),
     { pause: ms => new Promise<void>(resolve => setTimeout(resolve, ms)) },
   );
-  return result.kind === 'done' ? 'applied' : 'may-have-applied';
+  return result.kind === 'may-have-applied' ? 'may-have-applied' : 'applied';
 }
 
 /** The sentence a failure reads as. */

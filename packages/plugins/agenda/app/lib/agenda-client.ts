@@ -27,6 +27,7 @@ import {
   DaemonResponseError,
   requestIdHeaders,
 } from './agenda-call.ts';
+import { isUnkeptReplay } from '@ferretry/core-asks/contract';
 import {
   AgendaOutbox,
   type AgendaOutboxBackend,
@@ -730,7 +731,8 @@ export class DaemonAgendaClient {
         const answer = await sent.settled;
         // Another tab sent it: no answer to apply here, so the board is read again like one that waited.
         // The daemon said it may have applied it (`409 outcome_unknown`): its `reconcile` route is the board, read again here.
-        if (answer === SETTLED_ELSEWHERE || answer === MAY_HAVE_APPLIED) {
+        // The daemon applied it but did not keep an answer that big (`200` replayed, `answerKept: false`): same re-read.
+        if (answer === SETTLED_ELSEWHERE || answer === MAY_HAVE_APPLIED || isUnkeptReplay(answer)) {
           waited = true;
           return undefined;
         }

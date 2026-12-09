@@ -1885,10 +1885,11 @@ device the same key, so a retry on another carrier is a replay.
 
 **How long, and how much.** Receipts leave **by age only** — never to make room. The window is **168 hours for a person** (the
 host and a paired device: the phone's outbox retries after days offline) and **24 hours for every other caller** (a ferret, the
-warden, a connector). It is wall-clock time: a clock set forward ends windows early. Three bounds refuse a NEW id with `503`
-`receipts_full` and still answer an id already held: 200,000 receipts in all, **one caller at most a tenth of that** (a runaway
-ferret is refused alone and never takes the owner's room), and 256 MiB of kept answers in all; an answer that would pass the byte
-budget is kept as `done-unkept`. The file follows the live rows down (`auto_vacuum = incremental`, a bounded slice of freed pages
+warden, a connector). It is wall-clock time: a clock set forward ends windows early. Two bounds refuse a NEW id with `503`
+`receipts_full` and still answer an id already held: 200,000 receipts in all, and **one caller at most a tenth of that** (a runaway
+ferret is refused alone and never takes the owner's room). **Bytes never refuse an id**: 256 MiB of kept answers in all, and **one
+caller at most a tenth of that**; an answer that would pass either is kept as `done-unkept`, so a runaway ferret loses its own
+replays' bodies and never the owner's room. The file follows the live rows down (`auto_vacuum = incremental`, a bounded slice of freed pages
 returned at each sweep). Every figure is wall-clock and measured on one box, not promised.
 
 **What a crash costs.** The in-flight receipt is written before the effect, so a kill between the effect and its finish leaves

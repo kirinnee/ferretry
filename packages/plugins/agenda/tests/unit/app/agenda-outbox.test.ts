@@ -55,6 +55,8 @@ class ScriptedDaemon {
   /** How many board reads (GET) reached the daemon: a "may have applied" answer is followed by one. */
   reads = 0;
   applied = 0;
+  /** Answer a repeat of a known id as the daemon does for an answer too big to keep. */
+  unkept = false;
   readonly results = new Map<string, unknown>();
   /** The request id of every POST that reached the daemon, in order. */
   readonly arrived: string[] = [];
@@ -78,6 +80,13 @@ class ScriptedDaemon {
     const known = this.results.get(id);
     if (known !== undefined) {
       if (this.mode === 'lose-reply') throw new TypeError('Failed to fetch');
+      if (this.unkept)
+        return json({
+          replayed: true,
+          answerKept: false,
+          reconcile: 'GET /v1/ferrets/:ferretId/agenda',
+          note: 'too big to keep',
+        });
       return json({ ...(known as object), replayed: true });
     }
     this.applied += 1;
@@ -1002,6 +1011,21 @@ describe('409 in_flight and 409 outcome_unknown (CORE-6b r1 B3)', () => {
     expect(client.outbox.snapshot()).toEqual([]);
     expect(client.outbox.refusals()).toEqual([]);
     expect(timers.pending.size).toBe(0);
+    expect(daemon.reads).toBeGreaterThan(readsBefore);
+  });
+
+  it('a 200 "applied, answer not kept" (X2) is a success: no parse failure, no refusal, no new id, the board is read again', async () => {
+    const daemon = new ScriptedDaemon();
+    daemon.unkept = true;
+    daemon.results.set('req-1', board());
+    const { client } = clientOver(daemon);
+    const readsBefore = daemon.reads;
+    await client.dismiss(daemonA, scopeA, 'A1');
+    await settle();
+    expect(daemon.attempted).toEqual(['req-1']);
+    expect(daemon.applied).toBe(0);
+    expect(client.outbox.snapshot()).toEqual([]);
+    expect(client.outbox.refusals()).toEqual([]);
     expect(daemon.reads).toBeGreaterThan(readsBefore);
   });
 });

@@ -393,8 +393,9 @@ describe('receipt store bounds (CORE-6b r1 B2)', () => {
     expect(json(await send(dispatcher, 'a1', { a: 1 }, 'ferret-runaway')).replayed).toBe(true);
   });
 
-  test('the byte budget: an answer that would pass it is kept as done-unkept and a repeat says it succeeded', async () => {
-    const { dispatcher, store } = world.open(1000, { maxBytes: 600 });
+  test('the byte budget: an answer that would pass a caller’s share is kept as done-unkept and a repeat says it succeeded', async () => {
+    // A caller's share is a tenth of the budget (600 of 6000): the first answer (~330) fits, the second does not.
+    const { dispatcher, store } = world.open(1000, { maxBytes: 6000 });
     world.handler = async () => jsonResponse({ pad: 'p'.repeat(300) });
     expect((await send(dispatcher, 'b1', { a: 1 })).status).toBe(200);
     expect(store.bytes).toBeGreaterThan(300);
@@ -406,19 +407,40 @@ describe('receipt store bounds (CORE-6b r1 B2)', () => {
     expect(store.bytes).toBeLessThanOrEqual(600);
   });
 
-  test('near the byte budget a new id is refused (503), an id already held is still answered', () => {
-    const store = new ReceiptStore({ path: join(world.dir, 'bytes.sqlite'), maxBytes: 1000, callerQuota: 100 });
+  test('bytes never refuse a new id: one caller fills its share, then anyone else begins NEW and is kept (X1)', () => {
+    const store = new ReceiptStore({ path: join(world.dir, 'bytes.sqlite'), maxBytes: 10_000, callerQuota: 100 });
     const answer = (n: number) => ({ status: 200, headers: [], body: 'b'.repeat(n) });
-    store.begin('k1', 'c', 'f', 0, HOUR);
-    expect(store.finalise('k1', answer(500)).kept).toBe(true);
-    store.begin('k2', 'c', 'f', 0, HOUR);
-    expect(store.finalise('k2', answer(500)).kept).toBe(false);
-    store.begin('k3', 'c', 'f', 0, HOUR);
-    expect(store.finalise('k3', answer(400)).kept).toBe(true);
+    // The runaway caller: its share is 1000 bytes; it keeps two, and every later answer is done-unkept.
+    store.begin('r1', 'ferret:runaway', 'f', 0, HOUR);
+    expect(store.finalise('r1', answer(600)).kept).toBe(true);
+    store.begin('r2', 'ferret:runaway', 'f', 0, HOUR);
+    expect(store.finalise('r2', answer(300)).kept).toBe(true);
+    store.begin('r3', 'ferret:runaway', 'f', 0, HOUR);
+    expect(store.finalise('r3', answer(300)).kept).toBe(false);
+    // Another caller is not affected: its id is NEW and its answer is kept.
+    expect(store.begin('o1', 'host', 'f', 0, HOUR)).toEqual({ kind: 'new' });
+    expect(store.finalise('o1', answer(900)).kept).toBe(true);
+    expect(store.begin('r4', 'ferret:runaway', 'f', 0, HOUR)).toEqual({ kind: 'new' });
+    expect(store.begin('r1', 'ferret:runaway', 'f', 0, HOUR).kind).toBe('done');
+    expect(store.begin('r3', 'ferret:runaway', 'f', 0, HOUR).kind).toBe('done-unkept');
+    // The share is given back when the rows age out.
+    for (let swept = 1; swept > 0; ) swept = store.sweep(2 * HOUR);
+    store.begin('r5', 'ferret:runaway', 'f', 2 * HOUR, HOUR);
+    expect(store.finalise('r5', answer(900)).kept).toBe(true);
+    store.close();
+  });
+
+  test('when the whole budget is spent by many callers a new id is still NEW and its answer is done-unkept (X1)', () => {
+    const store = new ReceiptStore({ path: join(world.dir, 'total.sqlite'), maxBytes: 1000, callerQuota: 100 });
+    const answer = { status: 200, headers: [], body: 'b'.repeat(90) };
+    for (let caller = 0; caller < 11; caller += 1) {
+      store.begin(`k${caller}`, `c${caller}`, 'f', 0, HOUR);
+      store.finalise(`k${caller}`, answer);
+    }
     expect(store.bytes).toBeLessThanOrEqual(1000);
-    expect(store.begin('k4', 'c', 'f', 0, HOUR)).toEqual({ kind: 'full', scope: 'store' });
-    expect(store.begin('k1', 'c', 'f', 0, HOUR).kind).toBe('done');
-    expect(store.begin('k2', 'c', 'f', 0, HOUR).kind).toBe('done-unkept');
+    expect(store.begin('late', 'c-late', 'f', 0, HOUR)).toEqual({ kind: 'new' });
+    expect(store.finalise('late', answer).kept).toBe(false);
+    expect(store.bytes).toBeLessThanOrEqual(1000);
     store.close();
   });
 
