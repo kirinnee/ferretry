@@ -11,7 +11,7 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 
 - **Open.** Before the protocol switches the machine answers with a status: `409 voice_not_ready` (speech not installed),
   `429 voice_busy` (one stream per device, two per machine). The first record is a text frame
-  `{t:'start', v:1, purpose:'test'|'chat', ferretId?, session?, style?, reply?:'machine'}` (`session` is optional, and only a `chat` may carry it); anything else first is a protocol error
+  `{t:'start', v:1, purpose:'test'|'chat'|'dictate', ferretId?, session?, style?, reply?:'machine'}` (`session` is optional, and only a `chat` may carry it; a `dictate` carries nothing else, see [Dictation on the machine](dictation.md#dictation-on-the-machine)); anything else first is a protocol error
   (4400), and the machine **sends nothing until it has the start record** (what it asks for decides the size of every unit
   after it). A frame after the start is a `speak` line (below), and only on a stream that asked for `reply: 'machine'`. `test` shows live words and sends nothing. `chat` sends each finished turn to `ferretId` (an id or a
   callsign, resolved as a typed send resolves it), and a second stream for the same ferret, however it is named, is refused

@@ -28,7 +28,7 @@ import {
 import { TurnUnavailable } from '../google/turns.ts';
 import { wasStopped } from '../native/stopped.ts';
 import { Deliverer, type SendMessage, type SendResult } from './deliver.ts';
-import { dispatchDictate } from './dictate.ts';
+import { dictationDone, isDictation } from './dictate.ts';
 import { ReplyOut } from './reply-out.ts';
 import { SampleBuffer, SECOND } from './samples.ts';
 import { MAX_BUFFERED, NonceLedger, type PendingWords, UplinkRate, newWords, packUnit } from './units.ts';
@@ -105,12 +105,6 @@ const NO_START_MS = 5_000;
 const OVERLOAD_AFTER = 3;
 /** The most audio ever held: a whole turn plus the backlog; a stuck engine call cannot grow it further. */
 const SAMPLES_CAP = Math.round((TURN_MAX_MS / 1000) * SECOND) + BACKLOG_KEEP;
-
-/**
- * Whether the stream accepts a v2 start record. It does not: V-2 flips the stream to v2 in one PR and deletes v1 there, so
- * until then the v1 start is the only one accepted and a v2 dictate start is refused as any other unknown start is.
- */
-const V2_START_ACCEPTED = false as boolean;
 
 type Phase = 'loading' | 'idle' | 'hearing' | 'working';
 
@@ -224,8 +218,6 @@ export class VoiceStream implements SocketHandler {
     } catch {
       throw new StreamProtocolError('the start record is not JSON');
     }
-    // The dispatch point for a v2 start: V-2 turns it on; until then the v1 start is the only one the stream accepts.
-    if (V2_START_ACCEPTED && dispatchDictate(parsed)) return;
     const start = StreamStartSchema.safeParse(parsed);
     if (!start.success) throw new StreamProtocolError('the start record is not one the stream defines');
     this.start = start.data;
@@ -358,6 +350,8 @@ export class VoiceStream implements SocketHandler {
       return;
     }
     if (this.start !== undefined) this.emit();
+    // The unit just sent was the last one a dictation has to say: its words are all down (or it has none), so it ends itself.
+    if (dictationDone(this.start, this.last, this.words)) this.endWith(STREAM_CLOSES.ended);
     if (!this.ended && this.phase !== 'loading') void this.step();
   }
 
@@ -375,12 +369,16 @@ export class VoiceStream implements SocketHandler {
   private async step(): Promise<void> {
     if (this.stepping) return;
     this.stepping = true;
+    const mutedBefore = this.muted;
     try {
       // Muting ends an open utterance; audio buffered before the mute is looked at before it is acknowledged.
       if (this.phase === 'hearing') await this.hear(this.muted);
       else if (this.phase === 'idle') {
         if (this.muted && this.samples.length <= this.seenLength) this.unitsScanned = this.unitsIn;
         else await this.scanIdle();
+        // A dictation that was already muted when this pass began has had everything it sent looked at: no voice means no words.
+        if (this.phase === 'idle' && mutedBefore && isDictation(this.start) && this.last === undefined)
+          this.settle({ turn: this.turn, outcome: 'dropped', code: 'no_words' });
       }
     } catch (error) {
       this.failTurn(this.codeOf(error));
@@ -429,7 +427,12 @@ export class VoiceStream implements SocketHandler {
     if (last !== undefined) this.lastSpeechEnd = Math.max(this.lastSpeechEnd, from + last.end);
     const silence = at - this.lastSpeechEnd;
     const length = at - this.turnStart;
-    if (muted || silence >= this.pauseSamples || length >= (TURN_MAX_MS / 1000) * SECOND) {
+    // A dictation is ONE take: a pause is part of it, and only Stop (the mute) or the cap ends it.
+    if (
+      muted ||
+      (!isDictation(this.start) && silence >= this.pauseSamples) ||
+      length >= (TURN_MAX_MS / 1000) * SECOND
+    ) {
       await this.finishTurn(Math.min(at, this.lastSpeechEnd + LEAD_IN));
       return;
     }
@@ -478,7 +481,8 @@ export class VoiceStream implements SocketHandler {
     const pausedAfter = this.nonces.seq;
     this.setWords(text, true);
     const start = this.start;
-    if (start === undefined || start.purpose === 'test') return this.settle({ turn, outcome: 'heard' });
+    if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')
+      return this.settle({ turn, outcome: 'heard' });
     const proved = await this.nonces.proof(pausedAfter, this.parts.clock);
     if (this.ended) return;
     if (!proved) {
