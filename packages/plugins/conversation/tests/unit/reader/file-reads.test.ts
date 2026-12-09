@@ -146,7 +146,11 @@ const reader = (disk: Disk, now: () => number = () => 0) =>
     },
     redactor: {
       redact: async text => mask(text),
-      batch: async work => work({ text: mask, data: value => JSON.parse(mask(JSON.stringify(value))) as unknown }),
+      batch: async work =>
+        work({
+          text: async value => mask(value),
+          data: async value => JSON.parse(mask(JSON.stringify(value))) as unknown,
+        }),
     },
     now,
   });
