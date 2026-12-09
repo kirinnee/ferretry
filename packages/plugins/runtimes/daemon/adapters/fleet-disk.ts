@@ -150,7 +150,7 @@ export class FleetDisk {
 
   /** The bytes of the regular file at `path`; throws when it is not one, is a link, or is larger than `limit`. */
   async readBytes(path: string, limit: number): Promise<Uint8Array> {
-    return await this.fleet.readBytes(this.fenced(path), limit);
+    return await this.fleet.readBytes(this.fenced(path), limit, { allowTruncated: true });
   }
 
   async readText(path: string, limit: number): Promise<string> {

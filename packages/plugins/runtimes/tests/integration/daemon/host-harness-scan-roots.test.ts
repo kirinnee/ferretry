@@ -84,6 +84,18 @@ describe('HostHarnessScanner over the kernel roots', () => {
     expect(after).not.toBe(before);
   });
 
+  it('CORE-1 B2: a skill file over 256 KiB is hashed as large, not a failure of the whole scan', async () => {
+    const big = join(user, '.claude/skills/helper/font.bin');
+    await writeFile(big, new Uint8Array(300 * 1024).fill(1));
+
+    const skill = (await scanner().scan())[0]?.skills[0];
+
+    expect(skill?.digest).toBeString();
+    // Hashed as the marker `large`: the bytes themselves are never read past the budget.
+    await writeFile(big, new Uint8Array(300 * 1024).fill(2));
+    expect((await scanner().scan())[0]?.skills[0]?.digest).toBe(skill?.digest);
+  });
+
   it('S144 never returns or opens a sign-in file, even one named inside a skill folder', async () => {
     await writeFile(join(user, '.claude/skills/helper/auth.json'), INERT);
 

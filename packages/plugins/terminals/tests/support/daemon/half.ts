@@ -137,6 +137,7 @@ export function fakeFerrets(known: readonly FerretSummary[] = [ferretSummary()])
     harnesses: () => [],
     harnessFacts: () => undefined,
     start: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
+    reserve: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
     stop: async () => undefined,
     resume: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
     attach: async () => ({ ok: false, error: { code: 'failed', reason: 'not in this test' } }),
