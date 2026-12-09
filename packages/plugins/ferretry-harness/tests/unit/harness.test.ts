@@ -15,6 +15,9 @@ import {
   emptyChildEnvironment,
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
+import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
+import type { LoginsApi, ModelListView } from '@ferretry/plugin-logins/contract';
+import { err, ok, type Result } from '@ferretry/std';
 import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
 import daemon from '../../daemon/index.ts';
 import {
@@ -137,17 +140,36 @@ function fakeAcp(
   return { api, trusted, environment, sent };
 }
 
+/** The REAL Logins port shape (`LoginsApi`, via its own fake): `providerPlan` answers a Result, never a bare plan. */
+function logins(options: { launchRefusal?: string; plan?: Result<unknown, string> | string }): LoginsApi {
+  const answer = options.plan ?? ok(PLAN);
+  return {
+    ...fakeLogins(),
+    launchRefusal: async () => options.launchRefusal,
+    providerPlan: async () => (typeof answer === 'string' ? err(answer) : (answer as Result<ProviderPlan, string>)),
+    modelLists: async () => ({
+      glm: {
+        fetchedAt: '2026-12-02T09:00:00.000Z' as ModelListView['fetchedAt'],
+        complete: true,
+        ids: ['glm-5.1', 'glm-5.1-air', '--bad'],
+      },
+    }),
+  };
+}
+
 async function fixture(
   options: {
     noFy?: boolean;
     launchRefusal?: string;
-    plan?: unknown;
+    /** What Logins answers for the login: a plan, or the one sentence it refuses with (a Result, as the real port gives). */
+    plan?: Result<unknown, string> | string;
     noAcp?: boolean;
-    noPlanning?: boolean;
+    noLogins?: boolean;
     acp?: Parameters<typeof fakeAcp>[0];
     config?: Record<string, unknown>;
   } = {},
 ) {
+  const loginsPort = logins(options);
   const acp = fakeAcp(options.acp);
   const host = await testHost({
     plugins: [harnessOwner, daemon],
@@ -161,15 +183,7 @@ async function fixture(
     }),
     updateHost: { release: VERSION, compiled: true, checks: false } as never,
     uses: {
-      logins: {
-        launchRefusal: async () => options.launchRefusal,
-        ...(options.noPlanning === true
-          ? {}
-          : {
-              providerPlan: async () => ('plan' in options ? options.plan : PLAN),
-              modelLists: async () => ({ glm: { ids: ['glm-5.1', 'glm-5.1-air', '--bad'] } }),
-            }),
-      },
+      logins: options.noLogins === true ? undefined : loginsPort,
       acp: options.noAcp === true ? undefined : acp.api,
       ferrets: { get: async (ferret: string) => (ferret === 'f1' ? ({ id: 'f1' } as never) : undefined) },
     },
@@ -185,7 +199,7 @@ async function fixture(
     };
     return { harness, spec, runner: new FakeRunner() };
   };
-  return { host, probe, open, acp };
+  return { host, probe, open, acp, logins: loginsPort };
 }
 
 for (const [key, mode, name, permissions] of [
@@ -373,7 +387,7 @@ for (const [key, mode, name, permissions] of [
       await expect(o.harness.start(o.spec, o.runner, emptyChildEnvironment())).rejects.toMatchObject({
         message: 'This preset has no tool-calling endpoint',
       });
-      const g = await fixture({ noPlanning: true });
+      const g = await fixture({ noLogins: true });
       const p = await g.open(key);
       await expect(p.harness.start(p.spec, p.runner, emptyChildEnvironment())).rejects.toMatchObject({
         name: 'LaunchRefusal',
@@ -672,6 +686,39 @@ describe('start.decide', () => {
     expect(await g.probe.decide(input())).toMatchObject({ allow: false, reason: 'No tool-calling endpoint' });
     await f.host.stop();
     await g.host.stop();
+  });
+
+  test('Logins answers a Result: its plan is unwrapped, its sentence passed on, a plan that does not parse is refused and a throw is a sentence', async () => {
+    const good = await fixture({ plan: ok(PLAN) });
+    expect((await good.probe.decide(input())).allow).toBe(true);
+    const refused = await fixture({ plan: err('A Claude Pro sign-in cannot be spent here') });
+    expect(await refused.probe.decide(input())).toMatchObject({
+      allow: false,
+      reason: 'A Claude Pro sign-in cannot be spent here',
+    });
+    const odd = await fixture({ plan: ok({ wire: 'not-a-wire' }) });
+    expect(await odd.probe.decide(input())).toMatchObject({
+      allow: false,
+      reason: 'The Ferretry harness cannot use this login’s provider',
+    });
+    const none = await fixture({ noLogins: true });
+    expect((await none.probe.decide(input())).allow).toBe(false);
+    await Promise.all([good, refused, odd, none].map(f => f.host.stop()));
+  });
+
+  test('a Logins that throws while planning is refused with the error’s own sentence, or a plain one', async () => {
+    for (const [thrown, sentence] of [
+      [new Error('the store is locked'), 'the store is locked'],
+      ['boom', 'This login cannot be used here'],
+    ] as const) {
+      const f = await fixture();
+      const real = f.logins;
+      real.providerPlan = async () => {
+        throw thrown;
+      };
+      expect(await f.probe.decide(input())).toMatchObject({ allow: false, reason: sentence });
+      await f.host.stop();
+    }
   });
 
   test('fast mode is refused with the closed code, and a good start is allowed', async () => {
