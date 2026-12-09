@@ -43,7 +43,7 @@ const rig = (answer: (route: string, init: unknown) => unknown = () => ({ state:
   } as unknown as VoicePluginClient;
   const tree = (): ReactElement => (
     <VoiceClientProvider client={client}>
-      <KeptWords ferretId="ferret-1" machine="desk" state="listening" stream={stream} />
+      <KeptWords ferretId="ferret-1" machine="desk" state="listening" stream={stream} end={() => undefined} />
     </VoiceClientProvider>
   );
   return { calls, tree, offer: (s: StreamSnapshot) => interact(() => listener?.(s)) };

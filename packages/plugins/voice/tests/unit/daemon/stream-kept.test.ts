@@ -238,3 +238,29 @@ describe('POST /v1/voice/kept/:turn/send and /drop', () => {
     expect(r.registry.kept.peek('d1', 'id-of-desk', r.now())?.state).toBe('kept');
   });
 });
+
+describe('the machine failing under a kept-words ask', () => {
+  test('a name lookup that throws is "no ferret answers to that name", never a 500', async () => {
+    const r = rig({
+      resolveFerret: async () => {
+        throw new Error('fleet unavailable');
+      },
+    });
+    r.keepFor();
+    await expect(r.post('send', '1')).rejects.toMatchObject({ status: 404, code: 'ferret_unknown' });
+    await expect(r.post('drop', '1')).rejects.toMatchObject({ status: 404, code: 'ferret_unknown' });
+    expect(r.sent).toEqual([]);
+  });
+
+  test('a send that THROWS (not just refuses) keeps the words, audits nothing, and says the machine could not hand it over', async () => {
+    const r = rig({
+      send: () => async () => {
+        throw new Error('mailbox down');
+      },
+    });
+    r.keepFor();
+    await expect(r.post('send', '1')).rejects.toMatchObject({ status: 502, code: 'send_refused' });
+    expect(r.registry.kept.peek('d1', 'id-of-desk', r.now())?.state).toBe('kept');
+    expect(r.audited).toEqual([]);
+  });
+});
