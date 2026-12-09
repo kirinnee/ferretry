@@ -138,6 +138,52 @@ describe('runtimeRefusal', () => {
     should(fromRuntime?.code).equal('not_logged_in');
   });
 
+  it('should refuse a Codex login whose access token expired long ago and was never renewed', () => {
+    // Arrange: Refresh due since 30 Nov, nine days stale — the provider had refused the renewal and nothing re-checked.
+    const NOW = '2026-12-09T19:00:00.000Z';
+    const due = (reason: 'access_expiring' | 'access_expired_refreshable', since: string | undefined) =>
+      credential('claude-main-login', {
+        status: {
+          word: 'refresh_due',
+          label: 'Refresh due',
+          reason,
+          explanation: 'x',
+          ...(since === undefined ? {} : { since }),
+          lastCheckInconclusive: false,
+        },
+      });
+
+    // Act
+    const stale = runtimeRefusal(
+      readyClaude,
+      'opus',
+      facts({ now: NOW, credentials: [due('access_expiring', '2026-11-30T10:00:00.000Z')] }),
+    );
+    const justExpired = runtimeRefusal(
+      readyClaude,
+      'opus',
+      facts({ now: NOW, credentials: [due('access_expiring', '2026-12-09T18:00:00.000Z')] }),
+    );
+    const noClock = runtimeRefusal(
+      readyClaude,
+      'opus',
+      facts({ credentials: [due('access_expiring', '2026-11-30T10:00:00.000Z')] }),
+    );
+    const noExpiry = runtimeRefusal(
+      readyClaude,
+      'opus',
+      facts({ now: NOW, credentials: [due('access_expired_refreshable', undefined)] }),
+    );
+
+    // Assert
+    should(stale?.code).equal('not_logged_in');
+    should(stale?.message).match(/has not renewed since 2026-11-30/);
+    should(stale?.remedy).match(/fy login check/);
+    should(justExpired).be.undefined();
+    should(noClock).be.undefined();
+    should(noExpiry).be.undefined();
+  });
+
   it('should refuse a launch that is unavailable as a login problem', () => {
     // Arrange
     const stuck = runtime('claude-main', { launch: { available: false, reason: 'Sign in to launch' } });

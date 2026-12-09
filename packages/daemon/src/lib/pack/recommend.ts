@@ -46,6 +46,23 @@ export interface PackFleetFacts {
   readonly now?: string;
 }
 
+/**
+ * How long a login may sit at "Refresh due" with an access token already EXPIRED before it stops counting as
+ * usable. Ferretry never refreshes on a timer (account model C6), so a login nobody uses whose renewal the
+ * provider refused would otherwise read "Refresh due" for ever and stay a move target; `fy login check`
+ * (Check now) is what proves or condemns it.
+ */
+const STALE_REFRESH_DUE_MS = 24 * 60 * 60 * 1_000;
+
+/** The instant a Codex login's access token expired, when that is long enough ago that nothing is renewing it. */
+function staleExpiry(credential: FleetCredentialView | undefined, now: string | undefined): string | undefined {
+  const status = credential?.status;
+  if (status?.word !== 'refresh_due' || status.reason !== 'access_expiring' || status.since === undefined)
+    return undefined;
+  if (now === undefined) return undefined;
+  return Date.parse(now) - Date.parse(status.since) > STALE_REFRESH_DUE_MS ? status.since : undefined;
+}
+
 const refusal = (code: PackRefusal['code'], message: string, remedy?: string): PackRefusal => ({
   code,
   message,
@@ -112,6 +129,13 @@ export function runtimeRefusal(
       'not_logged_in',
       `${name}'s login (${runtime.credential.id}) needs signing in.`,
       'Pick another model.',
+    );
+  const stale = staleExpiry(credential, facts.now);
+  if (stale !== undefined)
+    return refusal(
+      'not_logged_in',
+      `${name}'s login (${runtime.credential.id}) has not renewed since ${stale.slice(0, 10)}, so it may be dead.`,
+      'Run `fy login check <login>` to find out; pick another model meanwhile.',
     );
   const quota =
     credential === undefined ? undefined : quotaOf(credential, facts.now, facts.paneLimits?.get(runtime.credential.id));
