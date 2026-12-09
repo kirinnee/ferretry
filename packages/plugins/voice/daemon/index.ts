@@ -32,7 +32,14 @@ import { routeReplyVoice } from './lib/reply/router.ts';
 import { StateReplySpend } from './adapters/state-reply-spend.ts';
 import { SpeechEngine } from './lib/engine/engine.ts';
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
-import { mayUseFleet, type VoiceStreamDeps, voiceStreamAccept } from './lib/stream/accept.ts';
+import {
+  auditActorOf,
+  deviceKeyOf,
+  mayUseFleet,
+  sentRecorder,
+  type VoiceStreamDeps,
+  voiceStreamAccept,
+} from './lib/stream/accept.ts';
 import { enterVoiceChat } from './lib/stream/entry.ts';
 import { keptRoutes } from './lib/stream/kept.ts';
 import { StreamRegistry } from './lib/stream/registry.ts';
@@ -206,7 +213,22 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
-        ...keptRoutes,
+        ...keptRoutes({
+          registry,
+          clock: kernel.clock,
+          send,
+          resolveFerret,
+          mayChat: call =>
+            mayUseFleet((call as { readonly governance?: CallerGovernance }).governance, fleetUseGranted),
+          deviceOf: call => deviceKeyOf(call as Parameters<typeof deviceKeyOf>[0]),
+          recordSent: (call, ferretId) =>
+            sentRecorder(
+              { audit: async draft => await gate.audit(draft), log: { info: (m, f) => streamLog.info(m, f) } },
+              auditActorOf(call as Parameters<typeof auditActorOf>[0]),
+              'kept',
+            )(ferretId),
+          log: { info: (message, fields) => streamLog.info(message, fields) },
+        }),
         ...voiceRoutes(enhancement, speedups, engine, reply, elevenlabs, (body, call) =>
           enterVoiceChat(
             {

@@ -15,7 +15,14 @@ import { encodeDocument, stateLabel } from './format.ts';
 import type { HostFileInfo, HostFs } from './host-fs.ts';
 import { isInternalRootFolder } from '../../contract/internal-roots.ts';
 import { assertRecordSize } from './jsonl-scan.ts';
-import { readBytesFile, readJsonDocument, readJsonlLines, readJsonlRecords } from './readers.ts';
+import {
+  readBytesFile,
+  readJsonDocument,
+  readJsonlLines,
+  readJsonlRecords,
+  type JsonReadMeter,
+  type SlowJsonRead,
+} from './readers.ts';
 import { KeyedSerialExecutor } from './serial-executor.ts';
 import { streamJsonlLines } from './stream-lines.ts';
 import { nodeSqliteFiles, openSqlite, type SqliteFiles } from './sqlite-store.ts';
@@ -59,6 +66,10 @@ export interface StatePortOptions {
   readonly sqliteFiles?: SqliteFiles;
   /** Told each time a file is found damaged (logging, audit). */
   readonly report?: (event: StateDamageEvent) => void;
+  /** Told each time reading and parsing one JSON document took over 20 ms, with the store's id (CORE-1b). */
+  readonly onSlowJsonRead?: (event: SlowJsonRead) => void;
+  /** The monotonic clock, in milliseconds, that times a JSON read; `performance.now` when absent. */
+  readonly monotonicMs?: () => number;
   /**
    * The fence's pin on the home's private places. Absent: nothing is private here (the kernel's own state, a unit test).
    * Present: a create of a private place is pinned by identity before the create is reported done (§7.7).
@@ -127,6 +138,10 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   const root = pluginStateRoot(home, pluginId);
   const sqliteFiles = options.sqliteFiles ?? nodeSqliteFiles;
   const serial = new KeyedSerialExecutor();
+  const meter: JsonReadMeter | undefined =
+    options.onSlowJsonRead === undefined
+      ? undefined
+      : { now: options.monotonicMs ?? (() => performance.now()), slow: options.onSlowJsonRead };
   const declared = new Map<string, StateFileDef>();
   const paths = new Map<string, string>();
   for (const def of options.files) {
@@ -212,7 +227,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       def.store === 'jsonl'
         ? await readJsonlRecords(fs, def, at.path, at.label)
         : def.store === 'json'
-          ? await readJsonDocument(fs, def, at.path, at.label)
+          ? await readJsonDocument(fs, def, at.path, at.label, meter)
           : ok(undefined);
     if (!again.ok) throw new StoreDamagedError(again.error);
     healthy(at.label);
@@ -230,7 +245,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     def.store === 'secret' ? PRIVATE_FILE_MODE : (def.mode ?? PRIVATE_FILE_MODE);
 
   const readRaw = async <Shape>(def: StateFileDef<string, Shape>, at: Located): Promise<StateRead<Shape>> => {
-    if (def.store === 'json') return await readJsonDocument(fs, def, at.path, at.label);
+    if (def.store === 'json') return await readJsonDocument(fs, def, at.path, at.label, meter);
     if (def.store === 'secret' || def.store === 'opaque')
       return (await readBytesFile(fs, def, at.path, at.label)) as StateRead<Shape>;
     throw new TypeError(`state ${def.name}: a ${def.store} file is not read with read()`);
@@ -345,7 +360,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       const at = locate(def, name);
       if (def.store !== 'json') throw new TypeError(`state ${def.name}: only a json file is updated in place`);
       return await serial.run(at.path, async () => {
-        const current = await readJsonDocument(fs, def, at.path, at.label);
+        const current = await readJsonDocument(fs, def, at.path, at.label, meter);
         // Damaged is not empty: a read-modify-write never starts from a file it could not read.
         if (!current.ok) {
           note(def, current.error);
