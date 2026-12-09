@@ -885,7 +885,13 @@ export class GenericRuntimes {
         return {
           command: [program, ...args].join(' '),
           run: async () =>
-            (await this.deps.kernel.spawn.run(path, args, { sealed: true, timeout: minutes(15) })).exitCode === 0,
+            (
+              await this.deps.kernel.spawn.run(path, args, {
+                sealed: true,
+                timeout: minutes(15),
+                maxBytes: 16 * 1024 * 1024,
+              })
+            ).exitCode === 0,
         };
     }
     const installer = item.runtime.installer;

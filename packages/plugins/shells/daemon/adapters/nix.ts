@@ -56,7 +56,7 @@ export function nixTool(spawn: SpawnPort): NixTool {
 
     async devEnv(args) {
       try {
-        const result = await spawn.run('nix', args, { timeout: minutes(30) });
+        const result = await spawn.run('nix', args, { timeout: minutes(30), maxBytes: 16 * 1024 * 1024 });
         if (result.exitCode !== 0) return err(tail(result.stderr) || 'the build failed');
         return parseDevEnv(result.stdout);
       } catch {

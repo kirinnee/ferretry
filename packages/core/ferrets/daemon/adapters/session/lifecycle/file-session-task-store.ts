@@ -62,13 +62,18 @@ export class FileSessionTaskStore implements SessionTaskStore {
     // file this path NAMES when the call returns, not about the one it named a moment ago. Differing bytes are about
     // to be replaced anyway, so they take the publish path.
     const bytes = new TextEncoder().encode(document);
-    const replayed = await this.root.readDurable(file, undefined, async held => {
-      if (new TextDecoder().decode(held.bytes) !== document) return false;
-      // The folder's own entry and the entry naming it, parent first.
-      await this.root.syncDirectory(dirname(file) as FencedPath, { parent: true });
-      await this.assertStillNames(file, held.stillNames);
-      return true;
-    });
+    const replayed = await this.root.readDurable(
+      file,
+      undefined,
+      async held => {
+        if (new TextDecoder().decode(held.bytes) !== document) return false;
+        // The folder's own entry and the entry naming it, parent first.
+        await this.root.syncDirectory(dirname(file) as FencedPath, { parent: true });
+        await this.assertStillNames(file, held.stillNames);
+        return true;
+      },
+      { allowTruncated: true },
+    );
     if (replayed === true) return file;
     await this.root.publish(file, bytes, { mode: 0o600 });
     return file;
