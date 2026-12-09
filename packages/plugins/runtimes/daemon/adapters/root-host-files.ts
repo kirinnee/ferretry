@@ -26,6 +26,9 @@ type Mounted =
     }
   | { readonly kind: 'file'; readonly file: RootFileHandle };
 
+/** These ports promise "at most `limit` bytes": a longer file is read up to the limit, and each caller judges the length itself. */
+const ATMOST = { allowTruncated: true } as const;
+
 /** Finds what serves `absolutePath`, or `undefined` when nothing the plugin holds reaches it. */
 export type HostMounts = (absolutePath: string) => Mounted | undefined;
 
@@ -89,12 +92,12 @@ export function rootHostFiles(mounts: HostMounts): HostFiles {
     readBytes: async (path, limit) => {
       const target = mount(path);
       if (target.kind === 'file')
-        return await target.file.stat().then(s => (s === undefined ? undefined : target.file.readBytes(limit)));
+        return await target.file.stat().then(s => (s === undefined ? undefined : target.file.readBytes(limit, ATMOST)));
       if (target.browseOnly) throw refused(path);
       await target.check?.(target.inside);
       const at = resolveIn(target.root, target.inside, path);
       return await orAbsent(target, async () =>
-        (await target.root.lstat(at)) === undefined ? undefined : await target.root.readBytes(at, limit),
+        (await target.root.lstat(at)) === undefined ? undefined : await target.root.readBytes(at, limit, ATMOST),
       );
     },
     stat: async path => {
