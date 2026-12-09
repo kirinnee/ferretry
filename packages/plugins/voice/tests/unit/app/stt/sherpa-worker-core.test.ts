@@ -17,7 +17,20 @@ import {
   STREAM_LEAD_SAMPLES,
   STREAM_TAIL_SAMPLES,
 } from '../../../../app/lib/stt/sherpa-worker-core.ts';
-import { type SherpaCatalogModel, SHERPA_ZIPFORMER_MODEL } from '../../../../app/lib/stt/sherpa-models.ts';
+import { PARAKEET_TDT_110M_MODEL, type SherpaCatalogModel } from '../../../../app/lib/stt/sherpa-models.ts';
+
+/** A streaming, all-capitals model of the kind the catalog no longer ships: the worker still serves one, so a fixture keeps its behaviour proven. */
+const SHERPA_ZIPFORMER_MODEL = {
+  ...PARAKEET_TDT_110M_MODEL,
+  id: 'sherpa-zipformer-en',
+  label: 'Zipformer test',
+  shortName: 'Sherpa Zipformer',
+  streaming: true,
+  cache: 'fy:voice:sherpa-zipformer-en',
+  keyRoot: '/fy-stt/sherpa-zipformer-en',
+  recognizer: { kind: 'online-transducer' },
+  textCase: 'upper',
+} as unknown as SherpaCatalogModel;
 
 /** A stream that hears scripted phrases: each push reveals the next text, `endpoint` closes it. */
 class FakeStream implements SherpaStreamPort {
@@ -97,7 +110,7 @@ const harness = (
     },
     post: reply => replies.push(reply),
     now: () => clock,
-    ...(options.lookup === undefined ? {} : { lookup: options.lookup }),
+    lookup: options.lookup ?? (id => (id === SHERPA_ZIPFORMER_MODEL.id ? SHERPA_ZIPFORMER_MODEL : null)),
   });
   return { core, replies, streams, scripts, loads: () => loads };
 };

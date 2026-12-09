@@ -38,27 +38,13 @@ export const SIZE_FULL_BYTES = 700_000_000;
 export const MIN_BAR = 0.05;
 
 export const ENGINE_MEASURES: Readonly<Record<OnDeviceModelId, EngineMeasure>> = {
-  'sherpa-zipformer-en': { stopToTextSeconds: 0.4, keyTerms: 17 },
-  'moonshine-tiny-en': { stopToTextSeconds: 2.0, keyTerms: 23 },
-  'moonshine-base-en': { stopToTextSeconds: 3.4, keyTerms: 29 },
-  'whisper-tiny-en': { stopToTextSeconds: 7.6, keyTerms: 30 },
-  'whisper-base-en': { stopToTextSeconds: 14.3, keyTerms: 28 },
   'parakeet-tdt-110m': { stopToTextSeconds: 1.7, keyTerms: 27 },
-  'vosk-small-en': { stopToTextSeconds: 2.7, keyTerms: 19 },
-  parakeet: { stopToTextSeconds: 7.1, keyTerms: 29 },
   'google-audio-transcriber': { stopToTextSeconds: 8.2 },
 };
 
 /** The one sentence under each engine's name: what it is for, in plain words. */
 export const ENGINE_LINES: Readonly<Record<OnDeviceModelId, string>> = {
-  'sherpa-zipformer-en': 'Fastest. Words appear as you speak.',
-  'moonshine-tiny-en': 'Small and quick. Good for short notes.',
-  'moonshine-base-en': 'Balanced. Good with technical words.',
-  'whisper-tiny-en': 'Small download, slower after Stop.',
-  'whisper-base-en': 'Careful, but slow on a phone.',
   'parakeet-tdt-110m': 'Accurate and light. The phone default.',
-  'vosk-small-en': 'Smallest. Best for plain sentences.',
-  parakeet: 'Most accurate. Wants a laptop.',
   'google-audio-transcriber': 'Live words and punctuation. A laptop.',
 };
 
@@ -68,14 +54,7 @@ export const ENGINE_LINES: Readonly<Record<OnDeviceModelId, string>> = {
  * arriving live or after Stop). The long line and the measured paragraph stay behind the card's "i" and in Settings › Voice.
  */
 export const ENGINE_BRIEF_LINES: Readonly<Record<OnDeviceModelId, string>> = {
-  'sherpa-zipformer-en': '',
-  'moonshine-tiny-en': '',
-  'moonshine-base-en': '',
-  'whisper-tiny-en': '',
-  'whisper-base-en': '',
   'parakeet-tdt-110m': '',
-  'vosk-small-en': '',
-  parakeet: '',
   'google-audio-transcriber': '',
 };
 

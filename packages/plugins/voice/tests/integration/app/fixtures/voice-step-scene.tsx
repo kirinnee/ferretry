@@ -187,7 +187,7 @@ const readAloud = createReadAloud({ speaker, language: () => 'en-US' });
 const voices = new OnDeviceVoices(
   ON_DEVICE_MODELS.map(model => {
     const bytes = modelDownloadBytes(model);
-    const installed = model.id === 'sherpa-zipformer-en';
+    const installed = model.id === 'parakeet-tdt-110m';
     const status: ModelStoreStatus = installed
       ? { state: 'installed', version: 'fake', bytes, installedAt: '2026-10-22T00:00:00.000Z' }
       : { state: 'absent' };
@@ -207,7 +207,7 @@ const initial: SttSettings =
     : saved === 'off'
       ? { ...DEFAULT_STT_SETTINGS, enabled: false, engine: 'browser' }
       : view === 'speedups' || saved === 'sherpa'
-        ? { ...DEFAULT_STT_SETTINGS, engine: 'sherpa-zipformer-en' }
+        ? { ...DEFAULT_STT_SETTINGS, engine: 'google-audio-transcriber' }
         : DEFAULT_STT_SETTINGS;
 
 const memory = new Map<string, unknown>();

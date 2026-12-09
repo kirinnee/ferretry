@@ -36,7 +36,7 @@ setDefaultTimeout(60_000);
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_VOICE_STEP_SHOTS_DIR ?? '';
 const FAKE_KEY = 'gsk-fake-key-0123456789abcdef';
-/** Every engine card under "Show every engine": each catalog model, then the browser's card and the off card the grid adds. */
+/** Every engine card on the page: each catalog model, then the browser's card and the off card the grid adds. */
 const ENGINE_CARDS = ON_DEVICE_MODELS.length + 2;
 
 let browser: Awaited<ReturnType<typeof sharedChromium>>;
@@ -497,22 +497,6 @@ describe('the Voice first-run page', () => {
       await close();
     }
   });
-
-  it('"Show every engine" opens the whole list and is not a button (1280)', async () => {
-    const { tab, close } = await open(VIEWPORTS[0], 'studio-light', VOICE, CARD);
-    try {
-      await tab.getByText('Show every engine').click();
-      await tab.waitForFunction(n => document.querySelectorAll('.fy-engine-card').length === n, ENGINE_CARDS);
-      expect(
-        await tab
-          .locator('.fy-voice-step button:not(.fy-engine-mini):not(.fy-engine-info):not([data-test-action])')
-          .count(),
-      ).toBe(0);
-      expect(((await fakeOf(tab)) as Fake).writes).toEqual([]);
-    } finally {
-      await close();
-    }
-  });
 });
 
 describe('the Speed-ups first-run page', () => {
@@ -630,12 +614,11 @@ describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () =
             // One width for every card, whatever its label says (the owner's "fixed width").
             expect(Math.abs(button.w - (installs[0]?.w ?? 0))).toBeLessThanOrEqual(1);
           }
-          await tab.getByText('Show every engine').click();
           await tab.waitForFunction(n => document.querySelectorAll('.fy-engine-card').length === n, ENGINE_CARDS);
           const all = (await bodyButtons(tab, '.fy-voice-step .fy-engine-card')).filter(button =>
             /^(Install|Resume)/.test(button.label),
           );
-          expect(all.length).toBeGreaterThan(installs.length);
+          expect(all.length).toBeGreaterThanOrEqual(installs.length);
           for (const button of all) {
             expect(button.w >= BUTTON_MIN_WIDTH ? '' : `${button.label}: ${button.w}px`).toBe('');
             expect(Math.abs(button.w - (installs[0]?.w ?? 0))).toBeLessThanOrEqual(1);
@@ -645,9 +628,8 @@ describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () =
           );
           expect(scrollX).toBeLessThanOrEqual(0);
           if (shotsDir !== '') {
-            // The picture is of the END of the page: the last cards, then "Show every engine" with its ring on.
+            // The picture is of the END of the page: the last cards, with the focus ring on.
             await tab.keyboard.press('Tab');
-            await tab.locator('.fy-voice-more > summary').focus();
             await tab.keyboard.press('Shift+Tab');
             await tab.keyboard.press('Tab');
             await tab.waitForTimeout(150);
@@ -698,7 +680,7 @@ describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () =
         }
       });
 
-      it(`no focus ring on the Voice or Speed-ups page is cut by the frame, 'Show every engine' included (${viewport.name}, ${theme})`, async () => {
+      it(`no focus ring on the Voice or Speed-ups page is cut by the frame, every engine card included (${viewport.name}, ${theme})`, async () => {
         for (const [query, waitFor] of [
           [VOICE, CARD],
           [SPEEDUPS, '[data-device-key]'],
@@ -708,12 +690,10 @@ describe('r11-1b G3: the Voice and Speed-ups buttons and their focus ring', () =
             await tab.waitForTimeout(600);
             const walk = await walkFocusRings(tab);
             expect(walk.stops.length).toBeGreaterThan(3);
-            if (query === VOICE) expect(walk.stops.some(stop => stop.label.includes('Show every engine'))).toBe(true);
             expect(walk.violations).toEqual([]);
             if (query === VOICE) {
-              // r11-1c C2: the same walk AFTER "Show every engine" is open, plus every engine card by the arrow keys (the cards are
+              // r11-1c C2: the same walk, plus every engine card by the arrow keys (the cards are
               // one radio group: one Tab stop). The last cards' rings used to be cut at the bottom of the frame (5.4 px).
-              await tab.getByText('Show every engine').click();
               await tab.waitForFunction(n => document.querySelectorAll('.fy-engine-card').length === n, ENGINE_CARDS);
               const open = await walkFocusRings(tab, 150);
               expect(open.violations).toEqual([]);
@@ -907,13 +887,13 @@ describe('O8 item 8: the Voice picture', () => {
     }
   }
 
-  it('the radar follows the pick: Moonshine has no live words; the browser voice draws an empty frame (1280)', async () => {
+  it('the radar follows the pick: Parakeet 110M has no live words; the browser voice draws an empty frame (1280)', async () => {
     const { tab, close } = await open(VIEWPORTS[0], 'studio-light', SHERPA, '[data-voice-demo]');
     try {
       const left = () =>
         tab.evaluate(() => Number(document.querySelectorAll('.fy-wd__vertex')[3]?.getAttribute('cx') ?? 'NaN'));
       expect(await left()).toBeCloseTo(74, 0);
-      await tab.locator('.fy-engine-card[data-engine="moonshine-base-en"] input').click();
+      await tab.locator('.fy-engine-card[data-engine="parakeet-tdt-110m"] input').click();
       await tab.waitForFunction(() => document.querySelector('[data-voice-demo="after"]') !== null);
       expect(await left()).toBeCloseTo(120 - 46 * 0.2, 0);
       expect((await probeWave(tab)).kind).toBe('after');
@@ -1110,7 +1090,6 @@ describe('the pinned Voice strip (O9)', () => {
         const { tab, close } = await open(PHONE, theme, VOICE, CARD);
         try {
           // Every engine open, so the page is long enough to scroll under the strip.
-          await tab.locator('.fy-voice-more summary').click();
           await tab.waitForTimeout(300);
           const strip = await pinnedStrip(tab, where);
           await tab.waitForTimeout(150);
@@ -1192,7 +1171,6 @@ describe('the Voice preview fits its slot and the height guard holds (O9 round 2
     it(`does not pin the preview on a 559 px tall wide screen (${theme})`, async () => {
       const { tab, close } = await open(WIDE_SHORT, theme, VOICE, CARD);
       try {
-        await tab.locator('.fy-voice-more summary').click();
         await tab.waitForTimeout(300);
         const scroll = await demoScroll(tab);
         expect(scroll.scrollable, 'the page scrolls').toBeGreaterThan(150);
@@ -1209,7 +1187,6 @@ describe('the Voice preview fits its slot and the height guard holds (O9 round 2
     it(`keeps the preview pinned on a 900 px tall wide screen (${theme})`, async () => {
       const { tab, close } = await open(WIDE, theme, VOICE, CARD);
       try {
-        await tab.locator('.fy-voice-more summary').click();
         await tab.waitForTimeout(300);
         const scroll = await demoScroll(tab);
         expect(scroll.scrollable, 'the page scrolls').toBeGreaterThan(150);

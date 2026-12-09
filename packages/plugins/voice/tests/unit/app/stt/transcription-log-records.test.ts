@@ -87,7 +87,13 @@ class ScriptedIndexedDb implements TranscriptionLogDatabaseFactory {
   }
 }
 
-const row = (id: string): TranscriptionEntry => ({ id, at: 1, engine: 'parakeet', raw: 'hello', outcome: 'pending' });
+const row = (id: string): TranscriptionEntry => ({
+  id,
+  at: 1,
+  engine: 'parakeet-tdt-110m',
+  raw: 'hello',
+  outcome: 'pending',
+});
 
 describe('the transcription log IndexedDB records', () => {
   it('should keep, list, delete and clear rows in their own database, closing it every time', async () => {

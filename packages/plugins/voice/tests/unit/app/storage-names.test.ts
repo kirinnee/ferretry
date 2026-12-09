@@ -4,7 +4,6 @@ import { ON_DEVICE_MODELS } from '../../../app/lib/stt/model-catalog.ts';
 import {
   DICTATION_DEBUG_STORAGE_KEY,
   LIVE_VOICE_STORAGE_KEY,
-  SPEED_MEMORY_STORAGE_KEY,
   STT_SETTINGS_STORAGE_KEY,
   VOICE_DATABASE,
 } from '../../../app/lib/storage-names.ts';
@@ -12,7 +11,6 @@ import {
 describe('the browser-side names (§9.4)', () => {
   test('each is what the shell’s own name functions make for the voice id', () => {
     expect(STT_SETTINGS_STORAGE_KEY).toBe(localKey('voice', 'stt-settings'));
-    expect(SPEED_MEMORY_STORAGE_KEY).toBe(localKey('voice', 'speed-memory'));
     expect(LIVE_VOICE_STORAGE_KEY).toBe(localKey('voice', 'live-settings'));
     expect(DICTATION_DEBUG_STORAGE_KEY).toBe(localKey('voice', 'dictation-debug'));
     expect(VOICE_DATABASE).toBe(databaseName('voice'));

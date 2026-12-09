@@ -187,7 +187,6 @@ describe('Voice settings in the real Settings shell', () => {
           expect(rows.length * (rows[0]?.length ?? 0)).toBe(4);
           await shoot(page, viewport, scheme, 'voice');
           await page.setViewportSize({ width: viewport.width, height: viewport.height });
-          await page.locator('[data-engine-show-all]').click();
           const panel = await rect(page, '.fy-settings-page');
           // The panel is what the layout follows: hold the 768 case to the stacked layout (list above, panel >= 480 px).
           if (viewport.name === '768') {
@@ -369,13 +368,12 @@ describe('Voice settings in the real Settings shell', () => {
         await fresh.close();
       }
       for (const [pick, label] of [
-        ['parakeet', 'Parakeet'],
-        ['sherpa-zipformer-en', 'Zipformer'],
+        ['parakeet-tdt-110m', 'Parakeet 110M'],
+        ['google-audio-transcriber', 'Google live words'],
       ] as const) {
         const stored = await open(viewport, 'light', 'voice', `&engine=${pick}&device=${device}`);
         try {
           await stored.page.waitForSelector('.fy-engine-card');
-          if (pick === 'parakeet') await stored.page.getByRole('button', { name: /Show every engine/u }).click();
           const checked = await stored.page.evaluate(() =>
             [...document.querySelectorAll<HTMLInputElement>('.fy-engine-card input[type="radio"]')]
               .filter(radio => radio.checked)
@@ -586,10 +584,9 @@ describe('the Google live-words engine card in Settings › Voice', () => {
         const { page, problems, close } = await open(viewport, scheme, 'voice', `&device=${device}`);
         try {
           await page.waitForSelector('.fy-engine-card');
-          await page.getByRole('button', { name: /Show every engine/u }).click();
           const card = page.locator('.fy-engine-card[data-engine="google-audio-transcriber"]');
           await card.scrollIntoViewIfNeeded();
-          const parakeet = page.locator('.fy-engine-card[data-engine="parakeet"]');
+          const parakeet = page.locator('.fy-engine-card[data-engine="parakeet-tdt-110m"]');
           expect((await card.boundingBox())?.height, 'the same fixed height as every other card').toBe(
             (await parakeet.boundingBox())?.height,
           );

@@ -164,10 +164,8 @@ describe('the engine cards', () => {
         for (const view of ['all', 'downloading'] as const) {
           const { context, tab } = await open(view, viewport, mode, viewport.phone ? 2_400 : viewport.height);
           await tab.waitForSelector('.fy-engine-card');
-          if (view === 'all') {
-            await tab.getByText('Show every engine').click();
-            await tab.waitForFunction(() => document.querySelectorAll('.fy-engine-card').length === 11);
-          }
+          if (view === 'all')
+            await tab.waitForFunction(() => document.querySelectorAll('.fy-engine-card').length === 4);
           if (view === 'downloading') await tab.waitForSelector('[role="progressbar"]');
           const heights = await tab
             .locator('.fy-engine-card')
