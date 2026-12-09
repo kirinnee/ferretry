@@ -15,6 +15,7 @@ import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { z } from 'zod';
 import { HarnessViewSchema } from '../../../contract/index.ts';
+import { poolFilesOf } from './pool-files.ts';
 import { type FlowOf, SignInPage } from './sign-in-page.tsx';
 
 /** What each tool opens: its own sign-in slot (Logins fills it), and the subject that locks Logins' add-login panel to its keys. */
@@ -35,6 +36,7 @@ export function createSignInPanel(client: PluginClient) {
       tool => tool.harness === key,
     )?.command;
   const subscribe = (onChange: () => void) => client.subscribe(LoginChanged, onChange);
+  const pools = poolFilesOf(client);
   return function SignInPanel({ step }: PanelProps): ReactNode {
     const daemon = daemonOfClient(client);
     const flowOf = useCallback<FlowOf>(
@@ -55,7 +57,7 @@ export function createSignInPanel(client: PluginClient) {
       },
       [daemon],
     );
-    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf }), []);
+    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, pools }), []);
     return <SignInPage step={step} {...stable} flowOf={flowOf} />;
   };
 }
