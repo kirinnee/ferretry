@@ -33,33 +33,59 @@ export interface HeldReadInit {
  */
 const pageClock = (): number => performance.timeOrigin + performance.now();
 
-/** A memory {@link HeldStore}: bounded, least-recently-used (a `get` counts as use), and stamping `savedAt` itself. */
-export function memoryHeldStore(options: { readonly now?: () => number; readonly limit?: number } = {}): HeldStore {
+/** The most body bytes one memory store holds (4 MiB): a few large boards must not hold the page's memory hostage. */
+export const HELD_READ_BYTE_LIMIT = 4 * 1024 * 1024;
+
+/** The bytes a held body takes once serialised (UTF-8). */
+const bodyBytes = (body: unknown): number => new TextEncoder().encode(JSON.stringify(body) ?? '').byteLength;
+
+/**
+ * A memory {@link HeldStore}: bounded by row count and by total body bytes, least-recently-used (a `get` counts as use),
+ * and stamping `savedAt` itself. Past either cap the oldest rows are forgotten until both hold again.
+ */
+export function memoryHeldStore(
+  options: { readonly now?: () => number; readonly limit?: number; readonly byteLimit?: number } = {},
+): HeldStore {
   const now = options.now ?? pageClock;
   const limit = options.limit ?? HELD_READ_LIMIT;
-  const rows = new Map<string, { readonly etag: string; readonly body: unknown; readonly savedAt: number }>();
+  const byteLimit = options.byteLimit ?? HELD_READ_BYTE_LIMIT;
+  type Row = { readonly etag: string; readonly body: unknown; readonly savedAt: number; readonly bytes: number };
+  const rows = new Map<string, Row>();
+  let heldBytes = 0;
+  const forget = (key: string): void => {
+    const row = rows.get(key);
+    if (row === undefined) return;
+    heldBytes -= row.bytes;
+    rows.delete(key);
+  };
   return {
     async get(key) {
       const row = rows.get(key);
-      if (row !== undefined) {
-        rows.delete(key);
-        rows.set(key, row);
-      }
-      return row;
+      if (row === undefined) return undefined;
+      rows.delete(key);
+      rows.set(key, row);
+      return { etag: row.etag, body: row.body, savedAt: row.savedAt };
     },
     async put(key, held) {
-      rows.delete(key);
-      rows.set(key, { ...held, savedAt: now() });
+      // The 304 path hands back the very body it got from `get`: reuse its measured size, never serialise it again.
+      const prior = rows.get(key);
+      const bytes = prior !== undefined && prior.body === held.body ? prior.bytes : bodyBytes(held.body);
+      forget(key);
+      // A body that can never fit is refused before anything else is evicted.
+      if (bytes > byteLimit) return;
+      rows.set(key, { ...held, savedAt: now(), bytes });
+      heldBytes += bytes;
       for (const oldest of rows.keys()) {
-        if (rows.size <= limit) break;
-        rows.delete(oldest);
+        if (rows.size <= limit && heldBytes <= byteLimit) break;
+        forget(oldest);
       }
     },
     async drop(key) {
-      rows.delete(key);
+      forget(key);
     },
     async wipe() {
       rows.clear();
+      heldBytes = 0;
     },
   };
 }

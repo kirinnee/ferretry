@@ -411,6 +411,9 @@ repository variable **`MACOS_SMOKE`** is the owner's way out, the macOS twin of 
   skips both and `goreleaser` starts at once instead of waiting 1.5-2.5 minutes for a build nobody uses. The gate
   has two exclusive halves: switch off, `compile` AND the smoke both `success`; switch on, both `skipped`. A mixed
   state (a variable flipped mid-run) publishes nothing.
+- **It never skips a pre-release.** A tag with a `-` (`vX.Y.Z-rc.N`) runs `compile` and `smoke-darwin` whatever the
+  switch says, and `goreleaser` publishes it only after both pass: a release candidate is never published with its
+  darwin binary unproven. (`sign` does not run for it either.)
 - **It ships an unproven darwin binary.** Nothing else runs the cross-compiled darwin binary, so while the switch is
   on, a release is published without the darwin binary having started once on a Mac.
 - **It is never silent.** `compile` (`ci.yaml`) and `goreleaser` (`cd.yaml`) run

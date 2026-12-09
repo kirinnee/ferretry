@@ -16,6 +16,7 @@ import {
   type StreamControl,
   type StreamSnapshot,
   type StreamStart,
+  type StreamState,
   UNIT_SAMPLES,
   UnitAssembler,
   WordsAssembler,
@@ -97,7 +98,25 @@ export interface VoiceStreamOptions {
   readonly onMicUnit?: (pcm: Int16Array) => void;
 }
 
+/** Something that listens to a stream. Returned by every `on…` seam: call it to stop listening. */
+type Unlisten = () => void;
+
 export interface VoiceStreamHandle {
+  /**
+   * SEAMS (V-0): later features listen here instead of editing this file. A listener may be added or removed at any time, runs
+   * in the order it was added, and one that throws is skipped (a listener never ends the stream or starves the next one).
+   *
+   * Every snapshot, as it arrives (before its words are assembled).
+   */
+  onSnapshot(listener: (snapshot: StreamSnapshot) => void): Unlisten;
+  /** The machine's state for the turn changed: called with the snapshot's turn and its new state (the first snapshot included). */
+  onTurnState(listener: (turn: number, state: StreamState) => void): Unlisten;
+  /** The first sound of a reply line reached this device: called once per line with the machine's id for it. */
+  onFirstLine(listener: (lineId: number) => void): Unlisten;
+  /** Bytes this stream has handed to the socket so far (text and binary frames; the shell's own sealing and framing are not counted). */
+  bytesSent(): number;
+  /** Bytes of frames this stream has received from the socket so far (same measure). */
+  bytesReceived(): number;
   /**
    * Sends a reply line to the machine to be spoken, cut into pieces that each fit one frame. Each piece is a line of its
    * own with its own id, in order; the ids and their words are returned so the caller can read a failed one itself. A line
@@ -161,8 +180,36 @@ export function openVoiceStream(
   let control: StreamControl = 'none';
   let muted = false;
   let unitsSent = 0;
+  let sentBytes = 0;
+  let receivedBytes = 0;
+  let lastTurnState: { readonly turn: number; readonly state: StreamState } | undefined;
+  const snapshotListeners = new Set<(snapshot: StreamSnapshot) => void>();
+  const turnStateListeners = new Set<(turn: number, state: StreamState) => void>();
+  const firstLineListeners = new Set<(lineId: number) => void>();
   let ended = false;
   let sentence: string | undefined;
+
+  const byteLengthOf = (frame: string | ArrayBuffer | ArrayBufferView): number =>
+    typeof frame === 'string' ? new TextEncoder().encode(frame).byteLength : frame.byteLength;
+  const notify = <A extends unknown[]>(listeners: ReadonlySet<(...args: A) => void>, ...args: A): void => {
+    for (const listener of [...listeners]) {
+      try {
+        listener(...args);
+      } catch {
+        // A listener is not the stream's business: it never ends the stream or starves the listeners after it.
+      }
+    }
+  };
+  const listen = <L>(listeners: Set<L>, listener: L): Unlisten => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
+  const transmit = (frame: string | Uint8Array): void => {
+    sentBytes += byteLengthOf(frame);
+    socket.send(frame);
+  };
 
   const hear = (audio: NonNullable<StreamSnapshot['audio']>, pcm: Int16Array | undefined): void => {
     if (audio.id < hushedBelow || droppedIds.has(audio.id)) return;
@@ -170,6 +217,7 @@ export function openVoiceStream(
       options.player?.play(pcm, audio.id);
       if (!began.has(audio.id)) {
         began.add(audio.id);
+        notify(firstLineListeners, audio.id);
         const at = sentAt.get(audio.id);
         events.onSpeech?.({
           id: audio.id,
@@ -186,7 +234,7 @@ export function openVoiceStream(
   /** Sends one line to be spoken; its first sound is timed from now, when it really left. */
   const sendLine = (id: number, text: string): void => {
     sentAt.set(id, now());
-    socket.send(encodeSpeakFrame({ t: 'speak', id, text }));
+    transmit(encodeSpeakFrame({ t: 'speak', id, text }));
   };
 
   const finish = (code: number | undefined, reason: string): void => {
@@ -202,7 +250,7 @@ export function openVoiceStream(
     {},
     {
       onOpen: () => {
-        socket.send(JSON.stringify(start));
+        transmit(JSON.stringify(start));
         opened = true;
         const waiting = held;
         held = [];
@@ -212,7 +260,7 @@ export function openVoiceStream(
             if (ended || pcm.length !== UNIT_SAMPLES) return;
             // Muted time is zero samples by contract: the microphone's audio never leaves the device while muted.
             const sending = muted ? new Int16Array(UNIT_SAMPLES) : pcm;
-            socket.send(encodeUplinkUnit({ pcm: sending, control, echo }));
+            transmit(encodeUplinkUnit({ pcm: sending, control, echo }));
             unitsSent += 1;
             options.onMicUnit?.(sending);
             // A control rides ONE unit; the next is plain audio again.
@@ -224,7 +272,9 @@ export function openVoiceStream(
           });
       },
       onFrame: frame => {
-        if (typeof frame === 'string' || ended) return;
+        if (ended) return;
+        receivedBytes += byteLengthOf(frame);
+        if (typeof frame === 'string') return;
         try {
           for (const unit of assembler.push(frame)) {
             const decoded = wantsReply
@@ -238,6 +288,11 @@ export function openVoiceStream(
             }
             if (snapshot.audio !== undefined) hear(snapshot.audio, decoded.pcm);
             if (snapshot.error !== undefined) sentence = snapshot.error.message;
+            if (lastTurnState?.turn !== snapshot.turn || lastTurnState.state !== snapshot.state) {
+              lastTurnState = { turn: snapshot.turn, state: snapshot.state };
+              notify(turnStateListeners, snapshot.turn, snapshot.state);
+            }
+            notify(snapshotListeners, snapshot);
             events.onSnapshot(snapshot);
             if (snapshot.words !== undefined) {
               const whole = words.accept(snapshot.words);
@@ -263,10 +318,15 @@ export function openVoiceStream(
     began.clear();
     // Lines still held never reached the machine: dropping them is the whole hush.
     held = [];
-    if (wantsReply && opened) socket.send(encodeHushFrame(cut));
+    if (wantsReply && opened) transmit(encodeHushFrame(cut));
   };
 
   const handle: VoiceStreamHandle = {
+    onSnapshot: listener => listen(snapshotListeners, listener),
+    onTurnState: listener => listen(turnStateListeners, listener),
+    onFirstLine: listener => listen(firstLineListeners, listener),
+    bytesSent: () => sentBytes,
+    bytesReceived: () => receivedBytes,
     speak: text => {
       if (!wantsReply || ended) return [];
       const lines: { id: number; text: string }[] = [];
@@ -288,7 +348,7 @@ export function openVoiceStream(
         droppedIds.add(id);
         const waiting = held.findIndex(line => line.id === id);
         if (waiting !== -1) held.splice(waiting, 1);
-        else if (opened) socket.send(encodeDropFrame(id));
+        else if (opened) transmit(encodeDropFrame(id));
       }
     },
     unitsSent: () => unitsSent,
@@ -298,7 +358,7 @@ export function openVoiceStream(
       if (ended) return;
       // The machine hears "end" in a unit of its own, then the close: it stops listening at once and frees its place.
       try {
-        socket.send(encodeUplinkUnit({ pcm: new Int16Array(UNIT_SAMPLES), control: 'end', echo }));
+        transmit(encodeUplinkUnit({ pcm: new Int16Array(UNIT_SAMPLES), control: 'end', echo }));
       } catch {
         // The socket was already gone: closing is all that is left.
       }
