@@ -1,64 +1,64 @@
-import { listedItem, type AskItem, type AsksApi } from '@ferretry/core-asks/contract';
+import type { AsksApiV2, AskItem, AskRow } from '@ferretry/core-asks/contract/v2';
 import {
   AGENDA_OPEN_DEFAULT_LIMIT,
   AGENDA_OPEN_SUMMARY,
   AGENDA_SUMMARY_OMITS,
-  DAEMON_AGENDA_ID,
   type AgendaOpenSession,
   type AgendaOpenPage,
   type AgendaOpenQuery,
 } from '../../contract/index.ts';
+import { readRows } from './find-pages.ts';
+import { wireItem } from './board-wire.ts';
 
+/** One item as a list row (`view=summary`): the prose a list row never draws is left off the item and off each revision's `previous`. */
 const without = <Shape extends object>(value: Shape): Shape => {
   const row = { ...value } as Record<string, unknown>;
   for (const field of AGENDA_SUMMARY_OMITS) delete row[field];
   return row as Shape;
 };
+// A row-built item carries no revisions (a v2 row has none), so the summary is just the item without its long prose.
+const summaryRow = (item: AskItem): AskItem => without(item);
 
-/**
- * One item as a list row (`view=summary`): the prose a list row never draws is left off the item, and off each revision's
- * `previous`, which records those same fields as they were. Everything a task draws or answers with stays.
- */
-const summaryRow = (item: AskItem): AskItem => ({
-  ...without(item),
-  ...(item.revisions === undefined
-    ? {}
-    : { revisions: item.revisions.map(revision => ({ ...revision, previous: without(revision.previous) })) }),
-});
+/** The most items one ferret carries in a roll-up page (the wire schema's bound). */
+const MAX_PER_FERRET = 20;
 
 /**
  * EVERY FERRET'S OPEN ASKS, ONE PAGE AT A TIME (docs/agenda.md § The roll-up).
  *
- * The agenda lists what waits on the owner and what the owner put aside, from every ferret on the machine. This reads the
- * asks Asks holds as open and answers in ferret-id order, so a page names where it stopped and the next one starts after
- * it. A ferret is never split across pages: a board holds at most a few dozen asks, so a page is at most one ferret past
- * the limit. Only reads; changes nothing.
+ * Built from v2 `find` pages (open asks, at most {@link MAX_FIND_PAGES} × 200 rows per request), grouped by the ferret that
+ * raised them and answered in ferret-id order, so a page names where it stopped and the next one starts after it. A ferret
+ * is never split across pages. Asks about the machine itself (no ferret) are the machine agenda's, not rolled up here.
+ * The items are v1-shaped but built from rows, so they say less than a board did (see `board-wire.ts`). Only reads.
  */
 export class AgendaRollup {
-  constructor(private readonly asks: Pick<AsksApi, 'snapshots'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'find'>) {}
 
   async page(query: AgendaOpenQuery): Promise<AgendaOpenPage> {
     const limit = query.limit ?? AGENDA_OPEN_DEFAULT_LIMIT;
     const after = query.after;
-    const row = query.view === AGENDA_OPEN_SUMMARY ? (item: AskItem) => summaryRow(listedItem(item)) : listedItem;
-    const byFerret = new Map<string, AskItem[]>();
-    for (const board of await this.asks.snapshots()) {
-      if (board.sessionId === DAEMON_AGENDA_ID) continue;
-      if (board.items.length > 0) byFerret.set(board.sessionId, board.items);
+    const summary = query.view === AGENDA_OPEN_SUMMARY;
+    const byFerret = new Map<string, AskRow[]>();
+    const read = await readRows(this.asks, { state: ['open'], in: 'machine', sort: '-at' });
+    const cut = read.truncated ? ({ truncated: true } as const) : {};
+    for (const row of read.rows) {
+      if (row.from === undefined) continue;
+      byFerret.set(row.from, [...(byFerret.get(row.from) ?? []), row]);
     }
     const ids = [...byFerret.keys()].sort().filter(id => after === undefined || id > after);
     const sessions: AgendaOpenSession[] = [];
     let carried = 0;
     let last: string | undefined;
     for (const id of ids) {
-      if (carried >= limit) return { sessions, next: last as string };
+      if (carried >= limit) return { sessions, next: last as string, ...cut };
       last = id;
-      const asks = byFerret.get(id) ?? [];
-      if (asks.length === 0) continue;
-      // The roll-up is a compressed read: an input card carries the list's fixed words, not its target's.
-      sessions.push({ sessionId: id, items: asks.map(row) });
-      carried += asks.length;
+      const rows = (byFerret.get(id) ?? []).slice(0, MAX_PER_FERRET);
+      if (rows.length === 0) continue;
+      sessions.push({
+        sessionId: id,
+        items: rows.map(row => (summary ? summaryRow(wireItem(row)) : wireItem(row))) as AgendaOpenSession['items'],
+      });
+      carried += rows.length;
     }
-    return { sessions };
+    return { sessions, ...cut };
   }
 }

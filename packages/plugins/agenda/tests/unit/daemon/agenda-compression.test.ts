@@ -2,28 +2,16 @@
  * The roll-up and the daemon's own agenda are COMPRESSED reads once they are big (BREACH audit: docs/relay-protocol.md §14),
  * through the real dispatcher, the manifest's own descriptors and the real handlers: 8 KiB or more leaves as gzip, a small
  * answer and a caller that did not ask leave plain, and an input card in either carries the list's fixed words and none of
- * its target's (a secret's name, its length, where it came from), in its edit history too.
+ * its target's (a secret's name, its length, where it came from). (v2 keeps no edit history, so none rides in a list.)
  */
 import { expect, test } from 'bun:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import {
-  AskBoardSnapshotSchema,
-  AskItemSchema,
-  type AsksApi,
-  INPUT_LIST_SUBJECT,
-  INPUT_LIST_WHY,
-} from '@ferretry/core-asks/contract';
+import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
-import {
-  type ApiRequest,
-  type ApiResponse,
-  type FerretId,
-  type PluginId,
-  headersFrom,
-} from '@ferretry/kernel/contract';
+import { type ApiRequest, type ApiResponse, type PluginId, headersFrom } from '@ferretry/kernel/contract';
 import { Dispatcher, type MountedRoute } from '@ferretry/kernel/host';
 import { owner, testArrival } from '@ferretry/kernel/testing';
-import { DAEMON_AGENDA_ID } from '../../../contract/index.ts';
 import { MachineAgendaView } from '../../../daemon/lib/machine-agenda.ts';
 import { AgendaRollup } from '../../../daemon/lib/rollup.ts';
 import { agendaRoutes, type AgendaRouteParts } from '../../../daemon/routes.ts';
@@ -32,65 +20,75 @@ import manifest from '../../../manifest.ts';
 const AT = '2026-11-07T12:00:00.000Z';
 const SECRET_NAME = 'PROD_DB_PASSWORD';
 const PASTE_WORDS = `Allow pasting sealed:vercel (40 characters from /home/owner/.env) into the secret ${SECRET_NAME}, replacing its value. You type nothing.`;
-const REQUEST = 'b'.repeat(32);
 const OPEN = 'GET /v1/agenda/open';
 const MACHINE = 'GET /v1/machine/agenda';
+const CONTEXT = 'The work waits on this answer. '.repeat(40);
 
-const ordinary = (id: string, context = 'The work waits on this answer. '.repeat(40)) =>
-  AskItemSchema.parse({
-    id,
-    subject: `Choose a colour ${id}`,
-    why: 'Ready',
-    howToResolve: 'Pick one',
-    context,
-    source: 'question',
-    sourceRef: null,
-    raisedBy: 'daemon',
-    raisedBySession: null,
-    raisedByName: null,
-    waitingSince: AT,
-    answers: [{ direction: 'right', label: 'Done', does: 'done' }],
-  });
-const pasteCard = (id: string) =>
-  AskItemSchema.parse({
-    id,
-    subject: 'Reworded paste',
-    why: 'Reworded reason',
-    // The owner reworded the open card: the words it was raised with sit in its edit history.
-    revisions: [
-      { at: AT, by: 'human', changed: ['subject', 'why'], previous: { subject: PASTE_WORDS, why: PASTE_WORDS } },
-    ],
-    howToResolve: 'Open the input and allow it.',
-    context: 'The agent says: please paste it',
-    source: 'question',
-    sourceRef: REQUEST,
-    raisedBy: 'daemon',
-    raisedBySession: null,
-    raisedByName: null,
-    waitingSince: AT,
-    kind: 'input',
-    input: { requestId: REQUEST },
-  });
-const board = (sessionId: string, items: ReturnType<typeof ordinary>[]) =>
-  AskBoardSnapshotSchema.parse({
-    v: 1,
-    sessionId,
-    items,
-    resolved: [],
-    count: items.length,
-    parseErrors: 0,
-    updatedAt: AT,
-  });
+let sequence = 0;
+const key = (): { requestId: never; raiseKey: string } => {
+  sequence += 1;
+  return { requestId: `compress:${String(sequence)}` as never, raiseKey: `test:compress:${String(sequence)}` };
+};
 
-function world(boards: ReturnType<typeof board>[]) {
-  const asks = {
-    snapshots: async (query?: { ferret?: string }) =>
-      query?.ferret === undefined ? boards : boards.filter(each => each.sessionId === query.ferret),
-    ownerAction: async () => boards[0],
-  } as unknown as Pick<AsksApi, 'snapshots' | 'ownerAction'>;
+/** One ordinary ask: on a ferret's board (a ferret's own raise) or the machine's (the daemon's), with a long context. */
+const ordinary = async (store: StubAsksV2Store, ferret: string | undefined, n: number) =>
+  ferret === undefined
+    ? await store
+        .view('daemon')
+        .raise(
+          { kind: 'yesno', title: `Choose a colour ${String(n)}`, why: 'Ready', context: CONTEXT, raisedBy: 'daemon' },
+          key(),
+        )
+    : await store.view(ferret).raise(
+        {
+          kind: 'yesno',
+          title: `Choose a colour ${String(n)}`,
+          why: 'Ready',
+          context: CONTEXT,
+          raisedBy: 'agent',
+          from: ferret,
+          about: { kind: 'ferret', ref: ferret },
+        },
+        key(),
+      );
+
+/** An input ask whose own words name the secret a paste replaces, how long it is and where it came from. */
+const pasteCard = async (store: StubAsksV2Store, ferret: string | undefined) =>
+  ferret === undefined
+    ? await store.view('daemon').raise(
+        {
+          kind: 'input',
+          title: PASTE_WORDS,
+          why: PASTE_WORDS,
+          context: 'The agent says: please paste it',
+          raisedBy: 'daemon',
+        },
+        key(),
+      )
+    : await store.view(ferret).raise(
+        {
+          kind: 'input',
+          title: PASTE_WORDS,
+          why: PASTE_WORDS,
+          context: 'The agent says: please paste it',
+          raisedBy: 'agent',
+          from: ferret,
+          about: { kind: 'ferret', ref: ferret },
+        },
+        key(),
+      );
+
+/** Eight ordinary asks, then a paste card, on one board (a ferret's, or the machine's when `ferret` is undefined). */
+async function fill(store: StubAsksV2Store, ferret: string | undefined, count = 8) {
+  for (let n = 1; n <= count; n += 1) await ordinary(store, ferret, n);
+  await pasteCard(store, ferret);
+}
+
+function world(store: StubAsksV2Store) {
+  const asks = store.view('agenda');
   const handlers = agendaRoutes({
     rollup: new AgendaRollup(asks),
-    machine: new MachineAgendaView(asks, DAEMON_AGENDA_ID as FerretId),
+    machine: new MachineAgendaView(asks, () => AT),
   } as AgendaRouteParts);
   const routes: MountedRoute[] = (manifest.actions?.routes ?? [])
     .filter(route => route.key in handlers)
@@ -123,19 +121,20 @@ function world(boards: ReturnType<typeof board>[]) {
 
 const plainOf = (response: ApiResponse): string =>
   response.gzip === undefined ? response.body : gunzipSync(response.gzip).toString('utf8');
-const many = () => Array.from({ length: 8 }, (_, index) => ordinary(`A${String(index + 1)}`));
-
 test('the compression opt-in is declared on exactly the roll-up and the daemon agenda here', () => {
   const flagged = (manifest.actions?.routes ?? []).filter(route => route.compress === true).map(route => route.key);
   expect(flagged.sort()).toEqual([OPEN, MACHINE]);
 });
 
-for (const [key, path, boards] of [
-  [OPEN, '/v1/agenda/open', [board('ferret-a', many()), board('ferret-b', [...many().slice(0, 2), pasteCard('A9')])]],
-  [MACHINE, '/v1/machine/agenda', [board(DAEMON_AGENDA_ID, [...many(), pasteCard('A9')])]],
+for (const [key, path, ferrets] of [
+  [OPEN, '/v1/agenda/open', ['ferret-a', 'ferret-b']],
+  [MACHINE, '/v1/machine/agenda', [undefined]],
 ] as const) {
   test(`${key} answers 8 KiB or more as gzip of the plain answer, with no word of an input card's target`, async () => {
-    const read = world([...boards]);
+    const store = new StubAsksV2Store();
+    // A paste card on every board among many asks: 19 a ferret (the roll-up carries 20 a ferret), 8 long ones on the machine's.
+    for (const ferret of ferrets) await fill(store, ferret, ferret === undefined ? 8 : 19);
+    const read = world(store);
     const asked = await read(path);
     expect(asked.status).toBe(200);
     expect(asked.gzip).toBeDefined();
@@ -146,12 +145,13 @@ for (const [key, path, boards] of [
     for (const leaked of [SECRET_NAME, '40 characters', '/home/owner/.env', 'sealed:vercel'])
       expect(plain.body).not.toContain(leaked);
     expect(plain.body).toContain(INPUT_LIST_SUBJECT);
-    expect(plain.body).toContain(`"previous":{"subject":"${INPUT_LIST_SUBJECT}","why":"${INPUT_LIST_WHY}"}`);
-    expect(plain.body).toContain(REQUEST);
+    expect(plain.body).toContain(INPUT_LIST_WHY);
   });
 
   test(`${key} leaves a small answer plain`, async () => {
-    const read = world([board(key === OPEN ? 'ferret-a' : DAEMON_AGENDA_ID, [ordinary('A1', 'short')])]);
+    const store = new StubAsksV2Store();
+    await ordinary(store, ferrets[0], 1);
+    const read = world(store);
     const small = await read(path);
     expect(small.status).toBe(200);
     expect(small.body.length).toBeLessThan(8 * 1024);

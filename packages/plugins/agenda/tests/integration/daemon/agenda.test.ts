@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
-import { AsksChanged } from '@ferretry/core-asks/contract';
+import { AskAnsweredV2, type AsksApiV2, type AskRef } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store, sampleRaise } from '@ferretry/core-asks/contract/v2/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
-import { owner, type TestCaller, testHost } from '@ferretry/kernel/testing';
+import { fixedClock, owner, type TestCaller, testHost } from '@ferretry/kernel/testing';
 import { as, gateLikeAdmission } from '../../support/gate.ts';
 import { type AgendaApi, AgendaPort } from '../../../contract/index.ts';
 import { agendaConformance } from '../../../contract/testing/index.ts';
@@ -13,6 +13,7 @@ import manifest from '../../../manifest.ts';
 import { raiseAsk } from '../../unit/daemon/support.ts';
 
 const SEEN_BODY = { sessionId: 'f1', agendaId: 'A1' };
+const ANSWER_ID = `an_${'0'.repeat(24)}`;
 const fleetUse = { kind: 'device', holder: 'dev_a', capabilities: ['fleet.use'] } as const;
 const noFleet = { kind: 'device', holder: 'dev_a', capabilities: ['pairing.use'] } as const;
 
@@ -32,10 +33,42 @@ function access() {
   return { api, buzzed, cleared };
 }
 
+/** One ask a ferret raised about a task (a card's gate): the kind whose buzz is Access's. */
+const raiseCard = async (store: StubAsksV2Store, ferret: string, key: string, title: string): Promise<AskRef> =>
+  await store
+    .view(ferret)
+    .raise(
+      { kind: 'task', title, why: 'a card asks', about: { kind: 'task', ref: 'F1' }, from: ferret, raisedBy: 'daemon' },
+      { requestId: `raise:${key}` as never, raiseKey: `test:${key}` },
+    );
+
+/** One ask on the machine's own agenda (about the machine, no ferret), raised by the daemon. */
+const raiseNotice = async (store: StubAsksV2Store, n: number, title: string): Promise<AskRef> =>
+  await store
+    .view('daemon')
+    .raise(sampleRaise(n, { kind: 'notice', title }), { requestId: `machine:${String(n)}` as never });
+
+/** The owner's own act on an ask, as Agenda's transport would send it. */
+const asOwner = (n: string) => ({ requestId: `owner:${n}` as never, by: 'host' });
+
 async function world(
-  options: { access?: ReturnType<typeof access> | 'off'; conversation?: ReturnType<typeof fakeConversation> } = {},
+  options: {
+    access?: ReturnType<typeof access> | 'off';
+    conversation?: ReturnType<typeof fakeConversation>;
+    clock?: ReturnType<typeof fixedClock>;
+  } = {},
 ) {
-  const asks = new FakeAsks();
+  const store = new StubAsksV2Store();
+  // Agenda's own view of the machine, whose reads a case may swap (a board that cannot be read).
+  const agendaView = store.view('agenda');
+  const overrides: { find?: AsksApiV2['find'] } = {};
+  const asks: AsksApiV2 = new Proxy(agendaView, {
+    get: (target, property) => {
+      if (property === 'find' && overrides.find !== undefined) return overrides.find;
+      const value = Reflect.get(target, property, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f1') });
   ferrets.add({ id: ferretId('f2') });
@@ -52,6 +85,7 @@ async function world(
   const acc = options.access === 'off' ? undefined : (options.access ?? access());
   const host = await testHost({
     plugins: [implementation],
+    ...(options.clock === undefined ? {} : { clock: options.clock }),
     gate: gateLikeAdmission(),
     fakes: { asks, ferrets },
     uses: {
@@ -67,14 +101,13 @@ async function world(
     await host.clock.advance(2000);
     for (let i = 0; i < 20; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
   };
-  return { host, asks, ferrets, acc, turnEnded };
+  return { host, store, asks, overrides, ferrets, acc, turnEnded };
 }
 
 describe('POST /v1/push/seen', () => {
   async function buzzedCard() {
     const w = await world();
-    const ref = await raiseAsk(w.asks, 'f1', 'e1', { source: 'card', subject: 'Badge colour is at Released' });
-    w.host.emit(AsksChanged, { ferret: 'f1', askId: ref.id, state: 'open' });
+    const ref = await raiseCard(w.store, 'f1', 'e1', 'Badge colour is at Released');
     await w.host.settle();
     return { ...w, ref };
   }
@@ -93,7 +126,7 @@ describe('POST /v1/push/seen', () => {
 
   test('G167 skips no device for the owner at the machine, and says when nothing was still up', async () => {
     const w = await world();
-    await raiseAsk(w.asks, 'f1', 'e1');
+    await raiseAsk(w.store, 'f1', 'e1');
     const response = await w.host.request('POST', '/v1/push/seen', { body: SEEN_BODY, ...as(owner()) });
     expect(response.status).toBe(200);
     expect(response.json()).toEqual({ cleared: false, tags: [] });
@@ -131,7 +164,7 @@ describe('POST /v1/push/seen', () => {
 
   test('records the ask as seen even when Access cannot take other devices’ lines down', async () => {
     const w = await world({ access: 'off' });
-    await raiseAsk(w.asks, 'f1', 'e1');
+    await raiseAsk(w.store, 'f1', 'e1');
     const response = await w.host.request('POST', '/v1/push/seen', { body: SEEN_BODY, ...as(owner()) });
     expect(response.status).toBe(200);
     const stored = JSON.parse(w.host.state('agenda').files.get('seen.json') ?? '{}') as {
@@ -142,21 +175,20 @@ describe('POST /v1/push/seen', () => {
 });
 
 describe('buzzes', () => {
-  test('Agenda sends no buzz for a card’s ask, however often it is announced: that buzz is Access’s, so the phone hears it once', async () => {
-    const { host, asks, acc } = await world();
-    const ref = await raiseAsk(asks, 'f1', 'e1', { source: 'card', subject: 'Badge colour' });
-    for (let i = 0; i < 3; i++) host.emit(AsksChanged, { ferret: 'f1', askId: ref.id, state: 'open' });
+  test('Agenda sends no buzz for a card’s ask, however often its answer is announced: that buzz is Access’s, so the phone hears it once', async () => {
+    const { host, store, acc } = await world();
+    const ref = await raiseCard(store, 'f1', 'e1', 'Badge colour');
+    for (let i = 0; i < 3; i++) host.emit(AskAnsweredV2, { ask: ref, answerId: ANSWER_ID as never, raiser: 'board' });
     await host.settle();
     expect(acc?.buzzed).toEqual([]);
     expect(host.published.filter(each => each.event === 'agenda.buzzed')).toHaveLength(0);
   });
 
   test('an ordinary ask does not buzz when raised; a closed one never does', async () => {
-    const { host, asks, acc } = await world();
-    const plain = await raiseAsk(asks, 'f1', 'e1');
-    host.emit(AsksChanged, { ferret: 'f1', askId: plain.id, state: 'open' });
-    await asks.close(plain, 'dismissed');
-    host.emit(AsksChanged, { ferret: 'f1', askId: plain.id, state: 'closed' });
+    const { host, store, acc } = await world();
+    const plain = await raiseAsk(store, 'f1', 'e1');
+    await host.settle();
+    await store.view('agenda').close(plain, { reason: 'dismissed' }, asOwner('close'));
     await host.settle();
     expect(acc?.buzzed).toEqual([]);
   });
@@ -173,10 +205,10 @@ describe('buzzes', () => {
 
 describe('the roll-up and clearing', () => {
   test('lists every ferret’s open asks in ferret order, paged without splitting a ferret', async () => {
-    const { host, asks } = await world();
-    await raiseAsk(asks, 'f2', 'e1');
-    await raiseAsk(asks, 'f1', 'e2');
-    await raiseAsk(asks, 'f1', 'e3');
+    const { host, store } = await world();
+    await raiseAsk(store, 'f2', 'e1');
+    await raiseAsk(store, 'f1', 'e2');
+    await raiseAsk(store, 'f1', 'e3');
     const all = await host.request('GET', '/v1/agenda/open', { ...as(owner()) });
     expect(
       all
@@ -194,26 +226,27 @@ describe('the roll-up and clearing', () => {
   });
 
   test('clear-agents counts on a dry run, dismisses on a clear, reaches an auto ferret whatever its role, never an interactive one or a card’s ask, and refuses a ferret', async () => {
-    const { host, asks, ferrets } = await world();
+    const { host, store, asks, ferrets } = await world();
     // v4's rule is the ferret's mode, not its lineage: an autonomous lead is an agent ferret, a helper with no mode is not.
     ferrets.add({ id: ferretId('w1'), mode: 'auto' });
     ferrets.add({ id: ferretId('w2'), mode: 'auto', parent: ferretId('f1') });
     ferrets.add({ id: ferretId('w3'), mode: 'interactive' });
-    await raiseAsk(asks, 'w1', 'e1');
-    await raiseAsk(asks, 'w1', 'e2');
-    await raiseAsk(asks, 'w1', 'e3', { source: 'card' });
-    await raiseAsk(asks, 'w2', 'e4');
-    await raiseAsk(asks, 'w3', 'e5');
-    await raiseAsk(asks, 'h1', 'e6');
-    await raiseAsk(asks, 'f1', 'e7');
+    await raiseAsk(store, 'w1', 'e1');
+    await raiseAsk(store, 'w1', 'e2');
+    await raiseCard(store, 'w1', 'e3', 'A card’s ask');
+    await raiseAsk(store, 'w2', 'e4');
+    await raiseAsk(store, 'w3', 'e5');
+    await raiseAsk(store, 'h1', 'e6');
+    await raiseAsk(store, 'f1', 'e7');
+    const open = async (ferret: string) => (await asks.find({ in: `ferret:${ferret}`, state: ['open'] })).rows;
     const dry = await host.request('POST', '/v1/agenda/clear-agents', { body: { dryRun: true }, ...as(owner()) });
     expect(dry.json()).toEqual({ cleared: 3, ferrets: 2 });
-    expect((await asks.open({ ferret: 'w1' as never })).length).toBe(3);
+    expect(await open('w1')).toHaveLength(3);
     const done = await host.request('POST', '/v1/agenda/clear-agents', { body: {}, ...as(owner()) });
     expect(done.json()).toEqual({ cleared: 3, ferrets: 2 });
-    expect((await asks.open({ ferret: 'w1' as never })).map(ask => String(ask.source))).toEqual(['card']);
-    expect((await asks.open({ ferret: 'w2' as never })).length).toBe(0);
-    for (const kept of ['w3', 'h1', 'f1']) expect((await asks.open({ ferret: kept as never })).length).toBe(1);
+    expect((await open('w1')).map(row => row.about.kind)).toEqual(['task']);
+    expect(await open('w2')).toHaveLength(0);
+    for (const kept of ['w3', 'h1', 'f1']) expect(await open(kept)).toHaveLength(1);
     expect(
       (await host.request('POST', '/v1/agenda/clear-agents', { body: {}, ...as({ kind: 'ferret', id: 'f1' }) })).status,
     ).toBe(403);
@@ -259,31 +292,36 @@ describe('agenda mode', () => {
   });
 });
 
+test('H1: a machine notice is listed however many other open asks the machine holds (400 newer ones)', async () => {
+  const { host, store } = await world();
+  await raiseNotice(store, 1, 'Disk is full');
+  for (let n = 0; n < 400; n += 1) await raiseAsk(store, `f${String(n % 7)}`, `bulk${String(n)}`);
+  const listed = await host.request('GET', '/v1/machine/agenda', { ...as(owner()) });
+  expect(listed.json<{ items: Array<{ subject: string }> }>().items.map(item => item.subject)).toEqual([
+    'Disk is full',
+  ]);
+});
+
 describe('the daemon agenda', () => {
-  const MACHINE = 'machine-agenda';
   test('lists open and resolved notices, reads one, and lets the owner dismiss or resolve; snooze is refused in words', async () => {
-    const { host, asks } = await world();
+    const { host, store } = await world();
     /** The owner at the host, as a client calls: with the request id its answer carries. */
     const ownerWithId = (id: string) => ({ headers: { ...as(owner()).headers, 'x-fy-request-id': id } });
-    const a = await raiseAsk(asks, MACHINE, 'e1', { kind: 'notice', subject: 'Disk almost full' });
-    await raiseAsk(asks, MACHINE, 'e2', { kind: 'notice', subject: 'Update ready' });
+    const a = await raiseNotice(store, 1, 'Disk almost full');
+    await raiseNotice(store, 2, 'Update ready');
+    // An ask about a ferret is the roll-up's, never the machine agenda's.
+    await raiseAsk(store, 'f1', 'e1');
     const listed = await host.request('GET', '/v1/machine/agenda', { ...as(owner()) });
     expect(listed.json<{ items: unknown[]; resolved: unknown[] }>()).toMatchObject({ items: [{}, {}], resolved: [] });
-    expect((await host.request('GET', `/v1/machine/agenda/${a.id}`, { ...as(owner()) })).json()).toMatchObject({
+    expect((await host.request('GET', `/v1/machine/agenda/${a}`, { ...as(owner()) })).json()).toMatchObject({
       subject: 'Disk almost full',
     });
     expect((await host.request('GET', '/v1/machine/agenda/A99', { ...as(owner()) })).status).toBe(404);
     const dismissed = await host.request('POST', '/v1/machine/agenda', {
-      body: { action: 'dismiss', id: a.id },
+      body: { action: 'dismiss', id: a },
       ...ownerWithId('dismiss-1'),
     });
     expect(dismissed.json<{ items: unknown[]; resolved: unknown[] }>()).toMatchObject({ items: [{}], resolved: [{}] });
-    const snooze = await host.request('POST', '/v1/machine/agenda', {
-      body: { action: 'snooze', id: 'A2', until: '2026-11-08T09:00:00.000Z' },
-      ...ownerWithId('snooze-1'),
-    });
-    expect(snooze.status).toBe(400);
-    expect(JSON.stringify(snooze.json())).toContain('a notice is read, not snoozed');
     expect(
       (
         await host.request('POST', '/v1/machine/agenda', {
@@ -292,7 +330,7 @@ describe('the daemon agenda', () => {
         })
       ).status,
     ).toBe(400);
-    // A write with no request id is refused by the kernel before the handler runs.
+    // An answer with no request id is refused before anything is read or applied.
     expect(
       (
         await host.request('POST', '/v1/machine/agenda', { body: { action: 'dismiss', id: 'A2' }, ...as(owner()) })
@@ -379,22 +417,26 @@ describe('the turn-end check', () => {
 });
 
 describe('the rest nudge job', () => {
-  const resting = (id: string, ferret: string) => ({
-    id,
-    subject: `Ask ${id}?`,
-    title: `Ask ${id}`,
-    source: 'agent-raised',
-    sourceRef: null,
-    raisedBy: 'agent',
-    parked: { reason: 'replied', at: '2020-01-01T00:00:00.000Z' },
-    resting: { sub: 'waiting-on-ferret', at: '2020-01-01T00:00:00.000Z' },
-    ferret,
-  });
+  /** An hour after the asks below were raised: past the 30 minutes a resting item waits before its first nudge. */
+  const LATER = '2026-12-08T13:00:00.000Z';
+  /** A ferret's ask the owner replied to: it rests on its ferret ("needs info"). */
+  async function rest(store: StubAsksV2Store, ferret: string, key = 'e1'): Promise<AskRef> {
+    const ref = await raiseAsk(store, ferret, key);
+    await store.view('agenda').answer(ref, { effect: 'needs-info' }, asOwner(`rest:${ferret}:${key}`));
+    return ref;
+  }
   async function silent(ferrets: readonly string[] = ['f1']) {
     const conversation = fakeConversation();
-    const w = await world({ conversation });
-    w.asks.snapshots = async () =>
-      ferrets.map(ferret => ({ sessionId: ferret, items: [resting('A1', ferret)] })) as never;
+    const w = await world({ conversation, clock: fixedClock(LATER) });
+    const seen: Record<string, Record<string, unknown>> = {};
+    for (const ferret of ferrets) {
+      const ref = await rest(w.store, ferret);
+      // This daemon first saw the item resting an hour ago (the rest's clock; a row has none of its own).
+      seen[ferret] = {
+        [ref]: { since: '2026-12-08T12:00:00.000Z', nudges: 0, at: '2026-12-08T12:00:00.000Z', sendId: 'seen' },
+      };
+    }
+    w.host.state('agenda').files.set('rest-nudges.json', JSON.stringify({ format: 1, ferrets: seen }));
     return { ...w, conversation };
   }
   const sentTo = async (conversation: ReturnType<typeof fakeConversation>, ferret: string) =>
@@ -411,7 +453,7 @@ describe('the rest nudge job', () => {
     expect(sends.map(send => [send.sendId.startsWith('agenda-rest-nudge-f1-A1.'), send.senderKind])).toEqual([
       [true, 'daemon'],
     ]);
-    expect(sends[0]?.message).toContain('[attention check] The owner replied on ^A1 «Ask A1»');
+    expect(sends[0]?.message).toContain('[attention check] The owner replied on ^A1 «Do e1»');
   });
 
   test('never reaches a stopped ferret, and says nothing, and breaks nothing, when Conversation is off', async () => {
@@ -423,14 +465,25 @@ describe('the rest nudge job', () => {
     expect(await sentTo(conversation, 'f1')).toHaveLength(1);
     expect(await sentTo(conversation, 'f2')).toEqual([]);
 
-    const off = await world();
-    off.asks.snapshots = async () => [{ sessionId: 'f1', items: [resting('A1', 'f1')] }] as never;
+    const off = await world({ clock: fixedClock(LATER) });
+    await rest(off.store, 'f1');
     await off.host.runJob('rest-nudge');
   });
 
+  test('an ask still waiting on the owner, and a notice, are not nudged: no ferret rests on them', async () => {
+    const conversation = fakeConversation();
+    const { host, store } = await world({ conversation, clock: fixedClock(LATER) });
+    await raiseAsk(store, 'f1', 'e1');
+    await raiseNotice(store, 1, 'Disk almost full');
+
+    await host.runJob('rest-nudge');
+
+    expect(await sentTo(conversation, 'f1')).toEqual([]);
+  });
+
   test('boards that cannot be read fail the sweep, which the kernel reports and retries', async () => {
-    const { host, asks } = await silent();
-    asks.snapshots = async () => {
+    const { host, overrides } = await silent();
+    overrides.find = async () => {
       throw new Error('the board is damaged');
     };
 
@@ -446,19 +499,19 @@ describe('the rest nudge job', () => {
       >;
 
     test('closing the last nudged item drops its record on the next sweep, with no ferret nudged', async () => {
-      const { host, asks, conversation } = await silent();
+      const { host, store, conversation } = await silent();
       await host.runJob('rest-nudge');
       expect(Object.keys(stored(host))).toEqual(['f1']);
 
-      asks.snapshots = async () => [{ sessionId: 'f1', items: [] }] as never;
+      await store.view('agenda').close('A1' as never, { reason: 'dismissed' }, asOwner('close-rest'));
       await host.runJob('rest-nudge');
 
       expect(stored(host)).toEqual({});
       expect(await sentTo(conversation, 'f1')).toHaveLength(1);
     });
 
-    test('a ferret that is gone loses its records, and one whose board could not be read keeps them', async () => {
-      const { host, asks } = await silent();
+    test('a ferret that is gone, and one with no open ask, lose their records', async () => {
+      const { host } = await world({ clock: fixedClock(LATER) });
       host
         .state('agenda')
         .files.set(
@@ -466,18 +519,21 @@ describe('the rest nudge job', () => {
           JSON.stringify({ format: 1, ferrets: { f1: { A1: counter }, f9: { A1: counter } } }),
         );
 
-      asks.snapshots = async () => [] as never;
+      // No ask is open: f1 is on the roster but was read as empty, and f9 is gone, so neither counter can count.
       await host.runJob('rest-nudge');
 
-      expect(Object.keys(stored(host))).toEqual(['f1']);
+      expect(stored(host)).toEqual({});
     });
 
     test('an unchanged file is not rewritten by a sweep', async () => {
-      const { host, asks } = await silent();
-      asks.snapshots = async () => [{ sessionId: 'f1', items: [resting('A1', 'f1')] }] as never;
+      const { host, store } = await silent();
+      const [row] = (await store.view('agenda').find({ in: 'ferret:f1', state: ['open'] })).rows;
       const text = JSON.stringify({
         format: 1,
-        ferrets: { f1: { A1: { ...counter, at: new Date(host.clock.now()).toISOString(), sendId: 'planted' } } },
+        // The rest this record is for began when the ask did; it was nudged just now, so nothing is due.
+        ferrets: {
+          f1: { A1: { ...counter, since: row?.at, at: new Date(host.clock.now()).toISOString(), sendId: 'planted' } },
+        },
       });
       host.state('agenda').files.set('rest-nudges.json', text);
 
@@ -485,5 +541,38 @@ describe('the rest nudge job', () => {
 
       expect(host.state('agenda').files.get('rest-nudges.json')).toBe(text);
     });
+  });
+});
+
+describe('asks.v2.answered', () => {
+  const seenAt = (host: { state(name: string): { files: Map<string, string> } }) =>
+    (
+      JSON.parse(host.state('agenda').files.get('seen.json') ?? '{}') as {
+        seen?: Record<string, Record<string, string>>;
+      }
+    ).seen?.f1?.A1;
+
+  test('the same answer delivered twice marks the ask seen once', async () => {
+    const { host, store } = await world();
+    const ref = await raiseAsk(store, 'f1', 'e1');
+    const answered = { ask: ref, answerId: ANSWER_ID as never, raiser: 'agenda' };
+
+    host.emit(AskAnsweredV2, answered);
+    await host.settle();
+    const first = seenAt(host);
+    expect(first).toBeDefined();
+
+    // The wake-up is at-least-once: the second delivery, a moment later, must change nothing the first wrote.
+    await host.clock.advance(60_000);
+    host.emit(AskAnsweredV2, answered);
+    await host.settle();
+    expect(seenAt(host)).toBe(first);
+  });
+
+  test('an answer for an ask that is gone marks nothing', async () => {
+    const { host } = await world();
+    host.emit(AskAnsweredV2, { ask: 'A99' as never, answerId: ANSWER_ID as never, raiser: 'agenda' });
+    await host.settle();
+    expect(host.state('agenda').files.get('seen.json')).toBeUndefined();
   });
 });

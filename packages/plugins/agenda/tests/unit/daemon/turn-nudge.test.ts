@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { agendaDoneMessage, agendaReMessage } from '@ferretry/core-asks/contract';
 import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
 import {
   AGENDA_NUDGE_MARK,
@@ -21,6 +20,17 @@ import {
   type NudgeSend,
   type NudgeSubject,
 } from '../../../daemon/lib/turn-nudge.ts';
+
+/**
+ * The owner's heading words, spelled as the wire carries them (`[re ^A5 «Region», ^A7 «Cluster»] …`): the v2 contract
+ * exports the READER (`parseAgendaMessage`) but not the writers, so the test writes the format itself.
+ */
+const headed = (opener: string, items: ReadonlyArray<{ id: string; quote: string }>): string =>
+  `[${opener} ${items.map(item => `^${item.id} «${item.quote}»`).join(', ')}]`;
+const agendaReMessage = (items: ReadonlyArray<{ id: string; quote: string }>, message: string): string =>
+  `${headed('re', items)} ${message}`;
+const agendaDoneMessage = (item: { id: string; quote: string }): string =>
+  `${headed('done', [item])} The owner marked this done.`;
 
 const said = (role: 'user' | 'assistant', text: string, inputSource?: 'harness'): TranscriptEvent =>
   ({ kind: 'message', role, text, ...(inputSource === undefined ? {} : { inputSource }) }) as TranscriptEvent;
