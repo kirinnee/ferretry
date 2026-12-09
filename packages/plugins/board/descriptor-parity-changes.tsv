@@ -1,0 +1,6 @@
+# Descriptor-parity changes for packages/plugins/board. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	POST /v1/board/tasks/:taskId/start	changed	5.0 adds the fleet configure capability (c58-sec3 r1): starting a task starts a ferret with the task text as its prompt, so it asks what POST /v1/ferrets asks (4.x asked fleet use); a tightening only: a device holding fleet use only (--limited) can no longer do it and a governed caller needs the live step-up; a ferret's own credential is never grant-governed and the owner's loopback admin token is ungoverned
+tool	task_progress	added	new in 5.0: writes one task's progress (design §3.3)
+tool	card_progress	added	new in 5.0 as the first name of task_progress; kept as its old name on the same handler (O18)

@@ -10,7 +10,6 @@ const POLL_MS = 1000;
 
 const scrub = (value: JsonValue, mask: (text: string) => string): JsonValue => {
   if (typeof value === 'string') return mask(value);
-  if (Array.isArray(value)) return value.map(item => scrub(item, mask));
   if (typeof value === 'object' && value !== null)
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrub(item, mask)]));
   return value;

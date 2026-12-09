@@ -1,7 +1,7 @@
 /**
  * THE HELD STORE'S SEAL: AES-GCM over the held text with a NON-EXTRACTABLE per-daemon key (WebCrypto).
  *
- * THE HONEST LIMIT (docs/security.md): the browser keeps the key in the same database as the data, so this is a speed
+ * THE HONEST LIMIT (docs/security/held-reads.md): the browser keeps the key in the same database as the data, so this is a speed
  * bump, not a vault. It stops a casual read of the raw IndexedDB files and a page-less backup of them, and it makes a row
  * that was written WITHOUT the key fail to open (an edited or backed-up file, a row swapped between entries or machines,
  * a foreign format: each is a miss). It does NOT stop script running on this origin: that script can ask the stored key

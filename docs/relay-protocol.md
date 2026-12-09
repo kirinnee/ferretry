@@ -2157,7 +2157,7 @@ The rules, each of which is a reason it can be trusted:
   status. An `input` ask's subject and reason in these three are one fixed sentence, because the ask's own words name
   the secret a paste replaces and how long it is; the full words stay on the one-item read, which is never compressed,
   and the input form. Opaque ids, the owner's own answer and reply words and the digest of a held configuration change
-  are in these bodies and are accepted, each with its reason, in [security.md](security.md#what-this-does-not-protect). Every other route — passkeys, secrets, the
+  are in these bodies and are accepted, each with its reason, in [agenda-answer-size.md](security/agenda-answer-size.md). Every other route — passkeys, secrets, the
   security settings, pairing codes and devices, fleet credentials and MCP authorisation, the tunnel,
   push subscriptions, the browser sign-in window and state, file, diff and attachment bytes, session
   transcripts, messages, logs and any input request — answers plain, and so does any route added
