@@ -118,7 +118,7 @@ describe('a ferret’s conversation read through its harness’s transcript read
       const kind = source === unknown ? 'unresolved' : 'unreadable';
       expect(await source.tail('f1', 5)).toEqual({ kind });
       expect(await source.page('f1', { limit: 5 })).toEqual({ kind });
-      expect(await source.search('f1', { needle: undefined, accept: () => true, limit: 5 })).toEqual({ kind });
+      expect(await source.search('f1', { needle: undefined, accept: async () => true, limit: 5 })).toEqual({ kind });
       expect(await source.read('f1')).toEqual({ kind });
     }
   });
@@ -152,9 +152,13 @@ describe('a ferret’s conversation read through its harness’s transcript read
   test('a search walks from the newest, filters by the needle and by what is accepted, and says when it stopped short', async () => {
     const source = sourceOf(five);
 
-    const found = await source.search('f1', { needle: 'badge', accept: () => true, limit: 2 });
-    const odd = await source.search('f1', { needle: undefined, accept: event => event.role === 'user', limit: 10 });
-    const none = await source.search('f1', { needle: 'zzz', accept: () => true, limit: 10 });
+    const found = await source.search('f1', { needle: 'badge', accept: async () => true, limit: 2 });
+    const odd = await source.search('f1', {
+      needle: undefined,
+      accept: async event => event.role === 'user',
+      limit: 10,
+    });
+    const none = await source.search('f1', { needle: 'zzz', accept: async () => true, limit: 10 });
 
     expect(found.kind === 'read' && found.events.map(event => event.recordId)).toEqual(['e2', 'e4']);
     expect(found.kind === 'read' && found.truncated).toBe(true);
