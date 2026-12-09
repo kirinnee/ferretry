@@ -5,10 +5,12 @@ set -euo pipefail
 # found only ten minutes into Quick Checks' Nix build (`hash mismatch in fixed-output derivation`).
 # This gate finds it in seconds, at pre-commit and at the start of CI, and `--refresh` fixes it.
 #
-# One owner. nix/bun-deps.hashes holds one `<installDigest> <outputHash>` line per lockfile state, and
-# nix/ferretry.nix looks the current digest up in it (no line: the build fails with a `got:` hash). The
-# file is marked merge=union in .gitattributes, so two lockfile PRs never conflict on the hash; the
-# price is that after one of them merges the other has no line for the MERGED lockfile, which is what
+# One owner. nix/bun-deps.hashes.d/ holds ONE FILE PER LOCKFILE STATE: the file is named by the install
+# digest and contains just the output hash, and nix/ferretry.nix reads the file for the current digest (no
+# file: the build fails with a `got:` hash). Two lockfile PRs add different paths, so GitHub never sees a
+# conflict (it ignores .gitattributes merge drivers, so a shared file would conflict however it is marked);
+# the price is that after one of them merges the other has no file for the MERGED lockfile, which is what
+# this gate reports and `--refresh` repairs.
 # this gate reports and `--refresh` repairs.
 #
 # One list of inputs. The digest is nix/ferretry.nix's own `installDigest` (the one that names the
@@ -18,12 +20,14 @@ set -euo pipefail
 #
 # Usage: bun-deps-hash.sh [--refresh] [--root <checkout>]    (default root: the repository this script is in)
 #   --refresh  record the hash for the current digest: build the dependencies, take the `got:` hash,
-#              append the line, drop duplicates and keep the newest 50 lines. Never commits or pushes.
+#              write nix/bun-deps.hashes.d/<digest> and delete all but the newest 50 files (by the commit
+#              that last touched each; an uncommitted file is the newest). Stages the changes (a flake
+#              reads only what git knows) but never commits or pushes.
 #
 # FY_BUN_DEPS_BUILD (test seam) replaces the build command `--refresh` runs; its output must carry `got: <hash>`.
 
 keep=50
-file="nix/bun-deps.hashes"
+directory="nix/bun-deps.hashes.d"
 refresh=0
 root_dir=""
 while [[ $# -gt 0 ]]; do
@@ -63,31 +67,32 @@ digest="$(jq -r '.digest' <<<"${evaluated}")"
 recorded="$(jq -r '.recorded // empty' <<<"${evaluated}")"
 
 if [[ -n ${recorded} ]]; then
-  echo "✅ ${file} records the dependency hash for the current Bun install inputs"
+  echo "✅ ${directory}/${digest} records the dependency hash for the current Bun install inputs"
   exit 0
 fi
 
 if [[ ${refresh} == 0 ]]; then
   cat >&2 <<MESSAGE
-❌ ${file} has no entry for the current Bun install inputs.
+❌ ${directory} has no file for the current Bun install inputs.
 
    What 'bun install' reads (bun.lock, a package.json other than its "version", the vendored
    override files, the Bun version or the install command) has no recorded dependency hash. Without
    one the Nix build would fail ten minutes into Quick Checks with 'hash mismatch in fixed-output
    derivation'.
 
-   This is expected after a merge that brought in another lockfile change: ${file} merged
-   cleanly, but the MERGED lockfile is a state neither side recorded. Add its line:
+   This is expected after a merge that brought in another lockfile change: the two PRs added
+   different files, so nothing conflicted, but the MERGED lockfile is a state neither side recorded.
+   Add its file:
 
      scripts/validate/bun-deps-hash.sh --refresh
 
-   It builds the dependencies, takes the 'got:' hash and appends this line (and prunes the file to
-   the newest ${keep}). Then commit ${file}:
+   It builds the dependencies, takes the 'got:' hash and writes it to the file below (and prunes the
+   directory to the newest ${keep}). Then commit it:
 
-     ${digest} sha256-<outputHash>
+     ${directory}/${digest}   containing   sha256-<outputHash>
 
    A change that touches no production dependency (a test-only package) gets the same hash as before,
-   but it still has its own line.
+   but it still has its own file.
 MESSAGE
   exit 1
 fi
@@ -111,20 +116,25 @@ if [[ -z ${got} ]]; then
   exit 1
 fi
 
-# Header (every leading comment line), then the entries: the new one last, a repeated digest kept once
-# at its newest position, and only the newest ${keep} (the lookup is by digest, so older ones are never needed).
-next="$(mktemp)"
-{
-  grep '^#' "${file}" || true
-  {
-    grep -E '^[0-9a-f]{64} sha256-[A-Za-z0-9+/]{43}=$' "${file}" || true
-    echo "${digest} ${got}"
-  } | awk '{ line[NR] = $0; key[NR] = $1 }
-    END {
-      for (i = NR; i >= 1; i--) if (!(key[i] in seen)) { seen[key[i]] = 1; out[++n] = line[i] }
-      for (i = n; i >= 1; i--) print out[i]
-    }' | tail -n "${keep}"
-} >"${next}"
-cat "${next}" >"${file}"
-rm -f "${next}"
-echo "✅ ${file}: recorded ${digest} ${got}"
+# One file per digest, containing just the hash. A repeated refresh rewrites the same file, so there are no
+# duplicates. Pruning keeps the newest ${keep} files (the lookup is by digest, so older ones are never needed):
+# age is the commit time of the last commit touching a file, and a file git has not committed yet is the
+# newest. The current digest is never pruned.
+mkdir -p "${directory}"
+printf '%s\n' "${got}" >"${directory}/${digest}"
+# A flake reads only what git knows, so a file left untracked would still read as "no entry": stage it (never commit).
+git add -- "${directory}/${digest}"
+count="$(find "${directory}" -maxdepth 1 -type f | wc -l)"
+if ((count > keep)); then
+  now="$(date +%s)"
+  for path in "${directory}"/*; do
+    name="${path##*/}"
+    [[ ${name} =~ ^[0-9a-f]{64}$ && ${name} != "${digest}" ]] || continue
+    stamp="$(git log -1 --format=%ct -- "${path}" 2>/dev/null || true)"
+    printf '%s %s\n' "${stamp:-${now}}" "${name}"
+  done | sort -k1,1n -k2,2 | awk -v n="$((count - keep))" 'NR <= n' | while read -r _ name; do
+    git rm -q -f --ignore-unmatch -- "${directory}/${name}"
+    rm -f "${directory}/${name}"
+  done
+fi
+echo "✅ ${directory}/${digest}: recorded ${got}"
