@@ -148,6 +148,17 @@ export function registerFirstFerretStep(options: FirstFerretStepOptions): void {
     );
     await tab.waitForSelector('[data-scene-ready] [data-first-ferret-job]');
     await tab.waitForTimeout(300);
+    // Every read after this one (contrast, geometry) is of a settled page: a 120 ms colour transition still in flight on a loaded
+    // runner gave "Start ferret" 1.92:1 once in CI. A looping animation (a spinner) never ends, so only the finite ones are waited for.
+    await tab.evaluate(
+      async () =>
+        await Promise.all(
+          document
+            .getAnimations()
+            .filter(animation => animation.effect?.getComputedTiming().iterations !== Number.POSITIVE_INFINITY)
+            .map(animation => animation.finished.catch(() => undefined)),
+        ),
+    );
   };
 
   /** What the page itself says, read off the DOM. */

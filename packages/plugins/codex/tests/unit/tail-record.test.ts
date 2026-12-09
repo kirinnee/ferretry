@@ -1,8 +1,9 @@
 /** U5: a Codex rollout's events as the records the turn watch and the live readout read: kinds and counts, no text. */
 import { describe, expect, test } from 'bun:test';
+import { LOGIN_ENDED_CODE } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import { CodexTranscriptParser } from '../../daemon/lib/transcript/codex.ts';
-import { markCutWindow, tailRecordOf } from '../../daemon/lib/transcript/tail-record.ts';
+import { loginEndedError, markCutWindow, tailRecordOf } from '../../daemon/lib/transcript/tail-record.ts';
 
 const AT = '2026-11-08T10:00:00.000Z';
 const parser = new CodexTranscriptParser();
@@ -179,5 +180,94 @@ describe('tailRecordOf over events of every kind', () => {
     expect(
       tailOf({ ...base, role: 'user', kind: 'attachment', attachment: { kind: 'image', data: 'QUJD' } }),
     ).toBeUndefined();
+  });
+});
+
+describe('P3b a dead Codex login is a hint, never a guess from free text', () => {
+  const FIXTURES = `${import.meta.dir}/../fixtures/codex/login-ended`;
+  const tailOfFixture = async (name: string) => {
+    const lines = (await Bun.file(`${FIXTURES}/${name}.jsonl`).text())
+      .split('\n')
+      .filter(line => line !== '')
+      .map(line => JSON.parse(line) as unknown);
+    return records(...lines);
+  };
+  const errorOf = (tail: Awaited<ReturnType<typeof tailOfFixture>>) => tail.find(record => record.kind === 'error');
+
+  test.each([
+    'dead-401-measured',
+    'refresh-expired',
+    'refresh-revoked',
+    'refresh-reused',
+    'refresh-other-account',
+    'recovery-unavailable',
+    'code-unauthorized',
+  ])('%s: the failed turn carries the login-ended code and its own first line', async name => {
+    const error = errorOf(await tailOfFixture(name));
+    expect(error).toMatchObject({ kind: 'error', code: LOGIN_ENDED_CODE });
+    expect(LOGIN_ENDED_CODE).toBe('login-ended');
+    expect(error?.kind === 'error' ? (error.notice ?? '').length : 0).toBeGreaterThan(0);
+  });
+
+  test.each([
+    ['not-502', 'other'],
+    ['not-stream-disconnect', 'other'],
+    ['not-overloaded', 'server_overloaded'],
+    ['not-usage-limit', 'usage_limit_exceeded'],
+    ['not-quoted-in-error', 'other'],
+  ])('%s: any other failure keeps the harness code and raises no hint', async (name, code) => {
+    expect(errorOf(await tailOfFixture(name))).toMatchObject({ kind: 'error', code });
+  });
+
+  test('an agent quoting the sentence in a message or a tool output is no failure at all, so nothing is hinted', async () => {
+    const tail = await tailOfFixture('not-quoting-transcript');
+    expect(tail.some(record => record.kind === 'error')).toBe(false);
+    expect(JSON.stringify(tail)).not.toContain('login-ended');
+    expect(JSON.stringify(tail)).not.toContain('sign in');
+  });
+
+  test('loginEndedError reads only the START of the first line, and never turns a quota failure into a dead login', () => {
+    expect(
+      loginEndedError('other', 'Your access token could not be refreshed. Please log out and sign in again.'),
+    ).toBe(true);
+    expect(loginEndedError('other', 'YOUR ACCESS TOKEN COULD NOT BE REFRESHED')).toBe(true);
+    expect(loginEndedError(undefined, 'unexpected status 401 Unauthorized: Missing bearer')).toBe(true);
+    expect(loginEndedError(undefined, '{"type":"error","status":401,"error":{"type":"authentication_error"}}')).toBe(
+      true,
+    );
+    expect(loginEndedError('unauthorized', '')).toBe(true);
+    expect(loginEndedError('other', 'ran: unexpected status 401 Unauthorized')).toBe(false);
+    expect(loginEndedError('other', 'unexpected status 4010 not a thing')).toBe(false);
+    expect(loginEndedError('other', '{"type":"error","status":400}')).toBe(false);
+    expect(loginEndedError('usage_limit_exceeded', 'unexpected status 401 Unauthorized')).toBe(false);
+    expect(loginEndedError('unauthorized_client', 'whatever')).toBe(false);
+    expect(loginEndedError(undefined, '')).toBe(false);
+  });
+
+  test('the hint keeps the notice masked and bounded, and the secret second line never leaves', () => {
+    const secret = `sk-live-${'q'.repeat(40)}`;
+    const [event] = parser
+      .parseRecord(
+        {
+          timestamp: AT,
+          type: 'event_msg',
+          payload: {
+            type: 'task_complete',
+            error: {
+              message: `unexpected status 401 Unauthorized: bad ${secret} ${'x'.repeat(300)}\nSECOND ${secret}`,
+              codex_error_info: 'other',
+            },
+          },
+        },
+        { source: 'rollout.jsonl', line: 1, sessionId: 's1' },
+      )
+      .events.filter(each => each.kind === 'error');
+    if (event === undefined) throw new Error('the failure is an error event');
+    const record = tailRecordOf(event, text => text.replaceAll(secret, '*'.repeat(secret.length)));
+    expect(record).toMatchObject({ kind: 'error', code: LOGIN_ENDED_CODE });
+    const notice = record?.kind === 'error' ? (record.notice ?? '') : '';
+    expect(notice.length).toBeLessThanOrEqual(200);
+    expect(JSON.stringify(record)).not.toContain('sk-');
+    expect(JSON.stringify(record)).not.toContain('SECOND');
   });
 });
