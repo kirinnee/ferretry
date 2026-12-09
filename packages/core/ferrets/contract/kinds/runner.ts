@@ -19,6 +19,11 @@ export interface HarnessScreenReading {
     readonly placeholder: boolean | undefined;
     readonly pasted: boolean;
   } | null;
+  /**
+   * A hint, never a verdict: the exact sentence the harness printed when its sign-in is gone. It makes the observer's look
+   * carry a `login-ended` dialog so Logins reads the login's own file now; the file, not the screen, decides.
+   */
+  readonly loginEnded?: string;
 }
 export interface HarnessScreenReader {
   readonly key: string;
