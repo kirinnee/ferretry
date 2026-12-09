@@ -9,6 +9,7 @@ import { createSpendExemption } from './create-spend-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
+import { builtinFirstRunExemption } from './builtin-first-run-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-claude-code',
@@ -279,6 +280,7 @@ export function refusal(edge: ImportEdge): string | undefined {
   if (isMoveRelayFixtureImport(edge)) return undefined;
   if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
   if (kiroLoginExemption(edge) || acpSeamExemption(edge)) return undefined; // Kiro's launch SIT login; the fy acp slim root's seam
+  if (builtinFirstRunExemption(edge)) return undefined; // Onboarding's built-in-only first-run SIT boots Runtimes' fresh daemon fixture
   if (boardPerfExemption(edge)) return undefined; // Board's perf tests boot Asks' real daemon half, named in its own file
   // Another package.
   switch (to) {
