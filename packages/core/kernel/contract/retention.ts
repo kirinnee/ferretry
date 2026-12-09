@@ -1,0 +1,46 @@
+import type { Duration, Instant } from '@ferretry/std';
+
+/**
+ * Retention (CORE-20): what leaves memory and what leaves disk, in one file (`retention.yaml`, which replaces
+ * `archive.yaml`: one setting per fact). TYPES ONLY here.
+ */
+
+/** What retention does with a thing whose time has come: archive moves it out of memory, delete removes it from disk. */
+export type RetentionAction = 'archive' | 'delete';
+
+/**
+ * One kind's rule in `retention.yaml`. `archiveAfter` and `deleteAfter` are set by the owner; `deleteAfter` defaults
+ * to off, and a delete runs only by that setting or by `fy purge --yes`.
+ */
+export interface RetentionRule {
+  readonly archiveAfter?: Duration;
+  readonly deleteAfter?: Duration;
+}
+
+/** The whole `retention.yaml`: a rule per kind (`ferret`, `task`, `ask`). A kind with no entry keeps its default. */
+export interface RetentionFile {
+  readonly format: number;
+  readonly kinds: Readonly<Record<string, RetentionRule>>;
+}
+
+/** One candidate a plugin's `Archivable` offers: due items come from its index ordered by due time, never from a walk. */
+export interface RetentionCandidate {
+  readonly id: string;
+  readonly due: Instant;
+}
+
+/**
+ * What a plugin offers so retention can reach its kind: `due` reads its own index (a page of at most `limit`
+ * items due by `now`), `archive` and `remove` act on one id, inside the owner's per-id serial. `remove` re-checks that
+ * the thing is archived and has no non-final send, receipt or outbox row, and a refusal says why.
+ */
+export interface Archivable {
+  readonly kind: string;
+  due(action: RetentionAction, now: Instant, limit: number): Promise<readonly RetentionCandidate[]>;
+  archive(id: string): Promise<RetentionOutcome>;
+  remove(id: string): Promise<RetentionOutcome>;
+}
+
+export type RetentionOutcome =
+  | { readonly done: true }
+  | { readonly done: false; readonly why: 'not_archived' | 'in_use' | 'gone' | 'refused'; readonly sentence: string };
