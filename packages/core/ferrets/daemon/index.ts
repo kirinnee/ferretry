@@ -8,6 +8,8 @@ import {
   type PinnedWorkingDirectory,
 } from '@ferretry/kernel/contract';
 import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
+import { createStartGate } from './lib/ferrets/start-gate.ts';
+import { lazyReservations } from './lib/ferrets/reservations.ts';
 import { forkPortFor } from './features/forks.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
@@ -117,6 +119,9 @@ const mintId = (nowMs: number): FerretId => `${nowMs.toString(36)}-${randomBytes
  * 5 s `beforeListen` bound, so Ferrets (not the kernel) is the one that says it ran out.
  */
 const FERRETS_READY_WAIT_MS = 4_000;
+
+/** The start reservations' database thread (`workers/reservations.worker.ts`; embedded in the binary by its declaration). */
+const RESERVATIONS_WORKER_URL = new URL('./workers/reservations.worker.ts', import.meta.url);
 
 function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest> {
   const { kernel, hooks, needs } = ctx;
@@ -737,6 +742,23 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     leases: conversationLeases,
   } satisfies FerretsPorts & Required<Pick<FerretsPorts, 'serial' | 'cutOffMark'>>;
   const service = relocations.guard(new FerretsService(registry, tokens, servicePorts));
+  // The start reservations (a worker-db file) and the one gate every start with a request id goes through.
+  const reservations = lazyReservations({ workers: kernel.workers, url: RESERVATIONS_WORKER_URL, clock: kernel.clock });
+  kernel.lifecycle.onStop(reservations.stop);
+  // Rows past 7 days go once a day, chunk by chunk, on the worker lane (never the main thread).
+  kernel.jobs.add({
+    id: 'reservations-sweep',
+    schedule: { every: milliseconds(24 * 60 * 60 * 1000) },
+    lane: 'worker',
+    run: async () => await reservations.sweep().catch(() => undefined),
+  });
+  const startGate = createStartGate({
+    reservations,
+    service,
+    newId: () => service.core.ports.newId(),
+    record: ferret => registry.get(ferret),
+    runnerOf,
+  });
 
   // The transcript, through the harness that wrote it (U5): the proof of WHICH file is a ferret's is the harness's, so
   // Ferrets opens no transcript path. The turn fold and both stream sources read it here.
@@ -932,6 +954,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     runnerOf,
     registry,
     service,
+    startGate,
+    reservations,
     sessionStore,
     sessionFiles,
     launch,
@@ -972,7 +996,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   return {
     provides: {
       ferrets: perNeeder(needer => ({
-        ...ferretsPort(service, needer.id),
+        ...ferretsPort(service, needer.id, startGate),
         // What the features add to the port (a read each owns, `lastAutoResume` among them).
         ...forkPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
         displayModel: displayModelOf,
@@ -1041,4 +1065,4 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
 }
 
 /** Ferrets' daemon half (§2.2). */
-export default implementDaemon(manifest, { build });
+export default implementDaemon(manifest, { workers: { reservations: RESERVATIONS_WORKER_URL }, build });
