@@ -17,7 +17,7 @@ export interface KindDeps {
  * `${secret:NAME}` REFERENCE, and only for a login that is signed in with plan usage on. There is no `credential` (no file
  * is shared) and nothing here ever returns a token.
  */
-export function chatgptKind(deps: KindDeps): LoginKind {
+export function chatgptKind(deps: KindDeps): LoginKind & Required<Pick<LoginKind, 'launchEnvironment'>> {
   const { service } = deps;
   return {
     key: CHATGPT_LOGIN_KIND,

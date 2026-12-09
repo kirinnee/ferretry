@@ -1,3 +1,4 @@
+import type { HarnessKey } from '@ferretry/core-ferrets/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
 import { milliseconds } from '@ferretry/std';
 import { implementDaemon } from '@ferretry/kernel/manifest';
@@ -27,11 +28,13 @@ export default implementDaemon(manifest, {
     const { gate, vault, sealed, ferrets } = ctx.needs;
     const accounts = new StateAccounts(kernel.state);
     const held = new Set<string>();
+    // True while no OTHER kind of login (Logins' own files: keys, proxies, harness sign-ins) holds the name.
+    const isOtherKindFree = async (login: string): Promise<boolean> =>
+      (await ctx.uses.logins.current()?.get(login as never)) === undefined;
     const reload = async (): Promise<void> => {
       const file = await accounts.read();
       const next = new Set<string>();
-      for (const login of Object.keys(file.logins))
-        if ((await ctx.uses.logins.current()?.get(login as never)) === undefined) next.add(login);
+      for (const login of Object.keys(file.logins)) if (await isOtherKindFree(login)) next.add(login);
       held.clear();
       for (const login of next) held.add(login);
     };
@@ -40,6 +43,7 @@ export default implementDaemon(manifest, {
       crypto: webCrypto,
       clock: { nowMs: () => kernel.clock.nowMs() },
       accounts,
+      claimable: async login => await isOtherKindFree(login),
       sealed: sealedTokens(sealed, kernel.state),
       access: vaultAccess(vault),
       audit: {
@@ -58,10 +62,26 @@ export default implementDaemon(manifest, {
       },
       sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     });
-    // A login is of kind chatgpt only while no OTHER kind of login holds the name (Logins' own files: keys, proxies, harness sign-ins).
-    const isChatgptLogin = async (login: string): Promise<boolean> =>
-      (await service.holds(login)) && (await ctx.uses.logins.current()?.get(login as never)) === undefined;
-    const kind = chatgptKind({ service, held: () => held });
+    // A login is of kind chatgpt only while no OTHER kind of login holds the name. Every live check also refreshes the one
+    // set `holds` answers from, so a launch never reads a name Logins took after the last reload.
+    const isChatgptLogin = async (login: string): Promise<boolean> => {
+      const live = (await service.holds(login)) && (await isOtherKindFree(login));
+      if (live) held.add(login);
+      else held.delete(login);
+      return live;
+    };
+    const base = chatgptKind({ service, held: () => held });
+    const kind = {
+      ...base,
+      env: async (login: string, harness: HarnessKey) => {
+        await isChatgptLogin(login);
+        return await base.env(login, harness);
+      },
+      launchEnvironment: async (login: string, harness: HarnessKey) => {
+        await isChatgptLogin(login);
+        return await base.launchEnvironment(login, harness);
+      },
+    };
     const tokens = new FerretChatgptTokens({
       ferretOf: async ferret => {
         const record = await ferrets.get(ferret as never);
@@ -85,7 +105,7 @@ export default implementDaemon(manifest, {
       routes: chatgptRoutes({
         service,
         tokens,
-        known: async login => (await ctx.uses.logins.current()?.get(login as never)) === undefined,
+        known: isOtherKindFree,
         changed: () => void reload(),
       }),
       hooks: { 'logins:chatgpt': kind },

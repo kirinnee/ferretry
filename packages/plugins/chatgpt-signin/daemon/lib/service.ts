@@ -60,6 +60,11 @@ export interface ServiceDeps {
   readonly audit: AuditSink;
   readonly say: Say;
   readonly sleep?: (ms: number) => Promise<void>;
+  /**
+   * Asked again just before a finished sign-in is written: may this name still hold a ChatGPT sign-in (no OTHER kind of
+   * login took it while the person was at OpenAI)? Absent, every name may.
+   */
+  readonly claimable?: (login: string) => Promise<boolean>;
 }
 
 interface Flow {
@@ -352,6 +357,13 @@ export class ChatgptSignIn {
       return this.fail(
         flow,
         'You signed in as a different ChatGPT account than this login’s. Nothing was changed; add the other account as its own login.',
+      );
+    }
+    if (this.deps.claimable !== undefined && !(await this.deps.claimable(flow.login))) {
+      await this.audit(AUDIT.signIn, 'refused', flow.login, { reason: 'name-taken' }, by);
+      return this.fail(
+        flow,
+        'That name now belongs to another kind of login, so nothing was saved. Use a new name for the ChatGPT login and start again.',
       );
     }
     // Order: sealed tokens first (the refresh token is the one that cannot be re-issued), then the access token, then the facts.

@@ -1,6 +1,6 @@
 import { ISSUER } from '../../contract/index.ts';
 import { base64Url } from '../../daemon/lib/pkce.ts';
-import { ChatgptSignIn } from '../../daemon/lib/service.ts';
+import { ChatgptSignIn, type ServiceDeps } from '../../daemon/lib/service.ts';
 import type {
   AccessSecrets,
   AccountStore,
@@ -164,7 +164,7 @@ export interface World {
 
 export const jsonReply = (status: number, body: unknown): HttpResponse => ({ status, text: JSON.stringify(body) });
 
-export async function makeWorld(): Promise<World> {
+export async function makeWorld(extra: Partial<ServiceDeps> = {}): Promise<World> {
   const http = new ScriptedHttp();
   const clock = new FakeClock();
   const accounts = new MemoryAccounts();
@@ -190,6 +190,7 @@ export async function makeWorld(): Promise<World> {
       warn: (message, fields) => said.push(`${message} ${JSON.stringify(fields ?? {})}`),
     },
     sleep: async () => undefined,
+    ...extra,
   });
   return {
     service,

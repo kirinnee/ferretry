@@ -171,6 +171,27 @@ describe('the sign-in flow', () => {
     expect(world.vault.values.get(accessSecretName('main'))).toBe(CANARY.access);
   });
 
+  test('a name another kind of login took while the person was at OpenAI is refused before anything is written', async () => {
+    const world = await makeWorld({ claimable: async () => false });
+    const started = await world.service.start('main');
+    const nonce = query(started.url).get('nonce') as string;
+    world.http.routes.set(`POST ${TOKEN_URL}`, async () =>
+      jsonReply(200, await tokenBody(world.keys, world.clock.nowMs(), { nonce })),
+    );
+    const result = await world.service.paste(
+      started.flowId,
+      callbackAddress(started.url, { code: 'c', client_id: CLIENT }),
+    );
+    expect(result?.state).toBe('failed');
+    expect(result?.sentence).toContain('another kind of login');
+    expect(world.sealed.values.size).toBe(0);
+    expect(world.vault.values.size).toBe(0);
+    expect(world.accounts.file.logins.main).toBeUndefined();
+    expect(world.audit.entries).toContainEqual(
+      expect.objectContaining({ outcome: 'refused', detail: expect.objectContaining({ reason: 'name-taken' }) }),
+    );
+  });
+
   test('an ID token for another nonce or audience is refused and nothing is stored', async () => {
     for (const bad of [{ nonce: 'not-this-attempt' }, { clientId: 'oaiapp_someoneelse' }]) {
       const world = await makeWorld();
