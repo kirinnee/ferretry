@@ -27,6 +27,7 @@ import {
   moveStateAside,
   openPluginState,
 } from './state/index.ts';
+import type { SlowJsonRead } from './state/readers.ts';
 import type { PrivatePin } from './state/state-port.ts';
 import type { Clock, Log, StateDamage } from '../contract/ports.ts';
 import type { ConfigDef } from '../contract/define.ts';
@@ -54,12 +55,16 @@ export function stateOpener(
     const changed = (damage: readonly StateDamage[]): void => {
       for (const listener of listeners) listener(damage);
     };
+    // One meter for every port this handle ever holds: the one `open()` swaps in is the one a plugin really uses.
+    const onSlowJsonRead = (event: SlowJsonRead): void =>
+      log.warn('a json state document was slow to read and parse', { plugin: manifest.id, ...event });
     let port = createStatePort({
       home,
       pluginId: manifest.id,
       files,
       fs,
       clock,
+      onSlowJsonRead,
       ...(pin === undefined ? {} : { pin }),
     });
     return {
@@ -94,6 +99,7 @@ export function stateOpener(
           files,
           fs,
           clock,
+          onSlowJsonRead,
           initialDamage: opening.damaged,
           initialNarrowed: opening.narrowed,
           ...(pin === undefined ? {} : { pin }),
