@@ -17,7 +17,7 @@ afterEach(async () => {
 
 const NONCE = 'aaaaaaaaaaaaaaaa';
 const snapshot = (patch: Partial<StreamSnapshot> = {}): StreamSnapshot => ({
-  v: 1,
+  v: 2,
   state: 'listening',
   nonce: NONCE,
   turn: 2,

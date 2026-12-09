@@ -1,6 +1,7 @@
 import { forSubject } from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
+import { provideOpusWorker } from './lib/stream/opus-env.ts';
 import { voiceSurfaces } from './surfaces.tsx';
 import { speedupKeyPanel } from './features/speedups/key-row.tsx';
 
@@ -25,6 +26,8 @@ export default implementApp(manifest, {
     } = voiceSurfaces(client, {
       loadSpeechAssets: async () => (await import('./speech-assets.ts')).speechAssets,
     });
+    // The WebAssembly Opus worker's built URL, read only when a browser without WebCodecs Opus needs it.
+    provideOpusWorker(async () => (await import('./opus-assets.ts')).opusWorkerUrl);
     return {
       settings: { voice: VoiceTab, 'voice-cleanup': VoiceCleanupTab, speedups: SpeedupsTab },
       panels: {

@@ -1,5 +1,6 @@
 // The Ferretry harness contract: the one place the agent half, the daemon half and the app halves agree on shapes.
 export * from './ids.ts';
+export * from './offered.ts';
 export * from './provider.ts';
 export * from './tools.ts';
 export * from './session.ts';

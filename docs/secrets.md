@@ -91,9 +91,57 @@ did hold the value; what came back is a mask.
 A vault the daemon cannot open **refuses** those reads rather than serving unscrubbed text. Text it
 cannot scrub is text it must not serve.
 
-Each read opens the vault **once**: a whole page of a journal or a transcript is scrubbed under one
-open (`SecretRedactor.batch`), and the opened values are let go when that read returns. Nothing
-caches them between reads, so plaintext lives no longer than the read that needed it.
+Masking does not open the vault per read. The vault is decrypted **once per vault version** into a keyed matcher
+(`KeyedMatcher`): a random per-boot key, HMAC-SHA256 digests of each value (and of its LF/CRLF forms), one 32-bit
+rolling number per value over its first 12 characters, lengths and secret names — **no plaintext is kept**, and
+no digest of a part of a value exists. No regular expression touches a vault value or the text a cut mask reads (a successful match would leave the
+whole input in the engine's `RegExp.input`), so no live object holds a value after the build, not even a PEM key. That is
+about LIVE objects: the decrypted strings and buffers of a build become garbage and are not zeroed, so a raw memory or
+core-dump reader can still find them until the memory is reused; a V8 heap snapshot cannot. A typed numeric input (a
+value of digits that may be spaced or dashed) is matched with its own pattern against caller text; that input is not
+a vault value, and the claim does not reach it. A rotation, a new secret or a delete builds the next
+matcher before the next read masks, and a whole page of a journal or a transcript is scrubbed against it
+(`SecretRedactor.batch`). A launch still decrypts per use. Values that are not the vault's (saved logins, 2FA seeds,
+typed input, injected values) are still opened for one read and let go when it returns.
+
+What this costs, declared: someone who can read the daemon's whole memory holds the key too, so a value of fewer than
+12 characters or of low entropy (a PIN) can be recovered from its digest by brute force. A longer value leaves that
+person **one 32-bit equation on its first 12 characters** plus the value's full digest: meet in the middle lists the
+~95^12 / 2^32 = 1.3e14 first-12 candidates, and each is then extended against the digest, so a random printable value of
+n characters costs about **1.3e14 x 95^(n-12)** HMACs (n = 16: ~1e22, n = 20: ~8e29). **Only the characters after the 12th
+keep a value out of reach** — a short or low-entropy password is not safe from a heap dump; a long token is. The matcher keeps no per-length prefix hash (a chain of them is the plaintext, one
+character at a time), and nothing it holds depends on a value's characters past the 12th except its full digests.
+Equations added beyond that one, declared: a value with a character above U+007F also holds an anchor on its first 12
+UTF-8 bytes; a multi-line value's LF-only, CRLF-only and no-trailing-break forms hold their own anchor where a line break
+falls inside the first 12 characters; a value or form shorter than 12 characters is one whole-value anchor. A **cut**
+(truncated) child output loses its last 11 characters, replaced by `…[cut]`, whatever they are, so a value the cut split
+is hidden without knowing any value (the last 11 characters before any trailing U+FFFD of a split character); a surviving
+prefix of 12 or more characters is named whole by its 32-bit anchor alone, so a false hit (about values x longest / 2^32
+per cut output) only hides more of an output that was already cut short, and a value's first 12 characters appearing
+again later in a cut output hide the rest of it; the cost is up to 11 real characters at a cut. A vault value's file verdict does not cover a value with
+U+FFFD in it, nor a multi-line value (a PEM key) in a file that mixes LF and CRLF endings. The file verdict is
+**cooperative and cut by WORK, not by size**: a file is viewed in slices of 1 MiB (each reaching past its end by the
+longest spelling of a value, so a value across a boundary is still found), and the event loop is handed back wherever a
+budget of work has passed (bytes scanned plus the bytes an HMAC hashed, weighted x4: every anchor hit costs an HMAC of
+the value's whole length, and the first 12 characters of most real keys are public, so a file flooded with them is paid
+for by its hits), then the scan resumes at the same position. The verdict and the names-in-bytes check are therefore
+asynchronous and are awaited inside the read. A **text** is the same: the synchronous `RedactionScope.lines` accepts at
+most 64 KiB and throws above that (a programming error, never a silent pass); a larger text (a file or a diff up to 1 MiB)
+is masked through `linesAsync`, sliced by the same work budget. A **diff** is made of one small call per line, so no
+call reaches that budget; `redactedDiff` hands the event loop a turn itself every 32 K characters of diff (M, a 1 MiB
+diff: max gap in the PR body). Each HMAC is charged its fixed cost (512) besides its bytes, so a short value's hits are
+not free. **The file reader's own passes** (the UTF-16 decodes and their unnamed-secret scans, the three looks' line building, the
+coverage and the starring) hand the event loop a turn wherever they have held it for 8 ms, and a line the looks left as it
+was costs one string compare, not a step per unit (CORE-4b; M, a 1 MiB ordinary file: max gap in the PR body). No regular
+expression match is left holding an unmasked line of a file, a diff or a terminal capture: the line breaks are sliced, and the
+scans that must use one (the unnamed-secret rule, a hunk header, a terminal's escape codes) reset `RegExp.input` when they return. A **terminal capture** (up to 5,000 lines of scrollback) is masked
+through `RedactionScope.cellsAsync` and a **transcript or tool output** through `textAsync` / `dataAsync` (and the
+redactor's `redact` / `redactData`), sliced by the same work budget; the synchronous `cells` takes at most 64 KiB of
+joined cells and throws above that, like `lines`; the throw says only the two sizes, and every caller that can reach it ends in a refusal (a closed stream, an unread screen, a failed capture), never in the raw text (tests drive a 76,800-cell capture through the real Vault and through the terminal reader without the sliced readers). **Declared gap:** the synchronous `text`/`data` stay unbounded for
+the callers that have not moved to the async ones (each is listed in the CORE-4b PR body with its largest input), and a
+single token longer than 128 KiB with no separator in a file is scanned for the unnamed-secret rule as one run (about
+30 ms per MiB, M). A build yields
+between secrets once it has held the thread for 16 ms. Nothing a log, route or event carries holds a digest or the key.
 
 ### Browser captures
 

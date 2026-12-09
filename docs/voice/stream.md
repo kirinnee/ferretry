@@ -11,25 +11,52 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 
 - **Open.** Before the protocol switches the machine answers with a status: `409 voice_not_ready` (speech not installed),
   `429 voice_busy` (one stream per device, two per machine). The first record is a text frame
-  `{t:'start', v:1, purpose:'test'|'chat'|'dictate', ferretId?, session?, style?, reply?:'machine'}` (`session` is optional, and only a `chat` may carry it; a `dictate` carries nothing else, see [Dictation on the machine](dictation.md#dictation-on-the-machine)); anything else first is a protocol error
+  `{t:'start', v:2, codec:'opus', class:'clean'|'a', purpose:'test'|'chat'|'dictate', ferretId?, session?, style?, reply?:'machine'}` (`session` is optional, and only a `chat` may carry it; a `dictate` carries nothing else, see [Dictation on the machine](dictation.md#dictation-on-the-machine)); anything else first is a protocol error
   (4400), and the machine **sends nothing until it has the start record** (what it asks for decides the size of every unit
-  after it). A frame after the start is a `speak` line (below), and only on a stream that asked for `reply: 'machine'`. `test` shows live words and sends nothing. `chat` sends each finished turn to `ferretId` (an id or a
+  after it: its `class`). **There is one version, v2: a `v:1` start, or any PCM, is refused** (4400); there is no second path. A frame after the start is a `speak` line (below), and only on a stream that asked for `reply: 'machine'`. `test` shows live words and sends nothing. `chat` sends each finished turn to `ferretId` (an id or a
   callsign, resolved as a typed send resolves it), and a second stream for the same ferret, however it is named, is refused
   `voice_busy` in its first unit. **A chat needs `fleet.use` as well as `voice.use`**: without it the start is refused in
   a plain sentence (`fleet_not_granted`, close 4403), the grant is asked again before every message, and each message
   sent leaves the same `agent.prompted` audit record a typed send does.
-- **Up: a constant 1,344-byte unit every 40 ms** — 640 samples of 16 kHz PCM16, then a 64-byte control slot (`none`,
-  `muted`, `unmuted`, `end`, and the newest nonce echoed). Silence and muted time are zero samples, so a relay never sees
-  when anyone speaks. More than 1.25× the nominal rate over 5 s is closed (1008).
-- **Down: a constant 1,024-byte unit every 200 ms** — a length and JSON, zero-padded: the machine's state (`loading`,
+- **Opus, constant shape, one size per class (V-2).** Both directions carry 16 kHz mono Opus, **constant bitrate, no DTX**, one
+  40 ms packet per frame, so silence, muted time and speech are the same length on the wire and a relay never sees when anyone
+  speaks. The `class` in the start record picks the sizes, once, for the whole stream:
+
+  | class   | bitrate | up, every 40 ms               | down, every 200 ms              | bytes per hour (up + down) |
+  | ------- | ------- | ----------------------------- | ------------------------------- | -------------------------- |
+  | `clean` | 32 kbps | 224 B (160 Opus + 64 control) | 1,824 B (800 Opus + 1,024 slot) | 20.2 + 32.8 = **53.0 MB**  |
+  | `a`     | 16 kbps | 112 B (80 Opus + 32 control)  | 912 B (400 Opus + 512 slot)     | 10.1 + 16.4 = **26.5 MB**  |
+
+  A packet longer than its slot is a protocol error, never truncated. Class B has no machine stream: the loop is the phone's own
+  engine. (Unit bytes, before the carrier's seal; the plan's acceptance is clean ≤ 60 MB and A ≤ 32 MB an hour.)
+
+- **Up: a constant unit every 40 ms** — the Opus area (one packet, zero padded), then the control slot: a control byte (`none`,
+  `muted`, `unmuted`, `end`), the newest nonce echoed (8 bytes) and the packet's length. A mute or silence is the phone encoding
+  zeros (the encoder runs in the microphone, so a muted sample never reaches it), and an empty packet that is not an `end` is a protocol error. More than
+  1.25× the nominal rate over 5 s is closed (1008). **An `end` waits its turn, while the socket stays open:** it goes through the same line as the audio, so an `end` that arrives with decodes still pending ends the stream only after every unit sent before it has been decoded and counted. The phone's own End does not rely on that: it sends `end` and closes the socket straight away, and a close finishes the stream at once, so a decode still pending is dropped. What protects the person's words is the phone's drain: a class switch or a hand-off to the phone ends the stream only after the machine's `scanned` has reached the units sent (see [voice-mode.md](voice-mode.md)). The units sent after that snapshot, about 200 ms plus the round trip, are not scanned into a turn either way.
+- **The machine decodes in the voice host, never in `fyd`'s main thread.** Each stream has an `opus` channel of the Voice host
+  ([host.md](host.md)), on its real-time lane, running the pinned libopus (opusscript 0.1.1, libopus 1.4, WebAssembly): the
+  stream copies bytes and never decodes. A stream that never hears speech or a reply never starts it. A codec that stops ends the
+  stream out loud (`codec_failed`).
+- **Down: a constant unit every 200 ms** — the audio area (up to five 40 ms packets, back to back), then a slot of a length and JSON, zero-padded: the machine's state (`loading`,
   `listening`, `hearing`, `working`, `muted`), a fresh nonce, the words of the turn in fragments that arrive over
   consecutive ticks (the browser rebuilds them by `(turn, rev)`; over 16 KB is refused), and how the last turn ended
   (`sent`, `heard`, `dropped`, `cancelled`, `failed`), and `scanned`: how many uplink units (muted zeros included) the machine
   has received and looked at while no turn was open. It stands still while a turn is open (that turn's outcome is the
   acknowledgment), so a device that must leave (a slow link handing the loop to the phone) waits for no turn in flight and
-  `scanned` at or past the units it sent, then closes 1000; past its bound it leaves and says delivery was not confirmed. A refusal is one unit with a fixed sentence, then the close. A
-  stream that asked for the reply voice has a **larger constant unit, 7,424 bytes**: the same 1,024-byte slot, then 200 ms
-  of 16 kHz PCM16 (see [The reply voice](reply-voice.md#the-reply-voice-kokoro-on-the-machine)).
+  `scanned` at or past the units it sent, then closes 1000; past its bound it leaves and says delivery was not confirmed. A refusal is one unit with a fixed sentence, then the close. The audio
+  area is the machine's voice (see [The reply voice](reply-voice.md#the-reply-voice-kokoro-on-the-machine)): the snapshot's
+  `packets` says how many and how long each is, and `audio.samples` how many of the decoded samples are sound (the rest of the last
+  frame is padding); a stream that did not ask for it has the same unit with an empty area.
+- **Back-pressure on the down side.** The machine queues at most **2 s of reply audio** on the socket (read from its own
+  `bufferedBytes()`); beyond that, synthesis pauses until it drains. A line that has started is never dropped.
+- **Which class, and when it changes.** The class is the device's link class (the rule is Connections' RTT and slow-link mode,
+  read through `currentLinkClass`; this feature adds no threshold of its own): clean → `clean`, A → `a`, B → the phone. A class changes
+  **only on a fixed 10 s timer boundary** (never when a turn ends, so open and close times say nothing of when anyone stopped
+  talking), and a turn in flight at a boundary settles first (the change waits for the next one). **A switch drains before it closes:** the boundary only decides; the old stream is ended and the new one opened once the machine has looked at every unit sent by the boundary (`scanned`), no turn is in flight and no line of its voice is playing, bounded by the hand-off wait (30 s), after which the switch is given up, never forced, and the next boundary asks again. A hand-off to the phone drops a switch still waiting, and a reopened stream starts with its own counts (the old stream's `scanned` never stands in for it). Down is the next boundary, up needs
+  **60 s** of a steadily better link, and a loop that went to the phone because of the link comes back the same way (B → A after 60 s
+  reopens the machine stream, with the same session). **The backlog trigger**: units sent minus `scanned`, while the machine is
+  idle, above 50 (2 s of audio) for 5 s means the link is not carrying the stream: clean steps down to A, A hands the loop to the phone.
 - **The pause and the send (owner decision O1: no countdown).** Silero VAD finds the voice; a silence of 1.5 s (styles
   `quick` 1.0 s, `thinker` 2.5 s — **guesses**, tuned from unit 5's numbers) ends the turn, or 120 s whatever the voice
   is doing. The final decode starts **0.3 s after the last word**, not at the pause: a turn of at most 5 s is decoded in the pause, and
@@ -91,8 +118,10 @@ you work, speak the result.`, with the stable id `voice-on:<session>`; every oth
   asked again once.
 - **Never stored.** Audio lives in the stream's memory for the turn and is dropped when the turn ends.
 - **Declared gaps.** The browser cannot yet see the socket's back-pressure (`PluginSocket` has no credit signal), so it
-  does not stop at "2 s of audio it has no credit to send". The Opus uplink (design B6) is not built: about 190 MB an hour
-  over the wire. The nonce proof is stricter than the design's text (an echo issued after the pause, not any echo within
+  does not stop at "2 s of audio it has no credit to send" (the machine side does: above). **Opus on a real iPhone or Android
+  phone was not measured** (G): WebCodecs `AudioEncoder`/`AudioDecoder` is the first choice, checked when it is made, within 500 ms (the encoder must
+  answer exactly the class's packet size, and the decoder must turn one known packet into 640 samples, or the WebAssembly worker is used), and desktop Chromium 154 was measured to pass
+  that check end to end; Safari on iOS before 26 has no WebCodecs Opus and takes the worker. The nonce proof is stricter than the design's text (an echo issued after the pause, not any echo within
   1 s), so a phone dying within the last second can no longer send.
 
 **Measured here (2026-11-24; 32-core Linux x64, load average about 8, run under `nice`; one WebAssembly thread):**

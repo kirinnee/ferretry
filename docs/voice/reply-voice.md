@@ -30,11 +30,14 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   `{t:'speak', id, text}` padded with spaces to exactly **1,024 bytes**, so a relay sees one size for every line
   (`encodeSpeakFrame`; a longer line is cut at a space into several frames, `fitSpeakText`). The machine answers in the
   stream it already has: nothing new is opened, nothing is stored, and the text is sealed end to end like the audio.
-- **Down: a constant 7,424-byte unit every 200 ms** for a stream that asked: the snapshot slot (now also `reply`:
-  `loading` / `ready` / `absent`, and `audio`: which line this slot belongs to, how many of its samples are valid, `last`,
-  and `failed` with a fixed code), then **3,200 samples of 16 kHz PCM16**, zero-filled when nothing is being said. Audio
-  therefore arrives at exactly the speed it plays (**about 115 MB an hour more downlink**, as the plan guessed), and a relay
-  sees nothing of when a reply is spoken beyond what the event stream already shows (design §3.4).
+- **Down: the stream's own constant unit every 200 ms** (V-2: one size per link class, [stream.md](stream.md)): the snapshot slot (now also `reply`:
+  `loading` / `ready` / `absent`, and `audio`: which line this slot belongs to, how many of its samples are sound, `last`,
+  and `failed` with a fixed code, and the packets' count and lengths), then the audio area: **up to five 40 ms Opus packets** of the 200 ms,
+  the machine's voice encoded in the Voice host and decoded on the phone, an empty area when nothing is being said. Audio
+  arrives at exactly the speed it plays, in the same unit size whether a reply is spoken or not, so a relay sees
+  nothing of when a reply is spoken beyond what the event stream already shows (design §3.4). The reply costs no extra bytes:
+  the audio area is part of the class's unit (the 115 MB an hour the PCM unit added is gone). Back-pressure: at most 2 s of a
+  reply is queued on the socket; synthesis waits beyond it, and a line that has started is never dropped.
 - **How a line is made.** `splitForSpeech` cuts it into sentences, and a sentence of more than 12 words into clauses at its
   commas. A clause longer than 12 words is bounded at a space, preferring a conjunction such as "because" or "while" and
   keeping at least three words in its tail. A first sentence without commas therefore cannot hold up every word behind it.
@@ -64,7 +67,7 @@ Without it voice mode still listens, and the device's own voice reads the reply,
 outside the fleet slice, with a synthetic home and the test guard disabling limits. Native runs use the release compilation
 and its existing child host, with no loader environment added. The speech engine stays on WebAssembly in all three runs
 to hold that part constant. Each row is the median of three runs after one excluded first synthesis. First audio is a
-PCM-bearing WebSocket unit after sending the line to a ready stream, including its 200 ms cadence; model loading (about
+sound-bearing WebSocket unit after sending the line to a ready stream, including its 200 ms cadence; model loading (about
 1.6 s) happens before Ready and is excluded. RTF is total synthesis time, including resampling, divided by audio length.
 
 | Line     | Source fallback: WASM int8, 1 thread | Release before: native fp32, 4 threads | Native fp32, 8 threads + bounded clauses |

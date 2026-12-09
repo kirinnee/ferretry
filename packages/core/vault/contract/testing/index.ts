@@ -328,7 +328,7 @@ export class FakeRedaction implements Redaction {
       return masked;
     };
     const scope: RedactionScope = {
-      secretNamesIn: bytes =>
+      secretNamesIn: async bytes =>
         values
           .filter(([, value]) => value !== '' && Buffer.from(bytes).includes(Buffer.from(value)))
           .map(([name]) => name),

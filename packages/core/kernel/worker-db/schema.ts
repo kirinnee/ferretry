@@ -1,7 +1,9 @@
 /**
  * The tables every worker database gets, beside the plugin's own. `schema: 1`: they are built only in a file that holds
- * no table, together with a hash of the whole schema (standard + plugin) in `meta`; a file whose hash differs is
- * `damaged` on open, and a file of another format is refused by the kernel. There is no migration.
+ * no table, together with a hash of the whole schema (standard + plugin) in `meta`. A plugin schema is append-only: add
+ * a table or index by appending its CREATE; never edit or reorder a statement. A file built from a prefix of the list
+ * gets only the appended tail on open; any other hash is `damaged`, and a file of another format is refused by the
+ * kernel. There is no migration.
  */
 export const STANDARD_SCHEMA: readonly string[] = [
   // Exactly once: replay of the same caller + id + digest answers the stored result and the version it carried.

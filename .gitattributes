@@ -17,3 +17,9 @@ packages/core/ferrets/contract/generated/ferrets-api.ts merge=union
 # so two features' adds in the same gap keep both lines; the `composition` check (scripts/validate/composition.ts) then says if the
 # two are out of order. No slash in the pattern, so it matches in every folder and at the repository root.
 composition.tsv merge=union
+
+# nix/bun-deps.hashes (nix/ferretry.nix's dependency hash, the one owner of it): a header, then one `<installDigest> <outputHash>`
+# line per lockfile state, looked up by digest. Two lockfile PRs each append their own line; the union keeps both instead of
+# a hash conflict, and a line for any other digest is never read, so extra, stale and duplicate lines are harmless.
+# `scripts/validate/bun-deps-hash.sh` says when the merged lockfile still has no line, and `--refresh` adds it and prunes.
+nix/bun-deps.hashes merge=union

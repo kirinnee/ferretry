@@ -142,10 +142,10 @@ describe('the outbound diff projection (R-0150)', () => {
   it('R-0150 coverage is reported by the scope, even when 30 astral characters precede the value', async () => {
     const raw = `@@ -1 +1 @@\n+${'😀'.repeat(30)}${ONE_LINE}\n`;
     const covered = await new FakeRedaction(new Map([['ONE' as never, ONE_LINE]])).read(
-      scope => redactedDiff(raw, scope).covered,
+      async scope => (await redactedDiff(raw, scope)).covered,
     );
     const clean = await new FakeRedaction(new Map([['ONE' as never, ONE_LINE]])).read(
-      scope => redactedDiff('@@ -1 +1 @@\n+nothing here\n', scope).covered,
+      async scope => (await redactedDiff('@@ -1 +1 @@\n+nothing here\n', scope)).covered,
     );
     should(covered).be.true();
     should(clean).be.false();
@@ -269,7 +269,7 @@ describe('a hunk header section heading is part of the old and the new side (R-0
     const lines = ['a=1', `KEY=${HEAD_LINES[0]}`, HEAD_LINES[1] ?? '', HEAD_LINES[2] ?? '', 'b=2'];
     const raw = appendedDiff({ lines, eol: '\n', blankEmpty: false });
     const out = await new FakeRedaction(new Map([['V' as never, HEAD_LINES.join('\n')]])).read(
-      scope => redactedDiff(raw, scope).text,
+      async scope => (await redactedDiff(raw, scope)).text,
     );
     const was = raw.split('\n')[3] ?? '';
     const now = out.split('\n')[3] ?? '';

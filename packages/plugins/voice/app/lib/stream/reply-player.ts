@@ -1,5 +1,9 @@
 import { STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
+import { createPacketDecoder, type PacketDecoder } from './opus-decoder.ts';
 import type { ReplyPlayer } from './voice-stream.ts';
+
+/** Opens the Opus decoder (WebCodecs or the worker, `opus-decoder.ts`); a suite gives its own. */
+export type OpenDecoder = () => Promise<PacketDecoder>;
 
 /** The slice of the browser's audio this file touches, so a suite can stand one in. */
 export interface PlayerContext {
@@ -31,12 +35,21 @@ export interface PlayerContext {
 export const PLAYBACK_LEAD_S = 0.15;
 
 /**
- * Plays the machine's reply sound as it arrives: each 200 ms of audio is scheduled to start exactly where the last one
- * ended, so the speech is gapless whatever the carrier's jitter, and a unit that arrives late leaves the gap the machine
+ * Plays the machine's reply sound as it arrives: each unit's Opus packets are decoded here (in order) and its 200 ms of audio is
+ * scheduled to start exactly where the last one ended, so the speech is gapless whatever the carrier's jitter, and a unit that arrives late leaves the gap the machine
  * itself left. It must be created INSIDE the tap that starts voice mode: a browser (iOS above all) lets sound start only
  * from a gesture, and one context unlocked there lasts the whole chat.
  */
-export function createReplyPlayer(context: PlayerContext = browserContext()): ReplyPlayer {
+export function createReplyPlayer(
+  context: PlayerContext = browserContext(),
+  openDecoder: OpenDecoder = () => createPacketDecoder(),
+): ReplyPlayer {
+  /** The decoder opens once, on the first sound; sound that arrives while it opens waits for it, in order. */
+  let decoder: Promise<PacketDecoder> | undefined;
+  /** Bumped by every stop: sound still being decoded when it changed belongs to a reply that was cut off, and is never scheduled. */
+  let generation = 0;
+  /** Decoding is one at a time, in arrival order, so a later unit never plays before an earlier one. */
+  let decoding: Promise<void> = Promise.resolve();
   let nextAt = 0;
   const playing = new Set<{ stop(): void }>();
   /** Sound scheduled and not yet wholly heard, in order, and the sound already heard of the line that came before them. */
@@ -55,24 +68,42 @@ export function createReplyPlayer(context: PlayerContext = browserContext()): Re
     }
   };
   void context.resume().catch(() => undefined);
+  const schedule = (samples: Float32Array, id: number): void => {
+    if (samples.length === 0) return;
+    prune(heardNow());
+    if (context.state === 'suspended') void context.resume().catch(() => undefined);
+    const buffer = context.createBuffer(1, samples.length, STREAM_SAMPLE_RATE);
+    buffer.copyToChannel(samples, 0);
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    const at = Math.max(context.currentTime + PLAYBACK_LEAD_S, nextAt);
+    source.onended = () => playing.delete(source);
+    playing.add(source);
+    source.start(at);
+    queue.push({ id, at, samples: samples.length });
+    nextAt = at + samples.length / STREAM_SAMPLE_RATE;
+  };
   return {
-    play(pcm, id) {
-      if (pcm.length === 0) return;
-      prune(heardNow());
-      if (context.state === 'suspended') void context.resume().catch(() => undefined);
-      const samples = new Float32Array(pcm.length);
-      for (let index = 0; index < pcm.length; index += 1) samples[index] = (pcm[index] ?? 0) / 32768;
-      const buffer = context.createBuffer(1, samples.length, STREAM_SAMPLE_RATE);
-      buffer.copyToChannel(samples, 0);
-      const source = context.createBufferSource();
-      source.buffer = buffer;
-      source.connect(context.destination);
-      const at = Math.max(context.currentTime + PLAYBACK_LEAD_S, nextAt);
-      source.onended = () => playing.delete(source);
-      playing.add(source);
-      source.start(at);
-      queue.push({ id, at, samples: samples.length });
-      nextAt = at + samples.length / STREAM_SAMPLE_RATE;
+    play(packets, soundSamples, id) {
+      if (packets.length === 0) return;
+      const wanted = generation;
+      decoder ??= openDecoder();
+      decoding = decoding
+        .then(async () => {
+          const open = await (decoder as Promise<PacketDecoder>);
+          const frames: Float32Array[] = [];
+          for (const packet of packets) frames.push(await open.decode(packet));
+          if (wanted !== generation) return;
+          const samples = new Float32Array(frames.reduce((sum, frame) => sum + frame.length, 0));
+          let at = 0;
+          for (const frame of frames) {
+            samples.set(frame, at);
+            at += frame.length;
+          }
+          schedule(samples.subarray(0, Math.min(soundSamples, samples.length)), id);
+        })
+        .catch(() => undefined);
     },
     position() {
       const now = heardNow();
@@ -83,6 +114,7 @@ export function createReplyPlayer(context: PlayerContext = browserContext()): Re
       return { id: head.id, samples: (done?.id === head.id ? done.samples : 0) + into };
     },
     stop() {
+      generation += 1;
       for (const source of playing) {
         try {
           source.stop();
@@ -98,6 +130,10 @@ export function createReplyPlayer(context: PlayerContext = browserContext()): Re
     remainingMs: () => Math.max(0, nextAt - context.currentTime) * 1000,
     close() {
       this.stop();
+      void decoder?.then(
+        open => open.close(),
+        () => undefined,
+      );
       void context.close().catch(() => undefined);
     },
   };

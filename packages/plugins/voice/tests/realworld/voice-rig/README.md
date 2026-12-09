@@ -65,7 +65,7 @@ written after every finished part and again in a `finally`, so a throw later nev
 ## What these numbers are NOT (declared gaps)
 
 - **Wire bytes are WebSocket frames over TCP**, not the sealed carrier: the real session adds a per-record seal and framing
-  (plan G: +0.5–1 KB/s at 25 records/s). The unit bytes (33.6 KB/s up, 37.1 KB/s down) show up as they are.
+  (plan G: +0.5–1 KB/s at 25 records/s). The unit bytes show up as they are: class A is 2.8 KB/s up and 4.56 KB/s down (26.5 MB/h together), class clean 5.6 KB/s up and 9.12 KB/s down (53.0 MB/h together; V-2). The rig's browser opens in class A (a cold link), so the A figures are the ones a rig run reads; clean is pinned by the unit-size arithmetic in `tests/unit/contract/stream.test.ts`.
 - **The rig process stands in for `fyd`**: it also runs the bridge, the recorder and the shaper, so voice-6 loop delay and CPU are
   an upper bound on the stream code's own cost; the native hosts are separate processes, as in production. The meter reads
   `process.cpuUsage` (Bun does not implement `eventLoopUtilization`), which includes Bun's helper threads.

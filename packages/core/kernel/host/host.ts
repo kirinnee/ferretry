@@ -136,11 +136,12 @@ import { undeclaredHostFacts } from './adapters/host-facts.ts';
 import { NO_SELF_COUNTERS, undeclaredSelfCounters } from './adapters/self-counters.ts';
 import { NO_FILE_EVENTS, polledOnly, undeclaredFileEvents } from './adapters/file-events.ts';
 import {
+  BUSY_AGE_MS,
   createLoopMeter,
   describeLoopStall,
   type IoPressureSource,
-  LOOP_INTERVAL_MS,
   type LoopWatchdogPort,
+  startLoopTicks,
 } from './loop-health.ts';
 import { tapFs, tapSpawn, WorkFeed } from './work-feed.ts';
 import { type UpdateHostFiles, undeclaredUpdateHost } from './adapters/update-host.ts';
@@ -573,7 +574,8 @@ async function bootLocked(
   // Both read the MONOTONIC clock: a sleeping laptop or a clock step is neither a stall nor work to pay back.
   const monoMs = adapters.monoMs ?? ((): number => performance.now());
   const pacer = createPacer({ nowMs: monoMs });
-  const slices = createSliceLog({ nowMs: monoMs, onLong: line => log.warn(line) });
+  let loopTicks: { wake(): void; stop(): void } | undefined;
+  const slices = createSliceLog({ nowMs: monoMs, onLong: line => log.warn(line), onBusy: () => loopTicks?.wake() });
   let sliceCoveredTick = false;
   const loop = createLoopMeter({
     nowMs: () => clock.nowMs(),
@@ -591,14 +593,16 @@ async function bootLocked(
   });
   let serving = false;
   const stopIoPressure = ioPressure?.start();
-  const stopTick =
-    adapters.loopHealth === undefined
-      ? (): void => {}
-      : clock.every(milliseconds(LOOP_INTERVAL_MS), () => {
-          loop.tick();
-          // What the watchdog quotes if it has to end the process: the boot step still running, never a path or value.
-          watchdog?.beat(serving ? [] : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]);
-        });
+  // Fast (10 ms) while booting or while a job or a route STARTED within BUSY_AGE_MS is in flight (a parked wait, a long poll or an open stream is not work); 1,000 ms otherwise.
+  if (adapters.loopHealth !== undefined)
+    loopTicks = startLoopTicks({
+      meter: loop,
+      every: (interval, fn) => clock.every(interval, fn),
+      busy: () => !serving || slices.working(BUSY_AGE_MS),
+      // What the watchdog quotes if it has to end the process: the boot step still running, never a path or value.
+      onTick: () => watchdog?.beat(serving ? [] : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]),
+    });
+  const stopTick = (): void => loopTicks?.stop();
   const stopLoopHealth = (): void => {
     stopTick();
     stopIoPressure?.();

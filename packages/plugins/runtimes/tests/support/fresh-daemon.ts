@@ -50,6 +50,13 @@ export interface FreshDaemon {
 export interface FreshDaemonOptions {
   /** Write the one synthetic Claude sign-in the host's own `~/.claude` would hold. */
   readonly signedInToClaude?: boolean;
+  /** No Claude Code on the machine at all (no `claude` on PATH, none named to the daemon): a machine whose only AI tool is the built-in agent. */
+  readonly withoutClaude?: boolean;
+  /**
+   * The daemon runs from an installed layout: its executable is named `fyd` and the `fy` client (this script's text) sits BESIDE it, the one
+   * place the daemon trusts a client from (`bindProgram`). The built-in agent is launched through that client (`fy acp`).
+   */
+  readonly clientBesideDaemon?: string;
 }
 
 async function run(program: string, args: readonly string[], cwd: string): Promise<void> {
@@ -69,12 +76,22 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
   await mkdir(bin, { recursive: true });
   await mkdir(project, { recursive: true });
   // A TEST-ONLY harness CLI named `claude`, first on PATH: the daemon's test-mode guard refuses any other.
-  await copyFile(FAKE_CLAUDE, path.join(bin, 'claude'));
-  await chmod(path.join(bin, 'claude'), 0o755);
+  if (options.withoutClaude !== true) {
+    await copyFile(FAKE_CLAUDE, path.join(bin, 'claude'));
+    await chmod(path.join(bin, 'claude'), 0o755);
+  }
   for (const tool of ['git', 'tmux']) {
     const found = Bun.which(tool);
     if (found === null) throw new Error(`${tool} is needed for a fresh-machine run`);
     await symlink(found, path.join(bin, tool));
+  }
+  // The daemon's own executable: bun itself, unless a client must sit beside it (then a copy named `fyd`, as an install lays it out).
+  let daemonExecutable = process.execPath;
+  if (options.clientBesideDaemon !== undefined) {
+    daemonExecutable = path.join(bin, 'fyd');
+    await copyFile(process.execPath, daemonExecutable);
+    await chmod(daemonExecutable, 0o755);
+    await writeFile(path.join(bin, 'fy'), options.clientBesideDaemon, { mode: 0o755 });
   }
   await run('git', ['init', '-q', '.'], project);
   await run(
@@ -102,7 +119,7 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
   const url = `http://127.0.0.1:${port}`;
   let logs = '';
   const child = Bun.spawn(
-    [process.execPath, '--preload', LOOPBACK_ONLY, path.join(ROOT, 'packages/core/kernel/host/fyd.ts')],
+    [daemonExecutable, '--preload', LOOPBACK_ONLY, path.join(ROOT, 'packages/core/kernel/host/fyd.ts')],
     {
       cwd: ROOT,
       env: {
@@ -113,7 +130,7 @@ export async function startFreshDaemon(options: FreshDaemonOptions = {}): Promis
         FY_PORT: String(port),
         FY_URL: url,
         LANG: 'C.UTF-8',
-        FY_CLAUDE_BIN: path.join(bin, 'claude'),
+        ...(options.withoutClaude === true ? {} : { FY_CLAUDE_BIN: path.join(bin, 'claude') }),
         FY_MODEL_CATALOG: 'off',
         FY_LOCAL_MODELS: 'off',
         FY_RELAY_DIRECTORY_ORIGIN: 'off',

@@ -61,17 +61,18 @@ function readingOf(pieces: readonly Piece[], join: string): string {
  * line that comes back with another length is not trusted, and its whole piece is hidden (closed, never open). A `*`
  * the screen already showed is not a mark.
  */
-function cover(
+async function cover(
   scope: RedactionScope,
   rows: readonly string[],
   pieces: readonly Piece[],
   join: string,
   hidden: boolean[][],
-): void {
+): Promise<void> {
   const asked = pieces.map(
     (piece, at) => rows[piece.row]?.slice(piece.start, piece.end) + (at < pieces.length - 1 ? join : ''),
   );
-  const masked = scope.lines(asked);
+  // A screen is up to MAX_SCREEN_CHARS joined, more than the synchronous `lines` takes: the sliced one when the scope has it.
+  const masked = scope.linesAsync === undefined ? scope.lines(asked) : await scope.linesAsync(asked);
   pieces.forEach((piece, at) => {
     const before = asked[at] ?? '';
     const after = masked[at];
@@ -133,7 +134,7 @@ export async function maskedScreen(
       if (read.has(reading)) continue;
       if (read.size > 0) await pause();
       read.add(reading);
-      cover(scope, rows, pieces, join, hidden);
+      await cover(scope, rows, pieces, join, hidden);
     }
   await pause();
   const starred = rows.map((row, index) => {

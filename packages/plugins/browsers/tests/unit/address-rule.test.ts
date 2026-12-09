@@ -105,6 +105,27 @@ describe('withAddressRule decorates the one redaction seam', () => {
     expect(out).toBe(`https://x.test/?t=${'*'.repeat('hunter2-token'.length)}${HIDDEN_FRAGMENT}`);
   });
 
+  test('the sliced textAsync gets the same rule, after the inner scope has masked its own secrets', async () => {
+    const inner: Redaction = {
+      read: async fn =>
+        await fn({
+          text: text => text.replaceAll('hunter2-token', '*************'),
+          textAsync: async text => text.replaceAll('hunter2-token', '*************'),
+          cells: grid => grid,
+          lines: lines => lines,
+        }),
+    };
+    const out = await withAddressRule(inner).read(
+      async scope => await scope.textAsync?.(`https://x.test/?t=hunter2-token${FAKE_PAIRING}`),
+    );
+    expect(out).toBe(`https://x.test/?t=*************${HIDDEN_FRAGMENT}`);
+  });
+
+  test('a scope with no textAsync gets none from the rule', async () => {
+    const inner: Redaction = { read: async fn => await fn({ text: text => text, cells: grid => grid, lines: l => l }) };
+    expect(await withAddressRule(inner).read(scope => scope.textAsync)).toBeUndefined();
+  });
+
   test('a redaction that cannot open still fails the read, so nothing is served unmasked', async () => {
     const failing: Redaction = {
       read: async () => {

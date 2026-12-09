@@ -77,6 +77,7 @@ export default definePlugin({
         noStore: true,
         audit: AUDIT_SKIP.close,
         guard: GUARD_NONE,
+        naturallyIdempotent: 'closing an ask that is already closed changes nothing (the ask engine records one close)',
       }),
       route('POST /v1/tidy/plan', {
         minimum: 'operator',

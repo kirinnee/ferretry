@@ -267,3 +267,80 @@ describe('ProviderProbeService model lists', () => {
     should(actual).eql({ payload: DEEPSEEK_LIST });
   });
 });
+
+describe('ProviderProbeService model lists of a login that is not on', () => {
+  // A keys-only login (no preset): its list is read from its own base URL with its own key.
+  const KEYS_ONLY = {
+    harness: 'claude',
+    env: { ANTHROPIC_BASE_URL: 'https://gw.example.com', ANTHROPIC_AUTH_TOKEN: '${secret:GW_KEY}' },
+  };
+  const keysOnly = (extra: Record<string, unknown> = {}) => login({ ...KEYS_ONLY, ...extra });
+
+  it('should read an ON preset-less key login from its own base URL (the K4-2 feature)', async () => {
+    // Arrange
+    const { service, probe } = world({ kind: 'completion', payload: DEEPSEEK_LIST });
+
+    // Act
+    const actual = await service.listModels({ id: 'gw', credential: keysOnly(), preset: undefined });
+
+    // Assert
+    should(actual).eql({ payload: DEEPSEEK_LIST });
+    should(probe.plans.map(plan => plan.kind === 'authorized' && plan.request.url)).eql([
+      'https://gw.example.com/v1/models',
+    ]);
+  });
+
+  it.each([
+    ['switched off by the owner', { credential: keysOnly({ disabled: { reason: 'paused' } }) }],
+    [
+      'switched off until a later instant',
+      { credential: keysOnly({ disabled: { until: '2999-01-01T00:00:00.000Z' } }) },
+    ],
+    ['ended (its sign-in counter says so)', { credential: keysOnly(), ended: true }],
+  ])('should send no request, no audit and give no list for a login %s', async (_name, extra) => {
+    // Arrange
+    const { service, probe, reads } = world({ kind: 'completion', payload: DEEPSEEK_LIST });
+
+    // Act
+    const actual = await service.listModels({ id: 'gw', preset: undefined, ...extra });
+
+    // Assert
+    should(actual).be.undefined();
+    should(probe.plans).eql([]);
+    should(reads).eql([]);
+  });
+
+  it('should send no request for an OFF login made from a preset either: its key never leaves the machine', async () => {
+    // Arrange
+    const off = login({
+      harness: 'claude',
+      preset: 'deepseek',
+      env: { ANTHROPIC_AUTH_TOKEN: '${secret:DEEPSEEK_API_KEY}' },
+      disabled: { reason: 'paused' },
+    });
+    const { service, probe } = world({ kind: 'completion', payload: DEEPSEEK_LIST });
+
+    // Act
+    const actual = await service.listModels(subject('deepseek', off, 'deepseek'));
+
+    // Assert
+    should(actual).be.undefined();
+    should(probe.plans).eql([]);
+  });
+
+  it('should read a login whose switch-off has ended', async () => {
+    // Arrange
+    const { service, probe } = world({ kind: 'completion', payload: DEEPSEEK_LIST });
+
+    // Act
+    const actual = await service.listModels({
+      id: 'gw',
+      preset: undefined,
+      credential: keysOnly({ disabled: { until: '2020-01-01T00:00:00.000Z' } }),
+    });
+
+    // Assert
+    should(actual).eql({ payload: DEEPSEEK_LIST });
+    should(probe.plans.length).equal(1);
+  });
+});
