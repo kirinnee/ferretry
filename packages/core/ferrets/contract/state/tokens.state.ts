@@ -11,6 +11,8 @@ export const FerretTokensSchema = z.strictObject({
       digest: z.string().regex(/^[0-9a-f]{64}$/u),
       issuedAt: z.string().min(1),
       revoked: z.literal(true).optional(),
+      /** When it was revoked: a revoked row is dropped 7 days after this (an unstamped one at the next write). */
+      revokedAt: z.string().min(1).optional(),
       cutOff: z.literal(true).optional(),
     }),
   ),

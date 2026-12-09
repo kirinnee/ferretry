@@ -3,7 +3,7 @@
  * connector's own (a whole item, sectioned and capped); the two acts are the daemon's own `resolve` and `snooze`, sent
  * through the agenda route the app uses — never `dismiss`, never `unsnooze`, never an edit.
  */
-import { agendaState, agendaWakeAt, isMachineAgendaId } from '@ferretry/core-asks/contract';
+import { agendaState, agendaWakeAt, isMachineAgendaId, type AgendaListSnapshot } from '@ferretry/core-asks/contract';
 import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import { z } from 'zod';
 import {
@@ -306,7 +306,12 @@ const snoozeAttention: ConnectorToolSpec<{
     const wasAsleep = isAsleep(target.item, now) ? agendaWakeAt(target.item) : null;
     const wake = new Date(parsed.at).toISOString();
     try {
-      await env.gateway.snoozeAgenda(target.sessionId, id, wake);
+      const outcome = await env.gateway.snoozeAgenda(target.sessionId, id, wake);
+      if (outcome.kind === 'may-have-applied')
+        return {
+          text: `I could not confirm that ${named} was snoozed: the daemon cannot say whether the first try went through. ${mayHaveApplied(outcome.board, id)} Nothing was sent twice.`,
+          sessionId: target.sessionId,
+        };
     } catch (error) {
       throw error instanceof ToolFailure ? error.aimedAt(target.sessionId) : error;
     }
@@ -402,13 +407,18 @@ const answerAttention: ConnectorToolSpec<{
       });
     const response = shaped.kind === 'response' ? shaped.response : undefined;
     try {
-      await env.gateway.resolveAgenda(
+      const outcome = await env.gateway.resolveAgenda(
         target.sessionId,
         id,
         target.item.askVersion ?? 1,
         response,
         shaped.kind === 'done' ? answer : undefined,
       );
+      if (outcome.kind === 'may-have-applied')
+        return {
+          text: `I could not confirm that ${id} was answered: the daemon cannot say whether the first try went through. ${mayHaveApplied(outcome.board, id)} Nothing was sent twice.`,
+          sessionId: target.sessionId,
+        };
     } catch (error) {
       if (error instanceof ToolFailure && error.code === 'ask_changed') throw await changedAsk(env, target, id, byId);
       throw error instanceof ToolFailure ? error.aimedAt(target.sessionId) : error;
@@ -416,6 +426,14 @@ const answerAttention: ConnectorToolSpec<{
     return { text: `Answered ${id} from ${askerOf(target.item, byId)}.`, sessionId: target.sessionId };
   },
 };
+
+/** What the board the daemon named shows of an act that may have gone through: the item's own state. */
+function mayHaveApplied(board: AgendaListSnapshot, id: string): string {
+  const held = board.items.find(entry => entry.id === id);
+  return held === undefined
+    ? `The board no longer lists ${id}, so it most likely did.`
+    : `The board still lists ${id} as open, so it most likely did not; read it and answer again only if it still needs you.`;
+}
 
 /**
  * The ferret replaced the ask between the moment the answer was shaped and the moment it landed. Nothing was

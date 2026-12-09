@@ -265,7 +265,24 @@ run ...` with one `run` / `skip` line per plugin and why, or `CI scope: FULL - <
   so main always re-seeds from a clean non-incremental proof); TypeScript still
   checks every project, including tests. Quick runs on Namespace on `main` too,
   and only `main` commits this volume, so PRs reuse main's cache without publishing
-  their own. Local typechecks keep their ordinary non-incremental default.
+  their own. A local typecheck is incremental too, per worktree: with `FY_TSC_CACHE_DIR` unset (and no `CI`) it keeps
+  its `tsbuildinfo` files in the worktree's own git-ignored `node_modules/.cache/fy-tsc` (set it empty to check from
+  scratch). Measured on this workspace: cold 109 s / 516 CPU-s, nothing edited 19 s / 87 CPU-s, one file edited
+  65 s / 187 CPU-s.
+- **The commit hook's typecheck takes a slot, not a queue.** A cold `tsc` peaks at 10-11 GB and uses every core for
+  about a minute, so `typecheck.sh` bounds how many run at once on a machine by a per-user flock; one slot made
+  twenty worktrees committing wait twenty typechecks (40-90 minutes). The slot count is now
+  `clamp(min(floor(MemAvailable / 26 GB), floor((cores - load1) / 8)), 1, 4)`
+  (`scripts/local/typecheck-lock.sh`; `TYPECHECK_SLOTS=n` overrides it; a busy or unreadable box gets one, never
+  none). The wait is still bounded (`TYPECHECK_LOCK_WAIT`, 600 s), CI never takes a slot.
+- **The 5.0 checks re-read only what a commit changed.** The checks whose answer for a file is a pure function of its
+  bytes (banned-globals, no-compat, one-format, read-scoped, the client-half scan of contract-consumes, the vocabulary
+  scan, and the import records the shared model reads) keep that answer in `node_modules/.cache/fy-check`
+  (`scripts/gen/lib/file-cache.ts`), keyed by a hash of the file's bytes, its name, and every source file of
+  `scripts/gen` and `scripts/validate` plus `bun.lock` and the Bun version: editing a file, a check or the lockfile
+  makes the old answer unreachable. Every whole-graph check still runs over the whole tree each time. The cache is
+  off in CI (`CI` set), when there is no `node_modules`, and with `FY_CHECK_CACHE=off`. A typical commit's hook
+  went from 47 to about 14 CPU-seconds.
   The Quick summary records the cache action's exact hit/miss output (or unknown),
   so partial/missing cache paths remain visible rather than inferred from speed.
   Main's Quick uses the pull-request 8x16 too. The six unit groups and the scripts tests do
@@ -865,8 +882,16 @@ The ceiling is the last net. The unit and integration tiers stop sooner on their
 `scripts/test/stall-watch.ts` kills a `bun test` run that has printed nothing for
 `FY_TEST_STALL_SECONDS` (default 300, over twice the per-test budget), and first prints the last line,
 the live processes and every thread, with stacks when `gdb` is on the PATH. It also ends a run whose ONE
-file has run for `FY_TEST_FILE_SECONDS` (default 1800) and names that file (`FILE TIMEOUT`). See
-[Testing](../testing/index.md).
+file has run for `FY_TEST_FILE_SECONDS` (default 1800) and names that file (`FILE TIMEOUT`). In an integration group
+`test.sh` then runs the files of that process that had not started in a fresh one, so a timeout costs one file, not the
+rest of its chunk; the group still fails, by the file's name. See [Testing](../testing/index.md).
+
+**The integration job log is live (2026-12-09).** `parallel.sh` prints each shard's log only after the last shard ends,
+so about forty jobs cancelled at the 60-minute cap printed nothing after `bun install` (run 48233824032); nothing was
+hung, two shards just held more than 60 minutes of tests. `scripts/ci/int-progress.ts` now follows the shard logs and
+prints one line per test file as it ends (shard, seconds, pass and fail counts, path), every watchdog line as it
+appears, and every `FY_INT_HEARTBEAT_SECONDS` (default 300) the file each shard is in and for how long. A cancelled job
+therefore names the file each shard was running, and those lines are the per-file timings to rebalance from.
 
 The integration job also writes `coverage/ci/int/memory.log` (a sample every 15 s: available memory, the cgroup's OOM
 kills, the biggest commands), and the nightly verdict reports its low point. Run 47508378700 is why: Chromium renderers

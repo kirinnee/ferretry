@@ -105,6 +105,7 @@ blocking file names what it dropped. The first one is `nav-cache` (Back, reload 
 `tests/integration/shell/nav-cache.test.ts` blocks, `tests/realworld/shell/nav-cache.visual.test.ts` is the matrix. The same shape (the rig takes the part of
 the matrix a file runs, so both files assert the same things) holds `packages/app`'s `round-safe-settings` (blocking: Gen Z and Neumorphism, 390, light; ~1,690 s down to ~300 s) and
 `step-frame-centred` (blocking: 1440, light; ~700 s down to ~110 s), measured 2026-12-08 for the nightly's 60-minute cap.
+The onboarding step pages follow it too: `packages/plugins/onboarding`'s `agents-step` (~1,450 s under CI load, blocking: every state at 390 light and 1440 dark in Studio and Gen Z, ~50 s) and `packages/plugins/projects`'s `first-ferret-step` (~1,270 s, the same shape, ~50 s) keep the FULL matrix (every style x default palette x light + dark x four widths, and every palette on one style) in `tests/realworld/`, which the Realworld workflow runs nightly (~09:17 UTC) and on a manual dispatch; their shared rigs are `tests/integration/support/*-rig.ts`.
 
 **A fixture never hands a daemon a port it guessed.** Probing a free port, closing it and passing the number
 on is a check-then-use race: a parallel test file or the kernel's outgoing-connection ports can take the
@@ -756,7 +757,8 @@ by name against the host `PATH`. Three rules now hold, and each has a mechanism 
   on that thread. The watchdog prints the last line, the live processes and each thread with what it
   waits in (a `Worker` is a thread), then kills the tree and exits 124. A file that keeps printing but
   runs past `FY_TEST_FILE_SECONDS` (default 1800 s, from its `<path>.test.ts:` header) is ended the
-  same way and named (`FILE TIMEOUT`).
+  same way and named (`FILE TIMEOUT`); in an integration group the files that had not started then run
+  in a fresh process (`scripts/ci/test.sh`, `run_continuing`).
 - **The real-app scene server runs `--smol`.** Spawn it with `sceneServerCommand(scene)`
   (`packages/app/tests/support/browser/index.ts`); `serve-scene.ts` refuses to start without the flag.
   It cuts the server's peak from 3.4 GB to 1.9 GB, and six integration shards share one 16 GB runner.

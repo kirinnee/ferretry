@@ -43,7 +43,8 @@ import { onceFiled } from './lib/filed-reports.ts';
 import { createWardenRemedies } from './remedies.ts';
 import { ferretsWardenSpawner } from './spawner.ts';
 import { conversationStuckInbox, conversationStuckInput } from './stuck-ports.ts';
-import { agendaDialogNotices, ferretDialogs } from './dialogs.ts';
+import { agendaDialogNotices } from './dialogs.ts';
+import { ownerFacingDialog, watchableDialogs } from './login-ended-dialog.ts';
 import { dialogRulesInEffect, ferretClearPane } from './dialog-clear.ts';
 import { dialogLearnService, dialogRulesView } from './dialog-learn.ts';
 import { builtInDialogRules, type DialogRuleProvision } from './dialog-rules-source.ts';
@@ -389,7 +390,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
             return {
               status: statusOf(summary),
               ...(prompt.permissionRequest === undefined ? {} : { permissionRequest: prompt.permissionRequest }),
-              ...(prompt.dialog === undefined ? {} : { harnessDialog: prompt.dialog }),
+              ...(ownerFacingDialog(prompt.dialog) === undefined ? {} : { harnessDialog: prompt.dialog }),
             };
           },
         },
@@ -426,7 +427,10 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         sourceRef: 'warden-auto-move',
         subject: `${notice.title}: ${notice.subject}`,
         why: notice.why,
-        context: 'The Warden moves a ferret whose login hit a limit to another login.',
+        context:
+          notice.trigger === 'login_ended'
+            ? 'The Warden moves a personal-pool ferret whose login ended to another personal login, or leaves it until that login is signed in again.'
+            : 'The Warden moves a ferret whose login hit a limit to another login.',
         howToResolve: 'Nothing to answer. Move the ferret yourself if you want it on another login now.',
       });
     },
@@ -542,7 +546,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     record: (type, data) => kernel.log.info(type, data),
   });
   const dialogWatch = new WardenDialogWatch({
-    dialogs: async () => await ferretDialogs(ferrets, fleetNow),
+    dialogs: async () => await watchableDialogs(ferrets, fleetNow),
     memory: new StateMachineMembers(kernel.state, DIALOG_WATCH_REF),
     notices: agendaDialogNotices(agenda),
     clear: dialogClear,

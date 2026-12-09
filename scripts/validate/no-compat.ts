@@ -117,9 +117,11 @@ export const check: Check = {
       if (ctx.packageId !== undefined && pkg.id !== ctx.packageId) continue;
       for (const file of sourceFiles(pkg, { tests: false })) {
         if (areaOf(pkg, file) === 'generated') continue;
-        findings.push(...compatIn(file, relative(ws.root, file).split(sep).join('/')));
+        const where = relative(ws.root, file).split(sep).join('/');
+        findings.push(...ctx.cache.get('no-compat', file, where, () => compatIn(file, where)));
       }
     }
+    ctx.cache.flush();
     return findings;
   },
 };

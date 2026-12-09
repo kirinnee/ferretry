@@ -18,6 +18,7 @@ import {
   LOGINS_CREDENTIALS,
   LOGINS_MODELS,
   LOGINS_MODEL_LISTS,
+  LOGINS_HEALTH,
   LOGINS_NOTICES,
   LOGINS_PASSIVE_ASSIGNMENTS,
   LOGINS_READ_MODELS,
@@ -93,6 +94,27 @@ export default definePlugin({
         noStore: true,
         audit: audit(LOGINS_AUDIT.signInCancel),
         guard: { none: 'a flow state names a verification URL and a device code, which authorize nothing alone' },
+      }),
+
+      // The Claude 1-year token login (P2): `claude setup-token` on a private pty. The person starts it (a link comes back)
+      // and brings one code back; the token goes from the child to the Vault and into no answer, log or audit line.
+      route('POST /v1/logins/:loginId/token/start', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(LOGINS_AUDIT.tokenStart),
+        guard: { none: 'the answer is a sign-in link, which authorizes nothing alone; the token is never in it' },
+      }),
+      route('POST /v1/logins/:loginId/token/code', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(LOGINS_AUDIT.tokenCode),
+        guard: {
+          none: 'the code a person brings back goes to the child and is kept nowhere; the token is filed in the Vault, never answered',
+        },
       }),
 
       // The logins themselves (today's fleet-credentials.ts).
@@ -273,6 +295,11 @@ export default definePlugin({
           },
         ],
       }),
+      verb('login token claude', {
+        summary: 'sign Claude in with a 1-year token (no Remote Control, no Chrome); the token goes into the Vault',
+        args: [{ name: 'id', help: 'the new sign-in id (lowercase letters, digits and dashes)' }],
+        options: [],
+      }),
       verb('login signout', {
         summary: 'sign one out; every runtime on it then needs sign-in',
         args: [{ name: 'id', help: 'the login' }],
@@ -348,6 +375,7 @@ export default definePlugin({
       panel('settings', { id: 'add-login', order: 11 }),
       panel('settings', { id: 'claude-code-login', order: 12 }),
       panel('settings', { id: 'codex-login', order: 13 }),
+      panel('settings', { id: 'token-login', order: 14 }),
       panel('settings', { id: 'local-models', order: 14 }),
       panel('daemon.status', { id: 'quota-readout', order: 30 }),
       // A harness's own first-run "Sign in" page offers one slot each (r10 O7/O10); the sign-in drawn there is Logins'.
@@ -365,7 +393,14 @@ export default definePlugin({
     private: ['credentials'],
   },
   data: {
-    state: [LOGINS_CREDENTIALS, LOGINS_MODELS, LOGINS_MODEL_LISTS, LOGINS_NOTICES, LOGINS_PASSIVE_ASSIGNMENTS],
+    state: [
+      LOGINS_CREDENTIALS,
+      LOGINS_MODELS,
+      LOGINS_MODEL_LISTS,
+      LOGINS_HEALTH,
+      LOGINS_NOTICES,
+      LOGINS_PASSIVE_ASSIGNMENTS,
+    ],
     config: [LOGINS_CONFIG, ENDPOINTS_CONFIG, MODELS_CONFIG],
     readModels: LOGINS_READ_MODELS,
     publishes: [LoginSignedIn, LoginChanged, ModelsChanged],
@@ -407,7 +442,10 @@ export default definePlugin({
       'localhost',
       '127.0.0.1',
     ],
-    spawn: ['claude', 'codex', 'ollama', 'lsof', 'ss', 'ps'],
+    // `script` owns the private pty `claude setup-token` needs (it prints nothing without a terminal; measured).
+    spawn: ['claude', 'codex', 'ollama', 'lsof', 'ss', 'ps', 'script'],
+    // The one secret name this plugin files: a Claude 1-year token, `CLAUDE_TOKEN_<ID>`.
+    mintedSecrets: ['CLAUDE_TOKEN_[A-Z0-9_]+'],
     // `fy login add --from-env` reads these shell variables and no others: the names the presets declare.
     cliEnvReads: PRESET_ENV_NAMES,
     secrets: [],

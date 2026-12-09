@@ -11,6 +11,7 @@ What the real 5.0 app does on a simulated bad phone link, **before and after** t
 - **Reconnect:** after a blackout an item raised on the daemon shows up in **2.4 s** (clean) and **44 s** (A). Before: on clean it never showed in 120 s (5 of 5); on A the agenda never opened.
 - **Profile B (2,000 ms, 64 kbps, 10% loss):** **still does not open**. Daemon to phone: 0 KB in 709 s. Offline: five offline opens, no readable offline row; cause not established (see Known gaps). This is the one link where nothing improved.
 - **Inbox double read on A:** **suspected, not confirmed.** The rig records no route, only daemon sessions by size. See [the section below](#inbox-double-read-on-a-suspected-not-confirmed).
+- **Warm return (the app is already loaded, only messages are new):** the held chat paints in about 1 s on every link; the new messages show in about 1 s clean and 11–16 s on A, and **never on B** (0 of 6 runs in 709 s). See [Warm return](#warm-return-the-app-is-already-there-only-messages-are-new).
 - **Worse or still bad:** see [What got worse or is still bad](#what-got-worse-or-is-still-bad).
 
 ## Run
@@ -33,6 +34,39 @@ On A the base delivered more bytes to the phone than the board is large (2,279 K
 - **Main AFTER run on A (20 s after the agenda showed):** sessions of 500 KB or more per open: 1, 1, 0, 1, 1 (one session in four opens, none in the fifth).
 - **60 s A re-run:** four of five opens had 2 to 4 sessions of 50 KB or more; the fifth had one. Sessions of 50 KB or more per open, in KB: `1423`; `470 + 395 + 201`; `481 + 328`; `865 + 328 + 192`; `865 + 392 + 320 + 256`. Sessions of 500 KB or more per open: 1, 0, 0, 1, 1. **No open had two sessions of 500 KB or more.**
 - **What the count cannot say:** whether a second session is the Inbox retry, a reconnect after loss, or something else. It sees sessions and their size, not which route was asked.
+
+## Warm return: the app is already there, only messages are new
+
+**Outcome: the held chat paints at once on every link; the new messages do NOT arrive on B at all, and on A they take 11–16 s.** Target was "B paints instantly (held copy), new messages in ≤ 20 s". The paint half is met; the messages half is met on clean and A, **missed on B (0 of 6 runs, nothing in 709 s)**.
+
+| Link  | New messages | Held chat drawn (median / worst) | LAST new message drawn (median / worst) | Daemon → phone delivered when the last one showed (median) | Verdict vs ≤ 20 s  |
+| ----- | ------------ | -------------------------------- | --------------------------------------- | ---------------------------------------------------------- | ------------------ |
+| clean | 1            | 0.84 s / 0.85 s                  | 1.1 s / 1.2 s                           | 80 KB                                                      | met                |
+| clean | 5            | 0.86 s / 0.86 s                  | 1.2 s / 1.5 s                           | 83 KB                                                      | met                |
+| A     | 1            | 1.2 s / 1.4 s                    | 12.9 s / 13.7 s                         | 71 KB                                                      | met (worst 13.7 s) |
+| A     | 5            | 1.1 s / 1.1 s                    | 11.0 s / 15.8 s                         | 74 KB                                                      | met (worst 15.8 s) |
+| B     | 1            | 1.1 s / 1.3 s                    | **never** (0 of 3 runs, 709 s cap)      | **0 KB**                                                   | **missed**         |
+| B     | 5            | 1.2 s / 1.3 s                    | **never** (0 of 3 runs, 709 s cap)      | **0 KB**                                                   | **missed**         |
+
+Three runs per cell. Every run is in [warm-return-results.json](./evidence/warm-return-results.json); the full tables are [warm-return-tables.md](./evidence/warm-return-tables.md); the log is [warm-return-run.txt](./evidence/warm-return-run.txt).
+
+**Is the paint really from the held copy?** The rig checks it: the held chat counts as "held" only if it was drawn before the daemon answered the chat's tail read. On clean and A that held 3 of 3 in each cell (drawn at 0.8–1.4 s; the daemon answered the tail read at 0.9 s on clean, 5.4–11.5 s on A). On B the daemon never answered any request, so what was drawn at 1.1–1.3 s could only be the held copy. The page then says "Can't read what … offers right now", with the held chat still on screen.
+
+**Which route eats the time and the bytes**
+
+- **Bytes, on every link: the chat's own tail read.** `GET /v1/ferrets/:ferretId/log-page` is **52 KB for 1 new message and 54 KB for 5**, about 70% of what reaches the phone (71–74 KB on A when the last message shows). The new messages themselves are 1 KB each. So the phone re-reads the whole 200-event tail to learn about 1–5 KB: about 50 times what changed. The other routes are small: plugins 4 KB, grants 2–4 KB, ferret list and board 1 KB each, about 30 more answers of 0–1 KB. Until the link goes quiet the phone has received 75–99 KB.
+- **Time on A: the session, then one burst, then the tail on the wire.** The daemon's first answer (plugins, health) comes at 4.3–4.7 s in 5 of 6 runs (10.1 s in one): that is the session set-up, five round trips of 800 ms. Grants follow at 5.3–7.0 s, and then the chat's reads come in ONE burst with about a dozen other small reads (ferret, sends, queue, board ids, config): the tail read is answered at 5.4–11.5 s, in the same second as the others, 0–1.7 s after grants. The last message is drawn **2.2–10.4 s after the tail read was answered** (median 4.0 s over the 6 runs): 52 KB at 256 kbps with 3% loss. The chat is not asked for first: plugins, health and grants are answered before it in every run. A route's time is when the DAEMON answered it; the phone has it later.
+- **Time on B: no route at all.** In 709 s the page dialled **74–89 sockets to the daemon and heard from none of them (0 B of frames received, every one closed)**. The daemon's meter saw no request. The daemon offered 17–21 KB to the link and 0 B were delivered. The cause is in the transport, below any route: a session cannot be set up (about five round trips of 2 s with 10% loss) before the page gives the socket up and dials again, about every 8–9 s. This is the same B as the cold open ("0 KB in 709 s") and not something a faster chat read would fix by itself.
+- **The app's own files** are small on the warm path: 13.5 KB site → phone on clean, 54 KB on A and B (the release check; not measured further).
+
+**What a product fix would be** (nothing was changed here)
+
+1. **A, the tail read:** ask only for what is new since the last held event (a "since" cursor on `GET /v1/ferrets/:ferretId/log-page`, in `packages/core/ferrets` and the chat's held-tail read in `packages/plugins/conversation/app`), so a return costs about 1–5 KB, not 52 KB. Also ask for the chat before the app-wide reads (plugins, grants, logins, runtimes). Expected effect (an estimate, not measured): most of the 2–10 s the tail spends on the wire on A goes away; the session set-up (4.3 s or more) stays.
+2. **B, the session:** a session must complete its hello before the socket is dropped and redialled. The timing lives in `packages/plugins/connections/app/lib/keepalive-timing.ts` and the carrier socket (`carriers/carrier-socket.ts`); which rule closes the sockets on B is **not established** by this rig (it sees dials, first frames and closes, not the reason). Until B can hold a session, no read helps it.
+
+**How it was run.** Base `origin/rebuild/5.0-after` @ `2c9dcb2f9b`, one Chromium, `nice -n 10`, 2026-12-08 20:19 → 21:36 PST, 3 runs per profile and N. Each run: the phone (already paired, app shell installed) opens the talking ferret's chat on the CLEAN link and lets it go quiet (that stores the held copy); the page is closed with the browser context kept; the ferret then writes N messages of 1 KB each, as `talk.ts` appends any reply; the link is set to the profile; the chat's address is opened. Times run from the navigation. The page-side eye is installed before the document exists, so the first paint is not missed; "drawn" means the words are in the page's visible text. Bytes: the daemon's request meter by route (what the daemon handed the sessions, offered) and the shaper's offered and delivered counters, both when the last message showed and when the link went quiet (cap 120 s). Cells: `warmPaintN*`, `warmLastN*`, `warmTailN*` and the rest in `warm-return.ts`; `FY_BAD_NETWORK_ONLY=warmReturn`.
+
+**Limits.** A route's time is when the daemon answered, not when the phone had it. The per-route bytes are the daemon's answers (offered); delivered bytes are known only per link, not per route. 3 runs per cell is few (A N=5 ranged 7.8–15.8 s). The loss model is a model (caveat above), so these numbers compare builds, not what a real phone sees. Two things the rig had to fix on this base to run at all: the talking ferret now turns the `ferretry-harness` plugin off (it refused to start the ferret: "no usable home"), and the app build must be made with the pinned **Bun 1.4.4**; with Bun 1.3.13 the minified service worker throws `DQ is not defined` when evaluated, never installs, and the rig fails at pairing ("the page never gets a controlling worker").
 
 ## Tables
 

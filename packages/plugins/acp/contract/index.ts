@@ -309,6 +309,20 @@ export const ACP_PENDING = defineState({
 });
 
 /**
+ * `highseq/<transcript>.json`: the highest `seq` ever committed to a transcript, kept beside it so a resume never depends on the
+ * (bounded) tail of the transcript holding a numbered record: a tail made only of huge unnumbered records would read as 0 and the
+ * agent's re-sends would land twice.
+ */
+export const ACP_HIGH_SEQ = defineState({
+  name: 'high-seq',
+  path: 'highseq/*.json',
+  store: 'json',
+  format: 1,
+  schema: z.strictObject({ seq: Seq }),
+  onDamaged: { narrower: 'a damaged marker reads as no recorded seq; the transcript tail is read as well' },
+});
+
+/**
  * `children/<ferret>.json`: the agent child a ferret's runner started, as its process id and the start time that process had
  * (the pair tells it from a later process that was given the same id). Written at spawn and removed when the child is reaped; a
  * daemon killed with no chance to stop its children leaves it, and the next daemon's boot reads it to end what is left.

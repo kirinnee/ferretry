@@ -54,7 +54,6 @@ import {
   useDaemonFetch,
   useDictationDebug,
   useOnDeviceVoices,
-  useParakeetVoice,
   useSpeedupKeys,
   useTranscriptionLog,
 } from '../lib/voice-store.tsx';
@@ -90,7 +89,6 @@ import { onDeviceModel } from '../lib/stt/model-catalog.ts';
 import { joinWords, type NearLiveState } from '../lib/stt/near-live.ts';
 import type { OnDeviceVoice } from '../lib/stt/on-device-voice.ts';
 import type { OnDeviceVoices } from '../lib/stt/on-device-voices.ts';
-import type { ParakeetVoice } from '../lib/stt/parakeet-voice.ts';
 import {
   type RemoteEnhancementError,
   type RemoteEnhancementFetch,
@@ -303,8 +301,6 @@ export interface UseDictationOptions {
    * its meter taps the recording's own stream.
    */
   readonly meter?: MicMeterPort | null;
-  /** Parakeet on this device. Read from the app store when omitted; `null` means not available here. */
-  readonly parakeet?: ParakeetVoice | null;
   /** Every on-device model's voice. Read from the app store when omitted; `null` means none here. */
   readonly voices?: OnDeviceVoices | null;
   /**
@@ -409,7 +405,6 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
   const disabled = Boolean(options.disabled || !options.settings.enabled);
   const ambientRecognition = useMemo(() => browserRecognitionProvider(), []);
   const recognition = options.recognition ?? ambientRecognition;
-  const contextVoice = useParakeetVoice();
   const contextVoices = useOnDeviceVoices();
   const voices = options.voices === undefined ? contextVoices : options.voices;
   const contextKeys = useSpeedupKeys();
@@ -422,17 +417,10 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
   const transcriptionLogRef = useRef<TranscriptionLog | null>(null);
   transcriptionLogRef.current = options.transcriptionLog === undefined ? contextLog : options.transcriptionLog;
   const engine = options.settings.engine;
-  const voice: OnDeviceVoice | null = !isOnDeviceEngine(engine)
-    ? null
-    : engine === 'parakeet' && options.parakeet !== undefined
-      ? options.parakeet
-      : (voices?.get(engine) ?? (engine === 'parakeet' ? contextVoice : null));
+  const voice: OnDeviceVoice | null = isOnDeviceEngine(engine) ? (voices?.get(engine) ?? null) : null;
   const machine = options.machine ?? null;
-  // Every on-device engine this device has (installed or not), Parakeet's service included once.
-  const parakeetVoice = options.parakeet === undefined ? contextVoice : options.parakeet;
-  const deviceVoices = [...(voices?.list() ?? []), ...(parakeetVoice === null ? [] : [parakeetVoice])].filter(
-    (each, index, all) => all.indexOf(each) === index,
-  );
+  // Every on-device engine this device has (installed or not).
+  const deviceVoices = voices?.list() ?? [];
   // Whether this take is the machine's: only when no engine on this device fits (see `shouldDictateOnMachine`).
   const onMachine =
     machine !== null &&
@@ -960,7 +948,6 @@ export function useDictation(options: UseDictationOptions): DictationHandle {
           );
         session = onDevice.createSession({
           ...callbacks,
-          liveWords: optionsRef.current.settings.liveWordsOptIn,
           onLive: state => {
             if (isCurrent(token)) setLive(liveWordsFrom(state));
           },

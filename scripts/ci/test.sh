@@ -216,6 +216,44 @@ run_one() {
   return "${status}"
 }
 
+# A FILE TIMEOUT ENDS ONE FILE, NOT THE REST OF THE RUN (integration groups). stall-watch.ts kills the whole `bun test`
+# process tree when one file runs past FY_TEST_FILE_SECONDS (it cannot end one file inside a live process), and says
+# `FILE TIMEOUT` with the file's name; the run's status stays 124, so the group fails, by that name. Here the files of
+# that run whose header never appeared in its log are run again in a FRESH process (`<run dir>/rest-<n>`, its own JUnit
+# report and LCOV, the LCOV appended to the run's), and so on until no file is left. Before this, one slow file cost
+# every later file of its chunk. A STALLED run (silence) is not continued: its file is wedged, not slow, and the cause
+# may be shared. Each rest run's LCOV holds only part of a package, so a timed-out group can also fail the ledger;
+# it is red anyway.
+run_continuing() {
+  local run_config=$1 run_dir=$2
+  shift 2
+  local -a left=("$@")
+  # `index` is local: run_chunks calls this from inside its own `index` loop.
+  local status=0 attempt=0 dir=${run_dir} cfg=${run_config} index
+  while :; do
+    local run_status=0
+    run_one "${cfg}" "${dir}" "${left[@]}" || run_status=$?
+    [[ ${run_status} -ne 0 ]] && status=${run_status}
+    if [[ ${run_status} -ne 124 ]] || ! grep -aq 'FILE TIMEOUT:' "${dir}/console.log"; then
+      break
+    fi
+    # The files this run started (Bun prints `<path>.test.ts:` as it starts one), dropped from the list.
+    mapfile -t left < <(awk 'NR == FNR { if (match($0, /[^ \t:]+\.test\.[cm]?[jt]sx?:$/)) started[substr($0, RSTART, RLENGTH - 1)] = 1; next }
+      { path = $0; sub(/^\.\//, "", path); if (!(path in started)) print }' "${dir}/console.log" <(printf '%s\n' "${left[@]}"))
+    [[ ${#left[@]} -eq 0 ]] && break
+    attempt=$((attempt + 1))
+    dir="${run_dir}/rest-${attempt}"
+    mkdir -p "${dir}"
+    cfg="${dir}/bunfig.toml"
+    sed "s|^coverageDir = .*|coverageDir = \"${dir}\"|" "${run_config}" >"${cfg}"
+    echo "📝 FILE TIMEOUT above: continuing with the ${#left[@]} files that had not started, in a fresh process (${dir})"
+  done
+  for ((index = 1; index <= attempt; index++)); do
+    cat "${run_dir}/rest-${index}/lcov.info" >>"${run_dir}/lcov.info" 2>/dev/null || true
+  done
+  return "${status}"
+}
+
 # SEVERAL PROCESSES, each wholly isolated from the others. Every one runs under its own `swept.sh`, so
 # it has its own TMPDIR, HOME and leak sweep; every test already makes its homes under TMPDIR, binds
 # ports the OS chooses (scripts/validate/test-tiers.sh holds that) and keeps its tmux sockets in its own
@@ -278,7 +316,7 @@ run_chunks() {
     mapfile -t chunk_list < <(printf '%s\n' "${chunk_of[@]}" | awk -v chunk="${index}" '$1 == chunk { print $2 }')
     echo "🧪 chunk $((index + 1)) of ${count}: ${#chunk_list[@]} files, a fresh process"
     local started=${SECONDS} chunk_status=0
-    run_one "${chunk_config}" "${chunk_dir}" "${chunk_list[@]}" || chunk_status=$?
+    run_continuing "${chunk_config}" "${chunk_dir}" "${chunk_list[@]}" || chunk_status=$?
     [[ ${chunk_status} -ne 0 ]] && status=${chunk_status}
     # One line per chunk, whatever happened to it: the run's record of every chunk's end.
     echo "📝 chunk $((index + 1)) of ${count}: exit ${chunk_status}, $((SECONDS - started))s, ${#chunk_list[@]} files"
@@ -302,6 +340,8 @@ if [[ ${processes:-1} -gt 1 ]]; then
   run_processes "${processes}" "${files[@]}"
 elif [[ ${chunk_files} -gt 0 && ${#files[@]} -gt ${chunk_files} ]]; then
   run_chunks "${files[@]}"
+elif [[ ${chunk_files} -gt 0 ]]; then
+  run_continuing "${config}" "${coverage_dir}" "${files[@]}"
 else
   run_one "${config}" "${coverage_dir}" "${files[@]}"
 fi

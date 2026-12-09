@@ -67,10 +67,14 @@ const FAILED_ENDS: ReadonlySet<FerretEndCause['kind']> = new Set([
   'start_failed',
 ]);
 
+// A harness that exited because its login ended (end cause `login_ended`, written by Ferrets) reads `login_ended`: NOT failed and
+// NOT terminal, so the ferret stays a subject — it is moved or parked, and never revived in place (`classifyEnd`). A ferret still
+// RUNNING on a login that ended is a subject because its LOGIN reads `ended` (`loginEndedSubjects`); `FerretSummary` has no status word.
 export const statusOf = (ferret: FerretSummary): WardenSessionStatus => {
   if (ferret.state === 'stopped' && ferret.cause !== undefined) {
     if (FAILED_ENDS.has(ferret.cause.kind)) return 'failed';
     if (ferret.cause.kind === 'completed') return 'completed';
+    if (ferret.cause.kind === 'login_ended') return 'login_ended';
   }
   switch (ferret.state) {
     case 'starting':
@@ -110,6 +114,9 @@ export function reviveEventsOf(ferret: FerretSummary | undefined): readonly Revi
       return [{ type: 'session.completed', time, data: {} }];
     case 'start_failed':
       return [{ type: 'session.failed', time, data: {} }];
+    case 'login_ended':
+      // Nothing to revive: the agent died of its sign-in, and the login's restore is what resumes it (never the journal).
+      return [];
   }
 }
 
