@@ -57,9 +57,9 @@ describe('stream v2 declarations', () => {
     expect(StreamStartV2Schema.safeParse({ ...base, codec: 'pcm', purpose: 'dictate' }).success).toBe(false);
   });
 
-  test('the wire still accepts only the v1 start: a dictate start is not one v1 defines', () => {
+  test('the wire still accepts only the v1 start: a v2 start of any purpose is not one v1 defines', () => {
     expect(StreamStartSchema.safeParse({ t: 'start', v: 1, purpose: 'test' }).success).toBe(true);
-    expect(StreamStartSchema.safeParse({ t: 'start', v: 1, purpose: 'dictate' }).success).toBe(false);
+    expect(StreamStartSchema.safeParse({ t: 'start', v: 1, purpose: 'dictate' }).success).toBe(true);
     expect(
       StreamStartSchema.safeParse({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'dictate' }).success,
     ).toBe(false);
