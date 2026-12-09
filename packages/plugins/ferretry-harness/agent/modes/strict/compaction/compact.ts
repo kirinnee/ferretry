@@ -1,9 +1,9 @@
-// Ported from anomalyco/opencode@36ba068fa066832bbbd360480558bbfedcbaf25f:packages/core/src/session/compaction.ts:292-340,466-560,640-745 (`compact`, `summarize`, `deliver`) — MIT, Copyright (c) 2025 opencode. Changes: Promise-based with the summarising model call injected; no background pre-summary, no native compaction, no hooks; the request is always sent as text; a checkpoint message replaces the history instead of a stored compaction row; the recent context leads with the latest user request verbatim (see transcript.ts).
+// Ported from anomalyco/opencode@36ba068fa066832bbbd360480558bbfedcbaf25f:packages/core/src/session/compaction.ts:292-340,466-560,640-745 (`compact`, `summarize`, `deliver`) — MIT, Copyright (c) 2025 opencode. Changes: Promise-based with the summarising model call injected; no background pre-summary, no native compaction, no hooks; the request is always sent as text; a checkpoint message replaces the history instead of a stored compaction row; the latest user request is pinned beside the summary, clipped to a budget (see transcript.ts).
 import { estimateTokens, type ModelInfo, type Message, type Tokens } from '../model.ts';
 import { calculateCeiling, compactionBudget, SHRINK_STEPS } from './ceiling.ts';
 import { estimatePrompt, isDue, total, type RequestOverhead } from './estimate.ts';
 import { buildPrompt, isFilled, EARLIER_FORMAT_HEADING, NUDGE, renderCheckpoint } from './summary.ts';
-import { flattenAndDropOldest, recentText, splitConversation } from './transcript.ts';
+import { flattenAndDropOldest, pinnedBudget, pinnedRequest, recentText, splitConversation } from './transcript.ts';
 
 /** The newest tokens of messages kept verbatim beside a summary (upstream default `keep`). */
 const DEFAULT_KEEP = 15_000;
@@ -187,12 +187,13 @@ export const compact = async (input: CompactInput): Promise<CompactOutcome> => {
       }
 
       const recent = recentText(messages, split.keepId);
+      const pinned = pinnedRequest(messages, split.keepId, pinnedBudget(cap));
       const checkpoint: Message = {
         id: input.newId(),
         role: 'user',
         agent: input.agent,
-        parts: [{ type: 'text', text: renderCheckpoint(reply.text, recent) }],
-        checkpoint: { summary: reply.text, recent },
+        parts: [{ type: 'text', text: renderCheckpoint(reply.text, recent, pinned) }],
+        checkpoint: { summary: reply.text, recent, ...(pinned === undefined ? {} : { pinned }) },
       };
       const next = [checkpoint];
       return {

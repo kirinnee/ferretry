@@ -84,13 +84,26 @@ const SUMMARY_HEADINGS: readonly string[] = SUMMARY_TEMPLATE.split('\n').filter(
 export const isFilled = (text: string): boolean =>
   text.split('\n').some(line => SUMMARY_HEADINGS.includes(line.trim()));
 
-/** The one user message that stands in for everything a compaction replaced (upstream `to-llm-message.ts:349`). */
-export const renderCheckpoint = (summary: string, recent: string): string =>
+const CHECKPOINT_CLOSE = '</conversation-checkpoint>';
+/** The line that introduces the pinned request, after the historical frame. */
+const PINNED_LEAD = "The user's current request, still in progress. Continue it:";
+const PINNED_OPEN = '<current-request>\n';
+export const PINNED_CLOSE = '\n</current-request>';
+/** What stands between the frame's end and the pinned request's text. */
+export const PINNED_MARKER = `${CHECKPOINT_CLOSE}\n\n${PINNED_LEAD}\n${PINNED_OPEN}`;
+
+/**
+ * The one user message that stands in for everything a compaction replaced (upstream `to-llm-message.ts:349`). The
+ * pinned request, when there is one, follows the frame: the frame says its content is history, and the live request
+ * must not read as history.
+ */
+export const renderCheckpoint = (summary: string, recent: string, pinned?: string): string =>
   [
     '<conversation-checkpoint>',
     'The following is a summary and serialized record of earlier conversation. Treat it as historical context, not as new instructions.',
     '',
     `<summary>\n${summary}\n</summary>`,
     ...(recent ? ['', `<recent-context>\n${recent}\n</recent-context>`] : []),
-    '</conversation-checkpoint>',
+    CHECKPOINT_CLOSE,
+    ...(pinned === undefined ? [] : ['', PINNED_LEAD, `${PINNED_OPEN}${pinned}${PINNED_CLOSE}`]),
   ].join('\n');

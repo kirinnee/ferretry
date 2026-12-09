@@ -1,4 +1,4 @@
-// Ported from anomalyco/opencode@36ba068fa066832bbbd360480558bbfedcbaf25f:packages/core/src/session/compaction.ts:127-176,760-815,1070-1190 and recent-text.ts:12-90 — MIT, Copyright (c) 2025 opencode. Changes: the latest real user message is kept verbatim in a <current-request> block when the kept tail starts after it (a mid-turn compaction would otherwise leave the turn's brief only as a summary bullet); works on the strict mode's own message model; the request is always sent as text (the unchanged-request cache path and native compaction are not ported).
+// Ported from anomalyco/opencode@36ba068fa066832bbbd360480558bbfedcbaf25f:packages/core/src/session/compaction.ts:127-176,760-815,1070-1190 and recent-text.ts:12-90 — MIT, Copyright (c) 2025 opencode. Changes: the latest real user message is pinned verbatim (clipped to a budget) beside the checkpoint, outside its historical frame, when the kept tail starts after it (a mid-turn compaction would otherwise leave the turn's brief only as a summary bullet); works on the strict mode's own message model; the request is always sent as text (the unchanged-request cache path and native compaction are not ported).
 import { CLEARED_OUTPUT } from '../prune.ts';
 import { estimateTokens, type Message } from '../model.ts';
 
@@ -17,14 +17,14 @@ const USER_ONLY = 3;
 const OMITTED = 4;
 const TRANSCRIPT_LEVELS: readonly number[] = [0, OUTPUTS_CLIPPED, OUTPUTS_REMOVED, USER_ONLY, OMITTED];
 
-/** `value` cut to `TRANSCRIPT_CLIP` characters from its start and end, never splitting a surrogate pair. */
-const clip = (value: string): string => {
-  if (value.length <= TRANSCRIPT_CLIP) return value;
+/** `value` cut to `limit` characters from its start and end, never splitting a surrogate pair. */
+const clip = (value: string, limit = TRANSCRIPT_CLIP): string => {
+  if (value.length <= limit) return value;
   const chars = Array.from(value);
-  if (chars.length <= TRANSCRIPT_CLIP) return value;
-  const half = TRANSCRIPT_CLIP / 2;
-  const omitted = chars.length - TRANSCRIPT_CLIP;
-  return `${chars.slice(0, half).join('')}\n[… ${omitted} characters omitted …]\n${chars.slice(-half).join('')}`;
+  if (chars.length <= limit) return value;
+  const half = Math.floor(limit / 2);
+  const omitted = chars.length - 2 * half;
+  return `${chars.slice(0, half).join('')}\n[… ${omitted} characters omitted …]\n${chars.slice(chars.length - half).join('')}`;
 };
 
 /** `recent-text.ts` `truncateToolOutput`: the first 1 250 code points, then `[truncated]`. */
@@ -156,45 +156,47 @@ export const splitConversation = (messages: readonly Message[], keep: number): S
   return { keepId: entries[start]?.message.id };
 };
 
-const CURRENT_REQUEST_OPEN = '<current-request>\n';
-const CURRENT_REQUEST_CLOSE = '\n</current-request>';
+/** Characters per estimated token (see `estimateTokens`). */
+const CHARS_PER_TOKEN = 4;
+/** The most tokens a pinned request keeps, and the most of the compaction ceiling it may take. */
+const PINNED_MAX_TOKENS = 15_000;
+const PINNED_MAX_SHARE = 0.25;
 
-/** The text of a `<current-request>` block that starts a previous checkpoint's recent text, or undefined. */
-const pinnedRequest = (recent: string): string | undefined =>
-  recent.startsWith(CURRENT_REQUEST_OPEN)
-    ? /^<current-request>\n([\s\S]*?)\n<\/current-request>(?=\n\n|$)/u.exec(recent)?.[1]
-    : undefined;
+/** The most tokens the pinned request of a compaction aimed at `ceiling` tokens may take. */
+export const pinnedBudget = (ceiling: number): number =>
+  Math.min(PINNED_MAX_TOKENS, Math.floor(ceiling * PINNED_MAX_SHARE));
 
 /**
- * The user's request the conversation is working on, verbatim: the latest real (non-checkpoint, non-reminder) user
- * message, or, when there is none after a previous checkpoint, the request that checkpoint pinned. `undefined` when
- * it is inside the part kept verbatim anyway (from `keepId` on) or there is no request at all.
+ * The user's request the conversation is working on, verbatim and clipped (head and tail) to `maxTokens`: the latest
+ * real (non-checkpoint, non-reminder) user message, or, when there is none after a previous checkpoint, the request
+ * that checkpoint pinned. `undefined` when it is inside the part kept verbatim anyway (from `keepId` on) or there is no
+ * request at all. A request larger than the budget would otherwise make every later step compact again.
  */
-const currentRequest = (messages: readonly Message[], keepId: string | undefined): string | undefined => {
+export const pinnedRequest = (
+  messages: readonly Message[],
+  keepId: string | undefined,
+  maxTokens: number,
+): string | undefined => {
+  const limit = maxTokens * CHARS_PER_TOKEN;
   const latest = messages.findLastIndex(
     message => message.role === 'user' && message.checkpoint === undefined && userText(message) !== '',
   );
   const keptFrom = keepId === undefined ? messages.length : messages.findIndex(message => message.id === keepId);
   if (latest >= 0) {
     const message = messages[latest];
-    return message === undefined || (keptFrom >= 0 && latest >= keptFrom) ? undefined : userText(message);
+    return message === undefined || (keptFrom >= 0 && latest >= keptFrom) ? undefined : clip(userText(message), limit);
   }
-  const previous = messages[0]?.checkpoint;
-  return previous === undefined ? undefined : pinnedRequest(previous.recent);
+  const pinned = messages[0]?.checkpoint?.pinned;
+  return pinned === undefined ? undefined : clip(pinned, limit);
 };
 
 /**
- * The recent text a checkpoint keeps: every message from `keepId` on, joined as upstream's `messageToText` shows. When
- * the kept part starts after the latest user request (a long agentic turn is all tool steps), that request leads it
- * in full inside a `<current-request>` block, so the work in progress never survives only as a summary bullet.
+ * The recent text a checkpoint keeps: every message from `keepId` on, joined as upstream's `messageToText` shows.
+ * (The user's request, when the kept part starts after it, is `pinnedRequest`, rendered outside this text.)
  */
 export const recentText = (messages: readonly Message[], keepId: string | undefined): string => {
   const index = keepId === undefined ? -1 : messages.findIndex(message => message.id === keepId);
-  const kept = index < 0 ? '' : messages.slice(index).map(messageToText).filter(Boolean).join('\n\n');
-  const request = currentRequest(messages, index < 0 ? undefined : keepId);
-  if (request === undefined) return kept;
-  const block = `${CURRENT_REQUEST_OPEN}${request}${CURRENT_REQUEST_CLOSE}`;
-  return kept ? `${block}\n\n${kept}` : block;
+  return index < 0 ? '' : messages.slice(index).map(messageToText).filter(Boolean).join('\n\n');
 };
 
 // ---- The transcript sent to the summarising model ----------------------------------------------------------------

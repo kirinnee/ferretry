@@ -78,6 +78,8 @@ export const createStrictSession = (config: StrictConfig): StrictSession => {
   const agent = config.agent ?? 'build';
   // After a failed automatic compaction no further automatic attempt is made for the rest of that user turn (every step would
   // otherwise pay for a summary call that fails the same way). A step number that does not rise marks a new turn.
+  // Backing off outlives an overflow `compactNow`/`compactAfterOverflow` too: it stays on until the next turn, and the
+  // overflow path (which never reads it) still rescues a request the provider rejects.
   let backedOff = false;
   let lastStep = 0;
 

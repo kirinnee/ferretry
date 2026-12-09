@@ -102,12 +102,23 @@ describe('prepareCall', () => {
     ];
     const out = await session.prepareCall({ messages, step: 81, signal: signal() });
     expect(out.compaction).toBeDefined();
-    const recent = out.state[0]?.checkpoint?.recent ?? '';
-    // the kept tail is all tool steps, yet the brief survives whole, first, in a labelled block
-    expect(recent.startsWith(`<current-request>\n${brief}\n</current-request>`)).toBe(true);
+    const checkpoint = out.state[0]?.checkpoint;
+    const recent = checkpoint?.recent ?? '';
+    // the kept tail is all tool steps, yet the brief survives whole, beside them, as a structured field
+    expect(checkpoint?.pinned).toBe(brief);
     expect(recent).not.toContain('earlier ask');
+    expect(recent).not.toContain('<current-request>');
     expect(recent).toContain('[Assistant tool call]: read');
     expect(JSON.stringify(out.request)).toContain('END-OF-BRIEF');
+    // and it is shown AFTER the historical frame, under the line that says it is still in progress
+    const part = out.state[0]?.parts[0];
+    const shown = part?.type === 'text' ? part.text : '';
+    expect(shown.indexOf('</conversation-checkpoint>')).toBeLessThan(shown.indexOf(brief));
+    expect(
+      shown.endsWith(
+        `\n\nThe user's current request, still in progress. Continue it:\n<current-request>\n${brief}\n</current-request>`,
+      ),
+    ).toBe(true);
   });
 
   it('should carry a pinned brief through a second compaction with no new user message', async () => {
@@ -123,7 +134,7 @@ describe('prepareCall', () => {
       signal(),
     );
     if (first.status !== 'completed') throw new Error('expected completed');
-    expect(first.messages[0]?.checkpoint?.recent.startsWith('<current-request>\nPlease port')).toBe(true);
+    expect(first.messages[0]?.checkpoint?.pinned).toBe(brief);
     const second = await session.compactNow(
       [
         ...first.messages,
@@ -134,9 +145,36 @@ describe('prepareCall', () => {
       signal(),
     );
     if (second.status !== 'completed') throw new Error('expected completed');
-    expect(second.messages[0]?.checkpoint?.recent.startsWith(`<current-request>\n${brief}\n</current-request>`)).toBe(
-      true,
+    expect(second.messages[0]?.checkpoint?.pinned).toBe(brief);
+  });
+
+  it('should not compact again at the next step when the brief alone is bigger than the ceiling', async () => {
+    const provider = fakeProvider();
+    const session = createStrictSession(config({ summarize: provider.summarize }));
+    const brief = `HEAD${ofTokens(172_000)}TAIL`;
+    const steps = Array.from({ length: 30 }, (_, i) =>
+      assistant(`a${i}`, [text(`s${i}`), tool(`c${i}`, 'read', ofTokens(1_000))]),
     );
+    const last = steps.pop();
+    const messages = [
+      user('u1', brief),
+      ...steps,
+      ...(last === undefined ? [] : [{ ...last, tokens: tokens(175_000, 100) }]),
+    ];
+    const first = await session.prepareCall({ messages, step: 30, signal: signal() });
+    expect(first.compaction).toBeDefined();
+    // the pinned brief is held to 15 000 tokens (60 000 characters), head and tail
+    const pinned = first.state[0]?.checkpoint?.pinned ?? '';
+    expect(pinned.startsWith('HEAD')).toBe(true);
+    expect(pinned.endsWith('TAIL')).toBe(true);
+    expect(pinned).toContain('characters omitted …]');
+    expect(pinned.length).toBeLessThan(61_000);
+    expect(first.compaction?.tokensAfter).toBeLessThan(170_000);
+    const calls = provider.requests.length;
+    const next = [...first.state, assistant('n1', [text('go on'), tool('n1', 'read', ofTokens(200))])];
+    const second = await session.prepareCall({ messages: next, step: 31, signal: signal() });
+    expect(second.compaction).toBeUndefined();
+    expect(provider.requests).toHaveLength(calls);
   });
 
   it('should back off from automatic compaction for the rest of a turn after one fails, and try again next turn', async () => {

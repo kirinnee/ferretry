@@ -1,5 +1,5 @@
 import type { ModelMessage, UserPart, Usage } from '../../../contract/index.ts';
-import { renderCheckpoint } from './compaction/summary.ts';
+import { PINNED_CLOSE, PINNED_MARKER, renderCheckpoint } from './compaction/summary.ts';
 import type { Message, Part, Tokens } from './model.ts';
 import { CLEARED_OUTPUT } from './prune.ts';
 
@@ -24,13 +24,18 @@ export const tokensOfContext = (contextTokens: number): Tokens => ({
 
 const CHECKPOINT_OPEN = '<conversation-checkpoint>';
 
-/** The summary and recent text a checkpoint message carries (the inverse of `renderCheckpoint`), or undefined. */
-const parseCheckpoint = (text: string): { summary: string; recent: string } | undefined => {
+/** The summary, recent text and pinned request a checkpoint message carries (the inverse of `renderCheckpoint`), or undefined. */
+const parseCheckpoint = (text: string): { summary: string; recent: string; pinned?: string } | undefined => {
   if (!text.startsWith(CHECKPOINT_OPEN)) return undefined;
-  const summary = /<summary>\n([\s\S]*?)\n<\/summary>/u.exec(text)?.[1];
+  // The pinned request ends the text and may hold any text itself, so the frame is read only up to where it starts.
+  const at = text.indexOf(PINNED_MARKER);
+  const pinned =
+    at >= 0 && text.endsWith(PINNED_CLOSE) ? text.slice(at + PINNED_MARKER.length, -PINNED_CLOSE.length) : undefined;
+  const frame = pinned === undefined ? text : text.slice(0, at);
+  const summary = /<summary>\n([\s\S]*?)\n<\/summary>/u.exec(frame)?.[1];
   if (summary === undefined) return undefined;
-  const recent = /<recent-context>\n([\s\S]*?)\n<\/recent-context>/u.exec(text)?.[1] ?? '';
-  return { summary, recent };
+  const recent = /<recent-context>\n([\s\S]*?)\n<\/recent-context>/u.exec(frame)?.[1] ?? '';
+  return { summary, recent, ...(pinned === undefined ? {} : { pinned }) };
 };
 
 const userText = (parts: readonly UserPart[]): Part[] =>
@@ -114,9 +119,19 @@ export const render = (messages: readonly Message[], origins: Origins): readonly
       const own: ModelMessage = origin ?? { role: 'assistant', parts: [{ type: 'text', text: textOf(message.parts) }] };
       return [own, ...toolMessages(message)];
     }
-    if (message.checkpoint !== undefined)
-      return [{ role: 'user', content: renderCheckpoint(message.checkpoint.summary, message.checkpoint.recent) }];
     const added = message.parts.flatMap(part => (part.type === 'text' && part.synthetic === true ? [part.text] : []));
+    if (message.checkpoint !== undefined) {
+      const { summary, recent, pinned } = message.checkpoint;
+      const checkpoint = renderCheckpoint(summary, recent, pinned);
+      // Reminders joined to the checkpoint message follow the checkpoint text.
+      if (added.length === 0) return [{ role: 'user', content: checkpoint }];
+      return [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: checkpoint }, ...added.map((text): UserPart => ({ type: 'text', text }))],
+        },
+      ];
+    }
     if (origin === undefined || origin.role !== 'user') return [{ role: 'user', content: textOf(message.parts) }];
     if (added.length === 0) return [origin];
     const base: readonly UserPart[] =

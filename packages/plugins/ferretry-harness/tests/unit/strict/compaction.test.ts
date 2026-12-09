@@ -116,6 +116,17 @@ describe('the summary prompt', () => {
       '\n\n<recent-context>\nR\n</recent-context>\n</conversation-checkpoint>',
     );
   });
+
+  it('should show the pinned request after the historical frame, under a line that says it is still in progress', () => {
+    const shown = renderCheckpoint('S', 'R', 'BRIEF');
+    expect(
+      shown.endsWith(
+        "</conversation-checkpoint>\n\nThe user's current request, still in progress. Continue it:\n<current-request>\nBRIEF\n</current-request>",
+      ),
+    ).toBe(true);
+    expect(shown.indexOf('BRIEF')).toBeGreaterThan(shown.indexOf('</conversation-checkpoint>'));
+    expect(shown.slice(0, shown.indexOf('</conversation-checkpoint>'))).not.toContain('BRIEF');
+  });
 });
 
 /** A conversation measured at `prompt` tokens in all: the last assistant message plus the two-token user message after it. */

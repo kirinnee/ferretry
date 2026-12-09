@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import type { ModeDeps, ModelMessage, ModelRequest, Usage } from '../../../contract/index.ts';
 import { compact, ContextTooLongError } from '../../../agent/modes/strict/compaction/compact.ts';
-import { flattenAndDropOldest, recentText } from '../../../agent/modes/strict/compaction/transcript.ts';
+import {
+  flattenAndDropOldest,
+  pinnedBudget,
+  pinnedRequest,
+  recentText,
+} from '../../../agent/modes/strict/compaction/transcript.ts';
 import { strictMode } from '../../../agent/modes/strict/driver.ts';
 import type { InstructionFs } from '../../../agent/modes/strict/instructions.ts';
 import { createStrictSession } from '../../../agent/modes/strict/session.ts';
@@ -38,13 +43,36 @@ describe('the recent text of a checkpoint', () => {
   it('should pin nothing when the kept part already holds the request, or when no request exists', () => {
     const messages = [user('u1', 'go'), assistant('a1', [text('ok')])];
     expect(recentText(messages, 'u1')).toBe('[User]: go\n\n[Assistant]: ok');
+    expect(pinnedRequest(messages, 'u1', 100)).toBeUndefined();
     expect(recentText([assistant('a1', [text('ok')])], undefined)).toBe('');
+    expect(pinnedRequest([assistant('a1', [text('ok')])], undefined, 100)).toBeUndefined();
   });
 
-  it('should pin the request when nothing at all is kept', () => {
-    expect(recentText([user('u1', 'do it'), assistant('a1', [text('ok')])], undefined)).toBe(
-      '<current-request>\ndo it\n</current-request>',
-    );
+  it('should pin the request when nothing at all is kept, and keep it out of the recent text', () => {
+    const messages = [user('u1', 'do it'), assistant('a1', [text('ok')])];
+    expect(pinnedRequest(messages, undefined, 100)).toBe('do it');
+    expect(recentText(messages, undefined)).toBe('');
+  });
+
+  it('should clip a request over its budget to its head and tail, saying how much was left out', () => {
+    const brief = `HEAD${'m'.repeat(1_000)}TAIL`;
+    const clipped = pinnedRequest([user('u1', brief), assistant('a1', [text('ok')])], undefined, 25) ?? '';
+    expect(clipped).toBe(`HEAD${'m'.repeat(46)}\n[… 908 characters omitted …]\n${'m'.repeat(46)}TAIL`);
+    // a pinned request carried from a previous checkpoint is held to the budget too
+    const previous: Message = {
+      id: 'ck',
+      role: 'user',
+      agent: 'build',
+      parts: [text('x')],
+      checkpoint: { summary: FILLED, recent: '', pinned: brief },
+    };
+    expect(pinnedRequest([previous, assistant('a1', [text('ok')])], undefined, 25)).toBe(clipped);
+    expect(pinnedRequest([previous], undefined, 10_000)).toBe(brief);
+  });
+
+  it('should take the least of 15 000 tokens and a quarter of the compaction ceiling for the pinned request', () => {
+    expect(pinnedBudget(170_000)).toBe(15_000);
+    expect(pinnedBudget(40_000)).toBe(10_000);
   });
 
   it('should carry nothing forward from a previous checkpoint that pinned no request', () => {
