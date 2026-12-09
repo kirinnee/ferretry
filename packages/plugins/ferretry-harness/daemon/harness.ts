@@ -61,7 +61,7 @@ const defaultPermissions = (mode: AgentMode): 'ask' | 'allow-once' => (mode === 
 export function ferretryHarness(deps: HarnessDeps): Harness {
   const { kernel, mode, acp } = deps;
   const key = HARNESS_KEYS[mode];
-  const homes = ferretryHomes(kernel);
+  const homes = ferretryHomes(kernel, key);
   const planOf = async (spec: LaunchSpec): Promise<ProviderPlan> => {
     if (spec.login === undefined)
       throw new LaunchRefusal('The Ferretry harness needs an API-key, proxy or endpoint login');

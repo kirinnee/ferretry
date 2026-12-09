@@ -340,7 +340,7 @@ for (const [key, mode, name, permissions] of [
         { name: 'local', command: '/bin/server', args: ['--stdio'], env: { TEST: 'yes' } },
         { name: 'remote', type: 'http', url: 'http://127.0.0.1:7488/mcp', headers: { x: 'y' } },
       ]);
-      expect(f.host.rootText('agent-homes', 'f1/mcp.json')).toBeUndefined();
+      expect(f.host.rootText('agent-homes', `${key}/f1/mcp.json`)).toBeUndefined();
       await f.host.stop();
     });
 
@@ -409,8 +409,8 @@ for (const [key, mode, name, permissions] of [
         parts: [{ kind: 'instruction', id: 'b', text: 'Be brief.' }],
       });
       expect(plan.files.every(file => file.startsWith(`${spec.home}/`))).toBe(true);
-      expect(f.host.rootText('agent-homes', 'f1/AGENTS.md')).toBe('Finish the task.\n\nBe brief.\n');
-      expect(JSON.parse(f.host.rootText('agent-homes', `f1/${PROVIDER_PLAN_FILE}`) ?? '')).toEqual(PLAN);
+      expect(f.host.rootText('agent-homes', `${key}/f1/AGENTS.md`)).toBe('Finish the task.\n\nBe brief.\n');
+      expect(JSON.parse(f.host.rootText('agent-homes', `${key}/f1/${PROVIDER_PLAN_FILE}`) ?? '')).toEqual(PLAN);
       await f.host.stop();
     });
 
@@ -426,7 +426,7 @@ for (const [key, mode, name, permissions] of [
       const f = await fixture();
       const { harness, spec } = await f.open(key);
       expect(await harness.hasConversation?.(spec, SESSION)).toBe(false);
-      f.host.putRoot('agent-homes', `f1/sessions/${SESSION}/journal.jsonl`, '{}\n');
+      f.host.putRoot('agent-homes', `${key}/f1/sessions/${SESSION}/journal.jsonl`, '{}\n');
       expect(await harness.hasConversation?.(spec, SESSION)).toBe(true);
       expect(await harness.hasConversation?.(spec, 'session-other')).toBe(false);
       expect(await harness.hasConversation?.(spec, '../x')).toBe(false);

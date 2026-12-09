@@ -1,6 +1,12 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
-import { PROVIDER_PLAN_FILE, SUBSCRIPTION_REFUSAL, type AgentMode, type ProviderPlan } from '../../contract/index.ts';
+import {
+  PROVIDER_PLAN_FILE,
+  SUBSCRIPTION_REFUSAL,
+  type AgentMode,
+  type HarnessKeyName,
+  type ProviderPlan,
+} from '../../contract/index.ts';
 import { CHOICE } from './models.ts';
 
 /** Where the agent keeps what it stores by hash: MCP App HTML, `<sha256>.html`. The daemon reads ONLY from here. */
@@ -29,11 +35,15 @@ function facts(displayName: string): HarnessFacts {
   };
 }
 
-export function ferretryHomes(kernel: Pick<KernelPorts, 'roots'>) {
+/**
+ * One ferret's home is `agent-homes/<key>/<ferret>`: the harness KEY is a folder of its own, so the two Ferretry harnesses never name
+ * the same home for one ferret (the Ferrets clash check refuses a start when two harnesses overlap).
+ */
+export function ferretryHomes(kernel: Pick<KernelPorts, 'roots'>, key: HarnessKeyName) {
   const root = (ferret: FerretId): RootHandle => {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret))
       throw new LaunchRefusal('The Ferretry harness needs a plain ferret ID');
-    return kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
+    return kernel.roots.root('agent-homes', { ferret, subfolder: `${key}/${ferret}` });
   };
   const resolve = (home: RootHandle, relative: string): FencedPath => {
     const at = home.resolve(relative);
@@ -58,7 +68,9 @@ export function ferretryHomes(kernel: Pick<KernelPorts, 'roots'>) {
         throw new LaunchRefusal('Choose a Ferretry harness model by its plain id');
       const home = root(spec.ferret);
       const all = kernel.roots.root('agent-homes');
-      await all.ensurePrivateDirectory(resolve(all, spec.ferret));
+      // Both levels, outermost first, so neither the key folder nor the ferret's own is ever wider than 0700.
+      await all.ensurePrivateDirectory(resolve(all, key));
+      await all.ensurePrivateDirectory(resolve(all, `${key}/${spec.ferret}`));
       for (const folder of [APPS_FOLDER, SESSIONS_FOLDER, 'tmp'])
         await home.makeDirectory(resolve(home, folder), { mode: 0o700 });
       await materializeSkills(home, spec.parts, []);

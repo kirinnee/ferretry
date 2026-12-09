@@ -10,7 +10,13 @@ import {
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import type { JsonValue } from '@ferretry/std';
-import { APP_CALL_TIMEOUT_MS, AppCallRequestSchema, MAX_APP_CALL_BYTES } from '../contract/index.ts';
+import {
+  APP_CALL_TIMEOUT_MS,
+  AppCallRequestSchema,
+  HARNESS_KEYS,
+  MAX_APP_CALL_BYTES,
+  type HarnessKeyName,
+} from '../contract/index.ts';
 import { appOf, isFerretId, readStoredApp, SHA256, type AppRefusal } from './lib/apps.ts';
 import { ferretryHomes } from './lib/home.ts';
 
@@ -78,7 +84,6 @@ export interface RouteDeps {
  *   sentence, never the agent's own text.
  */
 export function appRoutes(deps: RouteDeps) {
-  const homes = ferretryHomes(deps.kernel);
   const target = (call: CallContext): { readonly ferret: FerretId; readonly sha256: string } => {
     const raw = decodeParameter(call.params.get('ferretId') ?? '');
     const sha256 = decodeParameter(call.params.get('sha256') ?? '');
@@ -87,18 +92,23 @@ export function appRoutes(deps: RouteDeps) {
       throw new ApiError(400, 'an app is named by its lowercase SHA-256', 'invalid_request');
     return { ferret: raw as FerretId, sha256 };
   };
-  const exists = async (ferret: FerretId): Promise<void> => {
+  /** The ferret must exist; the answer is the Ferretry harness it runs on, whose own home holds its apps. */
+  const exists = async (ferret: FerretId): Promise<HarnessKeyName> => {
     const ferrets = deps.ferrets();
     if (ferrets === undefined) throw new ApiError(503, 'ferrets are not available here', 'plugin_unavailable');
-    if ((await ferrets.get(ferret)) === undefined) throw new ApiError(404, 'no such ferret', 'not-found');
+    const record = await ferrets.get(ferret);
+    if (record === undefined) throw new ApiError(404, 'no such ferret', 'not-found');
+    const key = Object.values(HARNESS_KEYS).find(name => name === record.harness);
+    if (key === undefined) throw new ApiError(404, REFUSALS.missing.sentence, REFUSALS.missing.code);
+    return key;
   };
   const recordsOf = async (ferret: string): Promise<readonly AcpRecord[]> =>
     (await deps.acp()?.records(ferret, WINDOW)) ?? [];
   return {
     'GET /v1/ferrets/:ferretId/apps/:sha256': async (call: CallContext): Promise<PlainApiResponse> => {
       const { ferret, sha256 } = target(call);
-      await exists(ferret);
-      const read = await readStoredApp(homes.root(ferret), sha256);
+      const key = await exists(ferret);
+      const read = await readStoredApp(ferretryHomes(deps.kernel, key).root(ferret), sha256);
       if (!read.ok) {
         const refusal = REFUSALS[read.refusal];
         throw new ApiError(refusal.status, refusal.sentence, refusal.code);

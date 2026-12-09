@@ -79,11 +79,20 @@ async function fixture(
     uses: {
       logins: {},
       acp: api,
-      ferrets: { get: async (id: string) => (id === 'f1' || id === 'f2' ? ({ id } as never) : undefined) },
+      ferrets: {
+        get: async (id: string) =>
+          id === 'f1'
+            ? ({ id, harness: 'ferretry-free' } as never)
+            : id === 'f2'
+              ? ({ id, harness: 'ferretry-strict' } as never)
+              : id === 'f3'
+                ? ({ id, harness: 'claude-code' } as never)
+                : undefined,
+      },
     },
   });
-  host.putRoot('agent-homes', `f1/apps/${HASH}.html`, HTML);
-  host.putRoot('agent-homes', `f2/apps/${OTHER}.html`, '<p>another ferret’s app</p>');
+  host.putRoot('agent-homes', `ferretry-free/f1/apps/${HASH}.html`, HTML);
+  host.putRoot('agent-homes', `ferretry-strict/f2/apps/${OTHER}.html`, '<p>another ferret’s app</p>');
   return { host, sent };
 }
 
@@ -127,7 +136,7 @@ describe('GET an app', () => {
 
   test('a file whose bytes do not hash to its name is refused, and its bytes are not in the answer', async () => {
     const { host } = await fixture();
-    host.putRoot('agent-homes', `f1/apps/${OTHER}.html`, '<script>stolen()</script>');
+    host.putRoot('agent-homes', `ferretry-free/f1/apps/${OTHER}.html`, '<script>stolen()</script>');
     const answer = await host.request('GET', get(OTHER), { as: owner() });
     expect(answer.status).toBe(422);
     expect(answer.json()).toMatchObject({ code: 'app_hash_mismatch' });
@@ -149,6 +158,26 @@ describe('GET an app', () => {
     await host.stop();
   });
 
+  test('an app is read from the home of the harness key the ferret runs on, and from no other key', async () => {
+    const { host } = await fixture();
+    // f2 runs on ferretry-strict: its app is under that key, and the free key's folder for f2 is never looked in.
+    expect(((await host.request('GET', get(OTHER, 'f2'), { as: owner() })).json() as { html: string }).html).toBe(
+      '<p>another ferret’s app</p>',
+    );
+    host.putRoot('agent-homes', `ferretry-free/f2/apps/${HASH}.html`, HTML);
+    expect((await host.request('GET', get(HASH, 'f2'), { as: owner() })).status).toBe(404);
+    await host.stop();
+  });
+
+  test('a ferret on another harness has no Ferretry apps, even a file planted under a Ferretry key', async () => {
+    const { host } = await fixture();
+    host.putRoot('agent-homes', `ferretry-free/f3/apps/${HASH}.html`, HTML);
+    const answer = await host.request('GET', get(HASH, 'f3'), { as: owner() });
+    expect(answer.status).toBe(404);
+    expect(answer.json()).toMatchObject({ code: 'app_not_found' });
+    await host.stop();
+  });
+
   test('a ferret that does not exist, and an app that is not there, are not found', async () => {
     const { host } = await fixture();
     expect((await host.request('GET', get(HASH, 'nobody'), { as: owner() })).status).toBe(404);
@@ -159,13 +188,13 @@ describe('GET an app', () => {
   test('a file larger than an app may be is refused on its size', async () => {
     const { host } = await fixture();
     const big = 'x'.repeat(MAX_APP_BYTES + 1);
-    host.putRoot('agent-homes', `f1/apps/${sha(big)}.html`, big);
+    host.putRoot('agent-homes', `ferretry-free/f1/apps/${sha(big)}.html`, big);
     const answer = await host.request('GET', get(sha(big)), { as: owner() });
     expect(answer.status).toBe(413);
     expect(answer.json()).toMatchObject({ code: 'app_too_large' });
     // One byte under is served: the bound is on the file, not on a round number.
     const edge = 'y'.repeat(MAX_APP_BYTES);
-    host.putRoot('agent-homes', `f1/apps/${sha(edge)}.html`, edge);
+    host.putRoot('agent-homes', `ferretry-free/f1/apps/${sha(edge)}.html`, edge);
     expect((await host.request('GET', get(sha(edge)), { as: owner() })).status).toBe(200);
     await host.stop();
   });
@@ -173,7 +202,7 @@ describe('GET an app', () => {
   test('a link in the apps folder is never followed', async () => {
     const { host } = await fixture();
     const target = sha('link');
-    host.putRootLink('agent-homes', `f1/apps/${target}.html`);
+    host.putRootLink('agent-homes', `ferretry-free/f1/apps/${target}.html`);
     expect((await host.request('GET', get(target), { as: owner() })).status).toBe(404);
     await host.stop();
   });
@@ -267,7 +296,7 @@ describe('POST an app’s call', () => {
     expect(wrong.json()).toMatchObject({ code: 'app_not_found' });
     expect((await host.request('POST', post(HASH, 'nobody'), { as: owner(), body: toolCall })).status).toBe(404);
     // The hash is on disk in f1's home but f1's record never named it: not an app of f1's to call.
-    host.putRoot('agent-homes', `f1/apps/${OTHER}.html`, '<p>another ferret’s app</p>');
+    host.putRoot('agent-homes', `ferretry-free/f1/apps/${OTHER}.html`, '<p>another ferret’s app</p>');
     expect((await host.request('POST', post(OTHER, 'f1'), { as: owner(), body: toolCall })).status).toBe(404);
     expect(sent).toEqual([]);
     // f2's own record does name it, and the call goes to f2.
@@ -291,6 +320,18 @@ describe('POST an app’s call', () => {
     expect(refused.body).not.toContain('yyyy');
     await host.stop();
     await huge.host.stop();
+  });
+
+  test('non-text values of an answer pass through, and an answer that is not JSON is refused as one that cannot be passed on', async () => {
+    const plain = await fixture({ reply: { n: 3, ok: true, none: null } });
+    const passed = await plain.host.request('POST', post(HASH), { as: owner(), body: toolCall });
+    expect(passed.json()).toMatchObject({ result: { n: 3, ok: true, none: null } });
+    const odd = await fixture({ reply: { n: 1n } });
+    const refused = await odd.host.request('POST', post(HASH), { as: owner(), body: toolCall });
+    expect(refused.status).toBe(502);
+    expect(refused.json()).toMatchObject({ code: 'app_call_too_large' });
+    await plain.host.stop();
+    await odd.host.stop();
   });
 
   test('an agent’s failure is a fixed sentence, never the agent’s own words', async () => {
