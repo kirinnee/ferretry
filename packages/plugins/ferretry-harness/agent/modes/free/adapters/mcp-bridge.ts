@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import type { Masker } from '../../../tools/mask.ts';
 import type { McpPort } from '../lib/mcp-port.ts';
 import { formatToolList, formatToolSchema, parseCallArguments, parseShimRequest, shimScript } from '../lib/mcp-shim.ts';
 
@@ -37,32 +38,34 @@ function answer(dir: string, out: string, code: number): void {
   renameSync(join(dir, 'code.tmp'), join(dir, 'code'));
 }
 
-async function serve(dir: string, mcp: McpPort, signal: AbortSignal): Promise<void> {
+async function serve(dir: string, mcp: McpPort, signal: AbortSignal, mask: Masker): Promise<void> {
+  // What a tool returns goes to the model, the journal and the transcript: a secret value in it is masked first.
+  const reply = (out: string, code: number): void => answer(dir, mask.apply(out), code);
   const request = parseShimRequest({
     server: read(join(dir, 'server')),
     tool: read(join(dir, 'tool')),
     args: read(join(dir, 'args')),
   });
-  if ('error' in request) return answer(dir, request.error, 2);
+  if ('error' in request) return reply(request.error, 2);
   const servers = mcp.servers();
   if (!servers.includes(request.server)) {
-    return answer(dir, `fy-mcp: no MCP server named ${request.server}. Servers: ${servers.join(', ') || 'none'}`, 2);
+    return reply(`fy-mcp: no MCP server named ${request.server}. Servers: ${servers.join(', ') || 'none'}`, 2);
   }
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(MCP_CALL_TIMEOUT_MS)]);
   try {
-    if (request.kind === 'list') return answer(dir, formatToolList(request.server, mcp.listTools(request.server)), 0);
+    if (request.kind === 'list') return reply(formatToolList(request.server, mcp.listTools(request.server)), 0);
     if (request.kind === 'describe') {
       const tool = mcp.listTools(request.server).find(t => t.name === request.tool);
       return tool
-        ? answer(dir, formatToolSchema(tool), 0)
-        : answer(dir, `fy-mcp: ${request.server} has no tool named ${request.tool}`, 2);
+        ? reply(formatToolSchema(tool), 0)
+        : reply(`fy-mcp: ${request.server} has no tool named ${request.tool}`, 2);
     }
     const args = parseCallArguments(request.args);
-    if (!args.ok) return answer(dir, args.message, 2);
+    if (!args.ok) return reply(args.message, 2);
     const result = await mcp.callTool(request.server, request.tool, args.value, bounded);
-    return answer(dir, result.text, result.isError ? 1 : 0);
+    return reply(result.text, result.isError ? 1 : 0);
   } catch (e) {
-    return answer(dir, `fy-mcp: ${e instanceof Error ? e.message : String(e)}`, 1);
+    return reply(`fy-mcp: ${e instanceof Error ? e.message : String(e)}`, 1);
   }
 }
 
@@ -70,7 +73,7 @@ async function serve(dir: string, mcp: McpPort, signal: AbortSignal): Promise<vo
  * Put `fy-mcp` on disk and answer what it drops into the mailbox. The mailbox is inside the session's own `.state`,
  * mode 0700; the shim exists only while this agent does (a stale mailbox is swept at start).
  */
-export function startMcpBridge(sessionStateDir: string, mcp: McpPort, signal: AbortSignal): McpBridge {
+export function startMcpBridge(sessionStateDir: string, mcp: McpPort, signal: AbortSignal, mask: Masker): McpBridge {
   const mailbox = join(sessionStateDir, 'mcp');
   const calls = join(mailbox, 'calls');
   const binDir = join(mailbox, 'bin');
@@ -90,7 +93,7 @@ export function startMcpBridge(sessionStateDir: string, mcp: McpPort, signal: Ab
       const dir = join(calls, name);
       if (taken.has(name) || !existsSync(join(dir, 'ready')) || existsSync(join(dir, 'code'))) continue;
       taken.add(name);
-      void serve(dir, mcp, signal).catch(() => undefined); // the shell that asked may be gone (its timeout killed it)
+      void serve(dir, mcp, signal, mask).catch(() => undefined); // the shell that asked may be gone (its timeout killed it)
     }
   };
   const timer = setInterval(sweep, SWEEP_MS);

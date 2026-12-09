@@ -18,6 +18,7 @@ import {
   type ToolOutcome,
   type ToolSpec,
 } from '../../../contract/index.ts';
+import { createMasker, type Masker } from '../../tools/mask.ts';
 import { runBash } from './adapters/bash-runner.ts';
 import { startMcpBridge, type McpBridge } from './adapters/mcp-bridge.ts';
 import { readPlanVars } from './adapters/provider-plan.ts';
@@ -53,11 +54,13 @@ import {
   estimateTokens,
   freshTranscript,
   messageDigest,
+  oversizeNote,
   parseTranscript,
   restoreLastGood,
   resumeTail,
   roughTokens,
   type TranscriptState,
+  withNote,
 } from './lib/transcript.ts';
 
 /** The prompt text exactly as upstream ships it, placeholders unfilled. */
@@ -101,6 +104,9 @@ export class FreeDriver implements ModeDriver {
   private host: ToolHost | null = null;
   private bridge: McpBridge | null = null;
   private secretNames: readonly string[] | null = null;
+  private masker: Masker | null = null;
+  /** The size of the `transcript.json` this mode last wrote: a file over the load limit of exactly that size is its own. */
+  private writtenBytes = -1;
   private readonly life = new AbortController();
 
   constructor(
@@ -204,8 +210,9 @@ export class FreeDriver implements ModeDriver {
   // ---- inside ------------------------------------------------------------------------------------------------------ //
   /** The first call of this process: a new session gets the `<context>` block; a resumed one reads its file. */
   private async begin(loop: readonly ModelMessage[]): Promise<readonly ModelMessage[]> {
-    const raw = readRaw(this.layout);
-    const parsed = raw === null ? null : parseTranscript(raw);
+    const file = readRaw(this.layout);
+    if (file.kind === 'big') this.state = withNote(this.state, oversizeNote(file.bytes));
+    const parsed = file.kind === 'raw' ? parseTranscript(file.raw) : null;
     if (parsed?.ok && parsed.items.length > 0) return [...parsed.items, ...resumeTail(loop, readAnchor(this.layout))];
     const first = loop[0];
     if (!first) return loop;
@@ -222,9 +229,13 @@ export class FreeDriver implements ModeDriver {
       return forced;
     }
     this.lastTail = loop.slice(this.state.savedLen);
-    const raw = readRaw(this.layout);
+    const file = readRaw(this.layout);
     const held = { ...this.state, items: loop };
-    this.state = raw === null ? held : adoptEdit(held, raw).state;
+    if (file.kind === 'big') {
+      this.state = file.bytes === this.writtenBytes ? held : withNote(held, oversizeNote(file.bytes));
+    } else {
+      this.state = file.kind === 'missing' ? held : adoptEdit(held, file.raw).state;
+    }
     return this.state.items;
   }
 
@@ -270,6 +281,7 @@ export class FreeDriver implements ModeDriver {
 
   private write(items: readonly ModelMessage[], good: boolean): void {
     const raw = writeTranscript(this.layout, items, good);
+    this.writtenBytes = Buffer.byteLength(raw);
     this.state = afterSave({ ...this.state, items }, raw);
   }
 
@@ -296,7 +308,7 @@ export class FreeDriver implements ModeDriver {
     if (this.bridge || !this.host) return;
     const port = mcpPortOf(this.host);
     if (port.servers().length === 0) return;
-    this.bridge = startMcpBridge(stateDir(this.layout), port, this.life.signal);
+    this.bridge = startMcpBridge(stateDir(this.layout), port, this.life.signal, this.mask());
   }
 
   private async callTool(name: string, input: unknown, signal: AbortSignal): Promise<ToolOutcome> {
@@ -309,19 +321,25 @@ export class FreeDriver implements ModeDriver {
     this.callIndex += 1;
     this.ensureBridge();
     const outPath = outputPath(this.layout, this.turn, this.callIndex);
-    const run = await runBash({
-      command: args.command,
-      cwd: this.deps.env.cwd,
-      timeoutS: args.timeoutS,
-      outputPath: outPath,
-      env: childEnvironment(this.options.env ?? process.env, {
-        remove: [...(this.options.secretVars ?? []), ...this.providerVars()],
-        ...(this.bridge ? { pathPrefix: this.bridge.binDir } : {}),
-        set: { FY_AGENT_SESSION: this.layout.dir },
-      }),
-      signal,
-      now: this.deps.now,
-    });
+    let run: Awaited<ReturnType<typeof runBash>>;
+    try {
+      run = await runBash({
+        command: args.command,
+        cwd: this.deps.env.cwd,
+        timeoutS: args.timeoutS,
+        outputPath: outPath,
+        env: childEnvironment(this.options.env ?? process.env, {
+          remove: this.removedVars(),
+          ...(this.bridge ? { pathPrefix: this.bridge.binDir } : {}),
+          set: { FY_AGENT_SESSION: this.layout.dir },
+        }),
+        mask: this.mask(),
+        signal,
+        now: this.deps.now,
+      });
+    } catch (e) {
+      return { ok: false, text: e instanceof Error ? e.message : String(e) };
+    }
     if (run.cancelled) return { ok: false, text: 'cancelled before the command finished' };
     return {
       ok: true,
@@ -337,6 +355,19 @@ export class FreeDriver implements ModeDriver {
         this.options.toolOutputMaxChars ?? TOOL_OUTPUT_MAX_CHARS,
       ),
     };
+  }
+
+  private removedVars(): readonly string[] {
+    return [...(this.options.secretVars ?? []), ...this.providerVars()];
+  }
+
+  /** One masker for the session: every secret value in the agent's own environment, as strict mode's tools mask theirs. */
+  private mask(): Masker {
+    this.masker ??= createMasker({
+      shellEnv: this.options.env ?? process.env,
+      secretEnvNames: this.removedVars(),
+    });
+    return this.masker;
   }
 
   private providerVars(): readonly string[] {

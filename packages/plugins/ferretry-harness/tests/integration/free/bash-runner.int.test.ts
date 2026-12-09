@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { killGroup, readOutput, runBash } from '../../../agent/modes/free/adapters/bash-runner.ts';
+import { createMasker } from '../../../agent/tools/mask.ts';
 import { cleanScratch, scratch } from '../../support/free/tmp.ts';
 
 cleanScratch();
@@ -17,6 +18,7 @@ const run = (
     timeoutS: extra.timeoutS ?? 20,
     outputPath: join(dir, 'out.txt'),
     env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, ...(extra.env ?? {}) },
+    mask: createMasker({}),
     signal: extra.signal ?? new AbortController().signal,
     now: () => Date.now(),
   });
@@ -37,12 +39,19 @@ describe('bash -lc, one fresh process per call (agent.py tool_bash)', () => {
     expect(r).toMatchObject({ cancelled: false, text: 'out\nerr\n', exitCode: 3, killed: false });
   });
 
-  test('the command runs in the work folder, created when missing', async () => {
-    const dir = join(scratch(), 'deep', 'work');
+  test('the command runs in the work folder', async () => {
+    const dir = join(scratch(), 'work');
+    mkdirSync(dir);
     const r = await run(dir, 'pwd');
-    expect(r.cancelled).toBe(false);
-    expect(existsSync(dir)).toBe(true);
-    expect(r.cancelled ? '' : r.text.trim()).toEndWith('/deep/work');
+    expect(r.cancelled ? '' : r.text.trim()).toEndWith('/work');
+  });
+
+  test('a work folder that does not exist is refused with a sentence, never created, and nothing runs', async () => {
+    const dir = join(scratch(), 'deep', 'work');
+    await expect(run(dir, 'touch ran')).rejects.toThrow(
+      `the working directory ${dir} does not exist; no command was run`,
+    );
+    expect(existsSync(dir)).toBe(false);
   });
 
   test('no state carries over: a cd or a variable is gone on the next call', async () => {
@@ -70,6 +79,49 @@ describe('bash -lc, one fresh process per call (agent.py tool_bash)', () => {
       env: { FY_TEST_VALUE: 'yes' },
     });
     expect(r.cancelled ? '' : r.text).toBe('yes\n0\n');
+  });
+});
+
+describe('secret values never reach the result or the output file', () => {
+  const KEY = 'sk-live-0123456789abcdef';
+
+  test('the output, a value split across two writes and the echoed command are all masked', async () => {
+    const dir = scratch();
+    const r = await runBash({
+      command: `printf 'a sk-live-0123'; sleep 0.2; printf '456789abcdef z\\n'; echo $PROVIDER_API_KEY # ${KEY}`,
+      cwd: dir,
+      timeoutS: 20,
+      outputPath: join(dir, 'out.txt'),
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', PROVIDER_API_KEY: KEY },
+      mask: createMasker({ shellEnv: { PROVIDER_API_KEY: KEY } }),
+      signal: new AbortController().signal,
+      now: () => Date.now(),
+    });
+    const text = r.cancelled ? '' : r.text;
+    expect(text).toBe('a [redacted:PROVIDER_API_KEY] z\n[redacted:PROVIDER_API_KEY]\n');
+    const file = readFileSync(join(dir, 'out.txt'), 'utf8');
+    expect(file).not.toContain(KEY);
+    expect(file).toStartWith('$ printf');
+    expect(file).toContain('# [redacted:PROVIDER_API_KEY]');
+  });
+
+  test('a cancelled command’s output file is masked too', async () => {
+    const dir = scratch();
+    const abort = new AbortController();
+    const pending = runBash({
+      command: `echo ${KEY}; sleep 30`,
+      cwd: dir,
+      timeoutS: 20,
+      outputPath: join(dir, 'out.txt'),
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+      mask: createMasker({ shellEnv: { PROVIDER_API_KEY: KEY } }),
+      signal: abort.signal,
+      now: () => Date.now(),
+    });
+    await Bun.sleep(300);
+    abort.abort();
+    expect((await pending).cancelled).toBe(true);
+    expect(readFileSync(join(dir, 'out.txt'), 'utf8')).not.toContain(KEY);
   });
 });
 

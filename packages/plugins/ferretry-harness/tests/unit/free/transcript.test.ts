@@ -12,6 +12,7 @@ import {
   textSize,
   withNote,
   messageDigest,
+  oversizeNote,
   resumeTail,
   roughTokens,
 } from '../../../agent/modes/free/lib/transcript.ts';
@@ -132,6 +133,36 @@ describe('the context estimate after an edit (agent.py:390-416)', () => {
     });
     expect(roughTokens([withImage])).toBeLessThan(2000);
     expect(roughTokens([user('a'.repeat(400))])).toBeGreaterThanOrEqual(100);
+  });
+
+  test('the size is what JSON.stringify of the stripped value would be', () => {
+    const value = [
+      { a: 1, b: [true, null, 'x"y', { c: 'é', d: [] }, {}], e: undefined, type: 'text' },
+      withImage,
+      [undefined, 2.5],
+    ];
+    // the recursive version this replaced: images cut to {"type":"image"}, then JSON.stringify
+    const strip = (v: unknown): unknown => {
+      if (Array.isArray(v)) return v.map(strip);
+      if (typeof v !== 'object' || v === null) return v;
+      const record = v as Record<string, unknown>;
+      if (record.type === 'image') return { type: 'image' };
+      return Object.fromEntries(Object.entries(record).map(([k, x]) => [k, strip(x)]));
+    };
+    expect(textSize(value).chars).toBe(JSON.stringify(strip(value)).length);
+    expect(textSize(value).images).toBe(1);
+  });
+
+  test('an input nested a million deep is measured without recursion', () => {
+    let deep: unknown = 'x';
+    for (let i = 0; i < 1_000_000; i += 1) deep = [deep];
+    expect(textSize(deep)).toEqual({ chars: 2_000_000 + 3, images: 0 });
+  });
+
+  test('the note for a transcript over the load limit says how big it is', () => {
+    expect(oversizeNote(20 * 1024 * 1024)).toBe(
+      '[harness] transcript.json is 20.0 MB, over the 16 MB limit; not loaded, previous transcript used',
+    );
   });
 
   test('halving the text halves the estimate', () => {

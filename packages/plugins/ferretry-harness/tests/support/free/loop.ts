@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   AfterTurnInput,
@@ -49,6 +50,7 @@ export function rig(o: RigOptions = {}): Rig {
     readableRoots: [],
     ...o.env,
   };
+  mkdirSync(env.cwd, { recursive: true });
   const deps: ModeDeps = {
     env,
     model: { apiId: 'm', providerId: 'p', limit: { context: 200_000 } },

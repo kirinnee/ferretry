@@ -41,6 +41,10 @@ export function afterSave(state: TranscriptState, raw: string): TranscriptState 
   return { ...state, savedLen: state.items.length, sha: sha256Hex(raw) };
 }
 
+/** The note for a `transcript.json` too big to load (the limit is `TRANSCRIPT_LIMIT_BYTES`, 16 MiB). */
+export const oversizeNote = (bytes: number): string =>
+  `[harness] transcript.json is ${(bytes / (1024 * 1024)).toFixed(1)} MB, over the 16 MB limit; not loaded, previous transcript used`;
+
 export function withNote(state: TranscriptState, text: string): TranscriptState {
   return { ...state, notes: [...state.notes, text] };
 }
@@ -139,20 +143,34 @@ const IMAGE_TOKENS_EST = 1500;
 
 /** (JSON characters without image data, number of images): an image is hundreds of KB of base64 but a thousand tokens or two. */
 export function textSize(value: unknown): { readonly chars: number; readonly images: number } {
+  // The length of the JSON text, counted with an explicit stack: an edited tool input can nest as deep as the model likes.
+  const imageChars = JSON.stringify({ type: 'image' }).length;
+  let chars = 0;
   let images = 0;
-  const strip = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(strip);
-    if (typeof v === 'object' && v !== null) {
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (Array.isArray(v)) {
+      chars += 2 + Math.max(0, v.length - 1);
+      for (const item of v) stack.push(item === undefined ? null : item);
+    } else if (typeof v === 'object' && v !== null) {
       const record = v as Record<string, unknown>;
       if (record.type === 'image') {
         images += 1;
-        return { type: 'image' };
+        chars += imageChars;
+        continue;
       }
-      return Object.fromEntries(Object.entries(record).map(([k, x]) => [k, strip(x)]));
+      const entries = Object.entries(record).filter(([, x]) => x !== undefined);
+      chars += 2 + Math.max(0, entries.length - 1);
+      for (const [key, x] of entries) {
+        chars += JSON.stringify(key).length + 1;
+        stack.push(x);
+      }
+    } else {
+      chars += JSON.stringify(v)?.length ?? 0;
     }
-    return v;
-  };
-  return { chars: JSON.stringify(strip(value)).length, images };
+  }
+  return { chars, images };
 }
 
 /** The context after an edit, scaled from the context before it (`t0` tokens); null when there is nothing to scale from. */

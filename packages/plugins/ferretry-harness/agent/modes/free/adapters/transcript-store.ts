@@ -1,5 +1,5 @@
 // Ported from microsoft/FreeHand@ca0f28cb7691ce4b66a9777f1a4c14bb0c9e1d72:src/freehand/runtime/agent.py (write_json, save_transcript) — MIT, Copyright (c) Microsoft Corporation. Changes: TypeScript.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelMessage } from '../../../../contract/index.ts';
 import { parseTranscript, serializeTranscript } from '../lib/transcript.ts';
@@ -23,12 +23,23 @@ export function ensureLayout(l: SessionLayout): void {
   mkdirSync(outputsDir(l), { recursive: true });
 }
 
-/** The bytes of `transcript.json` as they are now, or null when the file is gone. */
-export function readRaw(l: SessionLayout): string | null {
+/** A `transcript.json` above this is never read into memory: a file the model made enormous would exhaust the agent's slice. */
+const TRANSCRIPT_LIMIT_BYTES = 16 * 1024 * 1024;
+
+/** What `transcript.json` is now: gone, its bytes, or too big to load (only its size is known). */
+export type RawTranscript =
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'raw'; readonly raw: string }
+  | { readonly kind: 'big'; readonly bytes: number };
+
+/** `transcript.json` as it is now. The size is looked at first; a file over the limit is not opened. */
+export function readRaw(l: SessionLayout): RawTranscript {
   try {
-    return readFileSync(transcriptPath(l), 'utf8');
+    const bytes = statSync(transcriptPath(l)).size;
+    if (bytes > TRANSCRIPT_LIMIT_BYTES) return { kind: 'big', bytes };
+    return { kind: 'raw', raw: readFileSync(transcriptPath(l), 'utf8') };
   } catch {
-    return null;
+    return { kind: 'missing' };
   }
 }
 

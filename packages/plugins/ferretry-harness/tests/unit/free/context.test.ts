@@ -124,6 +124,22 @@ describe('the environment a command sees', () => {
     expect(env).toEqual({ PATH: '/usr/bin', HOME: '/h' });
   });
 
+  test('a name that looks like a credential never reaches a command, but the session’s own token stays', () => {
+    const env = childEnvironment(
+      {
+        PATH: '/usr/bin',
+        FY_SESSION_TOKEN: 'sess',
+        MY_SERVICE_SECRET: 's',
+        STRIPE_API_KEY: 'k',
+        DB_PASSWORD: 'p',
+        PLAIN: 'ok',
+      },
+      { remove: ['PLAIN2'] },
+    );
+    expect(env).toEqual({ PATH: '/usr/bin', FY_SESSION_TOKEN: 'sess', PLAIN: 'ok' });
+    expect(childEnvironment({ PLAIN2: 'x', B: 'y' }, { remove: ['PLAIN2'] })).toEqual({ B: 'y' });
+  });
+
   test('the shim directory goes first on PATH and the extras are added', () => {
     const env = childEnvironment(base, { remove: [], pathPrefix: '/s/bin', set: { X: '1' } });
     expect(env.PATH).toBe('/s/bin:/usr/bin');
