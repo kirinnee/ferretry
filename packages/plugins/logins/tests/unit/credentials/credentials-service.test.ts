@@ -312,6 +312,58 @@ describe('FleetCredentialsService — listing', () => {
     });
   });
 
+  it('should carry the health job’s sign-in counter and ended level on a row, and nothing for a login it holds none for', async () => {
+    const since = '2026-12-08T13:17:00.000Z' as never;
+    const { service } = serviceOf({
+      health: {
+        peek: id =>
+          id === 'claude-work'
+            ? { signInCounter: 3, ended: { signIn: 3, reason: 'time_limit', since } }
+            : id === 'codex-team'
+              ? { signInCounter: 0 }
+              : undefined,
+      },
+    });
+    const list = await service.list();
+    const row = (id: string) => list.logins.find(login => login.id === id);
+    should(row('claude-work')?.signInCounter).equal(3);
+    should(row('claude-work')?.ended).eql({ signIn: 3, reason: 'time_limit', since });
+    should(row('codex-team')?.signInCounter).equal(0);
+    should(row('codex-team')?.ended).be.undefined();
+    should(row('glm')?.signInCounter).be.undefined();
+  });
+
+  it('should show a login file’s pool and provider on its row, and neither when the file names none', async () => {
+    const { service } = serviceOf(
+      {},
+      {},
+      files({
+        tagged: { harness: 'claude-code', store: 'environment', env: { A: '1' }, pool: 'work', provider: 'anthropic' },
+        plain: { harness: 'claude-code' },
+        half: { harness: 'codex', pool: 'personal' },
+      }),
+    );
+    const list = await service.list();
+    const row = (id: string) => list.logins.find(login => login.id === id);
+    should(row('tagged')?.pool).equal('work');
+    should(row('tagged')?.provider).equal('anthropic');
+    should(row('plain')).not.have.property('pool');
+    should(row('plain')).not.have.property('provider');
+    should(row('half')?.pool).equal('personal');
+    should(row('half')).not.have.property('provider');
+  });
+
+  it('should list a login without the health fields when the health read throws', async () => {
+    const { service } = serviceOf({
+      health: {
+        peek: () => {
+          throw new Error('not loaded');
+        },
+      },
+    });
+    should((await service.list()).logins).have.length(4);
+  });
+
   it('should not read twice for two lists asked together, and read again after a failure', async () => {
     let failing = true;
     const { service, seen } = serviceOf({
@@ -713,6 +765,19 @@ describe('FleetCredentialsService — an environment login in the list, and the 
     await service.list();
     should(seen.length).equal(asked);
     now += 500;
+    await service.list();
+    should(seen.length).be.above(asked);
+  });
+});
+
+describe('FleetCredentialsService — the kept list after the health job moved a counter', () => {
+  it('forgetKeptLists drops the fresh list, so the next list is made again', async () => {
+    const { service, seen } = serviceOf({ listCache: { now: () => 1_000, freshMs: 100_000 } });
+    await service.list();
+    const asked = seen.length;
+    await service.list();
+    should(seen.length).equal(asked);
+    service.forgetKeptLists();
     await service.list();
     should(seen.length).be.above(asked);
   });

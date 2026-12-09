@@ -31,6 +31,7 @@ import { harnessLoginTimer, spawnHarnessLoginChild } from './adapters/harness-lo
 import { systemPortHolders } from './adapters/harness-login/port-holders.ts';
 import { OwnedLoginStore } from './adapters/credentials/owned-store.ts';
 import { StatePassiveAssignments } from './adapters/credentials/state-passive-assignments.ts';
+import { StateLoginHealth } from './adapters/credentials/state-login-health.ts';
 import { codexCredentialSource } from './adapters/credentials/codex-credential.ts';
 import { AnthropicUsageProbe, quotaFetch } from './adapters/credentials/anthropic-usage-probe.ts';
 import { CodexUsageProbe } from './adapters/credentials/codex-usage-probe.ts';
@@ -44,7 +45,7 @@ import { CredentialStatusService } from './lib/credentials/credential-status.ts'
 import { CodexPassiveReading } from './lib/credentials/passive-codex.ts';
 import { HarnessLoginService } from './lib/harness-login/service.ts';
 import { loginKinds } from './lib/kinds.ts';
-import { registerHealth } from './lib/health/index.ts';
+import { type RegisteredHealth, registerHealth } from './lib/health/index.ts';
 import { loginNoticeReader, registerNotices } from './lib/notices/index.ts';
 import { tokenLoginRoutes } from './adapters/token-login/wire.ts';
 import { environmentTemplates } from './lib/profile-templates.ts';
@@ -95,6 +96,8 @@ export function buildLoginsDaemon() {
       const { needs, uses, kernel, hooks } = context;
       const { clock, config, events, jobs, lifecycle, log, state } = kernel;
       const files = () => loginFiles(config);
+      // The login health job is built once the services it reads through exist (below); rows and kinds reach it lazily.
+      let healthRegistered: RegisteredHealth | undefined;
 
       // ── presets and model catalogs: data, with this machine's own files over the built-ins ──────────────────────
       const machinePresets = async (): Promise<Readonly<Record<string, ProviderPreset>>> =>
@@ -239,6 +242,8 @@ export function buildLoginsDaemon() {
           test: (subject, consent) => providerProbe.test(subject, consent),
         },
         listCache: { now: () => clock.nowMs(), freshMs: CREDENTIAL_LIST_FRESH_MS },
+        // A row carries the sign-in counter and the ended level the health job holds.
+        health: { peek: id => healthRegistered?.health.peek(id) },
         // What a row's "Used by" shows is what Runtimes lists (files plus derived); no provider keeps the files' answer.
         shownUsers: async logins => {
           const users = hooks.provider(LoginsUsedBy, 'runtimes');
@@ -311,6 +316,14 @@ export function buildLoginsDaemon() {
         },
       });
 
+      healthRegistered = registerHealth(context, {
+        catalog,
+        status,
+        renew: id => credentials.checkForLaunch(id),
+        forgetLists: () => credentials.forgetKeptLists(),
+        store: new StateLoginHealth(state),
+      });
+
       const harnessLogin = new HarnessLoginService({
         credentialTargets: { target: async id => catalog.signInTarget(await catalog.entry(id)) },
         locate: harness => PROGRAMS[harness],
@@ -333,8 +346,12 @@ export function buildLoginsDaemon() {
         // The binary the person types (fy, or the name the operator gave it), never the product name.
         clientName: kernel.identity.binaries.client,
         onSignedIn: loginId => {
-          events.publish(LoginSignedIn, { loginId: loginId as LoginId });
-          events.publish(LoginChanged, { loginId: loginId as LoginId, change: 'status' });
+          // The sign-in counter goes up, and THEN the events are published, so a consumer keyed on it never reads the old number.
+          void (async () => {
+            await healthRegistered?.health.onSignedIn(loginId).catch(() => undefined);
+            events.publish(LoginSignedIn, { loginId: loginId as LoginId });
+            events.publish(LoginChanged, { loginId: loginId as LoginId, change: 'status' });
+          })();
         },
       });
       lifecycle.onStop(async () => {
@@ -518,8 +535,11 @@ export function buildLoginsDaemon() {
           events.publish(LoginChanged, { loginId: id as LoginId, change });
           // Add login (and an edit that may have moved its address or key) reads the provider's model list once; a removed
           // login's list goes with it. A refresh never throws and a provider that is down keeps the last list.
-          if (change === 'removed') void modelLists.forget(id);
-          else void modelLists.refresh(id, { force: true });
+          if (change === 'removed') {
+            void modelLists.forget(id);
+            // The sign-in counter never resets: a removed login's number moves up, so the same id added again is a new sign-in.
+            void healthRegistered?.health.onRemoved(id).catch(() => undefined);
+          } else void modelLists.refresh(id, { force: true });
         }
         inEffect = next;
       });
@@ -540,10 +560,11 @@ export function buildLoginsDaemon() {
         signInStatus: flowId => harnessLogin.status(flowId),
         credentialProblem: id => codexCredential.problem(id),
         shareCredential: id => codexCredential.share(id),
+        hintEnded: id => healthRegistered?.health.hint(id),
+        holdLaunch: async id => (await healthRegistered?.leases.holdLaunch(id)) ?? (() => undefined),
       });
 
-      // Registration seams: each is a module the later logins PRs fill; today they register nothing.
-      registerHealth(context);
+      // Registration seam: the notices job reads the login rows through this reader.
       registerNotices(
         context,
         loginNoticeReader({
