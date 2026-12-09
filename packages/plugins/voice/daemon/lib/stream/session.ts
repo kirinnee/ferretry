@@ -14,8 +14,12 @@ import {
   TICK_MS,
   TURN_MAX_MS,
   type TurnOutcome,
-  UPLINK_UNIT_BYTES,
+  UNIT_SAMPLES,
+  type UplinkUnit,
   UnitAssembler,
+  CLASS_UNIT_SIZES,
+  backlogLimitBytesOf,
+  uplinkUnitBytesOf,
   ENTRY_RENEW_MS,
   VOICE_ENTRY_MESSAGE,
   WORDS_MAX_CHARS,
@@ -31,6 +35,7 @@ import { Deliverer, type SendMessage, type SendResult } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
 import { type KeptEntry, KeptOffer } from './kept.ts';
 import { ReplyOut } from './reply-out.ts';
+import type { CodecPort, StreamCodec } from './opus.ts';
 import { SampleBuffer, SECOND } from './samples.ts';
 import { MAX_BUFFERED, NonceLedger, type PendingWords, UplinkRate, newWords, packUnit } from './units.ts';
 
@@ -45,6 +50,7 @@ const SENTENCES: Readonly<Record<string, string>> = {
   voice_busy: 'Another voice chat already holds this ferret.',
   voice_unavailable: 'Voice chat cannot send messages on this machine right now.',
   engine_failed: 'Speech could not start on this machine.',
+  codec_failed: 'The sound codec stopped on this machine, so the voice stream ended.',
   send_refused: 'The machine could not hand that message to the ferret.',
   phone_silent: 'The device stopped answering, so that message was not sent.',
   no_words: 'No words were heard.',
@@ -62,6 +68,8 @@ const sentenceOf = (code: string): string => SENTENCES[code] ?? 'Something went 
 
 /** What the stream needs from the rest of the daemon. Everything outside the audio is a port, so each is faked in tests. */
 export interface StreamParts {
+  /** The sound codec of a stream (Opus, in the voice host): opened at the start record, closed when the stream ends. */
+  readonly codecs: CodecPort;
   /** The engine's PUBLIC API only: it loads on first use and unloads itself when idle. */
   readonly engine: Pick<VoiceEngineApi, 'openTurn' | 'detectSpeech'>;
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
@@ -122,7 +130,12 @@ type Phase = 'loading' | 'idle' | 'hearing' | 'working';
  * A send needs an echo of a nonce issued AFTER the pause (O1). Gate rechecks `voice.use`; chat also watches `fleet.use`.
  */
 export class VoiceStream implements SocketHandler {
-  private readonly assembler = new UnitAssembler(UPLINK_UNIT_BYTES);
+  /** Cuts the uplink into this class's units; known once the start record has named the class. */
+  private assembler: UnitAssembler | undefined;
+  private codec: StreamCodec | undefined;
+  /** Uplink units that arrived and are waiting for their sound to be decoded, in order. */
+  private readonly inbox: UplinkUnit[] = [];
+  private pumping = false;
   private readonly samples = new SampleBuffer();
   private readonly cancels: (() => void)[] = [];
   private readonly nonces = new NonceLedger();
@@ -167,6 +180,14 @@ export class VoiceStream implements SocketHandler {
       ended: () => this.ended,
       noteSoon: ms => this.deliverer.noteSoon(ms),
       pauseMs: () => (this.pauseSamples / SECOND) * 1000,
+      encode: async samples => {
+        const codec = this.codec;
+        if (codec === undefined) throw new Error('no codec');
+        return await codec.encode(samples);
+      },
+      backlogBytes: () => this.parts.downstream.bufferedBytes(),
+      backlogLimitBytes: () => (this.start === undefined ? 0 : backlogLimitBytesOf(this.start.class)),
+      areaBytes: () => CLASS_UNIT_SIZES[this.start?.class ?? 'clean'].downOpusBytes,
     });
     this.deliverer = new Deliverer({
       parts,
@@ -231,6 +252,8 @@ export class VoiceStream implements SocketHandler {
     const start = StreamStartSchema.safeParse(parsed);
     if (!start.success) throw new StreamProtocolError('the start record is not one the stream defines');
     this.start = start.data;
+    this.assembler = new UnitAssembler(uplinkUnitBytesOf(start.data.class));
+    this.codec = this.parts.codecs.open(start.data.class);
     this.pauseSamples = Math.round((PAUSE_STYLES[start.data.style ?? 'normal'] / 1000) * SECOND);
     if (start.data.reply === 'machine') this.replyOut.begin();
     // The first snapshot a client reads: it carries the first nonce, and says what the machine is doing from here on.
@@ -314,34 +337,72 @@ export class VoiceStream implements SocketHandler {
       frame instanceof ArrayBuffer
         ? new Uint8Array(frame)
         : new Uint8Array(frame.buffer, frame.byteOffset, frame.byteLength);
-    for (const unit of this.assembler.push(bytes)) {
+    for (const unit of this.assembler?.push(bytes) ?? []) {
       if (this.ended) return;
       this.onUnit(unit);
     }
   }
 
   private onUnit(bytes: Uint8Array): void {
+    const start = this.start;
+    if (start === undefined) throw new StreamProtocolError('the start record comes first');
     const now = this.parts.clock.nowMs();
     if (!this.rate.admit(now)) {
       this.endWith(STREAM_CLOSES.tooFast);
       return;
     }
     this.lastUnitAt = now;
-    const unit = decodeUplinkUnit(bytes);
-    this.unitsIn += 1;
+    const unit = decodeUplinkUnit(start.class, bytes);
     if (unit.echo !== undefined) this.nonces.echo(unit.echo);
     if (unit.control === 'end') {
       this.endWith(STREAM_CLOSES.ended);
       return;
     }
-    if (unit.control === 'muted') this.muted = true;
-    if (unit.control === 'unmuted') this.muted = false;
-    // Muted time is zero samples by contract, so it is dropped here rather than listened to.
-    // The buffer is capped, so a stuck engine call cannot grow memory without bound: the excess is dropped.
-    if (!this.muted && unit.control !== 'muted') {
-      const room = SAMPLES_CAP - this.samples.length;
-      if (room >= unit.pcm.length) this.samples.append(unit.pcm);
-      else if (room > 0) this.samples.append(unit.pcm.subarray(0, room));
+    if (unit.packet.length === 0) throw new StreamProtocolError('an uplink unit holds no sound');
+    this.inbox.push(unit);
+    void this.pump();
+  }
+
+  /**
+   * The sound of the uplink, decoded in the voice host in arrival order (one call takes everything that has waited): a unit counts
+   * as received, and its control (mute, unmute) takes effect, only when its sound is in the buffer, so what the machine says it
+   * has looked at (`scanned`) never runs ahead of the audio.
+   */
+  private async pump(): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      while (!this.ended && this.inbox.length > 0) {
+        const batch = this.inbox.splice(0);
+        const codec = this.codec;
+        if (codec === undefined) return;
+        let decoded: Int16Array;
+        try {
+          decoded = await codec.decode(batch.map(unit => unit.packet));
+        } catch {
+          this.refuse('codec_failed');
+          return;
+        }
+        if (this.ended) return;
+        if (decoded.length !== batch.length * UNIT_SAMPLES) {
+          this.refuse('codec_failed');
+          return;
+        }
+        for (const [index, unit] of batch.entries()) {
+          this.unitsIn += 1;
+          if (unit.control === 'muted') this.muted = true;
+          if (unit.control === 'unmuted') this.muted = false;
+          // Muted time is silence by contract, so it is dropped here rather than listened to.
+          // The buffer is capped, so a stuck engine call cannot grow memory without bound: the excess is dropped.
+          if (this.muted || unit.control === 'muted') continue;
+          const samples = decoded.subarray(index * UNIT_SAMPLES, (index + 1) * UNIT_SAMPLES);
+          const room = SAMPLES_CAP - this.samples.length;
+          if (room >= samples.length) this.samples.append(samples);
+          else if (room > 0) this.samples.append(samples.subarray(0, room));
+        }
+      }
+    } finally {
+      this.pumping = false;
     }
   }
 
@@ -605,7 +666,7 @@ export class VoiceStream implements SocketHandler {
     const nonce = this.parts.nonce();
     this.nonces.issue(nonce);
     const base: StreamSnapshot = {
-      v: 1,
+      v: 2,
       state: this.state(),
       nonce,
       turn: this.turn,
@@ -619,7 +680,9 @@ export class VoiceStream implements SocketHandler {
       this.ferretId === undefined || this.parts.kept === undefined
         ? undefined
         : { offer: this.keptOffer, entry: this.parts.kept.peek(this.ferretId) };
-    this.parts.downstream.send(packUnit({ base, words: this.words, reply, kept }));
+    this.parts.downstream.send(
+      packUnit({ linkClass: this.start?.class ?? 'clean', base, words: this.words, reply, kept }),
+    );
   }
 
   // ─── ending ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -649,6 +712,8 @@ export class VoiceStream implements SocketHandler {
     this.nonces.release();
     this.releaseFerret?.();
     this.releaseFerret = undefined;
+    this.codec?.close();
+    this.codec = undefined;
     this.parts.onEnd();
   }
 }

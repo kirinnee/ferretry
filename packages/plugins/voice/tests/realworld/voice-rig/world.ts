@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import { startShaper, type LinkProfile, type Shaper } from '../../../../../../scripts/test/shaper/index.ts';
-import { DOWNLINK_UNIT_BYTES, decodeDownlinkUnit, decodeReplyDownlinkUnit } from '../../../contract/index.ts';
+import { decodeDownlinkUnit, type LinkClass } from '../../../contract/index.ts';
+import { realCodecs } from '../../support/daemon/stream-codec.ts';
 import type { ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import { replyNativeThreads, REPLY_FILES } from '../../../daemon/lib/reply/catalog.ts';
@@ -150,11 +151,14 @@ export async function buildScene(work: string): Promise<{ css: string; js: strin
 export const newNonce = (): string =>
   Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => byte.toString(16).padStart(2, '0')).join('');
 
-/** Reads a downlink frame of either size. */
-export const snapshotOf = (frame: Uint8Array) =>
-  frame.byteLength === DOWNLINK_UNIT_BYTES
-    ? { snapshot: decodeDownlinkUnit(frame), pcm: new Int16Array(0) }
-    : decodeReplyDownlinkUnit(frame);
+/**
+ * The class the rig's browser opens its stream in: a page with no round trip yet is on a cold link, which is class A (the rig has no
+ * Connections to measure one; `voice-6`'s phones are told theirs).
+ */
+const RIG_CLASS: LinkClass = 'a';
+
+/** Reads a downlink frame of the class: its snapshot and the Opus packets of its audio area. */
+export const snapshotOf = (frame: Uint8Array, linkClass: LinkClass = RIG_CLASS) => decodeDownlinkUnit(linkClass, frame);
 
 export function startBridge(engines: Engines, scene: { css: string; js: string }, onLoopEvent?: () => void): Bridge {
   let stamps = freshStamps();
@@ -188,11 +192,11 @@ export function startBridge(engines: Engines, scene: { css: string; js: string }
         const downstream: SocketDownstream = {
           send: frame => {
             const bytes = frame as Uint8Array;
-            const { snapshot, pcm } = snapshotOf(bytes);
+            const { snapshot, packets } = snapshotOf(bytes);
             const at = epoch();
             if (snapshot.state === 'working' && !wasWorking) stamps.workingOutAt.push(at);
             wasWorking = snapshot.state === 'working';
-            if (speakPending && pcm.some(sample => sample !== 0)) {
+            if (speakPending && packets.length > 0) {
               speakPending = false;
               stamps.replyAudioOutAt.push(at);
             }
@@ -208,6 +212,7 @@ export function startBridge(engines: Engines, scene: { css: string; js: string }
           engine: engines.speech,
           reply: engines.reply,
           clock: realClock as never,
+          codecs: realCodecs(),
           downstream,
           streamId,
           nonce: newNonce,

@@ -123,7 +123,9 @@ describe('Voice mode panel', () => {
           await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.starts.length > 0);
           expect(JSON.parse((await fakeOf(tab)).starts[0] as string)).toEqual({
             t: 'start',
-            v: 1,
+            v: 2,
+            codec: 'opus',
+            class: 'a',
             purpose: 'chat',
             ferretId: 'ferret-1',
             session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),

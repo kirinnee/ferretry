@@ -157,6 +157,27 @@ describe('the phone engine, the fallback', () => {
     expect(woken).toBe(2);
   });
 
+  test('V-2: a loop that left for the phone because of the LINK may come back, keeping its session and Mute; any other may not', () => {
+    const store = createVoiceModeStore();
+    store.start('f1', 'desk');
+    store.setMuted('f1', true);
+    const session = store.get('f1').session;
+    store.reopen('f1'); // on the machine already: nothing to do
+    expect(store.get('f1').engine).toBe('machine');
+    store.fallBack('f1', 'Slow link.', true);
+    expect(store.get('f1')).toMatchObject({ engine: 'phone', viaLink: true, banner: 'Slow link.' });
+    store.reopen('f1');
+    expect(store.get('f1')).toMatchObject({ active: true, engine: 'machine', banner: null, session, muted: true });
+    expect(store.get('f1').viaLink).toBeUndefined();
+    // A phone that was chosen, or a machine that was lost, stays: there is no link to wait for.
+    store.fallBack('f1', 'Lost desk.');
+    store.reopen('f1');
+    expect(store.get('f1').engine).toBe('phone');
+    store.end('f1');
+    store.reopen('f1');
+    expect(store.get('f1').active).toBe(false);
+  });
+
   test('a ferret that is not in voice mode has nothing to fall back from, and ending clears the banner', () => {
     const store = createVoiceModeStore();
     store.fallBack('f1', 'Lost desk.');

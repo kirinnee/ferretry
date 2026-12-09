@@ -12,12 +12,9 @@ import {
   DEFAULT_VOICE_CONFIG,
   type ReplyVoiceConfig,
   REPLY_AUDIO_SAMPLES,
-  REPLY_DOWNLINK_UNIT_BYTES,
   type StreamSnapshot,
-  UNIT_SAMPLES,
-  decodeReplyDownlinkUnit,
+  decodeDownlinkUnit,
   encodeSpeakFrame,
-  encodeUplinkUnit,
 } from '../../../contract/index.ts';
 import {
   ElevenLabsReplyVoice,
@@ -27,6 +24,7 @@ import {
   type SpendPort,
   pcm16Samples,
 } from '../../../daemon/lib/reply/elevenlabs.ts';
+import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { routeReplyVoice } from '../../../daemon/lib/reply/router.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
 
@@ -357,6 +355,7 @@ async function stream(options: Parameters<typeof build>[0]) {
   };
   let counter = 0;
   const live = new VoiceStream({
+    codecs: fakeCodecs(),
     engine: {
       detectSpeech: async () => [],
       openTurn: turnsOver(async () => ({ text: '', decodeMs: 0, realTimeFactor: 0 })),
@@ -383,9 +382,11 @@ async function stream(options: Parameters<typeof build>[0]) {
     log: { info: () => undefined },
   });
   await live.open();
-  live.fromClient(JSON.stringify({ t: 'start', v: 1, purpose: 'test', reply: 'machine' }));
-  const units = (): { snapshot: StreamSnapshot; pcm: Int16Array }[] =>
-    frames.filter(frame => frame.byteLength === REPLY_DOWNLINK_UNIT_BYTES).map(frame => decodeReplyDownlinkUnit(frame));
+  live.fromClient(
+    JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' }),
+  );
+  const units = (): { snapshot: StreamSnapshot; packets: readonly Uint8Array[] }[] =>
+    frames.map(frame => decodeDownlinkUnit('clean', frame));
   let echo: string | undefined;
   return {
     ...world,
@@ -396,7 +397,7 @@ async function stream(options: Parameters<typeof build>[0]) {
         await clock.advance(40);
         const latest = units().at(-1);
         if (latest !== undefined) echo = latest.snapshot.nonce;
-        live.fromClient(encodeUplinkUnit({ pcm: new Int16Array(UNIT_SAMPLES), control: 'none', echo }));
+        live.fromClient(uplink('clean', { echo }));
         if (at % 200 === 160) await settle();
       }
       await settle();
@@ -416,7 +417,11 @@ describe('through the voice stream', () => {
     const audio = r.units().filter(unit => unit.snapshot.audio !== undefined);
     expect(audio.map(unit => unit.snapshot.audio?.id)).toEqual([7]);
     expect(audio[0]?.snapshot.audio?.last).toBe(true);
-    expect(audio[0]?.pcm[0]).toBe(16384);
+    // What the machine encoded is the sound it was given: the fake codec keeps the first sample of each frame.
+    const first = audio[0]?.packets[0];
+    expect(first === undefined ? undefined : new DataView(first.buffer, first.byteOffset).getInt16(0, true)).toBe(
+      16384,
+    );
     expect(r.sent).toHaveLength(1);
     expect(JSON.parse(r.sent[0]?.request.body ?? '').text).toBe('Let me check.');
   });

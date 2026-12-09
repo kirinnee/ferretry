@@ -1,7 +1,7 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
-  DOWNLINK_JSON_MAX_BYTES,
+  type LinkClass,
   PROOF_WINDOW_MS,
   type ReplyAudio,
   type ReplyState,
@@ -9,13 +9,13 @@ import {
   UNIT_MS,
   WORDS_MAX_CHARS,
   encodeDownlinkUnit,
-  encodeReplyDownlinkUnit,
   snapshotBytes,
+  snapshotJsonMaxOf,
 } from '../../../contract/index.ts';
 import type { KeptEntry, KeptOffer } from './kept.ts';
 
 /**
- * The unit framing of a stream, moved out of the dispatcher unchanged (V-0): what rate an uplink may arrive at, which nonce a
+ * The unit framing of a stream (moved out of the dispatcher in V-0, made class-sized in V-2): what rate an uplink may arrive at, which nonce a
  * device echoed, how the transcript is cut to fit the 1,024-byte snapshot slot, and how one downlink unit is packed. Nothing
  * here knows about turns, ferrets or the engine.
  */
@@ -27,7 +27,8 @@ const ISSUED_KEPT = 32;
 /** A backed-up socket (the browser stopped reading) ends the stream rather than growing without bound. */
 export const MAX_BUFFERED = 64 * 1024;
 
-export const toPcm16 = (samples: Float32Array): Int16Array => {
+/** Float samples in [-1, 1] as the 16-bit integers the Opus encoder takes. */
+export const toInt16 = (samples: Float32Array): Int16Array => {
   const out = new Int16Array(samples.length);
   for (let index = 0; index < samples.length; index += 1)
     out[index] = Math.max(-32768, Math.min(32767, Math.round((samples[index] ?? 0) * 32767)));
@@ -119,7 +120,7 @@ export const newWords = (
 };
 
 /** The next piece of the words that fits in this unit's snapshot slot, advancing the words' offset. */
-function withWords(base: StreamSnapshot, words: PendingWords | undefined): StreamSnapshot {
+function withWords(linkClass: LinkClass, base: StreamSnapshot, words: PendingWords | undefined): StreamSnapshot {
   if (words === undefined || words.offset >= words.text.length) return base;
   const fits = (length: number): StreamSnapshot => ({
     ...base,
@@ -136,7 +137,7 @@ function withWords(base: StreamSnapshot, words: PendingWords | undefined): Strea
   let high = words.text.length - words.offset;
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
-    if (snapshotBytes(fits(middle)) <= DOWNLINK_JSON_MAX_BYTES) low = middle;
+    if (snapshotBytes(fits(middle)) <= snapshotJsonMaxOf(linkClass)) low = middle;
     else high = middle - 1;
   }
   // Never cut a surrogate pair in half: the other half would not be valid text on its own.
@@ -148,46 +149,67 @@ function withWords(base: StreamSnapshot, words: PendingWords | undefined): Strea
   return chunk;
 }
 
+/**
+ * A fatal refusal says its sentence in the very unit that closes the stream, and the class A slot is only 510 bytes: when the
+ * snapshot would not fit, what the person can do without (the words in flight, the last outcome, the counters) goes first. The
+ * refusal itself, the state, the nonce and the audio the packets belong to never do.
+ */
+function fitSnapshot(linkClass: LinkClass, snapshot: StreamSnapshot): StreamSnapshot {
+  let fitted = snapshot;
+  for (const drop of ['words', 'last', 'scanned', 'reply', 'line', 'kept'] as const) {
+    if (snapshotBytes(fitted) <= snapshotJsonMaxOf(linkClass)) break;
+    const { [drop]: _gone, ...rest } = fitted;
+    fitted = rest as StreamSnapshot;
+  }
+  return fitted;
+}
+
 /** What one downlink unit is made of beyond the base snapshot. */
 export interface UnitParts {
+  readonly linkClass: LinkClass;
   readonly base: StreamSnapshot;
   readonly words: PendingWords | undefined;
   /** This device's kept words (V-5): the next piece rides in a unit that carries no words piece. */
   readonly kept?: { readonly offer: KeptOffer; readonly entry: KeptEntry | undefined } | undefined;
-  /** `undefined`: the stream did not ask for the reply voice, so its unit has no audio slot. */
+  /** `undefined`: the stream did not ask for the reply voice, so its audio area is empty. */
   readonly reply:
     | {
         readonly state: ReplyState | undefined;
-        readonly sound: { readonly audio: ReplyAudio; readonly pcm: Int16Array } | undefined;
+        /** The audio of this unit: its description and its Opus packets (one per 40 ms frame). */
+        readonly sound: { readonly audio: ReplyAudio; readonly packets: readonly Uint8Array[] } | undefined;
       }
     | undefined;
 }
 
 /** The next piece of the kept words that fits `snapshot`'s slot, when the unit carries no piece of the words. */
-function withKept(snapshot: StreamSnapshot, kept: UnitParts['kept']): StreamSnapshot {
+function withKept(linkClass: LinkClass, snapshot: StreamSnapshot, kept: UnitParts['kept']): StreamSnapshot {
   if (kept === undefined || snapshot.words !== undefined) return snapshot;
   const fragment = kept.offer.next(
     kept.entry,
-    each => snapshotBytes({ ...snapshot, kept: each }) <= DOWNLINK_JSON_MAX_BYTES,
+    each => snapshotBytes({ ...snapshot, kept: each }) <= snapshotJsonMaxOf(linkClass),
   );
   return fragment === undefined ? snapshot : { ...snapshot, kept: fragment };
 }
 
 /** One unit: always parseable alone, always carrying a fresh nonce, with the next piece of the words that fits. */
 export function packUnit(parts: UnitParts): Uint8Array {
-  if (parts.reply === undefined) return encodeDownlinkUnit(withKept(withWords(parts.base, parts.words), parts.kept));
-  const { state, sound } = parts.reply;
-  // A stream that asked for the voice always sends the larger unit, with its audio slot filled or zero.
+  const { state, sound } = parts.reply ?? { state: undefined, sound: undefined };
   const snapshot = withKept(
+    parts.linkClass,
     withWords(
+      parts.linkClass,
       {
         ...parts.base,
         ...(state === undefined ? {} : { reply: state }),
         ...(sound === undefined ? {} : { audio: sound.audio }),
+        // The packets' own description rides the same slot, so the words are sized with it in.
+        ...(sound === undefined || sound.packets.length === 0
+          ? {}
+          : { packets: { count: sound.packets.length, lengths: sound.packets.map(packet => packet.length) } }),
       },
       parts.words,
     ),
     parts.kept,
   );
-  return encodeReplyDownlinkUnit(snapshot, sound?.pcm ?? new Int16Array(0));
+  return encodeDownlinkUnit(parts.linkClass, fitSnapshot(parts.linkClass, snapshot), sound?.packets ?? []);
 }

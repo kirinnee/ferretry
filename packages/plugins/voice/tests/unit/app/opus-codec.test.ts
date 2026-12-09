@@ -1,0 +1,170 @@
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { CLASS_UNIT_SIZES, type OpusNative, UNIT_SAMPLES } from '../../../contract/index.ts';
+import { createPacketDecoder } from '../../../app/lib/stream/opus-decoder.ts';
+import { createPacketEncoder } from '../../../app/lib/stream/opus-encoder.ts';
+import type { OpusEnvironment, WasmOpus } from '../../../app/lib/stream/opus-env.ts';
+import { wasmWorker, type WasmAnswer, type WasmRequest } from '../../../app/lib/stream/opus-wasm.ts';
+
+/**
+ * The phone's Opus: the worker's logic runs here against the REAL libopus (the same .wasm the browser fetches, the same wrapper the
+ * machine uses); WebCodecs is a stand-in object, because bun has none and a device was not measured (G).
+ */
+const require = createRequire(import.meta.url);
+const wasmBinary = readFileSync(require.resolve('opusscript/build/opusscript_native_wasm.wasm'));
+const load = async (): Promise<OpusNative> =>
+  (require('opusscript/build/opusscript_native_wasm.js') as (o: object) => OpusNative)({ wasmBinary });
+
+const sine = (shift: number): Int16Array =>
+  Int16Array.from({ length: UNIT_SAMPLES }, (_, at) => Math.round(9_000 * Math.sin((shift + at) * 0.12)));
+
+/** The real worker logic as the `WasmOpus` the page talks to. */
+function realWasm(): OpusEnvironment['openWasm'] {
+  return async linkClass => {
+    const worker = wasmWorker(load);
+    let id = 0;
+    const call = async (request: Record<string, unknown>): Promise<Extract<WasmAnswer, { ok: true }>> => {
+      id += 1;
+      const answer = await worker({ ...request, id } as WasmRequest);
+      if (!answer.ok) throw new Error('the sound worker failed');
+      return answer;
+    };
+    await call({ kind: 'open', class: linkClass });
+    const wasm: WasmOpus = {
+      encode: async samples => (await call({ kind: 'encode', samples })).packet as Uint8Array,
+      decode: async packet => (await call({ kind: 'decode', packet })).samples as Int16Array,
+      close: () => undefined,
+    };
+    return wasm;
+  };
+}
+
+const noWebCodecs: OpusEnvironment = { webCodecs: undefined, openWasm: realWasm() };
+
+describe('the worker logic, with the real libopus', () => {
+  test('open, then encode and decode in order: a constant packet size per class, and the sound comes back', async () => {
+    for (const linkClass of ['clean', 'a'] as const) {
+      const encoder = await createPacketEncoder(linkClass, noWebCodecs);
+      expect(encoder.engine).toBe('wasm');
+      const decoder = await createPacketDecoder(noWebCodecs);
+      const sizes = new Set<number>();
+      const heard: number[] = [];
+      for (let number = 0; number < 12; number += 1) {
+        const packet = await encoder.encode(
+          number % 4 === 3 ? new Int16Array(UNIT_SAMPLES) : sine(number * UNIT_SAMPLES),
+        );
+        sizes.add(packet.length);
+        const out = await decoder.decode(packet);
+        expect(out).toHaveLength(UNIT_SAMPLES);
+        heard.push(...out);
+      }
+      expect([...sizes]).toEqual([CLASS_UNIT_SIZES[linkClass].upOpusBytes]);
+      expect(heard.some(sample => Math.abs(sample) > 0.1)).toBe(true);
+      encoder.close();
+      decoder.close();
+    }
+  });
+
+  test('a request before open, a bad frame and a bad packet are answered "not ok" and the worker goes on', async () => {
+    const worker = wasmWorker(load);
+    expect(await worker({ id: 1, kind: 'encode', samples: new Int16Array(UNIT_SAMPLES) })).toEqual({
+      id: 1,
+      ok: false,
+    });
+    expect((await worker({ id: 2, kind: 'open', class: 'clean' })).ok).toBe(true);
+    expect(await worker({ id: 3, kind: 'encode', samples: new Int16Array(5) })).toEqual({ id: 3, ok: false });
+    expect(await worker({ id: 4, kind: 'decode', packet: new Uint8Array(0) })).toEqual({ id: 4, ok: false });
+    expect((await worker({ id: 5, kind: 'encode', samples: new Int16Array(UNIT_SAMPLES) })).ok).toBe(true);
+  });
+
+  test('requests sent without waiting are answered in the order they were sent', async () => {
+    const worker = wasmWorker(load);
+    const answers = await Promise.all([
+      worker({ id: 1, kind: 'open', class: 'a' }),
+      worker({ id: 2, kind: 'encode', samples: sine(0) }),
+      worker({ id: 3, kind: 'encode', samples: sine(640) }),
+    ]);
+    expect(answers.map(answer => answer.ok)).toEqual([true, true, true]);
+    expect((answers[1] as { packet?: Uint8Array }).packet).toHaveLength(80);
+  });
+});
+
+/** A WebCodecs stand-in whose encoder makes packets of `size` bytes, and whose decoder answers `frames` samples. */
+function webCodecs(options: { size: number; supported?: boolean; frames?: number; log?: string[] }) {
+  const { size, supported = true, frames = UNIT_SAMPLES, log = [] } = options;
+  const api: NonNullable<OpusEnvironment['webCodecs']> = {
+    isEncoderSupported: async () => supported,
+    isDecoderSupported: async () => supported,
+    createEncoder: init => ({
+      configure: config => void log.push(JSON.stringify(config)),
+      encode: () => init.output({ byteLength: size, copyTo: destination => destination.fill(9) }),
+      close: () => void log.push('encoder closed'),
+    }),
+    createDecoder: init => ({
+      configure: () => undefined,
+      decode: () =>
+        init.output({
+          numberOfFrames: frames,
+          copyTo: destination => destination.fill(0.5),
+          close: () => undefined,
+        }),
+      close: () => void log.push('decoder closed'),
+    }),
+    audioData: samples => samples,
+    chunk: packet => packet,
+  };
+  return { api, log };
+}
+
+describe('WebCodecs first, the worker when it will not do', () => {
+  test('a browser whose encoder makes the class size is used, configured constant-bitrate with no DTX', async () => {
+    const { api, log } = webCodecs({ size: CLASS_UNIT_SIZES.clean.upOpusBytes });
+    const encoder = await createPacketEncoder('clean', { webCodecs: api, openWasm: realWasm() });
+    expect(encoder.engine).toBe('webcodecs');
+    expect(JSON.parse(log[0] as string)).toMatchObject({
+      bitrate: 32_000,
+      bitrateMode: 'constant',
+      opus: { usedtx: false },
+    });
+    expect(await encoder.encode(new Int16Array(UNIT_SAMPLES))).toHaveLength(160);
+    encoder.close();
+  });
+
+  test('one whose packets are not the class size (a variable bitrate it ignores) is closed and the worker is used', async () => {
+    const { api, log } = webCodecs({ size: 37 });
+    const encoder = await createPacketEncoder('clean', { webCodecs: api, openWasm: realWasm() });
+    expect(encoder.engine).toBe('wasm');
+    expect(log).toContain('encoder closed');
+    expect(await encoder.encode(new Int16Array(UNIT_SAMPLES))).toHaveLength(160);
+  });
+
+  test('one that does not support Opus at all, or has no WebCodecs, uses the worker', async () => {
+    const { api } = webCodecs({ size: 80, supported: false });
+    expect((await createPacketEncoder('a', { webCodecs: api, openWasm: realWasm() })).engine).toBe('wasm');
+    expect((await createPacketDecoder({ webCodecs: api, openWasm: realWasm() })).engine).toBe('wasm');
+  });
+
+  test('a decoder that answers at another rate is refused rather than played; one that answers right is used', async () => {
+    const wrong = webCodecs({ size: 80, frames: 1_920 });
+    const decoder = await createPacketDecoder({ webCodecs: wrong.api, openWasm: realWasm() });
+    expect(decoder.engine).toBe('webcodecs');
+    await expect(decoder.decode(new Uint8Array(80))).rejects.toThrow('did not answer');
+    const right = webCodecs({ size: 80 });
+    const ok = await createPacketDecoder({ webCodecs: right.api, openWasm: realWasm() });
+    expect(await ok.decode(new Uint8Array(80))).toHaveLength(UNIT_SAMPLES);
+    ok.close();
+    expect(right.log).toContain('decoder closed');
+    await expect(ok.decode(new Uint8Array(80))).rejects.toThrow('closed');
+  });
+
+  test('when neither works the open rejects, so the person is told the microphone could not start', async () => {
+    const env: OpusEnvironment = {
+      webCodecs: undefined,
+      openWasm: async () => {
+        throw new Error('no worker');
+      },
+    };
+    await expect(createPacketEncoder('clean', env)).rejects.toThrow('no worker');
+  });
+});

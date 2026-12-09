@@ -1,8 +1,34 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
-import { UNIT_SAMPLES, UPLINK_UNIT_BYTES, decodeUplinkUnit } from '../../../contract/index.ts';
-import { browserMic, type MicEnvironment } from '../../../app/lib/stream/mic-source.ts';
-import { openVoiceStream } from '../../../app/lib/stream/voice-stream.ts';
+import { UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
+import { browserMic, type MicEnvironment, type OpenEncoder } from '../../../app/lib/stream/mic-source.ts';
+import { type MicUnit, openVoiceStream } from '../../../app/lib/stream/voice-stream.ts';
+import { sentUnit } from '../../support/app/stream-wire.ts';
+
+/**
+ * A stand-in for the Opus encoder: its packet is the frame's first sample and its loudest sample (two int16s), so a suite can see what
+ * was encoded without any codec. `silence` is what an all-zero frame becomes, as the real one is the same every time.
+ */
+const encoderOf =
+  (log: { encoded: number }): OpenEncoder =>
+  async () => ({
+    engine: 'wasm',
+    encode: async samples => {
+      log.encoded += 1;
+      const out = new Int16Array(2);
+      out[0] = samples[0] ?? 0;
+      out[1] = samples.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0);
+      return new Uint8Array(out.buffer);
+    },
+    close: () => undefined,
+  });
+const encoder = encoderOf({ encoded: 0 });
+const FAILED = (): void => undefined;
+/** Lets the units that are being encoded finish: encoding is asynchronous, in order. */
+const flush = async (): Promise<void> => {
+  for (let round = 0; round < 8; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
+};
+const peakOf = (unit: MicUnit): number => new Int16Array(unit.packet.buffer, unit.packet.byteOffset, 2)[1] ?? 0;
 
 interface Fake {
   readonly environment: MicEnvironment;
@@ -70,34 +96,39 @@ function fake(sampleRate: number): Fake {
 describe('the browser microphone', () => {
   test('asks for echo cancellation, plays nothing back, and cuts the blocks into whole 640-sample units', async () => {
     const f = fake(16_000);
-    const units: Int16Array[] = [];
-    const mic = browserMic(f.environment);
-    await mic.start(pcm => void units.push(pcm));
+    const units: MicUnit[] = [];
+    const mic = browserMic(f.environment, encoder);
+    await mic.start(unit => void units.push(unit), 'clean', FAILED);
     expect(f.constraints[0]).toEqual({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
     expect(f.gain()).toBe(0);
     f.process(new Float32Array(2048).fill(0.5));
+    await flush();
     expect(units).toHaveLength(3); // 1920 of 2048; 128 wait for the next block
     f.process(new Float32Array(2048).fill(2)); // louder than full scale: clamped, never wrapped
+    await flush();
     expect(units).toHaveLength(6);
-    expect(units[0]?.[0]).toBe(16_384);
-    expect(units[5]?.[0]).toBe(32_767);
-    for (const unit of units) expect(unit).toHaveLength(UNIT_SAMPLES);
+    expect(units[0]?.samples[0]).toBe(16_384);
+    expect(units[5]?.samples[0]).toBe(32_767);
+    // Each unit carries the packet its own samples were encoded to, in order.
+    expect(units.map(unit => peakOf(unit))).toEqual([16_384, 16_384, 16_384, 32_767, 32_767, 32_767]);
+    for (const unit of units) expect(unit.samples).toHaveLength(UNIT_SAMPLES);
   });
 
   test('a 48 kHz context is resampled to 16 kHz before it is cut', async () => {
     const f = fake(48_000);
-    const units: Int16Array[] = [];
-    await browserMic(f.environment).start(pcm => void units.push(pcm));
+    const units: MicUnit[] = [];
+    await browserMic(f.environment, encoder).start(unit => void units.push(unit), 'clean', FAILED);
     f.process(new Float32Array(6144).fill(0.25)); // 128 ms at 48 kHz = 2048 samples at 16 kHz
+    await flush();
     expect(units).toHaveLength(3);
   });
 
   test('stop ends the processing, the tracks and the context, and may be called again', async () => {
     const f = fake(16_000);
-    const mic = browserMic(f.environment);
-    await mic.start(() => undefined);
+    const mic = browserMic(f.environment, encoder);
+    await mic.start(() => undefined, 'clean', FAILED);
     mic.stop();
     mic.stop();
     expect(f.node.onaudioprocess).toBeNull();
@@ -110,14 +141,17 @@ describe('the browser microphone', () => {
     const stops: string[] = [];
     let release!: (stream: MediaStream) => void;
     let contexts = 0;
-    const mic = browserMic({
-      getUserMedia: () => new Promise<MediaStream>(resolve => (release = resolve)),
-      createContext: () => {
-        contexts += 1;
-        throw new Error('no audio graph for a stopped microphone');
+    const mic = browserMic(
+      {
+        getUserMedia: () => new Promise<MediaStream>(resolve => (release = resolve)),
+        createContext: () => {
+          contexts += 1;
+          throw new Error('no audio graph for a stopped microphone');
+        },
       },
-    });
-    const starting = mic.start(() => undefined);
+      encoder,
+    );
+    const starting = mic.start(() => undefined, 'clean', FAILED);
     mic.stop(); // the permission prompt is still open
     const track = (name: string) => ({ stop: () => void stops.push(name) });
     release({ getTracks: () => [track('a'), track('b')] } as unknown as MediaStream);
@@ -128,24 +162,27 @@ describe('the browser microphone', () => {
 
   test('a stop before the answer does not poison a microphone started afterwards', async () => {
     const f = fake(16_000);
-    const mic = browserMic(f.environment);
+    const mic = browserMic(f.environment, encoder);
     mic.stop();
-    await mic.start(() => undefined);
+    await mic.start(() => undefined, 'clean', FAILED);
     expect(f.trackStops()).toBe(0);
     mic.stop();
     expect(f.trackStops()).toBe(1);
   });
 
   test('a refused microphone rejects start', async () => {
-    const mic = browserMic({
-      getUserMedia: async () => {
-        throw new Error('denied');
+    const mic = browserMic(
+      {
+        getUserMedia: async () => {
+          throw new Error('denied');
+        },
+        createContext: () => {
+          throw new Error('not reached');
+        },
       },
-      createContext: () => {
-        throw new Error('not reached');
-      },
-    });
-    await expect(mic.start(() => undefined)).rejects.toThrow('denied');
+      encoder,
+    );
+    await expect(mic.start(() => undefined, 'clean', FAILED)).rejects.toThrow('denied');
   });
 });
 
@@ -185,8 +222,8 @@ describe("the default environment is the page's own", () => {
       }
       async close() {}
     };
-    const mic = browserMic();
-    await mic.start(() => undefined);
+    const mic = browserMic(undefined, encoder);
+    await mic.start(() => undefined, 'clean', FAILED);
     mic.stop();
     expect(opened).toEqual([16_000]);
     expect(wanted).toHaveLength(1);
@@ -199,7 +236,7 @@ describe('muted audio never leaves the microphone (the real browserMic into the 
   const MUTED_B = 0.25;
   const HEARD = 0.125;
 
-  /** Every sample of every unit the stream sent. */
+  /** Every unit the stream sent, as the stand-in encoder's two numbers each (first sample, loudest sample). */
   function wire(rate: number) {
     const f = fake(rate);
     const frames: Uint8Array[] = [];
@@ -214,14 +251,26 @@ describe('muted audio never leaves the microphone (the real browserMic into the 
         } as PluginSocket;
       },
     };
-    const handle = openVoiceStream(client, { t: 'start', v: 1, purpose: 'test' }, browserMic(f.environment), {
-      onSnapshot: () => undefined,
-      onWords: () => undefined,
-      onEnded: () => undefined,
-      onMicFailed: () => undefined,
-    });
+    const handle = openVoiceStream(
+      client,
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' },
+      browserMic(f.environment, encoder),
+      {
+        onSnapshot: () => undefined,
+        onWords: () => undefined,
+        onEnded: () => undefined,
+        onMicFailed: () => undefined,
+      },
+    );
+    // What each unit that left carried: its packet's first sample and loudest sample (the encoder stand-in's two numbers).
     const sent = (): number[] =>
-      frames.flatMap(frame => (frame.byteLength === UPLINK_UNIT_BYTES ? [...decodeUplinkUnit(frame).pcm] : []));
+      frames.flatMap(frame => {
+        if (frame.byteLength !== uplinkUnitBytesOf('clean')) return [];
+        const packet = sentUnit(frame).packet;
+        if (packet.length === 0) return [];
+        const numbers = new Int16Array(packet.buffer, packet.byteOffset, 2);
+        return [numbers[0] ?? 0, numbers[1] ?? 0];
+      });
     return { f, handle, sent };
   }
 
@@ -240,14 +289,86 @@ describe('muted audio never leaves the microphone (the real browserMic into the 
       r.f.process(block(rate, MUTED_B)); // the block that straddles Unmute may hold muted audio too
       r.f.process(block(rate, HEARD)); // wholly after Unmute
       r.f.process(block(rate, HEARD));
+      await flush();
       const samples = r.sent();
       expect(samples).not.toContain(level(MUTED_A));
       expect(samples).not.toContain(level(MUTED_B));
       // Nothing between the muted levels and the heard level (an interpolation of muted audio) either.
       for (const sample of samples) expect([0, level(HEARD)]).toContain(sample);
       // Audio is back after Unmute, and the fixed cadence of units went on all the while.
-      expect(samples.slice(-640)).toEqual(new Array(640).fill(level(HEARD)));
-      expect(samples.length / 640).toBeGreaterThanOrEqual(15);
+      expect(samples.slice(-2)).toEqual([level(HEARD), level(HEARD)]);
+      expect(samples.length / 2).toBeGreaterThanOrEqual(15);
     });
   }
+});
+
+describe('the units are encoded here, in order, and a mute cannot be overtaken by the encoder', () => {
+  test('a unit captured before Mute that finishes encoding after it leaves as silence, with the silent packet', async () => {
+    const f = fake(16_000);
+    const units: MicUnit[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const slow: OpenEncoder = async () => ({
+      engine: 'wasm',
+      encode: async samples => {
+        // The first call is the silence made at the start; later ones wait for the gate.
+        if (samples.every(sample => sample === 0)) return Uint8Array.of(0, 0, 0, 0);
+        await gate;
+        return Uint8Array.of(9, 9, 9, 9);
+      },
+      close: () => undefined,
+    });
+    const mic = browserMic(f.environment, slow);
+    await mic.start(unit => void units.push(unit), 'clean', FAILED);
+    f.process(new Float32Array(1280).fill(0.5)); // two units, now being encoded
+    mic.setMuted(true); // pressed before the encoder answers
+    release();
+    await flush();
+    expect(units).toHaveLength(2);
+    for (const unit of units) {
+      expect(unit.samples.every(sample => sample === 0)).toBe(true);
+      expect([...unit.packet]).toEqual([0, 0, 0, 0]);
+    }
+  });
+
+  test('an encoder that fails after the start is said once, and nothing more is sent', async () => {
+    const f = fake(16_000);
+    const units: MicUnit[] = [];
+    const failures: unknown[] = [];
+    let calls = 0;
+    const failing: OpenEncoder = async () => ({
+      engine: 'wasm',
+      encode: async () => {
+        calls += 1;
+        if (calls > 1) throw new Error('the worker died');
+        return Uint8Array.of(0);
+      },
+      close: () => undefined,
+    });
+    const mic = browserMic(f.environment, failing);
+    await mic.start(
+      unit => void units.push(unit),
+      'clean',
+      cause => void failures.push(cause),
+    );
+    f.process(new Float32Array(1280).fill(0.5));
+    await flush();
+    expect(units).toHaveLength(0);
+    expect(failures.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('stop closes the encoder', async () => {
+    const f = fake(16_000);
+    let closed = 0;
+    const mic = browserMic(f.environment, async () => ({
+      engine: 'wasm',
+      encode: async () => Uint8Array.of(0),
+      close: () => {
+        closed += 1;
+      },
+    }));
+    await mic.start(() => undefined, 'clean', FAILED);
+    mic.stop();
+    expect(closed).toBe(1);
+  });
 });

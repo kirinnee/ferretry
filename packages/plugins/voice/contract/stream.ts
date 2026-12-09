@@ -1,21 +1,26 @@
 import { z } from 'zod';
 
 /**
- * The voice stream (`GET /v1/voice/stream`, design `docs/design/voice-modes.md` §3.1, as built by unit 4): the phone or
- * browser sends its microphone to the machine, and the machine answers with the words it hears. It is a §14 stream
- * session, so the same route table, capability guard and device proof serve it on every carrier, and a relay changes
- * nothing.
+ * The voice stream (`GET /v1/voice/stream`, design `docs/design/voice-modes.md` §3.1, v2 since V-2): the phone or browser sends
+ * its microphone to the machine, and the machine answers with the words it hears (and, when asked, the reply's voice). It is a §14
+ * stream session, so the same route table, capability guard and device proof serve it on every carrier, and a relay changes nothing.
  *
- * BOTH DIRECTIONS ARE FIXED-SIZE BINARY UNITS. A relay sees only that a stream is open and its constant rates, never
- * when anyone speaks or pauses: silence and muted time are zero samples, and the downlink is a fixed tick. A `bytes`
- * record's boundaries are not preserved, so each side re-assembles units from the byte stream ({@link UnitAssembler}).
+ * BOTH DIRECTIONS ARE FIXED-SIZE BINARY UNITS, and the size is fixed PER LINK CLASS ({@link CLASS_UNIT_SIZES}): a relay sees
+ * only that a stream is open and its constant rates, never when anyone speaks or pauses. Audio is Opus at a CONSTANT bitrate with
+ * no DTX, so a packet is the same length whether it holds speech or silence; muted time is encoded silence, and the downlink is a
+ * fixed tick. A `bytes` record's boundaries are not preserved, so each side re-assembles units from the byte stream
+ * ({@link UnitAssembler}).
  *
- * THE REPLY VOICE (unit 6). A stream that asks for it (`reply: 'machine'` in its start record) has a larger downlink unit:
- * the same 1,024-byte snapshot slot, then a fixed audio slot of 200 ms of 16 kHz PCM, zero-filled when nothing is being
- * said. The browser sends each `<voice>` line as a fixed-size text frame (`speak`), the machine speaks it with Kokoro,
- * and the audio comes back in the slot at the speed it plays. Because every unit has one size and one cadence, a relay
- * learns that a stream is open and nothing of when anything is said; what it can see is that a reply line was sent, which
- * the ordinary event stream already shows (design §3.4).
+ *  - UPLINK, every 40 ms: the Opus area (one 40 ms packet, zero padded to the class's size), then the control slot
+ *    (`[control, 8 echo bytes, packet length (2 bytes), zero padding]`).
+ *  - DOWNLINK, every 200 ms: the audio area (up to {@link DOWNLINK_PACKETS_MAX} packets back to back, zero padded), then the
+ *    snapshot slot (a 2-byte length, UTF-8 JSON, zero padding). How many packets there are, and how long each is, ride in the
+ *    snapshot (`packets`). A packet that does not fit its area is a protocol error, never a bigger unit.
+ *
+ * THE REPLY VOICE. A stream that asks for it (`reply: 'machine'` in its start record) gets the machine's speech in the audio
+ * area. The browser sends each `<voice>` line as a fixed-size text frame (`speak`), the machine speaks it with Kokoro, and the
+ * audio comes back at the speed it plays. Every unit has one size and one cadence, so a relay learns that a stream is open and
+ * nothing of when anything is said; what it can see is that a reply line was sent, which the ordinary event stream already shows.
  *
  * Owner decision O1 (2026-11-24): there is NO countdown. The machine sends the message at once after the pause, so the
  * old `shown`, `hold` and `send-now` controls do not exist. What keeps a dead phone from sending is the nonce proof:
@@ -23,16 +28,13 @@ import { z } from 'zod';
  */
 
 export const STREAM_SAMPLE_RATE = 16_000;
-/** One uplink unit is 40 ms of audio: 640 samples of PCM16, little endian, then the control slot. */
+/** One uplink unit is 40 ms of audio: one Opus frame of 640 samples. */
 export const UNIT_MS = 40;
 export const UNIT_SAMPLES = 640;
-export const PCM_BYTES = UNIT_SAMPLES * 2;
-export const CONTROL_SLOT_BYTES = 64;
-export const UPLINK_UNIT_BYTES = PCM_BYTES + CONTROL_SLOT_BYTES;
-/** One downlink unit every 200 ms: a 2-byte length, UTF-8 JSON, zero padding. */
-export const DOWNLINK_UNIT_BYTES = 1024;
-export const DOWNLINK_JSON_MAX_BYTES = DOWNLINK_UNIT_BYTES - 2;
+/** One downlink unit every 200 ms. */
 export const TICK_MS = 200;
+/** One downlink unit holds up to this many 40 ms frames of audio. */
+export const FRAMES_PER_TICK = TICK_MS / UNIT_MS;
 /** A turn ends here whatever the voice is doing (the design's endpointer cap). */
 export const TURN_MAX_MS = 120_000;
 /** A stream ends after two hours and the browser opens another. */
@@ -44,11 +46,57 @@ export const PROOF_WINDOW_MS = 1_000;
 /** No uplink unit for this long and the phone is treated as gone. */
 export const SILENT_PHONE_MS = 5_000;
 
-/** One downlink audio slot is 200 ms of 16 kHz PCM16, little endian. */
+/** One downlink audio area is 200 ms of audio: this many samples at 16 kHz. */
 export const REPLY_AUDIO_SAMPLES = (STREAM_SAMPLE_RATE * TICK_MS) / 1000;
-export const REPLY_AUDIO_BYTES = REPLY_AUDIO_SAMPLES * 2;
-/** The downlink unit of a stream that asked for the reply voice: the snapshot slot, then the audio slot. */
-export const REPLY_DOWNLINK_UNIT_BYTES = DOWNLINK_UNIT_BYTES + REPLY_AUDIO_BYTES;
+
+// ─── the link classes ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The link class the phone chose: `clean` (LAN / wifi) or `a` (a slow link, 256 kbps). Class B has no machine stream. */
+export const LinkClassSchema = z.enum(['clean', 'a']);
+export type LinkClass = z.infer<typeof LinkClassSchema>;
+
+/** A unit has one fixed size per class: constant-bitrate Opus packets plus a zero-padded slot for control or snapshot. */
+export interface ClassUnitSizes {
+  /** The Opus bitrate, bits per second. */
+  readonly bitrate: number;
+  /** Uplink, every {@link UNIT_MS}: the Opus packet bytes (one 40 ms packet), then the control slot bytes. */
+  readonly upOpusBytes: number;
+  readonly upSlotBytes: number;
+  /** Downlink, every {@link TICK_MS}: the Opus area (up to five 40 ms packets), then the snapshot slot (its count and lengths ride there). */
+  readonly downOpusBytes: number;
+  readonly downSlotBytes: number;
+}
+
+export const CLASS_UNIT_SIZES: Readonly<Record<LinkClass, ClassUnitSizes>> = {
+  clean: { bitrate: 32_000, upOpusBytes: 160, upSlotBytes: 64, downOpusBytes: 800, downSlotBytes: 1_024 },
+  a: { bitrate: 16_000, upOpusBytes: 80, upSlotBytes: 32, downOpusBytes: 400, downSlotBytes: 512 },
+};
+
+/** The whole uplink unit of a class: its Opus bytes then its control slot. */
+export const uplinkUnitBytesOf = (linkClass: LinkClass): number =>
+  CLASS_UNIT_SIZES[linkClass].upOpusBytes + CLASS_UNIT_SIZES[linkClass].upSlotBytes;
+
+/** The whole downlink unit of a class: its audio area then its snapshot slot. */
+export const downlinkUnitBytesOf = (linkClass: LinkClass): number =>
+  CLASS_UNIT_SIZES[linkClass].downOpusBytes + CLASS_UNIT_SIZES[linkClass].downSlotBytes;
+
+/** The longest snapshot JSON a class's slot holds (its 2-byte length excluded). */
+export const snapshotJsonMaxOf = (linkClass: LinkClass): number => CLASS_UNIT_SIZES[linkClass].downSlotBytes - 2;
+
+/** An Opus frame is at most 120 ms, so one 200 ms downlink unit holds several packets. */
+export const DOWNLINK_PACKETS_MAX = 8;
+
+/** The one audio codec of a stream. */
+export const StreamCodecSchema = z.literal('opus');
+export type StreamCodec = z.infer<typeof StreamCodecSchema>;
+
+/** How much reply audio may wait in the socket before synthesis pauses: 2 s of downlink units of the class (back-pressure, no kernel edit). */
+export const backlogLimitBytesOf = (linkClass: LinkClass): number => (2_000 / TICK_MS) * downlinkUnitBytesOf(linkClass);
+
+/** A class switch happens only on this timer boundary, never at a turn's end (PLAN §3.3). */
+export const CLASS_SWITCH_MS = 10_000;
+/** After a hand-off to the phone, the machine stream is reopened only after this long on a better link. */
+export const REOPEN_AFTER_MS = 60_000;
 /** One `speak` frame is exactly this many bytes of text (JSON, padded with spaces), whatever it says. */
 export const SPEAK_FRAME_BYTES = 1_024;
 /** The most lines the machine holds waiting to be spoken; one more is refused, and the device reads that one itself. */
@@ -100,19 +148,24 @@ export interface VoiceEntryResult {
 }
 
 /** The first record of a stream, as one text frame. Anything else first is a protocol error. */
+const StartBase = {
+  t: z.literal('start'),
+  v: z.literal(2),
+  codec: StreamCodecSchema,
+  class: LinkClassSchema,
+} as const;
+
 export const StreamStartSchema = z.discriminatedUnion('purpose', [
   /** Live words only: nothing is sent to a ferret (Settings › Voice › Talk to test). */
   z.strictObject({
-    t: z.literal('start'),
-    v: z.literal(1),
+    ...StartBase,
     purpose: z.literal('test'),
     style: PauseStyleSchema.optional(),
     reply: ReplyRequestSchema.optional(),
   }),
   /** Voice mode: each finished turn is sent to this ferret as the person's own message. */
   z.strictObject({
-    t: z.literal('start'),
-    v: z.literal(1),
+    ...StartBase,
     purpose: z.literal('chat'),
     ferretId: z.string().min(1).max(128),
     /**
@@ -130,8 +183,7 @@ export const StreamStartSchema = z.discriminatedUnion('purpose', [
    * are declared absent (never accepted) so the fields read as `undefined` on every start, and a client that sends one is refused.
    */
   z.strictObject({
-    t: z.literal('start'),
-    v: z.literal(1),
+    ...StartBase,
     purpose: z.literal('dictate'),
     style: z.undefined().optional(),
     reply: z.undefined().optional(),
@@ -156,8 +208,8 @@ export class StreamProtocolError extends Error {
 }
 
 export interface UplinkUnit {
-  /** 640 samples. */
-  readonly pcm: Int16Array;
+  /** One 40 ms Opus packet, at most the class's Opus area; empty only in the unit that says `end`. */
+  readonly packet: Uint8Array;
   readonly control: StreamControl;
   /** The newest nonce this device has seen, or `undefined` before the first downlink unit. */
   readonly echo: string | undefined;
@@ -172,33 +224,43 @@ function bytesOf(hex: string): Uint8Array {
   return out;
 }
 
-/** One 1,344-byte unit: PCM, then the 64-byte control slot (`[control, ...8 echo bytes, zero padding]`). */
-export function encodeUplinkUnit(unit: UplinkUnit): Uint8Array {
-  if (unit.pcm.length !== UNIT_SAMPLES) throw new StreamProtocolError(`an uplink unit holds ${UNIT_SAMPLES} samples`);
-  const out = new Uint8Array(UPLINK_UNIT_BYTES);
-  const view = new DataView(out.buffer);
-  for (let index = 0; index < UNIT_SAMPLES; index += 1) view.setInt16(index * 2, unit.pcm[index] ?? 0, true);
-  out[PCM_BYTES] = CONTROLS[unit.control];
+/** The control slot's layout: control, the echoed nonce, then the packet's real length (2 bytes, big endian). */
+const ECHO_AT = 1;
+const LENGTH_AT = ECHO_AT + NONCE_BYTES;
+const SLOT_USED = LENGTH_AT + 2;
+
+/** One uplink unit of a class: the Opus area (the packet, zero padded), then the control slot. */
+export function encodeUplinkUnit(linkClass: LinkClass, unit: UplinkUnit): Uint8Array {
+  const sizes = CLASS_UNIT_SIZES[linkClass];
+  if (unit.packet.length > sizes.upOpusBytes) throw new StreamProtocolError('an uplink packet is larger than its unit');
+  const out = new Uint8Array(uplinkUnitBytesOf(linkClass));
+  out.set(unit.packet, 0);
+  out[sizes.upOpusBytes] = CONTROLS[unit.control];
   if (unit.echo !== undefined) {
     if (!NONCE_PATTERN.test(unit.echo)) throw new StreamProtocolError('a nonce is 16 hexadecimal characters');
-    out.set(bytesOf(unit.echo), PCM_BYTES + 1);
+    out.set(bytesOf(unit.echo), sizes.upOpusBytes + ECHO_AT);
   }
+  new DataView(out.buffer).setUint16(sizes.upOpusBytes + LENGTH_AT, unit.packet.length);
   return out;
 }
 
 const ZERO_ECHO = '0000000000000000';
 
-export function decodeUplinkUnit(bytes: Uint8Array): UplinkUnit {
-  if (bytes.byteLength !== UPLINK_UNIT_BYTES) throw new StreamProtocolError('an uplink unit is the wrong size');
+export function decodeUplinkUnit(linkClass: LinkClass, bytes: Uint8Array): UplinkUnit {
+  const sizes = CLASS_UNIT_SIZES[linkClass];
+  if (bytes.byteLength !== uplinkUnitBytesOf(linkClass))
+    throw new StreamProtocolError('an uplink unit is the wrong size');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const pcm = new Int16Array(UNIT_SAMPLES);
-  for (let index = 0; index < UNIT_SAMPLES; index += 1) pcm[index] = view.getInt16(index * 2, true);
-  const control = CONTROL_NAMES[bytes[PCM_BYTES] ?? -1];
+  const control = CONTROL_NAMES[bytes[sizes.upOpusBytes] ?? -1];
   if (control === undefined) throw new StreamProtocolError('an uplink control is not one the stream defines');
-  for (let index = PCM_BYTES + 1 + NONCE_BYTES; index < UPLINK_UNIT_BYTES; index += 1)
+  const length = view.getUint16(sizes.upOpusBytes + LENGTH_AT);
+  if (length > sizes.upOpusBytes) throw new StreamProtocolError('an uplink packet is larger than its unit');
+  for (let index = length; index < sizes.upOpusBytes; index += 1)
+    if (bytes[index] !== 0) throw new StreamProtocolError('an uplink packet area is not zero padded');
+  for (let index = sizes.upOpusBytes + SLOT_USED; index < bytes.byteLength; index += 1)
     if (bytes[index] !== 0) throw new StreamProtocolError('an uplink control slot is not zero padded');
-  const echo = hexOf(bytes.subarray(PCM_BYTES + 1, PCM_BYTES + 1 + NONCE_BYTES));
-  return { pcm, control, echo: echo === ZERO_ECHO ? undefined : echo };
+  const echo = hexOf(bytes.subarray(sizes.upOpusBytes + ECHO_AT, sizes.upOpusBytes + ECHO_AT + NONCE_BYTES));
+  return { packet: bytes.slice(0, length), control, echo: echo === ZERO_ECHO ? undefined : echo };
 }
 
 /** What the machine is doing for this stream. */
@@ -265,8 +327,42 @@ export const ReplyAudioSchema = z.strictObject({
 });
 export type ReplyAudio = z.infer<typeof ReplyAudioSchema>;
 
+/** Where the packets of THIS downlink unit's audio are: how many, and each one's length in bytes, so the browser can cut the audio area back into packets. */
+export const DownlinkPacketsSchema = z.strictObject({
+  count: z.number().int().positive().max(DOWNLINK_PACKETS_MAX),
+  lengths: z
+    .array(z.number().int().positive().max(CLASS_UNIT_SIZES.clean.downOpusBytes))
+    .min(1)
+    .max(DOWNLINK_PACKETS_MAX),
+});
+export type DownlinkPackets = z.infer<typeof DownlinkPacketsSchema>;
+
+/** The longest caption fragment one downlink unit carries for a line; a longer line arrives over consecutive units. */
+export const LINE_CAPTION_MAX_CHARS = 256;
+
+/** The line the audio of this unit belongs to, and the next piece of what it says (a caption), so the words show as they are spoken. */
+export const LineCaptionSchema = z.strictObject({
+  id: z.number().int().nonnegative().max(SPEAK_ID_MAX),
+  offset: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  text: z.string().max(LINE_CAPTION_MAX_CHARS),
+});
+export type LineCaption = z.infer<typeof LineCaptionSchema>;
+
+/** Words of a turn the machine could not send because the phone went silent, offered back with Send / Drop (V-5). */
+export const KeptWordsSchema = z.strictObject({
+  turn: z.number().int().nonnegative(),
+  words: z
+    .string()
+    .min(1)
+    .refine(words => utf8Bytes(words) <= KEPT_WORDS_MAX_BYTES, 'kept words are at most 4 KiB of UTF-8'),
+  /** The stream that heard them: Send reuses `<streamId>:<turn>` as its id, so a repeat is one message. */
+  streamId: z.string().min(1).max(64),
+});
+export type KeptWords = z.infer<typeof KeptWordsSchema>;
+
 export const StreamSnapshotSchema = z.strictObject({
-  v: z.literal(1),
+  v: z.literal(2),
   state: StreamStateSchema,
   nonce: z.string().regex(NONCE_PATTERN),
   /** The turn in progress, or the next one to start. */
@@ -276,15 +372,19 @@ export const StreamSnapshotSchema = z.strictObject({
   kept: KeptFragmentSchema.optional(),
   last: TurnOutcomeSchema.optional(),
   /**
-   * How many uplink units (40 ms each, muted zeros included) the machine has received AND looked at while NO turn was open.
+   * How many uplink units (40 ms each, muted silence included) the machine has received AND looked at while NO turn was open.
    * It does not move while a turn is open (that turn's outcome in `last` is the acknowledgment), so a device that is about to
    * leave can tell its last audio has been seen: nothing in flight, none waiting unseen in the machine's buffer.
    */
   scanned: z.number().int().nonnegative().optional(),
   /** Only a stream that asked for the reply voice: where it is. */
   reply: ReplyStateSchema.optional(),
-  /** Only a stream that asked for the reply voice: what this unit's audio slot holds, when it holds any of a line. */
+  /** Only a stream that asked for the reply voice: what this unit's audio area holds, when it holds any of a line. */
   audio: ReplyAudioSchema.optional(),
+  /** The packets of this unit's audio (counted and sized here, in the snapshot slot). Present exactly when the audio area holds any. */
+  packets: DownlinkPacketsSchema.optional(),
+  /** The line this unit's audio belongs to, with the next piece of its caption. */
+  line: LineCaptionSchema.optional(),
   /** A fatal refusal: the stream closes right after this unit. Fixed sentences only; never a transcript. */
   error: z.strictObject({ code: z.string().min(1).max(64), message: z.string().min(1).max(200) }).optional(),
 });
@@ -296,63 +396,83 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 /** The unit's JSON length in bytes, so a fragment can be sized to fit. */
 export const snapshotBytes = (snapshot: StreamSnapshot): number => encoder.encode(JSON.stringify(snapshot)).byteLength;
 
-export function encodeDownlinkUnit(snapshot: StreamSnapshot): Uint8Array {
-  const json = encoder.encode(JSON.stringify(StreamSnapshotSchema.parse(snapshot)));
-  if (json.byteLength > DOWNLINK_JSON_MAX_BYTES)
-    throw new StreamProtocolError('a downlink snapshot does not fit its unit');
-  const out = new Uint8Array(DOWNLINK_UNIT_BYTES);
-  new DataView(out.buffer).setUint16(0, json.byteLength);
-  out.set(json, 2);
-  return out;
-}
+/** How many 40 ms frames `samples` valid samples of a line take (the last one is zero padded). */
+export const framesFor = (samples: number): number => Math.ceil(samples / UNIT_SAMPLES);
 
 /**
- * The unit of a stream that asked for the reply voice: the snapshot slot, then the audio slot. `pcm` is the audio of the
- * line the snapshot's `audio` names (or nothing); the slot is always sent whole, so its content never changes the size.
+ * One downlink unit of a class: the audio area (the packets back to back, zero padded), then the snapshot slot. The snapshot
+ * says where the packets are (`packets`), so the caller gives the audio and this describes it; the audio the snapshot names
+ * (`audio.samples`) must be exactly what those packets hold. A packet that does not fit its area is a protocol error.
  */
-export function encodeReplyDownlinkUnit(snapshot: StreamSnapshot, pcm: Int16Array): Uint8Array {
-  const expected = snapshot.audio?.samples ?? 0;
-  if (pcm.length !== expected || pcm.length > REPLY_AUDIO_SAMPLES)
-    throw new StreamProtocolError('a downlink audio slot holds exactly the samples its snapshot says');
-  const out = new Uint8Array(REPLY_DOWNLINK_UNIT_BYTES);
-  out.set(encodeDownlinkUnit(snapshot), 0);
-  const view = new DataView(out.buffer);
-  for (let index = 0; index < pcm.length; index += 1)
-    view.setInt16(DOWNLINK_UNIT_BYTES + index * 2, pcm[index] ?? 0, true);
+export function encodeDownlinkUnit(
+  linkClass: LinkClass,
+  snapshot: StreamSnapshot,
+  packets: readonly Uint8Array[] = [],
+): Uint8Array {
+  const sizes = CLASS_UNIT_SIZES[linkClass];
+  const total = packets.reduce((sum, packet) => sum + packet.length, 0);
+  if (packets.length > DOWNLINK_PACKETS_MAX || total > sizes.downOpusBytes)
+    throw new StreamProtocolError('a downlink packet does not fit its unit');
+  if (framesFor(snapshot.audio?.samples ?? 0) !== packets.length)
+    throw new StreamProtocolError('a downlink audio area holds exactly the packets its snapshot says');
+  const { packets: _described, ...rest } = snapshot;
+  const described: StreamSnapshot = {
+    ...rest,
+    ...(packets.length === 0
+      ? {}
+      : { packets: { count: packets.length, lengths: packets.map(packet => packet.length) } }),
+  };
+  const json = encoder.encode(JSON.stringify(StreamSnapshotSchema.parse(described)));
+  if (json.byteLength > snapshotJsonMaxOf(linkClass))
+    throw new StreamProtocolError('a downlink snapshot does not fit its unit');
+  const out = new Uint8Array(downlinkUnitBytesOf(linkClass));
+  let at = 0;
+  for (const packet of packets) {
+    out.set(packet, at);
+    at += packet.length;
+  }
+  new DataView(out.buffer).setUint16(sizes.downOpusBytes, json.byteLength);
+  out.set(json, sizes.downOpusBytes + 2);
   return out;
 }
 
-export function decodeReplyDownlinkUnit(bytes: Uint8Array): {
-  readonly snapshot: StreamSnapshot;
-  readonly pcm: Int16Array;
-} {
-  if (bytes.byteLength !== REPLY_DOWNLINK_UNIT_BYTES)
+export function decodeDownlinkUnit(
+  linkClass: LinkClass,
+  bytes: Uint8Array,
+): { readonly snapshot: StreamSnapshot; readonly packets: readonly Uint8Array[] } {
+  const sizes = CLASS_UNIT_SIZES[linkClass];
+  if (bytes.byteLength !== downlinkUnitBytesOf(linkClass))
     throw new StreamProtocolError('a downlink unit is the wrong size');
-  const snapshot = decodeDownlinkUnit(bytes.subarray(0, DOWNLINK_UNIT_BYTES));
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const count = snapshot.audio?.samples ?? 0;
-  const pcm = new Int16Array(count);
-  for (let index = 0; index < count; index += 1) pcm[index] = view.getInt16(DOWNLINK_UNIT_BYTES + index * 2, true);
-  // Everything after the valid samples is zero by contract: anything else is a unit that was not made by this machine.
-  for (let at = DOWNLINK_UNIT_BYTES + count * 2; at < REPLY_DOWNLINK_UNIT_BYTES; at += 1)
-    if (bytes[at] !== 0) throw new StreamProtocolError('a downlink audio slot is not zero padded');
-  return { snapshot, pcm };
-}
-
-export function decodeDownlinkUnit(bytes: Uint8Array): StreamSnapshot {
-  if (bytes.byteLength !== DOWNLINK_UNIT_BYTES) throw new StreamProtocolError('a downlink unit is the wrong size');
-  const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(0);
-  if (length === 0 || length > DOWNLINK_JSON_MAX_BYTES)
+  const length = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(sizes.downOpusBytes);
+  if (length === 0 || length > snapshotJsonMaxOf(linkClass))
     throw new StreamProtocolError('a downlink length is past its unit');
   let parsed: unknown;
   try {
-    parsed = JSON.parse(decoder.decode(bytes.subarray(2, 2 + length)));
+    parsed = JSON.parse(decoder.decode(bytes.subarray(sizes.downOpusBytes + 2, sizes.downOpusBytes + 2 + length)));
   } catch {
     throw new StreamProtocolError('a downlink unit is not valid JSON');
   }
-  const snapshot = StreamSnapshotSchema.safeParse(parsed);
-  if (!snapshot.success) throw new StreamProtocolError('a downlink unit is not a snapshot');
-  return snapshot.data;
+  const result = StreamSnapshotSchema.safeParse(parsed);
+  if (!result.success) throw new StreamProtocolError('a downlink unit is not a snapshot');
+  const snapshot = result.data;
+  for (let index = sizes.downOpusBytes + 2 + length; index < bytes.byteLength; index += 1)
+    if (bytes[index] !== 0) throw new StreamProtocolError('a downlink slot is not zero padded');
+  const lengths = snapshot.packets?.lengths ?? [];
+  if (snapshot.packets !== undefined && snapshot.packets.count !== lengths.length)
+    throw new StreamProtocolError('a downlink packet count does not match its lengths');
+  if (framesFor(snapshot.audio?.samples ?? 0) !== lengths.length)
+    throw new StreamProtocolError('a downlink audio area holds exactly the packets its snapshot says');
+  const packets: Uint8Array[] = [];
+  let at = 0;
+  for (const packetLength of lengths) {
+    if (at + packetLength > sizes.downOpusBytes)
+      throw new StreamProtocolError('a downlink packet is larger than its unit');
+    packets.push(bytes.slice(at, at + packetLength));
+    at += packetLength;
+  }
+  for (let index = at; index < sizes.downOpusBytes; index += 1)
+    if (bytes[index] !== 0) throw new StreamProtocolError('a downlink audio area is not zero padded');
+  return { snapshot, packets };
 }
 
 /**
@@ -589,113 +709,3 @@ export function fitSpeakText(text: string): string[] {
   }
   return pieces.filter(piece => piece.length > 0);
 }
-
-// ─── v2, DECLARED beside v1 (V-0) ─────────────────────────────────────────────────────────────────────────────────
-// Nothing below is read or written by the wire yet: the stream accepts the v1 start only. V-2 flips the stream to these
-// (and deletes v1 and PCM in the same PR); V-4 … V-7 plug into the fields they name. Declaring them first means those PRs
-// never edit this file. Sizes are PLAN §3.3 (class table); the totals are computed, never typed twice.
-
-/** The one audio codec of a v2 stream. */
-export const StreamCodecSchema = z.literal('opus');
-export type StreamCodec = z.infer<typeof StreamCodecSchema>;
-
-/** The link class the phone chose: `clean` (LAN / wifi) or `a` (a slow link, 256 kbps). Class B has no machine stream. */
-export const LinkClassSchema = z.enum(['clean', 'a']);
-export type LinkClass = z.infer<typeof LinkClassSchema>;
-
-/** A v2 unit has one fixed size per class: constant-bitrate Opus packets plus a zero-padded slot for control or snapshot. */
-export interface ClassUnitSizes {
-  /** Uplink, every {@link UNIT_MS}: the Opus packet bytes, then the control slot bytes. */
-  readonly upOpusBytes: number;
-  readonly upSlotBytes: number;
-  /** Downlink, every {@link TICK_MS}: the Opus packets (and their count and lengths, which ride in the slot), then the snapshot slot. */
-  readonly downOpusBytes: number;
-  readonly downSlotBytes: number;
-}
-
-export const CLASS_UNIT_SIZES: Readonly<Record<LinkClass, ClassUnitSizes>> = {
-  clean: { upOpusBytes: 160, upSlotBytes: 64, downOpusBytes: 800, downSlotBytes: 1_024 },
-  a: { upOpusBytes: 80, upSlotBytes: 32, downOpusBytes: 400, downSlotBytes: 512 },
-};
-
-/** The whole uplink unit of a class: its Opus bytes then its control slot. */
-export const uplinkUnitBytesOf = (linkClass: LinkClass): number =>
-  CLASS_UNIT_SIZES[linkClass].upOpusBytes + CLASS_UNIT_SIZES[linkClass].upSlotBytes;
-
-/** The whole downlink unit of a class: its Opus bytes then its snapshot slot. */
-export const downlinkUnitBytesOf = (linkClass: LinkClass): number =>
-  CLASS_UNIT_SIZES[linkClass].downOpusBytes + CLASS_UNIT_SIZES[linkClass].downSlotBytes;
-
-/** An Opus frame is at most 120 ms, so one 200 ms downlink unit holds several packets. */
-export const DOWNLINK_PACKETS_MAX = 8;
-
-/**
- * Where the packets of THIS downlink unit's audio are: how many, and each one's length in bytes, so the browser can cut the
- * unit's audio area back into Opus packets. A packet larger than its class's audio area is a protocol error, never a bigger unit.
- */
-export const DownlinkPacketsSchema = z.strictObject({
-  count: z.number().int().nonnegative().max(DOWNLINK_PACKETS_MAX),
-  lengths: z.array(z.number().int().positive().max(CLASS_UNIT_SIZES.clean.downOpusBytes)).max(DOWNLINK_PACKETS_MAX),
-});
-export type DownlinkPackets = z.infer<typeof DownlinkPacketsSchema>;
-
-/** The longest caption fragment one downlink unit carries for a line; a longer line arrives over consecutive units. */
-export const LINE_CAPTION_MAX_CHARS = 256;
-
-/** The line the audio of this unit belongs to, and the next piece of what it says (a caption), so the words show as they are spoken. */
-export const LineCaptionSchema = z.strictObject({
-  id: z.number().int().nonnegative().max(SPEAK_ID_MAX),
-  offset: z.number().int().nonnegative(),
-  total: z.number().int().nonnegative(),
-  text: z.string().max(LINE_CAPTION_MAX_CHARS),
-});
-export type LineCaption = z.infer<typeof LineCaptionSchema>;
-
-/** Words of a turn the machine could not send because the phone went silent, offered back with Send / Drop (V-5). */
-export const KeptWordsSchema = z.strictObject({
-  turn: z.number().int().nonnegative(),
-  words: z
-    .string()
-    .min(1)
-    .refine(words => utf8Bytes(words) <= KEPT_WORDS_MAX_BYTES, 'kept words are at most 4 KiB of UTF-8'),
-  /** The stream that heard them: Send reuses `<streamId>:<turn>` as its id, so a repeat is one message. */
-  streamId: z.string().min(1).max(64),
-});
-export type KeptWords = z.infer<typeof KeptWordsSchema>;
-
-const StartV2Base = {
-  t: z.literal('start'),
-  v: z.literal(2),
-  codec: StreamCodecSchema,
-  class: LinkClassSchema,
-} as const;
-
-/** The first record of a v2 stream. `dictate` is new: the machine's transcriber for a device with no engine that fits (V-6a). */
-export const StreamStartV2Schema = z.discriminatedUnion('purpose', [
-  z.strictObject({
-    ...StartV2Base,
-    purpose: z.literal('test'),
-    style: PauseStyleSchema.optional(),
-    reply: ReplyRequestSchema.optional(),
-  }),
-  z.strictObject({
-    ...StartV2Base,
-    purpose: z.literal('chat'),
-    ferretId: z.string().min(1).max(128),
-    session: VoiceSessionSchema.optional(),
-    style: PauseStyleSchema.optional(),
-    reply: ReplyRequestSchema.optional(),
-  }),
-  z.strictObject({ ...StartV2Base, purpose: z.literal('dictate') }),
-]);
-export type StreamStartV2 = z.infer<typeof StreamStartV2Schema>;
-
-/** The v2 snapshot: the v1 fields, then what the Opus unit and the new features need. */
-export const StreamSnapshotV2Schema = StreamSnapshotSchema.extend({
-  v: z.literal(2),
-  /** The packets of this unit's audio (counted and sized here, in the snapshot slot). */
-  packets: DownlinkPacketsSchema.optional(),
-  /** The line this unit's audio belongs to, with the next piece of its caption. */
-  line: LineCaptionSchema.optional(),
-});
-export type StreamSnapshotV2 = z.infer<typeof StreamSnapshotV2Schema>;

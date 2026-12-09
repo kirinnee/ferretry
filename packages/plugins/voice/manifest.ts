@@ -45,7 +45,7 @@ export default definePlugin({
   // The voice host (`voice-host`, the one child process that holds every engine) and the programs it runs on its threads (the
   // speech, reply and google engines, and the bulk lane that hashes and writes model files): `fyd --check` starts each, so a
   // binary without one is seen at once.
-  workers: ['speech', 'reply', 'google', 'bulk', 'voice-host'],
+  workers: ['speech', 'reply', 'google', 'opus', 'bulk', 'voice-host'],
   // `fyd --check` loads the native speech engine (once Install has fetched it) from this binary: the `voice` line.
   selftest: ['voice'],
 

@@ -2,10 +2,11 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
-import { type StreamSnapshot, UNIT_SAMPLES, decodeUplinkUnit, encodeDownlinkUnit } from '../../../contract/index.ts';
+import type { StreamSnapshot } from '../../../contract/index.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
-import { type MicSource, VOICE_STREAM_ROUTE } from '../../../app/lib/stream/voice-stream.ts';
+import { type MicSource, type MicUnit, VOICE_STREAM_ROUTE } from '../../../app/lib/stream/voice-stream.ts';
+import { COLD_LINK_CLASS, downUnit, micUnit, sentUnit, unitValue } from '../../support/app/stream-wire.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { IDLE, type ReadAloudController, type ReadAloudState } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
@@ -24,13 +25,14 @@ afterEach(async () => {
 
 const NONCE = 'aaaaaaaaaaaaaaaa';
 const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
-  encodeDownlinkUnit({ v: 1, state: 'listening', nonce: NONCE, turn: 0, ...patch });
+  downUnit({ nonce: NONCE, ...patch }, [], COLD_LINK_CLASS);
 
 const rig = () => {
   const sent: (string | Uint8Array)[] = [];
   const closes: (number | undefined)[] = [];
   let listeners!: PluginSocketListeners;
-  let onUnit: ((pcm: Int16Array) => void) | undefined;
+  let onUnit: ((unit: MicUnit) => void) | undefined;
+  let micMuted = false;
   let micStops = 0;
   let opened = 0;
   const socket: PluginSocket = {
@@ -48,6 +50,10 @@ const rig = () => {
   const mic: MicSource = {
     start: async next => {
       onUnit = next;
+    },
+    // The real microphone makes the silence of a mute itself: so does this one.
+    setMuted: muted => {
+      micMuted = muted;
     },
     stop: () => {
       micStops += 1;
@@ -75,14 +81,17 @@ const rig = () => {
     listeners: () => listeners,
     opened: () => opened,
     micStops: () => micStops,
-    pcm: (value: number) => onUnit?.(new Int16Array(UNIT_SAMPLES).fill(value)),
+    pcm: (value: number) => onUnit?.(micUnit(micMuted ? 0 : value)),
     setReading: async (on: boolean) => {
       reading = on ? { ...IDLE, status: 'reading', key: 'k' } : IDLE;
       await interact(() => {
         for (const listener of [...heard]) listener();
       });
     },
-    uplinks: () => sent.filter((frame): frame is Uint8Array => typeof frame !== 'string').map(decodeUplinkUnit),
+    uplinks: () =>
+      sent
+        .filter((frame): frame is Uint8Array => typeof frame !== 'string')
+        .map(frame => sentUnit(frame, COLD_LINK_CLASS)),
   };
 };
 
@@ -133,7 +142,9 @@ describe('voice mode in front of the composer', () => {
     expect(r.opened()).toBe(1);
     expect(JSON.parse(r.sent[0] as string)).toEqual({
       t: 'start',
-      v: 1,
+      v: 2,
+      codec: 'opus',
+      class: 'a',
       purpose: 'chat',
       ferretId: 'ferret-1',
       session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),
@@ -198,14 +209,14 @@ describe('voice mode in front of the composer', () => {
     r.pcm(900);
     const muted = r.uplinks().slice(-2);
     expect(muted[0]?.control).toBe('muted');
-    expect([...(muted[1]?.pcm ?? [1])].every(sample => sample === 0)).toBe(true);
+    expect(unitValue(muted[1]?.packet ?? micUnit(1).packet)).toBe(0);
     expect(text('[data-voice-mode-status]')).toContain('Muted');
     await interact(() => (q('[data-voice-mode-mute]') as HTMLButtonElement).click());
     r.pcm(900);
     r.pcm(900);
     const back = r.uplinks().slice(-2);
     expect(back[0]?.control).toBe('unmuted');
-    expect(back[1]?.pcm[0]).toBe(900);
+    expect(unitValue(back[1]?.packet ?? new Uint8Array(2))).toBe(900);
   });
 
   test('while a reply is read aloud the microphone is muted (zero samples), and it returns when the reading ends', async () => {
@@ -216,12 +227,12 @@ describe('voice mode in front of the composer', () => {
     r.pcm(700);
     r.pcm(700);
     expect(r.uplinks().slice(-2)[0]?.control).toBe('muted');
-    expect([...(r.uplinks().at(-1)?.pcm ?? [1])].every(sample => sample === 0)).toBe(true);
+    expect(unitValue(r.uplinks().at(-1)?.packet ?? micUnit(1).packet)).toBe(0);
     expect(text('[data-voice-mode-status]')).toContain('Reading the reply');
     await r.setReading(false);
     r.pcm(700);
     expect(r.uplinks().at(-1)?.control).toBe('unmuted');
-    expect(r.uplinks().at(-1)?.pcm[0]).toBe(700);
+    expect(unitValue(r.uplinks().at(-1)?.packet ?? new Uint8Array(2))).toBe(700);
   });
 
   test("a refusal in the machine's own sentence ends voice mode, gives the composer back and leaves the sentence", async () => {
@@ -270,6 +281,7 @@ describe('voice mode in front of the composer', () => {
       start: async () => {
         throw new Error('denied');
       },
+      setMuted: () => undefined,
       stop: () => undefined,
     };
     const trial = { ...r, createMic: () => refused };

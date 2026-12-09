@@ -13,12 +13,9 @@
  */
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
-import {
-  decodeLineFrame,
-  encodeDownlinkUnit,
-  encodeReplyDownlinkUnit,
-  type StreamSnapshot,
-} from '../../../../contract/index.ts';
+import { decodeLineFrame, type StreamSnapshot } from '../../../../contract/index.ts';
+import { createPacketEncoder } from '../../../../app/lib/stream/opus-encoder.ts';
+import { COLD_LINK_CLASS, downUnit, unitOf } from '../../../support/app/stream-wire.ts';
 import { ReadAloudProvider } from '../../../../app/hooks/use-read-aloud.ts';
 import { createReadAloud } from '../../../../app/lib/voice-chat/read-aloud.ts';
 import { publishLinkMode } from '@ferretry/plugin-connections/contract';
@@ -55,12 +52,24 @@ const fake = {
 (window as unknown as { __fake: typeof fake }).__fake = fake;
 const flags = window as unknown as { __loud?: boolean; __read?: () => void; __reading?: () => string };
 
-/** Whether the stream asked for the reply voice: its units are then the larger size. */
+/** Whether the stream asked for the reply voice: its snapshots then say it is ready. */
 let replying = false;
-const snapshot = (patch: Partial<StreamSnapshot>, pcm = new Int16Array(0)): Uint8Array => {
-  const full: StreamSnapshot = { v: 1, state: 'listening', nonce: '0123456789abcdef', turn: 0, ...patch };
-  return replying ? encodeReplyDownlinkUnit({ ...full, reply: 'ready' }, pcm) : encodeDownlinkUnit(full);
-};
+const snapshot = (patch: Partial<StreamSnapshot>, packets: readonly Uint8Array[] = []): Uint8Array =>
+  downUnit(replying ? { ...patch, reply: 'ready' } : patch, packets, COLD_LINK_CLASS);
+
+/**
+ * A quiet tone as the machine would send it: 3,200 samples (200 ms), made into REAL Opus packets by the page's own encoder, so the
+ * page's real player decodes what the machine "says". Made once, on first use.
+ */
+const tonePackets = (async (): Promise<Uint8Array[]> => {
+  const encoder = await createPacketEncoder('a');
+  const pcm = Int16Array.from({ length: 3_200 }, (_, index) => Math.round(Math.sin(index / 9) * 1_500));
+  const packets: Uint8Array[] = [];
+  for (let frame = 0; frame < 5; frame += 1)
+    packets.push(await encoder.encode(pcm.slice(frame * 640, (frame + 1) * 640)));
+  encoder.close();
+  return packets;
+})();
 const words = (text: string, final: boolean) => ({
   turn: 1,
   rev: final ? 2 : 1,
@@ -74,13 +83,14 @@ const mic: MicSource = {
   start: async onUnit => {
     const timer = setInterval(() => {
       fake.units += 1;
-      onUnit(new Int16Array(640).fill(flags.__loud === true ? 7_000 : 0));
+      onUnit(unitOf(new Int16Array(640).fill(flags.__loud === true ? 7_000 : 0), flags.__loud !== true));
     }, 40);
     mic.stop = () => {
       fake.micStopped += 1;
       clearInterval(timer);
     };
   },
+  setMuted: () => undefined,
   stop: () => undefined,
 };
 
@@ -169,8 +179,10 @@ const client = {
           let sent = 0;
           tone = setInterval(() => {
             sent += 1;
-            const pcm = Int16Array.from({ length: 3_200 }, (_, index) => Math.round(Math.sin(index / 9) * 1_500));
-            listeners.onFrame(snapshot({ audio: { id: line.id, samples: pcm.length, last: sent >= 40 } }, pcm));
+            const last = sent >= 40;
+            void tonePackets.then(packets =>
+              listeners.onFrame(snapshot({ audio: { id: line.id, samples: 3_200, last } }, packets)),
+            );
             if (sent >= 40 && tone !== undefined) clearInterval(tone);
           }, 200);
           return;

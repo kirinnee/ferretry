@@ -34,8 +34,13 @@ export function pathOf(file: Pick<BulkFile, 'dir' | 'name'>): string {
   return join(file.dir, file.name);
 }
 
-/** Opens a file for reading WITHOUT following a link: a symbolic link at the name is refused (ELOOP), never read through. */
-export const NO_FOLLOW_READ = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+/**
+ * Opens a file for reading WITHOUT following a link: a symbolic link at the name is refused (ELOOP), never read through. And
+ * WITHOUT BLOCKING: a read-only open of a FIFO waits for a writer that may never come, which would hang the lane on a name a
+ * program of this user put there; with `O_NONBLOCK` it returns at once, the handle is not a regular file, and it is refused. A
+ * regular file ignores the flag.
+ */
+export const NO_FOLLOW_READ = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | constants.O_NONBLOCK;
 
 /**
  * Which file a handle IS: its device and inode, spelled exactly as the state port spells them in its etag (the inode through
