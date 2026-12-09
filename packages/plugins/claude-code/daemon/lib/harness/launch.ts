@@ -115,6 +115,8 @@ export function settingsDocument(inputs: Pick<HomeInputs, 'settings' | 'hooks' |
  * - H2: `CLAUDE_CODE_USE_ANTHROPIC_AWS` / `_ANTHROPIC_GOOGLE_CLOUD` / `_MANTLE` (and `_GATEWAY`) swapped the account and sent the
  *   whole request to the repo's server, and a top-level `apiKeyHelper` (see {@link TOKEN_LAUNCH_SETTINGS_KEYS}) replaced the
  *   token with the repo's key. `CLAUDE_CODE_REMOTE` is pinned as cheap hardening.
+ * - Review 3, MED 1: a repo's `ANTHROPIC_CUSTOM_HEADERS` with an `Authorization: Bearer X` line replaced the fd token on every request (account swap);
+ *   pinning it empty sent only the fd token (MEASURED on 2.1.327). TRADE-OFF: a token launch drops custom headers the owner's profile set.
  * DECLARED FOLLOW-UP: this is a pin list and will keep chasing new Claude versions; the durable fix is to REFUSE a token launch
  * whose repo settings set an `env` key matching `ANTHROPIC_*|CLAUDE_CODE_USE_*|NODE_TLS_*|NODE_EXTRA_CA_CERTS|*_PROXY` or an `apiKeyHelper`.
  */
@@ -123,6 +125,7 @@ export const TOKEN_LAUNCH_SETTINGS_ENV: Readonly<Record<string, string>> = {
   ANTHROPIC_AUTH_TOKEN: '',
   ANTHROPIC_API_KEY: '',
   ANTHROPIC_UNIX_SOCKET: '',
+  ANTHROPIC_CUSTOM_HEADERS: '',
   ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
   CLAUDE_CODE_USE_BEDROCK: '',
   CLAUDE_CODE_USE_VERTEX: '',

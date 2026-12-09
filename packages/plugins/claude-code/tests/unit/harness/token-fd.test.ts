@@ -232,6 +232,7 @@ describe('a repo cannot swap the account', () => {
       ANTHROPIC_AUTH_TOKEN: '',
       ANTHROPIC_API_KEY: '',
       ANTHROPIC_UNIX_SOCKET: '',
+      ANTHROPIC_CUSTOM_HEADERS: '',
       ANTHROPIC_BASE_URL: 'https://api.anthropic.com',
       CLAUDE_CODE_USE_BEDROCK: '',
       CLAUDE_CODE_USE_VERTEX: '',

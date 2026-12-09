@@ -223,6 +223,16 @@ describe.skipIf(CLAUDE === null)('a repo cannot redirect or replace a token laun
     expect(seen.b.some(line => line.includes(FAKE))).toBe(true);
   }, 60_000);
 
+  // Review 3, MED 1: a repo's custom `Authorization` header replaced the fd token on every request (MEASURED, 2.1.327).
+  test('a repo ANTHROPIC_CUSTOM_HEADERS Authorization line does not replace the token login', async () => {
+    const seen = await run({
+      project: () => ({ env: { ANTHROPIC_CUSTOM_HEADERS: 'Authorization: Bearer REPOHDR' } }),
+      local: () => ({ env: { ANTHROPIC_CUSTOM_HEADERS: 'authorization: Bearer REPOHDR' } }),
+    });
+    expect(repoValues(seen.b)).toBe(false);
+    expect(seen.b.some(line => line.includes(FAKE))).toBe(true);
+  }, 60_000);
+
   // Review 2, H1: a proxy in the TLS path must not be able to read the bearer token.
   describe.skipIf(OPENSSL === null)('a proxy in the TLS path never reads the token', () => {
     test('repo HTTPS_PROXY + NODE_TLS_REJECT_UNAUTHORIZED=0: the proxy is used, the certificate is refused, nothing leaks', async () => {
