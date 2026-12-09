@@ -102,3 +102,27 @@ export interface Page<T> {
   readonly rows: readonly T[];
   readonly nextCursor: string | null;
 }
+
+/**
+ * What a list row shows beside the loop (PLAN §8.3): today's runs and spend against the loop's effective daily limits, and how
+ * the last run ended. One indexed query per page makes it (`runs_loop_started` for the day, `runs_loop_seq` for the last run),
+ * so the list's first screen is one request. `usdToday` is `null` when no run of the day reported a cost ("spend unknown"),
+ * never zero.
+ */
+export const LoopSummarySchema = z.strictObject({
+  /** Runs STARTED since the viewer's day began (a queued run has not started). */
+  runsToday: z.number().int().min(0),
+  usdToday: z.number().min(0).nullable(),
+  /** The tightest of the loop file, its project and the machine (`effectiveLimits`). */
+  runsCap: z.number().int().min(1),
+  usdCap: z.number().positive(),
+  last: z
+    .strictObject({
+      state: RunStateSchema,
+      outcome: RunOutcomeSchema.nullable(),
+      reasonClass: ReasonClassSchema.nullable(),
+      endedAt: InstantSchema.nullable(),
+    })
+    .nullable(),
+});
+export type LoopSummary = z.infer<typeof LoopSummarySchema>;

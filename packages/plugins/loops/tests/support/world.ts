@@ -45,8 +45,11 @@ export async function world(config: Record<string, unknown> = { loops: { rounds:
   const as = (standing: typeof who) => {
     who = standing;
   };
-  const call = async <T>(method: string, path: string, body?: unknown) => {
-    const response = await host.request(method, path, body === undefined ? {} : { body });
+  const call = async <T>(method: string, path: string, body?: unknown, query?: Record<string, string>) => {
+    const response = await host.request(method, path, {
+      ...(body === undefined ? {} : { body }),
+      ...(query === undefined ? {} : { query }),
+    });
     return { status: response.status, json: response.json<T>() };
   };
   const show = async (id = 'L1') => (await call<LoopRow>('GET', `/v1/loops/${id}`)).json;

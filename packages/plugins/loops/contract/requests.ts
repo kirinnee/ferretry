@@ -4,10 +4,12 @@
  * able to say "waits for the owner".
  */
 import { BoardProjectIdSchema } from '@ferretry/plugin-board/contract';
+import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { LoopIdSchema } from './ids.ts';
+import { LoopIdSchema, RunIdSchema } from './ids.ts';
 import { LoopBudgetSchema, LoopFileSchema, LoopReportSchema, LoopStopSchema, LoopTriggerSchema } from './loop-file.ts';
 import { LoopTemplateIdSchema } from './templates.ts';
+import { LoopRowSchema, LoopSummarySchema } from './wire.ts';
 
 const MAX_LIST = 100;
 
@@ -71,6 +73,8 @@ export type LoopSettingsPatch = z.infer<typeof LoopSettingsPatchSchema>;
 
 export const LoopListQuerySchema = z.strictObject({
   project: BoardProjectIdSchema.optional(),
+  /** When the viewer's day began (their zone, not the daemon's); absent reads as the last 24 hours. Not a delta cursor. */
+  dayStart: InstantSchema.optional(),
   cursor: z.string().min(1).max(256).optional(),
   limit: z.number().int().min(1).max(MAX_LIST).default(25),
 });
@@ -105,3 +109,16 @@ export const LoopHaltAnswerSchema = z.strictObject({
   halted: z.strictObject({ at: z.number().int(), by: z.string() }).nullable(),
 });
 export type LoopHaltAnswer = z.infer<typeof LoopHaltAnswerSchema>;
+
+/** The list's answer: a page of loops, each one's summary (keyed by loop id), and whether the brake is pulled. */
+export const LoopListAnswerSchema = z.strictObject({
+  rows: z.array(LoopRowSchema),
+  nextCursor: z.string().nullable(),
+  summaries: z.record(LoopIdSchema, LoopSummarySchema),
+  halted: LoopHaltAnswerSchema.shape.halted,
+});
+export type LoopListAnswer = z.infer<typeof LoopListAnswerSchema>;
+
+/** What "Run now" answers once the runner (L2) accepts it: the run it queued. Until then the route answers 501. */
+export const LoopRunNowAnswerSchema = z.strictObject({ id: LoopIdSchema, runId: RunIdSchema });
+export type LoopRunNowAnswer = z.infer<typeof LoopRunNowAnswerSchema>;

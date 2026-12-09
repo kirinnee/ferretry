@@ -17,7 +17,16 @@
     "@ferretry/kernel": "workspace:*",
     "@ferretry/plugin-board": "workspace:*",
     "@ferretry/std": "workspace:*",
-    "zod": "4.4.3"
+    "zod": "4.4.3",
+    "react": "^19.0.0",
+    "@ferretry/app": "workspace:*"
+  },
+  "devDependencies": {
+    "react-dom": "^19.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "react-test-renderer": "^19.0.0",
+    "@types/react-test-renderer": "^19.0.0"
   },
   "sideEffects": false,
   "ferretry": {

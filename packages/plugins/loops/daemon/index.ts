@@ -1,8 +1,8 @@
-import { type FerretId } from '@ferretry/core-ferrets/contract';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { openWorkerDb, type WorkerDb } from '@ferretry/kernel/worker-db';
-import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, LOOPS_CONFIG, LOOPS_STORE } from '../contract/index.ts';
+import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, LOOPS_CONFIG, LOOPS_STORE, type RunId } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { createLoopsApi } from './lib/api.ts';
 import { Authority } from './lib/authority.ts';
@@ -75,6 +75,8 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           settings,
           brake,
           runs: async (id, cursor, limit) => await api.runs(id, { cursor, limit }),
+          run: async (id, runId) => await api.run(id, runId as RunId),
+          nowMs,
         }),
         provides: { loops: api },
         beforeListen: async () => {

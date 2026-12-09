@@ -61,6 +61,18 @@ export interface StoredRun {
   readonly report: string | null;
 }
 
+/** One loop's numbers for the list (`LoopsStore.summaries`): the day's runs and spend, and how the last run ended. */
+export interface StoredSummary {
+  readonly runsToday: number;
+  readonly usdToday: number | null;
+  readonly last: {
+    readonly state: string;
+    readonly outcome: string | null;
+    readonly reasonClass: string | null;
+    readonly endedAt: number | null;
+  } | null;
+}
+
 /** Why a guarded write did not change what it was told to: the row is gone or is not in the state the verb needs. */
 export type WriteRefusal = 'stale' | 'exists';
 
@@ -162,6 +174,49 @@ export class LoopsStore {
              FROM runs WHERE loop_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?`,
         [id, beforeSeq, limit],
       ),
+    );
+  }
+
+  /**
+   * What a page of the list shows beside each loop, in ONE statement: today's runs and spend since `dayStartMs`, and the last run.
+   * Indexed: the day is a range of `runs_loop_started (loop_id, started_at)`, the last run is one probe of `runs_loop_seq (loop_id, seq)`,
+   * per loop of the page (at most `MAX_LIST`), so the cost is the page's, never the table's. `usdToday` is `null` when no run of
+   * the day reported a cost.
+   */
+  async summaries(ids: readonly LoopId[], dayStartMs: number): Promise<ReadonlyMap<string, StoredSummary>> {
+    if (ids.length === 0) return new Map();
+    const rows = unwrap(
+      await this.db.page<{
+        readonly loopId: string;
+        readonly runsToday: number;
+        readonly usdToday: number | null;
+        readonly last: string | null;
+      }>(
+        `WITH ids(id) AS (VALUES ${ids.map(() => '(?)').join(',')})
+         SELECT ids.id AS loopId,
+           (SELECT COUNT(*) FROM runs r WHERE r.loop_id = ids.id AND r.started_at >= ?) AS runsToday,
+           (SELECT SUM(r.usd) FROM runs r WHERE r.loop_id = ids.id AND r.started_at >= ?) AS usdToday,
+           (SELECT json_array(r.state, r.outcome, r.reason_class, r.ended_at) FROM runs r
+              WHERE r.loop_id = ids.id ORDER BY r.seq DESC LIMIT 1) AS last
+         FROM ids LIMIT ?`,
+        [...ids, dayStartMs, dayStartMs, ids.length],
+      ),
+    );
+    return new Map(
+      rows.map(row => {
+        const last =
+          row.last === null
+            ? null
+            : (JSON.parse(row.last) as readonly [string, string | null, string | null, number | null]);
+        return [
+          row.loopId,
+          {
+            runsToday: row.runsToday,
+            usdToday: row.usdToday,
+            last: last === null ? null : { state: last[0], outcome: last[1], reasonClass: last[2], endedAt: last[3] },
+          },
+        ] as const;
+      }),
     );
   }
 

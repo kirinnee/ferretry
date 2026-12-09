@@ -17,6 +17,8 @@ export interface LoopsRefusal {
 export interface LoopsApi {
   list(options: { readonly cursor?: string; readonly limit?: number }): Promise<Page<LoopRow>>;
   show(id: LoopId): Promise<LoopRow | undefined>;
+  /** One run, report included (a list leaves reports out); `undefined` when the run does not exist or is not this loop's. */
+  run(id: LoopId, runId: RunId): Promise<RunRow | undefined>;
   runs(id: LoopId, options: { readonly cursor?: string; readonly limit?: number }): Promise<Page<RunRow>>;
   /**
    * The run's own ferret (`by`, as the board's port names its caller), while the run is `running`, says how it went: once, bound

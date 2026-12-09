@@ -1,6 +1,6 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
-import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, LOOPS_CONFIG, LOOPS_STORE, LoopsPort } from './contract/index.ts';
 
 const use = cap('fleet', 'use');
@@ -17,7 +17,7 @@ const PATCH = 'the same change twice leaves the same file';
 /**
  * Loops (PLAN §5): repeating work toward one outcome. L1 is the definition side — the loop files, a project's settings and the
  * machine ceiling (all config, default-deny loosening), the `loops.sqlite` rows, and the `fy loop` verbs, which are the ONLY
- * door an agent has to a loop. There is no runner here (L2) and no screen (L4).
+ * door an agent has to a loop. L4 adds the screens (the list, a loop, its runs, new, edit, the limits) and the reads they need. There is no runner here (L2): "Run now" answers 501 until it lands.
  */
 export default definePlugin({
   id: 'loops',
@@ -32,11 +32,15 @@ export default definePlugin({
 
   actions: {
     routes: [
+      // AT-REST REASON FOR `keep: true` on the three reads below (the loops list, one loop, a project's limits; the app paints them
+      // from this device at once and the etag keeps them honest): what is served is authored loop files (title, goal, trigger, brief,
+      // budget) and numbers, bounded by the list page (25 rows), never a run report, a pane or a vault text. A run's reports are not
+      // held (`…/runs` stays `noStore`).
       route('GET /v1/loops', {
         minimum: 'operator',
         caller: 'any',
         capability: use,
-        noStore: true,
+        keep: true,
         audit: READ,
         guard: TEXT,
       }),
@@ -44,7 +48,7 @@ export default definePlugin({
         minimum: 'operator',
         caller: 'any',
         capability: use,
-        noStore: true,
+        keep: true,
         audit: READ,
         guard: TEXT,
       }),
@@ -56,11 +60,19 @@ export default definePlugin({
         audit: READ,
         guard: TEXT,
       }),
-      route('GET /v1/loop-settings/:scope', {
+      route('GET /v1/loops/:loopId/runs/:runId', {
         minimum: 'operator',
         caller: 'any',
         capability: use,
         noStore: true,
+        audit: READ,
+        guard: TEXT,
+      }),
+      route('GET /v1/loop-settings/:scope', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        keep: true,
         audit: READ,
         guard: TEXT,
       }),
@@ -108,6 +120,16 @@ export default definePlugin({
         audit: configured,
         guard: TEXT,
         naturallyIdempotent: STORED,
+      }),
+      // The runner (L2) fills this in; until then it answers 501 and changes nothing, so a retry is harmless.
+      route('POST /v1/loops/:loopId/run', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: configure,
+        noStore: true,
+        audit: configured,
+        guard: TEXT,
+        naturallyIdempotent: 'until the runner exists it changes nothing; L2 stamps the start with the request id',
       }),
       // The owner's alone: a ferret never resumes a loop, writes the limits that bind every loop of a project, or pulls the brake.
       route('POST /v1/loops/:loopId/resume', {
@@ -238,6 +260,19 @@ export default definePlugin({
         ],
       }),
     ],
+  },
+
+  ui: {
+    screens: [
+      screen('loops', { path: 'loops', nav: { label: 'Loops', icon: 'activity', order: 36 } }),
+      screen('loop', { path: 'loop/:id' }),
+      screen('loop-runs', { path: 'loop-runs/:id' }),
+      screen('loop-new', { path: 'loop-new' }),
+      screen('loop-edit', { path: 'loop-edit/:id' }),
+      // project › Loops › Settings: the limits every loop of one project runs under (PLAN §14b)
+      screen('loop-settings', { path: 'loop-settings/:project' }),
+    ],
+    settings: [settingsTab('loops', { icon: 'gauge', group: 'advanced', label: 'Loops', order: 73 })],
   },
 
   data: {

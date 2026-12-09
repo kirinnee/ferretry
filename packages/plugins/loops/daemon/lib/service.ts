@@ -8,8 +8,13 @@
  * reboot agrees.
  */
 import { ApiError, type ConfigPort } from '@ferretry/kernel/contract';
-import { isIsoInstant } from '@ferretry/std';
+import { instantFromEpochMs, isIsoInstant } from '@ferretry/std';
 import {
+  DEFAULT_MACHINE_LOOP_CEILING,
+  DEFAULT_PROJECT_LOOP_SETTINGS,
+  effectiveLimits,
+  LOOP_CEILING_CONFIG,
+  LOOP_PROJECTS_CONFIG,
   type LoopEditRequest,
   type LoopFile,
   LoopFileSchema,
@@ -17,6 +22,8 @@ import {
   type LoopListQuery,
   type LoopNewRequest,
   type LoopRow,
+  type LoopSummary,
+  LoopSummarySchema,
   type LoopTightenRequest,
   type LoopWriteAnswer,
   loopTemplate,
@@ -29,7 +36,7 @@ import type { Reconciler } from './reconcile.ts';
 import { answerOf, loopRow } from './rows.ts';
 import type { LoopRecord, LoopsStore } from './store.ts';
 
-type Writes = Pick<ConfigPort, 'collection' | 'etag' | 'fileState' | 'write'>;
+type Writes = Pick<ConfigPort, 'collection' | 'etag' | 'file' | 'fileState' | 'write'>;
 
 export interface ServiceDeps {
   readonly store: LoopsStore;
@@ -106,11 +113,55 @@ export class LoopsService {
     return { rows, nextCursor: records.length < query.limit || last === undefined ? null : String(last.seq) };
   }
 
+  /**
+   * The list the app draws: a page of loops, each one's summary (today's runs and spend against its effective daily limits, and how its
+   * last run ended) from ONE statement (`LoopsStore.summaries`), and no other read. `dayStartMs` is the VIEWER's midnight; absent, the
+   * last 24 hours, so a caller that names no zone is never given the daemon's.
+   */
+  async listWithSummaries(
+    query: Pick<LoopListQuery, 'project' | 'limit' | 'dayStart'> & { readonly cursor?: string | undefined },
+    nowMs: number,
+  ): Promise<{ readonly page: Page<LoopRow>; readonly summaries: Record<string, LoopSummary> }> {
+    const page = await this.list(query);
+    const dayStartMs = query.dayStart === undefined ? nowMs - 24 * 3_600_000 : Date.parse(query.dayStart);
+    const stored = await this.deps.store.summaries(
+      page.rows.map(row => row.id),
+      dayStartMs,
+    );
+    const machine = this.deps.config.file(LOOP_CEILING_CONFIG) ?? DEFAULT_MACHINE_LOOP_CEILING;
+    const summaries: Record<string, LoopSummary> = {};
+    for (const row of page.rows) {
+      const found = stored.get(row.id);
+      const project =
+        this.deps.config.collection(LOOP_PROJECTS_CONFIG).get(row.project) ?? DEFAULT_PROJECT_LOOP_SETTINGS;
+      const limits = effectiveLimits(row.definition, project, machine);
+      summaries[row.id] = LoopSummarySchema.parse({
+        runsToday: found?.runsToday ?? 0,
+        usdToday: found?.usdToday ?? null,
+        runsCap: limits.loopRunsPerDay.value,
+        usdCap: limits.loopUsdPerDay.value,
+        last:
+          found === undefined || found.last === null
+            ? null
+            : { ...found.last, endedAt: found.last.endedAt === null ? null : instantFromEpochMs(found.last.endedAt) },
+      });
+    }
+    return { page, summaries };
+  }
+
   async show(id: string): Promise<LoopRow | undefined> {
     const parsed = LoopIdSchema.safeParse(id.startsWith('~') ? id.slice(1) : id);
     const record = parsed.success ? await this.deps.store.byId(parsed.data) : undefined;
     const definition = record === undefined ? undefined : this.definitionOf(record.slug);
     return record === undefined || definition === undefined ? undefined : loopRow(record, definition);
+  }
+
+  /**
+   * "Run now": the loop must exist; the runner that would start the run is L2's, so until it lands this says so and changes nothing.
+   */
+  async runNow(id: string): Promise<never> {
+    await this.record(id);
+    throw new ApiError(501, 'the runner is not built yet', 'not-built');
   }
 
   // ── who may ─────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -671,12 +671,21 @@
       "name": "@ferretry/plugin-loops",
       "version": "5.0.0",
       "dependencies": {
+        "@ferretry/app": "workspace:*",
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-board": "workspace:*",
         "@ferretry/std": "workspace:*",
+        "react": "^19.0.0",
         "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "@types/react-test-renderer": "^19.0.0",
+        "react-dom": "^19.0.0",
+        "react-test-renderer": "^19.0.0",
       },
     },
     "packages/plugins/mcp": {

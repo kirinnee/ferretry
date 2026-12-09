@@ -34,6 +34,11 @@ export const createLoopsApi = (
 ): LoopsApi => ({
   list: async options => await service.list({ limit: pageLimit(options.limit), cursor: options.cursor }),
   show: async id => await service.show(id),
+  run: async (id, runId) => {
+    const key = parseRunId(runId);
+    const stored = key.ok && key.value.loop === id ? await store.run(runId) : undefined;
+    return stored === undefined ? undefined : runRow(stored);
+  },
   runs: async (id, options): Promise<Page<RunRow>> => {
     const before = options.cursor === undefined ? Number.MAX_SAFE_INTEGER : Number(options.cursor);
     const limit = pageLimit(options.limit);

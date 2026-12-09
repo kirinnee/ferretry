@@ -21,6 +21,7 @@ import {
   LoopSettingsPatchSchema,
   type LoopId,
   LoopTightenRequestSchema,
+  parseRunId,
   parseLoopRef,
 } from '../contract/index.ts';
 import type { Brake } from './lib/brake.ts';
@@ -36,6 +37,8 @@ export interface LoopRouteDeps {
   readonly settings: LoopSettings;
   readonly brake: Brake;
   readonly runs: (id: LoopId, cursor: string | undefined, limit: number | undefined) => Promise<unknown>;
+  readonly run: (id: LoopId, runId: string) => Promise<unknown>;
+  readonly nowMs: () => number;
 }
 
 async function body<T>(call: Pick<CallContext, 'request'>, schema: ZodType<T>): Promise<T> {
@@ -79,7 +82,7 @@ const answer = async (work: () => Promise<unknown>): Promise<ApiResponse> => {
 
 const listQuery = (call: Pick<CallContext, 'request'>) => {
   const input: Record<string, unknown> = {};
-  for (const field of ['project', 'cursor'] as const) {
+  for (const field of ['project', 'cursor', 'dayStart'] as const) {
     const value = queryValue(call.request, field);
     if (value !== undefined && value !== '') input[field] = value;
   }
@@ -95,7 +98,10 @@ export function loopRoutes(deps: LoopRouteDeps) {
   const { service, settings, brake } = deps;
   return {
     'GET /v1/loops': async (call: CallContext) =>
-      await answer(async () => ({ ...(await service.list(listQuery(call))), ...(await brake.state()) })),
+      await answer(async () => {
+        const { page, summaries } = await service.listWithSummaries(listQuery(call), deps.nowMs());
+        return { ...page, summaries, ...(await brake.state()) };
+      }),
     'GET /v1/loops/:loopId': async (call: CallContext) =>
       await answer(async () => {
         const id = param(call, 'loopId');
@@ -117,6 +123,16 @@ export function loopRoutes(deps: LoopRouteDeps) {
           limit === undefined || limit === '' ? undefined : Number(limit),
         );
       }),
+    'GET /v1/loops/:loopId/runs/:runId': async (call: CallContext) =>
+      await answer(async () => {
+        const id = parseLoopRef(param(call, 'loopId'));
+        const runId = param(call, 'runId');
+        if (!id.ok || !parseRunId(runId).ok)
+          throw new ApiError(400, 'the loop or run id in the path is not usable', 'invalid');
+        const run = await deps.run(id.value, runId);
+        if (run === undefined) throw new ApiError(404, `no run  of `, 'not-found');
+        return run;
+      }),
     'POST /v1/loops': async (call: CallContext) => {
       const caller = loopCaller(call);
       const request = await body(call, LoopNewRequestSchema);
@@ -135,6 +151,10 @@ export function loopRoutes(deps: LoopRouteDeps) {
     'POST /v1/loops/:loopId/pause': async (call: CallContext) => {
       const caller = loopCaller(call);
       return await answer(async () => await service.pause(caller, requestId(call), param(call, 'loopId')));
+    },
+    'POST /v1/loops/:loopId/run': async (call: CallContext) => {
+      loopCaller(call);
+      return await answer(async () => await service.runNow(param(call, 'loopId')));
     },
     'POST /v1/loops/:loopId/resume': async (call: CallContext) => {
       const caller = loopCaller(call);

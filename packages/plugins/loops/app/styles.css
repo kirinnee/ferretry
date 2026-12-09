@@ -1,0 +1,209 @@
+/* THE LOOPS SCREENS. Colours, radii and type come from the theme tokens only, so light, dark and every family restyle them. */
+.fy-loops {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--gap-md) var(--gap-md) calc(64px + var(--safe-bottom, 0px));
+}
+.fy-loops h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: calc(var(--text-lg) * 1.25);
+  font-weight: var(--weight-display, 700);
+  line-height: 1.2;
+}
+.fy-loops h2 {
+  margin: var(--gap-sm) 0 0;
+  font-size: var(--text-md);
+}
+.fy-loops__head {
+  display: flex;
+  min-height: 32px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-xs) var(--gap-md);
+}
+.fy-loops__limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-xs) var(--gap-md);
+}
+.fy-loops-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: var(--text-sm);
+  text-decoration: none;
+  cursor: pointer;
+}
+.fy-loops-list {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  list-style: none;
+}
+.fy-loops-row {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--gap-sm);
+  border: var(--stroke) solid var(--border-soft);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  font-size: var(--text-sm);
+}
+.fy-loops-row__link {
+  display: flex;
+  min-height: var(--target-floor, 44px);
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.fy-loops-row__head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+}
+.fy-loops-row span,
+.fy-loops-row small {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.fy-loops-row__head > .kt-badge {
+  flex: none;
+}
+.fy-loops-row__head strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+.fy-loops-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.fy-loops-note[role='alert'] {
+  color: var(--err);
+}
+.fy-loops-waiting {
+  padding: var(--gap-sm);
+  border: var(--stroke) solid var(--warn);
+  border-radius: var(--radius-panel);
+  background: var(--warn-bg);
+  font-size: var(--text-sm);
+}
+.fy-loops-waiting ul {
+  margin: var(--gap-xs) 0 0;
+  padding-left: var(--gap-md);
+}
+.fy-loops-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  margin: 0;
+  gap: var(--gap-xs) var(--gap-md);
+  font-size: var(--text-sm);
+}
+.fy-loops-facts dt {
+  color: var(--muted);
+}
+.fy-loops-facts dd {
+  margin: 0;
+}
+.fy-loops-bars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-loops-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-sm);
+}
+.fy-loops-bar__line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+}
+.fy-loops-bar small {
+  color: var(--faint);
+}
+.fy-loops-bar__track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+}
+.fy-loops-bar__track span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+.fy-loops-bar[data-tone='warn'] .fy-loops-bar__track span {
+  background: var(--warn);
+}
+.fy-loops-bar[data-tone='err'] .fy-loops-bar__track span {
+  background: var(--err);
+}
+.fy-loops-actions {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+.fy-loops-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+}
+.fy-loops-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-loops-form label,
+.fy-loops-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fy-loops-form input,
+.fy-loops-form select,
+.fy-loops-form textarea,
+.fy-loops-row input {
+  min-height: var(--target-floor, 44px);
+  padding: 0 var(--gap-sm);
+  border: var(--stroke-control, var(--stroke)) solid var(--border-soft);
+  border-radius: var(--radius-input);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.fy-loops-form textarea {
+  padding: var(--gap-sm);
+}
+.fy-loops-report {
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  font-size: var(--text-xs);
+}

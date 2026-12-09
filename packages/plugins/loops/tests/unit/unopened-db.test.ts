@@ -39,7 +39,7 @@ describe('the database could not be opened', () => {
     const host = await testHost({ plugins: [loopsDaemonAsBuilt], gate, fakes: { ferrets: new FakeFerrets() } });
     const answer = await host.request('GET', '/v1/loops', {});
     expect(answer.status).toBe(200);
-    expect(JSON.parse(answer.body as string)).toEqual({ rows: [], nextCursor: null, halted: null });
+    expect(JSON.parse(answer.body as string)).toEqual({ rows: [], nextCursor: null, summaries: {}, halted: null });
     await host.stop();
     expect(typeof loopsDaemon).toBe('function');
   });
