@@ -178,24 +178,25 @@ async function diff(filesystem: SessionFilesystem, deps: FileBrowserDeps, contex
   }
   // The vault opens HERE and only here: every refusal above was decided without it, and a vault that cannot open
   // serves no diff at all (it fails closed).
-  return await deps.redaction.read(scope => diffResponse(view, scope, fence !== undefined));
+  return await deps.redaction.read(async scope => await diffResponse(view, scope, fence !== undefined));
 }
 
 /** The one place diff text leaves the daemon: masked through the read's scope. */
-function diffResponse(view: FsDiffView, scope: RedactionScope, agent: boolean): ApiResponse {
+async function diffResponse(view: FsDiffView, scope: RedactionScope, agent: boolean): Promise<ApiResponse> {
   const { text: masked, covered } = redactedDiff(view.diff, scope);
   // The refusal rests on what the scope reported, never on whether the masked text differs from the original.
   if (agent && covered) throw holdsSecret(view.path);
   // An agent is also refused a file that holds a value, as fs/file does: a diff can show only part of a value, so the
   // two sides the service already read (HEAD and working) are asked too. A person's diff is masked, never refused.
-  if (agent && sidesHoldValue(view, scope)) throw holdsSecret(view.path);
+  if (agent && (await sidesHoldValue(view, scope))) throw holdsSecret(view.path);
   return textResponse(masked);
 }
 
-function sidesHoldValue(view: FsDiffView, scope: RedactionScope): boolean {
+async function sidesHoldValue(view: FsDiffView, scope: RedactionScope): Promise<boolean> {
   const { head, working } = view.sides ?? {};
   return (
-    (head !== undefined && fileHoldsValue(head, scope)) || (working !== undefined && fileHoldsValue(working, scope))
+    (head !== undefined && (await fileHoldsValue(head, scope))) ||
+    (working !== undefined && (await fileHoldsValue(working, scope)))
   );
 }
 
@@ -248,15 +249,15 @@ async function file(
   // A flag-only view (denied, ignored, too large, binary) carries no bytes: it is served without the vault.
   if (view.content === undefined && view.base64 === undefined) return jsonResponse(view);
   // The vault opens HERE and only here (after every gate); a vault that cannot open serves no bytes (fail closed).
-  return await deps.redaction.read(scope => fileResponse(view, scope, fence !== undefined));
+  return await deps.redaction.read(async scope => await fileResponse(view, scope, fence !== undefined));
 }
 
 /** The one place file bytes leave the daemon: text masked through the read's scope, character for character. */
-function fileResponse(view: FsFileView, scope: RedactionScope, agent: boolean): ApiResponse {
-  const text = view.content === undefined ? undefined : redactedFile(view.content, scope);
+async function fileResponse(view: FsFileView, scope: RedactionScope, agent: boolean): Promise<ApiResponse> {
+  const text = view.content === undefined ? undefined : await redactedFile(view.content, scope);
   const raw = view.base64 === undefined ? undefined : Buffer.from(view.base64, 'base64');
   const media = raw !== undefined && (mediaTypeOf(view.path) !== undefined || looksBinary(raw) || !isUtf8(raw));
-  const bytes = view.base64 === undefined ? undefined : redactedFileBase64(view.base64, scope, media);
+  const bytes = view.base64 === undefined ? undefined : await redactedFileBase64(view.base64, scope, media);
   if (text?.withheld === true || bytes?.withheld === true) throw holdsSecret(view.path, true);
   const content = text?.text;
   const base64 = bytes?.base64;
@@ -370,8 +371,8 @@ async function media(
       return mediaRangeAnswer(asked.range, asked.size, bytes, type, name);
     }
     // Every byte of the file is here and no verdict covers it: scan it ONCE, keep what was found, then answer.
-    return await deps.redaction.read(scope => {
-      const secret = fileHoldsValue(bytes, scope, MIN_SECRET_VALUE_LENGTH);
+    return await deps.redaction.read(async scope => {
+      const secret = await fileHoldsValue(bytes, scope, MIN_SECRET_VALUE_LENGTH);
       const fingerprint = scope.fingerprint?.();
       owed?.(fingerprint === undefined ? undefined : { secret, fingerprint });
       owed = undefined;

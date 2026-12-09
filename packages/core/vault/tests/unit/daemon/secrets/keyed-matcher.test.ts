@@ -201,7 +201,7 @@ describe('KeyedMatcher', () => {
     expect(matcher.cut('output abcdefghijkl�')?.start).toBe(7);
   });
 
-  it('finds a value in bytes in every encoding and both alignments, and only wide ones when asked', () => {
+  it('finds a value in bytes in every encoding and both alignments, and only wide ones when asked', async () => {
     const value = 'ключ-🔐-secret-value';
     const wide = Buffer.from(value, 'utf16le');
     const forms = {
@@ -212,21 +212,21 @@ describe('KeyedMatcher', () => {
     for (const [encoding, encoded] of Object.entries(forms))
       for (const offset of [0, 1]) {
         const bytes = Buffer.concat([Buffer.alloc(offset, 0xff), encoded, Buffer.from([0xfe])]);
-        expect(matcher.holds(bytes)).toBe(true);
-        expect(matcher.holds(bytes, 0, true)).toBe(encoding !== 'utf8');
+        expect(await matcher.holds(bytes)).toBe(true);
+        expect(await matcher.holds(bytes, 0, true)).toBe(encoding !== 'utf8');
       }
-    expect(matcher.holds(Buffer.from('innocent text with nothing in it'))).toBe(false);
-    expect(matcher.holds(Buffer.from('pin-4321'), 9)).toBe(false);
+    expect(await matcher.holds(Buffer.from('innocent text with nothing in it'))).toBe(false);
+    expect(await matcher.holds(Buffer.from('pin-4321'), 9)).toBe(false);
   });
 
-  it('finds LF and CRLF spellings and a value without its trailing line break', () => {
+  it('finds LF and CRLF spellings and a value without its trailing line break', async () => {
     const lines = KeyedMatcher.build(new Map([['KEY', 'line-one-of-key\nline-two-of-key\n']]));
-    expect(lines.holds(Buffer.from('line-one-of-key\r\nline-two-of-key\r\n'))).toBe(true);
-    expect(lines.holds(Buffer.from('line-one-of-key\nline-two-of-key'))).toBe(true);
-    expect(lines.holds(Buffer.from('line-one-of-key!line-two-of-key'))).toBe(false);
+    expect(await lines.holds(Buffer.from('line-one-of-key\r\nline-two-of-key\r\n'))).toBe(true);
+    expect(await lines.holds(Buffer.from('line-one-of-key\nline-two-of-key'))).toBe(true);
+    expect(await lines.holds(Buffer.from('line-one-of-key!line-two-of-key'))).toBe(false);
   });
 
-  it('reads an ASCII, a latin1 and a multi-line value in every spelling, at both byte alignments', () => {
+  it('reads an ASCII, a latin1 and a multi-line value in every spelling, at both byte alignments', async () => {
     const ascii = 'plain-ascii-secret-value';
     const latin = 'café-secret-value-1';
     const lines = 'a\r\nb-line-two-of-the-key\nc-line-three\n';
@@ -254,10 +254,10 @@ describe('KeyedMatcher', () => {
     for (const [name, text, encoding] of cases)
       for (const offset of [0, 1])
         expect(
-          both.namesIn(Buffer.concat([Buffer.alloc(offset, 0x41), spelled(text, encoding), Buffer.from([0x7e])])),
+          await both.namesIn(Buffer.concat([Buffer.alloc(offset, 0x41), spelled(text, encoding), Buffer.from([0x7e])])),
         ).toContain(name);
-    expect(both.holds(Buffer.from('plain-ascii-secret-valuX'))).toBe(false);
-    expect(both.holds(spelled('plain-ascii-secret-valuX', 'utf16le'))).toBe(false);
+    expect(await both.holds(Buffer.from('plain-ascii-secret-valuX'))).toBe(false);
+    expect(await both.holds(spelled('plain-ascii-secret-valuX', 'utf16le'))).toBe(false);
   });
 
   it('names a cut tail by the head digest: only a value whose first 12 characters survive is named', () => {
@@ -268,14 +268,14 @@ describe('KeyedMatcher', () => {
     expect(named.cut('xx abcdefghijkl-first-value-tail')).toBeUndefined();
   });
 
-  it('names the secrets spelled in bytes', () => {
-    expect([...matcher.namesIn(Buffer.from('a pin-4321 b'))].sort()).toEqual(['SHORT', 'TWIN']);
+  it('names the secrets spelled in bytes', async () => {
+    expect([...(await matcher.namesIn(Buffer.from('a pin-4321 b')))].sort()).toEqual(['SHORT', 'TWIN']);
   });
 
-  it('never lets an empty value match anything', () => {
+  it('never lets an empty value match anything', async () => {
     const empty = KeyedMatcher.build(new Map([['E', '']]));
     expect(empty.matches('anything')).toEqual([]);
-    expect(empty.holds(Buffer.from('anything'))).toBe(false);
+    expect(await empty.holds(Buffer.from('anything'))).toBe(false);
   });
 
   it('keeps the vault matcher fingerprint equal exactly when the set of values is equal', async () => {

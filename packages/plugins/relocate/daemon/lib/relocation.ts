@@ -165,8 +165,8 @@ export class Relocation {
           .read(async scope => {
             if (scope.secretNamesIn === undefined)
               throw new Error('the daemon cannot inspect a move for known secret values');
-            const check = (path: string, bytes: Uint8Array) => {
-              const names = scope.secretNamesIn?.(bytes) ?? [];
+            const check = async (path: string, bytes: Uint8Array) => {
+              const names = (await scope.secretNamesIn?.(bytes)) ?? [];
               if (names.length > 0)
                 throw new RelocateRefused(
                   409,
@@ -174,10 +174,10 @@ export class Relocation {
                   'secret_in_move',
                 );
             };
-            check('move manifest', new TextEncoder().encode(JSON.stringify({ summary: stopped, plan: found })));
+            await check('move manifest', new TextEncoder().encode(JSON.stringify({ summary: stopped, plan: found })));
             for (const entry of entries) {
-              check(entry.path, new TextEncoder().encode(entry.path));
-              check(entry.path, entry.bytes);
+              await check(entry.path, new TextEncoder().encode(entry.path));
+              await check(entry.path, entry.bytes);
             }
             // A git pack compresses its blobs. Inspect their original bytes as well as the exported pack.
             await after.tree?.inspect(check, entries.find(entry => entry.kind === 'worktree-changes')?.bytes);

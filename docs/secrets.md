@@ -112,8 +112,11 @@ falls inside the first 12 characters; a value or form shorter than 12 characters
 is hidden without knowing any value; a surviving prefix of 12 or more characters is named whole from one keyed digest
 of the value's first 12 characters (and a value's first 12 characters appearing again later in a cut output hide the
 rest of it); the cost is up to 11 real characters at a cut. A vault value's file verdict does not cover a value with
-U+FFFD in it, nor a multi-line value (a PEM key) in a file that mixes LF and CRLF endings. Nothing a
-log, route or event carries holds a digest or the key.
+U+FFFD in it, nor a multi-line value (a PEM key) in a file that mixes LF and CRLF endings. The file verdict is
+**cooperative**: a file is scanned in slices of 1 MiB (each reaching past its end by the longest spelling of a value, so
+a value across a boundary is still found) and the event loop is handed back between slices, so even a 32 MiB file
+never holds the daemon's main thread for more than one slice; the verdict and the names-in-bytes check are therefore
+asynchronous and are awaited inside the read. Nothing a log, route or event carries holds a digest or the key.
 
 ### Browser captures
 

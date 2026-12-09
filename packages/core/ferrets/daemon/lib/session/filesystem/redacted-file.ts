@@ -23,9 +23,9 @@ export interface MaskedText {
   readonly withheld?: true;
 }
 
-export function redactedFile(text: string, scope: RedactionScope): MaskedText {
+export async function redactedFile(text: string, scope: RedactionScope): Promise<MaskedText> {
   // Some UTF-16 files contain no NUL or invalid UTF-8 byte, so the filesystem also presents them as ordinary text.
-  if (wideHoldsValue(Buffer.from(text, 'utf8'), scope)) return { text: '', covered: true, withheld: true };
+  if (await wideHoldsValue(Buffer.from(text, 'utf8'), scope)) return { text: '', covered: true, withheld: true };
   return maskText(text, scope);
 }
 
@@ -40,8 +40,8 @@ function maskText(text: string, scope: RedactionScope): MaskedText {
   return { text: out, covered: true };
 }
 
-export function redactedFileText(text: string, scope: RedactionScope): string {
-  return redactedFile(text, scope).text;
+export async function redactedFileText(text: string, scope: RedactionScope): Promise<string> {
+  return (await redactedFile(text, scope)).text;
 }
 
 /**
@@ -78,11 +78,11 @@ function coverage(text: string, scope: RedactionScope): boolean[] {
  * alignment. A match in those views, or in UTF-8 surrounded by invalid bytes, withholds the file: positional UTF-8
  * masking cannot safely preserve that encoding. Compressed/encrypted containers remain outside this guard.
  */
-export function redactedFileBase64(
+export async function redactedFileBase64(
   base64: string,
   scope: RedactionScope,
   media = false,
-): { readonly base64: string; readonly covered: boolean; readonly withheld?: true } {
+): Promise<{ readonly base64: string; readonly covered: boolean; readonly withheld?: true }> {
   const bytes = Buffer.from(base64, 'base64');
   // Binary previews apply the media floor before every mask/encoding look. Keep the existing positional
   // projection where it is safe, and withhold differently encoded matches as before.
@@ -99,7 +99,7 @@ export function redactedFileBase64(
           }),
     };
   }
-  if (wideHoldsValue(bytes, scope)) return { base64: '', covered: true, withheld: true };
+  if (await wideHoldsValue(bytes, scope)) return { base64: '', covered: true, withheld: true };
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -122,9 +122,13 @@ export function redactedFileBase64(
  * Whether the scope covers anything in these bytes, read the way {@link redactedFileBase64} reads them. Nothing is
  * masked and nothing is returned but the answer: it is what an agent refusal rests on.
  */
-export function fileHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumValueLength = 0): boolean {
+export async function fileHoldsValue(
+  bytes: Uint8Array,
+  scope: RedactionScope,
+  minimumValueLength = 0,
+): Promise<boolean> {
   if (unnamedSecretRanges(Buffer.from(bytes).toString('latin1')).length > 0) return true;
-  if (scope.holdsEncodedValue !== undefined) return scope.holdsEncodedValue(bytes, minimumValueLength);
+  if (scope.holdsEncodedValue !== undefined) return await scope.holdsEncodedValue(bytes, minimumValueLength);
   const buffer = Buffer.from(bytes);
   return (
     covers(new TextDecoder('utf-8', { ignoreBOM: true }).decode(buffer), scope, minimumValueLength) ||
@@ -134,8 +138,8 @@ export function fileHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimum
 }
 
 /** No encoding guess: scan both UTF-16 byte orders, including values embedded at an odd byte offset in media. */
-function wideHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumValueLength = 0): boolean {
-  if (scope.holdsEncodedValue?.(bytes, minimumValueLength, true)) return true;
+async function wideHoldsValue(bytes: Uint8Array, scope: RedactionScope, minimumValueLength = 0): Promise<boolean> {
+  if (await scope.holdsEncodedValue?.(bytes, minimumValueLength, true)) return true;
   for (const encoding of ['utf-16le', 'utf-16be']) {
     for (const offset of [0, 1]) {
       const text = new TextDecoder(encoding, { ignoreBOM: true }).decode(bytes.subarray(offset));

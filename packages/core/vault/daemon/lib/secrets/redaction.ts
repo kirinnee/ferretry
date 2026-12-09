@@ -96,12 +96,17 @@ export function combinedValues(...inputs: readonly MaskInput[]): MaskSources {
  * synchronous by design — an `await` inside it would end the batch before the scrubbing after it.
  */
 export interface Scrub {
+  /**
+   * ASYNC on purpose: a file verdict is scanned in slices with the event loop handed back between them, so a 32 MiB
+   * file never holds the main thread. The masks are captured when it is called, so the read ending mid-scan costs
+   * nothing; the caller must still await it inside the read.
+   */
   holdsEncodedValue(
     bytes: Uint8Array,
     minimumValueLength?: number,
     wideOnly?: boolean,
     additional?: readonly MaskValue[],
-  ): boolean;
+  ): Promise<boolean>;
   text(text: string, cut?: boolean, additional?: readonly MaskValue[]): string;
   data(value: unknown, additional?: readonly MaskValue[]): unknown;
   /** WHERE `text` holds a known value: merged ranges of UTF-16 offsets, never the value. For masking by position. */
@@ -217,16 +222,14 @@ export function scrubValues(opened: () => OpenedMasks): Scrub {
     return value;
   };
   return {
-    holdsEncodedValue: (bytes, minimumValueLength, wideOnly, additional) => {
+    holdsEncodedValue: async (bytes, minimumValueLength, wideOnly, additional) => {
       const found = masks(additional);
-      return (
-        found.matchers.some(matcher => matcher.holds(bytes, minimumValueLength, wideOnly)) ||
-        encodedValuesIn(
-          bytes,
-          found.plain.map(entry => entry.value),
-          minimumValueLength,
-          wideOnly,
-        )
+      for (const matcher of found.matchers) if (await matcher.holds(bytes, minimumValueLength, wideOnly)) return true;
+      return encodedValuesIn(
+        bytes,
+        found.plain.map(entry => entry.value),
+        minimumValueLength,
+        wideOnly,
       );
     },
     text: (text, cut = false, additional) => redactOutput(text, masks(additional), cut),

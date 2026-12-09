@@ -191,6 +191,16 @@ function scanUnits(bytes: Uint8Array, anchors: Anchors, visit: (at: number, entr
   return false;
 }
 
+/**
+ * How many bytes of a file one turn of the event loop scans. A verdict over a 32 MiB file is one slice per turn, so the
+ * daemon's main thread is never held for the whole file (the longest run is one slice, ~9 ms measured), and each slice
+ * reaches past its end by the longest spelling of a value so a value across a boundary is still found whole.
+ */
+export const SLICE_BYTES = 1 << 20;
+
+/** Gives the event loop back for a turn; the daemon runs on Bun, whose `sleep(0)` is a macrotask. */
+const yieldToLoop = async (): Promise<void> => await Bun.sleep(0);
+
 const HOST_LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 /**
@@ -255,6 +265,8 @@ export class KeyedMatcher {
     /** UTF-8 spellings of texts with a character above U+007F, anchored on their first 12 BYTES. */
     private readonly utf8: Domain,
     private readonly longest: number,
+    /** The most bytes any spelling of a value takes in a file: 2 per character in UTF-16, one per byte in UTF-8. */
+    private readonly longestBytes: number,
     private readonly digests: readonly string[],
   ) {}
 
@@ -269,6 +281,7 @@ export class KeyedMatcher {
     const entries = new Map<string, Entry>();
     const bases = new Set<string>();
     let longest = 0;
+    let longestBytes = 0;
     const add = (name: string, source: string, form: boolean, value: string): void => {
       const digest = digestOfText(source);
       const id = `${form ? 'f' : 'b'}:${digest.toString('hex')}`;
@@ -286,6 +299,7 @@ export class KeyedMatcher {
           names: [name],
         };
         entries.set(id, entry);
+        longestBytes = Math.max(longestBytes, 2 * source.length);
         const anchor = rolling(index => source.charCodeAt(index), window);
         text.add(window, anchor, entry);
         if (!/[\u0100-\uffff]/.test(source)) narrow.add(window, anchor, entry);
@@ -310,6 +324,7 @@ export class KeyedMatcher {
           names: [name],
         };
         entries.set(key, spelledEntry);
+        longestBytes = Math.max(longestBytes, bytes.length);
         const window = Math.min(bytes.length, ANCHOR_CHARS);
         utf8.add(
           window,
@@ -324,7 +339,7 @@ export class KeyedMatcher {
       add(name, value, false, value);
       for (const form of formsOf(value)) add(name, form, true, value);
     }
-    return new KeyedMatcher(text, narrow, utf8, longest, [...bases].sort());
+    return new KeyedMatcher(text, narrow, utf8, longest, longestBytes, [...bases].sort());
   }
 
   /** The keyed digest of every distinct value held, for a set fingerprint. Never a value. */
@@ -395,21 +410,42 @@ export class KeyedMatcher {
    * a trailing line break dropped, and with LF or CRLF throughout. `wideOnly` inspects UTF-16 alone; the minimum
    * filters values by character length first.
    */
-  holds(bytes: Uint8Array, minimumLength = 0, wideOnly = false): boolean {
-    return this.scanBytes(bytes, minimumLength, wideOnly, () => true);
+  async holds(bytes: Uint8Array, minimumLength = 0, wideOnly = false): Promise<boolean> {
+    return await this.scanBytes(bytes, minimumLength, wideOnly, () => true);
   }
 
   /** The names of the values spelled anywhere in `bytes` (UTF-8 or any other spelling held), each once. */
-  namesIn(bytes: Uint8Array): readonly string[] {
+  async namesIn(bytes: Uint8Array): Promise<readonly string[]> {
     const names = new Set<string>();
-    this.scanBytes(bytes, 0, false, entry => {
+    await this.scanBytes(bytes, 0, false, entry => {
       for (const name of entry.names) names.add(name);
       return false;
     });
     return [...names];
   }
 
-  private scanBytes(
+  /**
+   * The scan, cooperatively: slices of {@link SLICE_BYTES}, each reaching past its end by the longest spelling minus one
+   * byte (a value that starts in a slice is wholly inside it), and the event loop handed back between slices. Slices
+   * start on even offsets, so the two UTF-16 alignments are still both read inside each one.
+   */
+  private async scanBytes(
+    bytes: Uint8Array,
+    minimumLength: number,
+    wideOnly: boolean,
+    stopAt: (entry: Entry) => boolean,
+  ): Promise<boolean> {
+    const reach = Math.max(0, this.longestBytes - 1);
+    for (let start = 0; start < bytes.length; start += SLICE_BYTES) {
+      const end = Math.min(bytes.length, start + SLICE_BYTES + reach);
+      if (this.scanSlice(bytes.subarray(start, end), minimumLength, wideOnly, stopAt)) return true;
+      if (end === bytes.length) break;
+      await yieldToLoop();
+    }
+    return false;
+  }
+
+  private scanSlice(
     bytes: Uint8Array,
     minimumLength: number,
     wideOnly: boolean,

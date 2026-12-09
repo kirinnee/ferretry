@@ -43,7 +43,7 @@ export class VaultRedaction implements Redaction {
       return await fn({
         holdsEncodedValue: (bytes, minimumValueLength, wideOnly) =>
           scrub.holdsEncodedValue(bytes, minimumValueLength, wideOnly),
-        secretNamesIn: bytes => {
+        secretNamesIn: async bytes => {
           const { transient, matchers } = current();
           const haystack = Buffer.from(bytes);
           const names = new Set<string>(
@@ -51,7 +51,7 @@ export class VaultRedaction implements Redaction {
               .filter(([, value]) => value !== '' && haystack.includes(Buffer.from(value)))
               .map(([name]) => name),
           );
-          for (const matcher of matchers) for (const name of matcher.namesIn(bytes)) names.add(name);
+          for (const matcher of matchers) for (const name of await matcher.namesIn(bytes)) names.add(name);
           return [...names];
         },
         text: text => {

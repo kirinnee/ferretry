@@ -19,22 +19,22 @@ for (const fake of [
   '0123456789abcdef'.repeat(4),
 ])
   it(`SEC-PF2 masks copied unnamed ${fake.length}-character runs even when no vault knows them`, async () => {
-    await new FakeRedaction(new Map()).read(scope => {
-      const text = redactedFile(`copied: ${fake}\npublic note`, scope);
+    await new FakeRedaction(new Map()).read(async scope => {
+      const text = await redactedFile(`copied: ${fake}\npublic note`, scope);
       should(text.covered).be.true();
       should(text.text.includes(fake)).be.false();
       should(text.text.endsWith('\npublic note')).be.true();
-      const encoded = redactedFileBase64(Buffer.from(fake).toString('base64'), scope);
+      const encoded = await redactedFileBase64(Buffer.from(fake).toString('base64'), scope);
       should(encoded.covered).be.true();
       should(Buffer.from(encoded.base64, 'base64').includes(fake)).be.false();
-      should(fileHoldsValue(Buffer.from(fake), scope)).be.true();
+      should(await fileHoldsValue(Buffer.from(fake), scope)).be.true();
     });
   });
 
 const mask = async (bytes: Buffer, value: string): Promise<Buffer> =>
   Buffer.from(
     await new FakeRedaction(new Map([['V' as never, value]])).read(
-      scope => redactedFileBase64(bytes.toString('base64'), scope).base64,
+      async scope => (await redactedFileBase64(bytes.toString('base64'), scope)).base64,
     ),
     'base64',
   );
@@ -50,7 +50,7 @@ describe('the outbound file projection, base64 (R-0151)', () => {
           bytes.toString('base64'),
           {
             ...scope,
-            holdsEncodedValue: (input, minimum, wideOnly) => {
+            holdsEncodedValue: async (input, minimum, wideOnly) => {
               should(minimum).equal(8);
               should(wideOnly).equal(true);
               should(Buffer.from(input).equals(bytes)).be.true();

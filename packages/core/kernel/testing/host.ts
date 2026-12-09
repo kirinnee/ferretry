@@ -513,7 +513,7 @@ function maskScope(secrets: readonly string[]): RedactionScope {
   const text = (s: string): string =>
     secrets.reduce((out, secret) => (secret === '' ? out : out.split(secret).join('*'.repeat(secret.length))), s);
   return {
-    secretNamesIn: bytes =>
+    secretNamesIn: async bytes =>
       secrets.flatMap((secret, i) =>
         secret !== '' && Buffer.from(bytes).includes(Buffer.from(secret)) ? [`TEST_SECRET_${String(i)}`] : [],
       ),
