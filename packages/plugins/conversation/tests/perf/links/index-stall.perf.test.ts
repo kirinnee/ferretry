@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { statfsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import {
   type FerretHarness,
   type FerretId,
@@ -298,7 +298,7 @@ async function bootIn(parent: string, options: BootOptions): Promise<World> {
   const clock = new RealClock();
   const host = await testHost({
     plugins: [mailboxDaemon, conversationDaemon, wardenStandIn],
-    fakes: { ferrets, asks: new FakeAsks() },
+    fakes: { ferrets, asks: new StubAsksV2() },
     clock,
   });
   return {

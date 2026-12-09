@@ -426,85 +426,9 @@ export const AskSources = defineHook('ask.sources', {
   value: z.custom<AskSourceSpec>(),
 });
 
-// ─── delivery ─────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * Thrown by a delivery when NOTHING was typed and the same batch may simply be tried again later: the ferret's
- * composer held a person's draft, could not be read, or the ferret is still starting (today's `AgendaNotTyped`).
- */
-export class AskNotTypedError extends Error {
-  override readonly name = 'AskNotTypedError';
-}
-
-/** What a ferret's composer holds: nothing (a dim ghost suggestion is nothing), text, or no reading. */
-export type AskComposerState = 'empty' | 'occupied' | 'unreadable';
-
-/** What the send ledger can prove about a batch it accepted. */
-export type AskReceipt =
-  | { readonly state: 'delivered' }
-  | { readonly state: 'pending' }
-  | { readonly state: 'failed'; readonly reason: string };
-
-/**
- * How the owner's answers reach a ferret (today's `AgendaMessenger`, `AgendaComposer` and `AgendaReceipts`): a queued,
- * non-interrupting message into the ferret's own terminal, idempotent under its send id. Typing into a ferret is
- * Conversation's, so Conversation provides it under `ask.delivery:ferret`. Unprovided, answers stay held in the
- * ferret's outbox exactly as when nothing could be typed.
- */
-export interface AskDelivery {
-  /**
-   * Resolves once the send path has ACCEPTED the message — not once it arrived. Rejects with {@link AskNotTypedError}
-   * when nothing was typed and it may be tried again, and with any other error when the send was refused outright.
-   */
-  send(ferret: string, message: string, sendId: string): Promise<void>;
-  /** Read before anything is typed; absent, the composer is taken as empty. */
-  composer?(ferret: string): Promise<AskComposerState>;
-  /** Delivered only when the transcript holds it; absent, an accepted send counts as delivered. */
-  receipt?(ferret: string, sendId: string): Promise<AskReceipt>;
-}
-
-/** The one key `ask.delivery` is provided under. */
-export const ASK_DELIVERY_KEY = 'ferret' as const;
-
-export const AskDeliveries = defineHook('ask.delivery', {
-  mode: 'provide',
-  key: z.literal(ASK_DELIVERY_KEY),
-  takers: ['conversation'],
-  value: z.custom<AskDelivery>(),
-});
-
-/** One message the owner sent a ferret, its words as they typed them (a chat reply's `[re !A5 …]` heading is not theirs). */
-export interface AskOwnerChatMessage {
-  /** The id the message has in the ferret's queue and send ledger. */
-  readonly messageId: string;
-  readonly at: string;
-  readonly text: string;
-}
-
-export type AskOwnerChatLookup =
-  | { readonly ok: true; readonly message: AskOwnerChatMessage }
-  /** `none`: the owner sent nothing; `unknown`: no such message for this ferret; `not-owner`: it is not the owner's. */
-  | { readonly ok: false; readonly reason: 'none' | 'unknown' | 'not-owner' };
-
-/**
- * THE OWNER'S CHAT, as `fy agenda log` reads it: the messages the owner sent THIS ferret, from the ferret's own message
- * store (its queue and its send ledger). Conversation owns that store, so Conversation provides it under
- * `ask.owner-chat:conversation`; unprovided (Conversation off), nothing can be logged and `agenda log` says so.
- */
-export interface AskOwnerChat {
-  /** The owner's latest message to the ferret, or the one with `messageId`. Total: an unreadable store is `none`/`unknown`. */
-  find(ferret: string, messageId?: string): Promise<AskOwnerChatLookup>;
-}
-
-/** The one key `ask.owner-chat` is provided under. */
-export const ASK_OWNER_CHAT_KEY = 'conversation' as const;
-
-export const AskOwnerChats = defineHook('ask.owner-chat', {
-  mode: 'provide',
-  key: z.literal(ASK_OWNER_CHAT_KEY),
-  takers: ['conversation'],
-  value: z.custom<AskOwnerChat>(),
-});
+// The delivery and owner-chat ENGINE hooks live in v2 (A1 deletes this barrel); re-exported from there, never copied.
+export * from './v2/delivery.ts';
+export * from './v2/owner-chat.ts';
 
 /** An answer landed. A wake-up: the source reads `answers` and applies each once. */
 export const AskAnswered = defineEvent(

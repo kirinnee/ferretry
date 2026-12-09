@@ -1,4 +1,4 @@
-import type { AskAnswer, AskId } from '@ferretry/core-asks/contract';
+import type { ApplyingAnswer, AskSourceV2 } from '@ferretry/core-asks/contract/v2';
 import type { HarnessGate } from '@ferretry/core-mailbox/contract';
 import type { ConversationApi } from '../../contract/index.ts';
 import channel from '../../daemon/features/channel.feature.ts';
@@ -32,11 +32,22 @@ export function buildConversationA(deps: {
   ) => Promise<readonly TranscriptEvent[] | 'unreadable' | undefined>;
   readonly questionConversation?: (ferret: string) => Promise<string | undefined>;
 }) {
+  // The `apply` hook Conversation registers with Asks at build, kept so a test can run it the way the store would.
+  let registered: AskSourceV2 | undefined;
   const context: ConversationContext = {
     daemon: undefined as never,
     kernel: deps.kernel,
     ferrets: deps.ferrets,
-    asks: deps.asks,
+    // A view over the test's port (not a copy), so a test that replaces one of its methods later is heard.
+    asks: new Proxy(deps.asks, {
+      get: (target, property, receiver) =>
+        property === 'registerSource'
+          ? (source: AskSourceV2) => {
+              registered = source;
+              target.registerSource(source);
+            }
+          : Reflect.get(target, property, receiver),
+    }),
     hooks: deps.hooks,
     mailbox: deps.mailbox,
     gate: deps.gate,
@@ -54,19 +65,23 @@ export function buildConversationA(deps: {
     if (value === undefined) throw new Error(`part a serves no ${what}`);
     return value;
   };
-  const questionSource = taken(served.hooks['ask.sources:question'], 'ask.sources:question');
   return {
     api: served.port as ConversationApi,
     routes: served.routes,
     sockets: served.sockets,
-    onAskAnswered: async (answered: { readonly ferret: string; readonly askId: AskId }) =>
-      await taken(served.subscribers['asks.answered'], 'asks.answered')(answered as never),
-    onAsksChanged: async () => await taken(served.subscribers['asks.changed'], 'asks.changed')({} as never),
+    /** An answer landed (`asks.v2.answered`): the wake-up Asks publishes. */
+    onAnswered: async (answered: { readonly ask: string; readonly answerId?: string; readonly raiser?: string }) =>
+      await taken(
+        served.subscribers['asks.v2.answered'],
+        'asks.v2.answered',
+      )({
+        answerId: 'an_000000000000000000000000',
+        raiser: 'conversation',
+        ...answered,
+      } as never),
     withdrawQuestion: async (ferret: string) => await context.late.questions?.withdraw(ferret),
-    applyQuestionAnswer: async (answer: AskAnswer) =>
-      await (questionSource as { apply(answer: AskAnswer): Promise<'applied' | { readonly refused: string }> }).apply(
-        answer,
-      ),
+    /** The owner's answer as the store hands it to `apply`, before the ask is marked answered. */
+    applyQuestionAnswer: async (answer: ApplyingAnswer) => await taken(registered?.apply, 'registered apply')(answer),
     stop: served.stop,
   };
 }
