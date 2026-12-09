@@ -13,26 +13,21 @@ import { ferretryHarness, type PlanAnswer } from './harness.ts';
 import { appRoutes } from './routes.ts';
 import { ferretryStartRefusal } from './lib/start.ts';
 
-/** What Logins adds for this plugin (PR H): the names-only plan of one login. Optional until that lands. */
-type PlanningLogins = Partial<{
-  providerPlan(login: string): Promise<unknown>;
-  modelLists(): Promise<Readonly<Record<string, { readonly ids: readonly string[] }>>>;
-}> &
-  Partial<Pick<LoginsApi, 'launchRefusal'>>;
-
 export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const config = () => HarnessConfigSchema.parse(kernel.config.file(FERRETRY_HARNESS_CONFIG) ?? {});
-    const logins = (): PlanningLogins | undefined => ctx.uses.logins.current() as PlanningLogins | undefined;
+    /** The real Logins port, typed as it is: a plan that changes shape there fails to compile here. */
+    const logins = (): LoginsApi | undefined => ctx.uses.logins.current();
     const plan = async (login: string): Promise<PlanAnswer> => {
       const source = logins();
-      if (source?.providerPlan === undefined)
+      if (source === undefined)
         return { ok: false, reason: 'The Ferretry harness cannot read this login’s provider yet' };
       try {
+        // Logins answers a Result: its own sentence when it cannot plan the login, else the plan to check.
         const answered = await source.providerPlan(login);
-        if (typeof answered === 'string') return { ok: false, reason: answered };
-        const parsed = ProviderPlanSchema.safeParse(answered);
+        if (!answered.ok) return { ok: false, reason: answered.error };
+        const parsed = ProviderPlanSchema.safeParse(answered.value);
         return parsed.success
           ? { ok: true, plan: parsed.data }
           : { ok: false, reason: 'The Ferretry harness cannot use this login’s provider' };
@@ -59,7 +54,7 @@ export default implementDaemon(manifest, {
         acp: () => ctx.uses.acp.current(),
         plan,
         modelIds: async login => {
-          const lists = await logins()?.modelLists?.();
+          const lists = await logins()?.modelLists();
           const answered = await plan(login);
           return {
             ids: lists?.[login]?.ids ?? [],

@@ -26,8 +26,12 @@ const FILE_HEADER = /([^\s:]+\.test\.[cm]?[jt]sx?):$/u;
 /** The lines a watchdog or test.sh writes about a run that ended badly, repeated as they appear. */
 const LOUD = /(FILE TIMEOUT:|STALLED:|died before writing its JUnit report|📝 chunk |continuing with)/u;
 const WATCHDOG = /(FILE TIMEOUT:|STALLED:)/u;
-/** Bun's end-of-run summary: the file before it has ended. */
-const SUMMARY = /^\s*(Ran \d+ tests? across|\d+ pass$)/u;
+/**
+ * Bun's end-of-run summary: the file before it has ended. The group's own `::endgroup::` and the `N tests failed:` /
+ * `skipped:` / `todo:` headings end it too, because that closing block REPEATS every `(fail)` line after the last file
+ * and must not be counted against it (run 48249982976 blamed three passing files for another file's failure).
+ */
+const SUMMARY = /^\s*(Ran \d+ tests? across|\d+ pass$|::endgroup::|\d+ tests? (failed|skipped|todo):$)/u;
 // eslint-disable-next-line no-control-regex -- an ANSI colour escape is exactly what this strips
 const ANSI = /\u001b\[[0-9;]*m/gu;
 

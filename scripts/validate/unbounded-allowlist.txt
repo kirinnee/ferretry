@@ -42,7 +42,7 @@
 1 packages/core/ferrets/contract/state/worktrees.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/core/ferrets/daemon/adapters/moves/handover/file-handover-receipt-store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 1 packages/core/ferrets/daemon/adapters/session/lifecycle/conversation-lease-disk.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
-3 packages/core/ferrets/daemon/adapters/storage/journal-read.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
+1 packages/core/ferrets/daemon/adapters/storage/journal-read.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
 3 packages/core/ferrets/daemon/adapters/storage/session-storage.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 3 packages/core/ferrets/daemon/adapters/storage/sqlite-index.ts::sqlite  # today: query with no LIMIT (CORE-9 index pages replace the list ones)
 1 packages/core/ferrets/daemon/index.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
@@ -50,6 +50,7 @@
 1 packages/core/ferrets/daemon/modules/fleet-events.ts::whole-read  # today: file or journal read whole (a bounded tail or an index page replaces it)
 1 packages/core/gate/daemon/adapters/audit/state-audit-journal.ts::whole-read  # today: whole file read
 1 packages/core/kernel/contract/accepted.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
+1 packages/core/kernel/host/receipts/store.ts::sqlite  # boot: one pass over at most the 200,000 receipt rows when the file is opened, to load the live row, byte and per-caller totals; never on a request
 4 packages/core/kernel/host/adapters/host-facts.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 6 packages/core/kernel/host/adapters/host-facts.ts::whole-read  # today: whole file read
 1 packages/core/kernel/host/adapters/node-fs.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)

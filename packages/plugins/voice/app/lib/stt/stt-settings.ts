@@ -84,7 +84,7 @@ export const DEFAULT_ENHANCEMENT_MODELS: Readonly<Record<RemoteEnhancementProvid
  * The ways to turn speech into text. None is a fallback for another: the person picks one per device,
  * knowing what each costs.
  *
- * - Every on-device model in the catalog (`model-catalog.ts`) — `parakeet` first — runs in this
+ * - Every on-device model in the catalog (`model-catalog.ts`) — `parakeet-tdt-110m` first — runs in this
  *   browser after a one-time download, and the audio never leaves the device.
  * - `browser` is the browser's or phone's own speech recognition (`browser-recognition.ts`): nothing
  *   to download, but Chrome, Android and Safari send the audio to their vendor's servers.
@@ -162,14 +162,6 @@ export interface SttSettings {
    * their audio or need a download they did not ask for.
    */
   readonly engine: DictationEngineId | null;
-  /**
-   * Near-live words while dictating with Parakeet (`near-live.ts`): a rolling window is
-   * re-transcribed about once a second and shown greyed until two passes agree. EXPERIMENTAL and
-   * OFF by default; batch transcription after Stop is the default. Persisted as `liveWordsOptIn`,
-   * a name no earlier build wrote, so a `liveWords: true` an older default left behind is ignored
-   * and only a choice made after this shipped can turn it on. Browser voice is always live.
-   */
-  readonly liveWordsOptIn: boolean;
   /** Review the finished text first, or insert it straight away. Push-to-talk follows it too. */
   readonly afterDictation: AfterDictationId;
 }
@@ -184,7 +176,6 @@ export const DEFAULT_STT_SETTINGS: SttSettings = Object.freeze({
   enhancementModel: DEFAULT_GROQ_ENHANCEMENT_MODEL,
   shortcut: DEFAULT_DICTATION_SHORTCUT,
   engine: null,
-  liveWordsOptIn: false,
   afterDictation: 'review',
 });
 
@@ -230,6 +221,7 @@ const parseProvider = (value: unknown): EnhancementProviderId =>
     ? (value as EnhancementProviderId)
     : DEFAULT_STT_SETTINGS.enhancementProvider;
 
+/** An id this build does not know (an engine that was removed) reads as "nothing chosen". */
 const parseEngine = (value: unknown): DictationEngineId | null =>
   DICTATION_ENGINES.find(engine => engine === value) ?? null;
 
@@ -262,8 +254,6 @@ export const parseSttSettings = (raw: string | null): SttSettings => {
     enhancementModel: parseModel(parsed.enhancementModel),
     shortcut: parseDictationShortcut(parsed.shortcut),
     engine: parseEngine(parsed.engine),
-    liveWordsOptIn:
-      typeof parsed.liveWordsOptIn === 'boolean' ? parsed.liveWordsOptIn : DEFAULT_STT_SETTINGS.liveWordsOptIn,
     afterDictation: parseAfterDictation(parsed.afterDictation),
   };
 };

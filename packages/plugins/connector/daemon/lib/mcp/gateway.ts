@@ -14,8 +14,9 @@ import {
   AgendaListSnapshotSchema,
   MACHINE_AGENDA_ID,
   isMachineAgendaId,
+  isUnkeptReplay,
 } from '@ferretry/core-asks/contract';
-import type { AgendaItem, AgendaResponse } from '@ferretry/core-asks/contract';
+import type { AgendaItem, AgendaListSnapshot, AgendaResponse } from '@ferretry/core-asks/contract';
 import {
   type FerretSummary,
   FerretSummarySchema,
@@ -75,6 +76,18 @@ const StartResultSchema = z.object({ id: z.string().min(1) });
 /** The registered project a start may run in: its path comes from the daemon's own list, never from a caller. */
 export type StartFolder = Pick<ProjectInfo, 'path'>;
 
+/**
+ * How an agenda act ended: `applied`, or the daemon said the first attempt MAY have happened and could not say what it
+ * answered (`409 outcome_unknown`, CORE-6b). Then the board it names is read and handed back, never a new request id.
+ */
+export type AgendaActOutcome =
+  | { readonly kind: 'applied' }
+  | { readonly kind: 'may-have-applied'; readonly board: AgendaListSnapshot };
+
+/** How often an act still being applied by its first attempt (`409 in_flight`) is sent again under the SAME id. */
+const IN_FLIGHT_RETRIES = 2;
+const IN_FLIGHT_PAUSE_MS = 1_000;
+
 export class FleetGateway {
   constructor(
     private readonly delegate: ConnectorDelegate,
@@ -82,6 +95,8 @@ export class FleetGateway {
     private readonly newRequestId: () => string,
     /** Whether the connector is still on: asked before EVERY call, so a request in flight cannot cross an off (S17). */
     private readonly serving: ConnectorServing,
+    /** Waits between the sends of an act whose first attempt is still running; a test hands one that does not wait. */
+    private readonly pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
   ) {}
 
   /**
@@ -219,7 +234,7 @@ export class FleetGateway {
     askVersion: number,
     response?: AgendaResponse,
     note?: string,
-  ): Promise<void> {
+  ): Promise<AgendaActOutcome> {
     const machine = isMachineAgendaId(sessionId);
     const body = machine
       ? { action: 'resolve', id, ...(note === undefined ? {} : { note }) }
@@ -230,21 +245,47 @@ export class FleetGateway {
           ...(response === undefined ? {} : { response }),
           ...(note === undefined ? {} : { note }),
         });
-    await this.json(
-      { method: 'POST', path: agendaPath(sessionId), body, requestId: this.newRequestId() },
-      AgendaListSnapshotSchema,
-    );
+    return await this.act(sessionId, body);
+  }
+
+  /**
+   * One agenda act, exactly once: ONE request id for every send of it. A `409 in_flight` (the first attempt is still being
+   * applied) is sent again under that id; a `409 outcome_unknown` reads the board the daemon names (its `reconcile`
+   * route) and hands it back as {@link AgendaActOutcome}, so the tool says "it may have gone through; here is the board".
+   */
+  private async act(sessionId: string, body: unknown): Promise<AgendaActOutcome> {
+    const requestId = this.newRequestId();
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const answer = await this.json({ method: 'POST', path: agendaPath(sessionId), body, requestId }, z.unknown());
+        // An answer the daemon applied but did not keep (too big) is a success with no board in it.
+        if (!isUnkeptReplay(answer)) AgendaListSnapshotSchema.parse(answer);
+        return { kind: 'applied' };
+      } catch (error) {
+        if (!(error instanceof ToolFailure)) throw error;
+        if (error.code === 'in_flight' && attempt < IN_FLIGHT_RETRIES) {
+          await this.pause(IN_FLIGHT_PAUSE_MS);
+          continue;
+        }
+        if (error.code === 'outcome_unknown')
+          return {
+            kind: 'may-have-applied',
+            board: await this.json({ method: 'GET', path: agendaPath(sessionId) }, AgendaListSnapshotSchema),
+          };
+        throw error;
+      }
+    }
   }
 
   /**
    * Put one open agenda item away until `until` (an ISO instant still ahead), through the same route and action the app's
    * Snooze uses. The daemon's own timer brings it back then, fresh; nothing here runs a second clock.
    */
-  async snoozeAgenda(sessionId: string, id: string, until: string): Promise<void> {
+  async snoozeAgenda(sessionId: string, id: string, until: string): Promise<AgendaActOutcome> {
     const body = isMachineAgendaId(sessionId)
       ? { action: 'snooze', id, until }
       : AgendaActionRequestSchema.parse({ action: 'snooze', id, until });
-    await this.json({ method: 'POST', path: agendaPath(sessionId), body }, AgendaListSnapshotSchema);
+    return await this.act(sessionId, body);
   }
 
   private async json<T>(call: DelegateRequest, schema: z.ZodType<T>): Promise<T> {

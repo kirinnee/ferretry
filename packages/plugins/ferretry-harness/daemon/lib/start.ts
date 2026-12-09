@@ -8,11 +8,11 @@ const NO_LOGIN =
 /** One plain sentence (and the closed code, when there is one) for a start this harness cannot serve, or `undefined` to allow it. */
 export async function ferretryStartRefusal(
   input: Pick<StartDecideInput, 'harness' | 'login' | 'fast'>,
-  logins: Partial<Pick<LoginsApi, 'launchRefusal'>> | undefined,
+  logins: Pick<LoginsApi, 'launchRefusal'> | undefined,
   plan: (login: string) => Promise<PlanAnswer>,
 ): Promise<{ readonly reason: string; readonly code?: StartRefusalCode } | undefined> {
   if (input.login === undefined || logins === undefined) return { reason: NO_LOGIN };
-  const reason = await logins.launchRefusal?.(input.login, input.harness);
+  const reason = await logins.launchRefusal(input.login, input.harness);
   if (reason !== undefined) return { reason };
   const answer = await plan(input.login);
   if (!answer.ok) return { reason: answer.reason };

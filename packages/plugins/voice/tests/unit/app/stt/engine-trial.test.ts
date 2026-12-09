@@ -92,7 +92,6 @@ describe('startEngineTrial', () => {
     const trial = startEngineTrial(h.ports, h.onUpdate);
     const session = at(h.sessions, 0);
     should(session.started).equal(1);
-    should(session.options.liveWords).be.true();
     h.advance(300);
     session.options.onStart();
     session.options.onStart();
@@ -136,12 +135,12 @@ describe('startEngineTrial', () => {
     session.options.onLimit();
     should(session.finishes).equal(1);
     should(h.timers.size).equal(0);
-    session.timings = () => ({ loadMs: 2_500, model: 'Whisper tiny.en q8 · 2575352 · WebGPU' });
+    session.timings = () => ({ loadMs: 2_500, model: 'Parakeet TDT 110M int8 · 66a4fa7' });
     session.resolveFinish('');
     const result = await trial.result;
     should(result.firstWordMs).be.null();
     should(result.loadMs).equal(2_500);
-    should(result.model).equal('Whisper tiny.en q8 · 2575352 · WebGPU');
+    should(result.model).equal('Parakeet TDT 110M int8 · 66a4fa7');
   });
 
   it('ends with the session’s failure, or a plain one for anything else', async () => {

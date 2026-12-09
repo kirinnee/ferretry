@@ -56,7 +56,7 @@ test('an unchanged journal whose last event no longer matches is rescanned', () 
 
 test('a journal that only grew in the same file is scanned from the indexed tail', () => {
   expect(planReconciliation([disk(print({ size: 160, modifiedAtMs: 9 }))], [indexed(print())])).toEqual([
-    { kind: 'scan-tail', id: A, fromOffset: 100, fromSequence: 7, fromLine: 4 },
+    { kind: 'scan-tail', id: A, fromSequence: 7, fromLine: 4 },
   ]);
 });
 

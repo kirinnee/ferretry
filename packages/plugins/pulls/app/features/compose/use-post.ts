@@ -5,6 +5,7 @@ import { fetchThreads } from '../threads/api.ts';
 import {
   failureOf,
   isAccountChanged,
+  isReceiptUnsure,
   isSecretStop,
   type PostPayload,
   type PullAddress,
@@ -121,7 +122,7 @@ export function usePost(
           setPhase({ status: 'failed', message: failure.message });
         }
         // A call that died on the carrier may have reached the daemon: it is not "failed", it is "not known".
-        else if (failure.carrier) await check();
+        else if (failure.carrier || isReceiptUnsure(failure)) await check();
         else setPhase({ status: 'failed', message: failure.message });
       } finally {
         busy.current = false;

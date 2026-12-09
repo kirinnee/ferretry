@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { ON_DEVICE_MODELS } from '../../../app/lib/stt/model-catalog.ts';
+import { ON_DEVICE_MODELS, onDeviceModel } from '../../../app/lib/stt/model-catalog.ts';
 import type { OnDeviceVoice } from '../../../app/lib/stt/on-device-voice.ts';
 import { OnDeviceVoices } from '../../../app/lib/stt/on-device-voices.ts';
 import type { IFyApiClient as FyApiClient } from '../../../app/shell-voice.ts';
@@ -14,7 +14,6 @@ import { daemonConnection } from '../../../app/shell-voice.ts';
 import { type AppStore, DaemonClientProvider, StoreProvider } from '../../../app/lib/voice-store.tsx';
 import { DICTATION_DEBUG_KEY, DictationDebugLog } from '../../../app/lib/stt/dictation-debug.ts';
 import { browserMicMeter } from '../../../app/lib/stt/level-monitor.ts';
-import type { ParakeetVoice } from '../../../app/lib/stt/parakeet-voice.ts';
 import { DeviceSpeedupKeys } from '../../../app/lib/stt/speedup-keys.ts';
 import { DEFAULT_STT_SETTINGS, type SttSettings } from '../../../app/lib/stt/stt-settings.ts';
 import {
@@ -662,14 +661,20 @@ describe('<DictationControl> insert straight away', () => {
 
 describe('<DictationControl> names the engine that will listen', () => {
   it('says Parakeet transcribes on this device when it is chosen and available', async () => {
-    const voice = { support: { available: true } } as unknown as ParakeetVoice;
-    const store = { voice, carrier: { fetch: async () => new Response() } } as unknown as AppStore;
+    const voice = {
+      model: onDeviceModel('parakeet-tdt-110m'),
+      support: { available: true },
+    } as unknown as OnDeviceVoice;
+    const store = {
+      voices: new OnDeviceVoices([voice]),
+      carrier: { fetch: async () => new Response() },
+    } as unknown as AppStore;
     const view = await mount(
       <StoreProvider store={store}>
-        <DictationControl {...controlProps({ settings: settingsWith({ engine: 'parakeet' }) })} />
+        <DictationControl {...controlProps({ settings: settingsWith({ engine: 'parakeet-tdt-110m' }) })} />
       </StoreProvider>,
     );
-    expect(micButton(view.container).getAttribute('title')).toContain('Parakeet transcribes on this device');
+    expect(micButton(view.container).getAttribute('title')).toContain('Parakeet 110M transcribes on this device');
     await view.unmount();
   });
 
@@ -697,7 +702,6 @@ const voicesStore = (): AppStore => {
     ON_DEVICE_MODELS.map(model => ({ model, support: { available: true } }) as unknown as OnDeviceVoice),
   );
   return {
-    voice: voices.get('parakeet'),
     voices,
     carrier: { fetch: async () => new Response() },
   } as unknown as AppStore;
@@ -924,7 +928,7 @@ describe('<DictationControl> inline engine switch', () => {
       button.textContent?.includes('Use Parakeet'),
     );
     await interact(() => must(offer, 'the Use Parakeet button').click());
-    expect(updates).toEqual([{ engine: 'parakeet' }]);
+    expect(updates).toEqual([{ engine: 'parakeet-tdt-110m' }]);
     await view.unmount();
   });
 });

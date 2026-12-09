@@ -1,3 +1,3 @@
 kind	path	limit	expires	reason
-oversize	daemon/routes.ts	80	2026-12-03	r9-4 E units each add one route; split by feature after E7
-oversize	manifest.ts	200	2026-12-03	r9-4 E units each add one screen/route line; split by feature after E7
+oversize	daemon/routes.ts	80	2026-12-16	hot (6 of the last 80 merges); 44 lines, kept under its limit; renewed by CORE-6b, split by feature after E7
+oversize	manifest.ts	200	2026-12-16	hot (6 of the last 80 merges); 174 lines, kept under its limit; renewed by CORE-6b, split by feature after E7

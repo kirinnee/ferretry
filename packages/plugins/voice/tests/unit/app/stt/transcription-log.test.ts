@@ -62,7 +62,7 @@ class FakeRecords implements TranscriptionLogRecords {
 
 const entry = (over: Partial<NewTranscriptionEntry> = {}): NewTranscriptionEntry => ({
   at: NOW,
-  engine: 'parakeet',
+  engine: 'parakeet-tdt-110m',
   raw: 'helo wold',
   outcome: 'pending',
   ...over,
@@ -421,7 +421,7 @@ describe('TranscriptionLog', () => {
 describe('TranscriptionLog timelines', () => {
   const timeline: DictationTimeline = {
     totalMs: 1_000,
-    speech: { engine: 'parakeet', totalMs: 600 },
+    speech: { engine: 'parakeet-tdt-110m', totalMs: 600 },
     cleanup: { provider: 'groq', via: 'device', outcome: 'cleaned', attempts: 1, totalMs: 300 },
   };
 
@@ -443,11 +443,18 @@ describe('TranscriptionLog timelines', () => {
   it('should read a timeline back from the device, and drop a row whose timeline has a stray field', async () => {
     // Arrange
     const records = new FakeRecords();
-    records.rows.set('good', { id: 'good', at: NOW, engine: 'parakeet', raw: 'a', outcome: 'inserted', timeline });
+    records.rows.set('good', {
+      id: 'good',
+      at: NOW,
+      engine: 'parakeet-tdt-110m',
+      raw: 'a',
+      outcome: 'inserted',
+      timeline,
+    });
     records.rows.set('bad', {
       id: 'bad',
       at: NOW,
-      engine: 'parakeet',
+      engine: 'parakeet-tdt-110m',
       raw: 'b',
       outcome: 'inserted',
       timeline: { ...timeline, transcript: 'hello' },
@@ -468,7 +475,7 @@ describe('searchTranscriptionLog', () => {
     {
       id: '1',
       at: NOW,
-      engine: 'parakeet',
+      engine: 'parakeet-tdt-110m',
       raw: 'send the report to bob',
       cleaned: 'Send the report to Bob.',
       prompt: 'fix',
