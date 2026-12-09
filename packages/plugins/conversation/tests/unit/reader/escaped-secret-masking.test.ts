@@ -84,7 +84,11 @@ const reader = (options: { readonly unmasked?: boolean } = {}) =>
     codec: { tag: async () => new Uint8Array(32), matches: async () => true },
     redactor: {
       redact: async text => mask(text),
-      batch: async work => work({ text: mask, data: options.unmasked === true ? value => value : scrub }),
+      batch: async work =>
+        await work({
+          text: async value => mask(value),
+          data: async value => (options.unmasked === true ? value : scrub(value)),
+        }),
     },
     now: () => 0,
   });

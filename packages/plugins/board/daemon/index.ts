@@ -69,7 +69,6 @@ export default implementDaemon(manifest, {
     const defs: BoardDefs = {
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
-      focus: stateOf('focus') as BoardDefs['focus'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     const world = assemble({
@@ -208,6 +207,10 @@ export default implementDaemon(manifest, {
           await world.turnEnded(payload.ferret);
         },
         // A ferret started (Ferrets): its task, as today's SessionCards made it.
+        // A ferret was archived (Ferrets, once CORE-21 emits it): its steps are archived with it.
+        'ferret.changed': async payload => {
+          await world.ferretArchived(payload);
+        },
         'ferret.started': async payload => {
           await world.ferretStarted(payload);
         },

@@ -23,7 +23,7 @@ const PAGING: readonly VerbOptionDecl[] = [
 
 export default manifestFragment({
   routes: [
-    // AT-REST REASON FOR `keep: true` (and for no longer `noStore`; docs/security.md "The Inbox's held roll-up on this device"). `noStore`
+    // AT-REST REASON FOR `keep: true` (and for no longer `noStore`; docs/security/held-inbox-roll-up.md). `noStore`
     // said "may carry credentials, working-tree bytes, or a live feed whose value is freshness". None holds here:
     //  - what is served is authored ask text only (`guard`: no pane, page or vault text); an `input` task's words are already
     //    swapped for the list's fixed sentences, so a secret's name, length and origin are never in a row;

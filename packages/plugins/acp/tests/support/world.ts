@@ -199,6 +199,8 @@ export async function world(
   place?: AcpDeps['place'],
   /** The kernel's masker is down: every read of it fails (a record is dropped, an extension answer is refused). */
   maskerDown = false,
+  /** A masker of the test's own in place of the stand-in that hides `vault` values (the sliced-scope tests). */
+  masker?: Redaction,
 ): Promise<World> {
   const dir = await mkdtemp(join(tmpdir(), 'fy-acp-'));
   const lines: string[] = [];
@@ -236,7 +238,7 @@ export async function world(
     },
   };
   const hide = (value: string): string => vault.reduce((out, secret) => out.split(secret).join('[vault]'), value);
-  const redaction: Redaction = {
+  const redaction: Redaction = masker ?? {
     read: async fn => {
       if (maskerDown) throw new Error('masker down');
       return await fn({ text: hide } as never);

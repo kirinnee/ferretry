@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { definePort, type FerretId, type KernelPorts } from '@ferretry/kernel/contract';
+import { definePort, type FerretId, type KernelPorts, type Redaction } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
 import {
@@ -16,6 +16,7 @@ import {
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
 import type { AcpApi, AcpRecord, AcpSendOutcome } from '@ferretry/plugin-acp/contract';
+import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import { DSH_VERSION } from '../../contract/index.ts';
 import { CURRENT_PATH, ENTRY_IN_RUNTIME, NODE_IN_RUNTIME } from '../../daemon/lib/install.ts';
@@ -121,12 +122,14 @@ async function fixture(
     noAcp?: boolean;
     acp?: Parameters<typeof fakeAcp>[0];
     config?: Record<string, unknown>;
+    redaction?: Redaction;
   } = {},
 ) {
   const calls: { program: string; args: readonly string[]; env: unknown; sealed?: boolean }[] = [];
   const acp = fakeAcp(options.acp);
   const host = await testHost({
     plugins: [harnessOwner, daemon],
+    ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
     clock: fixedClock('2026-12-02T09:00:00Z'),
     uses: {
       logins: { launchRefusal: async () => options.launchRefusal },
@@ -507,6 +510,40 @@ describe('dsh home, transcript and sending', () => {
     ]);
     await f.host.stop();
   });
+
+  test('CORE-4c-3: entries are masked through textAsync with the sync text’s answer, and never asks the sync text for a large one (cap WINDOW records of 256 KiB, acp transcript)', async () => {
+    const records = (filler: string): readonly AcpRecord[] => [
+      { v: 1, at: at(1), kind: 'user', text: `say ${SECRET}` },
+      {
+        v: 1,
+        at: at(4),
+        kind: 'tool',
+        id: 't1',
+        title: 'Read a.txt',
+        tool: 'read',
+        status: 'pending',
+        input: `{"p":"${SECRET}"}`,
+      },
+      { v: 1, at: at(5), kind: 'tool-update', id: 't1', status: 'completed', output: `${SECRET} ${filler}` },
+      { v: 1, at: at(9), kind: 'assistant', text: 'ok' },
+    ];
+    const gauges = { sync: { big: 0, sliced: 0 }, sliced: { big: 0, sliced: 0 } };
+    const old = await fixture({ redaction: standIn(gauges.sync, false), acp: { records: records('x') } });
+    const now = await fixture({ redaction: standIn(gauges.sliced, true), acp: { records: records('x') } });
+    const before = await old.harness.transcript.read(old.spec.ferret);
+    const after = await now.harness.transcript.read(now.spec.ferret);
+    expect(after).toEqual(before);
+    expect(JSON.stringify(after)).not.toContain(SECRET);
+    expect(JSON.stringify(after)).toContain(MASKED);
+    expect(gauges.sliced.sliced).toBeGreaterThan(0);
+    const large = await fixture({
+      redaction: standIn(gauges.sliced, true),
+      acp: { records: records('y'.repeat(256 * 1024)) },
+    });
+    await large.harness.transcript.read(large.spec.ferret);
+    expect(gauges.sliced.big).toBe(0);
+    for (const f of [old, now, large]) await f.host.stop();
+  }, 60_000);
 
   test('identical records read as distinct entries', async () => {
     const f = await fixture();

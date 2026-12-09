@@ -1,0 +1,23 @@
+# packages/core/kernel: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+1 packages/core/kernel/contract/accepted.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
+4 packages/core/kernel/host/adapters/host-facts.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+6 packages/core/kernel/host/adapters/host-facts.ts::whole-read  # today: whole file read
+1 packages/core/kernel/host/adapters/node-fs.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+3 packages/core/kernel/host/adapters/node-fs.ts::whole-read  # today: whole file read
+1 packages/core/kernel/host/adapters/pinned/descriptor-bracket.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+3 packages/core/kernel/host/adapters/pinned/descriptor-calls.ts::whole-read  # today: whole file read
+2 packages/core/kernel/host/adapters/pinned/posix-session-root-pinner.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/core/kernel/host/adapters/pinned/procfs-session-root-pinner.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/core/kernel/host/adapters/proc-io-pressure.ts::whole-read  # today: whole file read
+1 packages/core/kernel/host/adapters/process-table.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+3 packages/core/kernel/host/adapters/process-table.ts::whole-read  # today: whole file read
+2 packages/core/kernel/host/adapters/self-counters.ts::whole-read  # today: whole file read
+1 packages/core/kernel/host/config/service.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+1 packages/core/kernel/host/config/write-set-journal.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
+1 packages/core/kernel/host/home-settings.ts::whole-read  # today: whole file read
+1 packages/core/kernel/host/receipts/store.ts::sqlite  # boot: one pass over at most the 200,000 receipt rows when the file is opened, to load the live row, byte and per-caller totals; never on a request
+1 packages/core/kernel/host/state/file-operations.ts::whole-read  # today: whole file read
+1 packages/core/kernel/host/state/host-fs.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
+2 packages/core/kernel/plugin.ts::unmarked-write  # agent/tools and agent/config run whatever tool the body names: no repeat rule can be claimed for the route

@@ -7,6 +7,7 @@ import should from 'should';
 import type { AcpMcpServerSpec, McpHost } from '../../../contract/index.ts';
 import { fsAppStore } from '../../../agent/mcp/adapters/app-store.ts';
 import { connectMcp, type McpOptions } from '../../../agent/mcp/index.ts';
+import { serverDigest } from '../../../agent/mcp/lib/server-digest.ts';
 import { PAGE, SECRET } from '../../support/mcp/app-fixture-server.ts';
 import { startHttpFixture } from '../../support/mcp/http-fixture.ts';
 
@@ -110,6 +111,7 @@ describe('connectMcp over stdio against an MCP App server', () => {
       tool: 'get-time',
       resourceUri: 'ui://apps/get-time.html',
       sha256: expected,
+      serverDigest: serverDigest(stdio('apps')),
       bytes: Buffer.byteLength(PAGE('apps')),
       prefersBorder: true,
     });
@@ -118,6 +120,19 @@ describe('connectMcp over stdio against an MCP App server', () => {
     should((await stat(file)).mode & 0o777).equal(0o600);
     should(JSON.stringify(outcome)).not.containEql('<script>');
     should((await readdir(join(home, 'apps'))).filter(name => name.endsWith('.tmp'))).eql([]);
+  });
+
+  it('stamps every app with the digest of its server’s config: stable, re-pointing changes it, secrets never reach it', async () => {
+    const first = await shownApp((await rig([stdio('apps', { FIXTURE_TOKEN: 'one-secret-value' })])).host);
+    const again = await shownApp((await rig([stdio('apps', { FIXTURE_TOKEN: 'another-secret-value' })])).host);
+    const moved = await shownApp((await rig([{ ...stdio('apps'), args: [FIXTURE, '--moved'] }])).host);
+    should(first?.serverDigest).equal(serverDigest(stdio('apps')));
+    // the same server with other env values: the same digest, so the person's grant survives a rotated key
+    should(again?.serverDigest).equal(first?.serverDigest);
+    should(moved?.serverDigest).not.equal(first?.serverDigest);
+    should(JSON.stringify([first, again, moved]))
+      .not.containEql('secret-value')
+      .and.not.containEql(SECRET);
   });
 
   it('answers an app tools/call round-trip for an app-only tool and for a both-audience tool', async () => {

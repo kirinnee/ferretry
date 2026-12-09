@@ -1,27 +1,28 @@
 import { describe, expect, test } from 'bun:test';
-import type { StatePort } from '@ferretry/kernel/contract';
 import { FerretsLiveness } from '../../../daemon/adapters/ferrets.ts';
-import { KernelFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
+import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
 
 const COUNT = 500;
 const ids = Array.from({ length: COUNT }, (_, i) => `f${i}`);
-const file = {
-  format: 1,
-  ferrets: Object.fromEntries(ids.map(id => [id, { card: { id: `F${id}` }, anchor: null, skip: null }])),
-};
+const rows = ids.map(id => ({
+  ferret: id,
+  task: JSON.stringify({ id: `F${id.slice(1)}` }),
+  anchor: null,
+  skip_reason: null,
+  skip_at: null,
+}));
 
-/** The real focus store over a state port that counts reads of the one focus file. */
+/** The real focus store over a database that counts reads of the focus table. */
 const world = () => {
   const counts = { reads: 0 };
-  const state = {
-    read: async () => {
+  const db = {
+    read: async (_sql: string, params: readonly unknown[]) => {
       counts.reads += 1;
-      return { ok: true, value: file };
+      return { ok: true, value: params[0] === '' ? rows : [] };
     },
-  } as unknown as StatePort;
-  const focus = new KernelFerretFocus(
-    state,
-    {} as never,
+  } as never;
+  const focus = new SqliteFerretFocus(
+    db,
     { get: async () => undefined },
     { run: async (_key, work) => await work() },
     { warn: () => undefined },
@@ -35,19 +36,21 @@ const world = () => {
 };
 
 describe('the board roster', () => {
-  test('reads the focus file once for 500 ferrets, not once per ferret', async () => {
+  test('reads the focus table once for 500 ferrets, not once per ferret', async () => {
     const { counts, liveness } = world();
     const roster = await liveness.roster();
     expect(roster.sessions.size).toBe(COUNT);
-    expect(roster.sessions.get('f7')?.focusCard).toEqual({ id: 'Ff7' });
-    expect(counts.reads).toBe(1);
+    expect(roster.sessions.get('f7')?.focusCard).toEqual({ id: 'F7' });
+    // One page of 500 rows and the empty page that ends it: two reads, never one per ferret.
+    expect(counts.reads).toBe(2);
   });
 
-  test('settled reads the focus file once for the named ferrets', async () => {
+  test('settled reads the focus table once for the named ferrets', async () => {
     const { counts, liveness } = world();
     await liveness.settled(ids.slice(0, 100), async fresh => {
       expect(fresh.sessions.size).toBe(100);
     });
-    expect(counts.reads).toBe(1);
+    // One page of 500 rows and the empty page that ends it: two reads, never one per ferret.
+    expect(counts.reads).toBe(2);
   });
 });
