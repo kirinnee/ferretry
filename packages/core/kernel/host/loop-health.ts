@@ -1,4 +1,4 @@
-import { type Instant, instantFromEpochMs } from '@ferretry/std';
+import { type Duration, type Instant, instantFromEpochMs, milliseconds } from '@ferretry/std';
 
 /**
  * WHETHER THIS PROCESS IS ANSWERING, AND IF NOT, WHY: the event loop's own account of its lateness, the disk's pressure
@@ -104,11 +104,11 @@ export interface LoopStall {
 }
 
 export interface EventLoopView {
-  /** How late the most recent tick fired. */
+  /** How late the most recent tick fired. Asking from idle wakes the meter, so a `/healthz` read is that wake tick: near 0. `maxLagMs`, `p99Ms` and `lastStall` carry a stall. */
   readonly lagMs: number;
   /** The worst lateness since this process started. */
   readonly maxLagMs: number;
-  /** The 99th-percentile lateness of the last {@link LAG_WINDOW} ticks (about ten seconds at the default tick). */
+  /** The 99th-percentile lateness of the last {@link LAG_WINDOW} ticks (about ten seconds at the busy tick, longer while idle). */
   readonly p99Ms: number;
   /** How many ticks were late by at least the stall threshold. */
   readonly stalls: number;
@@ -124,8 +124,12 @@ export interface EventLoopView {
  */
 type LoopObserver = (lagMs: number, atMs: number, during: () => readonly string[]) => void;
 
-/** A tick every 10 ms, and a stall at 100 ms late: the daemon's budget is no main-thread slice over 100 ms. */
-export const LOOP_INTERVAL_MS = 10;
+/** A tick every 10 ms while there is work in flight, and a stall at 100 ms late: the daemon's budget is no main-thread slice over 100 ms. */
+const LOOP_INTERVAL_MS = 10;
+/** The tick with nothing in flight: a tenth of the wakeups, and a stall still shows (as coarsely as this). */
+const LOOP_IDLE_INTERVAL_MS = 100;
+/** Work counts toward the fast tick for this long after it starts: a promise open longer is parked on I/O, not using the thread. */
+export const BUSY_AGE_MS = 250;
 const LOOP_STALL_MS = 100;
 /** How many ticks the p99 is read over: ten seconds of the default tick. */
 export const LAG_WINDOW = 1_024;
@@ -133,6 +137,8 @@ export const LAG_WINDOW = 1_024;
 export interface LoopMeter {
   /** One tick of the timer. */
   tick(): void;
+  /** The interval the NEXT tick is due after, so its lateness is measured against the period actually in force. */
+  expect(intervalMs: number): void;
   /** Hears every tick's lateness until the function it returns is called. */
   observe(observer: LoopObserver): () => void;
   /** Total ms the loop has been unable to run, through NOW (an unfired late tick counts). Never decreasing. */
@@ -154,7 +160,7 @@ export function createLoopMeter(options: {
 }): LoopMeter {
   const { nowMs } = options;
   const monoMs = options.monoMs ?? nowMs;
-  const intervalMs = options.intervalMs ?? LOOP_INTERVAL_MS;
+  let intervalMs = options.intervalMs ?? LOOP_INTERVAL_MS;
   const stallMs = options.stallMs ?? LOOP_STALL_MS;
   const pressure = options.io ?? ((): undefined => undefined);
   const during = options.during ?? ((): readonly string[] => []);
@@ -172,6 +178,9 @@ export function createLoopMeter(options: {
     observe(observer) {
       observers.add(observer);
       return () => void observers.delete(observer);
+    },
+    expect(next) {
+      intervalMs = next;
     },
     tick() {
       const mono = monoMs();
@@ -213,6 +222,56 @@ export function createLoopMeter(options: {
         ...(worstStall === undefined ? {} : { worstStall }),
         ...(reading === undefined ? {} : { io: ioPressureView(reading) }),
       };
+    },
+  };
+}
+
+/**
+ * Drives {@link LoopMeter.tick}: every {@link LOOP_INTERVAL_MS} while `busy()` (work that started lately is in flight, or the daemon booting),
+ * every {@link LOOP_IDLE_INTERVAL_MS} while it is not, so an idle daemon wakes a tenth as often. `wake()` is every start of work: while slow it ticks at once (so a stall that has already happened is on the record) and goes fast without
+ * waiting out a slow period; the way back is noticed by the next fast tick. An idle stall reads coarser: a hold that
+ * starts partway through a 100 ms wait reads as about its length minus the wait left, so one a little over the stall
+ * threshold can read under it.
+ */
+export function startLoopTicks(options: {
+  readonly meter: LoopMeter;
+  readonly every: (interval: Duration, fn: () => void) => () => void;
+  readonly busy: () => boolean;
+  /** Runs after every tick (the watchdog's heartbeat). */
+  readonly onTick?: () => void;
+}): { wake(): void; stop(): void } {
+  const { meter } = options;
+  const wanted = (): number => (options.busy() ? LOOP_INTERVAL_MS : LOOP_IDLE_INTERVAL_MS);
+  let current = wanted();
+  let cancel: (() => void) | undefined;
+  let stopped = false;
+  const arm = (): void => {
+    meter.expect(current);
+    cancel = options.every(milliseconds(current), fire);
+  };
+  const retime = (): void => {
+    const next = wanted();
+    if (next === current) return;
+    cancel?.();
+    current = next;
+    arm();
+  };
+  function fire(): void {
+    meter.tick();
+    options.onTick?.();
+    retime();
+  }
+  arm();
+  return {
+    wake() {
+      if (stopped || current === LOOP_INTERVAL_MS) return;
+      meter.tick();
+      options.onTick?.();
+      retime();
+    },
+    stop() {
+      stopped = true;
+      cancel?.();
     },
   };
 }
