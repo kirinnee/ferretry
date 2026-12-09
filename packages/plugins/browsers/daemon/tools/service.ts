@@ -45,6 +45,7 @@ import { type CheckSolver, HUMAN_CHECK_NOTE, solveCheck } from '../challenges/so
 import type { LoginRecovery } from './recovery.ts';
 import { hostOf, surfaceOf } from './surface-facts.ts';
 import type { ResolvedSurface, ToolCaller } from './types.ts';
+import { maskedPageText } from '../masked-text.ts';
 import type { BrowserToolCall } from './wire.ts';
 
 /**
@@ -1301,7 +1302,7 @@ export class BrowserTools {
     if (Object.keys(reading).length === 0) return reading;
     const covered = await this.readingCovered(reading);
     try {
-      return await this.ports.kernel.redaction.read(scrub =>
+      return await this.ports.kernel.redaction.read(async scrub =>
         covered
           ? {
               // A page that holds a sealed value: where it is is its origin, what it says is not shown.
@@ -1311,7 +1312,7 @@ export class BrowserTools {
             }
           : {
               ...(reading.url === undefined ? {} : { url: scrub.text(reading.url) }),
-              ...(reading.text === undefined ? {} : { text: scrub.text(reading.text) }),
+              ...(reading.text === undefined ? {} : { text: await maskedPageText(scrub, reading.text) }),
               ...(reading.dialog === undefined ? {} : { dialog: scrub.text(reading.dialog) }),
               ...(reading.names === undefined ? {} : { names: reading.names.map(name => scrub.text(name)) }),
             },
