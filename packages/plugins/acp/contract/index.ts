@@ -179,6 +179,8 @@ export const AppRefSchema = z.strictObject({
   tool: z.string().min(1).max(200),
   resourceUri: z.string().min(1).max(2000).startsWith('ui://'),
   sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  /** A digest of the MCP server's config (never its secrets): a grant cannot outlive a server whose name was re-pointed. Absent until the agent fills it. */
+  serverDigest: z.string().min(8).max(128).optional(),
   bytes: z.number().int().min(0).max(MAX_APP_RESOURCE_BYTES),
   csp: z
     .strictObject({

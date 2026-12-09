@@ -84,7 +84,7 @@ export function transcriptEntries(records: readonly AcpRecord[]): readonly Trans
           },
         ];
       case 'app': {
-        const { server, tool, resourceUri, sha256, bytes, csp, prefersBorder } = record.app;
+        const { server, tool, resourceUri, sha256, bytes, csp, prefersBorder, serverDigest } = record.app;
         const app: Record<string, JsonValue> = {
           server,
           tool,
@@ -100,6 +100,7 @@ export function transcriptEntries(records: readonly AcpRecord[]): readonly Trans
                 },
               }),
           ...(prefersBorder === undefined ? {} : { prefersBorder }),
+          ...(serverDigest === undefined ? {} : { serverDigest }),
         };
         return [
           {
@@ -107,7 +108,8 @@ export function transcriptEntries(records: readonly AcpRecord[]): readonly Trans
             at: at(record),
             role: 'tool',
             text: `App from ${server}: ${tool}`,
-            data: { app },
+            // `call` is the ACP call this app belongs to: the chat pairs the app with that call by id, never by guessing.
+            data: { app, call: record.id },
             tools: { results: [record.id] },
           },
         ];

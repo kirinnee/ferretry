@@ -39,6 +39,7 @@ import { ArrowUp, Plus, Zap } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type ComposerAccount, type ComposerToolsProps, transformTextIndex } from '../../contract/index.ts';
 import { useOptionalConversationClient } from '../client.ts';
+import { useAppDraftNote } from './app-draft-note.tsx';
 import { uploadAttachment as uploadFerretAttachment } from './attachment-upload.ts';
 import { formatAttachmentSize } from './attachments.ts';
 import { type ComposerApi, composerApi } from './composer-api.ts';
@@ -716,6 +717,8 @@ export function Composer({
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
+  const appNote = useAppDraftNote(draft, setDraft);
+
   // Publish this composer as the quote target for its own (daemon, session).
   // Transcript quoting addresses a scope, never "whatever textarea is visible" —
   // two panes can belong to different daemons.
@@ -726,7 +729,7 @@ export function Composer({
         : registerComposerQuoteTarget({
             ...scope,
             draft: () => draftRef.current,
-            replaceDraft: next => {
+            replaceDraft: appNote.around(next => {
               // A quote or an "Add to chat" delivery is a reader who is about to
               // TYPE. Landing them in normal mode would answer their next letter
               // with a command, so every programmatic draft delivery returns to
@@ -754,9 +757,9 @@ export function Composer({
               } catch {
                 // Intentionally ignored — see above.
               }
-            },
+            }),
           }),
-    [scope, setDraft, isDetached],
+    [scope, setDraft, isDetached, appNote.around],
   );
 
   useEffect(() => {
@@ -1426,6 +1429,7 @@ export function Composer({
       <label className="sr-only" htmlFor={`${fieldId}-input`}>
         Message
       </label>
+      {appNote.element}
       {typingHint === null ? null : (
         <p className="fy-composer-presence" data-composer-presence="" role="status">
           <span aria-hidden="true" className="fy-composer-presence__dot" />
