@@ -161,17 +161,32 @@ const plural = (count: number, word: string): string => `${String(count)} ${word
 const handedNote = (askOwner: true | string | undefined): string =>
   askOwner === undefined ? '' : ' and asked the owner to take over (wait for them)';
 
-/** The text a reading act returns, masked: what the agent may see (I103). */
-function maskedText(scope: RedactionScope, text: string): string {
-  return scope.text(text);
+/**
+ * The text a reading act returns, masked: what the agent may see (I103). Up to 2,000 lines x the pane width (400-800 KiB, D:
+ * AGENT_TOOL_MAX_READ_LINES), so it is masked through the scope's sliced `textAsync` when it has one: the event loop gets a turn
+ * while it is read. A scope without one answers `text`, as it always did. A failure fails the read: nothing unmasked is returned.
+ */
+async function maskedText(scope: RedactionScope, text: string): Promise<string> {
+  return scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
 }
 
 /**
  * Whether a wait for text is over, decided on the MASKED screen (I103): a value the daemon just typed is masked BEFORE
  * the match, so neither "matched" nor "not matched" can tell the agent whether a guess is in the hidden text.
  */
-function waitMatches(scope: RedactionScope, screen: string, needle: string): boolean {
-  return scope.text(screen).includes(needle);
+async function waitMatches(scope: RedactionScope, screen: string, needle: string): Promise<boolean> {
+  return (await maskedText(scope, screen)).includes(needle);
+}
+
+/**
+ * What one poll of a wait learned about the masked screen: the raw screen and the vault's fingerprint it was masked under,
+ * and the verdict. The next poll reuses the verdict only when BOTH are equal (a screen nobody has written to is not masked
+ * again; a vault whose values changed, or one that cannot say, is asked afresh).
+ */
+interface MaskedPoll {
+  readonly screen: string;
+  readonly fingerprint: string;
+  readonly matched: boolean;
 }
 
 export class TerminalToolService {
@@ -331,6 +346,7 @@ export class TerminalToolService {
     const { sessionId } = caller;
     const deadline = this.ports.clock.now() + (call.timeoutMs ?? AGENT_TOOL_DEFAULT_WAIT_MS);
     const tail = async (): Promise<string> => clipOutput(await this.readText(caller, surface, 'wait', WAIT_TAIL_LINES));
+    let previous: MaskedPoll | undefined;
     for (;;) {
       await this.ports.sleep(AGENT_TOOL_POLL_MS);
       if (caller.kind === 'agent') await this.assertFree(sessionId, surface);
@@ -341,10 +357,19 @@ export class TerminalToolService {
           : this.matched(
               await this.ports.act(surface.id, 'wait', async () => {
                 const screen = await this.ports.terminals.text(sessionId, surface.id, WAIT_SEARCH_LINES);
-                return await this.ports.read(scope => ({
-                  kind: 'content' as const,
-                  data: { matched: waitMatches(scope, screen, needle) },
-                }));
+                return await this.ports.read(async scope => {
+                  const fingerprint = scope.fingerprint?.();
+                  const last = previous;
+                  const matched =
+                    last !== undefined &&
+                    fingerprint !== undefined &&
+                    last.fingerprint === fingerprint &&
+                    last.screen === screen
+                      ? last.matched
+                      : await waitMatches(scope, screen, needle);
+                  previous = fingerprint === undefined ? undefined : { screen, fingerprint, matched };
+                  return { kind: 'content' as const, data: { matched } };
+                });
               }),
               surface,
               caller,
@@ -373,7 +398,7 @@ export class TerminalToolService {
   ): Promise<string> {
     const answer = await this.ports.act(surface.id, op, async () => {
       const text = await this.ports.terminals.text(caller.sessionId, surface.id, lines);
-      return await this.ports.read(scope => ({ kind: 'content' as const, text: maskedText(scope, text) }));
+      return await this.ports.read(async scope => ({ kind: 'content' as const, text: await maskedText(scope, text) }));
     });
     return this.acted(answer, surface, caller).text ?? '';
   }
