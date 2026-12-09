@@ -15,14 +15,15 @@ export class SampleBuffer {
     return this.used;
   }
 
-  append(pcm: Int16Array): void {
-    if (this.used + pcm.length > this.data.length) {
-      const grown = new Float32Array(Math.max(this.data.length * 2, this.used + pcm.length));
+  append(samples: Int16Array): void {
+    if (this.used + samples.length > this.data.length) {
+      const grown = new Float32Array(Math.max(this.data.length * 2, this.used + samples.length));
       grown.set(this.data.subarray(0, this.used));
       this.data = grown;
     }
-    for (let index = 0; index < pcm.length; index += 1) this.data[this.used + index] = (pcm[index] ?? 0) / 32768;
-    this.used += pcm.length;
+    for (let index = 0; index < samples.length; index += 1)
+      this.data[this.used + index] = (samples[index] ?? 0) / 32768;
+    this.used += samples.length;
   }
 
   /** A copy of `[from, to)`. */

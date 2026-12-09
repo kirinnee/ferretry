@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import { UNIT_SAMPLES, decodeDownlinkUnit, encodeUplinkUnit, type StreamSnapshot } from '../../contract/index.ts';
+import { openRealCodec, realCodecs } from '../support/daemon/stream-codec.ts';
 import { SpeechEngine } from '../../daemon/lib/engine/engine.ts';
 import { VoiceStream } from '../../daemon/lib/stream/session.ts';
 import { DiskFiles, nativeFor, nativeHost } from './disk-files.ts';
@@ -19,6 +20,8 @@ import { DiskFiles, nativeFor, nativeHost } from './disk-files.ts';
  */
 const ASKED = process.env.FY_VOICE_STREAM_REAL === '1';
 const CLIP = join(import.meta.dir, 'dev/speed-bench/clip-5s.wav');
+/** The link class the stream opens in: `FY_VOICE_STREAM_CLASS=a` runs the same clip through the 16 kbps class. */
+const CLASS = process.env.FY_VOICE_STREAM_CLASS === 'a' ? 'a' : 'clean';
 
 function pcmOf(wav: Uint8Array): Int16Array {
   const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
@@ -60,7 +63,7 @@ describe.skipIf(!ASKED)('the voice stream with the real speech engine', () => {
       const claimed = new Set<string>();
       const downstream: SocketDownstream = {
         send: frame => {
-          frames.push({ at: performance.now(), snapshot: decodeDownlinkUnit(frame as Uint8Array) });
+          frames.push({ at: performance.now(), snapshot: decodeDownlinkUnit(CLASS, frame as Uint8Array).snapshot });
           return (frame as Uint8Array).byteLength;
         },
         close: () => undefined,
@@ -69,6 +72,7 @@ describe.skipIf(!ASKED)('the voice stream with the real speech engine', () => {
       const stream = new VoiceStream({
         engine,
         clock: realClock as never,
+        codecs: realCodecs(),
         downstream,
         streamId: 'real',
         nonce: () =>
@@ -90,13 +94,23 @@ describe.skipIf(!ASKED)('the voice stream with the real speech engine', () => {
       });
       await stream.open();
       stream.fromClient(
-        JSON.stringify({ t: 'start', v: 1, purpose: 'chat', ferretId: 'real-ferret', session: 'vm-real-session' }),
+        JSON.stringify({
+          t: 'start',
+          v: 2,
+          codec: 'opus',
+          class: CLASS,
+          purpose: 'chat',
+          ferretId: 'real-ferret',
+          session: 'vm-real-session',
+        }),
       );
 
       const clip = pcmOf(new Uint8Array(await readFile(CLIP)));
       const lead = 2 * 16_000;
       const tail = 4 * 16_000;
       const total = lead + clip.length + tail;
+      // The phone's encoder: the same libopus, at the class's bitrate.
+      const phone = openRealCodec(CLASS);
       const begun = performance.now();
       let speechEndedAt = 0;
       for (let at = 0; at < total; at += UNIT_SAMPLES) {
@@ -105,8 +119,8 @@ describe.skipIf(!ASKED)('the voice stream with the real speech engine', () => {
         if (at - lead + UNIT_SAMPLES >= clip.length && speechEndedAt === 0) speechEndedAt = performance.now();
         const echo = frames.at(-1)?.snapshot.nonce;
         stream.fromClient(
-          encodeUplinkUnit({
-            pcm: at < lead || at - lead >= clip.length ? new Int16Array(UNIT_SAMPLES) : pcm,
+          encodeUplinkUnit(CLASS, {
+            packet: phone.encode(at < lead || at - lead >= clip.length ? new Int16Array(UNIT_SAMPLES) : pcm),
             control: 'none',
             echo,
           }),
@@ -128,6 +142,10 @@ describe.skipIf(!ASKED)('the voice stream with the real speech engine', () => {
       console.log(
         'sent',
         sent.map(item => ({ sendId: item.sendId, message: item.message })),
+      );
+      console.log(
+        'outcomes',
+        JSON.stringify([...new Set(frames.map(item => item.snapshot.last?.outcome ?? item.snapshot.error?.code))]),
       );
       expect(interim.length).toBeGreaterThan(0);
       expect(entry).toHaveLength(1);
