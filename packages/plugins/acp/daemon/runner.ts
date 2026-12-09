@@ -49,7 +49,7 @@ import type { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
 import { isSettableName, refusedArgv } from './lib/argv.ts';
 import { counted } from './lib/count.ts';
 import { codeLabel } from './lib/codec.ts';
-import { hasUnmaskable, maskDeep, scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
+import { hasUnmaskable, maskDeepAsync, scopeText, scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
 import {
   ANSWER_TOO_LARGE,
   BAD_METHOD,
@@ -656,7 +656,7 @@ export class AcpRunner implements Runner, AcpApi {
     const received = jsonText(answered.value);
     if (received === undefined || received.length > MAX_EXTENSION_RESULT_BYTES) return err(ANSWER_TOO_LARGE);
     const masked = await this.deps.redaction
-      .read(scope => maskDeep(live.scrub.deep(answered.value), scope.text))
+      .read(async scope => await maskDeepAsync(live.scrub.deep(answered.value), scopeText(scope)))
       .catch(() => undefined);
     // A masker that fails drops the answer (fail closed), as it does for a record.
     return masked === undefined && answered.value !== undefined ? err(UNMASKABLE) : ok(masked);
