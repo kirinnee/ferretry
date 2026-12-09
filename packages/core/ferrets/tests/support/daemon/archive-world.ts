@@ -4,7 +4,7 @@
  * archive's age and runs the job, then reads `GET /v1/archived-sessions` and the archive document.
  */
 import { randomUUID } from 'node:crypto';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
@@ -133,7 +133,7 @@ export async function archiveWorld(options: ArchiveWorldOptions = {}) {
       ...(options.packs === true ? [fakePacks().plugin] : []),
     ],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     ...(options.afterHours === undefined ? {} : { config: { 'archive.yaml': { afterHours: options.afterHours } } }),
   });
   return { h, board, agenda, runner, harness };

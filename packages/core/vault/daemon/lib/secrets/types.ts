@@ -80,6 +80,12 @@ export interface SecretVaultDocument {
 export interface SecretDocumentStore {
   read(): Promise<SecretVaultDocument | undefined>;
   write(document: SecretVaultDocument): Promise<void>;
+  /**
+   * A number that moves whenever the document may have changed (counted by the store itself, around each write), so a
+   * holder of something derived from the document can keep it without reading the document again. A store that cannot
+   * say leaves this out and is read and compared instead.
+   */
+  version?(): number;
 }
 
 /**

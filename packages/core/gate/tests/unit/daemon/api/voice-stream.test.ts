@@ -39,7 +39,14 @@ for (const cut of ['device', 'machine'] as const) {
     const engine = h.provided(VoicePort).engine;
     const view = spyOn(engine, 'view').mockResolvedValue({ state: 'ready', machine: 'synthetic' } as never);
     const speech = spyOn(engine, 'detectSpeech').mockResolvedValue([]);
-    const start = JSON.stringify({ t: 'start', v: 1, purpose: 'chat', ferretId: 'fer-1' });
+    const start = JSON.stringify({
+      t: 'start',
+      v: 2,
+      codec: 'opus',
+      class: 'clean',
+      purpose: 'chat',
+      ferretId: 'fer-1',
+    });
     try {
       const chat = await h.socket('/v1/voice/stream', { as: { kind: 'device', holder: 'phone' } });
       const contender = await h.socket('/v1/voice/stream', { as: { kind: 'device', holder: 'replacement' } });
@@ -51,8 +58,8 @@ for (const cut of ['device', 'machine'] as const) {
       await h.settle();
       expect(contender.closed).toEqual(STREAM_CLOSES.busy);
       const tester = await h.socket('/v1/voice/stream', { as: { kind: 'device', holder: 'tester' } });
-      tester.handler?.fromClient(JSON.stringify({ t: 'start', v: 1, purpose: 'test' }));
-      const snapshots = () => chat.frames.map(frame => decodeDownlinkUnit(frame as Uint8Array));
+      tester.handler?.fromClient(JSON.stringify({ t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' }));
+      const snapshots = () => chat.frames.map(frame => decodeDownlinkUnit('clean', frame as Uint8Array).snapshot);
       expect(snapshots().at(-1)?.state).toBe('listening');
       expect(chat.closed).toBeUndefined();
       w.gate.policyChanged();
@@ -86,7 +93,9 @@ for (const cut of ['device', 'machine'] as const) {
       await clock.advance(200);
       await clock.advance(200);
       expect(replacement.closed).toBeUndefined();
-      expect(replacement.frames.map(frame => decodeDownlinkUnit(frame as Uint8Array)).at(-1)?.state).toBe('listening');
+      expect(
+        replacement.frames.map(frame => decodeDownlinkUnit('clean', frame as Uint8Array).snapshot).at(-1)?.state,
+      ).toBe('listening');
     } finally {
       view.mockRestore();
       speech.mockRestore();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
-import { encodeDownlinkUnit, type StreamSnapshot, UNIT_SAMPLES } from '../../../contract/index.ts';
+import { encodeDownlinkUnit, type StreamSnapshot } from '../../../contract/index.ts';
 import {
   type DictationDraftResult,
   type DictationHandle,
@@ -8,10 +8,11 @@ import {
   useDictation,
 } from '../../../app/hooks/use-dictation.ts';
 import { daemonConnection } from '../../../app/shell-voice.ts';
-import type { MicSource } from '../../../app/lib/stream/voice-stream.ts';
+import type { MicSource, MicUnit } from '../../../app/lib/stream/voice-stream.ts';
 import { MachineVoice } from '../../../app/lib/stt/machine-voice.ts';
 import type { OnDeviceVoices } from '../../../app/lib/stt/on-device-voices.ts';
 import { DEFAULT_STT_SETTINGS, type SttSettings } from '../../../app/lib/stt/stt-settings.ts';
+import { COLD_LINK_CLASS, micUnit } from '../../support/app/stream-wire.ts';
 import { fakeRecognitionProvider } from '../../support/app/browser-recognition.ts';
 import { interact, mount } from '../../support/app/dom.ts';
 
@@ -27,13 +28,13 @@ const settingsWith = (patch: Partial<SttSettings> = {}): SttSettings => ({ ...DE
 
 const NONCE = 'aaaaaaaaaaaaaaaa';
 const unit = (patch: Partial<StreamSnapshot>): Uint8Array =>
-  encodeDownlinkUnit({ v: 1, state: 'listening', nonce: NONCE, turn: 0, ...patch });
+  encodeDownlinkUnit(COLD_LINK_CLASS, { v: 2, state: 'listening', nonce: NONCE, turn: 0, ...patch });
 
 /** The paired machine: counts the sockets opened, and speaks when told. */
 function fakeMachine() {
   let listeners: PluginSocketListeners | undefined;
   let opened = 0;
-  let micOn: ((pcm: Int16Array) => void) | undefined;
+  let micOn: ((unit: MicUnit) => void) | undefined;
   const socket: PluginSocket = { send: () => undefined, close: () => undefined };
   const mic: MicSource = {
     start: async onUnit => {
@@ -61,7 +62,7 @@ function fakeMachine() {
       await Promise.resolve();
       await Promise.resolve();
     },
-    tick: () => micOn?.(new Int16Array(UNIT_SAMPLES).fill(40)),
+    tick: () => micOn?.(micUnit(40)),
     says: (patch: Partial<StreamSnapshot>) => listeners?.onFrame(unit(patch)),
   };
 }

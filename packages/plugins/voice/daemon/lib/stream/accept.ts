@@ -3,12 +3,15 @@ import { AUDIT_KINDS, type AuditDraft, cap } from '@ferretry/core-gate/contract'
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import type { VoiceEngineApi } from '../../../contract/index.ts';
+import type { CodecPort } from './opus.ts';
 import { StreamRegistry } from './registry.ts';
 import { VoiceStream, type StreamParts } from './session.ts';
 
 /** What `GET /v1/voice/stream` needs from the daemon. */
 export interface VoiceStreamDeps {
   readonly engine: Pick<VoiceEngineApi, 'view' | 'openTurn' | 'detectSpeech'>;
+  /** The sound codec of each stream (Opus in the voice host). */
+  readonly codecs: CodecPort;
   /** The machine's reply voice: asked about by a stream that wants it, never needed by one that does not. */
   readonly reply?: StreamParts['reply'];
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
@@ -119,6 +122,7 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
       let stopWatching: (() => void) | undefined;
       const stream = new VoiceStream({
         engine: deps.engine,
+        codecs: deps.codecs,
         reply: deps.reply,
         clock: deps.clock,
         downstream,

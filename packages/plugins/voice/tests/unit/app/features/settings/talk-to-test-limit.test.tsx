@@ -15,6 +15,7 @@ const harness = () => {
   const log = { starts: 0, closed: [] as unknown[], micStopped: 0 };
   const mic: MicSource = {
     start: async () => undefined,
+    setMuted: () => undefined,
     stop: () => {
       log.micStopped += 1;
     },

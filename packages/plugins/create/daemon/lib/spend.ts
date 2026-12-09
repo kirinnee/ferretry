@@ -187,12 +187,13 @@ const PROMPT_SHOWN = 400;
 async function allAnswers(asks: SpendAsks, from: string | undefined): Promise<AskAnswerV2[]> {
   const out: AskAnswerV2[] = [];
   let after: string | undefined = from;
-  do {
+  for (;;) {
     const page = await asks.answers({}, after);
     out.push(...page.rows);
-    after = page.next ?? undefined;
-  } while (after !== undefined);
-  return out;
+    // A feed that hands back the cursor it was given has no more to say: stop, never spin the money queue.
+    if (page.next === null || page.next === after) return out;
+    after = page.next;
+  }
 }
 
 /** The feed lists every owner act (dismiss, done, choose...): only an approve or a reject is a say on spending. */
@@ -250,7 +251,28 @@ export async function catchUpAnswers(asks: SpendAsks, ledger: SpendLedger): Prom
     const record = [...decisions.values()].find(
       each => each.decision === 'pending' && each.ask === answer.ask && each.recovery === undefined,
     );
-    if (record === undefined) continue;
+    if (record === undefined) {
+      // A raise that landed but whose receipt this ledger never saw: the next dear call replays the raise and owns the answer.
+      const unbound = [...decisions.values()].some(
+        each =>
+          each.decision === 'pending' &&
+          each.ask === undefined &&
+          each.recovery === undefined &&
+          entryOf(answer.raiseKey) === (each.attempt === 0 ? each.entry : `${each.entry}-r${each.attempt}`),
+      );
+      if (unbound) continue;
+      // No live pending request holds this ask (it is gone, in recovery, or a renewed predecessor's): this answer will
+      // never be applied here. Record that, so the cursor moves past it and a later answer is read.
+      await remember({
+        ferret: CURSOR_FERRET,
+        entry: `ignored-${answer.answerId}`,
+        attempt: 0,
+        decision: 'ignored',
+        ask: answer.ask,
+        answerId: answer.answerId,
+      });
+      continue;
+    }
     await remember({
       ...record,
       decision: approve ? 'approved' : 'declined',

@@ -1,26 +1,26 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
-import {
-  DOWNLINK_UNIT_BYTES,
-  STREAM_CLOSES,
-  type StreamSnapshot,
-  UNIT_SAMPLES,
-  UPLINK_UNIT_BYTES,
-  decodeUplinkUnit,
-  encodeDownlinkUnit,
-} from '../../../contract/index.ts';
+import { STREAM_CLOSES, type StreamSnapshot, uplinkUnitBytesOf } from '../../../contract/index.ts';
+import { DOWN_UNIT, downUnit, micUnit, sentUnit, unitValue } from '../../support/app/stream-wire.ts';
 import { resampler } from '../../../app/lib/stream/mic-source.ts';
-import { type MicSource, openVoiceStream, VOICE_STREAM_ROUTE } from '../../../app/lib/stream/voice-stream.ts';
+import {
+  type MicSource,
+  type MicUnit,
+  openVoiceStream,
+  VOICE_STREAM_ROUTE,
+} from '../../../app/lib/stream/voice-stream.ts';
 
 const NONCE = 'aaaaaaaaaaaaaaaa';
-const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
-  encodeDownlinkUnit({ v: 1, state: 'listening', nonce: NONCE, turn: 0, ...patch });
+const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array => downUnit({ nonce: NONCE, ...patch });
+const START = { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' } as const;
 
 function rig() {
   const sent: (string | Uint8Array)[] = [];
   const closes: { code?: number; reason?: string }[] = [];
   let listeners!: PluginSocketListeners;
-  let micOn: ((pcm: Int16Array) => void) | undefined;
+  let micOn: ((unit: MicUnit) => void) | undefined;
+  let micClass: string | undefined;
+  const muteCalls: boolean[] = [];
   let micFails = false;
   let micStopped = 0;
   let broken = false;
@@ -40,10 +40,12 @@ function rig() {
     },
   };
   const mic: MicSource = {
-    start: async onUnit => {
+    start: async (onUnit, linkClass) => {
       if (micFails) throw new Error('denied');
       micOn = onUnit;
+      micClass = linkClass;
     },
+    setMuted: muted => void muteCalls.push(muted),
     stop: () => {
       micStopped += 1;
     },
@@ -54,7 +56,7 @@ function rig() {
     ended: [] as { code: number | undefined; reason: string; sentence?: string }[],
     micFailed: 0,
   };
-  const handle = openVoiceStream(client, { t: 'start', v: 1, purpose: 'test' }, mic, {
+  const handle = openVoiceStream(client, START, mic, {
     onSnapshot: snapshot => void events.snapshots.push(snapshot),
     onWords: words => void events.words.push(words),
     onEnded: ended => void events.ended.push(ended),
@@ -74,7 +76,10 @@ function rig() {
     failMic: () => {
       micFails = true;
     },
-    pcm: (value: number) => micOn?.(new Int16Array(UNIT_SAMPLES).fill(value)),
+    pcm: (value: number) => micOn?.(micUnit(value)),
+    raw: (unit: MicUnit) => micOn?.(unit),
+    micClass: () => micClass,
+    muteCalls,
     micStopped: () => micStopped,
   };
 }
@@ -85,11 +90,13 @@ describe('the browser end of the voice stream', () => {
     expect(r.sent).toEqual([]);
     r.listeners().onOpen?.();
     await Promise.resolve();
-    expect(JSON.parse(r.sent[0] as string)).toEqual({ t: 'start', v: 1, purpose: 'test' });
+    expect(JSON.parse(r.sent[0] as string)).toEqual(START);
+    // The microphone is told the class the start named: it sets the size of the packets it makes.
+    expect(r.micClass()).toBe('clean');
     r.pcm(100);
     const audio = r.sent[1] as Uint8Array;
-    expect(audio.byteLength).toBe(UPLINK_UNIT_BYTES);
-    expect(decodeUplinkUnit(audio).pcm[0]).toBe(100);
+    expect(audio.byteLength).toBe(uplinkUnitBytesOf('clean'));
+    expect(unitValue(sentUnit(audio).packet)).toBe(100);
   });
 
   test('every unit echoes the newest nonce the machine has sent', async () => {
@@ -97,13 +104,13 @@ describe('the browser end of the voice stream', () => {
     r.listeners().onOpen?.();
     await Promise.resolve();
     r.pcm(1);
-    expect(decodeUplinkUnit(r.sent[1] as Uint8Array).echo).toBeUndefined();
+    expect(sentUnit(r.sent[1] as Uint8Array).echo).toBeUndefined();
     r.listeners().onFrame(unit());
     r.pcm(1);
-    expect(decodeUplinkUnit(r.sent[2] as Uint8Array).echo).toBe(NONCE);
+    expect(sentUnit(r.sent[2] as Uint8Array).echo).toBe(NONCE);
     r.listeners().onFrame(unit({ nonce: 'bbbbbbbbbbbbbbbb' }));
     r.pcm(1);
-    expect(decodeUplinkUnit(r.sent[3] as Uint8Array).echo).toBe('bbbbbbbbbbbbbbbb');
+    expect(sentUnit(r.sent[3] as Uint8Array).echo).toBe('bbbbbbbbbbbbbbbb');
   });
 
   test('units are cut from whatever chunks arrive, and the words are rebuilt from their fragments', () => {
@@ -118,9 +125,9 @@ describe('the browser end of the voice stream', () => {
       turn: 1,
       words: { turn: 1, rev: 0, offset: 6, total: 11, text: 'world', final: false },
     });
-    const joined = new Uint8Array(DOWNLINK_UNIT_BYTES * 2);
+    const joined = new Uint8Array(DOWN_UNIT * 2);
     joined.set(first, 0);
-    joined.set(second, DOWNLINK_UNIT_BYTES);
+    joined.set(second, DOWN_UNIT);
     r.listeners().onFrame(joined.slice(0, 300));
     r.listeners().onFrame(joined.slice(300));
     expect(r.events.snapshots).toHaveLength(2);
@@ -129,7 +136,7 @@ describe('the browser end of the voice stream', () => {
 
   test('a unit that does not parse closes the stream with a protocol error', () => {
     const r = rig();
-    r.listeners().onFrame(new Uint8Array(DOWNLINK_UNIT_BYTES)); // length 0
+    r.listeners().onFrame(new Uint8Array(DOWN_UNIT)); // length 0
     expect(r.closes.at(-1)).toEqual({ code: STREAM_CLOSES.protocol.code, reason: STREAM_CLOSES.protocol.reason });
     expect(r.events.ended.at(-1)?.code).toBe(STREAM_CLOSES.protocol.code);
     expect(r.micStopped()).toBe(1);
@@ -141,7 +148,7 @@ describe('the browser end of the voice stream', () => {
     await Promise.resolve();
     r.handle.stop();
     r.handle.stop();
-    expect(decodeUplinkUnit(r.sent.at(-1) as Uint8Array).control).toBe('end');
+    expect(sentUnit(r.sent.at(-1) as Uint8Array).control).toBe('end');
     expect(r.closes).toEqual([{ code: 1000, reason: STREAM_CLOSES.ended.reason }]);
     expect(r.events.ended).toHaveLength(1);
     expect(r.micStopped()).toBe(1);
@@ -187,24 +194,31 @@ describe('the browser end of the voice stream', () => {
     r.handle.setMuted(true);
     r.pcm(0);
     r.pcm(0);
-    expect(decodeUplinkUnit(r.sent[1] as Uint8Array).control).toBe('muted');
-    expect(decodeUplinkUnit(r.sent[2] as Uint8Array).control).toBe('none');
+    expect(sentUnit(r.sent[1] as Uint8Array).control).toBe('muted');
+    expect(sentUnit(r.sent[2] as Uint8Array).control).toBe('none');
   });
 
-  test('muted time uploads zero samples, and audio returns on unmute', async () => {
+  test('the microphone is told each mute edge, because it is the one that makes silence where it captures', async () => {
     const r = rig();
     r.listeners().onOpen?.();
     await Promise.resolve();
     r.handle.setMuted(true);
-    r.pcm(500);
-    r.pcm(500);
-    for (const index of [1, 2]) {
-      const pcm = decodeUplinkUnit(r.sent[index] as Uint8Array).pcm;
-      expect(pcm.every(sample => sample === 0)).toBe(true);
-    }
     r.handle.setMuted(false);
+    expect(r.muteCalls).toEqual([true, false]);
     r.pcm(500);
-    expect(decodeUplinkUnit(r.sent[3] as Uint8Array).pcm[0]).toBe(500);
+    expect(unitValue(sentUnit(r.sent[1] as Uint8Array).packet)).toBe(500);
+  });
+
+  test('a packet that does not fit its unit is never sent bigger: the stream ends and the person is told the microphone failed', async () => {
+    const r = rig();
+    r.listeners().onOpen?.();
+    await Promise.resolve();
+    // One byte more than class clean's Opus area.
+    r.raw({ ...micUnit(1), packet: new Uint8Array(161) });
+    // The oversize unit never left: after the start record the only unit is the "end" the stop sends.
+    expect(r.sent.slice(1).map(frame => sentUnit(frame).control)).toEqual(['end']);
+    expect(r.events.micFailed).toBe(1);
+    expect(r.events.ended).toHaveLength(1);
   });
 });
 

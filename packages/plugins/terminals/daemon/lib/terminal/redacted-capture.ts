@@ -11,7 +11,24 @@ import type { TerminalCapture } from './redraw.ts';
  * those cells are overwritten in place with a fill of the same width, so a masked screen has the very shape
  * of the real one: the same rows, the same columns, the same cursor, colours untouched, and no text is
  * rewritten, so there is nothing to realign and no marker that can collide with another value.
+ *
+ * A CAPTURE IS BIG (up to 5,000 lines of scrollback, a million cells), so reading it never holds the main thread for long:
+ * the rows are read and written back in slices with the event loop handed a turn between them, and the scope is asked
+ * through its sliced `cellsAsync` (a scope without one answers `cells` as it always did).
  */
+
+/** Milliseconds a pass holds the thread before it hands the event loop a turn (a macrotask: `Bun.sleep(0)`, never `setImmediate`). */
+const SLICE_MS = 8;
+
+type Pace = () => Promise<void>;
+function pacer(): Pace {
+  let turn = performance.now();
+  return async () => {
+    if (performance.now() - turn < SLICE_MS) return;
+    await Bun.sleep(0);
+    turn = performance.now();
+  };
+}
 
 const ESC = '\u001b';
 const ESCAPE = new RegExp(`${ESC}(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\u0007${ESC}]*(?:\\u0007|${ESC}\\\\)|.)`, 'suy');
@@ -100,43 +117,61 @@ function cellsOf(line: string): Row {
   return { cells, tail: prefix, stripped };
 }
 
-function redactRows(capture: TerminalCapture, scope: RedactionScope): TerminalCapture {
-  const rows = capture.lines.map(line => ({ line, row: cellsOf(line) }));
-  // The cells' characters, row by row, matched as one run by the read's scope (§7.3): a value wrapped across rows
-  // is masked in each row. A cell the scope changed is a cell a known value covers (the scope answers WHICH cells,
-  // never the value).
-  const grid: CellGrid = { columns: capture.cols, rows: rows.map(({ row }) => row.cells.map(cell => cell.char)) };
-  const masked = scope.cells(grid);
-  // A value that wrapped is split over two rows, so the rows are also matched as ONE run of cells (today's joined
-  // text): a cell is covered if either look covers it. Cell for cell, so a match can never shift a neighbour.
-  const run = scope.cells({ columns: capture.cols, rows: [grid.rows.flat()] }).rows[0] ?? [];
-  const starts = grid.rows.map((_, at) => grid.rows.slice(0, at).reduce((sum, row) => sum + row.length, 0));
-  const covered = (rowIndex: number, cellIndex: number, char: string): boolean =>
-    (masked.rows[rowIndex]?.[cellIndex] ?? char) !== char ||
-    (run[(starts[rowIndex] ?? 0) + cellIndex] ?? char) !== char;
-  const lines = rows.map(({ line, row }, rowIndex) => {
+async function redactRows(capture: TerminalCapture, scope: RedactionScope): Promise<TerminalCapture> {
+  const pace = pacer();
+  // The cells' characters, every row end to end as ONE row, matched as one run by the read's scope (§7.3): a value
+  // wrapped across rows is masked in each row. A match inside a row is inside the run too (the run holds every row's
+  // text), so ONE ask is the whole answer; it used to be asked per row AND as one run, and a cell was covered if either
+  // look covered it. A cell the scope changed is a cell a known value covers (the scope answers WHICH cells, never the
+  // value). Cell for cell, so a match can never shift a neighbour.
+  // A row is read twice (here for its characters, below to write it back) rather than kept: a capture is up to a million
+  // cells, and holding an object for each made the collector's pauses the longest the viewer's stream ever took.
+  const flat: string[] = [];
+  const starts: number[] = [];
+  for (const line of capture.lines) {
+    starts.push(flat.length);
+    for (const cell of cellsOf(line).cells) flat.push(cell.char);
+    await pace();
+  }
+  const grid: CellGrid = { columns: capture.cols, rows: [flat] };
+  const answer = await (scope.cellsAsync === undefined ? scope.cells(grid) : scope.cellsAsync(grid));
+  const run: readonly string[] = answer.rows[0] ?? [];
+  const lines: string[] = [];
+  for (const [rowIndex, line] of capture.lines.entries()) {
+    const row = cellsOf(line);
     let touched = row.stripped;
+    const first = starts[rowIndex] ?? 0;
     const cells = row.cells.map((cell, cellIndex) => {
-      if (!covered(rowIndex, cellIndex, cell.char))
+      if ((run[first + cellIndex] ?? cell.char) === cell.char)
         return { text: cell.prefix + cell.char, blank: cell.char === ' ' && !cell.painted };
       touched = true;
       return { text: cell.prefix + FILL.repeat(cell.width), blank: false };
     });
     let keep = cells.length;
     while (keep > 0 && cells[keep - 1]?.blank === true) keep -= 1;
-    return touched || keep !== cells.length
-      ? cells
-          .slice(0, keep)
-          .map(cell => cell.text)
-          .join('') +
-          row.cells
-            .slice(keep)
-            .map(cell => cell.prefix)
+    lines.push(
+      touched || keep !== cells.length
+        ? cells
+            .slice(0, keep)
+            .map(cell => cell.text)
             .join('') +
-          row.tail
-      : line;
-  });
+            row.cells
+              .slice(keep)
+              .map(cell => cell.prefix)
+              .join('') +
+            row.tail
+        : line,
+    );
+    await pace();
+  }
+  // `cellsOf` ran sticky regular expressions over rows that are not masked yet; a match keeps its input in `RegExp.input`.
+  forgetMatches();
   return lines.every((line, index) => line === capture.lines[index]) ? capture : { ...capture, lines };
+}
+
+/** A match of nothing against nothing replaces what the last regular expression left in `RegExp.input` and its contexts. */
+function forgetMatches(): void {
+  /(?:)/u.exec('');
 }
 
 /**
@@ -144,6 +179,14 @@ function redactRows(capture: TerminalCapture, scope: RedactionScope): TerminalCa
  * AFTER that: the capture keeps them (a value may end in spaces, and trimmed they could not be found), the viewer
  * does not need them. A redactor that fails fails the capture: nothing unmasked is returned.
  */
-export function redactCapture(capture: TerminalCapture, scope: RedactionScope): TerminalCapture {
-  return redactRows(capture, scope);
+export async function redactCapture(capture: TerminalCapture, scope: RedactionScope): Promise<TerminalCapture> {
+  return await redactRows(capture, scope);
+}
+
+/**
+ * A text (a whole scrollback, a job's output chunk) masked by the scope's sliced `textAsync` when it has one, so the
+ * event loop gets a turn while a large text is read; a scope without one answers `text` as it always did.
+ */
+export async function maskedText(scope: RedactionScope, text: string): Promise<string> {
+  return scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
 }

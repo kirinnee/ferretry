@@ -19,6 +19,9 @@ import {
   GitAccountsState,
 } from './contract/index.ts';
 
+/** The repeat rule of a delete of a named thing. */
+const GONE = 'deleting a named thing leaves it gone; a repeat finds it gone and changes nothing';
+
 /**
  * Git accounts (r9 B1): GitHub accounts connected to this machine by the OAuth device flow. No client secret exists.
  *
@@ -85,6 +88,7 @@ export default definePlugin({
         noStore: true,
         audit: audit(GIT_ACCOUNT_AUDIT.removed),
         guard: GIT_ACCOUNT_GUARD,
+        naturallyIdempotent: GONE,
       }),
       route('POST /v1/git-accounts/:id/keys', {
         minimum: 'operator',
@@ -93,6 +97,8 @@ export default definePlugin({
         noStore: true,
         audit: audit(GIT_ACCOUNT_AUDIT.keyAdded),
         guard: GIT_ACCOUNT_KEY_GUARD,
+        naturallyIdempotent:
+          'an account holds one key per purpose; asking again finds it registered and changes nothing, and a different key is refused',
       }),
       route('DELETE /v1/git-accounts/:id/keys/:purpose', {
         minimum: 'operator',
@@ -101,6 +107,7 @@ export default definePlugin({
         noStore: true,
         audit: audit(GIT_ACCOUNT_AUDIT.keyRemoved),
         guard: GIT_ACCOUNT_KEY_GUARD,
+        naturallyIdempotent: GONE,
       }),
       route('POST /v1/git-accounts/gh/run', {
         minimum: 'operator',

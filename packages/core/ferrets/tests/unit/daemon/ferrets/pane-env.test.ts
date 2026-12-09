@@ -14,6 +14,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { paneEnvironment } from '../../../../daemon/lib/ferrets/pane-env.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * What a plugin may give THIS pane (`pane-env` launch parts, r9 B4): plain variables, judged by name. A name the launch
@@ -62,7 +63,7 @@ function fixture(sources: readonly LaunchPartSource[], searchPath?: string) {
         return ok(emptyChildEnvironment());
       },
     },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { asked, runner, service: new FerretsService(registry, tokens, ports) };
 }

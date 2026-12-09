@@ -961,14 +961,14 @@ describe('the whole stored conversation', () => {
   });
 });
 
-describe('an ask of one ferret changed', () => {
+describe('an ask of the machine changed', () => {
   it('re-reads the machine ledger when the machine agenda changed, even before it was ever read', async () => {
     const urls: string[] = [];
     const client = new FetchAgendaClient(undefined, async input => {
       urls.push(String(input));
       return response(snapshot('machine-agenda'));
     });
-    client.noteEvent(daemonA, { ferret: 'machine-agenda' });
+    client.noteChanged(daemonA);
     await tick();
     should(urls).deepEqual(['https://daemon.test/v1/machine/agenda']);
   });
@@ -977,23 +977,23 @@ describe('an ask of one ferret changed', () => {
     const client = new FetchAgendaClient(undefined, async () => {
       throw new Error('offline');
     });
-    client.noteEvent(daemonA, { ferret: 'machine-agenda' });
+    client.noteChanged(daemonA);
     await tick();
   });
 
-  it('revalidates a board that is already drawn, and leaves a board nobody has read alone', async () => {
+  it('revalidates every board that is already drawn, and leaves a board nobody has read alone', async () => {
     let calls = 0;
-    const client = new FetchAgendaClient(undefined, async () => {
-      calls += 1;
+    const client = new FetchAgendaClient(undefined, async input => {
+      if (!String(input).includes('/machine/')) calls += 1;
       return response(snapshot('same/session'));
     });
-    client.noteEvent(daemonA, { ferret: 'same/session' });
+    client.noteChanged(daemonA);
     await tick();
     should(calls).equal(0);
 
     await client.hydrate(daemonA, scopeA);
     should(calls).equal(1);
-    client.noteEvent(daemonA, { ferret: 'same/session' });
+    client.noteChanged(daemonA);
     await tick();
     should(calls).equal(2);
   });
@@ -1015,19 +1015,19 @@ describe('the high performance mode: background refreshes read only the boards a
   it('after the mode switches on, asks.changed and a reconnect re-read none of the boards that were only listed', () =>
     withMode(async () => {
       let calls = 0;
-      const client = new FetchAgendaClient(undefined, async () => {
-        calls += 1;
+      const client = new FetchAgendaClient(undefined, async input => {
+        if (!String(input).includes('/machine/')) calls += 1;
         return response(snapshot('listed'));
       });
       // The normal mode lists the board: it is read, and kept fresh.
       await client.revalidate(daemonA, scopeFor('listed'));
       should(calls).equal(1);
-      client.noteEvent(daemonA, { ferret: 'listed' });
+      client.noteChanged(daemonA);
       await tick();
       should(calls).equal(2);
 
       mode.current = 'saver';
-      client.noteEvent(daemonA, { ferret: 'listed' });
+      client.noteChanged(daemonA);
       client.reconnected(daemonA);
       await tick();
       should(calls).equal(2);
@@ -1036,15 +1036,15 @@ describe('the high performance mode: background refreshes read only the boards a
   it('keeps a board fresh once a person opened it, on asks.changed and on a reconnect', () =>
     withMode(async () => {
       let calls = 0;
-      const client = new FetchAgendaClient(undefined, async () => {
-        calls += 1;
+      const client = new FetchAgendaClient(undefined, async input => {
+        if (!String(input).includes('/machine/')) calls += 1;
         return response(snapshot('listed'));
       });
       await client.revalidate(daemonA, scopeFor('listed'));
       mode.current = 'saver';
       await client.openBoard(daemonA, scopeFor('listed'));
       should(calls).equal(2);
-      client.noteEvent(daemonA, { ferret: 'listed' });
+      client.noteChanged(daemonA);
       await tick();
       should(calls).equal(3);
       client.reconnected(daemonA);
@@ -1052,51 +1052,56 @@ describe('the high performance mode: background refreshes read only the boards a
       should(calls).equal(4);
     }));
 
+  /** A fetch that records which ferret's board each read was for (the machine ledger is not one). */
+  const boardReads = () => {
+    const seen: string[] = [];
+    const fetcher = async (input: unknown) => {
+      const id = decodeURIComponent(/ferrets\/([^/]+)\/agenda/u.exec(String(input))?.[1] ?? '');
+      if (id !== '') seen.push(id);
+      return response(snapshot(id));
+    };
+    return { seen, fetcher };
+  };
+
   it('bounds the background refresh to the boards open now plus the few opened last, not every board ever opened', () =>
     withMode(async () => {
-      let calls = 0;
-      const client = new FetchAgendaClient(undefined, async input => {
-        calls += 1;
-        return response(snapshot(decodeURIComponent(/ferrets\/([^/]+)\/agenda/u.exec(String(input))?.[1] ?? '')));
-      });
+      const { seen, fetcher } = boardReads();
+      const client = new FetchAgendaClient(undefined, fetcher as never);
       mode.current = 'saver';
       const release = client.retain(scopeFor('still-open'));
       await client.openBoard(daemonA, scopeFor('still-open'));
       for (let index = 0; index < 32; index += 1) await client.openBoard(daemonA, scopeFor(`opened-${index}`));
-      calls = 0;
+      seen.length = 0;
       client.reconnected(daemonA);
       await tick();
       // The mounted board plus the most recent ones only: never the 33 reads of every board opened.
-      should(calls).be.belowOrEqual(RECENT_OPENED_BOARDS + 1);
-      should(calls).be.aboveOrEqual(1);
-      // A board still open is refreshed on its own change, however long ago it was opened.
-      calls = 0;
-      client.noteEvent(daemonA, { ferret: 'still-open' });
+      should(seen.length).be.belowOrEqual(RECENT_OPENED_BOARDS + 1);
+      should(seen.length).be.aboveOrEqual(1);
+      // A change anywhere re-reads the boards open now, however long ago they were opened…
+      seen.length = 0;
+      client.noteChanged(daemonA);
       await tick();
-      should(calls).equal(1);
-      // A board opened long ago and left is not: it waits for a tap, which reads it fresh.
-      client.noteEvent(daemonA, { ferret: 'opened-0' });
-      await tick();
-      should(calls).equal(1);
+      should(seen).containEql('still-open');
+      should(seen.length).be.belowOrEqual(RECENT_OPENED_BOARDS + 1);
+      // …but a board opened long ago and left is not: it waits for a tap, which reads it fresh.
+      should(seen).not.containEql('opened-0');
+      seen.length = 0;
       await client.openBoard(daemonA, scopeFor('opened-0'));
-      should(calls).equal(2);
+      should(seen).deepEqual(['opened-0']);
       // Once its view is gone it falls to the recent set like any other.
       release();
       for (let index = 0; index < RECENT_OPENED_BOARDS; index += 1)
         await client.openBoard(daemonA, scopeFor(`later-${index}`));
-      calls = 0;
-      client.noteEvent(daemonA, { ferret: 'still-open' });
+      seen.length = 0;
+      client.noteChanged(daemonA);
       await tick();
-      should(calls).equal(0);
+      should(seen).not.containEql('still-open');
     }));
 
   it('keeps a board open until every view that holds it has let go (a second release changes nothing)', () =>
     withMode(async () => {
-      let calls = 0;
-      const client = new FetchAgendaClient(undefined, async input => {
-        calls += 1;
-        return response(snapshot(decodeURIComponent(/ferrets\/([^/]+)\/agenda/u.exec(String(input))?.[1] ?? '')));
-      });
+      const { seen, fetcher } = boardReads();
+      const client = new FetchAgendaClient(undefined, fetcher as never);
       mode.current = 'saver';
       const first = client.retain(scopeFor('shared'));
       const second = client.retain(scopeFor('shared'));
@@ -1105,22 +1110,22 @@ describe('the high performance mode: background refreshes read only the boards a
         await client.openBoard(daemonA, scopeFor(`later-${index}`));
       first();
       first();
-      calls = 0;
-      client.noteEvent(daemonA, { ferret: 'shared' });
+      seen.length = 0;
+      client.noteChanged(daemonA);
       await tick();
-      should(calls).equal(1);
+      should(seen).containEql('shared');
       second();
-      calls = 0;
-      client.noteEvent(daemonA, { ferret: 'shared' });
+      seen.length = 0;
+      client.noteChanged(daemonA);
       await tick();
-      should(calls).equal(0);
+      should(seen).not.containEql('shared');
     }));
 
   it('forgets which boards were open when the machine is cleared', () =>
     withMode(async () => {
       let calls = 0;
       const client = new FetchAgendaClient(undefined, async input => {
-        calls += 1;
+        if (!String(input).includes('/machine/')) calls += 1;
         return response(snapshot(decodeURIComponent(/ferrets\/([^/]+)\/agenda/u.exec(String(input))?.[1] ?? '')));
       });
       mode.current = 'saver';
@@ -1132,7 +1137,7 @@ describe('the high performance mode: background refreshes read only the boards a
       await client.revalidate(daemonA, scopeFor('tapped'));
       calls = 0;
       client.reconnected(daemonA);
-      client.noteEvent(daemonA, { ferret: 'tapped' });
+      client.noteChanged(daemonA);
       await tick();
       should(calls).equal(0);
     }));
@@ -1146,13 +1151,13 @@ describe('the high performance mode: background refreshes read only the boards a
       });
       await client.revalidate(daemonA, scopeFor('listed'));
       mode.current = 'saver';
-      client.noteEvent(daemonA, { ferret: 'machine-agenda' });
+      client.noteChanged(daemonA);
       await tick();
       should(urls.filter(url => url.includes('/v1/machine/agenda'))).have.length(1);
       should(urls).have.length(2);
 
       mode.current = 'normal';
-      client.noteEvent(daemonA, { ferret: 'listed' });
+      client.noteChanged(daemonA);
       await tick();
       should(urls).have.length(3);
     }));

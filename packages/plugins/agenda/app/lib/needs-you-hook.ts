@@ -8,7 +8,7 @@
  * Nothing is read until something watches, and the last release stops the subscription.
  */
 
-import { AsksChanged } from '@ferretry/core-asks/contract';
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretNeedsYou, FerretsNeedsYou } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { AgendaRollupStore } from './agenda-rollup.ts';
@@ -78,7 +78,7 @@ export function createNeedsYou(
       if (watching === 1) {
         stopLines = lines.subscribe(rebuild);
         void refresh.request().catch(() => undefined);
-        stop = client.subscribe?.(AsksChanged, () => void refresh.invalidate().catch(() => undefined));
+        stop = client.subscribe?.(AsksChangedV2, () => void refresh.invalidate().catch(() => undefined));
       }
       let released = false;
       return () => {

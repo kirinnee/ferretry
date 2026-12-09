@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
-import type { AsksApi } from '@ferretry/core-asks/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { secretReferencesIn, type ChildEnvironment, type VaultApi } from '@ferretry/core-vault/contract';
 import type { FencedPath, HookDecision, InstructionEntry, SharedCredential } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
@@ -119,6 +119,7 @@ import { resumeTurnAuthor } from '../session/resume/policy.ts';
 import type { LaunchGate, ResumeActor } from '../session/resume/types.ts';
 import type { SessionId } from '../session-id.ts';
 import type { SessionEffectAdmission } from '../session/effects/types.ts';
+import type { StartAdmission } from './start-admission.ts';
 import { SessionMoveError } from '../runtime/mounts/session-move.ts';
 import type { AgentControl, LimitsFile } from '../../../contract/index.ts';
 import { type FerretTokenDirectory, issueToken, type TokenEntry } from '../tokens/tokens.ts';
@@ -143,6 +144,8 @@ import { STATE_HOME_UNRESOLVED, stateHomeSentence } from '../route-security/stat
  * failure `stopped` with its token revoked.
  */
 
+/** The most open asks a sitrep names as blockers: one page of the owner-facing list, never a ferret's whole board. */
+const SITREP_BLOCKERS_MAX = 50;
 /** Today's launch variables: the ferret's own bearer and id, read by `fy` inside the pane. */
 const FERRET_TOKEN_VARIABLE = 'FY_SESSION_TOKEN';
 const FERRET_ID_VARIABLE = 'FY_SESSION_ID';
@@ -348,7 +351,7 @@ export interface FerretsPorts {
   /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
   loginHint?(login: string): void;
   vault: Pick<VaultApi, 'childEnvironment'>;
-  asks: Pick<AsksApi, 'open'>;
+  asks: Pick<AsksApiV2, 'find'>;
 }
 
 /**
@@ -517,16 +520,6 @@ interface LaunchExtras {
   readonly notInWardenTree?: true | undefined;
   readonly fast?: DecidedFast | undefined;
   readonly relocated?: StartRequest['relocated'];
-}
-
-/**
- * What the port that admitted a start tells the service about it (internal, not a contract; the route passes none):
- * `notInWardenTree`: outside the Warden's tree, so the spawn stamp can refuse if lineage resolves true after all (the port's
- * parent check and the stamp read it separately). `conversationInPool`: a fork's, already cut into the harness's own history.
- */
-export interface StartAdmission {
-  readonly notInWardenTree?: true;
-  readonly conversationInPool?: true;
 }
 
 /** What a revive's turn is made from: the message (none: the mode's default), the ferret's mode and who asked. */
@@ -770,7 +763,7 @@ export const RENAME_HTTP: Readonly<Record<RenameFailure, { readonly status: numb
   failed: { status: 500, code: 'session_rename_failed' },
 };
 
-export class FerretsService implements FerretsApi {
+export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
   private readonly worktreeFolders = new FerretFolderGuard();
   async withWorktreeMove<T>(folder: string, move: () => Promise<T>): Promise<T> {
     return await this.worktreeFolders.move(folder, move);
@@ -994,7 +987,7 @@ export class FerretsService implements FerretsApi {
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
       return failed('refused', `no ferret ${request.parent} to be the lead of this one`);
-    const id = this.ports.newId();
+    const id = admission.ferret ?? this.ports.newId();
     const named = await this.takeName(id, request);
     if (!named.ok) return named;
     const giveBack = async () => {
@@ -1037,7 +1030,8 @@ export class FerretsService implements FerretsApi {
       const fallback = request.options?.teammateFallback === true;
       // The ledger already holds running names through `nameClaims`; with the fallback on it decides, not this sentence.
       const holder = fallback ? undefined : this.registry.nameHolder(requested);
-      if (holder !== undefined) return failed('refused', `the name ${requested} is held by running ferret ${holder}`);
+      if (holder !== undefined && holder !== id)
+        return failed('refused', `the name ${requested} is held by running ferret ${holder}`);
       if (this.ports.claims === undefined) return ok(requested);
       const claim = await claimStartName(
         this.ports.claims,
@@ -1748,8 +1742,8 @@ export class FerretsService implements FerretsApi {
       await Promise.all(sources.map(source => source.lines(ferret).catch(() => [] as readonly SitrepLine[])))
     ).flat();
     const blockers = await this.ports.asks
-      .open({ ferret } as Parameters<AsksApi['open']>[0])
-      .then(open => open.map(ask => ask.id as string))
+      .find({ in: `ferret:${ferret}`, state: ['open'], limit: SITREP_BLOCKERS_MAX })
+      .then(page => page.rows.map(ask => ask.id as string))
       .catch(() => [] as string[]);
     return { ferret: summary, lines, blockers };
   }

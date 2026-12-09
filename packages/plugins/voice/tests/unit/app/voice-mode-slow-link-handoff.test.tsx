@@ -2,12 +2,13 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { type LinkMode, type LinkModePort, publishLinkMode } from '@ferretry/plugin-connections/contract';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import type { ReactElement } from 'react';
-import { type StreamSnapshot, UNIT_SAMPLES, encodeDownlinkUnit } from '../../../contract/index.ts';
+import type { StreamSnapshot } from '../../../contract/index.ts';
+import { COLD_LINK_CLASS, downUnit, micUnit } from '../../support/app/stream-wire.ts';
 import { PhoneSession } from '../../../app/components/voice-mode-phone.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
 import { browserMic } from '../../../app/lib/stream/mic-source.ts';
-import type { MicSource } from '../../../app/lib/stream/voice-stream.ts';
+import type { MicSource, MicUnit } from '../../../app/lib/stream/voice-stream.ts';
 import { IDLE, type ReadAloudController } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { CaptureMonitor, MicMeter, MicMeterPort } from '../../../app/lib/stt/level-monitor.ts';
 import { DEFAULT_STT_SETTINGS } from '../../../app/lib/stt/stt-settings.ts';
@@ -37,7 +38,7 @@ afterEach(async () => {
 
 const NONCE = 'aaaaaaaaaaaaaaaa';
 const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
-  encodeDownlinkUnit({ v: 1, state: 'listening', nonce: NONCE, turn: 0, ...patch });
+  downUnit({ nonce: NONCE, ...patch }, [], COLD_LINK_CLASS);
 
 const link = (initial: LinkMode) => {
   let mode = initial;
@@ -94,11 +95,12 @@ const rig = (handoffWaitMs?: number, makeMic?: () => MicSource) => {
     },
   };
   /** The microphone's units, fed by the test: what the page counts as sent. */
-  let feed: ((pcm: Int16Array) => void) | undefined;
+  let feed: ((unit: MicUnit) => void) | undefined;
   const mic: MicSource = {
     start: async onUnit => {
       feed = onUnit;
     },
+    setMuted: () => undefined,
     stop: () => undefined,
   };
   const reader = {
@@ -139,7 +141,7 @@ const rig = (handoffWaitMs?: number, makeMic?: () => MicSource) => {
     /** The microphone gives the machine `count` more units. */
     speak: (count: number) =>
       interact(() => {
-        for (let each = 0; each < count; each += 1) feed?.(new Int16Array(UNIT_SAMPLES));
+        for (let each = 0; each < count; each += 1) feed?.(micUnit(0));
       }),
     frame: (patch: Partial<StreamSnapshot>) => interact(() => listeners.onFrame(unit(patch))),
     open: () => interact(() => listeners.onOpen?.()),
@@ -387,7 +389,7 @@ describe('a definite failure at the handoff is not shown as success', () => {
   }, 20_000);
 
   test('a code that is only an inherited object property gives no reason', () => {
-    for (const code of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf'])
+    for (const code of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'unitValue'])
       expect(slowLinkNotSentBanner(code)).toBe(slowLinkNotSentBanner(undefined));
     expect(slowLinkNotSentBanner('constructor')).not.toContain('native code');
   });

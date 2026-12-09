@@ -43,6 +43,7 @@ describe('onboarding daemon half', () => {
     expect(view.steps.map(step => `${step.plugin}:${step.id}`)).toEqual([
       'onboarding:appearance',
       'onboarding:agents',
+      'onboarding:sign-in',
       'onboarding:name',
       'onboarding:permissions',
       'claude-code:harness',

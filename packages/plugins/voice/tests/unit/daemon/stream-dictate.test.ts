@@ -5,14 +5,13 @@ import {
   STREAM_CLOSES,
   type StreamControl,
   type StreamSnapshot,
-  UNIT_SAMPLES,
   type VoiceSpan,
   WordsAssembler,
   decodeDownlinkUnit,
-  encodeUplinkUnit,
 } from '../../../contract/index.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
+import { fakeCodecs, uplink } from '../../support/daemon/stream-codec.ts';
 import { turnsOver } from '../../support/daemon/turns.ts';
 
 /** V-6a: a dictate stream is `test` plus the final text once per take, then the stream ends. */
@@ -32,7 +31,7 @@ const settle = async (): Promise<void> => {
   for (let round = 0; round < 6; round += 1) await new Promise(resolve => setTimeout(resolve, 0));
 };
 
-const dictate = { t: 'start', v: 1, purpose: 'dictate' } as const;
+const dictate = { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'dictate' } as const;
 
 async function rig(options: { text?: string; mayChat?: () => boolean } = {}) {
   const clock = fixedClock();
@@ -61,6 +60,7 @@ async function rig(options: { text?: string; mayChat?: () => boolean } = {}) {
       })),
     },
     clock,
+    codecs: fakeCodecs(),
     downstream,
     streamId: 'abc123',
     nonce: () => (++counter).toString(16).padStart(16, '0'),
@@ -79,17 +79,16 @@ async function rig(options: { text?: string; mayChat?: () => boolean } = {}) {
   });
   await stream.open();
   let echo: string | undefined;
-  const snapshots = (): StreamSnapshot[] => frames.map(decodeDownlinkUnit);
+  const snapshots = (): StreamSnapshot[] => frames.map(frame => decodeDownlinkUnit('clean', frame).snapshot);
   const talk = async (ms: number, opts: { loud?: boolean; control?: StreamControl } = {}): Promise<void> => {
     for (let at = 0; at < ms; at += 40) {
       await clock.advance(40);
       const latest = frames.at(-1);
-      if (latest !== undefined) echo = decodeDownlinkUnit(latest).nonce;
-      const pcm = new Int16Array(UNIT_SAMPLES);
-      if (opts.loud === true)
-        for (let index = 0; index < UNIT_SAMPLES; index += 1) pcm[index] = index % 2 === 0 ? 12_000 : -12_000;
+      if (latest !== undefined) echo = decodeDownlinkUnit('clean', latest).snapshot.nonce;
       // The control rides one unit only, as the browser's does.
-      stream.fromClient(encodeUplinkUnit({ pcm, control: at === 0 ? (opts.control ?? 'none') : 'none', echo }));
+      stream.fromClient(
+        uplink('clean', { loud: opts.loud === true, control: at === 0 ? (opts.control ?? 'none') : 'none', echo }),
+      );
       if (at % 200 === 160) await settle();
     }
     await settle();

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import type { ChildEnvironment, ChildEnvironmentOpener, FerretId, Log } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
@@ -97,7 +97,7 @@ async function setup(declared = true) {
   });
   const host = await testHost({
     plugins: declared ? [instrumented, accounts] : [instrumented],
-    fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+    fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
   });
   hosts.push(host);
   opener = host.provided(ChildEnvironmentPort);
@@ -374,7 +374,9 @@ test('S20 I126 a returned snapshot is a copy, and the next read opens the provid
 test('S10 I126 contributed masks cover truncated child output prefixes with the same policy', async () => {
   const accountMasks = new DeclaredMaskSource(() => ({ values: async () => new Map([[LABEL, LOGIN]]) }));
   const redactor = new SecretRedactor(combinedValues(accountMasks));
-  expect(await redactor.batch(scrub => scrub.text(`before ${LOGIN.slice(0, 7)}\uFFFD`, true))).toBe(
+  // The 11 characters before the end before any trailing U+FFFD are blanked as for any cut output; a longer partial value is named whole.
+  expect(await redactor.batch(scrub => scrub.text(`before ${LOGIN.slice(0, 7)}\uFFFD`, true))).toBe('bef…[cut]');
+  expect(await redactor.batch(scrub => scrub.text(`before ${LOGIN.slice(0, 14)}`, true))).toBe(
     'before [redacted:login:test:password]',
   );
 });

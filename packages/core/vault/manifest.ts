@@ -1,4 +1,5 @@
-import { AskSources, AsksChanged, AsksPort } from '@ferretry/core-asks/contract';
+import { AskSources } from '@ferretry/core-asks/contract';
+import { AskAnsweredV2, AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { CAPABILITIES, GatePort } from '@ferretry/core-gate/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
@@ -8,6 +9,7 @@ import {
   ChildEnvironmentPort,
   HoldsChanged,
   HoldsFile,
+  InputAnswersCursorFile,
   InputAskRefSchema,
   InputHoldsPort,
   InputPhoneApprovals,
@@ -73,7 +75,7 @@ export default definePlugin({
    * admits it from a core piece alone: `effectivePermissions` drops it from any other manifest at run time.
    */
   permissions: { spawn: ['*'], network: ['*'] },
-  needs: { gate: GatePort, asks: AsksPort },
+  needs: { gate: GatePort, asks: AsksPortV2 },
   actions: {
     routes: [
       route('GET /v1/input-requests', { ...INPUT_PERSON, capability: INPUT_USE_TERMINAL, audit: INPUT_READ }),
@@ -246,9 +248,9 @@ export default definePlugin({
   data: {
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast Gate, Asks and Ferrets use for a typed config def
     config: [VaultConfigFile as ConfigDef<any>],
-    state: [VaultFile, VaultKeyFile, MintsFile, HoldsFile, InputRequestFiles, ScriptRecordFile],
+    state: [VaultFile, VaultKeyFile, MintsFile, HoldsFile, InputRequestFiles, InputAnswersCursorFile, ScriptRecordFile],
     publishes: [SecretsChanged, HoldsChanged],
-    subscribes: [AsksChanged, FerretsChanged],
+    subscribes: [AsksChangedV2, AskAnsweredV2, FerretsChanged],
   },
   hooks: {
     offers: [
@@ -259,6 +261,7 @@ export default definePlugin({
       { hook: RedactionSources },
       { hook: ProfileSecrets },
     ],
+    // Removed by A1b with the hook: a source that refuses everything, so the v1 hook has a taker until it is deleted.
     takes: [{ hook: AskSources, key: 'input', schema: InputAskRefSchema }],
   },
 });

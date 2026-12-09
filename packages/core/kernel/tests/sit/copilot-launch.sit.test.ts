@@ -16,7 +16,7 @@ import {
 import { FakeRunner, sampleLaunchSpec } from '../../../ferrets/contract/testing/index.ts';
 import { daemonImplementations } from '../../src/generated/plugins.ts';
 import { VaultPort } from '../../../vault/contract/index.ts';
-import { FakeAsks } from '../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../asks/contract/testing/v2.ts';
 import { FakeGate } from '../../../gate/contract/testing/index.ts';
 import { LoginsPort } from '../../../../plugins/logins/contract/index.ts';
 
@@ -86,7 +86,7 @@ test('real Logins and Vault deliver the token only to the fake CLI; its document
   const real = await mkdtemp(join(tmpdir(), 'copilot-sit-'));
   const host = await testHost({
     plugins: [owner, ...dependencies],
-    fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
     clock: fixedClock('2026-11-28T09:00:00Z'),
     config: {
       'harness-copilot.yaml': { binary: FAKE },

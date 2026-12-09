@@ -63,6 +63,7 @@ export interface FyRenderFixtureManifest {
   readonly mermaid: string;
   readonly lottie: string;
   readonly html: string;
+  readonly mcpApp: string;
   readonly appCss: string;
   readonly appJs: string;
 }
@@ -148,6 +149,7 @@ export const buildFyRenderIntegrationFixture = async (
     appJs: appJsPath,
     directory,
     html: artifacts.html,
+    mcpApp: artifacts.mcpApp,
     lottie: artifacts.lottie,
     mermaid: artifacts.mermaid,
     shell: artifacts.shell,

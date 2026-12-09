@@ -23,6 +23,7 @@ export const ALLOWED_PLUGIN_EDGES: ReadonlySet<string> = new Set([
   'agenda→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
   'terminals→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
   'browsers→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
+  'loops→board', // W0a: a loop file names its board project and its card; the contract reads the board's own id and lane schemas
   'skills→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
 ]);
 

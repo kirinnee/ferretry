@@ -96,5 +96,7 @@ describe('what an owner’s ask renderer receives', () => {
   it('hands the input renderer no request for an input card that names none', () => {
     const bare = agendaItem('A7', { kind: 'input', sourceRef: 'ask:input:not-an-id' } as never);
     expect(askRendererFor(bare, from)?.value.ref).toEqual({ kind: 'input' });
+    // The card's own id rides along, so a host can find its request when the item names none (a v2 ask carries no ref).
+    expect(askRendererFor(bare, from)?.value.ask).toBe('A7');
   });
 });

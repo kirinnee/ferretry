@@ -1,12 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
-import {
-  STREAM_CLOSES,
-  type StreamSnapshot,
-  UNIT_SAMPLES,
-  decodeUplinkUnit,
-  encodeDownlinkUnit,
-} from '../../../contract/index.ts';
+import { STREAM_CLOSES, type StreamSnapshot, decodeUplinkUnit, encodeDownlinkUnit } from '../../../contract/index.ts';
 import type {
   BrowserRecognitionError,
   BrowserRecognitionSessionOptions,
@@ -17,11 +11,12 @@ import {
   lightestEngineFits,
   shouldDictateOnMachine,
 } from '../../../app/lib/stt/machine-voice.ts';
-import type { MicSource } from '../../../app/lib/stream/voice-stream.ts';
+import { COLD_LINK_CLASS, micUnit } from '../../support/app/stream-wire.ts';
+import type { MicSource, MicUnit } from '../../../app/lib/stream/voice-stream.ts';
 
 const NONCE = 'aaaaaaaaaaaaaaaa';
 const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
-  encodeDownlinkUnit({ v: 1, state: 'listening', nonce: NONCE, turn: 0, ...patch });
+  encodeDownlinkUnit(COLD_LINK_CLASS, { v: 2, state: 'listening', nonce: NONCE, turn: 0, ...patch });
 
 const fit = { support: { available: true } } as const;
 const noFit = { support: { available: false, reason: 'no WebAssembly' } } as const;
@@ -66,7 +61,7 @@ function rig() {
   const sent: (string | Uint8Array)[] = [];
   const closes: { code?: number; reason?: string }[] = [];
   let listeners!: PluginSocketListeners;
-  let micOn: ((pcm: Int16Array) => void) | undefined;
+  let micOn: ((unit: MicUnit) => void) | undefined;
   let micStopped = 0;
   let micFails: Error | undefined;
   const socket: PluginSocket = {
@@ -125,7 +120,7 @@ function rig() {
   const controls = (): string[] =>
     sent
       .filter((frame): frame is Uint8Array => typeof frame !== 'string')
-      .map(frame => decodeUplinkUnit(frame).control);
+      .map(frame => decodeUplinkUnit(COLD_LINK_CLASS, frame as Uint8Array).control);
   return {
     voice,
     session,
@@ -145,7 +140,7 @@ function rig() {
       await Promise.resolve();
       await Promise.resolve();
     },
-    pcm: () => micOn?.(new Int16Array(UNIT_SAMPLES).fill(50)),
+    pcm: () => micOn?.(micUnit(50)),
     machineSays: (patch: Partial<StreamSnapshot>) => listeners.onFrame(unit(patch)),
     machineCloses: (code: number, reason: string) => listeners.onClose?.(reason, code),
   };
@@ -163,7 +158,13 @@ describe('the machine as a dictation engine (V-6a)', () => {
     expect(r.opened()).toBe(1);
     expect(r.events.started).toBe(0);
     await r.open();
-    expect(JSON.parse(r.sent[0] as string)).toEqual({ t: 'start', v: 1, purpose: 'dictate' });
+    expect(JSON.parse(r.sent[0] as string)).toEqual({
+      t: 'start',
+      v: 2,
+      codec: 'opus',
+      class: COLD_LINK_CLASS,
+      purpose: 'dictate',
+    });
     expect(r.events.started).toBe(1);
   });
 

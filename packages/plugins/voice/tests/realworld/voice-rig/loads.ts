@@ -12,6 +12,7 @@ import { appendFile, open, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SocketDownstream } from '@ferretry/kernel/contract';
 import { UNIT_SAMPLES, encodeUplinkUnit } from '../../../contract/index.ts';
+import { openRealCodec, realCodecs } from '../../support/daemon/stream-codec.ts';
 import { ENGINE_FILES } from '../../../daemon/lib/engine/catalog.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
 import { liveHosts, verifyOnDisk } from '../disk-files.ts';
@@ -36,6 +37,8 @@ const sleep = (ms: number) => Bun.sleep(ms);
 
 /** A phone: sends the clip (looped with 2 s gaps) as real-time units to its stream, and echoes the nonce. */
 function phone(stream: VoiceStream, pcm: Int16Array, downstream: { echo: () => string | undefined }) {
+  // The phone's own encoder: the same libopus, at the clean class's bitrate (this stream opens in class clean).
+  const encoder = openRealCodec('clean');
   let at = 0;
   const gap = 32_000;
   const cycle = pcm.length + gap;
@@ -44,9 +47,14 @@ function phone(stream: VoiceStream, pcm: Int16Array, downstream: { echo: () => s
     const start = at % cycle;
     if (start < pcm.length) unit.set(pcm.subarray(start, Math.min(pcm.length, start + UNIT_SAMPLES)));
     at += UNIT_SAMPLES;
-    stream.fromClient(encodeUplinkUnit({ pcm: unit, control: 'none', echo: downstream.echo() }));
+    stream.fromClient(
+      encodeUplinkUnit('clean', { packet: encoder.encode(unit), control: 'none', echo: downstream.echo() }),
+    );
   }, 40);
-  return () => clearInterval(timer);
+  return () => {
+    clearInterval(timer);
+    encoder.close();
+  };
 }
 
 export async function loadRows(options: {
@@ -78,7 +86,7 @@ export async function loadRows(options: {
             worstGap = Math.max(worstGap, at - lastFrame);
             lastFrame = at;
           }
-          echo = snapshotOf(frame as Uint8Array).snapshot.nonce;
+          echo = snapshotOf(frame as Uint8Array, 'clean').snapshot.nonce;
           return (frame as Uint8Array).byteLength;
         },
         close: () => undefined,
@@ -87,6 +95,7 @@ export async function loadRows(options: {
       const stream = new VoiceStream({
         engine: engines.speech,
         reply: engines.reply,
+        codecs: realCodecs(),
         clock: realClock as never,
         downstream,
         streamId: `load-${String(index)}`,
@@ -108,7 +117,9 @@ export async function loadRows(options: {
       stream.fromClient(
         JSON.stringify({
           t: 'start',
-          v: 1,
+          v: 2,
+          codec: 'opus',
+          class: 'clean',
           purpose: 'chat',
           ferretId: `load-ferret-${String(index)}`,
           session: `vm-load-${String(index)}-session`,

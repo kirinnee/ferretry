@@ -65,7 +65,9 @@ const onScreen = (item: AgendaItem, ref: AskOnScreen['ref'], from: AskFrom): Ask
 export const askRendererFor = (
   item: AgendaItem,
   from: AskFrom,
-): { readonly key: string; readonly value: AskOnScreen; readonly slot: 'plan' | 'input' } | undefined => {
+):
+  | { readonly key: string; readonly value: AskOnScreen & { readonly ask?: string }; readonly slot: 'plan' | 'input' }
+  | undefined => {
   if (item.taskPlan !== undefined)
     return {
       key: SIGN_IN_APPROVAL_RENDERER,
@@ -105,7 +107,11 @@ export const askRendererFor = (
     return {
       key: INPUT_RENDERER,
       slot: 'input',
-      value: onScreen(item, request === undefined ? { kind: 'input' } : { kind: 'input', request }, from),
+      // The card's own id rides along: a v2 ask carries no ref, so the host finds its request by `agendaItemId`.
+      value: {
+        ...onScreen(item, request === undefined ? { kind: 'input' } : { kind: 'input', request }, from),
+        ask: item.id,
+      },
     };
   }
   return undefined;
