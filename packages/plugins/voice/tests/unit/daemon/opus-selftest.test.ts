@@ -29,6 +29,21 @@ describe('the Opus self-test behind `fyd --check` (M: real libopus WebAssembly)'
     });
     expect(() => opusSelftest(broken)).toThrow('the Opus encoder gave a packet of the wrong size');
   });
+
+  test('fails with a sentence when the module decodes a packet into a frame of the wrong size', async () => {
+    const native = await load();
+    const broken = new Proxy(native, {
+      get: (target, key) =>
+        key === 'OpusScriptHandler'
+          ? class {
+              _encoder_ctl = (): number => 0;
+              _encode = (): number => 160;
+              _decode = (): number => 12;
+            }
+          : Reflect.get(target, key),
+    });
+    expect(() => opusSelftest(broken)).toThrow('the Opus decoder gave a frame of the wrong size');
+  });
 });
 
 describe('readEmbeddedPinned', () => {
