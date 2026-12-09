@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { fakeAsks } from '../../support/asks.ts';
 import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
@@ -44,7 +44,7 @@ async function sweepOver(helper: Partial<FerretSummary>) {
   const ferrets = new FakeFerrets();
   const { conversation, typed } = conversationWithAsk();
   const clock = fixedClock('2026-11-07T12:00:00.000Z');
-  const host = await testHost({ plugins: [daemon], fakes: { ferrets, asks: new FakeAsks(), conversation }, clock });
+  const host = await testHost({ plugins: [daemon], fakes: { ferrets, asks: fakeAsks(), conversation }, clock });
   ferrets.add({ id: ferretId('lead'), mode: 'auto', state: 'idle', stateAt: ASKED_AT });
   ferrets.add({
     id: ferretId('child'),

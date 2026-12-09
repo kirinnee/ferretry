@@ -1,13 +1,12 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { daemonNotices, fakeAsks } from '../support/asks.ts';
 import type { FerretId, FerretSummary, MoveOptions } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { err, ok, type Result } from '@ferretry/std';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { LoginFactsApi } from '../../contract/others.ts';
-import { sourceKey } from '@ferretry/core-asks/contract/testing';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 import { credential, runtime, tool } from '../support/pack.ts';
@@ -72,7 +71,7 @@ function world(
     resolve: async () => ({ ok: true }),
   } as unknown as RuntimesApi;
   const asked: string[] = [];
-  const asks = new FakeAsks();
+  const asks = fakeAsks();
   const mount = () =>
     createWardenSubsystem({
       kernel: fake.kernel,
@@ -192,7 +191,7 @@ describe('a Logins outage while a ferret sits on a limit', () => {
     },
   };
   const outageItems = async (w: ReturnType<typeof world>) =>
-    (await w.asks.open({ source: sourceKey('daemon') })).filter(item => item.entry === 'warden:auto-move-failed');
+    (await daemonNotices(w.asks)).filter(item => item.key === 'warden:auto-move-failed');
 
   it('C-110 holds without moving and lists it once, then moves the same ferret on the sweep after Logins is back', async () => {
     // Arrange

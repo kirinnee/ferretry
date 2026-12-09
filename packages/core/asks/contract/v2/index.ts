@@ -11,3 +11,5 @@ export * from './input.ts';
 export * from './page.ts';
 export * from './receipts.ts';
 export * from './sources.ts';
+// A fact the v1 barrel owned and that outlives it (A1 deletes the barrel): the ferret-facing Warden notice sentences.
+export { FERRET_NOTICE_SENTENCES } from '../ferret-notice.ts';

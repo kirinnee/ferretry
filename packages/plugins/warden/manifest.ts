@@ -5,7 +5,7 @@ import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import { VoicePort } from '@ferretry/plugin-voice/contract';
 import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
-import { AsksPort } from '@ferretry/core-asks/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { ACTIONS_ROW_SLOT, FerretChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import { AccountsPort, LoginsPort, UsagePort } from './contract/others.ts';
@@ -59,7 +59,7 @@ export default definePlugin({
     { word: 'remedy', means: 'what the warden does about it', insteadOf: ['fix (for this)'] },
   ],
 
-  needs: { ferrets: FerretsPort, conversation: ConversationPort, asks: AsksPort },
+  needs: { ferrets: FerretsPort, conversation: ConversationPort, asks: AsksPortV2 },
   /**
    * Optional (D2 #19): Usage and Logins give the auto-move its quota facts (with Runtimes' catalog), and Accounts gives
    * its one owner-hold yes or no (off or silent: a ferret is never moved, because a hold that cannot be checked is a
