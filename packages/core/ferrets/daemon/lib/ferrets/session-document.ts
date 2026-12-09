@@ -67,15 +67,18 @@ const ON_ITS_WAY_UP: ReadonlySet<SessionStatus> = new Set<SessionStatus>(['creat
  * and neither does a reconcile (`cause: 'reconcile'`, a registry read at arm that may be stale): a failure the lifecycle
  * wrote stays failed. `kill_failed` is NEVER moved by these edges (today's transition table lets it go only to
  * `stopped`): it says a stop was not confirmed, and no registry edge confirms one, so clearing it would erase the only
- * record that an old pane may still be alive. Pure.
+ * record that an old pane may still be alive. A `login_ended` document stays so when the stop edge is an agent that died on an
+ * ended login (`endedOnLogin`, the registry's own `login_ended` cause), and any other stop ends it as usual. Pure.
  */
 export function lifecycleStatus(
   current: SessionStatus,
   state: FerretState,
   cause: 'lifecycle' | 'reconcile' = 'lifecycle',
+  endedOnLogin = false,
 ): SessionStatus | undefined {
   if (current === 'kill_failed') return undefined;
-  const ended = reviveRuling(current).revivable;
+  // `login_ended` is not revivable in place, yet a new run (the start edge, after the login is restored) must bring it back.
+  const ended = reviveRuling(current).revivable || current === 'login_ended';
   switch (state) {
     case 'starting':
       return ended && cause === 'lifecycle' ? 'starting' : undefined;
@@ -83,6 +86,8 @@ export function lifecycleStatus(
     case 'idle':
       return ON_ITS_WAY_UP.has(current) ? 'running' : undefined;
     case 'stopped':
+      // An agent that died on an ended login keeps the status: it is what Warden moves and the restore resumes by.
+      if (current === 'login_ended') return endedOnLogin ? undefined : 'stopped';
       return ended ? undefined : 'stopped';
   }
 }

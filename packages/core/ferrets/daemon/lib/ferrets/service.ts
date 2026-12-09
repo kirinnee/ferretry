@@ -23,6 +23,7 @@ import { agentControl, effectiveLimits, revokeToken, turnUsage } from './insight
 import { accountOf, repointRuntime, runtimeRecords, withRuntimeModel } from './runtime-records.ts';
 import { lastSnapshot, prompt, turnObserved, turns } from './turns.ts';
 import { endOfExit } from './exit-cause.ts';
+import { ENDED_ON_PURPOSE, FAILED_ENDS, endedOnPurpose, tellCarried } from './end-rules.ts';
 import { createLoginEnded, type LoginEnded } from './login-ended.ts';
 import { KeyedSerialExecutor } from './serial.ts';
 import { typePointer } from './pointer-retry.ts';
@@ -149,29 +150,6 @@ export { MEDIA_FOLDER_VARIABLE, QUESTION_FILE_VARIABLE } from './session-stores/
 
 /** The reason a stop records when its caller gave none (today's lifecycle `defaultStopReason`). */
 const DEFAULT_STOP_REASON = 'stopped by client';
-
-/**
- * The end causes of today's `failed` phase (the Warden's `FAILED_ENDS`, the same five): an end NOBODY CHOSE (the
- * terminal vanished, a signal, a non-zero exit) or a launch that never ran. Only the daemon itself writes one, never a
- * caller's stop, and the auto-resume and the Warden read the first four as a death still owed a revive. A stop of a
- * ferret stopped for one of these is written over it, as today's stop of a `failed` session went through.
- */
-const FAILED_ENDS: ReadonlySet<FerretEndCause['kind']> = new Set([
-  'tmux_crashed',
-  'terminal_gone',
-  'signal',
-  'agent_crashed',
-  'start_failed',
-]);
-
-/** Why a held (daemon-origin) launch will not revive a ferret that ended on purpose. */
-const ENDED_ON_PURPOSE =
-  'this ferret was stopped on purpose or finished its work, so only a deliberate resume revives it';
-
-/** An end somebody chose: the owner's stop, or the ferret's own `signal done`. A crash, a lost terminal and the rest were nobody's choice. */
-function endedOnPurpose(record: FerretRecord): boolean {
-  return record.state === 'stopped' && (record.cause?.kind === 'stopped' || record.cause?.kind === 'completed');
-}
 
 /** Everything the service reaches outside its own memory. The daemon half binds these to kernel ports. */
 export interface FerretsPorts {
@@ -595,18 +573,6 @@ function tellDecided(options: ServiceResumeOptions | undefined, disposition: 'ru
   }
 }
 
-/** Tells a resume's caller what was typed for its message; a caller's own failure there never changes the resume. */
-function tellCarried(
-  carried: ResumeOptions['onCarried'],
-  typed: { readonly text: string; readonly turn: number; readonly file: string },
-): void {
-  try {
-    carried?.(typed);
-  } catch {
-    // The caller's bookkeeping; the pointer is typed all the same.
-  }
-}
-
 /**
  * Who may ask for a START (`StartRequest.by`), as a closed table checked at run time. A resume is not here: it goes
  * through `resume()`, which asks `start.decide` itself with `by: 'resume'`.
@@ -976,8 +942,8 @@ export class FerretsService implements FerretsApi {
     return found;
   }
 
-  /** The login-ended ledger and the ferrets it marks (`FerretsApi.markLoginEnded / markLoginRestored`), made on first use. */
-  private readonly loginEnded: LoginEnded = createLoginEnded({
+  /** Logins' ledger of ended logins and the marks it makes (`FerretsApi.markLoginEnded / Restored`, the `login-ended` hint): `login-ended.ts`. */
+  readonly loginEnded: LoginEnded = createLoginEnded({
     liveFerrets: async () => {
       await this.ports.ready?.();
       return this.registry
@@ -986,26 +952,9 @@ export class FerretsService implements FerretsApi {
         .map(ferret => ({ id: ferret.id, login: this.registry.get(ferret.id)?.login }));
     },
     write: async (ferret, mark) => (await this.ports.session?.markLogin?.(ferret as FerretId, mark)) ?? false,
+    loginOf: ferret => this.registry.get(ferret as FerretId)?.login,
+    hint: login => this.ports.loginHint?.(login),
   });
-
-  /** Logins' alone: sign-in `signIn` of `loginId` ended, so every live ferret on it becomes `login_ended`. Idempotent per login and sign-in. */
-  async markLoginEnded(loginId: string, signIn: number, reason: string): Promise<void> {
-    await this.loginEnded.markLoginEnded(loginId, signIn, reason);
-  }
-
-  /** The mirror: the login is alive again, so ferrets parked as `login_ended` resume. */
-  async markLoginRestored(loginId: string, signIn: number): Promise<void> {
-    await this.loginEnded.markLoginRestored(loginId, signIn);
-  }
-
-  /**
-   * A harness said this ferret's sign-in ended (a `login-ended` dialog): asks Logins to read that login's file soon. A
-   * HINT only — it sets no status; a ferret on no named login hints nothing.
-   */
-  hintLoginEnded(ferret: FerretId): void {
-    const login = this.registry.get(ferret)?.login;
-    if (login !== undefined) this.ports.loginHint?.(login);
-  }
 
   /**
    * The Warden's stalled mark (`FerretsApi.markStalled`), on a ferret that is running only: a stopped or unknown one is a

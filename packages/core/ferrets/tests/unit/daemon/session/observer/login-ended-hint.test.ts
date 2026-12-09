@@ -5,6 +5,7 @@ import {
   recordTurnChange,
 } from '../../../../../daemon/adapters/session/observer/session-observation-applier.ts';
 import { stepTurn } from '../../../../../daemon/lib/session/observer/turn.ts';
+import { PacedTurnWatcher } from '../../../../../daemon/lib/session/observer/turn-watch.ts';
 import { isLoginEndedHint, limitPatch, observeTurn } from '../../../../../daemon/lib/session/peers/turn.ts';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';
 
@@ -150,5 +151,33 @@ describe('the login-ended dialog is a hint, never a status', () => {
     // Gone, then back: a new appearance hints again.
     const gone = stepTurn(facts, first.observation, look(undefined));
     should(stepTurn(facts, gone.observation, look(dialog('login-ended', 'x'))).change?.loginEndedHint).be.true();
+  });
+});
+
+describe('a hint is never lost for the whole appearance (L1)', () => {
+  it('should raise the hint again on the next look when the write that carried it missed', async () => {
+    let now = Date.parse(AT);
+    const recorded: boolean[] = [];
+    const answers = [false, true];
+    const watcher = new PacedTurnWatcher({
+      sessions: async () => [{ id: ID, state: { status: 'running', turn: 2, turnState: 'working' } }],
+      transcript: async () => undefined,
+      pane: async () =>
+        ({ working: true, atPrompt: false, frame: 'x', dialog: dialog('login-ended', 'Please run /login') }) as never,
+      record: async (_id, change) => {
+        const written = answers.shift() ?? true;
+        if (change.loginEndedHint === true) recorded.push(written);
+        return written;
+      },
+      clock: { now: () => new Date(now).toISOString() } as never,
+      yieldToLoop: async () => undefined,
+    });
+    await watcher.tick();
+    now += 10_000;
+    await watcher.tick();
+    now += 10_000;
+    await watcher.tick();
+    // The first write missed, so the next look hints again; once it lands, the still-showing dialog hints no more.
+    should(recorded).eql([false, true]);
   });
 });

@@ -62,25 +62,34 @@ export interface EndedLogin {
  */
 export class LoginEndedLedger {
   private readonly ended = new Map<string, EndedLogin>();
-  /** The newest sign-in number heard of per login: a late `ended` of an older sign-in never undoes a newer restore. */
-  private readonly newest = new Map<string, number>();
+  /** The newest sign-in number a restore carried, per login: a late `ended` of an older sign-in never undoes a newer restore. */
+  private readonly restoredAt = new Map<string, number>();
 
-  /** Records sign-in `signIn` of `loginId` as ended; false when that sign-in (or a newer one) is already known. */
+  /**
+   * Records sign-in `signIn` of `loginId` as ended. The counter goes UP on every sign-in (`LoginView.signInCounter`) and an
+   * ended login carries the counter it ended AT: sign-in 1 dies (`mark(1)`), is signed in again (`restore(2)`), and that
+   * sign-in dies (`mark(2)`). So only a sign-in OLDER than the newest restore is refused (a late, replayed `ended`), and
+   * the same number as the newest restore is the NEXT death. False when it is refused or already held.
+   */
   mark(loginId: string, signIn: number, reason: string): boolean {
-    const known = this.newest.get(loginId);
+    const restored = this.restoredAt.get(loginId);
     const held = this.ended.get(loginId);
-    if (held !== undefined ? held.signIn >= signIn : known !== undefined && known >= signIn) return false;
-    this.newest.set(loginId, signIn);
+    if (restored !== undefined && signIn < restored) return false;
+    if (held !== undefined && held.signIn >= signIn) return false;
     this.ended.set(loginId, { signIn, reason });
     return true;
   }
 
-  /** Clears `loginId` when `signIn` is at least the ended sign-in; false when it was not ended or `signIn` is older. */
+  /**
+   * Clears `loginId` when `signIn` is STRICTLY newer than the ended sign-in (a restore is a new sign-in, so its counter is
+   * above the one that ended); false when it was not ended or `signIn` is not newer, so a replayed restore of the
+   * sign-in BEFORE a death never undoes it.
+   */
   restore(loginId: string, signIn: number): boolean {
     const held = this.ended.get(loginId);
-    if (held === undefined || signIn < held.signIn) return false;
+    if (held === undefined || signIn <= held.signIn) return false;
     this.ended.delete(loginId);
-    this.newest.set(loginId, Math.max(signIn, this.newest.get(loginId) ?? signIn));
+    this.restoredAt.set(loginId, Math.max(signIn, this.restoredAt.get(loginId) ?? signIn));
     return true;
   }
 
@@ -95,6 +104,10 @@ export interface LoginEndedDeps {
   liveFerrets(): Promise<readonly { readonly id: string; readonly login: string | undefined }[]>;
   /** Sets (`ended`) or clears (`restored`) the status on one ferret under its session lock; answers whether the document changed. */
   write(ferret: string, mark: 'ended' | 'restored'): Promise<boolean>;
+  /** The login a ferret runs on (its record's own), or `undefined` when it names none. */
+  loginOf(ferret: string): string | undefined;
+  /** Passes a hint to the kind that holds the login (`LoginKind.hintEnded`): never throws, never awaited. */
+  hint(login: string): void;
 }
 
 /** The two `FerretsApi` entries, bound to a ledger and the ferrets it acts on. */
@@ -103,6 +116,11 @@ export interface LoginEnded {
   markLoginRestored(loginId: string, signIn: number): Promise<void>;
   /** Whether the ferret's login is ended now: what a dying pane's exit is read against ({@link endOfExit}). */
   isEnded(loginId: string | undefined): boolean;
+  /**
+   * A harness said this ferret's sign-in ended (a `login-ended` dialog): asks Logins to read that login's file soon. A
+   * HINT only: it sets no status, and a ferret on no named login hints nothing.
+   */
+  hintEnded(ferret: string): void;
 }
 
 /**
@@ -131,5 +149,9 @@ export function createLoginEnded(deps: LoginEndedDeps, ledger: LoginEndedLedger 
       await sweep(loginId, 'restored');
     },
     isEnded: loginId => ledger.isEnded(loginId),
+    hintEnded: ferret => {
+      const login = deps.loginOf(ferret);
+      if (login !== undefined) deps.hint(login);
+    },
   };
 }

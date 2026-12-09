@@ -17,13 +17,15 @@ export interface ExitedEnd {
  * invented exit code), a non-zero status is `agent_crashed`, status 0 is a `clean_exit` (the agent is done, so nothing
  * revives it) and a pane tmux recorded nothing for is `terminal_gone`, which is as far as the proof goes. The warden
  * and the auto-resume read the first, second and last as a death owed a revive; nobody's stop is ever one of them.
+ * An end nobody chose on a login that had ended (`options.loginEnded`) is the cause `login_ended` instead: it outranks the
+ * signal or crash, and the reason still says the exit status or signal.
  * Only the signal or exit status is said: what the pane SHOWED never rides on the cause or the reason (both are served
  * to every caller, the events stream and the journal), it is kept as the ferret's stored last screen instead.
  */
 export function endOfExit(exit: RunnerExit, options: { readonly loginEnded?: boolean } = {}): ExitedEnd {
   const end = endOfPane(exit);
   if (options.loginEnded !== true || end.status !== 'failed') return end;
-  return { cause: end.cause, status: 'login_ended', reason: `${end.reason}, and its login had ended` };
+  return { cause: { kind: 'login_ended' }, status: 'login_ended', reason: `${end.reason}, and its login had ended` };
 }
 
 function endOfPane(exit: RunnerExit): ExitedEnd {

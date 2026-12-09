@@ -232,11 +232,11 @@ export function ferretsPort(service: FerretsService, consumer: string): FerretsA
     // Logins' alone: every live ferret on the login is marked `login_ended` (or put back), keyed by login id + sign-in number.
     markLoginEnded: async (loginId, signIn, reason) => {
       if (consumer !== LOGINS_PLUGIN) throw new ApiError(403, 'only Logins marks a login ended', 'forbidden');
-      await service.markLoginEnded(loginId, signIn, reason);
+      await service.loginEnded.markLoginEnded(loginId, signIn, reason);
     },
     markLoginRestored: async (loginId, signIn) => {
       if (consumer !== LOGINS_PLUGIN) throw new ApiError(403, 'only Logins marks a login restored', 'forbidden');
-      await service.markLoginRestored(loginId, signIn);
+      await service.loginEnded.markLoginRestored(loginId, signIn);
     },
     workFolder: ferret => service.workFolder(ferret),
     sitrep: ferret => service.sitrep(ferret),

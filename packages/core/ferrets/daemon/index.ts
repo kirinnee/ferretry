@@ -431,7 +431,9 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         if ((await sessionStore.readState(id).catch(() => undefined)) === undefined) return;
         await sessionStore.updateState(id, raw => {
           const current = SessionStateSchema.safeParse(raw);
-          const next = current.success ? lifecycleStatus(current.data.status, state, cause) : undefined;
+          const next = current.success
+            ? lifecycleStatus(current.data.status, state, cause, registry.get(ferret)?.cause?.kind === 'login_ended')
+            : undefined;
           return next === undefined
             ? raw
             : withLifecycleStatus(raw as Record<string, unknown>, next, kernel.clock.now());

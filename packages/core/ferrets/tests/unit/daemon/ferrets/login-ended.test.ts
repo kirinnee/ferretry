@@ -9,6 +9,7 @@ import {
   LoginEndedLedger,
   restoredDocument,
 } from '../../../../daemon/lib/ferrets/login-ended.ts';
+import { lifecycleStatus } from '../../../../daemon/lib/ferrets/session-document.ts';
 import { ferretsPort } from '../../../../daemon/lib/ferrets/port.ts';
 import { additivesFixture } from './additives-fixture.ts';
 
@@ -34,6 +35,8 @@ function fleet(login: string, n: number) {
       documents.set(ferret, next as Record<string, unknown>);
       return true;
     },
+    loginOf: () => undefined,
+    hint: () => {},
   });
   return { api, documents, writes: () => writes };
 }
@@ -78,6 +81,23 @@ test('a late ended of an older sign-in never undoes a newer restore, and a resto
   expect(ledger.mark('l', 4, 'revoked')).toBe(true);
 });
 
+test('H1 the real counter sequence: every later death of a login is marked, and a replayed restore never undoes one', () => {
+  const ledger = new LoginEndedLedger();
+  expect(ledger.mark('c4', 1, 'time_limit')).toBe(true);
+  expect(ledger.restore('c4', 2)).toBe(true);
+  // The sign-in that is now alive dies: it ends AT its own counter, the one the restore carried.
+  expect(ledger.mark('c4', 2, 'time_limit')).toBe(true);
+  expect(ledger.isEnded('c4')).toBe(true);
+  // The restore that came BEFORE this death is replayed: it is no news, the login stays ended.
+  expect(ledger.restore('c4', 2)).toBe(false);
+  expect(ledger.isEnded('c4')).toBe(true);
+  // A late, replayed ended of the first sign-in changes nothing either.
+  expect(ledger.mark('c4', 1, 'time_limit')).toBe(false);
+  expect(ledger.restore('c4', 3)).toBe(true);
+  expect(ledger.isEnded('c4')).toBe(false);
+  expect(ledger.mark('c4', 3, 'revoked')).toBe(true);
+});
+
 test('a ferret that started on the login after the first mark is caught by the next assertion of the same level', async () => {
   const { api, documents } = fleet('claude-4', 1);
   await api.markLoginEnded('claude-4', 1, 'time_limit');
@@ -98,6 +118,8 @@ test('one ferret whose write fails does not stop the others', async () => {
       written.push(ferret);
       return true;
     },
+    loginOf: () => undefined,
+    hint: () => {},
   });
   await api.markLoginEnded('l', 1, 'x');
   expect(written).toEqual(['b']);
@@ -116,18 +138,18 @@ test('through the service: the mark reaches the session files; an auth-fail exit
       return true;
     },
   };
-  await f.service.markLoginEnded('claude-4', 1, 'time_limit');
+  await f.service.loginEnded.markLoginEnded('claude-4', 1, 'time_limit');
   expect(marks).toEqual([{ ferret: f.id, mark: 'ended' }]);
   await f.service.settleExited(f.id, handle, { status: 1 }, 'running', async () => true);
   expect(f.history.at(-1)?.data).toMatchObject({ status: 'login_ended', exitCode: 1 });
-  expect(f.registry.get(f.id)?.cause).toEqual({ kind: 'agent_crashed', exitCode: 1 });
+  expect(f.registry.get(f.id)?.cause).toEqual({ kind: 'login_ended' });
 });
 
 test('revive count 0: a login_ended exit is not revivable, claims no boot agent, and a relaunch on the ended login is refused', async () => {
   expect(reviveRuling('login_ended').revivable).toBe(false);
   expect(claimsBootAgent('login_ended', undefined, Date.now())).toBe(false);
   const f = additivesFixture({ login: 'claude-4' });
-  await f.service.markLoginEnded('claude-4', 1, 'time_limit');
+  await f.service.loginEnded.markLoginEnded('claude-4', 1, 'time_limit');
   const answer = await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN, automatic: true });
   expect(answer.ok).toBe(false);
   expect(f.runner.starts).toBe(0);
@@ -137,8 +159,8 @@ test('revive count 0: a login_ended exit is not revivable, claims no boot agent,
 
 test('after the restore the same ferret can be resumed again', async () => {
   const f = additivesFixture({ login: 'claude-4' });
-  await f.service.markLoginEnded('claude-4', 1, 'time_limit');
-  await f.service.markLoginRestored('claude-4', 2);
+  await f.service.loginEnded.markLoginEnded('claude-4', 1, 'time_limit');
+  await f.service.loginEnded.markLoginRestored('claude-4', 2);
   expect((await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
 });
 
@@ -157,11 +179,46 @@ test('only Logins may mark a login ended or restored through the port', async ()
 test('a login-ended hint reaches the login kind by its login and sets no status', async () => {
   const kind = new FakeLoginKind('anthropic');
   const f = additivesFixture({ login: 'claude-4', loginHint: login => kind.hintEnded(login) });
-  f.service.hintLoginEnded(f.id);
+  f.service.loginEnded.hintEnded(f.id);
   expect(kind.hinted).toEqual(['claude-4']);
   expect(f.registry.get(f.id)?.state).toBe('stopped');
   // A ferret on no named login hints nothing.
   const none = additivesFixture({ loginHint: login => kind.hintEnded(login) });
-  none.service.hintLoginEnded(none.id);
+  none.service.loginEnded.hintEnded(none.id);
   expect(kind.hinted).toEqual(['claude-4']);
+});
+
+test('H2 an agent that dies on an ended login keeps its login_ended document through the real lifecycle edge, and a new run brings it back', async () => {
+  const edges: { ferret: string; state: string }[] = [];
+  const f = additivesFixture({
+    login: 'claude-4',
+    changed: payload => edges.push({ ferret: payload.ferret, state: payload.state }),
+  });
+  await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
+  const handle = f.registry.get(f.id)!.handle!;
+  (f.ports as { session?: unknown }).session = { markLogin: async () => true };
+  await f.service.loginEnded.markLoginEnded('claude-4', 1, 'time_limit');
+  edges.length = 0;
+  await f.service.settleExited(f.id, handle, { status: 1 }, 'running', async () => true);
+  // The registry says WHY it stopped, and `followStatus` (daemon/index.ts) hands exactly that to `lifecycleStatus`.
+  const endedOnLogin = f.registry.get(f.id)?.cause?.kind === 'login_ended';
+  expect(endedOnLogin).toBe(true);
+  expect(edges.at(-1)?.state).toBe('stopped');
+  expect(lifecycleStatus('login_ended', 'stopped', 'lifecycle', endedOnLogin)).toBeUndefined();
+  // A stop that is anyone's own decision still ends the document, and a new run (after the restore) revives it.
+  expect(lifecycleStatus('login_ended', 'stopped', 'lifecycle', false)).toBe('stopped');
+  expect(lifecycleStatus('login_ended', 'starting', 'lifecycle', true)).toBe('starting');
+  expect(lifecycleStatus('login_ended', 'starting', 'reconcile', true)).toBeUndefined();
+});
+
+test('H2 the end cause is login_ended on a login that has ended, and a stop of that ferret is written over it', async () => {
+  const f = additivesFixture({ login: 'claude-4' });
+  await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
+  const handle = f.registry.get(f.id)!.handle!;
+  await f.service.loginEnded.markLoginEnded('claude-4', 1, 'time_limit');
+  await f.service.settleExited(f.id, handle, { signal: 9 }, 'running', async () => true);
+  expect(f.registry.get(f.id)?.cause).toEqual({ kind: 'login_ended' });
+  expect(f.registry.get(f.id)?.state).toBe('stopped');
+  await f.service.stop(f.id, 'now', 'owner stop');
+  expect(f.registry.get(f.id)?.cause).toEqual({ kind: 'stopped' });
 });
