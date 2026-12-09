@@ -4,6 +4,7 @@ import type { SqliteHandle } from '../../contract/index.ts';
 import { StoreDamagedError } from '../../host/state/errors.ts';
 import { answerRequest } from '../../worker-db/answer.ts';
 import { requestDigest } from '../../worker-db/digest.ts';
+import { STANDARD_SCHEMA } from '../../worker-db/schema.ts';
 import { DB_LIMITS, OpFailure, SELF_CALLER, type WireRequest } from '../../worker-db/protocol.ts';
 import {
   claimOutbox,
@@ -386,13 +387,175 @@ describe('worker-db schema hash: a file built from another schema is damaged, ne
   test('a changed plugin schema, or a file without the hash, answers StoreDamagedError and leaves the file as it was', () => {
     const db = memory();
     installSchema(db, plugin);
-    const changed = [...plugin, 'CREATE INDEX cards_title ON cards (title)'];
+    const changed = ['CREATE TABLE cards (id TEXT PRIMARY KEY, title TEXT)'];
     expect(() => installSchema(db, changed, 'x.sqlite')).toThrow(StoreDamagedError);
-    expect(db.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE name = 'cards_title'")[0]?.n).toBe(0);
+    expect(db.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE sql LIKE '%title TEXT)'")[0]?.n).toBe(
+      0,
+    );
     const bare = memory();
     bare.run('CREATE TABLE precious (v TEXT)');
     expect(() => installSchema(bare, plugin)).toThrow(StoreDamagedError);
     expect(bare.query<{ n: number }>("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table'")[0]?.n).toBe(1);
+  });
+});
+
+describe('worker-db schema is append-only: a file upgrades by running only the tail of the list', () => {
+  const A = 'CREATE TABLE cards (id TEXT PRIMARY KEY, title TEXT NOT NULL)';
+  const B = 'CREATE TABLE notes (id TEXT PRIMARY KEY, body TEXT NOT NULL)';
+  const tableNames = (db: SqliteHandle): string[] =>
+    db
+      .query<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .map(row => row.name);
+  const storedHash = (db: SqliteHandle): string | undefined =>
+    db.query<{ value: string }>("SELECT value FROM meta WHERE key = 'schema_hash'")[0]?.value;
+  const catalogue = (db: SqliteHandle): unknown => db.query('SELECT type, name, sql FROM sqlite_master ORDER BY name');
+
+  test('a file built from [A] opens with [A, B]: B is created, the hash moves, A keeps its rows', () => {
+    const db = memory();
+    installSchema(db, [A]);
+    db.run("INSERT INTO cards (id, title) VALUES ('c1', 'kept')");
+    installSchema(db, [A, B]);
+    expect(tableNames(db)).toContain('notes');
+    expect(storedHash(db)).toBe(schemaHash([A, B]));
+    expect(db.query('SELECT id, title FROM cards')).toEqual([{ id: 'c1', title: 'kept' }]);
+  });
+
+  test('opening again with [A, B] writes nothing', () => {
+    const db = memory();
+    installSchema(db, [A]);
+    installSchema(db, [A, B]);
+    let writes = 0;
+    const watched: SqliteHandle = {
+      ...db,
+      run: (sql, params) => (writes++, db.run(sql, params)),
+      transaction: fn => (writes++, db.transaction(fn)),
+    };
+    installSchema(watched, [A, B]);
+    expect(writes).toBe(0);
+  });
+
+  test("an edited statement ([A', B]) is damaged and the file stays as it was", () => {
+    const db = memory();
+    installSchema(db, [A]);
+    const before = catalogue(db);
+    expect(() => installSchema(db, ['CREATE TABLE cards (id TEXT PRIMARY KEY, title TEXT)', B], 'x.sqlite')).toThrow(
+      StoreDamagedError,
+    );
+    expect(catalogue(db)).toEqual(before);
+    expect(storedHash(db)).toBe(schemaHash([A]));
+  });
+
+  test('a reordered list ([B, A]) is damaged and the file stays as it was', () => {
+    const db = memory();
+    installSchema(db, [A, B]);
+    const before = catalogue(db);
+    expect(() => installSchema(db, [B, A], 'x.sqlite')).toThrow(StoreDamagedError);
+    expect(catalogue(db)).toEqual(before);
+  });
+
+  test('a list that dropped a statement ([A] on a file built from [A, B]) is damaged', () => {
+    const db = memory();
+    installSchema(db, [A, B]);
+    expect(() => installSchema(db, [A], 'x.sqlite')).toThrow(StoreDamagedError);
+  });
+
+  test('the tail may add a table, an index, a view and a trigger (any case, after comments)', () => {
+    const db = memory();
+    installSchema(db, [A]);
+    const tail = [
+      B,
+      '  -- an index\n  create unique index cards_title ON cards (title)',
+      '/* a view */ CREATE VIEW titles AS SELECT title FROM cards',
+      'Create Trigger notes_touch AFTER INSERT ON notes BEGIN SELECT 1; END',
+    ];
+    installSchema(db, [A, ...tail]);
+    expect(
+      db.query<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE name IN ('cards_title', 'titles', 'notes_touch')",
+      ),
+    ).toHaveLength(3);
+  });
+
+  test('a trigger whose body holds INSERT / UPDATE is accepted: only the statement start is read', () => {
+    const db = memory();
+    installSchema(db, [A, B]);
+    const trigger =
+      "CREATE TRIGGER cards_note AFTER INSERT ON cards BEGIN INSERT INTO notes (id, body) VALUES (new.id, 'x'); UPDATE notes SET body = 'y' WHERE id = new.id; END";
+    installSchema(db, [A, B, trigger]);
+    db.run("INSERT INTO cards (id, title) VALUES ('c1', 't')");
+    expect(db.query('SELECT id, body FROM notes')).toEqual([{ id: 'c1', body: 'y' }]);
+  });
+
+  test('CREATE TABLE / INDEX IF NOT EXISTS is accepted in the tail', () => {
+    const db = memory();
+    installSchema(db, [A]);
+    installSchema(db, [
+      A,
+      'CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY)',
+      'create index if not exists notes_id on notes (id)',
+    ]);
+    expect(tableNames(db)).toContain('notes');
+    expect(storedHash(db)).toBe(
+      schemaHash([
+        A,
+        'CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY)',
+        'create index if not exists notes_id on notes (id)',
+      ]),
+    );
+  });
+
+  test.each([
+    ['ALTER', 'ALTER TABLE cards ADD COLUMN extra TEXT'],
+    ['INSERT', "INSERT INTO cards (id, title) VALUES ('x', 'y')"],
+    ['DROP', 'DROP TABLE cards'],
+    ['UPDATE', "UPDATE cards SET title = 'z'"],
+    ['DELETE', 'DELETE FROM cards'],
+    ['PRAGMA', 'PRAGMA user_version = 9'],
+  ])('a tail %s is refused by sentence, nothing runs, the file is untouched', (_name, statement) => {
+    const db = memory();
+    installSchema(db, [A]);
+    db.run("INSERT INTO cards (id, title) VALUES ('c1', 'kept')");
+    const before = catalogue(db);
+    let message = '';
+    try {
+      installSchema(db, [A, B, statement], 'plugin.sqlite');
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain('plugin.sqlite');
+    expect(message).toContain(statement);
+    expect(catalogue(db)).toEqual(before);
+    expect(storedHash(db)).toBe(schemaHash([A]));
+    expect(db.query('SELECT id FROM cards')).toEqual([{ id: 'c1' }]);
+  });
+
+  test('a tail that fails midway is rolled back: B is not left behind and the hash is unchanged', () => {
+    const db = memory();
+    installSchema(db, [A]);
+    const before = catalogue(db);
+    expect(() => installSchema(db, [A, B, 'CREATE TABLE broken ('], 'x.sqlite')).toThrow();
+    expect(catalogue(db)).toEqual(before);
+    expect(storedHash(db)).toBe(schemaHash([A]));
+  });
+
+  test('an empty file still takes anything in the full list, as before', () => {
+    const db = memory();
+    installSchema(db, [A, "INSERT INTO cards (id, title) VALUES ('seed', 's')"]);
+    expect(db.query('SELECT id FROM cards')).toEqual([{ id: 'seed' }]);
+  });
+
+  test('a file built before this change (the hash of its then-full list) upgrades by appending', () => {
+    // Built the old way: the standard tables plus the old full list, and that list's hash, by hand.
+    const db = memory();
+    db.transaction(() => {
+      for (const statement of [...STANDARD_SCHEMA, A]) db.run(statement);
+      db.run("INSERT INTO meta (key, value) VALUES ('schema_hash', ?)", [schemaHash([A])]);
+    });
+    db.run("INSERT INTO cards (id, title) VALUES ('old', 'row')");
+    installSchema(db, [A, B]);
+    expect(tableNames(db)).toContain('notes');
+    expect(db.query('SELECT id FROM cards')).toEqual([{ id: 'old' }]);
+    expect(storedHash(db)).toBe(schemaHash([A, B]));
   });
 });
 

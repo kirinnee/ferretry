@@ -253,8 +253,17 @@ export interface SendLedger {
  * live segment and replaces it, and an append between the two would be lost.
  */
 export interface SessionQueueStore {
-  /** Every message the session's queue holds, in the order they were first accepted; none when it has none. */
+  /**
+   * Every message the session's queue holds, in the order they were first accepted; none when it has none. A store that
+   * keeps a big message's text as a file of its own lists it with a short preview in `text`: the whole text is {@link textOf}'s.
+   */
   messages(id: SessionId): Promise<readonly QueuedMessage[]>;
+  /**
+   * The text to TYPE for a message about to be handed over; `undefined` when it cannot be read back whole and proved (the
+   * message then fails, never typed in part). Asked only for the message being handed over, so nothing else holds a big text.
+   * A store that never abbreviates has nothing to add and leaves it out: the message's own `text` is it.
+   */
+  textOf?(id: SessionId, message: QueuedMessage): Promise<string | undefined>;
   /** Records one event; it is on disk when this resolves. */
   append(id: SessionId, event: QueueEvent): Promise<void>;
 }

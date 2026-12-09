@@ -18,13 +18,15 @@ import { AGENT_ORIGIN, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { RouteHandler, StatePort } from '@ferretry/kernel/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { state as kernelState } from '@ferretry/kernel/host';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import type { Instant, Result } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
-import { CONVERSATION_STATE, ConversationPort } from '../../../contract/index.ts';
+import { CONVERSATION_STATE, ConversationPort, QUEUE_BLOB_STATE } from '../../../contract/index.ts';
 import { ClientConversationGateway } from '../../../cli/lib/gateway.ts';
 import daemon from '../../../daemon/index.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/index.ts';
+import { StateQueueStore } from '../../../daemon/queue/adapters/index.ts';
 import { queuedPayloadInstruction, turnInstruction } from '@ferretry/core-mailbox/contract';
 import { parseSessionId } from '../../../daemon/seams/ferret-id.ts';
 import { callOf } from '../../support/mount-call.ts';
@@ -1462,4 +1464,39 @@ describe('c58-16 an explicit retry types a send again only when the daemon prove
     expect(ferrets.typed.slice(typed)).toEqual(['FIXTURE unread']);
     await host.stop();
   });
+});
+
+describe('CORE-1e a big pasted message is queued, handed over and typed as a pointer, end to end', () => {
+  const MIB = 1024 * 1024;
+
+  test('CORE-1e a 3 MiB message is delivered once as the turn pointer, whole in the turn document, with a short row and no blob left', async () => {
+    // The kernel's own state port over a memory disk: it refuses a record over 1 MiB, as the real one does.
+    const state = kernelState.createStatePort({
+      home: '/home/fy',
+      pluginId: 'conversation',
+      files: CONVERSATION_STATE,
+      fs: kernelState.createMemoryHostFs(),
+    });
+    const { host, ferrets, api, stored } = await conversation(undefined, state);
+    const message = `paste:${'y'.repeat(3 * MIB)}`;
+
+    const sent = await api().send(F1, { kind: 'owner' }, { message, sendId: 's-3mib' });
+    await settle();
+
+    expect(sent).toMatchObject({ ok: true });
+    // Delivered, and typed once: the pointer at the turn document, never the text.
+    expect(ferrets.typed).toEqual([turnInstruction(ferrets.turnFileOf(2))]);
+    expect(ferrets.documents).toHaveLength(1);
+    expect(ferrets.documents[0]?.document).toBe(`${message}\n`);
+    // The row and the inbox line are written and short: a preview, never the 3 MiB.
+    const row = await stored('s-3mib');
+    expect(row).toMatchObject({ path: 'turn-file', turn: 2, fate: 'accepted' });
+    expect(row?.message.length).toBeLessThan(1_000);
+    expect(row?.message.startsWith('paste:yyy')).toBe(true);
+    // The queue's message left `queued` and its file is gone.
+    expect(await state.list(QUEUE_BLOB_STATE)).toEqual([]);
+    const queued = await new StateQueueStore(state).messages(F1);
+    expect(queued.map(entry => [entry.id, entry.state])).toEqual([['s-3mib', 'delivered']]);
+    await host.stop();
+  }, 60_000);
 });
