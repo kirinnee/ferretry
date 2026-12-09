@@ -57,8 +57,8 @@ const ferretOf = (stored: string): FerretId | undefined => {
   }
 };
 
-/** The store over a worker-db database (`reservations.worker.ts`). */
-function workerReservations(db: WorkerDb): ReservationStore {
+/** The store over a worker-db database (exported for its unit test only) (`reservations.worker.ts`). */
+export function workerReservations(db: WorkerDb): ReservationStore {
   const stamp = async (caller: string, requestId: string, digest: string, result: string) =>
     await db.mutate({ request: { caller, requestId, digest, result }, statements: [] });
   return {

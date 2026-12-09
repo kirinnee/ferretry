@@ -206,3 +206,28 @@ test('F0 a replayed start of a NAMED ferret whose pane never came up starts it u
   expect(runner.starts).toBe(warmStarts + 1);
   await host.stop();
 });
+
+test('F0 the same request id with another body, asked without a digest, is refused and starts nothing', async () => {
+  const runner = new FakeRunner();
+  const host = await boot(runner);
+  const board = host.provided(FerretsPort, 'board');
+  await board.start(REQUEST, PERSON_ORIGIN, { requestId: 'loop-6:r1' });
+
+  const other = await board.start({ ...REQUEST, prompt: 'review another PR' }, PERSON_ORIGIN, {
+    requestId: 'loop-6:r1',
+  });
+
+  expect(!other.ok && other.error.code).toBe('refused');
+  expect(runner.starts).toBe(1);
+  await host.stop();
+});
+
+test('F0 the daily sweep of the reservations runs on the worker', async () => {
+  const host = await boot(new FakeRunner());
+  await host.provided(FerretsPort, 'board').reserve('loop-7:r1', D1);
+
+  await host.runJob('reservations-sweep');
+
+  expect(host.jobIds()).toContain('reservations-sweep');
+  await host.stop();
+});

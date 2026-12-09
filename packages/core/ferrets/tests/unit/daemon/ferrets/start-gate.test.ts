@@ -349,4 +349,18 @@ describe('a request id whose ferret is gone or never ran', () => {
     expect(!replay.ok && replay.error.code).toBe('failed');
     expect(w.spawned).toEqual([]);
   });
+
+  it('should refuse, and spawn nothing, a request that cannot be digested', async () => {
+    const w = world();
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+
+    const refused = await w.gate.start({ ...REQUEST, options: circular } as unknown as StartRequest, ORIGIN, {
+      principal: P,
+      requestId: 'loop',
+    });
+
+    expect(!refused.ok && refused.error.code).toBe('refused');
+    expect(w.spawned).toEqual([]);
+  });
 });
