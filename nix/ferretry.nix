@@ -104,6 +104,25 @@ let
     }
   );
 
+  # The one owner of the dependency hash: nix/bun-deps.hashes, one `<installDigest> <outputHash>` line per
+  # lockfile state, looked up by the digest of the inputs as they are NOW. A line for a digest this tree does
+  # not have is never read, so stale, duplicate and merged-in lines are harmless; the first of two equal
+  # digests wins (listToAttrs), and a digest fixes its hash, so they agree. A line that is not exactly a
+  # digest and an SRI hash is ignored, so a mangled one reads as "no entry", never as a wrong hash.
+  recordedHashes = builtins.listToAttrs (
+    lib.concatMap (
+      line:
+      let
+        fields = builtins.match "([0-9a-f]{64}) (sha256-[A-Za-z0-9+/]{43}=)" line;
+      in
+      lib.optional (fields != null) {
+        name = builtins.elemAt fields 0;
+        value = builtins.elemAt fields 1;
+      }
+    ) (lib.splitString "\n" (builtins.readFile "${src}/nix/bun-deps.hashes"))
+  );
+  recordedHash = recordedHashes.${installDigest} or null;
+
   bunDeps = pkgs.stdenvNoCC.mkDerivation {
     pname = "ferretry-bun-deps";
     # Part of the store path, so it is what makes a changed input a cache miss (see installDigest).
@@ -113,18 +132,16 @@ let
     nativeBuildInputs = [ bun ];
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    # When a build reports a hash mismatch here, the install inputs changed what it installs: take the
-    # `got:` hash. It is the same on every builder, so a mismatch is never fixed by rerunning.
-    outputHash = "sha256-MvSf6OZbzxUnwUVay+u+geGCqD0FEa+ibGpre6o4Whs=";
+    # No entry for this digest means the build fails with a mismatch whose `got:` hash is the entry to
+    # record (`scripts/validate/bun-deps-hash.sh --refresh` does that). It is the same on every builder,
+    # so a mismatch is never fixed by rerunning.
+    outputHash = if recordedHash == null then lib.fakeHash else recordedHash;
     dontFixup = true;
 
-    # Read by scripts/validate/bun-deps-hash.sh, which fails a change to the install inputs that did not
-    # refresh `outputHash` in minutes instead of inside this build. Neither moves the store path.
+    # Read by scripts/validate/bun-deps-hash.sh, which fails a change to the install inputs that recorded no
+    # hash in seconds instead of inside this build. Neither moves the store path.
     passthru = {
-      inherit installDigest;
-      # The digest the committed `outputHash` was taken at: nix/bun-deps.inputs, refreshed in the same
-      # commit as `outputHash`.
-      pinnedInstallDigest = lib.removeSuffix "\n" (builtins.readFile "${src}/nix/bun-deps.inputs");
+      inherit installDigest recordedHash;
     };
 
     buildPhase = ''
