@@ -110,7 +110,6 @@
 1 packages/plugins/catalogs/contract/storage.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 7 packages/plugins/catalogs/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 36 packages/plugins/catalogs/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
-6 packages/plugins/chatgpt-signin/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
 2 packages/plugins/claude-code/contract/index.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 3 packages/plugins/claude-code/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
 4 packages/plugins/codex/contract/index.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
@@ -146,7 +145,6 @@
 1 packages/plugins/create/daemon/lib/generate-video.ts::whole-read  # today: whole file read
 2 packages/plugins/create/daemon/lib/heygen.ts::whole-read  # today: whole file read
 3 packages/plugins/create/daemon/lib/spend.ts::whole-read  # today: whole file read
-1 packages/plugins/ferretry-harness/manifest.ts::unmarked-write  # today: APP_CALL_ROUTE (key imported from contract/apps.ts) has no repeat rule yet (idempotent or naturallyIdempotent)
 1 packages/plugins/git-accounts/contract/files.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/git-accounts/daemon/adapters/agent-processes.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
 2 packages/plugins/git-accounts/daemon/adapters/agent-processes.ts::whole-read  # today: whole file read

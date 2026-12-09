@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Clock, FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import { bunSpawn } from '@ferretry/kernel/host';
-import { instantFromEpochMs, ok } from '@ferretry/std';
+import { err, instantFromEpochMs, ok } from '@ferretry/std';
 import { HeldCatalogSchema, type HeldCatalogFile } from '../../contract/index.ts';
 import { CodexModelCatalogError } from '../../daemon/lib/app-server.ts';
 import { CodexAppServerCatalog } from '../../daemon/adapters/app-server-catalog.ts';
@@ -35,11 +35,12 @@ const clock: Clock = {
 };
 
 /** A workspace root backed by a real temp folder, so "the folder exists" is a fact about the disk. */
-async function workspace(): Promise<{ readonly root: RootHandle; readonly base: string }> {
+async function workspace(unplaceable?: string): Promise<{ readonly root: RootHandle; readonly base: string }> {
   const base = await mkdtemp(join(tmpdir(), 'fy-held-catalog-'));
   temps.push(base);
   const root = {
-    resolve: (relative: string) => ok(join(base, relative) as FencedPath),
+    resolve: (relative: string) =>
+      relative === unplaceable ? err('outside the root') : ok(join(base, relative) as FencedPath),
     makeDirectory: async (path: FencedPath) => {
       await mkdir(path, { recursive: true });
     },
@@ -84,9 +85,11 @@ async function subject(
     readonly read?: HeldFastCatalogPorts['read'];
     readonly spawn?: ReturnType<typeof catalogSpawn>;
     readonly fallback?: HeldFastCatalogPorts['fallback'];
+    /** A folder the plugin's root refuses to place. */
+    readonly unplaceable?: string;
   } = {},
 ): Promise<Subject> {
-  const { root, base } = await workspace();
+  const { root, base } = await workspace(more.unplaceable);
   const appServer = new CodexAppServerCatalog({
     spawn: more.spawn ?? catalogSpawn(started),
     clock,
@@ -331,6 +334,22 @@ describe('the held Codex catalog', () => {
     await Promise.all([first, s.catalog.refresh()]);
     expect(started).toHaveLength(1);
   });
+
+  test.each([['home'], ['work'], ['home/.codex']])(
+    'a root that cannot place the %s folder starts no child and is warned about as a setup failure',
+    async unplaceable => {
+      const started: Started[] = [];
+      const s = await subject(started, { unplaceable });
+
+      await s.catalog.refresh();
+
+      expect(started).toHaveLength(0);
+      expect(s.catalog.held()).toBeUndefined();
+      expect(s.warnings).toEqual([
+        "the Codex model catalog could not be read (the read's folders could not be set up); fast starts on Codex are refused until it can be read (next try in 1 min)",
+      ]);
+    },
+  );
 
   test('(no guarantees row) a read that keeps failing is warned about once, and again only after it worked in between', async () => {
     const started: Started[] = [];
