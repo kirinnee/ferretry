@@ -57,10 +57,15 @@ interface SliceCounters {
 }
 
 export interface SliceLog {
-  /** Runs `step` (a job step) and times its synchronous part. Returns what it returns; throws what it throws. */
+  /**
+   * Runs `step` (a job step) and times its synchronous part. Returns what it returns; throws what it throws. A step that
+   * answers a promise is IN FLIGHT until the promise settles.
+   */
   job<T>(id: string, step: () => T): T;
-  /** Runs `prologue` (a route handler's call) and times its synchronous part. */
+  /** Runs `prologue` (a route handler's call) and times its synchronous part; in flight until a returned promise settles. */
   route<T>(id: string, prologue: () => T): T;
+  /** How many jobs and route handlers are in flight now: what the loop meter reads to tick fast. */
+  inFlight(): number;
   /**
    * One loop tick, `lagMs` late. A long one no timed slice covers is logged `unattributed`, with the work in flight
    * (`during`, read only then) when there is some. Says what it did: `covered` (a timed slice accounts for the tick and
@@ -88,6 +93,8 @@ export function createSliceLog(options: {
   /** Told each slice over the threshold, as the log line it writes. */
   readonly onLong?: (line: string, slice: LoggedSlice) => void;
   readonly thresholdMs?: number;
+  /** Told when nothing in flight becomes something in flight (the edge, once), so a slow meter can speed up at once. */
+  readonly onBusy?: () => void;
 }): SliceLog {
   const threshold = options.thresholdMs ?? LONG_SLICE_MS;
   let longSlices = 0;
@@ -110,14 +117,29 @@ export function createSliceLog(options: {
     options.onLong?.(describeSlice(slice), slice);
   };
 
+  let inFlight = 0;
+  const left = (): void => {
+    inFlight -= 1;
+  };
+
   const timed = <T>(slice: Pick<SliceRecord, 'job' | 'route' | 'attribution'>, step: () => T): T => {
+    // Counted before the step runs: the meter sees the work from its first line, and a step that throws still leaves.
+    inFlight += 1;
+    if (inFlight === 1) options.onBusy?.();
     const started = options.nowMs();
     const end = (): void => finish({ ...slice, took: milliseconds(options.nowMs() - started) as Duration });
+    let result: T;
     try {
-      return step();
+      result = step();
+    } catch (error) {
+      left();
+      throw error;
     } finally {
       end();
     }
+    if (typeof (result as PromiseLike<unknown> | undefined)?.then !== 'function') left();
+    else (result as PromiseLike<unknown>).then(left, left);
+    return result;
   };
 
   return {
@@ -131,6 +153,7 @@ export function createSliceLog(options: {
       finish({ took: milliseconds(lagMs), attribution: 'unattributed', during: during?.() ?? [] });
       return 'unattributed';
     },
+    inFlight: () => inFlight,
     counters: () => ({ longSlices, jobSlices, routeSlices, unattributed, longestMs }),
   };
 }
