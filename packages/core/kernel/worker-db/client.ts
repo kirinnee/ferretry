@@ -325,6 +325,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
       const answer = await call<UpgradeAnswer>({ op: 'upgrade' }, { deadlineMs: 5 * deadlineMs });
       if (mine !== driving) return;
       if (!answer.ok && answer.error.kind !== 'timeout' && answer.error.kind !== 'busy') {
+        upgrading = false; // a stopped file is not "upgrading 42%": lastError says why, and a restart resumes
         lastError =
           answer.error.kind === 'failed'
             ? answer.error.message

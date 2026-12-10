@@ -163,3 +163,28 @@ describe('upgrade-fixture cannot be walked around with a local name (CORE-76 rev
     expect(message(found).some(text => text.includes('format 1 → 2 with no upgrade'))).toBe(true);
   });
 });
+
+describe('upgrade-fixture: a live sqlite `add` step pins its plugin schema list (CORE-76b)', () => {
+  const SQL_FILE = `${ROOT}/${PKG}/daemon/store.ts`;
+  const SQL_DEF = `export const Db = defineState({ name: 'db', path: 'db.sqlite', store: 'sqlite', format: 2, upgrade: { from: 1, add: ['ALTER TABLE t ADD COLUMN c TEXT'] } });\n`;
+  const SQL_FIXTURE = `${ROOT}/${PKG}/tests/fixtures/upgrade/db.v1.sqlite`;
+  const SQL_TEST = `${ROOT}/${PKG}/tests/unit/db-upgrade.test.ts`;
+  const files = (test: string) => ({ [SQL_FILE]: SQL_DEF, [SQL_FIXTURE]: 'SQLite format 3', [SQL_TEST]: test });
+
+  test('a def with an `add` step is read as one', () => {
+    expect(defsOf('x.ts', SQL_DEF)[0]).toMatchObject({ name: 'db', store: 'sqlite', upgrade: 'step', add: true });
+    expect(defsOf('x.ts', DEF(', upgrade: { from: 1, run }'))[0]?.add).toBeUndefined();
+  });
+
+  test('no pinPluginSchema call in the package is a finding that says where a new CREATE goes', () => {
+    const found = message(upgradeFindings(world({ files: files("const f = 'db.v1.sqlite';") })));
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain('pinPluginSchema');
+    expect(found[0]).toContain('append new CREATEs to the end of add');
+  });
+
+  test('a test that pins the list and opens the fixture is clean', () => {
+    const test = "const f = 'db.v1.sqlite'; pinPluginSchema({ name: 'db', plugin: SCHEMA, pin });";
+    expect(upgradeFindings(world({ files: files(test) }))).toEqual([]);
+  });
+});

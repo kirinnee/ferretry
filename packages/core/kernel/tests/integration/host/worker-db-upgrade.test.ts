@@ -9,10 +9,11 @@ import { workersFor } from '../../../host/permissions.ts';
 import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
 import { createStatePort } from '../../../host/state/state-port.ts';
 import { type MainSlice, SELF_CALLER, type WorkerDb, openWorkerDb, requestDigest } from '../../../worker-db/index.ts';
-import { UpgradeStoreV1, upgradeStoreV2 } from './fixtures/worker-db-upgrade-store.ts';
+import { UpgradeStoreV1, upgradeStoreFailing, upgradeStoreV2 } from './fixtures/worker-db-upgrade-store.ts';
 
 const V1 = new URL('./fixtures/worker-db-upgrade-v1.worker.ts', import.meta.url);
 const V2 = new URL('./fixtures/worker-db-upgrade-v2.worker.ts', import.meta.url);
+const FAILING = new URL('./fixtures/worker-db-upgrade-fail.worker.ts', import.meta.url);
 const ROWS = 20_000;
 
 const homes: string[] = [];
@@ -124,5 +125,22 @@ describe('a worker-db file upgraded by its own worker', () => {
     expect(second.db.health().upgrading === true).toBe(false);
     const rows = await second.db.read<{ n: number }>('SELECT count(*) AS n FROM cards WHERE touched = 1');
     expect(rows.ok && rows.value[0]?.n).toBe(ROWS);
+  }, 60_000);
+
+  test('a backfill that fails: health stops saying "upgrading", every call says damaged, the cursor stays', async () => {
+    const home = await formatOneStore();
+    const { db, path } = await start(home, FAILING, upgradeStoreFailing());
+    let answer = await db.read('SELECT 1');
+    for (let spin = 0; spin < 2_000 && !(!answer.ok && answer.error.kind === 'damaged'); spin++) {
+      await Bun.sleep(5);
+      answer = await db.read('SELECT 1');
+    }
+    expect(!answer.ok && answer.error.kind).toBe('damaged');
+    if (!answer.ok && answer.error.kind === 'damaged') expect(answer.error.damage.reason).toBe('upgrade_failed');
+    for (let spin = 0; spin < 2_000 && db.health().upgrading === true; spin++) await Bun.sleep(5);
+    expect(db.health().upgrading).toBeUndefined(); // never "upgrading 42%" for a stopped file
+    expect(db.health().lastError).toContain('wdbu.sqlite');
+    expect(raw<{ value: number }>(path, "SELECT value FROM meta WHERE key = 'upgrade_cursor'")).toHaveLength(1);
+    expect(raw<{ user_version: number }>(path, 'PRAGMA user_version')[0]?.user_version).toBe(1);
   }, 60_000);
 });

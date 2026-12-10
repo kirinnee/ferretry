@@ -18,3 +18,20 @@ export const upgradeStoreV2 = (batch: number) =>
     format: 2,
     upgrade: { from: 1, add: UPGRADE_ADD, backfill: { sql: UPGRADE_SQL, batch } },
   });
+
+/** A format-2 def whose backfill fails on its second row (`id = 1` collides): every batch throws. */
+export const upgradeStoreFailing = () =>
+  defineState({
+    name: 'wdbu',
+    path: 'wdbu.sqlite',
+    store: 'sqlite',
+    format: 2,
+    upgrade: {
+      from: 1,
+      add: UPGRADE_ADD,
+      backfill: {
+        sql: UPGRADE_SQL.replace('done = 1, touched = touched + 1', 'done = 1, id = 1'),
+        batch: 500,
+      },
+    },
+  });
