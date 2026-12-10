@@ -106,6 +106,7 @@ jobs:
           path: |
             coverage/ci/int/*.log
             coverage/ci/int/*.tsv
+            coverage/ci/int/*.expected
           if-no-files-found: warn
 
   # A red night must reach a person: this reads the parts, turns a timeout or a cancel into red, and files the issue.

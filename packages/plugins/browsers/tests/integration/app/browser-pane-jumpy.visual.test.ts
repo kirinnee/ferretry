@@ -206,15 +206,22 @@ const cutWords = (tab: Page): Promise<string[]> =>
       for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
         const text = (node.textContent ?? '').trim();
         if (text === '') continue;
+        // Screen-reader-only words are never drawn, so no box can cut them: not the one-pixel sr-only box, and not a box around
+        // it either (the bar's two-pixel progress strip, which says "Loading page…" to a screen reader once the work has settled
+        // on: a loaded runner measured after that and read the hidden words as cut).
+        if (node.parentElement?.closest('.sr-only') !== null) continue;
         const range = document.createRange();
         range.selectNodeContents(node);
         const word = range.getBoundingClientRect();
-        for (let box = node.parentElement; box !== null && box !== scope.parentElement; box = box.parentElement) {
+        for (
+          let box: HTMLElement | null = node.parentElement;
+          box !== null && box !== scope.parentElement;
+          box = box.parentElement
+        ) {
           const style = getComputedStyle(box);
           const clips = style.overflowX !== 'visible' || style.overflowY !== 'visible';
-          // A screen-reader-only box is one pixel on purpose, and the page's NAME is a title the bar shortens on purpose (it
-          // carries the whole of it as a tooltip and in its label).
-          if (!clips || box.closest('.sr-only, [data-browser-bar-part="page"]') !== null) continue;
+          // The page's NAME is a title the bar shortens on purpose (it carries the whole of it as a tooltip and in its label).
+          if (!clips || box.closest('[data-browser-bar-part="page"]') !== null) continue;
           const edge = box.getBoundingClientRect();
           const outside =
             word.right > edge.right + 0.5 ||
@@ -232,37 +239,27 @@ const cutWords = (tab: Page): Promise<string[]> =>
     return cut;
   });
 
-/**
- * The scene on a FRESH page, with the words its header cuts. Whether a word is cut is decided while the page loads (the label slot is
- * sized in `ch`, against whichever face is drawing at that moment), and a page that lost that race keeps the cut for good, so waiting
- * longer on the same page never clears it (a CI run of 10 Dec read the loading label as cut in one case of eighteen, and the same
- * case failed one run in three on a loaded box). A header that really cuts a word cuts it on every page, so the scene is opened up to
- * five times and the cut is reported only when the last page has it too.
- */
+/** The scene, with the words its header cuts. */
 const openMeasured = async (
   width: number,
   family: string,
   state: string,
   query: string,
 ): Promise<{ context: Awaited<ReturnType<typeof sceneContext>>; tab: Page; cut: string[] }> => {
-  for (let attempt = 1; ; attempt += 1) {
-    const context = await sceneContext(browser, served.origin, { width, height: 844 }, 'light');
-    try {
-      const tab = await context.newPage();
-      await tab.goto(`${served.origin}/?theme=${family}-light&text=larger&${query}`);
-      await tab.waitForSelector('[data-browser-status-row]');
-      if (state === 'loading') await labelIs(tab, 'Loading page…', 3_000);
-      // The label slot is sized in `ch`, so its words are measured against the face that will draw them: wait for the theme's
-      // fonts the way the other pane scenes do, not for a fixed pause that a loaded runner outruns.
-      await tab.evaluate(async () => await document.fonts.ready);
-      await pause(200);
-      const cut = await cutWords(tab);
-      if (cut.length === 0 || attempt >= 5) return { context, tab, cut };
-    } catch (error) {
-      await context.close();
-      throw error;
-    }
+  const context = await sceneContext(browser, served.origin, { width, height: 844 }, 'light');
+  try {
+    const tab = await context.newPage();
+    await tab.goto(`${served.origin}/?theme=${family}-light&text=larger&${query}`);
+    await tab.waitForSelector('[data-browser-status-row]');
+    if (state === 'loading') await labelIs(tab, 'Loading page…', 3_000);
+    // The label slot is sized in `ch`, so its words are measured against the face that will draw them: wait for the theme's
+    // fonts the way the other pane scenes do, not for a fixed pause that a loaded runner outruns.
+    await tab.evaluate(async () => await document.fonts.ready);
+    await pause(200);
+    return { context, tab, cut: await cutWords(tab) };
+  } catch (error) {
     await context.close();
+    throw error;
   }
 };
 
