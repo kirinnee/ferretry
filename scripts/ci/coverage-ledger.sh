@@ -203,8 +203,13 @@ awk '
     print path
   }
 ' "${judged}" | sort -u >"${coverage_list}"
-missing="$(comm -23 "${source_list}" "${coverage_list}" | comm -23 - <(sort -u "${exempt_list}") | head -n 1)"
-[[ -n ${missing} ]] && echo "❌ source file missing from coverage ledger: ${missing}" >&2 && exit 1
+# EVERY missing file is named, not the first: a full run is 45 minutes, so one file per run turns three new files into
+# three runs.
+missing="$(comm -23 "${source_list}" "${coverage_list}" | comm -23 - <(sort -u "${exempt_list}"))"
+if [[ -n ${missing} ]]; then
+  while IFS= read -r each; do echo "❌ source file missing from coverage ledger: ${each}" >&2; done <<<"${missing}"
+  exit 1
+fi
 
 if [[ ${#skipped_rels[@]} -gt 0 ]]; then
   exempted="$(sort -u "${exempt_list}" | wc -l | tr -d ' ')"
