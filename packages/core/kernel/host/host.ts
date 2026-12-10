@@ -168,7 +168,7 @@ import {
   workersFor,
 } from './permissions.ts';
 import type { HostStatePort, PrivatePin } from './state/state-port.ts';
-import type { StateUpgradeRuntime } from './state/upgrade.ts';
+import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
 import { type StateCheckTarget, wireStateCheck } from './state-check.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
@@ -830,20 +830,7 @@ async function bootLocked(
     created: relativeToState =>
       pinCreated(adapters.fs, home, privateFiles, relativeToState, PRIVATE_RECHECK_MS, watchPrivate, pinReport),
   };
-  // A journal's upgrade (CORE-76) takes the Pacer's turns like every background slice: it asks, runs one, tells what it cost.
-  const upgradeRuntime: StateUpgradeRuntime = {
-    pacing: {
-      nowMs: monoMs,
-      begin: async () => {
-        for (;;) {
-          const grant = pacer.ask({ job: 'state-upgrade' });
-          if (grant.run) return;
-          await clock.sleep(grant.wait);
-        }
-      },
-      end: tookMs => pacer.done({ job: 'state-upgrade', took: milliseconds(tookMs), attribution: 'job' }),
-    },
-  };
+  const upgradeRuntime = pacedUpgrade(pacer, clock, monoMs);
   for (const manifest of order) {
     const record = records.get(manifest.id) as PluginRecord;
     if (manifest.id === 'kernel') continue;

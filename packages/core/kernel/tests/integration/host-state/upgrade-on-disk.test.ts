@@ -86,7 +86,7 @@ describe('upgrading real files on a real disk (CORE-76)', () => {
     expect(await readFile(join(home, 'state', 'demo', 'doc.json'), 'utf8')).toBe(
       await readFile(join(FIXTURES, 'doc.v1.json'), 'utf8'),
     );
-    expect(await readdir(join(home, 'state', 'demo'))).toEqual(['doc.json', 'log.jsonl']);
+    expect((await readdir(join(home, 'state', 'demo'))).sort()).toEqual(['doc.json', 'log.jsonl']);
     expect(await portOn(home).port.read(upDoc)).toEqual({ ok: true, value: { count: 7, label: 'n7' } });
   });
 });

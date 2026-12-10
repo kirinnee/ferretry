@@ -1,4 +1,6 @@
-import { err, ok, type Result } from '@ferretry/std';
+import { err, milliseconds, ok, type Result } from '@ferretry/std';
+import type { Pacer } from '../../contract/pacer.ts';
+import type { Clock } from '../../contract/ports.ts';
 import { type DocumentStep, stepOf, type StateDamage, type StateFileDef } from '../../contract/index.ts';
 import { StoreUpgradingError } from './errors.ts';
 import { damageOf, describeFault, encodeDocument, jsonCapOf, describeBytes, shapeFault } from './format.ts';
@@ -40,6 +42,23 @@ export interface UpgradePacing {
 /** What the host lends the state openers so a journal's upgrade takes its turns (CORE-76). */
 export interface StateUpgradeRuntime {
   readonly pacing: UpgradePacing;
+}
+
+/** A journal's upgrade takes the Pacer's turns like every background slice: it asks, runs one, tells what it cost. */
+export function pacedUpgrade(pacer: Pacer, clock: Pick<Clock, 'sleep'>, nowMs: () => number): StateUpgradeRuntime {
+  return {
+    pacing: {
+      nowMs,
+      begin: async () => {
+        for (;;) {
+          const grant = pacer.ask({ job: 'state-upgrade' });
+          if (grant.run) return;
+          await clock.sleep(grant.wait);
+        }
+      },
+      end: tookMs => pacer.done({ job: 'state-upgrade', took: milliseconds(tookMs), attribution: 'job' }),
+    },
+  };
 }
 
 /** No Pacer: hands the loop back between slices and nothing more (a test's pacing; the host passes the Pacer's). */
