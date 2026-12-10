@@ -89,10 +89,10 @@ export class FakeRedaction implements WorkRedaction {
   /** As the daemon is wired today: the kernel's redaction announces no generation, so the index's counts are not trusted. */
   epochTracksValues = false;
 
-  async batch<T>(work: (scrub: (text: string) => string) => T): Promise<T> {
+  async batch<T>(work: (scrub: (text: string) => Promise<string>) => Promise<T>): Promise<T> {
     this.batches += 1;
     const values = this.values;
-    return work(text => values.reduce((masked, value) => masked.split(value).join('[redacted]'), text));
+    return await work(async text => values.reduce((masked, value) => masked.split(value).join('[redacted]'), text));
   }
 
   async epoch(): Promise<string> {

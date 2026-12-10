@@ -16,12 +16,24 @@ function wholeNumber(raw: string | undefined, name: string): number | undefined 
   return value;
 }
 
-/** Every string inside `value` passed through the scope's mask; the shape, the keys and the other values are kept. */
-function maskStrings(value: unknown, scope: RedactionScope): unknown {
-  if (typeof value === 'string') return scope.text(value);
-  if (Array.isArray(value)) return value.map(item => maskStrings(item, scope));
-  if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, maskStrings(item, scope)]));
+/**
+ * Every string inside `value` passed through the scope's mask; the shape, the keys and the other values are kept. A string can
+ * be as large as a journal record (1 MiB, `MAX_JOURNAL_RECORD_BYTES`), so each goes through the sliced `textAsync` when the
+ * scope has one, in order, the event loop handed a turn between slices. A scope without one answers `text`, as it always did.
+ */
+async function maskStrings(value: unknown, scope: RedactionScope): Promise<unknown> {
+  if (typeof value === 'string')
+    return scope.textAsync === undefined ? scope.text(value) : await scope.textAsync(value);
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    for (const item of value) items.push(await maskStrings(item, scope));
+    return items;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const entries: [string, unknown][] = [];
+    for (const [key, item] of Object.entries(value)) entries.push([key, await maskStrings(item, scope)]);
+    return Object.fromEntries(entries);
+  }
   return value;
 }
 
@@ -49,9 +61,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         const page = stored.map(journalEventToFyEvent);
         // Nothing after the cursor is the answer an idle poll gets almost every time: no vault is opened for it.
         if (page.length === 0) return jsonResponse([]);
-        const masked = await kernel.redaction.read(scope =>
-          page.map(event => ({ ...event, data: maskStrings(event.data, scope) })),
-        );
+        const masked = await kernel.redaction.read(async scope => {
+          const events: Array<(typeof page)[number]> = [];
+          for (const event of page)
+            events.push({ ...event, data: await maskStrings(event.data, scope) } as (typeof page)[number]);
+          return events;
+        });
         return jsonResponse(FyEventListSchema.parse(masked));
       },
     },

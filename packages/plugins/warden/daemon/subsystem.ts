@@ -39,6 +39,7 @@ import {
   withLiveness,
   withRateLimited,
 } from './fleet.ts';
+import { maskedSummary } from './lib/masked-summary.ts';
 import { onceFiled } from './lib/filed-reports.ts';
 import { createWardenRemedies } from './remedies.ts';
 import { ferretsWardenSpawner } from './spawner.ts';
@@ -180,7 +181,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const artifacts = new FileWardenArtifacts(files, reader, REPORTS_DIRECTORY, async investigator => {
     const summary = await ferrets.summary(investigator as FerretId);
     if (summary === undefined) return undefined;
-    return await kernel.redaction.read(async scope => scope.text(summary));
+    return await maskedSummary(kernel.redaction, summary);
   });
   const configStore = new ConfigWardenConfigStore(kernel.config);
   /** Every settings answer says whether `warden.yaml` names the Jev key: a fact about a reference, never the key. */
