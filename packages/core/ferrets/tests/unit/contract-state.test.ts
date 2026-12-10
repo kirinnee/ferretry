@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import {
-  ArchiveFile,
   FerretFiles,
   FerretHistoryFiles,
   FerretRecordSchema,
@@ -20,8 +19,7 @@ import {
 
 const AT = '2026-08-06T07:00:00.000Z';
 const folder = () => new MemoryStateFolder();
-const port = (state: MemoryStateFolder) =>
-  state.port([FerretFiles, FerretHistoryFiles, NamesFile, ArchiveFile, WorktreesFile]);
+const port = (state: MemoryStateFolder) => state.port([FerretFiles, FerretHistoryFiles, NamesFile, WorktreesFile]);
 const stamped = (body: object) => JSON.stringify({ format: 1, ...body });
 
 const PROVENANCE = {
@@ -96,43 +94,6 @@ describe('names.json', () => {
     const bare = folder();
     bare.plant(NamesFile, JSON.stringify([claim]));
     expect((await port(bare).read(NamesFile)).ok).toBe(false);
-  });
-});
-
-describe('archive.json', () => {
-  const entry = {
-    archivedAt: AT,
-    name: 'hadi',
-    configCreatedAt: AT,
-    configUpdatedAt: AT,
-    status: 'completed',
-    createdAt: AT,
-    updatedAt: AT,
-    lastSequence: 12,
-    journalLine: 13,
-    journal: { device: 'state', inode: 'history', size: 12, modifiedAtMs: 0 },
-  };
-
-  test('today’s archive registry body reads back; format is the kernel’s, not a version field', async () => {
-    const state = folder();
-    state.plant(ArchiveFile, stamped({ sessions: { 'mi4abc-1a2b3c4d': entry } }));
-    expect(await port(state).read(ArchiveFile)).toEqual({
-      ok: true,
-      value: { sessions: { 'mi4abc-1a2b3c4d': entry } },
-    });
-  });
-
-  test('today’s `version: 1`, a torn file and a bad entry are damage', async () => {
-    for (const text of [
-      stamped({ version: 1, sessions: {} }),
-      '{ torn',
-      stamped({ sessions: { s: { ...entry, journalLine: 0 } } }),
-      stamped({ sessions: { s: { ...entry, archivedAt: 'yesterday' } } }),
-    ]) {
-      const state = folder();
-      state.plant(ArchiveFile, text);
-      expect((await port(state).read(ArchiveFile)).ok).toBe(false);
-    }
   });
 });
 

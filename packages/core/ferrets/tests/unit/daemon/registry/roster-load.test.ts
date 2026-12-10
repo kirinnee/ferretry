@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { FerretDetailsFile, FerretFiles, type FerretId, type FerretRecord } from '../../../../contract/index.ts';
-import { PurgeMarkFile } from '../../../../contract/state/purge-mark.state.ts';
 import { T0 } from '../../../../contract/testing/index.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 
@@ -28,7 +27,7 @@ const record = (name: string, over: Partial<FerretRecord> = {}): FerretRecord =>
 });
 
 /** A state port that counts every ferret record it is asked to read. */
-function disk(records: readonly FerretRecord[], options: { readonly marked?: boolean } = {}) {
+function disk(records: readonly FerretRecord[]) {
   const reads: string[] = [];
   const port = {
     list: async () => records.map(each => each.id as string),
@@ -37,8 +36,6 @@ function disk(records: readonly FerretRecord[], options: { readonly marked?: boo
         reads.push(name as string);
         return { ok: true, value: records.find(each => each.id === name) };
       }
-      if (file === PurgeMarkFile && options.marked === true)
-        return { ok: true, value: { firstAt: '2026-01-01T00:00:00.000Z' } };
       return { ok: true, value: undefined };
     },
   } as unknown as Pick<StatePort, 'read' | 'list'>;
@@ -68,7 +65,7 @@ const log = { warn: () => undefined };
 const attached: LineageIndex[] = [];
 
 describe('the boot reads only the ferrets that are live', () => {
-  test('both halves say archived: the record is never opened, its row still answers', async () => {
+  test('the index says archived: the record is never opened, its row still answers', async () => {
     const records = [record('live', { state: 'working' }), record('old-1'), record('old-2')];
     const { port, reads } = disk(records);
     const registry = new FerretRegistry();
@@ -76,8 +73,6 @@ describe('the boot reads only the ferrets that are live', () => {
       state: port,
       registry,
       store: storeOf([archivedRow('old-1'), archivedRow('old-2')]),
-      sessionArchived: ferret => ferret.startsWith('old'),
-      sessionArchivedCount: () => 1,
       attach: index => attached.push(index),
       log,
     });
@@ -87,40 +82,6 @@ describe('the boot reads only the ferrets that are live', () => {
     expect(registry.known(id('old-1'))).toBe(true);
     expect(registry.lineage.isArchived(id('old-2'))).toBe(true);
     expect(roster.incomplete).toBe(false);
-  });
-
-  test('DISAGREE: the index says archived, the session store does not (a revive that crashed): the ferret is LIVE', async () => {
-    const { port, reads } = disk([record('back', { state: 'working' })]);
-    const registry = new FerretRegistry();
-    await loadRoster({
-      state: port,
-      registry,
-      store: storeOf([archivedRow('back')]),
-      sessionArchived: () => false,
-      sessionArchivedCount: () => 1,
-      attach: () => undefined,
-      log,
-    });
-    expect(reads).toEqual(['back']);
-    expect(registry.get(id('back'))).toBeDefined();
-    expect(registry.lineage.isArchived(id('back'))).toBe(false);
-  });
-
-  test('DISAGREE: the session store says archived, the index does not (an archive that crashed): read once, then evicted and marked', async () => {
-    const { port, reads } = disk([record('half')]);
-    const registry = new FerretRegistry();
-    await loadRoster({
-      state: port,
-      registry,
-      store: storeOf([]),
-      sessionArchived: ferret => ferret === 'half',
-      sessionArchivedCount: () => 1,
-      attach: () => undefined,
-      log,
-    });
-    expect(reads).toEqual(['half']);
-    expect(registry.get(id('half'))).toBeUndefined();
-    expect(registry.lineage.isArchived(id('half'))).toBe(true);
   });
 
   test('an unreadable index is an empty one: every ferret is read from its own record, and it is said in one sentence', async () => {
@@ -133,8 +94,6 @@ describe('the boot reads only the ferrets that are live', () => {
       store: {
         page: async () => ({ ok: false, error: { kind: 'damaged' } }) as never,
       },
-      sessionArchived: () => false,
-      sessionArchivedCount: () => 1,
       attach: () => undefined,
       log: { warn: message => void warned.push(message) },
     });
@@ -158,8 +117,6 @@ describe('the boot reads only the ferrets that are live', () => {
         page: async () =>
           (pages++ === 0 ? { ok: true, value: first } : { ok: false, error: { kind: 'damaged' } }) as never,
       },
-      sessionArchived: ferret => ferret.startsWith('old'),
-      sessionArchivedCount: () => 1,
       attach: () => undefined,
       log: { warn: message => void warned.push(message) },
     });
@@ -190,8 +147,6 @@ describe('the boot reads only the ferrets that are live', () => {
       state: port,
       registry,
       store: storeOf([]),
-      sessionArchived: () => false,
-      sessionArchivedCount: () => 0,
       attach: () => undefined,
       log: { warn: (message, fields) => void warned.push(`${message} ${JSON.stringify(fields)}`) },
     });
@@ -210,8 +165,6 @@ describe('the boot reads only the ferrets that are live', () => {
       state: port,
       registry,
       store: storeOf([archivedRow('here', { archived: false }), archivedRow('purged')]),
-      sessionArchived: () => false,
-      sessionArchivedCount: () => 1,
       attach: () => undefined,
       log,
     });
@@ -220,14 +173,12 @@ describe('the boot reads only the ferrets that are live', () => {
   });
 
   test('a PURGED ferret is never read or held, and its tombstone row is never forgotten, even with no record left', async () => {
-    const { port, reads } = disk([record('half')], { marked: true });
+    const { port, reads } = disk([record('half')]);
     const registry = new FerretRegistry();
     await loadRoster({
       state: port,
       registry,
       store: storeOf([archivedRow('half', { purge: 'started' }), archivedRow('done-1', { purge: 'done' })]),
-      sessionArchived: () => false,
-      sessionArchivedCount: () => 0,
       attach: () => undefined,
       log,
     });
@@ -248,8 +199,6 @@ describe('the boot reads only the ferrets that are live', () => {
       state: port,
       registry,
       store: storeOf(ended.map(each => archivedRow(each.id as string))),
-      sessionArchived: ferret => ferret.startsWith('ended-'),
-      sessionArchivedCount: () => 1,
       attach: () => undefined,
       log,
     });
@@ -260,8 +209,8 @@ describe('the boot reads only the ferrets that are live', () => {
     expect(registry.list()).toHaveLength(40);
   });
 
-  test('nothing archived: nothing can be skipped, so the index is not even read', async () => {
-    const { port, reads } = disk([record('a', { state: 'working' }), record('b')]);
+  test('the index is ALWAYS read, even on a machine that records nothing archived or purged: no flag or file can make a boot skip it', async () => {
+    const { port, reads } = disk([record('a', { state: 'working' }), record('b'), record('gone-for-good')]);
     let pages = 0;
     const registry = new FerretRegistry();
     await loadRoster({
@@ -270,16 +219,17 @@ describe('the boot reads only the ferrets that are live', () => {
       store: {
         page: async () => {
           pages += 1;
-          return { ok: true as const, value: [] };
+          return { ok: true as const, value: pages === 1 ? [archivedRow('gone-for-good', { purge: 'done' })] : [] };
         },
       },
-      sessionArchived: () => false,
-      sessionArchivedCount: () => 0,
       attach: () => undefined,
       log,
     });
-    expect(pages).toBe(0);
+    expect(pages).toBeGreaterThan(0);
+    // The tombstone was found although nothing else said a purge ever happened: its record is not read or held.
     expect(reads.sort()).toEqual(['a', 'b']);
+    expect(registry.lineage.isPurged(id('gone-for-good'))).toBe(true);
+    expect(registry.get(id('gone-for-good'))).toBeUndefined();
   });
 });
 
@@ -306,8 +256,6 @@ describe('M: 10,000 ended ferrets on disk', () => {
       state: port,
       registry,
       store: storeOf(rows),
-      sessionArchived: ferret => !byId.get(ferret)?.state.startsWith('working'),
-      sessionArchivedCount: () => rows.length,
       attach: () => undefined,
       log,
     });
@@ -319,5 +267,38 @@ describe('M: 10,000 ended ferrets on disk', () => {
     expect(registry.mayTouch(id('f00000'), id('f09999'))).toBe(false);
     expect(registry.mayTouch(id('f09999'), id('f09999'))).toBe(true);
     expect(registry.mayTouch(id('f00000'), id('unknown'))).toBe(false);
+  });
+});
+
+describe('the reads overlap, the answers are applied in name order (CORE-70)', () => {
+  test('at most 16 ferrets are read at once, more than one at a time, and the panes come out in name order', async () => {
+    const records = Array.from({ length: 60 }, (_, n) =>
+      record(`f${String(n).padStart(3, '0')}`, { state: 'working', handle: `%${String(n)}` }),
+    );
+    let flying = 0;
+    let peak = 0;
+    const port = {
+      list: async () => records.map(each => each.id as string),
+      read: async (file: { readonly name: string }, name?: string) => {
+        if (file !== FerretFiles) return { ok: true, value: undefined };
+        flying += 1;
+        peak = Math.max(peak, flying);
+        // Later names answer sooner, so an apply-on-arrival loop would come out in the wrong order.
+        await new Promise(resolve => setTimeout(resolve, 60 - Number((name as string).slice(1)) / 2));
+        flying -= 1;
+        return { ok: true, value: records.find(each => each.id === name) };
+      },
+    } as unknown as Pick<StatePort, 'read' | 'list'>;
+    const roster = await loadRoster({
+      state: port,
+      registry: new FerretRegistry(),
+      store: storeOf([]),
+      attach: () => undefined,
+      log,
+    });
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(16);
+    expect(roster.recordsRead).toBe(60);
+    expect([...roster.panes.keys()]).toEqual(records.map(each => each.id));
   });
 });

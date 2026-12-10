@@ -308,7 +308,7 @@ describe('the durable mirror', () => {
     );
     for (let at = 0; at < 450; at += 1) mirror.sink.upsert(row(`f${at}`));
     await mirror.flush();
-    expect(sizes).toEqual([200, 200, 50]);
+    expect(sizes).toEqual([100, 100, 100, 100, 50]);
   });
 });
 
@@ -381,5 +381,79 @@ describe('the purge on the lineage store (CORE-20)', () => {
     expect(index.dueForDelete(10_000, 10).map(each => each.id)).toEqual([id('kid')]);
     index.setPurge(id('kid'), 'done');
     expect(index.dueForDelete(10_000, 10)).toEqual([]);
+  });
+});
+
+describe('what an archive keeps (archive_info, CORE-20b): the lineage database is the only archive record', () => {
+  const kept = {
+    archivedAtMs: 5_000,
+    name: 'oak',
+    configTimes: { createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z' },
+    lastSequence: 12,
+    updatedAt: '2026-11-03T00:00:00.000Z',
+  };
+  const infoRows = (db: ReturnType<typeof sqliteDb>) => db.raw.query('SELECT id FROM archive_info ORDER BY id').all();
+
+  test('an archived row and what it kept are read back whole, from one page', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    const written = row('a', { archived: true, archive: kept });
+    await store.write([{ row: written }, { row: row('b') }]);
+    const page = await store.page(undefined, 10);
+    expect(page.ok && page.value).toEqual([written, row('b')]);
+    expect(db.pages).toHaveLength(1);
+  });
+
+  test('the flag and its record are ONE transaction: one mutation holds both statements', async () => {
+    const mutations: Mutation[] = [];
+    const db = {
+      page: async () => ({ ok: true, value: [] }) as never,
+      mutate: async (mutation: Mutation) => {
+        mutations.push(mutation);
+        return { ok: true, value: {} } as never;
+      },
+    };
+    await workerLineageStore(db as never, () => 0).write([{ row: row('a', { archived: true, archive: kept }) }]);
+    expect(mutations).toHaveLength(1);
+    expect(mutations[0]?.statements.map(statement => statement.sql.trim().split(/\s+/).slice(0, 5).join(' '))).toEqual([
+      'INSERT OR REPLACE INTO lineage',
+      'INSERT OR REPLACE INTO archive_info',
+    ]);
+  });
+
+  test('a revive (the row written without the flag), a purge and a removal each take the record with them', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    await store.write([
+      { row: row('revive', { archived: true, archive: kept }) },
+      { row: row('purge', { archived: true, archive: kept }) },
+      { row: row('gone', { archived: true, archive: kept }) },
+      { row: row('stay', { archived: true, archive: kept }) },
+    ]);
+    expect(infoRows(db)).toHaveLength(4);
+    await store.write([
+      { row: row('revive') },
+      { row: row('purge', { archived: true, purge: 'started' }) },
+      { remove: id('gone') },
+    ]);
+    expect(infoRows(db)).toEqual([{ id: 'stay' }]);
+  });
+
+  test('a record with no archived flag is never written, and one with a purge mark is dropped', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    await store.write([
+      { row: row('live', { archive: kept }) },
+      { row: row('done', { archived: true, purge: 'done', archive: kept }) },
+    ]);
+    expect(infoRows(db)).toEqual([]);
+  });
+
+  test('the due queries never join the record: a due row carries no archive field', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    await store.write([{ row: row('a', { archived: true, archive: kept, endedAtMs: 100 }) }]);
+    const due = await store.dueDelete(1_000, 10);
+    expect(due.ok && due.value.map(each => each.archive)).toEqual([undefined]);
   });
 });

@@ -250,7 +250,7 @@ export interface RedactionScope {
    * Async because a large file is scanned in slices with the event loop handed back between them; await it inside the read.
    */
   holdsEncodedValue?(bytes: Uint8Array, minimumValueLength?: number, wideOnly?: boolean): Promise<boolean>;
-  /** Every known value replaced by its marker. Synchronous: a caller whose text may be large (a transcript, a tool output) asks {@link textAsync} when the scope has it. */
+  /** Every known value replaced by its marker. Synchronous: the vault's takes at most 64 KiB and throws above that (fail closed), so a caller whose text may be large (a transcript, a tool output) asks {@link textAsync} when the scope has it. */
   text(s: string): string;
   /** {@link text} for a text of any size, sliced by work with the event loop handed back between slices. Absent on a provider without the optimization: its `text` is then unbounded and the caller uses it. */
   textAsync?(s: string): Promise<string>;

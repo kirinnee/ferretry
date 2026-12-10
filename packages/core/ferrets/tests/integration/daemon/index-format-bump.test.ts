@@ -82,7 +82,6 @@ describe('a boot on a format-2 index', () => {
 
     // Act — the boot: the kernel opens the index at format 3 (dropping the old file), the boot job gives it its rows.
     const storage = new DaemonStorage(port, { now: () => T0 }, new RecordingLog());
-    await storage.loadArchive();
     expect(storage.listSessions()).toHaveLength(0);
     const started = performance.now();
     const rebuilt = await storage.rebuildIndexYielding({

@@ -13,6 +13,7 @@ import { lazyReservations } from './lib/ferrets/reservations.ts';
 import { archivedAccess, revivingService } from './lib/registry/archived-access.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
+import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
 import { forkPortFor } from './features/forks.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
@@ -180,22 +181,27 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     lane: 'worker',
     run: async () => await lineageStore.sweep().catch(() => undefined),
   });
-  // What the session store says is archived: set once the store exists (below), read only after the first await here.
-  let storeArchive: { readonly loaded: Promise<unknown>; isArchived(id: string): boolean; count(): number } | undefined;
+  // Which sessions are archived is the lineage index's to say: the store asks it and commits an archive through its database.
+  const sessionStore = new DaemonStorage(
+    kernel.state,
+    { now: () => kernel.clock.now() },
+    log,
+    undefined,
+    undefined,
+    undefined,
+    lineageArchive(registry.lineage, async () => await lineageDurable.flush()),
+  );
   const loaded = (async () => {
-    // The session store is built a few lines below, in this same turn: let it exist before asking it anything.
-    await Promise.resolve();
-    // Its archive registry is the other half of "archived": a ferret leaves memory only when both say so.
-    await storeArchive?.loaded.catch(() => undefined);
+    // The lineage index is the ONLY record of which ferrets are archived (CORE-20b): it is read first, and the session store,
+    // which asks it, then lets go of the index rows of the sessions it says left.
     const roster = await loadRoster({
       state: kernel.state,
       registry,
       store: lineageStore,
-      sessionArchived: id => storeArchive?.isArchived(id) === true,
-      sessionArchivedCount: () => storeArchive?.count() ?? 0,
       attach: index => index.attach(lineageDurable.sink),
       log,
     });
+    sessionStore.dropArchivedRows();
     if (roster.incomplete) missingRecord = true;
     for (const [ferret, pane] of roster.panes) persistedPanes.set(ferret, pane);
     const held = await kernel.state.read(FerretTokensFile);
@@ -270,22 +276,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
 
   // The session store and the ferret's private session files. Everything a session keeps that is a credential or an
   // irreversible-act record sits on the internal `sessions` root (one minted ferret folder per handle), never on `work`.
-  // The archive the store keeps is read before the first move or fork route answers.
-  const sessionStore = new DaemonStorage(kernel.state, { now: () => kernel.clock.now() }, log);
-  const storeLoaded = sessionStore.loadArchive().catch((error: unknown) => {
-    log.warn('the session store could not load its archive', {
-      error: error instanceof Error ? error.message : String(error),
-    });
-    throw error;
-  });
-  storeArchive = {
-    loaded: storeLoaded,
-    count: () => sessionStore.archivedCount(),
-    isArchived: id => {
-      const session = tryParseSessionId(id);
-      return session !== undefined && sessionStore.isArchived(session);
-    },
-  };
+  // The archive is known once the index is loaded and the store has let go of its rows: the roster load is that moment.
+  const storeLoaded: Promise<unknown> = loaded;
   // A write (or a pin, a card, an agenda item) that brings an archived session back brings its record back into memory.
   // The revival is announced once, AFTER the "no longer archived" row is committed to the lineage database.
   const revive = ferretReviver(

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { FerretRecordSchema, FerretTokensSchema } from '@ferretry/core-ferrets/contract';
+import { FerretRecordSchema, FerretTokensSchema, LineageFile } from '@ferretry/core-ferrets/contract';
+import { Database } from 'bun:sqlite';
 import { readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { workerLineageStore } from '../../../../packages/core/ferrets/daemon/lib/registry/lineage-store.ts';
 import { ferretsStep } from '../../src/steps/ferrets.ts';
 import { harnessHomesStep } from '../../src/steps/harness-homes.ts';
 import { AT, FAKE_HASH, fixture, RUNTIME } from './ferret-fixture.ts';
@@ -51,10 +53,6 @@ test('keeps live and archived ids, parent, runtime, resume id and D15 pane handl
   } as const;
   await f.session('child', { parent: 'lead', provenance, transferredFrom, projectId: RUNTIME });
   await f.put('state/sessions/child/state.json', { id: 'child', status: 'completed', turn: 0, finishedAt: AT });
-  await f.put('state/archived-sessions.json', {
-    version: 1,
-    sessions: { child: { archivedAt: AT, lastSequence: 0, journalLine: 1, journal: null } },
-  });
   // A broken credential link must never be followed or opened.
   await symlink('/unreadable/fake-credential', join(f.from, 'state/sessions/lead/environment.json'));
   const report = await ferretsStep.run(f.ctx());
@@ -262,4 +260,67 @@ test('birth: whatever v4 says another session or a warden created, even with no 
   expect((await ferretsStep.run(f.ctx())).status).toBe('converted');
   expect((await record('by-session')).birth).toBe('agent');
   expect((await record('by-warden')).birth).toBe('agent');
+});
+
+test('v4 archive entries become lineage index rows the daemon reads back (CORE-20b: no archive.json)', async () => {
+  await f.session('lead', { harness: 'claude', agent: '/old/fleet/bin/claude-work' });
+  await f.put('state/sessions/lead/state.json', { id: 'lead', status: 'completed', turn: 0, finishedAt: AT });
+  await f.session('child', { parent: 'lead', mode: 'auto' });
+  await f.put('state/sessions/child/state.json', { id: 'child', status: 'completed', turn: 0, finishedAt: AT });
+  await f.put('state/archived-sessions.json', {
+    version: 1,
+    sessions: {
+      child: {
+        archivedAt: '2026-11-02T00:00:00.000Z',
+        name: 'mika',
+        configCreatedAt: AT,
+        configUpdatedAt: AT,
+        updatedAt: AT,
+        lastSequence: 7,
+        journalLine: 3,
+        journal: null,
+      },
+      // An entry naming no session on this machine has no ferret to flag: it is left out, not written as a ghost row.
+      ghost: { archivedAt: AT, lastSequence: 0, journalLine: 1, journal: null },
+    },
+  });
+
+  expect((await ferretsStep.run(f.ctx())).status).toBe('converted');
+
+  expect(await stat(join(f.to, 'state/ferrets/archive.json')).catch(() => undefined)).toBeUndefined();
+  const database = new Database(join(f.to, 'state/ferrets/lineage.sqlite'), { readonly: true });
+  try {
+    expect(database.query('PRAGMA user_version').get()).toEqual({ user_version: LineageFile.format });
+    // The daemon's OWN reader, over the converted file.
+    const store = workerLineageStore(
+      {
+        page: async (sql: string, params: readonly unknown[] = []) => ({
+          ok: true,
+          value: database.query(sql).all(...(params as never[])),
+        }),
+        mutate: async () => ({ ok: true, value: undefined }),
+      } as never,
+      () => 0,
+    );
+    const page = await store.page(undefined, 100);
+    if (!page.ok) throw new Error('the converted lineage index could not be read');
+    expect(page.value.map(row => String(row.id))).toEqual(['child']);
+    const child = page.value[0];
+    expect(child).toMatchObject({ parent: 'lead', mode: 'auto', state: 'stopped', archived: true });
+    expect(child?.archive).toEqual({
+      archivedAtMs: Date.parse('2026-11-02T00:00:00.000Z'),
+      name: 'mika',
+      configTimes: { createdAt: AT, updatedAt: AT },
+      lastSequence: 7,
+      updatedAt: AT,
+    });
+  } finally {
+    database.close();
+  }
+});
+
+test('with nothing archived no lineage file is written', async () => {
+  await f.session('lead', {});
+  expect((await ferretsStep.run(f.ctx())).status).toBe('converted');
+  expect(await stat(join(f.to, 'state/ferrets/lineage.sqlite')).catch(() => undefined)).toBeUndefined();
 });

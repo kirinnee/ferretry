@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  ArchiveFile,
   FerretConfigFile,
   FerretFiles,
   type FerretChangedPayload,
@@ -270,7 +269,7 @@ describe('the session archive: nothing is lost, and only a write brings a sessio
     expect(resumed.status).toBeLessThan(300);
     await settle(h);
     expect(await archivedIds(h)).toEqual([]);
-    expect(JSON.parse(h.state('ferrets').files.get('archive.json') as string).sessions).toEqual({});
+    expect(h.state('ferrets').files.has('archive.json')).toBe(false);
     await h.stop();
   });
 
@@ -300,7 +299,7 @@ describe('the session archive: nothing is lost, and only a write brings a sessio
     await h.stop();
   });
 
-  test('a crash right after the registry write leaves the session archived and readable, never half moved, and the next pass does not archive it twice', async () => {
+  test('a restart right after the pass leaves the session archived (the lineage index is read back) and readable, never half moved, and the next pass does not archive it twice', async () => {
     const { h } = await archiveWorld({ afterHours: 24 });
     const id = await startFerret(h, 'aniya');
     await finishFerret(h, id);
@@ -309,10 +308,10 @@ describe('the session archive: nothing is lost, and only a write brings a sessio
       config: h.state('ferrets').raw(FerretConfigFile, id),
       state: h.state('ferrets').raw(FerretStateFile, id),
     };
-    h.crashAfterNextWrite();
-    await tickArchive(h).catch(() => undefined);
+    await tickArchive(h);
     const again = await h.restart();
-    // The registry is the first thing a pass writes, and it landed: the ferret is archived, answers, and lost nothing.
+    // The archived row is committed to the lineage database before the record leaves memory, and it is what the boot reads
+    // back: the ferret is archived, answers, and lost nothing.
     expect((await again.request('GET', `/v1/ferrets/${id}`)).status).toBe(200);
     expect({
       config: again.state('ferrets').raw(FerretConfigFile, id),
@@ -350,26 +349,15 @@ describe('the session archive: a lead outlives its helpers', () => {
 });
 
 describe('archived callsigns (U6): a name an archived session answers to is not handed out for five days', () => {
-  const planted = (name: string, createdAt: string, updatedAt: string) =>
-    JSON.stringify({
-      format: 1,
-      sessions: {
-        'mw0000aa-00000001': {
-          archivedAt: createdAt,
-          name,
-          configCreatedAt: createdAt,
-          configUpdatedAt: updatedAt,
-          status: 'stopped',
-          lastSequence: 1,
-          journalLine: 2,
-          journal: null,
-        },
-      },
-    });
-
   test('archive keeps archived callsigns held for the window', async () => {
-    const { h } = await archiveWorld();
-    h.state('ferrets').plant(ArchiveFile, planted('wren', h.clock.now(), h.clock.now()));
+    // A real archive: the ferret ends, the pass archives it (the lineage index records its name and configuration times),
+    // and the name stays held across a restart because the index is read back at boot.
+    const { h } = await archiveWorld({ afterHours: 24 });
+    const wren = await startFerret(h, 'wren');
+    await finishFerret(h, wren);
+    await pass(h, 25 * HOUR_MS);
+    await tickArchive(h);
+    expect(await archivedIds(h)).toEqual([wren]);
     const again = await h.restart();
     const start = async (name: string) =>
       await again.request('POST', '/v1/ferrets', {
@@ -413,6 +401,8 @@ describe('the archive across a daemon restart', () => {
     const { h } = await archiveWorld({ afterHours: 24 });
     const id = await startFerret(h, 'aniya');
     await finishFerret(h, id);
+    // The lineage database's write ids start from the host's clock reading, which a test clock does not move by itself.
+    await pass(h, HOUR_MS);
     const again = await h.restart();
     await pass(again, 25 * HOUR_MS);
     await tickArchive(again, 24); // a restarted host is a new host: say what retention.yaml says

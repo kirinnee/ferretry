@@ -47,15 +47,16 @@ device must hold it and be unlocked with its passkey; the host's admin token is 
 
 ## Purging a ferret (`kind: ferret`)
 
-In the ferret's own lane, in this order: (1) it must still be archived (the lineage row AND the session store's archive record) and not held in memory, and nothing may be
+In the ferret's own lane, in this order: (1) it must still be archived (the lineage row, the only archive record) and not held in memory, and nothing may be
 unfinished (a send begun and never settled, a move in flight); (2) the **tombstone** — `purge: started` on its lineage row —
 is committed **before any file goes**, so every door then answers `410 ferret_purged` and a late write throws instead of
-making the folder again; (3) its session folder (`state/ferrets/sessions/<id>`), then its other documents, then `ferret.json` LAST, are removed and
-the archive registry forgets it; (4) `purge: done` is committed (a commit that fails counts as "gone", never "deleted").
+making the folder again; (3) its session folder (`state/ferrets/sessions/<id>`), then its other documents, then `ferret.json` LAST, are removed, and `purge: done` takes the row's archive facts (name, times) with it; (4) `purge: done` is committed (a commit that fails counts as "gone", never "deleted").
 A crash between (2) and (4) leaves `started`, which the runner finds by one indexed query and finishes. The lineage **row
 stays** (who started whom never changes) and the tombstone is **final**: a put of the same id never clears it, a boot never
-reads or holds a purged ferret (even one whose `ferret.json` a crash left behind) and never forgets its row, and the boot
-loads the index whenever the session store holds an archived ferret or the purge mark (`state/ferrets/purge-mark.json`, written once before the first tombstone, never removed) exists, so a machine that never archived or purged never opens the lineage database to boot. A write that revives an archived ferret while a
+reads or holds a purged ferret (even one whose `ferret.json` a crash left behind) and never forgets its row. **The boot always reads the index** (one page on a machine that never archived or purged): there is no
+purge mark file and no flag to delete by hand that could make a boot skip a tombstone, so a purged id always answers
+`410` and is never revived. (The state port's atomic write already fsyncs the folder after its rename, so the database file
+and every document survive a power loss together.) A write that revives an archived ferret while a
 purge is under way gets the purge's answer: `not_archived` for the purge, or `410 ferret_purged` for the write — never both. The harness's
 own transcript lives outside every folder named here and is never touched.
 
@@ -67,4 +68,3 @@ own transcript lives outside every folder named here and is never touched.
 - Per-ferret entries in global documents (`tokens.json`, `names.json`, `worktrees.json`, `restarts.json`,
   `auto-resume.json`) are not yet removed: CORE-72 turns them into per-ferret collections.
 - A deletion **by the setting** (not `fy purge`) writes a log line, not an audit line: a job has no caller for Gate to record.
-- `archive.json` (the session store's journal-side archive record) still exists until CORE-20b.

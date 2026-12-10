@@ -1,21 +1,22 @@
 /**
  * A SESSION THAT LEFT THE LIVE SET IS STILL THERE — AND COMES BACK WHEN SOMETHING WRITES TO IT.
  *
- * Archiving takes a session out of the index, the sessions-directory walks and the survey, and records it in one
- * registry document. No file moves. These pin what that promises: the live set shrinks, an archived session
- * stays readable, replayable and findable, the registry survives a reopen, a write brings the session back, and a
+ * Archiving takes a session out of the index, the sessions-directory walks and the survey, and records it in the lineage
+ * index (CORE-20b: the only archive record, no `archive.json`). No file moves. These pin what that promises: the live set shrinks, an archived session
+ * stays readable, replayable and findable, the record survives a reopen, a write brings the session back, and a
  * session that changed since the decision is not archived (docs/session-archive.md).
  */
 import { describe, it } from 'bun:test';
 import type { MemoryStateFolder } from '@ferretry/kernel/testing';
 import should from 'should';
-import { ArchiveFile, FerretConfigFile, FerretStateFile } from '../../../contract/index.ts';
+import { FerretConfigFile, FerretStateFile } from '../../../contract/index.ts';
+import { LineageIndex } from '../../../daemon/lib/registry/lineage-index.ts';
 import { parseSessionId } from '../../../daemon/lib/session-id.ts';
-import { memoryStorage, sessionConfig, sessionState } from '../../support/daemon/storage.ts';
+import { known, memoryStorage, sessionConfig, sessionState } from '../../support/daemon/storage.ts';
 
-async function open(existing?: MemoryStateFolder) {
-  const { storage, folder } = await memoryStorage({ folder: existing });
-  return { folder, storage };
+async function open(existing?: MemoryStateFolder, lineage = new LineageIndex()) {
+  const { storage, folder } = await memoryStorage({ folder: existing, lineage });
+  return { folder, storage, lineage };
 }
 
 const OLD = parseSessionId('old-1');
@@ -27,6 +28,7 @@ async function seeded() {
     [OLD, 'completed'],
     [LIVE, 'running'],
   ] as const) {
+    known(opened.lineage, id);
     await opened.storage.writeConfig(id, sessionConfig(id, { mode: 'auto' }));
     await opened.storage.writeState(id, sessionState(id, { status, finishedAt: '2026-11-01T00:00:00.000Z' }));
     await opened.storage.append(id, 'session.created', { n: 1 });
@@ -79,6 +81,7 @@ describe('archiving a session in storage', () => {
     should(only?.id).equal(OLD);
     should(typeof only?.archivedAt).equal('string');
     should(only?.name).be.undefined();
+    should(only?.lastSequence).equal(2);
   });
 
   it('should not archive a session the check no longer vouches for', async () => {
@@ -163,7 +166,8 @@ describe('archiving a session in storage', () => {
     await first.storage.archiveSessions([OLD], always);
     await first.storage.close();
 
-    const second = await open(first.folder);
+    // The lineage index is what survives (its database is what the daemon reads back at boot).
+    const second = await open(first.folder, first.lineage);
 
     should(second.storage.archivedCount()).equal(1);
     should(second.storage.listSessions().map(session => session.id)).deepEqual([LIVE]);
@@ -172,27 +176,61 @@ describe('archiving a session in storage', () => {
     should(second.storage.isArchived(OLD)).be.false();
   });
 
-  it('should write the registry as one document in the state folder', async () => {
-    const { storage, folder } = await seeded();
-    await storage.archiveSessions([OLD], always);
+  it('should keep what an archive keeps in the lineage row', async () => {
+    const { storage, lineage } = await seeded();
+    const times = { createdAt: '2026-11-01T00:00:00.000Z', updatedAt: '2026-11-02T00:00:00.000Z' };
+    await storage.archiveSessions([OLD], async () => ({ name: 'mika', configTimes: times }));
 
-    const document = JSON.parse(folder.raw(ArchiveFile) ?? '{}') as {
-      format: number;
-      sessions: Record<string, { lastSequence: number }>;
-    };
-
-    should(document.format).equal(1);
-    should(Object.keys(document.sessions)).deepEqual([OLD]);
-    should(document.sessions[OLD]?.lastSequence).equal(2);
+    const row = lineage.get(OLD as never);
+    should(row?.archived).be.true();
+    should(row?.archive?.name).equal('mika');
+    should(row?.archive?.configTimes).deepEqual(times);
+    should(row?.archive?.lastSequence).equal(2);
+    should(storage.archivedAddressed('MIKA').map(entry => entry.id)).deepEqual([OLD]);
+    should(storage.archivedAddressed(OLD).map(entry => entry.name)).deepEqual(['mika']);
+    should(storage.archivedAddressed('nobody')).deepEqual([]);
   });
 
-  it('should start with every session live when the registry is damaged', async () => {
+  it('should drop what the archive kept when the session comes back', async () => {
+    const { storage, lineage } = await seeded();
+    await storage.archiveSessions([OLD], async () => ({ name: 'mika' }));
+
+    await storage.append(OLD, 'session.note', { n: 3 });
+
+    should(lineage.get(OLD as never)?.archived).be.false();
+    should(lineage.get(OLD as never)?.archive).be.undefined();
+    should(storage.archivedAddressed('mika')).deepEqual([]);
+  });
+
+  it('should archive nothing, and keep every session live, when the lineage database cannot commit', async () => {
+    const lineage = new LineageIndex();
+    const { storage } = await memoryStorage({ lineage, flush: async () => false });
+    for (const id of [OLD, LIVE]) {
+      known(lineage, id);
+      await storage.writeConfig(id, sessionConfig(id, { mode: 'auto' }));
+      await storage.writeState(id, sessionState(id, { status: 'completed' }));
+      await storage.append(id, 'session.created', { n: 1 });
+    }
+
+    should(await storage.archiveSessions([OLD], always)).deepEqual([]);
+
+    should(storage.archivedCount()).equal(0);
+    should(lineage.get(OLD as never)?.archived).be.false();
+    should(
+      storage
+        .listSessions()
+        .map(session => session.id)
+        .sort(),
+    ).deepEqual([LIVE, OLD]);
+  });
+
+  it('should start with every session live when the lineage index could not be read', async () => {
     const first = await seeded();
     await first.storage.archiveSessions([OLD], always);
     await first.storage.close();
-    first.folder.plant(ArchiveFile, '{ torn');
 
-    const second = await open(first.folder);
+    // An index that cannot be read is an empty one: nothing is archived this run.
+    const second = await open(first.folder, new LineageIndex());
     await second.storage.reconcile();
 
     should(second.storage.archivedCount()).equal(0);
@@ -206,24 +244,14 @@ describe('archiving a session in storage', () => {
 
   it('should let go of an index row a crash left behind an archive', async () => {
     const first = await seeded();
+    // The archived row was committed; the process died before the index row went.
+    first.lineage.setArchived(OLD as never, true, {
+      archivedAtMs: Date.parse('2026-11-06T00:00:00.000Z'),
+      lastSequence: 2,
+    });
     await first.storage.close();
-    // The registry was written; the process died before the index row went.
-    first.folder.plant(
-      ArchiveFile,
-      JSON.stringify({
-        format: 1,
-        sessions: {
-          [OLD]: {
-            archivedAt: '2026-11-06T00:00:00.000Z',
-            lastSequence: 2,
-            journalLine: 3,
-            journal: null,
-          },
-        },
-      }),
-    );
 
-    const second = await open(first.folder);
+    const second = await open(first.folder, first.lineage);
 
     should(second.storage.listSessions().map(session => session.id)).deepEqual([LIVE]);
     should(second.storage.isArchived(OLD)).be.true();

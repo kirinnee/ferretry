@@ -1,4 +1,3 @@
-import { PurgeMarkFile } from '../../../../contract/state/purge-mark.state.ts';
 import { describe, expect, test } from 'bun:test';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
@@ -18,6 +17,7 @@ import {
 } from '../../../../contract/index.ts';
 import { SessionPurgedError } from '../../../../daemon/adapters/storage/session-storage-errors.ts';
 import { DaemonStorage } from '../../../../daemon/adapters/storage/session-storage.ts';
+import { lineageArchive } from '../../../../daemon/lib/registry/archive-membership.ts';
 import { archivedAccess } from '../../../../daemon/lib/registry/archived-access.ts';
 import { archivedSummaryReader, ferretReviver } from '../../../../daemon/lib/registry/ferret-disk.ts';
 import { ferretRemover } from '../../../../daemon/lib/registry/ferret-purge.ts';
@@ -45,7 +45,6 @@ const ALL_FILES = [
   FerretWaitFiles,
   HandoverFiles,
   MoveInflightFiles,
-  PurgeMarkFile,
 ] as const;
 
 /** A sessions root that records what it was asked to remove and holds the ferrets' session folders. */
@@ -66,9 +65,17 @@ function fakeRoots(folders: Set<string>, removed: string[]) {
 async function world(ids: readonly string[]) {
   const folder = new MemoryStateFolder();
   const state: StatePort = folder.port(ALL_FILES);
-  const storage = new DaemonStorage(state, { now: () => iso(T0) }, new RecordingLog());
-  await storage.loadArchive();
   const lineage = new LineageIndex();
+  const flushes = { ok: true, count: 0 };
+  const storage = new DaemonStorage(
+    state,
+    { now: () => iso(T0) },
+    new RecordingLog(),
+    undefined,
+    undefined,
+    undefined,
+    lineageArchive(lineage, async () => true),
+  );
   const folders = new Set<string>();
   const removedFolders: string[] = [];
   const ended = iso(T0 - 100 * HOUR);
@@ -90,11 +97,9 @@ async function world(ids: readonly string[]) {
     folders.add(id);
   }
   storage.setPurgedCheck(id => lineage.isPurged(String(id) as FerretId));
-  const flushes = { ok: true, count: 0 };
   const remover = (
     inUse: (id: FerretId) => Promise<string | undefined> = async () => undefined,
     held = (_id: FerretId) => false,
-    markPurging: () => Promise<void> = async () => undefined,
   ) =>
     ferretRemover({
       lineage,
@@ -104,14 +109,11 @@ async function world(ids: readonly string[]) {
       },
       inLane: async (id, work) => await storage.inLane(parseSessionId(id), work),
       held,
-      archivedInStore: () => true,
       inUse,
       removeFiles: ferretFileRemover({
         state,
         roots: fakeRoots(folders, removedFolders),
-        forgetArchived: async id => await storage.forgetArchived(parseSessionId(id)),
       }),
-      markPurging,
       warn: () => undefined,
     });
   const filesOf = (id: string) => [...folder.files.keys()].filter(path => path.includes(id));
@@ -188,12 +190,10 @@ describe('the ferret purge: checks first, tombstone before any file, then the fi
       },
       inLane: async (id, work) => await w.storage.inLane(parseSessionId(id), work),
       held: () => false,
-      archivedInStore: () => true,
       inUse: async () => undefined,
       removeFiles: async () => {
         order.push('files');
       },
-      markPurging: async () => undefined,
       warn: () => undefined,
     });
     void base;
@@ -210,17 +210,14 @@ describe('the ferret purge: checks first, tombstone before any file, then the fi
       flush: async () => true,
       inLane: async (id, work) => await w.storage.inLane(parseSessionId(id), work),
       held: () => false,
-      archivedInStore: () => true,
       inUse: async () => undefined,
       removeFiles: async id => {
         if (broken) throw new Error('disk fault');
         await ferretFileRemover({
           state: w.folder.port(ALL_FILES),
           roots: fakeRoots(w.folders, w.removedFolders),
-          forgetArchived: async ferret => await w.storage.forgetArchived(parseSessionId(ferret)),
         })(id);
       },
-      markPurging: async () => undefined,
       warn: () => undefined,
     });
     expect(await flaky('aa-1')).toMatchObject({ done: false, why: 'refused' });
@@ -232,14 +229,11 @@ describe('the ferret purge: checks first, tombstone before any file, then the fi
       flush: async () => true,
       inLane: async (id, work) => await w.storage.inLane(parseSessionId(id), work),
       held: () => false,
-      archivedInStore: () => true,
       inUse: async () => 'must not be asked',
       removeFiles: ferretFileRemover({
         state: w.folder.port(ALL_FILES),
         roots: fakeRoots(w.folders, w.removedFolders),
-        forgetArchived: async ferret => await w.storage.forgetArchived(parseSessionId(ferret)),
       }),
-      markPurging: async () => undefined,
       warn: () => undefined,
     });
     expect(await retry('aa-1')).toEqual({ done: true });
@@ -261,14 +255,11 @@ describe('N4: a purge whose done-commit fails is not counted as deleted', () => 
       },
       inLane: async (id, work) => await w.storage.inLane(parseSessionId(id), work),
       held: () => false,
-      archivedInStore: () => true,
       inUse: async () => undefined,
       removeFiles: ferretFileRemover({
         state: w.folder.port(ALL_FILES),
         roots: fakeRoots(w.folders, w.removedFolders),
-        forgetArchived: async id => await w.storage.forgetArchived(parseSessionId(id)),
       }),
-      markPurging: async () => undefined,
       warn: () => undefined,
     });
     expect(await remover('aa-1')).toMatchObject({ done: false, why: 'gone' });
@@ -315,6 +306,9 @@ describe('M4: a purge racing 100 writes leaves no partial folder, and every late
     const w = await world(['aa-1']);
     const id = parseSessionId('aa-1');
     const outcomes: string[] = [];
+    // The purge asks first. A write that came first would revive the archived ferret (and the purge would then answer
+    // not_archived: B1 below); here the purge holds the lane, so the 100 writes meet the tombstone.
+    const removal = w.remover()('aa-1');
     const writes = Array.from({ length: 100 }, (_, index) =>
       (index % 2 === 0
         ? w.storage.writeState(id, sessionState('aa-1', { status: 'stopped', finishedAt: iso(T0 + index) }))
@@ -324,7 +318,6 @@ describe('M4: a purge racing 100 writes leaves no partial folder, and every late
         error => outcomes.push(error instanceof SessionPurgedError ? 'purged' : `other:${String(error)}`),
       ),
     );
-    const removal = w.remover()('aa-1');
     await Promise.all([removal, ...writes]);
     expect((await removal).done).toBe(true);
     // Whatever order the lane gave them, no write failed any other way, and none re-made a file.
@@ -400,11 +393,18 @@ async function raceWorld(options: { wireRetained: boolean; failRemoveAt?: number
       return await (base.remove as (f: unknown, n?: string) => Promise<unknown>)(file, name);
     }) as never,
   };
-  const storage = new DaemonStorage(base, { now: () => iso(T0) }, new RecordingLog());
-  await storage.loadArchive();
   const database = fakeDatabase();
   const registry = new FerretRegistry();
   registry.lineage.attach(database.sink);
+  const storage = new DaemonStorage(
+    base,
+    { now: () => iso(T0) },
+    new RecordingLog(),
+    undefined,
+    undefined,
+    undefined,
+    lineageArchive(registry.lineage, async () => true),
+  );
   const id = 'aa-1';
   const ended = iso(T0 - 100 * HOUR);
   await storage.writeConfig(
@@ -418,7 +418,7 @@ async function raceWorld(options: { wireRetained: boolean; failRemoveAt?: number
   registry.put(ferretRecord(id));
   registry.evict(fid(id));
   registry.lineage.setArchived(fid(id), true);
-  await storage.archiveSessions([parseSessionId(id)], async () => ({}));
+  storage.dropArchivedRows();
   storage.setPurgedCheck(each => registry.lineage.isPurged(String(each) as FerretId));
   const revive = ferretReviver(state, registry);
   if (options.wireRetained)
@@ -438,14 +438,11 @@ async function raceWorld(options: { wireRetained: boolean; failRemoveAt?: number
     flush: async () => true,
     inLane: async (ferret, work) => await storage.inLane(parseSessionId(ferret), work),
     held: ferret => registry.get(ferret) !== undefined,
-    archivedInStore: ferret => storage.isArchived(parseSessionId(ferret)),
     inUse: async () => undefined,
     removeFiles: ferretFileRemover({
       state,
       roots: fakeRoots(folders, removedFolders),
-      forgetArchived: async ferret => await storage.forgetArchived(parseSessionId(ferret)),
     }),
-    markPurging: async () => await state.write(PurgeMarkFile, { firstAt: iso(T0) }),
     warn: () => undefined,
   });
   const files = () => [...folder.files.keys()].filter(path => path.includes(id));
@@ -497,8 +494,6 @@ describe('B2: a crash part way through the files is finished after a reboot, and
       state: w.state as never,
       registry,
       store: w.database.store,
-      sessionArchived: ferret => w.storage.isArchived(parseSessionId(ferret)),
-      sessionArchivedCount: () => w.storage.archivedCount(),
       attach: index => index.attach(w.database.sink),
       log: { warn: () => undefined },
     });
@@ -518,14 +513,11 @@ describe('B2: a crash part way through the files is finished after a reboot, and
       flush: async () => true,
       inLane: async (ferret, work) => await w.storage.inLane(parseSessionId(ferret), work),
       held: ferret => registry.get(ferret) !== undefined,
-      archivedInStore: ferret => w.storage.isArchived(parseSessionId(ferret)),
       inUse: async () => 'must not be asked',
       removeFiles: ferretFileRemover({
         state: w.state,
         roots: fakeRoots(w.folders, w.removedFolders),
-        forgetArchived: async ferret => await w.storage.forgetArchived(parseSessionId(ferret)),
       }),
-      markPurging: async () => undefined,
       warn: () => undefined,
     });
     expect(await again(w.id)).toEqual({ done: true });
@@ -537,41 +529,10 @@ describe('B2: a crash part way through the files is finished after a reboot, and
   test('a reboot after a clean purge still knows the id is purged (410), and the row is not forgotten', async () => {
     const w = await raceWorld({ wireRetained: false });
     expect((await w.remove(w.id)).done).toBe(true);
-    // The archive registry forgot the ferret, so the session store holds nothing archived: the DATABASE says there is a row.
+    // A purged ferret is no longer archived (its tombstone shares the row): the DATABASE says there is a row.
     expect(w.storage.archivedCount()).toBe(0);
     const { registry } = await reboot(w);
     expect(registry.lineage.isPurged(fid(w.id))).toBe(true);
     expect(w.database.rows.get(w.id)?.purge).toBe('done');
-  });
-});
-
-describe('the purge mark (a boot that finds nothing archived still knows a purge happened)', () => {
-  test('it is recorded BEFORE the tombstone is committed, and a mark that cannot be written refuses the purge with nothing touched', async () => {
-    const w = await world(['aa-1']);
-    const order: string[] = [];
-    const remover = ferretRemover({
-      lineage: w.lineage,
-      flush: async () => {
-        order.push(`flush:${String(w.lineage.get(fid('aa-1'))?.purge)}`);
-        return true;
-      },
-      inLane: async (id, work) => await w.storage.inLane(parseSessionId(id), work),
-      held: () => false,
-      archivedInStore: () => true,
-      inUse: async () => undefined,
-      removeFiles: async () => void order.push('files'),
-      markPurging: async () => void order.push('mark'),
-      warn: () => undefined,
-    });
-    await remover('aa-1');
-    expect(order).toEqual(['mark', 'flush:started', 'files', 'flush:done']);
-
-    const w2 = await world(['bb-1']);
-    const refused = await w2.remover(undefined, undefined, async () => {
-      throw new Error('disk full');
-    })('bb-1');
-    expect(refused).toMatchObject({ done: false, why: 'refused' });
-    expect(w2.lineage.get(fid('bb-1'))?.purge).toBeUndefined();
-    expect(w2.filesOf('bb-1').length).toBeGreaterThan(0);
   });
 });

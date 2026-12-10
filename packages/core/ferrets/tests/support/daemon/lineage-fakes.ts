@@ -30,9 +30,9 @@ export function memoryLineage(index: LineageIndex = new LineageIndex()) {
     index,
     left,
     lineage: { index, store: memoryLineageStore(index) },
+    // What leaves memory after the session store committed the archive (through this same index).
     archived: async (ids: readonly string[]) => {
       left.push([...ids]);
-      for (const id of ids) index.setArchived(id as FerretId, true);
       return ids;
     },
     /** An autonomous ferret that stopped `endedAtMs`, with its lead if it has one. */

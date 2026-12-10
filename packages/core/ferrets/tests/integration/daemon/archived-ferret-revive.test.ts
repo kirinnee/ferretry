@@ -1,7 +1,7 @@
 /**
  * AN ARCHIVED FERRET'S RECORD IS READ BY ID, AND A WRITE BRINGS IT BACK (CORE-21).
  *
- * Real session storage (its archive registry, its `retainSession`), the real registry, the real reviver and archived-summary
+ * Real session storage (its archive record is the registry's lineage index, its `retainSession`), the real registry, the real reviver and archived-summary
  * reader, over an in-memory state folder: the pieces `index.ts` wires together.
  */
 import { describe, expect, test } from 'bun:test';
@@ -39,9 +39,9 @@ const record = (id: FerretId, parent?: FerretId): FerretRecord => ({
 });
 
 async function world() {
-  const { storage, folder } = await memoryStorage({ folder: new MemoryStateFolder() });
-  const files = folder.port([FerretFiles, FerretDetailsFile, FerretWaitFiles]);
   const registry = new FerretRegistry();
+  const { storage, folder } = await memoryStorage({ folder: new MemoryStateFolder(), lineage: registry.lineage });
+  const files = folder.port([FerretFiles, FerretDetailsFile, FerretWaitFiles]);
   for (const each of [record(LEAD), record(KID, LEAD)]) {
     await files.write(FerretFiles, each, each.id);
     await files.write(FerretDetailsFile, { title: `title of ${each.id}` } as never, each.id);

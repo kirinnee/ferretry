@@ -42,14 +42,17 @@ describe('a journal read a page at a time', () => {
     expect(asked.slice(0, 4)).toEqual([1024, 2048, 4096, 8192]);
   });
 
-  it('ends a read with a thrown fault for a line no read can hold', async () => {
+  it('refuses a journal member holding a line no read can hold as damaged, by sentence, instead of reading it', async () => {
     const { state } = journalWith(`${record(1, { filler: 'x'.repeat(MAX_STATE_RANGE_BYTES + 1024) })}\n`);
 
     const read = async () => {
       for await (const page of journalPages(state, id)) void page;
     };
 
-    await expect(read()).rejects.toThrow('is larger than a read');
+    // CORE-70: a range read verifies the whole member first, so the over-cap line is the member's damage (as a boot check
+    // found it before), never a window the read widens and gives up on.
+    await expect(read()).rejects.toThrow('cannot be read');
+    await expect(read()).rejects.toThrow('record exceeds the maximum encoded size');
   });
 });
 

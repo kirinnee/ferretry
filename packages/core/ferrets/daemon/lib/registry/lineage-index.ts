@@ -34,6 +34,25 @@ export interface LineageRow {
    * this row. The row itself STAYS: who started whom never changes, so a live helper of a purged lead keeps its reach.
    */
   readonly purge?: 'started' | 'done';
+  /** Present exactly while the ferret is archived and not purged. */
+  readonly archive?: ArchiveInfo;
+}
+
+/**
+ * What an ARCHIVED ferret keeps besides its flag (CORE-20b: the old `archive.json` is gone, the index is the only record). One
+ * per archived, not purged ferret; it lives and dies with the flag (a revive or a purge drops it).
+ */
+export interface ArchiveInfo {
+  /** When it left the live set (epoch ms). */
+  readonly archivedAtMs: number;
+  /** The agent name it answered to (`config.teammate`), so a name still addresses it. */
+  readonly name?: string;
+  /** The configuration's own `createdAt` and `updatedAt`, which a callsign's hold on its name is measured from. */
+  readonly configTimes?: { readonly createdAt: string; readonly updatedAt: string };
+  /** The journal sequence it ended on (what its archived view reports). */
+  readonly lastSequence: number;
+  /** When the session last changed (what the archived list is ordered by). */
+  readonly updatedAt?: string;
 }
 
 /** Where rows are made durable: called after every change, never awaited by the index. */
@@ -64,12 +83,30 @@ const sameRow = (a: LineageRow, b: LineageRow): boolean =>
   a.createdAtMs === b.createdAtMs &&
   a.endedAtMs === b.endedAtMs &&
   a.archived === b.archived &&
-  a.purge === b.purge;
+  a.purge === b.purge &&
+  sameArchive(a.archive, b.archive);
+
+const sameArchive = (a: ArchiveInfo | undefined, b: ArchiveInfo | undefined): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.archivedAtMs === b.archivedAtMs &&
+    a.name === b.name &&
+    a.configTimes?.createdAt === b.configTimes?.createdAt &&
+    a.configTimes?.updatedAt === b.configTimes?.updatedAt &&
+    a.lastSequence === b.lastSequence &&
+    a.updatedAt === b.updatedAt);
+
+const withoutArchive = (row: LineageRow): LineageRow => {
+  const { archive: _dropped, ...rest } = row;
+  return rest;
+};
 
 export class LineageIndex {
   private readonly rows = new Map<FerretId, LineageRow>();
   private readonly kids = new Map<FerretId, Set<FerretId>>();
-  private archivedTotal = 0;
+  /** The archived, not purged ferrets: what every archive read walks, so a read costs the archive and never the history. */
+  private readonly archivedIds = new Set<FerretId>();
 
   constructor(private sink: LineageSink | undefined = undefined) {}
 
@@ -87,8 +124,19 @@ export class LineageIndex {
     return [...this.rows.keys()];
   }
 
+  /** How many ferrets are archived and not purged. */
   archivedCount(): number {
-    return this.archivedTotal;
+    return this.archivedIds.size;
+  }
+
+  /** The archived, not purged ferrets with what they kept, oldest archived first (ties by id). In memory. */
+  archivedRows(): readonly (LineageRow & { readonly archive: ArchiveInfo })[] {
+    const rows: (LineageRow & { readonly archive: ArchiveInfo })[] = [];
+    for (const id of this.archivedIds) {
+      const row = this.rows.get(id);
+      if (row?.archive !== undefined) rows.push(row as LineageRow & { readonly archive: ArchiveInfo });
+    }
+    return rows.sort((a, b) => a.archive.archivedAtMs - b.archive.archivedAtMs || a.id.localeCompare(b.id));
   }
 
   get(id: FerretId): LineageRow | undefined {
@@ -177,19 +225,24 @@ export class LineageIndex {
     // goes back to `started`. Only {@link clearStartedPurge} takes a tombstone back, for one that could not commit.
     const row =
       before?.purge !== undefined && (given.purge === undefined || before.purge === 'done')
-        ? { ...given, archived: true, purge: before.purge }
+        ? withoutArchive({ ...given, archived: true, purge: before.purge })
         : given;
     if (before !== undefined && sameRow(before, row)) return;
     this.place(row);
     this.sink?.upsert(row);
   }
 
-  /** The row for an archive or a revive: the same ferret, only its `archived` flag moved. Unknown ids answer false. */
-  setArchived(id: FerretId, archived: boolean): boolean {
+  /**
+   * The row for an archive or a revive: the same ferret, only its `archived` flag and what it keeps moved (`info` goes with
+   * the flag, and is dropped with it). Unknown ids answer false.
+   */
+  setArchived(id: FerretId, archived: boolean, info?: ArchiveInfo): boolean {
     const before = this.rows.get(id);
     // A purged ferret never comes back: the tombstone is final (CORE-20).
     if (before === undefined || before.purge !== undefined) return false;
-    this.set({ ...before, archived });
+    // Marking an already archived ferret again (an eviction) keeps what it kept; a revive drops it.
+    const kept = archived ? (info ?? before.archive) : undefined;
+    this.set({ ...withoutArchive(before), archived, ...(kept === undefined ? {} : { archive: kept }) });
     return true;
   }
 
@@ -197,7 +250,11 @@ export class LineageIndex {
   setPurge(id: FerretId, purge: 'started' | 'done'): boolean {
     const before = this.rows.get(id);
     if (before === undefined) return false;
-    this.set({ ...before, archived: true, purge });
+    // What the archive kept goes when the purge is DONE (its name hold ends with the ferret's files); a begun one that fails
+    // to commit is taken back whole (`clearStartedPurge`), so it keeps it until then.
+    this.set(
+      purge === 'done' ? { ...withoutArchive(before), archived: true, purge } : { ...before, archived: true, purge },
+    );
     return true;
   }
 
@@ -273,8 +330,8 @@ export class LineageIndex {
         this.kids.set(row.parent, siblings);
       }
     }
-    if (before?.archived === true) this.archivedTotal -= 1;
-    if (row.archived) this.archivedTotal += 1;
+    if (row.archived && row.purge === undefined) this.archivedIds.add(row.id);
+    else this.archivedIds.delete(row.id);
     this.rows.set(row.id, row);
   }
 
@@ -286,7 +343,7 @@ export class LineageIndex {
       siblings?.delete(id);
       if (siblings?.size === 0) this.kids.delete(before.parent);
     }
-    if (before.archived) this.archivedTotal -= 1;
+    this.archivedIds.delete(id);
     this.rows.delete(id);
     return true;
   }

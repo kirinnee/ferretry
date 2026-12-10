@@ -2501,7 +2501,7 @@ one, so turning plugins off never unbinds one.
 1. **Check** the enabled graph (the same checks as CI); a plugin without a required provider is not started, with its
    dependents, and boot keeps the last accepted set (§2.4).
 2. **Home and fence**: `decideHome` (§9.3); set every fenced folder to `0700`; register the fence.
-3. **Open state**: check every declared file's format (§9.3).
+3. **Open state**: check every declared single file's format; a collection's members are checked later (§9.3 "What is checked when").
 4. **Build** in start order (needs and taken hooks). `build` is synchronous; async set-up belongs in a job.
 5. **Bind** the kernel-bound ports and every optional `uses` handle (to its provider or `undefined`), and freeze the
    post-build snapshot. Nothing is served and no ferret launched before this.
@@ -3070,7 +3070,23 @@ Since 4.x homes have no `home.json`, every daemon refuses its first 5.0 start un
 
 Hold evidence is in the core Vault (`state/vault/holds.jsonl`, journalled before the first byte), so no plugin reset
 can drop it, and every target under an unresolved hold stays held because the act runner asks the Vault, not the tool
-(review r5 finding 10). The same rules run at every boot, after an upgrade or an ordinary restart.
+(review r5 finding 10). The same rules apply to every file, at the moment it is looked at (next paragraph).
+
+**What is checked when** (CORE-70; one place, so no other page promises "every file at every boot"):
+
+| What                                                                               | Checked                                                                                                                                                                                                                                                                          |
+| ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A plugin's **single files** (`counter.json`, `index.sqlite`, a journal named once) | at **every boot**, before the plugin serves. A lower format here is the only thing that moves a plugin's folder aside.                                                                                                                                                           |
+| A **collection's members** (`state/ferrets/<id>/ferret.json`, `history.jsonl`, …)  | at the member's **first read** (a JSON document by the read itself, a journal by one streamed pass before its first read, a worker's database by its first grant), and by the **background `state-check` job** (a page of 64 a slice under the Pacer, after the daemon listens). |
+| Everything, as a doctor would                                                      | `openPluginState` with `members: 'all'` (the default): **tests only**. Nothing outside a test calls it; a running daemon's full check is the background job above, and `fyd --check` does not open plugin state.                                                                 |
+
+A **write or an append** to a member nobody has read yet looks at it first: damage found there refuses the write by sentence and leaves the file as it was, so nothing is ever written over a member the daemon has not seen. While the walk runs, `fy doctor` says `state check: N of M members looked at` (and names a plugin whose walk stopped on an error); a narrower journal member with a bad line reads as empty at its first read, not as its good lines.
+
+A member found damaged later is damaged exactly as a boot found it: the plugin goes `damaged`, the log and `fy doctor`
+name the file, and the read that found it is refused by sentence. **Damage is never served**: a member is either read
+after its check or not read. Two honest differences from a boot check: a lower format found in a member **later** is
+damage (a running plugin's folder is not moved aside under it), and a member nobody reads is found within the job's
+walk, not before the daemon answers.
 
 **Damaged is not empty** ([secrets.md](../secrets.md), now a rule for every subsystem):
 

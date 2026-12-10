@@ -1,7 +1,6 @@
 # packages/core/ferrets: the unbounded reads and unmarked write routes this package may keep, exact both ways.
 # Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
 
-1 packages/core/ferrets/contract/state/archive.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 2 packages/core/ferrets/contract/state/auto-resume.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 8 packages/core/ferrets/contract/state/ferret-files.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/core/ferrets/contract/state/ferret.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
@@ -11,7 +10,6 @@
 1 packages/core/ferrets/contract/state/monitor.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/core/ferrets/contract/state/moves.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 2 packages/core/ferrets/contract/state/names.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
-1 packages/core/ferrets/contract/state/purge-mark.state.ts::json-state  # one fixed-size document (a single instant), written once; read at boot
 1 packages/core/ferrets/contract/state/relocation-stubs.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 2 packages/core/ferrets/contract/state/restarts.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/core/ferrets/contract/state/tokens.state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)

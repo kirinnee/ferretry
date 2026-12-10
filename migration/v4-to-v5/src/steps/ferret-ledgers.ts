@@ -1,6 +1,4 @@
 import {
-  ArchiveDocumentSchema,
-  ArchiveFile,
   FerretHistoryEventSchema,
   FerretHistoryFiles,
   ManagedWorktreeDocumentSchema,
@@ -14,13 +12,12 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { KeptItem } from '../report.ts';
-import { info, json, type V4Config } from '../v4/ferrets.ts';
+import { info, json, type V4ArchivedSession, V4Archive, type V4Config } from '../v4/ferrets.ts';
 import { ForkFiles } from '../v4/fork-receipts.ts';
 import type { StepContext } from './index.ts';
 
 // These contracts describe the body; the kernel's declared format stamp surrounds it on disk.
 const Names = NamesDocumentSchema.extend({ format: z.literal(NamesFile.format) });
-const Archive = ArchiveDocumentSchema.extend({ format: z.literal(ArchiveFile.format) });
 const Worktrees = ManagedWorktreeDocumentSchema.extend({ format: z.literal(WorktreesFile.format) });
 const Fork = SessionForkReceiptSchema.safeExtend({ format: z.literal(ForkFiles.format) });
 
@@ -75,14 +72,11 @@ export async function prepareLedgers(ctx: StepContext, records: readonly V4Confi
     );
   kept.push({ what: 'callsign claims', count: claims?.length ?? 0 });
 
-  const archive = await json(ctx.v4.archivedSessions, ArchiveDocumentSchema.extend({ version: z.literal(1) }));
-  if (archive !== undefined) {
-    const document = Archive.parse({ format: 1, sessions: archive.sessions });
-    writes.push(() =>
-      ctx.v5.json({ ...ArchiveFile, path: join('state/ferrets', ArchiveFile.path), schema: Archive }, document),
-    );
-  }
-  kept.push({ what: 'archive entries', count: Object.keys(archive?.sessions ?? {}).length });
+  // v4's `archived-sessions.json` is not carried as a file (CORE-20b: v5 keeps no archive document): the entries go to the
+  // caller, who writes them into the lineage index (`ferret-lineage.ts`), the only record of who is archived.
+  const archive = await json(ctx.v4.archivedSessions, V4Archive);
+  const archived: ReadonlyMap<string, V4ArchivedSession> = new Map(Object.entries(archive?.sessions ?? {}));
+  kept.push({ what: 'archive entries', count: archived.size });
 
   const registry = await json(
     join(ctx.v4.state, 'worktrees.json'),
@@ -120,6 +114,8 @@ export async function prepareLedgers(ctx: StepContext, records: readonly V4Confi
   kept.push({ what: 'fork receipts', count: forkCount });
   return {
     kept,
+    /** v4's archive entries, by session id: the caller writes them into the lineage index. */
+    archived,
     /** Folders of the managed worktrees v4 lists (the preview swaps a ferret working in one of them). */
     worktreeFolders: (registry?.worktrees ?? []).map(record => record.path),
     async write() {

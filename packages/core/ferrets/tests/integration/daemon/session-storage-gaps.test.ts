@@ -86,7 +86,6 @@ async function openStorage(options: { readonly index?: DisturbedIndex } = {}) {
     new RecordingLog(),
     options.index?.wrap(index) ?? index,
   );
-  await storage.loadArchive();
   const raw = folder.port(SESSION_STORE_FILES);
   return { storage: appendingToNewSessions(storage, raw), folder, disturbance, raw };
 }

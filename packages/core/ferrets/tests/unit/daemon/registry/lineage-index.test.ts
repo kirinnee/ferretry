@@ -198,3 +198,68 @@ describe('the index and its durable mirror', () => {
     expect(registry.lineage.dueByEnd(cutoff, 10).map(row => row.id)).toEqual([id('newer')]);
   });
 });
+
+describe('what an archive keeps (CORE-20b)', () => {
+  const kept = { archivedAtMs: 5_000, name: 'oak', lastSequence: 3 };
+  const ended = (name: string, over: Partial<LineageRow> = {}): LineageRow => ({
+    id: name as FerretId,
+    state: 'stopped',
+    mode: 'auto',
+    createdAtMs: 1,
+    endedAtMs: 100,
+    archived: false,
+    ...over,
+  });
+
+  test('the flag and its record move together; marking again keeps the record; a revive drops it', () => {
+    const index = new LineageIndex();
+    index.set(ended('a'));
+    expect(index.setArchived('a' as FerretId, true, kept)).toBe(true);
+    expect(index.get('a' as FerretId)?.archive).toEqual(kept);
+    expect(index.setArchived('a' as FerretId, true)).toBe(true);
+    expect(index.get('a' as FerretId)?.archive).toEqual(kept);
+    expect(index.setArchived('a' as FerretId, false)).toBe(true);
+    expect(index.get('a' as FerretId)?.archive).toBeUndefined();
+    expect(index.archivedCount()).toBe(0);
+  });
+
+  test('archivedRows lists the archived, not purged, oldest archived first, and the count is the same set', () => {
+    const index = new LineageIndex();
+    for (const name of ['c', 'a', 'b', 'p']) index.set(ended(name));
+    index.setArchived('c' as FerretId, true, { ...kept, archivedAtMs: 1 });
+    index.setArchived('a' as FerretId, true, { ...kept, archivedAtMs: 9 });
+    index.setArchived('b' as FerretId, true, { ...kept, archivedAtMs: 9 });
+    index.setArchived('p' as FerretId, true, kept);
+    index.setPurge('p' as FerretId, 'started');
+    expect(index.archivedRows().map(row => row.id)).toEqual(['c', 'a', 'b'] as FerretId[]);
+    expect(index.archivedCount()).toBe(3);
+    index.setPurge('b' as FerretId, 'done');
+    expect(index.archivedRows().map(row => row.id)).toEqual(['c', 'a'] as FerretId[]);
+    expect(index.archivedCount()).toBe(2);
+  });
+
+  test('a begun purge keeps the record until it is done (so a purge that cannot commit is taken back whole); done drops it', () => {
+    const index = new LineageIndex();
+    index.set(ended('a'));
+    index.setArchived('a' as FerretId, true, kept);
+    index.setPurge('a' as FerretId, 'started');
+    expect(index.get('a' as FerretId)?.archive).toEqual(kept);
+    index.clearStartedPurge('a' as FerretId);
+    expect(index.get('a' as FerretId)?.archive).toEqual(kept);
+    expect(index.archivedCount()).toBe(1);
+    index.setPurge('a' as FerretId, 'done');
+    expect(index.get('a' as FerretId)?.archive).toBeUndefined();
+  });
+
+  test('a put of the same ferret (a revive) clears the record, and a purged ferret never gets one back', () => {
+    const index = new LineageIndex();
+    index.set(ended('a'));
+    index.setArchived('a' as FerretId, true, kept);
+    index.set(ended('a'));
+    expect(index.get('a' as FerretId)).toMatchObject({ archived: false });
+    expect(index.get('a' as FerretId)?.archive).toBeUndefined();
+    index.setPurge('a' as FerretId, 'done');
+    expect(index.setArchived('a' as FerretId, true, kept)).toBe(false);
+    expect(index.get('a' as FerretId)?.archive).toBeUndefined();
+  });
+});

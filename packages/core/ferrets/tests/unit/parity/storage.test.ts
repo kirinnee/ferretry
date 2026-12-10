@@ -8,7 +8,6 @@ import { FakeHarness, FakeRunner, ferretId } from '../../../contract/testing/ind
 import {
   AgentPinsDocumentSchema,
   AgentPinsFile,
-  ArchiveFile,
   AutoResumeDecide,
   RUNTIME_START_KEY,
   RuntimeStart,
@@ -256,20 +255,18 @@ describe('configuration parity (F-0166 F-0372)', () => {
 });
 
 describe('archive parity (U6)', () => {
-  test('F-0220 the archive is one document, state/ferrets/archive.json, naming each archived ferret and when it left', async () => {
+  test('F-0220 the archive is the lineage index (CORE-20b): no archive.json is written, the archived ferret is still listed and its name still addresses it', async () => {
     const { h } = await archiveWorld({ afterHours: 24 });
     const id = await startFerret(h, 'aniya');
     await finishFerret(h, id);
     await pass(h, 25 * HOUR_MS);
     await tickArchive(h);
-    const stored = JSON.parse(h.state('ferrets').files.get('archive.json') as string) as {
-      format: number;
-      sessions: Record<string, { archivedAt: string; name?: string }>;
-    };
-    expect(stored.format).toBe(1);
-    expect(Object.keys(stored.sessions)).toEqual([id]);
-    expect(stored.sessions[id]?.name).toBe('aniya');
-    expect(stored.sessions[id]?.archivedAt).toBe(h.clock.now());
+    expect(h.state('ferrets').files.has('archive.json')).toBe(false);
+    const listed = await h.request('GET', '/v1/archived-sessions');
+    expect(
+      listed.json<{ count: number; sessions: { config: { id: string } }[] }>().sessions.map(s => s.config.id),
+    ).toEqual([id]);
+    expect((await h.request('GET', '/v1/ferrets/aniya')).status).toBe(200);
     await h.stop();
   });
 });
@@ -584,11 +581,10 @@ describe('the session index parity (F-0256 F-0257 F-0258)', () => {
     const port = state.createStatePort({
       home,
       pluginId: 'ferrets',
-      files: [FerretHistoryFiles, FerretConfigFile, FerretStateFile, FerretIndexFile, ArchiveFile],
+      files: [FerretHistoryFiles, FerretConfigFile, FerretStateFile, FerretIndexFile],
       fs: state.createNodeHostFs(),
     });
     const storage = new DaemonStorage(port, { now: () => '2026-11-08T10:00:00.000Z' }, new RecordingLog());
-    await storage.loadArchive();
     const id = parseSessionId('mw7bp88g-50e00159');
     await storage.writeState(id, sessionState(id));
     await storage.rebuildIndex();

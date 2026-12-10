@@ -90,7 +90,7 @@ export interface ArchiveDeps {
   readonly keeps: () => readonly ArchiveKeepSource[];
   /** Whether the daemon still holds this ferret as running. */
   readonly isLive: (ferret: string) => boolean;
-  /** Settles when the store's archive registry is loaded; a pass never runs before it. */
+  /** Settles when the lineage index is loaded and the store has let go of its rows; a pass never runs before it. */
   readonly loaded: () => Promise<unknown>;
   readonly yieldToLoop: () => Promise<void>;
   readonly directory: (id: SessionId) => string;
@@ -203,17 +203,14 @@ export function buildArchive(deps: ArchiveDeps): MountedArchive {
 }
 
 /**
- * Ferrets that left the live set leave memory, in the order the security of it needs: the row that says "archived" is
- * COMMITTED to the lineage database FIRST (`flush` answers whether everything pending is committed); only then is the record
- * evicted and the change announced. A crash in between leaves the ferret live (the next boot reads it), never evicted and
- * unmarked; an index that cannot commit evicts nothing and says so once. Answers the ferrets that really left memory.
+ * Ferrets that left the live set leave memory, in the order the security of it needs: the row that says "archived" (and what it
+ * keeps) is ALREADY COMMITTED to the lineage database (the session store archives through the index and waits for the commit,
+ * CORE-20b); only then is the record evicted and the change announced. A crash in between leaves the ferret flagged archived and
+ * still on disk, which the next boot skips and reads by id; never evicted and unmarked. Answers the ferrets that really left memory.
  */
 export function evictArchived(deps: {
   readonly registry: Pick<FerretRegistry, 'lineage' | 'evict' | 'get'>;
-  readonly flush: () => Promise<boolean>;
-  /** Whether the session store's own archive still says this ferret is archived. */
-  readonly sessionArchived: (ferret: string) => boolean;
-  /** Takes a ferret back out of the session store's archive (what a write does), so both halves agree. */
+  /** Takes a ferret back out of the archive (what a write does), so a kept or revived one is live in every place. */
   readonly retain: (ferret: string) => Promise<void>;
   readonly announce: (ferret: FerretId, state: FerretState) => void;
   readonly log: Pick<Log, 'warn'>;
@@ -225,24 +222,14 @@ export function evictArchived(deps: {
         id => deps.registry.lineage.isArchived(id as FerretId) && deps.registry.get(id as FerretId) === undefined,
       ),
     );
-    const marked = ids.filter(id => deps.registry.lineage.setArchived(id as FerretId, true));
-    if (marked.length === 0) return [];
-    if (!(await deps.flush())) {
-      for (const id of marked) deps.registry.lineage.setArchived(id as FerretId, false);
-      deps.log.warn('the lineage index could not commit the archive, so no ferret was evicted from memory this time');
-      return [];
-    }
     // The commit took time: a resume or prompt may have put the record back meanwhile (that resets the row to not archived
     // and holds it running). Every id is checked AGAIN, right before it leaves; one that is no longer a stopped, archived
-    // ferret in BOTH halves is un-marked and kept, and the session store is told so its archive agrees.
+    // ferret is kept live and the archive let go of it.
     const left: string[] = [];
-    for (const id of marked) {
+    for (const id of ids) {
       const ferret = id as FerretId;
       const held = deps.registry.get(ferret);
-      const still =
-        deps.registry.lineage.isArchived(ferret) &&
-        (held === undefined || held.state === 'stopped') &&
-        deps.sessionArchived(id);
+      const still = deps.registry.lineage.isArchived(ferret) && (held === undefined || held.state === 'stopped');
       if (!still) {
         deps.registry.lineage.setArchived(ferret, false);
         // One id that cannot be put back never stops the others: it stays held and the pass says so once for it.

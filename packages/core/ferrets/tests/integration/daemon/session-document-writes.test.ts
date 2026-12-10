@@ -316,7 +316,6 @@ describe('on a real filesystem', () => {
       fs: hostState.createNodeHostFs(),
     });
     const storage = new DaemonStorage(state, { now: () => LATER }, new RecordingLog(), spiedIndex(folder, calls));
-    await storage.loadArchive();
     const journal = join(hostState.pluginStateRoot(home, 'ferrets'), ID, 'history.jsonl');
     return { storage, calls, journal };
   }
