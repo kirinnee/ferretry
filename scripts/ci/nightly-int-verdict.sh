@@ -21,7 +21,8 @@ set -euo pipefail
 #       rule working and passes; a job that ran is the verdict job's to judge, so the guard passes it.
 #
 #   nightly-int-verdict.sh verdict <parts-dir> <int-job-result>
-#       Judge the night from the logs of the `integration-parts` artifact. RED when the job did not succeed, a shard
+#       Judge the night from the logs and the per-shard `<shard>.expected` file lists (integration.sh writes them) of the
+#       `integration-parts` artifact. RED when the job did not succeed, a shard
 #       exited non-zero or left no exit file, a test file failed, or any file never started or never finished: a
 #       timeout or a cancel is red, never "cancelled", and it says "files never started: N" per shard.
 #       Writes <parts-dir>/<shard>.files.tsv (file, state) and <parts-dir>/report.md, then opens or comments on
@@ -165,8 +166,12 @@ verdict() {
   local shard
   while IFS= read -r shard; do
     local files="${work}/${shard}" exit_code
-    if ! ./scripts/ci/group-files.sh int "${shard}" 2>/dev/null | sed 's|^\./||' >"${files}.expected" || [[ ! -s ${files}.expected ]]; then
-      echo "❌ ${shard}: group-files.sh could not list the files of the group" >&2
+    # The files the shard ran come from the integration job (integration.sh writes <shard>.expected): this job has no Bun,
+    # so it cannot ask group-files.sh. A missing or empty list is red and loud, never an empty list that blinds the check.
+    if [[ -s ${dir}/${shard}.expected ]]; then
+      sed 's|^\./||' "${dir}/${shard}.expected" >"${files}.expected"
+    else
+      echo "❌ ${shard}: no list of the files of the group (${dir}/${shard}.expected is missing or empty)" >&2
       : >"${files}.expected"
       red=1
     fi

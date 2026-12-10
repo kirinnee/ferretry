@@ -25,6 +25,8 @@
  *     second page's `ready()`.
  *   ?motion=reduced   Settings > Appearance > Motion > Reduced (`<html data-motion="reduced">`), with any case
  *   ?case=late&ms=N   a page that says `ready()` N ms after it mounts; `window.__pageMountedAt` / `__readyAt` are performance.now()
+ *   ?case=late&after=loader&ms=N   the same, but N ms after the cover's loader is in the document (not after the mount), so a
+ *     test of the loader's hold never races the cover's own 300 ms timer against the answer
  */
 import { LivingBackground, Loading } from '@ferretry/app/ui';
 import { ChoiceCards } from '@ferretry/app';
@@ -162,17 +164,42 @@ function TallSaver({ host }: { readonly host: StepHost }): ReactNode {
     </>
   );
 }
-/** r11 O1: a page that answers `ms` after it mounted. */
-function Late({ host, ms }: { readonly host: StepHost; readonly ms: number }): ReactNode {
+/** r11 O1: a page that answers `ms` after it mounted, or (`afterLoader`) `ms` after the cover's loader is in the document. */
+function Late({
+  host,
+  ms,
+  afterLoader,
+}: {
+  readonly host: StepHost;
+  readonly ms: number;
+  readonly afterLoader: boolean;
+}): ReactNode {
   useEffect(() => {
     const w = window as unknown as { __pageMountedAt?: number; __readyAt?: number };
     w.__pageMountedAt = performance.now();
-    const timer = setTimeout(() => {
-      w.__readyAt = performance.now();
-      host.ready();
-    }, ms);
-    return () => clearTimeout(timer);
-  }, [host, ms]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const answer = (): void => {
+      timer = setTimeout(() => {
+        w.__readyAt = performance.now();
+        host.ready();
+      }, ms);
+    };
+    if (!afterLoader) {
+      answer();
+      return () => clearTimeout(timer);
+    }
+    const loaderUp = (): boolean => document.querySelector('[data-flow-cover] [data-loading]') !== null;
+    const watch = new MutationObserver(() => {
+      if (!loaderUp()) return;
+      watch.disconnect();
+      answer();
+    });
+    watch.observe(document, { childList: true, subtree: true });
+    return () => {
+      watch.disconnect();
+      clearTimeout(timer);
+    };
+  }, [host, ms, afterLoader]);
   return <p>A page that answers late.</p>;
 }
 
@@ -247,7 +274,9 @@ function Wizard(): ReactNode {
     );
   const render =
     scene === 'late'
-      ? (host: StepHost) => <Late host={host} ms={Number(params.get('ms') ?? '250')} />
+      ? (host: StepHost) => (
+          <Late host={host} ms={Number(params.get('ms') ?? '250')} afterLoader={params.get('after') === 'loader'} />
+        )
       : scene === 'commit-tall'
         ? (host: StepHost) => <TallSaver host={host} />
         : (host: StepHost) => (

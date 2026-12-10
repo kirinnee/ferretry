@@ -17,6 +17,13 @@ fi
 export FY_CI_CHROME_WARM=1
 rm -rf coverage/int/groups
 status=0
+# THE EXPECTED FILES. nightly-int-verdict.sh judges the night on a stock runner with no Bun, so it cannot ask group-files.sh
+# which files a shard owns (every shard read "could not list the files", run 48555533769 job 149252460341, and the
+# never-started check went blind). The list the shard really runs is written here, next to its log, and uploaded with it.
+mkdir -p coverage/ci/int
+for group in "${groups[@]}"; do
+  ./scripts/ci/group-files.sh int "${group}" | sed 's|^\./||' >"coverage/ci/int/${group}.expected"
+done
 # THE MEMORY LOG. Run 47508378700 had Chromium renderers crash ("Target crashed") and then the whole step SIGKILLed (exit
 # 137) at 33 min, all six shards at once: nothing below could say why, because the shells that would have said it died too.
 # Every 15 s: available memory, the job cgroup's OOM-kill count, and the six biggest commands by summed RSS, appended line by
