@@ -1,45 +1,56 @@
 import { describe, expect, test } from 'bun:test';
 import { localOnlyNotice } from '../../../packages/plugins/access/cli/shell.ts';
 import {
-  appRunTitle,
-  findAppRun,
-  pairHeader,
-  parseSlotFlag,
-  printable,
-  slotBinNew,
-  slotBinOld,
-  workflowUrl,
+  FORBIDDEN_DOCKER_FLAGS,
   FORBIDDEN_ENV_NAMES,
-  UNIT_ENV_NAMES,
+  INSTANCE_ENV_NAMES,
   accountProblem,
   appLink,
   appOrigin,
+  appRunTitle,
+  buildContainerName,
   buildEnv,
-  buildUnitArgs,
+  buildMounts,
+  buildRunArgs,
   chooseSlot,
   claudeAccount,
   codexAccount,
   configStates,
-  daemonUnitArgs,
-  descendantsRss,
-  environmentNames,
-  helperEnv,
+  containerName,
+  containerProblems,
+  envNames,
+  envProblem,
+  environNames,
+  execFyArgs,
+  findAppRun,
+  instanceEnv,
+  instanceMounts,
+  instanceRunArgs,
+  isTryContainerName,
   loginIsPlainHost,
+  mountKey,
+  nixStoreDirs,
+  pairHeader,
   parseAllowedAccounts,
+  parseInspect,
   parsePr,
   parsePull,
   parseRuntimes,
+  parseSlotFlag,
   parseSlots,
+  printable,
+  rebuildVerdict,
   refusePull,
   relayDiscovered,
-  rebuildVerdict,
   reportedHome,
   serializeSlots,
+  slotBinNew,
+  slotBinOld,
   slotHome,
   slotPort,
-  unitEnv,
-  unitEnvProblem,
   upsertSlot,
+  wasInterrupted,
+  workflowUrl,
 } from './lib.ts';
 
 const paths = { userHome: '/home/u', root: '/home/u/.fy-try', slot: 2 };
@@ -87,48 +98,243 @@ describe('origin, port and names', () => {
   });
 });
 
-describe('environments', () => {
-  test('the unit holds exactly five names', () => {
-    const env = unitEnv(paths);
-    expect(Object.keys(env).sort()).toEqual([...UNIT_ENV_NAMES].sort());
-    expect(env.PATH.startsWith('/home/u/.fy-try/2/bin:/home/u/.nix-profile/bin:')).toBe(true);
+const profile = '/nix/store/p-profile/bin';
+const exactMounts = [
+  '/nix -> /nix ro',
+  '/home/u/.fy-try/2/bin -> /fy/bin ro',
+  '/home/u/.fy-try/2/home -> /home/u/.ferretry rw',
+  '/home/u/.claude -> /home/u/.claude rw',
+  '/home/u/.codex -> /home/u/.codex rw',
+  '/home/u/.claude.json -> /home/u/.claude.json rw',
+];
+
+describe('the instance container', () => {
+  const args = instanceRunArgs(paths, profile);
+  test('it holds exactly five environment names, none from the caller', () => {
+    const env = instanceEnv(paths, profile);
+    expect(Object.keys(env).sort()).toEqual([...INSTANCE_ENV_NAMES].sort());
+    expect(env.PATH).toBe('/fy/bin:/nix/store/p-profile/bin:/usr/bin:/bin');
+    expect(env.HOME).toBe('/home/u');
+    expect(env.FY_HOME).toBe('/home/u/.ferretry');
     expect(env.FY_PORT).toBe('7602');
+    const passed = args.filter(arg => arg.startsWith('--env=')).map(arg => arg.slice(6).split('=')[0]);
+    expect(passed.sort()).toEqual([...INSTANCE_ENV_NAMES].sort());
   });
-  test('the unit start passes each name once and nothing else', () => {
-    const args = daemonUnitArgs(paths);
-    const names = args.filter(arg => arg.startsWith('--setenv=')).map(arg => arg.slice(9).split('=')[0]);
-    expect(names.sort()).toEqual([...UNIT_ENV_NAMES].sort());
-    expect(args).toContain('--slice=fy_try.slice');
-    expect(args).toContain('-pMemoryMax=8G');
-    expect(args).toContain('-pRestart=no');
-    expect(args.at(-1)).toBe('/home/u/.fy-try/2/bin/fyd');
+  test('the mount list is exactly the allowed set and nothing else of the home', () => {
+    expect(instanceMounts(paths).map(mountKey).sort()).toEqual([...exactMounts].sort());
+    const mounted = args.filter(arg => arg.startsWith('--mount=')).length;
+    expect(mounted).toBe(exactMounts.length);
+    // the user's home itself, ssh, the allowlist and the other slots are never a source
+    for (const mount of instanceMounts(paths)) {
+      expect(mount.src).not.toBe('/home/u');
+      expect(mount.src).not.toContain('.ssh');
+      expect(mount.src).not.toBe('/home/u/.fy-try');
+      expect(mount.src).not.toContain('docker.sock');
+    }
+    // only the tools, and the slot's binaries, are read-only; the three logins and the home are not
+    expect(
+      instanceMounts(paths)
+        .filter(mount => mount.readOnly)
+        .map(mount => mount.dst),
+    ).toEqual(['/nix', '/fy/bin']);
   });
-  test('every fy call has a pinned address and no credential name', () => {
-    const env = helperEnv(paths);
-    expect(env.FY_URL).toBe('http://127.0.0.1:7602');
-    expect(env.FY_HOME).toBe('/home/u/.fy-try/2/home');
-    for (const name of FORBIDDEN_ENV_NAMES.filter(forbidden => forbidden !== 'FY_URL')) expect(name in env).toBe(false);
+  test('the forbidden flags never appear in any argv', () => {
+    const everything = [
+      ...args,
+      ...buildRunArgs(2, 3100, '/t', ['/nix/store/x/bin'], '1765000000'),
+      ...execFyArgs(2, ['pair'], { stdin: true, tty: true }),
+    ];
+    for (const flag of FORBIDDEN_DOCKER_FLAGS) {
+      expect(everything.some(arg => arg === flag || arg.startsWith(`${flag}=`))).toBe(false);
+    }
+    expect(everything.some(arg => arg.includes('docker.sock'))).toBe(false);
+    expect(everything.some(arg => arg.startsWith('--publish') || arg.startsWith('--privileged'))).toBe(false);
   });
-  test('the compile gets the origin and one target, and runs capped in the slice', () => {
-    expect(buildEnv(paths, 3100, ['/nix/store/x-bun/bin'])).toEqual({
-      HOME: '/home/u',
+  test('it carries the limits, the user, the init and the bridge network', () => {
+    for (const wanted of [
+      '--init',
+      '--user=1000:1000',
+      '--restart=no',
+      '--network=bridge',
+      '--memory=8g',
+      '--memory-swap=8g',
+      '--pids-limit=4096',
+      '--cpu-shares=256',
+      '--name=fy-try-2',
+      '--detach',
+    ]) {
+      expect(args).toContain(wanted);
+    }
+    expect(args.slice(-2)).toEqual(['fy-try-base', '/fy/bin/fyd']);
+  });
+  test('an fy call is a docker exec by exact name with only FY_URL added', () => {
+    const exec = execFyArgs(2, ['config', 'status', '--json'], { stdin: false, tty: false });
+    expect(exec).toEqual([
+      'exec',
+      '--env=FY_URL=http://127.0.0.1:7602',
+      'fy-try-2',
+      '/fy/bin/fy',
+      'config',
+      'status',
+      '--json',
+    ]);
+    expect(execFyArgs(2, ['pair'], { stdin: true, tty: true }).slice(0, 3)).toEqual(['exec', '--interactive', '--tty']);
+  });
+  test('only our two container names may be acted on', () => {
+    for (const ok of ['fy-try-0', 'fy-try-2', 'fy-try-build-1']) expect(isTryContainerName(ok)).toBe(true);
+    for (const bad of [
+      'fy-try-3',
+      'fy-try-',
+      'fy-try-*',
+      'fy-try-10',
+      'xfy-try-1',
+      'fy-try-1 ',
+      'fy-try-build-',
+      'other',
+      '',
+    ])
+      expect(isTryContainerName(bad)).toBe(false);
+    expect(isTryContainerName(containerName(1))).toBe(true);
+    expect(isTryContainerName(buildContainerName(1))).toBe(true);
+  });
+});
+
+describe('the build container', () => {
+  const tools = ['/nix/store/a-bun/bin', '/nix/store/b-jq/bin'];
+  const args = buildRunArgs(2, 3100, '/home/u/.fy-try/build/pr-3100', tools, '1765000000');
+  test('the compile gets the origin, one target and the toolchain, with nothing of the caller', () => {
+    expect(buildEnv(3100, tools, '1765000000')).toEqual({
+      HOME: '/tmp/home',
       LANG: 'C.UTF-8',
-      PATH: '/nix/store/x-bun/bin:/home/u/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin',
+      PATH: '/nix/store/a-bun/bin:/nix/store/b-jq/bin:/usr/bin:/bin',
       FY_HOSTED_APP_ORIGIN: 'https://try-pr-3100.ferretry-try.pages.dev',
       COMPILE_TARGETS: 'linux-x64-baseline',
+      FY_CI_SETUP_DONE: '1',
+      FY_BUILD_TIME: '1765000000',
+      BUN_INSTALL_CACHE_DIR: '/cache',
     });
-    const args = buildUnitArgs(paths, 3100, '/t', []);
-    expect(args).toContain('--slice=fy_try.slice');
-    expect(args).toContain('-pMemoryMax=8G');
-    expect(args.slice(-2)).toEqual(['bash', 'scripts/release/compile.sh']);
   });
-  test('a unit environment with a login variable is a problem, and so is one with a missing name', () => {
-    const good = 'Environment=HOME=/home/u LANG=C.UTF-8 PATH=/a:/b FY_HOME=/h FY_PORT=7602';
-    expect(unitEnvProblem(environmentNames(good))).toBeUndefined();
-    expect(unitEnvProblem(environmentNames(`${good} CLAUDE_CONFIG_DIR=/x`))).toContain('CLAUDE_CONFIG_DIR');
-    expect(unitEnvProblem(environmentNames(`${good} FY_SESSION_TOKEN=t`))).toContain('FY_SESSION_TOKEN');
-    expect(unitEnvProblem(environmentNames('Environment=HOME=/home/u'))).toContain('not');
-    expect(environmentNames('Environment=')).toEqual([]);
+  test('it sees the toolchain read-only, the one tree and the cache volume, and nothing of the home', () => {
+    expect(buildMounts('/t').map(mountKey)).toEqual(['/nix -> /nix ro', '/t -> /src rw']);
+    expect(args).toContain('--mount=type=volume,src=fy-try-bun-cache,dst=/cache');
+    expect(args.filter(arg => arg.startsWith('--mount=')).length).toBe(3);
+    expect(args.join(' ')).not.toContain('.claude');
+    expect(args.join(' ')).not.toContain('.fy-try/allowed');
+  });
+  test('it is throwaway, capped and on the bridge network, named by its exact name', () => {
+    for (const wanted of [
+      '--rm',
+      '--init',
+      '--user=1000:1000',
+      '--network=bridge',
+      '--memory=8g',
+      '--memory-swap=8g',
+      '--pids-limit=4096',
+      '--name=fy-try-build-2',
+      '--workdir=/src',
+    ]) {
+      expect(args).toContain(wanted);
+    }
+    expect(args).not.toContain('--detach');
+    expect(args.slice(-4)).toEqual([
+      'fy-try-base',
+      'bash',
+      '-c',
+      'mkdir -p "$HOME" && exec bash scripts/release/compile.sh',
+    ]);
+  });
+  test('the toolchain is the /nix/store entries of the trusted shell PATH, once each', () => {
+    expect(
+      nixStoreDirs('/nix/store/a/bin:/usr/bin:/nix/store/b/bin:/nix/store/a/bin:/home/u/bin:/nix/storeX/bin\n'),
+    ).toEqual(['/nix/store/a/bin', '/nix/store/b/bin']);
+    expect(nixStoreDirs('')).toEqual([]);
+  });
+});
+
+describe('what docker says about a container', () => {
+  const inspect = (patch: Record<string, unknown> = {}, host: Record<string, unknown> = {}, mounts?: unknown[]) => [
+    {
+      State: { Running: true },
+      Config: {
+        User: '1000:1000',
+        Env: Object.entries(instanceEnv(paths, profile)).map(([name, value]) => `${name}=${value}`),
+      },
+      HostConfig: {
+        Privileged: false,
+        NetworkMode: 'bridge',
+        PortBindings: {},
+        PublishAllPorts: false,
+        CapAdd: null,
+        SecurityOpt: null,
+        Devices: [],
+        Init: true,
+        RestartPolicy: { Name: 'no' },
+        Memory: 8 * 1024 ** 3,
+        MemorySwap: 8 * 1024 ** 3,
+        PidsLimit: 4096,
+        CpuShares: 256,
+        ...host,
+      },
+      Mounts:
+        mounts ??
+        instanceMounts(paths).map(mount => ({
+          Type: 'bind',
+          Source: mount.src,
+          Destination: mount.dst,
+          RW: !mount.readOnly,
+        })),
+      ...patch,
+    },
+  ];
+  const problems = (value: unknown) => {
+    const facts = parseInspect(value);
+    return facts === undefined ? ['unparsed'] : containerProblems(facts, paths, profile);
+  };
+  test('the container we start passes', () => {
+    expect(problems(inspect())).toEqual([]);
+  });
+  test('each way it could be wider is named', () => {
+    expect(problems(inspect({}, { Privileged: true }))[0]).toContain('privileged');
+    expect(problems(inspect({}, { NetworkMode: 'host' }))[0]).toContain('host');
+    expect(problems(inspect({}, { PortBindings: { '80/tcp': [{ HostPort: '80' }] } }))[0]).toContain('publishes');
+    expect(problems(inspect({}, { CapAdd: ['SYS_ADMIN'] }))[0]).toContain('capabilities');
+    expect(problems(inspect({ Config: { User: 'root', Env: [] } })).some(text => text.includes('root'))).toBe(true);
+    expect(problems(inspect({}, { Memory: 0 })).some(text => text.includes('memory'))).toBe(true);
+    expect(problems(inspect({ State: { Running: false } }))[0]).toContain('not running');
+  });
+  test('a docker socket or any extra mount is refused', () => {
+    const extra = [
+      ...instanceMounts(paths).map(mount => ({ Source: mount.src, Destination: mount.dst, RW: !mount.readOnly })),
+      { Source: '/var/run/docker.sock', Destination: '/var/run/docker.sock', RW: true },
+    ];
+    const found = problems(inspect({}, {}, extra));
+    expect(found.some(text => text.includes('docker socket'))).toBe(true);
+    expect(found.some(text => text.includes('exactly the allowed set'))).toBe(true);
+    const home = instanceMounts(paths).map(mount => ({
+      Source: mount.src,
+      Destination: mount.dst,
+      RW: !mount.readOnly,
+    }));
+    home.push({ Source: '/home/u', Destination: '/home/u', RW: true });
+    expect(problems(inspect({}, {}, home)).some(text => text.includes('exactly the allowed set'))).toBe(true);
+    // a mount that is rw where it must be ro is not the allowed set either
+    const rw = instanceMounts(paths).map(mount => ({ Source: mount.src, Destination: mount.dst, RW: true }));
+    expect(problems(inspect({}, {}, rw)).some(text => text.includes('exactly the allowed set'))).toBe(true);
+  });
+  test('a login variable in the environment is a problem, and so is a missing name', () => {
+    const names = ['HOME', 'LANG', 'PATH', 'FY_HOME', 'FY_PORT'];
+    expect(envProblem(names)).toBeUndefined();
+    expect(envProblem([...names, 'CLAUDE_CONFIG_DIR'])).toContain('CLAUDE_CONFIG_DIR');
+    expect(envProblem([...names, 'FY_SESSION_TOKEN'])).toContain('FY_SESSION_TOKEN');
+    expect(envProblem(['HOME'])).toContain('not');
+    expect(envNames(['A=1', 'B=x=y', ''])).toEqual(['A', 'B']);
+    expect(environNames('HOME=/h\0PATH=/p\0')).toEqual(['HOME', 'PATH']);
+    for (const name of FORBIDDEN_ENV_NAMES) expect(names).not.toContain(name);
+  });
+  test('an answer that is not one container parses to nothing', () => {
+    expect(parseInspect([])).toBeUndefined();
+    expect(parseInspect({})).toBeUndefined();
+    expect(parseInspect(undefined)).toBeUndefined();
   });
 });
 
@@ -332,14 +538,11 @@ describe('status', () => {
     expect(rebuildVerdict('aaaaaaaa1', 'bbbbbbbb2')).toContain('rebuild needed');
     expect(rebuildVerdict(undefined, 'b')).toBe('not built yet');
   });
-  test('memory counts the daemon and everything below it, not other processes', () => {
-    const rows = [
-      { pid: 1, ppid: 0, rssKiB: 1000 },
-      { pid: 10, ppid: 1, rssKiB: 300 },
-      { pid: 11, ppid: 10, rssKiB: 200 },
-      { pid: 20, ppid: 1, rssKiB: 50 },
-    ];
-    expect(descendantsRss(rows, [10])).toBe(500);
-    expect(descendantsRss(rows, [999])).toBe(0);
+  test('a pairing screen ended by Ctrl-C is told from a refusal', () => {
+    expect(wasInterrupted(130, undefined)).toBe(true);
+    expect(wasInterrupted(143, undefined)).toBe(true);
+    expect(wasInterrupted(1, 'SIGINT')).toBe(true);
+    expect(wasInterrupted(1, undefined)).toBe(false);
+    expect(wasInterrupted(0, undefined)).toBe(false);
   });
 });

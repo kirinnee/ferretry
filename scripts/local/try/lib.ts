@@ -1,7 +1,7 @@
 /**
- * The pure parts of `fy-try`: which slot a PR gets, what every environment holds, which accounts may be shared, and how
- * the daemon's answers are read. Nothing here touches the disk, the network or a process: `fy-try.ts` does that, and
- * hands what it read to these functions, so each rule below is tested without a daemon.
+ * The pure parts of `fy-try`: which slot a PR gets, what every container is started with, which accounts may be shared, and
+ * how the daemon's answers are read. Nothing here touches the disk, the network or a process: `fy-try.ts` does that, and
+ * hands what it read to these functions, so each rule below is tested without a daemon or a container.
  */
 
 /** The one repository a try instance is ever built from. Not configurable: a different value would be a way to run foreign code. */
@@ -18,12 +18,6 @@ export const APP_RUN_APPEAR_MS = 60_000;
 export const MAX_SLOTS = 3;
 /** Slot `n` listens on `BASE_PORT + n`. 7457 is the owner's fy5, so nothing here is near it. */
 export const BASE_PORT = 7600;
-/** The one systemd slice every instance and every build runs in. */
-export const SLICE = 'fy_try.slice';
-export const SLICE_PROPERTIES = { CPUWeight: 20, IOWeight: 10, MemoryMax: '20G' } as const;
-/** What each instance unit may use: the cap covers the daemon; the slice caps all three together. */
-export const UNIT_PROPERTIES = { MemoryHigh: '6G', MemoryMax: '8G', TasksMax: 4096 } as const;
-export const BUILD_PROPERTIES = { MemoryMax: '8G', CPUWeight: 20 } as const;
 export const BUILD_TARGET = 'linux-x64-baseline';
 /** A pairing loop gives up after this long. */
 export const PAIR_LOOP_LIMIT_MS = 30 * 60 * 1000;
@@ -32,8 +26,6 @@ export const PAIR_LOOP_LIMIT_MS = 30 * 60 * 1000;
 
 export const slotNumbers = (): readonly number[] => Array.from({ length: MAX_SLOTS }, (_, slot) => slot);
 export const slotPort = (slot: number): number => BASE_PORT + slot;
-export const unitName = (slot: number): string => `fy-try-${slot}`;
-export const buildUnitName = (slot: number): string => `fy-try-build-${slot}`;
 export const slotRoot = (root: string, slot: number): string => `${root}/${slot}`;
 /** The daemon's home. It is a folder of its own INSIDE the slot, because a daemon refuses a home that holds other files. */
 export const slotHome = (root: string, slot: number): string => `${slotRoot(root, slot)}/home`;
@@ -41,13 +33,14 @@ export const slotBin = (root: string, slot: number): string => `${slotRoot(root,
 /** Where a rebuild is made and checked while the old `bin/` still runs, and where the old one waits during the swap. */
 export const slotBinNew = (root: string, slot: number): string => `${slotBin(root, slot)}.new`;
 export const slotBinOld = (root: string, slot: number): string => `${slotBin(root, slot)}.old`;
-export const slotSample = (root: string, slot: number): string => `${slotRoot(root, slot)}/sample`;
 export const slotUrl = (slot: number): string => `http://127.0.0.1:${slotPort(slot)}`;
 /** The hosted app of one PR: the bare link, no secret in it. */
 export const appOrigin = (pr: number): string => `https://try-pr-${pr}.ferretry-try.pages.dev`;
 export const appLink = (pr: number): string => `${appOrigin(pr)}/`;
 export const pairFallbackLink = (pr: number): string => `${appOrigin(pr)}/pair`;
 export const buildTree = (root: string, pr: number): string => `${root}/build/pr-${pr}`;
+/** The trusted checkout of the base branch: the only place direnv and nix are ever run, never on a PR's tree. */
+export const baseTree = (root: string): string => `${root}/base`;
 
 /** The PR number as written on a command line: whole, positive, no sign, no spaces. */
 export function parsePr(text: string | undefined): number | undefined {
@@ -215,21 +208,32 @@ export function findAppRun(listed: readonly ListedRun[], pr: number, startedMs: 
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
 }
 
-// ─── environments ────────────────────────────────────────────────────────────────────────────────────────────────
+// ─── the container ───────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The one PATH every unit, build and `fy` call gets. The user manager's own PATH holds none of tmux, claude, codex or git. */
-export const cleanPath = (bin: string | undefined, home: string): string =>
-  [
-    ...(bin === undefined ? [] : [bin]),
-    `${home}/.nix-profile/bin`,
-    '/nix/var/nix/profiles/default/bin',
-    '/usr/local/bin',
-    '/usr/bin',
-    '/bin',
-  ].join(':');
+/** The one local image every instance and every build runs in (see `Dockerfile`). Never pulled: built here, nothing secret in it. */
+export const IMAGE = 'fy-try-base';
+/** The named volume that keeps bun's download cache between builds (the build's own home is thrown away). */
+export const BUN_CACHE_VOLUME = 'fy-try-bun-cache';
+/** Where the pieces appear INSIDE a container. */
+export const IN_BIN = '/fy/bin';
+/**
+ * The daemon's home INSIDE the container is the default home (`~/.ferretry`), not a path of its own: a ferret's `fy` is
+ * given no `FY_HOME`, `FY_URL` or `FY_PORT`, so it finds its daemon through the default home's run record. At any other
+ * path it dials port 7457 and is refused (measured). It is still short enough for the daemon's socket-path limit.
+ */
+export const inHome = (userHome: string): string => `${userHome}/.ferretry`;
+export const IN_SRC = '/src';
+export const IN_CACHE = '/cache';
+/** The uid:gid of the user, and of every process in a container. */
+export const CONTAINER_USER = '1000:1000';
+/** What a container may use, instance and build alike. The cap is the container's own, so no systemd is needed. */
+export const CONTAINER_LIMITS = { memory: '8g', memorySwap: '8g', pidsLimit: 4096, cpuShares: 256 } as const;
 
-/** The names a unit's environment holds, and ONLY these. */
-export const UNIT_ENV_NAMES = ['HOME', 'LANG', 'PATH', 'FY_HOME', 'FY_PORT'] as const;
+/** The two container names this tool may ever act on. Anything else is refused before a docker command is built. */
+export const containerName = (slot: number): string => `fy-try-${slot}`;
+export const buildContainerName = (slot: number): string => `fy-try-build-${slot}`;
+export const isTryContainerName = (name: string): boolean =>
+  new RegExp(`^fy-try-(build-)?[0-${MAX_SLOTS - 1}]$`, 'u').test(name);
 
 export interface SlotPaths {
   readonly userHome: string;
@@ -237,44 +241,178 @@ export interface SlotPaths {
   readonly slot: number;
 }
 
-/** The daemon unit's environment: exactly five names, nothing from the caller. */
-export function unitEnv(paths: SlotPaths): Readonly<Record<(typeof UNIT_ENV_NAMES)[number], string>> {
+export interface Mount {
+  readonly src: string;
+  readonly dst: string;
+  readonly readOnly: boolean;
+}
+
+export const mountKey = (mount: Mount): string => `${mount.src} -> ${mount.dst} ${mount.readOnly ? 'ro' : 'rw'}`;
+const mountArg = (mount: Mount): string =>
+  `type=bind,src=${mount.src},dst=${mount.dst}${mount.readOnly ? ',readonly' : ''}`;
+
+/**
+ * The ONLY paths an instance sees. Of the user's home it gets the two personal logins and nothing else: not `~/.ssh`, not
+ * `~/.fy-try` (the allowlist lives there), not the other slots. `/nix` is read-only; the slot's binaries are read-only;
+ * the instance's own home is the one place it writes besides the two logins.
+ */
+export function instanceMounts(paths: SlotPaths): readonly Mount[] {
+  return [
+    { src: '/nix', dst: '/nix', readOnly: true },
+    { src: slotBin(paths.root, paths.slot), dst: IN_BIN, readOnly: true },
+    { src: slotHome(paths.root, paths.slot), dst: inHome(paths.userHome), readOnly: false },
+    { src: `${paths.userHome}/.claude`, dst: `${paths.userHome}/.claude`, readOnly: false },
+    { src: `${paths.userHome}/.codex`, dst: `${paths.userHome}/.codex`, readOnly: false },
+    // A single file: Claude Code's atomic rename onto it fails with EBUSY, and it then writes in place (measured).
+    { src: `${paths.userHome}/.claude.json`, dst: `${paths.userHome}/.claude.json`, readOnly: false },
+  ];
+}
+
+/** The build's mounts: the toolchain, the one PR tree, bun's cache. No login, no home, no allowlist. */
+export function buildMounts(tree: string): readonly Mount[] {
+  return [
+    { src: '/nix', dst: '/nix', readOnly: true },
+    { src: tree, dst: IN_SRC, readOnly: false },
+  ];
+}
+
+/** The names a container's environment holds, and ONLY these (the image adds none of its own beyond PATH, which is replaced). */
+export const INSTANCE_ENV_NAMES = ['HOME', 'LANG', 'PATH', 'FY_HOME', 'FY_PORT'] as const;
+
+/**
+ * The daemon container's environment: five names, nothing from the caller. `profileBin` is the host's nix profile `bin`
+ * resolved on the HOST (`readlink -f ~/.nix-profile`), since the home symlink itself is not mounted.
+ */
+export function instanceEnv(
+  paths: SlotPaths,
+  profileBin: string,
+): Readonly<Record<(typeof INSTANCE_ENV_NAMES)[number], string>> {
   return {
     HOME: paths.userHome,
     LANG: 'C.UTF-8',
-    PATH: cleanPath(slotBin(paths.root, paths.slot), paths.userHome),
-    FY_HOME: slotHome(paths.root, paths.slot),
+    PATH: `${IN_BIN}:${profileBin}:/usr/bin:/bin`,
+    FY_HOME: inHome(paths.userHome),
     FY_PORT: String(slotPort(paths.slot)),
   };
 }
 
-/**
- * The environment of EVERY `fy` call at an instance. No credential name is here, so the admin plan applies; FY_URL pins the
- * address, so a down daemon is an error and not a stray `fyd` outside the unit's cap.
- */
-export function helperEnv(paths: SlotPaths): Readonly<Record<string, string>> {
-  const unit = unitEnv(paths);
-  return {
-    HOME: unit.HOME,
-    LANG: unit.LANG,
-    PATH: unit.PATH,
-    FY_HOME: unit.FY_HOME,
-    FY_URL: slotUrl(paths.slot),
-  };
+/** Flags no container of this tool may ever carry. Tests assert none of them is in any argv builder's output. */
+export const FORBIDDEN_DOCKER_FLAGS = [
+  '--privileged',
+  '--network=host',
+  '--net=host',
+  '--pid=host',
+  '--ipc=host',
+  '--userns=host',
+  '--cap-add',
+  '--security-opt',
+  '--device',
+  '-p',
+  '--publish',
+  '-P',
+  '--publish-all',
+  '--volumes-from',
+  '--env-file',
+] as const;
+
+const commonFlags = (name: string, mode: 'daemon' | 'build'): readonly string[] => [
+  'run',
+  ...(mode === 'daemon' ? ['--detach'] : ['--rm']),
+  `--name=${name}`,
+  '--init',
+  `--user=${CONTAINER_USER}`,
+  '--restart=no',
+  '--network=bridge',
+  `--memory=${CONTAINER_LIMITS.memory}`,
+  `--memory-swap=${CONTAINER_LIMITS.memorySwap}`,
+  `--pids-limit=${CONTAINER_LIMITS.pidsLimit}`,
+  `--cpu-shares=${CONTAINER_LIMITS.cpuShares}`,
+];
+
+const envFlags = (env: Readonly<Record<string, string>>): readonly string[] =>
+  Object.entries(env).map(([name, value]) => `--env=${name}=${value}`);
+
+/** `docker run` arguments that start the daemon container. */
+export function instanceRunArgs(paths: SlotPaths, profileBin: string): readonly string[] {
+  return [
+    ...commonFlags(containerName(paths.slot), 'daemon'),
+    ...instanceMounts(paths).map(mount => `--mount=${mountArg(mount)}`),
+    ...envFlags(instanceEnv(paths, profileBin)),
+    IMAGE,
+    `${IN_BIN}/fyd`,
+  ];
 }
 
-/** The compile's environment: PR code runs under it, so it holds the build's own two settings and no name of the caller's. */
-export function buildEnv(paths: SlotPaths, pr: number, toolDirs: readonly string[]): Readonly<Record<string, string>> {
+/**
+ * `docker exec` arguments for one `fy` call at an instance. The container's own environment is the whole environment;
+ * `FY_URL` pins the address, so a down daemon is an error and never a daemon started by `fy` itself.
+ */
+export function execFyArgs(
+  slot: number,
+  args: readonly string[],
+  terminal: { stdin: boolean; tty: boolean },
+): readonly string[] {
+  return [
+    'exec',
+    ...(terminal.stdin ? ['--interactive'] : []),
+    ...(terminal.tty ? ['--tty'] : []),
+    `--env=FY_URL=${slotUrl(slot)}`,
+    containerName(slot),
+    `${IN_BIN}/fy`,
+    ...args,
+  ];
+}
+
+/** The compile's environment: PR code runs under it, so it holds the build's own settings and no name of the caller's. */
+export function buildEnv(pr: number, toolDirs: readonly string[], buildTime: string): Readonly<Record<string, string>> {
   return {
-    HOME: paths.userHome,
+    HOME: '/tmp/home',
     LANG: 'C.UTF-8',
-    PATH: [...toolDirs, cleanPath(undefined, paths.userHome)].join(':'),
+    PATH: [...toolDirs, '/usr/bin', '/bin'].join(':'),
     FY_HOSTED_APP_ORIGIN: appOrigin(pr),
     COMPILE_TARGETS: BUILD_TARGET,
+    // The tree is an export, not a checkout: `scripts/ci/setup.sh` would ask git for a toplevel. `compile.sh` installs itself.
+    FY_CI_SETUP_DONE: '1',
+    // The export has no git history: the build stamp is the merge commit's own time (scripts/ci/build-time.sh), read on the host.
+    FY_BUILD_TIME: buildTime,
+    BUN_INSTALL_CACHE_DIR: IN_CACHE,
   };
 }
 
-/** Names a unit environment must never carry: the caller's login, session and credential. */
+/** `docker run` arguments that run the compile of one PR tree in a throwaway container. */
+export function buildRunArgs(
+  slot: number,
+  pr: number,
+  tree: string,
+  toolDirs: readonly string[],
+  buildTime: string,
+): readonly string[] {
+  return [
+    ...commonFlags(buildContainerName(slot), 'build'),
+    `--workdir=${IN_SRC}`,
+    ...buildMounts(tree).map(mount => `--mount=${mountArg(mount)}`),
+    `--mount=type=volume,src=${BUN_CACHE_VOLUME},dst=${IN_CACHE}`,
+    ...envFlags(buildEnv(pr, toolDirs, buildTime)),
+    IMAGE,
+    'bash',
+    '-c',
+    'mkdir -p "$HOME" && exec bash scripts/release/compile.sh',
+  ];
+}
+
+/** The `/nix/store` entries of a PATH, in order, once each: the toolchain the base checkout's dev shell pins. */
+export function nixStoreDirs(pathText: string): readonly string[] {
+  return [
+    ...new Set(
+      pathText
+        .trim()
+        .split(':')
+        .filter(dir => /^\/nix\/store\/[^/]+(\/.*)?$/u.test(dir)),
+    ),
+  ];
+}
+
+/** Names a daemon container's environment must never carry: the caller's login, session and credential. */
 export const FORBIDDEN_ENV_NAMES = [
   'CLAUDE_CONFIG_DIR',
   'CODEX_HOME',
@@ -284,74 +422,122 @@ export const FORBIDDEN_ENV_NAMES = [
   'FY_URL',
 ] as const;
 
-/** `systemctl --user show -p Environment` → the names it holds (values are never needed). */
-export function environmentNames(showLine: string): readonly string[] {
-  const text = showLine.trim().replace(/^Environment=/u, '');
-  if (text === '') return [];
-  // A value with a space is quoted; our values have none, so splitting on spaces is exact for what we start.
-  return text
-    .split(/\s+/u)
-    .map(pair => pair.split('=')[0] ?? '')
-    .filter(name => name !== '');
-}
-
-/** The sentence when a unit's environment is not exactly the five names; `undefined` when it is. */
-export function unitEnvProblem(names: readonly string[]): string | undefined {
+/** The sentence when a container's environment is not exactly the five names; `undefined` when it is. */
+export function envProblem(names: readonly string[]): string | undefined {
   const forbidden = names.filter(name => (FORBIDDEN_ENV_NAMES as readonly string[]).includes(name));
-  if (forbidden.length > 0) return `the unit's environment holds ${forbidden.join(', ')}`;
-  const expected = [...UNIT_ENV_NAMES].sort().join(',');
+  if (forbidden.length > 0) return `the container's environment holds ${forbidden.join(', ')}`;
+  const expected = [...INSTANCE_ENV_NAMES].sort().join(',');
   const actual = [...names].sort().join(',');
-  return actual === expected ? undefined : `the unit's environment is ${actual}, not ${expected}`;
+  return actual === expected ? undefined : `the container's environment is ${actual}, not ${expected}`;
 }
 
-/** `systemd-run --user` arguments that start the daemon unit. `--setenv` carries the five names and nothing else. */
-export function daemonUnitArgs(paths: SlotPaths): readonly string[] {
-  const env = unitEnv(paths);
-  return [
-    '--user',
-    `--unit=${unitName(paths.slot)}`,
-    `--slice=${SLICE}`,
-    ...Object.entries(UNIT_PROPERTIES).map(([key, value]) => `-p${key}=${value}`),
-    '-pRestart=no',
-    ...UNIT_ENV_NAMES.map(name => `--setenv=${name}=${env[name]}`),
-    `${slotBin(paths.root, paths.slot)}/fyd`,
-  ];
+/** `docker inspect` JSON `Config.Env` entries (`NAME=value`) → the names (values are never needed). */
+export const envNames = (entries: readonly string[]): readonly string[] =>
+  entries.map(entry => entry.split('=')[0] ?? '').filter(name => name !== '');
+
+/** `/proc/<pid>/environ` text → the names. */
+export const environNames = (environ: string): readonly string[] => envNames(environ.split('\0'));
+
+export interface ContainerFacts {
+  readonly running: boolean;
+  readonly privileged: boolean;
+  readonly network: string;
+  readonly ports: readonly string[];
+  readonly capAdd: readonly string[];
+  readonly securityOpt: readonly string[];
+  readonly devices: number;
+  readonly init: boolean;
+  readonly user: string;
+  readonly restart: string;
+  readonly memory: number;
+  readonly memorySwap: number;
+  readonly pidsLimit: number;
+  readonly cpuShares: number;
+  readonly mounts: readonly Mount[];
+  readonly env: readonly string[];
 }
 
-/** `systemd-run --user` arguments that run the compile as a capped, waited-for unit. */
-export function buildUnitArgs(
-  paths: SlotPaths,
-  pr: number,
-  tree: string,
-  toolDirs: readonly string[],
-): readonly string[] {
-  const env = buildEnv(paths, pr, toolDirs);
-  return [
-    '--user',
-    '--wait',
-    '--pipe',
-    '--collect',
-    '--quiet',
-    `--unit=${buildUnitName(paths.slot)}`,
-    `--slice=${SLICE}`,
-    ...Object.entries(BUILD_PROPERTIES).map(([key, value]) => `-p${key}=${value}`),
-    `--working-directory=${tree}`,
-    ...Object.entries(env).map(([name, value]) => `--setenv=${name}=${value}`),
-    'bash',
-    'scripts/release/compile.sh',
-  ];
+/** `docker inspect <name>` JSON → the facts the checks read. `undefined` when it is not one container's description. */
+export function parseInspect(value: unknown): ContainerFacts | undefined {
+  const one = (Array.isArray(value) ? value[0] : undefined) as
+    | {
+        State?: { Running?: unknown };
+        Config?: { User?: unknown; Env?: unknown };
+        HostConfig?: Record<string, unknown>;
+        Mounts?: { Type?: unknown; Source?: unknown; Destination?: unknown; RW?: unknown }[];
+      }
+    | undefined;
+  const host = one?.HostConfig;
+  if (one === undefined || host === undefined || !Array.isArray(one.Mounts)) return undefined;
+  const list = (item: unknown): readonly string[] =>
+    Array.isArray(item) ? item.filter((entry): entry is string => typeof entry === 'string') : [];
+  const num = (item: unknown): number => (typeof item === 'number' ? item : -1);
+  const bindings = host.PortBindings;
+  const ports =
+    bindings !== null && typeof bindings === 'object' ? Object.keys(bindings as Record<string, unknown>) : [];
+  const mounts: Mount[] = [];
+  for (const item of one.Mounts) {
+    if (typeof item.Source !== 'string' || typeof item.Destination !== 'string') return undefined;
+    mounts.push({ src: item.Source, dst: item.Destination, readOnly: item.RW === false });
+  }
+  return {
+    running: one.State?.Running === true,
+    privileged: host.Privileged === true,
+    network: typeof host.NetworkMode === 'string' ? host.NetworkMode : '?',
+    ports: [...ports, ...(host.PublishAllPorts === true ? ['(all)'] : [])],
+    capAdd: list(host.CapAdd),
+    securityOpt: list(host.SecurityOpt),
+    devices: Array.isArray(host.Devices) ? host.Devices.length : 0,
+    init: host.Init === true,
+    user: typeof one.Config?.User === 'string' ? one.Config.User : '?',
+    restart:
+      typeof (host.RestartPolicy as { Name?: unknown } | undefined)?.Name === 'string'
+        ? (host.RestartPolicy as { Name: string }).Name || 'no'
+        : '?',
+    memory: num(host.Memory),
+    memorySwap: num(host.MemorySwap),
+    pidsLimit: num(host.PidsLimit),
+    cpuShares: num(host.CpuShares),
+    mounts,
+    env: list(one.Config?.Env),
+  };
 }
 
-/** The slice unit file. Its numbers come from `SLICE_PROPERTIES`, so the proof reads the same values it wrote. */
-export const sliceUnitText = (): string =>
-  [
-    '[Unit]',
-    'Description=Ferretry 5.0 test instances (fy-try): below the daemon and every agent for CPU, one memory cap for all',
-    '',
-    '[Slice]',
-    ...Object.entries(SLICE_PROPERTIES).map(([key, value]) => `${key}=${value}`),
-    '',
-  ].join('\n');
+const GIB = 1024 ** 3;
+
+/**
+ * What a running instance container must be, read back from Docker rather than trusted from the argv that started it:
+ * no socket, not privileged, bridge network, nothing published, no added capability, the exact mount list, user 1000.
+ * An empty list means it is.
+ */
+export function containerProblems(facts: ContainerFacts, paths: SlotPaths, profileBin: string): readonly string[] {
+  const problems: string[] = [];
+  if (!facts.running) problems.push('it is not running');
+  if (facts.privileged) problems.push('it is privileged');
+  if (facts.network !== 'bridge') problems.push(`its network is ${facts.network}, not bridge`);
+  if (facts.ports.length > 0) problems.push(`it publishes ports (${facts.ports.join(', ')})`);
+  if (facts.capAdd.length > 0) problems.push(`it adds capabilities (${facts.capAdd.join(', ')})`);
+  if (facts.securityOpt.length > 0) problems.push(`it sets security options (${facts.securityOpt.join(', ')})`);
+  if (facts.devices > 0) problems.push('it is given devices');
+  if (!facts.init) problems.push('it has no init');
+  if (facts.user !== CONTAINER_USER) problems.push(`it runs as ${facts.user}, not ${CONTAINER_USER}`);
+  if (facts.restart !== 'no') problems.push(`its restart policy is ${facts.restart}`);
+  if (facts.memory !== 8 * GIB || facts.memorySwap !== 8 * GIB) problems.push('its memory cap is not 8g (swap 8g)');
+  if (facts.pidsLimit !== CONTAINER_LIMITS.pidsLimit) problems.push(`its pids limit is ${facts.pidsLimit}`);
+  if (facts.cpuShares !== CONTAINER_LIMITS.cpuShares) problems.push(`its cpu shares are ${facts.cpuShares}`);
+  if (facts.mounts.some(mount => mount.src.includes('docker.sock') || mount.dst.includes('docker.sock'))) {
+    problems.push('it mounts a docker socket');
+  }
+  const wanted = instanceMounts(paths).map(mountKey).sort();
+  const actual = facts.mounts.map(mountKey).sort();
+  if (wanted.join('\n') !== actual.join('\n'))
+    problems.push(`its mounts are not exactly the allowed set:\n    ${actual.join('\n    ')}`);
+  const env = envProblem(envNames(facts.env));
+  if (env !== undefined) problems.push(env);
+  const expectedPath = instanceEnv(paths, profileBin).PATH;
+  if (!facts.env.includes(`PATH=${expectedPath}`)) problems.push('its PATH is not the one it was given');
+  return problems;
+}
 
 // ─── the personal-login proof ────────────────────────────────────────────────────────────────────────────────────
 
@@ -539,26 +725,24 @@ export const rebuildVerdict = (built: string | undefined, current: string | unde
     : `built ${short(built)}, PR is at ${short(current)}: rebuild needed`;
 };
 
-export const formatKiB = (kib: number): string =>
-  kib >= 1024 * 1024 ? `${(kib / 1024 / 1024).toFixed(2)} GiB` : `${Math.round(kib / 1024)} MiB`;
+/** A pairing screen that ended because the person pressed Ctrl-C: the signal, or the 128+signal exit a container's tty reports. */
+export const wasInterrupted = (code: number, signal: string | undefined): boolean =>
+  signal !== undefined || code === 130 || code === 143;
 
-/** The pids below the given roots, by parent links (`ps -eo pid=,ppid=,rss=` rows). Returns the roots too. */
-export function descendantsRss(
-  rows: readonly { pid: number; ppid: number; rssKiB: number }[],
-  roots: readonly number[],
-): number {
-  const children = new Map<number, number[]>();
-  for (const row of rows) children.set(row.ppid, [...(children.get(row.ppid) ?? []), row.pid]);
-  const rss = new Map(rows.map(row => [row.pid, row.rssKiB]));
-  const seen = new Set<number>();
-  const stack = [...roots];
-  let total = 0;
-  while (stack.length > 0) {
-    const pid = stack.pop();
-    if (pid === undefined || seen.has(pid)) continue;
-    seen.add(pid);
-    total += rss.get(pid) ?? 0;
-    stack.push(...(children.get(pid) ?? []));
-  }
-  return total;
-}
+/**
+ * The sample project, INSIDE the container but outside the daemon's own home: the daemon registers only folders outside its
+ * home (the kernel's `imports` root refuses the rest), so `FY_HOME/sample` cannot be a project. It lives in the container's
+ * own writable layer, which needs no mount and goes with the container; every `up` makes it again.
+ */
+export const sampleDir = (userHome: string): string => `${userHome}/sample`;
+export const SAMPLE_SCRIPT = [
+  'set -e',
+  'mkdir -p "$1"',
+  'cd "$1"',
+  'if [ ! -d .git ]; then',
+  "  printf '# sample\\n\\nA folder to try this instance in. Safe to change.\\n' > README.md",
+  '  git init --quiet',
+  '  git add README.md',
+  '  git -c user.name=fy-try -c user.email=fy-try@localhost commit --quiet -m sample',
+  'fi',
+].join('\n');
