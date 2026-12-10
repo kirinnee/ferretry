@@ -9,7 +9,8 @@ import { wallClock } from '../../support/wall-clock.ts';
 
 // Synthetic values only. Both listeners are in the builder port range; no external requests are permitted.
 const VALUE = 'synthetic-G27-input-482913';
-const ORIGIN = 'http://capture.localhost:7490';
+/** Set once the site is serving: the system picks the port. */
+let ORIGIN = '';
 const PASSWORD = 'type="password"';
 const ATTRIBUTES = [
   PASSWORD,
@@ -139,7 +140,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     root = await mkdtemp(join(tmpdir(), 'g27-chrome-'));
     site = Bun.serve({
       hostname: '127.0.0.1',
-      port: 7490,
+      port: 0,
       fetch: async request => {
         const url = new URL(request.url);
         if (url.pathname === '/echo') {
@@ -155,7 +156,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
         const place = url.searchParams.get('place');
         const html =
           place === 'iframe' || place === 'cross'
-            ? `<!doctype html><iframe src="${place === 'cross' ? 'http://child.localhost:7490' : ''}/child?attributes=${encodeURIComponent(attributes)}" style="position:absolute;left:0;top:0;width:600px;height:400px;border:0"></iframe>`
+            ? `<!doctype html><iframe src="${place === 'cross' ? `http://child.localhost:${String(site.port)}` : ''}/child?attributes=${encodeURIComponent(attributes)}" style="position:absolute;left:0;top:0;width:600px;height:400px;border:0"></iframe>`
             : fixture(attributes, place === 'shadow' || place === 'closed', place === 'closed');
         const preset = url.searchParams.get('preset');
         return new Response(
@@ -167,6 +168,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
         );
       },
     });
+    ORIGIN = `http://capture.localhost:${String(site.port)}`;
     const privateArgs = ['--no-sandbox', '--no-proxy-server', '--disable-background-networking'];
     context = await chromium.launchPersistentContext(join(root, 'profile'), {
       executablePath,
@@ -174,15 +176,17 @@ describe('G27: real worker capture paths never expose filled fields', () => {
       viewport: null,
       args: [
         ...privateArgs,
-        '--remote-debugging-port=7491',
+        '--remote-debugging-port=0',
         '--host-resolver-rules=MAP *.localhost 127.0.0.1, MAP * ~NOTFOUND',
       ],
     });
     await context.route('**/*', async route => {
       const url = new URL(route.request().url());
-      if (url.hostname.endsWith('.localhost') && url.port === '7490') await route.continue();
+      if (url.hostname.endsWith('.localhost') && url.port === String(site.port)) await route.continue();
       else await route.abort();
     });
+    // Chrome chose the port itself (`0`) and wrote it where it keeps its own record of it.
+    const cdp = Number((await Bun.file(join(root, 'profile', 'DevToolsActivePort')).text()).split('\n')[0]);
     // A test-owned decoder, outside the worker's browser, sees only the returned picture.
     decodingBrowser = await chromium.launch({
       executablePath,
@@ -201,7 +205,7 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     client = await BrowserWorkerClient.connect({
       start: REAL_WORKER().start,
       clock: wallClock(),
-      endpoint: 'http://127.0.0.1:7491',
+      endpoint: `http://127.0.0.1:${cdp}`,
       stageDirectory: join(root, 'stage'),
       environment: { HOME: process.env.HOME, PATH: process.env.PATH },
       frameIntervalMs: 0,

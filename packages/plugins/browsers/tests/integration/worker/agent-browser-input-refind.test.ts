@@ -101,7 +101,7 @@ describe.if(process.platform === 'linux')('a field the page re-rendered under th
     if (chrome === null) throw new Error('this test needs a real Chrome on PATH');
     root = await mkdtemp(join(tmpdir(), 'ferretry-input-refind-'));
     site = Bun.serve({
-      port: 7481,
+      port: 0,
       hostname: '127.0.0.1',
       fetch: () => new Response(PAGE, { headers: { 'content-type': 'text/html' } }),
     });

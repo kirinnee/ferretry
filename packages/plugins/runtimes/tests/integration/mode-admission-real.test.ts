@@ -143,20 +143,10 @@ esac
 `,
     0o700,
   );
-  let port: number | undefined;
-  const offset = Math.floor(Math.random() * 20);
-  for (let index = 0; index < 20; index++) {
-    const candidate = 7480 + ((offset + index) % 20);
-    try {
-      const probe = Bun.serve({ hostname: '127.0.0.1', port: candidate, fetch: () => new Response('') });
-      await probe.stop(true);
-      port = candidate;
-      break;
-    } catch {
-      /* another isolated test owns it */
-    }
-  }
-  if (port === undefined) throw new Error('no isolated test port available');
+  // Port 0: the system picks a free port, which is released at once for the daemon to bind.
+  const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
+  const port = probe.port;
+  await probe.stop(true);
   url = `http://127.0.0.1:${port}`;
   child = Bun.spawn([process.execPath, join(ROOT, 'packages/core/kernel/host/fyd.ts')], {
     cwd: ROOT,

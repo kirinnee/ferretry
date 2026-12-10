@@ -17,7 +17,7 @@ import { git, makeRepository, REMOTE_URL } from '../support/real-git.ts';
 setDefaultTimeout(180_000);
 
 /**
- * THE TWO-SANDBOX ACCEPTANCE (C-45, U16): two REAL `fyd` daemons on free ports in 7480-7499, loopback only, each with its own
+ * THE TWO-SANDBOX ACCEPTANCE (C-45, U16): two REAL `fyd` daemons on free ports the system picks, loopback only, each with its own
  * temp FY_HOME and temp HOME, and the app's own move flow (`app/lib/move.ts`, the same functions the dialog calls) driven through
  * a seeded synthetic device paired to each over the DIRECT carrier. No `fy pair`, no pairing code, no real login, no real
  * Claude or Codex: B launches the ferret with a TEST-ONLY scripted harness CLI that only records how it was started.
@@ -53,20 +53,12 @@ interface Sandbox {
   logs: string;
 }
 
-const taken = new Set<number>();
+/** A loopback port the system picks (port 0), released at once for the daemon to bind. */
 async function claimTestPort(): Promise<number> {
-  for (let candidate = 7480; candidate <= 7499; candidate++) {
-    if (taken.has(candidate)) continue;
-    try {
-      const probe = Bun.serve({ hostname: '127.0.0.1', port: candidate, fetch: () => new Response('') });
-      await probe.stop(true);
-      taken.add(candidate);
-      return candidate;
-    } catch {
-      /* another test owns this port */
-    }
-  }
-  throw new Error('no test port in 7480-7499 is available');
+  const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
+  const port = probe.port as number;
+  await probe.stop(true);
+  return port;
 }
 
 let base = '';

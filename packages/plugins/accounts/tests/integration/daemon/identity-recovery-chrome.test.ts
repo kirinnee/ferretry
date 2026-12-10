@@ -62,7 +62,7 @@ import {
 } from '../../support/synthetic-idp.ts';
 
 /**
- * THE JOURNEY OF W-124 U7, AGAINST A REAL CHROME AND A SYNTHETIC IDENTITY PROVIDER (loopback only, ports 7480-7499):
+ * THE JOURNEY OF W-124 U7, AGAINST A REAL CHROME AND A SYNTHETIC IDENTITY PROVIDER (loopback only, ports the system picks):
  * logged out → back in, automatically, with the agent never seeing a value.
  *
  * Alice signs into the IdP in the browser identity `work`, then the site through the IdP (the setup of U6). The site logs out.
@@ -85,17 +85,16 @@ const PAGE = 'p';
 const agent = { kind: 'agent', sessionId: SESSION } as const;
 const owner = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' } as const;
 
-let nextPort = Math.floor(Math.random() * 20);
-async function inRange<T>(bind: (port: number) => T): Promise<T> {
-  for (let step = 0; step < 20; step += 1) {
-    try {
-      return bind(7480 + (nextPort++ % 20));
-    } catch (error) {
-      if ((error as { code?: string }).code !== 'EADDRINUSE') throw error;
-    }
-  }
-  throw new Error('no free port in 7480-7499');
-}
+/** Binds on a port the system picks (port 0), so no other test can be holding it. */
+const onSystemPort = async <T>(bind: (port: number) => T): Promise<T> => bind(0);
+
+/** A loopback port the system picks and releases at once, for a launch that must be told its port. */
+const systemPickedPort = (): number => {
+  const probe = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+  const { port } = probe;
+  probe.stop(true);
+  return port;
+};
 
 let root = '';
 let fixture: SyntheticIdp;
@@ -223,7 +222,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     if (chrome === null) throw new Error('this test needs a real Chrome on PATH (the dev shell has it)');
     root = await mkdtemp(join(tmpdir(), 'ferretry-identity-recovery-'));
     await mkdir(join(root, 'work', '.fy'), { recursive: true });
-    fixture = await startSyntheticIdp(inRange);
+    fixture = await startSyntheticIdp(onSystemPort);
 
     // Accounts: alice at the IdP (password + a one-time-code key) and the site that goes through her.
     const index = new MemoryLoginIndex();
@@ -351,13 +350,13 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         stageDirectory: join(root, 'stage'),
         listenerProver: unprovenListenerProver(),
         mode: async () => 'headless',
-        cdpPort: async () => await inRange(port => port),
+        cdpPort: async () => systemPickedPort(),
         ports: async () => ({
           kind: 'fixed',
           ports: {
-            cdp: await inRange(port => port),
-            relay: await inRange(port => port),
-            vnc: await inRange(port => port),
+            cdp: systemPickedPort(),
+            relay: systemPickedPort(),
+            vnc: systemPickedPort(),
           },
         }),
         proxy: async () => undefined,

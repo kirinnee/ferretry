@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, it } from 'bun:test';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
-import { createServer, type Server } from 'node:net';
+import { type AddressInfo, createServer, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
@@ -24,7 +24,7 @@ import { waitFor } from '../../support/wait-for.ts';
  * browsers can show: that two identities hold two profiles (a cookie one sets the other never sees), that both are
  * driven at once without a click lost, that each screen streams its own frames, that one Chrome dying leaves the other's
  * pages live, that the proxy and its sign-in relay are each identity's own, and (on a real Xvfb) that a window identity
- * draws on a display of its own that goes with its Chrome. Every port is on loopback in 7480-7499.
+ * draws on a display of its own that goes with its Chrome. Every port is on loopback, picked by the system.
  */
 
 const chrome = Bun.which('google-chrome') ?? Bun.which('chromium');
@@ -32,28 +32,16 @@ const xvfb = Bun.which('Xvfb');
 const WORKERS = REAL_WORKER();
 const sessions = new Set(['s1', 's2', 's3']);
 
-let nextTestPort = Math.floor(Math.random() * 20);
-/** Probe different ports for concurrent launches in this file; retry occupied ports within the test range. */
-async function inRange<T>(bind: (port: number) => Promise<T> | T): Promise<T> {
-  for (let step = 0; step < 20; step += 1) {
-    try {
-      return await bind(7480 + (nextTestPort++ % 20));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE' && !String(error).includes('EADDRINUSE')) throw error;
-    }
-  }
-  throw new Error('no free port in 7480-7499');
-}
-
+/** A loopback port the system picks (port 0) and releases at once, for a launch that must be told its port. */
 const freeRangePort = async (): Promise<number> =>
-  await inRange(
-    port =>
-      new Promise<number>((resolve, reject) => {
-        const probe = createServer();
-        probe.once('error', reject);
-        probe.listen(port, '127.0.0.1', () => probe.close(() => resolve(port)));
-      }),
-  );
+  await new Promise<number>((resolve, reject) => {
+    const probe = createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address() as AddressInfo;
+      probe.close(() => resolve(port));
+    });
+  });
 
 /** A loopback HTTP proxy that answers every plain request itself, naming who answered and the sign-in it was shown. */
 async function fakeProxy(name: string) {
@@ -71,13 +59,10 @@ async function fakeProxy(name: string) {
     });
     client.on('error', () => undefined);
   });
-  const port = await inRange(
-    bound =>
-      new Promise<number>((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(bound, '127.0.0.1', () => resolve(bound));
-      }),
-  );
+  const port = await new Promise<number>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port));
+  });
   return { port, seen, stop: () => server.close() };
 }
 
@@ -182,7 +167,7 @@ describe.if(process.platform === 'linux')('one Chrome per identity, in parallel,
   beforeAll(async () => {
     if (chrome === null) throw new Error('this test needs a real Chrome on PATH (the dev shell has it)');
     root = await mkdtemp(join(tmpdir(), 'ferretry-identities-'));
-    site = await inRange(port => Bun.serve({ port, hostname: '127.0.0.1', fetch: SITE }));
+    site = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: SITE });
     base = `http://127.0.0.1:${String(site.port)}`;
     launcher = new NodeSessionBrowserLauncher(
       new BrowserProfileStore(root),
