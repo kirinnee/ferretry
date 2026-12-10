@@ -24,6 +24,15 @@ const flush = async (): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, 0));
 };
 
+/**
+ * Lets pending work run until `reached` holds: what the watch does once its clock is due (read the board from its worker,
+ * ask for `gh`, log the answer) crosses real threads, so no fixed number of turns means "done". Bounded by turns, never
+ * by time, and a condition that is never reached fails at the assertion that follows it.
+ */
+const until = async (reached: () => boolean): Promise<void> => {
+  for (let turn = 0; turn < 2_000 && !reached(); turn += 1) await flush();
+};
+
 describe('jobs parity', () => {
   test('J-0100 the sweep is a kernel job, not a timer, and one run of it ticks', async () => {
     const { host } = await boot();
@@ -48,12 +57,12 @@ describe('jobs parity', () => {
     await host.clock.advance(17_999);
     await flush();
     expect(asked.filter(program => program === 'gh')).toEqual([]);
+    const missingSaid = (): boolean =>
+      host.logs.some(entry => entry.level === 'warn' && entry.message.includes('`gh` is not installed'));
     await host.clock.advance(4_001);
-    await flush();
+    await until(() => asked.includes('gh') && missingSaid());
     expect(asked.filter(program => program === 'gh').length).toBeGreaterThan(0);
-    expect(host.logs.some(entry => entry.level === 'warn' && entry.message.includes('`gh` is not installed'))).toBe(
-      true,
-    );
+    expect(missingSaid()).toBe(true);
 
     await host.stop();
     await running;

@@ -79,6 +79,7 @@ import type {
   ToolResult,
 } from '../manifest/implement.ts';
 import type { Manifest, Needer, ToolDecl } from '../manifest/types.ts';
+import { RetentionConfigFile } from '../contract/retention-config.ts';
 import kernelManifest, {
   HostConfigFile,
   PluginsConfig,
@@ -125,6 +126,7 @@ import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './ac
 import { listenerPorts } from './listener-ports.ts';
 import { PluginLifecycle } from './lifecycle.ts';
 import { RetentionRegistry } from './retention.ts';
+import { wireRetention } from './retention/wire.ts';
 import { livePort } from './live-port.ts';
 import { KERNEL_NEEDER, neederOf, ProvidedPerNeeder } from './needer.ts';
 import { guardedToolResult } from './tool-result.ts';
@@ -165,8 +167,8 @@ import {
   restrictWebSocket,
   workersFor,
 } from './permissions.ts';
-import type { HostStatePort, PrivatePin, StateCheckCursor, StateCheckPage } from './state/state-port.ts';
-import { addStateCheckJob, StateCheck, stateCheckLines, stateCheckTargets } from './state-check.ts';
+import type { HostStatePort, PrivatePin } from './state/state-port.ts';
+import { type StateCheckTarget, wireStateCheck } from './state-check.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
@@ -198,7 +200,7 @@ const NO_SCRATCH: ScratchPort = {
   },
 };
 import { buildSnapshot, type DataPluginManifest } from './snapshot.ts';
-import { V4_DAEMON_DOCUMENT } from './config/disk.ts';
+import { v4LeftoverNotes } from './v4-leftover-notes.ts';
 import { configEtagKey } from './config/etag.ts';
 import { type DaemonIdentity, daemonNameOf, loadIdentity } from './identity.ts';
 import {
@@ -209,14 +211,10 @@ import {
 } from './session/index.ts';
 
 /** What the store opens for one plugin (the store slice's `openPluginState`). */
-export interface PluginStateHandle {
+export interface PluginStateHandle extends Partial<Pick<StateCheckTarget, 'checkPage' | 'countMembers'>> {
   readonly port: StatePort;
   /** Checks every declared single file's format (§9.3; a collection's members are checked later, CORE-70); answers the damage found. */
   open(): Promise<readonly StateDamage[]>;
-  /** One slice of the background check of the collection members boot did not look at (CORE-70). Absent: nothing to check. */
-  checkPage?(cursor: StateCheckCursor | undefined, limit: number): Promise<StateCheckPage>;
-  /** How many members that check will walk (for the doctor's "N of M"). */
-  countMembers?(): Promise<number>;
   close(): Promise<void>;
   /** The real state port reports both subsystem damage and a successful repair synchronously. */
   onDamageChanged?(listener: (damage: readonly StateDamage[]) => void): () => void;
@@ -408,7 +406,7 @@ export interface RunningHost {
   readonly hooks: HookEngine;
   readonly events: EventBus;
   readonly jobs: JobRunner;
-  /** Who offers which retention kind; read by the retention runner (CORE-20), which does not exist yet. */
+  /** Who offers which retention kind; the retention runner (CORE-20) reads it. */
   readonly retention: RetentionRegistry;
   readonly ids: MintedIdRegistry;
   readonly sessionLayer: SessionLayerHost;
@@ -710,18 +708,7 @@ async function bootLocked(
   let enabled = yamlEnabled;
   let plan = planWith(enabled);
   const bootNotes: DoctorLine[] = [];
-  /** The background check of collection members (CORE-70), set when jobs start; the doctor says how far it is. */
-  let stateCheckRun: StateCheck | undefined;
-  /** A setting left in v4's `config/daemon.json` that 5.0 ignores: a standing doctor line while it is there. Never its value. */
-  const leftoverNotes = (): readonly DoctorLine[] =>
-    (config.status?.().issues ?? [])
-      .filter(issue => issue.path === V4_DAEMON_DOCUMENT)
-      .map(({ message, fix }) => ({
-        plugin: 'kernel',
-        state: 'warn',
-        detail: `config/${V4_DAEMON_DOCUMENT} ${message}`,
-        fix,
-      }));
+  const leftoverNotes = (): readonly DoctorLine[] => v4LeftoverNotes(config.status?.());
   // Said once here, never per call: a host that cannot hold every folder it reads by descriptor.
   const reachNote = await descriptorReachNote(adapters.fs);
   if (reachNote !== undefined) bootNotes.push(reachNote);
@@ -1047,7 +1034,11 @@ async function bootLocked(
       roots: rootsPort,
       events: events.portFor(manifest.id, manifest.data?.publishes ?? []),
       jobs: jobs.portFor(manifest.id),
-      retention: retention.portFor(manifest.id, fn => lifecycle.onStop(fn)),
+      retention: retention.portFor(
+        manifest.id,
+        fn => lifecycle.onStop(fn),
+        caller => receipts.unsettled(caller),
+      ),
       workers: workersFor(
         adapters.workers,
         () => {
@@ -1405,7 +1396,17 @@ async function bootLocked(
   const eventPublishers = new Map<string, string>(
     manifests.flatMap(manifest => (manifest.data?.publishes ?? []).map(event => [event.name, manifest.id] as const)),
   );
+  const stateCheck = wireStateCheck(jobs.portFor('kernel'), log.child('state'));
+  const retentionRunner = wireRetention(jobs, {
+    offers: () => retention.offers(),
+    rules: () => config.port('kernel').file(RetentionConfigFile),
+    nowMs: () => clock.nowMs(),
+    pacer,
+    yieldToLoop: async () => await clock.sleep(milliseconds(0)),
+    log,
+  });
   const kernelSources: KernelHalfSources = {
+    retention: { runner: () => retentionRunner },
     version: options.version,
     buildTime: options.buildTime ?? BUILD_TIME,
     daemonName: () => identityPort.daemonName,
@@ -1486,7 +1487,7 @@ async function bootLocked(
       doctorReport([
         ...bootNotes,
         ...leftoverNotes(),
-        ...stateCheckLines(stateCheckRun),
+        ...stateCheck.lines(),
         ...pastBudgetLines(home, pastBudget.current),
         ...(await receiptLines()),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
@@ -1777,7 +1778,7 @@ async function bootLocked(
     doctor: async () => [
       ...bootNotes,
       ...leftoverNotes(),
-      ...stateCheckLines(stateCheckRun),
+      ...stateCheck.lines(),
       ...pastBudgetLines(home, pastBudget.current),
       ...(await receiptLines()),
       ...(await doctorLines(records, hooks, jobs, data.refused)),
@@ -1833,11 +1834,7 @@ async function bootLocked(
   // 8. Start jobs in start order.
   phases.mark('jobs');
   // The members of every collection, which boot did not look at (CORE-70): a page at a time under the Pacer, after listen.
-  stateCheckRun = new StateCheck(
-    stateCheckTargets(order.map(m => [m.id, records.get(m.id)?.state] as const)),
-    log.child('state'),
-  );
-  addStateCheckJob(jobs.portFor('kernel'), stateCheckRun);
+  stateCheck.start(order.map(m => [m.id, records.get(m.id)?.state] as const));
   jobs.start();
   phase = 'started';
   serving = true;

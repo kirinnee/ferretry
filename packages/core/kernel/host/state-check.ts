@@ -102,7 +102,7 @@ export function stateCheckTargets(
 }
 
 /** The kernel's paced `state-check` job: one page per run; the Pacer spaces the runs, and a fire while one runs queues exactly one more. */
-export function addStateCheckJob(jobs: JobsPort, check: StateCheck): void {
+function addStateCheckJob(jobs: JobsPort, check: StateCheck): void {
   jobs.add({
     id: 'state-check',
     schedule: { onceAfterStart: true },
@@ -114,7 +114,7 @@ export function addStateCheckJob(jobs: JobsPort, check: StateCheck): void {
 }
 
 /** What `fy doctor` says about the walk: how far it is while it runs, and a plugin whose walk stopped on an error. */
-export function stateCheckLines(
+function stateCheckLines(
   check: StateCheck | undefined,
 ): readonly { plugin: 'kernel'; state: 'warn'; detail: string }[] {
   const progress = check?.progress();
@@ -134,4 +134,16 @@ export function stateCheckLines(
           : `state check: ${String(progress.checked)} of ${String(progress.total)} members looked at so far; the rest are looked at when they are read`,
     });
   return lines;
+}
+
+/** The background check as the host holds it: the doctor's lines now, and `start` (after listen) arms the job with every plugin's state handle. */
+export function wireStateCheck(jobs: JobsPort, log: Log) {
+  let run: StateCheck | undefined;
+  return {
+    lines: () => stateCheckLines(run),
+    start(handles: Parameters<typeof stateCheckTargets>[0]): void {
+      run = new StateCheck(stateCheckTargets(handles), log);
+      addStateCheckJob(jobs, run);
+    },
+  };
 }

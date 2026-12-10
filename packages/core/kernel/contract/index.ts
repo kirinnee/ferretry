@@ -28,6 +28,8 @@ export * from './ports.ts';
 export * from './push-envelope.ts';
 export * from './refusals.ts';
 export * from './retention.ts';
+export * from './retention-config.ts';
+export * from './retention-wire.ts';
 export * from './run.ts';
 export * from './route.ts';
 export * from './secrets.ts';

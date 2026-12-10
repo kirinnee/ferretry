@@ -1,4 +1,5 @@
 import type { Log } from '@ferretry/kernel/contract';
+import type { FerretId } from '../../../../contract/index.ts';
 import type { SessionView } from '../../../lib/protocol/session.ts';
 import type { OpenTaskStanding } from '../../../lib/session/peers/board.ts';
 import type { SessionId } from '../../../lib/session-id.ts';
@@ -73,6 +74,7 @@ export function createSessionArchive(input: {
     list: async limit => {
       // Newest first by the instant each last changed; a directory per request, because what it keeps is bounded by the request.
       const rows = [...storage.listArchivedSessions()]
+        .filter(row => !input.lineage.index.isPurged(String(row.id) as FerretId))
         .sort(
           (left, right) =>
             (right.updatedAt ?? '').localeCompare(left.updatedAt ?? '') || left.id.localeCompare(right.id),

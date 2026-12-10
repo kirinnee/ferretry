@@ -42,6 +42,7 @@ import {
 } from './commands/machine.ts';
 import { setupVerb } from './commands/setup.ts';
 import { statuslineVerb } from './commands/statusline.ts';
+import { purgeVerb } from './commands/purge.ts';
 import { wordsVerb } from './commands/words.ts';
 import { updateVerb } from './commands/update.ts';
 import { EXIT, reportFailure, ShellError } from './errors.ts';
@@ -65,6 +66,7 @@ const SHELL_HANDLERS: Readonly<Record<string, ShellVerb>> = {
   'plugin remove': pluginInstall,
   'plugin check': pluginInstall,
   words: wordsVerb,
+  purge: purgeVerb,
   doctor: doctorVerb,
   'config check': configCheckVerb,
   'config path': configPathVerb,

@@ -74,12 +74,14 @@ export function ferretReviver(
   const flights = new Map<FerretId, Promise<boolean>>();
   return async ferret => {
     if (registry.get(ferret) !== undefined) return true;
-    if (!registry.lineage.has(ferret)) return false;
+    if (!registry.lineage.has(ferret) || registry.lineage.isPurged(ferret)) return false;
     const running = flights.get(ferret);
     if (running !== undefined) return await running;
     const flight = (async () => {
       const read = await readFerretDocuments(state, ferret);
       if (read.kind !== 'read') return false;
+      // A purge may have tombstoned it while the documents were being read: nothing purged is ever held again.
+      if (registry.lineage.isPurged(ferret)) return false;
       if (registry.get(ferret) === undefined) {
         const wasArchived = registry.lineage.isArchived(ferret);
         holdDocuments(registry, read.documents);
@@ -101,9 +103,11 @@ export function archivedSummaryReader(
   registry: FerretRegistry,
 ): (ferret: FerretId) => Promise<FerretSummary | undefined> {
   return async ferret => {
-    if (!registry.lineage.isArchived(ferret)) return undefined;
+    if (!registry.lineage.isArchived(ferret) || registry.lineage.isPurged(ferret)) return undefined;
     const read = await readFerretDocuments(state, ferret);
     if (read.kind !== 'read') return undefined;
+    // The purge may have begun while the documents were read: a half-deleted ferret is not offered.
+    if (registry.lineage.isPurged(ferret)) return undefined;
     const { record, details, waiting, finishedAt } = read.documents;
     return summaryOf(record, details, waiting, finishedAt);
   };

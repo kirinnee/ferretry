@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { FerretDetailsFile, FerretFiles, type FerretId, type FerretRecord } from '../../../../contract/index.ts';
+import { PurgeMarkFile } from '../../../../contract/state/purge-mark.state.ts';
 import { T0 } from '../../../../contract/testing/index.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 
@@ -27,7 +28,7 @@ const record = (name: string, over: Partial<FerretRecord> = {}): FerretRecord =>
 });
 
 /** A state port that counts every ferret record it is asked to read. */
-function disk(records: readonly FerretRecord[]) {
+function disk(records: readonly FerretRecord[], options: { readonly marked?: boolean } = {}) {
   const reads: string[] = [];
   const port = {
     list: async () => records.map(each => each.id as string),
@@ -36,6 +37,8 @@ function disk(records: readonly FerretRecord[]) {
         reads.push(name as string);
         return { ok: true, value: records.find(each => each.id === name) };
       }
+      if (file === PurgeMarkFile && options.marked === true)
+        return { ok: true, value: { firstAt: '2026-01-01T00:00:00.000Z' } };
       return { ok: true, value: undefined };
     },
   } as unknown as Pick<StatePort, 'read' | 'list'>;
@@ -127,7 +130,9 @@ describe('the boot reads only the ferrets that are live', () => {
     const roster = await loadRoster({
       state: port,
       registry,
-      store: { page: async () => ({ ok: false, error: { kind: 'damaged' } }) as never },
+      store: {
+        page: async () => ({ ok: false, error: { kind: 'damaged' } }) as never,
+      },
       sessionArchived: () => false,
       sessionArchivedCount: () => 1,
       attach: () => undefined,
@@ -212,6 +217,24 @@ describe('the boot reads only the ferrets that are live', () => {
     });
     expect(registry.known(id('purged'))).toBe(false);
     expect(registry.known(id('here'))).toBe(true);
+  });
+
+  test('a PURGED ferret is never read or held, and its tombstone row is never forgotten, even with no record left', async () => {
+    const { port, reads } = disk([record('half')], { marked: true });
+    const registry = new FerretRegistry();
+    await loadRoster({
+      state: port,
+      registry,
+      store: storeOf([archivedRow('half', { purge: 'started' }), archivedRow('done-1', { purge: 'done' })]),
+      sessionArchived: () => false,
+      sessionArchivedCount: () => 0,
+      attach: () => undefined,
+      log,
+    });
+    expect(reads).toEqual([]);
+    expect(registry.get(id('half'))).toBeUndefined();
+    expect(registry.lineage.isPurged(id('half'))).toBe(true);
+    expect(registry.lineage.isPurged(id('done-1'))).toBe(true);
   });
 
   test('M: 10,000 ended ferrets — the boot reads the live ones only', async () => {

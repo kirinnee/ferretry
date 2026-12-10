@@ -143,3 +143,52 @@ describe('FakeRetention.dueHolds: the due time is a cutoff, not now', () => {
     );
   });
 });
+
+describe('FakeRetention.removeHolds is the conformance check for `remove` (CORE-20)', () => {
+  /** A plugin's items, and a `remove` that behaves (or does not, per `mode`). */
+  const plugin = (mode: 'good' | 'deletes-live' | 'ignores-in-use') => {
+    const items = new Map<string, { archived: boolean; busy: boolean }>([
+      ['live', { archived: false, busy: false }],
+      ['busy', { archived: true, busy: true }],
+      ['idle', { archived: true, busy: false }],
+    ]);
+    const kind: Archivable = {
+      kind: 'thing',
+      due: async () => [],
+      archive: async () => ({ done: true }),
+      remove: async (id): Promise<RetentionOutcome> => {
+        const item = items.get(id);
+        if (item === undefined) return { done: false, why: 'gone', sentence: 'gone' };
+        if (!item.archived && mode !== 'deletes-live')
+          return { done: false, why: 'not_archived', sentence: 'not archived' };
+        if (item.busy && mode !== 'ignores-in-use') return { done: false, why: 'in_use', sentence: 'busy' };
+        items.delete(id);
+        return { done: true };
+      },
+    };
+    const fake = new FakeRetention();
+    fake.portFor('test').offer(kind);
+    const probes = {
+      notArchived: 'live',
+      inUse: 'busy',
+      archived: 'idle',
+      stillThere: async (id: string) => items.has(id),
+    };
+    return { fake, probes };
+  };
+
+  test('a remove that refuses what it must and removes what it may passes', async () => {
+    const { fake, probes } = plugin('good');
+    await fake.removeHolds('thing', probes);
+  });
+
+  test('a remove that deletes something that is not archived is caught with a sentence', async () => {
+    const { fake, probes } = plugin('deletes-live');
+    await expect(fake.removeHolds('thing', probes)).rejects.toThrow(/not archived must be refused not_archived/u);
+  });
+
+  test('a remove that ignores a send in flight is caught', async () => {
+    const { fake, probes } = plugin('ignores-in-use');
+    await expect(fake.removeHolds('thing', probes)).rejects.toThrow(/in_use/u);
+  });
+});

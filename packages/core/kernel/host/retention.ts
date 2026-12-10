@@ -14,7 +14,11 @@ export class RetentionRegistry {
   private readonly byKind = new Map<string, RetentionOffer>();
 
   /** `kernel.retention` for one plugin; `onStop` drops everything it offered when that plugin stops. */
-  portFor(plugin: string, onStop: (fn: () => void) => void): RetentionPort {
+  portFor(
+    plugin: string,
+    onStop: (fn: () => void) => void,
+    unsettled: (caller: string) => Promise<string | undefined> = async () => undefined,
+  ): RetentionPort {
     const mine: Cancel[] = [];
     onStop(() => {
       for (const withdraw of mine.splice(0)) withdraw();
@@ -26,6 +30,7 @@ export class RetentionRegistry {
         return withdraw;
       },
       kinds: () => this.kinds(),
+      unsettled,
     };
   }
 
