@@ -41,10 +41,18 @@ slot onto the try logins and keeps its home (pairing kept). `status` shows `logi
 `fy-try login` signs in into a fresh folder, `~/.fy-try/staging/<harness>-…` (0700, never mounted), proves the account
 there, and only then puts the credential files into the try login: Codex `auth.json`; Claude `.claude/.credentials.json`
 and `.claude.json`. Each is written as a temp file in its folder and `rename`d over the name, so a link a container planted
-there is replaced, never followed. The staging folder is deleted, also on Ctrl-C, SIGTERM or SIGHUP (the harness is ended first; exit 130 / 143 / 129),
+there is replaced, never followed. The staging folder is deleted, also on Ctrl-C, SIGTERM or SIGHUP (the harness is ended first; exit 130 / 143 / 129;
+a **second** signal while the harness is still running kills it outright, so Ctrl-C twice always gets out),
 and every `login` first sweeps staging folders older than an hour that an earlier crash left (real folders you own only; a link is never followed). The host reads a try-login file (and the slot's own login yaml) only without following
 a link: a link, FIFO or other non-plain file is reported as "tampered: <path>; delete the try-login folder and sign in
-again" and is never read.
+again" and is never read. A plain file over its cap is "too large: <path>", never "tampered": 16 MiB for `.claude.json`
+(Claude keeps its history there and it grows), 1 MiB for `auth.json`, `.credentials.json` and a slot yaml.
+**The slot home (`~/.fy-try/<n>/home`) is the container's.** A name taken from it (a runtime's login id) is checked as ONE
+entry name (not empty, at most 128 bytes, no `/` or `\`, not `.` or `..`, no control character) before it is part of a host
+path, or the login is "unknown". The read walks `home` → `config` → `logins` → file: each folder must be a real folder
+you own (`lstat`, never a link), the file is opened without following a link, and afterwards the open file must be the
+one the path names and the path's `realpath` must be exactly the slot home plus those names. A container that swaps
+entries while it is read can only cause a refusal, never a read outside the slot home.
 `.claude.json` is mounted as a single file and the sign-in replaces it, so an instance that is **already running** keeps the
 old file until its next `fy-try up`.
 A failed rebuild puts the old container back with the **try** logins unless that same call passed `--real-logins`; if the

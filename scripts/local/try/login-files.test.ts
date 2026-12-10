@@ -19,7 +19,11 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  CLAUDE_JSON_MAX_BYTES,
+  CREDENTIAL_MAX_BYTES,
   SAFE_READ_MAX_BYTES,
+  SLOT_YAML_MAX_BYTES,
+  readCapFor,
   checkLoginDir,
   ensureDir,
   placeCredential,
@@ -195,8 +199,39 @@ describe('reading a config file the container wrote (the slot yaml)', () => {
     writeFileSync(file, 'harness: claude-code\nstore: host\n');
     expect(safeReadFile(file)).toEqual({ kind: 'ok', text: 'harness: claude-code\nstore: host\n' });
     writeFileSync(file, 'x'.repeat(SAFE_READ_MAX_BYTES + 1));
-    expect(safeReadFile(file)).toEqual({ kind: 'tampered' });
+    expect(safeReadFile(file)).toEqual({ kind: 'tooLarge' });
     expect(safeReadFile(file, SAFE_READ_MAX_BYTES + 10).kind).toBe('ok');
+  });
+  test('a plain file over the cap is "too large", not "tampered", and is never read; the cap is per call', () => {
+    const file = join(work, '.claude.json');
+    writeFileSync(file, 'x'.repeat(2 * SAFE_READ_MAX_BYTES));
+    expect(safeReadFile(file)).toEqual({ kind: 'tooLarge' });
+    expect(safeReadJson(file)).toEqual({ tampered: false, tooLarge: true });
+    // a 2 MiB .claude.json is fine at its own 16 MiB cap, and a 2 MiB credential file is not
+    writeFileSync(file, JSON.stringify({ pad: 'x'.repeat(2 * SAFE_READ_MAX_BYTES) }));
+    expect(safeReadJson(file, readCapFor('.claude.json')).tampered).toBe(false);
+    expect(safeReadJson(file, readCapFor('.claude.json'))).toHaveProperty('value');
+    expect(safeReadJson(file, readCapFor('auth.json'))).toEqual({ tampered: false, tooLarge: true });
+    expect(safeReadJson(file, readCapFor('.credentials.json'))).toEqual({ tampered: false, tooLarge: true });
+    expect(CLAUDE_JSON_MAX_BYTES).toBe(16 << 20);
+    expect(CREDENTIAL_MAX_BYTES).toBe(1 << 20);
+    expect(SLOT_YAML_MAX_BYTES).toBe(1 << 20);
+    writeFileSync(file, 'x'.repeat(CLAUDE_JSON_MAX_BYTES + 1));
+    expect(safeReadFile(file, readCapFor('.claude.json'))).toEqual({ kind: 'tooLarge' });
+  });
+  test('placing a staged file over its cap says "too large"', () => {
+    const staged = join(work, 'auth.json');
+    writeFileSync(staged, 'x'.repeat(SAFE_READ_MAX_BYTES + 1));
+    const dir = join(work, 'logins');
+    ensureDir(dir);
+    expect(placeCredential(staged, dir, 'auth.json')).toBe(`too large: ${staged}; it was not read`);
+    expect(existsSync(join(dir, 'auth.json'))).toBe(false);
+  });
+  test('a descriptor the caller does not recognise is tampered, never read (the swap guard)', () => {
+    const file = join(work, 'login.yaml');
+    writeFileSync(file, 'store: host\n');
+    expect(safeReadFile(file, SAFE_READ_MAX_BYTES, () => false)).toEqual({ kind: 'tampered' });
+    expect(safeReadFile(file, SAFE_READ_MAX_BYTES, () => true).kind).toBe('ok');
   });
   test('a link is refused without reading its target', () => {
     const target = victim();
@@ -325,7 +360,6 @@ describe('a signal during a sign-in', () => {
       void run;
       await settle();
       proc.listeners.get(signal)?.();
-      proc.listeners.get(signal)?.(); // a second signal changes nothing
       await settle();
       // the child has not exited yet: staging stays and there is no exit
       expect(events).toEqual([`kill ${signal}`]);
@@ -335,6 +369,92 @@ describe('a signal during a sign-in', () => {
       expect(events).toEqual([`kill ${signal}`, 'child exited', `exit ${code} (staging gone)`]);
     },
   );
+
+  test("a second signal SIGKILLs a child that ignored the first, once; the exit code is the first signal's", async () => {
+    const root = join(work, 'staging');
+    const events: string[] = [];
+    const proc = fakeProcess();
+    let finishChild: (() => void) | undefined;
+    let dir = '';
+    void withStagingUntilSignal(
+      root,
+      'claude',
+      async (staging, track) => {
+        dir = staging;
+        track({
+          kill: sent => {
+            events.push(`kill ${sent}`);
+            if (sent === 'SIGKILL') finishChild?.();
+          },
+          exited: new Promise<void>(resolve => {
+            finishChild = () => {
+              events.push('child exited');
+              resolve();
+            };
+          }),
+        });
+        await new Promise(() => undefined);
+      },
+      proc,
+      exitCode => events.push(`exit ${exitCode} (staging ${existsSync(dir) ? 'present' : 'gone'})`),
+    );
+    await settle();
+    proc.listeners.get('SIGINT')?.();
+    await settle();
+    expect(events).toEqual(['kill SIGINT']);
+    proc.listeners.get('SIGTERM')?.(); // the second signal, a different one
+    proc.listeners.get('SIGINT')?.(); // a third changes nothing more
+    await settle();
+    expect(events).toEqual(['kill SIGINT', 'kill SIGKILL', 'child exited', 'exit 130 (staging gone)']);
+  });
+
+  test('a real child that ignores SIGINT: the first Ctrl-C leaves it running, the second kills it, staging goes, exit 130', async () => {
+    const root = join(work, 'staging');
+    const script = join(work, 'stubborn.ts');
+    writeFileSync(
+      script,
+      `import { spawn } from 'node:child_process';
+import { withStagingUntilSignal } from ${JSON.stringify(join(import.meta.dir, 'login-files.ts'))};
+await withStagingUntilSignal(${JSON.stringify(root)}, 'claude', (dir, track) => new Promise(resolve => {
+  const child = spawn(process.execPath, ['-e', 'process.on("SIGINT", () => {}); process.on("SIGTERM", () => {}); process.on("SIGHUP", () => {}); console.log(1); setInterval(() => {}, 1000)'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  // the child says so once its handlers are installed; only then is "ready" printed, so the first Ctrl-C cannot beat them
+  child.stdout.once('data', () => console.log('ready ' + dir + ' ' + child.pid));
+  const exited = new Promise(done => child.once('close', done));
+  track({ kill: signal => child.kill(signal), exited });
+  child.once('close', resolve);
+}));
+`,
+    );
+    const proc = Bun.spawn([process.execPath, script], { stdout: 'pipe', stderr: 'pipe' });
+    const reader = proc.stdout.getReader();
+    let seen = '';
+    while (!seen.includes('ready')) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      seen += new TextDecoder().decode(value);
+    }
+    const [, dir = '', pidText = ''] = seen.trim().split(' ');
+    const pid = Number(pidText);
+    expect(existsSync(dir)).toBe(true);
+    const alive = (): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    proc.kill('SIGINT');
+    await new Promise(resolve => setTimeout(resolve, 600));
+    // the child ignored it: still running, staging still there, fy-try still waiting (this is the hang that was measured)
+    expect(alive()).toBe(true);
+    expect(existsSync(dir)).toBe(true);
+    proc.kill('SIGINT');
+    expect(await proc.exited).toBe(130);
+    expect(alive()).toBe(false);
+    expect(existsSync(dir)).toBe(false);
+    expect(readdirSync(root)).toEqual([]);
+  });
 
   test("only this call's staging is removed, and the handlers are gone when the sign-in ends", async () => {
     const root = join(work, 'staging');

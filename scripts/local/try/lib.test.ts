@@ -957,6 +957,15 @@ describe('r1: staging, tampered files, rollback, mount sources', () => {
     expect(refusal).toContain('codex: tampered: /r/logins/codex/auth.json');
     expect(loginDoneText('codex', tampered)).toContain('tampered');
   });
+  test('a too-large login file says "too large", never "tampered", and still refuses up', () => {
+    const big = { kind: 'tooLarge', path: '/r/logins/claude/.claude.json' } as const;
+    expect(loginStateText(big)).toBe('too large: /r/logins/claude/.claude.json; it was not read');
+    expect(loginStateText(big)).not.toContain('tampered');
+    const refusal = tryLoginsRefusal({ claude: big, codex: { kind: 'allowed' } });
+    expect(refusal).toContain('claude: too large: /r/logins/claude/.claude.json');
+    expect(refusal).not.toContain('tampered');
+    expect(loginDoneText('claude', big)).toContain('too large');
+  });
   test('the rollback mode is decided by this call alone; a legacy record never brings back real homes', () => {
     // no flag on this call: try logins, whatever the old record says (legacy included)
     expect(rollbackLogins('try', undefined)).toBe('try');

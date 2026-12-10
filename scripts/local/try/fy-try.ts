@@ -100,6 +100,7 @@ import {
   slotLoginsLabel,
   stagingRoot,
   tamperedText,
+  tooLargeText,
   tryClaudeJson,
   tryCodexAuth,
   tryLoginDirs,
@@ -142,12 +143,13 @@ import {
 import {
   ensureDir,
   placeCredential,
-  safeReadFile,
+  readCapFor,
   safeReadJson,
   sweepStaging,
   withStagingUntilSignal,
   type TrackedChild,
 } from './login-files.ts';
+import { readSlotLoginYaml } from './slot-files.ts';
 import { copyBuiltFile } from './safe-copy.ts';
 
 // ─── the machine ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -385,8 +387,9 @@ const accountOf = (harness: LoginHarness, value: unknown): AccountFacts =>
  */
 function tryLoginState(harness: LoginHarness): LoginState {
   const path = harness === 'claude' ? tryClaudeJson(ROOT) : tryCodexAuth(ROOT);
-  const read = safeReadJson(path);
+  const read = safeReadJson(path, readCapFor(harness === 'claude' ? '.claude.json' : 'auth.json'));
   if (read.tampered) return { kind: 'tampered', path };
+  if (read.tooLarge) return { kind: 'tooLarge', path };
   return loginState(accountOf(harness, read.value), readAllowed());
 }
 
@@ -459,11 +462,11 @@ function proveLinked(slot: number): readonly string[] {
       continue;
     }
     const expected = hostCredentialHome(harness, USER_HOME);
-    const file = join(slotHome(ROOT, slot), 'config', 'logins', `${runtime.loginId}.yaml`);
-    // The slot home is written by the container: a link, a FIFO or an oversized file there is never followed or waited on.
-    const read = safeReadFile(file);
-    if (read.kind === 'tampered') {
-      problems.push(`${harness}: ${file} is not a plain file, so the login is unknown (it was not read)`);
+    // The slot home, the runtime list and every name in them are the container's word: the login id must be one plain
+    // entry name, no folder on the way may be a link, and a link, a FIFO or an oversized file is never followed or waited on.
+    const read = readSlotLoginYaml(slotHome(ROOT, slot), runtime.loginId);
+    if (read.kind === 'refused') {
+      problems.push(`${harness}: the login is unknown, it was not used (${read.sentence})`);
       continue;
     }
     const text = read.kind === 'ok' ? read.text : '';
@@ -959,9 +962,9 @@ async function login(harness: LoginHarness): Promise<void> {
     console.log(`${harness} try login is already signed in (allowed); nothing to do`);
     return;
   }
-  if (already.kind === 'tampered') {
+  if (already.kind === 'tampered' || already.kind === 'tooLarge') {
     console.log(
-      `${tamperedText(already.path)}\n  (this sign-in replaces that file; whatever a link there pointed to is not touched)`,
+      `${(already.kind === 'tampered' ? tamperedText : tooLargeText)(already.path)}\n  (this sign-in replaces that file; whatever a link there pointed to is not touched)`,
     );
   }
   // Ctrl-C, SIGTERM and SIGHUP end the harness, delete this call's staging folder, and only then exit (130 / 143 / 129).
@@ -1008,8 +1011,9 @@ async function signInAndPlace(
   const files = credentialFiles(harness, staging, ROOT);
   const account = files.at(-1);
   if (account === undefined) return `${harness}: no account file is known`;
-  const read = safeReadJson(account.from);
+  const read = safeReadJson(account.from, readCapFor(account.name));
   if (read.tampered) return `${harness}: the sign-in left a file that is not a plain file; nothing was kept`;
+  if (read.tooLarge) return `${harness}: ${tooLargeText(account.from)}; nothing was kept`;
   const state = loginState(accountOf(harness, read.value), readAllowed());
   if (state.kind !== 'allowed') return loginDoneText(harness, state);
   for (const file of files) {
