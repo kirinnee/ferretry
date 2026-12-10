@@ -99,7 +99,10 @@ describe.each([
     const before = await pushes(daemon);
     const ran = await daemon.fy('f1', ['notify', 'Relay is down', '--buzz', '--ferret', 'f1']);
     expect(ran.code).toBe(0);
-    await Bun.sleep(1_500);
+    // The push is sent after the answer, off the request: waited for (a loaded runner sent it later than a fixed 1.5 s),
+    // then a settle, so a second send of the same buzz would show.
+    for (let waited = 0; waited < 20_000 && (await pushes(daemon)) < before + 1; waited += 250) await Bun.sleep(250);
+    await Bun.sleep(500);
     expect(await pushes(daemon)).toBe(before + 1);
     const again = await daemon.fy('f1', ['agenda', 'ls', '--ferret', 'f1']);
     expect(again.code).toBe(0);

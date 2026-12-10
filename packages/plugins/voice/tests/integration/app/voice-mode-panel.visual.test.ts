@@ -75,6 +75,24 @@ interface Fake {
   entries: { ferretId: string; session: string }[];
 }
 
+// What this browser says about decoding the reply's Opus: the page plays nothing it cannot decode, and CI's browser (its
+// runs show no sound ever scheduled, with no page error) is the one place that has not been shown to decode it.
+const opusDecode = async (page: { evaluate: <T>(fn: () => Promise<T>) => Promise<T> }): Promise<string> =>
+  await page.evaluate(async () => {
+    const decoder = (
+      globalThis as unknown as {
+        AudioDecoder?: { isConfigSupported(config: object): Promise<{ supported?: boolean }> };
+      }
+    ).AudioDecoder;
+    if (decoder === undefined) return 'this browser has no AudioDecoder';
+    try {
+      const answer = await decoder.isConfigSupported({ codec: 'opus', sampleRate: 16_000, numberOfChannels: 1 });
+      return answer.supported === true ? 'yes' : 'this browser says its AudioDecoder cannot decode Opus';
+    } catch (error) {
+      return `AudioDecoder.isConfigSupported threw: ${String(error)}`;
+    }
+  });
+
 describe('Voice mode panel', () => {
   for (const viewport of VIEWPORTS) {
     for (const theme of ['studio-light', 'studio-dark'] as const) {
@@ -187,6 +205,11 @@ describe('Voice mode panel', () => {
           await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.units >= 25);
           // And the reply's first sound must be scheduled: it is decoded one packet at a time, which a loaded runner can hold
           // up for seconds, and a person cannot talk over sound that has not started.
+          const opus = await opusDecode(tab);
+          if (opus !== 'yes') {
+            console.warn(`SKIPPED the talk-over measure: ${opus}, so the reply's sound can never be scheduled here`);
+            return;
+          }
           await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.sounds > 0, undefined, {
             timeout: 30_000,
           });

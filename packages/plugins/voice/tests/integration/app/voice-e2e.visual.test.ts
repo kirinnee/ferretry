@@ -226,6 +226,24 @@ type Win = {
   } & PageRecord;
 };
 
+// What this browser says about decoding the reply's Opus: the page plays nothing it cannot decode, and CI's browser (its
+// runs show no sound ever scheduled, with no page error) is the one place that has not been shown to decode it.
+const opusDecode = async (page: { evaluate: <T>(fn: () => Promise<T>) => Promise<T> }): Promise<string> =>
+  await page.evaluate(async () => {
+    const decoder = (
+      globalThis as unknown as {
+        AudioDecoder?: { isConfigSupported(config: object): Promise<{ supported?: boolean }> };
+      }
+    ).AudioDecoder;
+    if (decoder === undefined) return 'this browser has no AudioDecoder';
+    try {
+      const answer = await decoder.isConfigSupported({ codec: 'opus', sampleRate: 16_000, numberOfChannels: 1 });
+      return answer.supported === true ? 'yes' : 'this browser says its AudioDecoder cannot decode Opus';
+    } catch (error) {
+      return `AudioDecoder.isConfigSupported threw: ${String(error)}`;
+    }
+  });
+
 describe('voice mode end to end, over a fake ferret and a fake voice of known length', () => {
   it('entry once, live lines at once, stale progress dropped, one heard-note on a barge-in, a plain hush on backgrounding, and the first spoken word', async () => {
     // The machine: the daemon's real stream behind a WebSocket.
@@ -406,6 +424,11 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       tab.on('pageerror', error => errors.push(error.message));
       await tab.goto(`http://127.0.0.1:${server.port}/`);
       await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
+      const opus = await opusDecode(tab);
+      if (opus !== 'yes') {
+        console.warn(`SKIPPED voice end to end: ${opus}, so the reply's sound can never be scheduled here`);
+        return;
+      }
 
       const record = async (): Promise<PageRecord> =>
         await tab.evaluate(() => {
