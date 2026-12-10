@@ -20,7 +20,9 @@ name: Integration (5.0-after)
 #
 # THE GUARD. A skipped push is not allowed to be silent: `guard` fails the push when the integration job was skipped and
 # the gate did not succeed, or said run=true, or cites no covering run whose integration part (the shard jobs and the
-# judge job `Integration Tests`) is green or going (scripts/ci/nightly-int-verdict.sh guard). A covered skip passes, a job that ran is judged by `verdict`.
+# judge job `Integration Tests`) ENDED green (scripts/ci/nightly-int-verdict.sh guard). A covering run still going is WAITED for
+# (at most 55 minutes, in this job's 60-minute timeout) and the push takes what it ends as: a cancelled, failed or timed-out
+# covering run leaves the push red. A job that ran is judged by `verdict`.
 #
 # A RED NIGHT IS RED. 199 pushes in a row ended "cancelled" at the old 40-minute cap and nobody saw a verdict. Now the
 # job ceiling is 60 minutes, and `verdict` (always) reads each shard's log: a timeout, a cancel, a failing file or a
@@ -200,13 +202,13 @@ jobs:
           if-no-files-found: warn
 
   # A push whose integration job was skipped for no good reason is RED here: the gate broke, said run and did not, or
-  # skipped it without a green (or going) run of the day to vouch for it. Always runs, so a gate that failed or was
+  # skipped it without a run of the day that ENDED green to vouch for it (a running one is waited for). Always runs, so a gate that failed or was
   # cancelled is judged too.
   guard:
     name: Guard
     needs: [gate, int]
     if: ${{ always() }}
-    timeout-minutes: 5
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     permissions:
       contents: read
