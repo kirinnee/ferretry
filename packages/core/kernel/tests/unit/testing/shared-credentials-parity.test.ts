@@ -7,7 +7,7 @@
  * of a folder holding it, is refused by the same rule on both.)
  */
 import { afterEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { err } from '@ferretry/std';
 import type { FencedPath, WorkFolders } from '../../../contract/bound.ts';
@@ -63,6 +63,10 @@ interface Side {
   replaceCredential(): Promise<void>;
   /** The receiver's ferret home `f1` planted as a symlink out of agent-homes. */
   plantHomeLink(): Promise<void>;
+  /** The person's own `auth.json` (the host's, in the Codex home the kernel names) made absent, a link, or a file with a second name. */
+  breakHost(shape: 'link' | 'hard'): Promise<void>;
+  /** Whether the host file was ever opened for its contents (a read through a descriptor, `readText`, `readBytes`). */
+  hostFileRead(): boolean;
 }
 
 const parents: string[] = [];
@@ -80,13 +84,45 @@ const impostorManifest = definePlugin({
   permissions: { roots: ['agent-homes'], shareCredentials: ['auth.json'] },
 });
 
-async function real(): Promise<Side> {
+async function real(options: { readonly hostless?: boolean } = {}): Promise<Side> {
   const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-cred-parity-`));
   parents.push(parent);
   const home = `${parent}/home`;
   await mkdir(`${home}/state/logins/credentials/work`, { recursive: true, mode: 0o700 });
   await writeFile(`${home}/state/logins/credentials/work/auth.json`, '{}\n', { mode: 0o600 });
-  const fs = nodeFs(() => crypto.randomUUID());
+  // The person's own Codex home: OUTSIDE the state home, as the real one is (a fixture, never the real one).
+  const hostHome = `${parent}/host/.codex`;
+  const hostFile = `${hostHome}/auth.json`;
+  await mkdir(hostHome, { recursive: true, mode: 0o700 });
+  if (options.hostless !== true) await writeFile(hostFile, '{"fake":"host"}\n', { mode: 0o600 });
+  let hostRead = false;
+  const base = nodeFs(() => crypto.randomUUID());
+  const fs: typeof base = {
+    ...base,
+    readText: async p => {
+      hostRead ||= p.startsWith(hostHome);
+      return await base.readText(p);
+    },
+    readBytes: async p => {
+      hostRead ||= p.startsWith(hostHome);
+      return await base.readBytes(p);
+    },
+    openRead: async p => {
+      const opened = await base.openRead(p);
+      if (!p.startsWith(hostHome)) return opened;
+      return {
+        ...opened,
+        read: async limit => {
+          hostRead = true;
+          return await opened.read(limit);
+        },
+        readWindow: async (offset, length) => {
+          hostRead = true;
+          return await opened.readWindow(offset, length);
+        },
+      };
+    },
+  };
   await ensureInternalRootBases(fs, { home, plugin: 'logins' }, ['credentials']);
   for (const plugin of ['codex', 'skills', 'impostor'])
     await ensureInternalRootBases(fs, { home, plugin }, ['agent-homes']);
@@ -104,6 +140,7 @@ async function real(): Promise<Side> {
           : { shareCredentials: manifest.permissions.shareCredentials }),
         stateFiles: manifest.data?.state ?? [],
         privateFiles: ['state/logins/credentials'],
+        hostCodexHome: () => hostHome,
         onStop: fn => stops.push(fn),
       },
     );
@@ -117,6 +154,12 @@ async function real(): Promise<Side> {
       await mkdir(`${parent}/outside`, { recursive: true });
       await symlink(`${parent}/outside`, `${home}/state/codex/agent-homes/f1`);
     },
+    breakHost: async shape => {
+      if (shape === 'hard') return await link(hostFile, `${hostHome}/second-name`);
+      await rename(hostFile, `${hostFile}.saved`);
+      await symlink(`${hostFile}.saved`, hostFile);
+    },
+    hostFileRead: () => hostRead,
     logins: port(loginsManifest),
     codex: port(codexManifest),
     skills: port(skillsManifest),
@@ -127,7 +170,7 @@ async function real(): Promise<Side> {
   };
 }
 
-async function testing(): Promise<Side> {
+async function testing(options: { readonly hostless?: boolean } = {}): Promise<Side> {
   const ports = new Map<string, KernelPorts['roots']>();
   const half = (manifest: Manifest) =>
     implementDaemon(manifest, {
@@ -138,8 +181,10 @@ async function testing(): Promise<Side> {
     });
   const host = await testHost({
     plugins: [half(loginsManifest), half(codexManifest), half(skillsManifest), half(impostorManifest)],
+    hostCodexHome: '/harness-home',
   });
   host.putRoot('credentials', 'work/auth.json', '{}\n');
+  if (options.hostless !== true) host.putRoot('harness-home', 'auth.json', '{"fake":"host"}\n');
   const get = (id: string): KernelPorts['roots'] => {
     const found = ports.get(id);
     if (found === undefined) throw new Error(`${id} was not built`);
@@ -155,6 +200,11 @@ async function testing(): Promise<Side> {
     plantHomeLink: async () => {
       host.putRootLink('agent-homes', 'f1');
     },
+    breakHost: async shape => {
+      if (shape === 'hard') return host.putRootHardLink('harness-home', 'auth.json', '{"fake":"host"}\n');
+      host.putRootLink('harness-home', 'auth.json');
+    },
+    hostFileRead: () => false,
     logins: get('logins'),
     codex: get('codex'),
     skills: get('skills'),
@@ -184,6 +234,9 @@ async function outcome(act: () => Promise<RootHandle | undefined>, to = 'auth.js
 
 const mint = async (side: Side, over: { folder?: string; file?: string; receiver?: string } = {}) =>
   await side.logins.shareCredential({ folder: 'work', file: 'auth.json', receiver: 'codex', ...over });
+/** The person's own sign-in (`store: host`): the kernel names the Codex home, so only the file and the receiver are given. */
+const mintHost = async (side: Side, over: { file?: string; receiver?: string } = {}) =>
+  await side.logins.shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex', ...over });
 const homeOf = (roots: KernelPorts['roots'], ferret = 'f1'): RootHandle =>
   roots.root('agent-homes', { subfolder: ferret });
 const placing =
@@ -255,6 +308,36 @@ const CASES: Readonly<Record<string, Case>> = {
     return await outcome(async () => {
       await home.linkCredential(credential, resolved(home, 'auth.json'));
       return home;
+    });
+  },
+  'host link: the receiver places the person’s own auth.json at <home>/auth.json': async side =>
+    await outcome(placing(side, () => mintHost(side))),
+  'host not permitted: a plugin other than Logins mints': async side =>
+    await outcome(
+      placing(side, () => side.impostor.shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex' })),
+    ),
+  'host not permitted: a file the manifest does not list': async side =>
+    await outcome(placing(side, () => mintHost(side, { file: 'other.json' }))),
+  'host not own: a receiver other than codex': async side =>
+    await outcome(placing(side, () => mintHost(side, { receiver: 'skills' }))),
+  'host not own: the host file is a link': async side => {
+    await side.breakHost('link');
+    return await outcome(placing(side, () => mintHost(side)));
+  },
+  'host not own: the host file has a second name': async side => {
+    await side.breakHost('hard');
+    return await outcome(placing(side, () => mintHost(side)));
+  },
+  'host not receiver: another plugin’s home': async side =>
+    await outcome(placing(side, () => mintHost(side), 'auth.json', side.skills)),
+  'host not shared: the same credential into another ferret’s home': async side => {
+    const credential = await mintHost(side);
+    const first = homeOf(side.codex, 'f1');
+    await first.linkCredential(credential, resolved(first, 'auth.json'));
+    const second = homeOf(side.codex, 'f2');
+    return await outcome(async () => {
+      await second.linkCredential(credential, resolved(second, 'auth.json'));
+      return second;
     });
   },
   'link: the receiver places the credential at <home>/auth.json': async side =>
@@ -439,8 +522,28 @@ test('the cases cover each answer (the parity is not vacuous)', async () => {
     ['outside: something already at the name', 'root:outside'],
     ['not internal: a credentials destination', 'not_internal'],
     ['revoked: the minter stopped', 'not_shared'],
+    ['host not permitted: a plugin other than Logins mints', 'not_permitted'],
+    ['host not permitted: a file the manifest does not list', 'not_permitted'],
+    ['host not own: a receiver other than codex', 'not_own'],
+    ['host not own: the host file is a link', 'not_own'],
+    ['host not own: the host file has a second name', 'not_own'],
+    ['host not receiver: another plugin’s home', 'not_receiver'],
+    ['host not shared: the same credential into another ferret’s home', 'not_shared'],
   ] as const)
     expect(await CASES[name]?.(await real())).toEqual({ refused: refusal });
+  // The person's own file is linked, never opened for its contents.
+  const linked = await real();
+  expect(
+    await CASES['host link: the receiver places the person’s own auth.json at <home>/auth.json']?.(linked),
+  ).toEqual({
+    made: 'symlink',
+  });
+  expect(linked.hostFileRead()).toBe(false);
+  // No Codex home with a sign-in in it, and no Codex home named at all: absent, on both hosts.
+  const hostless = await real({ hostless: true });
+  expect(await outcome(placing(hostless, () => mintHost(hostless)))).toEqual({ refused: 'absent' });
+  const hostlessTesting = await testing({ hostless: true });
+  expect(await outcome(placing(hostlessTesting, () => mintHost(hostlessTesting)))).toEqual({ refused: 'absent' });
 });
 
 test('moving a placed credential link is refused on the real roots and the testing host, and nothing is written', async () => {

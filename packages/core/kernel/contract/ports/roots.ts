@@ -626,11 +626,25 @@ export interface SharedCredential {
 }
 
 /** What {@link RootsPort.shareCredential} shares. */
-export type SharedCredentialSource = {
-  /** One plain segment under the `credentials` root: the login's own folder. */
-  readonly folder: string;
-  /** A basename listed in the minter's `permissions.shareCredentials`. */
-  readonly file: string;
-  /** The plugin id that alone may materialize it (`'codex'`). */
-  readonly receiver: string;
-};
+export type SharedCredentialSource =
+  | {
+      /** One plain segment under the `credentials` root: the login's own folder. */
+      readonly folder: string;
+      /** A basename listed in the minter's `permissions.shareCredentials`. */
+      readonly file: string;
+      /** The plugin id that alone may materialize it (`'codex'`). */
+      readonly receiver: string;
+    }
+  | {
+      /**
+       * The person's OWN sign-in (`store: host`): `auth.json` in their own Codex home, which the KERNEL names (`CODEX_HOME`, else
+       * `~/.codex`; never a path the caller gives). Only `auth.json`, only to the `codex` receiver, only a regular file with one
+       * name and no link on the way; it is linked, never opened for its contents, so a refresh by the ferret writes through the
+       * link into the person's own file (shared in place). The refusals are the same as for an owned one; no Codex home named is `absent`.
+       */
+      readonly host: 'codex';
+      /** `auth.json`, a basename listed in the minter's `permissions.shareCredentials`. */
+      readonly file: string;
+      /** Only `'codex'`. */
+      readonly receiver: string;
+    };
