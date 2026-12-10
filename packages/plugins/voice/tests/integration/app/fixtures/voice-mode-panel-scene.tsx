@@ -46,10 +46,26 @@ const fake = {
   /** What each hush said about where the person's ears were (`null`: nothing, a reading only replaced). */
   cuts: [] as ({ id: number; samples: number } | null)[],
   sent: [] as string[],
+  /** How many sounds the page's player has scheduled on its own audio context so far (decoding is async and can be slow on a loaded runner). */
+  sounds: 0,
+  /** The audio context's own time when last read: it stays 0 in a browser with no running audio clock (a headless one with no output). */
+  clock: 0,
   /** The asks to the machine to tell the ferret (`POST /v1/voice/entry`), kept apart from what the person said. */
   entries: [] as { ferretId: string; session: string }[],
 };
 (window as unknown as { __fake: typeof fake }).__fake = fake;
+// Watches the page's REAL audio context without changing what it does: counts each scheduled sound and keeps its clock readable.
+const createSource = AudioContext.prototype.createBufferSource;
+AudioContext.prototype.createBufferSource = function createBufferSource(this: AudioContext) {
+  const source = createSource.call(this);
+  const start = source.start.bind(source);
+  source.start = (when?: number, ...rest: [number?, number?]) => {
+    fake.sounds += 1;
+    return start(when, ...rest);
+  };
+  Object.defineProperty(fake, 'clock', { configurable: true, enumerable: true, get: () => this.currentTime });
+  return source;
+};
 const flags = window as unknown as { __loud?: boolean; __read?: () => void; __reading?: () => string };
 
 /** Whether the stream asked for the reply voice: its snapshots then say it is ready. */

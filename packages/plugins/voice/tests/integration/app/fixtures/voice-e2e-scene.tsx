@@ -105,6 +105,12 @@ const agent = {
 // ─── the audio device ───────────────────────────────────────────────────────────────────────────────────────────────
 
 const origin = performance.now();
+/**
+ * The line each sound that is still being decoded belongs to, in the order the player was asked (it decodes one packet at a
+ * time, in arrival order, and schedules exactly one sound per accepted `play`). The device reads its line from here when the
+ * sound STARTS: "the latest line played" would name a later line when decoding lags, as it does on a loaded runner.
+ */
+const pendingLines: number[] = [];
 let currentLine = -1;
 /** When the last scheduled sound ends (the page's clock): the device is idle after it, or after a stop. */
 let endsAt = 0;
@@ -124,7 +130,7 @@ const audio: PlayerContext = {
       connect: () => undefined,
       start: (when: number) => {
         const samples = (source.buffer as { length: number }).length;
-        audible.push({ id: currentLine, atMs: origin + when * 1000, samples });
+        audible.push({ id: pendingLines.shift() ?? currentLine, atMs: origin + when * 1000, samples });
         endsAt = Math.max(endsAt, origin + when * 1000 + (samples / 16_000) * 1000);
       },
       stop: () => undefined,
@@ -141,6 +147,7 @@ const makePlayer = (): ReplyPlayer => {
     play: (packets, samples, id) => {
       played.push({ id, samples, at: performance.now() });
       currentLine = id;
+      if (packets.length > 0) pendingLines.push(id);
       real.play(packets, samples, id);
     },
     position: () => {
@@ -151,6 +158,7 @@ const makePlayer = (): ReplyPlayer => {
     stop: () => {
       stops.push(performance.now());
       endsAt = 0;
+      pendingLines.length = 0;
       real.stop();
     },
     remainingMs: () => real.remainingMs(),
