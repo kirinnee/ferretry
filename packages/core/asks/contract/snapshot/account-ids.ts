@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 /**
  * The account and sign-in ids an ask may name (today's `protocol/src/lib/account-ids.ts`, the part Asks reads). The
- * sign-in approval itself is the Accounts plugin's (`ask.sources: sign-in-approval`); an ask only carries its ids.
+ * sign-in approval itself is the Accounts plugin's; an ask only carries its ids.
  */
 
 /** An account's handle: a saved login's handle, unchanged. */

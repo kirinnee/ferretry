@@ -143,9 +143,6 @@ export const InputRaiseSchema = z
   });
 export type InputRaise = z.infer<typeof InputRaiseSchema>;
 
-/** The v1 `ask.sources:input` ref (removed by A1b with the hook): which request an ask is the card of. */
-export const InputAskRefSchema = z.strictObject({ request: InputRequestIdSchema });
-
 /** One line of `state/vault/holds.jsonl`: evidence of a hold, never a value (today's quarantine events). */
 export const HoldEvidenceSchema = z.strictObject({
   format: z.literal(1),

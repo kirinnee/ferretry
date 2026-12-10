@@ -23,16 +23,7 @@ import {
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import { owner, RouteTable, testArrival } from '@ferretry/kernel/testing';
-import {
-  type AgendaLedger,
-  type AgendaLedgerRepository,
-  type AgendaMutation,
-  AgendaService,
-} from '../../../../daemon/lib/agenda/index.ts';
 import manifest from '../../../../manifest.ts';
-
-const AT = '2024-05-01T10:00:00.000Z';
-const FERRET_SESSION = 'ferret-own';
 
 /** The human's CLI: the admin token at the machine. */
 export const human: CallStanding = ownerStanding('cli');
@@ -42,31 +33,6 @@ export const agentIn = (sessionId: string): CallStanding => ferretStanding(sessi
 export const device = (id = 'phone'): CallStanding => deviceStanding(id);
 /** The warden token. */
 export const warden: CallStanding = wardenStanding('w1' as FerretId);
-
-/** A ledger under the test's control: the domain rules are real, the storage is not. */
-export class FakeLedgerRepository implements AgendaLedgerRepository {
-  constructor(private ledger: AgendaLedger | null = null) {}
-
-  async read(): Promise<AgendaLedger | null> {
-    return this.ledger;
-  }
-
-  async transact(_sessionId: string, apply: (current: AgendaLedger | null) => AgendaMutation): Promise<AgendaMutation> {
-    const mutation = apply(this.ledger);
-    if (mutation.ok) this.ledger = mutation.ledger;
-    return mutation;
-  }
-}
-
-/** An agenda service over an in-memory ledger, with a fixed instant. */
-export function agendaService(repository: AgendaLedgerRepository = new FakeLedgerRepository()): AgendaService {
-  return new AgendaService(
-    repository,
-    { now: () => AT },
-    { has: async sessionId => sessionId === 's1' || sessionId === FERRET_SESSION },
-    { raised: async () => undefined },
-  );
-}
 
 export interface RequestOverrides {
   readonly method?: string;

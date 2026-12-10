@@ -596,7 +596,6 @@ export default implementDaemon(manifest, {
         sealedDocuments: new KernelSealedDocuments(key, kernel.clock),
         secretResolver,
       },
-      hooks: { 'ask.sources:input': inputs.askSource },
       subscribers: {
         'ferrets.changed': async ({ ferret, state, gone }) => {
           if (gone === true) ferretStates.set(ferret, 'gone');

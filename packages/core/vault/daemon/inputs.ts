@@ -1,4 +1,3 @@
-import type { AskSourceSpec } from '@ferretry/core-asks/contract';
 import { type AsksApiV2, type AskSourceV2 } from '@ferretry/core-asks/contract/v2';
 import type { GateApi } from '@ferretry/core-gate/contract';
 import type { FerretId, KernelPorts } from '@ferretry/kernel/contract';
@@ -6,7 +5,6 @@ import type { HookInvoker, ToolHandler } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import {
   InputAnswersCursorFile,
-  InputAskRefSchema,
   InputPhoneApprovals,
   InputSavedLogins,
   InputSecureCopies,
@@ -109,8 +107,6 @@ export interface Inputs {
   readonly holds: BoundInputHolds;
   /** Reads the owner's dismissals of an input card, from a durable cursor: at boot and on every wake-up from Asks. Never throws. */
   readonly drainAnswers: () => Promise<void>;
-  /** The v1 source Vault still takes, refusing every answer (removed by A1b with the hook). */
-  readonly askSource: AskSourceSpec;
 }
 
 /**
@@ -123,15 +119,6 @@ const INPUT_CARD_REFUSAL =
   'An input is answered in its own form: open the input and type the value there. It is never sent as an answer.';
 const refuseAnswer = async (): Promise<{ readonly refused: string }> => ({ refused: INPUT_CARD_REFUSAL });
 const INPUT_SOURCE: AskSourceV2 = { apply: refuseAnswer };
-
-/** The v1 `ask.sources:input` source: it refuses everything too. Removed by A1b with the hook. */
-const INPUT_ASK_SOURCE_SPEC: AskSourceSpec = {
-  schema: InputAskRefSchema,
-  title: 'Input request {request}',
-  form: false,
-  // The same refusal: one function, so the v1 source can never answer what the v2 one refuses.
-  apply: refuseAnswer,
-};
 
 /** The part of `build(ctx)` the input bridge reads. */
 export interface InputsContext {
@@ -286,7 +273,6 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     phoneReach: new PhoneApprovalReach(provider, observer, phone),
     holds: new InputHoldsOverService(service, deps.quarantine, () => clock.nowMs(), acts),
     drainAnswers,
-    askSource: INPUT_ASK_SOURCE_SPEC,
   };
 }
 

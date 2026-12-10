@@ -5,7 +5,7 @@ import {
   type AgendaAsk,
   AgendaItemSchema,
   agendaAnswerProblems,
-} from '../../../../daemon/lib/protocol/agenda.ts';
+} from '../../../../contract/snapshot/agenda.ts';
 import {
   AGENDA_ANSWER_TEXT_CHARS,
   AGENDA_ANSWER_TEXT_CHARS_OF_THREE,
@@ -30,7 +30,7 @@ import {
   unswipedChoices,
   YES_NO_ORDER,
   yesNoOrder,
-} from '../../../../daemon/lib/protocol/agenda-task.ts';
+} from '../../../../contract/snapshot/agenda-task.ts';
 
 const AT = '2026-10-29T09:00:00.000Z';
 

@@ -1,6 +1,6 @@
 /**
- * `@ferretry/core-asks/contract/v2`: AsksApi v2. Sits beside v1 until A1 deletes v1 (the barrel `../index.ts` does not
- * re-export it, so nothing reads both by accident).
+ * `@ferretry/core-asks/contract/v2`: AsksApi v2, the one Asks API. The barrel `../index.ts` holds only the agenda snapshot
+ * and its helpers (until G1b), and does not re-export this.
  */
 export * from './answers.ts';
 export * from './api.ts';
@@ -21,11 +21,10 @@ export {
 } from '../snapshot/agenda.ts';
 export { parseAgendaMessage } from '../snapshot/agenda-message.ts';
 export * from './delivery.ts';
-export * from './owner-chat.ts';
 
 /**
  * Non-API symbols a consumer still reads (the reference grammar, the agenda-context hook, the list snapshot). They live in
- * files A1 keeps; re-exported here so a v2 consumer imports nothing from the v1 barrel, which goes in A1. Never copy them.
+ * files the contract keeps; re-exported here so a v2 consumer imports nothing from the barrel. Never copy them.
  */
 export {
   ASK_REFERENCE_SIGIL,
