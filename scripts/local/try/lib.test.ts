@@ -1,0 +1,726 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+  linkSync,
+  readFileSync,
+  existsSync,
+} from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { copyBuiltFile } from './safe-copy.ts';
+import { localOnlyNotice } from '../../../packages/plugins/access/cli/shell.ts';
+import {
+  FORBIDDEN_DOCKER_FLAGS,
+  FORBIDDEN_ENV_NAMES,
+  INSTANCE_ENV_NAMES,
+  accountProblem,
+  appLink,
+  builtFileProblem,
+  bunCacheVolume,
+  exposesNixVar,
+  homeProblem,
+  isBunCacheVolumeName,
+  mountSyntaxProblem,
+  pairTerminalProblem,
+  passwdHome,
+  appOrigin,
+  appRunTitle,
+  buildContainerName,
+  buildEnv,
+  buildMounts,
+  buildRunArgs,
+  chooseSlot,
+  claudeAccount,
+  codexAccount,
+  configStates,
+  containerName,
+  containerProblems,
+  envNames,
+  envProblem,
+  environNames,
+  execFyArgs,
+  findAppRun,
+  instanceEnv,
+  instanceMounts,
+  instanceRunArgs,
+  isTryContainerName,
+  loginIsPlainHost,
+  mountKey,
+  nixStoreDirs,
+  pairHeader,
+  parseAllowedAccounts,
+  parseInspect,
+  parsePr,
+  parsePull,
+  parseRuntimes,
+  parseSlotFlag,
+  parseSlots,
+  printable,
+  rebuildVerdict,
+  refusePull,
+  relayDiscovered,
+  reportedHome,
+  serializeSlots,
+  slotBinNew,
+  slotBinOld,
+  slotHome,
+  slotPort,
+  upsertSlot,
+  wasInterrupted,
+  workflowUrl,
+} from './lib.ts';
+
+const paths = { userHome: '/home/u', root: '/home/u/.fy-try', slot: 2 };
+const record = (pr: number, slot: number) => ({ pr, slot, created: '2026-12-10T00:00:00Z' });
+
+describe('slot choice', () => {
+  test('a PR with a slot keeps it, so its home and identity stay', () => {
+    expect(chooseSlot([record(5, 0), record(9, 2)], 9)).toEqual({ kind: 'reuse', slot: 2 });
+  });
+  test('a new PR takes the lowest free slot', () => {
+    expect(chooseSlot([record(5, 0), record(9, 2)], 7)).toEqual({ kind: 'new', slot: 1 });
+    expect(chooseSlot([], 7)).toEqual({ kind: 'new', slot: 0 });
+  });
+  test('a fourth PR is refused and the three are named', () => {
+    expect(chooseSlot([record(5, 2), record(6, 0), record(7, 1)], 8)).toEqual({
+      kind: 'full',
+      taken: [
+        { slot: 0, pr: 6 },
+        { slot: 1, pr: 7 },
+        { slot: 2, pr: 5 },
+      ],
+    });
+  });
+  test('the slot table survives a round trip and drops malformed rows', () => {
+    const text = serializeSlots(upsertSlot([record(5, 1)], { ...record(6, 0), sha: 'abc', appRunId: 3 }));
+    expect(parseSlots(text).map(item => item.pr)).toEqual([6, 5]);
+    expect(parseSlots('{"slots":[{"pr":"x","slot":0,"created":"t"},{"pr":1,"slot":9,"created":"t"}]}')).toEqual([]);
+    expect(parseSlots('not json')).toEqual([]);
+    expect(parseSlots(undefined)).toEqual([]);
+  });
+});
+
+describe('origin, port and names', () => {
+  test('one slot, one port, a home inside the slot folder', () => {
+    expect(slotPort(2)).toBe(7602);
+    expect(slotHome(paths.root, 2)).toBe('/home/u/.fy-try/2/home');
+  });
+  test('the bare link is the per-PR Pages alias and carries no secret', () => {
+    expect(appOrigin(3100)).toBe('https://try-pr-3100.ferretry-try.pages.dev');
+    expect(appLink(3100)).toBe('https://try-pr-3100.ferretry-try.pages.dev/');
+  });
+  test('a PR number is whole and positive', () => {
+    expect(parsePr('3100')).toBe(3100);
+    for (const bad of ['0', '-1', '1.5', '12a', '', ' 3', undefined]) expect(parsePr(bad)).toBeUndefined();
+  });
+});
+
+const profile = '/nix/store/p-profile/bin';
+const exactMounts = [
+  '/nix/store -> /nix/store ro',
+  '/home/u/.fy-try/2/bin -> /fy/bin ro',
+  '/home/u/.fy-try/2/home -> /home/u/.ferretry rw',
+  '/home/u/.claude -> /home/u/.claude rw',
+  '/home/u/.codex -> /home/u/.codex rw',
+  '/home/u/.claude.json -> /home/u/.claude.json rw',
+];
+
+describe('the instance container', () => {
+  const args = instanceRunArgs(paths, profile);
+  test('it holds exactly five environment names, none from the caller', () => {
+    const env = instanceEnv(paths, profile);
+    expect(Object.keys(env).sort()).toEqual([...INSTANCE_ENV_NAMES].sort());
+    expect(env.PATH).toBe('/fy/bin:/nix/store/p-profile/bin:/usr/bin:/bin');
+    expect(env.HOME).toBe('/home/u');
+    expect(env.FY_HOME).toBe('/home/u/.ferretry');
+    expect(env.FY_PORT).toBe('7602');
+    const passed = args.filter(arg => arg.startsWith('--env=')).map(arg => arg.slice(6).split('=')[0]);
+    expect(passed.sort()).toEqual([...INSTANCE_ENV_NAMES].sort());
+  });
+  test('the mount list is exactly the allowed set and nothing else of the home', () => {
+    expect(instanceMounts(paths).map(mountKey).sort()).toEqual([...exactMounts].sort());
+    const mounted = args.filter(arg => arg.startsWith('--mount=')).length;
+    expect(mounted).toBe(exactMounts.length);
+    // the user's home itself, ssh, the allowlist and the other slots are never a source
+    for (const mount of instanceMounts(paths)) {
+      expect(mount.src).not.toBe('/home/u');
+      expect(mount.src).not.toContain('.ssh');
+      expect(mount.src).not.toBe('/home/u/.fy-try');
+      expect(mount.src).not.toContain('docker.sock');
+    }
+    // only the tools, and the slot's binaries, are read-only; the three logins and the home are not
+    expect(
+      instanceMounts(paths)
+        .filter(mount => mount.readOnly)
+        .map(mount => mount.dst),
+    ).toEqual(['/nix/store', '/fy/bin']);
+  });
+  test('the forbidden flags never appear in any argv', () => {
+    const everything = [
+      ...args,
+      ...buildRunArgs(2, 3100, '/t', ['/nix/store/x/bin'], '1765000000'),
+      ...execFyArgs(2, ['pair'], { stdin: true, tty: true }),
+    ];
+    for (const flag of FORBIDDEN_DOCKER_FLAGS) {
+      expect(everything.some(arg => arg === flag || arg.startsWith(`${flag}=`))).toBe(false);
+    }
+    expect(everything.some(arg => arg.includes('docker.sock'))).toBe(false);
+    expect(everything.some(arg => arg.startsWith('--publish') || arg.startsWith('--privileged'))).toBe(false);
+  });
+  test('it carries the limits, the user, the init and the bridge network', () => {
+    for (const wanted of [
+      '--init',
+      '--user=1000:1000',
+      '--restart=no',
+      '--network=bridge',
+      '--memory=8g',
+      '--memory-swap=8g',
+      '--pids-limit=4096',
+      '--cpu-shares=256',
+      '--name=fy-try-2',
+      '--detach',
+    ]) {
+      expect(args).toContain(wanted);
+    }
+    expect(args.slice(-2)).toEqual(['fy-try-base', '/fy/bin/fyd']);
+  });
+  test('an fy call is a docker exec by exact name with only FY_URL added', () => {
+    const exec = execFyArgs(2, ['config', 'status', '--json'], { stdin: false, tty: false });
+    expect(exec).toEqual([
+      'exec',
+      '--env=FY_URL=http://127.0.0.1:7602',
+      'fy-try-2',
+      '/fy/bin/fy',
+      'config',
+      'status',
+      '--json',
+    ]);
+    expect(execFyArgs(2, ['pair'], { stdin: true, tty: true }).slice(0, 3)).toEqual(['exec', '--interactive', '--tty']);
+  });
+  test('only our two container names may be acted on', () => {
+    for (const ok of ['fy-try-0', 'fy-try-2', 'fy-try-build-1']) expect(isTryContainerName(ok)).toBe(true);
+    for (const bad of [
+      'fy-try-3',
+      'fy-try-',
+      'fy-try-*',
+      'fy-try-10',
+      'xfy-try-1',
+      'fy-try-1 ',
+      'fy-try-build-',
+      'other',
+      '',
+    ])
+      expect(isTryContainerName(bad)).toBe(false);
+    expect(isTryContainerName(containerName(1))).toBe(true);
+    expect(isTryContainerName(buildContainerName(1))).toBe(true);
+  });
+});
+
+describe('the build container', () => {
+  const tools = ['/nix/store/a-bun/bin', '/nix/store/b-jq/bin'];
+  const args = buildRunArgs(2, 3100, '/home/u/.fy-try/build/pr-3100', tools, '1765000000');
+  test('the compile gets the origin, one target and the toolchain, with nothing of the caller', () => {
+    expect(buildEnv(3100, tools, '1765000000')).toEqual({
+      HOME: '/tmp/home',
+      LANG: 'C.UTF-8',
+      PATH: '/nix/store/a-bun/bin:/nix/store/b-jq/bin:/usr/bin:/bin',
+      FY_HOSTED_APP_ORIGIN: 'https://try-pr-3100.ferretry-try.pages.dev',
+      COMPILE_TARGETS: 'linux-x64-baseline',
+      FY_CI_SETUP_DONE: '1',
+      FY_BUILD_TIME: '1765000000',
+      BUN_INSTALL_CACHE_DIR: '/cache',
+    });
+  });
+  test('it sees the toolchain read-only, the one tree and the cache volume, and nothing of the home', () => {
+    expect(buildMounts('/t').map(mountKey)).toEqual(['/nix/store -> /nix/store ro', '/t -> /src rw']);
+    expect(args).toContain('--mount=type=volume,src=fy-try-bun-cache-3100,dst=/cache');
+    expect(args.filter(arg => arg.startsWith('--mount=')).length).toBe(3);
+    expect(args.join(' ')).not.toContain('.claude');
+    expect(args.join(' ')).not.toContain('.fy-try/allowed');
+  });
+  test('it is throwaway, capped and on the bridge network, named by its exact name', () => {
+    for (const wanted of [
+      '--rm',
+      '--init',
+      '--user=1000:1000',
+      '--network=bridge',
+      '--memory=8g',
+      '--memory-swap=8g',
+      '--pids-limit=4096',
+      '--name=fy-try-build-2',
+      '--workdir=/src',
+    ]) {
+      expect(args).toContain(wanted);
+    }
+    expect(args).not.toContain('--detach');
+    expect(args.slice(-4)).toEqual([
+      'fy-try-base',
+      'bash',
+      '-c',
+      'mkdir -p "$HOME" && exec bash scripts/release/compile.sh',
+    ]);
+  });
+  test('the toolchain is the /nix/store entries of the trusted shell PATH, once each', () => {
+    expect(
+      nixStoreDirs('/nix/store/a/bin:/usr/bin:/nix/store/b/bin:/nix/store/a/bin:/home/u/bin:/nix/storeX/bin\n'),
+    ).toEqual(['/nix/store/a/bin', '/nix/store/b/bin']);
+    expect(nixStoreDirs('')).toEqual([]);
+  });
+});
+
+describe('what docker says about a container', () => {
+  const inspect = (patch: Record<string, unknown> = {}, host: Record<string, unknown> = {}, mounts?: unknown[]) => [
+    {
+      State: { Running: true },
+      Config: {
+        User: '1000:1000',
+        Env: Object.entries(instanceEnv(paths, profile)).map(([name, value]) => `${name}=${value}`),
+      },
+      HostConfig: {
+        Privileged: false,
+        NetworkMode: 'bridge',
+        PortBindings: {},
+        PublishAllPorts: false,
+        CapAdd: null,
+        SecurityOpt: null,
+        Devices: [],
+        Init: true,
+        RestartPolicy: { Name: 'no' },
+        Memory: 8 * 1024 ** 3,
+        MemorySwap: 8 * 1024 ** 3,
+        PidsLimit: 4096,
+        CpuShares: 256,
+        ...host,
+      },
+      Mounts:
+        mounts ??
+        instanceMounts(paths).map(mount => ({
+          Type: 'bind',
+          Source: mount.src,
+          Destination: mount.dst,
+          RW: !mount.readOnly,
+        })),
+      ...patch,
+    },
+  ];
+  const problems = (value: unknown) => {
+    const facts = parseInspect(value);
+    return facts === undefined ? ['unparsed'] : containerProblems(facts, paths, profile);
+  };
+  test('the container we start passes', () => {
+    expect(problems(inspect())).toEqual([]);
+  });
+  test('each way it could be wider is named', () => {
+    expect(problems(inspect({}, { Privileged: true }))[0]).toContain('privileged');
+    expect(problems(inspect({}, { NetworkMode: 'host' }))[0]).toContain('host');
+    expect(problems(inspect({}, { PortBindings: { '80/tcp': [{ HostPort: '80' }] } }))[0]).toContain('publishes');
+    expect(problems(inspect({}, { CapAdd: ['SYS_ADMIN'] }))[0]).toContain('capabilities');
+    expect(problems(inspect({ Config: { User: 'root', Env: [] } })).some(text => text.includes('root'))).toBe(true);
+    expect(problems(inspect({}, { Memory: 0 })).some(text => text.includes('memory'))).toBe(true);
+    expect(problems(inspect({ State: { Running: false } }))[0]).toContain('not running');
+  });
+  test('a docker socket or any extra mount is refused', () => {
+    const extra = [
+      ...instanceMounts(paths).map(mount => ({ Source: mount.src, Destination: mount.dst, RW: !mount.readOnly })),
+      { Source: '/var/run/docker.sock', Destination: '/var/run/docker.sock', RW: true },
+    ];
+    const found = problems(inspect({}, {}, extra));
+    expect(found.some(text => text.includes('docker socket'))).toBe(true);
+    expect(found.some(text => text.includes('exactly the allowed set'))).toBe(true);
+    const home = instanceMounts(paths).map(mount => ({
+      Source: mount.src,
+      Destination: mount.dst,
+      RW: !mount.readOnly,
+    }));
+    home.push({ Source: '/home/u', Destination: '/home/u', RW: true });
+    expect(problems(inspect({}, {}, home)).some(text => text.includes('exactly the allowed set'))).toBe(true);
+    // a mount that is rw where it must be ro is not the allowed set either
+    const rw = instanceMounts(paths).map(mount => ({ Source: mount.src, Destination: mount.dst, RW: true }));
+    expect(problems(inspect({}, {}, rw)).some(text => text.includes('exactly the allowed set'))).toBe(true);
+  });
+  test('a login variable in the environment is a problem, and so is a missing name', () => {
+    const names = ['HOME', 'LANG', 'PATH', 'FY_HOME', 'FY_PORT'];
+    expect(envProblem(names)).toBeUndefined();
+    expect(envProblem([...names, 'CLAUDE_CONFIG_DIR'])).toContain('CLAUDE_CONFIG_DIR');
+    expect(envProblem([...names, 'FY_SESSION_TOKEN'])).toContain('FY_SESSION_TOKEN');
+    expect(envProblem(['HOME'])).toContain('not');
+    expect(envNames(['A=1', 'B=x=y', ''])).toEqual(['A', 'B']);
+    expect(environNames('HOME=/h\0PATH=/p\0')).toEqual(['HOME', 'PATH']);
+    for (const name of FORBIDDEN_ENV_NAMES) expect(names).not.toContain(name);
+  });
+  test('an answer that is not one container parses to nothing', () => {
+    expect(parseInspect([])).toBeUndefined();
+    expect(parseInspect({})).toBeUndefined();
+    expect(parseInspect(undefined)).toBeUndefined();
+  });
+});
+
+describe('the pull request', () => {
+  const open = {
+    state: 'open',
+    title: 't',
+    base: { ref: 'rebuild/5.0-after' },
+    head: { sha: 'h1', repo: { full_name: 'kirinnee/ferretry' } },
+    merge_commit_sha: 'm1',
+    mergeable: true,
+  };
+  test('an open PR into the base with a merge commit builds', () => {
+    const pull = parsePull(open);
+    expect(pull && refusePull(7, pull)).toBeUndefined();
+  });
+  test('each way it cannot build says why', () => {
+    const say = (patch: object) => {
+      const pull = parsePull({ ...open, ...patch });
+      return pull === undefined ? 'unparsed' : refusePull(7, pull);
+    };
+    expect(say({ state: 'closed' })).toContain('closed');
+    expect(say({ base: { ref: 'main' } })).toContain('main');
+    expect(say({ merge_commit_sha: null, mergeable: false })).toContain('conflicts');
+    expect(say({ merge_commit_sha: null, mergeable: null })).toContain('computing');
+    expect(parsePull({ nothing: true })).toBeUndefined();
+  });
+  test('a fork PR is never built, and the sentence says why', () => {
+    const say = (head: unknown) => {
+      const pull = parsePull({ ...open, head });
+      return pull === undefined ? 'unparsed' : refusePull(7, pull);
+    };
+    expect(say({ sha: 'h1', repo: { full_name: 'stranger/ferretry' } })).toContain(
+      'a fork PR is never built on this box',
+    );
+    // a lookalike name is another repository
+    expect(say({ sha: 'h1', repo: { full_name: 'kirinnee/ferretry-evil' } })).toContain('never built');
+    expect(say({ sha: 'h1', repo: { full_name: 'Kirinnee/Ferretry' } })).toContain('never built');
+    // a deleted fork has no head repository: refused, not waved through
+    expect(say({ sha: 'h1', repo: null })).toContain('never built');
+    expect(say({ sha: 'h1' })).toContain('never built');
+    expect(say({ sha: 'h1', repo: { full_name: 'kirinnee/ferretry' } })).toBeUndefined();
+  });
+  test('the fork check comes before every other sentence', () => {
+    const pull = parsePull({ ...open, state: 'closed', head: { sha: 'h1', repo: { full_name: 'x/y' } } });
+    expect(pull && refusePull(7, pull)).toContain('never built');
+  });
+});
+
+describe('the personal-login proof', () => {
+  const allowed = parseAllowedAccounts('Me@Example.com\n# note\n\nother@example.com\n');
+  test('the allowlist is compared without case and without comments', () => {
+    expect(allowed.has('me@example.com')).toBe(true);
+    expect(allowed.has('# note')).toBe(false);
+  });
+  test('an allowed personal account passes', () => {
+    expect(accountProblem({ email: 'ME@example.com', organization: "Me's Org" }, allowed)).toBeUndefined();
+  });
+  test('each refusal has its own code, and none carries the address', () => {
+    expect(accountProblem({ email: undefined }, allowed)).toBe('unreadable');
+    expect(accountProblem({ email: 'stranger@example.com' }, allowed)).toBe('not-allowed');
+    expect(accountProblem({ email: 'x@liftoff.ai' }, new Set(['x@liftoff.ai']))).toBe('liftoff-address');
+    expect(accountProblem({ email: 'me@example.com', organization: 'LiftOff Inc' }, allowed)).toBe(
+      'liftoff-organization',
+    );
+  });
+  test('claude reads oauthAccount; codex reads only the id_token email claim', () => {
+    expect(claudeAccount({ oauthAccount: { emailAddress: 'a@b.c', organizationName: 'o' } })).toEqual({
+      email: 'a@b.c',
+      organization: 'o',
+    });
+    expect(claudeAccount({})).toEqual({ email: undefined, organization: undefined });
+    const payload = Buffer.from(JSON.stringify({ email: 'c@d.e', other: 1 })).toString('base64url');
+    expect(codexAccount({ tokens: { id_token: `h.${payload}.s` } })).toEqual({ email: 'c@d.e' });
+    expect(codexAccount({ tokens: { id_token: 'garbage' } })).toEqual({ email: undefined });
+    expect(codexAccount({})).toEqual({ email: undefined });
+  });
+  test('a login is plain host only when it says nothing but the harness and store: host', () => {
+    expect(loginIsPlainHost('# yaml-language-server: $schema=x\n\nharness: codex\nstore: host\n')).toBe(true);
+    expect(loginIsPlainHost('harness: codex\nstore: host\nhome: /elsewhere\n')).toBe(false);
+    expect(loginIsPlainHost('harness: codex\nstore: ferretry\n')).toBe(false);
+    expect(loginIsPlainHost('harness: codex\nstore: host\nenv:\n  CODEX_HOME: /x\n')).toBe(false);
+  });
+  test('runtimes are read down to the login they use', () => {
+    const list = parseRuntimes({
+      runtimes: [
+        {
+          name: 'claude-default',
+          harness: 'claude-code',
+          credential: { id: 'claude-you', store: 'host' },
+          launch: { available: true },
+        },
+      ],
+    });
+    expect(list).toEqual([
+      { name: 'claude-default', harness: 'claude-code', loginId: 'claude-you', store: 'host', launchable: true },
+    ]);
+    expect(parseRuntimes({})).toEqual([]);
+  });
+});
+
+describe('what the daemon says', () => {
+  test("the home is the config folder's parent", () => {
+    expect(reportedHome({ directory: '/h/home/config' })).toBe('/h/home');
+    expect(reportedHome({ directory: '/h/home' })).toBeUndefined();
+  });
+  test('config states are keyed by file', () => {
+    expect(
+      configStates({
+        files: [
+          { path: 'gate.yaml', state: 'ok' },
+          { path: 'limits.yaml', state: 'held' },
+        ],
+      }),
+    ).toEqual({
+      'gate.yaml': 'ok',
+      'limits.yaml': 'held',
+    });
+  });
+  test('a pairing screen names the rendezvous only when the relay was discovered', () => {
+    expect(
+      relayDiscovered('it can redeem this link through the rendezvous at https://r.example.dev, which observes'),
+    ).toBe(true);
+    expect(relayDiscovered('this link works on this machine only')).toBe(false);
+  });
+});
+
+describe('the relay gate is pinned to the real pairing screen', () => {
+  const RELAY = 'https://relay.example.dev';
+  test('the access CLI names the rendezvous only when it discovered one', () => {
+    expect(relayDiscovered(localOnlyNotice('http://127.0.0.1:7601', RELAY).audience)).toBe(true);
+    expect(relayDiscovered(localOnlyNotice('http://127.0.0.1:7601').audience)).toBe(false);
+    expect(relayDiscovered(localOnlyNotice('http://127.0.0.1:7601').remedy)).toBe(false);
+  });
+});
+
+describe('the app run', () => {
+  const run = (id: number, title: string, at: string) => ({
+    databaseId: id,
+    displayTitle: title,
+    createdAt: at,
+    url: `https://github.com/x/actions/runs/${id}`,
+  });
+  const started = Date.parse('2026-12-10T10:00:00Z');
+  test('only a run titled exactly "try PR <n>" is taken', () => {
+    const listed = [
+      run(1, 'try PR 12', '2026-12-10T10:00:05Z'),
+      run(2, 'try PR 120', '2026-12-10T10:00:06Z'),
+      run(3, 'pwa-pages-try', '2026-12-10T10:00:07Z'),
+    ];
+    expect(findAppRun(listed, 12, started)?.databaseId).toBe(1);
+    expect(findAppRun(listed, 1, started)).toBeUndefined();
+    expect(appRunTitle(12)).toBe('try PR 12');
+  });
+  test("another PR's fresh run, or an older run of this PR, is never adopted", () => {
+    expect(findAppRun([run(5, 'try PR 99', '2026-12-10T10:00:05Z')], 12, started)).toBeUndefined();
+    expect(findAppRun([run(6, 'try PR 12', '2026-12-10T09:00:00Z')], 12, started)).toBeUndefined();
+    expect(findAppRun([], 12, started)).toBeUndefined();
+  });
+  test('the newest matching run wins', () => {
+    const listed = [run(7, 'try PR 12', '2026-12-10T10:00:05Z'), run(8, 'try PR 12', '2026-12-10T10:00:30Z')];
+    expect(findAppRun(listed, 12, started)?.databaseId).toBe(8);
+  });
+  test('the failure sentence points at the workflow', () => {
+    expect(workflowUrl()).toBe('https://github.com/kirinnee/ferretry/actions/workflows/pwa-pages-try.yaml');
+  });
+});
+
+describe('command-line and terminal hygiene', () => {
+  test('--slot takes 0 to 2 only', () => {
+    expect(['--slot=0', '--slot=1', '--slot=2'].map(parseSlotFlag)).toEqual([0, 1, 2]);
+    expect(['--slot=3', '--slot=9', '--slot=', '--slot=10', '--slot=-1', '--slot=a'].map(parseSlotFlag)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+  test('a title loses C0 and C1 control characters, escape sequences included', () => {
+    expect(printable('fix \u001b[2J\u001b[3Jthe \u0007bell\u0085 \u009b31m \u007fok\r\n')).toBe(
+      'fix [2J[3Jthe bell 31m ok',
+    );
+    expect(printable('plain title ünïcode')).toBe('plain title ünïcode');
+  });
+  test('the pairing header prints a title without controls', () => {
+    const header = pairHeader(7, 'evil \u001b]0;x\u0007 title', 'a'.repeat(40));
+    expect(header).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/u);
+    expect(header).toContain('PR 7 · evil ]0;x title');
+  });
+  test('a rebuild is made beside the live bin, never over it', () => {
+    expect(slotBinNew('/r', 1)).toBe('/r/1/bin.new');
+    expect(slotBinOld('/r', 1)).toBe('/r/1/bin.old');
+  });
+});
+
+describe('status', () => {
+  test('a rebuild is needed exactly when the commits differ', () => {
+    expect(rebuildVerdict('aaaaaaaa1', 'aaaaaaaa1')).toBe('built aaaaaaa (current)');
+    expect(rebuildVerdict('aaaaaaaa1', 'bbbbbbbb2')).toContain('rebuild needed');
+    expect(rebuildVerdict(undefined, 'b')).toBe('not built yet');
+  });
+  test('a pairing screen ended by Ctrl-C is told from a refusal', () => {
+    expect(wasInterrupted(130, undefined)).toBe(true);
+    expect(wasInterrupted(143, undefined)).toBe(true);
+    expect(wasInterrupted(1, 'SIGINT')).toBe(true);
+    expect(wasInterrupted(1, undefined)).toBe(false);
+    expect(wasInterrupted(0, undefined)).toBe(false);
+  });
+});
+
+describe('r2: the nix-daemon socket, steered paths, links in the build tree, the pairing terminal', () => {
+  test('no container mounts /nix itself: only /nix/store, so /nix/var (the daemon socket) is not there', () => {
+    for (const mount of [...instanceMounts(paths), ...buildMounts('/t')]) {
+      expect(exposesNixVar(mount)).toBe(false);
+      expect(mount.src === '/nix' || mount.dst === '/nix').toBe(false);
+    }
+    expect(instanceMounts(paths)[0]).toEqual({ src: '/nix/store', dst: '/nix/store', readOnly: true });
+    expect(buildMounts('/t')[0]).toEqual({ src: '/nix/store', dst: '/nix/store', readOnly: true });
+  });
+  test('a mount that exposes /nix/var, /nix or / is a problem of the container', () => {
+    for (const src of ['/nix', '/nix/', '/nix/var', '/nix/var/nix/daemon-socket', '/']) {
+      expect(exposesNixVar({ src, dst: '/x', readOnly: true })).toBe(true);
+      expect(exposesNixVar({ src: '/x', dst: src, readOnly: true })).toBe(true);
+    }
+    expect(exposesNixVar({ src: '/nix/store', dst: '/nix/store', readOnly: true })).toBe(false);
+    const wide = [...instanceMounts(paths).slice(1), { src: '/nix', dst: '/nix', readOnly: true }].map(mount => ({
+      Source: mount.src,
+      Destination: mount.dst,
+      RW: !mount.readOnly,
+    }));
+    const facts = parseInspect([
+      {
+        State: { Running: true },
+        Config: { User: '1000:1000', Env: [] },
+        HostConfig: { Init: true, NetworkMode: 'bridge', RestartPolicy: { Name: 'no' } },
+        Mounts: wide,
+      },
+    ]);
+    expect(facts).toBeDefined();
+    expect(containerProblems(facts!, paths, profile).some(text => text.includes('/nix/var'))).toBe(true);
+  });
+  test('the bun cache volume is one per PR, and only that shape may be removed', () => {
+    expect(bunCacheVolume(3109)).toBe('fy-try-bun-cache-3109');
+    expect(bunCacheVolume(1)).not.toBe(bunCacheVolume(2));
+    expect(isBunCacheVolumeName('fy-try-bun-cache-3109')).toBe(true);
+    for (const bad of [
+      'fy-try-bun-cache',
+      'fy-try-bun-cache-',
+      'fy-try-bun-cache-0',
+      'fy-try-bun-cache-1 2',
+      'other',
+      'fy-try-bun-cache-*',
+    ])
+      expect(isBunCacheVolumeName(bad)).toBe(false);
+  });
+  test('a path with a comma or an equals sign cannot become a mount key', () => {
+    const bad = { src: '/home/u,x/.claude', dst: '/home/u/.claude', readOnly: false };
+    expect(mountSyntaxProblem(bad)).toContain('comma');
+    expect(mountSyntaxProblem({ src: '/a=b', dst: '/c', readOnly: false })).toBeDefined();
+    expect(mountSyntaxProblem({ src: '/a', dst: '/c,readonly=false', readOnly: false })).toBeDefined();
+    expect(mountSyntaxProblem({ src: '/a/b', dst: '/c', readOnly: false })).toBeUndefined();
+    expect(() => instanceRunArgs({ ...paths, userHome: '/home/u,x' }, profile)).toThrow('comma');
+    expect(() => buildRunArgs(2, 3100, '/t,u', ['/nix/store/x/bin'], '1')).toThrow('comma');
+  });
+  test('the home must be uid 1000 passwd home', () => {
+    const passwd = 'root:x:0:0::/root:/bin/sh\nkirin:x:1000:1000::/home/kirin:/usr/bin/zsh\n';
+    expect(passwdHome(passwd, 1000)).toBe('/home/kirin');
+    expect(passwdHome(passwd, 5)).toBeUndefined();
+    expect(homeProblem('/home/kirin', passwd)).toBeUndefined();
+    expect(homeProblem('/tmp/evil', passwd)).toContain('HOME');
+    expect(homeProblem('/home/kirin', 'root:x:0:0::/root:/bin/sh\n')).toContain('no line');
+  });
+  test('only a plain file with one name may be copied', () => {
+    expect(builtFileProblem({ regular: true, symlink: false, nlink: 1 }, 'f')).toBeUndefined();
+    expect(builtFileProblem({ regular: false, symlink: true, nlink: 1 }, 'f')).toContain('symbolic link');
+    expect(builtFileProblem({ regular: false, symlink: false, nlink: 1 }, 'f')).toContain('regular file');
+    expect(builtFileProblem({ regular: true, symlink: false, nlink: 2 }, 'f')).toContain('hard links');
+  });
+  test('pair needs a terminal on both ends', () => {
+    expect(pairTerminalProblem(true, true)).toBeUndefined();
+    expect(pairTerminalProblem(true, false)).toContain("owner's terminal");
+    expect(pairTerminalProblem(false, true)).toContain("owner's terminal");
+    expect(pairTerminalProblem(false, false)).toBeDefined();
+  });
+});
+
+describe('r2: copying what the PR build wrote', () => {
+  const made = (): { tree: string; bin: string; out: string; clean: () => void } => {
+    const tree = mkdtempSync(join(tmpdir(), 'fy-try-copy-'));
+    const bin = join(tree, 'dist', 'bin');
+    mkdirSync(bin, { recursive: true });
+    const out = mkdtempSync(join(tmpdir(), 'fy-try-out-'));
+    return {
+      tree,
+      bin,
+      out,
+      clean: () => {
+        rmSync(tree, { recursive: true, force: true });
+        rmSync(out, { recursive: true, force: true });
+      },
+    };
+  };
+  test('a regular file is copied, executable', () => {
+    const t = made();
+    try {
+      writeFileSync(join(t.bin, 'fy-linux-x64-baseline'), 'BYTES');
+      expect(copyBuiltFile(t.tree, join(t.bin, 'fy-linux-x64-baseline'), join(t.out, 'fy'))).toBeUndefined();
+      expect(readFileSync(join(t.out, 'fy'), 'utf8')).toBe('BYTES');
+    } finally {
+      t.clean();
+    }
+  });
+  test('a symlinked output is refused and its target never copied', () => {
+    const t = made();
+    try {
+      const secret = join(t.out, 'secret');
+      writeFileSync(secret, 'SECRET');
+      symlinkSync(secret, join(t.bin, 'fy-linux-x64-baseline'));
+      const refused = copyBuiltFile(t.tree, join(t.bin, 'fy-linux-x64-baseline'), join(t.out, 'fy'));
+      expect(refused).toContain('symbolic link');
+      expect(existsSync(join(t.out, 'fy'))).toBe(false);
+    } finally {
+      t.clean();
+    }
+  });
+  test('a FIFO output is refused without hanging', () => {
+    const t = made();
+    try {
+      const fifo = join(t.bin, 'fy-linux-x64-baseline');
+      expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+      const refused = copyBuiltFile(t.tree, fifo, join(t.out, 'fy'));
+      expect(refused).toContain('regular file');
+      expect(existsSync(join(t.out, 'fy'))).toBe(false);
+    } finally {
+      t.clean();
+    }
+  });
+  test('a hard link to a file outside the build is refused', () => {
+    const t = made();
+    try {
+      const other = join(t.out, 'theirs');
+      writeFileSync(other, 'THEIRS');
+      linkSync(other, join(t.bin, 'fy-linux-x64-baseline'));
+      const refused = copyBuiltFile(t.tree, join(t.bin, 'fy-linux-x64-baseline'), join(t.out, 'fy'));
+      expect(refused).toContain('hard links');
+      expect(existsSync(join(t.out, 'fy'))).toBe(false);
+    } finally {
+      t.clean();
+    }
+  });
+  test('a dist folder that is a link out of the tree is refused, and a missing file is said', () => {
+    const t = made();
+    try {
+      rmSync(join(t.tree, 'dist'), { recursive: true, force: true });
+      mkdirSync(join(t.out, 'elsewhere', 'bin'), { recursive: true });
+      writeFileSync(join(t.out, 'elsewhere', 'bin', 'fy-linux-x64-baseline'), 'X');
+      symlinkSync(join(t.out, 'elsewhere'), join(t.tree, 'dist'));
+      const refused = copyBuiltFile(t.tree, join(t.tree, 'dist', 'bin', 'fy-linux-x64-baseline'), join(t.out, 'fy'));
+      expect(refused).toContain('dist/bin');
+      expect(copyBuiltFile(t.tree, join(t.tree, 'nope'), join(t.out, 'fy'))).toContain('did not produce');
+    } finally {
+      t.clean();
+    }
+  });
+});

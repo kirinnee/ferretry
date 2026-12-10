@@ -140,6 +140,10 @@ export const JOB_STOP_GRACE_SECONDS = 5;
  * - a watcher in the wrapper turns the daemon's `<dir>/stop` file into SIGTERM on the wrapper itself (within a second). A stop is
  *   a FILE, never a signal typed into the pane: a tty interrupt reaches the job directly as SIGINT and races the wrapper, and
  *   the file works however early or late it is written;
+ * - ends the helpers it forked itself (that watcher, the grace timer) with SIGKILL, never SIGTERM: the wrapper traps TERM, and
+ *   dash runs a TERM that lands before a new subshell has reset that inherited trap through it after clearing it, so the
+ *   signal is lost and the watcher polls for a stop file nobody will write, for ever. A job that ends at once hits that
+ *   window. A pane's hangup would still kill it under tmux; a wrapper run without a terminal has nothing else;
  * - writes `<dir>/exit.json` ATOMICALLY (a temp file, then `mv`) when the job ends — the wrapper does this, not the daemon,
  *   so an exit is recorded even while the daemon is down. A code of 129–192 is also named as a signal (`TERM`).
  *
@@ -284,7 +288,7 @@ while kill -0 "$pid" 2>/dev/null; do
   wait "$pid"
   code=$?
 done
-kill "$watcher" 2>/dev/null
+kill -s KILL "$watcher" 2>/dev/null
 if [ -n "$gpid" ]; then
   warned=
   waited=0
@@ -298,7 +302,7 @@ if [ -n "$gpid" ]; then
       printf '[fy: a process of this job is still running after SIGKILL; the job is not recorded as ended until it is gone]\\n' >>"$log"
     fi
   done
-  kill "$gpid" 2>/dev/null
+  kill -s KILL "$gpid" 2>/dev/null
 fi
 tries=0
 while kill -0 "$writer" 2>/dev/null && [ "$tries" -lt 20 ]; do
@@ -306,7 +310,7 @@ while kill -0 "$writer" 2>/dev/null && [ "$tries" -lt 20 ]; do
   tries=$((tries + 1))
 done
 rm -f "$fifo"
-[ -z "$gpid" ] || kill "$gpid" 2>/dev/null
+[ -z "$gpid" ] || kill -s KILL "$gpid" 2>/dev/null
 signal=
 if [ "$code" -gt 128 ] && [ "$code" -le 192 ]; then
   name=$(kill -l $((code - 128)) 2>/dev/null)

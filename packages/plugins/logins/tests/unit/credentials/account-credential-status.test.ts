@@ -398,16 +398,21 @@ describe('decideStorelessStatus', () => {
     should(decideStorelessStatus({ harness: 'claude', store: 'environment', env: {} }).reason).equal(
       'from_environment',
     );
-    should(decideStorelessStatus({ harness: 'codex', store: 'host', unavailable: 'relative CODEX_HOME' }).reason).equal(
-      'store_unreachable',
-    );
+    should(
+      decideStorelessStatus({
+        harness: 'codex',
+        store: 'ferretry',
+        unavailable: 'the login id is not a directory name',
+      }).reason,
+    ).equal('store_unreachable');
   });
 
-  it('should treat a Claude login kept in the terminal as Ready, since a ferret starts with it unread', () => {
-    should(decideStorelessStatus({ harness: 'claude', store: 'host', unavailable: 'x' })).match({
-      word: 'ready',
-      reason: 'host_terminal',
-    });
+  it('should treat a Claude or Codex login kept in the terminal as Ready, since a ferret starts with it unread', () => {
+    for (const harness of ['claude', 'codex'] as const)
+      should(decideStorelessStatus({ harness, store: 'host', unavailable: 'x' })).match({
+        word: 'ready',
+        reason: 'host_terminal',
+      });
   });
 });
 
@@ -855,7 +860,7 @@ describe('CredentialStatusService', () => {
     const env = await service.observe({ id: 'env', resolution: { harness: 'claude', store: 'environment', env: {} } });
     const lost = await service.checkNow({
       id: 'lost',
-      resolution: { harness: 'codex', store: 'host', unavailable: 'relative CODEX_HOME' },
+      resolution: { harness: 'codex', store: 'ferretry', unavailable: 'the login id is not a directory name' },
     });
 
     // Assert

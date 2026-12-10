@@ -1,0 +1,973 @@
+#!/usr/bin/env bun
+/**
+ * `fy-try`: one real Ferretry 5.0 test instance per pull request, on this box, each inside a Docker container
+ * (design: the try-links DESIGN.md §3–§7; the container model replaces the systemd units).
+ *
+ *   fy-try up <pr> [--no-app]   build the PR's merge commit, start its container, seed it, prove the logins are personal
+ *   fy-try pair <pr>            the loop the owner meets in a terminal: a fresh pairing link until one is redeemed
+ *   fy-try status               one line per slot
+ *   fy-try down <pr>            remove the container and everything of the instance
+ *
+ * THE RULES THIS FILE KEEPS (each one is a measured failure of something simpler):
+ *   - A test instance can touch only what is mounted into its container: `/nix/store` read-only (never `/nix`: its `var/`
+ *     holds the nix-daemon socket), its own binaries read-only, its
+ *     own home, and the two personal logins (`~/.claude`, `~/.claude.json`, `~/.codex`). No docker socket, not privileged,
+ *     bridge network, no published port, no added capability, uid 1000. The tool reads that back from `docker inspect`
+ *     after every start and refuses an instance that differs.
+ *   - Every `fy` call at an instance is a `docker exec` into its container: the container's environment is the only one the
+ *     call has (nothing of the caller's), and nothing can start a stray daemon on the host.
+ *   - PR code never runs on the host: the compile is a throwaway container (`fy-try-build-<slot>`) over an exported copy
+ *     of the merge commit. The toolchain it uses comes from a TRUSTED checkout of the base branch, never from the PR.
+ *   - Containers are removed by their exact name (`fy-try-<slot>`, `fy-try-build-<slot>`). No pattern, no prune, no pkill.
+ *   - Nothing here prints a pairing code (it goes to the terminal through `fy pair` itself) or an account address.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import {
+  ACCOUNT_PROBLEM_SENTENCE,
+  APP_RUN_APPEAR_MS,
+  APP_WORKFLOW,
+  type AccountFacts,
+  BASE_BRANCH,
+  CLEAR_SCREEN,
+  IMAGE,
+  SAMPLE_SCRIPT,
+  MAX_SLOTS,
+  type ListedRun,
+  PAIR_LOOP_LIMIT_MS,
+  REPO,
+  type SlotPaths,
+  type SlotRecord,
+  accountProblem,
+  appLink,
+  appOrigin,
+  baseTree,
+  buildContainerName,
+  buildRunArgs,
+  buildTree,
+  bunCacheVolume,
+  chooseSlot,
+  claudeAccount,
+  codexAccount,
+  configStates,
+  containerName,
+  containerProblems,
+  daemonServes,
+  dropSlot,
+  envNames,
+  envProblem,
+  environNames,
+  execFyArgs,
+  findAppRun,
+  fullSentence,
+  gateYaml,
+  homeProblem,
+  hostCredentialHome,
+  isBunCacheVolumeName,
+  inHome,
+  instanceRunArgs,
+  isTryContainerName,
+  limitsYaml,
+  linkExecuted,
+  loginIsPlainHost,
+  nixStoreDirs,
+  pairFallbackLine,
+  pairHeader,
+  pairTerminalProblem,
+  pairedSentence,
+  parseAllowedAccounts,
+  parseInspect,
+  parsePr,
+  parsePull,
+  parseRuntimes,
+  parseSlotFlag,
+  parseSlots,
+  rebuildVerdict,
+  refusePull,
+  relayDiscovered,
+  reportedHome,
+  sampleDir,
+  serializeSlots,
+  short,
+  slotBin,
+  slotBinNew,
+  slotBinOld,
+  slotHome,
+  slotPort,
+  slotRoot,
+  upsertSlot,
+  wasInterrupted,
+  workflowUrl,
+} from './lib.ts';
+import { copyBuiltFile } from './safe-copy.ts';
+
+// ─── the machine ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+// No environment variable steers any of these: the root is where `rm -rf` and the allowlist live, the repository is whose
+// code is built, and the home is what every container runs as.
+const USER_HOME = homedir();
+const ROOT = join(USER_HOME, '.fy-try');
+const SLOTS_FILE = join(ROOT, 'slots.json');
+const WORKFLOW = APP_WORKFLOW;
+const READY_TIMEOUT_MS = 90_000;
+const APP_TIMEOUT_MS = 25 * 60_000;
+const DOCKERFILE = join(import.meta.dir, 'Dockerfile');
+const DOCKERFILE_LABEL = 'fy-try.dockerfile';
+
+/** What a failure undoes before it exits (a slot reserved for a build that never finished). */
+const exitHooks: (() => void)[] = [];
+
+const fail = (message: string): never => {
+  console.error(`❌ ${message}`);
+  for (const hook of exitHooks.splice(0)) hook();
+  process.exit(1);
+};
+const step = (message: string): void => console.log(`▸ ${message}`);
+const seconds = (since: number): string => `${((Date.now() - since) / 1000).toFixed(1)} s`;
+
+interface Ran {
+  readonly code: number;
+  readonly out: string;
+  readonly err: string;
+  /** The signal that ended the child (a Ctrl-C reaches it with us), when one did. */
+  readonly signal?: string;
+}
+
+/** `gh` prints an account banner on stderr before anything it has to say; the sentence is what follows it. */
+const withoutBanner = (text: string): string =>
+  text
+    .split('\n')
+    .filter(line => !line.startsWith('🔐'))
+    .join('\n');
+
+/** A host-side tool (gh, git, docker, direnv) with this process's own environment. Never used to run PR code. */
+function host(
+  cmd: readonly string[],
+  options: { cwd?: string; input?: string; env?: Readonly<Record<string, string>> } = {},
+): Ran {
+  const [file, ...args] = cmd;
+  const run = spawnSync(file ?? '', args, {
+    cwd: options.cwd,
+    ...(options.env === undefined ? {} : { env: options.env }),
+    input: options.input,
+    encoding: 'utf8',
+    maxBuffer: 1 << 28,
+  });
+  return {
+    code: run.status ?? 1,
+    out: run.stdout ?? '',
+    err: withoutBanner(run.stderr ?? run.error?.message ?? '').trim(),
+  };
+}
+
+const pathsOf = (slot: number): SlotPaths => ({ userHome: USER_HOME, root: ROOT, slot });
+
+/**
+ * The host's nix profile `bin`, resolved ON THE HOST: the home symlink is not mounted into a container, but the store path
+ * it points at is (through `/nix`). `readlink -f ~/.nix-profile` is this.
+ */
+const profileBin = (): string => {
+  try {
+    return `${realpathSync(join(USER_HOME, '.nix-profile'))}/bin`;
+  } catch {
+    return fail(
+      `${join(USER_HOME, '.nix-profile')} does not resolve, so no tool (tmux, git, claude, codex) could be found`,
+    );
+  }
+};
+
+// ─── docker ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const docker = (args: readonly string[], options: { input?: string } = {}): Ran => host(['docker', ...args], options);
+
+/** Remove one container by EXACT name. Any other name is refused: this box runs dozens of containers that are not ours. */
+function removeContainer(name: string): void {
+  if (!isTryContainerName(name)) fail(`refusing to remove a container named ${name}`);
+  docker(['rm', '--force', name]);
+}
+
+/** Remove one PR's bun cache volume by EXACT name (a name of any other shape is refused). */
+function removeBunCache(pr: number): void {
+  const name = bunCacheVolume(pr);
+  if (!isBunCacheVolumeName(name)) fail(`refusing to remove a volume named ${name}`);
+  docker(['volume', 'rm', '--force', name]);
+}
+
+const containerRunning = (slot: number): boolean =>
+  docker(['inspect', '--format', '{{.State.Running}}', containerName(slot)]).out.trim() === 'true';
+
+/**
+ * THE ONE HELPER. A `docker exec` into the slot's container: its environment is the container's own (five names, nothing of
+ * ours), and `FY_URL` pins the address. `inherit` hands the terminal to the call (a pairing screen).
+ */
+function fyCall(slot: number, args: readonly string[], options: { input?: string; inherit?: boolean } = {}): Ran {
+  const tty = options.inherit === true && process.stdin.isTTY === true && process.stdout.isTTY === true;
+  const run = spawnSync('docker', [...execFyArgs(slot, args, { stdin: options.input !== undefined || tty, tty })], {
+    input: options.input,
+    encoding: 'utf8',
+    stdio: options.inherit === true ? 'inherit' : ['pipe', 'pipe', 'pipe'],
+    maxBuffer: 1 << 28,
+  });
+  return {
+    code: run.status ?? 1,
+    out: run.stdout ?? '',
+    err: run.stderr ?? run.error?.message ?? '',
+    ...(run.signal === null ? {} : { signal: run.signal }),
+  };
+}
+
+const json = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Before every write at an instance: its container is running, and the daemon that answers on its port says its home is the
+ * container's. Anything else stops the write.
+ */
+function assertInstance(slot: number): void {
+  if (!containerRunning(slot)) fail(`${containerName(slot)} is not running; refusing to write to slot ${slot}`);
+  const status = fyCall(slot, ['config', 'status', '--json']);
+  if (reportedHome(json(status.out)) !== inHome(USER_HOME)) {
+    fail(
+      `the daemon in ${containerName(slot)} does not report ${inHome(USER_HOME)} as its home; refusing to write (${status.err.trim() || 'no answer'})`,
+    );
+  }
+}
+
+/** The one local image: built from `Dockerfile` when it is missing or the Dockerfile changed. Returns how long a build took. */
+function ensureImage(): string | undefined {
+  const text = readFileSync(DOCKERFILE, 'utf8');
+  const label = createHash('sha256').update(text).digest('hex').slice(0, 16);
+  const have = docker(['image', 'inspect', '--format', `{{index .Config.Labels "${DOCKERFILE_LABEL}"}}`, IMAGE]);
+  if (have.code === 0 && have.out.trim() === label) return undefined;
+  const started = Date.now();
+  step(`building the base image ${IMAGE}`);
+  // The Dockerfile goes in on stdin: no build context is sent, so nothing of this folder can end up in the image.
+  const built = docker(['build', '--quiet', '--label', `${DOCKERFILE_LABEL}=${label}`, '--tag', IMAGE, '-'], {
+    input: text,
+  });
+  if (built.code !== 0)
+    fail(`building ${IMAGE} failed: ${(built.err || built.out).trim().split('\n').slice(-5).join('\n')}`);
+  return seconds(started);
+}
+
+// ─── state ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const readSlots = (): readonly SlotRecord[] =>
+  parseSlots(existsSync(SLOTS_FILE) ? readFileSync(SLOTS_FILE, 'utf8') : undefined);
+
+function writeSlots(records: readonly SlotRecord[]): void {
+  mkdirSync(ROOT, { recursive: true, mode: 0o700 });
+  const temp = `${SLOTS_FILE}.${process.pid}`;
+  writeFileSync(temp, serializeSlots(records), { mode: 0o600 });
+  renameSync(temp, SLOTS_FILE);
+}
+
+/** One `fy-try` changes the slot table at a time: a directory is the lock (its creation is atomic). */
+async function withLock<T>(
+  action: () => T,
+  { name = '.lock', staleMs = 120_000, waitMs = 30_000 }: { name?: string; staleMs?: number; waitMs?: number } = {},
+): Promise<T> {
+  const lock = join(ROOT, name);
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch {
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > staleMs) rmSync(lock, { recursive: true, force: true });
+      } catch {
+        // the holder just released it
+      }
+      if (Date.now() > deadline) fail('another fy-try holds the lock ' + name + '; try again in a moment');
+      await Bun.sleep(200);
+    }
+  }
+  try {
+    return action();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+// ─── the pull request ────────────────────────────────────────────────────────────────────────────────────────────
+
+function readPull(pr: number) {
+  const run = host(['gh', 'api', `repos/${REPO}/pulls/${pr}`]);
+  if (run.code !== 0) return fail(`cannot read PR ${pr} from GitHub: ${run.err.trim().split('\n')[0] ?? 'no answer'}`);
+  const pull = parsePull(json(run.out));
+  if (pull === undefined) return fail(`GitHub's answer for PR ${pr} is not a pull request`);
+  return pull;
+}
+
+// ─── the logins proof ────────────────────────────────────────────────────────────────────────────────────────────
+
+function readJsonFile(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The host's two accounts, checked against the allowlist and the liftoff rules. Names only; no address is ever printed. */
+function hostAccountProblems(): readonly string[] {
+  const allowedPath = join(ROOT, 'allowed-accounts');
+  if (!existsSync(allowedPath)) return [`${allowedPath} does not exist`];
+  const allowed = parseAllowedAccounts(readFileSync(allowedPath, 'utf8'));
+  const checks: readonly [string, AccountFacts][] = [
+    ['claude', claudeAccount(readJsonFile(join(USER_HOME, '.claude.json')))],
+    ['codex', codexAccount(readJsonFile(join(USER_HOME, '.codex', 'auth.json')))],
+  ];
+  const problems: string[] = [];
+  for (const [name, facts] of checks) {
+    const problem = accountProblem(facts, allowed);
+    if (problem !== undefined) problems.push(`${name}: ${ACCOUNT_PROBLEM_SENTENCE[problem]}`);
+  }
+  return problems;
+}
+
+/** A login problem: unlink the runtimes (when asked), remove the container, say which check failed. */
+function failProof(slot: number | undefined, problems: readonly string[], unlink: boolean): never {
+  loginProofFailed = true;
+  if (slot !== undefined && unlink) {
+    for (const harness of ['claude-code', 'codex']) unlinkHarness(slot, harness);
+    removeContainer(containerName(slot));
+  }
+  return fail(
+    `personal-login check failed${unlink ? ' (runtimes unlinked, instance removed)' : ''}:\n  - ${problems.join('\n  - ')}`,
+  );
+}
+
+function listRuntimes(slot: number) {
+  return parseRuntimes(json(fyCall(slot, ['runtime', 'ls', '--json']).out));
+}
+
+function unlinkHarness(slot: number, harness: string): void {
+  for (const runtime of listRuntimes(slot).filter(item => item.harness === harness)) {
+    fyCall(slot, ['runtime', 'rm', runtime.name, '--yes']);
+  }
+}
+
+/** After linking: each runtime is a plain host login, and the daemon that read the homes could not have been pointed elsewhere. */
+function proveLinked(slot: number): readonly string[] {
+  const problems: string[] = [];
+  const inspected = json(docker(['inspect', containerName(slot)]).out);
+  const facts = parseInspect(inspected);
+  const declared = envProblem(envNames(facts?.env ?? []));
+  if (declared !== undefined) problems.push(declared);
+  // The truth of the running process, not what was declared: PID 1 (the init) holds the environment the daemon inherited.
+  const live = environNames(docker(['exec', containerName(slot), 'cat', '/proc/1/environ']).out).filter(name =>
+    /^(CLAUDE_|CODEX_|FY_SESSION|FY_TOKEN|FY_CREDENTIAL|FY_URL)/u.test(name),
+  );
+  if (live.length > 0) problems.push(`the running daemon's environment holds ${live.join(', ')}`);
+  const runtimes = listRuntimes(slot);
+  for (const harness of ['claude-code', 'codex']) {
+    const runtime = runtimes.find(item => item.harness === harness);
+    if (runtime === undefined) {
+      problems.push(`${harness}: no runtime was linked`);
+      continue;
+    }
+    const expected = hostCredentialHome(harness, USER_HOME);
+    const file = join(slotHome(ROOT, slot), 'config', 'logins', `${runtime.loginId}.yaml`);
+    const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    if (runtime.store !== 'host' || !loginIsPlainHost(text) || expected === undefined) {
+      problems.push(`${harness}: the login is not the plain host sign-in (store ${runtime.store})`);
+    }
+  }
+  return problems;
+}
+
+// ─── the containers ──────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Every running ferret of this instance, stopped by id, so a rebuild or a down leaves no agent behind. */
+function stopFerrets(slot: number): void {
+  if (!containerRunning(slot)) return;
+  const listed = json(fyCall(slot, ['ps', '--json']).out);
+  const rows = Array.isArray(listed) ? listed : ((listed as { ferrets?: unknown } | undefined)?.ferrets ?? []);
+  for (const row of rows as { id?: unknown }[]) {
+    if (typeof row.id === 'string' && /^[\w-]+$/u.test(row.id)) fyCall(slot, ['stop', row.id]);
+  }
+}
+
+async function waitReady(slot: number): Promise<void> {
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (!containerRunning(slot)) {
+      const log = docker(['logs', '--tail', '8', containerName(slot)]);
+      fail(`${containerName(slot)} stopped while starting:\n${(log.out + log.err).trim()}`);
+    }
+    if (daemonServes(json(fyCall(slot, ['daemon', 'status', '--json']).out))) return;
+    await Bun.sleep(500);
+  }
+  return fail(`${containerName(slot)} was not serving after ${READY_TIMEOUT_MS / 1000} s`);
+}
+
+/** What `docker inspect` says about the running instance, against the allowed shape. Refuses (and removes) an instance that differs. */
+function proveContainer(slot: number): void {
+  const facts = parseInspect(json(docker(['inspect', containerName(slot)]).out));
+  const problems =
+    facts === undefined
+      ? ['docker inspect did not describe the container']
+      : containerProblems(facts, pathsOf(slot), profileBin());
+  if (problems.length > 0) {
+    loginProofFailed = true;
+    removeContainer(containerName(slot));
+    fail(`${containerName(slot)} is not the container it must be, so it was removed:\n  - ${problems.join('\n  - ')}`);
+  }
+}
+
+// ─── the app workflow ────────────────────────────────────────────────────────────────────────────────────────────
+
+interface AppRun {
+  readonly id: number;
+  readonly url: string;
+}
+
+/** Start the app build and wait for its `deploy` job. Resolves with the run; rejects with a sentence. */
+async function buildApp(pr: number): Promise<AppRun> {
+  const started = Date.now() - 15_000;
+  const dispatch = host(['gh', 'workflow', 'run', WORKFLOW, '--repo', REPO, '--ref', BASE_BRANCH, '-f', `pr=${pr}`]);
+  if (dispatch.code !== 0) throw new Error(`could not start ${WORKFLOW}: ${dispatch.err.trim()}`);
+  let run: ListedRun | undefined;
+  const appearBy = Date.now() + APP_RUN_APPEAR_MS;
+  while (run === undefined && Date.now() < appearBy) {
+    await Bun.sleep(4000);
+    const listed = json(
+      host([
+        'gh',
+        'run',
+        'list',
+        '--repo',
+        REPO,
+        '--workflow',
+        WORKFLOW,
+        '--event',
+        'workflow_dispatch',
+        '--branch',
+        BASE_BRANCH,
+        '--limit',
+        '10',
+        '--json',
+        'databaseId,createdAt,displayTitle,url',
+      ]).out,
+    ) as ListedRun[] | undefined;
+    // Only a run titled exactly `try PR <n>` is ours: several leads may dispatch at once, and a guess would wait on theirs.
+    run = findAppRun(Array.isArray(listed) ? listed : [], pr, started);
+  }
+  if (run === undefined) {
+    throw new Error(
+      `${WORKFLOW} was dispatched but no run titled "try PR ${pr}" appeared within ${APP_RUN_APPEAR_MS / 1000} s; look at ${workflowUrl()}`,
+    );
+  }
+  const url = run.url;
+  const deadline = Date.now() + APP_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await Bun.sleep(10_000);
+    const view = json(
+      host(['gh', 'run', 'view', String(run.databaseId), '--repo', REPO, '--json', 'status,conclusion,jobs']).out,
+    ) as { status: string; conclusion: string; jobs: { name: string; conclusion: string }[] } | undefined;
+    if (view === undefined || view.status !== 'completed') continue;
+    const deploy = view.jobs.find(job => /^deploy\b/iu.test(job.name));
+    if (deploy?.conclusion === 'success') return { id: run.databaseId, url };
+    throw new Error(
+      `the app's deploy job ${deploy === undefined ? 'did not run' : `ended ${deploy.conclusion}`}: ${url}`,
+    );
+  }
+  throw new Error(`the app run did not finish in ${APP_TIMEOUT_MS / 60_000} min: ${url}`);
+}
+
+// ─── the daemon build ────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The directories of the pinned toolchain, asked of a TRUSTED checkout: `~/.fy-try/base`, a worktree of the base branch
+ * that fy-try keeps current. direnv and nix run there and nowhere else: never on a PR's tree, whose `.envrc` and flake are
+ * the code under test. The build container gets the `/nix/store` entries of that PATH (through its read-only `/nix`).
+ */
+function toolchainDirs(repoDir: string): readonly string[] {
+  // A minimal environment: the caller's own PATH (its /nix/store entries) must not become part of the build's toolchain, and
+  // direnv/nix evaluate a flake the caller's variables could steer. Only HOME and the folders of the three tools it needs.
+  const tool = (name: string): string => Bun.which(name) ?? fail(`${name} was not found on PATH`);
+  const nixDefault = '/nix/var/nix/profiles/default/bin';
+  const env = {
+    HOME: USER_HOME,
+    LANG: 'C.UTF-8',
+    PATH: [
+      ...new Set([
+        dirname(tool('direnv')),
+        dirname(tool('git')),
+        ...(existsSync(nixDefault) ? [nixDefault] : []),
+        '/usr/bin',
+        '/bin',
+      ]),
+    ].join(':'),
+  };
+  const fetched = host(
+    ['git', 'fetch', '--quiet', 'origin', `+refs/heads/${BASE_BRANCH}:refs/remotes/origin/${BASE_BRANCH}`],
+    { cwd: repoDir, env },
+  );
+  if (fetched.code !== 0) fail(`git fetch of ${BASE_BRANCH} failed: ${fetched.err.trim()}`);
+  const base = baseTree(ROOT);
+  const target = `origin/${BASE_BRANCH}`;
+  const placed = existsSync(join(base, '.git'))
+    ? host(['git', 'checkout', '--quiet', '--detach', target], { cwd: base, env })
+    : host(['git', 'worktree', 'add', '--quiet', '--detach', base, target], { cwd: repoDir, env });
+  if (placed.code !== 0) fail(`could not place the trusted base checkout at ${base}: ${placed.err.trim()}`);
+  host(['direnv', 'allow', base], { env });
+  const asked = host(['direnv', 'exec', base, 'sh', '-c', 'printf %s "$PATH"'], { env });
+  const dirs = nixStoreDirs(asked.out);
+  if (dirs.length === 0) fail(`the base checkout's dev shell gave no /nix/store tools: ${asked.err.trim()}`);
+  return dirs;
+}
+
+/** Fetch the PR's merge ref, export it, build it in a throwaway container, copy the three binaries into the slot. */
+async function buildDaemon(pr: number, slot: number, mergeCommit: string, repoDir: string): Promise<string> {
+  const fetch = host(['git', 'fetch', '--quiet', 'origin', `refs/pull/${pr}/merge`], { cwd: repoDir });
+  if (fetch.code !== 0) fail(`git fetch of PR ${pr}'s merge ref failed: ${fetch.err.trim()}`);
+  const fetched = host(['git', 'rev-parse', 'FETCH_HEAD'], { cwd: repoDir }).out.trim();
+  if (fetched !== mergeCommit) {
+    fail(
+      `PR ${pr}'s merge ref is ${short(fetched)} but GitHub says ${short(mergeCommit)}: the PR just moved; run again`,
+    );
+  }
+  // One at a time: two `up`s must not race on the base checkout's index lock. A first nix evaluation can be slow.
+  const toolDirs = await withLock(() => toolchainDirs(repoDir), {
+    name: '.base-lock',
+    staleMs: 15 * 60_000,
+    waitMs: 10 * 60_000,
+  });
+  const tree = buildTree(ROOT, pr);
+  rmSync(tree, { recursive: true, force: true });
+  mkdirSync(tree, { recursive: true });
+  exitHooks.push(() => rmSync(tree, { recursive: true, force: true }));
+  // An export, not a worktree: a worktree's `.git` points back into the host's repository, which the build must not see.
+  const exported = host(['sh', '-c', 'git -C "$1" archive "$2" | tar -x -C "$3"', 'sh', repoDir, mergeCommit, tree]);
+  if (exported.code !== 0) fail(`exporting ${short(mergeCommit)} failed: ${exported.err.trim()}`);
+  const log = join(ROOT, 'build', `pr-${pr}.log`);
+  try {
+    const stamp = host(['git', '-C', repoDir, 'log', '-1', '--format=%ct', mergeCommit]).out.trim();
+    if (!/^[1-9][0-9]{0,15}$/u.test(stamp)) fail(`no commit time for ${short(mergeCommit)}`);
+    const compiling = Date.now();
+    step(`building PR ${pr} (${short(mergeCommit)}) in container ${buildContainerName(slot)}`);
+    const code = await new Promise<number>(resolve => {
+      const child = spawn('docker', [...buildRunArgs(slot, pr, tree, toolDirs, stamp)], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      writeFileSync(log, '');
+      child.stdout.on('data', chunk => appendFileSync(log, chunk));
+      child.stderr.on('data', chunk => appendFileSync(log, chunk));
+      child.on('close', exit => resolve(exit ?? 1));
+    });
+    if (code !== 0) {
+      const tail = readFileSync(log, 'utf8').trim().split('\n').slice(-15).join('\n');
+      fail(`the daemon compile failed (exit ${code}); log ${log}\n${tail}`);
+    }
+    step(`built in ${seconds(compiling)}`);
+    // Built beside the live `bin/`, never over it: the old instance keeps running until the new one is known to be usable.
+    const bin = slotBinNew(ROOT, slot);
+    rmSync(bin, { recursive: true, force: true });
+    mkdirSync(bin, { recursive: true });
+    exitHooks.push(() => rmSync(bin, { recursive: true, force: true }));
+    for (const [from, to] of [
+      ['fy', 'fy'],
+      ['fyd', 'fyd'],
+      ['fyd-browser-worker', 'fyd-browser-worker'],
+    ] as const) {
+      const built = join(tree, 'dist', 'bin', `${from}-linux-x64-baseline`);
+      const target = join(bin, to);
+      rmSync(target, { force: true });
+      // The tree was written by PR code: a link, a FIFO or a hard link there is refused, never followed (`cp` would follow).
+      const refused = copyBuiltFile(tree, built, target);
+      if (refused !== undefined) fail(refused);
+    }
+    const origin = appOrigin(pr);
+    if (!readFileSync(join(bin, 'fyd')).includes(Buffer.from(origin))) fail(`${origin} is not compiled into fyd`);
+    return mergeCommit;
+  } finally {
+    rmSync(tree, { recursive: true, force: true });
+  }
+}
+
+const repoRoot = (): string => {
+  const top = host(['git', 'rev-parse', '--show-toplevel'], { cwd: import.meta.dir }).out.trim();
+  return top === '' ? fail('fy-try must run from a checkout of the repository') : top;
+};
+
+// ─── the swap ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Set when a check failed after the swap: the instance must then STAY removed, whatever a rollback would restore. */
+let loginProofFailed = false;
+/** The slot `up` is working on, once chosen: a signal removes that slot's build container (by its exact name) too. */
+let upSlot: number | undefined;
+
+/**
+ * Remove the old container, move its `bin/` aside and put the checked `bin.new/` in its place. From here a failure rolls
+ * back: the old binaries return (so `slots.json`, which still names the old sha, tells the truth) and, if the old instance
+ * was running, it is started again.
+ */
+function swapIn(slot: number): void {
+  const bin = slotBin(ROOT, slot);
+  const next = slotBinNew(ROOT, slot);
+  const old = slotBinOld(ROOT, slot);
+  const wasRunning = containerRunning(slot);
+  const hadBin = existsSync(bin);
+  stopFerrets(slot);
+  removeContainer(containerName(slot));
+  rmSync(old, { recursive: true, force: true });
+  if (hadBin) renameSync(bin, old);
+  renameSync(next, bin);
+  exitHooks.push(() => {
+    if (!hadBin) return; // a first build: the slot itself is given back by the other hook
+    removeContainer(containerName(slot));
+    rmSync(bin, { recursive: true, force: true });
+    if (existsSync(old)) renameSync(old, bin);
+    if (wasRunning && !loginProofFailed) docker([...instanceRunArgs(pathsOf(slot), profileBin())]);
+  });
+}
+
+/** The new sha is recorded: the old binaries are no longer needed and nothing is left to undo. */
+function swapDone(slot: number): void {
+  exitHooks.splice(0);
+  rmSync(slotBinOld(ROOT, slot), { recursive: true, force: true });
+}
+
+// ─── up ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+async function up(pr: number, noApp: boolean, want: number | undefined): Promise<void> {
+  // Ctrl-C or a kill mid-build must undo the same things a failure does: the build tree, the half-built `bin.new/`, a reserved
+  // slot that has no build yet, and the build container. (`fail` runs the hooks once; so does this.)
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ] as const) {
+    process.on(signal, () => {
+      console.error(`\n${signal}: stopping \`up\` and undoing what it started`);
+      if (upSlot !== undefined) removeContainer(buildContainerName(upSlot));
+      for (const hook of exitHooks.splice(0)) hook();
+      process.exit(code);
+    });
+  }
+  const early = hostAccountProblems();
+  if (early.length > 0) failProof(undefined, early, false);
+  const pull = readPull(pr);
+  const refusal = refusePull(pr, pull);
+  if (refusal !== undefined) fail(refusal);
+  const mergeCommit = pull.mergeCommit ?? fail('no merge commit');
+  mkdirSync(ROOT, { recursive: true, mode: 0o700 });
+  mkdirSync(join(ROOT, 'build'), { recursive: true });
+
+  const chosen = await withLock(() => {
+    const records = readSlots();
+    const choice = chooseSlot(records, pr, want);
+    if (choice.kind === 'full') return fail(fullSentence(choice.taken));
+    const previous = records.find(record => record.slot === choice.slot);
+    writeSlots(upsertSlot(records, { ...(previous ?? { created: new Date().toISOString() }), pr, slot: choice.slot }));
+    return { slot: choice.slot, reused: choice.kind === 'reuse' };
+  });
+  const { slot } = chosen;
+  upSlot = slot;
+  step(
+    `PR ${pr} → slot ${slot} (port ${slotPort(slot)}, ${chosen.reused ? 'rebuilding in place: same home, same identity' : 'new'})`,
+  );
+  // A slot whose first build never finished has nothing worth keeping: give it back, folder and all.
+  exitHooks.push(() => {
+    if (readSlots().find(record => record.slot === slot)?.sha !== undefined) return;
+    writeSlots(dropSlot(readSlots(), slot));
+    if (slotRoot(ROOT, slot) === join(ROOT, String(slot)))
+      rmSync(slotRoot(ROOT, slot), { recursive: true, force: true });
+  });
+
+  const imageTime = ensureImage();
+  if (imageTime !== undefined) step(`image ${IMAGE} built in ${imageTime}`);
+  const appPromise: Promise<AppRun | undefined> = noApp
+    ? Promise.resolve(undefined)
+    : (step(`starting the app workflow ${WORKFLOW} for PR ${pr}`), buildApp(pr));
+  const appSettled = appPromise.then(
+    run => ({ run }) as const,
+    (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }) as const,
+  );
+  const repoDir = repoRoot();
+  const built = await buildDaemon(pr, slot, mergeCommit, repoDir);
+  const app = await appSettled;
+  if ('error' in app) {
+    fail(`the app build failed, so nothing was started: ${app.error}`);
+  }
+  const appRun = 'run' in app ? app.run : undefined;
+
+  // Everything that could fail before the old instance is touched has passed: the compile, the origin in the new binaries
+  // and the app deploy. Only now is the running instance removed and the new `bin.new/` put in its place.
+  const paths = pathsOf(slot);
+  swapIn(slot);
+  mkdirSync(slotHome(ROOT, slot), { recursive: true, mode: 0o700 });
+  step(`starting ${containerName(slot)}`);
+  const booting = Date.now();
+  const started = docker([...instanceRunArgs(paths, profileBin())]);
+  if (started.code !== 0) fail(`docker run failed: ${started.err.trim()}`);
+  await waitReady(slot);
+  step(`ready in ${seconds(booting)}`);
+  proveContainer(slot);
+
+  seed(slot);
+  const problems = proveLinked(slot);
+  const after = hostAccountProblems();
+  if (problems.length + after.length > 0) failProof(slot, [...problems, ...after], true);
+
+  await withLock(() =>
+    writeSlots(
+      upsertSlot(readSlots(), {
+        ...(readSlots().find(record => record.slot === slot) ?? { created: new Date().toISOString(), pr, slot }),
+        sha: built,
+        ...(appRun === undefined ? {} : { appRunId: appRun.id }),
+      }),
+    ),
+  );
+  swapDone(slot);
+
+  console.log('');
+  for (const runtime of listRuntimes(slot)) {
+    const home = hostCredentialHome(runtime.harness, USER_HOME) ?? '?';
+    console.log(
+      `  ${runtime.name}: credential home ${home} (store host)${runtime.launchable ? '' : ', not launchable yet (needs sign-in)'}`,
+    );
+  }
+  console.log('');
+  console.log(`✅ PR ${pr} is up`);
+  console.log(
+    `  slot ${slot} · port ${slotPort(slot)} · container ${containerName(slot)} · built from ${short(built)}`,
+  );
+  console.log(`  link ${appLink(pr)}${noApp ? '  (no app was built: --no-app)' : ''}`);
+  console.log(`  next: fy-try pair ${pr}`);
+}
+
+/** The seeds, each behind the instance check. */
+function seed(slot: number): void {
+  step('seeding gate.yaml (no passkey) and limits.yaml (limits off)');
+  for (const [file, text] of [
+    ['gate.yaml', gateYaml()],
+    ['limits.yaml', limitsYaml()],
+  ] as const) {
+    assertInstance(slot);
+    const wrote = fyCall(slot, ['config', 'write', file], { input: text });
+    if (wrote.code !== 0 || !wrote.out.includes('in effect'))
+      fail(`writing ${file} failed: ${(wrote.out + wrote.err).trim()}`);
+  }
+  const states = configStates(json(fyCall(slot, ['config', 'status', '--json']).out));
+  for (const file of ['gate.yaml', 'limits.yaml']) {
+    if (states[file] !== 'ok') fail(`${file} is not in effect (state ${states[file] ?? 'missing'})`);
+  }
+
+  const have = new Set(listRuntimes(slot).map(runtime => runtime.harness));
+  for (const harness of ['claude-code', 'codex']) {
+    if (have.has(harness)) continue;
+    step(`linking ${harness}`);
+    assertInstance(slot);
+    const linked = fyCall(slot, ['runtime', 'link', harness, '--yes', '--json']);
+    if (linked.code !== 0 || !linkExecuted(json(linked.out))) {
+      failProof(
+        slot,
+        [`${harness}: runtime link did not run (${linked.err.trim().split('\n')[0] ?? 'no answer'})`],
+        true,
+      );
+    }
+  }
+
+  step('registering the sample project');
+  const made = docker(['exec', containerName(slot), 'sh', '-c', SAMPLE_SCRIPT, 'sh', sampleDir(USER_HOME)]);
+  if (made.code !== 0) fail(`could not make the sample project: ${(made.err || made.out).trim()}`);
+  assertInstance(slot);
+  const project = fyCall(slot, ['project', 'add', sampleDir(USER_HOME), '--name', 'sample', '--json']);
+  if (project.code !== 0)
+    console.log(`  (the sample project was not registered: ${project.err.trim().split('\n')[0] ?? 'no answer'})`);
+}
+
+// ─── pair ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+function clearScreen(): void {
+  process.stdout.write(CLEAR_SCREEN);
+  // A clear leaves tmux's own history in place: expired codes would stay readable to any ferret that reads this pane.
+  if (process.env.TMUX !== undefined) host(['tmux', 'clear-history']);
+}
+
+async function pair(pr: number): Promise<void> {
+  const terminal = pairTerminalProblem(process.stdin.isTTY === true, process.stdout.isTTY === true);
+  if (terminal !== undefined) fail(terminal);
+  const record = readSlots().find(item => item.pr === pr);
+  if (record === undefined) fail(`PR ${pr} has no instance; run: fy-try up ${pr}`);
+  const slot = record?.slot ?? 0;
+  if (!containerRunning(slot)) fail(`${containerName(slot)} is not running; run: fy-try up ${pr}`);
+  const pull = readPull(pr);
+  const header = pairHeader(pr, pull.title, record?.sha);
+  const deadline = Date.now() + PAIR_LOOP_LIMIT_MS;
+  let leaving = false;
+  const leave = (): void => {
+    leaving = true;
+    clearScreen();
+  };
+  process.on('SIGINT', () => {
+    leave();
+    process.exit(130);
+  });
+  process.on('SIGTERM', () => {
+    leave();
+    process.exit(143);
+  });
+
+  clearScreen();
+  console.log(header);
+  console.log('Waiting for this instance to find the hosted relay, so the link works from your phone…');
+  // The probe's code is never shown: it is read for one sentence and dropped, and it expires unused.
+  const relayDeadline = Date.now() + 90_000;
+  for (;;) {
+    const probe = fyCall(slot, ['pair', '--no-wait']);
+    if (relayDiscovered(probe.out)) break;
+    if (Date.now() > relayDeadline) {
+      leave();
+      fail(
+        'this instance has not found the hosted relay after 90 s, so a phone could not use a link; try again in a minute',
+      );
+    }
+    await Bun.sleep(3000);
+  }
+
+  while (Date.now() < deadline && !leaving) {
+    clearScreen();
+    console.log(header);
+    console.log(pairFallbackLine(pr));
+    console.log('');
+    const began = Date.now();
+    const outcome = fyCall(slot, ['pair'], { inherit: true });
+    if (outcome.code === 0) {
+      clearScreen();
+      console.log(pairedSentence(pr));
+      return;
+    }
+    // The screen held a live code: a Ctrl-C ends the loop at once and wipes it, and never mints another. Through a
+    // container's tty the Ctrl-C is not a signal of ours but the exit status 130 of the call.
+    if (wasInterrupted(outcome.code, outcome.signal)) {
+      leave();
+      process.exit(130);
+    }
+    // `fy pair` may catch the Ctrl-C and exit by itself; our own handler then runs on this turn of the event loop.
+    await Bun.sleep(100);
+    if (!containerRunning(slot)) {
+      clearScreen();
+      fail(`${containerName(slot)} stopped; run: fy-try up ${pr}`);
+    }
+    // A call that ends at once is not a dead code, it is a refusal: do not spin.
+    if (Date.now() - began < 5000) await Bun.sleep(3000);
+  }
+  clearScreen();
+  console.log(`No device paired in ${PAIR_LOOP_LIMIT_MS / 60_000} minutes, so this stopped. Run: fy-try pair ${pr}`);
+  process.exit(1);
+}
+
+// ─── status ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** `docker stats` for the one container: the memory it uses against its cap. */
+function instanceMemory(slot: number): string {
+  const stats = docker(['stats', '--no-stream', '--format', '{{.MemUsage}}', containerName(slot)]);
+  return stats.code === 0 ? stats.out.trim() : '-';
+}
+
+function status(): void {
+  const records = readSlots();
+  if (records.length === 0) {
+    console.log('no test instances (fy-try up <pr>)');
+    return;
+  }
+  for (const record of records) {
+    const state = docker(['inspect', '--format', '{{.State.Status}}', containerName(record.slot)]);
+    const running = state.code === 0 ? state.out.trim() : 'absent';
+    const current = (() => {
+      const run = host(['gh', 'api', `repos/${REPO}/pulls/${record.pr}`]);
+      return run.code === 0 ? parsePull(json(run.out))?.mergeCommit : undefined;
+    })();
+    console.log(
+      [
+        `PR ${record.pr}`,
+        `slot ${record.slot}`,
+        `port ${slotPort(record.slot)}`,
+        `${containerName(record.slot)} ${running}`,
+        rebuildVerdict(record.sha, current),
+        `mem ${running === 'running' ? instanceMemory(record.slot) : '-'}`,
+        appLink(record.pr),
+      ].join(' · '),
+    );
+  }
+}
+
+// ─── down ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+async function down(pr: number): Promise<void> {
+  const record = readSlots().find(item => item.pr === pr);
+  if (record === undefined) fail(`PR ${pr} has no instance`);
+  const slot = record?.slot ?? 0;
+  stopFerrets(slot);
+  removeContainer(containerName(slot));
+  removeContainer(buildContainerName(slot));
+  removeBunCache(pr);
+  rmSync(buildTree(ROOT, pr), { recursive: true, force: true });
+  rmSync(join(ROOT, 'build', `pr-${pr}.log`), { force: true });
+  const root = slotRoot(ROOT, slot);
+  if (root !== join(ROOT, String(slot))) fail('refusing to remove an unexpected path');
+  rmSync(root, { recursive: true, force: true });
+  await withLock(() => writeSlots(dropSlot(readSlots(), slot)));
+  console.log(
+    `✅ PR ${pr} is down: ${containerName(slot)} removed, ${bunCacheVolume(pr)} removed, ${root} removed, slot ${slot} is free`,
+  );
+}
+
+// ─── main ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const usage = `usage:
+  fy-try up <pr> [--no-app] [--slot=0-2]   build the PR and start its test instance
+  fy-try pair <pr>            show a fresh pairing link until a device pairs
+  fy-try status               every instance
+  fy-try down <pr>            remove an instance and everything of it`;
+
+async function main(argv: readonly string[]): Promise<void> {
+  // `os.homedir()` reads $HOME, and every mount path is built from it: it must be uid 1000's own passwd home.
+  const homeRefusal = homeProblem(USER_HOME, readFileSync('/etc/passwd', 'utf8'));
+  if (homeRefusal !== undefined) fail(homeRefusal);
+  const [verb, ...rest] = argv;
+  const flags = rest.filter(arg => arg.startsWith('--'));
+  const operands = rest.filter(arg => !arg.startsWith('--'));
+  const pr = parsePr(operands[0]);
+  if (verb === 'status') return status();
+  if (verb === 'up' || verb === 'pair' || verb === 'down') {
+    if (pr === undefined || operands.length !== 1) return fail(`${verb} needs one PR number\n${usage}`);
+    const badSlot = flags.find(flag => flag.startsWith('--slot=') && parseSlotFlag(flag) === undefined);
+    if (verb === 'up' && badSlot !== undefined) {
+      return fail(`${badSlot}: there are only slots 0 to ${MAX_SLOTS - 1}, so --slot takes one of those\n${usage}`);
+    }
+    const unknown = flags.filter(
+      flag => !(verb === 'up' && (flag === '--no-app' || parseSlotFlag(flag) !== undefined)),
+    );
+    if (unknown.length > 0) return fail(`unknown option ${unknown.join(' ')}\n${usage}`);
+    const slotFlag = flags.find(flag => flag.startsWith('--slot='));
+    if (verb === 'up')
+      return up(pr, flags.includes('--no-app'), slotFlag === undefined ? undefined : parseSlotFlag(slotFlag));
+    return verb === 'pair' ? pair(pr) : down(pr);
+  }
+  return fail(usage);
+}
+
+await main(process.argv.slice(2));

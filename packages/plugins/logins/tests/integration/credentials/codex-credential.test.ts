@@ -5,15 +5,27 @@
  * shares is the one Codex's ferret home is linked to.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises';
+import {
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { FencedPath, RootsPort } from '@ferretry/kernel/contract';
-import { ensureInternalRootBases, nodeFs, rootsPortFor } from '@ferretry/kernel/host';
+import { ensureInternalRootBases, type HostFs, nodeFs, rootsPortFor } from '@ferretry/kernel/host';
 import type { LoginFile } from '../../../contract/index.ts';
 import { sampleLogin } from '../../../contract/testing/index.ts';
 import { codexCredentialSource } from '../../../daemon/adapters/credentials/codex-credential.ts';
-import { HOST_STORE_PENDING, OwnedLoginStore } from '../../../daemon/adapters/credentials/owned-store.ts';
+import { OwnedLoginStore } from '../../../daemon/adapters/credentials/owned-store.ts';
 import { loginKinds } from '../../../daemon/lib/kinds.ts';
 import { classifyCredential } from '../../../daemon/lib/shared/identity.ts';
 
@@ -40,19 +52,69 @@ afterEach(async () => {
   await Promise.all(homes.splice(0).map(home => rm(home, { recursive: true, force: true })));
 });
 
+/** How the fake host Codex home looks: a plain `auth.json`, none, a link in its place, a second name, or no home named at all. */
+type HostShape = 'plain' | 'absent' | 'linked' | 'second-name' | 'unnamed';
+
 async function fixture(
-  options: { readonly status?: 'ready' | 'needs_sign_in'; readonly seed?: (credentials: string) => Promise<void> } = {},
+  options: {
+    readonly status?: 'ready' | 'needs_sign_in';
+    readonly seed?: (credentials: string) => Promise<void>;
+    readonly host?: HostShape;
+  } = {},
 ) {
   const fyHome = await mkdtemp(join(tmpdir(), 'logins-codex-credential-'));
   homes.push(fyHome);
   const base = join(fyHome, 'state', 'logins', 'credentials');
   await mkdir(join(base, 'team'), { recursive: true, mode: 0o700 });
-  const fs = nodeFs(() => 'fixture');
+  // The person's own Codex home: a FIXTURE, never the real one. Its `auth.json` holds fake tokens.
+  // (outside FY_HOME, as the real one is: the kernel's fence refuses a host file inside the state home)
+  const hostRoot = await mkdtemp(join(tmpdir(), 'logins-codex-host-'));
+  homes.push(hostRoot);
+  const hostHome = join(hostRoot, '.codex');
+  const hostAuth = join(hostHome, 'auth.json');
+  await mkdir(hostHome, { recursive: true, mode: 0o700 });
+  const shape = options.host ?? 'plain';
+  if (shape === 'plain' || shape === 'second-name') await writeFile(hostAuth, JSON.stringify(TOKENS), { mode: 0o600 });
+  if (shape === 'second-name') await link(hostAuth, join(hostHome, 'second-name'));
+  if (shape === 'linked') {
+    await writeFile(join(hostHome, 'elsewhere.json'), JSON.stringify(TOKENS), { mode: 0o600 });
+    await symlink(join(hostHome, 'elsewhere.json'), hostAuth);
+  }
+  // Every way the daemon could look INSIDE the host file is recorded: a read of its contents is a failure of the contract.
+  const hostReads: string[] = [];
+  const base0 = nodeFs(() => 'fixture');
+  const fs: HostFs = {
+    ...base0,
+    readText: async path => {
+      if (path.startsWith(hostHome)) hostReads.push(`readText ${path}`);
+      return await base0.readText(path);
+    },
+    readBytes: async path => {
+      if (path.startsWith(hostHome)) hostReads.push(`readBytes ${path}`);
+      return await base0.readBytes(path);
+    },
+    openRead: async path => {
+      const opened = await base0.openRead(path);
+      if (!path.startsWith(hostHome)) return opened;
+      return {
+        ...opened,
+        read: async limit => {
+          hostReads.push(`read ${path}`);
+          return await opened.read(limit);
+        },
+        readWindow: async (offset, length) => {
+          hostReads.push(`readWindow ${path}`);
+          return await opened.readWindow(offset, length);
+        },
+      };
+    },
+  };
   await ensureInternalRootBases(fs, { home: fyHome, plugin: 'codex' }, ['agent-homes']);
   const port = (plugin: string, declared: Parameters<typeof rootsPortFor>[2], shareCredentials?: readonly string[]) =>
     rootsPortFor(fs, { home: fyHome, plugin, worktrees: `${fyHome}-worktrees` }, declared, () => undefined, {
       privateFiles: ['state/logins/credentials'],
       ...(shareCredentials === undefined ? {} : { shareCredentials }),
+      hostCodexHome: () => (shape === 'unnamed' ? undefined : hostHome),
     });
   const logins: RootsPort = port('logins', ['credentials'], ['auth.json']);
   const codex: RootsPort = port('codex', ['agent-homes']);
@@ -92,7 +154,7 @@ async function fixture(
     credentialProblem: id => source.problem(id),
     shareCredential: id => source.share(id),
   });
-  return { fyHome, base, codex, kinds, refreshes, source, store, logins };
+  return { fyHome, base, codex, kinds, refreshes, source, store, logins, hostHome, hostAuth, hostReads };
 }
 
 describe('logins:openai credential()', () => {
@@ -173,13 +235,6 @@ describe('logins:openai credential()', () => {
     expect(answer).toEqual({ kind: 'unavailable', sentence: 'the login team is spent by Codex only' });
   });
 
-  test('a host store is unavailable: a host store is not in 5.0 yet', async () => {
-    const f = await fixture();
-    const answer = await f.kinds.openai.credential?.('mine', 'codex');
-    expect(answer?.kind).toBe('unavailable');
-    expect(answer?.kind === 'unavailable' ? answer.sentence : '').toContain('is not in 5.0 yet');
-  });
-
   test('a login of another kind is refused, and only the openai kind has a credential at all', async () => {
     const f = await fixture();
     await expect(f.kinds.openai.credential?.('work', 'codex')).rejects.toThrow('no openai login named work');
@@ -211,24 +266,94 @@ describe('codexCredentialSource asked directly, as the other callers of the port
     expect(await f.source.problem('work')).toBe('the login work is not a Codex sign-in');
   });
 
-  test('a host store is refused by the owned catalog: no problem sentence hides it, and nothing is shared for it', async () => {
+  test('a host Codex login is usable, and a login nobody knows has nothing to share', async () => {
     const f = await fixture();
-    expect(await f.source.problem('mine')).toBe(`the login mine cannot be used: ${HOST_STORE_PENDING}`);
-    expect(await f.source.share('mine')).toBeUndefined();
+    expect(await f.source.problem('mine')).toBeUndefined();
+    expect(typeof (await f.source.share('mine'))).toBe('object');
     expect(await f.source.share('nobody')).toBeUndefined();
   });
 
-  test('a host Codex store that the catalog did report as readable still cannot be used by this build', async () => {
+  test('a host login of another harness is not shared as Codex', async () => {
     const f = await fixture();
-    const hostCatalog = {
+    const claudeHost = {
       entry: async () =>
-        ({
-          resolution: { harness: 'codex', store: 'host', canonicalFile: join(f.fyHome, 'fixture-host', 'auth.json') },
-        }) as Awaited<ReturnType<Parameters<typeof codexCredentialSource>[0]['catalog']['entry']>>,
+        ({ resolution: { harness: 'claude', store: 'host', unavailable: 'x' } }) as Awaited<
+          ReturnType<Parameters<typeof codexCredentialSource>[0]['catalog']['entry']>
+        >,
     };
-    const source = codexCredentialSource({ catalog: hostCatalog, store: f.store, roots: f.logins });
-    expect(await source.problem('mine')).toBe(`the login mine cannot be used: ${HOST_STORE_PENDING}`);
+    const source = codexCredentialSource({ catalog: claudeHost, store: f.store, roots: f.logins });
     expect(await source.share('mine')).toBeUndefined();
+  });
+});
+
+/**
+ * `store: host`: the person's OWN Codex sign-in, over the REAL kernel roots port and a FAKE host home (a temp folder with a
+ * fake `auth.json`). It is linked into the ferret's home in place (the ferret's Codex refreshes through the link into the
+ * person's own file), and no code of ours opens it, copies it or writes anything of it under Logins' own state.
+ */
+describe('a host Codex login (store: host)', () => {
+  const NEEDS = 'the login mine needs sign-in: run codex login in your terminal, then start the ferret again';
+
+  test("credential() answers a file that links the person's own auth.json into the ferret home, in place", async () => {
+    const f = await fixture();
+    const before = await readdir(f.base);
+
+    const answer = await f.kinds.openai.credential?.('mine', 'codex');
+
+    expect(answer?.kind).toBe('file');
+    if (answer?.kind !== 'file') throw new Error('expected a file answer');
+    expect(JSON.stringify(answer)).toBe('{"kind":"file","credential":{"credential":"auth.json"}}');
+    expect(JSON.stringify(answer)).not.toContain(f.hostHome);
+    const home = f.codex.root('agent-homes', { subfolder: 'fern' });
+    const at = home.resolve('auth.json');
+    if (!at.ok) throw new Error(at.error);
+    await home.linkCredential(answer.credential, at.value as FencedPath);
+    const placed = join(f.fyHome, 'state', 'codex', 'agent-homes', 'fern', 'auth.json');
+    expect((await lstat(placed)).isSymbolicLink()).toBe(true);
+    expect(await readlink(placed)).toBe(await realpath(f.hostAuth));
+
+    // A fake `codex` that echoes the CODEX_HOME it was launched with and the sign-in it finds there, then refreshes it in
+    // place the way Codex does (open + truncate + write through the path).
+    const fake = join(f.fyHome, 'codex');
+    await writeFile(
+      fake,
+      '#!/bin/sh\nprintf "%s\\n" "$CODEX_HOME"\ncat "$CODEX_HOME/auth.json"\nprintf refreshed > "$CODEX_HOME/auth.json"\n',
+      {
+        mode: 0o700,
+      },
+    );
+    const ran = Bun.spawn([fake], {
+      env: { PATH: process.env.PATH ?? '', CODEX_HOME: dirname(placed) },
+      stdout: 'pipe',
+    });
+    const out = await new Response(ran.stdout).text();
+    await ran.exited;
+    expect(out).toBe(`${dirname(placed)}\n${JSON.stringify(TOKENS)}`);
+    // Shared in place: the refresh went through the link into the person's own file, and no copy exists anywhere else.
+    expect(await readFile(f.hostAuth, 'utf8')).toBe('refreshed');
+    expect(await readdir(f.base)).toEqual(before);
+    expect(await readdir(join(f.base, 'team'))).toEqual(['auth.json']);
+    expect(await readdir(dirname(placed))).toEqual(['auth.json']);
+  });
+
+  test('nobody opens or reads the host file: the status, the problem check and the share only name it', async () => {
+    const f = await fixture();
+    await f.kinds.openai.credential?.('mine', 'codex');
+    await f.source.problem('mine');
+    await f.source.share('mine');
+    const entry = await f.store.catalog(() => FILES).entry('mine');
+    expect('unavailable' in entry.resolution).toBe(true);
+    expect(f.hostReads).toEqual([]);
+    expect(f.refreshes).toEqual([]);
+  });
+
+  test('a missing, linked, second-named or unnamed host sign-in reads as signed out, never as a crash', async () => {
+    for (const host of ['absent', 'linked', 'second-name', 'unnamed'] as const) {
+      const f = await fixture({ host });
+      expect(await f.source.problem('mine')).toBe(NEEDS);
+      expect(await f.kinds.openai.credential?.('mine', 'codex')).toEqual({ kind: 'unavailable', sentence: NEEDS });
+      expect(f.hostReads).toEqual([]);
+    }
   });
 });
 

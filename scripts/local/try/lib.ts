@@ -1,0 +1,810 @@
+/**
+ * The pure parts of `fy-try`: which slot a PR gets, what every container is started with, which accounts may be shared, and
+ * how the daemon's answers are read. Nothing here touches the disk, the network or a process: `fy-try.ts` does that, and
+ * hands what it read to these functions, so each rule below is tested without a daemon or a container.
+ */
+
+/** The one repository a try instance is ever built from. Not configurable: a different value would be a way to run foreign code. */
+export const REPO = 'kirinnee/ferretry';
+/** The base branch a try instance may be built for. */
+export const BASE_BRANCH = 'rebuild/5.0-after';
+/** The app workflow, and the run title it sets (`run-name: try PR ${{ inputs.pr }}`): the only way a run is matched to a PR. */
+export const APP_WORKFLOW = 'pwa-pages-try.yaml';
+export const appRunTitle = (pr: number): string => `try PR ${pr}`;
+export const workflowUrl = (): string => `https://github.com/${REPO}/actions/workflows/${APP_WORKFLOW}`;
+/** How long `up` waits for the dispatched app run to show up in the run list. */
+export const APP_RUN_APPEAR_MS = 60_000;
+/** How many instances may be live at once; a fourth is refused (eviction is a later piece). */
+export const MAX_SLOTS = 3;
+/** Slot `n` listens on `BASE_PORT + n`. 7457 is the owner's fy5, so nothing here is near it. */
+export const BASE_PORT = 7600;
+export const BUILD_TARGET = 'linux-x64-baseline';
+/** A pairing loop gives up after this long. */
+export const PAIR_LOOP_LIMIT_MS = 30 * 60 * 1000;
+
+// ─── names, ports, origins ───────────────────────────────────────────────────────────────────────────────────────
+
+export const slotNumbers = (): readonly number[] => Array.from({ length: MAX_SLOTS }, (_, slot) => slot);
+export const slotPort = (slot: number): number => BASE_PORT + slot;
+export const slotRoot = (root: string, slot: number): string => `${root}/${slot}`;
+/** The daemon's home. It is a folder of its own INSIDE the slot, because a daemon refuses a home that holds other files. */
+export const slotHome = (root: string, slot: number): string => `${slotRoot(root, slot)}/home`;
+export const slotBin = (root: string, slot: number): string => `${slotRoot(root, slot)}/bin`;
+/** Where a rebuild is made and checked while the old `bin/` still runs, and where the old one waits during the swap. */
+export const slotBinNew = (root: string, slot: number): string => `${slotBin(root, slot)}.new`;
+export const slotBinOld = (root: string, slot: number): string => `${slotBin(root, slot)}.old`;
+export const slotUrl = (slot: number): string => `http://127.0.0.1:${slotPort(slot)}`;
+/** The hosted app of one PR: the bare link, no secret in it. */
+export const appOrigin = (pr: number): string => `https://try-pr-${pr}.ferretry-try.pages.dev`;
+export const appLink = (pr: number): string => `${appOrigin(pr)}/`;
+export const pairFallbackLink = (pr: number): string => `${appOrigin(pr)}/pair`;
+export const buildTree = (root: string, pr: number): string => `${root}/build/pr-${pr}`;
+/** The trusted checkout of the base branch: the only place direnv and nix are ever run, never on a PR's tree. */
+export const baseTree = (root: string): string => `${root}/base`;
+
+/** The PR number as written on a command line: whole, positive, no sign, no spaces. */
+export function parsePr(text: string | undefined): number | undefined {
+  if (text === undefined || !/^[1-9][0-9]{0,8}$/u.test(text)) return undefined;
+  return Number(text);
+}
+
+/** `--slot=N` as written on a command line: one digit naming a real slot (0 … MAX_SLOTS-1), else `undefined`. */
+export function parseSlotFlag(flag: string): number | undefined {
+  const match = /^--slot=([0-9])$/u.exec(flag);
+  const slot = match?.[1] === undefined ? undefined : Number(match[1]);
+  return slot !== undefined && slot < MAX_SLOTS ? slot : undefined;
+}
+
+/** A title from the network is text for a terminal: C0 and C1 control characters (escape sequences included) are dropped. */
+export const printable = (text: string): string =>
+  // eslint-disable-next-line no-control-regex
+  text.replace(/[\u0000-\u001f\u007f-\u009f]/gu, '');
+
+// ─── slots ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface SlotRecord {
+  readonly pr: number;
+  readonly slot: number;
+  /** The merge commit the daemon was built from; absent while the first build runs. */
+  readonly sha?: string;
+  readonly created: string;
+  /** The app workflow run, absent with `--no-app`. */
+  readonly appRunId?: number;
+}
+
+export type SlotChoice =
+  | { readonly kind: 'reuse'; readonly slot: number }
+  | { readonly kind: 'new'; readonly slot: number }
+  | { readonly kind: 'full'; readonly taken: readonly { readonly slot: number; readonly pr: number }[] };
+
+/** The PR's own slot when it has one (same home, same identity, so the owner stays paired), else the lowest free one. */
+export function chooseSlot(records: readonly SlotRecord[], pr: number, want?: number): SlotChoice {
+  const own = records.find(record => record.pr === pr);
+  if (own !== undefined) return { kind: 'reuse', slot: own.slot };
+  const used = new Set(records.map(record => record.slot));
+  // `--slot N` asks for one slot (a live check wants a known port); a taken or unknown one is refused, never swapped.
+  if (want !== undefined) {
+    return want >= 0 && want < MAX_SLOTS && !used.has(want) ? { kind: 'new', slot: want } : fullFor(records);
+  }
+  const free = slotNumbers().find(slot => !used.has(slot));
+  return free === undefined ? fullFor(records) : { kind: 'new', slot: free };
+}
+
+const fullFor = (records: readonly SlotRecord[]): SlotChoice => ({
+  kind: 'full',
+  taken: [...records].sort((a, b) => a.slot - b.slot).map(record => ({ slot: record.slot, pr: record.pr })),
+});
+
+export const fullSentence = (taken: readonly { slot: number; pr: number }[]): string =>
+  `no slot is free for this request (${taken.map(t => `slot ${t.slot} = PR ${t.pr}`).join(', ')}); ` +
+  'run `fy-try down <pr>` for one of those first (automatic eviction is a later piece)';
+
+/** The `slots.json` text → records, dropping anything malformed (the file is ours, but a half-written one must not crash). */
+export function parseSlots(text: string | undefined): readonly SlotRecord[] {
+  if (text === undefined) return [];
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  const slots = (value as { slots?: unknown } | null)?.slots;
+  if (!Array.isArray(slots)) return [];
+  const records: SlotRecord[] = [];
+  for (const item of slots as Record<string, unknown>[]) {
+    const { pr, slot, sha, created, appRunId } = item ?? {};
+    if (typeof pr !== 'number' || typeof slot !== 'number' || typeof created !== 'string') continue;
+    if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_SLOTS) continue;
+    records.push({
+      pr,
+      slot,
+      created,
+      ...(typeof sha === 'string' ? { sha } : {}),
+      ...(typeof appRunId === 'number' ? { appRunId } : {}),
+    });
+  }
+  return records;
+}
+
+export const upsertSlot = (records: readonly SlotRecord[], next: SlotRecord): readonly SlotRecord[] =>
+  [...records.filter(record => record.slot !== next.slot), next].sort((a, b) => a.slot - b.slot);
+export const dropSlot = (records: readonly SlotRecord[], slot: number): readonly SlotRecord[] =>
+  records.filter(record => record.slot !== slot);
+export const serializeSlots = (records: readonly SlotRecord[]): string =>
+  `${JSON.stringify({ slots: records }, null, 2)}\n`;
+
+// ─── the pull request ────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface PullFacts {
+  readonly state: string;
+  readonly base: string;
+  readonly title: string;
+  readonly mergeCommit?: string;
+  readonly head: string;
+  /** `owner/name` of the repository the PR's branch lives in; absent when GitHub says none (a deleted fork). */
+  readonly headRepo?: string;
+  readonly mergeable: boolean | null;
+}
+
+/** What `gh api repos/<repo>/pulls/<n>` said, reduced to what a try needs. `undefined` when it is not a pull request. */
+export function parsePull(value: unknown): PullFacts | undefined {
+  const pull = value as {
+    state?: unknown;
+    title?: unknown;
+    base?: { ref?: unknown };
+    head?: { sha?: unknown; repo?: { full_name?: unknown } | null };
+    merge_commit_sha?: unknown;
+    mergeable?: unknown;
+  } | null;
+  if (typeof pull?.state !== 'string' || typeof pull.title !== 'string') return undefined;
+  if (typeof pull.base?.ref !== 'string' || typeof pull.head?.sha !== 'string') return undefined;
+  const mergeable = typeof pull.mergeable === 'boolean' ? pull.mergeable : null;
+  return {
+    state: pull.state,
+    base: pull.base.ref,
+    title: pull.title,
+    head: pull.head.sha,
+    ...(typeof pull.head.repo?.full_name === 'string' ? { headRepo: pull.head.repo.full_name } : {}),
+    mergeable,
+    ...(typeof pull.merge_commit_sha === 'string' && pull.merge_commit_sha !== ''
+      ? { mergeCommit: pull.merge_commit_sha }
+      : {}),
+  };
+}
+
+/** Why this PR cannot be built, as a sentence; `undefined` when it can. */
+export function refusePull(pr: number, pull: PullFacts): string | undefined {
+  // First, before anything else is said about it: a PR from another repository is someone else's code, and building it
+  // runs that code as the owner on this box. The repository must be exactly ours; no head repository (deleted fork) is not.
+  if (pull.headRepo !== REPO) {
+    return `PR ${pr} comes from ${pull.headRepo === undefined ? 'a repository GitHub no longer lists' : 'another repository'}; a fork PR is never built on this box, because building it would run a stranger's code as you (only branches of ${REPO} are built)`;
+  }
+  if (pull.state !== 'open') return `PR ${pr} is ${pull.state}, not open`;
+  if (pull.base !== BASE_BRANCH) return `PR ${pr} targets ${pull.base}; fy-try builds only PRs into ${BASE_BRANCH}`;
+  if (pull.mergeCommit === undefined) {
+    return pull.mergeable === false
+      ? `PR ${pr} has merge conflicts, so GitHub has no merge commit to build; rebase it first`
+      : `PR ${pr} has no merge commit yet (GitHub is still computing it); try again in a minute`;
+  }
+  return undefined;
+}
+
+export const short = (sha: string): string => sha.slice(0, 7);
+
+export interface ListedRun {
+  readonly databaseId: number;
+  readonly createdAt: string;
+  readonly displayTitle: string;
+  readonly url: string;
+}
+
+/**
+ * The app run dispatched for this PR: created since `startedMs` AND titled exactly `try PR <n>` (the workflow's `run-name`).
+ * No other run is ever taken, so two leads dispatching at once each wait on their own; the newest match wins.
+ */
+export function findAppRun(listed: readonly ListedRun[], pr: number, startedMs: number): ListedRun | undefined {
+  return listed
+    .filter(item => item.displayTitle === appRunTitle(pr) && Date.parse(item.createdAt) >= startedMs)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+}
+
+// ─── the container ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The one local image every instance and every build runs in (see `Dockerfile`). Never pulled: built here, nothing secret in it. */
+export const IMAGE = 'fy-try-base';
+/**
+ * The named volume that keeps bun's download cache between builds of ONE PR (the build's own home is thrown away). One per
+ * PR, so a build can never plant packages that another PR's build then uses; `down` removes it, by this exact name.
+ */
+export const bunCacheVolume = (pr: number): string => `fy-try-bun-cache-${pr}`;
+export const isBunCacheVolumeName = (name: string): boolean => /^fy-try-bun-cache-[1-9][0-9]{0,8}$/u.test(name);
+/** The host's nix store, the ONLY part of `/nix` a container sees: `/nix/var` holds the nix-daemon socket (see `exposesNixVar`). */
+export const NIX_STORE = '/nix/store';
+/** Where the pieces appear INSIDE a container. */
+export const IN_BIN = '/fy/bin';
+/**
+ * The daemon's home INSIDE the container is the default home (`~/.ferretry`), not a path of its own: a ferret's `fy` is
+ * given no `FY_HOME`, `FY_URL` or `FY_PORT`, so it finds its daemon through the default home's run record. At any other
+ * path it dials port 7457 and is refused (measured). It is still short enough for the daemon's socket-path limit.
+ */
+export const inHome = (userHome: string): string => `${userHome}/.ferretry`;
+export const IN_SRC = '/src';
+export const IN_CACHE = '/cache';
+/** The uid:gid of the user, and of every process in a container. */
+export const CONTAINER_USER = '1000:1000';
+/** What a container may use, instance and build alike. The cap is the container's own, so no systemd is needed. */
+export const CONTAINER_LIMITS = { memory: '8g', memorySwap: '8g', pidsLimit: 4096, cpuShares: 256 } as const;
+
+/** The two container names this tool may ever act on. Anything else is refused before a docker command is built. */
+export const containerName = (slot: number): string => `fy-try-${slot}`;
+export const buildContainerName = (slot: number): string => `fy-try-build-${slot}`;
+export const isTryContainerName = (name: string): boolean =>
+  new RegExp(`^fy-try-(build-)?[0-${MAX_SLOTS - 1}]$`, 'u').test(name);
+
+export interface SlotPaths {
+  readonly userHome: string;
+  readonly root: string;
+  readonly slot: number;
+}
+
+export interface Mount {
+  readonly src: string;
+  readonly dst: string;
+  readonly readOnly: boolean;
+}
+
+export const mountKey = (mount: Mount): string => `${mount.src} -> ${mount.dst} ${mount.readOnly ? 'ro' : 'rw'}`;
+/** `--mount` is a comma-separated list of `key=value`: a comma or an equals sign in a path could add a key of its own. */
+export const mountSyntaxProblem = (mount: Mount): string | undefined =>
+  /[,=\n\0]/u.test(mount.src) || /[,=\n\0]/u.test(mount.dst)
+    ? `a mount path holds a comma, an equals sign or a line break (${JSON.stringify(mount.src)} -> ${JSON.stringify(mount.dst)})`
+    : undefined;
+
+const mountArg = (mount: Mount): string => {
+  const problem = mountSyntaxProblem(mount);
+  if (problem !== undefined) throw new Error(problem);
+  return `type=bind,src=${mount.src},dst=${mount.dst}${mount.readOnly ? ',readonly' : ''}`;
+};
+
+/**
+ * Whether a mount shows a container `/nix/var` (where the nix-daemon's socket is: a read-only mount does not stop a
+ * `connect()`, and the daemon treats this user as trusted), or `/nix` or `/` themselves, which contain it.
+ */
+export const exposesNixVar = (mount: Mount): boolean =>
+  [mount.src, mount.dst].some(path => {
+    const clean = path.replace(/\/+$/u, '') || '/';
+    return clean === '/' || clean === '/nix' || clean === '/nix/var' || clean.startsWith('/nix/var/');
+  });
+
+/** The passwd home of a uid in `/etc/passwd` text; `undefined` when the uid has no line. */
+export function passwdHome(passwd: string, uid: number): string | undefined {
+  for (const line of passwd.split('\n')) {
+    const fields = line.split(':');
+    if (fields.length >= 6 && fields[2] === String(uid)) return fields[5];
+  }
+  return undefined;
+}
+
+/** Why this process's home is not one to run containers from, as a sentence; `undefined` when it is uid 1000's own. */
+export function homeProblem(home: string, passwd: string): string | undefined {
+  const own = passwdHome(passwd, 1000);
+  if (own === undefined) return 'uid 1000 has no line in /etc/passwd';
+  return home === own
+    ? undefined
+    : `HOME is not uid 1000's home (${own}); refusing to build mounts from a steered HOME`;
+}
+
+/** Whether a built file may be copied into a slot: a plain file, one name, not a link. `facts` come from `lstat`/`fstat`. */
+export function builtFileProblem(
+  facts: { readonly regular: boolean; readonly symlink: boolean; readonly nlink: number },
+  name: string,
+): string | undefined {
+  if (facts.symlink) return `the compile left ${name} as a symbolic link; refusing to copy through it`;
+  if (!facts.regular) return `the compile left ${name} as something other than a regular file; refusing to copy it`;
+  if (facts.nlink !== 1) return `the compile left ${name} with ${facts.nlink} hard links; refusing to copy it`;
+  return undefined;
+}
+
+/** `pair` prints a live pairing code: only to a person's terminal, never to a pipe or a file. */
+export const pairTerminalProblem = (stdinTty: boolean, stdoutTty: boolean): string | undefined =>
+  stdinTty && stdoutTty
+    ? undefined
+    : "pair shows a live pairing code, so it needs a terminal on both input and output; run this in the owner's terminal";
+
+/**
+ * The ONLY paths an instance sees. Of the user's home it gets the two personal logins and nothing else: not `~/.ssh`, not
+ * `~/.fy-try` (the allowlist lives there), not the other slots. `/nix/store` is read-only (never `/nix`: its `var/`
+ * holds the nix-daemon socket); the slot's binaries are read-only;
+ * the instance's own home is the one place it writes besides the two logins.
+ */
+export function instanceMounts(paths: SlotPaths): readonly Mount[] {
+  return [
+    { src: NIX_STORE, dst: NIX_STORE, readOnly: true },
+    { src: slotBin(paths.root, paths.slot), dst: IN_BIN, readOnly: true },
+    { src: slotHome(paths.root, paths.slot), dst: inHome(paths.userHome), readOnly: false },
+    { src: `${paths.userHome}/.claude`, dst: `${paths.userHome}/.claude`, readOnly: false },
+    { src: `${paths.userHome}/.codex`, dst: `${paths.userHome}/.codex`, readOnly: false },
+    // A single file: Claude Code's atomic rename onto it fails with EBUSY, and it then writes in place (measured).
+    { src: `${paths.userHome}/.claude.json`, dst: `${paths.userHome}/.claude.json`, readOnly: false },
+  ];
+}
+
+/** The build's mounts: the toolchain, the one PR tree, bun's cache. No login, no home, no allowlist. */
+export function buildMounts(tree: string): readonly Mount[] {
+  return [
+    { src: NIX_STORE, dst: NIX_STORE, readOnly: true },
+    { src: tree, dst: IN_SRC, readOnly: false },
+  ];
+}
+
+/** The names a container's environment holds, and ONLY these (the image adds none of its own beyond PATH, which is replaced). */
+export const INSTANCE_ENV_NAMES = ['HOME', 'LANG', 'PATH', 'FY_HOME', 'FY_PORT'] as const;
+
+/**
+ * The daemon container's environment: five names, nothing from the caller. `profileBin` is the host's nix profile `bin`
+ * resolved on the HOST (`readlink -f ~/.nix-profile`), since the home symlink itself is not mounted.
+ */
+export function instanceEnv(
+  paths: SlotPaths,
+  profileBin: string,
+): Readonly<Record<(typeof INSTANCE_ENV_NAMES)[number], string>> {
+  return {
+    HOME: paths.userHome,
+    LANG: 'C.UTF-8',
+    PATH: `${IN_BIN}:${profileBin}:/usr/bin:/bin`,
+    FY_HOME: inHome(paths.userHome),
+    FY_PORT: String(slotPort(paths.slot)),
+  };
+}
+
+/** Flags no container of this tool may ever carry. Tests assert none of them is in any argv builder's output. */
+export const FORBIDDEN_DOCKER_FLAGS = [
+  '--privileged',
+  '--network=host',
+  '--net=host',
+  '--pid=host',
+  '--ipc=host',
+  '--userns=host',
+  '--cap-add',
+  '--security-opt',
+  '--device',
+  '-p',
+  '--publish',
+  '-P',
+  '--publish-all',
+  '--volumes-from',
+  '--env-file',
+] as const;
+
+const commonFlags = (name: string, mode: 'daemon' | 'build'): readonly string[] => [
+  'run',
+  ...(mode === 'daemon' ? ['--detach'] : ['--rm']),
+  `--name=${name}`,
+  '--init',
+  `--user=${CONTAINER_USER}`,
+  '--restart=no',
+  '--network=bridge',
+  `--memory=${CONTAINER_LIMITS.memory}`,
+  `--memory-swap=${CONTAINER_LIMITS.memorySwap}`,
+  `--pids-limit=${CONTAINER_LIMITS.pidsLimit}`,
+  `--cpu-shares=${CONTAINER_LIMITS.cpuShares}`,
+];
+
+const envFlags = (env: Readonly<Record<string, string>>): readonly string[] =>
+  Object.entries(env).map(([name, value]) => `--env=${name}=${value}`);
+
+/** `docker run` arguments that start the daemon container. */
+export function instanceRunArgs(paths: SlotPaths, profileBin: string): readonly string[] {
+  return [
+    ...commonFlags(containerName(paths.slot), 'daemon'),
+    ...instanceMounts(paths).map(mount => `--mount=${mountArg(mount)}`),
+    ...envFlags(instanceEnv(paths, profileBin)),
+    IMAGE,
+    `${IN_BIN}/fyd`,
+  ];
+}
+
+/**
+ * `docker exec` arguments for one `fy` call at an instance. The container's own environment is the whole environment;
+ * `FY_URL` pins the address, so a down daemon is an error and never a daemon started by `fy` itself.
+ */
+export function execFyArgs(
+  slot: number,
+  args: readonly string[],
+  terminal: { stdin: boolean; tty: boolean },
+): readonly string[] {
+  return [
+    'exec',
+    ...(terminal.stdin ? ['--interactive'] : []),
+    ...(terminal.tty ? ['--tty'] : []),
+    `--env=FY_URL=${slotUrl(slot)}`,
+    containerName(slot),
+    `${IN_BIN}/fy`,
+    ...args,
+  ];
+}
+
+/** The compile's environment: PR code runs under it, so it holds the build's own settings and no name of the caller's. */
+export function buildEnv(pr: number, toolDirs: readonly string[], buildTime: string): Readonly<Record<string, string>> {
+  return {
+    HOME: '/tmp/home',
+    LANG: 'C.UTF-8',
+    PATH: [...toolDirs, '/usr/bin', '/bin'].join(':'),
+    FY_HOSTED_APP_ORIGIN: appOrigin(pr),
+    COMPILE_TARGETS: BUILD_TARGET,
+    // The tree is an export, not a checkout: `scripts/ci/setup.sh` would ask git for a toplevel. `compile.sh` installs itself.
+    FY_CI_SETUP_DONE: '1',
+    // The export has no git history: the build stamp is the merge commit's own time (scripts/ci/build-time.sh), read on the host.
+    FY_BUILD_TIME: buildTime,
+    BUN_INSTALL_CACHE_DIR: IN_CACHE,
+  };
+}
+
+/** `docker run` arguments that run the compile of one PR tree in a throwaway container. */
+export function buildRunArgs(
+  slot: number,
+  pr: number,
+  tree: string,
+  toolDirs: readonly string[],
+  buildTime: string,
+): readonly string[] {
+  return [
+    ...commonFlags(buildContainerName(slot), 'build'),
+    `--workdir=${IN_SRC}`,
+    ...buildMounts(tree).map(mount => `--mount=${mountArg(mount)}`),
+    `--mount=type=volume,src=${bunCacheVolume(pr)},dst=${IN_CACHE}`,
+    ...envFlags(buildEnv(pr, toolDirs, buildTime)),
+    IMAGE,
+    'bash',
+    '-c',
+    'mkdir -p "$HOME" && exec bash scripts/release/compile.sh',
+  ];
+}
+
+/** The `/nix/store` entries of a PATH, in order, once each: the toolchain the base checkout's dev shell pins. */
+export function nixStoreDirs(pathText: string): readonly string[] {
+  return [
+    ...new Set(
+      pathText
+        .trim()
+        .split(':')
+        .filter(dir => /^\/nix\/store\/[^/]+(\/.*)?$/u.test(dir)),
+    ),
+  ];
+}
+
+/** Names a daemon container's environment must never carry: the caller's login, session and credential. */
+export const FORBIDDEN_ENV_NAMES = [
+  'CLAUDE_CONFIG_DIR',
+  'CODEX_HOME',
+  'FY_SESSION_TOKEN',
+  'FY_TOKEN',
+  'FY_CREDENTIAL',
+  'FY_URL',
+] as const;
+
+/** The sentence when a container's environment is not exactly the five names; `undefined` when it is. */
+export function envProblem(names: readonly string[]): string | undefined {
+  const forbidden = names.filter(name => (FORBIDDEN_ENV_NAMES as readonly string[]).includes(name));
+  if (forbidden.length > 0) return `the container's environment holds ${forbidden.join(', ')}`;
+  const expected = [...INSTANCE_ENV_NAMES].sort().join(',');
+  const actual = [...names].sort().join(',');
+  return actual === expected ? undefined : `the container's environment is ${actual}, not ${expected}`;
+}
+
+/** `docker inspect` JSON `Config.Env` entries (`NAME=value`) → the names (values are never needed). */
+export const envNames = (entries: readonly string[]): readonly string[] =>
+  entries.map(entry => entry.split('=')[0] ?? '').filter(name => name !== '');
+
+/** `/proc/<pid>/environ` text → the names. */
+export const environNames = (environ: string): readonly string[] => envNames(environ.split('\0'));
+
+export interface ContainerFacts {
+  readonly running: boolean;
+  readonly privileged: boolean;
+  readonly network: string;
+  readonly ports: readonly string[];
+  readonly capAdd: readonly string[];
+  readonly securityOpt: readonly string[];
+  readonly devices: number;
+  readonly init: boolean;
+  readonly user: string;
+  readonly restart: string;
+  readonly memory: number;
+  readonly memorySwap: number;
+  readonly pidsLimit: number;
+  readonly cpuShares: number;
+  readonly mounts: readonly Mount[];
+  readonly env: readonly string[];
+}
+
+/** `docker inspect <name>` JSON → the facts the checks read. `undefined` when it is not one container's description. */
+export function parseInspect(value: unknown): ContainerFacts | undefined {
+  const one = (Array.isArray(value) ? value[0] : undefined) as
+    | {
+        State?: { Running?: unknown };
+        Config?: { User?: unknown; Env?: unknown };
+        HostConfig?: Record<string, unknown>;
+        Mounts?: { Type?: unknown; Source?: unknown; Destination?: unknown; RW?: unknown }[];
+      }
+    | undefined;
+  const host = one?.HostConfig;
+  if (one === undefined || host === undefined || !Array.isArray(one.Mounts)) return undefined;
+  const list = (item: unknown): readonly string[] =>
+    Array.isArray(item) ? item.filter((entry): entry is string => typeof entry === 'string') : [];
+  const num = (item: unknown): number => (typeof item === 'number' ? item : -1);
+  const bindings = host.PortBindings;
+  const ports =
+    bindings !== null && typeof bindings === 'object' ? Object.keys(bindings as Record<string, unknown>) : [];
+  const mounts: Mount[] = [];
+  for (const item of one.Mounts) {
+    if (typeof item.Source !== 'string' || typeof item.Destination !== 'string') return undefined;
+    mounts.push({ src: item.Source, dst: item.Destination, readOnly: item.RW === false });
+  }
+  return {
+    running: one.State?.Running === true,
+    privileged: host.Privileged === true,
+    network: typeof host.NetworkMode === 'string' ? host.NetworkMode : '?',
+    ports: [...ports, ...(host.PublishAllPorts === true ? ['(all)'] : [])],
+    capAdd: list(host.CapAdd),
+    securityOpt: list(host.SecurityOpt),
+    devices: Array.isArray(host.Devices) ? host.Devices.length : 0,
+    init: host.Init === true,
+    user: typeof one.Config?.User === 'string' ? one.Config.User : '?',
+    restart:
+      typeof (host.RestartPolicy as { Name?: unknown } | undefined)?.Name === 'string'
+        ? (host.RestartPolicy as { Name: string }).Name || 'no'
+        : '?',
+    memory: num(host.Memory),
+    memorySwap: num(host.MemorySwap),
+    pidsLimit: num(host.PidsLimit),
+    cpuShares: num(host.CpuShares),
+    mounts,
+    env: list(one.Config?.Env),
+  };
+}
+
+const GIB = 1024 ** 3;
+
+/**
+ * What a running instance container must be, read back from Docker rather than trusted from the argv that started it:
+ * no socket, not privileged, bridge network, nothing published, no added capability, the exact mount list, user 1000.
+ * An empty list means it is.
+ */
+export function containerProblems(facts: ContainerFacts, paths: SlotPaths, profileBin: string): readonly string[] {
+  const problems: string[] = [];
+  if (!facts.running) problems.push('it is not running');
+  if (facts.privileged) problems.push('it is privileged');
+  if (facts.network !== 'bridge') problems.push(`its network is ${facts.network}, not bridge`);
+  if (facts.ports.length > 0) problems.push(`it publishes ports (${facts.ports.join(', ')})`);
+  if (facts.capAdd.length > 0) problems.push(`it adds capabilities (${facts.capAdd.join(', ')})`);
+  if (facts.securityOpt.length > 0) problems.push(`it sets security options (${facts.securityOpt.join(', ')})`);
+  if (facts.devices > 0) problems.push('it is given devices');
+  if (!facts.init) problems.push('it has no init');
+  if (facts.user !== CONTAINER_USER) problems.push(`it runs as ${facts.user}, not ${CONTAINER_USER}`);
+  if (facts.restart !== 'no') problems.push(`its restart policy is ${facts.restart}`);
+  if (facts.memory !== 8 * GIB || facts.memorySwap !== 8 * GIB) problems.push('its memory cap is not 8g (swap 8g)');
+  if (facts.pidsLimit !== CONTAINER_LIMITS.pidsLimit) problems.push(`its pids limit is ${facts.pidsLimit}`);
+  if (facts.cpuShares !== CONTAINER_LIMITS.cpuShares) problems.push(`its cpu shares are ${facts.cpuShares}`);
+  if (facts.mounts.some(mount => mount.src.includes('docker.sock') || mount.dst.includes('docker.sock'))) {
+    problems.push('it mounts a docker socket');
+  }
+  if (facts.mounts.some(exposesNixVar)) problems.push('it mounts /nix/var (or /nix), where the nix-daemon socket is');
+  const wanted = instanceMounts(paths).map(mountKey).sort();
+  const actual = facts.mounts.map(mountKey).sort();
+  if (wanted.join('\n') !== actual.join('\n'))
+    problems.push(`its mounts are not exactly the allowed set:\n    ${actual.join('\n    ')}`);
+  const env = envProblem(envNames(facts.env));
+  if (env !== undefined) problems.push(env);
+  const expectedPath = instanceEnv(paths, profileBin).PATH;
+  if (!facts.env.includes(`PATH=${expectedPath}`)) problems.push('its PATH is not the one it was given');
+  return problems;
+}
+
+// ─── the personal-login proof ────────────────────────────────────────────────────────────────────────────────────
+
+export type AccountProblem = 'unreadable' | 'not-allowed' | 'liftoff-address' | 'liftoff-organization';
+
+export interface AccountFacts {
+  readonly email: string | undefined;
+  readonly organization?: string | undefined;
+}
+
+/** The allowlist file → lowercase addresses. Never printed; only compared. */
+export const parseAllowedAccounts = (text: string): ReadonlySet<string> =>
+  new Set(
+    text
+      .split('\n')
+      .map(line => line.trim().toLowerCase())
+      .filter(line => line !== '' && !line.startsWith('#')),
+  );
+
+/** The problem, by CODE only: the address itself is never part of any sentence. */
+export function accountProblem(facts: AccountFacts, allowed: ReadonlySet<string>): AccountProblem | undefined {
+  const email = facts.email?.trim().toLowerCase();
+  if (email === undefined || email === '') return 'unreadable';
+  if (email.endsWith('@liftoff.ai')) return 'liftoff-address';
+  if ((facts.organization ?? '').toLowerCase().includes('liftoff')) return 'liftoff-organization';
+  if (!allowed.has(email)) return 'not-allowed';
+  return undefined;
+}
+
+export const ACCOUNT_PROBLEM_SENTENCE: Readonly<Record<AccountProblem, string>> = {
+  unreadable: 'the account could not be read',
+  'not-allowed': 'the account is not a line of ~/.fy-try/allowed-accounts',
+  'liftoff-address': 'the account is a @liftoff.ai address',
+  'liftoff-organization': 'the account belongs to an organization named liftoff',
+};
+
+/** `~/.claude.json` → the signed-in account. */
+export function claudeAccount(json: unknown): AccountFacts {
+  const account = (json as { oauthAccount?: { emailAddress?: unknown; organizationName?: unknown } } | null)
+    ?.oauthAccount;
+  return {
+    email: typeof account?.emailAddress === 'string' ? account.emailAddress : undefined,
+    organization: typeof account?.organizationName === 'string' ? account.organizationName : undefined,
+  };
+}
+
+/** `~/.codex/auth.json` → the `email` claim of its `id_token`. Reads that claim and nothing else. */
+export function codexAccount(json: unknown): AccountFacts {
+  const token = (json as { tokens?: { id_token?: unknown } } | null)?.tokens?.id_token;
+  if (typeof token !== 'string') return { email: undefined };
+  const payload = token.split('.')[1];
+  if (payload === undefined) return { email: undefined };
+  try {
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { email?: unknown };
+    return { email: typeof claims.email === 'string' ? claims.email : undefined };
+  } catch {
+    return { email: undefined };
+  }
+}
+
+export interface LinkedRuntime {
+  readonly name: string;
+  /** Whether a ferret can start on it now (`launch.available`). */
+  readonly launchable: boolean;
+  readonly harness: string;
+  readonly loginId: string;
+  readonly store: string;
+}
+
+/** `fy runtime ls --json` → each runtime's name, harness and the login it uses. */
+export function parseRuntimes(value: unknown): readonly LinkedRuntime[] {
+  const runtimes = (value as { runtimes?: unknown } | null)?.runtimes;
+  if (!Array.isArray(runtimes)) return [];
+  const out: LinkedRuntime[] = [];
+  for (const item of runtimes as Record<string, unknown>[]) {
+    const credential = item.credential as { id?: unknown; store?: unknown } | undefined;
+    if (typeof item.name !== 'string' || typeof item.harness !== 'string') continue;
+    if (typeof credential?.id !== 'string' || typeof credential.store !== 'string') continue;
+    out.push({
+      name: item.name,
+      harness: item.harness,
+      loginId: credential.id,
+      store: credential.store,
+      launchable: (item.launch as { available?: unknown } | undefined)?.available === true,
+    });
+  }
+  return out;
+}
+
+/**
+ * Whether a login file says only "this harness, kept in the host's own folder": no `home`, `path` or variable that could
+ * point it at another login. With the daemon's environment proven free of CLAUDE_CONFIG_DIR / CODEX_HOME, such a login is
+ * the harness's own default folder under HOME: `~/.claude` / `~/.codex`.
+ */
+export function loginIsPlainHost(yamlText: string): boolean {
+  const keys = yamlText
+    .split('\n')
+    .filter(line => line.trim() !== '' && !line.trimStart().startsWith('#'))
+    .map(line => (/^([A-Za-z_][\w-]*):\s*(.*)$/u.exec(line) ?? [])[1]);
+  if (keys.some(key => key === undefined)) return false;
+  const set = new Set(keys);
+  return (
+    set.size === keys.length &&
+    keys.every(key => key === 'harness' || key === 'store') &&
+    /^store:\s*host\s*$/mu.test(yamlText)
+  );
+}
+
+/** The home each harness's default sign-in lives in, under the user's HOME. */
+export const hostCredentialHome = (harness: string, userHome: string): string | undefined =>
+  harness === 'claude-code' ? `${userHome}/.claude` : harness === 'codex' ? `${userHome}/.codex` : undefined;
+
+// ─── what the daemon says ────────────────────────────────────────────────────────────────────────────────────────
+
+/** `fy daemon status --json` → whether it serves. */
+export const daemonServes = (value: unknown): boolean => {
+  const status = value as { running?: unknown; reachability?: unknown } | null;
+  return status?.running === true && status.reachability === 'serving';
+};
+
+/** `fy config status --json` → the home it reports (the config folder's parent). */
+export function reportedHome(value: unknown): string | undefined {
+  const directory = (value as { directory?: unknown } | null)?.directory;
+  if (typeof directory !== 'string' || !directory.endsWith('/config')) return undefined;
+  return directory.slice(0, -'/config'.length);
+}
+
+/** `fy config status --json` → the files in effect with their state, so the caller can prove the two seeds. */
+export function configStates(value: unknown): Readonly<Record<string, string>> {
+  const files = (value as { files?: unknown } | null)?.files;
+  const out: Record<string, string> = {};
+  if (!Array.isArray(files)) return out;
+  for (const file of files as { path?: unknown; state?: unknown }[]) {
+    if (typeof file.path === 'string' && typeof file.state === 'string') out[file.path] = file.state;
+  }
+  return out;
+}
+
+export const gateYaml = (): string =>
+  [
+    'security:',
+    '  unlockOnOpen: false',
+    '  unlockValidityHours: 8',
+    '  stepUpOnActions: false',
+    '  stepUpWindowMinutes: 15',
+    '  deviceKeyRotationDays: 30',
+    '  idleExpiryDays: 1',
+    '',
+  ].join('\n');
+
+export const limitsYaml = (): string => 'enabled: false\n';
+
+/** `fy runtime link --json` → whether the change really ran. */
+export const linkExecuted = (value: unknown): boolean =>
+  (value as { outcome?: { outcome?: unknown } } | null)?.outcome?.outcome === 'executed';
+
+// ─── the pairing loop ────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Whether a minted offer is one another device can redeem. `fy pair` names the rendezvous it found ("the rendezvous at
+ * https://…") only when the daemon has discovered the hosted relay; with none it says the link works on this machine only.
+ */
+export const relayDiscovered = (pairOutput: string): boolean => /the rendezvous at https:\/\/\S+/u.test(pairOutput);
+
+/** Clear the screen and the terminal's own scrollback. */
+export const CLEAR_SCREEN = '\u001b[H\u001b[2J\u001b[3J';
+
+export const pairHeader = (pr: number, title: string, sha: string | undefined): string =>
+  [`PR ${pr} · ${printable(title)}`, `built from ${sha === undefined ? 'unknown' : short(sha)}`, appLink(pr), ''].join(
+    '\n',
+  );
+
+export const pairFallbackLine = (pr: number): string =>
+  `If the link opens the app but does not pair: long-press it, Copy, open ${pairFallbackLink(pr)} and paste.`;
+
+export const pairedSentence = (pr: number): string => `Paired. Next time just open ${appLink(pr)}`;
+
+// ─── status ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export const rebuildVerdict = (built: string | undefined, current: string | undefined): string => {
+  if (built === undefined) return 'not built yet';
+  if (current === undefined) return `built ${short(built)} (PR's current commit unknown)`;
+  return built === current
+    ? `built ${short(built)} (current)`
+    : `built ${short(built)}, PR is at ${short(current)}: rebuild needed`;
+};
+
+/** A pairing screen that ended because the person pressed Ctrl-C: the signal, or the 128+signal exit a container's tty reports. */
+export const wasInterrupted = (code: number, signal: string | undefined): boolean =>
+  signal !== undefined || code === 130 || code === 143;
+
+/**
+ * The sample project, INSIDE the container but outside the daemon's own home: the daemon registers only folders outside its
+ * home (the kernel's `imports` root refuses the rest), so `FY_HOME/sample` cannot be a project. It lives in the container's
+ * own writable layer, which needs no mount and goes with the container; every `up` makes it again.
+ */
+export const sampleDir = (userHome: string): string => `${userHome}/sample`;
+export const SAMPLE_SCRIPT = [
+  'set -e',
+  'mkdir -p "$1"',
+  'cd "$1"',
+  'if [ ! -d .git ]; then',
+  "  printf '# sample\\n\\nA folder to try this instance in. Safe to change.\\n' > README.md",
+  '  git init --quiet',
+  '  git add README.md',
+  '  git -c user.name=fy-try -c user.email=fy-try@localhost commit --quiet -m sample',
+  'fi',
+].join('\n');
