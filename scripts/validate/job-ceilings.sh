@@ -18,8 +18,8 @@ for workflow in .github/workflows/*.yaml .github/workflows/*.yml; do
     if [[ ${ceiling} == "none" ]]; then
       echo "❌ ${workflow}: job '${job}' has no timeout-minutes; size it at two to three times its normal run (docs/standards/ci-cd, \"Job ceilings\")" >&2
       missing=$((missing + 1))
-    elif ! [[ ${ceiling} =~ ^[0-9]+$ ]] || ((ceiling < 1 || ceiling > 60)); then
-      echo "❌ ${workflow}: job '${job}' has timeout-minutes '${ceiling}'; a ceiling is a whole number of minutes from 1 to 60" >&2
+    elif ! [[ ${ceiling} =~ ^[0-9]+$ ]] || ((ceiling < 1 || ceiling > 120)); then
+      echo "❌ ${workflow}: job '${job}' has timeout-minutes '${ceiling}'; a ceiling is a whole number of minutes from 1 to 120" >&2
       missing=$((missing + 1))
     fi
   done < <(yq -o=json '.jobs // {}' "${workflow}" |

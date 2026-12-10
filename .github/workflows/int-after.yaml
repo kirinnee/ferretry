@@ -12,18 +12,24 @@ name: Integration (5.0-after)
 # skipped run reads "skipped", never "cancelled"), and the cron takes over by itself on the switch. A dispatch always
 # runs, unless it sets `gate`, which applies the 22 h rule to it exactly as to a push.
 #
-# WHY NOT EVERY PUSH. The full set is six shards of ~2,530 s on an 8x16 runner (48 min wall in run 48412115144, 60 min ceiling) and the
+# WHY NOT EVERY PUSH. The full set is six shards of ~2,530 s on an 8x16 runner (45-52 min wall in the last full runs, 90 min ceiling) and the
 # branch took 140 pushes in the 24 h to 10 Dec 08:00 UTC (measured: gh run list), so a run per push would queue
 # 100+ hours of runner time a day; once a day is the smallest schedule that still verifies the branch.
 # The day is taken only by a run whose integration job PASSED or is still going: a red, timed-out or cancelled run does
 # not hide the next push, so a fix is proven by the very next push (one running and one waiting run at most).
+# THE TIME BUDGET. The slowest shard took 2.6-3.1k s in the last full runs and over 3.5k s in dispatch run 48618228003, which
+# hit the old 60-minute cap at 60m13s and was cancelled; with ~65 s of setup a 60-minute job left 14-33 % headroom, so under
+# load the cap itself became the flake. 90 minutes is 40 % over that worst run (3.62k s x 1.4 = 85 min); ci.yaml's `int` has
+# the same cap. The measurements are in docs/standards/ci-cd ("Why the cap is 90").
 #
 # THE GUARD. A skipped push is not allowed to be silent: `guard` fails the push when the integration job was skipped and
-# the gate did not succeed, or said run=true, or cites no covering run whose integration job is green or going
-# (scripts/ci/nightly-int-verdict.sh guard). A covered skip passes, a job that ran is judged by `verdict`.
+# the gate did not succeed, or said run=true, or cites no covering run (scripts/ci/nightly-int-verdict.sh guard). A covering
+# run that is still RUNNING is WAITED for (up to its own 90-minute timeout plus 10 minutes) and the push takes what it ends as:
+# green passes; failed, cancelled or timed out is red, so a push is never green and covered by nothing (push 217c8d1762 was
+# skipped under a running dispatch that was then cancelled). A job that ran is judged by `verdict`.
 #
 # A RED NIGHT IS RED. 199 pushes in a row ended "cancelled" at the old 40-minute cap and nobody saw a verdict. Now the
-# job ceiling is 60 minutes, and `verdict` (always) reads each shard's log: a timeout, a cancel, a failing file or a
+# job ceiling is 90 minutes, and `verdict` (always) reads each shard's log: a timeout, a cancel, a failing file or a
 # file that never started is red, says "files never started: N" per shard, and opens ONE issue "Nightly full CI red"
 # (label `nightly-red`) that a green night closes. The logic is scripts/ci/nightly-int-verdict.sh.
 #
@@ -74,12 +80,13 @@ jobs:
     name: Integration Tests
     needs: gate
     if: ${{ needs.gate.outputs.run == 'true' }}
-    # Two runs never overlap and a waiting one is never cancelled by the next push. 60 minutes: six shards (parts of
-    # ONE job, six at a time) of ~2,530 s each plus ~6.5 min of setup; the measured set is in docs/standards/ci-cd.
+    # Two runs never overlap and a waiting one is never cancelled by the next push. 90 minutes: six shards (parts of
+    # ONE job, six at a time) of 2.6-3.1k s each (over 3.5k s under load) plus ~65 s of setup; the measured set is in
+    # docs/standards/ci-cd ("Why the cap is 90"). Guard's wait below is bound to this number plus 10 minutes.
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: false
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
     # The runner shape of ci.yaml's `int` job.
@@ -153,13 +160,14 @@ jobs:
           if-no-files-found: warn
 
   # A push whose integration job was skipped for no good reason is RED here: the gate broke, said run and did not, or
-  # skipped it without a green (or going) run of the day to vouch for it. Always runs, so a gate that failed or was
-  # cancelled is judged too.
+  # skipped it without a covering run that ENDED green. When the covering run is still running, this job waits for it (poll
+  # every 60 s, at most 6,000 s = the `int` timeout of 90 minutes plus 10) and fails unless it ends green. Always runs, so a
+  # gate that failed or was cancelled is judged too. The job timeout (110) outlasts that wait.
   guard:
     name: Guard
     needs: [gate, int]
     if: ${{ always() }}
-    timeout-minutes: 5
+    timeout-minutes: 110
     runs-on: ubuntu-latest
     permissions:
       contents: read

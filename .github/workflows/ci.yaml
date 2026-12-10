@@ -359,7 +359,10 @@ jobs:
     # 20 min (run 45041640864). Shrinking it needs more parallel streams (a bigger runner), not a different split.
     # 60, up from 40 (as int-after.yaml): run 47517863279 summed ~14,300 s of test time, ~40 min across six slots even
     # perfectly balanced, plus ~2 min of setup; it was cancelled at 40 with two shards unfinished.
-    timeout-minutes: 60
+    # 90, up from 60 (as int-after.yaml): full-ci runs of 10 Dec took 45-58 min against the 60 cap and the slowest shard
+    # reached 3.1k s (3.5k s under load), so a loaded runner turned the cap itself into the flake (docs/standards/ci-cd,
+    # "Why the cap is 90").
+    timeout-minutes: 90
     permissions:
       contents: read
     runs-on:
