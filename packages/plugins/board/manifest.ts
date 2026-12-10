@@ -193,10 +193,11 @@ export default definePlugin({
         caller: 'any',
         capability: fleetUse,
         keep: true,
-        compress: true,
         audit: read,
         guard: taskText,
       }),
+      // (Not compressed: a compressed answer's size depends on its words, and compression opt-in is an audited list, R513 in
+      // scripts/gen/tests/compress-optin.test.ts. A page is at most 50 tasks.)
       // The header's counts and each lane's count: numbers and the ids of tasks that could not be read. HELD.
       route('GET /v1/board/counts', {
         minimum: 'operator',
@@ -212,7 +213,6 @@ export default definePlugin({
         caller: 'any',
         capability: fleetUse,
         noStore: true,
-        compress: true,
         audit: read,
         guard: taskText,
       }),
