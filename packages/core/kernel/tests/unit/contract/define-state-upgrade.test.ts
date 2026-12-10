@@ -50,6 +50,15 @@ describe('defineState refuses an upgrade that is not one forward step (CORE-76)'
     ).toThrow('whole batch');
   });
 
+  test('a sqlite step may end with CREATEs (tables appended while it is live), never put an ADD COLUMN after one', () => {
+    const column = 'ALTER TABLE t ADD COLUMN c TEXT';
+    const index = 'CREATE INDEX t_c ON t (c)';
+    expect(stepOf(defineState({ ...base, store: 'sqlite', upgrade: { from: 1, add: [column, index] } }))).toBeDefined();
+    expect(() => defineState({ ...base, store: 'sqlite', upgrade: { from: 1, add: [index, column] } })).toThrow(
+      'ADD COLUMN',
+    );
+  });
+
   test("'none' names its reason, and only a store that has a format takes it", () => {
     const held = defineState({ ...base, store: 'jsonl', upgrade: { none: 'holds evidence is never rewritten' } });
     expect(stepOf(held)).toBeUndefined();

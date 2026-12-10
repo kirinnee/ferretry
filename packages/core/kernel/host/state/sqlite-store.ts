@@ -52,25 +52,42 @@ function inspect(path: string, readonly: boolean): Opened {
   }
 }
 
+/**
+ * Who is looking at the file: `check` is boot's read-only look, `worker` is the file's own database worker (the only
+ * opener that upgrades it, CORE-76b), `plain` is the state port's own handle (it has no worker to upgrade with).
+ */
+export type SqliteRole = 'check' | 'worker' | 'plain';
+
 /** The damage a database's format says, or undefined when it is this definition's format (or a fresh file). */
-function formatDamage(def: StateFileDef, label: string, version: number, empty: boolean): StateDamage | undefined {
+function formatDamage(
+  def: StateFileDef,
+  label: string,
+  version: number,
+  empty: boolean,
+  role: SqliteRole,
+): StateDamage | undefined {
   if (version === def.format) return undefined;
   if (version === 0) return empty ? undefined : damageOf(label, 'no_format');
-  if (version < def.format && stepOf(def) !== undefined) return sqliteStepRefusal(def, label, version);
+  const step = stepOf(def);
+  if (version < def.format && step !== undefined && 'add' in step) {
+    // One step reaches N from N-1 only; the worker runs it at open and finishes it with its own cursor.
+    if (version < step.from)
+      return damageOf(
+        label,
+        'too_old',
+        `format ${version}; this release upgrades from ${step.from} and reads ${def.format}`,
+      );
+    return role === 'plain'
+      ? damageOf(
+          label,
+          'lower_format',
+          `format ${version}; this release reads ${def.format} and upgrades it only inside the database's own worker, which this opener is not`,
+        )
+      : undefined;
+  }
   return version < def.format
     ? damageOf(label, 'lower_format', `format ${version}; this release reads ${def.format}`)
     : damageOf(label, 'higher_format', String(version));
-}
-
-/**
- * A worker-db file with an upgrade step is refused by this one sentence until the step is built (CORE-76b deletes this
- * function and its call): the database is left untouched, never read as the new format and never wiped.
- */
-function sqliteStepRefusal(def: StateFileDef, label: string, version: number): StateDamage {
-  const from = stepOf(def)?.from ?? def.format - 1;
-  return version < from
-    ? damageOf(label, 'too_old', `format ${version}; this release upgrades from ${from} and reads ${def.format}`)
-    : damageOf(label, 'upgrade_failed', 'upgrading a saved database is not built into this version yet');
 }
 
 /** Boot's look at one SQLite state file: its damage, or undefined. A cache never damages (it is rebuilt on open). */
@@ -84,13 +101,19 @@ export function checkSqlite(
   try {
     const opened = inspect(path, true);
     opened.database.close();
-    return formatDamage(def, label, opened.version, opened.empty);
+    return formatDamage(def, label, opened.version, opened.empty, 'check');
   } catch (error) {
     return damageOf(label, 'unparsable', describeFault(error));
   }
 }
 
-export function openSqlite(def: StateFileDef, path: string, label: string, files: SqliteFiles): SqliteHandle {
+export function openSqlite(
+  def: StateFileDef,
+  path: string,
+  label: string,
+  files: SqliteFiles,
+  role: Exclude<SqliteRole, 'check'> = 'plain',
+): SqliteHandle {
   files.ensureDirectory(dirname(path), 0o700);
   const cache = def.store === 'sqlite-cache';
   let opened: Opened;
@@ -101,7 +124,7 @@ export function openSqlite(def: StateFileDef, path: string, label: string, files
     files.removeDatabase(path);
     opened = inspect(path, false);
   }
-  const damage = formatDamage(def, label, opened.version, opened.empty);
+  const damage = formatDamage(def, label, opened.version, opened.empty, role);
   if (damage !== undefined) {
     opened.database.close();
     if (!cache) throw new StoreDamagedError(damage);
@@ -109,7 +132,8 @@ export function openSqlite(def: StateFileDef, path: string, label: string, files
     opened = inspect(path, false);
   }
   const { database } = opened;
-  database.exec(`PRAGMA user_version = ${def.format}`);
+  // A file at the previous format that the worker will upgrade keeps its number until the upgrade's last transaction.
+  if (opened.version === 0 || opened.version === def.format) database.exec(`PRAGMA user_version = ${def.format}`);
   database.exec('PRAGMA journal_mode = WAL');
   database.exec('PRAGMA busy_timeout = 5000');
   files.setMode(path, def.mode ?? DEFAULT_MODE);
