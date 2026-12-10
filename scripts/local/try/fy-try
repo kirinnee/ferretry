@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# fy-try: one real Ferretry 5.0 test instance per PR. The tool is fy-try.ts; this only finds bun and hands the arguments on.
+set -euo pipefail
+exec bun "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/fy-try.ts" "$@"
