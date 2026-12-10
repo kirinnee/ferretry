@@ -3,6 +3,7 @@ import { type BoardSkip, CardRefSchema, type TaskRef } from '../../../contract/i
 import { BoardUnavailableError, type FerretFocus } from '../../lib/board/index.ts';
 import type { SerialRun } from '../../lib/lanes/serial.ts';
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
+import { FOCUS_COLUMNS } from './board-db-sql.ts';
 import type { BoardDb } from './lazy-db.ts';
 import { refusalOf } from './sqlite-task-store.ts';
 
@@ -57,7 +58,7 @@ export class SqliteFerretFocus implements FerretFocus {
     const anchoring = options?.anchor === true;
     await this.write(
       ferret,
-      `INSERT INTO focus_rows (ferret, task, anchor, skip_reason, skip_at) VALUES (?, ?, ?, NULL, NULL)
+      `INSERT INTO focus_rows (${FOCUS_COLUMNS}) VALUES (?, ?, ?, NULL, NULL)
        ON CONFLICT (ferret) DO UPDATE SET task = excluded.task, skip_reason = NULL, skip_at = NULL${
          anchoring ? ', anchor = excluded.anchor' : ''
 }`,
@@ -102,7 +103,7 @@ export class SqliteFerretFocus implements FerretFocus {
     if (!(await this.exists(ferret))) return false;
     await this.write(
       ferret,
-      `INSERT INTO focus_rows (ferret, task, anchor, skip_reason, skip_at) VALUES (?, NULL, NULL, ?, ?)
+      `INSERT INTO focus_rows (${FOCUS_COLUMNS}) VALUES (?, NULL, NULL, ?, ?)
        ON CONFLICT (ferret) DO UPDATE SET skip_reason = excluded.skip_reason, skip_at = excluded.skip_at`,
       [ferret, skip.reason, skip.at],
     );

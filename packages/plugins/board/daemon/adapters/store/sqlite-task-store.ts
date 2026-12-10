@@ -71,6 +71,7 @@ import {
   linkRows,
   type Locality,
 } from './card-rows.ts';
+import { COLUMN_LIST, INSERT_COUNTER_SQL, INSERT_EVENT_SQL, INSERT_LINK_SQL, INSERT_TASK_SQL } from './board-db-sql.ts';
 
 /** A stored card that does not parse: refused a write, and said so on a read (never served, never replaced). */
 class CardQuarantinedError extends BoardUnavailableError {}
@@ -106,9 +107,7 @@ interface StoredCard extends CardRow {
   readonly version: number;
 }
 
-const COLUMN_LIST = CARD_COLUMNS.join(', ');
 const SELECT_CARD = `SELECT ${COLUMN_LIST}, version FROM tasks`;
-const PLACEHOLDERS = CARD_COLUMNS.map(() => '?').join(', ');
 const UPDATE_COLUMNS = CARD_COLUMNS.filter(column => column !== 'id')
   .map(column => `${column} = ?`)
   .join(', ');
@@ -670,7 +669,7 @@ export class SqliteTaskStore implements BoardStore {
     return [
       loaded === undefined
         ? {
-            sql: `INSERT INTO tasks (${COLUMN_LIST}, version) VALUES (${PLACEHOLDERS}, 1)`,
+            sql: INSERT_TASK_SQL,
             params: cardParams(row),
             expectChanges: 1,
           }
@@ -866,7 +865,7 @@ const outboxOf = (effects: readonly BoardEffect[] | undefined) =>
 /** Takes the counter's next number: the row is created at 2 for the first id, else moved on from the number just read. */
 const counterStatement = (prefix: string, next: number) =>
   next === 1
-    ? { sql: 'INSERT INTO counters (prefix, next) VALUES (?, 2)', params: [prefix], expectChanges: 1 }
+    ? { sql: INSERT_COUNTER_SQL, params: [prefix, 2], expectChanges: 1 }
     : {
         sql: 'UPDATE counters SET next = next + 1 WHERE prefix = ? AND next = ?',
         params: [prefix, next],
@@ -874,7 +873,7 @@ const counterStatement = (prefix: string, next: number) =>
       };
 
 const eventStatement = (id: string) => (event: TaskEvent) => ({
-  sql: 'INSERT INTO card_events (card_id, seq, at, who, kind, bulk, text, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  sql: INSERT_EVENT_SQL,
   params: eventParams(id, event),
   expectChanges: 1,
 });
@@ -882,7 +881,7 @@ const eventStatement = (id: string) => (event: TaskEvent) => ({
 const linkStatements = (id: string, rows: readonly LinkRow[]) => [
   { sql: 'DELETE FROM card_links WHERE card_id = ?', params: [id] },
   ...rows.map(row => ({
-    sql: 'INSERT OR IGNORE INTO card_links (card_id, kind, ref, state, state_at) VALUES (?, ?, ?, ?, ?)',
+    sql: INSERT_LINK_SQL,
     params: row,
   })),
 ];
