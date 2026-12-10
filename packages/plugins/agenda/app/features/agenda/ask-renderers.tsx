@@ -17,7 +17,8 @@
  */
 
 import type { ReactNode } from 'react';
-import type { AskFull } from '../../../contract/index.ts';
+import type { AskFull, AskRow } from '../../../contract/index.ts';
+import { type FerretName, ferretLabel } from '../../lib/ferret-names.ts';
 import { RendererView } from '../../shell.ts';
 
 /** The plugin that raised the ask (`AskFull.raiser`, A1a's fix round): read through one function so the field has one home. */
@@ -50,6 +51,18 @@ export interface AskFrom {
   readonly ferretName: string;
   readonly projectId?: string | undefined;
 }
+
+/**
+ * Who an ask is from: the ferret it names in `from`, else the one it is ABOUT (Vault raises every input ask about a ferret and
+ * names no `from`: the answer board and the renderer must read the same ferret as `boardOf` does).
+ */
+export const askFromOf = (
+  ask: Pick<AskRow, 'from' | 'about'>,
+  names: ReadonlyMap<string, FerretName>,
+): AskFrom | undefined => {
+  const ferret = ask.from ?? (ask.about.kind === 'ferret' ? ask.about.ref : undefined);
+  return ferret === undefined ? undefined : { ferret, ferretName: ferretLabel(names, ferret) ?? '' };
+};
 
 /** What a renderer is handed: the ask's words, who it is from, and its raise key. */
 export interface RendererValue {

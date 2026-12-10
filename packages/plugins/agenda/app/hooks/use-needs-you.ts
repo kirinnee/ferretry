@@ -19,6 +19,7 @@ export interface MachineNeeds {
 export function useNeedsYou(runtimes: readonly AgendaRuntime[]): readonly MachineNeeds[] {
   useEffect(() => {
     let live = true;
+    const releases = runtimes.map(runtime => runtime.store.retain(runtime.connection.daemonId, ME_QUERY));
     for (const runtime of runtimes)
       void runtime.store
         .read(runtime.connection.daemonId, runtime.client, ME_QUERY)
@@ -26,6 +27,7 @@ export function useNeedsYou(runtimes: readonly AgendaRuntime[]): readonly Machin
         .catch(() => undefined);
     return () => {
       live = false;
+      for (const release of releases) release();
     };
   }, [runtimes]);
   const reading = useMemo(() => {

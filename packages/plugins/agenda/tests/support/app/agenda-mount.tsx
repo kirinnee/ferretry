@@ -19,6 +19,8 @@ export interface AgendaTable {
   readonly runtime: AgendaRuntime;
   readonly store: AskStore;
   readonly answers: AgendaAnswers;
+  /** What the outbox has stored on this device. */
+  readonly backend: MemoryAgendaOutboxBackend;
   /** The ferrets `GET /v1/ferrets` answers. */
   ferrets: { id: string; name?: string; folder?: string }[];
   /** The files the ferret's folder lists (`GET /v1/ferrets/:ferretId/fs`). */
@@ -73,15 +75,16 @@ export const tableOf = (
   };
   noteClientDaemon(client as never, daemon);
   const store = new AskStore();
+  const backend = new MemoryAgendaOutboxBackend();
   const answers = new AgendaAnswers(
     store,
     () => client,
     () => undefined,
-    { backend: new MemoryAgendaOutboxBackend(), locks: null },
+    { backend, locks: null },
   );
   const environment = { now: () => Date.now(), schedule: () => () => undefined };
   const runtime = createAgendaRuntime(client, store, answers, environment);
-  return Object.assign(table, { world, runtime, store, answers }) as unknown as AgendaTable;
+  return Object.assign(table, { world, runtime, store, answers, backend }) as unknown as AgendaTable;
 };
 
 /** The shell's real router under a view. */

@@ -11,6 +11,9 @@
  * page with more behind it and a failed read never make it true.
  *
  * A read that fails keeps what the last good read said and says it failed (`failed`), so a list never claims more than it read.
+ * Lists are BOUNDED: a screen that shows one retains it (`retain`); a list nobody retains is re-read after a change only while
+ * it was used a moment ago (`ACTIVE_MS`), only for the most recently used few (`MAX_UNRETAINED_REFRESHED`), and is forgotten
+ * once unused for `FORGET_MS`, so a change never re-reads every list the owner ever opened.
  * A page that answers `reset` (A2's `since=` window passed) is read again from page one.
  */
 
@@ -55,6 +58,13 @@ const NOTHING: AskList = {
 /** The list a query holds before anything was read of it. */
 export const EMPTY_LIST: AskList = NOTHING;
 
+/** How long a list nobody shows is still re-read after a change (it was used a moment ago). */
+export const ACTIVE_MS = 60_000;
+/** How long a list nobody shows is held before it is forgotten. */
+export const FORGET_MS = 300_000;
+/** The most lists nobody shows that a change re-reads (the most recently used). */
+export const MAX_UNRETAINED_REFRESHED = 4;
+
 const keyOf = (daemon: DaemonId, query: AskQuery): string => `${daemon}|${queryKey(query)}`;
 
 const merge = (rows: readonly AskRow[], page: readonly AskRow[]): readonly AskRow[] => {
@@ -75,6 +85,11 @@ export class AskStore {
   readonly #queries = new Map<string, { readonly daemon: DaemonId; readonly query: AskQuery }>();
   /** The ids the owner answered here and the machine has not yet confirmed: hidden from every list meanwhile. */
   readonly #settled = new Map<DaemonId, Set<string>>();
+  /** How many screens show each list now, and when each list was last used (epoch ms). */
+  readonly #retained = new Map<string, number>();
+  readonly #usedAt = new Map<string, number>();
+
+  constructor(private readonly now: () => number = Date.now) {}
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
@@ -85,6 +100,26 @@ export class AskStore {
   list = (daemon: DaemonId, query: AskQuery): AskList => this.#lists.get(keyOf(daemon, query)) ?? NOTHING;
 
   /**
+   * A screen shows this list: it is re-read after every change for as long as the screen shows it. The returned function says
+   * the screen is gone (once); the list is then held a little, and forgotten when nobody wants it again.
+   */
+  retain(daemon: DaemonId, query: AskQuery): () => void {
+    const key = keyOf(daemon, query);
+    this.#retained.set(key, (this.#retained.get(key) ?? 0) + 1);
+    this.#usedAt.set(key, this.now());
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (this.#retained.get(key) ?? 1) - 1;
+      if (left <= 0) this.#retained.delete(key);
+      else this.#retained.set(key, left);
+      this.#usedAt.set(key, this.now());
+      this.#forget();
+    };
+  }
+
+  /**
    * Reads the first page: the held one is looked for once, drawn, then ONE live request replaces it. Once at a time per
    * list: a second call joins the first.
    */
@@ -93,6 +128,7 @@ export class AskStore {
     const existing = this.#inFlight.get(key);
     if (existing !== undefined) return existing;
     const generation = this.#generations.get(daemon) ?? 0;
+    this.#usedAt.set(key, this.now());
     this.#queries.set(key, { daemon, query });
     this.#paint(daemon, client, query, generation);
     this.#set(key, { ...this.list(daemon, query), reading: true });
@@ -153,7 +189,8 @@ export class AskStore {
    */
   async refresh(daemon: DaemonId, client: AgendaCall): Promise<void> {
     const generation = this.#generations.get(daemon) ?? 0;
-    const known = [...this.#queries].filter(([, entry]) => entry.daemon === daemon);
+    this.#forget();
+    const known = this.#worthReading(daemon);
     await Promise.all(
       known.map(async ([key, { query }]) => {
         const before = this.#lists.get(key);
@@ -189,6 +226,34 @@ export class AskStore {
         }
       }),
     );
+  }
+
+  /** The lists of a machine a change re-reads: every one a screen shows, and the few nobody shows that were used a moment ago. */
+  #worthReading(daemon: DaemonId): [string, { readonly daemon: DaemonId; readonly query: AskQuery }][] {
+    const now = this.now();
+    const mine = [...this.#queries].filter(([, entry]) => entry.daemon === daemon);
+    const shown = mine.filter(([key]) => this.#retained.has(key));
+    const recent = mine
+      .filter(([key]) => !this.#retained.has(key) && now - (this.#usedAt.get(key) ?? 0) <= ACTIVE_MS)
+      .sort(([a], [b]) => (this.#usedAt.get(b) ?? 0) - (this.#usedAt.get(a) ?? 0))
+      .slice(0, MAX_UNRETAINED_REFRESHED);
+    return [...shown, ...recent];
+  }
+
+  /** Forgets the lists nobody shows and nobody used for {@link FORGET_MS}: what the machine said of them is stale anyway. */
+  #forget(): void {
+    const now = this.now();
+    let changed = false;
+    for (const key of [...this.#lists.keys()]) {
+      if (this.#retained.has(key) || now - (this.#usedAt.get(key) ?? 0) <= FORGET_MS) continue;
+      this.#lists.delete(key);
+      this.#peeked.delete(key);
+      this.#depth.delete(key);
+      this.#queries.delete(key);
+      this.#usedAt.delete(key);
+      changed = true;
+    }
+    if (changed) this.#notify();
   }
 
   /** Reads the next page of a list, if it has one. Resolves with whether a page was added. */
@@ -276,6 +341,7 @@ export class AskStore {
       this.#peeked.delete(key);
       this.#depth.delete(key);
       this.#queries.delete(key);
+      this.#usedAt.delete(key);
       changed = true;
     }
     if (changed) this.#notify();

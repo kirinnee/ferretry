@@ -249,17 +249,49 @@ describe('answering an ask', () => {
 });
 
 describe('an input ask', () => {
-  it('is listed with the machine’s fixed sentences only, and answered from the page with the owner’s words', async () => {
+  const VAULT_ASK = {
+    type: 'input' as const,
+    raiser: 'vault',
+    from: undefined,
+    about: { kind: 'ferret' as const, ref: 'f1' },
+    raiseKey: `vault.input:${'a'.repeat(32)}`,
+    title: 'Enter the value',
+  };
+
+  it('is listed with the machine’s fixed sentences only', async () => {
     const world = askWorld({
       '': page([row(1, { type: 'input', title: INPUT_LIST_SUBJECT, summary: INPUT_LIST_WHY, from: 'ferret-1' })]),
     });
-    world.daemon.asks.A1 = full(1, { type: 'input', from: 'ferret-1', title: 'Enter the value' });
     const table = tableOf(world);
     await table.store.read(table.runtime.connection.daemonId, table.runtime.client, AGENDA_QUERY);
     const held = table.store.list(table.runtime.connection.daemonId, AGENDA_QUERY).rows[0];
     expect([held?.title, held?.summary]).toEqual([INPUT_LIST_SUBJECT, INPUT_LIST_WHY]);
+  });
+
+  it('with Vault absent offers no text box and no Send, only Skip and where to answer, and stores nothing', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, VAULT_ASK as never);
+    const table = tableOf(world);
     const root = await open(table);
     expect(root.querySelector('h1')?.textContent).toBe('Enter the value');
-    expect(labels(root)).toEqual(['Send']);
+    expect(root.querySelector('textarea')).toBeNull();
+    expect(labels(root)).toEqual([]);
+    expect(root.textContent).toContain('Answer it in its input form');
+    expect([...root.querySelectorAll('button')].some(b => b.textContent === 'Send')).toBe(false);
+    expect(root.querySelector('.fy-ask-page__tools')?.textContent).toContain('Skip');
+    expect(await table.backend.all()).toEqual([]);
+  });
+
+  it('never puts words into an input ask’s answer, even asked to: nothing is sent or stored', async () => {
+    const table = tableOf(askWorld());
+    const subject = full(1, VAULT_ASK as never);
+    for (const body of [
+      { action: 'resolve', id: 'A1', response: { kind: 'open-question', answer: 'hunter2' } },
+      { action: 'resolve', id: 'A1', note: 'hunter2' },
+      { action: 'dismiss', id: 'A1', note: 'hunter2' },
+    ] as const)
+      await expect(table.answers.give(table.runtime.connection.daemonId, subject, body)).rejects.toThrow(/input form/u);
+    expect(posts(table)).toEqual([]);
+    expect(await table.backend.all()).toEqual([]);
   });
 });

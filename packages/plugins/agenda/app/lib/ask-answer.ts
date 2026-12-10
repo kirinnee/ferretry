@@ -11,7 +11,8 @@
  * | choice                   | one button per option                                         |
  * | review                   | Good · Not good (needs the reply: it IS the clarification)    |
  * | notice                   | Got it                                                        |
- * | reply · form · input     | the owner's words (a form's fields are not on the ask: its words answer it) |
+ * | reply · form             | the owner's words (a form's fields are not on the ask: its words answer it) |
+ * | input                    | none here: only its owner's input form takes a value (never typed into a generic answer) |
  *
  * Every ask can also be skipped (dismissed) or snoozed, and a typed note travels with whichever answer is given.
  */
@@ -122,9 +123,11 @@ export const askAnswers = (source: AnswerSource): readonly AskAnswer[] => {
           ...versioned(source),
         })),
       ];
+    // A secret prompt is answered ONLY in its owner's input form: no answer in words here, so with the owner absent it fails closed.
+    case 'input':
+      return [];
     case 'reply':
     case 'form':
-    case 'input':
       return [
         answer('reply', 'Send', true, true, text => ({
           action: 'resolve',
@@ -144,6 +147,11 @@ export const askAnswers = (source: AnswerSource): readonly AskAnswer[] => {
       ];
   }
 };
+
+/** Whether a body carries the owner's words: a note, or any response (an answer to a prompt is its words). */
+export const carriesWords = (body: AnswerBody): boolean =>
+  (body.action === 'resolve' && (body.note !== undefined || body.response !== undefined)) ||
+  (body.action === 'dismiss' && body.note !== undefined);
 
 /** Skip: close it unanswered. */
 export const skipBody = (source: AnswerSource, text = ''): AnswerBody => ({

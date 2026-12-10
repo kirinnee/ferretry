@@ -37,6 +37,8 @@ export function useAskList(
   // biome-ignore lint/correctness/useExhaustiveDependencies: the query is compared by value (`queryText`)
   useEffect(() => {
     let live = true;
+    // The screen shows this list: it is re-read after every change for as long as it is mounted, then held and forgotten.
+    const release = store.retain(daemon, query);
     void store
       .read(daemon, client, query)
       // The first page has drawn: now the idle walk, then the names. Neither is needed for the first screen.
@@ -45,6 +47,7 @@ export function useAskList(
       .catch(() => undefined);
     return () => {
       live = false;
+      release();
     };
     // The query is compared by value: a new object of the same query is not a new read.
   }, [store, daemon, client, queryText, names, options.names]);

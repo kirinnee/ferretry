@@ -77,6 +77,8 @@ describe('the Agenda page', () => {
     const status = root.querySelector('[data-asks-held]');
     expect(status?.textContent).toBe(`As of ${pacificClock(1_000)}. Updating…`);
     expect([...root.querySelectorAll('li[data-ask]')].every(li => li.hasAttribute('data-held'))).toBe(true);
+    // A held page is never counted: no number on any group.
+    expect(root.querySelector('.fy-asks__count')).toBeNull();
     // A held page is never the whole: no "nothing needs you", no "show more".
     expect(root.querySelector('[data-asks-empty]')).toBeNull();
     expect(root.querySelector('[data-asks-more]')).toBeNull();
@@ -146,6 +148,57 @@ describe('the Agenda page', () => {
     expect(listRequests(table)).toBe(2 + IDLE_PAGES);
     expect(titles(root, 'needs-you')).toEqual(['Ask 1', 'Ask 2', 'Ask 3', 'Ask 4', 'Ask 5']);
     expect(root.querySelector('[data-asks-more]')).toBeNull();
+  });
+
+  it('says a group’s count is a floor (n+) while pages wait behind the rows read, and exact once the list ends', async () => {
+    const world = askWorld({ '': page([row(1), row(2)], 'c1'), c1: page([row(3)], null) });
+    world.daemon.refuse = undefined;
+    const table = tableOf(world);
+    // The walk is not run: only the first page is read, so the count must not claim to be the whole.
+    mounted = await mountShell(<AskListPage onOpen={() => {}} runtime={table.runtime} />);
+    const counts = (root: ParentNode) => [...root.querySelectorAll('.fy-asks__count')].map(c => c.textContent);
+    await spin();
+    // Idle walk finished: the list ended, the count is exact.
+    expect(counts(mounted.container)).toEqual(['3']);
+
+    const partial = tableOf(askWorld({ '': page([row(1), row(2)], 'c1') }));
+    await mounted.unmount();
+    mounted = await mountShell(<AskListPage onOpen={() => {}} runtime={partial.runtime} />);
+    // c1 is not on the machine: the walk failed, so more may wait and the count says so.
+    expect(counts(mounted.container)).toEqual(['2+']);
+    expect(mounted.container.querySelector('[data-asks-count-partial]')).not.toBeNull();
+  });
+
+  it('releases the list it showed when it unmounts, so the store can forget it', async () => {
+    const table = tableOf(askWorld({ '': page(THREE) }));
+    let retained = 0;
+    const retain = table.store.retain.bind(table.store);
+    table.store.retain = (...args) => {
+      retained += 1;
+      const release = retain(...args);
+      return () => {
+        retained -= 1;
+        release();
+      };
+    };
+    await open(table);
+    expect(retained).toBe(1);
+    await mounted?.unmount();
+    mounted = null;
+    expect(retained).toBe(0);
+  });
+
+  it('paints the held rows with exactly ONE request of any route made before that first paint (the 300 ms budget is the perf tier’s)', async () => {
+    const world = askWorld({ '': page(THREE) });
+    await open(tableOf(world));
+    await mounted?.unmount();
+    // The next page load: the machine never answers.
+    world.daemon.hang = true;
+    const cold = tableOf(world);
+    const root = await open(cold);
+    expect(titles(root, 'needs-you')).toEqual(['Pick a colour']);
+    // The list read is the ONLY request so far: no ferret names, no board, no machine agenda, no roll-up.
+    expect(cold.routes).toEqual(['GET /v1/agenda/asks']);
   });
 
   it('hands the tapped row and its ferret to onOpen', async () => {

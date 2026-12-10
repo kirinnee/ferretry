@@ -5,7 +5,13 @@ import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing'
 import type { ReactElement } from 'react';
 import { agendaWords, badgeText, UnreadBadge } from '../../../../app/components/unread-badge.tsx';
 import { AskRowView } from '../../../../app/features/agenda/ask-row.tsx';
-import { askFormFor, askRendererFor, raiserOf } from '../../../../app/features/agenda/ask-renderers.tsx';
+import {
+  type AskFrom,
+  askFormFor,
+  askFromOf,
+  askRendererFor,
+  raiserOf,
+} from '../../../../app/features/agenda/ask-renderers.tsx';
 import { NeedsYouGroup, NeedsYouRail, type NeedsYouRow } from '../../../../app/features/agenda/needs-you-nav.tsx';
 import { pacificMoment } from '../../../../app/lib/ask-time.ts';
 import { full, row } from '../../../support/app/ask-world.ts';
@@ -230,6 +236,25 @@ describe('who draws an ask’s own part', () => {
     // A key that is not that shape names no request: the form is still Vault's, with no id to route by.
     for (const raiseKey of ['vault.input:short', 'other:' + REQUEST, undefined])
       expect(askRendererFor({ ...input, raiseKey } as never, from)?.value.ref).toEqual({ kind: 'input' });
+  });
+
+  it('draws Vault’s input form for a real Vault ask: raised about a ferret, with no from', () => {
+    const vault = {
+      ...full(8, { type: 'input', from: undefined, about: { kind: 'ferret', ref: 'f1' } } as never),
+      raiser: 'vault',
+      raiseKey: `vault.input:${REQUEST}`,
+    };
+    const names = new Map([['f1', { callsign: 'Ms-1' }]]);
+    const named = askFromOf(vault, names);
+    expect(named).toEqual({ ferret: 'f1', ferretName: 'Ms-1' });
+    const drawn = askFormFor('d1', vault, named as AskFrom);
+    const element = drawn.inputForm as ReactElement<{ rendererKey: string; value: { ferret: string; ask: string } }>;
+    expect(element.props.rendererKey).toBe('ask:input');
+    expect(element.props.value.ferret).toBe('f1');
+    expect(element.props.value.ask).toBe('A8');
+    // A machine’s own ask names no ferret: nobody draws a ferret’s part for it.
+    expect(askFromOf(full(9, { from: undefined, about: { kind: 'machine' } } as never), names)).toBeUndefined();
+    expect(askFromOf(full(9, { from: 'f2' }), names)).toEqual({ ferret: 'f2', ferretName: 'F2' });
   });
 
   it('draws nothing for a Vault ask of another kind', () => {

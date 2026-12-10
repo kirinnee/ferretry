@@ -3,7 +3,8 @@
  * Find query and drawn from the page this device already holds before the machine has answered.
  *
  * "Nothing needs you" is said only when a live read reached the end of the list and the group is empty: a held page, a first
- * page with more behind it and a failed read never make it true (`lib/ask-store.ts`).
+ * page with more behind it and a failed read never make it true (`lib/ask-store.ts`). The same holds for a group's count: a held
+ * page is not counted, and a list that did not reach its end says 'n+', never a wrong exact number.
  */
 
 import type { ReactNode } from 'react';
@@ -89,7 +90,12 @@ export function AskListPage({ runtime, banner, onOpen }: AskListPageProps) {
       {groups.map(group => (
         <section aria-label={group.title} className="fy-asks__group" data-asks-group={group.id} key={group.id}>
           <h2 className="fy-asks__group-title">
-            {group.title} <span className="fy-asks__count">{group.rows.length}</span>
+            {group.title}{' '}
+            {list.held ? null : (
+              <span className="fy-asks__count" data-asks-count-partial={list.complete ? undefined : ''}>
+                {list.complete ? group.rows.length : `${group.rows.length}+`}
+              </span>
+            )}
           </h2>
           <ul className="fy-asks__rows">
             {group.rows.map(row => (

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { AGENDA_QUERY, ME_QUERY } from '../../../app/lib/ask-find.ts';
-import { EMPTY_LIST, MAX_PAGES, AskStore } from '../../../app/lib/ask-store.ts';
+import { AGENDA_QUERY, ferretQuery, ME_QUERY } from '../../../app/lib/ask-find.ts';
+import {
+  ACTIVE_MS,
+  EMPTY_LIST,
+  FORGET_MS,
+  MAX_PAGES,
+  MAX_UNRETAINED_REFRESHED,
+  AskStore,
+} from '../../../app/lib/ask-store.ts';
 import { daemonId } from '../../../app/lib/machine.ts';
 import { askWorld, page, row } from '../../support/app/ask-world.ts';
 
@@ -226,6 +233,76 @@ describe('refreshing', () => {
     await store.refresh(D, world.client());
     expect(ids(store)).toEqual(['A1']);
     expect(store.list(D, AGENDA_QUERY).failed).toBe(true);
+  });
+});
+
+describe('bounded lists', () => {
+  const ferrets = (n: number) => Array.from({ length: n }, (_, i) => ferretQuery(`f${i}`));
+  const clock = () => {
+    const time = { at: 1_000 };
+    return { time, now: () => time.at };
+  };
+
+  it('a change re-reads the lists a screen shows and only the few used a moment ago, never every list ever opened', async () => {
+    const world = askWorld({ '': page([row(1)]) });
+    const { now } = clock();
+    const store = new AskStore(now);
+    // The owner opens 30 ferrets’ panels in a session; each panel unmounts.
+    for (const query of ferrets(30)) {
+      const release = store.retain(D, query);
+      await store.read(D, world.client(), query);
+      release();
+    }
+    const shown = store.retain(D, AGENDA_QUERY);
+    await store.read(D, world.client(), AGENDA_QUERY);
+    const before = world.daemon.asked.length;
+    await store.refresh(D, world.client());
+    // One screen’s list and at most the few most recently used others, not 31 reads.
+    expect(world.daemon.asked.length - before).toBe(1 + MAX_UNRETAINED_REFRESHED);
+    shown();
+  });
+
+  it('stops re-reading a list a moment after its screen is gone, and forgets it after a while', async () => {
+    const world = askWorld({ '': page([row(1)]) });
+    const { time, now } = clock();
+    const store = new AskStore(now);
+    const release = store.retain(D, AGENDA_QUERY);
+    await store.read(D, world.client(), AGENDA_QUERY);
+    release();
+    release();
+    const asked = () => world.daemon.asked.length;
+    let before = asked();
+    await store.refresh(D, world.client());
+    expect(asked() - before).toBe(1);
+    time.at += ACTIVE_MS + 1;
+    before = asked();
+    await store.refresh(D, world.client());
+    expect(asked() - before).toBe(0);
+    expect(ids(store)).toEqual(['A1']);
+    time.at += FORGET_MS;
+    await store.refresh(D, world.client());
+    expect(store.list(D, AGENDA_QUERY)).toBe(EMPTY_LIST);
+  });
+
+  it('keeps a list while any of two screens still shows it, and notifies when it forgets one', async () => {
+    const world = askWorld({ '': page([row(1)]) });
+    const { time, now } = clock();
+    const store = new AskStore(now);
+    const first = store.retain(D, AGENDA_QUERY);
+    const second = store.retain(D, AGENDA_QUERY);
+    await store.read(D, world.client(), AGENDA_QUERY);
+    time.at += FORGET_MS * 2;
+    first();
+    expect(ids(store)).toEqual(['A1']);
+    let heard = 0;
+    store.subscribe(() => (heard += 1));
+    second();
+    // Just released: held a while, not forgotten at once.
+    expect(ids(store)).toEqual(['A1']);
+    time.at += FORGET_MS + 1;
+    await store.refresh(D, world.client());
+    expect(store.list(D, AGENDA_QUERY)).toBe(EMPTY_LIST);
+    expect(heard).toBeGreaterThan(0);
   });
 });
 

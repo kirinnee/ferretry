@@ -3,7 +3,9 @@
  * builds one per paired, unlocked daemon over its background client and draws the SUM.
  *
  * It is the number of asks on the owner's turn (`in: 'me'`, notices and resting asks excluded: `needsYouCount`), read as ONE
- * Find page, and the machine's own count when its page gives one. A page this device only HOLDS is never counted, and until a
+ * Find page, and the machine's own count when its page gives one. A page with more behind it and no exact count from the machine
+ * is a FLOOR (`partial()`: the pill says '25+', never a wrong exact number); when it holds nobody on the owner's turn yet it reads a few
+ * more pages (bounded) before it says so. A page this device only HOLDS is never counted, and until a
  * live read has ended the last complete number stands (the nav entry is unmounted and mounted again as the owner moves, and a
  * fresh read must not show 12 → 0 → 12). The badge reads only once the shell subscribes; the last unsubscribe stops it.
  */
@@ -20,11 +22,16 @@ import { daemonConnection } from './machine.ts';
 /** The shape the shell takes (`NavBadge`): this machine's share, and a way to hear it change. */
 export interface InboxBadge {
   readonly count: () => number;
+  /** The count is a floor: the read did not reach the end and the machine gave no exact count. */
+  readonly partial: () => boolean;
   readonly subscribe: (changed: () => void) => () => void;
 }
 
 /** The shortest gap between two reads of the list: a burst of asks is one read. */
 const BADGE_REFRESH_MIN_MS = 750;
+
+/** How many more pages are read to find the first ask on the owner's turn, when the first page holds none. */
+const BADGE_WALK_PAGES = 3;
 
 export const inboxBadgeOf = (
   client: RuntimeClient,
@@ -36,18 +43,27 @@ export const inboxBadgeOf = (
   let stop: (() => void) | undefined;
   /** The last count taken from a LIVE read: what stands while a fresh one is read. */
   let known = 0;
+  /** Whether `known` is a floor (the live list had more behind it and the machine gave no exact count). */
+  let floor = false;
 
   const measure = (): void => {
     const list = store?.list(connection.daemonId, ME_QUERY);
-    if (list !== undefined && !list.held && list.next !== undefined && !list.failed)
+    if (list !== undefined && !list.held && list.next !== undefined && !list.failed) {
       known = list.total ?? needsYouCount(list.rows);
+      floor = list.total === undefined && list.next !== null;
+    }
   };
 
   const start = (): (() => void) => {
     const reads = new AskStore();
     store = reads;
     const refresh = new ListRefresh(
-      () => reads.read(connection.daemonId, client, ME_QUERY),
+      async () => {
+        await reads.read(connection.daemonId, client, ME_QUERY);
+        // Nobody on the owner's turn in the first page, and more pages wait: look a little further before saying so.
+        if (needsYouCount(reads.list(connection.daemonId, ME_QUERY).rows) === 0)
+          await reads.walk(connection.daemonId, client, ME_QUERY, BADGE_WALK_PAGES);
+      },
       environment,
       BADGE_REFRESH_MIN_MS,
     );
@@ -68,6 +84,10 @@ export const inboxBadgeOf = (
     count: () => {
       measure();
       return known;
+    },
+    partial: () => {
+      measure();
+      return floor;
     },
     subscribe: listener => {
       listeners.add(listener);

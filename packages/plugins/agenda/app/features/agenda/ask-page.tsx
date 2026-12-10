@@ -22,7 +22,7 @@ import {
   useReferenceSurface,
   useRouter,
 } from '../../shell.ts';
-import { askFormFor } from './ask-renderers.tsx';
+import { askFormFor, askFromOf } from './ask-renderers.tsx';
 
 /** Where an answer stands on this page. */
 type Phase =
@@ -118,8 +118,8 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
   }
   const open = subject.state === 'open';
   const answers = shown === undefined || !open ? [] : askAnswers(shown);
-  const from = { ferret: subject.from ?? '', ferretName: ferretLabel(names, subject.from) ?? '' };
-  const forms = shown === undefined || subject.from === undefined ? {} : askFormFor(daemon, shown, from);
+  const from = shown === undefined ? undefined : askFromOf(shown, names);
+  const forms = shown === undefined || from === undefined ? {} : askFormFor(daemon, shown, from);
   const sendable = phase.kind !== 'sending' && phase.kind !== 'sent';
   return (
     <main className="fy-ask-page" data-ask-page="" data-ask={subject.id}>
@@ -138,9 +138,13 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
           {open ? null : <span data-ask-closed="">{subject.state}</span>}
         </p>
       </header>
-      {open && shown !== undefined && forms.planForm === undefined && forms.inputForm === undefined ? (
+      {open &&
+      shown !== undefined &&
+      forms.planForm === undefined &&
+      (forms.inputForm === undefined || shown.type === 'input') ? (
         <section aria-label="Answer" className="fy-ask-page__section" data-ask-answer="">
-          {answers.some(answer => answer.needsText) || answers.length > 0 ? (
+          {shown.type === 'input' ? <p data-ask-input-note="">Answer it in its input form.</p> : null}
+          {answers.length > 0 ? (
             <textarea
               aria-label="Your words"
               className="fy-ask-page__note"

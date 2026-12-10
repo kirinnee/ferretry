@@ -71,6 +71,45 @@ describe('the Agenda door’s count', () => {
     stop();
   });
 
+  it('says a count is a floor when more pages wait and the machine gave no exact count, and exact once it ends', async () => {
+    let more: string | null = 'c2';
+    const daemon = scripted(() => page([row(1), row(2)], more));
+    const badge = inboxBadgeOf(daemon.client, immediate);
+    expect(badge.partial()).toBe(false);
+    const stop = badge.subscribe(() => undefined);
+    await settle();
+    expect([badge.count(), badge.partial()]).toEqual([2, true]);
+    more = null;
+    daemon.announce();
+    await settle();
+    expect([badge.count(), badge.partial()]).toEqual([2, false]);
+    stop();
+  });
+
+  it('reads a few more pages when the first holds nobody on the owner’s turn, so a notice-only page is not a false nothing', async () => {
+    const asked: (string | undefined)[] = [];
+    const client = {
+      ...askWorld().client(),
+      conditional: async (_route: string, _params: unknown, init?: { query?: Record<string, string> }) => {
+        asked.push(init?.query?.cursor);
+        const cursor = init?.query?.cursor;
+        const body =
+          cursor === undefined
+            ? page([row(1, { type: 'notice' })], 'c2')
+            : cursor === 'c2'
+              ? page([row(2, { type: 'notice' })], 'c3')
+              : page([row(3)], null);
+        return { status: 200, etag: `"${cursor}"`, body };
+      },
+    } as never;
+    const badge = inboxBadgeOf(client, immediate);
+    const stop = badge.subscribe(() => undefined);
+    await settle();
+    expect(asked).toEqual([undefined, 'c2', 'c3']);
+    expect([badge.count(), badge.partial()]).toEqual([1, false]);
+    stop();
+  });
+
   it('keeps the last whole count while a fresh read is made, and reads again when an ask changes', async () => {
     let rows = [row(1), row(2)];
     const daemon = scripted(() => page(rows, null));

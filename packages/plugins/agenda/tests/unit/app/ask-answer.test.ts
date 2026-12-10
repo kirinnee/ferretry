@@ -11,12 +11,13 @@ describe('what an ask offers', () => {
     expect(labels(full(1, { type: 'permission' }))).toEqual(['Approve', 'Reject']);
     expect(labels(full(1, { type: 'review' }))).toEqual(['Good', 'Not good']);
     expect(labels(full(1, { type: 'notice' }))).toEqual(['Got it']);
-    for (const type of ['reply', 'form', 'input'] as const)
-      expect(labels(full(1, { type, why: 'x' }))).toEqual(['Send']);
+    for (const type of ['reply', 'form'] as const) expect(labels(full(1, { type, why: 'x' }))).toEqual(['Send']);
     expect(labels(full(1, { type: 'choice', options: [{ label: 'Blue' }, { label: 'Red' }] }))).toEqual([
       'Blue',
       'Red',
     ]);
+    // A secret prompt is never answered in words: no text answer at all, so a missing Vault renderer fails closed.
+    expect(labels(full(1, { type: 'input', why: 'x' }))).toEqual([]);
     expect(labels(full(1, { type: 'choice' }))).toEqual([]);
     expect(askAnswers(full(1, { type: 'choice', options: [{ label: 'Blue' }] }))[0]?.primary).toBe(true);
   });

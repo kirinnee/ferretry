@@ -20,7 +20,7 @@ import {
 import { browserAgendaOutboxBackend } from '../features/outbox/agenda-outbox-storage.ts';
 import type { AskRow } from '../../contract/index.ts';
 import { type AgendaCall, agendaCall, requestIdHeaders } from './agenda-call.ts';
-import { type AnswerBody, boardOf } from './ask-answer.ts';
+import { type AnswerBody, boardOf, carriesWords } from './ask-answer.ts';
 import type { AskStore } from './ask-store.ts';
 import type { DaemonId } from './machine.ts';
 import { MACHINE_AGENDA_ACT, SESSION_AGENDA_ACT } from './agenda-wire.ts';
@@ -73,6 +73,9 @@ export class AgendaAnswers {
     ask: Pick<AskRow, 'id' | 'from' | 'about'> & Partial<AskRow>,
     body: AnswerBody,
   ): Promise<AnswerOutcome> {
+    // A secret prompt takes no words here: refused before it is hidden, sent or stored (the outbox keeps every body it is given).
+    if (ask.type === 'input' && carriesWords(body))
+      throw new Error('Answer this in its input form: a value is never sent as an ordinary answer.');
     const hides = body.action !== 'unsnooze';
     if (hides) this.store.settle(daemon, ask.id);
     try {
