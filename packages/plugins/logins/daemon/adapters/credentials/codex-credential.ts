@@ -12,7 +12,7 @@ import type { RootsPort, SharedCredential } from '@ferretry/kernel/contract';
 import type { FleetCredentialCatalog } from '../../lib/credentials/credentials-service.ts';
 import { notPlainFileSentence } from '../../lib/kinds.ts';
 import { isHarness } from '../../lib/shared/harness.ts';
-import { HOST_STORE_PENDING, type OwnedLoginStore } from './owned-store.ts';
+import type { OwnedLoginStore } from './owned-store.ts';
 
 /** The one file a Codex sign-in is, and the plugin that links it into its ferret homes. */
 const CODEX_CREDENTIAL_FILE = 'auth.json';
@@ -46,8 +46,13 @@ export function codexCredentialSource(deps: {
       const resolution = await resolve(login).catch(() => undefined);
       if (resolution === undefined) return `the login ${login} is not known on this machine`;
       if (resolution.store === 'environment') return `the login ${login} is not a sign-in`;
+      // The person's own sign-in (store: host): the kernel alone names and judges the file (a plain `auth.json` with one name in
+      // their own Codex home), so a missing, linked or shared one reads as signed out, never as a crash.
+      if (resolution.store === 'host')
+        return typeof (await source.share(login)) === 'object'
+          ? undefined
+          : `the login ${login} needs sign-in: run codex login in your terminal, then start the ferret again`;
       if ('unavailable' in resolution) return `the login ${login} cannot be used: ${resolution.unavailable}`;
-      if (resolution.store !== 'ferretry') return `the login ${login} cannot be used: ${HOST_STORE_PENDING}`;
       if (!isHarness(resolution, 'codex') || !('canonicalFile' in resolution))
         return `the login ${login} is not a Codex sign-in`;
       const facts = await deps.store.local(resolution).catch(() => undefined);
@@ -63,8 +68,13 @@ export function codexCredentialSource(deps: {
     },
     async share(login) {
       const resolution = await resolve(login).catch(() => undefined);
-      if (resolution === undefined || resolution.store !== 'ferretry' || !('canonicalFile' in resolution))
-        return undefined;
+      if (resolution === undefined) return undefined;
+      // Host: linked in place, never copied or opened here. The kernel names the Codex home; this names no path at all.
+      if (resolution.store === 'host' && isHarness(resolution, 'codex'))
+        return await deps.roots
+          .shareCredential({ host: 'codex', file: CODEX_CREDENTIAL_FILE, receiver: CODEX_PLUGIN })
+          .catch((error: unknown) => (refusalOf(error) === 'not_own' ? ('not_own' as const) : undefined));
+      if (resolution.store !== 'ferretry' || !('canonicalFile' in resolution)) return undefined;
       return await deps.roots
         .shareCredential({
           folder: basename(dirname(resolution.canonicalFile)),

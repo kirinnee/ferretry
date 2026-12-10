@@ -201,6 +201,7 @@ const NO_SCRATCH: ScratchPort = {
 };
 import { buildSnapshot, type DataPluginManifest } from './snapshot.ts';
 import { v4LeftoverNotes } from './v4-leftover-notes.ts';
+import { hostCodexHomeOf } from './shared-credentials.ts';
 import { configEtagKey } from './config/etag.ts';
 import { type DaemonIdentity, daemonNameOf, loadIdentity } from './identity.ts';
 import {
@@ -1014,6 +1015,8 @@ async function bootLocked(
         ...(manifest.permissions?.shareCredentials === undefined
           ? {}
           : { shareCredentials: manifest.permissions.shareCredentials }),
+        // The person's own Codex home for a host sign-in: `CODEX_HOME` (absolute) else `~/.codex`, named here and nowhere else.
+        hostCodexHome: () => hostCodexHomeOf(process.env.CODEX_HOME, ownerPaths.home()),
         // The history-pool door (`RootHandle.linkHistory`): only a manifest that declares it links, and only to its own pool.
         ...(manifest.permissions?.historyPool === undefined ? {} : { historyPool: manifest.permissions.historyPool }),
         setMode: manifest.permissions?.setMode === true,

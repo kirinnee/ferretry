@@ -348,9 +348,11 @@ describe('packing and unpacking a Codex conversation', () => {
 });
 
 /** `target` with some members replaced; every other member is the real one, called on the real object. */
-const overriding = <T extends object>(target: T, replaced: Partial<T>): T =>
-  new Proxy(target, {
-    get: (real, key) => {
+const overriding = <T extends object>(real: T, replaced: Partial<T>): T =>
+  // The proxy's own target is a bare object: the real roots port is frozen, and a frozen target forbids a `get` that
+  // answers a different value than the target holds.
+  new Proxy({} as T, {
+    get: (_bare, key) => {
       if (key in replaced) return replaced[key as keyof T];
       const value = Reflect.get(real, key, real);
       return typeof value === 'function' ? value.bind(real) : value;
