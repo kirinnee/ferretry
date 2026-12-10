@@ -27,8 +27,14 @@ import {
   loginStateText,
   loginTerminalProblem,
   loginsLabel,
+  credentialFiles,
+  mountSourceProblems,
   parseLoginHarness,
+  rollbackLogins,
   slotLogins,
+  slotLoginsLabel,
+  stagingRoot,
+  tamperedText,
   touchesRealLogins,
   tryClaudeJson,
   tryCodexAuth,
@@ -853,15 +859,16 @@ describe('try logins: the mounts, the slot record, the login child', () => {
       ANTHROPIC_BASE_URL: 'u',
       FY_TOKEN: 't',
     };
-    const claude = loginChildEnv('claude', '/home/u/.fy-try', caller);
+    const claude = loginChildEnv('claude', '/home/u/.fy-try/staging/claude-x1', caller);
     expect(claude).toEqual({
-      HOME: '/home/u/.fy-try/logins/claude',
+      HOME: '/home/u/.fy-try/staging/claude-x1',
       PATH: '/p/bin',
       TERM: 'xterm',
       LANG: 'en_US.UTF-8',
     });
-    const codex = loginChildEnv('codex', '/home/u/.fy-try', caller);
-    expect(codex.CODEX_HOME).toBe('/home/u/.fy-try/logins/codex');
+    const codex = loginChildEnv('codex', '/home/u/.fy-try/staging/codex-x1', caller);
+    expect(codex.CODEX_HOME).toBe('/home/u/.fy-try/staging/codex-x1/codex');
+    expect(codex.HOME).toBe('/home/u/.fy-try/staging/codex-x1');
     expect(Object.keys(codex).sort()).toEqual(['CODEX_HOME', 'HOME', 'LANG', 'PATH', 'TERM']);
     for (const env of [claude, codex]) {
       expect(env.HOME).not.toBe('/home/u');
@@ -917,5 +924,70 @@ describe('try logins: the mounts, the slot record, the login child', () => {
   test('the real-logins warning is loud and names both logins', () => {
     expect(REAL_LOGINS_WARNING).toContain('--real-logins');
     expect(REAL_LOGINS_WARNING).toContain('REAL Claude and Codex');
+  });
+});
+
+describe('r1: staging, tampered files, rollback, mount sources', () => {
+  test('a sign-in happens under staging/, which is not the logins folder and is never mounted', () => {
+    expect(stagingRoot('/r')).toBe('/r/staging');
+    for (const mount of instanceMounts(paths)) expect(mount.src.startsWith(stagingRoot(paths.root))).toBe(false);
+    for (const mount of instanceMounts(paths, 'real'))
+      expect(mount.src.startsWith(stagingRoot(paths.root))).toBe(false);
+    const claude = loginChildEnv('claude', '/r/staging/claude-1', {});
+    const codex = loginChildEnv('codex', '/r/staging/codex-1', {});
+    for (const env of [claude, codex]) for (const value of Object.values(env)) expect(value).not.toContain('/logins');
+  });
+  test('only the credential files are placed, account file last', () => {
+    expect(credentialFiles('claude', '/r/staging/c', '/r')).toEqual([
+      { from: '/r/staging/c/.claude/.credentials.json', toDir: '/r/logins/claude/.claude', name: '.credentials.json' },
+      { from: '/r/staging/c/.claude.json', toDir: '/r/logins/claude', name: '.claude.json' },
+    ]);
+    expect(credentialFiles('codex', '/r/staging/x', '/r')).toEqual([
+      { from: '/r/staging/x/codex/auth.json', toDir: '/r/logins/codex', name: 'auth.json' },
+    ]);
+  });
+  test('a tampered login reads as not allowed, names the path, and refuses up', () => {
+    const tampered = { kind: 'tampered', path: '/r/logins/codex/auth.json' } as const;
+    expect(loginStateText(tampered)).toBe(
+      'tampered: /r/logins/codex/auth.json; delete the try-login folder and sign in again',
+    );
+    expect(tamperedText('/x')).toContain('delete the try-login folder and sign in again');
+    const refusal = tryLoginsRefusal({ claude: { kind: 'allowed' }, codex: tampered });
+    expect(refusal).toContain(SIGN_IN_FIRST);
+    expect(refusal).toContain('codex: tampered: /r/logins/codex/auth.json');
+    expect(loginDoneText('codex', tampered)).toContain('tampered');
+  });
+  test('the rollback mode is decided by this call alone; a legacy record never brings back real homes', () => {
+    // no flag on this call: try logins, whatever the old record says (legacy included)
+    expect(rollbackLogins('try', undefined)).toBe('try');
+    expect(rollbackLogins('try', 'real')).toBe('try');
+    expect(rollbackLogins('try', 'try')).toBe('try');
+    // --real-logins on this call, and the old container held the real ones (a legacy record did): real
+    expect(rollbackLogins('real', 'real')).toBe('real');
+    expect(rollbackLogins('real', undefined)).toBe('real');
+    // --real-logins on this call moving a try slot: a failure puts the try container back
+    expect(rollbackLogins('real', 'try')).toBe('try');
+  });
+  test("a legacy record is shown as the owner's, and still never mounts real by itself", () => {
+    expect(slotLoginsLabel(undefined)).toBe("logins: REAL (owner's, legacy)");
+    expect(slotLoginsLabel('real')).toBe("logins: REAL (owner's)");
+    expect(slotLoginsLabel('try')).toBe('logins: try');
+    // the mount set a restart uses follows the mode only: the default has no real home
+    const mode = rollbackLogins('try', slotLogins(undefined));
+    for (const mount of instanceMounts(paths, mode)) expect(touchesRealLogins(mount.src, '/home/u')).toBe(false);
+  });
+  test('a mount source whose real path is not itself (a link in its path) is refused', () => {
+    const mounts = instanceMounts(paths);
+    const same = (path: string) => path;
+    expect(mountSourceProblems(mounts, paths.root, same)).toEqual([]);
+    const linked = (path: string) => (path.startsWith('/home/u/.fy-try/logins/codex') ? '/home/u/.codex' : path);
+    const problems = mountSourceProblems(mounts, paths.root, linked);
+    expect(problems.length).toBe(1);
+    expect(problems[0]).toContain('/home/u/.fy-try/logins/codex');
+    expect(problems[0]).toContain('resolves elsewhere');
+    // a folder that cannot be resolved is refused too
+    expect(mountSourceProblems(mounts, paths.root, () => undefined).length).toBe(3);
+    // real mode mounts none of the try folders, so nothing here applies
+    expect(mountSourceProblems(instanceMounts(paths, 'real'), paths.root, linked)).toEqual([]);
   });
 });

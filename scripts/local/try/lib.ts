@@ -80,6 +80,16 @@ export const isLoginMode = (value: unknown): value is LoginMode => value === 'tr
 /** What a slot record says; a record without the field predates try logins, so its container holds the real ones. */
 export const slotLogins = (logins: LoginMode | undefined): LoginMode => logins ?? 'real';
 export const loginsLabel = (mode: LoginMode): string => (mode === 'try' ? 'logins: try' : "logins: REAL (owner's)");
+/** What `status` shows for a slot record: a record without the field is shown as the owner's, but it never causes a real mount. */
+export const slotLoginsLabel = (logins: LoginMode | undefined): string =>
+  logins === undefined ? "logins: REAL (owner's, legacy)" : loginsLabel(logins);
+/**
+ * The mode a failed rebuild restarts the OLD container with. It is decided by THIS call's flag alone: the old container is put
+ * back with the owner's real homes only when this call passed `--real-logins` AND the old one held them. A record without the
+ * field (a legacy slot) or one recorded `real` never causes a real mount by itself, so a no-flag rebuild rolls back to try logins.
+ */
+export const rollbackLogins = (thisCall: LoginMode, old: LoginMode | undefined): LoginMode =>
+  thisCall === 'real' && old !== 'try' ? 'real' : 'try';
 
 export type SlotChoice =
   | { readonly kind: 'reuse'; readonly slot: number }
@@ -330,6 +340,55 @@ export const tryClaudeDir = (root: string): string => `${tryClaudeHome(root)}/.c
 export const tryClaudeJson = (root: string): string => `${tryClaudeHome(root)}/.claude.json`;
 export const tryCodexHome = (root: string): string => `${loginsRoot(root)}/codex`;
 export const tryCodexAuth = (root: string): string => `${tryCodexHome(root)}/auth.json`;
+/** Where a sign-in happens: a fresh folder each time, under here. No container ever mounts it. */
+export const stagingRoot = (root: string): string => `${root}/staging`;
+/** One credential file a login leaves behind: where the harness wrote it in the staging home, and where it is placed. */
+export interface CredentialFile {
+  readonly from: string;
+  readonly toDir: string;
+  readonly name: string;
+}
+/**
+ * The ONLY files of a sign-in that are placed into the try login; nothing else the harness wrote (config, hooks, `.env`) is
+ * copied. Claude Code 2.1.327 on Linux stores its sign-in in `<config>/.credentials.json` (plain text; the config folder is
+ * `~/.claude`) and the account in `~/.claude.json`; Codex stores everything in `$CODEX_HOME/auth.json`. The account file
+ * comes last: it is what reads as "signed in", so it is only there once the credential is.
+ */
+export function credentialFiles(harness: LoginHarness, stagingHome: string, root: string): readonly CredentialFile[] {
+  return harness === 'claude'
+    ? [
+        { from: `${stagingHome}/.claude/.credentials.json`, toDir: tryClaudeDir(root), name: '.credentials.json' },
+        { from: `${stagingHome}/.claude.json`, toDir: tryClaudeHome(root), name: '.claude.json' },
+      ]
+    : [{ from: `${stagingHome}/codex/auth.json`, toDir: tryCodexHome(root), name: 'auth.json' }];
+}
+/** The sentence for a try-login file that is a link, a FIFO or anything but a plain file: it is never read. */
+export const tamperedText = (path: string): string =>
+  `tampered: ${path}; delete the try-login folder and sign in again`;
+
+/**
+ * Before a container starts: each try-login mount source must be exactly its expected path with no link in any folder of
+ * it (`realpath` equals the path). `realpath` is passed in so this stays pure.
+ */
+export function mountSourceProblems(
+  mounts: readonly Mount[],
+  root: string,
+  realpath: (path: string) => string | undefined,
+): readonly string[] {
+  const under = `${loginsRoot(root)}/`;
+  const problems: string[] = [];
+  for (const mount of mounts.filter(item => item.src.startsWith(under))) {
+    const real = realpath(mount.src);
+    if (real !== mount.src)
+      problems.push(
+        real === undefined
+          ? `${mount.src} does not exist`
+          : `${mount.src} is not where it should be: it resolves elsewhere (a link in its path); refusing to mount it`,
+      );
+  }
+  return problems;
+}
+
 /** The folders that must exist (0700) before a login or a mount; parents first. */
 export const tryLoginDirs = (root: string): readonly string[] => [
   loginsRoot(root),
@@ -749,12 +808,12 @@ export const loginTerminalProblem = (stdinTty: boolean, stdoutTty: boolean): str
 /**
  * The environment a login child gets: its own home and PATH, TERM, LANG, and nothing else. Nothing is copied from the caller
  * but those three, so a `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `ANTHROPIC_*` of the caller cannot point it at the real login.
- * Claude's HOME is the try home (its `.claude` and `.claude.json` land in it); Codex gets its CODEX_HOME, and a HOME that is
- * the logins folder, which no container mounts.
+ * `staging` is a fresh folder no container ever mounted: Claude's HOME is it (its `.claude` and `.claude.json` land in it);
+ * Codex gets `<staging>/codex` as CODEX_HOME and the same HOME. The host harness never runs against a folder a container wrote.
  */
 export function loginChildEnv(
   harness: LoginHarness,
-  root: string,
+  staging: string,
   caller: Readonly<Record<string, string | undefined>>,
 ): Readonly<Record<string, string>> {
   const common = {
@@ -763,15 +822,17 @@ export function loginChildEnv(
     LANG: caller.LANG ?? 'C.UTF-8',
   };
   return harness === 'claude'
-    ? { HOME: tryClaudeHome(root), ...common }
-    : { HOME: loginsRoot(root), CODEX_HOME: tryCodexHome(root), ...common };
+    ? { HOME: staging, ...common }
+    : { HOME: staging, CODEX_HOME: `${staging}/codex`, ...common };
 }
 
 /** One try login: not signed in, signed in and allowed, or signed in and refused by a named rule. */
 export type LoginState =
   | { readonly kind: 'missing' }
   | { readonly kind: 'allowed' }
-  | { readonly kind: 'refused'; readonly problem: AccountProblem };
+  | { readonly kind: 'refused'; readonly problem: AccountProblem }
+  /** A link, FIFO or other non-plain file where a login file should be: never read. */
+  | { readonly kind: 'tampered'; readonly path: string };
 
 /** `facts` is the account read from the try login's file; `allowed` is the allowlist, absent when its file does not exist. */
 export function loginState(facts: AccountFacts, allowed: ReadonlySet<string> | undefined): LoginState {
@@ -786,14 +847,16 @@ export const loginStateText = (state: LoginState): string =>
     ? 'not signed in'
     : state.kind === 'allowed'
       ? 'signed in (allowed)'
-      : `signed in (NOT allowed: ${ACCOUNT_PROBLEM_SENTENCE[state.problem]})`;
+      : state.kind === 'tampered'
+        ? tamperedText(state.path)
+        : `signed in (NOT allowed: ${ACCOUNT_PROBLEM_SENTENCE[state.problem]})`;
 
 export const SIGN_IN_FIRST = 'Sign in the try logins first: fy-try login claude && fy-try login codex';
 
 /** What `up` says about the two try logins: `undefined` when both are signed in and allowed. */
 export function tryLoginsRefusal(states: Readonly<Record<LoginHarness, LoginState>>): string | undefined {
   if (LOGIN_HARNESSES.some(harness => states[harness].kind !== 'allowed')) {
-    const refused = LOGIN_HARNESSES.filter(harness => states[harness].kind === 'refused');
+    const refused = LOGIN_HARNESSES.filter(harness => ['refused', 'tampered'].includes(states[harness].kind));
     return refused.length === 0
       ? SIGN_IN_FIRST
       : `${SIGN_IN_FIRST}\n  (${refused.map(harness => `${harness}: ${loginStateText(states[harness])}`).join('; ')}; delete that login's folder under ~/.fy-try/logins and sign in again with a personal account)`;
@@ -807,7 +870,9 @@ export const loginDoneText = (harness: LoginHarness, state: LoginState): string 
     ? `✅ ${harness} try login is signed in (allowed)`
     : state.kind === 'missing'
       ? `${harness}: the sign-in ended but no account was written; run fy-try login ${harness} again`
-      : `${harness}: signed in, but ${ACCOUNT_PROBLEM_SENTENCE[state.problem]}. Delete ~/.fy-try/logins/${harness} and sign in again with a personal account.`;
+      : state.kind === 'tampered'
+        ? `${harness}: ${tamperedText(state.path)}`
+        : `${harness}: signed in, but ${ACCOUNT_PROBLEM_SENTENCE[state.problem]}. Nothing was kept; sign in again with a personal account.`;
 
 export const REAL_LOGINS_WARNING =
   "⚠️  --real-logins: this PR's code gets the owner's REAL Claude and Codex logins (~/.claude, ~/.claude.json, ~/.codex), read-write. It can read them, rewrite them, and plant hooks or MCP servers his own ferrets will run.";

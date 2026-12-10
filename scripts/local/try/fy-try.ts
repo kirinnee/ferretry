@@ -28,7 +28,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   appendFileSync,
-  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -92,9 +91,15 @@ import {
   loginState,
   loginStateText,
   loginTerminalProblem,
+  credentialFiles,
+  instanceMounts,
   loginsLabel,
+  mountSourceProblems,
   parseLoginHarness,
-  slotLogins,
+  rollbackLogins,
+  slotLoginsLabel,
+  stagingRoot,
+  tamperedText,
   tryClaudeJson,
   tryCodexAuth,
   tryLoginDirs,
@@ -134,6 +139,7 @@ import {
   wasInterrupted,
   workflowUrl,
 } from './lib.ts';
+import { ensureDir, placeCredential, safeReadJson, withStaging } from './login-files.ts';
 import { copyBuiltFile } from './safe-copy.ts';
 
 // ─── the machine ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -354,24 +360,32 @@ const ALLOWED_PATH = join(ROOT, 'allowed-accounts');
 const readAllowed = (): ReadonlySet<string> | undefined =>
   existsSync(ALLOWED_PATH) ? parseAllowedAccounts(readFileSync(ALLOWED_PATH, 'utf8')) : undefined;
 
-/** The accounts of the logins a container of this mode mounts: the try ones, or (`--real-logins`) the owner's own. */
-function accountsFor(mode: LoginMode): Readonly<Record<LoginHarness, AccountFacts>> {
-  return mode === 'try'
-    ? {
-        claude: claudeAccount(readJsonFile(tryClaudeJson(ROOT))),
-        codex: codexAccount(readJsonFile(tryCodexAuth(ROOT))),
-      }
-    : {
-        claude: claudeAccount(readJsonFile(join(USER_HOME, '.claude.json'))),
-        codex: codexAccount(readJsonFile(join(USER_HOME, '.codex', 'auth.json'))),
-      };
+/** The accounts of the owner's own logins (`--real-logins`), read from his own files. */
+function realAccounts(): Readonly<Record<LoginHarness, AccountFacts>> {
+  return {
+    claude: claudeAccount(readJsonFile(join(USER_HOME, '.claude.json'))),
+    codex: codexAccount(readJsonFile(join(USER_HOME, '.codex', 'auth.json'))),
+  };
 }
 
-const tryLoginStates = (): Readonly<Record<LoginHarness, LoginState>> => {
-  const allowed = readAllowed();
-  const accounts = accountsFor('try');
-  return { claude: loginState(accounts.claude, allowed), codex: loginState(accounts.codex, allowed) };
-};
+const accountOf = (harness: LoginHarness, value: unknown): AccountFacts =>
+  harness === 'claude' ? claudeAccount(value) : codexAccount(value);
+
+/**
+ * One try login's state. A container writes these files, so they are read without following a link: a link, FIFO or other
+ * non-plain file is `tampered` and is never read.
+ */
+function tryLoginState(harness: LoginHarness): LoginState {
+  const path = harness === 'claude' ? tryClaudeJson(ROOT) : tryCodexAuth(ROOT);
+  const read = safeReadJson(path);
+  if (read.tampered) return { kind: 'tampered', path };
+  return loginState(accountOf(harness, read.value), readAllowed());
+}
+
+const tryLoginStates = (): Readonly<Record<LoginHarness, LoginState>> => ({
+  claude: tryLoginState('claude'),
+  codex: tryLoginState('codex'),
+});
 
 /**
  * The accounts a container of this mode would hold, checked against the allowlist and the liftoff rules. Names only; no
@@ -385,7 +399,7 @@ function accountProblems(mode: LoginMode): readonly string[] {
   if (!existsSync(ALLOWED_PATH)) return [`${ALLOWED_PATH} does not exist`];
   const allowed = parseAllowedAccounts(readFileSync(ALLOWED_PATH, 'utf8'));
   const problems: string[] = [];
-  for (const [name, facts] of Object.entries(accountsFor('real'))) {
+  for (const [name, facts] of Object.entries(realAccounts())) {
     const problem = accountProblem(facts, allowed);
     if (problem !== undefined) problems.push(`${name}: ${ACCOUNT_PROBLEM_SENTENCE[problem]}`);
   }
@@ -673,12 +687,53 @@ let upSlot: number | undefined;
  * back: the old binaries return (so `slots.json`, which still names the old sha, tells the truth) and, if the old instance
  * was running, it is started again.
  */
+/** A path's real path, or `undefined` when it cannot be resolved. */
+const realPathOrUndefined = (path: string): string | undefined => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+};
+
+/** The sentences against starting a container of this mode now: a try-login source that is not exactly its own path. */
+const mountProblems = (slot: number, mode: LoginMode): readonly string[] =>
+  mountSourceProblems(instanceMounts(pathsOf(slot), mode), ROOT, realPathOrUndefined);
+
+/**
+ * Start the OLD container again after a failed rebuild. The mode is decided by this call alone (`rollbackLogins`): a legacy
+ * record never brings back the owner's real homes. If the try logins are missing or a source is not where it should be, the
+ * slot stays stopped, with a sentence.
+ */
+function restartOld(slot: number, mode: LoginMode, oldRecord: LoginMode | undefined): void {
+  const name = containerName(slot);
+  if (mode === 'try') {
+    const refusal = tryLoginsRefusal(tryLoginStates());
+    if (refusal !== undefined) {
+      console.error(`${name} was left stopped (a rollback never uses the owner's real logins):\n  ${refusal}`);
+      return;
+    }
+  }
+  const problems = mountProblems(slot, mode);
+  if (problems.length > 0) {
+    console.error(`${name} was left stopped:\n  - ${problems.join('\n  - ')}`);
+    return;
+  }
+  if (mode === 'try' && oldRecord !== 'try') {
+    console.error(
+      `${name} is restarted with the TRY logins, not the owner's real ones (this call did not ask for --real-logins)`,
+    );
+  }
+  docker([...instanceRunArgs(pathsOf(slot), profileBin(), mode)]);
+}
+
 function swapIn(slot: number): void {
   const bin = slotBin(ROOT, slot);
   const next = slotBinNew(ROOT, slot);
   const old = slotBinOld(ROOT, slot);
   const wasRunning = containerRunning(slot);
-  const oldLogins = slotLogins(readSlots().find(record => record.slot === slot)?.logins);
+  const oldRecord = readSlots().find(record => record.slot === slot)?.logins;
+  const rollbackMode = rollbackLogins(upLogins, oldRecord);
   const hadBin = existsSync(bin);
   stopFerrets(slot);
   removeContainer(containerName(slot));
@@ -690,7 +745,7 @@ function swapIn(slot: number): void {
     removeContainer(containerName(slot));
     rmSync(bin, { recursive: true, force: true });
     if (existsSync(old)) renameSync(old, bin);
-    if (wasRunning && !loginProofFailed) docker([...instanceRunArgs(pathsOf(slot), profileBin(), oldLogins)]);
+    if (wasRunning && !loginProofFailed) restartOld(slot, rollbackMode, oldRecord);
   });
 }
 
@@ -772,6 +827,8 @@ async function up(pr: number, noApp: boolean, want: number | undefined, logins: 
   swapIn(slot);
   mkdirSync(slotHome(ROOT, slot), { recursive: true, mode: 0o700 });
   if (logins === 'try') ensureLoginDirs();
+  const sources = mountProblems(slot, logins);
+  if (sources.length > 0) fail(`not starting ${containerName(slot)}:\n  - ${sources.join('\n  - ')}`);
   step(`starting ${containerName(slot)}`);
   const booting = Date.now();
   const started = docker([...instanceRunArgs(paths, profileBin(), logins)]);
@@ -859,16 +916,19 @@ function seed(slot: number): void {
 
 /** `~/.fy-try/logins` and its folders, each 0700 (`mkdir` mode is masked by umask, so it is set again). */
 function ensureLoginDirs(): void {
-  mkdirSync(ROOT, { recursive: true, mode: 0o700 });
-  for (const dir of tryLoginDirs(ROOT)) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    chmodSync(dir, 0o700);
-  }
+  ensureDir(ROOT);
+  for (const dir of tryLoginDirs(ROOT)) ensureDir(dir);
 }
 
 /**
  * Sign one try login in, ON THE HOST, with the trusted harness CLI: never in a container, never PR code. The child gets a
  * minimal environment (its own home, PATH, TERM, LANG), so nothing of the caller's login steers it to the real one.
+ *
+ * It signs in into a FRESH staging home (`~/.fy-try/staging/<harness>-…`, 0700, never mounted into any container), not into
+ * the try-login folder: a container can write that folder, and a harness writing there would follow a planted link onto any
+ * file of the owner's and would load config and `.env` a container wrote. The account is proved on the staging files; only the
+ * credential files are then placed into the try login, by temp file and `rename`, which never follows a link. Staging is
+ * deleted whatever happens.
  */
 function login(harness: LoginHarness): void {
   const terminal = loginTerminalProblem(process.stdin.isTTY === true, process.stdout.isTTY === true);
@@ -877,20 +937,47 @@ function login(harness: LoginHarness): void {
   const binary = Bun.which(command) ?? fail(`${command} was not found on PATH`);
   ensureLoginDirs();
   // A login that is already signed in and allowed is never touched: signing in again could replace it.
-  const already = tryLoginStates()[harness];
+  const already = tryLoginState(harness);
   if (already.kind === 'allowed') {
     console.log(`${harness} try login is already signed in (allowed); nothing to do`);
     return;
   }
+  if (already.kind === 'tampered') {
+    console.log(
+      `${tamperedText(already.path)}\n  (this sign-in replaces that file; whatever a link there pointed to is not touched)`,
+    );
+  }
+  const problem = withStaging(stagingRoot(ROOT), harness, staging => signInAndPlace(harness, binary, staging));
+  if (problem !== undefined) fail(problem);
+}
+
+/** The sign-in in `staging`, the proof on its files, then the placement. Returns a sentence when it stops, else `undefined`. */
+function signInAndPlace(harness: LoginHarness, binary: string, staging: string): string | undefined {
+  const command = harness === 'claude' ? 'claude' : 'codex';
+  if (harness === 'codex') ensureDir(join(staging, 'codex'));
   step(`signing in the try ${harness} login (a sign-in of its own; your real ${command} login is not touched)`);
   const run = spawnSync(binary, [...loginArgs(harness)], {
-    env: { ...loginChildEnv(harness, ROOT, process.env) },
+    env: { ...loginChildEnv(harness, staging, process.env) },
     stdio: 'inherit',
   });
-  if (run.status !== 0) fail(`${command} login did not finish (exit ${run.status ?? run.signal ?? '?'})`);
-  const state = tryLoginStates()[harness];
-  if (state.kind !== 'allowed') fail(loginDoneText(harness, state));
+  if (run.status !== 0) return `${command} login did not finish (exit ${run.status ?? run.signal ?? '?'})`;
+  const files = credentialFiles(harness, staging, ROOT);
+  const account = files.at(-1);
+  if (account === undefined) return `${harness}: no account file is known`;
+  const read = safeReadJson(account.from);
+  if (read.tampered) return `${harness}: the sign-in left a file that is not a plain file; nothing was kept`;
+  const state = loginState(accountOf(harness, read.value), readAllowed());
+  if (state.kind !== 'allowed') return loginDoneText(harness, state);
+  for (const file of files) {
+    const refused = placeCredential(file.from, file.toDir, file.name);
+    if (refused !== undefined) return `${harness}: ${refused}`;
+  }
   console.log(loginDoneText(harness, state));
+  if (harness === 'claude')
+    console.log(
+      '  A try instance that is running keeps the old .claude.json until its next `fy-try up` (the file is replaced, not edited).',
+    );
+  return undefined;
 }
 
 function loginStatus(): void {
@@ -1007,7 +1094,7 @@ function status(): void {
         `port ${slotPort(record.slot)}`,
         `${containerName(record.slot)} ${running}`,
         rebuildVerdict(record.sha, current),
-        loginsLabel(slotLogins(record.logins)),
+        slotLoginsLabel(record.logins),
         `mem ${running === 'running' ? instanceMemory(record.slot) : '-'}`,
         appLink(record.pr),
       ].join(' · '),

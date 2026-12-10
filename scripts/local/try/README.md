@@ -28,7 +28,7 @@ Sign the try logins in **once**, on the host, in your terminal (never in a conta
 
 Only **personal** accounts pass: the address must be a line of `~/.fy-try/allowed-accounts` and must not be at a
 liftoff domain (`liftoff.ai`, `liftoff.io`, sub-domains), and Claude's organization must not name liftoff. A refused
-login: delete `~/.fy-try/logins/<claude|codex>` and sign in again with a personal account. A login that is already
+login is not kept: sign in again with a personal account. A login that is already
 signed in and allowed is left alone (`fy-try login` says so and exits 0). `up` refuses, before building anything,
 until both are signed in: "Sign in the try logins first: fy-try login claude && fy-try login codex".
 
@@ -36,6 +36,18 @@ until both are signed in: "Sign in the try logins first: fy-try login claude && 
 whose review is READY and CI is green, one instance at a time, and only when the owner asks for it on that PR. Never for
 an unreviewed PR. A rebuild uses only the flag of that call: `fy-try up 3049 --slot=0` with no flag moves a real-login
 slot onto the try logins and keeps its home (pairing kept). `status` shows `logins: try` or `logins: REAL (owner's)`.
+
+**How a sign-in is kept safe.** The try containers can write the try-login folders, so the host CLI never runs in them.
+`fy-try login` signs in into a fresh folder, `~/.fy-try/staging/<harness>-…` (0700, never mounted), proves the account
+there, and only then puts the credential files into the try login: Codex `auth.json`; Claude `.claude/.credentials.json`
+and `.claude.json`. Each is written as a temp file in its folder and `rename`d over the name, so a link a container planted
+there is replaced, never followed. The staging folder is deleted. The host reads a try-login file only without following
+a link: a link, FIFO or other non-plain file is reported as "tampered: <path>; delete the try-login folder and sign in
+again" and is never read.
+`.claude.json` is mounted as a single file and the sign-in replaces it, so an instance that is **already running** keeps the
+old file until its next `fy-try up`.
+A failed rebuild puts the old container back with the **try** logins unless that same call passed `--real-logins`; if the
+try logins are missing it stays stopped, with a sentence.
 
 ## Why a container
 
@@ -168,7 +180,11 @@ Permission denied`), so a container changes nothing here.
 - **`--real-logins` is the old exposure, on purpose.** The PR's code gets the owner's real logins read-write: it can read and
   rewrite them and plant hooks or MCP servers that his own Claude and Codex run on the host. That is why it is only for a
   READY, green, reviewed PR the owner asked for.
-- A try login is signed in on the host with the harness's own CLI and a minimal environment, never by PR code.
+- A try login is signed in on the host with the harness's own CLI and a minimal environment, never by PR code, and never
+  in a folder a container can write (see "How a sign-in is kept safe"). Before a start, each try-login mount source is
+  resolved and must be exactly its own path, with no link in it.
+- A container can still plant a link where a try-login file should be. The host then says "tampered", `up` refuses, and the
+  next `fy-try login` replaces the link without touching its target.
 
 - `fy runtime link codex` makes a runtime that cannot launch yet (above). Claude Code launches.
 - Not here yet (later pieces): evicting the oldest instance (a fourth request is refused), the hourly `reap`, and the
