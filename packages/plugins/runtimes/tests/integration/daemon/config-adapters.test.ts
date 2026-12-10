@@ -416,6 +416,26 @@ describe('the model in effect over Runtimes’ files', () => {
     expect(files.mentionsRenamed(loaded, { from: 'a', to: 'b' } as never)).toEqual([]);
   });
 
+  it('refuses a new runtime on a generated profile whose model pin cannot be read, rather than writing it onto that profile', async () => {
+    const { port } = await world();
+    const files = adapter(port, {
+      pins: memoryPins({}, true),
+      logins: fakeLogins([sampleLogin('claude-you', { store: 'ferretry' })]),
+      components: EMPTY_OWNERS,
+    });
+    const loaded = await files.load();
+    const before = modelOf(loaded);
+    expect(before.runtimes['claude-you']?.refused).toContain('model pins unreadable');
+    const next = {
+      ...before,
+      runtimes: { ...before.runtimes, mine: { credential: 'claude-you', profile: 'ferretry-claude' } },
+    } as AccountModel;
+
+    expect(() => files.editsFor(loaded, next, NO_MOVES)).toThrow(
+      /^mine: model pins unreadable: starter-pins\.json; nothing was changed$/u,
+    );
+  });
+
   it('refuses a change proposed while a part stands in, a setting no file holds and a component another plugin owns', async () => {
     const standing = await world({
       ...BASE,

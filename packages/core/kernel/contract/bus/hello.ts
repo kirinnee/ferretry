@@ -1,5 +1,6 @@
 import { BUS_ERROR_SENTENCES } from './errors.ts';
 import type { ProcessGrants } from './grants.ts';
+import type { HostMethodName } from './host-methods.ts';
 import type { BuildHash, BusProtocol, ProcessIdentity } from './identity.ts';
 import type { BusLimits, CrashBudgetState } from './limits.ts';
 
@@ -23,6 +24,12 @@ export interface WelcomeFrame {
   readonly t: 'welcome';
   readonly protocol: BusProtocol;
   readonly grants: ProcessGrants;
+  /**
+   * The host methods THIS process may call (`./host-methods.ts`), from its owner's manifest and never more. A call to
+   * any other is answered `not-granted` as a value at call time, never a throw. There is no default of "all".
+   */
+  readonly hostMethods: readonly HostMethodName[];
+  /** The limits for this process's kind: the beat pair may be looser for a kind that needs it (`./limits.ts`). */
   readonly limits: BusLimits;
   readonly budget: CrashBudgetState;
 }

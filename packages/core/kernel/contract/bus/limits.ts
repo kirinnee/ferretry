@@ -1,6 +1,8 @@
+import type { ProcessKind } from './identity.ts';
+
 /**
  * What every bus is held to. The host sends the limits in its `welcome` (`./hello.ts`), so both ends judge by the
- * same numbers; these are the defaults and the ceilings (the host may only send numbers at or under them). Every
+ * same numbers; these are the defaults and the ceilings (the host may only send numbers at or under them, EXCEPT the beat pair, which a kind may loosen within {@link BUS_HEARTBEAT_RANGE}). Every
  * number is a guess (G) until CORE-30's spike measures it.
  *
  * NEVER BLOCKS: nothing on the bus waits without a bound. Over a cap, the answer is an error value AT ONCE (`busy`,
@@ -33,7 +35,11 @@ export const BUS_LIMITS = {
   maxStreamsPerCaller: 128,
   /** The bytes one `reset` page may carry (a resume too old gets one page, never a replay of history). */
   maxResetPageBytes: 256 * 1024,
-  /** A process beats this often; this many missed beats in a row and the host ends it and counts a crash. */
+  /**
+   * A process beats this often; this many missed beats in a row and the host ends it and counts a crash. These two are
+   * the DEFAULT pair: the beat is per kind ({@link BusKindHeartbeat}), and a kind that needs a looser one (a plugin
+   * host) gets it in its `welcome` limits, within {@link BUS_HEARTBEAT_RANGE}.
+   */
   heartbeatMs: 1_000,
   missedBeats: 5,
   /** How long a `drain` may take before the host ends the process anyway (not counted as a crash). */
@@ -57,4 +63,26 @@ export interface CrashBudgetState {
   readonly crashes: number;
   readonly of: number;
   readonly windowMs: number;
+}
+
+/** The pair of numbers that make up a beat. */
+export interface KindHeartbeat {
+  readonly heartbeatMs: number;
+  readonly missedBeats: number;
+}
+
+/** The bounds any kind's beat stays inside: not so fast it loads the host, not so slow a dead process goes unseen. */
+export const BUS_HEARTBEAT_RANGE = {
+  heartbeatMs: { min: 250, max: 10_000 },
+  missedBeats: { min: 2, max: 10 },
+} as const;
+
+/**
+ * Heartbeat interval and misses are PER KIND: the host's kind registry provides this port, and the host copies the
+ * answer for a process's kind into the `heartbeatMs` and `missedBeats` of that process's `welcome` limits, so both ends
+ * judge by the same numbers. A kind that registers none gets the defaults in {@link BUS_LIMITS}; a plugin host may get
+ * a looser beat. A kind changes nothing else about the limits.
+ */
+export interface BusKindHeartbeat {
+  heartbeatFor(kind: ProcessKind): KindHeartbeat;
 }

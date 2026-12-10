@@ -13,7 +13,7 @@ import { BoardDbFile } from '../../../contract/board-db.ts';
 export const BOARD_DB_WORKER_URL = new URL('./board-db.worker.ts', import.meta.url);
 
 /** The part of the worker database the board's store uses. */
-export type BoardDb = Pick<WorkerDb, 'read' | 'page' | 'mutate' | 'claim' | 'complete' | 'release'>;
+export type BoardDb = Pick<WorkerDb, 'read' | 'page' | 'mutate' | 'claim' | 'complete' | 'release' | 'changesSince'>;
 
 export interface LazyBoardDb extends BoardDb {
   /** Closes the worker when it was ever opened. */
@@ -73,6 +73,10 @@ export function lazyBoardDb(ports: {
     release: async (effectId, leaseToken, retryAt, options) => {
       const db = await open();
       return db.ok ? await db.value.release(effectId, leaseToken, retryAt, options) : db;
+    },
+    changesSince: async (since, limit, options) => {
+      const db = await open();
+      return db.ok ? await db.value.changesSince(since, limit, options) : db;
     },
     mutate: async (mutation, options) => {
       const db = await open();

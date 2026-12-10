@@ -2,6 +2,7 @@ import type { PluginId } from '../ids.ts';
 import type { BusFence, BusPayload, BusRequestId } from './api.ts';
 import type { BusResult } from './errors.ts';
 import type { HelloFrame, RefusedFrame, WelcomeFrame } from './hello.ts';
+import type { HostPrincipal } from './identity.ts';
 import type { StreamFrame } from './streams.ts';
 
 /**
@@ -24,6 +25,16 @@ export interface RequestFrame {
   readonly fence?: BusFence;
   /** Milliseconds from when it was sent, ≤ `maxDeadlineMs`. */
   readonly deadlineMs: number;
+  /** Never set by a process: a principal is the host's to stamp (`HostRequestFrame`), so a process's request has none. */
+  readonly principal?: never;
+}
+
+/**
+ * A request the HOST sends a process: the same frame plus the `principal` it is on behalf of, stamped by the host on
+ * every one. A process's own `RequestFrame` cannot carry one, so a process cannot forge who it is acting for.
+ */
+export interface HostRequestFrame extends Omit<RequestFrame, 'principal'> {
+  readonly principal: HostPrincipal;
 }
 
 /** The one answer to a request. `replayed` is true when this is the first answer given again for a repeat. */
@@ -73,9 +84,9 @@ export interface DrainedFrame {
   readonly t: 'drained';
 }
 
-/** Frames either side may send once welcomed. */
-export type ExchangeFrame = RequestFrame | ResponseFrame | CancelFrame | EventFrame | StreamFrame;
+/** Frames either side may send once welcomed, apart from a request (the host's carries a principal, the process's none). */
+export type ExchangeFrame = ResponseFrame | CancelFrame | EventFrame | StreamFrame;
 
-export type ProcessToHostFrame = HelloFrame | BeatFrame | UnwellFrame | DrainedFrame | ExchangeFrame;
-export type HostToProcessFrame = WelcomeFrame | RefusedFrame | DrainFrame | ExchangeFrame;
+export type ProcessToHostFrame = HelloFrame | BeatFrame | UnwellFrame | DrainedFrame | RequestFrame | ExchangeFrame;
+export type HostToProcessFrame = WelcomeFrame | RefusedFrame | DrainFrame | HostRequestFrame | ExchangeFrame;
 export type BusFrame = ProcessToHostFrame | HostToProcessFrame;

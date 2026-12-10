@@ -2,7 +2,7 @@ import type { Brand, JsonValue } from '@ferretry/std';
 import type { PluginId } from '../ids.ts';
 import type { Cancel } from '../ports/clock.ts';
 import type { BusResult } from './errors.ts';
-import type { ProcessIdentity } from './identity.ts';
+import type { HostPrincipal, ProcessIdentity } from './identity.ts';
 import type { StreamFrom, StreamListener } from './streams.ts';
 
 /** What a request, an answer, an event or a stream item carries: JSON, or bytes (a pipe's or a PTY's output). */
@@ -116,6 +116,8 @@ export interface BusRequestContext {
   readonly caller: PluginId;
   /** `host` when the daemon asked; otherwise the process that asked. */
   readonly from: 'host' | ProcessIdentity;
+  /** Who the host is acting for: present on every request FROM the host (it stamps it), absent on a process's own. */
+  readonly principal?: HostPrincipal;
   /** The fence the host already checked, on a fenced method. */
   readonly fence?: BusFence;
   /** Aborted on `cancel`, on the deadline and when the bus closes. A cancel is a hint: a write already made stands. */

@@ -24,7 +24,7 @@ describe('board manifest', () => {
       manifest.actions.routes.map(route => [route.key, route as unknown as Record<string, unknown>] as const),
     );
     const taskKeys = [...byKey.keys()].filter(key => key.includes('/v1/board/tasks'));
-    expect(taskKeys).toHaveLength(5);
+    expect(taskKeys).toHaveLength(6);
     for (const key of taskKeys) {
       const former = key.replace('/v1/board/tasks', '/v1/board/cards').replace(':taskId', ':cardId');
       const { key: _was, path: _wasPath, ...current } = byKey.get(key) ?? {};

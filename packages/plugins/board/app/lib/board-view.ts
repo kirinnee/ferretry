@@ -221,4 +221,4 @@ export const taskPlaces = (model: BoardModel): ReadonlyMap<string, BoardTaskPlac
 /** How many tasks a project's row of lanes holds, as drawn: the Closed lane is left out while closed work is hidden. */
 export const groupTaskCount = (group: BoardGroupOf, hideClosed: boolean): number =>
   group.unplaced.length +
-  group.lanes.reduce((sum, lane) => sum + (hideClosed && lane.category === 'closed' ? 0 : lane.cards.length), 0);
+  group.lanes.reduce((sum, lane) => sum + (hideClosed && lane.category === 'closed' ? 0 : lane.total), 0);

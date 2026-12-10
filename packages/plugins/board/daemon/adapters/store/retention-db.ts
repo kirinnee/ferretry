@@ -52,6 +52,10 @@ export const ARCHIVE_STEPS_SQL = `UPDATE tasks SET archived_at = ?, version = ve
 export const REVIVE_STEPS_SQL = `UPDATE tasks SET archived_at = NULL, version = version + 1
    WHERE id IN (SELECT id FROM tasks INDEXED BY tasks_ferret WHERE ferret = ? AND visibility = 'private' AND archived_at IS NOT NULL AND closed_at IS NULL AND ${NOT_PERSON_ASKED})`;
 
+/** The ids `ARCHIVE_STEPS_SQL` (or, `archived`, `REVIVE_STEPS_SQL`) moves: the same predicate, read first. */
+const STEP_IDS_SQL = (archived: boolean): string =>
+  `SELECT id FROM tasks INDEXED BY tasks_ferret WHERE ferret = ? AND visibility = 'private' AND archived_at IS ${archived ? 'NOT NULL AND closed_at IS NULL' : 'NULL'} AND ${NOT_PERSON_ASKED} LIMIT 5000`;
+
 export const DELETE_FOCUS_SQL = 'DELETE FROM focus_rows WHERE ferret = ?';
 
 const CATEGORIES: readonly (string | null)[] = [...LANE_CATEGORIES, null];
@@ -74,9 +78,13 @@ export class SqliteRetentionStore implements RetentionStore {
   }
 
   async archiveCard(input: { readonly id: string; readonly at: string }) {
-    const done = await this.mutate(`archive-task:${input.id}`, [
-      { sql: ARCHIVE_CARD_SQL, params: [input.at, input.id] },
-    ]);
+    // The tombstone mark lets a client that holds the card drop it (`GET /v1/board/find?since=`): a card that leaves the board
+    // is a change like any other. A mark for a card that was already archived is harmless (the client has dropped it).
+    const done = await this.mutate(
+      `archive-task:${input.id}`,
+      [{ sql: ARCHIVE_CARD_SQL, params: [input.at, input.id] }],
+      [{ entity: 'card', id: input.id, tombstone: true }],
+    );
     if (done > 0) return 'archived' as const;
     const row = await this.db.read<{ archived_at: string | null }>(
       'SELECT archived_at FROM tasks WHERE id = ? LIMIT 1',
@@ -118,25 +126,42 @@ export class SqliteRetentionStore implements RetentionStore {
   }
 
   async archiveFerretSteps(input: { readonly ferret: string; readonly at: string }): Promise<number> {
-    return await this.mutate(`archive-steps:${input.ferret}`, [
-      { sql: ARCHIVE_STEPS_SQL, params: [input.at, input.ferret] },
-      { sql: DELETE_FOCUS_SQL, params: [input.ferret] },
-    ]);
+    return await this.mutate(
+      `archive-steps:${input.ferret}`,
+      [
+        { sql: ARCHIVE_STEPS_SQL, params: [input.at, input.ferret] },
+        { sql: DELETE_FOCUS_SQL, params: [input.ferret] },
+      ],
+      await this.marksOf(STEP_IDS_SQL(false), input.ferret, true),
+    );
   }
 
   async reviveFerretSteps(input: { readonly ferret: string }): Promise<number> {
-    return await this.mutate(`revive-steps:${input.ferret}`, [{ sql: REVIVE_STEPS_SQL, params: [input.ferret] }]);
+    return await this.mutate(
+      `revive-steps:${input.ferret}`,
+      [{ sql: REVIVE_STEPS_SQL, params: [input.ferret] }],
+      await this.marksOf(STEP_IDS_SQL(true), input.ferret, false),
+    );
+  }
+
+  /** The change marks of a ferret's steps the statement is about to move (one indexed read; a ferret has a few dozen). */
+  private async marksOf(sql: string, ferret: string, tombstone: boolean) {
+    const rows = await this.db.read<{ id: string }>(sql, [ferret]);
+    if (!rows.ok) throw refusalOf(rows.error);
+    return rows.value.map(row => ({ entity: 'card', id: row.id, tombstone }));
   }
 
   /** One transaction; its request id is unique per call (a repeated key would be answered from the log and run nothing). */
   private async mutate(
     what: string,
     statements: readonly { readonly sql: string; readonly params: readonly unknown[] }[],
+    changes: readonly { readonly entity: string; readonly id: string; readonly tombstone: boolean }[] = [],
   ): Promise<number> {
     const key = `${what}:${crypto.randomUUID()}`;
     const done = await this.db.mutate({
       request: { caller: SELF_CALLER, requestId: key, digest: requestDigest({ key }), result: 'null' },
       statements,
+      ...(changes.length === 0 ? {} : { changes }),
     });
     if (!done.ok) throw refusalOf(done.error);
     return done.value.statements[0]?.changes ?? 0;

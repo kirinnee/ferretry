@@ -1,3 +1,4 @@
+import { taskVisibility } from '../../daemon/lib/board/visibility.ts';
 import {
   type TaskActor,
   type BoardChangedEvent,
@@ -30,6 +31,10 @@ import {
   type BoardEventsPage,
   type BoardEffect,
   type ClosedCountScope,
+  type BoardChanges,
+  type LanePageCursor,
+  type LaneRef,
+  type TaskPage,
   type LeasedBoardEffect,
   BoardError,
   type BoardStore,
@@ -323,6 +328,130 @@ export class MemoryBoardStore implements BoardStore {
     ).length;
   }
 
+  /** The change feed: one entry per write (a card id, or a tombstone), numbered from 1. */
+  readonly feed: { readonly id: TaskId; readonly tombstone: boolean }[] = [];
+  /** Where the feed's floor is: a `since` below it is a reset. */
+  floor = 0;
+
+  private mark(id: TaskId, tombstone = false): void {
+    this.feed.push({ id, tombstone });
+  }
+
+  /** A card leaves the board (archived): its tombstone is a change. */
+  archive(id: TaskId): void {
+    this.cards.delete(id);
+    this.mark(id, true);
+  }
+
+  private static order(task: Task): number {
+    return task.order ?? Number.MAX_SAFE_INTEGER;
+  }
+
+  private static touched(task: Task): string {
+    return task.history.at(-1)?.at ?? task.createdAt;
+  }
+
+  /** The lane index's order: manual order, then newest change, then id (padded, as `idk`). */
+  private static idk(id: TaskId): string {
+    return `${id.slice(0, 1)}${id.slice(1).padStart(9, '0')}`;
+  }
+
+  async lanePage(
+    lane: LaneRef,
+    page: { readonly limit: number; readonly after?: LanePageCursor },
+  ): Promise<TaskPage<LanePageCursor>> {
+    const ordered = [...this.cards.values()]
+      .filter(
+        task =>
+          task.projectId === lane.project &&
+          task.laneId === lane.lane &&
+          taskVisibility(task) === (lane.visibility ?? 'public'),
+      )
+      .sort(
+        (left, right) =>
+          MemoryBoardStore.order(left) - MemoryBoardStore.order(right) ||
+          MemoryBoardStore.touched(right).localeCompare(MemoryBoardStore.touched(left)) ||
+          MemoryBoardStore.idk(left.id).localeCompare(MemoryBoardStore.idk(right.id)),
+      );
+    const key = (task: Task): LanePageCursor => ({
+      ordKey: MemoryBoardStore.order(task),
+      updatedAt: MemoryBoardStore.touched(task),
+      idk: MemoryBoardStore.idk(task.id),
+    });
+    const after = page.after;
+    const rest =
+      after === undefined
+        ? ordered
+        : ordered.filter(task => {
+            const own = key(task);
+            return (
+              own.ordKey > after.ordKey ||
+              (own.ordKey === after.ordKey && own.updatedAt < after.updatedAt) ||
+              (own.ordKey === after.ordKey && own.updatedAt === after.updatedAt && own.idk > after.idk)
+            );
+          });
+    const shown = rest.slice(0, page.limit);
+    const last = shown.at(-1);
+    return { cards: shown, next: rest.length > shown.length && last !== undefined ? key(last) : null };
+  }
+
+  async childPage(
+    parent: TaskId,
+    page: { readonly limit: number; readonly after?: TaskId },
+  ): Promise<TaskPage<TaskId>> {
+    return this.byId(
+      [...this.cards.values()].filter(task => task.dropped === null && task.parent?.id === parent),
+      page,
+    );
+  }
+
+  async ferretPage(
+    ferrets: readonly string[],
+    page: { readonly limit: number; readonly after?: TaskId },
+  ): Promise<TaskPage<TaskId>> {
+    return this.byId(
+      [...this.cards.values()].filter(
+        task => ferrets.includes(task.owner) || (task.assignee !== null && ferrets.includes(task.assignee)),
+      ),
+      page,
+    );
+  }
+
+  private byId(tasks: readonly Task[], page: { readonly limit: number; readonly after?: TaskId }): TaskPage<TaskId> {
+    const ordered = [...tasks].sort((left, right) => left.id.localeCompare(right.id));
+    const rest =
+      page.after === undefined ? ordered : ordered.filter(task => task.id.localeCompare(page.after ?? '') > 0);
+    const shown = rest.slice(0, page.limit);
+    const last = shown.at(-1);
+    return { cards: shown, next: rest.length > shown.length && last !== undefined ? last.id : null };
+  }
+
+  async laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>> {
+    const counts: Record<string, number> = {};
+    for (const task of this.cards.values())
+      if (task.projectId === project && taskVisibility(task) !== 'private' && task.dropped === null)
+        counts[task.laneId] = (counts[task.laneId] ?? 0) + 1;
+    return counts;
+  }
+
+  async version(): Promise<number> {
+    return this.feed.length;
+  }
+
+  async changesSince(since: number, limit: number): Promise<BoardChanges> {
+    const rows = this.feed.slice(since, since + limit + 1);
+    const newest = new Map<TaskId, boolean>();
+    for (const row of rows.slice(0, limit)) newest.set(row.id, row.tombstone);
+    const ids = [...newest.keys()];
+    return {
+      changed: ids.filter(id => newest.get(id) !== true),
+      gone: ids.filter(id => newest.get(id) === true),
+      reset: since < this.floor,
+      version: this.feed.length,
+      more: rows.length > limit,
+    };
+  }
+
   async answered(stamp: WriteStamp): Promise<TaskId | undefined> {
     const seen = this.requests.get(`${stamp.caller}/${stamp.requestId}`);
     if (seen === undefined) return undefined;
@@ -343,6 +472,7 @@ export class MemoryBoardStore implements BoardStore {
     if (decision.task === null) throw new Error('a create stored nothing');
     this.cards.set(id, decision.task);
     this.writes.push(decision.task);
+    this.mark(id);
     this.enqueue(decision.effects);
     if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
     return { id, replayed: false, result: decision.result };
@@ -396,6 +526,7 @@ export class MemoryBoardStore implements BoardStore {
     if (decision.task !== null) {
       this.cards.set(id, decision.task);
       this.writes.push(decision.task);
+      this.mark(id);
       this.enqueue(decision.effects);
     }
     return decision.result;

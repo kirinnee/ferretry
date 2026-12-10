@@ -27,6 +27,7 @@ import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
+import { findRoutes } from './routes/find.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
 import { reraiseBoardError } from './routes/http.ts';
 
@@ -86,6 +87,9 @@ export default implementDaemon(manifest, {
       defs,
     });
     const { service } = world;
+
+    // Retention (CORE-20) takes the task kind from here; the host withdraws it on stop, and the cancel does the same.
+    kernel.lifecycle.onStop(kernel.retention.offer(world.archivable));
 
     const acting = {
       board: (query: Parameters<typeof service.board>[0]) => service.board(query),
@@ -175,7 +179,16 @@ export default implementDaemon(manifest, {
     };
 
     return {
-      routes: { ...boardRoutes(acting), ...lanes },
+      routes: {
+        ...boardRoutes(acting),
+        ...findRoutes({
+          page: query => world.find.page(query),
+          delta: query => world.find.delta(query),
+          counts: query => world.counts.counts(query),
+          history: (id, query) => world.find.history(id, query),
+        }),
+        ...lanes,
+      },
       tools: {
         task_progress: writeProgress,
         // The old name of `task_progress`, on the same handler: it takes the input an old instruction hands it.

@@ -6,6 +6,7 @@ export * from './api.ts';
 export * from './errors.ts';
 export * from './frames.ts';
 export * from './grants.ts';
+export * from './host-methods.ts';
 export * from './hello.ts';
 export * from './identity.ts';
 export * from './limits.ts';

@@ -17,7 +17,15 @@ export type BusProtocol = typeof BUS_PROTOCOL;
  */
 export type ProcessKind = Brand<string, 'ProcessKind'>;
 
-/** Which one of its kind and owner: the host picks it (one per plugin, one per terminal, `main` for a singleton). */
+/**
+ * Which one of its kind and owner: the host picks it (one per plugin, one per terminal, `main` for a singleton).
+ *
+ * BLUE/GREEN: two processes of one kind and owner may be live at once with DIFFERENT build hashes (a code plugin
+ * updated while the old build still drains) by taking two instances, say `blue` and `green`. Each instance has its
+ * own epoch counter, its own build hash in the hello check and its own caps. A ledgered request replayed after the
+ * switch answers from the shared `requests` row (CORE-6d, keyed by caller and request id, not by process), so it
+ * never runs twice whichever instance now serves it; a `none` method's answer memory is per process and may restart.
+ */
 export type ProcessInstance = Brand<string, 'ProcessInstance'>;
 
 /**
@@ -41,3 +49,17 @@ export interface ProcessIdentity {
   readonly instance: ProcessInstance;
   readonly epoch: ProcessEpoch;
 }
+
+/**
+ * Who a host → process request is ON BEHALF OF, stamped by the host on every such request (`HostRequestFrame`). The
+ * process cannot set it: its own requests carry none, and the type refuses one. IDS ONLY — no key, no token, no
+ * secret — so it is safe on the wire (it holds nothing `Unsendable`). A plugin that wants to act differently for an
+ * owner, a device or an agent reads it from the request's context.
+ */
+export type HostPrincipal = {
+  readonly kind: 'owner' | 'device' | 'agent';
+  /** The paired device, when `kind` is `device`. */
+  readonly deviceId?: string;
+  /** The ferret, when `kind` is `agent`. */
+  readonly ferretId?: string;
+};

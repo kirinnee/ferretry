@@ -20,7 +20,17 @@ import {
   type EventFrame,
   type HelloFrame,
   HELLO_REFUSALS,
+  type HostApi,
+  type HostMethodName,
+  type HostPrincipal,
+  type HostRequestFrame,
   type HostToProcessFrame,
+  type KindHeartbeat,
+  type BusKindHeartbeat,
+  BUS_HEARTBEAT_RANGE,
+  type StateMutateResult,
+  type SecretUseResult,
+  HOST_METHODS,
   type LedgerReceipt,
   type ProcessEpoch,
   type ProcessGrants,
@@ -70,6 +80,7 @@ export const welcome: WelcomeFrame = {
   protocol: BUS_PROTOCOL,
   grants,
   limits: BUS_LIMITS,
+  hostMethods: ['fetch', 'state.mutate'],
   budget: { crashes: 0, of: 3, windowMs: 600_000 },
 };
 // @ts-expect-error a root is granted READ ONLY
@@ -251,3 +262,74 @@ export type NoLeakyEmitter = BusEmitter<LeakyEventApi>;
 export type NoLeakyStream = BusPeer<LeakyStreamApi>;
 // @ts-expect-error a mask arrives as a grant flag (Vault's matcher, never a value); a welcome has no field for a secret
 export const secretInGrants: ProcessGrants = { ...grants, secrets: { TOKEN: 'x' } };
+
+// ---- code plugins, gap 1: ledgered writes from a process go through the host's `state.mutate` ----
+declare const hostPeer: BusPeer<HostApi>;
+export const mutated = hostPeer.call(id, 'state.mutate', { ops: [{ state: 'tail-log', change: { seq: 3 } }] });
+// @ts-expect-error a mutation names its ops: there is no state.mutate without them
+export const mutateNoOps = hostPeer.call(id, 'state.mutate', {});
+// @ts-expect-error a process holds no receipt minting of its own: only the owner's store makes a LedgerReceipt
+export const forgedReceipt: LedgerReceipt = {};
+export const mutateHandler: BusHandlers<HostApi>['state.mutate'] = async () => ({
+  ok: true,
+  value: { value: { applied: 1 } satisfies StateMutateResult, receipt },
+});
+export const mutateForgotLedger: BusHandlers<HostApi>['state.mutate'] =
+  // @ts-expect-error the host's state.mutate answers only with the owner's store's receipt (CORE-6d), never a bare value
+  async () => ({ ok: true, value: { applied: 1 } });
+
+// ---- code plugins, gap 2: host methods are named, checked per call against the manifest ----
+export const hostMethodNames: readonly HostMethodName[] = HOST_METHODS;
+// @ts-expect-error only the host methods the contract names (a made-up one is not callable)
+export const notAHostMethod: HostMethodName = 'fs.write';
+// @ts-expect-error the host API offers exactly the named methods: a call to another does not type
+export const notAHostCall = hostPeer.call(id, 'fs.write', null);
+// @ts-expect-error a welcome lists the host methods THIS process may call: there is no default of "all"
+export const welcomeNoHostMethods: WelcomeFrame = {
+  t: 'welcome',
+  protocol: BUS_PROTOCOL,
+  grants,
+  limits: BUS_LIMITS,
+  budget: { crashes: 0, of: 3, windowMs: 600_000 },
+};
+// @ts-expect-error and it lists only named host methods
+export const welcomeMadeUp: WelcomeFrame = { ...welcome, hostMethods: ['fs.write'] };
+// a call outside the list is a refusal VALUE at call time (typed error), never a throw
+export const notAllowedHere: BusError = { code: 'not-granted', sentence: BUS_ERROR_SENTENCES['not-granted'] };
+// @ts-expect-error a secret is used by name and its value never crosses: the answer has no field for it
+export const secretValue: SecretUseResult = { exitCode: 0, output: '', value: 'hunter2' };
+
+// ---- code plugins, gap 3: the host stamps a principal on every host → process request ----
+export const principal: HostPrincipal = { kind: 'device', deviceId: 'phone-1' };
+const hostRequest: HostRequestFrame = { ...request, principal };
+export const hostRequestOnWire: HostToProcessFrame = { ...hostRequest };
+// @ts-expect-error a host → process request without a principal does not type: the host stamps one on every request
+export const hostRequestNoPrincipal: HostToProcessFrame = { ...request };
+// @ts-expect-error a process cannot forge a principal: its requests to the host carry none
+export const forgedPrincipal: ProcessToHostFrame = { ...request, principal: { kind: 'owner' } };
+// @ts-expect-error the principal is a closed set of kinds
+export const madeUpPrincipal: HostPrincipal = { kind: 'root' };
+// @ts-expect-error ids only: no key, no token, no secret rides on a principal
+export const principalWithKey: HostPrincipal = { kind: 'device', deviceId: 'phone-1', privateKey: 'x' };
+interface PrincipalApi extends BusApi {
+  readonly methods: Record<never, never>;
+  readonly events: { readonly asked: HostPrincipal };
+  readonly streams: Record<never, never>;
+}
+// Unsendable-safe: an API that carries a principal still types (it holds no secret)
+export type PrincipalPeer = BusPeer<PrincipalApi>;
+
+// ---- code plugins, gap 4: two live processes of one kind and owner, told apart by instance ----
+export const blue: ProcessIdentity = { ...identity, instance: 'blue' as ProcessInstance, epoch: 3 as ProcessEpoch };
+export const green: ProcessIdentity = { ...identity, instance: 'green' as ProcessInstance, epoch: 1 as ProcessEpoch };
+
+// ---- code plugins, gap 5: the beat is per kind and rides in welcome's limits ----
+declare const beats: BusKindHeartbeat;
+export const pluginBeat: KindHeartbeat = beats.heartbeatFor('plugin-host' as ProcessKind);
+export const looserWelcome: WelcomeFrame = {
+  ...welcome,
+  limits: { ...BUS_LIMITS, heartbeatMs: pluginBeat.heartbeatMs, missedBeats: pluginBeat.missedBeats },
+};
+export const beatRange: number = BUS_HEARTBEAT_RANGE.heartbeatMs.max + BUS_HEARTBEAT_RANGE.missedBeats.max;
+// @ts-expect-error a kind loosens its beat only: it cannot change a frame size or any other limit
+export const kindSetsFrameSize: KindHeartbeat = { heartbeatMs: 5_000, missedBeats: 6, maxFrameBytes: 1 };

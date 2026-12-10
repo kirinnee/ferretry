@@ -44,9 +44,10 @@ So an approval covers exactly one hash.
 | `t`             | Direction         | Carries                                                                        |
 | --------------- | ----------------- | ------------------------------------------------------------------------------ |
 | `hello`         | process → host    | protocol, build hash, identity                                                 |
-| `welcome`       | host → process    | grants, limits, crash budget                                                   |
+| `welcome`       | host → process    | grants, host methods it may call, limits (beat per kind), crash budget         |
 | `refused`       | host → process    | code + sentence, then close                                                    |
 | `req`           | both              | **id + caller (required)**, method, body, deadline, `fence` on a fenced method |
+| `req` (host)    | host → process    | the same, plus the host-stamped `principal`; a process's `req` has none        |
 | `res`           | both              | **id + caller**, result or error, `replayed`                                   |
 | `cancel`        | both              | **id + caller**                                                                |
 | `evt`           | both              | topic, body. No id and no answer                                               |
@@ -143,7 +144,7 @@ All numbers are guesses (G) until CORE-30 measures them. The host sends them in 
 | stream window      | 256                  | the server waits for credit                 |
 | open streams       | 512 (128 per caller) | `stream-end` with `busy`                    |
 | reset page         | 256 KiB              | the page is cut, `more: true`               |
-| heartbeat          | 1 s                  | 5 missed → the host ends it, counts a crash |
+| heartbeat          | 1 s (per kind)       | 5 missed → the host ends it, counts a crash |
 | drain              | 5 s                  | the host ends it (not counted)              |
 | hello              | 5 s                  | the host ends it                            |
 
@@ -152,8 +153,9 @@ All numbers are guesses (G) until CORE-30 measures them. The host sends them in 
 
 ## Grants
 
-`welcome` hands over three things. A process gets nothing else:
+`welcome` hands over four things. A process gets nothing else:
 
+- **hostMethods**: the names of the host methods it may call, see [Code plugins](#2-host-methods-named-and-checked).
 - **roots**: read only, paths the host resolved inside the owner's declared roots.
 - **masks**: Vault's keyed matcher (digests under a per-boot key, never a value), refreshed on change.
 - **state**: the owner's own declared state files.
@@ -172,6 +174,66 @@ A process run without a jail is not sandboxed by these types.
 - A drain, idle stop or owner stop never counts.
 - `ProcessStatus` gives the state, the budget and the last exit (a host sentence, never the process's output).
 
+## Code plugins: what fills each gap
+
+The code-plugin lane (CP-3 SDK, CP-5 jailed host) read this contract and found five gaps. Each is filled here.
+
+### 1. Ledgered writes from a process
+
+A process holds no receipt minting of its own: only the owner's store makes a `LedgerReceipt`.
+So a process writes through ONE host method: `state.mutate`.
+
+- `peer.call(requestId, 'state.mutate', { ops })`. The call's own request id is the ledger key. There is no second id.
+- It runs in the owner's worker-db (the CORE-6d store): the ops and the `requests` row go in **one transaction**.
+- The host's handler returns the `LedgerReceipt`. The process gets only the result (`{ applied }`), never a receipt.
+- A repeat after a crash or a reconnect answers the first result. Nothing runs twice.
+- Typed in `host-methods.ts`: `HostApi`, `StateOp`, `StateMutateResult`.
+
+### 2. Host methods, named and checked
+
+The host API a process may call is a fixed list of **host methods** (`HOST_METHODS`):
+`fetch`, `spawn`, `secret.use`, `config.read`, `events.emit`, `events.subscribe`, `jobs.schedule`, `jobs.cancel`,
+`state.read` and `state.mutate`.
+
+- `welcome` lists the ones **this** process may call (`hostMethods`), from its owner's manifest. There is no default of "all".
+- Each call is checked against the manifest: `fetch` only to declared hosts, `spawn` only declared programs,
+  `secret.use` only declared secret names.
+- A call outside the list, or outside the declaration, answers `not-granted` **as a value** at call time. It never throws.
+- `secret.use` takes a secret **by name**. The value goes into the child's environment and never crosses the bus.
+  Its answer type has no field that could hold one, and `Unsendable` still guards the whole API.
+- Every method that changes something outside the process is `ledgered`: `fetch`, `spawn`, `secret.use`,
+  `events.emit`, `jobs.*` and `state.mutate`. `config.read`, `events.subscribe` and `state.read` are `none`.
+  CORE-30 may narrow which ones it ledgers. The contract starts strict.
+
+### 3. Principal
+
+Every host → process request carries a host-stamped `principal`:
+`{ kind: 'owner' | 'device' | 'agent'; deviceId?; ferretId? }`.
+
+- Ids only. No key, no token, no secret, so it is safe on the wire.
+- The process cannot set it. Its own requests have none (`principal?: never`), and the types refuse a forged one.
+- A handler reads it from its request context (`BusRequestContext.principal`).
+- Typed as `HostPrincipal` and `HostRequestFrame`.
+
+### 4. Blue/green
+
+Two live processes of one kind and owner may run **different build hashes** at once, by taking two `instance` names
+(say `blue` and `green`).
+
+- Each instance has its own epoch counter, its own launched build hash and its own caps.
+- A ledgered request replayed after the switch answers from the **shared** `requests` row (CORE-6d).
+  That row is keyed by caller and request id, not by process. So it never runs twice, whichever instance serves it.
+- A `none` method's answer memory is per process. After the switch it may restart, and the call simply runs again.
+
+### 5. Heartbeat per kind
+
+The beat is per **kind**, not one number for every process.
+
+- The host's kind registry provides `BusKindHeartbeat.heartbeatFor(kind)`.
+  The host copies the answer into `heartbeatMs` and `missedBeats` of that process's `welcome` limits.
+- A plugin host may get a looser beat. It stays inside `BUS_HEARTBEAT_RANGE` (250 ms to 10 s, 2 to 10 misses).
+- A kind changes nothing else in the limits.
+
 ## What CORE-30 builds
 
 - The engine: parsing every inbound frame, ids, answer memory, cancel, credit, beats, drain.
@@ -183,6 +245,8 @@ A process run without a jail is not sandboxed by these types.
 
 - `BusApi`, `BusHandlers`, `BusPeer`, `BusEmitter` and every frame type, as they are.
 - `BUS_PROTOCOL`, `BUS_LIMITS`, `CRASH_BUDGET` and the sentence tables.
-- Ledgered methods: return `LedgeredAnswer`. Until CORE-6d lands, no store makes a `LedgerReceipt`.
-  So a code plugin cannot offer a ledgered method yet. Read-only (`none`) methods can be written today.
+- The host API a process calls: `HostApi`, `HOST_METHODS`, `HostPrincipal` and `BusKindHeartbeat`.
+  A ledgered write from a plugin is `state.mutate` (see below), never a method of its own.
+- Ledgered methods the plugin ANSWERS: return `LedgeredAnswer`. Until CORE-6d lands, no store makes a `LedgerReceipt`.
+  So a plugin cannot answer a ledgered method yet. Read-only (`none`) methods can be written today.
 - Not yet: anything that launches, connects or grants. That is CORE-30.
