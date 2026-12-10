@@ -1,0 +1,616 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { AgendaListSnapshotSchema, AgendaSnapshotSchema } from '../../../../contract/index.ts';
+import { actorId, askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
+import { GONE_ACTIONS } from '../../../../daemon/lib/routes/gone.ts';
+import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { ZodError } from 'zod';
+import { type AskKind, AskRefusedError } from '../../../../contract/v2/index.ts';
+import { AskUnavailableError } from '../../../../daemon/lib/store/ports.ts';
+import { agentIn, device, human, jsonBody, NO_CALLER, routeDispatcher, warden } from './support.ts';
+
+const FERRET = 'f-own';
+const OTHER = 'f-other';
+const LEAD = 'f-lead';
+const SUB = 'f-sub';
+const REQUEST = '0123456789abcdef0123456789abcdef';
+
+let rig: AsksRig;
+let call: ReturnType<typeof routeDispatcher>;
+const leads = new Map<string, string>([[SUB, LEAD]]);
+const NOW = '2026-12-08T13:00:00.000Z';
+
+beforeAll(async () => {
+  rig = await asksRig();
+  rig.leads.set(SUB, LEAD);
+  call = routeDispatcher(
+    askRoutes(
+      rig.service(),
+      {
+        sessions: { has: async () => true },
+        subFerrets: { ...NO_SUB_FERRETS, leadOf: async id => leads.get(id), addressOf: async id => `callsign-${id}` },
+        focus: { focusOf: async () => null },
+        reach: {
+          mayTouch: async (caller, target) => caller === target || leads.get(target) === caller,
+          startedByWarden: async () => false,
+        },
+      },
+      { now: () => NOW },
+    ),
+  );
+});
+afterAll(async () => await rig.dispose());
+
+const path = (ferret: string, rest = '') => `/v1/ferrets/${ferret}/agenda${rest}`;
+const send = async (ferret: string, headers: unknown, body: unknown) =>
+  await call({ method: 'POST', path: path(ferret), headers: headers as never, body: JSON.stringify(body) });
+const get = async (ferret: string, headers: unknown, rest = '', query: readonly (readonly [string, string])[] = []) =>
+  await call({ method: 'GET', path: path(ferret, rest), headers: headers as never, query });
+/** A conversation page at a cursor, as the query string names it. */
+const page = async (id: string, query: Record<string, string | undefined>) =>
+  await get(
+    FERRET,
+    human,
+    `/${id}/conversation`,
+    Object.entries(query).flatMap(([key, value]) => (value === undefined ? [] : [[key, value] as const])),
+  );
+
+const ADD = {
+  action: 'add',
+  subject: 'Ship it?',
+  why: 'The release is ready.',
+  howToResolve: 'Answer yes or no.',
+  ask: { kind: 'multiple-choice', options: [{ label: 'Yes' }, { label: 'No' }] },
+};
+
+describe('the list is the snapshot the app reads', () => {
+  test('a ferret raises, the owner reads it as a valid snapshot, answers it, and it moves to resolved', async () => {
+    const added = await send(FERRET, agentIn(FERRET), ADD);
+    expect([added.status, added.body]).toEqual([200, expect.anything()]);
+    const board = AgendaSnapshotSchema.parse(jsonBody(added));
+    expect(board.items).toHaveLength(1);
+    const [raised] = board.items;
+    expect([raised?.kind, raised?.subject, raised?.raisedBy, raised?.raisedBySession]).toEqual([
+      'yesno',
+      'Ship it?',
+      'agent',
+      FERRET,
+    ]);
+
+    const answered = await send(FERRET, human, {
+      action: 'resolve',
+      id: raised?.id,
+      response: { kind: 'multiple-choice', choice: 'Yes' },
+    });
+    expect(answered.status).toBe(200);
+    const listed = AgendaListSnapshotSchema.parse(jsonBody(await get(FERRET, human)));
+    expect(listed.items).toHaveLength(0);
+    expect(listed.resolved).toHaveLength(1);
+    expect(listed.resolved[0]).toMatchObject({ id: raised?.id, disposition: 'done' });
+    // The owner's answer is in the store's feed, by the owner.
+    const feed = (await rig.service().view('asks').answers({})).rows;
+    expect(feed).toEqual([]);
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(raised?.id as never);
+    expect([shown?.state, shown?.answeredBy]).toEqual(['answered', 'host']);
+  });
+
+  test('a device answers as itself, a snoozed ask is parked, unsnooze brings it back, and a ferret withdraws its own', async () => {
+    const added = AgendaSnapshotSchema.parse(
+      jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Second' })),
+    );
+    const id = added.items.find(item => item.subject === 'Second')?.id as string;
+    const snoozed = await send(FERRET, device('phone'), { action: 'snooze', id, until: '2999-01-01T00:00:00.000Z' });
+    const parked = AgendaSnapshotSchema.parse(jsonBody(snoozed)).items.find(item => item.id === id);
+    expect(parked?.parked?.reason).toBe('snoozed');
+    const back = AgendaSnapshotSchema.parse(jsonBody(await send(FERRET, device('phone'), { action: 'unsnooze', id })));
+    expect(back.items.find(item => item.id === id)?.parked).toBeUndefined();
+    const withdrawn = AgendaSnapshotSchema.parse(
+      jsonBody(await send(FERRET, agentIn(FERRET), { action: 'dismiss', id })),
+    );
+    expect(withdrawn.items.find(item => item.id === id)).toBeUndefined();
+    expect(
+      (
+        await rig
+          .service()
+          .view('asks')
+          .show(id as never)
+      )?.closeReason,
+    ).toBe('withdrawn');
+  });
+});
+
+describe('verbs 5.0 removed answer 410, whoever asks', () => {
+  for (const action of [...GONE_ACTIONS, 'resolve-with-confirms']) {
+    test(`${action}`, async () => {
+      const body =
+        action === 'resolve-with-confirms'
+          ? { ...ADD, confirms: 'config/x.yaml' }
+          : {
+              action,
+              id: 'A1',
+              step: 0,
+              done: true,
+              note: 'n',
+              why: 'w',
+              from: 'A2',
+              text: 't',
+              mode: 'reply',
+              item: ADD,
+            };
+      for (const who of [human, agentIn(FERRET)]) {
+        const answer = await send(FERRET, who, body);
+        expect([action, answer.status]).toEqual([action, 410]);
+        expect(answer.body).toContain('removed in 5.0');
+      }
+    });
+  }
+
+  test('held replies are gone and seen marks are accepted and ignored', async () => {
+    const replies = await call({ method: 'POST', path: path(FERRET, '/replies'), headers: human, body: '{}' });
+    expect(replies.status).toBe(410);
+    const seen = await call({
+      method: 'PUT',
+      path: path(FERRET, '/A1/seen'),
+      headers: device(),
+      body: '{"version":1}',
+    });
+    expect(seen.status).toBe(204);
+  });
+});
+
+describe('who may do what', () => {
+  test('a ferret writes only its own board; a stranger’s ask reads as an absent one on every route, byte for byte', async () => {
+    const mine = AgendaSnapshotSchema.parse(
+      jsonBody(await send(OTHER, agentIn(OTHER), { ...ADD, subject: 'Other’s' })),
+    );
+    const id = mine.items[0]?.id as string;
+    // Writing another ferret's board is refused.
+    expect((await send(OTHER, agentIn(FERRET), ADD)).status).toBe(403);
+    // The ask is not on FERRET's board: reading it there, or touching it there, is the same 404 an absent id gets.
+    for (const suffix of ['', '/conversation', '/versions', '/versions/1']) {
+      const hidden = await get(FERRET, agentIn(FERRET), `/${id}${suffix}`);
+      const absent = await get(FERRET, agentIn(FERRET), `/A9999${suffix}`);
+      expect([suffix, hidden.status, hidden.body.replaceAll(id, '<ID>')]).toEqual([
+        suffix,
+        absent.status,
+        absent.body.replaceAll('A9999', '<ID>'),
+      ]);
+      expect(hidden.status).toBe(404);
+    }
+    for (const body of [
+      { action: 'dismiss', id },
+      { action: 'resolve', id },
+      { action: 'snooze', id, until: '2999-01-01T00:00:00.000Z' },
+    ]) {
+      const refused = await send(FERRET, agentIn(FERRET), body);
+      const absent = await send(FERRET, agentIn(FERRET), { ...body, id: 'A9999' });
+      expect([body.action, refused.status, refused.body.replaceAll(id, '<ID>')]).toEqual([
+        body.action,
+        absent.status,
+        absent.body.replaceAll('A9999', '<ID>'),
+      ]);
+    }
+    // And a ferret never answers its own ask as the owner.
+    const own = AgendaSnapshotSchema.parse(jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Mine' })));
+    const ownId = own.items.find(item => item.subject === 'Mine')?.id as string;
+    const answered = await send(FERRET, agentIn(FERRET), {
+      action: 'resolve',
+      id: ownId,
+      response: { kind: 'multiple-choice', choice: 'Yes' },
+    });
+    // A ferret "resolving" its own ask withdraws it: it never records an owner answer.
+    expect(answered.status).toBe(200);
+    expect(
+      (
+        await rig
+          .service()
+          .view('asks')
+          .show(ownId as never)
+      )?.answeredBy,
+    ).toBeUndefined();
+  });
+
+  test('a sub-ferret may not raise: the refusal names its lead’s callsign and nothing is raised', async () => {
+    const refused = await send(SUB, agentIn(SUB), ADD);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toContain('You are a sub-ferret');
+    expect(refused.body).toContain(`fy send callsign-${LEAD}`);
+    expect(AgendaSnapshotSchema.parse(jsonBody(await get(SUB, human))).items).toHaveLength(0);
+  });
+
+  test('the machine agenda is not a ferret board', async () => {
+    expect((await get('machine-agenda', human)).status).toBe(404);
+  });
+});
+
+describe('a Warden ask: the owner reads it whole, its lineage reads three sentences, a stranger reads nothing', () => {
+  const SECRET = 'FIXTURE investigator says the stranger spent $987.654';
+  test('by caller', async () => {
+    const warden = rig.service().view('warden');
+    const ref = await warden.raise(
+      {
+        kind: 'notice',
+        title: `Warden flag for ${SUB}`,
+        why: SECRET,
+        howToResolve: 'FIXTURE remedy',
+        context: 'FIXTURE context',
+        about: { kind: 'ferret', ref: SUB },
+        raisedBy: 'daemon',
+      },
+      { requestId: 'w1' },
+    );
+    const owner = await get(SUB, human, `/${ref}`);
+    expect(owner.status).toBe(200);
+    expect(owner.body).toContain(SECRET);
+    const lead = await get(SUB, agentIn(LEAD), `/${ref}`);
+    expect(lead.status).toBe(200);
+    expect(lead.body).not.toContain('987.654');
+    expect(lead.body).toContain('The Warden asked the owner to look at this.');
+    const board = await get(SUB, agentIn(LEAD));
+    expect(board.body).not.toContain('987.654');
+    expect(AgendaSnapshotSchema.parse(jsonBody(board)).items.map(item => item.id)).toContain(ref);
+    // A stranger: the ask is not there, and the board has no gap in it.
+    const stranger = await get(SUB, agentIn(OTHER), `/${ref}`);
+    const absent = await get(SUB, agentIn(OTHER), '/A9999');
+    expect([stranger.status, stranger.body.replaceAll(ref, '<ID>')]).toEqual([
+      404,
+      absent.body.replaceAll('A9999', '<ID>'),
+    ]);
+    expect((await get(SUB, agentIn(OTHER))).body).not.toContain('987.654');
+    expect(
+      AgendaSnapshotSchema.parse(jsonBody(await get(SUB, agentIn(OTHER)))).items.map(item => item.id),
+    ).not.toContain(ref);
+  });
+});
+
+describe('a Vault input card (the same test as the v1 path, on the real store)', () => {
+  test('raise + list + owner dismiss closes + no secret in the snapshot', async () => {
+    const vault = rig.service().view('vault');
+    const ref = await vault.raise(
+      {
+        kind: 'input',
+        title: 'Input request',
+        why: 'sk-FIXTURE-SECRET-NAME is wanted by the ferret',
+        context: 'The agent says: paste the sk-FIXTURE token',
+        about: { kind: 'ferret', ref: FERRET },
+        raisedBy: 'daemon',
+        urgency: 2,
+      },
+      { requestId: 'v1', raiseKey: `vault.input:${REQUEST}` },
+    );
+    const listed = AgendaListSnapshotSchema.parse(jsonBody(await get(FERRET, human)));
+    const card = listed.items.find(item => item.id === ref);
+    expect(card?.kind).toBe('input');
+    expect((card as { input?: { requestId: string } }).input).toEqual({ requestId: REQUEST });
+    // The compressed list carries fixed sentences, never the ferret's or the daemon's words about the target.
+    const compressed = (await get(FERRET, human)).body;
+    expect(compressed).not.toContain('sk-FIXTURE');
+    // The generic answer is refused: the value is typed on the input's own form.
+    const refused = await send(FERRET, human, {
+      action: 'resolve',
+      id: ref,
+      response: { kind: 'open-question', answer: 'sk-live-123' },
+    });
+    expect(refused.status).toBe(400);
+    // The owner's dismissal closes the card, and the Vault hears it, by the owner, in its feed.
+    const dismissed = await send(FERRET, human, { action: 'dismiss', id: ref });
+    expect(dismissed.status).toBe(200);
+    expect(AgendaSnapshotSchema.parse(jsonBody(dismissed)).items.find(item => item.id === ref)).toBeUndefined();
+    const feed = (await vault.answers({ raiseKey: `vault.input:${REQUEST}` })).rows;
+    expect(feed.map(row => [row.by, row.answer.effect])).toEqual([['host', 'dismiss']]);
+    expect(JSON.stringify(feed)).not.toContain('sk-live-123');
+  });
+});
+
+describe('the brief, the focus and the ferret’s own words', () => {
+  test('the situation and the facts land in the context, the full picture in a tab, and the ferret’s answer is a message', async () => {
+    const added = await send(FERRET, agentIn(FERRET), {
+      ...ADD,
+      subject: 'Briefed',
+      premise: 'The relay ships Friday',
+      context: 'Two regions are near',
+      decided: 'Use TLS',
+      whereWeAre: 'Waiting on the region',
+      body: 'The long story',
+      recommendation: { decision: 'Pick the first', why: 'It is closer' },
+    });
+    expect([added.status, added.body]).toEqual([200, expect.anything()]);
+    const id = AgendaSnapshotSchema.parse(jsonBody(added)).items.find(item => item.subject === 'Briefed')?.id as string;
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.context).toContain('The relay ships Friday');
+    expect(shown?.context).toContain('Two regions are near');
+    expect(shown?.context).toContain('Decided: Use TLS');
+    expect(shown?.recommendation).toBe('Pick the first — It is closer');
+    const tabs = (
+      await rig
+        .service()
+        .view('asks')
+        .child(id as never, 'tabs')
+    ).rows.map(tab => tab.tab);
+    expect(tabs).toEqual(['Where we are', 'Full picture']);
+
+    const said = await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'Going with the first.' });
+    expect(said.status).toBe(200);
+    const page = jsonBody(await get(FERRET, human, `/${id}/conversation`));
+    expect(page).toMatchObject({ total: 1, index: 0, entry: { by: 'ferret', text: 'Going with the first.' } });
+    // Nobody else speaks for the ferret, and an edit that is anything but its own words is gone.
+    expect((await send(FERRET, human, { action: 'edit', id, questionAnswer: 'x' })).status).toBe(403);
+    expect((await send(FERRET, agentIn(FERRET), { action: 'edit', id, subject: 'new' })).status).toBe(410);
+  });
+
+  test('an ask raised by a lead is tied to the task Board says it focuses on, and an unknown ferret has no board', async () => {
+    const focused = routeDispatcher(
+      askRoutes(
+        rig.service(),
+        {
+          sessions: { has: async id => id !== 'ghost' },
+          subFerrets: NO_SUB_FERRETS,
+          focus: { focusOf: async () => ({ id: 'F12' }) },
+          reach: { mayTouch: async () => true, startedByWarden: async () => false },
+        },
+        { now: () => NOW },
+      ),
+    );
+    const added = await focused({
+      method: 'POST',
+      path: path('f-focus'),
+      headers: agentIn('f-focus') as never,
+      body: JSON.stringify({ ...ADD, subject: 'Focused' }),
+    });
+    expect(added.status).toBe(200);
+    const id = AgendaSnapshotSchema.parse(jsonBody(added)).items.find(item => item.subject === 'Focused')?.id as string;
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.about).toEqual({ kind: 'task', ref: 'F12' });
+    const ghost = await focused({
+      method: 'POST',
+      path: path('ghost'),
+      headers: human as never,
+      body: JSON.stringify(ADD),
+    });
+    expect(ghost.status).toBe(404);
+  });
+});
+
+const idOf = (made: Awaited<ReturnType<typeof send>>, subject: string): string =>
+  AgendaSnapshotSchema.parse(jsonBody(made)).items.find(item => item.subject === subject)?.id as string;
+
+describe('the versions of an ask', () => {
+  test('a list and one version read back as the item the ask was, and an answered ask’s last version is addressed', async () => {
+    const id = idOf(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Versioned' }), 'Versioned');
+    const listed = jsonBody(await get(FERRET, human, `/${id}/versions`)) as {
+      latest: number;
+      versions: { version: number; by: string; change: string; lifecycle: string }[];
+    };
+    expect(listed).toMatchObject({
+      latest: 1,
+      versions: [{ version: 1, by: 'ferret', change: 'created', lifecycle: 'active' }],
+    });
+    const first = jsonBody(await get(FERRET, human, `/${id}/versions/1`)) as {
+      lifecycle: string;
+      item: { subject: string };
+    };
+    expect([first.lifecycle, first.item.subject]).toEqual(['active', 'Versioned']);
+
+    await send(FERRET, human, { action: 'resolve', id, response: { kind: 'multiple-choice', choice: 'No' } });
+    const after = jsonBody(await get(FERRET, human, `/${id}/versions/1`)) as {
+      lifecycle: string;
+      item: { disposition?: string };
+    };
+    expect([after.lifecycle, after.item.disposition]).toEqual(['addressed', 'done']);
+    const done = jsonBody(await get(FERRET, human, `/${id}/versions`)) as { versions: { lifecycle: string }[] };
+    expect(done.versions.at(-1)?.lifecycle).toBe('addressed');
+  });
+
+  test('a version number that is no number is 400; one that was never kept is the same 404 as an absent ask', async () => {
+    const id = idOf(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Versions bad' }), 'Versions bad');
+    for (const bad of ['0', 'x', '1.5']) expect((await get(FERRET, human, `/${id}/versions/${bad}`)).status).toBe(400);
+    expect((await get(FERRET, human, `/${id}/versions/9`)).status).toBe(404);
+    expect((await get(FERRET, human, '/A9999/versions')).status).toBe(404);
+  });
+
+  test('a Warden ask’s versions and one version give its lineage no words of the investigator', async () => {
+    const ref = await rig
+      .service()
+      .view('warden')
+      .raise(
+        {
+          kind: 'notice',
+          title: `Warden flag for ${SUB}`,
+          why: 'FIXTURE secret 24680',
+          about: { kind: 'ferret', ref: SUB },
+          raisedBy: 'daemon',
+        },
+        { requestId: 'w-versions' },
+      );
+    const list = await get(SUB, agentIn(LEAD), `/${ref}/versions`);
+    expect(list.status).toBe(200);
+    expect((jsonBody(list) as { versions: unknown[] }).versions).toEqual([]);
+    const one = await get(SUB, agentIn(LEAD), `/${ref}/versions/1`);
+    expect(one.status).toBe(200);
+    expect(one.body).not.toContain('24680');
+    expect(one.body).toContain('The Warden asked the owner to look at this.');
+    expect((await get(SUB, human, `/${ref}/versions/1`)).body).toContain('24680');
+  });
+});
+
+describe('the conversation of an ask, a page at a time', () => {
+  test('an empty thread is one empty page, a long message is paged, and a cursor off the thread is 400', async () => {
+    const id = idOf(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Chatty' }), 'Chatty');
+    expect(jsonBody(await get(FERRET, human, `/${id}/conversation`))).toMatchObject({ total: 0, index: 0, offset: 0 });
+    await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'w'.repeat(5_000) });
+    await send(FERRET, agentIn(FERRET), { action: 'edit', id, questionAnswer: 'second' });
+    const first = jsonBody(await get(FERRET, human, `/${id}/conversation`)) as {
+      total: number;
+      entry: { text: string };
+      next: { index: number; offset: number };
+    };
+    // A message is kept to 2 KiB, so one page holds it whole and the cursor walks on to the next message.
+    expect([first.total, first.entry.text.length, first.next]).toEqual([2, 2_048, { index: 1, offset: 0 }]);
+    const rest = jsonBody(await page(id, { index: '0', offset: '2000' })) as { entry: { text: string }; next: unknown };
+    expect([rest.entry.text.length, rest.next]).toEqual([48, { index: 1, offset: 0 }]);
+    const last = jsonBody(await page(id, { index: '1' })) as { entry: { text: string }; next?: unknown };
+    expect([last.entry.text, last.next]).toEqual(['second', undefined]);
+    for (const query of [{ index: '3' }, { index: '0', offset: '99999' }, { index: '2', offset: '1' }, { index: '-1' }])
+      expect((await page(id, query)).status).toBe(400);
+    expect((await get(FERRET, human, '/A9999/conversation')).status).toBe(404);
+  });
+
+  test('a Warden ask’s conversation is an empty thread to a ferret', async () => {
+    const ref = await rig
+      .service()
+      .view('warden')
+      .raise(
+        {
+          kind: 'notice',
+          title: `Warden flag for ${SUB}`,
+          why: 'FIXTURE',
+          about: { kind: 'ferret', ref: SUB },
+          raisedBy: 'daemon',
+        },
+        { requestId: 'w-conversation' },
+      );
+    expect(jsonBody(await get(SUB, agentIn(LEAD), `/${ref}/conversation`))).toMatchObject({ total: 0 });
+  });
+});
+
+describe('every kind of ask is raised and answered in the words the app sends', () => {
+  const FORM = [
+    { id: 'region', type: 'one', label: 'Which region?', options: [{ label: 'eu' }, { label: 'us' }] },
+    { id: 'tags', type: 'many', label: 'Which tags?', options: [{ label: 'a' }, { label: 'b' }] },
+  ];
+  const cases: readonly [string, Record<string, unknown>, Record<string, unknown> | undefined, AskKind][] = [
+    ['permission', { ask: { kind: 'permission' } }, { kind: 'permission', decision: 'approve' }, 'permission'],
+    ['review good', { ask: { kind: 'answer-review' } }, { kind: 'answer-review', verdict: 'good' }, 'review'],
+    [
+      'review clarify',
+      { ask: { kind: 'answer-review' } },
+      { kind: 'answer-review', verdict: 'clarify', clarification: 'more please' },
+      'review',
+    ],
+    ['open question', { ask: { kind: 'open-question' } }, { kind: 'open-question', answer: 'eu-west' }, 'reply'],
+    [
+      'form',
+      { ask: { kind: 'open-question' }, fields: FORM },
+      {
+        kind: 'form',
+        answers: [
+          { id: 'region', picked: 'eu' },
+          { id: 'tags', picked: ['a', 'b'] },
+        ],
+      },
+      'form',
+    ],
+    ['task', { ask: { kind: 'task' } }, undefined, 'task'],
+    [
+      'a choice of three',
+      { ask: { kind: 'multiple-choice', options: [{ label: 'x' }, { label: 'y' }, { label: 'z' }] } },
+      { kind: 'multiple-choice', choice: 'y' },
+      'choice',
+    ],
+  ];
+  for (const [name, shape, response, kind] of cases)
+    test(name, async () => {
+      const subject = `Kind ${name}`;
+      const { ask: _drop, ...plain } = ADD;
+      const made = await send(FERRET, agentIn(FERRET), {
+        ...plain,
+        ...shape,
+        subject,
+        ...(name === 'form' ? { kind: 'form' } : {}),
+      });
+      expect([made.status, made.body.slice(0, 200)]).toEqual([200, expect.anything()]);
+      const id = idOf(made, subject);
+      expect(
+        (
+          await rig
+            .service()
+            .view('asks')
+            .show(id as never)
+        )?.type,
+      ).toBe(kind);
+      const answered = await send(FERRET, human, {
+        action: 'resolve',
+        id,
+        ...(response === undefined ? { note: 'done it' } : { response }),
+      });
+      expect([name, answered.status]).toEqual([name, 200]);
+      expect(
+        (
+          await rig
+            .service()
+            .view('asks')
+            .show(id as never)
+        )?.state,
+      ).toBe('answered');
+    });
+});
+
+describe('what a request must carry, and how a refusal reads', () => {
+  test('a caller with no provenance is refused, and a body that fails the contract is 400 naming the field', async () => {
+    expect((await send(FERRET, warden, ADD)).status).toBe(403);
+    expect((await send(FERRET, NO_CALLER, ADD)).status).toBeGreaterThanOrEqual(400);
+    // Whatever the gate lets through, the route names only the owner, a device or a ferret; any other actor is refused here too.
+    const as = (actor: string, credential?: unknown) => () => actorId({ actor, credential } as never);
+    expect(as('admin-cli')()).toBe('host');
+    expect(as('device:phone', { tokenClass: 'device', principal: { holder: 'phone-1' } })()).toBe('device:phone-1');
+    expect(as('device:phone')()).toBe('device:phone');
+    expect(as('warden:w1')).toThrow('provenance');
+    expect(as('device: ')).toThrow('provenance');
+    expect(() => actorId({} as never)).toThrow('provenance');
+    const invalid = await send(FERRET, human, { action: 'dismiss' });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body).toContain('invalid');
+    expect((await send(FERRET, human, { action: 'frobnicate' })).status).toBe(400);
+  });
+
+  test('an answer to an ask already closed is the store’s conflict, and an input card is answered in its own form', async () => {
+    const id = idOf(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Twice' }), 'Twice');
+    const body = { action: 'resolve', id, response: { kind: 'multiple-choice', choice: 'Yes' } };
+    expect((await send(FERRET, human, body)).status).toBe(200);
+    expect((await send(FERRET, human, body)).status).toBeGreaterThanOrEqual(400);
+    const input = await rig
+      .service()
+      .view('vault')
+      .raise(
+        { kind: 'input', title: 'A secret', why: 'needed', about: { kind: 'ferret', ref: FERRET }, raisedBy: 'daemon' },
+        { requestId: 'in-1', raiseKey: `vault.input:${'a'.repeat(32)}` },
+      );
+    const refused = await send(FERRET, human, { action: 'resolve', id: input });
+    expect([refused.status, refused.body]).toEqual([400, expect.stringContaining('use_input_form')]);
+  });
+});
+
+describe('how a failure of the store reads', () => {
+  const failingWith = (error: unknown) =>
+    routeDispatcher(
+      askRoutes(
+        { view: () => ({}), row: async () => Promise.reject(error) } as never,
+        {
+          sessions: { has: async () => true },
+          subFerrets: NO_SUB_FERRETS,
+          focus: { focusOf: async () => null },
+          reach: { mayTouch: async () => true, startedByWarden: async () => false },
+        },
+        { now: () => NOW },
+      ),
+    );
+  const read = async (error: unknown) =>
+    await failingWith(error)({ method: 'GET', path: path(FERRET, '/A1'), headers: human as never });
+
+  test('a store that cannot answer is 503, a malformed value 400, and anything else is not hidden', async () => {
+    expect((await read(new AskUnavailableError({ kind: 'timeout' } as never))).status).toBe(503);
+    expect((await read(new ZodError([{ code: 'custom', message: 'bad', path: [] }]))).status).toBe(400);
+    expect((await read(new AskRefusedError('too slow', 'source_timeout'))).status).toBe(503);
+    expect((await read(new AskRefusedError('no', 'something_else'))).status).toBe(409);
+    expect((await read(new Error('boom'))).status).toBeGreaterThanOrEqual(500);
+  });
+});

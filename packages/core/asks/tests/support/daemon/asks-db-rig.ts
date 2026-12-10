@@ -1,4 +1,5 @@
 /** A real `asks.sqlite` on a real worker thread, wired the way the daemon wires it: the state grant, then the worker. */
+import { milliseconds } from '@ferretry/std';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { bunWorkers, state, systemClock, workersFor } from '@ferretry/kernel/host';
@@ -30,6 +31,10 @@ export interface RigOptions {
   readonly home?: string;
   readonly now?: () => string;
   readonly tellers?: ReadonlySet<string>;
+  /** How long a raiser's `apply` may take before the answer is refused `source_timeout`. */
+  readonly applyDeadlineMs?: number;
+  /** Where the service's one-line warnings go. */
+  readonly warn?: (message: string) => void;
   /** Milliseconds the database's clock runs ahead of the real one: a lease taken by a killed process has run out by then. */
   readonly clockSkewMs?: number;
 }
@@ -67,12 +72,14 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
     service = new AsksService({
       store,
       lineage,
-      clock: { now, nowMs: () => clock.nowMs() },
+      clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
       publish: {
         answered: payload => void published.answered.push(payload),
         changed: payload => void published.changed.push(payload),
       },
       tellers: options.tellers ?? new Set(['vault', 'accounts']),
+      ...(options.applyDeadlineMs === undefined ? {} : { applyDeadlineMs: options.applyDeadlineMs }),
+      ...(options.warn === undefined ? {} : { warn: options.warn }),
     });
   };
   await open();

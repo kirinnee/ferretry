@@ -1,7 +1,7 @@
 /**
  * The only words a FERRET reads of a Warden notice on an Asks board: three fixed sentences. They live in the contract
  * so the two programs that must agree on them hold ONE copy: Asks says them when a ferret reads a Warden-sourced item
- * (`daemon/lib/routes/ferret-reads.ts`), and the Warden says the same ones in its own ferret views
+ * (`daemon/lib/routes/visibility.ts`), and the Warden says the same ones in its own ferret views
  * (`warden/daemon/lib/ferret-sentences.ts`). Nothing a model wrote is among them.
  */
 export const FERRET_NOTICE_SENTENCES = {

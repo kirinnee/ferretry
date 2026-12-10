@@ -1093,15 +1093,15 @@ function versionsUnavailable(id: AgendaId, error: unknown): AgendaFailure {
 
 /**
  * What an item with no such version is answered: the one sentence `versionOf` gives an id that was never raised, and the
- * one a ferret is given for a Warden item it may not read (`routes/ferret-reads.ts`), so the two are the same bytes.
+ * one a conversation reader is given for a version that was never kept.
  */
-export const noSuchVersion = (id: AgendaId, version: number): AgendaFailure => ({
+const noSuchVersion = (id: AgendaId, version: number): AgendaFailure => ({
   code: 'not-found',
   message: `${id} has no version ${version} in this session`,
 });
 
 /** What `conversationOf` answers an item (or, with `version`, a version) that is not there; shared like {@link noSuchVersion}. */
-export const noSuchConversation = (version: number | undefined): AgendaFailure => ({
+const noSuchConversation = (version: number | undefined): AgendaFailure => ({
   code: 'not-found',
   message: version === undefined ? 'no such agenda item' : 'no such agenda version',
 });

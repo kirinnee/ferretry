@@ -1,6 +1,13 @@
 import { afterAll, expect, test } from 'bun:test';
 import { parseFindQuery, type AskFindQuery } from '../../../../contract/v2/index.ts';
-import { planByIds, planFeed, planFind, planSearchWindow } from '../../../../daemon/lib/store/queries.ts';
+import {
+  planBoard,
+  planByIds,
+  planFeed,
+  planFind,
+  planSearchWindow,
+  planVersion,
+} from '../../../../daemon/lib/store/queries.ts';
 import { CHILD_SQL } from '../../../../daemon/lib/store/queries.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -67,6 +74,11 @@ test('the word-search window count, the id lookup, the feed and every child page
     planFeed('plugin-a', 0, {}, 51),
     planFeed('plugin-a', 3, { ask: 1, raiseKey: 'k', about: { kind: 'task', ref: 'F1' } }, 51),
     planFeed('plugin-a', 0, { about: { kind: 'machine', ref: null } }, 51),
+    // A ferret's board (A1b-1): its open asks, and its closed ones newest first; and one kept version.
+    planBoard('s1', 'open', 500),
+    planBoard('s1', 'answered', 50),
+    planBoard('s1', 'dismissed', 50),
+    planVersion(1, 1),
     ...Object.values(CHILD_SQL).map(sql => ({ sql, params: [1, 10, 0] })),
     { sql: 'SELECT * FROM asks WHERE id = ? LIMIT 1', params: [1] },
     {

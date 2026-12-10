@@ -172,3 +172,18 @@ export const CHILD_SQL = {
   messages: 'SELECT seq, who, text, at FROM ask_messages WHERE ask_id = ? ORDER BY seq LIMIT ? OFFSET ?',
   versions: 'SELECT v, at, summary FROM ask_versions WHERE ask_id = ? ORDER BY v LIMIT ? OFFSET ?',
 } as const;
+
+/**
+ * One ferret's board, whole rows (the agenda route needs the words a list never carries): its own asks and the asks ABOUT it, one state,
+ * newest first, at most `limit`. The same two index ranges as `in: ferret:<id>` (`asks_ferret`, `asks_about`).
+ */
+export const planBoard = (ferret: string, state: 'open' | 'answered' | 'dismissed', limit: number): Plan => ({
+  sql: `SELECT * FROM asks WHERE id IN (SELECT id FROM asks WHERE from_ferret = ? UNION SELECT id FROM asks WHERE about_kind = 'ferret' AND about_ref = ?) AND +state = ? ORDER BY raised_at DESC, id DESC LIMIT ?`,
+  params: [ferret, ferret, state, limit],
+});
+
+/** The words one version of an ask kept (`ask_versions`, by primary key). */
+export const planVersion = (id: number, version: number): Plan => ({
+  sql: 'SELECT v, at, summary, content_json FROM ask_versions WHERE ask_id = ? AND v = ?',
+  params: [id, version],
+});

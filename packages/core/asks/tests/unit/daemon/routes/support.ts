@@ -27,20 +27,17 @@ import {
   type AgendaLedger,
   type AgendaLedgerRepository,
   type AgendaMutation,
-  type AgendaRepliesSubsystem,
   AgendaService,
 } from '../../../../daemon/lib/agenda/index.ts';
 import manifest from '../../../../manifest.ts';
 
 const AT = '2024-05-01T10:00:00.000Z';
-export const FERRET_SESSION = 'ferret-own';
+const FERRET_SESSION = 'ferret-own';
 
 /** The human's CLI: the admin token at the machine. */
 export const human: CallStanding = ownerStanding('cli');
 /** A ferret, on its own token. */
 export const agentIn = (sessionId: string): CallStanding => ferretStanding(sessionId as FerretId);
-/** The ferret whose own credential a case presents. */
-export const ferretOwn: CallStanding = ferretStanding(FERRET_SESSION as FerretId);
 /** A paired device. */
 export const device = (id = 'phone'): CallStanding => deviceStanding(id);
 /** The warden token. */
@@ -70,12 +67,6 @@ export function agendaService(repository: AgendaLedgerRepository = new FakeLedge
     { raised: async () => undefined },
   );
 }
-
-export const NO_HELD_REPLIES: AgendaRepliesSubsystem = {
-  pending: async () => undefined,
-  delivery: async () => undefined,
-  sendNow: async () => undefined,
-};
 
 export interface RequestOverrides {
   readonly method?: string;

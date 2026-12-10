@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
 import { fakeConversation } from '../../../../../plugins/conversation/contract/testing/index.ts';
 import { fakeLogins, sampleLogin } from '../../../../../plugins/logins/contract/testing/index.ts';
-import { type AsksApi, AsksPort } from '../../../../asks/contract/index.ts';
+import { AsksPortV2 } from '../../../../asks/contract/v2/index.ts';
 import { Harnesses, Runners, type FerretId } from '../../../../ferrets/contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import {
@@ -28,7 +28,7 @@ import { testHost } from '../../../testing/index.ts';
  * `context-imports`): the caller's standing is the stand-in's `ferretStanding` / `ownerStanding` / `deviceStanding`, the same
  * `credential.tokenClass` the production Gate admits a ferret bearer, the admin token and an enrolled device with. The REAL
  * `GateAdmission` over the shipped Asks read descriptors is `core/gate/tests/unit/daemon/asks-routes-caller.test.ts`. The
- * Warden's notice is a REAL `AsksPort.notify` bound as the Warden. Fixture values only: no model, no spend.
+ * Warden's notice is a REAL `AsksPortV2.notify` bound as the Warden, and every read is the store's projection (A1b-1). Fixture values only: no model, no spend.
  */
 
 const real = (id: string) => {
@@ -92,7 +92,7 @@ const world = async () => {
       logins: fakeLogins([sampleLogin('work')]),
     },
   });
-  const asks = host.provided(AsksPort, 'warden') as AsksApi;
+  const asks = host.provided(AsksPortV2, 'warden');
   const begin = async (parent?: string): Promise<string> => {
     const started = await host.request('POST', '/v1/ferrets', {
       headers: { 'x-fy-request-id': randomUUID() },
@@ -116,19 +116,19 @@ const world = async () => {
           ? { headers: { [PERSON_HEADER]: 'phone' } }
           : {}),
     });
-  /** The Warden's notice about `ferret`, with the investigator's words in it. */
-  const warden = async (ferret: string, kind = 'sus_thinking') =>
-    await asks.notify({
-      source: 'daemon' as never,
-      entry: `f.${ferret}.warden:ask:${kind}` as never,
-      ref: { ferret, kind },
-      subject: `Warden flag for ${ferret}`,
-      why: SECRET_WHY,
-      context: SECRET_CONTEXT,
-      howToResolve: SECRET_REMEDY,
-      raisedBy: { kind: 'daemon' },
-      ferret,
-    });
+  /** The Warden's notice about `ferret`, with the investigator's words in it: an ask about the ferret, raised by `warden`. */
+  const warden = async (ferret: string, kind = 'sus_thinking'): Promise<string> =>
+    await asks.notify(
+      {
+        title: `Warden flag for ${ferret}`,
+        why: SECRET_WHY,
+        context: SECRET_CONTEXT,
+        howToResolve: SECRET_REMEDY,
+        about: { kind: 'ferret', ref: ferret },
+        raisedBy: 'daemon',
+      },
+      { requestId: `warden:${ferret}:${kind}`, raiseKey: `warden.${ferret}.${kind}` },
+    );
   /**
    * An ask the Warden did not raise: the ferret's own, added on its own board. (A daemon item whose shape nobody listed is
    * the Warden's to a ferret reader since fix 8, so a plain daemon note no longer stands for "not the Warden's".)
@@ -156,23 +156,25 @@ const ROUTES = ['', '/versions', '/versions/1', '/conversation'] as const;
 test('audit A fix 7 a ferret reads its own lineage’s Warden notice as fixed sentences, on every read route', async () => {
   const w = await world();
   try {
-    // A helper's notice stands on its lead's board (the home rule), so the lead's board holds both.
+    // A notice stands on the board of the ferret it is about: the lead reads its own, and its helper's (the lead is in its lineage).
     await w.warden(w.lead);
     await w.warden(w.helper, 'sus_subprocess');
-    const board = await w.get('ferret', `/v1/ferrets/${w.lead}/agenda`);
-    expect(board.status).toBe(200);
-    const items = board.json<{ items: { id: string; subject: string; why: string; howToResolve: string }[] }>().items;
-    expect(items.length).toBeGreaterThan(0);
-    for (const entry of items) expect(entry.why).toBe(FIXED_WHY);
-    const [item] = items;
-    for (const suffix of ROUTES) {
-      const read = await w.get('ferret', `/v1/ferrets/${w.lead}/agenda/${item?.id}${suffix}`);
+    for (const board of [w.lead, w.helper]) {
+      const read = await w.get('ferret', `/v1/ferrets/${board}/agenda`);
       expect(read.status).toBe(200);
+      const items = read.json<{ items: { id: string; subject: string; why: string; howToResolve: string }[] }>().items;
+      expect(items).toHaveLength(1);
+      for (const entry of items) expect(entry.why).toBe(FIXED_WHY);
+      const [item] = items;
+      for (const suffix of ROUTES) {
+        const one = await w.get('ferret', `/v1/ferrets/${board}/agenda/${item?.id}${suffix}`);
+        expect([board, suffix, one.status]).toEqual([board, suffix, 200]);
+        for (const hidden of HIDDEN) expect(one.body).not.toContain(hidden);
+      }
       for (const hidden of HIDDEN) expect(read.body).not.toContain(hidden);
+      expect(read.body).not.toContain('warden.');
+      expect(read.body).toContain('"sourceRef":null');
     }
-    for (const hidden of HIDDEN) expect(board.body).not.toContain(hidden);
-    expect(board.body).not.toContain('warden:ask');
-    expect(board.body).toContain('"sourceRef":null');
   } finally {
     await w.host.stop();
   }

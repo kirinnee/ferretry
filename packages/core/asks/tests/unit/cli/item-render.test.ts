@@ -487,7 +487,7 @@ describe('writing advice', () => {
     // Assert
     should(actual.split('\n')).deepEqual([
       `attention A4 recorded — 0 open items in ${SESSION}`,
-      "Reads hard for someone who hasn't followed — fix it with `agenda edit ^A4`:",
+      "Reads hard for someone who hasn't followed — withdraw it with `agenda dismiss ^A4` and raise it again:",
       '  - summary is 120 characters; keep it under 90',
       '  - links ("https://x.example")',
     ]);
@@ -501,7 +501,7 @@ describe('writing advice', () => {
     const actual = renderAgendaMutation('attention recorded', undefined, warned);
 
     // Assert
-    should(actual).containEql('fix it with `agenda edit <id>`');
+    should(actual).containEql('withdraw it with `agenda dismiss <id>`');
   });
 });
 

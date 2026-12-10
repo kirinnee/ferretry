@@ -14,6 +14,7 @@ import {
   type StatePort,
 } from '@ferretry/kernel/contract';
 import { type HookInvoker, type Needer, providedFor } from '@ferretry/kernel/manifest';
+import { bunWorkers, workersFor } from '@ferretry/kernel/host';
 import { testArrival, fixedClock, owner, type DrivenClock } from '@ferretry/kernel/testing';
 import type { AgendaFerretsContext } from '../../../contract/index.ts';
 import { isAgendaSessionId } from '../../../daemon/lib/agenda/index.ts';
@@ -32,7 +33,7 @@ const governanceOf = (governance?: CallerGovernance): { governance?: CallerGover
  * Ferrets' half of `agenda.context` when a case names none: every well-formed ferret id exists and every ferret is a
  * lead. A case that tests lineage passes its own under `'agenda.context:ferrets'`, or `'unavailable'` for Ferrets off.
  */
-export const EVERY_FERRET: AgendaFerretsContext = {
+const EVERY_FERRET: AgendaFerretsContext = {
   has: async id => isAgendaSessionId(id),
   leadOf: async () => undefined,
   addressOf: async id => id,
@@ -135,8 +136,21 @@ export async function asksHalf(
       await Promise.allSettled([...pending]);
     }
   };
+  // The v2 store's worker thread, granted its one sqlite file the way the host grants it; ended with the half.
+  const started: { terminate(): Promise<void> }[] = [];
+  const workers = workersFor(
+    {
+      start: (url, startOptions) => {
+        const handle = bunWorkers().start(url, startOptions);
+        started.push(handle);
+        return handle;
+      },
+    },
+    () => (def, name) => stored.sqliteGrant(def, name),
+  );
   const kernel = {
     clock,
+    workers,
     log: silent,
     state: tracked,
     jobs: { add: (job: JobSpec) => jobs.push(job) },
@@ -153,15 +167,24 @@ export async function asksHalf(
   if (build === undefined) throw new Error('the Asks daemon half has no build');
   const half = build({ manifest, needs: { gate: new FakeGate() }, uses: {}, kernel, hooks } as never) as unknown as {
     readonly routes: Readonly<Record<string, RouteHandler>>;
-    readonly provides: { readonly asks: unknown };
+    readonly provides: { readonly asks: unknown; readonly asksV2: unknown };
   };
   type Asks = import('../../../contract/index.ts').AsksApi;
   /** The Asks view the kernel hands the plugin with this id: only the Vault's has `tell`. */
   const asksFor = (id: string): Asks =>
     providedFor(half.provides.asks, { id, permissions: {}, ownedSecretReferences: () => new Set() } as Needer) as Asks;
+  type AsksV2 = import('../../../contract/v2/index.ts').AsksApiV2;
+  /** The v2 view the kernel hands the plugin with this id (`tell` only on the Vault's and Accounts'). */
+  const asksV2For = (id: string): AsksV2 =>
+    providedFor(half.provides.asksV2, {
+      id,
+      permissions: {},
+      ownedSecretReferences: () => new Set(),
+    } as Needer) as AsksV2;
   return {
     home,
     clock,
+    asksV2For,
     /** The Vault's view (the one with `tell`); the other tests use no more than every view has. */
     asks: asksFor('vault'),
     asksFor,
@@ -174,6 +197,7 @@ export async function asksHalf(
     },
     restart: async () => {
       for (const stop of stops) await stop();
+      await Promise.allSettled(started.map(async handle => await handle.terminate()));
       await drain();
       return asksHalf(providers, {
         home,
@@ -221,6 +245,7 @@ export async function asksHalf(
     },
     close: async () => {
       for (const stop of stops) await stop();
+      await Promise.allSettled(started.map(async handle => await handle.terminate()));
       await drain();
       closed = true;
       await rm(home, { recursive: true, force: true });

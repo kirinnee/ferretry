@@ -17,7 +17,6 @@ import {
   AGENDA_CONFIRMS_ANSWERS,
   type AgendaAsk,
   type AgendaTaskAnswer,
-  type AgendaItem,
   type AgendaResponse,
   MAX_AGENDA_DETAIL_LENGTH,
   MAX_AGENDA_REASON_LENGTH,
@@ -114,8 +113,3 @@ export function confirmationNote(decision: ConfirmationDecision, path: string, n
   const room = MAX_AGENDA_DETAIL_LENGTH - outcome.length - 1;
   return `${outcome}\n${words.length <= room ? words : clipAtWord(words, room)}`;
 }
-
-/** Whether an open item confirms a held change: what makes its answer more than a reply. */
-export const confirmsChange = (
-  item: AgendaItem,
-): item is AgendaItem & { readonly confirms: NonNullable<AgendaItem['confirms']> } => item.confirms !== undefined;
