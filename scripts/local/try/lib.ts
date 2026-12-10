@@ -365,6 +365,8 @@ export function credentialFiles(harness: LoginHarness, stagingHome: string, root
 /** The sentence for a try-login file that is a link, a FIFO or anything but a plain file: it is never read. */
 export const tamperedText = (path: string): string =>
   `tampered: ${path}; delete the try-login folder and sign in again`;
+/** The sentence for a plain file over its cap: it is never read, and it is not called tampered. */
+export const tooLargeText = (path: string): string => `too large: ${path}; it was not read`;
 
 /**
  * Before a container starts: each try-login mount source must be exactly its expected path with no link in any folder of
@@ -832,7 +834,9 @@ export type LoginState =
   | { readonly kind: 'allowed' }
   | { readonly kind: 'refused'; readonly problem: AccountProblem }
   /** A link, FIFO or other non-plain file where a login file should be: never read. */
-  | { readonly kind: 'tampered'; readonly path: string };
+  | { readonly kind: 'tampered'; readonly path: string }
+  /** A plain login file over its cap: never read. */
+  | { readonly kind: 'tooLarge'; readonly path: string };
 
 /** `facts` is the account read from the try login's file; `allowed` is the allowlist, absent when its file does not exist. */
 export function loginState(facts: AccountFacts, allowed: ReadonlySet<string> | undefined): LoginState {
@@ -847,8 +851,8 @@ export const loginStateText = (state: LoginState): string =>
     ? 'not signed in'
     : state.kind === 'allowed'
       ? 'signed in (allowed)'
-      : state.kind === 'tampered'
-        ? tamperedText(state.path)
+      : state.kind === 'tampered' || state.kind === 'tooLarge'
+        ? (state.kind === 'tampered' ? tamperedText : tooLargeText)(state.path)
         : `signed in (NOT allowed: ${ACCOUNT_PROBLEM_SENTENCE[state.problem]})`;
 
 export const SIGN_IN_FIRST = 'Sign in the try logins first: fy-try login claude && fy-try login codex';
@@ -856,7 +860,9 @@ export const SIGN_IN_FIRST = 'Sign in the try logins first: fy-try login claude 
 /** What `up` says about the two try logins: `undefined` when both are signed in and allowed. */
 export function tryLoginsRefusal(states: Readonly<Record<LoginHarness, LoginState>>): string | undefined {
   if (LOGIN_HARNESSES.some(harness => states[harness].kind !== 'allowed')) {
-    const refused = LOGIN_HARNESSES.filter(harness => ['refused', 'tampered'].includes(states[harness].kind));
+    const refused = LOGIN_HARNESSES.filter(harness =>
+      ['refused', 'tampered', 'tooLarge'].includes(states[harness].kind),
+    );
     return refused.length === 0
       ? SIGN_IN_FIRST
       : `${SIGN_IN_FIRST}\n  (${refused.map(harness => `${harness}: ${loginStateText(states[harness])}`).join('; ')}; delete that login's folder under ~/.fy-try/logins and sign in again with a personal account)`;
@@ -870,12 +876,28 @@ export const loginDoneText = (harness: LoginHarness, state: LoginState): string 
     ? `✅ ${harness} try login is signed in (allowed)`
     : state.kind === 'missing'
       ? `${harness}: the sign-in ended but no account was written; run fy-try login ${harness} again`
-      : state.kind === 'tampered'
-        ? `${harness}: ${tamperedText(state.path)}`
+      : state.kind === 'tampered' || state.kind === 'tooLarge'
+        ? `${harness}: ${(state.kind === 'tampered' ? tamperedText : tooLargeText)(state.path)}`
         : `${harness}: signed in, but ${ACCOUNT_PROBLEM_SENTENCE[state.problem]}. Nothing was kept; sign in again with a personal account.`;
 
 export const REAL_LOGINS_WARNING =
   "⚠️  --real-logins: this PR's code gets the owner's REAL Claude and Codex logins (~/.claude, ~/.claude.json, ~/.codex), read-write. It can read them, rewrite them, and plant hooks or MCP servers his own ferrets will run.";
+
+/** The most a printed container-written string shows; a longer one ends in an ellipsis. */
+export const PLAIN_TEXT_MAX_CHARS = 120;
+
+/**
+ * A string a CONTAINER wrote (a runtime's name or store, an environment name, a refusal sentence quoting one), made safe to
+ * print on the owner's terminal: every control character (ESC and so every terminal escape sequence, CR, newline, NUL, the C1
+ * range) becomes `?`, so it can neither recolour, move the cursor, retitle the window nor forge a line, and a very long one
+ * is cut. Not a parser of escapes: it removes the one byte that starts them.
+ */
+export function plainText(value: unknown, maxChars: number = PLAIN_TEXT_MAX_CHARS): string {
+  const text = typeof value === 'string' ? value : String(value);
+  const flat = text.replace(/\p{Cc}/gu, '?');
+  const chars = Array.from(flat);
+  return chars.length > maxChars ? `${chars.slice(0, maxChars).join('')}…` : flat;
+}
 
 export interface LinkedRuntime {
   readonly name: string;

@@ -82,6 +82,7 @@ import {
   parseRuntimes,
   parseSlotFlag,
   parseSlots,
+  plainText,
   printable,
   rebuildVerdict,
   refusePull,
@@ -957,6 +958,15 @@ describe('r1: staging, tampered files, rollback, mount sources', () => {
     expect(refusal).toContain('codex: tampered: /r/logins/codex/auth.json');
     expect(loginDoneText('codex', tampered)).toContain('tampered');
   });
+  test('a too-large login file says "too large", never "tampered", and still refuses up', () => {
+    const big = { kind: 'tooLarge', path: '/r/logins/claude/.claude.json' } as const;
+    expect(loginStateText(big)).toBe('too large: /r/logins/claude/.claude.json; it was not read');
+    expect(loginStateText(big)).not.toContain('tampered');
+    const refusal = tryLoginsRefusal({ claude: big, codex: { kind: 'allowed' } });
+    expect(refusal).toContain('claude: too large: /r/logins/claude/.claude.json');
+    expect(refusal).not.toContain('tampered');
+    expect(loginDoneText('claude', big)).toContain('too large');
+  });
   test('the rollback mode is decided by this call alone; a legacy record never brings back real homes', () => {
     // no flag on this call: try logins, whatever the old record says (legacy included)
     expect(rollbackLogins('try', undefined)).toBe('try');
@@ -989,5 +999,32 @@ describe('r1: staging, tampered files, rollback, mount sources', () => {
     expect(mountSourceProblems(mounts, paths.root, () => undefined).length).toBe(3);
     // real mode mounts none of the try folders, so nothing here applies
     expect(mountSourceProblems(instanceMounts(paths, 'real'), paths.root, linked)).toEqual([]);
+  });
+});
+
+describe('printing what a container wrote', () => {
+  test('escape sequences, newlines, NUL and C1 controls cannot reach the terminal', () => {
+    const hostile = 'host\x1b[2J\x1b]0;pwned\x07\nforged line\r\0\x9b31m';
+    const text = plainText(hostile);
+    expect(text).not.toMatch(/\p{Cc}/u);
+    expect(text).toBe('host?[2J?]0;pwned??forged line???31m');
+  });
+  test('an ordinary string, accents and emoji included, is unchanged', () => {
+    expect(plainText('host')).toBe('host');
+    expect(plainText('café ✓ 🦡')).toBe('café ✓ 🦡');
+  });
+  test('a very long string is cut with an ellipsis, by characters', () => {
+    expect(plainText('x'.repeat(500))).toBe(`${'x'.repeat(120)}…`);
+    expect(plainText('🦡'.repeat(200), 10)).toBe(`${'🦡'.repeat(10)}…`);
+  });
+  test('a value that is not a string is shown, not thrown on', () => {
+    expect(plainText(undefined)).toBe('undefined');
+    expect(plainText(7)).toBe('7');
+  });
+  test('every container-written string in fy-try.ts that is printed goes through it', () => {
+    const source = readFileSync(join(import.meta.dir, 'fy-try.ts'), 'utf8');
+    expect(source).not.toMatch(/\$\{runtime\.(name|store)\}/u);
+    expect(source).not.toMatch(/\$\{read\.sentence\}/u);
+    expect(source).not.toMatch(/\$\{live\.join/u);
   });
 });

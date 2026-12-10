@@ -16,7 +16,7 @@ import {
   mkdtempSync,
   openSync,
   readdirSync,
-  readFileSync,
+  readSync,
   renameSync,
   rmSync,
   unlinkSync,
@@ -24,24 +24,56 @@ import {
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { tooLargeText } from './lib.ts';
 
-/** What a try-login file is, judged without following a link. */
+/**
+ * Exactly `size` bytes (the count `fstat` gave) from the start of an open descriptor, fewer if the file shrank: a container
+ * that appends meanwhile cannot make this read more than the size that passed the cap.
+ */
+export function readFdBytes(fd: number, size: number): Buffer {
+  const buffer = Buffer.alloc(size);
+  let filled = 0;
+  while (filled < buffer.length) {
+    const got = readSync(fd, buffer, filled, buffer.length - filled, filled);
+    if (got === 0) break;
+    filled += got;
+  }
+  return buffer.subarray(0, filled);
+}
+
+/** What a try-login file is, judged without following a link. `tooLarge` is a plain file over the call site's cap. */
 export type SafeRead =
   | { readonly kind: 'missing' }
   | { readonly kind: 'tampered' }
+  | { readonly kind: 'tooLarge' }
   | { readonly kind: 'ok'; readonly text: string };
 
 const isPlain = (stat: { isFile(): boolean; isSymbolicLink(): boolean; nlink: number }): boolean =>
   stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1;
 
-/** The most a file a container wrote is read at: a login or config file is small, so a bigger one is not one of them. */
+/** The most a file a container wrote is read at unless the call site says otherwise: a login or config file is small. */
 export const SAFE_READ_MAX_BYTES = 1 << 20;
+/** Claude Code keeps its project history in `.claude.json` and it grows (263 KiB measured on one host), so it gets a larger cap. */
+export const CLAUDE_JSON_MAX_BYTES = 16 << 20;
+/** `auth.json` and `.credentials.json`. */
+export const CREDENTIAL_MAX_BYTES = SAFE_READ_MAX_BYTES;
+/** A yaml under the slot home's `config/`. */
+export const SLOT_YAML_MAX_BYTES = SAFE_READ_MAX_BYTES;
+
+/** The cap for a try-login file by its name. */
+export const readCapFor = (name: string): number =>
+  name === '.claude.json' ? CLAUDE_JSON_MAX_BYTES : CREDENTIAL_MAX_BYTES;
 
 /**
- * Read a file the container may have written. A link, FIFO, device, directory, hard-linked file or one over `maxBytes` is
- * `tampered`, never read.
+ * Read a file the container may have written. A link, FIFO, device, directory or hard-linked file is `tampered`, never
+ * read; a plain file over `maxBytes` is `tooLarge`, never read. `opened` (optional) judges the open descriptor's own
+ * `fstat`, so a caller can prove the descriptor is the file it meant (a `false` reads as `tampered`).
  */
-export function safeReadFile(path: string, maxBytes: number = SAFE_READ_MAX_BYTES): SafeRead {
+export function safeReadFile(
+  path: string,
+  maxBytes: number = SAFE_READ_MAX_BYTES,
+  opened?: (stat: { readonly dev: number; readonly ino: number }) => boolean,
+): SafeRead {
   let before;
   try {
     before = lstatSync(path);
@@ -58,8 +90,10 @@ export function safeReadFile(path: string, maxBytes: number = SAFE_READ_MAX_BYTE
   }
   try {
     const open = fstatSync(fd);
-    if (!isPlain(open) || open.size > maxBytes) return { kind: 'tampered' };
-    return { kind: 'ok', text: readFileSync(fd, 'utf8') };
+    if (!isPlain(open)) return { kind: 'tampered' };
+    if (open.size > maxBytes) return { kind: 'tooLarge' };
+    if (opened !== undefined && !opened(open)) return { kind: 'tampered' };
+    return { kind: 'ok', text: readFdBytes(fd, open.size).toString('utf8') };
   } finally {
     closeSync(fd);
   }
@@ -68,9 +102,14 @@ export function safeReadFile(path: string, maxBytes: number = SAFE_READ_MAX_BYTE
 /** `safeReadFile` as parsed JSON; unreadable JSON reads as `undefined` (not signed in). */
 export function safeReadJson(
   path: string,
-): { readonly tampered: true } | { readonly tampered: false; readonly value: unknown } {
-  const read = safeReadFile(path);
+  maxBytes: number = SAFE_READ_MAX_BYTES,
+):
+  | { readonly tampered: true }
+  | { readonly tampered: false; readonly tooLarge: true }
+  | { readonly tampered: false; readonly tooLarge?: false; readonly value: unknown } {
+  const read = safeReadFile(path, maxBytes);
   if (read.kind === 'tampered') return { tampered: true };
+  if (read.kind === 'tooLarge') return { tampered: false, tooLarge: true };
   if (read.kind === 'missing') return { tampered: false, value: undefined };
   try {
     return { tampered: false, value: JSON.parse(read.text) };
@@ -124,7 +163,7 @@ const CLEANUP_SIGNALS = Object.keys(SIGNAL_EXIT_CODES) as readonly CleanupSignal
 
 /** The one child process a sign-in runs: how to pass a signal on, and a promise that is settled once it has exited. */
 export interface TrackedChild {
-  readonly kill: (signal: CleanupSignal) => void;
+  readonly kill: (signal: CleanupSignal | 'SIGKILL') => void;
   readonly exited: Promise<unknown>;
 }
 
@@ -138,7 +177,9 @@ export interface SignalHost {
  * While `use` runs, Ctrl-C (SIGINT), SIGTERM and SIGHUP do not kill this process on the spot: the signal is passed on to
  * the tracked child, this waits for the child to exit, deletes the staging folder, and only then exits with the shell's
  * code for that signal (130, 143, 129). Without it a Ctrl-C at the code prompt left `staging/<harness>-…` behind, because
- * a blocked `spawnSync` never reaches its `finally`. The handlers are removed again when `use` ends.
+ * a blocked `spawnSync` never reaches its `finally`. A SECOND signal while the child is still alive (it ignores the first)
+ * `SIGKILL`s it, so Ctrl-C twice always gets out; the exit code is still the first signal's. The handlers are removed again
+ * when `use` ends.
  */
 export async function withStagingUntilSignal<T>(
   stagingRoot: string,
@@ -151,10 +192,18 @@ export async function withStagingUntilSignal<T>(
   const dir = mkdtempSync(join(stagingRoot, `${prefix}-`));
   let child: TrackedChild | undefined;
   let leaving = false;
+  let killed = false;
   const handlers = CLEANUP_SIGNALS.map(signal => {
     const handler = (): void => {
-      // A second signal while the child winds down changes nothing: the first one is already being handled.
-      if (leaving) return;
+      if (leaving) {
+        // A second signal means the first did not end the child (it ignores it): kill it. The first signal's handler is
+        // already waiting on `exited`, so it removes staging and exits with the first signal's code once the kill lands.
+        if (!killed) {
+          killed = true;
+          child?.kill('SIGKILL');
+        }
+        return;
+      }
       leaving = true;
       child?.kill(signal);
       void (child?.exited ?? Promise.resolve()).then(() => {
@@ -221,8 +270,9 @@ export function sweepStaging(
  * Returns a sentence when it refuses, else `undefined`.
  */
 export function placeCredential(staged: string, toDir: string, name: string): string | undefined {
-  const read = safeReadFile(staged);
+  const read = safeReadFile(staged, readCapFor(name));
   if (read.kind === 'missing') return `the sign-in did not write ${staged}`;
+  if (read.kind === 'tooLarge') return tooLargeText(staged);
   if (read.kind === 'tampered') return `${staged} is not a plain file; refusing to copy it`;
   const problem = checkLoginDir(toDir);
   if (problem !== undefined) return problem;
