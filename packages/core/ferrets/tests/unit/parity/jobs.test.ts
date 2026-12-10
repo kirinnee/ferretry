@@ -70,7 +70,6 @@ import { generatedFleet, restartWithCacheLost, sessionIdAt } from '../../support
 import { INDEX_REBUILD_JOB } from '../../../daemon/modules/index-rebuild.ts';
 import { parseSessionId } from '../../../daemon/lib/session-id.ts';
 import { MEDIA_FOLDER_VARIABLE, QUESTION_FILE_VARIABLE } from '../../../daemon/lib/ferrets/service.ts';
-import { ARCHIVE_PASS_JOB } from '../../../daemon/modules/archive.ts';
 import {
   archiveWorld,
   archived,
@@ -583,10 +582,11 @@ describe('the live readout and the transcript signal (U5, G161)', () => {
   });
 });
 
-describe('the archive pass (U6)', () => {
-  test('J-0185 the archive pass is a kernel job, and a tick runs a pass only when one is due (an hour after the last)', async () => {
+describe('the archive (U6), driven by the kernel retention runner (CORE-20)', () => {
+  test('J-0185 the ferret kind is OFFERED to retention and owns no job: due is asked by a cutoff, so a ferret leaves the minute it is old enough', async () => {
     const { h } = await archiveWorld({ afterHours: 24 });
-    expect(h.jobIds()).toContain(ARCHIVE_PASS_JOB);
+    expect(h.retention.kinds()).toContain('ferret');
+    expect(h.jobIds().filter(id => id.includes('archive'))).toEqual([]);
     const first = await startFerret(h, 'aniya');
     await finishFerret(h, first);
     await pass(h, 60_000);
@@ -597,12 +597,8 @@ describe('the archive pass (U6)', () => {
     await pass(h, 24 * HOUR_MS - 30_000);
     await tickArchive(h);
     expect((await archived(h)).sessions.map(view => view.config.id)).toEqual([first]);
-    // The second is old enough half an hour on, but the pass is not due for an hour: the tick does nothing.
-    await pass(h, 30 * 60_000);
-    await tickArchive(h);
-    expect((await archived(h)).count).toBe(1);
-    // Past the hour the next tick runs the pass and it leaves too.
-    await pass(h, 31 * 60_000);
+    // The second is old enough half a minute on, and there is no hourly gap any more: the next ask takes it.
+    await pass(h, 60_000);
     await tickArchive(h);
     expect((await archived(h)).sessions.map(view => view.config.id).sort()).toEqual([first, second].sort());
     await h.stop();

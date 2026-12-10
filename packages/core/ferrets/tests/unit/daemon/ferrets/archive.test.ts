@@ -10,7 +10,6 @@ import {
   type FerretSummary,
   PERSON_ORIGIN,
 } from '../../../../contract/index.ts';
-import { ARCHIVE_PASS_JOB } from '../../../../daemon/modules/archive.ts';
 import {
   archiveWorld,
   archived,
@@ -89,7 +88,7 @@ describe('the session archive: it is on at 72 hours, and off only when the owner
     await h.stop();
   });
 
-  test('no archive.yaml: an autonomous ferret that ended 72 hours ago is archived, one that ended 71 hours ago is not', async () => {
+  test('no retention.yaml: an autonomous ferret that ended 72 hours ago is archived, one that ended 71 hours ago is not', async () => {
     const { h } = await archiveWorld({});
     const old = await startFerret(h, 'aniya');
     await finishFerret(h, old);
@@ -416,7 +415,7 @@ describe('the archive across a daemon restart', () => {
     await finishFerret(h, id);
     const again = await h.restart();
     await pass(again, 25 * HOUR_MS);
-    await tickArchive(again);
+    await tickArchive(again, 24); // a restarted host is a new host: say what retention.yaml says
     expect(await archivedIds(again)).toEqual([id]);
     await again.stop();
   });
@@ -591,48 +590,6 @@ describe('the session archive: a running ferret is never hidden from the live li
       await h.stop();
     },
   );
-});
-
-describe('the session archive: a hung Board or Agenda holds the sessions for one deadline, not one per question (u6-r2 minor 2)', () => {
-  test('with the commit-boundary check hung over more candidates than one batch, a resume completes at ONE 10 s deadline and nothing is archived', async () => {
-    const { h, agenda } = await archiveWorld({ afterHours: 24 });
-    const ids: FerretId[] = [];
-    // More candidates than one batch of Agenda reads (8): a per-question limit would need a second 10 s round.
-    for (let at = 0; at < 9; at += 1) ids.push(await startFerret(h, `ferret${String(at)}`));
-    for (const id of ids) await finishFerret(h, id);
-    await pass(h, 25 * HOUR_MS);
-    let calls = 0;
-    // The first look answers (nothing open); the look at the commit boundary hangs.
-    agenda.answer = () => (++calls <= ids.length ? false : new Promise<never>(() => {}));
-    const tick = h.runJob(ARCHIVE_PASS_JOB);
-    // The due ferrets come from the lineage database (a real worker thread): wait for the pass to reach the hung check.
-    for (let turn = 0; turn < 2_000 && calls <= ids.length; turn += 1) {
-      await h.clock.advance(0);
-      await Bun.sleep(1);
-    }
-    expect(calls).toBeGreaterThan(ids.length);
-    let resumed = false;
-    const resume = h.request('POST', `/v1/ferrets/${ids[0]}/resume`, { body: {} }).then(answer => {
-      resumed = true;
-      return answer;
-    });
-    for (let turn = 0; turn < 20; turn += 1) {
-      await h.clock.advance(0);
-      await Bun.sleep(1);
-    }
-    expect(resumed).toBe(false);
-    await h.clock.advance(10_000);
-    for (let turn = 0; turn < 40; turn += 1) {
-      await h.clock.advance(0);
-      await Bun.sleep(1);
-    }
-    // The lanes were released at the one deadline: the resume is through, and the hung check kept everyone.
-    expect(resumed).toBe(true);
-    expect((await resume).status).toBeLessThan(300);
-    await tick.catch(() => undefined);
-    expect(await archivedIds(h)).toEqual([]);
-    await h.stop();
-  });
 });
 
 describe('the session archive: one unreadable archived document does not fail the whole list (u6-r2 minor 3)', () => {

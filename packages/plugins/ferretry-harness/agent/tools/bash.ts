@@ -1,7 +1,8 @@
 // Ported from anomalyco/opencode@f4e363c8295fa90a03dddc451882fffe8fbce357:packages/opencode/src/tool/shell.ts — MIT,
 // Copyright (c) 2025 opencode. Changes: Effect, tree-sitter permission scanning, PowerShell/cmd and plugin env hooks
 // removed (the host decides permissions); `workdir` goes through the WRITE fence; the child gets a credential-stripped
-// environment; a non-zero exit is named in the metadata block; spill capped at 100 MiB. The command text itself is NOT
+// environment; a non-zero exit is named in the metadata block; spill capped at 100 MiB; stderr is merged into stdout by
+// the shell itself (see MERGE_STDERR), so the output is in the order the command wrote it. The command text itself is NOT
 // sandboxed — the ferret's own limits and the Warden are what bound it.
 import { type ChildProcess, spawn } from 'node:child_process';
 import { type WriteStream, createWriteStream } from 'node:fs';
@@ -20,6 +21,13 @@ const DEFAULT_TIMEOUT_MS = 2 * 60 * 1000;
 const SPILL_CAP_BYTES = 100 * 1024 * 1024;
 const KILL_GRACE_MS = 3000;
 const DRAIN_MS = 250;
+/**
+ * Put stderr on stdout's pipe before the command runs, on the same line so a shell's "line N" still counts from 1. Two
+ * pipes read by two listeners have no order of their own — and each stream's masker holds back a tail, so a line from one
+ * could land inside, or ahead of, a line from the other (stderr closing first handed its tail over first). One pipe
+ * is the order the command wrote its output in, which is what "merged output" has to mean.
+ */
+const MERGE_STDERR = 'exec 2>&1; ';
 
 const schema = z.object({
   command: z.string().describe('The command to execute'),
@@ -105,7 +113,7 @@ async function run(input: RunInput, spill: Spill): Promise<string> {
   let capNoted = false;
   let paused = false;
 
-  const child = spawn(input.shell, ['-c', input.command], {
+  const child = spawn(input.shell, ['-c', MERGE_STDERR + input.command], {
     cwd: input.cwd,
     env: input.env,
     stdio: ['ignore', 'pipe', 'pipe'],

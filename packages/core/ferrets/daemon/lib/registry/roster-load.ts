@@ -1,5 +1,6 @@
 import type { Log, StatePort } from '@ferretry/kernel/contract';
 import { FerretFiles, type FerretId } from '../../../contract/index.ts';
+import { PurgeMarkFile } from '../../../contract/state/purge-mark.state.ts';
 import { holdDocuments, readFerretDocuments } from './ferret-disk.ts';
 import type { LineageIndex } from './lineage-index.ts';
 import { type LineageStore, loadLineage } from './lineage-store.ts';
@@ -12,8 +13,8 @@ export interface RosterLoadPorts {
   /** Whether the session store's own archive registry says this ferret is archived. */
   readonly sessionArchived: (ferret: string) => boolean;
   /**
-   * How many ferrets the session store's archive registry holds. With none, no record can be skipped, so the index is not
-   * read at all (a machine that has archived nothing never opens the index's database to boot).
+   * How many ferrets the session store's archive registry holds. With none AND no purge mark (a purge's
+   * tombstone is in the index), no record can be skipped or must be refused, so the index is not read.
    */
   readonly sessionArchivedCount: () => number;
   /** Attaches the durable mirror once the index is loaded, so loaded rows are never written back. */
@@ -35,8 +36,9 @@ export interface RosterLoad {
 /**
  * THE BOOT (CORE-21): the lineage index is read first, by keyset pages (it stops when a page does not advance), then every
  * ferret on disk is read EXCEPT the ones both the index and the session store's archive say are archived. Boot cost is the
- * live ferrets plus one query per thousand lineage rows, never the history. (Nothing archived: nothing to skip, so the
- * index is not read.)
+ * live ferrets plus one query per thousand lineage rows, never the history. (Nothing archived in either half: nothing to skip,
+ * so the index is not read. The purge mark is asked, not only the session store: a purged ferret leaves the store's archive
+ * but its tombstone stays in the index, and a boot must never hold a record the index says was purged.)
  *
  * Two ways the halves can disagree, and both resolve to the safe side:
  *   - the index says archived but the session store does not (a revive that crashed between the two): the ferret is live;
@@ -46,10 +48,15 @@ export interface RosterLoad {
 export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
   const { registry, state, log } = ports;
   const names = await state.list(FerretFiles);
-  const loaded =
-    ports.sessionArchivedCount() === 0
-      ? ({ ok: true, value: 0 } as const)
-      : await loadLineage(ports.store, registry.lineage);
+  const archivedAny = async (): Promise<boolean> => {
+    if (ports.sessionArchivedCount() > 0) return true;
+    // A purge's tombstone lives in the index only: the mark (written before the first one) says one may exist. A mark that cannot be read is read as present.
+    const mark = await state.read(PurgeMarkFile);
+    return !mark.ok || mark.value !== undefined;
+  };
+  const loaded = (await archivedAny())
+    ? await loadLineage(ports.store, registry.lineage)
+    : ({ ok: true, value: 0 } as const);
   if (!loaded.ok) {
     // A failure part-way leaves the pages already read in the index: they would still make the boot skip records. Cleared
     // BEFORE the mirror attaches (nothing is written back), so "cannot load" is exactly "no eviction, every record read".
@@ -66,6 +73,8 @@ export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
   let recordsRead = 0;
   for (const name of names) {
     seen.add(name);
+    // A purged ferret is gone for good: a record a crash left behind is never read or held (the next purge pass finishes it).
+    if (loaded.ok && registry.lineage.isPurged(name as FerretId)) continue;
     if (loaded.ok && registry.lineage.isArchived(name as FerretId) && ports.sessionArchived(name)) continue;
     recordsRead += 1;
     const read = await readFerretDocuments(state, name);
@@ -89,7 +98,10 @@ export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
     // live pane writes only the record).
     if (loaded.ok && ports.sessionArchived(name) && record.state === 'stopped') registry.evict(record.id);
   }
-  // A row whose ferret has no record any more (removed from disk) is forgotten: the index never outlives its ferrets.
-  if (loaded.ok) for (const id of registry.lineage.ids()) if (!seen.has(id)) registry.lineage.delete(id);
+  // A row whose ferret has no record any more (removed from disk) is forgotten: the index never outlives its ferrets. A row
+  // with a purge mark is the tombstone and is never forgotten: it is what answers 410 and what finishes a half-done purge.
+  if (loaded.ok)
+    for (const id of registry.lineage.ids())
+      if (!seen.has(id) && !registry.lineage.isPurged(id)) registry.lineage.delete(id);
   return { incomplete, panes, recordsRead, indexed: loaded.ok ? loaded.value : 0 };
 }

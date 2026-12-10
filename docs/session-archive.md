@@ -3,8 +3,8 @@
 A daemon keeps every session it ever ran, and nearly all of them are finished. **Automatic archiving is ON** (CORE-21):
 a finished autonomous ferret that ended more than **72 hours** ago leaves memory — its record leaves the ferret registry,
 the session store's index and the live ferret list (`GET /v1/ferrets`). It is archived, not deleted, and
-`GET /v1/archived-sessions` lists it. `config/archive.yaml` `afterHours: N` changes the age (until `retention.yaml`,
-CORE-20, replaces it) and `afterHours: off` stops the pass.
+`GET /v1/archived-sessions` lists it. `config/retention.yaml` (`kinds.ferret.archiveAfter`) changes the age and `off` stops
+it; deleting an archived ferret is [docs/retention.md](retention.md) (`deleteAfter`, or `fy purge`).
 
 **Boot reads only the live ferrets** (plus the lineage index, below): with 10,000 ended ferrets on disk the boot opens
 the records of the ones that are not archived and nothing else.
@@ -21,8 +21,8 @@ turns and compact-at, the Mailbox harness seam, forks, folder listing, restarts)
 `agenda.context`. **Fail closed:** an id the index does not know is touched by nobody, not even by itself.
 
 - **Boot** reads the index by keyset pages (it stops when a page does not advance), then the records of ferrets that are not
-  archived: both the index and the session store's archive record must say archived to skip one. With nothing archived the
-  index is not even read. Where they disagree the safe side wins: the index says archived but the store does not (a revive
+  archived: both the index and the session store's archive record must say archived to skip one. With nothing archived (in the store AND in the database) the
+  index is not read, and a ferret a purge began on is never held, whatever the store says. Where they disagree the safe side wins: the index says archived but the store does not (a revive
   that crashed) — the ferret is live; the store says archived but the index does not (an archive that crashed) — it is read
   once and moved. An index that cannot be read is an empty one: every record is read, nothing is archived this run, and the
   log says so in one sentence.
@@ -50,7 +50,7 @@ turns and compact-at, the Mailbox harness seam, forks, folder listing, restarts)
      (`mode: interactive`) is never touched, whatever its age.
   2. It has **ended** (`completed`, `failed`, `stalled` or `stopped`) and records when (`finishedAt`). An ended
      session with no end time is kept: its age is not known.
-  3. It ended **at least 72 hours ago** (`afterHours`).
+  3. It ended **at least 72 hours ago** (`archiveAfter`, from `retention.yaml`).
   4. Nothing outside it keeps it (below).
   5. Every session that names it as `parent` is itself archived or archivable in the same pass. A lead outlives its
      sub-ferrets in the live set.
@@ -137,12 +137,11 @@ signals (below), not by the publisher.
 
 ## When it runs
 
-The schedule runs unless `afterHours` is `off` (see **Setting**).
+The schedule runs unless `archiveAfter` is `off` (see **Setting**).
 
-- **One kernel job**, `ferrets.archive-pass`, ticks every 60 seconds and runs a pass only when one is **due**: at once the
-  first time, an hour after a pass that finished everything, and an hour after a pass that failed (every session it did not
-  finish stays live). There is no dynamic timer: a pass can never be overtaken by its own next tick, and a tick that is
-  not due reads nothing.
+- **The kernel's retention job** (docs/retention.md) ticks every 60 seconds, asks the ferret kind for what is **due** by the
+  cutoff `now - archiveAfter` (one indexed query of the lineage index, never a walk) and archives each, one by one, with
+  the checks below. Ferrets owns no timer, no pass and no setting: a ferret leaves the minute it is old enough and not kept.
 - **Bounded**: at most 200 sessions a pass. A pass that left qualifying sessions behind is followed one tick (a minute) later, not
   an hour later, so a first run over two thousand sessions finishes in a few passes without holding the event loop.
 - Documents are read paced (25 at a time, the loop handed back between batches) and through the storage's document
@@ -187,21 +186,24 @@ The schedule runs unless `afterHours` is `off` (see **Setting**).
 
 ## Setting
 
-One file, `config/archive.yaml` (the app and `fy config` edit it like any other config file):
+One file, `config/retention.yaml` (the app and `fy config` edit it like any other config file); the ferret kind's key is
+`kinds.ferret.archiveAfter`:
 
 ```yaml
-afterHours: 24
+format: 1
+kinds:
+  ferret: { archiveAfter: 24h }
 ```
 
-| Value           | Meaning                                                                                 |
-| --------------- | --------------------------------------------------------------------------------------- |
-| `afterHours: N` | Whole hours (1 or more) a finished autonomous ferret stays live; `24` is the daily age. |
-| absent          | **72 hours** (on): a finished autonomous ferret leaves memory 72 hours after it ended.  |
-| `off`           | No pass runs; existing archives remain readable and revivable.                          |
+| Value               | Meaning                                                                                |
+| ------------------- | -------------------------------------------------------------------------------------- |
+| `archiveAfter: 24h` | Whole hours or days a finished autonomous ferret stays live; `72h` is the default.     |
+| absent              | **72 hours** (on): a finished autonomous ferret leaves memory 72 hours after it ended. |
+| `off`               | Nothing more is archived; existing archives remain readable and revivable.             |
 
-It is read at every tick of the archive job, so an edit takes effect within a minute, and a bad value is refused by the
-config writer (the last good file stays in effect). No edit of it widens authority or spend, so none is held for the owner.
-It replaces the `FYD_SESSION_ARCHIVE_AFTER_HOURS` variable: no plugin reads the environment.
+It is read at every tick of the retention job, so an edit takes effect within a minute, and a bad value is refused by the
+config writer (the last good file stays in effect). `archiveAfter` never destroys anything, so no edit of it is held; only
+`deleteAfter` is. It replaces `archive.yaml` and the `FYD_SESSION_ARCHIVE_AFTER_HOURS` variable: no plugin reads the environment.
 
 **Board and Agenda must both have answered.** A pass runs only while Board (which ferrets own or hold a task still in
 flight) and Agenda (which ferrets have an open agenda item) have each contributed their half of the `session.archive-keeps`
@@ -260,7 +262,7 @@ leaves, so a standing Ferrets would refuse is a rejection there too (keep live).
   nobody, as today. Agenda's unparsed entries, by contrast, keep their ferret (above), so the two treat damaged data
   differently: Board's way keeps the archive working while any task is quarantined.
 - **A switched-off Board or Agenda stops the archive quietly.** Board and Agenda are off unless `config/plugins.yaml` says `work: on`, and it can turn either off on its own line; no pass
-  then runs (fail safe), and only a debug log says so, so an owner who names `afterHours` sees nothing happen.
+  then runs (fail safe), and only a debug log says so, so an owner who sets `archiveAfter` sees nothing happen.
 - **Who answers is not checked.** The hook says which KIND of keep a contribution is, not which plugin sent it: the
   kernel names no contributor, so any plugin that contributes `kind: 'board'` counts as Board for "both have answered".
   It cannot remove the real Board's keeps (the answers are a union), but it can let passes run while the real Board is

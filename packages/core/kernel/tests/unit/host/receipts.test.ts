@@ -9,7 +9,7 @@ import type { CallStanding, RouteDescriptor } from '../../../contract/route.ts';
 import { Dispatcher, type MountedRoute } from '../../../host/dispatch.ts';
 import { localArrival } from '../../../host/listener.ts';
 import { ExactlyOnce, MAX_ANSWER_BYTES } from '../../../host/receipts/exactly-once.ts';
-import { oldReceiptsSentence, type ReceiptDb } from '../../../host/receipts/receipts-db.ts';
+import { encodeHeld, type Held, oldReceiptsSentence, type ReceiptDb } from '../../../host/receipts/receipts-db.ts';
 import { StoreDamagedError } from '../../../host/state/errors.ts';
 import { createSliceLog } from '../../../host/pacer.ts';
 import { type MemoryReceiptDb, memoryReceiptDb } from '../../../testing/memory-receipts.ts';
@@ -917,5 +917,47 @@ describe('CORE-6d round 2, B2: a damaged counter is said once after the sweep', 
     expect(said).toHaveLength(1);
     expect(said[0]).toContain('damaged per-caller counter');
     receipts.close();
+  });
+});
+
+describe('what a caller has not finished (retention asks before a purge, CORE-20)', () => {
+  const held = (world: World, caller: string, id: string, state: Held) =>
+    world.db.mutate({
+      request: { caller, requestId: id, digest: 'd', result: encodeHeld(state) },
+      statements: [],
+    });
+
+  test('a pending (in-flight) or unknown receipt of that caller is unsettled; done, unkept and other callers are not', async () => {
+    const world = newWorld();
+    const { receipts } = open(world);
+    await held(world, 'ferret:ff-1', 'a', { s: 'done', until: world.now + HOUR, status: 200, headers: [], body: '{}' });
+    await held(world, 'ferret:ff-1', 'b', { s: 'unkept', until: world.now + HOUR, status: 200 });
+    await held(world, 'ferret:ff-2', 'c', { s: 'in-flight', until: world.now + HOUR });
+    expect(await receipts.unsettled('ferret:ff-1')).toBeUndefined();
+    await held(world, 'ferret:ff-1', 'd', { s: 'in-flight', until: world.now + HOUR });
+    expect(await receipts.unsettled('ferret:ff-1')).toContain('request');
+    await held(world, 'ferret:ff-3', 'e', { s: 'unknown', until: world.now + HOUR });
+    expect(await receipts.unsettled('ferret:ff-3')).toContain('request');
+  });
+
+  test('a receipt past its window is dead weight, not unsettled', async () => {
+    const world = newWorld();
+    const { receipts } = open(world);
+    await held(world, 'ferret:ff-1', 'a', { s: 'in-flight', until: world.now + HOUR });
+    world.now += 2 * HOUR;
+    expect(await receipts.unsettled('ferret:ff-1')).toBeUndefined();
+  });
+
+  test('a store that cannot be read counts as unsettled: a purge never guesses', async () => {
+    const world = newWorld();
+    const { receipts } = open(world, {
+      db: async () => {
+        throw new Error('no file');
+      },
+    });
+    expect(await receipts.unsettled('ferret:ff-1')).toContain('cannot be read');
+    world.db.failNext(1);
+    const open2 = open(world);
+    expect(await open2.receipts.unsettled('ferret:ff-1')).toContain('cannot be read');
   });
 });

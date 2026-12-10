@@ -38,7 +38,8 @@ const rowOf = (row: LineageDbRow): LineageRow | undefined => {
     state: row.state as FerretState,
     createdAtMs: row.created_at,
     ...(row.ended_at === null ? {} : { endedAtMs: row.ended_at }),
-    archived: row.archived === 1,
+    archived: row.archived >= 1,
+    ...(row.archived === 2 ? { purge: 'started' as const } : row.archived === 3 ? { purge: 'done' as const } : {}),
   };
 };
 
@@ -51,6 +52,12 @@ export interface LineageStore {
    * position `after` (the last row of the page before). One index range, never a walk.
    */
   due(cutoffMs: number, limit: number, after?: LineageCursor): Promise<DbResult<readonly LineageRow[]>>;
+  /**
+   * What a purge can take: every purge begun and not finished (any time), then the ARCHIVED autonomous stopped ferrets that
+   * ended at or before `cutoffMs`, oldest end first. Two index ranges (`archived = 2`, `archived = 1`), never a walk, and
+   * a purged ferret (`archived = 3`) is in neither, so a long history of purges costs nothing here.
+   */
+  dueDelete(cutoffMs: number, limit: number): Promise<DbResult<readonly LineageRow[]>>;
   write(changes: readonly LineageChange[]): Promise<DbResult<unknown>>;
 }
 
@@ -86,6 +93,20 @@ export function workerLineageStore(db: Pick<WorkerDb, 'page' | 'mutate'>, now: (
           [cutoffMs, after?.endedAtMs ?? -1, after?.endedAtMs ?? -1, after?.id ?? '', limit],
         ),
       ),
+    dueDelete: async (cutoffMs, limit) => {
+      const started = parse(
+        await db.page<LineageDbRow>(`SELECT ${COLUMNS} FROM lineage WHERE archived = 2 ORDER BY id LIMIT ?`, [limit]),
+      );
+      if (!started.ok || started.value.length >= limit) return started;
+      const archived = parse(
+        await db.page<LineageDbRow>(
+          `SELECT ${COLUMNS} FROM lineage WHERE archived = 1 AND mode = 'auto' AND state = 'stopped'
+             AND ended_at <= ? ORDER BY ended_at, id LIMIT ?`,
+          [cutoffMs, limit - started.value.length],
+        ),
+      );
+      return archived.ok ? { ok: true, value: [...started.value, ...archived.value] } : archived;
+    },
     write: async changes => {
       // A request id is per caller and unique per write: an upsert is idempotent, so a replay would change nothing anyway.
       sequence += 1;
@@ -101,7 +122,7 @@ export function workerLineageStore(db: Pick<WorkerDb, 'page' | 'mutate'>, now: (
                 change.row.state,
                 change.row.createdAtMs,
                 change.row.endedAtMs ?? null,
-                change.row.archived ? 1 : 0,
+                change.row.purge === 'done' ? 3 : change.row.purge === 'started' ? 2 : change.row.archived ? 1 : 0,
               ],
             },
       );
@@ -265,6 +286,7 @@ export function lazyLineageStore(options: LazyLineageOptions): LineageStore & {
   return {
     page: async (after, limit) => await through(store => store.page(after, limit)),
     due: async (cutoffMs, limit, after) => await through(store => store.due(cutoffMs, limit, after)),
+    dueDelete: async (cutoffMs, limit) => await through(store => store.dueDelete(cutoffMs, limit)),
     write: async changes => await through(store => store.write(changes)),
     sweep: async () => {
       await (await open()).db.sweep();

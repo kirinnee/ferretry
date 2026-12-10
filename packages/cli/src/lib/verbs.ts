@@ -64,6 +64,20 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
     summary: 'print a word, its owner and the words it replaced',
     args: [{ name: 'word', help: 'the word to look up; all of them when left out', optional: true }],
   },
+  {
+    verb: 'purge',
+    summary: 'delete what is archived (a dry run until you add --yes)',
+    args: [],
+    options: [
+      { flag: '--kind <kind>', help: 'only this kind of thing: ferret, task, ask (all kinds when left out)' },
+      {
+        flag: '--older-than <age>',
+        help: 'only what is at least this old, like 30d or 72h (default: everything archived)',
+      },
+      { flag: '-y, --yes', help: 'really delete (without it, only list what would be deleted)' },
+      JSON_OPTION,
+    ],
+  },
   { verb: 'doctor', summary: 'check this fy against the daemon, plugin by plugin', args: [] },
   {
     verb: 'config check',

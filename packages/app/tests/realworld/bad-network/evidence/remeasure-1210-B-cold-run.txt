@@ -1,0 +1,12 @@
+2026-12-10T04:33:54.224Z world up: 10 big board items; results go to /tmp/claude-1000/-home-kirin-Workspace-personal-ferretry/2b2315e6-d1e3-47be-940d-1625f990af7b/scratchpad/bn/cold-b
+2026-12-10T04:33:54.225Z == profile B: 2000 ms RTT, 64 kbps, 10% loss, cold-open cap 709 s (5-min load 50.6)
+2026-12-10T04:34:43.254Z [B] openCurrent run 1: drop log []
+2026-12-10T04:34:43.270Z [B] openCurrent run 1: 22238 ms
+2026-12-10T04:35:31.933Z [B] openCurrent run 2: drop log []
+2026-12-10T04:35:31.937Z [B] openCurrent run 2: 28309 ms
+2026-12-10T04:36:18.666Z [B] openCurrent run 3: drop log []
+2026-12-10T04:36:18.671Z [B] openCurrent run 3: 26522 ms
+2026-12-10T04:36:18.671Z [B] openCurrent took 138 s
+2026-12-10T04:36:18.803Z TCP snapshot, ss -tnp (this process and Chromium, at this moment): 6 TCP sockets owned, 0 with a non-loopback peer
+2026-12-10T04:36:18.806Z done
+2026-12-10T04:36:18.806Z peak RSS of the rig process (the sandbox daemon is in it): 789 MB

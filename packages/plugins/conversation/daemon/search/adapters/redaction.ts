@@ -27,9 +27,14 @@ export function workRedaction(
   generation: RedactionGeneration = unchangingGeneration,
 ): WorkRedaction {
   return {
+    // A scope's `textAsync` slices a large text by work; a scope without one answers `text`, as it always did.
     batch: async work =>
       await redaction.read(
-        scope => work((text: string): string => scope.text(text)) as never as ReturnType<typeof work>,
+        async scope =>
+          await work(
+            async (text: string): Promise<string> =>
+              scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text),
+          ),
       ),
     epoch: async () => await generation(),
     epochTracksValues: generation !== unchangingGeneration,
