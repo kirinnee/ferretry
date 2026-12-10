@@ -295,7 +295,7 @@ describe('agenda mode', () => {
 test('H1: a machine notice is listed however many other open asks the machine holds (400 newer ones)', async () => {
   const { host, store } = await world();
   await raiseNotice(store, 1, 'Disk is full');
-  for (let n = 0; n < 400; n += 1) await raiseAsk(store, `f${String(n % 7)}`, `bulk${String(n)}`);
+  for (let n = 0; n < 400; n += 1) await raiseAsk(store, `f${String(n % 25)}`, `bulk${String(n)}`);
   const listed = await host.request('GET', '/v1/machine/agenda', { ...as(owner()) });
   expect(listed.json<{ items: Array<{ subject: string }> }>().items.map(item => item.subject)).toEqual([
     'Disk is full',

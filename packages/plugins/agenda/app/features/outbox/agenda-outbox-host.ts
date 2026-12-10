@@ -19,7 +19,7 @@ export const hostAgendaOutbox = (fleet: AgendaFleet, { daemon, client }: Backgro
   const id = daemonId(daemon);
   const withdraw = fleet.offerBackground(id, client);
   const live = client.feed?.subscribeLive(isLive => {
-    if (isLive) void fleet.agenda.outbox.drainDaemon(id);
+    if (isLive) void fleet.answers.outbox.drainDaemon(id);
   });
   return () => {
     live?.();
