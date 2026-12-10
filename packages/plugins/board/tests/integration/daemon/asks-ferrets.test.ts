@@ -105,6 +105,42 @@ describe('a card gate as an ask in Asks v2', () => {
     );
   });
 
+  test('an answered gate the owner is asked again about waits on that new ask, and after the last allowed retry is not asked again', async () => {
+    const { board, store, answerAs } = machine();
+    const obligations = new AsksTaskObligations(board, async () => new Map());
+    await obligations.raise(gateDraft('F1'));
+    const [first] = await obligations.open('F1' as never);
+    await answerAs(first!.ask, 'Yes');
+
+    // The board gave up on the answer and asks again: the retry ask is open, so the gate waits on it and is asked no more.
+    expect(await obligations.askAgain(gateDraft('F1'))).toBe(true);
+    expect(await obligations.askAgain(gateDraft('F1'))).toBe(false);
+    expect(await obligations.raise(gateDraft('F1'))).toBe(false);
+    const [retry] = await obligations.open('F1' as never);
+    expect(store.asks.get(retry!.ask)?.full.raiseKey).toBe(`board.${gate('F1')}:retry1`);
+
+    // Every retry the owner answers makes room for the next, up to the bound, and then the gate is asked no more.
+    let last = retry!;
+    for (let again = 2; again <= 16; again += 1) {
+      await answerAs(last.ask, 'Yes');
+      expect(await obligations.askAgain(gateDraft('F1'))).toBe(true);
+      [last] = (await obligations.open('F1' as never)) as [typeof last];
+    }
+    await answerAs(last.ask, 'Yes');
+    expect(await obligations.askAgain(gateDraft('F1'))).toBe(false);
+    expect(await obligations.open('F1' as never)).toEqual([]);
+  });
+
+  test('a gate asked and withdrawn more times than the key space allows is an error, never a silent new ask', async () => {
+    const { board } = machine();
+    const obligations = new AsksTaskObligations(board, async () => new Map());
+    for (let n = 1; n <= 256; n += 1) {
+      expect(await obligations.raise(gateDraft('F1'))).toBe(true);
+      await obligations.withdraw(gate('F1'), 'withdrawn');
+    }
+    await expect(obligations.raise(gateDraft('F1'))).rejects.toThrow('asked and withdrawn 256 times');
+  });
+
   test('the open gates are listed with the card each names, optionally for one card, and other asks are left out', async () => {
     const { board, raiseBy } = machine();
     const obligations = new AsksTaskObligations(board, async () => new Map());
