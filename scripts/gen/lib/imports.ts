@@ -87,6 +87,9 @@ function areaOfSubpath(pkg: WorkspacePackage, subpath: string): Area {
       // The one reader of the port a home's own configuration names (`direct.port`): the daemon binds it and `fy` dials
       // it, so neither keeps a second copy. It parses YAML, so it stays out of the barrel the app bundles.
       'contract/home-port': 'kernel-contract',
+      // The Process bus contract alone (types, the protocol number, limits, sentences): a hosted process and the plugin
+      // SDK import it without the barrel's graph.
+      'contract/bus': 'kernel-contract',
       // The pure wire and the browser-safe session codec: no IO, so another package may import them as it imports
       // the contract (the files themselves sit outside contract/ because they re-export the host's session wire).
       wire: 'kernel-contract',
