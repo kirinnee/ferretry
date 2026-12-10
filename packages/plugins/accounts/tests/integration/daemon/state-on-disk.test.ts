@@ -12,7 +12,9 @@ import type { AccountIndexDocument } from '../../../contract/routes/index.ts';
 import { FilePasteRuleStore } from '../../../daemon/adapters/secure-copy/file-paste-rules.ts';
 import { FileSignInRuleStore } from '../../../daemon/adapters/sign-in-rules/file-sign-in-rules.ts';
 import { StateAccountIndexStore } from '../../../daemon/adapters/state-account-index-store.ts';
+import { StateIdentityLinksStore } from '../../../daemon/adapters/state-identity-links-store.ts';
 import { kernelStateDocument } from '../../../daemon/adapters/state-document.ts';
+import { SecretStoreError } from '../../../daemon/lib/seal.ts';
 import manifest from '../../../manifest.ts';
 
 const homes: string[] = [];
@@ -168,5 +170,53 @@ describe('the paste rules on disk', () => {
     // Assert
     should(foreign).be.instanceOf(Error);
     should(broken).be.instanceOf(Error);
+  });
+});
+
+describe('the identity links on disk', () => {
+  it('should read an empty graph for a home that never recorded an edge, and the same document after a write', async () => {
+    // Arrange
+    const { port } = await disk();
+    const store = new StateIdentityLinksStore(port, fileOf('identity-links'));
+    const document = { format: 1 as const, links: [], proposals: [] };
+
+    // Act
+    const before = await store.read();
+    await store.write(document);
+    const after = await store.read();
+
+    // Assert
+    should(before).deepEqual(document);
+    should(after).deepEqual(document);
+  });
+
+  it('should raise, never read as empty, for a damaged identity-links file', async () => {
+    // Arrange
+    const { port, damage } = await disk();
+    const file = fileOf('identity-links');
+    await port.write(file, { format: 1, links: [], proposals: [] });
+    await damage('identity-links.json');
+
+    // Act
+    const actual = await new StateIdentityLinksStore(port, file).read().catch((error: unknown) => error);
+
+    // Assert
+    should(actual).be.instanceOf(SecretStoreError);
+    should((actual as SecretStoreError).failure).equal('unreadable');
+  });
+
+  it('should raise, naming no part of the file, for a document that is not an identity graph', async () => {
+    // Arrange
+    const { port } = await disk();
+    const file = fileOf('identity-links');
+    await port.write(file, { format: 1, links: 'nonsense' });
+
+    // Act
+    const actual = await new StateIdentityLinksStore(port, file).read().catch((error: unknown) => error);
+
+    // Assert
+    should(actual).be.instanceOf(SecretStoreError);
+    should((actual as Error).message).match(/not a graph this daemon writes/);
+    should((actual as Error).message).not.containEql('nonsense');
   });
 });
