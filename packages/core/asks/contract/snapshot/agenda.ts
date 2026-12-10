@@ -2141,9 +2141,8 @@ export type AgendaErrorCode = z.infer<typeof AgendaErrorCodeSchema>;
 
 /**
  * The id the MACHINE AGENDA goes by (docs/agenda.md § The machine agenda): the daemon's own ledger for notices that
- * belong to no ferret. The daemon keys its ledger and its snapshot by it and the app reads that snapshot as the
- * conversation of this name, so it lives here, once, for both. No ferret can hold it: sessions are minted by the
- * daemon from `<base36 ms>-<hex>`.
+ * belong to no ferret. The daemon keys its ledger and snapshot by it and the app reads that snapshot as the conversation
+ * of this name, so it lives here, once. No ferret can hold it: the daemon mints sessions as `<base36 ms>-<hex>`.
  */
 export { MACHINE_AGENDA_ID };
 
