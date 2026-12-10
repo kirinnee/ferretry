@@ -42,7 +42,10 @@ describe('the app session fixture', () => {
     if (daemon === undefined) throw new Error('the daemon did not start');
     const session: AppSession = await openApp(daemon, { surfaces, appVersion }, { grants: 'full' });
     try {
-      await session.ready();
+      // The daemon's version too, not only its plugin list: the app's own `GET /v1/health` is started beside the list
+      // and `ready()` does not wait for it. Still in flight at `endAppSessions`, the read below is the SAME read, so it
+      // joins that flight (identical reads are sent once) and fails with it: "the browser closed this session".
+      await session.ready({ daemonVersion: true });
       expect(session.openSockets()).toBeGreaterThan(0);
       session.endAppSessions();
       // The transport the app holds reopens its session for the next read: a live socket again.
