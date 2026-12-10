@@ -126,7 +126,7 @@ import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './ac
 import { listenerPorts } from './listener-ports.ts';
 import { PluginLifecycle } from './lifecycle.ts';
 import { RetentionRegistry } from './retention.ts';
-import { RETENTION_JOB, RETENTION_TICK_MS, RetentionRunner } from './retention/runner.ts';
+import { wireRetention } from './retention/wire.ts';
 import { livePort } from './live-port.ts';
 import { KERNEL_NEEDER, neederOf, ProvidedPerNeeder } from './needer.ts';
 import { guardedToolResult } from './tool-result.ts';
@@ -1045,7 +1045,7 @@ async function bootLocked(
       retention: retention.portFor(
         manifest.id,
         fn => lifecycle.onStop(fn),
-        async caller => await receipts.unsettled(caller),
+        caller => receipts.unsettled(caller),
       ),
       workers: workersFor(
         adapters.workers,
@@ -1404,26 +1404,13 @@ async function bootLocked(
   const eventPublishers = new Map<string, string>(
     manifests.flatMap(manifest => (manifest.data?.publishes ?? []).map(event => [event.name, manifest.id] as const)),
   );
-  // The retention runner (CORE-20): one housekeeping job that asks every offered kind what is due, never a walk.
-  const retentionRunner = new RetentionRunner({
+  const retentionRunner = wireRetention(jobs, {
     offers: () => retention.offers(),
     rules: () => config.port('kernel').file(RetentionConfigFile),
     nowMs: () => clock.nowMs(),
     pacer,
     yieldToLoop: async () => await clock.sleep(milliseconds(0)),
     log,
-    deletedBySetting: report =>
-      log.info('retention deleted by the setting', {
-        kind: report.kind,
-        deleted: report.deleted,
-        skipped: report.skipped.length,
-      }),
-  });
-  jobs.portFor('kernel').add({
-    id: RETENTION_JOB,
-    schedule: { every: milliseconds(RETENTION_TICK_MS) },
-    lane: 'worker',
-    run: async signal => await retentionRunner.tick(signal),
   });
   const kernelSources: KernelHalfSources = {
     retention: { runner: () => retentionRunner },
