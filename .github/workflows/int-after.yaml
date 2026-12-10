@@ -12,15 +12,15 @@ name: Integration (5.0-after)
 # skipped run reads "skipped", never "cancelled"), and the cron takes over by itself on the switch. A dispatch always
 # runs, unless it sets `gate`, which applies the 22 h rule to it exactly as to a push.
 #
-# WHY NOT EVERY PUSH. The full set is six shards of ~2,530 s on an 8x16 runner (48 min wall in run 48412115144, 60 min ceiling) and the
+# WHY NOT EVERY PUSH. The full set is ten shards of ~1.8k s in two 8x16 jobs (it was six shards of 2.6-3.1k s in one: 45-52 min wall, 60 min ceiling) and the
 # branch took 140 pushes in the 24 h to 10 Dec 08:00 UTC (measured: gh run list), so a run per push would queue
 # 100+ hours of runner time a day; once a day is the smallest schedule that still verifies the branch.
 # The day is taken only by a run whose integration job PASSED or is still going: a red, timed-out or cancelled run does
 # not hide the next push, so a fix is proven by the very next push (one running and one waiting run at most).
 #
 # THE GUARD. A skipped push is not allowed to be silent: `guard` fails the push when the integration job was skipped and
-# the gate did not succeed, or said run=true, or cites no covering run whose integration job is green or going
-# (scripts/ci/nightly-int-verdict.sh guard). A covered skip passes, a job that ran is judged by `verdict`.
+# the gate did not succeed, or said run=true, or cites no covering run whose integration part (the shard jobs and the
+# judge job `Integration Tests`) is green or going (scripts/ci/nightly-int-verdict.sh guard). A covered skip passes, a job that ran is judged by `verdict`.
 #
 # A RED NIGHT IS RED. 199 pushes in a row ended "cancelled" at the old 40-minute cap and nobody saw a verdict. Now the
 # job ceiling is 60 minutes, and `verdict` (always) reads each shard's log: a timeout, a cancel, a failing file or a
@@ -70,19 +70,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FY_NIGHTLY_GATE_INPUT: ${{ inputs.gate }}
 
-  int:
-    name: Integration Tests
+  # THE INTEGRATION SET: a matrix of two 8x16 jobs (`part`: a, b), each running the five groups of config/test-groups.json whose
+  # `job` is its part (integration.sh shards <part>), then one judge job. Ten groups of ~1.8k s of test time instead of six of
+  # 2.6-3.1k s (3.5k s under load, dispatch run 48618228003 hit the 60-minute cap at 60m13s): each part is ~35 min including
+  # ~65 s of setup, 40 % under the cap, on the SAME 8x16 shape and the same five-or-six streams of memory per runner. Two runs
+  # never overlap per part and a waiting one is never cancelled by the next push. The measured set is in docs/standards/ci-cd
+  # ("Why the integration set is ten shards in two jobs").
+  int-shards:
+    name: Integration Shards (${{ matrix.part }})
     needs: gate
     if: ${{ needs.gate.outputs.run == 'true' }}
-    # Two runs never overlap and a waiting one is never cancelled by the next push. 60 minutes: six shards (parts of
-    # ONE job, six at a time) of ~2,530 s each plus ~6.5 min of setup; the measured set is in docs/standards/ci-cd.
     concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}
+      group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.part }}
       cancel-in-progress: false
     timeout-minutes: 60
     permissions:
       contents: read
-    # The runner shape of ci.yaml's `int` job.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [a, b]
+    # The runner shape of ci.yaml's `int-shards` job.
     runs-on:
       [
         nscloud-ubuntu-24.04-amd64-8x16-with-cache,
@@ -95,19 +103,57 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
-      - name: Run every integration group and its ledger
-        run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh
+      - name: Run this part's integration groups
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
+      - name: Upload integration coverage
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-int-${{ matrix.part }}
+          path: coverage/int/
+          if-no-files-found: warn
       - name: Upload integration part results
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: integration-parts
+          name: integration-parts-${{ matrix.part }}
           path: |
             coverage/ci/int/*.log
             coverage/ci/int/*.tsv
             coverage/ci/int/*.expected
           if-no-files-found: warn
+
+  # THE JUDGE, named "Integration Tests" because that is the job the gate, the guard and the verdict read from a run (a covering
+  # run's conclusion is THIS job's). It runs the 100% ledger, the guarantee proof and the parity ticks over every group of both
+  # parts, and it is red when a part was (a part that timed out or was cancelled is red here, never "skipped").
+  int:
+    name: Integration Tests
+    needs: [gate, int-shards]
+    if: ${{ always() && needs.gate.outputs.run == 'true' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Download both parts' coverage
+        if: ${{ needs.int-shards.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-int-*
+          merge-multiple: true
+          path: coverage/int
+      - name: Judge every group (ledger, guarantees, parity ticks)
+        if: ${{ needs.int-shards.result == 'success' }}
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh ledger
+      - name: Fail when a part failed
+        if: ${{ always() && needs.int-shards.result != 'success' }}
+        run: echo "❌ an integration part ended ${{ needs.int-shards.result }}; the verdict names its shards and files" >&2 && exit 1
 
   # A red night must reach a person: this reads the parts, turns a timeout or a cancel into red, and files the issue.
   # `issues: write` is on THIS job only. It judges only a run whose `int` job actually started (success, failure,
@@ -134,7 +180,8 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: integration-parts
+          pattern: integration-parts-*
+          merge-multiple: true
           path: parts
       - name: Judge the night, file or close the issue
         run: ./scripts/ci/nightly-int-verdict.sh verdict parts "${{ needs.int.result }}"

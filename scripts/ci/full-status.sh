@@ -41,7 +41,7 @@ verdict | judge)
     fi
   elif jq -e --arg macos "${MACOS_SMOKE:-}" --arg event "${EVENT_NAME:-}" --arg strict "${FY_STRICT_GUARANTEES_BLOCKING:-}" '
     . as $needs |
-    ["quick", "static", "counters", "int", "full-gates", "compile", "smoke"]
+    ["quick", "static", "counters", "int-shards", "int", "full-gates", "compile", "smoke"]
       + (if $event == "pull_request" then [] else ["perf"] end)
       | all(.[]; $needs[.].result == "success")
     and ($strict == "false" or $needs["strict-guarantees"].result == "success")
