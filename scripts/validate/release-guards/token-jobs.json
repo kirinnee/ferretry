@@ -16,5 +16,10 @@
   ".github/workflows/link-store-hosted.yaml": {
     "deploy": "f59b48e82726ed48475a1c6a61b55895ddeccdf2eab337f14212fbf0428cf6f5",
     "control": "0b01d92edadbbcb6cc868d644dc298e37652585efd1bd139d3c854d6e608bfe7"
+  },
+  ".github/workflows/pwa-pages-try.yaml": {
+    "sign": "895248398ca8b48fa95e72c24477c3d36932e1a23c9792364f59a741c686530b",
+    "project": "0172ad55fb5330655c01f7688b9c9450b32e8552dbe069d9ba08b584ca92351a",
+    "deploy": "0ad0d0b9d1e22afbd2f78af58a4dec0865783ce6e013b7be387cdd69a4f66851"
   }
 }

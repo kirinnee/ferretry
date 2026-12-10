@@ -467,3 +467,100 @@ touching none of it:
   `CLOUDFLARE_PAGES_V5_ACCOUNT_ID` from `pwa-deploy-v5`, names no repository-level secret has, so it never falls back to
   production's token; the setup script requires a Pages-only token for `ferretry-v5`. The signing key is still only as
   safe as push access to `rebuild/preview`: anyone who can push that branch can edit the workflow.
+
+## Try apps (one per pull request)
+
+A reviewer can open **a pull request's own app** at `https://try-pr-<n>.ferretry-try.pages.dev`, built from that PR's
+test-merge commit (the PR merged onto `rebuild/5.0-after`). It is a Pages **branch alias** (branch `try-pr-<n>`) of a
+third Pages project, `ferretry-try`, deployed by `.github/workflows/pwa-pages-try.yaml`, beside production and the
+preview and touching neither. It is started on request, never for every PR:
+
+```
+gh workflow run pwa-pages-try.yaml --ref rebuild/5.0-after -f pr=<n>
+```
+
+- **Dispatched from the base, so PR code never meets a secret.** On a push, GitHub runs the workflow file from the pushed
+  commit, which for a PR is unreviewed. A `try/*` branch rule would check only the branch **name**, not what the workflow
+  does, so a PR could edit the workflow and read the key and the token. The try workflow is therefore
+  `workflow_dispatch` **run from `rebuild/5.0-after`**: the file, and every script that runs next to a secret, is
+  reviewed base code. Every job opens its `if` with `github.ref == 'refs/heads/rebuild/5.0-after'` and a dispatch event
+  (`release-guards.sh` holds it, and `token-jobs.sh` pins the three jobs that hold a secret). The workflow also lists a
+  push to that branch **only so GitHub registers the file** for `gh workflow run`; every job is skipped on a push, so a
+  push run is green and reads no secret.
+- **A fork's PR never gets one.** `resolve` requires the PR's head repository to be this repository (a deleted fork has
+  none and is refused too), and `deploy` repeats the check right before the upload: the test-merge commit exists for a
+  fork PR as well, and a try app is signed code on an origin where the owner's paired device key works. The refusal says
+  "a try app is built only for a branch of <repository>".
+- **A PR that edits `_headers` or `_redirects` cannot get one.** The release check compares the built `_headers` and
+  `_redirects` with the **base's** `packages/app/public` copies, never the PR's, so the signer cannot be made to sign a
+  PR's own headers; the price is that a PR which changes either file is refused by that check (its message says so) until
+  it lands on the base.
+- **Six jobs; exactly one runs PR code.** `resolve` (API only: the PR is open, from a branch of this repository and aimed
+  at `rebuild/5.0-after`, and GitHub has a `merge_commit_sha` for it) -> `build` (the **only** `actions/checkout` of PR
+  code, **by the resolved commit's id**, `persist-credentials: false`; no secret, no environment) -> `sign`
+  (environment `pwa-release-try`; checks out the **base**) -> `project` (token, no checkout) -> `verify` (no secret;
+  base) -> `deploy` (token, no checkout, the exactly pinned wrangler). `sign`, `project`, `verify` and `deploy` consume
+  the build artifact only.
+- **The address is derived once, from a validated number.** Every job refuses unless `pr` matches
+  `^[1-9][0-9]{0,6}$`. `resolve` derives `https://try-pr-<n>.ferretry-try.pages.dev` and the merge commit; the other
+  jobs take them from `resolve`, never from `build`. The release names **this run's number** and the **resolved merge
+  commit** (`scripts/ci/check-pwa-release.sh --commit <merge sha>`, not the base's `GITHUB_SHA`), and the try key.
+- **One key per origin shape, and no fallback.** `scripts/ci/hosted-app-origin.sh` maps an origin to its key through an
+  explicit allowlist: production -> `release-signing-key.pub`, `https://ferretry-v5.pages.dev` ->
+  `release-signing-key.preview.pub`, `^https://try-pr-[1-9][0-9]{0,6}\.ferretry-try\.pages\.dev$` ->
+  `release-signing-key.try.pub`. **Any other origin fails with a sentence** (it used to fall back to the preview key
+  without a word). Building the merge ref means an older PR picks the mapping up once it is on the base.
+- **Never backwards, per branch.** The preview reads the project's _production_ deployment and requires ancestry; both
+  are wrong for a branch alias, and a rebased PR would be refused as "diverged". Here `project` reads the latest
+  **successful deployment of `try-pr-<n>`** (the Pages deployments API, paged, filtered on the branch), `verify` proves
+  its own signed `release-manifest.json` and `.sig` with the **try key** (read from the deployment's own address
+  `https://<first 8 of its id>.ferretry-try.pages.dev`, not from the mutable alias) and requires only
+  `run_number > live sequence`, which is what an installed copy enforces. **No ancestry rule.** No deployment of the
+  branch is the first deploy; paging stops at the first page whose oldest deployment predates the PR, so a new PR's first
+  deploy reads a page or two. Anything unreadable, unverifiable or disagreeing **fails the job**. Right before the
+  upload, `deploy` reads the branch **again** and refuses unless its latest deployment is the one `verify` decided on.
+  **Every hand-off is bound to this attempt's producer, not to a name** (the build job runs PR code and could create an
+  artifact of any name ahead of time, for a later attempt too): `project` passes the branch's deployment as a job output,
+  and `verify` outputs the id of the artifact it uploaded, which `deploy` downloads by id. A re-run of the very run
+  that is live is a green no-op.
+- **A stale run never deploys.** Before the upload, `deploy` re-reads the PR and refuses unless its _current_
+  `merge_commit_sha` is the one this run built: "PR <n> moved on; its next run deploys it". The job **fails**, so a
+  refused deploy never reads as deployed. One run per PR at a time (`concurrency: try-pr-<n>`, not cancelled half way);
+  two PRs deploy side by side. A push run, which only registers the file, has a group of its own.
+- **Only the alias is shown.** `wrangler pages deploy` also prints a per-deployment `<hash>.ferretry-try.pages.dev`
+  address. The daemon accepts no origin but the one compiled in, so the workflow writes wrangler's output to a file and
+  prints it with that address hidden, then prints the branch alias.
+
+### Key custody and what the try key can and cannot sign
+
+- **Where it lives.** The try Ed25519 private key lives only in the `pwa-release-try` GitHub environment as
+  `PWA_RELEASE_SIGNING_KEY`; its public half is committed at `packages/app/release-signing-key.try.pub`. The Cloudflare
+  credentials live in `pwa-deploy-try` as `CLOUDFLARE_PAGES_TRY_API_TOKEN` and `CLOUDFLARE_PAGES_TRY_ACCOUNT_ID`: two
+  environments, so the job that signs never holds the token and the job that deploys never holds the key.
+- **Both environments allow only the ref `rebuild/5.0-after`.** No PR branch, `try/*` branch or other ref can enter
+  either, so the secrets are reachable only by a dispatch from the reviewed base. `scripts/local/setup-pwa-release-try.sh`
+  makes this reproducible: the rules (and `--rules-only`, which touches no secret), the key (generated into a `0600` file
+  in a `0700` temp directory and handed to `gh` on stdin; it refuses to replace an existing key without `--force`) and
+  the two Cloudflare values (read from the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` environment variables of
+  that process and handed to `gh` on stdin, never an argument and never echoed). `--dry-run` prints every step and calls
+  nothing.
+- **What the try key can sign: try apps only.** Each service worker verifies with the key compiled into it, so a release
+  signed with the try key is refused by the preview and by production. It cannot ship an app to either. What it _can_ do
+  is sign an app for a `try-pr-<n>` origin, and a try app is unreviewed PR code on its own origin: with the passkey off
+  it can use the device key it holds there. That is the reach of a PR's code, not of the key.
+- **Rotating or losing it** works like the preview's: replace the secret (`--force`), commit the new
+  `release-signing-key.try.pub`, and every installed try app is reinstalled on its next visit. There is nothing long-lived to
+  protect beyond that, and a compromise reaches only try origins.
+
+### The same-account decision
+
+The try deploy token is the same Cloudflare token that already sits on the build box and already reaches every Pages
+project in that account, so using the same account adds no new exposure; a separate Cloudflare account remains the later
+hard wall. (A Pages token cannot be limited to one project: it covers the account. Until a separate account exists, a
+leaked try token could deploy to `ferretry-v5` or production's project, which is exactly what the build box's token can
+already do, and what the section above already says is "not prevented and only occasionally detected" for a new service
+worker.) The token has its own secret names, so the workflow can never fall back to a repository-level one.
+
+`pages.dev` is on the Public Suffix List, so all `try-pr-*.ferretry-try.pages.dev` origins are **same-site** with each
+other. That is harmless while passkeys are off and nothing uses cookies; if passkeys ever return for try apps, one PR's app
+could register a passkey for the shared parent.
