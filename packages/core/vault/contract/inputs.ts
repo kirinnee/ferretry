@@ -171,6 +171,8 @@ export const HoldsFile = defineState({
   format: 1,
   schema: HoldEvidenceSchema,
   mode: 0o600,
+  // Evidence is never rewritten (§9.3): a format change here waits for a major release, not for an upgrade step.
+  upgrade: { none: 'hold evidence is never rewritten; its format changes only in a major release' },
 });
 
 /** `state/vault/input-requests/<id>.json`: the request without any value (values are RAM only). */

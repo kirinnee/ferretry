@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { instantFromEpochMs } from '@ferretry/std';
 import { z } from 'zod';
 import { defineState } from '../../../contract/index.ts';
 import { DEFAULT_MAX_JSON_BYTES } from '../../../host/state/format.ts';
@@ -236,9 +235,6 @@ describe('json state: an oversize document never bricks boot', () => {
       pluginId: 'demo',
       files: [big],
       fs,
-      clock: { now: () => instantFromEpochMs(0) },
-      kind: 'core',
-      liveTargets: true,
     });
     expect(opened.damaged).toHaveLength(1);
     const [damage] = opened.damaged;
@@ -246,8 +242,7 @@ describe('json state: an oversize document never bricks boot', () => {
     expect(damage?.sentence).toContain('5 MiB');
     expect(damage?.sentence).toContain('4 MiB');
     expect(damage?.sentence).toContain('move it out of the way');
-    // Not a "lower format": nothing is moved aside, nothing is rewritten, nothing is read.
-    expect(opened.moveAside).toBeUndefined();
+    // Not a "lower format": nothing is rewritten, nothing is read.
     expect(reads).toEqual([]);
     expect(fs.snapshot().get(path('big.json'))).toBe(text);
   });
