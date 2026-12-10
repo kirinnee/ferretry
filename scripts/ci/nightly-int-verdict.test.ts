@@ -138,6 +138,26 @@ test('a shard with no file list is red and loud, never an empty list that blinds
   expect(result.stderr).not.toContain('❌ shard-2');
 });
 
+test('an EMPTY file list is red too: a shard that crashed before listing never looks green', () => {
+  const t = setup();
+  writeFileSync(join(t.parts, 'shard-1.expected'), '');
+  writeFileSync(join(t.parts, 'shard-1.log'), finishedShard1.join('\n'));
+  writeFileSync(join(t.parts, 'shard-2.log'), finishedShard2.join('\n'));
+  for (const shard of ['shard-1', 'shard-2']) writeFileSync(join(t.parts, `${shard}.tsv`), `${shard}\t0\t10\n`);
+  const result = t.run(['verdict', t.parts, 'success']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('❌ shard-1: no list of the files of the group');
+});
+
+test('integration.sh writes every shard list BEFORE the first test starts, so a shard that dies mid-run still has one', () => {
+  const script = readFileSync(join(import.meta.dir, 'integration.sh'), 'utf8');
+  const listed = script.indexOf('group-files.sh int');
+  const started = script.indexOf('./scripts/ci/parallel.sh');
+  expect(listed).toBeGreaterThan(-1);
+  expect(started).toBeGreaterThan(listed);
+  expect(script.indexOf('./scripts/ci/test.sh int')).toBeGreaterThan(listed);
+});
+
 test('a skipped integration job is no night: exit 0, no issue opened, commented on or closed', () => {
   const t = setup();
   writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
