@@ -1,6 +1,6 @@
 /**
- * An unusable receipt file is never silent (CORE-6b r1 B4): the doctor and `fyd --check` each say a line that names
- * `state/kernel/receipts.sqlite` and the remedy, and a good or absent file says nothing.
+ * The receipt store is never silent when it cannot be used, and the file the previous model left is named, never opened
+ * (CORE-6d): the doctor and `fyd --check` say what it is and what to do, and an absent or healthy file says nothing.
  */
 import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -31,7 +31,7 @@ const gate = definePlugin({
 
 const GARBAGE = 'this is not a receipt database, only text long enough to fill a header block '.repeat(3);
 
-async function doctorWith(receipts: string | undefined) {
+async function doctorWith(files: { readonly old?: string; readonly current?: string }) {
   const root = mkdtempSync(join(tmpdir(), 'receipts-doctor-'));
   scratch.push(root);
   const home = join(root, 'home');
@@ -49,34 +49,53 @@ async function doctorWith(receipts: string | undefined) {
   const first = await boot();
   if (first.kind !== 'running') throw new Error(first.sentence);
   await first.host.stop();
-  if (receipts !== undefined) {
-    mkdirSync(join(home, 'state', 'kernel'), { recursive: true });
-    writeFileSync(join(home, 'state', 'kernel', 'receipts.sqlite'), receipts);
-  }
+  mkdirSync(join(home, 'state', 'kernel'), { recursive: true });
+  // The first boot made an empty database (and its journal files): start from none, as an upgraded home would have.
+  for (const suffix of ['', '-wal', '-shm'])
+    rmSync(join(home, 'state', 'kernel', `receipts.db` + suffix), { force: true });
+  if (files.old !== undefined) writeFileSync(join(home, 'state', 'kernel', 'receipts.sqlite'), files.old);
+  if (files.current !== undefined) writeFileSync(join(home, 'state', 'kernel', 'receipts.db'), files.current);
   const outcome = await boot();
   try {
     if (outcome.kind !== 'running') throw new Error(outcome.sentence);
+    // The receipt store opens on its worker without the boot waiting for it: the doctor reads what it has said by now.
+    for (let waited = 0; waited < 40; waited += 1) {
+      const lines = await outcome.host.doctor();
+      if (files.current === undefined || lines.some(line => line.name === 'receipts')) return lines;
+      await Bun.sleep(50);
+    }
     return await outcome.host.doctor();
   } finally {
     if (outcome.kind === 'running') await outcome.host.stop();
   }
 }
 
-test('a corrupt receipt file is one failing doctor line that names the file and the remedy', async () => {
-  const lines = await doctorWith(GARBAGE);
+test('the old receipts.sqlite is one warning doctor line: unused, delete it, in-flight requests are unknown; it is never opened', async () => {
+  const lines = await doctorWith({ old: GARBAGE });
   const found = lines.filter(line => line.detail.includes('receipts.sqlite'));
   expect(found).toHaveLength(1);
+  expect(found[0]).toMatchObject({ plugin: 'kernel', state: 'warn', name: 'old-receipts' });
+  expect(found[0]?.detail).toContain('no longer used');
+  expect(found[0]?.detail).toContain('delete it');
+  expect(found[0]?.detail).toContain('unknown');
+  expect(lines.some(line => line.name === 'receipts')).toBe(false); // the old file never made the new store fail
+});
+
+test('a damaged receipts.db is one failing doctor line that names the file and the remedy; the file is left as it was', async () => {
+  const lines = await doctorWith({ current: GARBAGE });
+  const found = lines.filter(line => line.name === 'receipts');
+  expect(found).toHaveLength(1);
   expect(found[0]).toMatchObject({ plugin: 'kernel', state: 'fail' });
-  expect(found[0]?.detail).toContain('state/kernel/receipts.sqlite');
+  expect(found[0]?.detail).toContain('receipts.db');
   expect(found[0]?.detail).toContain('move');
-  expect(found[0]?.detail).toContain('read the board');
 });
 
-test('no receipt file, or a good one, adds no doctor line', async () => {
-  expect((await doctorWith(undefined)).some(line => line.detail.includes('receipts.sqlite'))).toBe(false);
+test('no receipt file adds no doctor line', async () => {
+  const lines = await doctorWith({});
+  expect(lines.some(line => line.name === 'receipts' || line.name === 'old-receipts')).toBe(false);
 });
 
-test('fyd --check says the same line for a corrupt receipt file and nothing for an absent one', async () => {
+test('fyd --check says the old-file line and nothing for an absent one', async () => {
   const written: string[] = [];
   const write = process.stdout.write.bind(process.stdout);
   const realExit = process.exit;
@@ -105,9 +124,10 @@ test('fyd --check says the same line for a corrupt receipt file and nothing for 
     return written.join('');
   };
   try {
-    const bad = await check(GARBAGE);
-    expect(bad).toContain('receipts     ! ');
-    expect(bad).toContain('state/kernel/receipts.sqlite');
+    const old = await check(GARBAGE);
+    expect(old).toContain('receipts     ! ');
+    expect(old).toContain('state/kernel/receipts.sqlite');
+    expect(old).toContain('no longer used');
     expect(await check(undefined)).not.toContain('receipts.sqlite');
   } finally {
     process.stdout.write = write;

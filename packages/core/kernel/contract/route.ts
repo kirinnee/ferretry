@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type { ApiRequest, ApiResponse, RouteParameters } from './http.ts';
 import type { CapabilityAxis, PolicyRef } from './policy.ts';
+import type { OnceStamp } from './once.ts';
 
 /**
  * The least credential class that may reach a route, weakest first (today's `CredentialMinimum`, unchanged):
@@ -92,6 +93,13 @@ export interface RouteResponseFlags {
 
 /** See {@link RouteDescriptor.idempotent}. */
 export interface IdempotentRoute {
+  /**
+   * Where this route's exactly-once record lives (CORE-6d; the rules are `contract/once.ts`). `'store'`: the route's data is
+   * in a worker-db store, so the handler passes `call.once` to that store's `mutate` and the id is recorded in the SAME
+   * transaction as the effect; the kernel keeps no receipt. `'kernel'`: any other store, so the kernel keeps its own
+   * receipt (a handler that changed state must not then answer 4xx: a 4xx releases the id).
+   */
+  readonly via: 'store' | 'kernel';
   /** How long a receipt is kept, in hours; default 24. */
   readonly windowHours?: number;
   /** The read route (`'GET /v1/…'`) a client calls after `409 outcome_unknown`. */
@@ -103,13 +111,17 @@ export interface RouteDescriptor extends ScopedRoute, RouteResponseFlags {
   /** Served only on a public listener, never on the API listener or inside a sealed session. */
   readonly door?: 'public';
   /**
-   * A non-GET route's repeat rule (CORE-6b), optional until CORE-8 fails a non-GET route with neither this nor
-   * `naturallyIdempotent` (a route names one, never both). The kernel keeps a receipt for the (caller, route, request
-   * id) key for `windowHours` (default 24; agenda answers 168), and a client that gets `409 outcome_unknown` calls
-   * `reconcile` (a READ route's key, `'GET /v1/…'`) instead of sending a new id.
+   * A non-GET route's repeat rule (CORE-6b, one model in CORE-6d: docs/exactly-once.md), optional until CORE-8 fails a
+   * non-GET route with neither this nor `naturallyIdempotent` (a route names one, never both). The id is recorded per
+   * `via` for `windowHours` (default 24; agenda answers 168), only a 2xx or an unknown outcome is kept for it, and a client
+   * that gets `409 outcome_unknown` calls `reconcile` (a READ route's key, `'GET /v1/…'`) instead of sending a new id.
    */
   readonly idempotent?: IdempotentRoute;
-  /** The route repeats harmlessly, and this says why. See {@link RouteDescriptor.idempotent}. */
+  /**
+   * The route repeats harmlessly, and this says why. A route that dedupes in its OWN ledger (Ferrets' start, move, handover
+   * and send) declares this and names that ledger in the reason; it is not converted to `idempotent`. See
+   * {@link RouteDescriptor.idempotent}.
+   */
   readonly naturallyIdempotent?: string;
 }
 
@@ -127,6 +139,8 @@ export type CallContext<Standing extends object = CallStanding> = {
   readonly request: ApiRequest;
   /** Path parameters, RAW. Decode with `decodeParameter`. */
   readonly params: RouteParameters;
+  /** Set only on a `via: 'store'` route: the stamp to hand the store's `mutate` (`requestStamp`). */
+  readonly once?: OnceStamp;
 } & Readonly<Standing>;
 
 export type RouteHandler<Standing extends object = CallStanding> = (

@@ -34,7 +34,7 @@ const POST_ROUTE = {
   audit: PULLS_AUDIT_SKIP.post,
   guard: PULLS_GUARD_POST,
   // One post per request id (CORE-6b): a double tap, a carrier retry or a second device never posts twice.
-  idempotent: { reconcile: 'GET /v1/pulls/:project/:repo/:number' },
+  idempotent: { via: 'kernel', reconcile: 'GET /v1/pulls/:project/:repo/:number' },
 } as const;
 
 export default definePlugin({

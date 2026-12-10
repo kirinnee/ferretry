@@ -893,6 +893,8 @@ export function refusalOf(failure: DbFailure): Error {
       return staleError();
     case 'conflict':
       return new BoardError('invalid', `request ${failure.requestId} was already used for another request`);
+    case 'caller-full':
+      return new BoardUnavailableError(`${failure.caller} already holds as many request ids as one caller may`);
     case 'busy':
       return new BoardUnavailableError('the board database is busy');
     case 'timeout':
