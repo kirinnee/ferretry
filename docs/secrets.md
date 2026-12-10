@@ -656,8 +656,9 @@ A ferret started on a login launches with that login's environment, and an agent
   `CLAUDE_SECURESTORAGE_CONFIG_DIR=""` (the empty value, as v4 did) with the real `HOME` kept, so Claude selects the
   person's own default store; this build has no authority over that store, so it is **admitted without being read** (as in
   v4), and a host login that is not actually signed in shows up as a signed-out pane, not a refusal. Codex's `auth.json` is a
-  link in its home, not a variable, and is not done here (v4 linked the host's `auth.json` into the runtime home; that
-  needs a kernel- or Logins-owned credential-link operation and stays a declared gap).
+  link in its home, not a variable: a Ferretry-kept one is linked from Logins' own root, and a **host-kept** one (the
+  person's own `~/.codex/auth.json`, `store: host`) is linked IN PLACE by the kernel's host credential share (see "A
+  harness sign-in file in a ferret's home").
 - **Not pinned in a file.** A project's own `.claude` settings win over the login's environment (see "A login's variables and a
   repository's own Claude settings"): the login's values are in the child's environment only, and the `launch-settings.json` the harness
   writes into the agent home carries no `env`.
@@ -1906,6 +1907,18 @@ read it, and a copy an agent made for itself is not Codex's to find. Two declare
 is kept in memory, so after a daemon restart a revoked login clears nothing until each of its ferrets stops or is launched
 again (a stop clears the link whether or not this daemon placed it). And two ferrets refreshing one login in the same
 instant can race on its single-use refresh token.
+
+**A host Codex login (`store: host`) is the person's own sign-in, shared in place.** Logins asks the kernel for
+`shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex' })`, naming NO path: the kernel names the person's
+Codex home itself (`CODEX_HOME` when it is absolute, else `<home>/.codex`; never a path from config or from the login
+file, and a relative `CODEX_HOME` names nothing), and only `auth.json`, only for the `codex` receiver, only a regular file
+with one name and no link on the way, judged by the same inode proofs as an owned one (and never inside the state home).
+The kernel makes the same single symlink into the ferret's Codex home; nobody opens, reads or copies the file, and nothing
+of it is written under `state/logins`. A refresh by the ferret's Codex therefore writes THROUGH the link into the person's
+own file, which is what "shared in place" means (as in v4): their terminal's Codex sees the new token, and a ferret that
+signs out signs the terminal out too. A missing, linked, second-named or unnamed host file is not a crash: the start is refused
+with "needs sign-in: run `codex login` in your terminal", and the displayed status stays "Uses your terminal sign-in"
+(it is not looked at). A host on keyring storage has no file to link and reads as signed out the same way.
 
 Every ferret on a login shares that ONE `auth.json`, and each runs as the same user, so **any ferret on a login can
 rewrite the shared file** and so change the account for every other ferret on it (or hard-link it, which makes the next

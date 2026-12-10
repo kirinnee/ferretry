@@ -30,6 +30,7 @@ import { ensureInternalRootBases, RootError, rootsPortFor } from '../../../host/
 import {
   credentialFileListed,
   credentialHomeLinkVerdict,
+  hostCodexHomeOf,
   inCredentialHome,
   PlacedCredentialLinks,
   placedLinkMoveVerdict,
@@ -59,6 +60,8 @@ const fs: HostFs = {
 
 interface PortOptions {
   readonly shareCredentials?: readonly string[];
+  /** The Codex home the kernel names for a host sign-in; `null` names none. Default: the world's fake one. */
+  readonly hostCodexHome?: string | null;
 }
 
 /** A home with login `work`'s fake `auth.json`, pinned the way Logins' manifest pins it. */
@@ -71,11 +74,16 @@ async function world() {
   await ensureInternalRootBases(fs, { home, plugin: 'logins' }, ['credentials', 'agent-homes']);
   for (const plugin of ['codex', 'skills', 'claude-code'])
     await ensureInternalRootBases(fs, { home, plugin }, ['agent-homes']);
+  // The person's own Codex home: a fixture OUTSIDE the state home, never the real one.
+  const hostHome = `${parent}/host/.codex`;
+  await mkdir(hostHome, { recursive: true, mode: 0o700 });
+  await writeFile(`${hostHome}/auth.json`, '{"fake":"host"}\n', { mode: 0o600 });
   const workFolders: WorkFolders = { folderOf: () => undefined, check: () => err('outside') };
   const stops: (() => void)[] = [];
   const port = (plugin: string, declared: readonly RootName[], options: PortOptions = {}): RootsPort =>
     rootsPortFor(fs, { home, plugin, worktrees: `${home}-worktrees` }, declared, () => workFolders, {
       ...(options.shareCredentials === undefined ? {} : { shareCredentials: options.shareCredentials }),
+      hostCodexHome: () => (options.hostCodexHome === null ? undefined : (options.hostCodexHome ?? hostHome)),
       stateFiles: [CREDENTIALS],
       privateFiles: PRIVATE,
       onStop: fn => stops.push(fn),
@@ -95,6 +103,8 @@ async function world() {
     codex,
     skills,
     canonical,
+    hostHome,
+    hostFile: `${hostHome}/auth.json`,
     stopLogins: () => {
       for (const fn of stops.splice(0)) fn();
     },
@@ -570,5 +580,111 @@ describe('the credential-home link rule', () => {
     expect(inCredentialHome('credentials')).toBe(true);
     expect(inCredentialHome('fleet')).toBe(false);
     expect(inCredentialHome(undefined)).toBe(false);
+  });
+});
+
+/**
+ * A HOST sign-in (`{ host: 'codex' }`): the person's own `auth.json`, in the Codex home the KERNEL names. It is linked into the
+ * receiver's home and never opened for its contents; the same proofs as an owned one decide whether it may be shared.
+ */
+describe('RootsPort.shareCredential: a host sign-in', () => {
+  const mintHost = async (w: World, over: Partial<{ file: string; receiver: string }> = {}) =>
+    await w.logins.shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex', ...over });
+
+  test('H1: the receiver links the person’s own file in place, and a write through the link is the person’s file', async () => {
+    const w = await world();
+    const home = w.homeOf(w.codex);
+    await home.linkCredential(await mintHost(w), resolved(home, 'auth.json'));
+    const placed = `${w.homePath('codex')}/auth.json`;
+    expect((await lstat(placed)).isSymbolicLink()).toBe(true);
+    expect(await readlink(placed)).toBe(await realpath(w.hostFile));
+    await writeFile(placed, 'refreshed');
+    expect(await readFile(w.hostFile, 'utf8')).toBe('refreshed');
+  });
+
+  test('H2: it is single use, and bound to the one receiver, like an owned one', async () => {
+    const w = await world();
+    const credential = await mintHost(w);
+    expect(
+      await refusalOf(w.homeOf(w.skills).linkCredential(credential, resolved(w.homeOf(w.skills), 'auth.json'))),
+    ).toBe('not_receiver');
+    const home = w.homeOf(w.codex);
+    await home.linkCredential(credential, resolved(home, 'auth.json'));
+    const second = w.homeOf(w.codex, 'f2');
+    expect(await refusalOf(second.linkCredential(credential, resolved(second, 'auth.json')))).toBe('not_shared');
+  });
+
+  test('H3: only Logins, only a listed basename, only auth.json, only for codex', async () => {
+    const w = await world();
+    const impostor = w.port('skills', ['credentials'], { shareCredentials: ['auth.json'] });
+    expect(await refusalOf(impostor.shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex' }))).toBe(
+      'not_permitted',
+    );
+    const unlisted = w.port('logins', ['credentials'], { shareCredentials: ['other.json'] });
+    expect(await refusalOf(unlisted.shareCredential({ host: 'codex', file: 'other.json', receiver: 'codex' }))).toBe(
+      'not_own',
+    );
+    expect(await refusalOf(mintHost(w, { file: 'config.toml' }))).toBe('not_permitted');
+    expect(await refusalOf(mintHost(w, { receiver: 'skills' }))).toBe('not_own');
+    expect(
+      await refusalOf(w.logins.shareCredential({ host: 'claude' as 'codex', file: 'auth.json', receiver: 'codex' })),
+    ).toBe('not_own');
+  });
+
+  test('H4: a Codex home that is not named, or has no file, is absent; a relative or state-home one is refused', async () => {
+    const w = await world();
+    const unnamed = w.port('logins', ['credentials'], { shareCredentials: ['auth.json'], hostCodexHome: null });
+    expect(await refusalOf(unnamed.shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex' }))).toBe(
+      'absent',
+    );
+    await rm(w.hostFile);
+    expect(await refusalOf(mintHost(w))).toBe('absent');
+    // a Codex home that is inside the state home is the daemon's own fenced place, not the person's
+    const inside = w.port('logins', ['credentials'], {
+      shareCredentials: ['auth.json'],
+      hostCodexHome: `${w.home}/state/logins/credentials/work`,
+    });
+    expect(await refusalOf(inside.shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex' }))).toBe(
+      'not_own',
+    );
+  });
+
+  test('H5: a link in the file’s place, or a second name for it, is not shared', async () => {
+    const w = await world();
+    await rename(w.hostFile, `${w.hostFile}.saved`);
+    await symlink(`${w.hostFile}.saved`, w.hostFile);
+    expect(await refusalOf(mintHost(w))).toBe('not_own');
+    await rm(w.hostFile);
+    await rename(`${w.hostFile}.saved`, w.hostFile);
+    await link(w.hostFile, `${w.hostHome}/second-name`);
+    expect(await refusalOf(mintHost(w))).toBe('not_own');
+  });
+
+  test('H6: a Codex home that is itself a link (a dotfiles manager) is followed, and a file swapped after the mint is changed', async () => {
+    const w = await world();
+    const moved = `${w.parent}/dotfiles-codex`;
+    await rename(w.hostHome, moved);
+    await symlink(moved, w.hostHome);
+    const credential = await mintHost(w);
+    await rename(`${moved}/auth.json`, `${moved}/auth.json.saved`);
+    await writeFile(`${moved}/auth.json`, '{"fake":"swapped"}\n', { mode: 0o600 });
+    const home = w.homeOf(w.codex);
+    expect(await refusalOf(home.linkCredential(credential, resolved(home, 'auth.json')))).toBe('root:changed');
+    // and the unswapped file links to the real path behind the link
+    await rm(`${moved}/auth.json`);
+    await rename(`${moved}/auth.json.saved`, `${moved}/auth.json`);
+    const again = await mintHost(w);
+    await home.linkCredential(again, resolved(home, 'auth.json'));
+    expect(await readlink(`${w.homePath('codex')}/auth.json`)).toBe(await realpath(`${moved}/auth.json`));
+  });
+});
+
+describe('hostCodexHomeOf: the kernel names the person’s Codex home', () => {
+  test('CODEX_HOME when absolute, else <home>/.codex; a relative one names nothing', () => {
+    expect(hostCodexHomeOf(undefined, '/home/p')).toBe('/home/p/.codex');
+    expect(hostCodexHomeOf('  ', '/home/p')).toBe('/home/p/.codex');
+    expect(hostCodexHomeOf('/srv/codex/', '/home/p')).toBe('/srv/codex');
+    expect(hostCodexHomeOf('/srv/./codex', '/home/p')).toBe('/srv/codex');
+    expect(hostCodexHomeOf('rel/codex', '/home/p')).toBeUndefined();
   });
 });

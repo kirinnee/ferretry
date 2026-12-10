@@ -22,7 +22,7 @@ import {
   type LocalCredentialFacts,
 } from '../../lib/credentials/credential-status.ts';
 import { resolveCredentialStore, type StoredCredentialResolution } from '../../lib/credentials/credentials.ts';
-import { byHarness, isHarness } from '../../lib/shared/harness.ts';
+import { isHarness } from '../../lib/shared/harness.ts';
 import type { FleetTokenRefreshPort } from '../../lib/credentials/token-refresh.ts';
 import { PassiveUsageRecordSchema, type PassiveUsageRecord } from '../../lib/credentials/usage.ts';
 import { classifyCredential, type CredentialMaterial } from '../../lib/shared/identity.ts';
@@ -32,13 +32,9 @@ import { activeUsageRead, factsOfMaterial, readStoreMaterial } from './material-
 import type { AnthropicUsageProbe } from './anthropic-usage-probe.ts';
 import type { CodexUsageProbe } from './codex-usage-probe.ts';
 
-/** Said for a login kept in the person's own terminal sign-in folder (store: host): not in 5.0 yet. Their terminal's own sign-in is not touched and still works. */
-export const HOST_STORE_PENDING =
-  "using a login kept in your terminal's own sign-in folder (store: host) is not in 5.0 yet; the sign-in in your terminal itself still works";
-
-/** Said for a Claude login kept in the terminal's own folder: it starts ferrets as it does in v4, and Ferretry neither reads nor signs it in. */
-const HOST_CLAUDE_TERMINAL =
-  'this login uses the sign-in in your terminal (store: host); Ferretry does not read or change it, so sign in or out with claude in your terminal';
+/** Said for a login kept in the terminal's own folder (store: host): it starts ferrets as it does in v4, and Ferretry neither reads nor signs it in. */
+const hostTerminal = (harness: string): string =>
+  `this login uses the sign-in in your terminal (store: host); Ferretry does not read or change it, so sign in or out with ${harness} in your terminal`;
 
 /** The calls this store makes on the kernel's `credentials` root. No host-home or keychain authority exists here. */
 export type OwnedLoginRoot = Pick<
@@ -118,10 +114,7 @@ export class OwnedLoginStore {
           return {
             harness: credential.harness,
             store: 'host',
-            unavailable: byHarness(credential.harness, {
-              claude: () => HOST_CLAUDE_TERMINAL,
-              codex: () => HOST_STORE_PENDING,
-            }),
+            unavailable: hostTerminal(credential.harness),
           };
         // A login is one directory, never a path supplied by a configuration name.
         if (id.length === 0 || id === '.' || id === '..' || /[/\\\0]/u.test(id))

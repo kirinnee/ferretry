@@ -80,8 +80,7 @@ import {
   credentialFileListed,
   credentialFileRefusal,
   credentialPlacement,
-  isCredentialFolder,
-  isCredentialReceiver,
+  credentialSourceRefusal,
   isMintedInode,
   placedLinkHolds,
   credentialHomeLinkVerdict,
@@ -3212,6 +3211,8 @@ export interface RootsOptions {
   readonly shareTrees?: boolean;
   /** The manifest's `permissions.shareCredentials` (`RootsPort.shareCredential`); absent, every mint is refused. */
   readonly shareCredentials?: readonly string[];
+  /** The person's own Codex home as the kernel names it (`hostCodexHomeOf`), for a host sign-in; none named: `absent`. */
+  readonly hostCodexHome?: () => string | undefined;
   /** The manifest's `permissions.projectFiles`, for the `project-files` root; absent, every name of it is refused. */
   readonly projectFiles?: readonly string[];
   /** The manifest's `permissions.historyPool` (`RootHandle.linkHistory`); absent, every history link is refused. */
@@ -3266,6 +3267,8 @@ export function rootsPortFor(
   options.onStop?.(() => {
     life.live = false;
   });
+  /** The one root the kernel asks for itself, for the very next `port.root` call: it skips the declaration check only. */
+  let kernelRoot: RootName | undefined;
   const port: RootsPort = {
     historyPool: () => {
       const folder = ownHistoryPool(options.historyPool, options.stateFiles ?? []);
@@ -3321,17 +3324,22 @@ export function rootsPortFor(
       if (!credentialFileListed(options.shareCredentials, source?.file)) return refuseShared('not_permitted');
       if (!mayHoldRoot(layout.plugin, 'credentials') || !allowed.has('credentials'))
         return refuseShared('not_permitted');
-      if (!isCredentialFolder(source.folder) || !isCredentialReceiver(source.receiver)) return refuseShared('not_own');
-      const handle = port.root('credentials');
+      // A HOST sign-in: the kernel names the Codex home and judges the file on a read-only handle, never reading it.
+      const host = 'host' in source;
+      if (credentialSourceRefusal(source) !== undefined) return refuseShared('not_own');
+      const hostHome = host ? (options.hostCodexHome?.() ?? refuseShared('absent')) : undefined;
+      kernelRoot = hostHome === undefined ? undefined : 'harness-home';
+      const handle =
+        hostHome === undefined ? port.root('credentials') : port.root('harness-home', { subfolder: hostHome });
       const known = HANDLES.get(handle) as SourceAccess;
-      const rootBase = internalRootBase(home, layout.plugin, 'credentials') as string;
-      const path = handle.resolve(`${source.folder}/${source.file}`);
+      const rootBase = hostHome ?? (internalRootBase(home, layout.plugin, 'credentials') as string);
+      const path = handle.resolve(host ? source.file : `${source.folder}/${source.file}`);
       if (!path.ok) return refuseShared('not_own');
       const from = path.value;
       /** The file as the minter's own handle reaches it: no link on the way, a regular file with one name. */
       const reach = async (): Promise<ReachedCredential> => {
         const checked = await known.realParent(from);
-        const lexical = lexicalInRoot(home, rootBase, false, from);
+        const lexical = lexicalInRoot(home, rootBase, host, from);
         if (!lexical.ok) return refuseShared('not_own');
         if (relative(checked.scope.base.real, checked.full) !== relative(absolute(rootBase, 'a root'), lexical.value))
           return refuseShared('not_own');
@@ -3353,8 +3361,9 @@ export function rootsPortFor(
       );
     },
     root: (name, scope) => {
-      if (!allowed.has(name)) throw new RootError('not_declared');
-      if (!mayHoldRoot(layout.plugin, name)) throw new RootError('not_declared');
+      const asked = kernelRoot === name;
+      kernelRoot = undefined; // consumed by this very call, however it ends
+      if (!asked && (!allowed.has(name) || !mayHoldRoot(layout.plugin, name))) throw new RootError('not_declared');
       const subfolder = scope?.subfolder;
       const internal = internalRootBase(home, layout.plugin, name);
       const anchor = ((): string | undefined => {
