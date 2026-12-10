@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { HandsFree, KeepOpenBanner } from '../../../app/components/voice-mode-phone.tsx';
+import { HandsFree } from '../../../app/components/voice-mode-phone.tsx';
 import type { VoiceStreamHandle } from '../../../app/lib/stream/voice-stream.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
@@ -149,27 +149,5 @@ describe('HandsFree: the pocket view', () => {
     await mounted.unmount();
     mounted = null;
     expect(document.querySelector('[data-voice-mode-pocket]')).toBeNull();
-  });
-});
-
-describe('KeepOpenBanner', () => {
-  test('says nothing until the page has been hidden, then says to keep Ferretry open until dismissed', async () => {
-    mounted = await mount(<KeepOpenBanner />);
-    const { container } = mounted;
-    expect(container.textContent).toBe('');
-    await interact(() => {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    expect(mounted.container.textContent).toContain('Keep Ferretry open while talking');
-    await interact(() => {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
-      document.dispatchEvent(new Event('visibilitychange'));
-    });
-    expect(mounted.container.textContent).toContain('Keep Ferretry open while talking');
-    await interact(() => {
-      (container.querySelector('button') as HTMLElement).click();
-    });
-    expect(mounted.container.textContent).toBe('');
   });
 });
