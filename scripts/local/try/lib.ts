@@ -4,8 +4,16 @@
  * hands what it read to these functions, so each rule below is tested without a daemon.
  */
 
+/** The one repository a try instance is ever built from. Not configurable: a different value would be a way to run foreign code. */
+export const REPO = 'kirinnee/ferretry';
 /** The base branch a try instance may be built for. */
 export const BASE_BRANCH = 'rebuild/5.0-after';
+/** The app workflow, and the run title it sets (`run-name: try PR ${{ inputs.pr }}`): the only way a run is matched to a PR. */
+export const APP_WORKFLOW = 'pwa-pages-try.yaml';
+export const appRunTitle = (pr: number): string => `try PR ${pr}`;
+export const workflowUrl = (): string => `https://github.com/${REPO}/actions/workflows/${APP_WORKFLOW}`;
+/** How long `up` waits for the dispatched app run to show up in the run list. */
+export const APP_RUN_APPEAR_MS = 60_000;
 /** How many instances may be live at once; a fourth is refused (eviction is a later piece). */
 export const MAX_SLOTS = 3;
 /** Slot `n` listens on `BASE_PORT + n`. 7457 is the owner's fy5, so nothing here is near it. */
@@ -30,6 +38,9 @@ export const slotRoot = (root: string, slot: number): string => `${root}/${slot}
 /** The daemon's home. It is a folder of its own INSIDE the slot, because a daemon refuses a home that holds other files. */
 export const slotHome = (root: string, slot: number): string => `${slotRoot(root, slot)}/home`;
 export const slotBin = (root: string, slot: number): string => `${slotRoot(root, slot)}/bin`;
+/** Where a rebuild is made and checked while the old `bin/` still runs, and where the old one waits during the swap. */
+export const slotBinNew = (root: string, slot: number): string => `${slotBin(root, slot)}.new`;
+export const slotBinOld = (root: string, slot: number): string => `${slotBin(root, slot)}.old`;
 export const slotSample = (root: string, slot: number): string => `${slotRoot(root, slot)}/sample`;
 export const slotUrl = (slot: number): string => `http://127.0.0.1:${slotPort(slot)}`;
 /** The hosted app of one PR: the bare link, no secret in it. */
@@ -43,6 +54,18 @@ export function parsePr(text: string | undefined): number | undefined {
   if (text === undefined || !/^[1-9][0-9]{0,8}$/u.test(text)) return undefined;
   return Number(text);
 }
+
+/** `--slot=N` as written on a command line: one digit naming a real slot (0 … MAX_SLOTS-1), else `undefined`. */
+export function parseSlotFlag(flag: string): number | undefined {
+  const match = /^--slot=([0-9])$/u.exec(flag);
+  const slot = match?.[1] === undefined ? undefined : Number(match[1]);
+  return slot !== undefined && slot < MAX_SLOTS ? slot : undefined;
+}
+
+/** A title from the network is text for a terminal: C0 and C1 control characters (escape sequences included) are dropped. */
+export const printable = (text: string): string =>
+  // eslint-disable-next-line no-control-regex
+  text.replace(/[\u0000-\u001f\u007f-\u009f]/gu, '');
 
 // ─── slots ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -125,6 +148,8 @@ export interface PullFacts {
   readonly title: string;
   readonly mergeCommit?: string;
   readonly head: string;
+  /** `owner/name` of the repository the PR's branch lives in; absent when GitHub says none (a deleted fork). */
+  readonly headRepo?: string;
   readonly mergeable: boolean | null;
 }
 
@@ -134,7 +159,7 @@ export function parsePull(value: unknown): PullFacts | undefined {
     state?: unknown;
     title?: unknown;
     base?: { ref?: unknown };
-    head?: { sha?: unknown };
+    head?: { sha?: unknown; repo?: { full_name?: unknown } | null };
     merge_commit_sha?: unknown;
     mergeable?: unknown;
   } | null;
@@ -146,6 +171,7 @@ export function parsePull(value: unknown): PullFacts | undefined {
     base: pull.base.ref,
     title: pull.title,
     head: pull.head.sha,
+    ...(typeof pull.head.repo?.full_name === 'string' ? { headRepo: pull.head.repo.full_name } : {}),
     mergeable,
     ...(typeof pull.merge_commit_sha === 'string' && pull.merge_commit_sha !== ''
       ? { mergeCommit: pull.merge_commit_sha }
@@ -155,6 +181,11 @@ export function parsePull(value: unknown): PullFacts | undefined {
 
 /** Why this PR cannot be built, as a sentence; `undefined` when it can. */
 export function refusePull(pr: number, pull: PullFacts): string | undefined {
+  // First, before anything else is said about it: a PR from another repository is someone else's code, and building it
+  // runs that code as the owner on this box. The repository must be exactly ours; no head repository (deleted fork) is not.
+  if (pull.headRepo !== REPO) {
+    return `PR ${pr} comes from ${pull.headRepo === undefined ? 'a repository GitHub no longer lists' : 'another repository'}; a fork PR is never built on this box, because building it would run a stranger's code as you (only branches of ${REPO} are built)`;
+  }
   if (pull.state !== 'open') return `PR ${pr} is ${pull.state}, not open`;
   if (pull.base !== BASE_BRANCH) return `PR ${pr} targets ${pull.base}; fy-try builds only PRs into ${BASE_BRANCH}`;
   if (pull.mergeCommit === undefined) {
@@ -166,6 +197,23 @@ export function refusePull(pr: number, pull: PullFacts): string | undefined {
 }
 
 export const short = (sha: string): string => sha.slice(0, 7);
+
+export interface ListedRun {
+  readonly databaseId: number;
+  readonly createdAt: string;
+  readonly displayTitle: string;
+  readonly url: string;
+}
+
+/**
+ * The app run dispatched for this PR: created since `startedMs` AND titled exactly `try PR <n>` (the workflow's `run-name`).
+ * No other run is ever taken, so two leads dispatching at once each wait on their own; the newest match wins.
+ */
+export function findAppRun(listed: readonly ListedRun[], pr: number, startedMs: number): ListedRun | undefined {
+  return listed
+    .filter(item => item.displayTitle === appRunTitle(pr) && Date.parse(item.createdAt) >= startedMs)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+}
 
 // ─── environments ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -472,7 +520,9 @@ export const relayDiscovered = (pairOutput: string): boolean => /the rendezvous 
 export const CLEAR_SCREEN = '\u001b[H\u001b[2J\u001b[3J';
 
 export const pairHeader = (pr: number, title: string, sha: string | undefined): string =>
-  [`PR ${pr} · ${title}`, `built from ${sha === undefined ? 'unknown' : short(sha)}`, appLink(pr), ''].join('\n');
+  [`PR ${pr} · ${printable(title)}`, `built from ${sha === undefined ? 'unknown' : short(sha)}`, appLink(pr), ''].join(
+    '\n',
+  );
 
 export const pairFallbackLine = (pr: number): string =>
   `If the link opens the app but does not pair: long-press it, Copy, open ${pairFallbackLink(pr)} and paste.`;

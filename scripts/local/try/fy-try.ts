@@ -31,8 +31,13 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
   ACCOUNT_PROBLEM_SENTENCE,
+  APP_RUN_APPEAR_MS,
+  APP_WORKFLOW,
   type AccountFacts,
   BASE_BRANCH,
+  MAX_SLOTS,
+  type ListedRun,
+  REPO,
   PAIR_LOOP_LIMIT_MS,
   SLICE,
   SLICE_PROPERTIES,
@@ -43,6 +48,7 @@ import {
   appLink,
   appOrigin,
   buildTree,
+  buildUnitName,
   buildUnitArgs,
   chooseSlot,
   claudeAccount,
@@ -54,6 +60,7 @@ import {
   dropSlot,
   environmentNames,
   formatKiB,
+  findAppRun,
   fullSentence,
   gateYaml,
   helperEnv,
@@ -67,6 +74,7 @@ import {
   parseAllowedAccounts,
   parsePr,
   parsePull,
+  parseSlotFlag,
   parseRuntimes,
   parseSlots,
   rebuildVerdict,
@@ -76,6 +84,8 @@ import {
   serializeSlots,
   short,
   slotBin,
+  slotBinNew,
+  slotBinOld,
   slotHome,
   slotPort,
   slotRoot,
@@ -84,16 +94,18 @@ import {
   unitEnvProblem,
   unitName,
   upsertSlot,
+  workflowUrl,
 } from './lib.ts';
 
 // ─── the machine ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-const USER_HOME = process.env.FY_TRY_USER_HOME ?? homedir();
-const ROOT = process.env.FY_TRY_ROOT ?? join(USER_HOME, '.fy-try');
-const REPO = process.env.FY_TRY_REPO ?? 'kirinnee/ferretry';
+// No environment variable steers any of these: the root is where `rm -rf` and the allowlist live, the repository is whose
+// code is built, and the home is what every unit runs as.
+const USER_HOME = homedir();
+const ROOT = join(USER_HOME, '.fy-try');
 const SLICE_FILE = join(USER_HOME, '.config', 'systemd', 'user', SLICE);
 const SLOTS_FILE = join(ROOT, 'slots.json');
-const WORKFLOW = 'pwa-pages-try.yaml';
+const WORKFLOW = APP_WORKFLOW;
 const READY_TIMEOUT_MS = 90_000;
 const APP_TIMEOUT_MS = 25 * 60_000;
 
@@ -262,6 +274,7 @@ function hostAccountProblems(): readonly string[] {
 }
 
 function failProof(slot: number | undefined, problems: readonly string[], unlink: boolean): never {
+  loginProofFailed = true;
   if (slot !== undefined && unlink) {
     for (const harness of ['claude-code', 'codex']) unlinkHarness(slot, harness);
     stopUnit(slot);
@@ -395,8 +408,9 @@ async function buildApp(pr: number): Promise<AppRun> {
   const started = Date.now() - 15_000;
   const dispatch = host(['gh', 'workflow', 'run', WORKFLOW, '--repo', REPO, '--ref', BASE_BRANCH, '-f', `pr=${pr}`]);
   if (dispatch.code !== 0) throw new Error(`could not start ${WORKFLOW}: ${dispatch.err.trim()}`);
-  let run: { databaseId: number; url: string } | undefined;
-  for (let attempt = 0; attempt < 30 && run === undefined; attempt += 1) {
+  let run: ListedRun | undefined;
+  const appearBy = Date.now() + APP_RUN_APPEAR_MS;
+  while (run === undefined && Date.now() < appearBy) {
     await Bun.sleep(4000);
     const listed = json(
       host([
@@ -416,12 +430,15 @@ async function buildApp(pr: number): Promise<AppRun> {
         '--json',
         'databaseId,createdAt,displayTitle,url',
       ]).out,
-    ) as { databaseId: number; createdAt: string; displayTitle: string; url: string }[] | undefined;
-    const fresh = (listed ?? []).filter(item => Date.parse(item.createdAt) >= started);
-    // Several leads may dispatch at once: prefer a run whose title names this PR, else the oldest fresh one.
-    run = fresh.find(item => new RegExp(`(^|\\D)${pr}(\\D|$)`, 'u').test(item.displayTitle)) ?? fresh.at(-1);
+    ) as ListedRun[] | undefined;
+    // Only a run titled exactly `try PR <n>` is ours: several leads may dispatch at once, and a guess would wait on theirs.
+    run = findAppRun(Array.isArray(listed) ? listed : [], pr, started);
   }
-  if (run === undefined) throw new Error(`${WORKFLOW} was dispatched but no run appeared`);
+  if (run === undefined) {
+    throw new Error(
+      `${WORKFLOW} was dispatched but no run titled "try PR ${pr}" appeared within ${APP_RUN_APPEAR_MS / 1000} s; look at ${workflowUrl()}`,
+    );
+  }
   const url = run.url;
   const deadline = Date.now() + APP_TIMEOUT_MS;
   while (Date.now() < deadline) {
@@ -491,10 +508,11 @@ async function buildDaemon(pr: number, slot: number, mergeCommit: string, repoDi
       const tail = readFileSync(log, 'utf8').trim().split('\n').slice(-15).join('\n');
       fail(`the daemon compile failed (exit ${code}); log ${log}\n${tail}`);
     }
-    const bin = slotBin(ROOT, slot);
-    stopFerrets(slot);
-    stopUnit(slot);
+    // Built beside the live `bin/`, never over it: the old instance keeps running until the new one is known to be usable.
+    const bin = slotBinNew(ROOT, slot);
+    rmSync(bin, { recursive: true, force: true });
     mkdirSync(bin, { recursive: true });
+    exitHooks.push(() => rmSync(bin, { recursive: true, force: true }));
     for (const [from, to] of [
       ['fy', 'fy'],
       ['fyd', 'fyd'],
@@ -526,9 +544,60 @@ const repoRoot = (): string => {
   return top === '' ? fail('fy-try must run from a checkout of the repository') : top;
 };
 
+// ─── the swap ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Set when a personal-login check failed: the instance must then STAY stopped, whatever a rollback would restore. */
+let loginProofFailed = false;
+/** The slot `up` is working on, once chosen: a signal stops that slot's build unit (by its exact name) too. */
+let upSlot: number | undefined;
+
+/**
+ * Stop the old instance, move its `bin/` aside and put the checked `bin.new/` in its place. From here a failure rolls back:
+ * the old binaries return (so `slots.json`, which still names the old sha, tells the truth) and, if the old instance was
+ * running, it is started again.
+ */
+function swapIn(slot: number): void {
+  const bin = slotBin(ROOT, slot);
+  const next = slotBinNew(ROOT, slot);
+  const old = slotBinOld(ROOT, slot);
+  const wasRunning = unitActive(slot);
+  const hadBin = existsSync(bin);
+  stopFerrets(slot);
+  stopUnit(slot);
+  rmSync(old, { recursive: true, force: true });
+  if (hadBin) renameSync(bin, old);
+  renameSync(next, bin);
+  exitHooks.push(() => {
+    if (!hadBin) return; // a first build: the slot itself is given back by the other hook
+    stopUnit(slot);
+    rmSync(bin, { recursive: true, force: true });
+    if (existsSync(old)) renameSync(old, bin);
+    if (wasRunning && !loginProofFailed) host(['systemd-run', ...daemonUnitArgs(pathsOf(slot))]);
+  });
+}
+
+/** The new sha is recorded: the old binaries are no longer needed and nothing is left to undo. */
+function swapDone(slot: number): void {
+  exitHooks.splice(0);
+  rmSync(slotBinOld(ROOT, slot), { recursive: true, force: true });
+}
+
 // ─── up ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 async function up(pr: number, noApp: boolean, want: number | undefined): Promise<void> {
+  // Ctrl-C or a kill mid-build must undo the same things a failure does: the build tree, the half-built `bin.new/`, a reserved
+  // slot that has no build yet. (`fail` runs the hooks once; so does this.)
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ] as const) {
+    process.on(signal, () => {
+      console.error(`\n${signal}: stopping \`up\` and undoing what it started`);
+      if (upSlot !== undefined) host(['systemctl', '--user', 'stop', buildUnitName(upSlot)]);
+      for (const hook of exitHooks.splice(0)) hook();
+      process.exit(code);
+    });
+  }
   const early = hostAccountProblems();
   if (early.length > 0) failProof(undefined, early, false);
   const pull = readPull(pr);
@@ -546,6 +615,7 @@ async function up(pr: number, noApp: boolean, want: number | undefined): Promise
     return { slot: choice.slot, reused: choice.kind === 'reuse' };
   });
   const { slot } = chosen;
+  upSlot = slot;
   step(
     `PR ${pr} → slot ${slot} (port ${slotPort(slot)}, ${chosen.reused ? 'rebuilding in place: same home, same identity' : 'new'})`,
   );
@@ -573,7 +643,10 @@ async function up(pr: number, noApp: boolean, want: number | undefined): Promise
   }
   const appRun = 'run' in app ? app.run : undefined;
 
+  // Everything that could fail before the old instance is touched has passed: the compile, the origin in the new binaries
+  // and the app deploy. Only now is the running instance stopped and the new `bin.new/` put in its place.
   const paths = pathsOf(slot);
+  swapIn(slot);
   mkdirSync(slotHome(ROOT, slot), { recursive: true, mode: 0o700 });
   step(`starting ${unitName(slot)} in ${SLICE}`);
   const started = host(['systemd-run', ...daemonUnitArgs(paths)]);
@@ -594,6 +667,7 @@ async function up(pr: number, noApp: boolean, want: number | undefined): Promise
       }),
     ),
   );
+  swapDone(slot);
 
   console.log('');
   for (const line of sliceProof()) console.log(`  ${line}`);
@@ -820,7 +894,7 @@ async function down(pr: number): Promise<void> {
 // ─── main ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const usage = `usage:
-  fy-try up <pr> [--no-app] [--slot=N]   build the PR and start its test instance
+  fy-try up <pr> [--no-app] [--slot=0-2]   build the PR and start its test instance
   fy-try pair <pr>            show a fresh pairing link until a device pairs
   fy-try status               every instance
   fy-try down <pr>            stop an instance and remove it`;
@@ -833,11 +907,17 @@ async function main(argv: readonly string[]): Promise<void> {
   if (verb === 'status') return status();
   if (verb === 'up' || verb === 'pair' || verb === 'down') {
     if (pr === undefined || operands.length !== 1) return fail(`${verb} needs one PR number\n${usage}`);
-    const unknown = flags.filter(flag => !(verb === 'up' && (flag === '--no-app' || /^--slot=[0-9]$/u.test(flag))));
+    const badSlot = flags.find(flag => flag.startsWith('--slot=') && parseSlotFlag(flag) === undefined);
+    if (verb === 'up' && badSlot !== undefined) {
+      return fail(`${badSlot}: there are only slots 0 to ${MAX_SLOTS - 1}, so --slot takes one of those\n${usage}`);
+    }
+    const unknown = flags.filter(
+      flag => !(verb === 'up' && (flag === '--no-app' || parseSlotFlag(flag) !== undefined)),
+    );
     if (unknown.length > 0) return fail(`unknown option ${unknown.join(' ')}\n${usage}`);
     const slotFlag = flags.find(flag => flag.startsWith('--slot='));
     if (verb === 'up')
-      return up(pr, flags.includes('--no-app'), slotFlag === undefined ? undefined : Number(slotFlag.slice(7)));
+      return up(pr, flags.includes('--no-app'), slotFlag === undefined ? undefined : parseSlotFlag(slotFlag));
     return verb === 'pair' ? pair(pr) : down(pr);
   }
   return fail(usage);

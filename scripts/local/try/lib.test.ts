@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
+import { localOnlyNotice } from '../../../packages/plugins/access/cli/shell.ts';
 import {
+  appRunTitle,
+  findAppRun,
+  pairHeader,
+  parseSlotFlag,
+  printable,
+  slotBinNew,
+  slotBinOld,
+  workflowUrl,
   FORBIDDEN_ENV_NAMES,
   UNIT_ENV_NAMES,
   accountProblem,
@@ -128,7 +137,7 @@ describe('the pull request', () => {
     state: 'open',
     title: 't',
     base: { ref: 'rebuild/5.0-after' },
-    head: { sha: 'h1' },
+    head: { sha: 'h1', repo: { full_name: 'kirinnee/ferretry' } },
     merge_commit_sha: 'm1',
     mergeable: true,
   };
@@ -146,6 +155,26 @@ describe('the pull request', () => {
     expect(say({ merge_commit_sha: null, mergeable: false })).toContain('conflicts');
     expect(say({ merge_commit_sha: null, mergeable: null })).toContain('computing');
     expect(parsePull({ nothing: true })).toBeUndefined();
+  });
+  test('a fork PR is never built, and the sentence says why', () => {
+    const say = (head: unknown) => {
+      const pull = parsePull({ ...open, head });
+      return pull === undefined ? 'unparsed' : refusePull(7, pull);
+    };
+    expect(say({ sha: 'h1', repo: { full_name: 'stranger/ferretry' } })).toContain(
+      'a fork PR is never built on this box',
+    );
+    // a lookalike name is another repository
+    expect(say({ sha: 'h1', repo: { full_name: 'kirinnee/ferretry-evil' } })).toContain('never built');
+    expect(say({ sha: 'h1', repo: { full_name: 'Kirinnee/Ferretry' } })).toContain('never built');
+    // a deleted fork has no head repository: refused, not waved through
+    expect(say({ sha: 'h1', repo: null })).toContain('never built');
+    expect(say({ sha: 'h1' })).toContain('never built');
+    expect(say({ sha: 'h1', repo: { full_name: 'kirinnee/ferretry' } })).toBeUndefined();
+  });
+  test('the fork check comes before every other sentence', () => {
+    const pull = parsePull({ ...open, state: 'closed', head: { sha: 'h1', repo: { full_name: 'x/y' } } });
+    expect(pull && refusePull(7, pull)).toContain('never built');
   });
 });
 
@@ -224,6 +253,76 @@ describe('what the daemon says', () => {
       relayDiscovered('it can redeem this link through the rendezvous at https://r.example.dev, which observes'),
     ).toBe(true);
     expect(relayDiscovered('this link works on this machine only')).toBe(false);
+  });
+});
+
+describe('the relay gate is pinned to the real pairing screen', () => {
+  const RELAY = 'https://relay.example.dev';
+  test('the access CLI names the rendezvous only when it discovered one', () => {
+    expect(relayDiscovered(localOnlyNotice('http://127.0.0.1:7601', RELAY).audience)).toBe(true);
+    expect(relayDiscovered(localOnlyNotice('http://127.0.0.1:7601').audience)).toBe(false);
+    expect(relayDiscovered(localOnlyNotice('http://127.0.0.1:7601').remedy)).toBe(false);
+  });
+});
+
+describe('the app run', () => {
+  const run = (id: number, title: string, at: string) => ({
+    databaseId: id,
+    displayTitle: title,
+    createdAt: at,
+    url: `https://github.com/x/actions/runs/${id}`,
+  });
+  const started = Date.parse('2026-12-10T10:00:00Z');
+  test('only a run titled exactly "try PR <n>" is taken', () => {
+    const listed = [
+      run(1, 'try PR 12', '2026-12-10T10:00:05Z'),
+      run(2, 'try PR 120', '2026-12-10T10:00:06Z'),
+      run(3, 'pwa-pages-try', '2026-12-10T10:00:07Z'),
+    ];
+    expect(findAppRun(listed, 12, started)?.databaseId).toBe(1);
+    expect(findAppRun(listed, 1, started)).toBeUndefined();
+    expect(appRunTitle(12)).toBe('try PR 12');
+  });
+  test("another PR's fresh run, or an older run of this PR, is never adopted", () => {
+    expect(findAppRun([run(5, 'try PR 99', '2026-12-10T10:00:05Z')], 12, started)).toBeUndefined();
+    expect(findAppRun([run(6, 'try PR 12', '2026-12-10T09:00:00Z')], 12, started)).toBeUndefined();
+    expect(findAppRun([], 12, started)).toBeUndefined();
+  });
+  test('the newest matching run wins', () => {
+    const listed = [run(7, 'try PR 12', '2026-12-10T10:00:05Z'), run(8, 'try PR 12', '2026-12-10T10:00:30Z')];
+    expect(findAppRun(listed, 12, started)?.databaseId).toBe(8);
+  });
+  test('the failure sentence points at the workflow', () => {
+    expect(workflowUrl()).toBe('https://github.com/kirinnee/ferretry/actions/workflows/pwa-pages-try.yaml');
+  });
+});
+
+describe('command-line and terminal hygiene', () => {
+  test('--slot takes 0 to 2 only', () => {
+    expect(['--slot=0', '--slot=1', '--slot=2'].map(parseSlotFlag)).toEqual([0, 1, 2]);
+    expect(['--slot=3', '--slot=9', '--slot=', '--slot=10', '--slot=-1', '--slot=a'].map(parseSlotFlag)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+  test('a title loses C0 and C1 control characters, escape sequences included', () => {
+    expect(printable('fix \u001b[2J\u001b[3Jthe \u0007bell\u0085 \u009b31m \u007fok\r\n')).toBe(
+      'fix [2J[3Jthe bell 31m ok',
+    );
+    expect(printable('plain title ünïcode')).toBe('plain title ünïcode');
+  });
+  test('the pairing header prints a title without controls', () => {
+    const header = pairHeader(7, 'evil \u001b]0;x\u0007 title', 'a'.repeat(40));
+    expect(header).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/u);
+    expect(header).toContain('PR 7 · evil ]0;x title');
+  });
+  test('a rebuild is made beside the live bin, never over it', () => {
+    expect(slotBinNew('/r', 1)).toBe('/r/1/bin.new');
+    expect(slotBinOld('/r', 1)).toBe('/r/1/bin.old');
   });
 });
 
