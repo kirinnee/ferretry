@@ -253,6 +253,9 @@ if [[ -f ${try_app} ]]; then
           else .p = $c end)) | .bad;
     [.jobs[] | .if // ""] | length > 0 and all(startswith($g) and (.[($g | length):] | top_level_or(.) | not))' >/dev/null ||
     fail "every job of ${try_app} must open its if with ${try_ref_guard}, followed only by && conditions (no top-level ||)"
+  # The run is titled by its pull request: the supervisor (fy-try) finds its run by that exact title.
+  json "${try_app}" | jq -e '."run-name" == "try PR ${{ inputs.pr }}"' >/dev/null ||
+    fail "${try_app}: run-name must be exactly 'try PR \${{ inputs.pr }}' (fy-try matches the run by that title)"
   # The jobs, and what each may hold.
   json "${try_app}" | jq -e '.jobs | keys == ["build","deploy","project","resolve","sign","verify"]' >/dev/null ||
     fail "${try_app} must have exactly the jobs resolve, build, sign, project, verify and deploy"

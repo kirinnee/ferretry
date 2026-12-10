@@ -1,5 +1,8 @@
 name: Deploy try app for a PR
 
+# The run is titled by its pull request, so a supervisor (fy-try) finds its run by that exact title.
+run-name: try PR ${{ inputs.pr }}
+
 # ONE TRY APP PER PULL REQUEST. Builds the app from a PR's TEST-MERGE commit (the PR merged onto the current base),
 # signs it with the TRY key and deploys it to its own address on the Cloudflare Pages project `ferretry-try`:
 # https://try-pr-<n>.ferretry-try.pages.dev (a Pages branch alias; the branch is `try-pr-<n>`). Production and the

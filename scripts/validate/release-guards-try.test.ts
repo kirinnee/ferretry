@@ -78,6 +78,13 @@ describe('the try app workflow (pwa-pages-try.yaml)', () => {
       );
     });
 
+    test('a run-name other than "try PR <n>" is refused (the supervisor finds the run by that title)', () => {
+      refused(
+        p => edit(p(workflow), 'run-name: try PR ${{ inputs.pr }}', 'run-name: something else'),
+        'run-name must be exactly',
+      );
+    });
+
     test('a pr input that is optional or a second input is refused', () => {
       refused(p => edit(p(workflow), 'required: true', 'required: false'), 'exactly one required string input, pr');
       refused(
