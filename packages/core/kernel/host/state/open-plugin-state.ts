@@ -16,6 +16,12 @@ export interface OpenPluginStateOptions {
   readonly kind: 'core' | 'plugin';
   /** Terminals or Browsers with open terminals or pages, or ferrets they run: a reset waits until none are live. */
   readonly liveTargets: boolean;
+  /**
+   * `all` (the default): every declared file and every member of every collection, the whole check (a doctor, a test).
+   * `top-level`: only the declared single files; a collection's members are checked at their first read and by the
+   * background job (CORE-70), so a boot over 10,000 ferrets answers at once. Never used to skip a file for good.
+   */
+  readonly members?: 'all' | 'top-level';
   readonly sqliteFiles?: SqliteFiles;
 }
 
@@ -42,9 +48,10 @@ export interface PluginStateOpening {
 }
 
 /**
- * Boot's look at one plugin's folder (§9.3 "One file at a time"): every declared file, and every file of a
- * declared collection, checked for its format and its schema. Reads nothing it need not (a secret is only looked
- * for), changes nothing, and answers what should happen. The same rules run at every boot.
+ * Boot's look at one plugin's folder (§9.3 "One file at a time"): every declared single file, and, unless `members` is
+ * `top-level`, every file of a declared collection, checked for its format and its schema. Reads nothing it need not (a
+ * secret is only looked for), changes nothing, and answers what should happen. Boot passes `top-level`: the members are
+ * checked on first read and by the background job (`state-check`), with the same checks and the same damage.
  */
 export async function openPluginState(options: OpenPluginStateOptions): Promise<PluginStateOpening> {
   const { home, pluginId, fs } = options;
@@ -53,7 +60,9 @@ export async function openPluginState(options: OpenPluginStateOptions): Promise<
   const damaged: StateDamage[] = [];
   const narrowed: StateDamage[] = [];
   for (const def of options.files) {
-    const relatives = def.path.includes('*')
+    const collection = def.path.includes('*');
+    if (collection && options.members === 'top-level') continue;
+    const relatives = collection
       ? (await listCollection(fs, root, def)).map(name => def.path.replace('*', name))
       : [def.path];
     for (const relative of relatives) {
