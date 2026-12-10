@@ -553,6 +553,29 @@ const boardAnswer = (request: TransportRequest): unknown => {
   return { projectId: PROJECT, laneSet, cards, counts: BOARD_COUNTS, nextCursor: null, quarantined: [] };
 };
 
+/** One page of one lane of the board (`GET /v1/board/find`), or what changed (`since`: nothing, the fixture never moves). */
+const boardFind = (request: TransportRequest): unknown => {
+  const query = request.query ?? {};
+  if (query.since !== undefined) return { v: 1, tasks: [], gone: [], reset: false, version: 1 };
+  const project = query.project;
+  const inProject = project === undefined || project === PROJECT;
+  const tasks = CARDS.filter(entry =>
+    query.lane !== undefined
+      ? inProject && entry.laneId === query.lane
+      : query.parent !== undefined
+        ? (entry.parent as { id?: string } | null)?.id === query.parent
+        : (query.ferrets ?? '').split(',').includes(entry.owner),
+  );
+  return {
+    v: 1,
+    tasks,
+    next: null,
+    version: 1,
+    category: null,
+    laneSet: project === 'unfiled' ? UNFILED_LANE_SET : laneSet,
+  };
+};
+
 // ─── insights: the sessions the usage pages read, as raw rows ───────────────────────────────────────────────────
 // The overview asks for one raw page per calendar month its 14-day window touches (`{day="YYYY-MM-*"}`), so the
 // rows are generated against the REAL clock — a fixed date would slide out of the window and the page would go
@@ -1885,6 +1908,8 @@ const byRoute: Readonly<Record<string, (request: TransportRequest) => unknown>> 
   'GET /v1/lessons/directory': () => LESSONS_DIRECTORY_VIEW,
   'GET /v1/daemon/update': () => UPDATES_VIEW,
   'GET /v1/board': boardAnswer,
+  'GET /v1/board/find': boardFind,
+  'GET /v1/board/counts': () => ({ counts: BOARD_COUNTS, lanes: {}, version: 1, quarantined: [] }),
   'GET /v1/board/ids': () => ({ ids: CARDS.map(entry => entry.id) }),
   'GET /v1/board/projects': () => ({
     projects: [

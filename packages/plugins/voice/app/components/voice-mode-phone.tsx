@@ -17,9 +17,9 @@
  *
  * HANDS-FREE (V-7), for both engines: `HandsFree` holds the screen awake while voice mode is on, shows "Data used" (machine
  * engine: the stream's own byte counters), and after ten seconds with no touch on a touch screen draws the POCKET VIEW (black,
- * the state in one big word, one big End). `KeepOpenBanner` says "Keep Ferretry open while talking" once the page has been
- * hidden (iOS stops the microphone in the background). The machine's panel draws both through V-0's slots (registered at the
- * foot of this file); the phone's panel has no slots and draws them itself.
+ * the state in one big word, one big End). The machine's panel draws both through V-0's slots (registered at the foot of this
+ * file); the phone's panel has no slots and draws them itself. A hidden page is not announced here: the machine's panel says
+ * "Mic paused" when the microphone goes quiet (V-11), and this panel's engine listens again by itself when the page is back.
  */
 import { Mic, MicOff, Square } from 'lucide-react';
 import './voice-mode.css';
@@ -42,14 +42,7 @@ import {
 } from '../lib/voice-mode/phone-send.ts';
 import { voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { type VoiceModeStore, useVoiceMode } from '../lib/voice-mode/voice-mode-store.ts';
-import {
-  formatDataUsed,
-  stateWord,
-  useDataUsed,
-  usePageWasHidden,
-  usePocket,
-  useScreenAwake,
-} from '../lib/voice-mode/wake.ts';
+import { formatDataUsed, stateWord, useDataUsed, usePocket, useScreenAwake } from '../lib/voice-mode/wake.ts';
 import { Button, type DaemonConnection, type VoicePluginClient } from '../shell-voice.ts';
 import { inputRms, waveformAnalyser } from './input-waveform.tsx';
 
@@ -247,7 +240,6 @@ export function PhoneSession({
       <p className="fy-voice-mode__banner" data-voice-mode-banner="" role="status">
         {banner}
       </p>
-      <KeepOpenBanner />
       <p aria-live="polite" className="fy-voice-mode__status" data-voice-mode-status="" role="status">
         <span aria-hidden="true" className="fy-voice-mode__dot" />
         {status}
@@ -395,29 +387,9 @@ export function HandsFree({ state, stream, end, pocketAfterMs }: HandsFreeProps)
   );
 }
 
-/** Said once the page has been hidden: the microphone may have stopped, and why. Stays until dismissed. */
-export function KeepOpenBanner() {
-  const [shown, dismiss] = usePageWasHidden();
-  if (!shown) return null;
-  return (
-    <p
-      className="fy-voice-mode__banner"
-      data-voice-mode-keep-open=""
-      role="status"
-      style={{ alignItems: 'center', display: 'flex', gap: 8, justifyContent: 'space-between' }}
-    >
-      Keep Ferretry open while talking
-      <Button onClick={dismiss} type="button">
-        OK
-      </Button>
-    </p>
-  );
-}
-
 // The machine's panel has slots: fill them (this file is loaded with the app, so the registration is live).
 voiceModeSlots.belowStatus.register(
   'voice.hands-free',
   props => <HandsFree end={props.end} state={props.state} stream={props.stream} />,
   100,
 );
-voiceModeSlots.banner.register('voice.keep-open', () => <KeepOpenBanner />, 100);

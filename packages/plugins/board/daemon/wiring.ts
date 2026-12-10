@@ -59,6 +59,7 @@ import { SqliteRetentionStore } from './adapters/store/retention-db.ts';
 import { archiveStepsOnFerretArchive, boardTaskArchivable } from './lib/retention/index.ts';
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
+import { CountsReader, FindReader } from './find/index.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   BoardService,
@@ -88,6 +89,7 @@ import {
   stillBuilding,
   ownerDelegation,
   BoardGateCheck,
+  FindViews,
   BoardTurnCheck,
   FerretTasks,
   type GateCheckItem,
@@ -133,6 +135,9 @@ export interface BoardWiringNeeds {
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
   readonly service: BoardService;
+  /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
+  readonly find: FindReader;
+  readonly counts: CountsReader;
   /** Board's tasks as work, for Conversation's `search.sources`: `fy search` and `search_work` find them. */
   readonly workSource: BoardWorkSource;
   readonly lanes: LaneSetService;
@@ -155,7 +160,7 @@ export interface BoardWorld {
   readonly gateReconcile: (signal?: AbortSignal) => Promise<void>;
   readonly applyAnswer: (answer: AskAnswer) => Promise<'applied' | { readonly refused: string }>;
   readonly sweepTick: (signal?: AbortSignal) => Promise<void>;
-  /** What the board offers retention for the `task` kind (`Archivable`): CORE-20's runner takes it; nothing registers it before. */
+  /** What the board offers retention for the `task` kind (`Archivable`): `build` offers it to the kernel, and CORE-20's runner takes it from there. */
   readonly archivable: Archivable;
   /** `ferret.changed`: a ferret archive or removal archives its steps and drops its focus row; a revive gives back its open steps. */
   readonly ferretArchived: (payload: unknown) => Promise<number>;
@@ -245,6 +250,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     serial,
     diagnostics,
     machineId,
+    now: clock.now,
     // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit).
     categoryOf: async task => {
       const laneSet = await lanes.laneSet(task.projectId);
@@ -296,6 +302,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // gates are told after every committed write of a task; bound late for the same reason as the lanes.
   let gateItems: GateItems | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(asks), diagnostics);
+  const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
   const service = new BoardService({
     store,
     lanes,
@@ -304,7 +311,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     focus,
     reopen,
     done,
-    activity: new LivenessActivityDeriver({ sessions: liveness, clock }),
+    activity,
     liveness,
     asks: askLinks,
     changes: {
@@ -661,8 +668,30 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const heldBy = async (ferret: string): Promise<readonly TaskView[]> =>
     (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
 
+  // ── the Find: pages, deltas and counts, each bounded by a page and never the board whole (B3) ───────────────────
+  const findViews = new FindViews(
+    { store, machineId, activity, asks: askLinks, parents },
+    async projects => await service.laneSetsFor(projects),
+  );
+  const find = new FindReader({
+    store,
+    laneSetOf: async project => (await service.laneSetsFor([project])).get(project) ?? null,
+    viewsOf: async tasks => await findViews.viewsOf(tasks),
+  });
+  const counts = new CountsReader({
+    store,
+    header: async query => {
+      const read = await service.board(query);
+      return { counts: read.counts, quarantined: read.quarantined };
+    },
+    projects: async () => (await lanes.projects()).map(project => project.id),
+    nowMs: () => kernel.clock.nowMs(),
+  });
+
   return {
     service,
+    find,
+    counts,
     workSource: new BoardWorkSource(service),
     lanes,
     switches,

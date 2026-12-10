@@ -17,6 +17,7 @@ import {
   fakePort,
   laneSetFor,
   PROJECT,
+  servedBoard,
 } from '../../../unit/app/board-support.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -64,7 +65,8 @@ const agenda = {
 
 const store = new DaemonBoardStore(
   fakePort({
-    board: async () => boardAnswer(tasks, { laneSet: laneSetFor(), projectId: PROJECT }),
+    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }] as never,
+    ...servedBoard(async () => boardAnswer(tasks, { laneSet: laneSetFor(), projectId: PROJECT })),
     card: async (_daemon, id) => {
       const found = tasks.find(entry => entry.id === id);
       return found === undefined ? null : { card: found, laneSet: laneSetFor() };

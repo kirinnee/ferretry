@@ -132,7 +132,7 @@ describe('jobs parity', () => {
     await host.request('PUT', `/v1/board/projects/${project.id}/switch`, { body: { on: true }, headers: as('owner') });
     await host.request('POST', `/v1/board/projects/${project.id}/lanes`, {
       body: { action: 'propose', template: 'pr', renames: {} },
-      headers: as('owner'),
+      headers: { ...as('owner'), 'x-fy-request-id': crypto.randomUUID() },
     });
     ferrets.add({ id: ferretId('g0') });
     ferrets.setState(ferretId('g0'), 'stopped');

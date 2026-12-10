@@ -114,13 +114,13 @@ export const badOffer = ports.retention.offer('ferret');
 
 // ─── Idempotency, json state cap, spawn / roots / workers options ───────────────────────────────────────────────────
 export const idem: Pick<RouteDescriptor, 'idempotent' | 'naturallyIdempotent'> = {
-  idempotent: { windowHours: 168, reconcile: 'GET /v1/asks' },
+  idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/asks' },
 };
 export const natural: Pick<RouteDescriptor, 'idempotent' | 'naturallyIdempotent'> = {
   naturallyIdempotent: 'sets a value; repeating it changes nothing',
 };
 // @ts-expect-error an idempotent route names the read route a client reconciles with
-export const noReconcile: Pick<RouteDescriptor, 'idempotent'> = { idempotent: { windowHours: 1 } };
+export const noReconcile: Pick<RouteDescriptor, 'idempotent'> = { idempotent: { via: 'kernel', windowHours: 1 } };
 export const routeMark = route.idempotent;
 
 export const capped = defineState({

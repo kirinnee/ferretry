@@ -58,8 +58,9 @@ import type { DaemonContext } from '../manifest/implement.ts';
 import { projectFilesScope } from '../manifest/project-files.ts';
 import { PROJECT_SOURCES, projectFileKey, projectFilesHandle } from './project-files.ts';
 import { failureResponse } from '../host/responses.ts';
-import { callerOf, ExactlyOnce } from '../host/receipts/exactly-once.ts';
-import { ReceiptStore } from '../host/receipts/store.ts';
+import { callerOf } from '../contract/once.ts';
+import { ExactlyOnce } from '../host/receipts/exactly-once.ts';
+import { memoryReceiptDb } from './memory-receipts.ts';
 import type {
   ContractSurface,
   FetchPort,
@@ -3057,11 +3058,9 @@ async function start(world: World): Promise<TestHost> {
   };
 
   // The receipts of `idempotent` routes, as the daemon keeps them (CORE-6b), in memory and on the test clock.
+  const receiptDb = memoryReceiptDb(() => clock.nowMs());
   const receipts = new ExactlyOnce({
-    store: (() => {
-      let store: ReceiptStore | undefined;
-      return () => (store ??= new ReceiptStore({ path: ':memory:' }));
-    })(),
+    db: async () => receiptDb,
     nowMs: () => clock.nowMs(),
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
   });
@@ -3129,15 +3128,14 @@ async function start(world: World): Promise<TestHost> {
             () =>
               idempotent === undefined
                 ? handler(call)
-                : receipts.run(
+                : receipts.serve(
                     {
                       request,
                       route: `${route.method} ${route.path}`,
                       caller: callerOf(decision.standing, request),
-                      windowHours: idempotent.windowHours,
-                      reconcile: idempotent.reconcile,
+                      idempotent,
                     },
-                    given => handler({ ...call, request: given }),
+                    (given, once) => handler({ ...call, request: given, ...(once === undefined ? {} : { once }) }),
                   ),
             route.guard,
             route.noStore,

@@ -475,4 +475,20 @@ describe('copying and publishing', () => {
     const refused = await failureOf(refusing.apply(plan));
     expect(refused.message).toMatch(/the disk refused the move/u);
   });
+
+  it('does not vouch for a link that vanished between being written and being looked at, and carries on', async () => {
+    const world = await fleetWorld();
+    const source = join(world.fleet, 'assets', 'guard.sh');
+    await mkdir(join(world.fleet, 'assets'), { recursive: true });
+    await writeFile(source, '#!/bin/sh\n');
+    const link = join(world.fleet, 'homes', 'one', 'guard.sh');
+    const racing = provisionerOn(world, async (call, args) => {
+      if (call === 'identity' && args[0] === link) await rm(link);
+    });
+
+    const result = await racing.apply(planFor(world, [{ kind: 'symlink', path: link, source }]));
+
+    expect(result.operationCount).toBe(1);
+    await expect(readFile(link, 'utf8')).rejects.toThrow();
+  });
 });

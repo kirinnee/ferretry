@@ -36,6 +36,22 @@ export interface BoardTaskEnv {
   readonly places: ReadonlyMap<string, BoardTaskPlace>;
   /** A phone: thumb-sized tasks. */
   readonly touch?: boolean;
+  /** Reads the next page of one lane of a board ("Show more"); absent, no lane offers it. */
+  readonly loadMore?: (group: BoardGroupOf, laneId: string) => void;
+  /** Reads the next page of every lane that has one; `moreAny` says some lane has. */
+  readonly loadMoreAll?: () => void;
+  readonly moreAny?: boolean;
+}
+
+/** The last row of a lane (or a list) that has another page: one press reads it. */
+export function ShowMore({ onMore, what }: { readonly onMore: () => void; readonly what: string }) {
+  return (
+    <li className="fy-board-lane__more" data-show-more="">
+      <button className="kt-btn" data-variant="ghost" onClick={onMore} type="button">
+        Show more{what === '' ? '' : ` ${what}`}
+      </button>
+    </li>
+  );
 }
 
 interface PlacedProps {
@@ -91,12 +107,15 @@ function KanbanBoard({
   return (
     <div className="fy-board-kanban">
       {lanes.map(lane => (
-        <BoardLane category={lane.category} count={lane.cards.length} density="page" key={lane.id} name={lane.name}>
+        <BoardLane category={lane.category} count={lane.total} density="page" key={lane.id} name={lane.name}>
           {lane.cards.length === 0 ? (
             <li className="fy-board-lane__empty">Nothing here</li>
           ) : (
             lane.cards.map(task => <PlacedTask card={task} env={env} key={task.key} />)
           )}
+          {lane.more && env.loadMore !== undefined ? (
+            <ShowMore onMore={() => env.loadMore?.(group, lane.id)} what="" />
+          ) : null}
         </BoardLane>
       ))}
       {group.unplaced.length === 0 ? null : (
@@ -160,6 +179,9 @@ export function TreeView({ model, env }: TreeViewProps) {
           lane={env.places.get(row.card.key)?.laneName ?? row.card.task.laneId}
         />
       ))}
+      {env.moreAny === true && env.loadMoreAll !== undefined ? (
+        <ShowMore onMore={() => env.loadMoreAll?.()} what="tasks" />
+      ) : null}
     </ul>
   );
 }

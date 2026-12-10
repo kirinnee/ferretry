@@ -45,3 +45,19 @@ describe('undeclaredHostFacts', () => {
     );
   });
 });
+
+describe('nodeHostFacts diskFreeBytes', () => {
+  test('answers the free bytes of a folder that is there, nothing for one that is not, and says so for a path it cannot take', async () => {
+    const facts = nodeHostFacts();
+    const root = await mkdtemp(`${tmpdir()}/fy-free-`);
+    roots.push(root);
+    const free = await facts.diskFreeBytes(root);
+    expect(free).toBeGreaterThan(0);
+    expect(await facts.diskFreeBytes(`${root}/not-there`)).toBeUndefined();
+    await writeFile(`${root}/plain`, 'x');
+    expect(await facts.diskFreeBytes(`${root}/plain/below-a-file`)).toBeUndefined();
+    await expect(facts.diskFreeBytes('relative/folder')).rejects.toBeInstanceOf(RangeError);
+    // A fault that is not "no answer" is the caller's to see, not an undefined that reads as an unknown disk.
+    await expect(facts.diskFreeBytes(`${root}/with\0nul`)).rejects.toThrow();
+  });
+});

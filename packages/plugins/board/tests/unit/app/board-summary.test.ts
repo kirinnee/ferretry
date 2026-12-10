@@ -31,6 +31,8 @@ const rowsOf = (tasks: ReturnType<typeof boardTask>[]) =>
           laneSets: new Map([[PROJECT, laneSetFor()]]),
           counts: COUNTS,
           quarantined: [],
+          laneCounts: new Map(),
+          moreLanes: new Set<string>(),
         },
       ],
       { ...NO_BOARD_FILTERS, agents: true },

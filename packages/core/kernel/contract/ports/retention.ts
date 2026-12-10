@@ -13,4 +13,10 @@ export interface RetentionPort {
   offer(archivable: Archivable): Cancel;
   /** The kinds offered right now, by any plugin, in the order offered (diagnostics). */
   kinds(): readonly string[];
+  /**
+   * A sentence when the kernel's exactly-once store (CORE-6d) holds a request `caller` began and has not settled (a pending or
+   * unknown receipt, still inside its window), else `undefined`. `caller` is the receipt's name for it (a ferret is
+   * `ferret:<id>`). One indexed read; a store that cannot be read answers with a sentence: an `in_use` check never guesses.
+   */
+  unsettled(caller: string): Promise<string | undefined>;
 }

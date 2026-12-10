@@ -38,3 +38,4 @@ export * from './transcript-events.ts';
 export * from './turn-check.ts';
 export * from './versions.ts';
 export * from './visibility.ts';
+export * from './find-views.ts';

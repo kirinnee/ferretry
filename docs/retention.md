@@ -61,8 +61,9 @@ own transcript lives outside every folder named here and is never touched.
 
 ### Declared gaps
 
-- The Mailbox's own outbox rows and the exactly-once receipt rows (CORE-6d) are not yet part of "unfinished"; the check
-  reads the ferret's effect ledger and moves. Adding them is one line in `ferretUnfinished` when those stores answer by ferret.
+- "Unfinished" (`in_use`) reads the ferret's effect ledger, its moves, and a pending or unknown receipt of the kernel's
+  exactly-once store (CORE-6d) whose caller is that ferret (`ferret:<id>`). The Mailbox's own outbox rows and the
+  auto-resume record are still not read: they do not answer by ferret yet.
 - Per-ferret entries in global documents (`tokens.json`, `names.json`, `worktrees.json`, `restarts.json`,
   `auto-resume.json`) are not yet removed: CORE-72 turns them into per-ferret collections.
 - A deletion **by the setting** (not `fy purge`) writes a log line, not an audit line: a job has no caller for Gate to record.

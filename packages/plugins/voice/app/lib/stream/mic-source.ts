@@ -1,6 +1,6 @@
 import { type LinkClass, STREAM_SAMPLE_RATE, UNIT_SAMPLES } from '../../../contract/index.ts';
 import { createPacketEncoder, type PacketEncoder } from './opus-encoder.ts';
-import type { MicSource } from './voice-stream.ts';
+import type { MicSource, MicState } from './voice-stream.ts';
 
 /** Opens the Opus encoder of a class: WebCodecs or the worker (`opus-encoder.ts`); a suite gives its own. */
 export type OpenEncoder = (linkClass: LinkClass) => Promise<PacketEncoder>;
@@ -9,7 +9,33 @@ export type OpenEncoder = (linkClass: LinkClass) => Promise<PacketEncoder>;
 export interface MicEnvironment {
   getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream>;
   createContext(sampleRate: number): AudioContext;
+  /** Is the page showing? */
+  visible(): boolean;
+  /** Told whenever the page turns visible or hidden. Returns the call that stops listening. */
+  onVisibility(listener: () => void): () => void;
+  /** Milliseconds, monotonic. */
+  now(): number;
+  /** Runs `run` every `ms` until the returned call is made. */
+  repeat(run: () => void, ms: number): () => void;
 }
+
+/** A hidden page whose microphone has delivered no samples for this long is paused (V-11). */
+const STALL_MS = 1_500;
+/** How often a hidden page is checked for that. */
+const STALL_CHECK_MS = 500;
+
+const CAPTURE: MediaStreamConstraints = {
+  audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+};
+
+/** Why a reopen did not work, in a sentence for the person. */
+function reopenFailure(cause: unknown): string {
+  return cause instanceof Error && cause.name === 'NotAllowedError'
+    ? 'The microphone is blocked. Allow it for this site, then tap Resume.'
+    : 'The microphone could not be reopened. Tap Resume to try again.';
+}
+
+const ignore = (): void => undefined;
 
 /**
  * Linear resampling of one block, with the fractional position carried across blocks so no sample is repeated or lost.
@@ -44,11 +70,22 @@ export function resampler(from: number, to: number): (block: Float32Array) => Fl
 export function browserMic(
   environment: MicEnvironment = browserEnvironment(),
   openEncoder: OpenEncoder = linkClass => createPacketEncoder(linkClass),
-): MicSource {
+): MicSource & { resume(): Promise<void> } {
   let encoder: PacketEncoder | undefined;
   let stream: MediaStream | undefined;
   let context: AudioContext | undefined;
+  let source: MediaStreamAudioSourceNode | undefined;
   let node: ScriptProcessorNode | undefined;
+  /**
+   * PAUSED, NOT ENDED (V-11). The system took the capture (the track went `mute` or `ended`), or the page is hidden and no sample
+   * has come for `STALL_MS`. Nothing here ends: the stream stays open, the person (the panel) mutes it so what is sent is what a
+   * mute sends, and the capture is reopened by itself when the page is visible (or by `resume`).
+   */
+  let paused = false;
+  let report: (state: MicState) => void = ignore;
+  let lastBlockAt = 0;
+  let unwatch: (() => void)[] = [];
+  let reopening: Promise<void> | undefined;
   /** Bumped by every `stop`: a permission prompt answered after it belongs to a microphone nobody wants any more. */
   let generation = 0;
   let rate = STREAM_SAMPLE_RATE;
@@ -63,18 +100,86 @@ export function browserMic(
     queue = new Float32Array(0);
     resample = resampler(rate, STREAM_SAMPLE_RATE);
   };
+  const pause = (): void => {
+    if (paused) return;
+    paused = true;
+    report({ paused: true });
+  };
+  const back = (): void => {
+    if (!paused) return;
+    paused = false;
+    lastBlockAt = environment.now();
+    // The first block after a reopen may hold what was captured while away: it goes as zeros, like the first one after Unmute.
+    straddles = true;
+    report({ paused: false });
+  };
+  /** Listens to the capture's own pauses; returns the call that stops. */
+  const watchTracks = (captured: MediaStream, reopen: () => Promise<void>): (() => void) => {
+    const offs = captured.getTracks().flatMap(track => {
+      const on = (type: 'mute' | 'unmute' | 'ended', run: () => void): (() => void) => {
+        track.addEventListener(type, run);
+        return () => track.removeEventListener(type, run);
+      };
+      return [
+        on('mute', pause),
+        on('unmute', () => {
+          if (paused && environment.visible() && track.readyState === 'live') back();
+        }),
+        on('ended', () => {
+          pause();
+          if (environment.visible()) void reopen();
+        }),
+      ];
+    });
+    return () => {
+      for (const off of offs) off();
+    };
+  };
+  const open = async (): Promise<void> => {
+    const wanted = generation;
+    if (stream === undefined || context === undefined || node === undefined) return;
+    let granted: MediaStream;
+    try {
+      granted = await environment.getUserMedia(CAPTURE);
+    } catch (cause) {
+      if (wanted !== generation) return;
+      paused = true;
+      report({ paused: true, failure: reopenFailure(cause) });
+      return;
+    }
+    if (wanted !== generation || context === undefined || node === undefined) {
+      for (const track of granted.getTracks()) track.stop();
+      return;
+    }
+    unwatch[0]?.();
+    for (const track of stream?.getTracks() ?? []) track.stop();
+    source?.disconnect();
+    stream = granted;
+    source = context.createMediaStreamSource(granted);
+    source.connect(node);
+    unwatch[0] = watchTracks(granted, reopen);
+    void context.resume().catch(ignore);
+    reset();
+    back();
+  };
+  /** One reopen at a time: a second ask joins the one in flight. */
+  const reopen = (): Promise<void> => {
+    reopening ??= open().finally(() => {
+      reopening = undefined;
+    });
+    return reopening;
+  };
   return {
+    resume: reopen,
     setMuted(next) {
       if (next === muted) return;
       muted = next;
       straddles = !next;
       reset();
     },
-    async start(onUnit, linkClass, onFailed) {
+    async start(onUnit, linkClass, onFailed, onState) {
       const wanted = generation;
-      const granted = await environment.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      const granted = await environment.getUserMedia(CAPTURE);
       if (wanted !== generation) {
         // Stopped while the browser was still asking: the capture it now hands over is released before anything is built on it.
         for (const track of granted.getTracks()) track.stop();
@@ -120,12 +225,13 @@ export function browserMic(
       };
       stream = granted;
       context = environment.createContext(STREAM_SAMPLE_RATE);
-      const source = context.createMediaStreamSource(stream);
+      source = context.createMediaStreamSource(stream);
       node = context.createScriptProcessor(2048, 1, 1);
       rate = context.sampleRate;
       reset();
       node.onaudioprocess = event => {
         // Zeros stand in for a muted block, so the unit cadence goes on and no muted sample is ever buffered or interpolated.
+        lastBlockAt = environment.now();
         const raw = event.inputBuffer.getChannelData(0);
         const mutedAtCapture = muted || straddles;
         const fresh = resample(mutedAtCapture ? new Float32Array(raw.length) : raw);
@@ -148,14 +254,32 @@ export function browserMic(
       source.connect(node);
       node.connect(silent);
       silent.connect(context.destination);
+      report = onState ?? ignore;
+      paused = false;
+      lastBlockAt = environment.now();
+      unwatch = [
+        watchTracks(granted, reopen),
+        environment.onVisibility(() => {
+          if (paused && environment.visible()) void reopen();
+        }),
+        environment.repeat(() => {
+          if (!paused && !environment.visible() && environment.now() - lastBlockAt > STALL_MS) pause();
+        }, STALL_CHECK_MS),
+      ];
     },
     stop() {
       generation += 1;
+      for (const off of unwatch) off();
+      unwatch = [];
+      paused = false;
+      report = ignore;
       if (node !== undefined) node.onaudioprocess = null;
+      source?.disconnect();
       node?.disconnect();
       for (const track of stream?.getTracks() ?? []) track.stop();
       void context?.close();
       node = undefined;
+      source = undefined;
       stream = undefined;
       context = undefined;
       encoder?.close();
@@ -168,6 +292,16 @@ function browserEnvironment(): MicEnvironment {
   return {
     getUserMedia: async constraints => await navigator.mediaDevices.getUserMedia(constraints),
     createContext: sampleRate => new AudioContext({ sampleRate }),
+    visible: () => document.visibilityState !== 'hidden',
+    onVisibility: listener => {
+      document.addEventListener('visibilitychange', listener);
+      return () => document.removeEventListener('visibilitychange', listener);
+    },
+    now: () => performance.now(),
+    repeat: (run, ms) => {
+      const timer = setInterval(run, ms);
+      return () => clearInterval(timer);
+    },
   };
 }
 

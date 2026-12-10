@@ -188,6 +188,50 @@ export const KEPT_ROUTES: readonly KeptRoute[] = [
       title: 'the ledger and the queue are kept, not noStore, and built under the secrets guard',
     },
   },
+  {
+    table: 'route',
+    key: 'GET /v1/board/tasks/:taskId',
+    reason:
+      "the board's task text as the board draws it (titles, summaries, now / done / next, PR links and their state, lanes, who owns a task, an ask's text, the newest five history entries; notes included, which can quote what a ferret saw; never a pane, page or vault text); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers; an accepted risk, listed in docs/security/held-board.md",
+    proof: {
+      file: 'packages/plugins/board/tests/unit/find-held.test.ts',
+      title:
+        'B3 the page, the counts and the task read are kept and no longer noStore, and no other Board read is kept',
+    },
+  },
+  {
+    table: 'route',
+    key: 'GET /v1/board/cards/:cardId',
+    reason:
+      "the board's task text as the board draws it (titles, summaries, now / done / next, PR links and their state, lanes, who owns a task, an ask's text, the newest five history entries; notes included, which can quote what a ferret saw; never a pane, page or vault text); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers; an accepted risk, listed in docs/security/held-board.md",
+    proof: {
+      file: 'packages/plugins/board/tests/unit/find-held.test.ts',
+      title:
+        'B3 the page, the counts and the task read are kept and no longer noStore, and no other Board read is kept',
+    },
+  },
+  {
+    table: 'route',
+    key: 'GET /v1/board/find',
+    reason:
+      "the board's task text as the board draws it (titles, summaries, now / done / next, PR links and their state, lanes, who owns a task, an ask's text, the newest five history entries; notes included, which can quote what a ferret saw; never a pane, page or vault text); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers; an accepted risk, listed in docs/security/held-board.md",
+    proof: {
+      file: 'packages/plugins/board/tests/unit/find-held.test.ts',
+      title:
+        'B3 the page, the counts and the task read are kept and no longer noStore, and no other Board read is kept',
+    },
+  },
+  {
+    table: 'route',
+    key: 'GET /v1/board/counts',
+    reason:
+      "the board's task text as the board draws it (titles, summaries, now / done / next, PR links and their state, lanes, who owns a task, an ask's text, the newest five history entries; notes included, which can quote what a ferret saw; never a pane, page or vault text); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers; an accepted risk, listed in docs/security/held-board.md",
+    proof: {
+      file: 'packages/plugins/board/tests/unit/find-held.test.ts',
+      title:
+        'B3 the page, the counts and the task read are kept and no longer noStore, and no other Board read is kept',
+    },
+  },
 ];
 
 /** Whether `diff` is the removal of `noStore` that a `KEPT_ROUTES` entry names for this very route. */

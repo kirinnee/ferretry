@@ -70,10 +70,6 @@ export class AgentChild {
     return this.child.pid;
   }
 
-  get ended(): boolean {
-    return this.#ended;
-  }
-
   /** One request: its result, or why there is none. At most {@link MAX_PENDING_REQUESTS} are in flight. */
   call(method: string, params: unknown, deadline?: Duration): Promise<Result<unknown, RpcFailure>> {
     if (this.#ended) return Promise.resolve(err({ kind: 'exited' }));

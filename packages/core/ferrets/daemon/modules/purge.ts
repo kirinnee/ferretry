@@ -68,16 +68,21 @@ export function ferretFileRemover(deps: {
 
 /**
  * What is not finished for a ferret, as a sentence (or none): an effect that was begun and not settled (a send into its
- * pane that may or may not have happened), or a move in flight. Reads only that ferret's own `effects/` folder, bounded.
+ * pane that may or may not have happened), a move in flight, or a pending/unknown receipt of the kernel's exactly-once
+ * store for that ferret as the caller (`receipts`, one indexed read). Reads only that ferret's own `effects/` folder, bounded.
  * A record that cannot be read or is too many counts as unfinished: a purge must never guess.
  */
 export function ferretUnfinished(deps: {
   readonly roots: Pick<RootsPort, 'root'>;
   readonly state: Pick<StatePort, 'version'>;
+  /** The kernel's `retention.unsettled`: a sentence when the caller named holds a begun-and-unsettled request. */
+  readonly receipts: (caller: string) => Promise<string | undefined>;
 }): (id: FerretId) => Promise<string | undefined> {
   return async id => {
     if ((await deps.state.version(MoveInflightFiles, id).catch(() => ({}))) !== undefined)
       return 'a move of it is in flight';
+    const pending = await deps.receipts(`ferret:${id}`);
+    if (pending !== undefined) return pending;
     const own: RootHandle = deps.roots.root(FERRET_SESSIONS_ROOT, { subfolder: id });
     const folder = own.resolve('effects');
     if (!folder.ok) return 'its effect ledger cannot be read';

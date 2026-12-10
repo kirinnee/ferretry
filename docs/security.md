@@ -243,7 +243,7 @@ Said plainly, because "zero trust" sounds like more than it is:
 - **The 30-day idle window.** A device used once a month never expires. Revoke devices you stopped
   using.
 - **Relay metadata.** The relay sees your machine's fingerprint, IP addresses, timing and sizes.
-- **What a device keeps, and what an agenda answer's size can say.** Declared in full, one page each, in [the security details](security/index.md): [agenda answer size](security/agenda-answer-size.md), [held reads](security/held-reads.md), [the chat's held tail](security/held-chat-tail.md), [the Inbox's held roll-up](security/held-inbox-roll-up.md) and [what this device keeps of what you answered](security/held-answers.md).
+- **What a device keeps, and what an agenda answer's size can say.** Declared in full, one page each, in [the security details](security/index.md): [agenda answer size](security/agenda-answer-size.md), [held reads](security/held-reads.md), [the chat's held tail](security/held-chat-tail.md), [the Inbox's held roll-up](security/held-inbox-roll-up.md), [the Board's held pages](security/held-board.md) and [what this device keeps of what you answered](security/held-answers.md).
 - **Being cut off.** A relay or network can drop your traffic.
 - **Device health.** Nothing checks your phone's OS version, screen lock or disk encryption.
 - **Clone from a machine you don't trust.** The preview shows every command, but only you can decide

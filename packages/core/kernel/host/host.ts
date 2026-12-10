@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import type {
   BinaryNames,
@@ -170,7 +171,14 @@ import type { HostStatePort, PrivatePin } from './state/state-port.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
-import { ReceiptStore, receiptFileProblem } from './receipts/store.ts';
+import {
+  OLD_RECEIPT_FILE_NAME,
+  oldReceiptsSentence,
+  RECEIPT_FILE_NAME,
+  RECEIPTS_WORKER_URL,
+  ReceiptsFile,
+} from './receipts/receipts-db.ts';
+import { openWorkerDb, type SettlingWorkerDb } from '../worker-db/index.ts';
 import { composePrivateFiles, privacyRefusals } from '../manifest/privacy.ts';
 import { ensureInternalRootBases, ensureWorktreesBase, ownFolderSpellings, rootsPortFor } from './roots.ts';
 import { NO_PROCESS_TABLE, type ProcessTable, processesPortFor } from './processes.ts';
@@ -1034,7 +1042,11 @@ async function bootLocked(
       roots: rootsPort,
       events: events.portFor(manifest.id, manifest.data?.publishes ?? []),
       jobs: jobs.portFor(manifest.id),
-      retention: retention.portFor(manifest.id, fn => lifecycle.onStop(fn)),
+      retention: retention.portFor(
+        manifest.id,
+        fn => lifecycle.onStop(fn),
+        async caller => await receipts.unsettled(caller),
+      ),
       workers: workersFor(
         adapters.workers,
         () => {
@@ -1496,7 +1508,7 @@ async function bootLocked(
         ...bootNotes,
         ...leftoverNotes(),
         ...pastBudgetLines(home, pastBudget.current),
-        ...receiptLines(),
+        ...(await receiptLines()),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
         ...(await programLines()),
       ]),
@@ -1581,22 +1593,46 @@ async function bootLocked(
     },
     ...(adapters.compressor === undefined ? {} : { compressor: adapters.compressor }),
   };
-  // The receipts of idempotent routes (CORE-6b): opened by the first call that needs one, closed with the host.
-  let receiptStore: ReceiptStore | undefined;
-  const receiptPath = join(home, 'state', 'kernel', 'receipts.sqlite');
+  // The receipts of `via: 'kernel'` idempotent routes (CORE-6d): a worker-db store on its own thread, opened at boot without
+  // waiting for it (a call that needs it waits for the open), closed with the host. The old `receipts.sqlite` is never read.
+  let receiptOpening: Promise<SettlingWorkerDb> | undefined;
+  const receiptWorkers = workersFor(adapters.workers, () => () => ({
+    path: join(home, 'state', 'kernel', ReceiptsFile.path),
+    label: RECEIPT_FILE_NAME,
+  }));
   const receipts = new ExactlyOnce({
-    store: () => (receiptStore ??= new ReceiptStore({ path: receiptPath })),
+    // ExactlyOnce keeps a successful open and asks again after a failed one, so a repaired file heals without a restart.
+    db: () =>
+      (receiptOpening = openWorkerDb({ workers: receiptWorkers, url: RECEIPTS_WORKER_URL, def: ReceiptsFile, clock })),
     nowMs: () => clock.nowMs(),
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
-    // Said once per cause: every mutating request is refused (503, no effect) until the file is dealt with.
+    // Said once per cause: every `via: 'kernel'` mutating request is refused (503, no effect) until the file is dealt with.
     troubled: cause => log.warn(cause),
   });
-  receipts.warm();
-  /** The receipt store's standing doctor line: only when it cannot be used (a store that works says nothing). */
-  const receiptLines = (): readonly DoctorLine[] => {
-    const problem = receipts.trouble ?? (receiptStore === undefined ? receiptFileProblem(receiptPath) : undefined);
-    return problem === undefined ? [] : [{ plugin: 'kernel', state: 'fail', name: 'receipts', detail: problem }];
-  };
+  void receipts.warm();
+  const oldReceiptFile = join(home, OLD_RECEIPT_FILE_NAME);
+  /** The receipt store's standing doctor lines: a store that cannot be used, a file grown too big, an old file left behind. */
+  const receiptLines = async (): Promise<readonly DoctorLine[]> => [
+    ...(receipts.trouble === undefined
+      ? []
+      : [{ plugin: 'kernel', state: 'fail' as const, name: 'receipts', detail: receipts.trouble }]),
+    ...(receipts.warning === undefined
+      ? []
+      : [{ plugin: 'kernel', state: 'warn' as const, name: 'receipts', detail: receipts.warning }]),
+    ...((await stat(oldReceiptFile).then(
+      () => true,
+      () => false,
+    ))
+      ? [
+          {
+            plugin: 'kernel',
+            state: 'warn' as const,
+            name: 'old-receipts',
+            detail: oldReceiptsSentence(OLD_RECEIPT_FILE_NAME),
+          },
+        ]
+      : []),
+  ];
   const dispatcher = new Dispatcher({ ...bindings, receipts }, { routes, sockets, memberRoutes });
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
@@ -1762,7 +1798,7 @@ async function bootLocked(
       ...bootNotes,
       ...leftoverNotes(),
       ...pastBudgetLines(home, pastBudget.current),
-      ...receiptLines(),
+      ...(await receiptLines()),
       ...(await doctorLines(records, hooks, jobs, data.refused)),
       ...(await programLines()),
     ],
@@ -1836,8 +1872,13 @@ async function bootLocked(
         watched = undefined;
         trace.push('stop:jobs');
         await jobs.stop();
-        receiptStore?.close();
-        receiptStore = undefined;
+        receipts.close();
+        // An open still in progress is waited for, so no worker thread outlives the host.
+        await receiptOpening?.then(
+          db => db.close(),
+          () => undefined,
+        );
+        receiptOpening = undefined;
         for (const manifest of [...order].reverse()) {
           const record = records.get(manifest.id) as PluginRecord;
           trace.push(`stop:${manifest.id}`);

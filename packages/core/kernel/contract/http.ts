@@ -84,6 +84,23 @@ export interface ApiResponse {
    * id may be sent again with a fixed body. Set it only where the refusal came before the first effect.
    */
   readonly noEffect?: true;
+  /**
+   * The store's receipt that this answer's effect and its request id were recorded together (CORE-6d, N4): a `via: 'store'`
+   * handler copies it from its `mutate` answer, and the kernel refuses a 2xx from such a handler that does not carry the receipt
+   * for THIS call, because a handler that ignored `call.once` has no exactly-once at all.
+   */
+  readonly ledger?: LedgerReceipt;
+}
+
+declare const ledgerReceipt: unique symbol;
+/**
+ * What a worker-db `mutate` answers for a request that named a caller and an id: the proof that the id went INTO the
+ * transaction. Only the store mints one (a handler cannot build it without a cast, and the kernel checks who it names).
+ */
+export interface LedgerReceipt {
+  readonly [ledgerReceipt]: true;
+  readonly caller: string;
+  readonly requestId: string;
 }
 
 export interface PlainApiResponse extends ApiResponse {

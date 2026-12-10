@@ -1483,9 +1483,13 @@ export class DaemonStorage {
     const lineage = await this.ancestors(id, true);
     const revived: SessionId[] = [];
     await this.changeRegistry(async current => {
-      const restore = lineage.filter(session => current.has(session) || this.index.findSession(session) === undefined);
-      if (restore.length === 0) return undefined;
-      revived.splice(0, revived.length, ...lineage.filter(session => current.has(session)));
+      // A purged id (tombstone set, files going) is never put back in the live index, but its archive membership still goes.
+      const gone = lineage.filter(session => this.purgedCheck(session));
+      const restore = lineage.filter(
+        session => !gone.includes(session) && (current.has(session) || this.index.findSession(session) === undefined),
+      );
+      if (restore.length === 0 && !gone.some(session => current.has(session))) return undefined;
+      revived.splice(0, revived.length, ...lineage.filter(session => current.has(session) && !gone.includes(session)));
       // Publish live rows before forgetting archive membership. A failed rebuild leaves every archived entry
       // available for retry; also repair a missing live row even when no registry entry remains.
       for (const session of restore) {

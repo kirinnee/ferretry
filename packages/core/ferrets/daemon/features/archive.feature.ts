@@ -46,7 +46,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         const session = isFerretSession(id);
         return session !== undefined && sessionStore.isArchived(session);
       },
-      inUse: ferretUnfinished({ roots: kernel.roots, state: kernel.state }),
+      inUse: ferretUnfinished({
+        roots: kernel.roots,
+        state: kernel.state,
+        receipts: async caller => await kernel.retention.unsettled(caller),
+      }),
       removeFiles: ferretFileRemover({
         state: kernel.state,
         roots: kernel.roots,

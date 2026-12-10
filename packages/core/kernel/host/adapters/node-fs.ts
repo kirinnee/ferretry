@@ -141,7 +141,7 @@ export interface OpenedDirectory {
 
 /** The kernel's filesystem seam: the only place `node:fs` is used by the host (§7.7 `banned-globals`). */
 export interface HostFs {
-  /** This process's current soft RLIMIT_NOFILE; absent/unknown where the host cannot read it. */
+  /** This process's current soft RLIMIT_NOFILE; undefined where the host has none to read, a rejection where libc cannot be loaded (callers treat both as unknown). */
   descriptorLimit?(): Promise<number | undefined>;
   realpath(path: string): Promise<string>;
   lstat(path: string): Promise<
@@ -218,21 +218,21 @@ const NEW_FILE =
 const READ_DIRECTORY = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const READ_CHUNK_BYTES = 64 * 1024;
 
-/** POSIX getrlimit(int, struct rlimit*): both supported 64-bit platforms use two unsigned 64-bit fields. */
+/**
+ * POSIX getrlimit(int, struct rlimit*): both supported 64-bit platforms use two unsigned 64-bit fields. A libc that cannot be
+ * loaded REJECTS (the one caller, the departed-folder fence, treats a rejection as an unknown limit), so there is no second,
+ * silent "unknown" path here that no host can reach.
+ */
 async function descriptorLimit(): Promise<number | undefined> {
   if (process.platform !== 'linux' && process.platform !== 'darwin') return undefined;
+  const library = dlopen(LIBC, { getrlimit: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 } });
   try {
-    const library = dlopen(LIBC, { getrlimit: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 } });
-    try {
-      const limits = new BigUint64Array(2);
-      // RLIMIT_NOFILE is 7 on Linux and 8 on Darwin; only the soft limit (rlim_cur) budgets witnesses.
-      if (library.symbols.getrlimit(process.platform === 'darwin' ? 8 : 7, ptr(limits)) !== 0) return undefined;
-      return Number(limits[0]);
-    } finally {
-      library.close();
-    }
-  } catch {
-    return undefined;
+    const limits = new BigUint64Array(2);
+    // RLIMIT_NOFILE is 7 on Linux and 8 on Darwin; only the soft limit (rlim_cur) budgets witnesses.
+    if (library.symbols.getrlimit(process.platform === 'darwin' ? 8 : 7, ptr(limits)) !== 0) return undefined;
+    return Number(limits[0]);
+  } finally {
+    library.close();
   }
 }
 

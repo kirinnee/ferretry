@@ -63,7 +63,7 @@ export default definePlugin({
         // between the call and its answer a repeat is `409 outcome_unknown`. The client then reads the audit log, whose
         // `ferretry-harness.app-called` row (names only) is the one durable trace that this ferret's call was made, instead of sending
         // a new id. The client must send `x-fy-request-id` (an idempotent route refuses a call without one).
-        idempotent: { reconcile: 'GET /v1/audit' },
+        idempotent: { via: 'kernel', reconcile: 'GET /v1/audit' },
       }),
     ],
   },
