@@ -51,8 +51,15 @@ export function memoryReceiptDb(nowMs: () => number): MemoryReceiptDb {
       failures = Array.from({ length: count }, () => failure);
     },
     mutate: mutation => call({ op: 'mutate', mutation }),
-    settle: (caller, requestId, digest, result) =>
-      call({ op: 'settle', caller, requestId, ...(digest === undefined ? {} : { digest }), result }),
+    settle: (caller, requestId, digest, result, options) =>
+      call({
+        op: 'settle',
+        caller,
+        requestId,
+        ...(digest === undefined ? {} : { digest }),
+        ...(options?.only === undefined ? {} : { only: options.only }),
+        result,
+      }),
     read: <Row>(sql: string, params: readonly unknown[] = []) =>
       call<readonly Row[]>({ op: 'read', sql, params, shape: 'point' }),
     sweep: async () => {

@@ -41,9 +41,10 @@ A worker `timeout` is the one outcome-unknown: `dbFailureResponse` (from `@ferre
 | a call while `receipts.db` cannot be used                 | `503 receipts_unavailable`, nothing applied; the sentence names the file    |
 
 The in-flight write and every settle are worker calls with a deadline (2 s); the main thread only hashes the body. A begin
-that times out may have written its row, so the kernel releases it once (a digest-guarded `settle` to nothing; a no-op when the
-row never landed) and answers `409 outcome_unknown` naming the `reconcile` read, never a false "no effect" 503. The handler did not
-run. A begin whose id was already used for another request answers every waiting repeat `422 request_id_reused` too.
+that times out may have written its row, so the kernel releases it once and answers `409 outcome_unknown` naming the `reconcile` read, never a false "no effect" 503. The handler did not
+run. The release can only take back the row THIS attempt wrote: the begin puts a per-attempt nonce in its in-flight text and the
+`settle` carries an exact-result guard (`AND result = ?`), so a repeat whose begin merely replayed an older `done`, `in-flight`,
+`unknown` or `unkept` row (and then timed out) never deletes it, and the effect is never run twice. A begin whose id was already used for another request answers every waiting repeat `422 request_id_reused` too.
 
 ## The 4xx rule
 
@@ -85,7 +86,11 @@ A state marker (≤ 1 KiB) always settles. Bytes are bytes (`octet_length`), nev
 
 **How the check stays cheap.** The store keeps a RUNNING total per caller per hour in `meta` (`held\n<caller>\n<hour>` = `{r, b}`),
 changed in the same transaction as the row (add, settle, release, sweep). A check reads at most 24 (ferret) or 168 (person) small
-rows, however many rows the caller holds. Measured (M, a person with 19,950 rows / ~32 MB, box load ~15): summing the rows took
+rows, however many rows the caller holds. A counter is two non-negative whole numbers; anything else (not a number, malformed
+JSON, a negative total) is DAMAGED and fails closed for that caller only: its NEW ids answer `503` with a sentence naming the
+damaged counter (ids it already holds still replay; other callers are untouched), and nothing is clamped. The 7-day sweep skips a
+damaged bucket instead of stopping, and the kernel logs it once after a sweep. A store that predates the counters can show a
+damaged total for a caller whose old rows settle inside an hour that also holds new ones; it fails closed the same way until the hour leaves the window. Measured (M, a person with 19,950 rows / ~32 MB, box load ~15): summing the rows took
 37-57 ms per begin; the running total takes about 2 ms. The window is whole hours; rows that predate the totals are not counted.
 
 The cap counts per STORE, not globally per caller: a caller may hold its cap in each worker-db store it writes.

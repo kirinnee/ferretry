@@ -12,6 +12,7 @@ import { STANDARD_SCHEMA } from './schema.ts';
 import {
   type ChangesAnswer,
   type ClaimAnswer,
+  counterDamaged,
   DB_LIMITS,
   type LeasedEffect,
   type Mutation,
@@ -336,7 +337,9 @@ export function sweepChunk(db: SqliteHandle, now: number): SweepAnswer {
       const group = freed.get(key) ?? { caller: row.caller, at: row.at, rows: 0, bytes: 0 };
       freed.set(key, { ...group, rows: group.rows + 1, bytes: group.bytes + row.size });
     }
-    for (const group of freed.values()) adjustHeld(db, group.caller, group.at, -group.rows, -group.bytes);
+    // A bucket that cannot be read is skipped (its rows are gone all the same), so one damaged counter never stops the sweep for
+    // everyone. It sits outside every window by now, so it cannot refuse anybody; the kernel says so once (`ExactlyOnce` reads for them after each sweep).
+    for (const group of freed.values()) bump(db, group.caller, group.at, -group.rows, -group.bytes);
     return old.length;
   });
   if (requests > 0) return { deleted: requests, more: true };
@@ -377,37 +380,68 @@ const hourOf = (at: number): number => Math.floor(at / HOUR_MS);
 const heldPrefix = (caller: string): string => `held\n${caller}\n`;
 const heldKey = (caller: string, at: number): string => heldPrefix(caller) + String(hourOf(at)).padStart(10, '0');
 
+/** A counter is two non-negative whole numbers, `{r, b}`; anything else is damaged (never read as zero, never "unlimited"). */
+function parseCounter(value: unknown): { readonly r: number; readonly b: number } | undefined {
+  if (typeof value !== 'string') return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (typeof parsed !== 'object' || parsed === null) return undefined;
+    const { r, b } = parsed as { r?: unknown; b?: unknown };
+    return Number.isSafeInteger(r) && Number.isSafeInteger(b) && (r as number) >= 0 && (b as number) >= 0
+      ? { r: r as number, b: b as number }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * Adds `rows` and `bytes` (either may be negative) to the caller's total for the hour of `at`, in the caller's transaction.
- * An hour that holds no row any more is removed, so the totals clean themselves up as rows age out through the sweep.
+ * Adds `rows` and `bytes` (either may be negative) to the caller's total for the hour of `at`: `damaged` (and nothing written)
+ * when the stored counter cannot be read or the new total would be negative. An hour that holds no row any more is removed.
  */
-export function adjustHeld(db: SqliteHandle, caller: string, at: number, rows: number, bytes: number): void {
-  if (caller === SELF_CALLER) return;
+function bump(db: SqliteHandle, caller: string, at: number, rows: number, bytes: number): 'ok' | 'damaged' {
+  if (caller === SELF_CALLER) return 'ok';
   const key = heldKey(caller, at);
-  const stored = db.query<{ r: number; b: number }>(
-    "SELECT json_extract(value, '$.r') AS r, json_extract(value, '$.b') AS b FROM meta WHERE key = ? LIMIT 1",
-    [key],
-  )[0];
+  const raw = db.query<{ value: unknown }>('SELECT value FROM meta WHERE key = ? LIMIT 1', [key])[0];
+  const stored = raw === undefined ? undefined : parseCounter(raw.value);
+  if (raw !== undefined && stored === undefined) return 'damaged';
   const r = (stored?.r ?? 0) + rows;
   if (r <= 0) {
+    // A row that predates the counters has no bucket to leave: nothing to write. Under a bucket, a total below zero is damage.
+    if (stored !== undefined && r < 0) return 'damaged';
     if (stored !== undefined) db.run('DELETE FROM meta WHERE key = ?', [key]);
-    return;
+    return 'ok';
   }
+  const b = (stored?.b ?? 0) + bytes;
+  if (b < 0) return 'damaged';
   db.run('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [
     key,
-    JSON.stringify({ r, b: Math.max(0, (stored?.b ?? 0) + bytes) }),
+    JSON.stringify({ r, b }),
   ]);
+  return 'ok';
+}
+
+/** {@link bump} in the caller's transaction: a damaged counter throws, so the whole write rolls back and that caller is refused. */
+export function adjustHeld(db: SqliteHandle, caller: string, at: number, rows: number, bytes: number): void {
+  if (bump(db, caller, at, rows, bytes) === 'damaged') throw new OpFailure(counterDamaged(caller));
 }
 
 /** What a caller holds inside its window: BYTES (`octet_length`, never characters) and ids, from the running totals. */
 function heldBy(db: SqliteHandle, now: number, caller: string): { readonly rows: number; readonly bytes: number } {
   const first = hourOf(now - capsOf(caller).windowHours * HOUR_MS);
   const prefix = heldPrefix(caller);
-  const held = db.query<{ rows: number; bytes: number }>(
-    "SELECT coalesce(sum(json_extract(value, '$.r')), 0) AS rows, coalesce(sum(json_extract(value, '$.b')), 0) AS bytes FROM meta WHERE key >= ? AND key < ?",
-    [prefix + String(first).padStart(10, '0'), prefix + 'a'],
-  )[0];
-  return { rows: held?.rows ?? 0, bytes: held?.bytes ?? 0 };
+  let rows = 0;
+  let bytes = 0;
+  for (const row of db.query<{ value: unknown }>('SELECT value FROM meta WHERE key >= ? AND key < ?', [
+    prefix + String(first).padStart(10, '0'),
+    prefix + 'a',
+  ])) {
+    const counter = parseCounter(row.value);
+    if (counter === undefined) throw new OpFailure(counterDamaged(caller));
+    rows += counter.r;
+    bytes += counter.b;
+  }
+  return { rows, bytes };
 }
 
 /**
@@ -423,6 +457,10 @@ const MARKER_BYTES = 1024;
  * the answer lands at settle, so concurrent ids could each pass the begin check and then together hold far more than the
  * budget. The caller's OTHER rows plus this result must fit (the row being settled is replaced, not added), else
  * `caller-full` and the row is left as it was. A result up to {@link MARKER_BYTES} always settles.
+ *
+ * `only` (CORE-6d review r2 B1) is an exact-result guard: the row is touched only while its result is EXACTLY that text. A
+ * begin writes a per-attempt nonce into its in-flight text and releases with it, so it can only ever take back the row IT
+ * wrote, never a done, in-flight, unknown or unkept row an earlier attempt left.
  */
 export function settleRequest(
   db: SqliteHandle,
@@ -431,10 +469,11 @@ export function settleRequest(
   requestId: string,
   digest: string | undefined,
   result: string | null,
+  only?: string,
 ): number {
   if (result !== null) checkWrite(result);
-  const guard = digest === undefined ? '' : ' AND digest = ?';
-  const key = digest === undefined ? [caller, requestId] : [caller, requestId, digest];
+  const guard = (digest === undefined ? '' : ' AND digest = ?') + (only === undefined ? '' : ' AND result = ?');
+  const key = [caller, requestId, ...(digest === undefined ? [] : [digest]), ...(only === undefined ? [] : [only])];
   return db.transaction(() => {
     const old = db.query<{ at: number; size: number }>(
       `SELECT at, octet_length(result) AS size FROM requests WHERE caller = ? AND request_id = ?${guard} LIMIT 1`,

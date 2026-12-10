@@ -60,6 +60,11 @@ export interface CallOptions {
   readonly deadlineMs?: number;
 }
 
+/** What a `settle` may also say: `only` makes it touch the row only while the row's result is exactly that text. */
+interface SettleOptions extends CallOptions {
+  readonly only?: string;
+}
+
 export interface WorkerDb {
   /** A point read: ≤ 1 MiB of JSON back. */
   read<Row>(sql: string, params?: readonly unknown[], options?: CallOptions): Promise<DbResult<readonly Row[]>>;
@@ -98,7 +103,7 @@ export interface SettlingWorkerDb extends WorkerDb {
     requestId: string,
     digest: string | undefined,
     result: string | null,
-    options?: CallOptions,
+    options?: SettleOptions,
   ): Promise<DbResult<number>>;
 }
 
@@ -357,7 +362,17 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
       return answer;
     },
     settle: (caller, requestId, digest, result, o) =>
-      call({ op: 'settle', caller, requestId, ...(digest === undefined ? {} : { digest }), result }, o),
+      call(
+        {
+          op: 'settle',
+          caller,
+          requestId,
+          ...(digest === undefined ? {} : { digest }),
+          ...(o?.only === undefined ? {} : { only: o.only }),
+          result,
+        },
+        o,
+      ),
     changesSince: (since, limit, o) => call({ op: 'changes', since, limit }, o),
     sweep,
     inflight: () => waiting.size + parked.length,

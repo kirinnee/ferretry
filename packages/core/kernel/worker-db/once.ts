@@ -4,7 +4,7 @@
  */
 import { ONCE_CODES, outcomeUnknown, requestIdReused } from '../contract/once.ts';
 import { type ApiResponse, errorResponse } from '../contract/http.ts';
-import type { DbFailure } from './protocol.ts';
+import { type DbFailure, isCounterDamaged } from './protocol.ts';
 
 /** The sentence for a caller over its cap, naming what it holds. */
 export const callerFull = (failure: Extract<DbFailure, { kind: 'caller-full' }>): ApiResponse => ({
@@ -44,8 +44,10 @@ export function dbFailureResponse(failure: DbFailure, reconcile: string): ApiRes
       return nothing(503, failure.damage.sentence, ONCE_CODES.unavailable);
     case 'stale':
       return nothing(409, 'this changed while it was being applied; nothing changed, read it again', 'stale');
-    case 'lease-lost':
     case 'failed':
+      if (isCounterDamaged(failure)) return nothing(503, failure.message, ONCE_CODES.unavailable);
+      return nothing(503, 'this store could not apply the change; nothing changed', ONCE_CODES.unavailable);
+    case 'lease-lost':
       return nothing(503, 'this store could not apply the change; nothing changed', ONCE_CODES.unavailable);
   }
 }

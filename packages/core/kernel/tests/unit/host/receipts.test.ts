@@ -758,6 +758,53 @@ describe('CORE-6d round 1: the byte cap at settle, a begin that times out, a beg
     expect(world.effects).toHaveLength(1);
   });
 
+  /** A store whose answer to the `nth` begin (0-based) is lost AFTER it ran: the begin of a repeat that missed its deadline. */
+  function lostNthBegin(world: World, nth: number): ReceiptDb {
+    let seen = 0;
+    return {
+      ...world.db,
+      mutate: async mutation => {
+        const real = await world.db.mutate(mutation);
+        return seen++ === nth ? { ok: false, error: { kind: 'timeout' } } : real;
+      },
+    };
+  }
+  const rowOf = (world: World) =>
+    world.db.raw.query<{ result: string }>('SELECT result FROM requests WHERE caller = ?', ['host'])[0]?.result;
+
+  test('r2 B1: a repeat whose begin TIMES OUT over a DONE row never deletes it: the next repeat replays, the effect ran once', async () => {
+    const world = newWorld();
+    const { dispatcher } = open(world, { db: async () => lostNthBegin(world, 1) });
+    const first = await send(dispatcher, 'again', { a: 1 });
+    expect(first.status).toBe(200);
+    const done = rowOf(world);
+    const lost = await send(dispatcher, 'again', { a: 1 }); // its begin only REPLAYED the done row, then missed the deadline
+    expect(lost.status).toBe(409);
+    expect(json(lost).code).toBe('outcome_unknown');
+    expect(rowOf(world)).toBe(done);
+    const next = await send(dispatcher, 'again', { a: 1 });
+    expect(next.status).toBe(200);
+    expect(json(next)).toMatchObject({ applied: 1, replayed: true });
+    expect(world.effects).toHaveLength(1);
+  });
+
+  for (const [name, state, status] of [
+    ['in-flight', { s: 'in-flight', until: 9_999_999_999 }, 409],
+    ['unknown', { s: 'unknown', until: 9_999_999_999 }, 409],
+    ['unkept', { s: 'unkept', until: 9_999_999_999, status: 200 }, 200],
+  ] as const)
+    test(`r2 B1: the same over an ${name} row (a crash left it): still never released, never re-run`, async () => {
+      const world = newWorld();
+      const { dispatcher } = open(world, { db: async () => lostNthBegin(world, 1) });
+      expect((await send(dispatcher, 'crash', { a: 1 })).status).toBe(200);
+      world.db.raw.run('UPDATE requests SET result = ? WHERE caller = ?', [JSON.stringify(state), 'host']);
+      const row = rowOf(world);
+      expect((await send(dispatcher, 'crash', { a: 1 })).status).toBe(409); // the lost begin
+      expect(rowOf(world)).toBe(row);
+      for (let i = 0; i < 3; i += 1) expect((await send(dispatcher, 'crash', { a: 1 })).status).toBe(status);
+      expect(world.effects).toHaveLength(1);
+    });
+
   test('N1: a begin that times out AND whose release also fails still answers outcome_unknown (the row, if any, stays in-flight)', async () => {
     const world = newWorld();
     world.db.failNext(2);
@@ -841,5 +888,34 @@ describe('CORE-6d round 1, N4: a via:store handler must carry its ledger receipt
     };
     const { dispatcher } = open(world, { routes: [refusing] });
     expect((await send(dispatcher, 'id-1', 'a')).status).toBe(409);
+  });
+});
+
+describe('CORE-6d round 2, B2: a damaged counter is said once after the sweep', () => {
+  test('the sweep log names it once per cause, and a healthy store says nothing', async () => {
+    const world = newWorld();
+    const said: string[] = [];
+    let tick: (() => void) | undefined;
+    const receipts = new ExactlyOnce({
+      db: async () => world.db,
+      nowMs: () => world.now,
+      after: (_ms, fn) => {
+        tick = fn;
+        return () => undefined;
+      },
+      troubled: cause => said.push(cause),
+    });
+    await receipts.warm();
+    tick?.();
+    await wait(30);
+    expect(said).toEqual([]);
+    world.db.raw.run('INSERT INTO meta (key, value) VALUES (?, ?)', ['held\nferret:a\n0000000001', '{"r":"x","b":1}']);
+    for (let i = 0; i < 3; i += 1) {
+      tick?.();
+      await wait(30);
+    }
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('damaged per-caller counter');
+    receipts.close();
   });
 });

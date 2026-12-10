@@ -40,7 +40,15 @@ function run(db: SqliteHandle, request: WireRequest): unknown {
     case 'changes':
       return changesSince(db, request.since, request.limit);
     case 'settle':
-      return settleRequest(db, request.at, request.caller, request.requestId, request.digest, request.result);
+      return settleRequest(
+        db,
+        request.at,
+        request.caller,
+        request.requestId,
+        request.digest,
+        request.result,
+        request.only,
+      );
     case 'sweep':
       return sweepChunk(db, request.at);
   }

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   type ApiRequest,
   type ApiResponse,
@@ -23,7 +23,8 @@ import {
   requireLedger,
 } from '../../contract/once.ts';
 import type { IdempotentRoute } from '../../contract/route.ts';
-import { callerFull } from '../../worker-db/once.ts';
+import { callerFull, dbFailureResponse } from '../../worker-db/once.ts';
+import { isCounterDamaged } from '../../worker-db/protocol.ts';
 import { failureResponse } from '../responses.ts';
 import { decodeHeld, encodeHeld, type Held, type ReceiptDb, receiptTrouble } from './receipts-db.ts';
 
@@ -159,6 +160,7 @@ export class ExactlyOnce {
   readonly #running = new Map<string, Running>();
   #trouble: string | undefined;
   #troubleSaid: string | undefined;
+  #countersSaid: string | undefined;
   #db: Promise<ReceiptDb> | undefined;
   #stopSweeping: (() => void) | undefined;
   #closed = false;
@@ -208,6 +210,20 @@ export class ExactlyOnce {
     if (db === undefined) return;
     await db.sweep().catch(() => undefined);
     await this.#measure(db);
+    await this.#checkCounters(db);
+  }
+
+  /** A running total some other writer damaged is skipped by the sweep and refuses its caller's new ids: say so once. */
+  async #checkCounters(db: ReceiptDb): Promise<void> {
+    const found = await db.read<{ n: number }>(
+      "SELECT count(*) AS n FROM (SELECT 1 FROM meta WHERE key LIKE 'held' || char(10) || '%' AND (json_valid(value) = 0 OR json_type(value, '$.r') IS NOT 'integer' OR json_type(value, '$.b') IS NOT 'integer' OR json_extract(value, '$.r') < 0 OR json_extract(value, '$.b') < 0) LIMIT 1)",
+    );
+    const sentence =
+      "the receipt store holds a damaged per-caller counter: that caller's new request ids are refused until it ages out of its window; the sweep skips it and carries on for everyone else";
+    if (found.ok && (found.value[0]?.n ?? 0) > 0 && this.#countersSaid !== sentence) {
+      this.#countersSaid = sentence;
+      this.#options.troubled?.(sentence);
+    }
   }
 
   async #measure(db: ReceiptDb): Promise<void> {
@@ -350,12 +366,9 @@ export class ExactlyOnce {
   ): Promise<Begun> {
     for (let attempt = 0; ; attempt++) {
       const now = this.#options.nowMs();
-      const stamp = {
-        caller,
-        requestId: recordId,
-        digest,
-        result: encodeHeld({ s: 'in-flight', until: now + windowMs }),
-      };
+      // The nonce makes this attempt's row recognisable: only it may be released if the answer is lost.
+      const mine = encodeHeld({ s: 'in-flight', until: now + windowMs, n: randomUUID() });
+      const stamp = { caller, requestId: recordId, digest, result: mine };
       const wrote = await db.mutate({ request: stamp, statements: [] });
       if (wrote.ok) {
         if (!wrote.value.replayed) return { kind: 'new' };
@@ -381,12 +394,16 @@ export class ExactlyOnce {
         return { kind: 'mismatch' };
       }
       if (failure.kind === 'caller-full') return { kind: 'refused', response: callerFull(failure) };
+      // A damaged counter refuses THIS caller's new ids with its own sentence; the store itself is fine, so no doctor trouble.
+      if (isCounterDamaged(failure)) return { kind: 'refused', response: dbFailureResponse(failure, reconcile) };
       this.#trouble = `the receipt store did not answer (${failure.kind}).`;
       if (failure.kind === 'timeout') {
         // A timeout may have committed the `in-flight` row even though no answer came, so "no effect" would be a false claim and
-        // the row would stick as unknown for the whole window. Release it once (digest-guarded, a no-op when it never landed),
-        // then say what is true: the handler never ran, but the receipt store did not answer, so read the reconcile route.
-        await db.settle(caller, recordId, digest, null);
+        // the row would stick as unknown for the whole window. Release it once, but ONLY while the row still says exactly what
+        // THIS attempt wrote (its nonce): a repeat's begin that merely replayed an older done / in-flight / unknown / unkept row
+        // never matches, so that row (and the effect it records) is never forgotten. Then say what is true: the handler never
+        // ran, but the receipt store did not answer, so read the reconcile route.
+        await db.settle(caller, recordId, digest, null, { only: mine });
         return { kind: 'refused', response: outcomeUnknown(reconcile) };
       }
       return { kind: 'refused', response: this.#unavailable() };

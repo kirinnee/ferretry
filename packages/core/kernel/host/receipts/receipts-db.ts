@@ -38,7 +38,8 @@ export function receiptTrouble(error: unknown): string {
 const NEVER = Number.MAX_SAFE_INTEGER;
 
 const HeldSchema = z.discriminatedUnion('s', [
-  z.object({ s: z.literal('in-flight'), until: z.number() }),
+  // `n`: the begin's own nonce, so a begin that times out can release THIS row and never one an earlier call left.
+  z.object({ s: z.literal('in-flight'), until: z.number(), n: z.string().optional() }),
   z.object({
     s: z.literal('done'),
     until: z.number(),

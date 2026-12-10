@@ -186,6 +186,8 @@ export type DbRequest =
       readonly caller: string;
       readonly requestId: string;
       readonly digest?: string;
+      /** When given, the row's CURRENT result must equal this text exactly, else the row is left alone (a release of "my own" row). */
+      readonly only?: string;
       readonly result: string | null;
     }
   | { readonly op: 'sweep' };
@@ -217,6 +219,18 @@ export interface WorkerHealth {
   /** Outbox effects out of tries, as of the last claim or release. */
   readonly deadEffects: number;
 }
+
+/**
+ * A caller's running counter could not be read as two non-negative whole numbers (or would go negative): that caller's NEW
+ * ids are refused with this sentence, never counted as "unlimited". It is a `failed` answer that starts with this prefix.
+ */
+const COUNTER_DAMAGED = 'request counter damaged';
+export const counterDamaged = (caller: string): DbFailure => ({
+  kind: 'failed',
+  message: `${COUNTER_DAMAGED}: the running totals kept for ${caller} cannot be read, so new request ids from this caller are refused until they age out of the window (ids it already holds still replay; other callers are not affected)`,
+});
+export const isCounterDamaged = (failure: DbFailure): failure is Extract<DbFailure, { kind: 'failed' }> =>
+  failure.kind === 'failed' && failure.message.startsWith(COUNTER_DAMAGED);
 
 /** Thrown inside an operation to answer a typed failure from within a transaction (it rolls back). */
 export class OpFailure extends Error {

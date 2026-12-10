@@ -743,6 +743,79 @@ describe('worker-db per-caller caps and settle (CORE-6d)', () => {
     expect(held()).toEqual([]);
   });
 
+  test('r2 B1: settle with an exact-result guard (only) touches the row only while its result is exactly that text', () => {
+    const db = fresh();
+    write(db, T0, 'host', 'r1', '{"s":"in-flight","n":"a"}');
+    expect(settleRequest(db, T0, 'host', 'r1', 'd', null, '{"s":"in-flight","n":"b"}')).toBe(0);
+    expect(rows(db)).toBe(1);
+    expect(settleRequest(db, T0, 'host', 'r1', 'd', null, '{"s":"in-flight","n":"a"}')).toBe(1);
+    expect(rows(db)).toBe(0);
+  });
+
+  describe('r2 B2: a damaged per-caller counter fails closed for THAT caller only', () => {
+    const key = (caller: string, at = T0) => `held\n${caller}\n${String(Math.floor(at / 3_600_000)).padStart(10, '0')}`;
+    const damage = (db: SqliteHandle, caller: string, value: unknown, at = T0) =>
+      db.run('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [key(caller, at), value as never]);
+    const sentence = (fn: () => unknown) => {
+      const failed = failure(fn) as { kind: string; message: string };
+      expect(failed.kind).toBe('failed');
+      expect(failed.message).toContain('request counter damaged');
+      expect(failed.message).toContain('other callers are not affected');
+    };
+    const cases: [string, unknown][] = [
+      ['a non-number', '{"r":"x","b":"y"}'],
+      ['malformed JSON', '{"r":1,'],
+      ['a negative number', '{"r":-1,"b":5}'],
+      ['a fraction', '{"r":1.5,"b":5}'],
+      ['not an object', '[1,2]'],
+      ['a bare number value', 7],
+    ];
+    for (const [name, value] of cases) {
+      test(`${name}: that caller's NEW ids are refused with a sentence, a held id still replays, another caller is free, the counter is not rewritten`, () => {
+        const db = fresh();
+        write(db, T0, 'ferret:a', 'held');
+        damage(db, 'ferret:a', value);
+        sentence(() => write(db, T0, 'ferret:a', 'new'));
+        expect(write(db, T0, 'ferret:a', 'held')).toMatchObject({ replayed: true });
+        expect(write(db, T0, 'ferret:b', 'new')).toMatchObject({ replayed: false });
+        expect(db.query<{ value: unknown }>('SELECT value FROM meta WHERE key = ?', [key('ferret:a')])[0]?.value).toBe(
+          value,
+        );
+        expect(rows(db)).toBe(2); // the refused id wrote nothing
+        // A settle that would need the counter is refused too, and leaves the row as it was.
+        sentence(() => settleRequest(db, T0, 'ferret:a', 'held', 'd', 'y'.repeat(2000)));
+      });
+      test(`${name}: the 7-day sweep skips the damaged bucket, finishes for everyone, and carries on`, () => {
+        const db = fresh();
+        write(db, T0, 'ferret:a', 'old');
+        write(db, T0, 'ferret:b', 'old');
+        damage(db, 'ferret:a', value);
+        const later = T0 + 8 * 24 * 3_600_000;
+        let more = true;
+        while (more) more = sweepChunk(db, later).more;
+        expect(rows(db)).toBe(0);
+        expect(db.query<{ n: number }>('SELECT count(*) AS n FROM meta WHERE key = ?', [key('ferret:b')])[0]?.n).toBe(
+          0,
+        );
+        expect(write(db, later, 'ferret:a', 'fresh')).toMatchObject({ replayed: false }); // the old hour left the window
+      });
+    }
+
+    test('a would-be negative total is damage, never a silent clamp to zero', () => {
+      const db = fresh();
+      write(db, T0, 'ferret:n', 'a', '{"s":"in-flight"}');
+      damage(db, 'ferret:n', '{"r":1,"b":3}'); // fewer bytes counted than the row holds
+      sentence(() => settleRequest(db, T0, 'ferret:n', 'a', 'd', 'z'));
+      expect(db.query<{ n: number }>('SELECT count(*) AS n FROM requests')[0]?.n).toBe(1);
+    });
+
+    test('a counter that is valid but has an extra key is still read (only r and b matter)', () => {
+      const db = fresh();
+      damage(db, 'ferret:x', '{"r":1,"b":2,"z":true}');
+      expect(write(db, T0, 'ferret:x', 'new')).toMatchObject({ replayed: false });
+    });
+  });
+
   test('settle refuses a result over the write cap, and answers through answerRequest', () => {
     const db = fresh();
     write(db, T0, 'host', 'r1');
