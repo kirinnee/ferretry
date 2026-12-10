@@ -268,7 +268,7 @@ export default definePlugin({
         audit: { record: LANES_CHANGED_AUDIT },
         guard: { none: 'lanes only' },
         // A propose takes a NEW lane-set version and raises a new ask on every call, so a repeat is not harmless (CORE-8b).
-        idempotent: { reconcile: 'GET /v1/board/projects/:projectId/lanes' },
+        idempotent: { via: 'kernel', reconcile: 'GET /v1/board/projects/:projectId/lanes' },
       }),
       route('GET /v1/board/projects/:projectId/switch', {
         minimum: 'operator',

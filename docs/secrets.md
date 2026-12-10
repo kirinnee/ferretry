@@ -125,23 +125,49 @@ longest spelling of a value, so a value across a boundary is still found), and t
 budget of work has passed (bytes scanned plus the bytes an HMAC hashed, weighted x4: every anchor hit costs an HMAC of
 the value's whole length, and the first 12 characters of most real keys are public, so a file flooded with them is paid
 for by its hits), then the scan resumes at the same position. The verdict and the names-in-bytes check are therefore
-asynchronous and are awaited inside the read. A **text** is the same: the synchronous `RedactionScope.lines` accepts at
-most 64 KiB and throws above that (a programming error, never a silent pass); a larger text (a file or a diff up to 1 MiB)
-is masked through `linesAsync`, sliced by the same work budget. A **diff** is made of one small call per line, so no
-call reaches that budget; `redactedDiff` hands the event loop a turn itself every 32 K characters of diff (M, a 1 MiB
-diff: max gap in the PR body). Each HMAC is charged its fixed cost (512) besides its bytes, so a short value's hits are
-not free. **The file reader's own passes** (the UTF-16 decodes and their unnamed-secret scans, the three looks' line building, the
-coverage and the starring) hand the event loop a turn wherever they have held it for 8 ms, and a line the looks left as it
-was costs one string compare, not a step per unit (CORE-4b; M, a 1 MiB ordinary file: max gap in the PR body). No regular
-expression match is left holding an unmasked line of a file, a diff or a terminal capture: the line breaks are sliced, and the
-scans that must use one (the unnamed-secret rule, a hunk header, a terminal's escape codes) reset `RegExp.input` when they return. A **terminal capture** (up to 5,000 lines of scrollback) is masked
-through `RedactionScope.cellsAsync` and a **transcript or tool output** through `textAsync` / `dataAsync` (and the
-redactor's `redact` / `redactData`), sliced by the same work budget; the synchronous `cells` takes at most 64 KiB of
-joined cells and throws above that, like `lines`; the throw says only the two sizes, and every caller that can reach it ends in a refusal (a closed stream, an unread screen, a failed capture), never in the raw text (tests drive a 76,800-cell capture through the real Vault and through the terminal reader without the sliced readers). **Declared gap:** the synchronous `text`/`data` stay unbounded for
-the callers that have not moved to the async ones (each is listed in the CORE-4b PR body with its largest input), and a
-single token longer than 128 KiB with no separator in a file is scanned for the unnamed-secret rule as one run (about
-30 ms per MiB, M). A build yields
-between secrets once it has held the thread for 16 ms. Nothing a log, route or event carries holds a digest or the key.
+asynchronous and are awaited inside the read. **Large text is masked in slices**, below. Nothing a log, route or event carries holds a digest or the key.
+
+### Masking large text
+
+Masking never holds the daemon's main thread for long, whatever the size of the text. Two paths:
+
+- **Sliced, for any size.** A scope has `textAsync`, `cellsAsync` and `linesAsync`; a batch scrub, `redact` and `redactData`
+  have `textAsync` and `dataAsync`. The matcher scans by work (bytes scanned plus bytes hashed, weighted x4, each HMAC
+  also charged a fixed 512) and hands the event loop a turn when a slice of work has passed; a walk over a large value
+  does the same every 8 ms. A caller whose text can pass 64 KiB (a transcript, a page, a tool output, a terminal
+  capture, a file) uses one of these and awaits it inside the read. The masks are the same as the synchronous ones.
+- **Synchronous, at most 64 KiB.** `text`, `cells` and `lines` cannot hand the loop back, so each takes at most 64 KiB
+  (65,536 characters, joined) and **throws above it**: `N characters are too large for the synchronous text; use
+textAsync`. That is a programming error, never a silent pass. It fails closed: the sentence carries only the size,
+  nothing unmasked is shown, logged, saved or sent, and every caller ends in a refusal (a closed stream, an unread
+  screen, a failed capture), never in the raw text. A scrub used after its read ended still throws first. A caller of the
+  synchronous `text` passes a text that is small by construction (a title, a path, a status line, a field with a schema
+  cap) — every one is checked against its source and none can pass 64 KiB — and a text that can pass it goes through
+  `textAsync`. Two callers stay synchronous by design, because a text over the cap there is a refusal and not a wait:
+  the fleet reads' subtree redaction (`core/ferrets/daemon/features/fleet-reads.feature.ts`: no live source carries an
+  `at`, so it is latent) and the browsers' hold and page error messages (`browsers/daemon/holds/index.ts`,
+  `pages/routes.ts`: both already answer one fixed sentence when the mask throws). One declared residual: the
+  conversation title mask re-scans the NFKC copy of a title (at most 20,000 characters as written, at most about 360,000
+  once normalised, adversarially); that call throws and so fails closed.
+
+The rest of what keeps a pass short:
+
+- **A picture is not text.** A screenshot's bytes (base64, up to 24 MiB) go to the caller as they are; every other field
+  of the answer (address, title, page list) is masked.
+- **No regular expression runs over unmasked text.** A match would leave the whole input in the engine's `RegExp.input`.
+  The line breaks of a file, a diff and a capture are found by slicing; the few scans that must use a pattern (the
+  unnamed-secret rule, a hunk header, a terminal's escape codes) reset it when they return.
+- **Shape scans are linear.** The credential-shape rules (assignments, `scheme://user:pass@`, JWTs, the connector's tool
+  output) read a run once and never backtrack, and they run in slices too. A ferret-chosen text cannot make one cost more
+  than its length.
+- **A diff** is made of small per-line calls, so `redactedDiff` hands the loop a turn itself every 32 K characters. The
+  file reader's own passes (UTF-16 decodes, line building, starring) hand it a turn every 8 ms.
+- **Terminal captures** (up to 5,000 lines of scrollback) go through `cellsAsync`; the full read takes about 50% longer
+  wall time than one block, in exchange for gaps of tens of milliseconds.
+
+Other declared gaps: a single token longer than 128 KiB with no separator in a file is one unnamed-secret scan (about 30 ms per
+MiB, M, std rule unchanged); a vault build yields between secrets only once it has held the thread for 16 ms; and a
+provider whose scope has no `textAsync` answers `text` unbounded (the Vault always has it).
 
 ### Browser captures
 

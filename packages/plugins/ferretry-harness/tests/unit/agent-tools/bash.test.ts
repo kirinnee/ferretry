@@ -17,6 +17,27 @@ describe('bash', () => {
     expect(out.text).toContain('err');
   });
 
+  test('merged output is in the order the command wrote it, even when stderr closes first and a secret holds a tail back', async () => {
+    // Arrange — a long secret in the environment makes the masker hold back the tail of each stream; stderr is closed
+    // while stdout is still open, so its held tail is the first thing the stream's end would hand over.
+    const rig = makeRig({
+      shellEnv: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        PROVIDER_KEY: 'sk-live-0123456789-0123456789-0123456789',
+      },
+      secretEnvNames: ['PROVIDER_KEY'],
+    });
+
+    // Act
+    const out = await rig.call('bash', {
+      command: 'echo first-line; echo second-line 1>&2; exec 2>&-; sleep 0.3; echo last-line',
+    });
+
+    // Assert — one stream, in write order: nothing from stderr lands inside, or ahead of, a line of stdout.
+    expect(out.text).toBe('first-line\nsecond-line\nlast-line\n');
+  });
+
   test('workdir is honoured; no output says so', async () => {
     const rig = makeRig();
     mkdirSync(join(rig.cwd, 'sub'));

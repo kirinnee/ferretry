@@ -126,7 +126,7 @@ export default definePlugin({
         audit: { record: WARDEN_RAN_AUDIT },
         guard: secrets,
         // A sweep is a real effect (`spawn: true` starts investigators): one per request id, then the first answer again (CORE-8b).
-        idempotent: { reconcile: 'GET /v1/warden/status' },
+        idempotent: { via: 'kernel', reconcile: 'GET /v1/warden/status' },
       }),
       route('POST /v1/warden/investigate', {
         minimum: 'operator',

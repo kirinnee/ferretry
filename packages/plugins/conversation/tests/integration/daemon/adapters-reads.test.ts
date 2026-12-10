@@ -316,7 +316,9 @@ describe('the kernel’s redaction as the work search sees it', () => {
   test('a batch scrubs every text inside one read, and the unchanging generation says the index never needs a rebuild', async () => {
     const redacted = workRedaction(redaction);
 
-    const texts = await redacted.batch(scrub => ['hunter2 is the word', 'nothing here'].map(scrub));
+    const texts = await redacted.batch(
+      async scrub => await Promise.all(['hunter2 is the word', 'nothing here'].map(scrub)),
+    );
 
     expect(texts).toEqual(['[hidden] is the word', 'nothing here']);
     expect(await redacted.epoch()).toBe('unchanging');

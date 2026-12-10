@@ -1,16 +1,72 @@
 import { milliseconds } from '@ferretry/std';
-import { ArchiveConfigFile, ArchiveKeeps, type FerretId } from '../../contract/index.ts';
+import { ArchiveKeeps, FerretChanged, type FerretId } from '../../contract/index.ts';
 import { sessionArchiveRoutes } from '../lib/runtime/mounts/session-archive.ts';
-import { ARCHIVE_PASS_JOB, ARCHIVE_TICK_MS, buildArchive } from '../modules/archive.ts';
+import { tryParseSessionId } from '../lib/session-id.ts';
+import { ferretRemover } from '../lib/registry/ferret-purge.ts';
+import { buildArchive, evictArchived } from '../modules/archive.ts';
+import { ferretFileRemover, ferretUnfinished } from '../modules/purge.ts';
+import { PurgeMarkFile } from '../../contract/state/purge-mark.state.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { kernel, hooks, registry, sessionStore, log, storeLoaded, agentPins } = f;
-  // The archive (U6): finished autonomous ferrets leave the live set when `archive.yaml` says so and Board and Agenda have
-  // both said what keeps a ferret live. Nothing moves, only a write revives, and the list below reads and writes nothing.
+  const { kernel, hooks, registry, sessionStore, log, storeLoaded, agentPins, lineageStore, lineageFlush } = f;
+  // The archive (U6): finished autonomous ferrets leave the live set when the kernel's retention runner (CORE-20) says so
+  // and Board and Agenda have both said what keeps a ferret live. Nothing moves, only a write revives, and the list below
+  // reads and writes nothing. The same runner deletes an archived one (`remove`): in its own lane, tombstoned first.
+  const isFerretSession = (id: string) => tryParseSessionId(id);
+  sessionStore.setPurgedCheck(id => registry.lineage.isPurged(String(id) as FerretId));
   const archive = buildArchive({
     storage: sessionStore,
-    settings: () => kernel.config.file(ArchiveConfigFile),
+    lineage: { index: registry.lineage, store: lineageStore },
+    // Archived ferrets leave memory (their lineage row stays) and the change is announced, exactly as the contract says;
+    // the archived mark is COMMITTED first (see `evictArchived`).
+    archived: evictArchived({
+      registry,
+      flush: lineageFlush,
+      sessionArchived: id => {
+        const session = tryParseSessionId(id);
+        return session !== undefined && sessionStore.isArchived(session);
+      },
+      retain: async id => {
+        const session = tryParseSessionId(id);
+        if (session !== undefined) await sessionStore.retainSession(session);
+      },
+      announce: (ferret, state) => hooks.observe(FerretChanged, { ferret, state, change: 'archived' }),
+      log,
+    }),
+    remove: ferretRemover({
+      lineage: registry.lineage,
+      flush: lineageFlush,
+      inLane: async (id, work) => {
+        const session = isFerretSession(id);
+        if (session === undefined) throw new Error(`${id} is not a session id`);
+        return await sessionStore.inLane(session, work);
+      },
+      held: id => registry.get(id) !== undefined,
+      archivedInStore: id => {
+        const session = isFerretSession(id);
+        return session !== undefined && sessionStore.isArchived(session);
+      },
+      markPurging: async () => {
+        // Written once; a mark already there is the answer. Never removed: a tombstone is final.
+        if ((await kernel.state.version(PurgeMarkFile).catch(() => undefined)) !== undefined) return;
+        await kernel.state.write(PurgeMarkFile, { firstAt: new Date(kernel.clock.nowMs()).toISOString() });
+      },
+      inUse: ferretUnfinished({
+        roots: kernel.roots,
+        state: kernel.state,
+        receipts: async caller => await kernel.retention.unsettled(caller),
+      }),
+      removeFiles: ferretFileRemover({
+        state: kernel.state,
+        roots: kernel.roots,
+        forgetArchived: async id => {
+          const session = isFerretSession(id);
+          if (session !== undefined) await sessionStore.forgetArchived(session);
+        },
+      }),
+      warn: (message, fields) => log.warn(message, fields),
+    }),
     nowMs: () => kernel.clock.nowMs(),
     pinned: async () => await agentPins.pinnedAt(),
     keeps: () => hooks.contributions(ArchiveKeeps).map(contribution => contribution.item),
@@ -27,11 +83,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     after: (delayMs, fire) => kernel.clock.after(milliseconds(delayMs), fire),
     log,
   });
-  kernel.jobs.add({
-    id: ARCHIVE_PASS_JOB,
-    schedule: { every: milliseconds(ARCHIVE_TICK_MS) },
-    run: async signal => await archive.tick(signal),
-  });
+  // The archive and the purge are driven by the kernel's retention job: this plugin offers a kind and owns no timer.
+  kernel.retention.offer(archive.archivable);
   const archived = sessionArchiveRoutes(archive.subsystem);
 
   return { routes: archived };

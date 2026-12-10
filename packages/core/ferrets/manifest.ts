@@ -4,7 +4,6 @@ import { VaultPort } from '@ferretry/core-vault/contract';
 import { type ConfigDef, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
 import { definePlugin, panel, screen } from '@ferretry/kernel/manifest';
 import {
-  ArchiveConfigFile,
   ArchiveKeeps,
   AutoResumeDecide,
   CompactionHistoryHook,
@@ -88,13 +87,13 @@ export default definePlugin({
     // `sessions/*/environment.json` is each ferret's plaintext `fys_` credential (the kernel's own `sessions` root).
     private: ['tokens.json', 'sessions/*/environment.json'],
   },
-  workers: ['reservations'],
+  workers: ['reservations', 'lineage'],
   data: {
     // Generated from contract/state/*.state.ts: a state file is a new file there, never a line here.
     state: [...FERRETS_STATE],
     // Cast: see packages/core/gate/manifest.ts (leaf `ConfigDef<unknown>` variance; reported to the lead).
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast named above
-    config: [LimitsConfigFile as ConfigDef<any>, ArchiveConfigFile as ConfigDef<any>],
+    config: [LimitsConfigFile as ConfigDef<any>],
     publishes: [FerretsChanged],
   },
   hooks: {

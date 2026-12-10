@@ -5,4 +5,6 @@
 1 packages/plugins/logins/contract/model-list.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 1 packages/plugins/logins/contract/notices-state.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap); it holds one number per login, so it grows with the logins and never with history
 1 packages/plugins/logins/daemon/adapters/models/state-model-list-store.ts::walk  # today: whole folder or collection read (CORE-9/CORE-21 indexes replace the history ones)
-6 packages/plugins/logins/manifest.ts::unmarked-write  # one-shot effects (sign-in start/submit, token start/code, change stage, key test) can only be marked idempotent once their clients send a request id
+4 packages/plugins/logins/manifest/actions/10-sign-in.actions.ts::unmarked-write  # one-shot effects (sign-in start/submit, token start/code, change stage, key test) can only be marked idempotent once their clients send a request id
+1 packages/plugins/logins/manifest/actions/20-logins.actions.ts::unmarked-write  # one-shot effects (sign-in start/submit, token start/code, change stage, key test) can only be marked idempotent once their clients send a request id
+1 packages/plugins/logins/manifest/actions/30-changes.actions.ts::unmarked-write  # one-shot effects (sign-in start/submit, token start/code, change stage, key test) can only be marked idempotent once their clients send a request id

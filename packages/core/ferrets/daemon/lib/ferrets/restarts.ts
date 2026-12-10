@@ -1,17 +1,17 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import type { LaunchInstructionSectionId } from '../protocol/session.ts';
-import {
-  type FerretId,
-  type FerretState,
-  type FerretWaiting,
-  type LaunchOrigin,
-  type StartFailure,
-  type RestartCancelResult,
-  type RestartQueueEntry,
-  type RestartRequest,
-  type RestartResult,
-  type RestartStatus,
+import type {
+  FerretId,
+  FerretState,
+  FerretWaiting,
+  LaunchOrigin,
+  StartFailure,
+  RestartCancelResult,
+  RestartQueueEntry,
+  RestartRequest,
+  RestartResult,
+  RestartStatus,
 } from '../../../contract/index.ts';
 import type { SessionRestartSubsystem } from '../runtime/mounts/session-restart.ts';
 import { RestartBlocked, type RestartPorts, RestartService, type RestartSubject } from '../session/restart/service.ts';
@@ -105,6 +105,11 @@ export interface FerretRestartAuthority {
   resolve(reference: string): FerretId | undefined;
   /** Whether `caller` is the ferret `target`, or a lead of it. */
   mayTouch(caller: FerretId, target: FerretId): boolean;
+  /**
+   * Brings a ferret that left memory (archived) back before the restart looks for it: the restart service sees only the
+   * ferrets in memory, so a name an archived helper holds would find no subject. A no-op for a ferret that is held.
+   */
+  revive(ferret: FerretId): Promise<void>;
 }
 
 /** The `requestedBy` words the mount derives from the caller's standing. */
@@ -124,7 +129,15 @@ export class FerretRestarts implements SessionRestartSubsystem {
     requestedBy?: string,
   ): Promise<RestartResult> {
     const caller = calledBy(requestedBy);
-    if (caller === undefined) return await this.service.restart(request, origin, requestId, requestedBy);
+    if (caller === undefined) {
+      // A person's request: every ferret it names (by id or name) comes back first; a name nobody holds is the service's to refuse.
+      if (request.scope === 'ids')
+        for (const reference of request.ids ?? []) {
+          const target = this.authority.resolve(reference);
+          if (target !== undefined) await this.authority.revive(target);
+        }
+      return await this.service.restart(request, origin, requestId, requestedBy);
+    }
     // A ferret restarts itself and its helpers; the whole fleet is a person's. The ferret it says it is, is the ferret
     // its credential names, never the one the body claims.
     if (request.scope !== 'ids')
@@ -149,6 +162,8 @@ export class FerretRestarts implements SessionRestartSubsystem {
         );
       resolved.push(target);
     }
+    // Only now, cleared by the lineage index: a caller that may not touch a ferret never brings it back.
+    for (const target of resolved) await this.authority.revive(target);
     return await this.service.restart({ ...request, ids: resolved, caller }, origin, requestId, requestedBy);
   }
 

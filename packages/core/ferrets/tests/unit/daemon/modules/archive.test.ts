@@ -12,18 +12,21 @@ import { DaemonStorage } from '../../../../daemon/adapters/storage/session-stora
 import {
   ARCHIVE_ANSWER_TIMEOUT_MS,
   ARCHIVE_KEEPS_DEADLINE_MS,
-  ARCHIVE_PASS_EVERY_MS,
-  ARCHIVE_TICK_MS,
-  archiveAfterMs,
   buildArchive,
+  evictArchived,
+  ferretArchivable,
   hiddenFromLiveList,
 } from '../../../../daemon/modules/archive.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
 import { RecordingLog, SESSION_STORE_FILES, sessionConfig, sessionState } from '../../../support/daemon/storage.ts';
+import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
+import { memoryLineage } from '../../../support/daemon/lineage-fakes.ts';
+import type { RetentionOutcome } from '@ferretry/kernel/contract';
 
 /**
- * The archive module on its own: the cadence the kernel job keeps (J-0185), and the paths where a pass fails, over the
- * real session store on a memory state folder.
+ * The archive module on its own: what the kernel's retention runner (CORE-20) drives (due by a cutoff, archive one by id),
+ * and the paths where an archive fails, over the real session store on a memory state folder. `tick` below is the runner,
+ * once: it asks for what is due by `now - afterHours` and archives each, exactly as the kernel job does.
  */
 
 const T0 = Date.parse('2026-11-06T12:00:00.000Z');
@@ -72,14 +75,16 @@ async function world(
   const storage = new DaemonStorage(state, { now: () => iso(T0) }, log);
   await storage.loadArchive();
   const ended = iso(T0 - (options.endedHoursAgo ?? 48) * HOUR);
+  const lineage = memoryLineage();
   for (const id of ids) {
+    lineage.ended(id, Date.parse(ended));
     await storage.writeConfig(
       parseSessionId(id),
       sessionConfig(id, { mode: 'auto', createdAt: ended, updatedAt: ended, teammate: id.slice(0, 5) }),
     );
     await storage.writeState(parseSessionId(id), sessionState(id, { status: 'stopped', finishedAt: ended }));
   }
-  return { storage, folder, log };
+  return { storage, folder, log, lineage };
 }
 
 function mount(
@@ -94,9 +99,11 @@ function mount(
     readonly loaded?: () => Promise<unknown>;
   } = {},
 ) {
-  return buildArchive({
+  const built = buildArchive({
     storage: w.storage,
-    settings: () => ({ afterHours: more.afterHours ?? 24 }),
+    lineage: w.lineage.lineage,
+    archived: w.lineage.archived,
+    remove: async (): Promise<RetentionOutcome> => ({ done: false, why: 'refused', sentence: 'not under test' }),
     nowMs: () => clock.now,
     pinned: async () => new Map(),
     keeps: () => more.keeps ?? [board, agenda],
@@ -108,97 +115,22 @@ function mount(
     log: w.log,
     ...(more.passLimit === undefined ? {} : { passLimit: more.passLimit }),
   });
+  return {
+    ...built,
+    tick: async (signal?: AbortSignal): Promise<void> => {
+      const stopped = (): boolean => signal?.aborted ?? false;
+      if (stopped()) return;
+      const cutoff = new Date(clock.now - (more.afterHours ?? 24) * HOUR).toISOString();
+      for (const candidate of await built.archivable.due('archive', cutoff as never, 100)) {
+        if (stopped()) return;
+        await built.archivable.archive(candidate.id);
+      }
+    },
+  };
 }
 
-describe('the setting', () => {
-  test('archiveAfterMs reads whole hours, and absent or off is off', () => {
-    expect(archiveAfterMs({ afterHours: 24 })).toBe(24 * HOUR);
-    expect(archiveAfterMs({ afterHours: 1 })).toBe(HOUR);
-    expect(archiveAfterMs({ afterHours: 'off' })).toBeUndefined();
-    expect(archiveAfterMs({})).toBeUndefined();
-    expect(archiveAfterMs(undefined)).toBeUndefined();
-  });
-});
-
-describe('J-0185 the archive pass is a kernel job that runs a pass only when one is due', () => {
-  test('J-0185 a pass that finishes everything is followed in an hour, not before; one that left sessions behind in a minute', async () => {
-    const w = await world(['aa-1', 'bb-1', 'cc-1']);
-    const clock = { now: T0 };
-    const archive = mount(w, clock, { passLimit: 2 });
-    const archivedNow = (): number => w.storage.archivedCount();
-
-    // The first tick is due at once: two of three leave (the pass bound), one is left behind.
-    await archive.tick();
-    expect(archivedNow()).toBe(2);
-    // A tick a minute later is not due before the deferred pass's minute: one second short does nothing.
-    clock.now += ARCHIVE_TICK_MS - 1_000;
-    await archive.tick();
-    expect(archivedNow()).toBe(2);
-    // The minute is up: the pass that was cut at the bound takes the rest.
-    clock.now += 1_000;
-    await archive.tick();
-    expect(archivedNow()).toBe(3);
-
-    // Nothing was left behind, so the next pass is an hour away: a session that ends meanwhile waits for it.
-    const ended = iso(clock.now - 48 * HOUR);
-    await w.storage.writeConfig(
-      parseSessionId('ee-1'),
-      sessionConfig('ee-1', { mode: 'auto', createdAt: ended, updatedAt: ended }),
-    );
-    await w.storage.writeState(parseSessionId('ee-1'), sessionState('ee-1', { status: 'stopped', finishedAt: ended }));
-    clock.now += ARCHIVE_PASS_EVERY_MS - 1_000;
-    await archive.tick();
-    expect(archivedNow()).toBe(3);
-    clock.now += 1_000;
-    await archive.tick();
-    expect(archivedNow()).toBe(4);
-  });
-
-  test('J-0185 a tick that is not due reads nothing: no document of any session is asked for', async () => {
-    const w = await world(['aa-1']);
-    const clock = { now: T0 };
-    let asked = 0;
-    const counting: ArchiveKeepSource = {
-      kind: 'agenda',
-      hasOpenItem: async () => {
-        asked += 1;
-        return false;
-      },
-    };
-    const archive = mount(w, clock, { keeps: [board, counting] });
-    await archive.tick();
-    const first = asked;
-    expect(first).toBeGreaterThan(0);
-    for (let tick = 0; tick < 50; tick += 1) {
-      clock.now += ARCHIVE_TICK_MS;
-      if (clock.now - T0 >= ARCHIVE_PASS_EVERY_MS) break;
-      await archive.tick();
-    }
-    expect(asked).toBe(first);
-  });
-
-  test('off, and a pass that is not due, read nothing and archive nothing', async () => {
-    const w = await world(['aa-1']);
-    const off = buildArchive({
-      storage: w.storage,
-      settings: () => ({ afterHours: 'off' }),
-      nowMs: () => T0,
-      pinned: async () => new Map(),
-      keeps: () => [board, agenda],
-      isLive: () => false,
-      loaded: async () => undefined,
-      yieldToLoop: async () => undefined,
-      directory: id => `sessions/${id}`,
-      after: new Timers().after,
-      log: w.log,
-    });
-    await off.tick();
-    expect(w.storage.archivedCount()).toBe(0);
-  });
-});
-
 describe('a pass that fails leaves every session live', () => {
-  test('a registry write that fails archives nothing, says so, and the next pass an hour later archives it', async () => {
+  test('a registry write that fails archives nothing (the runner logs it and asks again later), and the next try archives it', async () => {
     let failing = true;
     const w = await world(['aa-1'], {
       port: port =>
@@ -213,19 +145,12 @@ describe('a pass that fails leaves every session live', () => {
     const clock = { now: T0 };
     const archive = mount(w, clock);
 
-    await archive.tick();
+    // The throw reaches the kernel's runner, which logs it once and defers that ferret; nothing was archived.
+    await expect(archive.tick()).rejects.toThrow('disk full');
     expect(w.storage.archivedCount()).toBe(0);
     expect(w.storage.listSessions().map(row => String(row.id))).toEqual(['aa-1']);
-    expect(w.log.lines.some(line => line.level === 'warn' && line.message.includes('every ferret stays live'))).toBe(
-      true,
-    );
-    // Not tried again in a loop: a minute later it is not due.
     failing = false;
-    clock.now += ARCHIVE_TICK_MS;
-    await archive.tick();
-    expect(w.storage.archivedCount()).toBe(0);
-    // An hour after the failure it is.
-    clock.now += ARCHIVE_PASS_EVERY_MS;
+    clock.now += HOUR;
     await archive.tick();
     expect(w.storage.archivedCount()).toBe(1);
     // And the session's documents were never touched by the failed attempt.
@@ -406,26 +331,22 @@ describe('a garbage answer from Board or Agenda never archives (parsed at the Fe
 });
 
 describe('a store whose archive did not load', () => {
-  test('fails the pass like any other failure: no rejection out of the tick, a warning, and the next try an hour later', async () => {
+  test('a store whose archive could not load archives nothing and throws to the runner, which asks again later', async () => {
     const w = await world(['aa-1']);
-    const clock = { now: T0 };
     let loads = 0;
-    const archive = mount(w, clock, {
-      loaded: async () => {
-        loads += 1;
-        throw new Error('the archive registry is damaged');
+    const archive = mount(
+      w,
+      { now: T0 },
+      {
+        loaded: async () => {
+          loads += 1;
+          throw new Error('the archive registry is damaged');
+        },
       },
-    });
-    await archive.tick();
-    expect(w.storage.archivedCount()).toBe(0);
-    expect(w.log.lines.some(line => line.level === 'warn' && line.message.includes('every ferret stays live'))).toBe(
-      true,
     );
-    clock.now += ARCHIVE_TICK_MS;
-    await archive.tick();
-    expect(loads).toBe(1);
-    clock.now += ARCHIVE_PASS_EVERY_MS;
-    await archive.tick();
+    await expect(archive.tick()).rejects.toThrow('damaged');
+    expect(w.storage.archivedCount()).toBe(0);
+    await expect(archive.tick()).rejects.toThrow('damaged');
     expect(loads).toBe(2);
   });
 });
@@ -438,45 +359,6 @@ describe('the archive module: hiddenFromLiveList and the check deadline (u6-r2)'
       expect(hiddenFromLiveList(state, true)).toBe(state === 'stopped');
     },
   );
-
-  test('ONE deadline covers a whole keeps check: more ferrets than one batch are kept when it fires, with no second round of timers', async () => {
-    const ids = Array.from({ length: 20 }, (_, at) => `aa-${String(at)}`);
-    const w = await world(ids);
-    const timers = new Timers();
-    let asked = 0;
-    const hanging: ArchiveKeepSource = {
-      kind: 'agenda',
-      hasOpenItem: async () => {
-        asked += 1;
-        return await new Promise<never>(() => {});
-      },
-    };
-    const ticking = mount(w, { now: T0 }, { keeps: [board, hanging], timers }).tick();
-    await untilAsked(timers);
-    expect(timers.pending.size).toBeGreaterThan(0);
-    // One firing of the timers that are due ends the pass: nothing is left waiting for another round of 10 s.
-    timers.fireWithin(ARCHIVE_KEEPS_DEADLINE_MS);
-    await ticking;
-    // The second batch of Agenda reads is never asked: the deadline stopped the check, not the question timers.
-    await Bun.sleep(5);
-    expect(asked).toBe(8);
-    expect(w.storage.archivedCount()).toBe(0);
-    expect(timers.pending.size).toBe(0);
-  });
-
-  test('a stopped job ends a pass that is waiting on a hung Agenda: nothing archived, no timer left behind', async () => {
-    const w = await world(['aa-1']);
-    const timers = new Timers();
-    const hanging: ArchiveKeepSource = { kind: 'agenda', hasOpenItem: async () => await new Promise<never>(() => {}) };
-    const controller = new AbortController();
-    const ticking = mount(w, { now: T0 }, { keeps: [board, hanging], timers }).tick(controller.signal);
-    await untilAsked(timers);
-    controller.abort();
-    await ticking;
-    expect(w.storage.archivedCount()).toBe(0);
-    // The check's own deadline is cancelled; only the hung question's bound is left to lapse on its own.
-    expect([...timers.pending.values()].map(timer => timer.delayMs)).toEqual([ARCHIVE_ANSWER_TIMEOUT_MS]);
-  });
 
   test('a job already stopped starts no pass at all', async () => {
     const w = await world(['aa-1']);
@@ -493,5 +375,240 @@ describe('the archive module: hiddenFromLiveList and the check deadline (u6-r2)'
     await mount(w, { now: T0 }, { keeps: [board, counting] }).tick(controller.signal);
     expect(asked).toBe(0);
     expect(w.storage.archivedCount()).toBe(0);
+  });
+});
+
+describe('a ferret leaves memory only after the archived mark is committed (CORE-21 security order)', () => {
+  const record = (name: string) =>
+    ({
+      format: 1,
+      id: fid(name),
+      name,
+      role: 'lead',
+      mode: 'auto',
+      harness: 'claude-code',
+      runner: 'tmux',
+      folder: '/w',
+      state: 'stopped',
+      createdAt: iso(T0),
+      stateAt: iso(T0 - 100 * HOUR),
+    }) as never;
+
+  test('commit first, then evict, then announce: at every step the order is what a crash can survive', async () => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    const steps: string[] = [];
+    const evict = registry.evict.bind(registry);
+    registry.evict = ferret => {
+      steps.push(`evict ${ferret} (committed: ${String(registry.lineage.isArchived(ferret))})`);
+      return evict(ferret);
+    };
+    const left = await evictArchived({
+      registry,
+      flush: async () => {
+        steps.push('commit');
+        return true;
+      },
+      sessionArchived: () => true,
+      retain: async () => undefined,
+      announce: (ferret, state) => steps.push(`announce ${ferret} ${state}`),
+      log: { warn: () => undefined },
+    })(['aa-1']);
+    expect(left).toEqual(['aa-1']);
+    expect(steps).toEqual(['commit', 'evict aa-1 (committed: true)', 'announce aa-1 stopped']);
+    expect(registry.get(fid('aa-1'))).toBeUndefined();
+    expect(registry.lineage.isArchived(fid('aa-1'))).toBe(true);
+  });
+
+  test('an index that cannot commit evicts NOTHING, announces nothing, un-marks the ferret and says so', async () => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    const warned: string[] = [];
+    const announced: string[] = [];
+    const left = await evictArchived({
+      registry,
+      flush: async () => false,
+      sessionArchived: () => true,
+      retain: async () => undefined,
+      announce: ferret => announced.push(ferret),
+      log: { warn: message => void warned.push(message) },
+    })(['aa-1']);
+    expect(left).toEqual([]);
+    expect(registry.get(fid('aa-1'))).toBeDefined();
+    expect(registry.lineage.isArchived(fid('aa-1'))).toBe(false);
+    expect(announced).toEqual([]);
+    expect(warned).toHaveLength(1);
+  });
+
+  /** A world where `during` runs at the named point; the session store says archived until `retain` is called. */
+  const racing = (during: 'flush' | 'before', race: (registry: FerretRegistry) => void) => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    const announced: string[] = [];
+    const retained: string[] = [];
+    const storeSays = new Set<string>(['aa-1']);
+    const warned: string[] = [];
+    const run = evictArchived({
+      registry,
+      flush: async () => {
+        if (during === 'flush') race(registry);
+        return true;
+      },
+      sessionArchived: id => storeSays.has(id),
+      retain: async id => {
+        retained.push(id);
+        storeSays.delete(id);
+      },
+      announce: (ferret, state) => announced.push(`${ferret} ${state}`),
+      log: { warn: message => void warned.push(message) },
+    });
+    if (during === 'before') race(registry);
+    return { registry, announced, retained, warned, run };
+  };
+  const working = (registry: FerretRegistry) =>
+    registry.put({ ...registry.get(fid('aa-1')), state: 'working' } as never);
+
+  test('a write that lands INSIDE the commit keeps the ferret running: no eviction, no announce, not archived, token still authenticates', async () => {
+    const w = racing('flush', working);
+    expect(await w.run(['aa-1'])).toEqual([]);
+    expect(w.announced).toEqual([]);
+    expect(w.registry.get(fid('aa-1'))?.state).toBe('working');
+    expect(w.registry.lineage.get(fid('aa-1'))?.archived).toBe(false);
+    expect(w.retained).toEqual(['aa-1']);
+  });
+
+  test('a write that lands before the mark is committed (the late keeps window) is not evicted either', async () => {
+    const w = racing('before', working);
+    expect(await w.run(['aa-1'])).toEqual([]);
+    expect(w.announced).toEqual([]);
+    expect(w.registry.get(fid('aa-1'))?.state).toBe('working');
+    expect(w.registry.lineage.get(fid('aa-1'))?.archived).toBe(false);
+    expect(w.retained).toEqual(['aa-1']);
+  });
+
+  test('a session store that no longer says archived keeps the ferret in memory and un-marks it', async () => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    const announced: string[] = [];
+    const left = await evictArchived({
+      registry,
+      flush: async () => true,
+      sessionArchived: () => false,
+      retain: async () => undefined,
+      announce: ferret => announced.push(ferret),
+      log: { warn: () => undefined },
+    })(['aa-1']);
+    expect(left).toEqual([]);
+    expect(announced).toEqual([]);
+    expect(registry.get(fid('aa-1'))).toBeDefined();
+    expect(registry.lineage.get(fid('aa-1'))?.archived).toBe(false);
+  });
+
+  test('the registry itself refuses to evict a held record that is not stopped', () => {
+    const registry = new FerretRegistry([{ ...(record('aa-1') as object), state: 'working' } as never]);
+    expect(registry.evict(fid('aa-1'))).toBe(false);
+    expect(registry.get(fid('aa-1'))?.state).toBe('working');
+    expect(registry.lineage.isArchived(fid('aa-1'))).toBe(false);
+  });
+
+  test('a retain that throws for one ferret does not stop the others: warned once for that id, the rest still leave', async () => {
+    const registry = new FerretRegistry([record('aa-1'), record('aa-2')]);
+    const announced: string[] = [];
+    const warned: string[] = [];
+    const left = await evictArchived({
+      registry,
+      flush: async () => true,
+      sessionArchived: id => id !== 'aa-1',
+      retain: async () => {
+        throw new Error('could not be restored to the live index');
+      },
+      announce: ferret => announced.push(ferret),
+      log: { warn: message => void warned.push(message) },
+    })(['aa-1', 'aa-2']);
+    expect(left).toEqual(['aa-2']);
+    expect(announced).toEqual(['aa-2']);
+    expect(registry.get(fid('aa-1'))).toBeDefined();
+    expect(registry.get(fid('aa-2'))).toBeUndefined();
+    expect(warned).toHaveLength(1);
+  });
+
+  test('an id that already left memory is not announced archived a second time', async () => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    expect(registry.evict(fid('aa-1'))).toBe(true);
+    const announced: string[] = [];
+    const left = await evictArchived({
+      registry,
+      flush: async () => true,
+      sessionArchived: () => true,
+      retain: async () => undefined,
+      announce: ferret => announced.push(ferret),
+      log: { warn: () => undefined },
+    })(['aa-1']);
+    expect(announced).toEqual([]);
+    expect(left).toEqual([]);
+    expect(registry.lineage.isArchived(fid('aa-1'))).toBe(true);
+  });
+
+  test('an id the index does not know is neither marked nor announced', async () => {
+    const registry = new FerretRegistry();
+    const announced: string[] = [];
+    const left = await evictArchived({
+      registry,
+      flush: async () => true,
+      sessionArchived: () => true,
+      retain: async () => undefined,
+      announce: ferret => announced.push(ferret),
+      log: { warn: () => undefined },
+    })(['ghost']);
+    expect(left).toEqual([]);
+    expect(announced).toEqual([]);
+  });
+});
+
+describe('the ferret kind the retention runner drives', () => {
+  const kindOver = (
+    lineage: ReturnType<typeof memoryLineage>,
+    archiveOne: (id: string) => Promise<boolean> = async () => true,
+  ) =>
+    ferretArchivable({
+      lineage: lineage.lineage,
+      archiveOne,
+      remove: async id => ({ done: false, why: 'refused', sentence: `not under test: ${id}` }),
+    });
+
+  test('due takes a CUTOFF, never now: it lists the ferrets that ended by it, oldest first, with their own end time', async () => {
+    const lineage = memoryLineage();
+    lineage.ended('old-1', T0 - 100 * HOUR);
+    lineage.ended('older-1', T0 - 200 * HOUR);
+    lineage.ended('recent-1', T0 - 10 * HOUR);
+    const kind = kindOver(lineage);
+    const due = await kind.due('archive', iso(T0 - 72 * HOUR) as never, 10);
+    expect(due.map(each => each.id)).toEqual(['older-1', 'old-1']);
+    expect(due[0]?.due).toBe(iso(T0 - 200 * HOUR) as never);
+    // A cutoff before every end time hands back nothing: a kind that read it as now would archive everything.
+    expect(await kind.due('archive', iso(T0 - 300 * HOUR) as never, 10)).toEqual([]);
+    expect((await kind.due('archive', iso(T0 - 72 * HOUR) as never, 1)).length).toBe(1);
+  });
+
+  test('delete lists only ARCHIVED ferrets, and any purge begun and not finished whatever the cutoff', async () => {
+    const lineage = memoryLineage();
+    lineage.ended('arch-1', T0 - 100 * HOUR);
+    lineage.ended('live-1', T0 - 100 * HOUR);
+    lineage.ended('half-1', T0 - 1 * HOUR);
+    lineage.ended('done-1', T0 - 100 * HOUR);
+    lineage.index.setArchived(fid('arch-1'), true);
+    lineage.index.setPurge(fid('half-1'), 'started');
+    lineage.index.setPurge(fid('done-1'), 'done');
+    const kind = kindOver(lineage);
+    const due = await kind.due('delete', iso(T0 - 72 * HOUR) as never, 10);
+    expect(due.map(each => each.id)).toEqual(['half-1', 'arch-1']);
+  });
+
+  test('archive answers gone, done, or in_use with a reason', async () => {
+    const lineage = memoryLineage();
+    lineage.ended('old-1', T0 - 100 * HOUR);
+    lineage.ended('kept-1', T0 - 100 * HOUR);
+    const kind = kindOver(lineage, async id => id === 'old-1');
+    expect(await kind.archive('ghost')).toMatchObject({ done: false, why: 'gone' });
+    expect(await kind.archive('old-1')).toEqual({ done: true });
+    expect(await kind.archive('kept-1')).toMatchObject({ done: false, why: 'in_use' });
+    lineage.index.setArchived(fid('old-1'), true);
+    expect(await kind.archive('old-1')).toEqual({ done: true });
   });
 });

@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import type {
   BinaryNames,
@@ -78,6 +79,7 @@ import type {
   ToolResult,
 } from '../manifest/implement.ts';
 import type { Manifest, Needer, ToolDecl } from '../manifest/types.ts';
+import { RetentionConfigFile } from '../contract/retention-config.ts';
 import kernelManifest, {
   HostConfigFile,
   PluginsConfig,
@@ -124,6 +126,7 @@ import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './ac
 import { listenerPorts } from './listener-ports.ts';
 import { PluginLifecycle } from './lifecycle.ts';
 import { RetentionRegistry } from './retention.ts';
+import { wireRetention } from './retention/wire.ts';
 import { livePort } from './live-port.ts';
 import { KERNEL_NEEDER, neederOf, ProvidedPerNeeder } from './needer.ts';
 import { guardedToolResult } from './tool-result.ts';
@@ -165,10 +168,18 @@ import {
   workersFor,
 } from './permissions.ts';
 import type { HostStatePort, PrivatePin } from './state/state-port.ts';
+import { type StateCheckTarget, wireStateCheck } from './state-check.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
-import { ReceiptStore, receiptFileProblem } from './receipts/store.ts';
+import {
+  OLD_RECEIPT_FILE_NAME,
+  oldReceiptsSentence,
+  RECEIPT_FILE_NAME,
+  RECEIPTS_WORKER_URL,
+  ReceiptsFile,
+} from './receipts/receipts-db.ts';
+import { openWorkerDb, type SettlingWorkerDb } from '../worker-db/index.ts';
 import { composePrivateFiles, privacyRefusals } from '../manifest/privacy.ts';
 import { ensureInternalRootBases, ensureWorktreesBase, ownFolderSpellings, rootsPortFor } from './roots.ts';
 import { NO_PROCESS_TABLE, type ProcessTable, processesPortFor } from './processes.ts';
@@ -189,7 +200,7 @@ const NO_SCRATCH: ScratchPort = {
   },
 };
 import { buildSnapshot, type DataPluginManifest } from './snapshot.ts';
-import { V4_DAEMON_DOCUMENT } from './config/disk.ts';
+import { v4LeftoverNotes } from './v4-leftover-notes.ts';
 import { configEtagKey } from './config/etag.ts';
 import { type DaemonIdentity, daemonNameOf, loadIdentity } from './identity.ts';
 import {
@@ -200,9 +211,9 @@ import {
 } from './session/index.ts';
 
 /** What the store opens for one plugin (the store slice's `openPluginState`). */
-export interface PluginStateHandle {
+export interface PluginStateHandle extends Partial<Pick<StateCheckTarget, 'checkPage' | 'countMembers'>> {
   readonly port: StatePort;
-  /** Checks every declared file's format (§9.3); answers the damage found. */
+  /** Checks every declared single file's format (§9.3; a collection's members are checked later, CORE-70); answers the damage found. */
   open(): Promise<readonly StateDamage[]>;
   close(): Promise<void>;
   /** The real state port reports both subsystem damage and a successful repair synchronously. */
@@ -395,7 +406,7 @@ export interface RunningHost {
   readonly hooks: HookEngine;
   readonly events: EventBus;
   readonly jobs: JobRunner;
-  /** Who offers which retention kind; read by the retention runner (CORE-20), which does not exist yet. */
+  /** Who offers which retention kind; the retention runner (CORE-20) reads it. */
   readonly retention: RetentionRegistry;
   readonly ids: MintedIdRegistry;
   readonly sessionLayer: SessionLayerHost;
@@ -697,16 +708,7 @@ async function bootLocked(
   let enabled = yamlEnabled;
   let plan = planWith(enabled);
   const bootNotes: DoctorLine[] = [];
-  /** A setting left in v4's `config/daemon.json` that 5.0 ignores: a standing doctor line while it is there. Never its value. */
-  const leftoverNotes = (): readonly DoctorLine[] =>
-    (config.status?.().issues ?? [])
-      .filter(issue => issue.path === V4_DAEMON_DOCUMENT)
-      .map(({ message, fix }) => ({
-        plugin: 'kernel',
-        state: 'warn',
-        detail: `config/${V4_DAEMON_DOCUMENT} ${message}`,
-        fix,
-      }));
+  const leftoverNotes = (): readonly DoctorLine[] => v4LeftoverNotes(config.status?.());
   // Said once here, never per call: a host that cannot hold every folder it reads by descriptor.
   const reachNote = await descriptorReachNote(adapters.fs);
   if (reachNote !== undefined) bootNotes.push(reachNote);
@@ -1032,7 +1034,11 @@ async function bootLocked(
       roots: rootsPort,
       events: events.portFor(manifest.id, manifest.data?.publishes ?? []),
       jobs: jobs.portFor(manifest.id),
-      retention: retention.portFor(manifest.id, fn => lifecycle.onStop(fn)),
+      retention: retention.portFor(
+        manifest.id,
+        fn => lifecycle.onStop(fn),
+        caller => receipts.unsettled(caller),
+      ),
       workers: workersFor(
         adapters.workers,
         () => {
@@ -1390,7 +1396,17 @@ async function bootLocked(
   const eventPublishers = new Map<string, string>(
     manifests.flatMap(manifest => (manifest.data?.publishes ?? []).map(event => [event.name, manifest.id] as const)),
   );
+  const stateCheck = wireStateCheck(jobs.portFor('kernel'), log.child('state'));
+  const retentionRunner = wireRetention(jobs, {
+    offers: () => retention.offers(),
+    rules: () => config.port('kernel').file(RetentionConfigFile),
+    nowMs: () => clock.nowMs(),
+    pacer,
+    yieldToLoop: async () => await clock.sleep(milliseconds(0)),
+    log,
+  });
   const kernelSources: KernelHalfSources = {
+    retention: { runner: () => retentionRunner },
     version: options.version,
     buildTime: options.buildTime ?? BUILD_TIME,
     daemonName: () => identityPort.daemonName,
@@ -1471,8 +1487,9 @@ async function bootLocked(
       doctorReport([
         ...bootNotes,
         ...leftoverNotes(),
+        ...stateCheck.lines(),
         ...pastBudgetLines(home, pastBudget.current),
-        ...receiptLines(),
+        ...(await receiptLines()),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
         ...(await programLines()),
       ]),
@@ -1557,22 +1574,46 @@ async function bootLocked(
     },
     ...(adapters.compressor === undefined ? {} : { compressor: adapters.compressor }),
   };
-  // The receipts of idempotent routes (CORE-6b): opened by the first call that needs one, closed with the host.
-  let receiptStore: ReceiptStore | undefined;
-  const receiptPath = join(home, 'state', 'kernel', 'receipts.sqlite');
+  // The receipts of `via: 'kernel'` idempotent routes (CORE-6d): a worker-db store on its own thread, opened at boot without
+  // waiting for it (a call that needs it waits for the open), closed with the host. The old `receipts.sqlite` is never read.
+  let receiptOpening: Promise<SettlingWorkerDb> | undefined;
+  const receiptWorkers = workersFor(adapters.workers, () => () => ({
+    path: join(home, 'state', 'kernel', ReceiptsFile.path),
+    label: RECEIPT_FILE_NAME,
+  }));
   const receipts = new ExactlyOnce({
-    store: () => (receiptStore ??= new ReceiptStore({ path: receiptPath })),
+    // ExactlyOnce keeps a successful open and asks again after a failed one, so a repaired file heals without a restart.
+    db: () =>
+      (receiptOpening = openWorkerDb({ workers: receiptWorkers, url: RECEIPTS_WORKER_URL, def: ReceiptsFile, clock })),
     nowMs: () => clock.nowMs(),
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
-    // Said once per cause: every mutating request is refused (503, no effect) until the file is dealt with.
+    // Said once per cause: every `via: 'kernel'` mutating request is refused (503, no effect) until the file is dealt with.
     troubled: cause => log.warn(cause),
   });
-  receipts.warm();
-  /** The receipt store's standing doctor line: only when it cannot be used (a store that works says nothing). */
-  const receiptLines = (): readonly DoctorLine[] => {
-    const problem = receipts.trouble ?? (receiptStore === undefined ? receiptFileProblem(receiptPath) : undefined);
-    return problem === undefined ? [] : [{ plugin: 'kernel', state: 'fail', name: 'receipts', detail: problem }];
-  };
+  void receipts.warm();
+  const oldReceiptFile = join(home, OLD_RECEIPT_FILE_NAME);
+  /** The receipt store's standing doctor lines: a store that cannot be used, a file grown too big, an old file left behind. */
+  const receiptLines = async (): Promise<readonly DoctorLine[]> => [
+    ...(receipts.trouble === undefined
+      ? []
+      : [{ plugin: 'kernel', state: 'fail' as const, name: 'receipts', detail: receipts.trouble }]),
+    ...(receipts.warning === undefined
+      ? []
+      : [{ plugin: 'kernel', state: 'warn' as const, name: 'receipts', detail: receipts.warning }]),
+    ...((await stat(oldReceiptFile).then(
+      () => true,
+      () => false,
+    ))
+      ? [
+          {
+            plugin: 'kernel',
+            state: 'warn' as const,
+            name: 'old-receipts',
+            detail: oldReceiptsSentence(OLD_RECEIPT_FILE_NAME),
+          },
+        ]
+      : []),
+  ];
   const dispatcher = new Dispatcher({ ...bindings, receipts }, { routes, sockets, memberRoutes });
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
@@ -1737,8 +1778,9 @@ async function bootLocked(
     doctor: async () => [
       ...bootNotes,
       ...leftoverNotes(),
+      ...stateCheck.lines(),
       ...pastBudgetLines(home, pastBudget.current),
-      ...receiptLines(),
+      ...(await receiptLines()),
       ...(await doctorLines(records, hooks, jobs, data.refused)),
       ...(await programLines()),
     ],
@@ -1791,6 +1833,8 @@ async function bootLocked(
 
   // 8. Start jobs in start order.
   phases.mark('jobs');
+  // The members of every collection, which boot did not look at (CORE-70): a page at a time under the Pacer, after listen.
+  stateCheck.start(order.map(m => [m.id, records.get(m.id)?.state] as const));
   jobs.start();
   phase = 'started';
   serving = true;
@@ -1812,8 +1856,13 @@ async function bootLocked(
         watched = undefined;
         trace.push('stop:jobs');
         await jobs.stop();
-        receiptStore?.close();
-        receiptStore = undefined;
+        receipts.close();
+        // An open still in progress is waited for, so no worker thread outlives the host.
+        await receiptOpening?.then(
+          db => db.close(),
+          () => undefined,
+        );
+        receiptOpening = undefined;
         for (const manifest of [...order].reverse()) {
           const record = records.get(manifest.id) as PluginRecord;
           trace.push(`stop:${manifest.id}`);

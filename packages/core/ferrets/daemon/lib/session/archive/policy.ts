@@ -17,14 +17,14 @@
  *    item. The adapter that knows those facts names the sessions; this rule never learns what they were.
  * 5. Every session that names it as `parent` is itself archived (or archivable in this very pass). A lead
  *    outlives its sub-ferrets in the live set, so a lead's children are never orphaned from it.
- * 6. No live session's lineage is UNKNOWN (its config could not be read, so whose child it is cannot be said).
- *    Until the lineage can be proved, any session might be its lead, so the pass
- *    archives nothing: unknown is never read as "no parent".
+ *
+ * Whose child a ferret is comes from the lineage index (CORE-21), which holds a row for every ferret: there is no "unknown
+ * lineage" to be careful about, and an id the index does not know is never offered here.
  */
 import { SESSION_ENDED_STATUSES } from '../../protocol/session-subtree.ts';
 
-/** How long a finished autonomous session stays in the live set: one day. */
-export const ARCHIVE_AFTER_MS_DEFAULT = 24 * 60 * 60_000;
+/** How long a finished autonomous session stays in the live set: 72 hours (CORE-21; `retention.yaml` replaces the setting in CORE-20). */
+export const ARCHIVE_AFTER_MS_DEFAULT = 72 * 60 * 60_000;
 
 /** The most sessions one pass archives, so a first run over a large fleet never holds the loop. */
 export const ARCHIVE_PASS_LIMIT_DEFAULT = 200;
@@ -39,8 +39,6 @@ export interface ArchiveSession {
   readonly finishedAt: string | undefined;
   /** `config.parent`: the lead that started it. */
   readonly parent: string | undefined;
-  /** `true` when its config could not be read or its `parent` could not be understood: `parent` then says nothing. */
-  readonly parentUnknown?: boolean;
 }
 
 export interface ArchiveFacts {
@@ -75,11 +73,6 @@ export function selfKeepReason(session: ArchiveSession, facts: ArchiveFacts): Ar
   if (facts.nowMs - finished < facts.afterMs) return 'too-recent';
   if (facts.kept.has(session.id)) return 'kept-by-signal';
   return undefined;
-}
-
-/** Unknown lineage cannot prove that any possible lead is safe to archive while this session stays live. */
-export function unknownLineageBlocks(sessions: readonly ArchiveSession[]): boolean {
-  return sessions.some(session => session.parentUnknown === true);
 }
 
 /**
@@ -148,23 +141,5 @@ export function decideArchive(sessions: readonly ArchiveSession[], facts: Archiv
     out.push(id);
   };
   for (const id of ordered) emit(id);
-  // Whose child an unreadable session is cannot be said, so nothing can be proved safe to archive until it can.
-  if (unknownLineageBlocks(sessions)) return { archive: [], deferred: out.length };
   return { archive: out.slice(0, Math.max(0, facts.limit)), deferred: Math.max(0, out.length - facts.limit) };
-}
-
-/** The variable that sets how many hours a finished autonomous session stays live, or `off`. */
-export const ARCHIVE_AFTER_VARIABLE = 'FYD_SESSION_ARCHIVE_AFTER_HOURS';
-
-/**
- * The age for this `FYD_SESSION_ARCHIVE_AFTER_HOURS` value, in milliseconds: absent, empty or `off` is
- * `undefined` (nothing is archived), and anything that is not a whole number of hours, one or more, throws naming the
- * variable — so a typo is heard at boot rather than silently archiving at the wrong age.
- */
-export function parseArchiveAfter(raw: string | undefined): number | undefined {
-  const text = raw?.trim().toLowerCase() ?? '';
-  if (text === '' || text === 'off') return undefined;
-  if (!/^[1-9]\d*$/u.test(text))
-    throw new Error(`${ARCHIVE_AFTER_VARIABLE} must be a whole number of hours (1 or more) or "off": ${raw ?? ''}`);
-  return Number(text) * 60 * 60_000;
 }

@@ -7,7 +7,7 @@ import { callerFerret } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
-  const { kernel, registry, service, ready, appendHistory, resolveFerret } = f;
+  const { kernel, registry, service, ready, appendHistory, resolveFerret, reviveForWrite } = f;
   const outdatedFor = f.outdated.sections;
   const restartSubsystem = new FerretRestarts(
     restartService({
@@ -38,7 +38,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       },
       now: () => kernel.clock.now(),
     }),
-    { resolve: resolveFerret, mayTouch: (caller, target) => registry.mayTouch(caller, target) },
+    {
+      resolve: resolveFerret,
+      mayTouch: (caller, target) => registry.mayTouch(caller, target),
+      revive: async ferret => await reviveForWrite(ferret, 'POST'),
+    },
   );
   const restartRoutes = sessionRestartRoutes({
     restart: async (...args) => {

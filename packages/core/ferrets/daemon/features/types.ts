@@ -1,3 +1,4 @@
+import type { LineageStore } from '../lib/registry/lineage-store.ts';
 import type { CallContext, FerretId, RouteHandler, SocketAccept, StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import type { FerretIngestEvidence, FerretsApi, FerretSummary, FerretWaitFiles, Runner } from '../../contract/index.ts';
@@ -119,6 +120,12 @@ export interface FerretsContext {
     readonly sections: (ferret: FerretId) => Promise<readonly LaunchInstructionSectionId[]>;
     readonly marks: OutdatedMark;
   };
+  /** The lineage index's durable half: the archive pass reads the ferrets that are due from it by end time. */
+  readonly lineageStore: Pick<LineageStore, 'due' | 'dueDelete'>;
+  /** Commits every pending lineage change to the index's database; whether it is all committed. */
+  readonly lineageFlush: () => Promise<boolean>;
+  /** A write to an archived ferret brings its record back first (a no-op for a held one or for a read method). */
+  readonly reviveForWrite: (ferret: FerretId, method: string) => Promise<void>;
   /** The ferret an id or a name addresses, or none. */
   readonly resolveFerret: (reference: string) => FerretId | undefined;
   /** The ferret a path names (`:ferretId`): an id or a name; refuses with 400, 404 or 409. */
@@ -138,5 +145,7 @@ export interface FerretsContext {
   /** Whether the archive took this ferret out of the live set; brings an archived ferret back. */
   readonly isArchived: (ferret: string) => boolean;
   readonly reviveArchived: (ferret: string) => Promise<void>;
+  /** An archived ferret's summary, read by id from its own documents (a read: it does not bring it back). */
+  readonly archivedSummary: (ferret: FerretId) => Promise<FerretSummary | undefined>;
   readonly late: LateBindings;
 }

@@ -1,0 +1,60 @@
+import type { LoginId } from '../../contract/index.ts';
+import { LOGINS_CONFIG, LoginChanged, LoginsUsedBy } from '../../contract/index.ts';
+import { loginChangesPort } from '../lib/changes/port.ts';
+import { LoginChangeService } from '../lib/changes/service.ts';
+import { changeRoutes } from '../lib/routes/changes.ts';
+import { type LoginsFeature, built } from './types.ts';
+
+/**
+ * LOGIN CHANGES: Logins OWNS its change routes: add, sign out, disable, enable, label, remove. A change edits this plugin's own
+ * `config/logins/<id>.yaml` through the kernel's config write port, so the one writer's rules hold (a raw secret
+ * refused, the last good version kept, a loosening held for the owner). The routes and the `loginChanges` port share ONE
+ * service, so a change staged either way has the same refusals, the same held review and the same events.
+ */
+export default {
+  id: 'changes',
+  register: f => {
+    const { kernel, hooks, files, late } = f;
+    const { clock, config, events } = kernel;
+    const changes: LoginChangeService = new LoginChangeService({
+      files,
+      etag: id => config.etag(LOGINS_CONFIG, id),
+      presets: async () => Object.values(await built(late.presets, 'presets').presets()),
+      machineName: () => 'this machine',
+      // Which runtimes use a login is Runtimes' to say. No provider (Runtimes off) is an answer too: unknown, and a
+      // removal fails closed on it.
+      usedBy: async id => {
+        const users = hooks.provider(LoginsUsedBy, 'runtimes');
+        if (users === 'unavailable') throw new Error('nothing answers which runtimes use a login');
+        return await users.of(id);
+      },
+      runtimesAfter: async change => {
+        const users = hooks.provider(LoginsUsedBy, 'runtimes');
+        return users === 'unavailable' ? undefined : await users.after?.(change);
+      },
+      view: id => built(late.view, 'login view')(id as LoginId),
+      signOut: id => built(late.credentials, 'credentials service').signOut(id),
+      // The owner's reviewed change: made to both versions of a login with an edit held, so it never puts another
+      // caller's held edit (a raised budget) into effect.
+      write: (id, patch, ifMatch) => config.writeAsCaller(LOGINS_CONFIG, id, { patch }, { ifMatch }),
+      // A removal that the kernel would hold is refused instead: a held removal would leave the login in effect and be
+      // put through later by a path that does not ask what uses it.
+      remove: (id, ifMatch) => config.remove(LOGINS_CONFIG, id, { ifMatch, refuseIfHeld: true }),
+      changed: (loginId, change) => {
+        events.publish(LoginChanged, { loginId: loginId as LoginId, change });
+      },
+      now: () => clock.nowMs(),
+      mintId: () => String(kernel.ids.mint('change')),
+    });
+    return {
+      routes: changeRoutes(changes),
+      provides: {
+        loginChanges: loginChangesPort({
+          stage: (change, options) => changes.stage(change, options),
+          apply: (id, door) => changes.apply(id, door),
+          discard: id => changes.discard(id),
+        }),
+      },
+    };
+  },
+} satisfies LoginsFeature;

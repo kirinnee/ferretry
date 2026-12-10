@@ -7,6 +7,7 @@ import {
   neverLoosens,
   PluginsChanged,
   policyRef,
+  RetentionConfigFile,
   SessionModes,
   WORK_PLUGINS,
 } from './contract/index.ts';
@@ -75,6 +76,8 @@ export const HostConfigFile = defineConfig({
 /** Gate's vocabulary by name: the kernel carries these refs and never reads them (§7.1). */
 const FLEET_USE = { capability: policyRef('capability', 'fleet'), axis: 'use' } as const;
 const FLEET_CONFIGURED = policyRef('audit', 'fleet.configured');
+const FLEET_CONFIGURE = { capability: policyRef('capability', 'fleet'), axis: 'configure' } as const;
+const RETENTION_PURGED = policyRef('audit', 'retention.purged');
 
 /**
  * The Kernel's own declaration (§2.2). Exported as `@ferretry/kernel/plugin` rather than `./manifest`, because
@@ -205,6 +208,26 @@ export default definePlugin({
         audit: { skip: "recorded by the handler as the tool it names, with that tool's admitted standing" },
         guard: { none: 'file names, etags, located issues and what waits for the owner; never a secret value' },
       }),
+      // Retention (CORE-20): what `fy purge` would delete, and the delete. Both are `fleet.configure`: a remote device holds
+      // it only behind the passkey unlock, and the host's admin token is ungoverned. The delete records ONE line per purge.
+      route('GET /v1/retention/due', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: FLEET_CONFIGURE,
+        noStore: true,
+        audit: { skip: 'a dry run: it lists what a purge would delete and changes nothing' },
+        guard: { none: 'ferret, task and ask ids with due times; never a transcript, a config or a secret' },
+      }),
+      route('POST /v1/retention/purge', {
+        naturallyIdempotent:
+          'it deletes what is archived and due; a repeat finds those items already gone and deletes nothing more',
+        minimum: 'operator',
+        caller: 'person',
+        capability: FLEET_CONFIGURE,
+        noStore: true,
+        audit: { record: RETENTION_PURGED },
+        guard: { none: 'counts, ids and the plugin’s own refusal sentences; never a transcript, a config or a secret' },
+      }),
       // §1.3.
       route('GET /v1/glossary', {
         minimum: 'authenticated',
@@ -270,7 +293,7 @@ export default definePlugin({
       settingsTab('files', { icon: 'file-cog', group: 'advanced', label: 'Files', order: 90 }),
     ],
   },
-  data: { publishes: [PluginsChanged, ConfigChanged], config: [PluginsConfig, HostConfigFile] },
+  data: { publishes: [PluginsChanged, ConfigChanged], config: [PluginsConfig, HostConfigFile, RetentionConfigFile] },
   hooks: {
     offers: [{ hook: Carriers }, { hook: SessionModes }, { hook: DoctorChecks }],
   },

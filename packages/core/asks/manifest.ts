@@ -56,7 +56,8 @@ export default definePlugin({
       // effect; `409 outcome_unknown` means read the board.
       route('POST /v1/ferrets/:ferretId/agenda', {
         ...read,
-        idempotent: { windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
+        consultsGrants: true,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
       }),
       route('GET /v1/ferrets/:ferretId/agenda/:id/conversation', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions', read),
@@ -70,7 +71,7 @@ export default definePlugin({
       route('POST /v1/ferrets/:ferretId/agenda/replies', {
         ...read,
         caller: 'person',
-        idempotent: { reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
+        idempotent: { via: 'kernel', reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
       }),
       ...generated.routes,
     ],

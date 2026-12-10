@@ -278,7 +278,9 @@ export function harness(
       evidence: async sessionId =>
         await (options.evidence?.(sessionId) ?? Promise.resolve({ recentTurns: ['turn one'], paneTail: 'screen' })),
     },
-    redactor: { batch: async work => work({ text: options.redact ?? (text => text) }) },
+    redactor: {
+      batch: async work => await work({ text: async text => (options.redact ?? ((plain: string) => plain))(text) }),
+    },
     remedies: {
       nudge: async (sessionId, message) => remedy('nudge', sessionId, message),
       resume: async (sessionId, message) => remedy('resume', sessionId, message ?? ''),
