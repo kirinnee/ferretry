@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { StreamState } from '../../../contract/index.ts';
 import type { VoiceStreamHandle } from '../stream/voice-stream.ts';
 
@@ -8,8 +8,7 @@ import type { VoiceStreamHandle } from '../stream/voice-stream.ts';
  *  - the Screen Wake Lock, held while voice mode is on (asked for again when the page comes back, released on End; a browser
  *    without one, or one that refuses, simply gets nothing);
  *  - the idle watcher behind the pocket view (ten seconds with no touch; never on a desktop's fine pointer);
- *  - "Data used" for this voice session, from the stream's own byte counters;
- *  - the page-went-hidden notice (iOS stops the microphone in the background).
+ *  - "Data used" for this voice session, from the stream's own byte counters.
  *
  * The pure parts take their browser objects as arguments, so a suite drives them without a browser.
  */
@@ -248,16 +247,16 @@ export function useDataUsed(stream: VoiceStreamHandle | null): number {
   return total;
 }
 
-/** Whether the page has gone hidden (the phone locked, another app came forward) since voice mode started, and a way to dismiss that. */
-export function usePageWasHidden(): readonly [boolean, () => void] {
-  const [was, setWas] = useState(false);
-  useEffect(() => {
-    if (typeof document === 'undefined') return undefined;
-    const onChange = (): void => {
-      if (document.visibilityState === 'hidden') setWas(true);
-    };
-    document.addEventListener('visibilitychange', onChange);
-    return () => document.removeEventListener('visibilitychange', onChange);
-  }, []);
-  return [was, () => setWas(false)];
+const watchVisibility = (listener: () => void): (() => void) => {
+  document.addEventListener('visibilitychange', listener);
+  return () => document.removeEventListener('visibilitychange', listener);
+};
+
+/** Whether the page is showing (not hidden behind another app or a locked screen), following the browser's own changes. */
+export function usePageVisible(): boolean {
+  return useSyncExternalStore(
+    watchVisibility,
+    () => document.visibilityState !== 'hidden',
+    () => true,
+  );
 }

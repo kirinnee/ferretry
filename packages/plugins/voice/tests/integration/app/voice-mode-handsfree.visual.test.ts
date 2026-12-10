@@ -3,8 +3,8 @@
  * and dark. A fake `navigator.wakeLock` proves the screen lock is held while voice mode is on and released on End. "Data used"
  * is drawn from the stream's own counters and never shows less than the units the page really sent. After ten quiet seconds
  * (a fake clock) on a touch screen the pocket view is black with the state in one big word and one End that is at least 44 px
- * and 30 % of the screen's height; a tap elsewhere wakes it, End ends voice mode. A desktop never gets one. Hiding the page says
- * "Keep Ferretry open while talking". Set `FY_VOICE_HANDSFREE_SHOTS_DIR` to keep the pictures.
+ * and 30 % of the screen's height; a tap elsewhere wakes it, End ends voice mode. A desktop never gets one. Hiding the page keeps voice mode on and says
+ * nothing (the "Keep Ferretry open" banner is gone: a microphone that goes quiet says "Mic paused", V-11). Set `FY_VOICE_HANDSFREE_SHOTS_DIR` to keep the pictures.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -208,7 +208,7 @@ describe('Voice mode, hands-free', () => {
         }
       });
 
-      it(`says to keep Ferretry open once the page has been hidden (${viewport.name}, ${theme})`, async () => {
+      it(`keeps voice mode on, with no banner, when the page is hidden (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open();
         try {
           expect(await tab.locator('[data-voice-mode-keep-open]').count()).toBe(0);
@@ -216,13 +216,12 @@ describe('Voice mode, hands-free', () => {
             Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
             document.dispatchEvent(new Event('visibilitychange'));
           });
-          const banner = tab.locator('[data-voice-mode-keep-open]');
-          await banner.waitFor({ state: 'visible' });
-          expect(await banner.innerText()).toContain('Keep Ferretry open while talking');
+          expect(await tab.locator('[data-voice-mode-keep-open]').count()).toBe(0);
+          expect(await tab.locator('[data-voice-mode="on"]').isVisible()).toBe(true);
           expect(
             await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
           ).toBeLessThanOrEqual(0);
-          await shot(tab, 'keep-open');
+          await shot(tab, 'page-hidden');
         } finally {
           await context.close();
         }

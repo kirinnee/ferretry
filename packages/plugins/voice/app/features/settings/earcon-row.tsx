@@ -5,7 +5,8 @@
  */
 import { useEffect, useRef } from 'react';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
-import { createEarcons, sharedEarconContext } from '../../lib/voice-mode/earcon.ts';
+import { sharedOutputContext } from '../../lib/stream/media-output.ts';
+import { createEarcons } from '../../lib/voice-mode/earcon.ts';
 import { type PanelSlotProps, voiceModeSettingsRows, voiceModeSlots } from '../../lib/voice-mode/slots.tsx';
 import { type VoiceModeStore, useVoiceMode } from '../../lib/voice-mode/voice-mode-store.ts';
 import { SettingRow, SettingSwitch } from '../../shell-voice.ts';
@@ -40,7 +41,7 @@ function EarconListener({ ferretId, stream, store }: PanelSlotProps & { readonly
   useEffect(() => {
     if (stream === null) return;
     const earcons = createEarcons({
-      context: sharedEarconContext,
+      context: sharedOutputContext,
       enabled: () => live.current.enabled,
       muted: () => live.current.muted,
     });

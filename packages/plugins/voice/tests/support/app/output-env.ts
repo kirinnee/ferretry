@@ -1,0 +1,98 @@
+import type { OutputElement, OutputEnvironment } from '../../../app/lib/stream/media-output.ts';
+
+/** A fake browser output (context, stream node, one audio element) with a log of what was done to it. */
+export const outputRig = (over: { contextFails?: boolean; playFails?: boolean; noDestination?: boolean } = {}) => {
+  const log = {
+    contexts: 0,
+    elements: 0,
+    resumes: 0,
+    closes: 0,
+    plays: 0,
+    pauses: 0,
+    destinations: 0,
+    connected: [] as unknown[],
+  };
+  const stream = { id: 'stream' };
+  const hardware = { id: 'hardware' };
+  const state = { paused: true, playFails: over.playFails === true };
+  const node = { stream };
+  const element: OutputElement & { attributes: Record<string, string> } = {
+    srcObject: null,
+    get paused() {
+      return state.paused;
+    },
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
+    play: async () => {
+      log.plays += 1;
+      if (state.playFails) throw Object.assign(new Error('secret detail'), { name: 'NotAllowedError' });
+      state.paused = false;
+    },
+    pause: () => {
+      log.pauses += 1;
+      state.paused = true;
+    },
+  };
+  const environment: OutputEnvironment = {
+    createContext: () => {
+      log.contexts += 1;
+      if (over.contextFails === true) throw new Error('no audio');
+      return {
+        currentTime: 4,
+        destination: hardware,
+        outputLatency: 0.02,
+        state: 'suspended',
+        resume: async () => {
+          log.resumes += 1;
+        },
+        close: async () => {
+          log.closes += 1;
+        },
+        createBuffer: () => ({ copyToChannel: () => undefined, duration: 0 }),
+        createBufferSource: () => ({
+          buffer: null,
+          connect: destination => void log.connected.push(destination),
+          start: () => undefined,
+          stop: () => undefined,
+          onended: null,
+        }),
+        createOscillator: () => ({
+          type: 'sine',
+          frequency: { value: 0 },
+          connect: () => undefined,
+          start: () => undefined,
+          stop: () => undefined,
+        }),
+        createGain: () => ({
+          gain: {
+            setValueAtTime: () => undefined,
+            linearRampToValueAtTime: () => undefined,
+            exponentialRampToValueAtTime: () => undefined,
+          },
+          connect: destination => void log.connected.push(destination),
+        }),
+        createMediaStreamDestination: () => {
+          log.destinations += 1;
+          return node;
+        },
+      };
+    },
+    createElement: () => {
+      log.elements += 1;
+      return element;
+    },
+  };
+  return {
+    log,
+    environment,
+    element,
+    node,
+    stream,
+    hardware,
+    failPlays: (on: boolean): void => {
+      state.playFails = on;
+    },
+  };
+};
