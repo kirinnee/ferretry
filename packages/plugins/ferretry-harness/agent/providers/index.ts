@@ -2,7 +2,7 @@ import { runCall, realDeps, type HttpDeps, type WireCall } from './adapters/http
 import { buildAnthropic, createAnthropicDecoder } from './lib/anthropic.ts';
 import { buildChat, createChatDecoder } from './lib/chat.ts';
 import { errorEvent, toProviderError } from './lib/errors.ts';
-import { targetOf } from './lib/quirks.ts';
+import { isFirstPartyHost, targetOf } from './lib/quirks.ts';
 import { buildResponses, createResponsesDecoder } from './lib/responses.ts';
 import {
   ProviderError,
@@ -82,8 +82,10 @@ interface Resolved {
   readonly model: string;
 }
 
-function wireCall(plan: ProviderPlan, req: ModelRequest, r: Resolved): WireCall {
+function wireCall(plan: ProviderPlan, asked: ModelRequest, r: Resolved): WireCall {
   const target = targetOf(r.baseUrl, r.model);
+  // `tool_choice: none` (the last step) goes to a first-party wire only: a compatible service may answer 400 to it.
+  const req: ModelRequest = isFirstPartyHost(target) ? asked : { ...asked, toolChoice: 'auto' };
   switch (plan.wire) {
     case 'anthropic-messages': {
       const make = (cacheMarks: boolean): WireCall => {

@@ -1,0 +1,191 @@
+/**
+ * What a write or a card view judges against, loaded from the store by index instead of read whole.
+ *
+ * - {@link workingIndex}: every OPEN card (the clash queue reads their file claims, the dependency walks their edges),
+ *   the card itself with its neighbourhood, and each card a request names with the cards its dependency and parent
+ *   chains reach. A closed card nothing here points at is not read.
+ * - {@link writeStamp}, {@link namedByAction}, {@link namedByCreate}, {@link readsOpenBoard}: a request's stamp and what it names.
+ */
+import type {
+  AskRef,
+  BoardProjectId,
+  BoardQuery,
+  LaneSet,
+  Task,
+  TaskActionRequest,
+  TaskCreateRequest,
+  TaskId,
+} from '../../../contract/index.ts';
+import { requestDigest } from '@ferretry/kernel/worker-db';
+import type { BoardCaller } from './authority.ts';
+import { BoardIndex } from './graph.ts';
+import type { BoardSnapshot, BoardStore, ClosedCountScope, WriteStamp } from './ports.ts';
+
+/** The cards a card's derivations name beyond itself: its parent and what it depends on. */
+const referencedBy = (tasks: Iterable<Task>): readonly TaskId[] => [
+  ...new Set(
+    [...tasks].flatMap(task => [
+      ...(task.parent === null ? [] : [task.parent.id]),
+      ...task.dependsOn.map(dependency => dependency.task.id),
+    ]),
+  ),
+];
+
+/**
+ * The open board as the whole-board derivations read it, from the index instead of every card ever: the open cards,
+ * the closed or dropped children of any card here (a parent's roll-up counts them) and the cards they name (parents,
+ * dependencies; a closed blocker still resolves). Nothing else is read.
+ */
+export async function openWorking(store: Pick<BoardStore, 'read' | 'many' | 'childrenOf'>): Promise<BoardSnapshot> {
+  const snapshot = await store.read('open');
+  const cards = new Map<TaskId, Task>(snapshot.cards.map(task => [task.id, task]));
+  for (let level: readonly TaskId[] = [...cards.keys()]; level.length > 0; ) {
+    const fresh = (await store.childrenOf(level)).filter(task => !cards.has(task.id));
+    for (const task of fresh) cards.set(task.id, task);
+    level = fresh.map(task => task.id);
+  }
+  for (let wanted = referencedBy(cards.values()).filter(id => !cards.has(id)); wanted.length > 0; ) {
+    const fetched = await store.many(wanted);
+    for (const task of fetched) cards.set(task.id, task);
+    wanted = referencedBy(fetched).filter(id => !cards.has(id));
+  }
+  return { cards: [...cards.values()], quarantined: snapshot.quarantined };
+}
+
+export async function workingIndex(
+  store: Pick<BoardStore, 'read' | 'neighbourhood' | 'many'>,
+  machineId: string,
+  around: TaskId | undefined,
+  named: readonly TaskId[],
+  openBoard = true,
+): Promise<BoardIndex> {
+  const cards = new Map<TaskId, Task>();
+  if (openBoard) for (const task of (await store.read('open')).cards) cards.set(task.id, task);
+  if (around !== undefined) for (const task of await store.neighbourhood(around)) cards.set(task.id, task);
+  for (let wanted = named.filter(id => !cards.has(id)); wanted.length > 0; ) {
+    const fetched = await store.many(wanted);
+    for (const task of fetched) cards.set(task.id, task);
+    // What the fetched cards point at: their parents and the cards they depend on (a cycle or a loop walks them).
+    wanted = [
+      ...new Set(
+        fetched.flatMap(task => [
+          ...(task.parent === null ? [] : [task.parent.id]),
+          ...task.dependsOn.map(dependency => dependency.task.id),
+        ]),
+      ),
+    ].filter(id => !cards.has(id));
+  }
+  return new BoardIndex([...cards.values()], machineId);
+}
+
+/**
+ * The stamp of a write that carries a request id: scoped to who asked (an id is only meaningful per caller), digested
+ * over what was asked, so the same id with another body is refused rather than answered with the first one's result.
+ */
+export const writeStamp = (
+  caller: BoardCaller,
+  requestId: string,
+  asked: unknown,
+  onReplay?: () => void,
+): WriteStamp => ({
+  caller:
+    caller.kind === 'ferret'
+      ? `ferret:${caller.ferret}`
+      : caller.kind === 'owner'
+        ? `owner:${caller.via ?? 'app'}`
+        : 'daemon',
+  requestId,
+  digest: requestDigest(asked ?? null),
+  ...(onReplay === undefined ? {} : { onReplay }),
+});
+
+/**
+ * The stamp of a write the DAEMON makes on its own: its request id is named by the event that caused it (a watcher
+ * edge, a gate entry, a sweep tick and the card), so the same event applied twice is one write.
+ */
+export const daemonStamp = (key: string, asked: unknown, onReplay: () => void): WriteStamp => ({
+  caller: 'daemon',
+  requestId: key,
+  digest: requestDigest(asked ?? null),
+  onReplay,
+});
+
+/**
+ * Whether judging an action reads the OTHER open cards: a file claim queues behind a clash, a PR link reads what another
+ * card already caches of it, a dependency walks the graph. The rest (a move, a note, an assign…) judge the card, its
+ * neighbourhood and what they name, so they never scan the open board.
+ */
+export const readsOpenBoard = (request: TaskActionRequest): boolean => {
+  switch (request.action) {
+    case 'move':
+    case 'note':
+    case 'focus':
+    case 'assign':
+    case 'claim':
+    case 'order':
+    case 'snooze':
+    case 'visibility':
+    case 'block':
+    case 'unblock':
+    case 'drop':
+    case 'reopen':
+    case 'clarify':
+    case 'adopt':
+      return false;
+    default:
+      return true;
+  }
+};
+
+/** The other cards an action names: its judgment reads them (and what they reach) besides the open board. */
+export const namedByAction = (request: TaskActionRequest): readonly TaskId[] => {
+  switch (request.action) {
+    case 'depend':
+      return [request.task.id];
+    case 'reparent':
+      return request.parent === null ? [] : [request.parent.id];
+    default:
+      return [];
+  }
+};
+
+/** The other cards a new task names: its parent and what it depends on. */
+export const namedByCreate = (request: TaskCreateRequest): readonly TaskId[] => [
+  ...(request.parent === null ? [] : [request.parent.id]),
+  ...request.dependsOn.map(dependency => dependency.task.id),
+];
+
+/** What a new task is made from besides the request. */
+export interface NewTaskFacts {
+  readonly machineId: string;
+  readonly caller: BoardCaller;
+  readonly owner: string;
+  readonly projectId: BoardProjectId;
+  readonly laneSet: LaneSet;
+  readonly index: BoardIndex;
+  /** The owner's Yes the task rests on, when that is what let a ferret make it. */
+  readonly approval?: AskRef;
+}
+
+/** The closed-card count the page's header shows: the cards its query scopes (state and activity aside). */
+export const closedScopeOf = (query: BoardQuery): ClosedCountScope => ({
+  ...(query.project === undefined ? {} : { project: query.project }),
+  ...(query.ferret === undefined ? {} : { ferret: query.ferret }),
+  ...(query.kind === undefined ? {} : { kind: query.kind }),
+  // Steps are never counted unless the query asks for the private ones.
+  visibility: query.visibility === 'private' ? 'private' : 'public',
+});
+
+/**
+ * The view's cursor into the child page: the oldest `seq` of the newest `n` events, when older ones exist. The newest
+ * events a read carries are one unbroken run of `seq` (the tail it actually read, which a too-large read halves);
+ * beyond that run the window holds only structural events, with gaps between them. The cursor never reaches past the
+ * run, so every event between a gap and the tail is still reached through `historyBefore`.
+ */
+export const historyCursor = (task: Task, n: number): { readonly historyBefore?: number } => {
+  const { history } = task;
+  let run = history.length - 1;
+  while (run > 0 && (history[run - 1]?.seq ?? 0) === (history[run]?.seq ?? 0) - 1) run -= 1;
+  const oldest = history[Math.max(run, history.length - n, 0)]?.seq;
+  return oldest !== undefined && oldest > 1 ? { historyBefore: oldest } : {};
+};

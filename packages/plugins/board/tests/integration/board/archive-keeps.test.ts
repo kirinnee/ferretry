@@ -17,6 +17,7 @@ import daemon from '../../../daemon/index.ts';
 import manifest from '../../../manifest.ts';
 import type { LaneSets } from '../../../daemon/lib/board/index.ts';
 import { boardTask, lanes, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { boardTestDb } from '../../support/board-db-rig.ts';
 
 /**
  * Board's half of `session.archive-keeps` (ruling #46). The archive is OFF by default today and in 5.0 (no `afterHours`
@@ -77,6 +78,32 @@ describe('AK-B Board answers the archive: every card, as today read it', () => {
     ]);
     // A ferret that neither owns nor holds a task is named by none.
     expect(standings.some(each => each.owner === 'stranger' || each.assignee === 'stranger')).toBe(false);
+  });
+
+  test('AK-B1b a step (a private card) is not answered, so it never keeps its ferret live', async () => {
+    const standings = await answer(
+      snapshotOf([
+        boardTask({
+          id: 'F1',
+          owner: 'lead',
+          laneId: 'implement',
+          visibility: 'private',
+          askedBy: 'agent',
+          ask: { text: 'helper work', source: 'session:lead' },
+        }),
+        boardTask({ id: 'F2', owner: 'other', laneId: 'implement', visibility: 'public' }),
+      ]),
+    );
+    expect(plain(standings)).toEqual([{ owner: 'other', assignee: null, dropped: false, category: 'active' }]);
+  });
+
+  test("AK-B1c a private card a person asked for (the owner's sub-card) is not a step: it keeps its ferret live", async () => {
+    const standings = await answer(
+      snapshotOf([
+        boardTask({ id: 'F1', owner: 'lead', laneId: 'implement', visibility: 'private', askedBy: 'person' }),
+      ]),
+    );
+    expect(plain(standings)).toEqual([{ owner: 'lead', assignee: null, dropped: false, category: 'active' }]);
   });
 
   test('AK-B2 a dropped card is answered dropped, so it keeps nobody, whatever lane it sits in', async () => {
@@ -247,7 +274,11 @@ describe('AK-B Board takes session.archive-keeps through Ferrets’ contract onl
     const capturing = {
       ...daemon,
       build: (ctx: never) => {
-        const half = (daemon.build as (ctx: never) => { hooks: Record<string, unknown> })(ctx);
+        const withWorkers = {
+          ...(ctx as { kernel: object }),
+          kernel: { ...(ctx as { kernel: object }).kernel, workers: boardTestDb().workers },
+        };
+        const half = (daemon.build as (ctx: never) => { hooks: Record<string, unknown> })(withWorkers as never);
         taken.hooks = half.hooks;
         return half;
       },

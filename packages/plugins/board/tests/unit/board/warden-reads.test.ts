@@ -3,7 +3,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { BoardPort, CardCreateRequestSchema, type TaskCreateRequestInput } from '../../../contract/index.ts';
 import { boardConformance } from '../../../contract/testing/index.ts';
-import manifest from '../../../manifest.ts';
+import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
 import { boot, TEST_IDENTITY } from '../../integration/daemon/harness.ts';
 
 /**
@@ -15,49 +15,51 @@ const PERSON_ASK = { text: 'make the badge green', source: 'owner (board)' } as 
 const create = (input: Partial<TaskCreateRequestInput> = {}) =>
   CardCreateRequestSchema.parse({ kind: 'feature', title: 'Badge colour', ask: PERSON_ASK, assignee: 'f1', ...input });
 
-const FOCUS = manifest.data.state.find(file => file.name === 'focus');
+let planted = 0;
 const f1 = ferretId('f1') as FerretId;
 
 // The same suite the fake passes, on the real daemon half: the fake and the real board cannot drift apart unseen.
 boardConformance('the real Board daemon half', async () => (await boot()).host.provided(BoardPort));
 
 const world = async () => {
-  const { host, ferrets } = await boot();
+  const { host, ferrets, db } = await boot();
   const board = host.provided(BoardPort);
   const made = async (by: 'owner' | FerretId, input: Partial<TaskCreateRequestInput> = {}) => {
     const result = await board.create(by, create(input));
     if (!result.ok) throw new Error(`create refused: ${result.error.message}`);
     return result.value;
   };
-  /** Plants the focus file: ferret → the task it works on, as a stored ref. */
-  const plantFocus = (entries: Record<string, { id: string; machineId?: string } | null>): void => {
-    host.state('board').plant(
-      FOCUS as never,
-      JSON.stringify({
-        format: 1,
-        ferrets: Object.fromEntries(
-          Object.entries(entries).map(([ferret, task]) => [ferret, { card: task, anchor: null, skip: null }]),
-        ),
-      }),
-    );
+  /** Plants a focus row per ferret: ferret → the task it works on, as a stored ref. */
+  const plantFocus = async (entries: Record<string, { id: string; machineId?: string } | null>): Promise<void> => {
+    for (const [ferret, task] of Object.entries(entries)) {
+      const key = `plant:${ferret}:${++planted}`;
+      const done = await db.mutate({
+        request: { caller: SELF_CALLER, requestId: key, digest: requestDigest({ key }), result: 'null' },
+        statements: [
+          {
+            sql: 'INSERT OR REPLACE INTO focus_rows (ferret, task) VALUES (?, ?)',
+            params: [ferret, task === null ? null : JSON.stringify(task)],
+          },
+        ],
+      });
+      if (!done.ok) throw new Error(JSON.stringify(done.error));
+    }
   };
   return { host, ferrets, board, made, plantFocus };
 };
 
 describe('BoardApi.laneSets', () => {
-  test('lists the lane set of every project that has a card, and nothing when there is no card', async () => {
+  test('lists the lane set of the board a card is on, without reading a card', async () => {
     // Arrange
     const { board, made } = await world();
-    expect(await board.laneSets()).toEqual([]);
 
     // Act
     const task = await made('owner');
     const sets = await board.laneSets();
 
     // Assert
-    expect(sets).toHaveLength(1);
-    expect(sets[0]?.projectId).toBe(task.projectId);
-    expect(sets[0]?.lanes.some(lane => lane.id === task.laneId)).toBe(true);
+    const own = sets.find(set => set.projectId === task.projectId);
+    expect(own?.lanes.some(lane => lane.id === task.laneId)).toBe(true);
   });
 });
 
@@ -96,7 +98,7 @@ describe('BoardApi.focusOf', () => {
     // Arrange
     const { board, made, plantFocus } = await world();
     const task = await made('owner');
-    plantFocus({ f1: { id: task.id } });
+    await plantFocus({ f1: { id: task.id } });
 
     // Act
     const focus = await board.focusOf(f1);
@@ -110,7 +112,7 @@ describe('BoardApi.focusOf', () => {
     // Arrange
     const { board, made, plantFocus } = await world();
     const task = await made('owner');
-    plantFocus({ f1: { id: task.id } });
+    await plantFocus({ f1: { id: task.id } });
 
     // Act
     const focus = await board.focusOf(f1);
@@ -149,7 +151,7 @@ describe('BoardApi.focusOf', () => {
     const task = await made('owner');
     const hidden = await board.act('owner', task.id, { action: 'visibility', visibility: 'private' });
     expect(hidden.ok).toBe(true);
-    plantFocus({ f1: { id: task.id } });
+    await plantFocus({ f1: { id: task.id } });
 
     // Act
     const focus = await board.focusOf(f1);
@@ -165,12 +167,12 @@ describe('BoardApi.focusOf', () => {
     const task = await made('owner');
 
     // Act / Assert
-    plantFocus({ f1: { id: task.id, machineId: 'fy_daemon_someone-else' } });
+    await plantFocus({ f1: { id: task.id, machineId: 'fy_daemon_someone-else' } });
     expect(await board.focusOf(f1)).toBeUndefined();
-    plantFocus({ f1: { id: 'F999' } });
+    await plantFocus({ f1: { id: 'F999' } });
     expect(await board.focusOf(f1)).toBeUndefined();
     // …and this machine's own id still answers.
-    plantFocus({ f1: { id: task.id, machineId: TEST_IDENTITY.daemonId } });
+    await plantFocus({ f1: { id: task.id, machineId: TEST_IDENTITY.daemonId } });
     expect((await board.focusOf(f1))?.card.id).toBe(task.id);
   });
 });

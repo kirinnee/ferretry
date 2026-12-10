@@ -18,6 +18,7 @@ import {
 import type { BoardConfig } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
+import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
 import { boardCompactionParts } from './lib/compaction.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
@@ -59,15 +60,14 @@ const progressParts = ({ now, doneSoFar, next }: { now?: string; doneSoFar?: str
  * and an answer to it moves the task first, as the owner, before the ask is closed.
  */
 export default implementDaemon(manifest, {
+  // The cards' database thread: `fyd --check` starts and stops it, so a binary that did not carry it is seen at once.
+  workers: { 'board-db': BOARD_DB_WORKER_URL },
   build: ctx => {
     const { kernel } = ctx;
     const defs: BoardDefs = {
-      cards: stateOf('cards') as BoardDefs['cards'],
-      counters: stateOf('counters') as BoardDefs['counters'],
       boards: stateOf('boards') as BoardDefs['boards'],
       sweep: stateOf('sweep') as BoardDefs['sweep'],
       answers: stateOf('answers') as BoardDefs['answers'],
-      focus: stateOf('focus') as BoardDefs['focus'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
     const world = assemble({
@@ -89,14 +89,18 @@ export default implementDaemon(manifest, {
     // (#1552: the task moves first); a refusal leaves the ask open.
     ctx.needs.asks.registerSource({ apply: world.applyAnswer });
 
+    // Retention (CORE-20) takes the task kind from here; the host withdraws it on stop, and the cancel does the same.
+    kernel.lifecycle.onStop(kernel.retention.offer(world.archivable));
+
     const acting = {
       board: (query: Parameters<typeof service.board>[0]) => service.board(query),
       ids: () => service.ids(),
       mergeGate: (pr: string) => service.mergeGate(pr),
       card: (id: Task['id']) => service.card(id),
-      create: (request: Parameters<typeof service.create>[0], caller: BoardCaller) => service.create(request, caller),
-      act: async (id: Task['id'], request: TaskActionRequest, caller: BoardCaller) =>
-        await service.act(id, request, caller),
+      create: (request: Parameters<typeof service.create>[0], caller: BoardCaller, requestId?: string) =>
+        service.create(request, caller, requestId),
+      act: async (id: Task['id'], request: TaskActionRequest, caller: BoardCaller, requestId?: string) =>
+        await service.act(id, request, caller, undefined, requestId),
       skip: (request: Parameters<typeof service.skip>[0], caller: BoardCaller) => service.skip(request, caller),
       start: world.start,
     };
@@ -207,6 +211,10 @@ export default implementDaemon(manifest, {
           await world.turnEnded(payload.ferret);
         },
         // A ferret started (Ferrets): its task, as today's SessionCards made it.
+        // A ferret was archived (Ferrets, once CORE-21 emits it): its steps are archived with it.
+        'ferret.changed': async payload => {
+          await world.ferretArchived(payload);
+        },
         'ferret.started': async payload => {
           await world.ferretStarted(payload);
         },

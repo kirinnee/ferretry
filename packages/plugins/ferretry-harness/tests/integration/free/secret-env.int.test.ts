@@ -35,6 +35,16 @@ describe('bash in free mode holds no credential', () => {
     for (const value of [SESSION, PROVIDER, SERVICE]) expect(file).not.toContain(value);
   });
 
+  test('a key a renewal brought after the start is masked in bash output, though the shell never held it', async () => {
+    const RENEWED = 'renewed-key-0123456789ab';
+    const maskEnv: Record<string, string> = { ANTHROPIC_AUTH_TOKEN: PROVIDER };
+    const r = rig({ options: { env: env(), maskEnv, secretVars: ['ANTHROPIC_AUTH_TOKEN'] } });
+    maskEnv.ANTHROPIC_AUTH_TOKEN = RENEWED;
+    const out = await bashText(r, `echo ${RENEWED}`);
+    expect(out).toContain('[redacted:ANTHROPIC_AUTH_TOKEN]');
+    expect(out).not.toContain(RENEWED);
+  });
+
   // /proc shows the environment a process was LAUNCHED with, so the agent is a real child started with the keys in it
   test.skipIf(!existsSync('/proc/self/environ'))(
     'env and the parent’s /proc environment show only [redacted:NAME], in the result and in the file',

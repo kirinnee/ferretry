@@ -1,23 +1,20 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import type { BoardProjectId, Task, TaskId } from '../../../contract/index.ts';
+import type { BoardProjectId } from '../../../contract/index.ts';
 import { BoardFiles, BoardSwitchFiles, LaneSetFiles } from '../../../daemon/adapters/lanes/index.ts';
-import { KernelTaskStore } from '../../../daemon/adapters/store/task-store.ts';
-import { KernelFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
+import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
+import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
 import { KernelSweepMemory } from '../../../daemon/adapters/store/sweep-memory.ts';
 import { BoardUnavailableError, EMPTY_SWEEP_MEMORY } from '../../../daemon/lib/board/index.ts';
 import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
 import manifest from '../../../manifest.ts';
-import { boardTask } from '../../support/board.ts';
+import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
 const file = (name: string): StateFileDef<string, never> =>
   manifest.data.state.find(candidate => candidate.name === name) as never;
-const TASKS = file('cards');
-const COUNTERS = file('counters');
 const SWEEP = file('sweep');
-const FOCUS = file('focus');
 const BOARDS = file('boards');
 
 const warnings = () => {
@@ -25,159 +22,34 @@ const warnings = () => {
   return { said, diagnostics: { warn: (message: string) => void said.push(message) } };
 };
 
-describe('the card store over the board’s state folder', () => {
-  const store = (folder = new MemoryStateFolder()) => {
-    const { said, diagnostics } = warnings();
-    const state = folder.port([TASKS, COUNTERS]);
-    return {
-      folder,
-      said,
-      state,
-      store: new KernelTaskStore(
-        state,
-        { cards: TASKS as never, counters: COUNTERS as never },
-        new KeyedSerial(),
-        diagnostics,
-      ),
-    };
-  };
-  const keep =
-    (id: string, over: Partial<Task> = {}): Parameters<KernelTaskStore['write']>[1] =>
-    async () => ({ task: boardTask({ id, ...over }), result: id });
-
-  test('ids are handed out per kind and a restarted store carries on above them, never reusing one', async () => {
-    const { folder, store: first } = store();
-    expect(await first.allocateId('feature')).toBe('F1');
-    expect(await first.allocateId('feature')).toBe('F2');
-    expect(await first.allocateId('bug')).toBe('B1');
-    await first.write('F2' as TaskId, keep('F2'));
-
-    const again = store(folder).store;
-
-    expect(await again.allocateId('feature')).toBe('F3');
-    expect((await again.read()).cards.map(each => each.id)).toEqual(['F2']);
-  });
-
-  test('a card written is read back; a decision that stores nothing writes nothing and answers its result', async () => {
-    const { folder, store: tasks } = store();
-
-    expect(await tasks.write('F1' as TaskId, keep('F1'))).toBe('F1');
-    expect(await tasks.write('F1' as TaskId, async current => ({ task: null, result: current?.id }))).toBe('F1');
-    expect(await tasks.write('F9' as TaskId, async current => ({ task: null, result: current?.id }))).toBeUndefined();
-
-    expect([...folder.files.keys()]).toEqual(['cards/F1.json', 'counters.json'].filter(path => folder.files.has(path)));
-    expect((await tasks.read()).quarantined).toEqual([]);
-  });
-
-  test('a write that stores another card than it was asked for is refused', async () => {
-    const { store: tasks } = store();
-
-    await expect(tasks.write('F1' as TaskId, keep('F2'))).rejects.toBeInstanceOf(BoardUnavailableError);
-  });
-
-  test('a damaged card file is quarantined, reported once, never fatal, refused a write, and its number is never reused', async () => {
-    const { folder, said, store: tasks } = store();
-    folder.plant(TASKS, '{ not json', 'F4');
-    folder.plant(TASKS, JSON.stringify(boardTask({ id: 'F7' })), 'F5');
-    folder.plant(TASKS, JSON.stringify(boardTask({ id: 'F1' })), 'F1');
-    folder.plant(TASKS, JSON.stringify(boardTask({ id: 'F6' })), 'notes');
-
-    const snapshot = await tasks.read();
-
-    expect(snapshot.cards.map(each => each.id)).toEqual(['F1']);
-    expect(snapshot.quarantined.map(each => each.id).sort()).toEqual(['F4', 'F5']);
-    expect(said.join('\n')).toContain('board task F4 is quarantined');
-    expect(said.join('\n')).toContain('board task F5 is quarantined: the task file names another task');
-    await expect(tasks.write('F4' as TaskId, keep('F4'))).rejects.toMatchObject({
-      detail: expect.stringContaining('quarantined'),
-    });
-    expect(folder.raw(TASKS, 'F4')).toBe('{ not json');
-    expect(await tasks.allocateId('feature')).toBe('F6');
-  });
-
-  test('a file that lists but reads as nothing is skipped, not quarantined', async () => {
-    const { state } = store();
-    const phantom = {
-      ...state,
-      list: async () => ['F3'],
-      read: async () => ({ ok: true, value: undefined }),
-    } as unknown as StatePort;
-    const tasks = new KernelTaskStore(
-      phantom,
-      { cards: TASKS as never, counters: COUNTERS as never },
-      new KeyedSerial(),
-      warnings().diagnostics,
-    );
-
-    expect(await tasks.read()).toEqual({ cards: [], quarantined: [] });
-  });
-
-  test('a damaged id counter is started again above the highest card on disk, and said so', async () => {
-    const { folder, said, store: tasks } = store();
-    await tasks.write('F5' as TaskId, keep('F5'));
-    folder.plant(COUNTERS, 'garbage');
-
-    expect(await tasks.allocateId('feature')).toBe('F6');
-    expect(await tasks.allocateId('feature')).toBe('F7');
-    expect(said.filter(line => line.includes('id counter was damaged'))).toHaveLength(1);
-  });
-
-  test('an id counter at its end refuses to hand out another number', async () => {
-    const { folder, store: tasks } = store();
-    folder.plant(COUNTERS, JSON.stringify({ format: 1, next: { bug: 1, feature: 1_000_000_000, infra: 1, chore: 1 } }));
-
-    await expect(tasks.allocateId('feature')).rejects.toMatchObject({
-      detail: expect.stringContaining('counter is exhausted'),
-    });
-  });
-
-  test('a first read that fails is not remembered: the next read loads again', async () => {
-    const { folder, state, store: tasks } = store();
-    await state.write(TASKS as never, boardTask({ id: 'F1' }), 'F1');
-    folder.armCrash();
-    await state.write(TASKS as never, boardTask({ id: 'F2' }), 'F2').catch(() => undefined);
-
-    await expect(tasks.read()).rejects.toThrow('simulated crash');
-    folder.revive();
-
-    expect((await tasks.read()).cards.map(each => each.id)).toEqual(['F1', 'F2']);
-  });
-});
-
 describe('where each ferret’s work is focused', () => {
-  const setup = (folder = new MemoryStateFolder()) => {
+  const rigs: BoardDbRig[] = [];
+  afterEach(async () => {
+    for (const rig of rigs.splice(0)) await rig.dispose();
+  });
+  const over = (db: BoardDb, onTitle: (ferret: string, title: string) => Promise<void> = async () => undefined) => {
     const ferrets = new FakeFerrets();
     ferrets.add({ id: ferretId('f1') });
     const { said, diagnostics } = warnings();
-    const titles: string[] = [];
-    let failTitle = false;
-    const focus = new KernelFerretFocus(
-      folder.port([FOCUS]),
-      FOCUS as never,
-      ferrets,
-      new KeyedSerial(),
-      diagnostics,
-      async (ferret, title) => {
-        titles.push(`${ferret}:${title}`);
-        if (failTitle) throw new Error('rename refused');
-      },
-    );
-    return { folder, focus, said, titles, failTitles: () => (failTitle = true) };
+    return { said, focus: new SqliteFerretFocus(db, ferrets, new KeyedSerial(), diagnostics, onTitle) };
+  };
+  const setup = async () => {
+    const rig = await boardDbRig();
+    rigs.push(rig);
+    return { rig, ...over(rig.db) };
   };
 
   test('a focus, its anchor and a skip are kept per ferret and survive a restart', async () => {
-    const { folder, focus } = setup();
+    const { rig, focus } = await setup();
     expect(await focus.focusOf('f1')).toBeNull();
     expect(await focus.anchorOf('f1')).toBeNull();
     expect(await focus.skipOf('f1')).toBeNull();
 
     expect(await focus.setFocus('f1', { id: 'F1' } as never, undefined, { anchor: true })).toBe(true);
     expect(await focus.setFocus('f1', { id: 'F2' } as never)).toBe(true);
-    expect(await focus.skip('f1', { reason: 'docs only', at: '2026-11-07T09:00:00.000Z', extra: 1 } as never)).toBe(
-      true,
-    );
+    expect(await focus.skip('f1', { reason: 'docs only', at: '2026-11-07T09:00:00.000Z' })).toBe(true);
 
-    const again = setup(folder).focus;
+    const again = over(rig.reopen().db).focus;
     expect(await again.focusOf('f1')).toEqual({ id: 'F2' });
     expect(await again.anchorOf('f1')).toEqual({ id: 'F1' });
     expect(await again.skipOf('f1')).toEqual({ reason: 'docs only', at: '2026-11-07T09:00:00.000Z' });
@@ -186,32 +58,65 @@ describe('where each ferret’s work is focused', () => {
   });
 
   test('a ferret that does not exist, or is no ferret id, cannot be focused or skipped', async () => {
-    const { focus } = setup();
+    const { focus } = await setup();
 
     expect(await focus.setFocus('ghost', { id: 'F1' } as never)).toBe(false);
     expect(await focus.setFocus('not a ferret id!', { id: 'F1' } as never)).toBe(false);
-    expect(await focus.skip('ghost', { reason: 'x', at: '2026-11-07T09:00:00.000Z' } as never)).toBe(false);
+    expect(await focus.skip('ghost', { reason: 'x', at: '2026-11-07T09:00:00.000Z' })).toBe(false);
   });
 
   test('a title names the ferret’s work, and a title that cannot be set never undoes the focus', async () => {
-    const { focus, titles, failTitles } = setup();
+    const rig = await boardDbRig();
+    rigs.push(rig);
+    const titles: string[] = [];
+    const { focus } = over(rig.db, async (ferret, title) => {
+      titles.push(`${ferret}:${title}`);
+      if (title === 'Other') throw new Error('rename refused');
+    });
 
     await focus.setFocus('f1', { id: 'F1' } as never, 'Badge colour');
-    failTitles();
     expect(await focus.setFocus('f1', { id: 'F2' } as never, 'Other')).toBe(true);
 
     expect(titles).toEqual(['f1:Badge colour', 'f1:Other']);
     expect(await focus.focusOf('f1')).toEqual({ id: 'F2' });
   });
 
-  test('a damaged focus file is never read as no focus and a write is never reported done, and both are warned about', async () => {
-    const { folder, focus, said } = setup();
-    folder.plant(FOCUS, '{ not json');
+  test('a focus that cannot be read is never read as no focus and a write is never reported done, and both are warned about', async () => {
+    const broken = { ok: false, error: { kind: 'failed', message: 'disk gone' } } as never;
+    const { focus, said } = over({ read: async () => broken, mutate: async () => broken } as never);
 
     await expect(focus.focusOf('f1')).rejects.toBeInstanceOf(BoardUnavailableError);
+    await expect(focus.focusOfAll()).rejects.toBeInstanceOf(BoardUnavailableError);
     await expect(focus.setFocus('f1', { id: 'F1' } as never)).rejects.toBeInstanceOf(BoardUnavailableError);
     expect(said.some(line => line.includes('could not be read'))).toBe(true);
     expect(said.some(line => line.includes('could not be written'))).toBe(true);
+  });
+
+  test('a focus with no title hook set still works (the default title hook does nothing)', async () => {
+    const rig = await boardDbRig();
+    rigs.push(rig);
+    const ferrets = new FakeFerrets();
+    ferrets.add({ id: ferretId('f1') });
+    const focus = new SqliteFerretFocus(rig.db, ferrets, new KeyedSerial(), { warn: () => undefined });
+
+    expect(await focus.setFocus('f1', { id: 'F1' } as never, 'A title')).toBe(true);
+  });
+
+  test('a page that is too large is read again in halves, and a stored ref that does not parse reads as no task', async () => {
+    const reads: number[] = [];
+    const db = {
+      read: async (sql: string) => {
+        const limit = Number(/LIMIT (\d+)/u.exec(sql)?.[1]);
+        reads.push(limit);
+        if (limit > 250) return { ok: false, error: { kind: 'too-large', bytes: 1, cap: 0 } };
+        return { ok: true, value: [{ ferret: 'f1', task: '{ nope', anchor: null, skip_reason: null, skip_at: null }] };
+      },
+    } as never;
+
+    const all = await over(db).focus.focusOfAll();
+
+    expect(reads.slice(0, 2)).toEqual([500, 250]);
+    expect(all.get('f1')).toBeNull();
   });
 });
 

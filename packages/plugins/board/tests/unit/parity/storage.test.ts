@@ -12,23 +12,26 @@ const stateFile = (host: Awaited<ReturnType<typeof boot>>['host'], path: string)
 };
 
 describe('storage parity', () => {
-  test('F-0225 F-0228 F-0229 the cards are state/board/cards/<id>.json, one file per card, format 1 first', async () => {
-    const { host } = await boot();
+  test('F-0225 F-0228 F-0229 the cards are rows of state/board/board.sqlite, not one file per card, format 1 first', async () => {
+    const { host, store } = await boot();
     const task = await makeTask(host);
-    const stored = stateFile(host, `cards/${task.id}.json`);
-    expect(stored.format).toBe(1);
-    expect(stored.id).toBe(task.id);
-    expect(manifest.data.state.map(file => file.path)).toContain('cards/*.json');
+    const stored = await store.get(task.id as never);
+    expect(stored?.format).toBe(1);
+    expect(stored?.id).toBe(task.id);
+    const paths = manifest.data.state.map(file => file.path);
+    expect(paths).toContain('board.sqlite');
+    expect(paths).not.toContain('cards/*.json');
+    expect([...host.state('board').files.keys()].some(path => path.startsWith('cards/'))).toBe(false);
   });
 
-  test('F-0090 F-0226 the id counter is state/board/counters.json and is never reused', async () => {
-    const { host } = await boot();
+  test('F-0090 F-0226 the id counter lives in board.sqlite and is never reused', async () => {
+    const { host, store } = await boot();
     const first = await makeTask(host);
     const second = await makeTask(host);
     expect(Number(second.id.slice(1))).toBeGreaterThan(Number(first.id.slice(1)));
-    const counters = stateFile(host, 'counters.json') as { format: number; next: Record<string, number> };
-    expect(counters.format).toBe(1);
-    expect(counters.next.feature).toBeGreaterThan(Number(second.id.slice(1)));
+    const next = await store.allocateId('feature');
+    expect(Number(next.slice(1))).toBeGreaterThan(Number(second.id.slice(1)));
+    expect(manifest.data.state.map(file => file.path)).not.toContain('counters.json');
   });
 
   test('F-0227 F-0414 the sweep remembers what it saw in state/board/sweep.json', async () => {

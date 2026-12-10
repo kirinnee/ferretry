@@ -145,6 +145,8 @@ const JOB_RETENTION_EVERY_MS = 10 * 60_000;
 const JOB_ORPHAN_EVERY_MS = 15_000;
 /** How long after a job ended its attachment is left to report it before the backstop treats it as unattended. */
 const JOB_BACKSTOP_GRACE_MS = 10_000;
+/** The scrollback lines a live snapshot asks tmux for: the most a terminal keeps (D: `history-limit` 5000 in tmux-terminal-runtime), so a pane with more history is read from its tail, not whole. */
+const SNAPSHOT_HISTORY_LINES = 5_000;
 /** The CLI's binary name, as `packages/cli/package.json` declares it (the two-name model). */
 const BINARY_NAME = 'fy';
 
@@ -880,7 +882,10 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
             const pane = await panes.of(ferret as FerretId);
             if (pane === undefined) return undefined;
             const answer = await kernel.act(targetRef('terminal', pane.paneId), 'read', async () => {
-              const args = extent === 'screen' ? ['capture-pane', '-p'] : ['capture-pane', '-p', '-S', '-'];
+              const args =
+                extent === 'screen'
+                  ? ['capture-pane', '-p']
+                  : ['capture-pane', '-p', '-S', `-${String(SNAPSHOT_HISTORY_LINES)}`];
               const captured = await tmux.execute([...args, '-t', pane.paneId]);
               if (captured.code !== 0) throw new Error(captured.stderr.trim() || `tmux exited ${captured.code}`);
               return await kernel.redaction.read(async scope => ({

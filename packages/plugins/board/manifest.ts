@@ -14,6 +14,7 @@ import {
 import { AgendaContext, AskAnsweredV2, AsksChangedV2, AsksPortV2, askReference } from '@ferretry/core-asks/contract/v2';
 import {
   ArchiveKeeps,
+  FerretChanged,
   FerretStarted,
   FerretsPort,
   LaunchParts,
@@ -21,6 +22,7 @@ import {
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import { BoardDbFile } from './contract/board-db.ts';
 import {
   BOARD_SKIPPED_AUDIT,
   BOARD_SWITCHED_AUDIT,
@@ -35,10 +37,7 @@ import {
   TaskProgressToolInputSchema,
   CardMoved,
   CardMoving,
-  CardSchema,
-  CountersFileSchema,
   cap,
-  FocusFileSchema,
   formerPath,
   GithubFileSchema,
   LANES_CHANGED_AUDIT,
@@ -47,14 +46,8 @@ import {
 } from './contract/index.ts';
 
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`.
-const TASKS = defineState({ name: 'cards', path: 'cards/*.json', store: 'json', format: 1, schema: CardSchema });
-const COUNTERS = defineState({
-  name: 'counters',
-  path: 'counters.json',
-  store: 'json',
-  format: 1,
-  schema: CountersFileSchema,
-});
+// The cards, their events, links and the id counter are ONE sqlite file on a worker thread (`workers: ['board-db']`).
+const CARDS = BoardDbFile;
 /** One file per project: its lane set and whether it uses the board. Damaged = the board fails closed. */
 const BOARDS = defineState({
   name: 'boards',
@@ -72,8 +65,6 @@ const ANSWERS = defineState({
   format: 1,
   schema: AnswersFileSchema,
 });
-/** Which task each ferret works on, its delegation anchor and its standing skip (Ferrets keeps none of it). */
-const FOCUS = defineState({ name: 'focus', path: 'focus.json', store: 'json', format: 1, schema: FocusFileSchema });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
 
 const BOARD_CONFIG = defineConfig({
@@ -778,7 +769,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [TASKS, COUNTERS, BOARDS, SWEEP, ANSWERS, FOCUS, GITHUB],
+    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB],
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
@@ -792,6 +783,8 @@ export default definePlugin({
       // The turn-end checks (D2 #12) and a started ferret's task (Ferrets' additive `ferret.started`).
       { hook: TurnEnded },
       { hook: FerretStarted },
+      // A ferret was archived: its steps leave the board with it (`change: 'archived'`; Ferrets emits it from CORE-21 on).
+      { hook: FerretChanged },
       // Board's tasks are work Conversation's search finds (`search.sources`).
       { hook: SearchSources },
       // The `&` menu of a ferret's composer: its tasks (reference.catalog, lead ruling 2026-11-07). Asked only when Conversation is on.
@@ -813,5 +806,7 @@ export default definePlugin({
     { id: 'board', text: 'instructions/board-helper.md', when: { role: 'helper' } },
   ],
   doctor: ['board-store'],
+  // The cards' database runs on this thread: `fyd --check` starts and stops it.
+  workers: ['board-db'],
   permissions: { roots: [], network: ['api.github.com'], spawn: ['gh', 'git', 'ssh'], secrets: [] },
 });

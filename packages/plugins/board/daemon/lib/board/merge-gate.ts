@@ -20,10 +20,10 @@
  *   done. A task inside the unit, or one linking the same PR, ships in the same merge and never holds it.
  */
 import {
+  factsOf,
   type BoardMergeGateResponse,
   type BoardMergeWait,
   type Task,
-  type TaskEvent,
   isBlockerDone,
   type PrLink,
   prUrlParts,
@@ -44,7 +44,7 @@ const sameRef = (index: BoardIndex, left: TaskRef, right: TaskRef): boolean =>
   left.id === right.id &&
   (index.isLocal(left) ? index.isLocal(right) : !index.isLocal(right) && left.machineId === right.machineId);
 
-/** One claim with the moment it was made: its last `file-claimed`, else the task's creation (a task born with it). */
+/** One claim with the moment it was made: the card's own record of it, else the task's creation (a task born with it). */
 interface Claim {
   readonly card: Task;
   readonly path: string;
@@ -53,13 +53,7 @@ interface Claim {
 
 /** Each held spelling keeps its own moment: claiming `./x.ts` beside `x.ts` later never makes `x.ts` younger. */
 const claimsOf = (task: Task): readonly Claim[] =>
-  task.files.map(path => {
-    const event = task.history.findLast(
-      (entry): entry is Extract<TaskEvent, { type: 'file-claimed' }> =>
-        entry.type === 'file-claimed' && entry.path === path,
-    );
-    return { card: task, path, atMs: Date.parse(event?.at ?? task.createdAt) };
-  });
+  task.files.map(path => ({ card: task, path, atMs: Date.parse(factsOf(task).claims[path] ?? task.createdAt) }));
 
 const earliest = (claims: readonly Claim[]): number => Math.min(...claims.map(claim => claim.atMs));
 
@@ -70,22 +64,15 @@ const compareRanks = (left: Rank, right: Rank): number =>
   left[0] - right[0] || left[1] - right[1] || (left[2] < right[2] ? -1 : left[2] > right[2] ? 1 : 0);
 
 /**
- * Whether the dependency was written by the daemon when a claim landed (its latest `depended` event is the daemon's):
+ * Whether the dependency was written by the daemon when a claim landed (its latest `depended` was the daemon's: the card's `claimWaits` fact):
  * the live clash order stands in for it, so the gate never weighs a stale one.
  */
-const isClaimTimeWait = (task: Task, on: TaskRef, index: BoardIndex): boolean => {
-  const event = task.history.findLast(
-    (entry): entry is Extract<TaskEvent, { type: 'depended' }> =>
-      entry.type === 'depended' && sameRef(index, entry.task, on),
-  );
-  return event?.actor.kind === 'daemon' && event.override === undefined;
-};
+const isClaimTimeWait = (task: Task, on: TaskRef, index: BoardIndex): boolean =>
+  factsOf(task).claimWaits.some(wait => sameRef(index, wait, on));
 
 /** Whether a task of the unit waived a wait on this task: it removed that dependency on purpose. */
 const waived = (unit: readonly Task[], target: string, index: BoardIndex): boolean =>
-  unit.some(task =>
-    task.history.some(event => event.type === 'undepended' && event.task.id === target && index.isLocal(event.task)),
-  );
+  unit.some(task => factsOf(task).released.some(ref => ref.id === target && index.isLocal(ref)));
 
 /**
  * The live clash waits of a unit (see the module doc): one per other unit that clashes with it and claimed first,

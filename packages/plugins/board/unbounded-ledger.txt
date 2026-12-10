@@ -1,0 +1,5 @@
+# packages/plugins/board: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+4 packages/plugins/board/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap); +1 answers.json, the answers-feed cursor + answered gate entries (train C1; moves into board.sqlite later)
+6 packages/plugins/board/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)

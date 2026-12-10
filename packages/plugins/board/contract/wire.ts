@@ -46,6 +46,7 @@ import {
 } from './refs.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 import { BoardInstantSchema as InstantSchema } from './refs.ts';
+import { CardFactsSchema } from './facts.ts';
 import {
   TASK_KIND_PREFIX,
   type TaskKind,
@@ -587,16 +588,25 @@ const refineTask = (value: TaskCoherence, context: z.RefinementCtx): void => {
   if (new Set(value.files).size !== value.files.length) {
     context.addIssue({ code: 'custom', message: 'each file is listed once', path: ['files'] });
   }
-  if (value.history.some((event, index) => event.seq !== index + 1)) {
-    context.addIssue({ code: 'custom', message: 'history seq runs 1, 2, 3… with no gap', path: ['history'] });
+  // `history` is a WINDOW of the card's events (its structural events and its newest few; the rest is a child page,
+  // `card_events`), so its `seq` only has to rise. It opens with the one `created` event exactly when it starts at 1.
+  if (value.history.some((event, index) => index > 0 && event.seq <= (value.history[index - 1]?.seq ?? 0))) {
+    context.addIssue({ code: 'custom', message: 'history seq must rise', path: ['history'] });
   }
-  if (value.history[0]?.type !== 'created' || value.history.slice(1).some(event => event.type === 'created')) {
+  const first = value.history[0];
+  if (first === undefined || (first.seq === 1) !== (first.type === 'created')) {
     context.addIssue({ code: 'custom', message: 'history opens with its one created event', path: ['history'] });
+  }
+  if (value.history.slice(1).some(event => event.type === 'created')) {
+    context.addIssue({ code: 'custom', message: 'history holds one created event', path: ['history'] });
   }
 };
 
-/** A task as the daemon stores it. */
-export const CardSchema = z.object(TaskShape).superRefine(refineTask);
+/**
+ * A task as the daemon stores it. `facts` is what the card keeps about its own history (`facts.ts`): the store writes it
+ * with the event that changes it, so no decision walks the history window. Never part of a view.
+ */
+export const CardSchema = z.object({ ...TaskShape, facts: CardFactsSchema.optional() }).superRefine(refineTask);
 export type Task = z.infer<typeof CardSchema>;
 
 /**
@@ -652,6 +662,12 @@ export type Rollup = z.infer<typeof RollupSchema>;
 
 const TaskViewShape = {
   ...TaskShape,
+  /**
+   * One card's read only: the oldest `seq` of the newest events `history` carries. Events before it that the window
+   * left out (notes, clarifications) are the card's child page (`BoardStore.cardEvents`; its route is B3's); absent when
+   * `history` holds nothing older than it.
+   */
+  historyBefore: PositiveIntegerSchema.optional(),
   /** The latest real activity on the task or any descendant; `null` when there has been none. */
   lastTouchedAt: InstantSchema.nullable(),
   touchedBy: FerretRefSchema.nullable(),
@@ -1204,20 +1220,6 @@ export const SweepFileSchema = z.strictObject({
 });
 export type SweepFile = z.infer<typeof SweepFileSchema>;
 
-/**
- * `state/board/focus.json`: the task each ferret works on, the task its delegations go under, and why its work has no
- * task. Ferrets keeps no such fact, so Board holds it (today's `config.focusTask`, `focusAnchor`, `boardSkip`).
- */
-export const FerretFocusEntrySchema = z.strictObject({
-  card: CardRefSchema.nullable(),
-  anchor: CardRefSchema.nullable(),
-  skip: z.strictObject({ reason: z.string(), at: InstantSchema }).nullable(),
-});
-export const FocusFileSchema = z.strictObject({
-  format: z.literal(1),
-  ferrets: z.record(z.string(), FerretFocusEntrySchema),
-});
-export type FocusFile = z.infer<typeof FocusFileSchema>;
 export const GithubFileSchema = z.strictObject({
   format: z.literal(1),
   prs: z.record(z.string(), PrLinkSchema),

@@ -216,16 +216,11 @@ describe('the board on Asks v2 applies an owner answer once', () => {
     await world.host.settle();
 
     const restarted = { ...world, host: await world.host.restart() };
-    const files = restarted.host.state('board').files;
-    const set = files.set.bind(files);
-    // The board cannot write the task now (anything but the cursor's own file).
-    files.set = (key, value) => {
-      if (!key.endsWith('answers.json')) throw new Error('the disk is full');
-      return set(key, value);
-    };
+    // The board cannot write a card now (the cursor's own file is a separate json file and still writes).
+    world.refuseWrites();
     // The failed drain does not halt the job (the gate backfill still runs); it is counted in the file.
     await world.jobs.get('board-gates')?.run(AbortSignal.timeout(5000));
-    files.set = set;
+    world.refuseWrites(null);
     expect(await laneOf(restarted, made.id)).toBe('to-test');
     const file = (): { cursor: string | null; answered: Record<string, string[]>; retrying: unknown } =>
       JSON.parse(restarted.host.state('board').files.get('answers.json') ?? '{"cursor":null,"answered":{}}');
@@ -276,13 +271,8 @@ describe('the board on Asks v2 applies an owner answer once', () => {
     await world.host.settle();
 
     const restarted = { ...world, host: await world.host.restart() };
-    const files = restarted.host.state('board').files;
-    const set = files.set.bind(files);
     // The first task's card can never be written (the disk refuses it), whatever is asked.
-    files.set = (key, value) => {
-      if (key.includes(first.made.id) && !key.endsWith('answers.json')) throw new Error('refused for good');
-      return set(key, value);
-    };
+    world.refuseWrites(mutation => mutation.includes(`"${first.made.id}"`));
     const tick = async (): Promise<void> => {
       await world.jobs.get('board-sweep')?.run(AbortSignal.timeout(5000));
       await restarted.host.settle();
@@ -316,7 +306,7 @@ describe('the board on Asks v2 applies an owner answer once', () => {
     // The sweep does not ask a third time, and when the board can write again the owner's new answer moves the task.
     await tick();
     expect(retryAsksOf(first.made.id)).toHaveLength(1);
-    files.set = set;
+    world.refuseWrites(null);
     await world.ownerAnswer(again!.id, 'Not good', 'clipped');
     await restarted.host.settle();
     expect(await laneOf(restarted, first.made.id)).not.toBe('to-test');

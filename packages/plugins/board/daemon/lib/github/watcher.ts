@@ -26,7 +26,7 @@
  * of a tick; a failure is reported and the next tick runs.
  */
 import { ReleaseVersionSchema } from '../board/versions.ts';
-import { type Task, formatTaskRef, prUrlParts, type ReleasedIn } from '../../../contract/index.ts';
+import { type Task, formatTaskRef, prUrlParts, type ReleasedIn, taskRevision } from '../../../contract/index.ts';
 import {
   applyPrUpdate,
   type BoardDiagnostics,
@@ -191,7 +191,7 @@ export class GitHubWatcher {
 
   /** One look at GitHub and the board (see the file header). */
   async tick(): Promise<WatchReport> {
-    const { cards: tasks, laneSets } = await this.ports.board.snapshot();
+    const { cards: tasks, laneSets } = await this.ports.board.snapshot('open');
     const nowMs = Date.parse(this.ports.clock.now());
     const watched = tasks.filter(task => isWatched(task, laneSets) && !isSettled(task, laneSets));
     const projects = await this.projectRemotes(nowMs);
@@ -519,7 +519,7 @@ export class GitHubWatcher {
   /** Writes one task's update and queues its nudges. `true` when the task was written. */
   private async record(task: Task, update: PrUpdate): Promise<boolean> {
     try {
-      const outcome = await this.ports.board.recordPullRequests(task.id, update);
+      const outcome = await this.ports.board.recordPullRequests(task.id, update, taskRevision(task));
       this.warned.delete(`card:${task.id}`);
       for (const nudge of outcome.nudges) {
         await this.ports.nudges

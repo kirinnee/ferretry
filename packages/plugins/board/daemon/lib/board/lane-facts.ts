@@ -31,6 +31,7 @@ import { compareVersions } from './versions.ts';
 import {
   type Task,
   categoryOf,
+  factsOf,
   isBackwardMove,
   type Lane,
   type LaneSet,
@@ -73,13 +74,9 @@ interface Candidate {
 
 /** When the task was last sent back by a person or a ferret (a reopen, or a move to an earlier lane); forward moves never count. */
 export const lastSentBackMs = (task: Task): number | null => {
-  let latest: number | null = null;
-  for (const event of task.history) {
-    const back = event.type === 'reopened' || (event.type === 'moved' && event.backward && event.auto !== true);
-    const at = Date.parse(event.at);
-    if (back && !Number.isNaN(at) && (latest === null || at > latest)) latest = at;
-  }
-  return latest;
+  const { sentBackAt } = factsOf(task);
+  const at = sentBackAt === null ? Number.NaN : Date.parse(sentBackAt);
+  return Number.isNaN(at) ? null : at;
 };
 
 /** Whether a PR merged before the task was sent back: that merge is spent, and says nothing of where it belongs now. */

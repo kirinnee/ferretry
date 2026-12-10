@@ -62,6 +62,13 @@ export const isMistral = (t: Target): boolean =>
 export const isClaudeName = (model: string): boolean => model.toLowerCase().includes('claude-');
 export const isAnthropicHost = (t: Target): boolean => t.host === 'api.anthropic.com';
 
+/**
+ * The two first-party APIs, whose wires are known to take `tool_choice: none`. A compatible service (DeepSeek, GLM, MiniMax, a local server)
+ * may answer it with a 400 or ignore it, so the last-step flag is sent to these two only; elsewhere the step cap in the turn loop holds
+ * the line by itself.
+ */
+export const isFirstPartyHost = (t: Target): boolean => isAnthropicHost(t) || t.host === 'api.openai.com';
+
 /** The Claude model name inside a gateway's (`my-gateway-claude-opus-5-5` → `claude-opus-5-5`). */
 function claudeName(model: string): string {
   const i = model.indexOf('claude-');

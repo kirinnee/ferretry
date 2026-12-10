@@ -23,6 +23,7 @@ import { RenderError } from './renders/lib/types.ts';
 import { buildSearch, WORK_SEARCH_WARM_DELAY_MS, type WorkSource } from './search/index.ts';
 import { QUESTION_TAIL_EVENTS } from './questions/lib/watch.ts';
 import { tryParseSessionId } from './seams/ferret-id.ts';
+import { pacedMask } from './seams/paced-mask.ts';
 import { harnessFamily } from './seams/harness-family.ts';
 import type { TranscriptEvent } from './seams/transcript-types.ts';
 
@@ -43,24 +44,33 @@ const INDEX_WARM_DELAY_MS = 2_000;
 /**
  * Structured data with every string masked — the NAMES of its properties too. A secret used as an object key is serialised
  * next, and one with a quote, backslash or newline is then spelled in a way the final text pass cannot match, so a key is
- * masked as the original string, before any serialising.
+ * masked as the original string, before any serialising. One string at a time, so a record of up to 64 MiB is never one
+ * hold of the main thread; a throw ends the walk and nothing unmasked leaves it.
  */
-const scrubData = (value: unknown, text: (s: string) => string): unknown => {
-  if (typeof value === 'string') return text(value);
-  if (Array.isArray(value)) return value.map(item => scrubData(item, text));
-  if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(Object.entries(value).map(([name, each]) => [text(name), scrubData(each, text)]));
+const scrubData = async (value: unknown, text: (s: string) => Promise<string>): Promise<unknown> => {
+  if (typeof value === 'string') return await text(value);
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    for (const item of value) items.push(await scrubData(item, text));
+    return items;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const entries: [string, unknown][] = [];
+    for (const [name, each] of Object.entries(value)) entries.push([await text(name), await scrubData(each, text)]);
+    return Object.fromEntries(entries);
+  }
   return value;
 };
 
 /** Read-scoped masking: every answer is cut from masked text, the values opened for that read only. */
-function readRedactor(kernel: KernelPorts): TranscriptReadRedactor {
+export function readRedactor(kernel: KernelPorts): TranscriptReadRedactor {
   return {
-    redact: async text => await kernel.redaction.read(scope => scope.text(text)),
+    redact: async text => await kernel.redaction.read(async scope => await pacedMask(scope)(text)),
     batch: async work =>
-      await kernel.redaction.read(scope =>
-        work({ text: text => scope.text(text), data: v => scrubData(v, scope.text) }),
-      ),
+      await kernel.redaction.read(async scope => {
+        const text = pacedMask(scope);
+        return await work({ text, data: async v => await scrubData(v, text) });
+      }),
   };
 }
 

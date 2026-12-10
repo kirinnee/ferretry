@@ -4,6 +4,7 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { Admission, ApiRequest } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
 import daemon from '../../../daemon/index.ts';
+import { boardTestDb } from '../../support/board-db-rig.ts';
 
 /**
  * Board's daemon half over the test host, with the Asks and Ferrets fakes. The host's stand-in admission refuses a
@@ -65,6 +66,41 @@ export const boot = async (
   const taken: { half?: { hooks: Record<string, unknown> } } = {};
   // The jobs the half registers, so a test can run one with a signal of its own.
   const jobs = new Map<string, TakenJob>();
+  // The cards are in a sqlite file on a worker thread, which the test host does not start: give it real ones.
+  const { workers: realWorkers, store, db } = boardTestDb();
+  // A test can make the card database refuse a write (the disk is full): the worker answers a typed failure, as a real one would.
+  let refuse: ((mutation: string) => boolean) | null = null;
+  const workers: typeof realWorkers = {
+    start: (url, startOptions) => {
+      const handle = realWorkers.start(url, startOptions);
+      const listeners = new Set<(message: unknown) => void>();
+      return {
+        ...handle,
+        onMessage: listener => {
+          listeners.add(listener);
+          const cancel = handle.onMessage(listener);
+          return () => {
+            listeners.delete(listener);
+            cancel();
+          };
+        },
+        post: (message, transfer) => {
+          const request = message as { op?: string; id?: number; mutation?: unknown };
+          if (request.op === 'mutate' && refuse?.(JSON.stringify(request.mutation)) === true) {
+            for (const listener of listeners)
+              listener({
+                kind: 'answer',
+                id: request.id,
+                ok: false,
+                failure: { kind: 'failed', message: 'the disk is full' },
+              });
+            return;
+          }
+          handle.post(message, transfer);
+        },
+      };
+    },
+  };
   const capturing = {
     ...daemon,
     build: (ctx: never) => {
@@ -75,6 +111,7 @@ export const boot = async (
         kernel: {
           ...kernel,
           identity: TEST_IDENTITY,
+          workers,
           jobs: {
             ...kernel.jobs,
             add: (job: TakenJob) => {
@@ -108,6 +145,10 @@ export const boot = async (
       { requestId: `owner-${String(requests)}`, by },
     );
   };
+  /** Makes the card database refuse every write whose statements the predicate accepts (all of them with no predicate); `null` ends it. */
+  const refuseWrites = (when: ((mutation: string) => boolean) | null = () => true): void => {
+    refuse = when;
+  };
   /** Every ask in the store (open or not), in raise order. */
   const everyAsk = (): readonly AskFull[] => [...asks.asks.values()].map(held => held.full);
   /** The open asks the board raised for gates and lane proposals. */
@@ -117,7 +158,8 @@ export const boot = async (
     await (taken.half?.hooks[hook] as ((payload: unknown) => Promise<void>) | undefined)?.(payload);
   /** What one of the half's contribute hooks answers (`search.sources`, `sitrep.lines`). */
   const contribution = (hook: string): unknown => (taken.half?.hooks[hook] as (() => unknown) | undefined)?.();
-  return { asks, ferrets, host, ownerAnswer, everyAsk, openAsks, observe, contribution, jobs };
+  // `store` reads and writes the same file the daemon half's own store does: a test seeds cards through it.
+  return { asks, ferrets, host, ownerAnswer, everyAsk, openAsks, observe, contribution, jobs, store, db, refuseWrites };
 };
 
 /** Makes a task as the owner; a refusal fails the test with the daemon's own words. */

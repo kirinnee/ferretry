@@ -64,6 +64,8 @@ const agent = new AcpAgent(
     home,
     mode: 'strict',
     version: 'sit',
+    shellEnv: {},
+    secretVars: [],
     createDriver: () => driver,
     provider,
     defaultModel: 'test-model',

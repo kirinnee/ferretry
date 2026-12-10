@@ -1,0 +1,4 @@
+# Descriptor-parity changes for packages/plugins/tidy. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	POST /v1/tidy/close	added	new in C3: closes ONE open ask the named ferret itself raised, through the v2 asks close (replaces the v1 agenda resolve route fy tidy --yes used); fleet use, no audit record of its own (the ask engine keeps the close and who made it), writes only that ask

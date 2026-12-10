@@ -31,7 +31,7 @@ import {
   MessageParams,
   messageText,
   type McpAppCallRequest,
-  type McpAppRef,
+  type AppRef,
   OpenLinkParams,
   parseMcpAppRpc,
   RPC,
@@ -109,7 +109,7 @@ export interface McpAppBridgeDeps {
   readonly runId?: () => string | undefined;
   /** Whether the ferret is still running, read when an answer arrives. A stopped ferret's grants are never stored. */
   readonly ferretActive?: () => boolean;
-  readonly app: McpAppRef;
+  readonly app: AppRef;
   /** The label a draft carries: "from <app>". */
   readonly appName: string;
   readonly grants: McpAppGrants;

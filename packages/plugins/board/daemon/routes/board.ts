@@ -31,8 +31,10 @@ export interface BoardSubsystem {
   /** Whether a PR may merge as far as the board's queue goes (docs/design/clash-queue.md). */
   mergeGate(pr: string): Promise<BoardMergeGateResponse>;
   card(id: TaskId): Promise<TaskResponse>;
-  create(request: TaskCreateRequest, caller: BoardCaller): Promise<TaskResponse>;
-  act(id: TaskId, request: TaskActionRequest, caller: BoardCaller): Promise<TaskResponse>;
+  /** `requestId`: the `x-fy-request-id` a retried create carries; the same id and body answers the first task. */
+  create(request: TaskCreateRequest, caller: BoardCaller, requestId?: string): Promise<TaskResponse>;
+  /** `requestId`: the `x-fy-request-id` a retried act carries; the same id and body answers the first write. */
+  act(id: TaskId, request: TaskActionRequest, caller: BoardCaller, requestId?: string): Promise<TaskResponse>;
   skip(request: BoardSkipRequest, caller: BoardCaller): Promise<BoardSkipResponse>;
   /** The owner's start of a NEW ferret on a task, or the live ferret that already holds it. */
   start(id: TaskId, caller: BoardCaller, key?: string): Promise<TaskStartResponse>;
@@ -111,7 +113,10 @@ export function boardRoutes(board: BoardSubsystem): BoardRoutes {
     'POST /v1/board/tasks': async (call: Parameters<RouteHandler>[0]) => {
       const caller = boardCaller(call);
       const request = await parseBody(call, CardCreateRequestSchema);
-      return await answer(async () => taskWire.card(await board.create(request, caller)));
+      const requestId = headerValue(call.request, FY_REQUEST_ID_HEADER)?.trim();
+      return await answer(async () =>
+        taskWire.card(await board.create(request, caller, requestId === '' ? undefined : requestId)),
+      );
     },
     'GET /v1/board/tasks/:taskId': async (call: Parameters<RouteHandler>[0]) =>
       await answer(async () => taskWire.card(await board.card(pathTaskId(call)))),
@@ -119,7 +124,10 @@ export function boardRoutes(board: BoardSubsystem): BoardRoutes {
       const caller = boardCaller(call);
       const id = pathTaskId(call);
       const request = await parseBody(call, CardActionRequestSchema);
-      return await answer(async () => taskWire.card(await board.act(id, request, caller)));
+      const requestId = headerValue(call.request, FY_REQUEST_ID_HEADER)?.trim();
+      return await answer(async () =>
+        taskWire.card(await board.act(id, request, caller, requestId === '' ? undefined : requestId)),
+      );
     },
     // A person's act only: a ferret hands a task down (`fy task assign`, `fy new --task`), it does not start one here.
     'POST /v1/board/tasks/:taskId/start': async (call: Parameters<RouteHandler>[0]) => {

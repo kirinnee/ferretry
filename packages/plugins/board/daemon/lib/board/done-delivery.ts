@@ -5,13 +5,14 @@
  * them. The messenger is the owner's front, so the app shows the owner's chip. A close made on the admin token
  * says so instead of "The owner": that token may be a ferret without its own credential (`ADMIN_TOKEN_ACTOR_WORDS`).
  */
+import { doneEffectId } from './effect-ids.ts';
 import type { DoneNotice, DoneNotifier } from './ports.ts';
 import { type ReopenMessenger, rungsOf, walkLadder } from './reopen-delivery.ts';
 import { doneMessage } from './service.ts';
 
 /** The idempotency key of one done message: every card in it and the history event that closed it. */
 export const doneKey = (notices: readonly DoneNotice[]): string =>
-  `board-done-${notices.map(({ task }) => `${task.id}-${task.history.at(-1)?.seq ?? 0}`).join('+')}`;
+  doneEffectId(notices.map(({ task, seq }) => ({ task: task.id, seq: seq ?? task.history.at(-1)?.seq ?? 0 })));
 
 export class DoneDeliveryLadder implements DoneNotifier {
   constructor(

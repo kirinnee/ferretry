@@ -82,6 +82,7 @@ const build = (options: Options = {}) => {
           spawn: service.spawn.bind(service),
           signalDone: service.signalDone.bind(service),
           snapshot: service.snapshot.bind(service),
+          snapshotOf: service.snapshotOf.bind(service),
           requireHandOver: service.requireHandOver.bind(service),
           handOver: service.handOver.bind(service),
           assignForOwner: service.assignForOwner.bind(service),
@@ -813,7 +814,7 @@ describe('a session started with a brief', () => {
     it('should refuse, not fail, when the board cannot be read', async () => {
       // Arrange
       const store = new MemoryBoardStore([boardTask({ id: 'F9', owner: 'lead' })]);
-      store.read = async () => {
+      store.many = async () => {
         throw new TypeError('the board is unreadable');
       };
       const { subject } = build({ world: { store } });
@@ -1036,6 +1037,7 @@ describe('a session started with a brief', () => {
     store.read = async () => {
       throw new TypeError('the board is unreadable');
     };
+    store.get = store.read as never;
     const { subject } = build({ world: { store } });
 
     // Act

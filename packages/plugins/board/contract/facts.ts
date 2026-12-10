@@ -1,0 +1,117 @@
+/**
+ * THE FACTS A CARD KEEPS ABOUT ITS OWN HISTORY. A read carries only a WINDOW of a card's events (its newest structural
+ * ones and its newest few), so a decision must never be derived by walking history: the event that set the fact may be
+ * outside the window. Each fact is instead kept ON the card and moved forward by {@link applyEvent} in the same
+ * transaction as the event that changes it (the store folds the events a write adds into the facts it loaded).
+ *
+ * | fact               | set by                                           | kept in                              |
+ * | ------------------ | ------------------------------------------------ | ------------------------------------ |
+ * | `landed`           | created, moved, reopened, refiled                | the card body                        |
+ * | `sentBackAt`       | reopened, a backward move not made by the daemon | the card body                        |
+ * | `unfiledOnPurpose` | refiled to Unfiled by a person or a ferret       | the card body                        |
+ * | `claims`           | file-claimed (cleared by file-released)          | `card_links` `file` rows, `state_at` |
+ * | `released`         | undepended (a wait taken out on purpose)         | `card_links` `undepended` rows       |
+ * | `claimWaits`       | depended by the daemon with no override          | `card_links` `depends` rows, `state` |
+ *
+ * Pure: no clock, no database. A leaf beside the schemas, so the store, the actions and the test builders share one fold.
+ */
+import { z } from 'zod';
+import { LaneIdSchema } from './lanes.ts';
+import { BoardInstantSchema, CardRefSchema, type TaskRef, UNFILED_PROJECT_ID } from './refs.ts';
+import type { TaskEvent } from './wire.ts';
+
+/** The `card_links.state` of a `depends` row the daemon wrote when a claim queued the card. */
+export const CLAIM_WAIT_STATE = 'claim';
+
+export const CardFactsSchema = z.strictObject({
+  /** The lane the last landing event put the card in, and that event's `seq`. */
+  landed: z.strictObject({ laneId: LaneIdSchema, seq: z.number().int().positive() }).nullable().default(null),
+  /** When a person or a ferret last sent the card back (a reopen, or a backward move); forward and automatic moves never count. */
+  sentBackAt: BoardInstantSchema.nullable().default(null),
+  /** Whether the card's last refile to Unfiled was a person's or a ferret's: it stays where it was put. */
+  unfiledOnPurpose: z.boolean().default(false),
+  /** Each held file path with the moment it was claimed (a path with none was claimed at creation). */
+  claims: z.record(z.string().min(1), BoardInstantSchema).default({}),
+  /** The waits a ferret took out on purpose (`fy task undepend`): they never block the merge again. */
+  released: z.array(CardRefSchema).default([]),
+  /** The dependencies the daemon wrote when a claim landed: the live clash order stands in for them. */
+  claimWaits: z.array(CardRefSchema).default([]),
+});
+export type CardFacts = z.infer<typeof CardFactsSchema>;
+
+/** A card with no history behind it yet. */
+export const NO_FACTS: CardFacts = {
+  landed: null,
+  sentBackAt: null,
+  unfiledOnPurpose: false,
+  claims: {},
+  released: [],
+  claimWaits: [],
+};
+
+/** A card's facts; a card without them (one a test built by hand) has none. */
+export const factsOf = (card: { readonly facts?: CardFacts | undefined }): CardFacts => card.facts ?? NO_FACTS;
+
+const refKey = (ref: TaskRef): string => `${ref.machineId ?? ''}/${ref.id}`;
+const without = (refs: readonly TaskRef[], ref: TaskRef): TaskRef[] =>
+  refs.filter(each => refKey(each) !== refKey(ref));
+const withRef = (refs: readonly TaskRef[], ref: TaskRef): TaskRef[] => [...without(refs, ref), ref];
+
+const later = (known: string | null, at: string): string =>
+  known === null || Date.parse(at) > Date.parse(known) ? at : known;
+
+/** The facts after one more event. Total: an event that changes none returns the facts it was given. */
+export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
+  switch (event.type) {
+    case 'created':
+      return { ...facts, landed: { laneId: event.laneId, seq: event.seq } };
+    case 'moved': {
+      const landed = { laneId: event.to, seq: event.seq };
+      return event.backward && event.auto !== true
+        ? { ...facts, landed, sentBackAt: later(facts.sentBackAt, event.at) }
+        : { ...facts, landed };
+    }
+    case 'reopened':
+      return {
+        ...facts,
+        landed: { laneId: event.to, seq: event.seq },
+        sentBackAt: later(facts.sentBackAt, event.at),
+      };
+    case 'refiled':
+      return {
+        ...facts,
+        landed: { laneId: event.toLane, seq: event.seq },
+        unfiledOnPurpose:
+          event.toProject === UNFILED_PROJECT_ID ? event.actor.kind !== 'daemon' : facts.unfiledOnPurpose,
+      };
+    case 'file-claimed':
+      return { ...facts, claims: { ...facts.claims, [event.path]: event.at } };
+    case 'file-released': {
+      const { [event.path]: _released, ...claims } = facts.claims;
+      return { ...facts, claims };
+    }
+    case 'depended':
+      return {
+        ...facts,
+        claimWaits:
+          event.actor.kind === 'daemon' && event.override === undefined
+            ? withRef(facts.claimWaits, event.task)
+            : without(facts.claimWaits, event.task),
+      };
+    case 'undepended':
+      return {
+        ...facts,
+        released: withRef(facts.released, event.task),
+        claimWaits: without(facts.claimWaits, event.task),
+      };
+    default:
+      return facts;
+  }
+}
+
+/** The facts after these events, in order. */
+export const applyEvents = (facts: CardFacts, events: readonly TaskEvent[]): CardFacts =>
+  events.reduce(applyEvent, facts);
+
+/** The facts the whole history gives (a card with its full history in hand). */
+export const factsFromHistory = (history: readonly TaskEvent[]): CardFacts => applyEvents(NO_FACTS, history);

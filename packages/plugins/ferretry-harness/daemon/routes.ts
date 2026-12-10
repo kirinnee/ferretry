@@ -6,12 +6,13 @@ import {
   type FerretId,
   type KernelPorts,
   type PlainApiResponse,
+  type RedactionScope,
 } from '@ferretry/kernel/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import type { JsonValue } from '@ferretry/std';
 import {
-  APP_CALL_TIMEOUT_MS,
+  APP_CALL_DEADLINE_MS,
   AppCallRequestSchema,
   HARNESS_KEYS,
   MAX_APP_CALL_BYTES,
@@ -45,13 +46,26 @@ const DATA_HEADERS = {
   'content-disposition': 'attachment',
 } as const;
 
-const scrub = (value: JsonValue, mask: (text: string) => string): JsonValue => {
-  if (typeof value === 'string') return mask(value);
-  if (Array.isArray(value)) return value.map(item => scrub(item, mask));
-  if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [mask(key), scrub(item, mask)]));
+const scrub = async (value: JsonValue, mask: (text: string) => Promise<string>): Promise<JsonValue> => {
+  if (typeof value === 'string') return await mask(value);
+  if (Array.isArray(value)) {
+    const items: JsonValue[] = [];
+    for (const item of value) items.push(await scrub(item, mask));
+    return items;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const fields: Array<[string, JsonValue]> = [];
+    for (const [key, item] of Object.entries(value)) fields.push([await mask(key), await scrub(item, mask)]);
+    return Object.fromEntries(fields);
+  }
   return value;
 };
+
+/** The scope's sliced `textAsync` when it has one (the event loop gets a turn between slices), else its `text`. */
+const asyncMask =
+  (scope: RedactionScope) =>
+  async (text: string): Promise<string> =>
+    scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
 
 const asJson = (value: unknown): JsonValue | undefined => {
   try {
@@ -79,7 +93,7 @@ export interface RouteDeps {
  *   hash, and the agent refuses the call unless it is the server that served the app, so the server a consent sheet names is
  *   provably the one called. A `resources/read` is `ui://` only. The tool's `app` visibility is checked ONLY by the agent: this
  *   daemon has no tool list, so the route cannot check it (a gap the docs declare: the agent's own check is the only one). The
- *   30 s and 10 MB bounds are enforced here as well.
+ *   request's own 120 s deadline (the ferret's ask for the person, then the 30 s call) and the 10 MB bound are enforced here as well.
  * - What leaves is masked by the kernel's redaction, key by key and value by value, and a failure of the agent is a fixed
  *   sentence, never the agent's own text.
  */
@@ -113,7 +127,14 @@ export function appRoutes(deps: RouteDeps) {
         const refusal = REFUSALS[read.refusal];
         throw new ApiError(refusal.status, refusal.sentence, refusal.code);
       }
-      return jsonResponse({ html: read.html }, 200, DATA_HEADERS);
+      // The digest of the config of the server that served this app, from THIS ferret's own record of it (absent when the
+      // agent did not write one); a grant is keyed on it.
+      const { serverDigest } = appOf(await recordsOf(ferret), sha256) ?? {};
+      return jsonResponse(
+        serverDigest === undefined ? { html: read.html } : { html: read.html, serverDigest },
+        200,
+        DATA_HEADERS,
+      );
     },
     'POST /v1/ferrets/:ferretId/apps/:sha256/call': async (call: CallContext): Promise<PlainApiResponse> => {
       const { ferret, sha256 } = target(call);
@@ -143,7 +164,7 @@ export function appRoutes(deps: RouteDeps) {
         '_ferretry/app_call',
         // The server is the app record's, never the caller's; the agent checks it equals the server that served the app.
         { sha256, server: app.server, method: request.method, params: request.params },
-        APP_CALL_TIMEOUT_MS,
+        APP_CALL_DEADLINE_MS,
       );
       if (!answered.ok) {
         if (answered.error.code === -32601)
@@ -153,17 +174,18 @@ export function appRoutes(deps: RouteDeps) {
       const result = asJson(answered.value);
       if (result === undefined || JSON.stringify(result).length > MAX_APP_CALL_BYTES)
         throw new ApiError(502, 'the app’s answer was too large to pass on', 'app_call_too_large');
-      return await deps.kernel.redaction.read(scope =>
-        jsonResponse(
+      return await deps.kernel.redaction.read(async scope => {
+        const text = asyncMask(scope);
+        return jsonResponse(
           {
-            result: scrub(result, value => scope.text(value)),
+            result: await scrub(result, text),
             // The tool's name (one the MCP server accepted), for the audit row; never its arguments.
-            ...(request.method === 'tools/call' ? { tool: scope.text(request.params.name) } : {}),
+            ...(request.method === 'tools/call' ? { tool: await text(request.params.name) } : {}),
           },
           200,
           DATA_HEADERS,
-        ),
-      );
+        );
+      });
     },
   };
 }

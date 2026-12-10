@@ -59,6 +59,8 @@ export function rig(o: RigOptions = {}): Rig {
     },
     readInstructions: async () => o.files ?? [],
     now: () => clock.t,
+    shellEnv: {},
+    secretVars: [],
   };
   const driver = freeMode(deps, {
     env: { PATH: process.env.PATH, HOME: root, ANTHROPIC_AUTH_TOKEN: 'sk-SECRET-VALUE', FY_TOKEN: 'owner-token' },
@@ -92,6 +94,7 @@ export class Loop {
     const input: PrepareCallInput = {
       messages: this.messages,
       step: this.step,
+      maxSteps: 1000,
       signal: never,
       turn: this.turn,
       ...(this.contextTokens === undefined ? {} : { contextTokens: this.contextTokens }),

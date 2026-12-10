@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { Task } from '../../../contract/index.ts';
+import { factsFromHistory, type Task } from '../../../contract/index.ts';
 import {
   BoardIndex,
   taskAskDraft,
@@ -58,13 +58,14 @@ describe('the history entry that put a card in its lane', () => {
       toLane: 'tested',
       reason: null,
     };
-    should(gateEntry({ laneId: 'tested', history: [refiled as never] })).equal(3);
+    should(gateEntry({ laneId: 'tested', facts: factsFromHistory([refiled as never]) })).equal(3);
   });
 
   it('should know nothing when no event landed the card anywhere', () => {
     const noted = { ...event, type: 'ordered', from: null, to: 1 };
-    should(gateEntry({ laneId: 'tested', history: [noted as never] })).be.undefined();
-    should(gateEntry({ laneId: 'tested', history: [] })).be.undefined();
+    should(gateEntry({ laneId: 'tested', facts: factsFromHistory([noted as never]) })).be.undefined();
+    should(gateEntry({ laneId: 'tested', facts: factsFromHistory([]) })).be.undefined();
+    should(gateEntry({ laneId: 'tested' })).be.undefined();
   });
 });
 

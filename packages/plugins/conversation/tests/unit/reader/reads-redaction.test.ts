@@ -44,7 +44,10 @@ const masking = (damaged = false): TranscriptReadRedactor => ({
   },
   batch: async work => {
     if (damaged) throw new Error('the vault could not be opened');
-    return work({ text: mask, data: value => JSON.parse(mask(JSON.stringify(value))) as unknown });
+    return work({
+      text: async value => mask(value),
+      data: async value => JSON.parse(mask(JSON.stringify(value))) as unknown,
+    });
   },
 });
 
@@ -150,7 +153,11 @@ describe('a log search cannot tell whether a secret appears (the probe of review
     const hide = (text: string): string => text.split(HIDDEN).join('[redacted]');
     return {
       redact: async text => hide(text),
-      batch: async work => work({ text: hide, data: value => JSON.parse(hide(JSON.stringify(value))) as unknown }),
+      batch: async work =>
+        work({
+          text: async value => hide(value),
+          data: async value => JSON.parse(hide(JSON.stringify(value))) as unknown,
+        }),
     };
   };
   const reads = () => new TranscriptReadService(source, source, CODEC, hiding(), source, source);

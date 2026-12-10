@@ -6,11 +6,11 @@ import { as, boot, makeTask, TEST_IDENTITY } from '../../integration/daemon/harn
 /** D2 #13: a task's machine is the daemon's id from the kernel's identity port — never a made-up `'local'`. */
 describe('D2 #13 the machine a card is made on', () => {
   test('is the daemon id the kernel identity port gives, stored on the card', async () => {
-    const { host } = await boot();
+    const { host, store } = await boot();
     const made = await makeTask(host);
 
-    const stored = JSON.parse(host.state('board').files.get(`cards/${made.id}.json`) ?? '{}') as { machineId?: string };
-    expect(stored.machineId).toBe(TEST_IDENTITY.daemonId);
+    const stored = await store.get(made.id as never);
+    expect(stored?.machineId).toBe(TEST_IDENTITY.daemonId);
     const read = await host.request('GET', `/v1/board/tasks/${made.id}`, { headers: as('owner') });
     expect(read.json<{ task: { machineId: string } }>().task.machineId).toBe(TEST_IDENTITY.daemonId);
   });

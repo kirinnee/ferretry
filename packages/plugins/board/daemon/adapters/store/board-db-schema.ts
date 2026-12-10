@@ -1,0 +1,58 @@
+/**
+ * The board's own tables, built once in an empty file beside the standard `requests` / `outbox` / `changes` tables the
+ * worker-db gives every store (PLAN §2.2, §6, §7, §13c). The schema is an append-only list: later PRs append their
+ * CREATE TABLE / CREATE INDEX statements (kernel CORE-9a runs only the new tail); never edit or reorder an existing
+ * statement.
+ *
+ * - `tasks` holds the card MINUS its history (`body` is the rest as JSON) and the columns a read filters or orders by.
+ *   `idk` is the id padded so that text order is board order (`F2` before `F10`); `ord_key` is `order`, with the
+ *   largest value for an unordered card, so the lane index sorts it last. `visibility` is `public` (a card) or
+ *   `private` (a step). `ferret` is the one doing it (`assignee ?? owner`): a step is archived with its ferret by one
+ *   indexed UPDATE. `closed_at` is when the card entered a closed lane or was dropped, `NULL` while it is open: the
+ *   archive sweep reads `(category, closed_at)`. `archived_at` is set by that sweep (B4), which finds its cards by
+ *   `tasks_archive`, archives a ferret's steps with ONE `UPDATE … WHERE ferret = ?` on `tasks_ferret`, and the 30-day purge
+ *   (`fy purge`) and the removal of an archived card's events find the archived rows by `tasks_archived`.
+ * - `card_events` is the append-only history; `data` is the exact event, `text` its first 4 KiB for lists. `bulk` is 1
+ *   for the kinds that can pile up by the thousand (`note`, `clarified`, `field-edited`): a list or snapshot read takes the
+ *   structural events (`bulk = 0`) and the newest few, never the pile. NO decision reads the window: what a card needs
+ *   to remember of its history is a fact kept on the card (see `contract/facts.ts`).
+ * - `card_links` holds PRs, branches, commits, docs, dependency edges (`depends`, `ref` = the blocker's id; `state` =
+ *   `claim` when the daemon wrote it as a claim landed), file claims (`file`, `ref` = the path, `state_at` = when it was
+ *   claimed) and the waits a ferret released on purpose (`undepended`, `ref` = the blocker's id): everything another
+ *   card is looked up BY, and three of the card's own facts.
+ */
+export const BOARD_DB_SCHEMA: readonly string[] = [
+  `CREATE TABLE tasks (
+     id TEXT PRIMARY KEY, idk TEXT NOT NULL, project TEXT NOT NULL, category TEXT, lane TEXT NOT NULL,
+     ord_key INTEGER NOT NULL, visibility TEXT NOT NULL, owner TEXT NOT NULL, assignee TEXT, ferret TEXT NOT NULL,
+     parent TEXT, dropped INTEGER NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL, closed_at TEXT, archived_at TEXT, version INTEGER NOT NULL, body TEXT NOT NULL) WITHOUT ROWID`,
+  // A lane page: one lane column, in board order (public, unarchived cards only).
+  `CREATE INDEX tasks_lane ON tasks (project, category, lane, ord_key, updated_at DESC, idk)
+     WHERE visibility = 'public' AND archived_at IS NULL`,
+  // A card's steps, and a ferret's steps (archived with the ferret).
+  'CREATE INDEX tasks_parent ON tasks (parent) WHERE parent IS NOT NULL',
+  "CREATE INDEX tasks_ferret ON tasks (ferret) WHERE visibility = 'private'",
+  // A whole-board scan pages on `idk`: the open set, or every row.
+  "CREATE INDEX tasks_open ON tasks (idk) WHERE archived_at IS NULL AND dropped = 0 AND (category IS NULL OR category <> 'closed')",
+  // A whole-board scan of every UNARCHIVED card (closed ones included) pages on `idk`; the open scan above is narrower.
+  'CREATE INDEX tasks_idk ON tasks (idk) WHERE archived_at IS NULL',
+  // The archive sweep: closed cards by how long they have been closed.
+  'CREATE INDEX tasks_archive ON tasks (category, closed_at) WHERE archived_at IS NULL',
+  // The purge and the archive's own clean-up: archived rows by when they were archived (the index above holds only live rows).
+  'CREATE INDEX tasks_archived ON tasks (archived_at) WHERE archived_at IS NOT NULL',
+  `CREATE TABLE card_events (
+     card_id TEXT NOT NULL, seq INTEGER NOT NULL, at TEXT NOT NULL, who TEXT NOT NULL, kind TEXT NOT NULL,
+     bulk INTEGER NOT NULL, text TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (card_id, seq)) WITHOUT ROWID`,
+  'CREATE INDEX card_events_core ON card_events (card_id, seq) WHERE bulk = 0',
+  `CREATE TABLE card_links (
+     card_id TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, state TEXT, state_at TEXT,
+     PRIMARY KEY (card_id, kind, ref)) WITHOUT ROWID`,
+  'CREATE INDEX card_links_ref ON card_links (kind, ref)',
+  'CREATE INDEX card_links_state ON card_links (kind, state)',
+  'CREATE TABLE counters (prefix TEXT PRIMARY KEY, next INTEGER NOT NULL) WITHOUT ROWID',
+  // B4 (appended, CORE-9a): a ferret's focus, one row per ferret that is not archived; the ferret's archive deletes it.
+  'CREATE TABLE focus_rows (ferret TEXT PRIMARY KEY, task TEXT, anchor TEXT, skip_reason TEXT, skip_at TEXT) WITHOUT ROWID',
+  // B4 (appended): the retention job's own memory (when it last ran, how far the event purge has read).
+  'CREATE TABLE retention_marks (name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID',
+];

@@ -4,7 +4,7 @@
  * file is refused, and a path no mount names is never opened.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fakeLogins } from '@ferretry/plugin-logins/contract/testing';
@@ -219,6 +219,64 @@ describe('O8-4 HostHarnessScanner hashes a deep skill in a bounded number of loo
 
     expect(third).not.toBe(first);
     expect(calls.readBytes).toBe((readsAfterFirst ?? 0) + FILES + 1);
+  });
+
+  it('names a skill folder that is itself called a sign-in file, and reads nothing of it', async () => {
+    await mkdir(join(user, '.claude/skills/auth.json'), { recursive: true });
+    await writeFile(join(user, '.claude/skills/auth.json/SKILL.md'), 'not a sign-in, but named like one');
+
+    const claude = (await scanner().scan())[0];
+
+    expect(claude?.skills.map(skill => skill.item)).toEqual(['helper']);
+    expect(claude?.problems.join('\n')).toContain('sign-in files are not readable setup documents');
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    'names a skill whose file cannot be read, never holds that failure, and reads it again at the next scan',
+    async () => {
+      const file = join(user, '.claude/skills/helper/SKILL.md');
+      const subject = scanner();
+      await chmod(file, 0o000);
+      let failed: Awaited<ReturnType<typeof subject.scan>>;
+      try {
+        failed = await subject.scan();
+      } finally {
+        await chmod(file, 0o644);
+      }
+
+      const healed = await subject.scan();
+
+      expect(failed[0]?.skills).toEqual([]);
+      expect(failed[0]?.problems.join('\n')).toContain('Skill "helper"');
+      expect(healed[0]?.skills.map(skill => skill.item)).toEqual(['helper']);
+    },
+  );
+
+  it('keeps a project folder it may not look into as an unverified hint, and a mounted one with the file as verified', async () => {
+    const elsewhere = join(parent, 'not-mounted', 'project');
+    await writeFile(
+      join(user, '.claude.json'),
+      JSON.stringify({ projects: { [join(user, '.claude')]: {}, [join(user, '.codex')]: {}, [elsewhere]: {} } }),
+    );
+
+    const claude = (await scanner().scan())[0];
+
+    expect(claude?.projectInstructions).toEqual([
+      { path: join(user, '.claude'), file: 'CLAUDE.md', verified: true },
+      { path: elsewhere, file: 'CLAUDE.md', verified: false },
+    ]);
+  });
+
+  it('names an MCP command whose place it may not look at as unchecked, neither found nor missing', async () => {
+    await writeFile(
+      join(user, '.claude.json'),
+      JSON.stringify({ mcpServers: { far: { command: join(parent, 'not-mounted', 'bin', 'tool') } } }),
+    );
+
+    const claude = (await scanner().scan())[0];
+
+    expect(claude?.missingCommands).toEqual([]);
+    expect(claude?.problems.join('\n')).toContain('Could not check whether the MCP command');
   });
 
   it('gives the same digest as hashing one file at a time: each relative path and its bytes, in sorted order', async () => {

@@ -105,7 +105,7 @@ export class UnfiledRefiler {
 
   private async refileAll(given: readonly ProjectRemote[] | undefined): Promise<readonly string[]> {
     try {
-      const { cards: tasks, laneSets } = await this.ports.board.snapshot();
+      const { cards: tasks, laneSets } = await this.ports.board.snapshot('open');
       const open = tasks.filter(task => isRefilable(task, laneSets));
       if (open.length === 0) return [];
       const remotes = given ?? (await this.remotes());

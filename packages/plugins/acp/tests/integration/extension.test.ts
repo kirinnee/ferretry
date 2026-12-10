@@ -1,7 +1,18 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
 import type { AcpExtensionMethod } from '../../contract/index.ts';
-import { FERRET, type World, world } from '../support/world.ts';
+import { PermissionRequestSchema } from '@ferretry/plugin-claude-code/contract';
+import { FERRET, until, type World, world } from '../support/world.ts';
+
+const PERMISSION = {
+  permission: {
+    toolCall: { toolCallId: 'tc-1', title: 'Run ls', kind: 'execute', rawInput: { command: 'ls' } },
+    options: [
+      { optionId: 'yo', name: 'Allow once', kind: 'allow_once' },
+      { optionId: 'no', name: 'Reject once', kind: 'reject_once' },
+    ],
+  },
+};
 
 /**
  * `AcpApi.request`: one bounded, masked request to the live agent in a `_ferretry/*` method. Nothing of its params or its answer is
@@ -69,6 +80,41 @@ describe('an extension request to the live agent', () => {
       error: { code: -32001, message: 'the agent did not answer in time' },
     });
     expect((await ask(w, '_ferretry/echo', 1)).ok).toBe(true);
+  });
+
+  test('an ask an extension request caused ends with it: cancelled, never allowed late, and it does not block the next ask', async () => {
+    const w = await world();
+    worlds.push(w);
+    const result = await w.runner.start(
+      await w.spec({ prompts: [[PERMISSION, { end: 'end_turn' }]] }, { permissions: 'ask' }),
+    );
+    if (!result.ok) throw new Error('start refused');
+    const handle = result.value.handle;
+    handles.push([w, handle]);
+    const pending = ask(w, '_ferretry/ask', {}, 300);
+    await until(async () => (await w.runner.look(handle))?.permission === true);
+    const card = PermissionRequestSchema.parse((await w.runner.look(handle))?.request);
+    expect(card.tool).toBe('app notes: save');
+    // The request's deadline passes: the card goes, the agent is told cancelled.
+    expect(await pending).toMatchObject({ ok: false, error: { code: -32001 } });
+    expect((await w.runner.look(handle))?.permission).toBe(false);
+    await until(async () => (await Bun.file(w.logPath).text()).includes('extensionAskAnswer'));
+    expect(await Bun.file(w.logPath).text()).toContain('"extensionAskAnswer":{"outcome":{"outcome":"cancelled"}}');
+    // A late Allow finds nothing to allow.
+    expect(await w.runner.answerRequest?.(handle, card.id, { kind: 'choice', number: 1 })).toBe('gone');
+    // The model's own ask now reaches the person (it is not refused as "invalid params").
+    await w.runner.deliver(handle, { text: 'go' });
+    await until(async () => (await w.runner.look(handle))?.permission === true);
+    expect(PermissionRequestSchema.parse((await w.runner.look(handle))?.request).tool).toBe('Run ls');
+    expect(await Bun.file(w.logPath).text()).not.toContain('permissionAnswer');
+  });
+
+  test('an app ask that arrives after its request ended is cancelled at once, not held', async () => {
+    const w = await started();
+    expect((await ask(w, '_ferretry/ask-after', {})).ok).toBe(true);
+    await until(async () => (await Bun.file(w.logPath).text()).includes('extensionAskAnswer'));
+    expect(await Bun.file(w.logPath).text()).toContain('"extensionAskAnswer":{"outcome":{"outcome":"cancelled"}}');
+    expect((await w.runner.look(handles[0]![1]))?.permission).toBe(false);
   });
 
   test('an answer over the bound is refused, not kept', async () => {

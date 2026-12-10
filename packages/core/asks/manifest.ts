@@ -119,7 +119,7 @@ export default definePlugin({
     routes: [
       route('GET /v1/ferrets/:ferretId/agenda/:id', read),
       // BREACH-audited (docs/relay-protocol.md §14): ask words and status only, never a secret, token or pane text. The one digest
-      // in it is a held configuration change's (`confirms.etag`, accepted in docs/security.md); no held-config port is wired today,
+      // in it is a held configuration change's (`confirms.etag`, accepted in docs/security/agenda-answer-size.md); no held-config port is wired today,
       // so no item carries one yet.
       route('GET /v1/ferrets/:ferretId/agenda', { ...read, compress: true }),
       // No capability: the board is gated by who acts (docs/grants.md). But an answer that confirms a held
@@ -135,6 +135,7 @@ export default definePlugin({
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions/:version', read),
       route('PUT /v1/ferrets/:ferretId/agenda/:id/seen', {
+        naturallyIdempotent: 'it sets the version this device last opened; the same version again changes nothing',
         ...read,
         caller: 'person',
         guard: { none: 'the version number this device last opened' },
