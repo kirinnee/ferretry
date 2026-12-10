@@ -28,6 +28,7 @@ import { AccountDefaults } from './lib/account-defaults.ts';
 import { AccountVault, LoginStoreLock, narrowAccountVault } from './lib/accounts.ts';
 import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
+import { maskedText } from './lib/masked-text.ts';
 import { IdentityRelink } from './lib/identity-relink.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
@@ -150,7 +151,7 @@ export function buildAccounts(
     store: new StateIdentityLinksStore(kernel.state, stateFile(ctx, 'identity-links')),
     accounts: { listing: async () => await logins.accounts.list() },
     clock: { now: () => kernel.clock.now() as string },
-    redact: async text => await kernel.redaction.read(scope => scope.text(text)),
+    redact: async text => await maskedText(kernel.redaction, text),
   });
 
   kernel.jobs.add({

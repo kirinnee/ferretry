@@ -42,7 +42,7 @@ const occurrences = (text: string): number[] => {
   return found;
 };
 
-describe('the async text, data and cells give the synchronous masks, at every slice edge', () => {
+describe('the async text, data and cells give the right masks, at every slice edge', () => {
   for (const [every, first] of [
     [211, 0],
     [499, 7],
@@ -51,10 +51,11 @@ describe('the async text, data and cells give the synchronous masks, at every sl
     it(`textAsync: a key every ${every} characters from ${first}, in a flood`, async () => {
       const { text } = flooded(160_000, every, first);
       const scope = await redaction();
-      const [sync, sliced] = await scope.read(async s => [s.text(text), await s.textAsync?.(text)]);
-      expect(sliced).toBe(sync);
-      expect(sync.includes(KEY)).toBe(false);
-      expect(sync.split('[redacted:ANTHROPIC]').length - 1).toBe(occurrences(text).length);
+      // Over 64 KiB the synchronous text refuses (sync-text-cap.test.ts); the oracle is the plain replacement of each copy.
+      const sliced = await scope.read(async s => await s.textAsync?.(text));
+      expect(sliced).toBe(text.split(KEY).join('[redacted:ANTHROPIC]'));
+      expect(sliced?.includes(KEY)).toBe(false);
+      expect(sliced?.split('[redacted:ANTHROPIC]').length).toBe(occurrences(text).length + 1);
     }, 60_000);
 
   it('textAsync with cut (a truncated child output): the same masks as the synchronous cut, a tail prefix included', async () => {

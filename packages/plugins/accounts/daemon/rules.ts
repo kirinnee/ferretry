@@ -67,6 +67,7 @@ import {
 import { SignInRuleService, SignInRuleSuggestions } from './lib/sign-in-rules/index.ts';
 import { connectSignInRules, SignInRuleDevicePurge, TERMINAL_RULES_OFFERED } from './lib/sign-in-rules/wiring.ts';
 import { TaskPlanService } from './lib/task-plans/index.ts';
+import { maskedText } from './lib/masked-text.ts';
 import type { RecipeMasking } from './routes/accounts.ts';
 
 type AccountsContext = DaemonContext<typeof manifest>;
@@ -94,7 +95,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   const accounts = core.logins.accounts;
   const clock = { now: () => kernel.clock.nowMs() };
   const isoClock = { now: () => kernel.clock.now() as string };
-  const redact = async (text: string): Promise<string> => await kernel.redaction.read(scope => scope.text(text));
+  const redact = async (text: string): Promise<string> => await maskedText(kernel.redaction, text);
   const audit: AuditSink = gateAuditSink(ctx.needs.gate);
   const id = (): string => randomUUID().replaceAll('-', '');
   const security = accountSecurity(ctx.uses.access);

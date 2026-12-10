@@ -38,3 +38,51 @@ test('a session with one 8 MiB message: max gap under 60 ms, and the sync text i
   expect(gauge.big).toBe(0);
   expect(maxGap).toBeLessThan(60);
 }, 60_000);
+
+/**
+ * CORE-4c-6: the conversation listing masks a session's title and folder through the sliced text too. Cap (D): the same 64 MiB
+ * events file (`MAX_EVENTS_BYTES`); a `session.title_changed` title has no cap of its own, so the worst text here is 2 MiB.
+ */
+test('a session with a 2 MiB title: the listing holds the main thread under 60 ms, and the sync text is never asked for it', async () => {
+  const gauge = { big: 0, sliced: 0 };
+  const body = `${[
+    {
+      id: 'e1',
+      type: 'session.start',
+      timestamp: '2026-11-28T08:00:00.000Z',
+      data: { sessionId: SESSION, context: { cwd: '/work/project' } },
+    },
+    {
+      id: 'e2',
+      type: 'session.title_changed',
+      timestamp: '2026-11-28T08:00:01.000Z',
+      data: { title: `${SECRET} ${'y'.repeat(2 * 1024 * 1024)}` },
+    },
+  ]
+    .map(event => JSON.stringify(event))
+    .join('\n')}\n`;
+  const home = {
+    resolve: (path: string) => ({ ok: true, value: path }),
+    lstat: async () => ({ kind: 'file' }),
+    readText: async () => body,
+  };
+  const kernel = {
+    roots: { root: () => home },
+    state: { list: async () => ['f1'], read: async () => ({ ok: true, value: { format: 1, session: SESSION } }) },
+    clock: { nowMs: () => 1, sleep: async () => undefined },
+    redaction: standIn(gauge, true),
+  } as unknown as Pick<KernelPorts, 'roots' | 'state' | 'clock' | 'redaction'>;
+  const store = sessionStore(kernel);
+  await store.conversations.list(); // warm
+
+  let listed: Awaited<ReturnType<typeof store.conversations.list>> = [];
+  const maxGap = await maxGapOf(async () => {
+    listed = await store.conversations.list();
+  });
+
+  console.log(`copilot listing 2 MiB title: max gap ${maxGap.toFixed(1)} ms`);
+  expect(listed).toHaveLength(1);
+  expect(listed[0]?.title).not.toContain(SECRET);
+  expect(gauge.big).toBe(0);
+  expect(maxGap).toBeLessThan(60);
+}, 60_000);

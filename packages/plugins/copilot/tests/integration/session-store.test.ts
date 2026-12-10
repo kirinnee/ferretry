@@ -12,7 +12,7 @@ import { nodeFs, rootsPortFor, state } from '@ferretry/kernel/host';
 import { instantFromEpochMs, milliseconds } from '@ferretry/std';
 import { ensureInternalRootBases } from '../../../../core/kernel/host/roots.ts';
 import { COPILOT_SESSIONS } from '../../contract/index.ts';
-import { sessionStore } from '../../daemon/adapters/session-store.ts';
+import { scrub, sessionStore } from '../../daemon/adapters/session-store.ts';
 
 const SESSION = '3f2b8c1e-9a4d-4e6f-8b7a-0c1d2e3f4a5b';
 const OTHER = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
@@ -310,6 +310,22 @@ describe('transcript', () => {
       if (++count === all) abort.abort();
     }
     expect(count).toBe(all);
+  });
+});
+
+describe('the masking walk over tool data', () => {
+  const mask = async (text: string): Promise<string> => text.replaceAll(SECRET, '[masked]');
+
+  test('an array stays an array, its strings masked, its other items untouched (it was once walked as an object, {"0": ...})', async () => {
+    const value = { command: `echo ${SECRET}`, nested: [SECRET, 4, null, [SECRET], { deep: [SECRET] }] };
+    const actual = await scrub(value, mask);
+    expect(actual).toEqual({
+      command: 'echo [masked]',
+      nested: ['[masked]', 4, null, ['[masked]'], { deep: ['[masked]'] }],
+    });
+    expect(Array.isArray((actual as { nested: unknown }).nested)).toBe(true);
+    expect(await scrub([], mask)).toEqual([]);
+    expect(await scrub(7, mask)).toBe(7);
   });
 });
 

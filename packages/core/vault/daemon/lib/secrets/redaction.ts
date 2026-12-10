@@ -25,6 +25,14 @@ import { encodedValuesIn } from './encoded-values.ts';
 import { ANCHOR_CHARS, fingerprintOfValues, type KeyedMatch, type KeyedMatcher } from './keyed-matcher.ts';
 
 /**
+ * The most characters the SYNCHRONOUS `text`, `cells` and `lines` take (joined). They cannot hand the event loop back, and an
+ * agent can flood a text with a key's public prefix so that every copy costs an HMAC; 64 KiB of that is a few milliseconds.
+ * More than this is a programming error (a caller whose text may be larger uses `textAsync`, `cellsAsync` or
+ * `linesAsync`), so each throws a size sentence instead of masking: nothing unmasked leaves, and the sentence carries no text.
+ */
+export const SYNC_MASK_LIMIT = 64 * 1024;
+
+/**
  * What a CUT output loses at its end: the last characters, replaced by a visible marker. A value the cut split leaves a
  * prefix of itself at the end; a prefix of 12 or more characters is recognised by the vault's matcher (its 32-bit anchor on
  * a value's first 12 characters), a shorter one cannot be (a short hash of it is brute-forceable), so the last 11 are
@@ -107,7 +115,7 @@ export interface Scrub {
     wideOnly?: boolean,
     additional?: readonly MaskValue[],
   ): Promise<boolean>;
-  /** Synchronous: it cannot hand the event loop back, so a caller whose text may be large (a transcript, a tool output) uses {@link textAsync}. */
+  /** Synchronous: it cannot hand the event loop back, so it takes at most 64 KiB and throws above that (fail closed); a caller whose text may be large (a transcript, a tool output) uses {@link textAsync}. */
   text(text: string, cut?: boolean, additional?: readonly MaskValue[]): string;
   /** {@link text} for a text of any size: sliced by work, the event loop handed back between slices. Await it inside the read. */
   textAsync(text: string, cut?: boolean, additional?: readonly MaskValue[]): Promise<string>;
@@ -264,7 +272,12 @@ export function scrubValues(opened: () => OpenedMasks): Scrub {
         wideOnly,
       );
     },
-    text: (text, cut = false, additional) => redactOutput(text, masks(additional), cut),
+    text: (text, cut = false, additional) => {
+      const found = masks(additional);
+      if (text.length > SYNC_MASK_LIMIT)
+        throw new Error(`${text.length} characters are too large for the synchronous text; use textAsync`);
+      return redactOutput(text, found, cut);
+    },
     textAsync: async (text, cut = false, additional) => await redactOutputAsync(text, masks(additional), cut),
     data: (value, additional) => data(value, masks(additional)),
     dataAsync: async (value, additional) => await dataAsync(value, masks(additional), pacer()),
