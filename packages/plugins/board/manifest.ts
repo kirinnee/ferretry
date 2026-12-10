@@ -82,6 +82,7 @@ const fleetConfigure = cap('fleet', 'configure');
 const fleetStart = { ...cap('fleet', 'configure'), promptsAsUse: true } as const;
 const read = { skip: 'a read of tasks and lanes' } as const;
 const taskText = { none: 'tasks are authored text; no pane, page or vault text' } as const;
+const KEYED = 'keyed by the request id in the board store (`requests`): the same id and body answers the first result';
 
 /**
  * Board (§2.3): tasks and lanes for the work you ask for, with each task's progress and its PRs.
@@ -162,6 +163,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: TASK_CREATED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: KEYED,
       }),
       // AT-REST REASON FOR `keep: true` on the three reads the app paints from (this one, `GET /v1/board/find` and
       // `GET /v1/board/counts`; docs/security/held-board.md). This one answers the tag today; the app does not hold a
@@ -221,6 +223,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: TASK_ACTED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: KEYED,
       }),
       ...taskRoute('POST /v1/board/tasks/:taskId/start', {
         minimum: 'operator',
@@ -230,6 +233,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: TASK_STARTED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: KEYED,
       }),
       route('POST /v1/board/skip', {
         minimum: 'operator',
@@ -238,6 +242,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: BOARD_SKIPPED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: 'sets the ferret’s one skip decision: a repeat rewrites the same decision',
       }),
 
       route('GET /v1/board/projects', {
@@ -261,6 +266,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: LANES_CHANGED_AUDIT },
         guard: { none: 'lanes only' },
+        // A propose takes a NEW lane-set version and raises a new ask on every call, so a repeat is not harmless (CORE-8b).
+        idempotent: { reconcile: 'GET /v1/board/projects/:projectId/lanes' },
       }),
       route('GET /v1/board/projects/:projectId/switch', {
         minimum: 'operator',
@@ -276,6 +283,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: BOARD_SWITCHED_AUDIT },
         guard: { none: 'a boolean' },
+        naturallyIdempotent: 'sets one boolean: the same value twice leaves the same switch',
       }),
     ],
     agentTools: [
