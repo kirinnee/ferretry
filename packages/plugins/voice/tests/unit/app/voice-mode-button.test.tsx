@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { VoiceEngineView } from '../../../contract/index.ts';
 import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
 import { forgetVoiceOutput, sharedOutputContext } from '../../../app/lib/stream/media-output.ts';
@@ -136,6 +136,41 @@ describe('the Voice mode button', () => {
     } finally {
       Reflect.deleteProperty(globalThis, 'AudioContext');
       Reflect.deleteProperty(Object.getPrototypeOf(document.createElement('audio')) as object, 'srcObject');
+      forgetVoiceOutput();
+      document.querySelector('audio')?.remove();
+    }
+  });
+
+  test('V-11 review H2: a play the browser refuses is logged as a code only, and the sound is not lost', async () => {
+    forgetVoiceOutput();
+    (globalThis as { AudioContext?: unknown }).AudioContext = class {
+      currentTime = 0;
+      state = 'suspended';
+      destination = { id: 'hardware' };
+      async resume() {}
+      async close() {}
+      createMediaStreamDestination() {
+        return { stream: {} };
+      }
+    };
+    const audioProto = Object.getPrototypeOf(document.createElement('audio')) as object;
+    Object.defineProperty(audioProto, 'srcObject', { configurable: true, set: () => undefined, get: () => null });
+    const play = spyOn(audioProto as { play(): Promise<void> }, 'play').mockRejectedValue(
+      Object.assign(new Error('private detail'), { name: 'NotAllowedError' }),
+    );
+    const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await press(async () => view());
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]?.[0])).toContain('NotAllowedError');
+      expect(String(warn.mock.calls[0]?.[0])).not.toContain('private detail');
+      expect(sharedOutputContext()?.destination).toEqual({ id: 'hardware' });
+    } finally {
+      play.mockRestore();
+      warn.mockRestore();
+      Reflect.deleteProperty(globalThis, 'AudioContext');
+      Reflect.deleteProperty(audioProto, 'srcObject');
       forgetVoiceOutput();
       document.querySelector('audio')?.remove();
     }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { StreamState } from '../../../contract/index.ts';
 import type { VoiceStreamHandle } from '../stream/voice-stream.ts';
 
@@ -245,4 +245,18 @@ export function useDataUsed(stream: VoiceStreamHandle | null): number {
     };
   }, [stream]);
   return total;
+}
+
+const watchVisibility = (listener: () => void): (() => void) => {
+  document.addEventListener('visibilitychange', listener);
+  return () => document.removeEventListener('visibilitychange', listener);
+};
+
+/** Whether the page is showing (not hidden behind another app or a locked screen), following the browser's own changes. */
+export function usePageVisible(): boolean {
+  return useSyncExternalStore(
+    watchVisibility,
+    () => document.visibilityState !== 'hidden',
+    () => true,
+  );
 }

@@ -203,3 +203,67 @@ describe('the hook that holds both while voice mode is on', () => {
     expect(store.get('f1').active).toBe(false);
   });
 });
+
+describe('the sound output follows voice mode (V-11 review H2, L4)', () => {
+  const Probe = ({ store, id }: { store: ReturnType<typeof createVoiceModeStore>; id: string }) => {
+    useBackgroundVoice(store, id, 'Ms-98');
+    return null;
+  };
+  const hide = (state: 'hidden' | 'visible') => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  afterEach(() => Reflect.deleteProperty(document, 'visibilityState'));
+
+  test('the page becoming visible plays an element the OS paused; hidden does nothing; End stops listening', async () => {
+    const out = outputRig();
+    unlockVoiceOutput(out.environment);
+    await Promise.resolve();
+    const store = createVoiceModeStore();
+    mounted = await mount(<Probe id="f1" store={store} />);
+    await interact(() => store.start('f1', 'desk'));
+    out.element.pause();
+    await interact(() => hide('hidden'));
+    expect(out.log.plays).toBe(1);
+    await interact(() => hide('visible'));
+    expect(out.log.plays).toBe(2);
+    await interact(() => store.end('f1'));
+    await interact(() => hide('visible'));
+    expect(out.log.plays).toBe(2);
+  });
+
+  test('the lock-screen Play plays the element as well as unmuting', async () => {
+    const out = outputRig();
+    unlockVoiceOutput(out.environment);
+    await Promise.resolve();
+    const f = fakeSession();
+    Object.defineProperty(navigator, 'mediaSession', { configurable: true, value: f.session });
+    const store = createVoiceModeStore();
+    mounted = await mount(<Probe id="f1" store={store} />);
+    await interact(() => store.start('f1', 'desk'));
+    await interact(() => f.handlers.get('pause')?.());
+    out.element.pause();
+    await interact(() => f.handlers.get('play')?.());
+    expect(store.get('f1').muted).toBe(false);
+    expect(out.log.plays).toBe(2);
+    Reflect.deleteProperty(navigator, 'mediaSession');
+  });
+
+  test('two ferrets in voice mode share the element: the first to End does not silence the second', async () => {
+    const out = outputRig();
+    unlockVoiceOutput(out.environment);
+    const store = createVoiceModeStore();
+    mounted = await mount(
+      <>
+        <Probe id="a" store={store} />
+        <Probe id="b" store={store} />
+      </>,
+    );
+    await interact(() => store.start('a', 'desk'));
+    await interact(() => store.start('b', 'desk'));
+    await interact(() => store.end('a'));
+    expect(out.log.pauses).toBe(0);
+    await interact(() => store.end('b'));
+    expect(out.log.pauses).toBe(1);
+  });
+});

@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { createElement } from 'react';
+import { renderToString } from 'react-dom/server';
 import {
   POCKET_AFTER_MS,
   type IdleTimers,
@@ -8,6 +10,7 @@ import {
   formatDataUsed,
   holdScreenAwake,
   stateWord,
+  usePageVisible,
   watchIdle,
 } from '../../../app/lib/voice-mode/wake.ts';
 
@@ -318,5 +321,12 @@ describe('stateWord', () => {
     expect(stateWord('working')).toBe('Working');
     expect(stateWord('muted')).toBe('Muted');
     expect(stateWord('loading')).toBe('Starting');
+  });
+});
+
+describe('usePageVisible (V-11 review M3)', () => {
+  test('a page drawn on a server counts as showing', () => {
+    const Probe = () => createElement('i', { 'data-visible': String(usePageVisible()) });
+    expect(renderToString(createElement(Probe))).toContain('data-visible="true"');
   });
 });

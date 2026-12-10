@@ -13,19 +13,26 @@ export const outputRig = (over: { contextFails?: boolean; playFails?: boolean; n
     connected: [] as unknown[],
   };
   const stream = { id: 'stream' };
+  const hardware = { id: 'hardware' };
+  const state = { paused: true, playFails: over.playFails === true };
   const node = { stream };
   const element: OutputElement & { attributes: Record<string, string> } = {
     srcObject: null,
+    get paused() {
+      return state.paused;
+    },
     attributes: {},
     setAttribute(name, value) {
       this.attributes[name] = value;
     },
     play: async () => {
       log.plays += 1;
-      if (over.playFails === true) throw new Error('not allowed');
+      if (state.playFails) throw Object.assign(new Error('secret detail'), { name: 'NotAllowedError' });
+      state.paused = false;
     },
     pause: () => {
       log.pauses += 1;
+      state.paused = true;
     },
   };
   const environment: OutputEnvironment = {
@@ -34,6 +41,7 @@ export const outputRig = (over: { contextFails?: boolean; playFails?: boolean; n
       if (over.contextFails === true) throw new Error('no audio');
       return {
         currentTime: 4,
+        destination: hardware,
         outputLatency: 0.02,
         state: 'suspended',
         resume: async () => {
@@ -76,5 +84,15 @@ export const outputRig = (over: { contextFails?: boolean; playFails?: boolean; n
       return element;
     },
   };
-  return { log, environment, element, node, stream };
+  return {
+    log,
+    environment,
+    element,
+    node,
+    stream,
+    hardware,
+    failPlays: (on: boolean): void => {
+      state.playFails = on;
+    },
+  };
 };

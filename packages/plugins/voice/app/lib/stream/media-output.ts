@@ -18,6 +18,8 @@ interface OutputAudioContext {
   readonly currentTime: number;
   readonly outputLatency?: number;
   readonly state: string;
+  /** The hardware, where sound goes when the element cannot play. */
+  readonly destination: unknown;
   resume(): Promise<void>;
   close(): Promise<void>;
   createBuffer: PlayerContext['createBuffer'];
@@ -31,6 +33,7 @@ interface OutputAudioContext {
 /** The `<audio>` element, narrowed. */
 export interface OutputElement {
   srcObject: unknown;
+  readonly paused: boolean;
   setAttribute(name: string, value: string): void;
   play(): Promise<void>;
   pause(): void;
@@ -46,16 +49,24 @@ export type SharedOutputContext = PlayerContext & EarconContext;
 
 export interface VoiceOutput {
   readonly context: SharedOutputContext;
-  /** Resumes the context and plays the element. Call it inside the tap. A refusal is not an error: the sound simply waits. */
+  /** Resumes the context and plays the element. Call it inside the tap. A refusal sends the sound to the real destination (and logs a code) until a later play works. */
   start(): void;
+  /** Plays the element again if it is paused (refused, or paused by the OS); a no-op while it plays. */
+  ensurePlaying(): void;
   /** Pauses the element (voice mode ended); the context stays for the next tap. */
   release(): void;
 }
 
 const ignore = (): void => undefined;
 
+/** The name of a refusal, never its message: a code is all that is logged. */
+const codeOf = (cause: unknown): string => (cause instanceof Error ? cause.name : 'unknown');
+
 /** Makes the output, or `null` where the browser has no audio. */
-export function createVoiceOutput(environment: OutputEnvironment): VoiceOutput | null {
+export function createVoiceOutput(
+  environment: OutputEnvironment,
+  report: (code: string) => void = ignore,
+): VoiceOutput | null {
   let real: OutputAudioContext;
   let element: OutputElement;
   try {
@@ -65,6 +76,19 @@ export function createVoiceOutput(environment: OutputEnvironment): VoiceOutput |
     element.srcObject = node.stream;
     // iOS plays an element inline only with this attribute (the `playsInline` property is a video element's).
     element.setAttribute('playsinline', '');
+    /** Where sound goes now: the stream the element plays, or (while the element cannot play) the real destination, so sound is never lost. */
+    let routed: unknown = node;
+    const play = (): void => {
+      element.play().then(
+        () => {
+          routed = node;
+        },
+        (cause: unknown) => {
+          routed = real.destination;
+          report(codeOf(cause));
+        },
+      );
+    };
     const context: SharedOutputContext = {
       get currentTime() {
         return real.currentTime;
@@ -75,9 +99,12 @@ export function createVoiceOutput(environment: OutputEnvironment): VoiceOutput |
       get state() {
         return real.state;
       },
-      destination: node,
+      get destination() {
+        return routed;
+      },
       resume: () => real.resume(),
-      close: () => real.close(),
+      // The page's one output outlives any one player or panel: nothing that is handed it can close it.
+      close: async () => undefined,
       createBuffer: (channels, length, sampleRate) => real.createBuffer(channels, length, sampleRate),
       createBufferSource: () => real.createBufferSource(),
       createOscillator: () => real.createOscillator(),
@@ -87,7 +114,12 @@ export function createVoiceOutput(environment: OutputEnvironment): VoiceOutput |
       context,
       start: () => {
         void real.resume().catch(ignore);
-        void element.play().catch(ignore);
+        play();
+      },
+      ensurePlaying: () => {
+        if (!element.paused) return;
+        if (real.state === 'suspended') void real.resume().catch(ignore);
+        play();
       },
       release: () => element.pause(),
     };
@@ -109,25 +141,46 @@ function browserEnvironment(): OutputEnvironment {
 }
 
 let shared: VoiceOutput | null = null;
+/** How many panels hold the output now: the element is paused only when the last lets go. */
+let holders = 0;
 
 /**
- * Makes (once for the page) the output and starts it. Call it INSIDE the tap that starts voice mode. A later tap plays the
+ * Makes (once for the page) the output and starts it. Call it INSIDE the tap that starts voice mode. `report` is told the CODE (an error name, never its message) of a play the browser refused. A later tap plays the
  * element again; where the browser has no audio, nothing is made and a later tap tries again.
  */
-export function unlockVoiceOutput(environment: OutputEnvironment = browserEnvironment()): void {
-  shared ??= createVoiceOutput(environment);
+export function unlockVoiceOutput(
+  environment: OutputEnvironment = browserEnvironment(),
+  report: (code: string) => void = ignore,
+): void {
+  shared ??= createVoiceOutput(environment, report);
   shared?.start();
 }
 
 /** The context the reply player and the earcons write to, or `null` before {@link unlockVoiceOutput} (or where there is no audio). */
 export const sharedOutputContext = (): SharedOutputContext | null => shared?.context ?? null;
 
-/** Voice mode ended: the element stops playing, so nothing is left "playing" on a lock screen. */
-export function releaseVoiceOutput(): void {
-  shared?.release();
+/** Plays the element again if it is paused (a refused or OS-paused play): the next reply, the page back, the lock screen's Play. */
+export function wakeVoiceOutput(): void {
+  shared?.ensurePlaying();
+}
+
+/**
+ * A voice-mode panel takes hold of the output until the returned call is made. When the LAST holder lets go (voice mode ended
+ * everywhere) the element stops playing, so nothing is left "playing" on a lock screen; one panel ending never silences another.
+ */
+export function holdVoiceOutput(): () => void {
+  holders += 1;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    holders -= 1;
+    if (holders === 0) shared?.release();
+  };
 }
 
 /** Drops the page's output (a suite; nothing in the app calls it). */
 export function forgetVoiceOutput(): void {
   shared = null;
+  holders = 0;
 }

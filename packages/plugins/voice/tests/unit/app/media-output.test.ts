@@ -1,11 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { outputRig as rig } from '../../support/app/output-env.ts';
 import {
   createVoiceOutput,
   forgetVoiceOutput,
-  releaseVoiceOutput,
+  holdVoiceOutput,
   sharedOutputContext,
   unlockVoiceOutput,
+  wakeVoiceOutput,
 } from '../../../app/lib/stream/media-output.ts';
 
 /**
@@ -39,16 +40,18 @@ describe('the one sound output of voice mode', () => {
     expect(context?.createOscillator().type).toBe('sine');
     expect(context?.createGain().gain).toBeDefined();
     await context?.resume();
+    // The page's one output outlives any one player: closing the shared context is a no-op.
     await context?.close();
-    expect(r.log).toMatchObject({ resumes: 1, closes: 1 });
+    expect(r.log).toMatchObject({ resumes: 1, closes: 0 });
   });
 
-  test('start resumes the context and plays the element; a refused play is not an error', async () => {
-    const r = rig({ playFails: true });
+  test('start resumes the context and plays the element', async () => {
+    const r = rig();
     const output = createVoiceOutput(r.environment);
     output?.start();
     await Promise.resolve();
     expect(r.log).toMatchObject({ resumes: 1, plays: 1 });
+    expect(output?.context.destination).toBe(r.node);
   });
 
   test('release pauses the element and leaves the context for the next tap', () => {
@@ -72,12 +75,13 @@ describe('the one sound output of voice mode', () => {
     unlockVoiceOutput(r.environment);
     expect(r.log).toMatchObject({ contexts: 1, elements: 1, plays: 2 });
     expect(sharedOutputContext()?.destination).toBe(r.node);
-    releaseVoiceOutput();
+    holdVoiceOutput()();
     expect(r.log.pauses).toBe(1);
     forgetVoiceOutput();
     expect(sharedOutputContext()).toBeNull();
-    // Nothing shared: release is a no-op.
-    releaseVoiceOutput();
+    // Nothing shared: holding and releasing are no-ops, and so is waking it.
+    holdVoiceOutput()();
+    wakeVoiceOutput();
     expect(r.log.pauses).toBe(1);
   });
 
@@ -89,5 +93,87 @@ describe('the one sound output of voice mode', () => {
     unlockVoiceOutput(r.environment);
     expect(sharedOutputContext()).not.toBeNull();
     forgetVoiceOutput();
+  });
+});
+
+describe('a play that fails is not lost sound (V-11 review H2)', () => {
+  afterEach(() => forgetVoiceOutput());
+
+  test('a refused play sends the sound to the real destination and logs a code, never the message', async () => {
+    const codes: string[] = [];
+    const r = rig({ playFails: true });
+    const output = createVoiceOutput(r.environment, code => codes.push(code));
+    expect(output?.context.destination).toBe(r.node);
+    output?.start();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(output?.context.destination).toBe(r.hardware);
+    // A code only: the error's name, never its message.
+    expect(codes).toEqual(['NotAllowedError']);
+  });
+
+  test('a failure that is not an Error is logged as "unknown"', async () => {
+    const codes: string[] = [];
+    const r = rig();
+    r.element.play = () => Promise.reject('refused');
+    createVoiceOutput(r.environment, code => codes.push(code))?.start();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(codes).toEqual(['unknown']);
+  });
+
+  test('waking a paused element plays it again, and the sound goes back to the stream when it plays', async () => {
+    const r = rig({ playFails: true });
+    const output = createVoiceOutput(r.environment);
+    output?.start();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(output?.context.destination).toBe(r.hardware);
+    r.failPlays(false);
+    output?.ensurePlaying();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(r.log.plays).toBe(2);
+    expect(output?.context.destination).toBe(r.node);
+    // Playing: waking again asks for nothing.
+    output?.ensurePlaying();
+    expect(r.log.plays).toBe(2);
+  });
+
+  test('waking after the OS paused the element (not a failed start) plays it, and resumes a suspended context', async () => {
+    const r = rig();
+    const output = createVoiceOutput(r.environment);
+    output?.start();
+    await Promise.resolve();
+    r.element.pause();
+    output?.ensurePlaying();
+    await Promise.resolve();
+    expect(r.log).toMatchObject({ plays: 2, resumes: 2 });
+  });
+
+  test('the page-level wake reaches the shared output', async () => {
+    forgetVoiceOutput();
+    const r = rig();
+    unlockVoiceOutput(r.environment);
+    await Promise.resolve();
+    wakeVoiceOutput(); // playing already: nothing
+    expect(r.log.plays).toBe(1);
+    r.element.pause();
+    wakeVoiceOutput();
+    expect(r.log.plays).toBe(2);
+  });
+});
+
+describe('two panels, one element (V-11 review L4)', () => {
+  afterEach(() => forgetVoiceOutput());
+
+  test('the element is paused only when the last holder lets go', () => {
+    forgetVoiceOutput();
+    const r = rig();
+    unlockVoiceOutput(r.environment);
+    const first = holdVoiceOutput();
+    const second = holdVoiceOutput();
+    first();
+    expect(r.log.pauses).toBe(0);
+    first(); // a second call from the same holder changes nothing
+    expect(r.log.pauses).toBe(0);
+    second();
+    expect(r.log.pauses).toBe(1);
   });
 });

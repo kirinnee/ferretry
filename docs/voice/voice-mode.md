@@ -149,9 +149,10 @@ The owner asked (9 Dec): "can the voice mode exist in background (like we switch
 
 - **One sound output (D).** `app/lib/stream/media-output.ts`: an AudioContext writes to a `MediaStreamAudioDestinationNode`, and ONE
   `<audio playsInline>` plays that stream (`srcObject`). The reply voice (`reply-player.ts`) and the earcons share it, so iOS sees media,
-  not "ambient" WebAudio. It is made and started inside the Voice button's tap (`unlockVoiceOutput`), paused on End. The player's
+  not "ambient" WebAudio. It is made and started inside the Voice button's tap (`unlockVoiceOutput`), paused when the LAST voice-mode panel ends (`holdVoiceOutput`: two chats in voice mode share the element, and one ending never silences the other). Only voice mode's own player borrows it (`createVoiceModePlayer`); any other player (Settings › Voice › Hear it) keeps a context of its own, so it never writes into a paused element. The player's
   scheduling, barge-in, hush and "what was heard" are unchanged. **Not known (G):** whether iOS keeps a `srcObject` stream alive in the
   background; the research note's evidence is for `<audio src>`. T-2 settles it; the fallback (decoder to a blob/MediaSource `<audio>`) is not built.
+  **A refused or OS-paused `play()` is not swallowed:** the sound goes to the real destination so it is never lost (logged as a code, e.g. `NotAllowedError`, never a message), and the element is played again at the start of each reply, when the page is visible again, and on the lock screen's Play.
 - **Audio session (D).** `app/lib/voice-mode/background.ts`: while voice mode is on, `navigator.audioSession.type` is `play-and-record`
   (iOS 17+ Safari) and what it was is put back on End. A browser without the API gets nothing.
 - **Lock-screen controls (D).** Media Session: title "Voice mode", artist = the ferret's name (the chat's id shown as a callsign), album
@@ -160,14 +161,14 @@ The owner asked (9 Dec): "can the voice mode exist in background (like we switch
   hidden and no sample has come for 1.5 s. Voice mode does **not** end: the panel mutes the stream **the way Mute does** (zero samples on
   the wire, the machine told), the reply voice keeps playing, and the status says "Mic paused". When the page is visible again (or the
   track unmutes) the capture is reopened by itself with no tap and the panel says "Mic back" for 3 s; if the reopen fails the status gives
-  the reason and a **Resume** button reopens it from a tap. No synthetic audio is sent while paused. **The machine still ends a stream that
+  the reason and a **Resume** button reopens it from a tap. A pause on a page that is already visible (another app took the mic, an interruption whose unmute never came) shows **Resume** too, because nothing else would bring it back. No synthetic audio is sent while paused. **The machine still ends a stream that
   sends no unit at all for 5 s** (`SILENT_PHONE_MS`): a paused capture whose audio callbacks still run keeps it open (the units are the
   mute's zeros), but a page iOS has truly suspended cannot send anything, and that stream is lost like any other (the phone's own engine
   takes over, with its banner). The phone-engine panel (its own dictation engine) has no such state: its engines cancel when hidden on
   purpose and its loop restarts by itself when the page is back.
 
 Not testable without a real phone, and so not claimed (PR section `## Not testable without a real phone`): whether iOS keeps the mic,
-keeps the `<audio>` playing, honours `audioSession`, shows lock-screen controls; whether Android Chrome 139+ freezes the page after 1 min.
+keeps the `<audio>` playing, honours `audioSession`, shows lock-screen controls; whether echo cancellation and latency still hold through a MediaStream `<audio>`; whether Android Chrome 139+ freezes the page after 1 min.
 
 ### The machine speaks from the ferret's tail (V-3, daemon half)
 

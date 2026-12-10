@@ -353,7 +353,33 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     expect(r.store.get('ferret-1').active).toBe(true);
     // The person's own Mute is untouched.
     expect(r.store.get('ferret-1').muted).toBe(false);
+  });
+
+  test('M3: paused while the page is VISIBLE shows Resume (nothing else brings the mic back), and it asks the mic again', async () => {
+    const r = rig();
+    mounted = await mount(tree(r));
+    await warm(r);
+    await r.tellMic({ paused: true });
+    expect(text('[data-voice-mode-status]')).toContain('Mic paused');
+    expect(text('[data-voice-mode-status]')).toContain('Resume');
+    const resume = q('[data-voice-mode-resume]') as HTMLButtonElement;
+    expect(resume.textContent).toContain('Resume');
+    await interact(() => resume.click());
+    expect(r.micResumes()).toBe(1);
+  });
+
+  test('M3: paused while the page is HIDDEN has no Resume (the mic reopens by itself); it shows once the page is back', async () => {
+    const r = rig();
+    mounted = await mount(tree(r));
+    await warm(r);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    await interact(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await r.tellMic({ paused: true });
     expect(q('[data-voice-mode-resume]')).toBeNull();
+    expect(text('[data-voice-mode-status]')).toContain('back when this page is');
+    Reflect.deleteProperty(document, 'visibilityState');
+    await interact(() => void document.dispatchEvent(new Event('visibilitychange')));
+    expect(q('[data-voice-mode-resume]')).not.toBeNull();
   });
 
   test('the microphone coming back unmutes it and says "Mic back" for a moment', async () => {

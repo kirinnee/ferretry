@@ -45,7 +45,7 @@ import type { LinkClass } from '../../contract/index.ts';
 import { useLinkMode } from '../hooks/use-link-mode.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { browserMic } from '../lib/stream/mic-source.ts';
-import { createReplyPlayer } from '../lib/stream/reply-player.ts';
+import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import {
   type MicSource,
   type MicState,
@@ -55,6 +55,7 @@ import {
 } from '../lib/stream/voice-stream.ts';
 import { createBargeInDetector } from '../lib/voice-mode/barge-in.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
+import { usePageVisible } from '../lib/voice-mode/wake.ts';
 import {
   backlogWatch,
   CLASS_SWITCH_MS,
@@ -171,7 +172,7 @@ export function VoiceModeSlot({
   turn,
   fallback,
   createMic = browserMic,
-  createPlayer = createReplyPlayer,
+  createPlayer = createVoiceModePlayer,
   renderPhone,
   handoffWaitMs = HANDOFF_WAIT_MS,
   classSwitch = PAGE_CLASS_SWITCH,
@@ -290,6 +291,9 @@ function VoiceModeSession({
   /** Whether the microphone is paused (the system took it, or the page was hidden and it went quiet) while the stream stays open. */
   const [micState, setMicState] = useState<MicState>({ paused: false });
   const micPaused = micState.paused;
+  /** A pause on a showing page has no "back when this page is" to wait for: it needs the person's Resume. */
+  const pageVisible = usePageVisible();
+  const needsResume = micState.paused && (micState.failure !== undefined || pageVisible);
   /** "Mic back", for a moment after a paused microphone was reopened. */
   const [micNote, setMicNote] = useState<string | null>(null);
   /** The class this machine stream is in: from the link when it opens, and changed only on the 10 s boundary (`link-switch.ts`). */
@@ -582,7 +586,10 @@ function VoiceModeSession({
   const status = waitingForTurn
     ? slowLinkWaitingNote
     : micState.paused
-      ? (micState.failure ?? 'Mic paused. The reply voice keeps going; the microphone is back when this page is.')
+      ? (micState.failure ??
+        (pageVisible
+          ? 'Mic paused. The reply voice keeps going. Tap Resume to listen again.'
+          : 'Mic paused. The reply voice keeps going; the microphone is back when this page is.'))
       : speaking
         ? machineVoice
           ? 'Speaking. Talk any time to interrupt.'
@@ -610,7 +617,7 @@ function VoiceModeSession({
         <span aria-hidden="true" className="fy-voice-mode__dot" />
         {status}
       </p>
-      {micState.paused && micState.failure !== undefined ? (
+      {needsResume ? (
         <Button data-voice-mode-resume="" onClick={() => void micRef.current?.resume?.()} type="button">
           <Mic aria-hidden="true" size={16} /> Resume
         </Button>

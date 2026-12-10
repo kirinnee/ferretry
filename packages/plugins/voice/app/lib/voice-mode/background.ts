@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { releaseVoiceOutput } from '../stream/media-output.ts';
+import { holdVoiceOutput, wakeVoiceOutput } from '../stream/media-output.ts';
 import { useVoiceMode, type VoiceModeStore } from './voice-mode-store.ts';
 
 /**
@@ -117,13 +117,22 @@ export function useBackgroundVoice(store: VoiceModeStore, ferretId: string, arti
   useEffect(() => {
     if (!active || typeof navigator === 'undefined') return undefined;
     const releaseAudio = holdAudioSession(navigator as AudioSessionNavigator);
+    const releaseOutput = holdVoiceOutput();
+    // The OS may have paused the element while the page was away: coming back plays it again.
+    const onVisible = (): void => {
+      if (document.visibilityState === 'visible') wakeVoiceOutput();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     const held = holdMediaSession(
       navigator as MediaSessionNavigator,
       (globalThis as { MediaMetadata?: MetadataConstructor }).MediaMetadata,
       {
         artist,
         mute: () => store.setMuted(ferretId, true),
-        unmute: () => store.setMuted(ferretId, false),
+        unmute: () => {
+          wakeVoiceOutput();
+          store.setMuted(ferretId, false);
+        },
         end: () => store.end(ferretId),
       },
     );
@@ -131,9 +140,10 @@ export function useBackgroundVoice(store: VoiceModeStore, ferretId: string, arti
     media.current = held;
     return () => {
       media.current = null;
+      document.removeEventListener('visibilitychange', onVisible);
       held.release();
       releaseAudio();
-      releaseVoiceOutput();
+      releaseOutput();
     };
   }, [active, artist, ferretId, store]);
   useEffect(() => media.current?.setMuted(muted), [muted]);
