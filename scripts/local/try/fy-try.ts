@@ -139,7 +139,15 @@ import {
   wasInterrupted,
   workflowUrl,
 } from './lib.ts';
-import { ensureDir, placeCredential, safeReadJson, withStaging } from './login-files.ts';
+import {
+  ensureDir,
+  placeCredential,
+  safeReadFile,
+  safeReadJson,
+  sweepStaging,
+  withStagingUntilSignal,
+  type TrackedChild,
+} from './login-files.ts';
 import { copyBuiltFile } from './safe-copy.ts';
 
 // ─── the machine ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -452,7 +460,13 @@ function proveLinked(slot: number): readonly string[] {
     }
     const expected = hostCredentialHome(harness, USER_HOME);
     const file = join(slotHome(ROOT, slot), 'config', 'logins', `${runtime.loginId}.yaml`);
-    const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
+    // The slot home is written by the container: a link, a FIFO or an oversized file there is never followed or waited on.
+    const read = safeReadFile(file);
+    if (read.kind === 'tampered') {
+      problems.push(`${harness}: ${file} is not a plain file, so the login is unknown (it was not read)`);
+      continue;
+    }
+    const text = read.kind === 'ok' ? read.text : '';
     if (runtime.store !== 'host' || !loginIsPlainHost(text) || expected === undefined) {
       problems.push(`${harness}: the login is not the plain host sign-in (store ${runtime.store})`);
     }
@@ -930,12 +944,15 @@ function ensureLoginDirs(): void {
  * credential files are then placed into the try login, by temp file and `rename`, which never follows a link. Staging is
  * deleted whatever happens.
  */
-function login(harness: LoginHarness): void {
+async function login(harness: LoginHarness): Promise<void> {
   const terminal = loginTerminalProblem(process.stdin.isTTY === true, process.stdout.isTTY === true);
   if (terminal !== undefined) fail(terminal);
   const command = harness === 'claude' ? 'claude' : 'codex';
   const binary = Bun.which(command) ?? fail(`${command} was not found on PATH`);
   ensureLoginDirs();
+  // Folders an earlier login left behind (a SIGKILL, a crash) are old news: sweep them before this one adds its own.
+  const swept = sweepStaging(stagingRoot(ROOT));
+  if (swept > 0) console.log(`swept ${swept} stale sign-in staging folder${swept === 1 ? '' : 's'}`);
   // A login that is already signed in and allowed is never touched: signing in again could replace it.
   const already = tryLoginState(harness);
   if (already.kind === 'allowed') {
@@ -947,19 +964,46 @@ function login(harness: LoginHarness): void {
       `${tamperedText(already.path)}\n  (this sign-in replaces that file; whatever a link there pointed to is not touched)`,
     );
   }
-  const problem = withStaging(stagingRoot(ROOT), harness, staging => signInAndPlace(harness, binary, staging));
+  // Ctrl-C, SIGTERM and SIGHUP end the harness, delete this call's staging folder, and only then exit (130 / 143 / 129).
+  const problem = await withStagingUntilSignal(stagingRoot(ROOT), harness, (staging, track) =>
+    signInAndPlace(harness, binary, staging, track),
+  );
   if (problem !== undefined) fail(problem);
 }
 
+/**
+ * The harness's own sign-in, run with the terminal handed to it. It is a real child (not `spawnSync`) so a signal reaches this
+ * process's handler while it runs; the exit is `{ status, signal }` as `spawnSync` reports it.
+ */
+function runSignIn(
+  binary: string,
+  env: Readonly<Record<string, string>>,
+  track: (child: TrackedChild) => void,
+  harness: LoginHarness,
+): Promise<{ readonly status: number | null; readonly signal: string | null }> {
+  return new Promise(resolve => {
+    const child = spawn(binary, [...loginArgs(harness)], { env: { ...env }, stdio: 'inherit' });
+    const exited = new Promise<unknown>(done => {
+      child.once('close', done);
+      child.once('error', done);
+    });
+    track({ kill: signal => child.kill(signal), exited });
+    child.once('error', () => resolve({ status: null, signal: null }));
+    child.once('close', (status, signal) => resolve({ status, signal }));
+  });
+}
+
 /** The sign-in in `staging`, the proof on its files, then the placement. Returns a sentence when it stops, else `undefined`. */
-function signInAndPlace(harness: LoginHarness, binary: string, staging: string): string | undefined {
+async function signInAndPlace(
+  harness: LoginHarness,
+  binary: string,
+  staging: string,
+  track: (child: TrackedChild) => void,
+): Promise<string | undefined> {
   const command = harness === 'claude' ? 'claude' : 'codex';
   if (harness === 'codex') ensureDir(join(staging, 'codex'));
   step(`signing in the try ${harness} login (a sign-in of its own; your real ${command} login is not touched)`);
-  const run = spawnSync(binary, [...loginArgs(harness)], {
-    env: { ...loginChildEnv(harness, staging, process.env) },
-    stdio: 'inherit',
-  });
+  const run = await runSignIn(binary, loginChildEnv(harness, staging, process.env), track, harness);
   if (run.status !== 0) return `${command} login did not finish (exit ${run.status ?? run.signal ?? '?'})`;
   const files = credentialFiles(harness, staging, ROOT);
   const account = files.at(-1);

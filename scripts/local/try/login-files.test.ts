@@ -1,21 +1,34 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   chmodSync,
+  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkLoginDir, ensureDir, placeCredential, safeReadFile, safeReadJson, withStaging } from './login-files.ts';
+import {
+  SAFE_READ_MAX_BYTES,
+  checkLoginDir,
+  ensureDir,
+  placeCredential,
+  safeReadFile,
+  safeReadJson,
+  sweepStaging,
+  withStaging,
+  withStagingUntilSignal,
+} from './login-files.ts';
 
 let work: string;
 beforeEach(() => {
@@ -172,6 +185,226 @@ describe('staging folders', () => {
         throw new Error('boom');
       }),
     ).toThrow('boom');
+    expect(readdirSync(root)).toEqual([]);
+  });
+});
+
+describe('reading a config file the container wrote (the slot yaml)', () => {
+  test('a plain yaml is read; an oversized one is tampered, never read', () => {
+    const file = join(work, 'login.yaml');
+    writeFileSync(file, 'harness: claude-code\nstore: host\n');
+    expect(safeReadFile(file)).toEqual({ kind: 'ok', text: 'harness: claude-code\nstore: host\n' });
+    writeFileSync(file, 'x'.repeat(SAFE_READ_MAX_BYTES + 1));
+    expect(safeReadFile(file)).toEqual({ kind: 'tampered' });
+    expect(safeReadFile(file, SAFE_READ_MAX_BYTES + 10).kind).toBe('ok');
+  });
+  test('a link is refused without reading its target', () => {
+    const target = victim();
+    const link = join(work, 'login.yaml');
+    symlinkSync(target, link);
+    expect(safeReadFile(link)).toEqual({ kind: 'tampered' });
+  });
+  test('a FIFO is refused and the read returns at once instead of waiting for a writer', () => {
+    const fifo = join(work, 'login.yaml');
+    expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+    const started = Date.now();
+    expect(safeReadFile(fifo)).toEqual({ kind: 'tampered' });
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe('sweeping stale staging folders', () => {
+  const HOUR = 60 * 60 * 1000;
+  const root = () => join(work, 'staging');
+  const old = (name: string, now: number) => {
+    const dir = join(root(), name);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, 'auth.json'), 'token');
+    const when = new Date(now - 2 * HOUR);
+    utimesSync(dir, when, when);
+    return dir;
+  };
+  test('removes old real folders (contents too) and counts them', () => {
+    const now = Date.now();
+    const a = old('claude-aaaaaa', now);
+    const b = old('codex-bbbbbb', now);
+    expect(sweepStaging(root(), now + 2 * HOUR)).toBe(2);
+    expect(existsSync(a)).toBe(false);
+    expect(existsSync(b)).toBe(false);
+  });
+  test('keeps a young folder', () => {
+    const dir = join(root(), 'claude-young1');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    expect(sweepStaging(root())).toBe(0);
+    expect(existsSync(dir)).toBe(true);
+  });
+  test('keeps a folder owned by someone else', () => {
+    const now = Date.now();
+    const dir = old('claude-foreign', now);
+    const me = process.getuid?.() ?? 0;
+    expect(sweepStaging(root(), now + 2 * HOUR, HOUR, me + 1)).toBe(0);
+    expect(existsSync(dir)).toBe(true);
+  });
+  test('never follows or removes a link, and removes a link inside a folder without touching its target', () => {
+    const now = Date.now();
+    const target = join(work, 'owner-folder');
+    mkdirSync(target);
+    writeFileSync(join(target, 'keep'), 'owner data');
+    mkdirSync(root(), { recursive: true, mode: 0o700 });
+    symlinkSync(target, join(root(), 'claude-link00'));
+    const inside = old('claude-inside', now);
+    symlinkSync(target, join(inside, 'escape'));
+    expect(sweepStaging(root(), now + 2 * HOUR)).toBe(1);
+    expect(lstatSync(join(root(), 'claude-link00')).isSymbolicLink()).toBe(true);
+    expect(existsSync(inside)).toBe(false);
+    expect(readFileSync(join(target, 'keep'), 'utf8')).toBe('owner data');
+  });
+  test('skips a loose file, and sweeps nothing when staging is missing or is itself a link', () => {
+    const now = Date.now();
+    expect(sweepStaging(join(work, 'nowhere'), now)).toBe(0);
+    mkdirSync(root(), { recursive: true, mode: 0o700 });
+    const file = join(root(), 'stray');
+    writeFileSync(file, 'x');
+    const when = new Date(now - 2 * HOUR);
+    utimesSync(file, when, when);
+    expect(sweepStaging(root(), now + 2 * HOUR)).toBe(0);
+    expect(existsSync(file)).toBe(true);
+    const real = join(work, 'real-staging');
+    old('claude-viaroot', now);
+    renameSync(root(), real);
+    symlinkSync(real, root());
+    expect(sweepStaging(root(), now + 2 * HOUR)).toBe(0);
+    expect(readdirSync(real).sort()).toEqual(['claude-viaroot', 'stray']);
+  });
+});
+
+describe('a signal during a sign-in', () => {
+  const fakeProcess = () => {
+    const listeners = new Map<string, () => void>();
+    return {
+      listeners,
+      on: (signal: string, listener: () => void) => void listeners.set(signal, listener),
+      off: (signal: string, listener: () => void) => {
+        if (listeners.get(signal) === listener) listeners.delete(signal);
+      },
+    };
+  };
+  const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
+  test.each([
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+    ['SIGHUP', 129],
+  ] as const)(
+    "%s forwards to the child, waits for it, removes this call's staging, then exits %d",
+    async (signal, code) => {
+      const root = join(work, 'staging');
+      const events: string[] = [];
+      const proc = fakeProcess();
+      let finishChild: (() => void) | undefined;
+      let dir = '';
+      const run = withStagingUntilSignal(
+        root,
+        'claude',
+        async (staging, track) => {
+          dir = staging;
+          track({
+            kill: sent => events.push(`kill ${sent}`),
+            exited: new Promise<void>(resolve => {
+              finishChild = () => {
+                events.push('child exited');
+                resolve();
+              };
+            }),
+          });
+          await new Promise(() => undefined); // the sign-in waits for the person forever
+        },
+        proc,
+        exitCode => events.push(`exit ${exitCode} (staging ${existsSync(dir) ? 'present' : 'gone'})`),
+      );
+      void run;
+      await settle();
+      proc.listeners.get(signal)?.();
+      proc.listeners.get(signal)?.(); // a second signal changes nothing
+      await settle();
+      // the child has not exited yet: staging stays and there is no exit
+      expect(events).toEqual([`kill ${signal}`]);
+      expect(existsSync(dir)).toBe(true);
+      finishChild?.();
+      await settle();
+      expect(events).toEqual([`kill ${signal}`, 'child exited', `exit ${code} (staging gone)`]);
+    },
+  );
+
+  test("only this call's staging is removed, and the handlers are gone when the sign-in ends", async () => {
+    const root = join(work, 'staging');
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    const other = join(root, 'claude-other0');
+    mkdirSync(other);
+    const proc = fakeProcess();
+    const result = await withStagingUntilSignal(
+      root,
+      'codex',
+      async dir => dir,
+      proc,
+      () => undefined,
+    );
+    expect(proc.listeners.size).toBe(0);
+    expect(existsSync(result)).toBe(false);
+    expect(existsSync(other)).toBe(true);
+  });
+
+  test('a signal with no child yet still removes staging and exits', async () => {
+    const root = join(work, 'staging');
+    const proc = fakeProcess();
+    const exits: number[] = [];
+    let dir = '';
+    void withStagingUntilSignal(
+      root,
+      'claude',
+      async staging => {
+        dir = staging;
+        await new Promise(() => undefined);
+      },
+      proc,
+      code => exits.push(code),
+    );
+    await settle();
+    proc.listeners.get('SIGINT')?.();
+    await settle();
+    expect(exits).toEqual([130]);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  test('a real SIGINT to a real process ends its child, removes the staging folder and exits 130', async () => {
+    const root = join(work, 'staging');
+    const script = join(work, 'run.ts');
+    writeFileSync(
+      script,
+      `import { spawn } from 'node:child_process';
+import { withStagingUntilSignal } from ${JSON.stringify(join(import.meta.dir, 'login-files.ts'))};
+await withStagingUntilSignal(${JSON.stringify(root)}, 'claude', (dir, track) => new Promise(resolve => {
+  const child = spawn('sleep', ['30'], { stdio: 'inherit' });
+  const exited = new Promise(done => child.once('close', done));
+  track({ kill: signal => child.kill(signal), exited });
+  console.log('ready ' + dir);
+  child.once('close', resolve);
+}));
+`,
+    );
+    const proc = Bun.spawn([process.execPath, script], { stdout: 'pipe', stderr: 'pipe' });
+    const reader = proc.stdout.getReader();
+    let seen = '';
+    while (!seen.includes('ready')) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      seen += new TextDecoder().decode(value);
+    }
+    const dir = seen.trim().split(' ')[1] ?? '';
+    expect(existsSync(dir)).toBe(true);
+    proc.kill('SIGINT');
+    expect(await proc.exited).toBe(130);
+    expect(existsSync(dir)).toBe(false);
     expect(readdirSync(root)).toEqual([]);
   });
 });
