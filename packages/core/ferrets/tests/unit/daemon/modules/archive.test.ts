@@ -507,6 +507,44 @@ describe('a ferret leaves memory only after the archived mark is committed (CORE
     expect(registry.lineage.isArchived(fid('aa-1'))).toBe(false);
   });
 
+  test('a retain that throws for one ferret does not stop the others: warned once for that id, the rest still leave', async () => {
+    const registry = new FerretRegistry([record('aa-1'), record('aa-2')]);
+    const announced: string[] = [];
+    const warned: string[] = [];
+    const left = await evictArchived({
+      registry,
+      flush: async () => true,
+      sessionArchived: id => id !== 'aa-1',
+      retain: async () => {
+        throw new Error('could not be restored to the live index');
+      },
+      announce: ferret => announced.push(ferret),
+      log: { warn: message => void warned.push(message) },
+    })(['aa-1', 'aa-2']);
+    expect(left).toEqual(['aa-2']);
+    expect(announced).toEqual(['aa-2']);
+    expect(registry.get(fid('aa-1'))).toBeDefined();
+    expect(registry.get(fid('aa-2'))).toBeUndefined();
+    expect(warned).toHaveLength(1);
+  });
+
+  test('an id that already left memory is not announced archived a second time', async () => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    expect(registry.evict(fid('aa-1'))).toBe(true);
+    const announced: string[] = [];
+    const left = await evictArchived({
+      registry,
+      flush: async () => true,
+      sessionArchived: () => true,
+      retain: async () => undefined,
+      announce: ferret => announced.push(ferret),
+      log: { warn: () => undefined },
+    })(['aa-1']);
+    expect(announced).toEqual([]);
+    expect(left).toEqual([]);
+    expect(registry.lineage.isArchived(fid('aa-1'))).toBe(true);
+  });
+
   test('an id the index does not know is neither marked nor announced', async () => {
     const registry = new FerretRegistry();
     const announced: string[] = [];
