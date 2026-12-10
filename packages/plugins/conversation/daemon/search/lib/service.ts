@@ -26,7 +26,7 @@ import {
   type WorkSearchResponse,
   type WorkSource,
 } from '../../../contract/index.ts';
-import { type RawWork, type ScrubText, type WorkDocument, workDocument } from './documents.ts';
+import { type RawWork, type ScrubText, type WorkDocument, scrubbedWorkDocument } from './documents.ts';
 import { type UnaskedRarity, WorkIndex } from './work-index.ts';
 
 /** How stale a sweep of every source may grow before a search starts the next. */
@@ -53,7 +53,7 @@ export type { WorkSource };
 
 /** The secret redactor, as indexing needs it: a scrub for one batch, and a name for the current values. */
 export interface WorkRedaction {
-  batch<T>(work: (scrub: ScrubText) => T): Promise<T>;
+  batch<T>(work: (scrub: ScrubText) => Promise<T>): Promise<T>;
   /** Changes whenever the set of known secret values may have. */
   epoch(): Promise<string>;
   /**
@@ -106,9 +106,9 @@ export class WorkSearchService {
     const nowMs = this.ports.now();
     const keys = this.index.matchingKeys(query);
     // The read opens for every query, matched or not, so a redaction that fails refuses them all the same way.
-    const { hits, total, olderHidden } = await this.ports.redaction.batch(scrub => {
+    const { hits, total, olderHidden } = await this.ports.redaction.batch(async scrub => {
       const now = new WorkIndex();
-      for (const document of this.rescrubbed(keys, scrub).values()) now.put(document);
+      for (const document of (await this.rescrubbed(keys, scrub)).values()) now.put(document);
       return now.search(query, nowMs);
     });
     return {
@@ -126,13 +126,13 @@ export class WorkSearchService {
     // Every candidate, not only the ones that matched as indexed: they are also what says how rare each asked word is
     // now. And the read opens even when there is none, so a failing redaction refuses every check alike.
     const keys = this.index.relatedCandidates(request.title, ask);
-    const matches = await this.ports.redaction.batch(scrub =>
+    const matches = await this.ports.redaction.batch(async scrub =>
       this.index.relatedAmong(
         request.title,
         ask,
         nowMs,
         MAX_WORK_RELATED_HITS,
-        this.rescrubbed(keys, scrub),
+        await this.rescrubbed(keys, scrub),
         this.unaskedRarity(),
       ),
     );
@@ -150,11 +150,11 @@ export class WorkSearchService {
    * only an answer when it still holds on this text: a hit never confirms that a secret appears in an item, and a
    * redaction that cannot open refuses the whole answer (it throws) instead of answering from the older text.
    */
-  private rescrubbed(keys: readonly string[], scrub: ScrubText): ReadonlyMap<string, WorkDocument> {
+  private async rescrubbed(keys: readonly string[], scrub: ScrubText): Promise<ReadonlyMap<string, WorkDocument>> {
     const documents = new Map<string, WorkDocument>();
     for (const key of keys) {
       const raw = this.rawOf(key);
-      if (raw !== undefined) documents.set(key, workDocument(raw, scrub));
+      if (raw !== undefined) documents.set(key, await scrubbedWorkDocument(raw, scrub));
     }
     return documents;
   }
@@ -224,9 +224,11 @@ export class WorkSearchService {
       const changed = listed.filter(work => before.get(work.key) !== work);
       this.seen.set(source.id, before);
       for (const chunk of chunksOf(changed, WORK_SEARCH_INDEX_CHUNK)) {
-        const documents = await this.ports.redaction.batch(scrub =>
-          chunk.map(work => ({ work, document: workDocument(work, scrub) })),
-        );
+        const documents = await this.ports.redaction.batch(async scrub => {
+          const made: Array<{ work: RawWork; document: WorkDocument }> = [];
+          for (const work of chunk) made.push({ work, document: await scrubbedWorkDocument(work, scrub) });
+          return made;
+        });
         for (const { work, document } of documents) {
           before.set(work.key, work);
           this.index.put(document);

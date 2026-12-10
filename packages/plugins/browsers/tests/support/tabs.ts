@@ -42,6 +42,8 @@ export function cleanNavigation(address: string, at = 0): NavigationEvidence {
  */
 export class Tabs {
   readonly calls: string[] = [];
+  /** What a picture answers (base64); a test of a large picture sets it. */
+  screenshotBase64 = 'iVBOR';
   /** What each `type` put where, in order. */
   readonly typed: { readonly pageId: string; readonly text: string }[] = [];
   /** What the browser says a `type` did (a password field, an identifier box on a host). */
@@ -188,7 +190,7 @@ export class Tabs {
       await this.readGate;
       return { ...this.acted(`read-${options?.mode ?? 'text'}`, pageId), text: 'hello' };
     },
-    screenshot: async pageId => ({ ...this.acted('screenshot', pageId), screenshotBase64: 'iVBOR' }),
+    screenshot: async pageId => ({ ...this.acted('screenshot', pageId), screenshotBase64: this.screenshotBase64 }),
     upload: async pageId => this.acted('upload', pageId),
     download: async pageId => ({
       ...this.acted('download', pageId),
