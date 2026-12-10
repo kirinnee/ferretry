@@ -13,7 +13,8 @@ a grant refusal, bounded). They were `noStore`; each dropped it and says why in 
   or hold. Only a page is held. The same route with `since=` is a delta: it names a moving version, answers no tag, and is
   read live, so the device holds nothing for it.
 - `GET /v1/board/counts` — the header's numbers and each lane's count.
-- `GET /v1/board/tasks/:taskId` (and its former path) — one task in full.
+- `GET /v1/board/tasks/:taskId` (and its former path) — one task in full. **Tag only today:** it answers an etag and a
+  `304`, but the app reads it with a plain read, so the device holds no copy of it yet (declared gap, rv1 L1).
 
 **What is at rest** is the authored text of tasks as the board draws it: titles, summaries, now / done / next, PR links and
 their state, lanes, who owns a task, the text of an ask a task shows, and each task's structural history plus its newest

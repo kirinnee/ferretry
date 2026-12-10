@@ -17,6 +17,8 @@ import {
   type TaskId,
 } from '../../../contract/index.ts';
 import {
+  archivedAmongSql,
+  cardsByIdSql,
   childPageSql,
   ferretPageSql,
   LANE_COUNTS_SQL,
@@ -169,6 +171,49 @@ describe('a lane page', () => {
   });
 });
 
+describe('the ferret filter', () => {
+  const owned = async (rig: BoardDbRig): Promise<void> => {
+    await seed(rig, 6, n => ({ owner: n % 2 === 0 ? 'ferret-a' : 'ferret-b' }));
+  };
+
+  it('should hold only that ferret’s tasks in a lane page, and refuse its cursor for another ferret', async () => {
+    // Arrange
+    const { rig, find } = await open();
+    await owned(rig);
+
+    // Act
+    const mine = await find.page(query({ lane: 'plan', ferret: 'ferret-a' }));
+    const small = await find.page(query({ lane: 'plan', ferret: 'ferret-a', limit: 1 }));
+    const crossed = await find
+      .page(query({ lane: 'plan', ferret: 'ferret-b', limit: 1, cursor: small.next ?? '' }))
+      .catch((e: unknown) => e);
+
+    // Assert
+    should(ids(mine).sort()).eql(['F2', 'F4', 'F6']);
+    should(crossed).be.instanceOf(BoardError);
+  });
+
+  it('should leave another ferret’s changes out of a delta', async () => {
+    // Arrange
+    const { rig, find } = await open();
+    await owned(rig);
+    const base = await find.page(query({ lane: 'plan' }));
+    for (const id of ['F1', 'F2'])
+      await rig.store.write(id as TaskId, async current => ({
+        task: { ...(current as Task), title: 'renamed' },
+        result: null,
+      }));
+
+    // Act
+    const delta = await find.delta(
+      FindQuerySchema.parse({ project: PROJECT, ferret: 'ferret-a', since: base.version }),
+    );
+
+    // Assert
+    should(ids(delta)).eql(['F2']);
+  });
+});
+
 describe('children and ferrets', () => {
   it('should page a parent’s live children by id and a ferret’s tasks by who holds them', async () => {
     // Arrange
@@ -230,6 +275,29 @@ describe('since=', () => {
     should(delta.gone).eql(['F9']);
     should(delta.version).be.above(base.version);
     should(quiet).eql({ v: 1, tasks: [], gone: [], reset: false, version: delta.version });
+  });
+
+  it('should answer a write to an archived card as gone, never as a live task', async () => {
+    // Arrange
+    const { rig, find } = await open();
+    await seed(rig, 2);
+    await rig.store.write('F9' as TaskId, async () => ({
+      task: boardTask({ id: 'F9', laneId: 'closed' }),
+      result: null,
+    }));
+    await new SqliteRetentionStore(rig.db).archiveCard({ id: 'F9', at: '2026-12-09T00:00:00.000Z' });
+    const base = await find.page(query({ lane: 'plan' }));
+
+    // Act
+    await rig.store.write('F9' as TaskId, async current => ({
+      task: { ...(current as Task), title: 'edited while archived' },
+      result: null,
+    }));
+    const delta = await find.delta(FindQuerySchema.parse({ project: PROJECT, state: 'all', since: base.version }));
+
+    // Assert
+    should(ids(delta)).eql([]);
+    should(delta.gone).eql(['F9']);
   });
 
   it('should leave out the changes of other projects and of private tasks, and name a task that left the scope', async () => {
@@ -298,10 +366,14 @@ describe('counts', () => {
       result: null,
     }));
     const second = await counts.counts({ state: 'open', project: PROJECT });
+    const third = await counts.counts({ state: 'open', project: PROJECT });
 
     // Assert
     should(first.lanes[PROJECT]).eql({ plan: 7, todo: 1 });
-    should(second).equal(first); // the same answer inside the window
+    // A write moves the version: the answer is made again at once, not 30 s later.
+    should(second.lanes[PROJECT]).eql({ plan: 8, todo: 1 });
+    should(second.version).be.above(first.version);
+    should(third).equal(second); // no write since: the same answer inside the window
   });
 });
 
@@ -323,7 +395,8 @@ describe('EXPLAIN QUERY PLAN', () => {
       ['children, first', childPageSql(false, 26), ['F1']],
       ['ferrets', ferretPageSql(2, true, 26), ['a', 'b', 'F1', 'a', 'b', 'F1']],
       ['lane counts', LANE_COUNTS_SQL, [PROJECT]],
-      ['delta rows', 'SELECT id FROM tasks WHERE id IN (?, ?, ?)', ['F1', 'F2', 'F3']],
+      ['delta rows', cardsByIdSql(3), ['F1', 'F2', 'F3']],
+      ['delta archived', archivedAmongSql(3), ['F1', 'F2', 'F3']],
       ['delta ids', 'SELECT version, entity, id FROM changes WHERE version > ? ORDER BY version LIMIT ?', [0, 201]],
     ];
 
@@ -343,7 +416,15 @@ describe('EXPLAIN QUERY PLAN', () => {
     should(used.ferrets).containEql('tasks_owner');
     should(used.ferrets).containEql('tasks_assignee');
     // The sorts that remain are the named ones: a ferret's few ids united, and a project's lanes grouped.
-    for (const name of ['lane page', 'lane page, first', 'children', 'children, first', 'delta rows', 'delta ids'])
+    for (const name of [
+      'lane page',
+      'lane page, first',
+      'children',
+      'children, first',
+      'delta rows',
+      'delta archived',
+      'delta ids',
+    ])
       should({ name, sorts: /TEMP B-TREE/u.test(used[name] ?? '') }).eql({ name, sorts: false });
   });
 });

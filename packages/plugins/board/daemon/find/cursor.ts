@@ -15,6 +15,7 @@ const signatureOf = (query: FindQuery): string =>
     query.lane ?? '',
     query.parent ?? '',
     (query.ferrets ?? []).join(','),
+    query.ferret ?? '',
     query.state,
     query.kind ?? '',
     query.prState ?? '',

@@ -153,6 +153,13 @@ export const scanSql = (scope: BoardScope, limit: number): string =>
 
 const marks = (count: number): string => Array.from({ length: count }, () => '?').join(', ');
 
+/** The cards by id, as `many()` reads them: a primary-key lookup per id. */
+export const cardsByIdSql = (count: number): string => `${SELECT_CARD} WHERE id IN (${marks(count)})`;
+
+/** Which of `count` cards are archived: a primary-key lookup per id. */
+export const archivedAmongSql = (count: number): string =>
+  `SELECT id FROM tasks WHERE id IN (${marks(count)}) AND archived_at IS NOT NULL`;
+
 /**
  * The events of these cards that a window takes, in one statement: per card, its newest `structural` structural events
  * and its newest `tail` events of any kind (each a bounded index read), joined with `UNION ALL`.
@@ -560,13 +567,26 @@ export class SqliteTaskStore implements BoardStore {
     const newest = new Map<string, boolean>();
     for (const row of answer.rows.slice(0, limit)) if (row.entity === 'card') newest.set(row.id, row.tombstone);
     const ids = [...newest.keys()] as TaskId[];
+    // A write to a card that stays archived is a change mark but not a live card: it is `gone`, never served as live.
+    const archived = await this.archivedAmong(ids.filter(id => newest.get(id) !== true));
     return {
-      changed: ids.filter(id => newest.get(id) !== true),
-      gone: ids.filter(id => newest.get(id) === true),
+      changed: ids.filter(id => newest.get(id) !== true && !archived.has(id)),
+      gone: ids.filter(id => newest.get(id) === true || archived.has(id)),
       reset: answer.reset,
       version: answer.version,
       more: answer.rows.length > limit,
     };
+  }
+
+  /** Which of these cards are archived: one primary-key read per chunk. */
+  private async archivedAmong(ids: readonly TaskId[]): Promise<ReadonlySet<TaskId>> {
+    const found = new Set<TaskId>();
+    for (let at = 0; at < ids.length; at += IN_CHUNK) {
+      const chunk = ids.slice(at, at + IN_CHUNK);
+      const rows = this.unwrap(await this.db.read<{ id: string }>(archivedAmongSql(chunk.length), chunk));
+      for (const row of rows) found.add(row.id as TaskId);
+    }
+    return found;
   }
 
   /** A card's history, newest first: the `limit` events before `before` (a `seq`), or its last `limit`. 256 KiB a page at most. */
@@ -702,7 +722,7 @@ export class SqliteTaskStore implements BoardStore {
   /** These cards' rows, `IN_CHUNK` at a time; a read that answers `too-large` is split. */
   private async rowsOf(ids: readonly string[]): Promise<readonly StoredCard[]> {
     if (ids.length === 0) return [];
-    const rows = await this.db.read<StoredCard>(`${SELECT_CARD} WHERE id IN (${marks(ids.length)})`, ids);
+    const rows = await this.db.read<StoredCard>(cardsByIdSql(ids.length), ids);
     if (!rows.ok && rows.error.kind === 'too-large' && ids.length > 1) {
       const half = Math.ceil(ids.length / 2);
       return [...(await this.rowsOf(ids.slice(0, half))), ...(await this.rowsOf(ids.slice(half)))];

@@ -43,8 +43,13 @@ export const useChatTask = ({
   // draws is `chatTasks`' business.
   const filters = useMemo(() => ({ ...NO_BOARD_FILTERS, project: null, agents: true }), []);
   const relatives = useMemo(() => descendantSessionIds(ferrets ?? [], ferret), [ferrets, ferret]);
-  // One page of this ferret's tasks and its sub-ferrets' (the daemon names at most 32 ferrets), never the board.
-  const scope = useMemo(() => ({ ferrets: [ferret, ...relatives].slice(0, 32) }), [ferret, relatives]);
+  // A few pages of this ferret's tasks and its sub-ferrets' (the daemon names at most 32 ferrets), never the board; the
+  // focus task is read by id as well, so the chip never depends on which page it falls on.
+  const focusId = focus?.id;
+  const scope = useMemo(
+    () => ({ ferrets: [ferret, ...relatives].slice(0, 32), ...(focusId === undefined ? {} : { focus: focusId }) }),
+    [ferret, relatives, focusId],
+  );
   const board = useBoard(store, machines, filters, { scope });
   const { model, status } = board;
   const daemonId = connection.daemonId;

@@ -1676,11 +1676,14 @@ its pages again. The client rule is to replace a task by id, remove any task tha
 and keep `version` as the next `since`. A task in a page carries its structural history and its newest five events
 (`historyBefore` names the older page, read from `GET /v1/board/tasks/:taskId/history`). `GET /v1/board/counts` answers the
 header's numbers and each lane's count over the open set (at most 5,000 public open tasks by design, from the `tasks_open`
-index), cached for 30 s. The page, the counts and one task's read are **held** on the device and answer an etag over their
+index), cached for 30 s per query and board version (a write is counted at once). A lane's count is public, not-dropped tasks
+whatever the filters say, so with a state, kind, PR or activity filter on, a lane's number can be larger than its filtered
+page (declared gap). The page, the counts and one task's read are **held** on the device and answer an etag over their
 body ([the Board's held pages](security/held-board.md)). `GET /v1/board` and `GET /v1/board/ids` remain for the CLI and the
 reference proof; the app calls neither for a board. **Declared gaps:** a deep-linked open task outside every loaded page has no
-"running on"; the chat's focus task is found only when it is owned or assigned to that ferret or its relatives; the archive's
-"dropped" list scans lanes at no more than four batches a call.
+"running on"; the archive's
+"dropped" list scans lanes at no more than four batches a call per lane (no index on dropped); the chat reads its ferret's
+and relatives' tasks by id order, a few pages, and reads the focus task by id besides, so the chip never depends on paging.
 
 The PWA shows the board as kanban, list, tree, dependencies and archive views, and opens a task from `&F412`
 wherever it appears ([reference-standard.md](reference-standard.md)). It is **read-only for the owner**

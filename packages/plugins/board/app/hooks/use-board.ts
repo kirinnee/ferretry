@@ -87,6 +87,8 @@ export interface BoardScope {
   readonly parent?: string;
   /** The tasks these ferrets own or hold, instead of lanes. */
   readonly ferrets?: readonly string[];
+  /** With `ferrets`: a task read by id so it is on the board whatever the pages hold. */
+  readonly focus?: string;
   /** The tasks one page holds: 25 on a phone, 50 on a desktop. */
   readonly limit?: number;
 }
@@ -106,9 +108,10 @@ export const useBoard = (
       ...(scope?.laneIds === undefined ? {} : { laneIds: scope.laneIds }),
       ...(scope?.parent === undefined ? {} : { parent: scope.parent }),
       ...(scope?.ferrets === undefined ? {} : { ferrets: scope.ferrets }),
+      ...(scope?.focus === undefined ? {} : { focus: scope.focus }),
       ...(scope?.limit === undefined ? {} : { limit: scope.limit }),
     }),
-    [filters, scope?.laneIds, scope?.parent, scope?.ferrets, scope?.limit],
+    [filters, scope?.laneIds, scope?.parent, scope?.ferrets, scope?.focus, scope?.limit],
   );
   const key = boardViewKey(query, connections);
   const now = useNow();

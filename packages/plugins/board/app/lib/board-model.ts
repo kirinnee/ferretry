@@ -271,6 +271,11 @@ export interface BoardServerQuery {
   readonly parent: string | null;
   /** The tasks these ferrets own or hold instead of lanes; `null` reads lanes. */
   readonly ferrets: readonly string[] | null;
+  /**
+   * With `ferrets`: the task that must be on the board whatever the pages hold (a chat's focus task), read by id.
+   * A ferret's pages are oldest-id first and may be longer than the view reads; the focus task never waits for them.
+   */
+  readonly focus: string | null;
   /** The tasks one page holds (25 on a phone, 50 on a desktop); `null` is the daemon's default. */
   readonly limit: number | null;
 }
@@ -286,6 +291,7 @@ export const toServerQuery = (filters: BoardFilters): BoardServerQuery => ({
   laneIds: null,
   parent: null,
   ferrets: null,
+  focus: null,
   limit: null,
 });
 
@@ -310,6 +316,7 @@ export const unitKey = (unit: BoardUnit): string =>
 
 /** The filters a Find and the counts share, in `BoardQuerySchema`'s spelling. */
 const filterParams = (query: BoardServerQuery, params: URLSearchParams): void => {
+  if (query.ferret !== null) params.set('ferret', query.ferret);
   if (query.kind !== null) params.set('kind', query.kind);
   if (query.pr !== null) params.set('prState', query.pr);
   if (query.activity !== null) params.set('activity', query.activity);
@@ -343,6 +350,7 @@ export const changesParams = (query: BoardServerQuery, since: number): URLSearch
     if (query.project !== null) params.set('project', query.project);
     params.set('visibility', query.agents ? 'all' : 'public');
   }
+  if (query.ferret !== null) params.set('ferret', query.ferret);
   params.set('since', String(since));
   return params;
 };
@@ -351,7 +359,6 @@ export const changesParams = (query: BoardServerQuery, since: number): URLSearch
 export const countsParams = (query: BoardServerQuery): URLSearchParams => {
   const params = new URLSearchParams();
   if (query.project !== null) params.set('project', query.project);
-  if (query.ferret !== null) params.set('ferret', query.ferret);
   filterParams(query, params);
   return params;
 };
@@ -369,6 +376,7 @@ export const serverQueryKey = (query: BoardServerQuery): string =>
     query.laneIds,
     query.parent,
     query.ferrets,
+    query.focus,
     query.limit,
   ]);
 

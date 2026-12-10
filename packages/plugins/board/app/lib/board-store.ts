@@ -52,6 +52,7 @@ import {
   safeReadChanged,
 } from '../../contract/index.ts';
 import type { BoardPort, BoardWriteError, LaneWriteError } from './board-client.ts';
+import { isPrivateTask } from './board-human.ts';
 import {
   laneKeyOf,
   type BoardServerQuery,
@@ -171,6 +172,42 @@ const scopePages = (unit: BoardUnit): number => (unit.kind === 'lane' ? 1 : SCOP
 /** Whether a state filter shows the lanes of a category: open hides closed lanes, closed shows only them. */
 const showsCategory = (state: BoardServerQuery['state'], category: LaneCategory): boolean =>
   state === 'open' ? category !== 'closed' : state === 'closed' ? category === 'closed' : true;
+
+/** The unit a task a delta brought belongs to: the one a page read of this view would find it on. */
+const unitOfTask = (query: BoardServerQuery, task: TaskView): BoardUnit =>
+  query.parent !== null
+    ? { kind: 'parent', parent: query.parent }
+    : query.ferrets !== null
+      ? { kind: 'ferrets', ferrets: query.ferrets }
+      : {
+          kind: 'lane',
+          project: task.projectId,
+          lane: task.laneId,
+          visibility: isPrivateTask(task) ? 'private' : 'public',
+        };
+
+/**
+ * A task a delta brought is held by its unit, so a later read of the pages can take it out again (it is not on them any
+ * more) instead of leaving it on the board until some delta names it. A lane nothing was read for gets a unit that has
+ * no next page.
+ */
+const holdInUnit = (units: Map<string, UnitState>, query: BoardServerQuery, task: TaskView): void => {
+  dropFromUnits(units, task.id);
+  const unit = unitOfTask(query, task);
+  const key = unitKey(unit);
+  const held = units.get(key);
+  units.set(
+    key,
+    held === undefined ? { unit, ids: [task.id], next: null, pages: 1 } : { ...held, ids: [...held.ids, task.id] },
+  );
+};
+
+/** The task is on no unit any more (it left the view, or was removed). */
+const dropFromUnits = (units: Map<string, UnitState>, id: TaskId): void => {
+  for (const [key, state] of units) {
+    if (state.ids.includes(id)) units.set(key, { ...state, ids: state.ids.filter(held => held !== id) });
+  }
+};
 
 const laneCountsOf = (counts: BoardCountsResponse): BoardMachineSlice['laneCounts'] =>
   new Map(
@@ -447,7 +484,9 @@ export class DaemonBoardStore {
       for (const lane of laneSet.lanes) {
         if (query.laneIds !== null ? !query.laneIds.includes(lane.id) : !showsCategory(query.state, lane.category))
           continue;
-        // The counts name the lanes that hold tasks: in a project they cover, a lane they leave out holds none.
+        // The counts name the lanes that hold tasks: in a project they cover, a lane they leave out holds none. They
+        // are as of `counts.version`, which the view's `since` never passes, so a task that lands in a lane skipped here
+        // comes by the next delta (held by its lane's unit, so a re-read can take it out again).
         const byLane = counts?.lanes[project];
         const held = byLane === undefined ? undefined : (byLane[lane.id] ?? 0);
         if (!countable || held !== 0) units.push({ kind: 'lane', project, lane: lane.id, visibility: 'public' });
@@ -533,9 +572,13 @@ export class DaemonBoardStore {
     let cursor: string | undefined;
     let next: string | null = null;
     let version = Number.POSITIVE_INFINITY;
+    // The focus task is read by id, before the pages: they are in id order and may never reach it.
+    const focus = unit.kind === 'ferrets' ? query.focus : null;
+    const focused = focus === null ? null : await this.#port.card(machine, focus as TaskId).catch(() => null);
+    if (focused !== null) tasks.push(focused.card);
     for (let page = 0; page < pages; page += 1) {
       const answer = await this.#port.find(machine, query, unit, cursor, page === 0 ? press : {});
-      tasks.push(...answer.tasks);
+      tasks.push(...answer.tasks.filter(task => task.id !== focused?.card.id));
       version = Math.min(version, answer.version);
       next = answer.next;
       if (next === null) break;
@@ -742,18 +785,27 @@ export class DaemonBoardStore {
       const stamps = this.#stampsOf(view, daemonId);
       const current = this.#slice(view, daemonId);
       const tasks = new Map(current.cards);
+      const units = new Map(view.units.get(daemonId) ?? []);
       for (const task of delta.tasks) {
         if (stamp <= (stamps.get(task.id) ?? 0)) continue;
         stamps.set(task.id, stamp);
         const laneSet = current.laneSets.get(task.projectId) ?? null;
-        if (taskMatchesQuery(task, laneSet, view.query)) tasks.set(task.id, task);
-        else tasks.delete(task.id);
+        // The focus task stays on its view whoever holds it: it was asked for by id.
+        if (task.id === view.query.focus || taskMatchesQuery(task, laneSet, view.query)) {
+          tasks.set(task.id, task);
+          holdInUnit(units, view.query, task);
+        } else {
+          tasks.delete(task.id);
+          dropFromUnits(units, task.id);
+        }
       }
       for (const id of delta.gone) {
         if (stamp <= (stamps.get(id) ?? 0)) continue;
         stamps.set(id, stamp);
         tasks.delete(id);
+        dropFromUnits(units, id);
       }
+      view.units.set(daemonId, units);
       view.since.set(daemonId, delta.version);
       this.#setSlice(view, daemonId, { ...current, cards: tasks });
     } catch {

@@ -164,7 +164,8 @@ export default definePlugin({
         guard: taskText,
       }),
       // AT-REST REASON FOR `keep: true` on the three reads the app paints from (this one, `GET /v1/board/find` and
-      // `GET /v1/board/counts`; docs/security/held-board.md). `noStore` said "may carry credentials, working-tree bytes,
+      // `GET /v1/board/counts`; docs/security/held-board.md). This one answers the tag today; the app does not hold a
+      // copy of it yet. `noStore` said "may carry credentials, working-tree bytes,
       // or a live feed whose value is freshness". None holds here:
       //  - what is served is authored task text only (`guard`: no pane, page or vault text): titles, summaries, now /
       //    done / next, PR links and their state, lanes, who owns a task, an ask's text a task shows, and the newest

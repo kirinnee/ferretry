@@ -31,6 +31,7 @@ const FIND_FIELDS = [
   'lane',
   'parent',
   'ferrets',
+  'ferret',
   'state',
   'kind',
   'prState',

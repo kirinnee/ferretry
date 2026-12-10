@@ -215,6 +215,53 @@ describe('DaemonBoardStore reads', () => {
   });
 });
 
+describe('DaemonBoardStore a ferret’s focus task', () => {
+  const crowded = (count: number) =>
+    fakeDaemon(
+      Array.from({ length: count }, (_, index) => boardTask(`F${index + 1}`, { owner: 'ferret-x' })),
+      { pageSize: 2 },
+    );
+  const asking = { ...query, state: 'all' as const, agents: true, ferrets: ['ferret-x'] };
+
+  it('shows the focus task even when it is past every page the view reads', async () => {
+    const daemon = crowded(30);
+    const { store, port } = open(fakePort({ ...daemon.port }));
+    const { key } = store.watch({ ...asking, focus: 'F30' }, [laptop]);
+    await flush();
+    expect(tasksOf(store, key, laptop.daemonId)).toContain('F30:implement');
+    expect(port.calls.filter(call => call === `card:${laptop.daemonId}:F30`)).toHaveLength(1);
+    // Without a focus the same view reads only its pages (4 pages of 2).
+    const plain = open(fakePort({ ...daemon.port }));
+    const view = plain.store.watch({ ...asking, focus: null }, [laptop]);
+    await flush();
+    expect(tasksOf(plain.store, view.key, laptop.daemonId)).toHaveLength(8);
+    expect(tasksOf(plain.store, view.key, laptop.daemonId)).not.toContain('F30:implement');
+  });
+
+  it('shows no focus task the machine does not have, and still shows its pages', async () => {
+    const daemon = crowded(3);
+    const { store } = open(fakePort({ ...daemon.port }));
+    const { key } = store.watch({ ...asking, focus: 'F99' }, [laptop]);
+    await flush();
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:implement', 'F3:implement']);
+  });
+
+  it('keeps the pages when the read of the focus task fails', async () => {
+    const daemon = crowded(3);
+    const { store } = open(
+      fakePort({
+        ...daemon.port,
+        card: async () => {
+          throw new Error('offline');
+        },
+      }),
+    );
+    const { key } = store.watch({ ...asking, focus: 'F3' }, [laptop]);
+    await flush();
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:implement', 'F3:implement']);
+  });
+});
+
 describe('DaemonBoardStore live updates', () => {
   const live = async (initial = [boardTask('F1'), boardTask('F2')]) => {
     const daemon = fakeDaemon(initial);
@@ -306,6 +353,71 @@ describe('DaemonBoardStore live updates', () => {
     await flush();
     expect(pagesOf(port).length).toBeGreaterThan(pages);
     expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:review']);
+  });
+
+  it('tracks a task a delta adds under its lane, so a re-read of the pages can take it out again', async () => {
+    const { store, port, served, key } = await live();
+    // The review lane held nothing when the counts were read, so it was never asked for.
+    expect(pagesOf(port).map(call => call.split(':')[2])).not.toContain('review/public');
+    served.set(boardTask('F3', { laneId: 'review' }));
+    store.noteEvent(laptop.daemonId, event(['F3']));
+    await flush();
+    expect(tasksOf(store, key, laptop.daemonId)).toContain('F3:review');
+    // It leaves the board inside a burst the feed cannot serve: the pages are read again, and it is not on them.
+    served.remove('F3');
+    port.changes = async () => ({ v: 1, tasks: [], gone: [], reset: true, version: 99 });
+    store.noteEvent(laptop.daemonId, event(['F3']));
+    await flush();
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:implement']);
+  });
+
+  it('takes a task a delta added out when the beat re-reads the pages and no longer finds it', async () => {
+    const { store, served, key, environment } = await live();
+    served.set(boardTask('F3', { laneId: 'implement' }));
+    store.noteEvent(laptop.daemonId, event(['F3']));
+    await flush();
+    expect(tasksOf(store, key, laptop.daemonId)).toContain('F3:implement');
+    served.remove('F3');
+    environment.advance(BOARD_DERIVE_MS);
+    environment.fire();
+    await flush();
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:implement']);
+  });
+
+  it('forgets a task in its lane when a later delta takes it out, and a re-read does not bring it back', async () => {
+    const { store, served, key, environment } = await live();
+    served.set(boardTask('F3', { laneId: 'implement' }));
+    store.noteEvent(laptop.daemonId, event(['F3']));
+    await flush();
+    served.set(boardTask('F3', { laneId: 'closed' }));
+    store.noteEvent(laptop.daemonId, event(['F3']));
+    await flush();
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:implement']);
+    environment.advance(BOARD_DERIVE_MS);
+    environment.fire();
+    await flush();
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual(['F1:implement', 'F2:implement']);
+  });
+
+  it('holds a delta’s task under the children or ferrets scope and the private page of its lane, and drops it from each', async () => {
+    const family = fakeDaemon([boardTask('F1'), boardTask('F3', { parent: { id: 'F1' }, owner: 'ferret-x' })]);
+    const scoped = open(fakePort({ ...family.port }));
+    const children = scoped.store.watch({ ...query, state: 'all', agents: true, parent: 'F1' }, [laptop]);
+    const held = scoped.store.watch({ ...query, state: 'all', agents: true, ferrets: ['ferret-x'] }, [laptop]);
+    const lanes = scoped.store.watch({ ...query, agents: true }, [laptop]);
+    await flush();
+    const served = family.on(laptop);
+    served.set(boardTask('F4', { parent: { id: 'F1' }, owner: 'ferret-x', askedBy: 'agent' }));
+    scoped.store.noteEvent(laptop.daemonId, event(['F4']));
+    await flush();
+    for (const { key } of [children, held, lanes])
+      expect(tasksOf(scoped.store, key, laptop.daemonId)).toContain('F4:implement');
+    served.remove('F4');
+    scoped.environment.advance(BOARD_DERIVE_MS);
+    scoped.environment.fire();
+    await flush();
+    for (const { key } of [children, held, lanes])
+      expect(tasksOf(scoped.store, key, laptop.daemonId)).not.toContain('F4:implement');
   });
 
   it('ignores other events, malformed ones, and machines nothing is watching', async () => {

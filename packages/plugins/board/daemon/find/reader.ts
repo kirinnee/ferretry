@@ -56,6 +56,7 @@ export interface FindPorts {
 const boardQueryOf = (query: FindQuery, visibility: 'public' | 'all') =>
   BoardQuerySchema.parse({
     ...(query.project === undefined ? {} : { project: query.project }),
+    ...(query.ferret === undefined ? {} : { ferret: query.ferret }),
     ...(query.kind === undefined ? {} : { kind: query.kind }),
     ...(query.prState === undefined ? {} : { prState: query.prState }),
     ...(query.activity === undefined ? {} : { activity: query.activity }),
@@ -70,6 +71,7 @@ const inFindScope = (query: FindQuery, task: Task, defaultVisibility: 'public' |
   if (query.parent !== undefined && task.parent?.id !== query.parent) return false;
   if (query.ferrets !== undefined && !query.ferrets.some(ferret => task.owner === ferret || task.assignee === ferret))
     return false;
+  if (query.ferret !== undefined && task.owner !== query.ferret && task.assignee !== query.ferret) return false;
   const visibility = query.visibility ?? defaultVisibility;
   return visibility === 'all' || taskVisibility(task) === visibility;
 };

@@ -64,6 +64,8 @@ export const FindQuerySchema = z
       .transform(value => value.split(',').filter(each => each !== ''))
       .pipe(z.array(FerretRefSchema).min(1).max(MAX_FIND_FERRETS))
       .optional(),
+    /** The board's Ferret filter: only tasks this ferret owns or holds (a filter of the page, not a scope like `ferrets`). */
+    ferret: FerretRefSchema.optional(),
     state: BoardStateFilterSchema.default('open'),
     kind: CardKindSchema.optional(),
     prState: BoardPrStateFilterSchema.optional(),

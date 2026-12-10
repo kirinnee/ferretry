@@ -391,6 +391,7 @@ describe('filters and the URL', () => {
       laneIds: null,
       parent: null,
       ferrets: null,
+      focus: null,
       limit: null,
     });
     expect(serverQueryKey(query)).toBe(serverQueryKey(toServerQuery({ ...full, machine: null, mine: false })));
@@ -403,6 +404,24 @@ describe('filters and the URL', () => {
     expect(params.get('visibility')).toBe('public');
     expect(params.get('machine')).toBeNull();
     expect(findParams(toServerQuery(NO_BOARD_FILTERS), lane).get('state')).toBe('open');
+  });
+
+  it('sends the Ferret filter on every read of a view: the pages, the delta and the counts', () => {
+    const query = { ...toServerQuery(NO_BOARD_FILTERS), ferret: CHILD, project: PROJECT };
+    const lane = { kind: 'lane', project: PROJECT, lane: 'review', visibility: 'public' } as const;
+    expect(findParams(query, lane).get('ferret')).toBe(CHILD);
+    expect(findParams(query, { kind: 'parent', parent: 'F1' }).get('ferret')).toBe(CHILD);
+    expect(changesParams(query, 4).get('ferret')).toBe(CHILD);
+    expect(countsParams(query).get('ferret')).toBe(CHILD);
+    expect(findParams(toServerQuery(NO_BOARD_FILTERS), lane).has('ferret')).toBe(false);
+    expect(changesParams(toServerQuery(NO_BOARD_FILTERS), 4).has('ferret')).toBe(false);
+  });
+
+  it('shares no read between views that read different focus tasks', () => {
+    const query = toServerQuery(NO_BOARD_FILTERS);
+    expect(serverQueryKey({ ...query, ferrets: ['a'], focus: 'F1' })).not.toBe(
+      serverQueryKey({ ...query, ferrets: ['a'], focus: 'F2' }),
+    );
   });
 
   it('names a page by its unit, and a delta and the counts by their scope', () => {
