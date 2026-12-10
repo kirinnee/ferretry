@@ -3,7 +3,7 @@
  * the turn first turns `working` (it set that at the pause, before the decode), one when the first spoken line starts.
  * Both are made in WebAudio (no file), at most once per turn each, and never while Mute is on or Sounds is off.
  *
- * The sound comes from ONE audio context made inside the tap that starts voice mode (`unlockEarconContext`): a browser, iOS
+ * The sound comes from ONE audio context made inside the tap that starts voice mode (`unlockVoiceOutput`, `lib/stream/media-output.ts`, which also plays it through one `<audio>` element): a browser, iOS
  * above all, lets sound start only from a gesture. Everything else here is plain functions over a context handed in, so a
  * suite stands in a fake.
  */
@@ -111,21 +111,3 @@ function tick(context: EarconContext, hz: number): void {
   oscillator.start(at);
   oscillator.stop(at + EARCON_SECONDS);
 }
-
-let shared: EarconContext | null = null;
-
-/**
- * Makes (once) and resumes the audio context the earcons sound through. Call it INSIDE the tap that starts voice mode. Where the
- * browser has no audio, or refuses, there is no context and the earcons stay silent.
- */
-export function unlockEarconContext(): void {
-  try {
-    shared ??= new AudioContext() as unknown as EarconContext;
-    void shared.resume().catch(() => undefined);
-  } catch {
-    shared = null;
-  }
-}
-
-/** The context made by {@link unlockEarconContext}, or `null` before it (or where there is none). */
-export const sharedEarconContext = (): EarconContext | null => shared;

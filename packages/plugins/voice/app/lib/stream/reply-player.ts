@@ -1,4 +1,5 @@
 import { STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
+import { sharedOutputContext } from './media-output.ts';
 import { createPacketDecoder, type PacketDecoder } from './opus-decoder.ts';
 import type { ReplyPlayer } from './voice-stream.ts';
 
@@ -41,9 +42,13 @@ export const PLAYBACK_LEAD_S = 0.15;
  * from a gesture, and one context unlocked there lasts the whole chat.
  */
 export function createReplyPlayer(
-  context: PlayerContext = browserContext(),
+  given?: PlayerContext,
   openDecoder: OpenDecoder = () => createPacketDecoder(),
 ): ReplyPlayer {
+  // With no context of its own it sounds through the page's one output (the `<audio>` element, `media-output.ts`), which the earcons
+  // share: closing the player then leaves that context open. A context it was given, or made itself, is its to close.
+  const borrowed = given === undefined ? sharedOutputContext() : null;
+  const context: PlayerContext = given ?? borrowed ?? browserContext();
   /** The decoder opens once, on the first sound; sound that arrives while it opens waits for it, in order. */
   let decoder: Promise<PacketDecoder> | undefined;
   /** Bumped by every stop: sound still being decoded when it changed belongs to a reply that was cut off, and is never scheduled. */
@@ -134,7 +139,7 @@ export function createReplyPlayer(
         open => open.close(),
         () => undefined,
       );
-      void context.close().catch(() => undefined);
+      if (borrowed === null) void context.close().catch(() => undefined);
     },
   };
 }

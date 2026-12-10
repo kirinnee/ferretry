@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { VoiceEngineView } from '../../../contract/index.ts';
 import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
+import { forgetVoiceOutput, sharedOutputContext } from '../../../app/lib/stream/media-output.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
@@ -103,5 +104,40 @@ describe('the Voice mode button', () => {
       session: expect.stringMatching(/^vm-/u),
       muted: false,
     });
+  });
+
+  test('V-11: the page’s one sound output is made and started inside the tap, before anything is awaited', async () => {
+    forgetVoiceOutput();
+    const order: string[] = [];
+    (globalThis as { AudioContext?: unknown }).AudioContext = class {
+      currentTime = 0;
+      state = 'suspended';
+      async resume() {
+        order.push('context resumed');
+      }
+      async close() {}
+      createMediaStreamDestination() {
+        return { stream: {} };
+      }
+    };
+    // The page here has no MediaStream to give an element.
+    const audioProto = Object.getPrototypeOf(document.createElement('audio')) as object;
+    Object.defineProperty(audioProto, 'srcObject', { configurable: true, set: () => undefined, get: () => null });
+    try {
+      await press(async () => {
+        order.push('machine asked');
+        return view();
+      });
+      // The context is resumed (and the element started, see media-output.test.ts) before the machine is even asked.
+      expect(order[0]).toBe('context resumed');
+      expect(order.indexOf('machine asked')).toBeGreaterThan(0);
+      expect(document.querySelectorAll('audio')).toHaveLength(1);
+      expect(sharedOutputContext()).not.toBeNull();
+    } finally {
+      Reflect.deleteProperty(globalThis, 'AudioContext');
+      Reflect.deleteProperty(Object.getPrototypeOf(document.createElement('audio')) as object, 'srcObject');
+      forgetVoiceOutput();
+      document.querySelector('audio')?.remove();
+    }
   });
 });

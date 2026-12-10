@@ -5,7 +5,12 @@ import { renderToString } from 'react-dom/server';
 import type { StreamSnapshot } from '../../../contract/index.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
-import { type MicSource, type MicUnit, VOICE_STREAM_ROUTE } from '../../../app/lib/stream/voice-stream.ts';
+import {
+  type MicSource,
+  type MicState,
+  type MicUnit,
+  VOICE_STREAM_ROUTE,
+} from '../../../app/lib/stream/voice-stream.ts';
 import { COLD_LINK_CLASS, downUnit, micUnit, sentUnit, unitValue } from '../../support/app/stream-wire.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { IDLE, type ReadAloudController, type ReadAloudState } from '../../../app/lib/voice-chat/read-aloud.ts';
@@ -34,6 +39,8 @@ const rig = () => {
   let onUnit: ((unit: MicUnit) => void) | undefined;
   let micMuted = false;
   let micStops = 0;
+  let micResumes = 0;
+  let tellMic: ((state: MicState) => void) | undefined;
   let opened = 0;
   const socket: PluginSocket = {
     send: frame => void sent.push(frame),
@@ -48,8 +55,12 @@ const rig = () => {
     },
   };
   const mic: MicSource = {
-    start: async next => {
+    start: async (next, _linkClass, _failed, onState) => {
       onUnit = next;
+      tellMic = onState;
+    },
+    resume: async () => {
+      micResumes += 1;
     },
     // The real microphone makes the silence of a mute itself: so does this one.
     setMuted: muted => {
@@ -81,6 +92,9 @@ const rig = () => {
     listeners: () => listeners,
     opened: () => opened,
     micStops: () => micStops,
+    micResumes: () => micResumes,
+    micMuted: () => micMuted,
+    tellMic: (state: MicState) => interact(() => tellMic?.(state)),
     pcm: (value: number) => onUnit?.(micUnit(micMuted ? 0 : value)),
     setReading: async (on: boolean) => {
       reading = on ? { ...IDLE, status: 'reading', key: 'k' } : IDLE;
@@ -318,6 +332,106 @@ describe('voice mode in front of the composer', () => {
     mounted = null;
     expect(r.store.get('ferret-1').active).toBe(false);
     expect(r.micStops()).toBe(1);
+  });
+});
+
+describe('the microphone paused, not ended (V-11, B-3)', () => {
+  const warm = async (r: ReturnType<typeof rig>): Promise<void> => {
+    await start(r);
+    await interact(() => r.listeners().onFrame(unit()));
+  };
+
+  test('a paused microphone keeps the stream open, mutes it the way Mute does, and says so', async () => {
+    const r = rig();
+    mounted = await mount(tree(r));
+    await warm(r);
+    await r.tellMic({ paused: true });
+    expect(text('[data-voice-mode-status]')).toContain('Mic paused');
+    expect(q('[data-voice-mode]')?.getAttribute('data-state')).toBe('muted');
+    expect(r.micMuted()).toBe(true);
+    expect(r.closes).toHaveLength(0);
+    expect(r.store.get('ferret-1').active).toBe(true);
+    // The person's own Mute is untouched.
+    expect(r.store.get('ferret-1').muted).toBe(false);
+    expect(q('[data-voice-mode-resume]')).toBeNull();
+  });
+
+  test('the microphone coming back unmutes it and says "Mic back" for a moment', async () => {
+    const r = rig();
+    mounted = await mount(tree(r));
+    await warm(r);
+    await r.tellMic({ paused: true });
+    await r.tellMic({ paused: false });
+    expect(r.micMuted()).toBe(false);
+    expect(text('[data-voice-mode-mic-note]')).toBe('Mic back');
+    expect(text('[data-voice-mode-status]')).toContain('Listening');
+    await interact(() => new Promise(resolve => setTimeout(resolve, 3_100)));
+    expect(q('[data-voice-mode-mic-note]')).toBeNull();
+  }, 10_000);
+
+  test('a reopen that failed shows why and a Resume button, which asks the microphone to try again', async () => {
+    const r = rig();
+    mounted = await mount(tree(r));
+    await warm(r);
+    await r.tellMic({ paused: true, failure: 'The microphone is blocked. Allow it for this site, then tap Resume.' });
+    expect(text('[data-voice-mode-status]')).toContain('blocked');
+    const resume = q('[data-voice-mode-resume]') as HTMLButtonElement;
+    expect(resume.textContent).toContain('Resume');
+    await interact(() => resume.click());
+    expect(r.micResumes()).toBe(1);
+  });
+
+  test('the person’s Mute stays on when the microphone comes back', async () => {
+    const r = rig();
+    mounted = await mount(tree(r));
+    await warm(r);
+    await interact(() => r.store.setMuted('ferret-1', true));
+    await r.tellMic({ paused: true });
+    await r.tellMic({ paused: false });
+    expect(r.micMuted()).toBe(true);
+    expect(text('[data-voice-mode-status]')).toContain('Muted');
+  });
+
+  test('the "keep Ferretry open" banner is gone: a hidden page changes nothing the person sees', async () => {
+    const r = rig();
+    mounted = await mount(tree(r));
+    await warm(r);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    await interact(() => void document.dispatchEvent(new Event('visibilitychange')));
+    Reflect.deleteProperty(document, 'visibilityState');
+    expect(q('[data-voice-mode-keep-open]')).toBeNull();
+    expect(text('[data-voice-mode-status]')).not.toContain('Keep Ferretry');
+  });
+
+  test('a new stream starts un-paused', async () => {
+    const r = rig();
+    mounted = await mount(tree(r));
+    await warm(r);
+    await r.tellMic({ paused: true });
+    await interact(() => r.store.end('ferret-1'));
+    await start(r);
+    expect(text('[data-voice-mode-status]')).not.toContain('Mic paused');
+  });
+
+  test('the lock-screen controls name the ferret while voice mode is on', async () => {
+    const handlers = new Map<string, (() => void) | null>();
+    const session = {
+      metadata: null as unknown,
+      playbackState: 'none',
+      setActionHandler: (a: string, h: (() => void) | null) => void handlers.set(a, h),
+    };
+    Object.defineProperty(navigator, 'mediaSession', { configurable: true, value: session });
+    (globalThis as { MediaMetadata?: unknown }).MediaMetadata = class {
+      constructor(readonly init: { artist: string }) {}
+    };
+    const r = rig();
+    mounted = await mount(tree(r));
+    await warm(r);
+    expect((session.metadata as { init: { artist: string } }).init.artist).toBe('Ferret-1');
+    await interact(() => handlers.get('stop')?.());
+    expect(r.store.get('ferret-1').active).toBe(false);
+    Reflect.deleteProperty(navigator, 'mediaSession');
+    Reflect.deleteProperty(globalThis, 'MediaMetadata');
   });
 });
 

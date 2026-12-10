@@ -38,6 +38,7 @@
 import { Mic, MicOff, Square } from 'lucide-react';
 import './voice-mode.css';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { ReplyState, StreamSnapshot, StreamState, TurnOutcome } from '../../contract/index.ts';
 import type { LinkClass } from '../../contract/index.ts';
@@ -47,11 +48,13 @@ import { browserMic } from '../lib/stream/mic-source.ts';
 import { createReplyPlayer } from '../lib/stream/reply-player.ts';
 import {
   type MicSource,
+  type MicState,
   openVoiceStream,
   type ReplyPlayer,
   type VoiceStreamHandle,
 } from '../lib/stream/voice-stream.ts';
 import { createBargeInDetector } from '../lib/voice-mode/barge-in.ts';
+import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import {
   backlogWatch,
   CLASS_SWITCH_MS,
@@ -82,6 +85,9 @@ import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-
 import { Button, type VoicePluginClient } from '../shell-voice.ts';
 
 type Turn = ConversationComposerProps['turn'];
+
+/** How long "Mic back" stays. */
+const MIC_NOTE_MS = 3_000;
 
 /** What each machine state says. `working` here is the MACHINE turning the pause into words, not the ferret. */
 const STATE_SENTENCE: Record<StreamState, (machine: string) => string> = {
@@ -171,6 +177,8 @@ export function VoiceModeSlot({
   classSwitch = PAGE_CLASS_SWITCH,
 }: VoiceModeSlotProps) {
   const state = useVoiceMode(store, ferretId);
+  // The lock screen and the audio session while voice mode is on, whichever engine runs it.
+  useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
   // Leaving the chat (or a question taking the composer's place) ends voice mode: it never resumes by itself on return.
   useEffect(() => () => store.end(ferretId), [store, ferretId]);
   // A loop that went to the phone because the LINK was bad comes back when the link has been better for 60 s, on the same 10 s
@@ -277,6 +285,13 @@ function VoiceModeSession({
   /** How many units had gone to the machine when the handoff was first wanted: all of them must be seen before the stream is left. */
   const owed = useRef<number | null>(null);
   const handle = useRef<VoiceStreamHandle | null>(null);
+  /** The microphone of the open stream, for Resume. */
+  const micRef = useRef<MicSource | null>(null);
+  /** Whether the microphone is paused (the system took it, or the page was hidden and it went quiet) while the stream stays open. */
+  const [micState, setMicState] = useState<MicState>({ paused: false });
+  const micPaused = micState.paused;
+  /** "Mic back", for a moment after a paused microphone was reopened. */
+  const [micNote, setMicNote] = useState<string | null>(null);
   /** The class this machine stream is in: from the link when it opens, and changed only on the 10 s boundary (`link-switch.ts`). */
   const [streamClass, setStreamClass] = useState<LinkClass>(classSwitch.start);
   /** A class change the boundary decided on, waiting for the units already sent to be looked at (the same drain as the hand-off). */
@@ -294,7 +309,8 @@ function VoiceModeSession({
   /** The machine's voice is the one reading (not the device's): only then is the microphone left open under it. */
   const [machineVoice, setMachineVoice] = useState(false);
   const [interrupted, setInterrupted] = useState(false);
-  const muted = userMuted || (reading && !machineVoice);
+  // A paused microphone is muted the way the person's Mute is: zero samples on the wire, the stream open, the machine told.
+  const muted = userMuted || micPaused || (reading && !machineVoice);
   const live = useRef({ reading, machineVoice });
   live.current = { reading, machineVoice };
   /** Who is making the machine's voice heard: the reading of a whole reply, and the lines said while the ferret works. */
@@ -435,8 +451,11 @@ function VoiceModeSession({
     const backlog = backlogWatch();
     classNow.current = { inFlight: false, backlogged: false };
     // A new stream has been told nothing yet: the old one's counts must not stand in for it.
+    setMicState({ paused: false });
     setScanned(undefined);
     setInFlight(false);
+    const mic = createMic();
+    micRef.current = mic;
     const opened = openVoiceStream(
       client,
       {
@@ -449,7 +468,7 @@ function VoiceModeSession({
         session,
         ...(player === undefined ? {} : { reply: 'machine' as const }),
       },
-      createMic(),
+      mic,
       {
         onReply: state => {
           replyState.current = state;
@@ -497,6 +516,13 @@ function VoiceModeSession({
             store.end(ferretId, withRestartNote(refusalSentence(ended.code, machine), lost));
           else store.end(ferretId, lost ? RESTART_SENTENCE : undefined);
         },
+        onMicState: next => {
+          if (disposed) return;
+          setMicState(previous => {
+            if (previous.paused && !next.paused) setMicNote('Mic back');
+            return next;
+          });
+        },
         onMicFailed: () => {
           if (!disposed)
             store.end(ferretId, 'The microphone could not be opened. Allow it for this site and try again.');
@@ -519,6 +545,7 @@ function VoiceModeSession({
     return () => {
       disposed = true;
       handle.current = null;
+      micRef.current = null;
       setStream(null);
       store.attachLive(ferretId, null);
       // The panel leaves with a line still waiting or playing: nothing is polled any more, and the reader is told it was not played.
@@ -529,6 +556,12 @@ function VoiceModeSession({
       opened.stop();
     };
   }, [canFallBack, client, createMic, ferretId, leaveForPhone, machine, player, reader, session, store, streamClass]);
+
+  useEffect(() => {
+    if (micNote === null) return undefined;
+    const timer = setTimeout(() => setMicNote(null), MIC_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [micNote]);
 
   // A new reading starts a clean slate for the "stopped" note.
   useEffect(() => {
@@ -548,15 +581,17 @@ function VoiceModeSession({
   const speaking = reading || machineVoice;
   const status = waitingForTurn
     ? slowLinkWaitingNote
-    : speaking
-      ? machineVoice
-        ? 'Speaking. Talk any time to interrupt.'
-        : 'Reading the reply. Your microphone is off until it is done.'
-      : interrupted
-        ? 'Stopped. Go ahead, I am listening.'
-        : working && (state === 'listening' || state === 'hearing')
-          ? 'Working… you can keep talking.'
-          : STATE_SENTENCE[shown](machine);
+    : micState.paused
+      ? (micState.failure ?? 'Mic paused. The reply voice keeps going; the microphone is back when this page is.')
+      : speaking
+        ? machineVoice
+          ? 'Speaking. Talk any time to interrupt.'
+          : 'Reading the reply. Your microphone is off until it is done.'
+        : interrupted
+          ? 'Stopped. Go ahead, I am listening.'
+          : working && (state === 'listening' || state === 'hearing')
+            ? 'Working… you can keep talking.'
+            : STATE_SENTENCE[shown](machine);
 
   // The pocket view's word follows the panel's own `data-state`: working is shown as working, not as the listening under it.
   const slotProps = { ferretId, machine, state: working ? ('working' as const) : shown, stream, end };
@@ -575,6 +610,16 @@ function VoiceModeSession({
         <span aria-hidden="true" className="fy-voice-mode__dot" />
         {status}
       </p>
+      {micState.paused && micState.failure !== undefined ? (
+        <Button data-voice-mode-resume="" onClick={() => void micRef.current?.resume?.()} type="button">
+          <Mic aria-hidden="true" size={16} /> Resume
+        </Button>
+      ) : null}
+      {micNote === null ? null : (
+        <p className="fy-voice-mode__note" data-voice-mode-mic-note="" role="status">
+          {micNote}
+        </p>
+      )}
       <SlotOutlet props={slotProps} registry={voiceModeSlots.belowStatus} />
       <p
         aria-live="polite"

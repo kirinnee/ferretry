@@ -39,13 +39,27 @@ export interface MicUnit {
   readonly packet: Uint8Array;
 }
 
+/**
+ * Whether the microphone is paused (V-11): the capture went quiet (the system took it, the page was hidden and stopped delivering samples)
+ * while the stream stays open. `failure` is why a reopen did not work, in a sentence for the person.
+ */
+export type MicState = { readonly paused: false } | { readonly paused: true; readonly failure?: string };
+
 /** The microphone as 640-sample units, one every 40 ms for as long as it is open, each already encoded. */
 export interface MicSource {
   /**
    * Opens the microphone; each call of `onUnit` is exactly one 40 ms unit, in order. Rejects if it is refused. `linkClass` is the
    * class the stream named, which sets the packet size. `onFailed` is told once if the encoder fails after the start.
+   * `onState` is told each time the microphone pauses or comes back; the panel then mutes the stream, so a paused microphone sends exactly what Mute sends.
    */
-  start(onUnit: (unit: MicUnit) => void, linkClass: LinkClass, onFailed: (cause: unknown) => void): Promise<void>;
+  start(
+    onUnit: (unit: MicUnit) => void,
+    linkClass: LinkClass,
+    onFailed: (cause: unknown) => void,
+    onState?: (state: MicState) => void,
+  ): Promise<void>;
+  /** Opens the capture again after a pause (the person's Resume, or the page coming back). Never rejects: a failure is told to `onState`. */
+  resume?(): Promise<void>;
   /**
    * Told at each mute edge: from then on the microphone makes silence where it captures (before any buffering or encoding), and a
    * unit that was captured before the edge and is still being encoded is replaced by silence. The stream sends what it is given.
@@ -100,6 +114,8 @@ export interface VoiceStreamEvents {
   }) => void;
   /** The microphone could not be opened (permission, no device). */
   readonly onMicFailed: (cause: unknown) => void;
+  /** The microphone paused or came back; the stream stays open. */
+  readonly onMicState?: (state: MicState) => void;
 }
 
 export interface VoiceStreamOptions {
@@ -294,6 +310,7 @@ export function openVoiceStream(
             },
             linkClass,
             micFailed,
+            events.onMicState,
           )
           .catch(micFailed);
       },
