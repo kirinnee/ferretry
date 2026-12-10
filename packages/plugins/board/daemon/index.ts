@@ -55,7 +55,7 @@ const progressParts = ({ now, doneSoFar, next }: { now?: string; doneSoFar?: str
 /**
  * Board's daemon half (§2.3): tasks and lanes for the work you ask for, with each task's progress and its PRs.
  *
- * #1552: a task is read-only status. It never asks; its gate entry is an obligation Asks shows (`ask.sources:card`),
+ * #1552: a task is read-only status. It never asks; its gate entry is an obligation Asks shows,
  * and an answer to it moves the task first, as the owner, before the ask is closed.
  */
 export default implementDaemon(manifest, {

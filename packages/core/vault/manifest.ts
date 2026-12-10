@@ -1,4 +1,3 @@
-import { AskSources } from '@ferretry/core-asks/contract';
 import { AskAnsweredV2, AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { CAPABILITIES, GatePort } from '@ferretry/core-gate/contract';
@@ -10,7 +9,6 @@ import {
   HoldsChanged,
   HoldsFile,
   InputAnswersCursorFile,
-  InputAskRefSchema,
   InputHoldsPort,
   InputPhoneApprovals,
   InputSavedLogins,
@@ -261,7 +259,5 @@ export default definePlugin({
       { hook: RedactionSources },
       { hook: ProfileSecrets },
     ],
-    // Removed by A1b with the hook: a source that refuses everything, so the v1 hook has a taker until it is deleted.
-    takes: [{ hook: AskSources, key: 'input', schema: InputAskRefSchema }],
   },
 });

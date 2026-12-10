@@ -589,6 +589,63 @@ describe('what a request must carry, and how a refusal reads', () => {
   });
 });
 
+describe('an input card never carries what the owner typed (guarantees I14, I109)', () => {
+  const inputCard = async (request: string) =>
+    await rig
+      .service()
+      .view('vault')
+      .raise(
+        { kind: 'input', title: 'A secret', why: 'needed', about: { kind: 'ferret', ref: FERRET }, raisedBy: 'daemon' },
+        { requestId: `in-${request.slice(0, 8)}`, raiseKey: `vault.input:${request}` },
+      );
+
+  test('I14 refuses the generic answer on an input card with use_input_form, and leaves the card open', async () => {
+    const id = await inputCard('b'.repeat(32));
+    const refused = await send(FERRET, human, {
+      action: 'resolve',
+      id,
+      response: { kind: 'open-question', answer: 'hunter2-PASSWORD' },
+    });
+    expect([refused.status, refused.body]).toEqual([400, expect.stringContaining('use_input_form')]);
+    expect(refused.body).not.toContain('hunter2-PASSWORD');
+    const shown = await rig
+      .service()
+      .view('asks')
+      .show(id as never);
+    expect(shown?.state).toBe('open');
+  });
+
+  test('I14 refuses kind input on the generic add: only an input request raises an input card', async () => {
+    const added = await send(FERRET, agentIn(FERRET), {
+      action: 'add',
+      subject: 'Type the password?',
+      why: 'the sign-in needs it',
+      howToResolve: 'Type it in the form',
+      kind: 'input',
+    });
+    expect(added.status).toBe(400);
+  });
+
+  test('I109 drops the note a human sends with a dismiss, since the composer may hold a password', async () => {
+    const id = await inputCard('c'.repeat(32));
+    const dismissed = await send(FERRET, human, { action: 'dismiss', id, note: 'hunter2-PASSWORD' });
+    expect(dismissed.status).toBe(200);
+    const view = rig.service().view('asks');
+    expect((await view.show(id as never))?.state).toBe('dismissed');
+    const messages = JSON.stringify(await view.child(id as never, 'messages'));
+    expect(messages).not.toContain('hunter2-PASSWORD');
+    expect(JSON.stringify(await view.show(id as never))).not.toContain('hunter2-PASSWORD');
+  });
+
+  test('I109 drops the note a human sends with a resolve: the card is not answered either', async () => {
+    const id = await inputCard('d'.repeat(32));
+    const refused = await send(FERRET, human, { action: 'resolve', id, note: 'hunter2-PASSWORD' });
+    expect(refused.status).toBe(400);
+    const view = rig.service().view('asks');
+    expect(JSON.stringify(await view.child(id as never, 'messages'))).not.toContain('hunter2-PASSWORD');
+  });
+});
+
 describe('how a failure of the store reads', () => {
   const failingWith = (error: unknown) =>
     routeDispatcher(
