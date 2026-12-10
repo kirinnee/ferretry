@@ -375,8 +375,9 @@ describe('C59 O8-4 the silent loading cover', () => {
 // ─── r11 O1: Next saves the choice, and the loading cover waits 300 ms (owner items 4 and 5) ────────────────────────────
 // The proof of the owner's lines is in the browser, on the real `FlowPage`: (a) a page that registers `commit` is saved by
 // Next, once, and only then does the next page come up; a save that rejects keeps the page, says why, and runs again on the
-// next press; (b) a page that answers inside 300 ms never has a loader drawn (sampled every frame, opacity AND size), and one
-// that answers later has it from 300 ms on.
+// next press; (b) a page that answers inside 300 ms never has a loader put into it, and one that answers later has it from
+// 300 ms on (both on the page's paused clock, which only the test moves).
+/** Every frame, whether a loader is visible (opacity AND size): what the person sees, for the G6 tests below. */
 const LOADER_SAMPLER = `
   window.__loader = { first: -1, last: -1, frames: 0 };
   const visible = (el) => {
@@ -400,6 +401,27 @@ const LOADER_SAMPLER = `
   };
   requestAnimationFrame(tick);
 `;
+/** When a loader is first put into the document, in the page's own (paused, test-driven) clock: a MutationObserver sees even a
+ * loader that is there for one task, and the time it reads is the time the test wound the clock to, not when a busy runner drew. */
+const LOADER_WATCH = `
+  window.__loader = { in: -1 };
+  new MutationObserver(() => {
+    if (window.__loader.in < 0 && document.querySelector('[data-loading], .fy-spinner') !== null)
+      window.__loader.in = performance.now();
+  }).observe(document, { childList: true, subtree: true });
+`;
+/** The page's clock stands still from before it loads; only `runFor` moves it, so "300 ms" is the product's own timer. */
+const pausedClock = async (tab: import('playwright-core').Page): Promise<void> => {
+  const start = Date.parse('2026-01-01T00:00:00Z');
+  await tab.clock.install({ time: start });
+  await tab.clock.pauseAt(start + 1_000);
+};
+const loaderIn = (tab: import('playwright-core').Page) =>
+  tab.evaluate(() => (window as unknown as { __loader: { in: number } }).__loader.in);
+const mountedAt = async (tab: import('playwright-core').Page): Promise<number> => {
+  await tab.waitForFunction(() => (window as unknown as { __pageMountedAt?: number }).__pageMountedAt !== undefined);
+  return tab.evaluate(() => (window as unknown as { __pageMountedAt: number }).__pageMountedAt);
+};
 
 describe('r11 O1: Next saves the choice and the loader waits 300 ms', () => {
   const open = async (scheme: 'light' | 'dark', width: number, height: number) => {
@@ -576,15 +598,20 @@ describe('r11 O1: Next saves the choice and the loader waits 300 ms', () => {
 
   for (const scheme of ['light', 'dark'] as const)
     for (const viewport of VIEWPORTS) {
-      it(`a page that answers in 250 ms never has a loader visible (${viewport.name}, ${scheme})`, async () => {
+      // Both run on the page's paused clock: a wall-clock read ("first frame with a visible loader <= 460 ms") failed on a loaded
+      // runner whose frames landed late (473 ms), or whose loader came up in the same task as the answer (0 frames).
+      it(`a page that answers in 250 ms never has a loader (${viewport.name}, ${scheme})`, async () => {
         const { context, origin, tab } = await open(scheme, viewport.width, viewport.height);
         try {
-          await tab.addInitScript(LOADER_SAMPLER);
+          await pausedClock(tab);
+          await tab.addInitScript(LOADER_WATCH);
           await tab.goto(`${origin}/?theme=studio-${scheme}&case=late&ms=250`);
-          await tab.waitForFunction(() => (window as unknown as { __readyAt?: number }).__readyAt !== undefined);
-          await tab.waitForTimeout(700);
-          const seen = await tab.evaluate(() => (window as unknown as { __loader: { frames: number } }).__loader);
-          expect(seen.frames, 'no frame had a visible loader (checked every frame for 700 ms)').toBe(0);
+          await mountedAt(tab);
+          await tab.clock.runFor(250);
+          await tab.waitForSelector('[data-flow-page][data-ready]', { state: 'attached' });
+          // Well past the cover's 300 ms: its timer was cleared when the page answered.
+          await tab.clock.runFor(700);
+          expect(await loaderIn(tab), 'no loader was ever put into the page').toBe(-1);
           expect(await tab.$('[data-flow-cover]'), 'the cover is gone once the page is ready').toBeNull();
         } finally {
           await context.close();
@@ -593,26 +620,22 @@ describe('r11 O1: Next saves the choice and the loader waits 300 ms', () => {
       it(`a page that answers in 600 ms has the loader from 300 ms on, not before (${viewport.name}, ${scheme})`, async () => {
         const { context, origin, tab } = await open(scheme, viewport.width, viewport.height);
         try {
-          await tab.addInitScript(LOADER_SAMPLER);
+          await pausedClock(tab);
+          await tab.addInitScript(LOADER_WATCH);
           await tab.goto(`${origin}/?theme=studio-${scheme}&case=late&ms=600`);
+          const mounted = await mountedAt(tab);
+          await tab.clock.runFor(299);
+          expect(await loaderIn(tab), 'no loader at 299 ms').toBe(-1);
+          await tab.clock.runFor(1);
+          await tab.waitForSelector('[data-flow-cover] [data-loading]', { state: 'visible' });
+          const from = (await loaderIn(tab)) - mounted;
+          console.info(`loader in the page ${from.toFixed(0)} ms after the page mounted (${viewport.name}, ${scheme})`);
+          expect(from, 'the loader comes at the 300 ms threshold').toBe(300);
+          await tab.clock.runFor(300);
           await tab.waitForFunction(() => (window as unknown as { __readyAt?: number }).__readyAt !== undefined);
-          const seen = await tab.evaluate(() => {
-            const w = window as unknown as {
-              __loader: { first: number; last: number; frames: number };
-              __pageMountedAt: number;
-            };
-            return { ...w.__loader, mounted: w.__pageMountedAt };
-          });
-          expect(seen.frames, 'the loader was drawn').toBeGreaterThan(0);
-          const from = seen.first - seen.mounted;
-          console.info(
-            `loader first visible ${from.toFixed(0)} ms after the page mounted (${viewport.name}, ${scheme})`,
-          );
-          expect(from, `the loader first shows at ${from.toFixed(0)} ms: not before 300`).toBeGreaterThanOrEqual(295);
-          // "Soon after": the loader is first SEEN on a frame, and a loaded runner's frame loop lands tens of ms late (CI read 420 and 424
-          // against a bound of 420), so the bound has 40 ms more room than the worst read, and still says the loader shows well before
-          // the page answers at 600 ms.
-          expect(from, `and soon after 300 (${from.toFixed(0)} ms)`).toBeLessThanOrEqual(460);
+          expect(await tab.$('[data-flow-cover] [data-loading]'), 'the loader holds for its minimum').not.toBeNull();
+          await tab.clock.runFor(1_000);
+          await tab.waitForSelector('[data-flow-page][data-ready]', { state: 'attached' });
         } finally {
           await context.close();
         }
@@ -646,10 +669,10 @@ describe('r11-1b G6: no cover blink, no first-draw hold', () => {
 
   for (const scheme of ['light', 'dark'] as const)
     for (const viewport of VIEWPORTS) {
-      // A page that answers 40 ms after the cover's loader came up (answers at 100 ms: 300 + 40): onboarding.name 36 ms,
-      // warden 39 ms at the gate. The loader must stay for its minimum, not vanish after those few frames.
+      // A page that answers 40 ms after the cover's loader came up (a 340 ms answer: 300 + 40): onboarding.name 36 ms, warden 39 ms
+      // at the gate. The loader must stay for its minimum, not vanish after those few frames.
       for (const slowdown of [1, 8])
-        it(`a cover that came up for a 340 ms answer stays for its minimum, then the page shows (${viewport.name}, ${scheme}${slowdown > 1 ? `, CPU ${slowdown}x slower` : ''})`, async () => {
+        it(`a cover whose page answers 40 ms after its loader came up stays for its minimum, then the page shows (${viewport.name}, ${scheme}${slowdown > 1 ? `, CPU ${slowdown}x slower` : ''})`, async () => {
           const { context, origin, tab } = await open(scheme, viewport.width, viewport.height);
           try {
             await tab.addInitScript(COVER_WATCH);
@@ -658,10 +681,10 @@ describe('r11-1b G6: no cover blink, no first-draw hold', () => {
               const cdp = await context.newCDPSession(tab);
               await cdp.send('Emulation.setCPUThrottlingRate', { rate: slowdown });
             }
-            // Throttled, the loader's 300 ms timer and a 340 ms answer are 40 ms apart, which is 5 ms of real work at 8x: on a loaded
-            // runner both run in one task and the loader never mounts (CI read `in` as -1). Throttled, the answer comes at 500 ms, so the
-            // loader is mounted first; the hold is still counted from its mount.
-            await tab.goto(`${origin}/?theme=studio-${scheme}&case=late&ms=${slowdown > 1 ? 500 : 340}`);
+            // The page answers 40 ms after the loader is IN the document, not 340 ms after its mount: two timers 40 ms apart (the
+            // cover's 300 ms and the answer) are a few ms of real work at 8x, so a loaded runner ran both in one task and the loader
+            // never mounted (CI read `in` as -1, even with the answer moved to 500 ms). The hold is counted from the loader's mount.
+            await tab.goto(`${origin}/?theme=studio-${scheme}&case=late&after=loader&ms=40`);
             await tab.waitForFunction(() => (window as unknown as { __readyAt?: number }).__readyAt !== undefined);
             // The page has answered; the cover is still up (held for its minimum).
             if (shotsDir !== '')
@@ -675,7 +698,7 @@ describe('r11-1b G6: no cover blink, no first-draw hold', () => {
             );
             const shown = seen.out - seen.in;
             console.info(
-              `G6 cover loader held ${shown.toFixed(0)} ms after a 340 ms answer (${viewport.name}, ${scheme})`,
+              `G6 cover loader held ${shown.toFixed(0)} ms for an answer 40 ms after it (${viewport.name}, ${scheme})`,
             );
             expect(seen.in, 'the loader was mounted').toBeGreaterThan(0);
             expect(seen.out, 'and then left').toBeGreaterThan(seen.in);

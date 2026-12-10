@@ -8,7 +8,6 @@ import { join } from 'node:path';
 // whether the night is red (`verdict`). Both run in a throwaway git repository with two shards and a fake `gh` that
 // applies the script's own `--jq` filter to a fixture, so the real filters are what is under test.
 const SCRIPT = join(import.meta.dir, 'nightly-int-verdict.sh');
-const GROUP_FILES = join(import.meta.dir, 'group-files.sh');
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -38,17 +37,14 @@ const setup = () => {
   const parts = join(dir, 'parts');
   for (const path of [join(repo, 'scripts/ci'), join(repo, 'config'), bin, parts]) mkdirSync(path, { recursive: true });
   copyFileSync(SCRIPT, join(repo, 'scripts/ci/nightly-int-verdict.sh'));
-  copyFileSync(GROUP_FILES, join(repo, 'scripts/ci/group-files.sh'));
-  copyFileSync(join(import.meta.dir, 'test-group-owners.ts'), join(repo, 'scripts/ci/test-group-owners.ts'));
-  for (const file of [
-    'a/tests/integration/x',
-    'a/tests/integration/y',
-    'a/tests/integration/z',
-    'b/tests/integration/w',
-  ]) {
-    mkdirSync(join(repo, 'packages/plugins', file, '..'), { recursive: true });
-    writeFileSync(join(repo, 'packages/plugins', `${file}.test.ts`), '');
-  }
+  // The verdict job has NO Bun and no group-files.sh: the integration job uploads each shard's file list
+  // (integration.sh writes <shard>.expected), and that list is all the verdict reads. The repo here holds none of the
+  // scripts that list files, so a verdict that tried to run them would fail the same way the real job did.
+  writeFileSync(
+    join(parts, 'shard-1.expected'),
+    ['x', 'y', 'z'].map(f => `./packages/plugins/a/tests/integration/${f}.test.ts\n`).join(''),
+  );
+  writeFileSync(join(parts, 'shard-2.expected'), './packages/plugins/b/tests/integration/w.test.ts\n');
   writeFileSync(
     join(repo, 'config/test-groups.json'),
     JSON.stringify({
@@ -123,9 +119,43 @@ test('a green night closes the open issue and opens nothing', () => {
   );
   const result = t.run(['verdict', t.parts, 'success']);
   expect(result.stderr).not.toContain('❌');
+  expect(result.stderr).toContain('shard-1: exit 0, all 3 files started and finished');
+  expect(readFileSync(join(t.parts, 'shard-1.files.tsv'), 'utf8').trim().split('\n')).toHaveLength(3);
   expect(result.status).toBe(0);
   expect(t.calls().some(call => call.startsWith('issue close 7 '))).toBe(true);
   expect(t.calls().some(call => call.startsWith('issue create') || call.startsWith('issue comment'))).toBe(false);
+});
+
+test('a shard with no file list is red and loud, never an empty list that blinds the never-started check', () => {
+  const t = setup();
+  rmSync(join(t.parts, 'shard-1.expected'));
+  writeFileSync(join(t.parts, 'shard-1.log'), finishedShard1.join('\n'));
+  writeFileSync(join(t.parts, 'shard-2.log'), finishedShard2.join('\n'));
+  for (const shard of ['shard-1', 'shard-2']) writeFileSync(join(t.parts, `${shard}.tsv`), `${shard}\t0\t10\n`);
+  const result = t.run(['verdict', t.parts, 'success']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('❌ shard-1: no list of the files of the group');
+  expect(result.stderr).not.toContain('❌ shard-2');
+});
+
+test('an EMPTY file list is red too: a shard that crashed before listing never looks green', () => {
+  const t = setup();
+  writeFileSync(join(t.parts, 'shard-1.expected'), '');
+  writeFileSync(join(t.parts, 'shard-1.log'), finishedShard1.join('\n'));
+  writeFileSync(join(t.parts, 'shard-2.log'), finishedShard2.join('\n'));
+  for (const shard of ['shard-1', 'shard-2']) writeFileSync(join(t.parts, `${shard}.tsv`), `${shard}\t0\t10\n`);
+  const result = t.run(['verdict', t.parts, 'success']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('❌ shard-1: no list of the files of the group');
+});
+
+test('integration.sh writes every shard list BEFORE the first test starts, so a shard that dies mid-run still has one', () => {
+  const script = readFileSync(join(import.meta.dir, 'integration.sh'), 'utf8');
+  const listed = script.indexOf('group-files.sh int');
+  const started = script.indexOf('./scripts/ci/parallel.sh');
+  expect(listed).toBeGreaterThan(-1);
+  expect(started).toBeGreaterThan(listed);
+  expect(script.indexOf('./scripts/ci/test.sh int')).toBeGreaterThan(listed);
 });
 
 test('a skipped integration job is no night: exit 0, no issue opened, commented on or closed', () => {
@@ -241,14 +271,59 @@ const gateWith = (
   return { result, run: /run=(true|false)/.exec(t.output())?.[1] };
 };
 
-test('gate: a push is skipped when a run started the full set in the last 22 hours, finished or still going', () => {
-  for (const job of ['success', 'failure', 'cancelled', 'active']) expect(gateWith(setup(), 3, job).run).toBe('false');
+test('gate: a push is skipped when a run has a green or still-going full set from the last 22 hours, and names it', () => {
+  for (const job of ['success', 'active']) {
+    const g = gateWith(setup(), 3, job);
+    expect(g.run).toBe('false');
+  }
+  const t = setup();
+  gateWith(t, 3, 'success');
+  expect(t.output()).toContain('covered_by=5');
 });
 
-test('gate: a push runs when the last run is older than 22 hours, or its job was itself skipped', () => {
+test('gate: a push runs when the last run is older than 22 hours, its job was skipped, or it was red', () => {
   expect(gateWith(setup(), 30, 'success').run).toBe('true');
   expect(gateWith(setup(), 3, 'skipped').run).toBe('true');
   expect(gateWith(setup(), 3, null).run).toBe('true');
+  // A failed, timed-out or cancelled run does not take the day: the next push proves the fix.
+  for (const job of ['failure', 'cancelled', 'timed_out']) expect(gateWith(setup(), 3, job).run).toBe('true');
+});
+
+const guardWith = (job: string | null, args: [string, string, string, string]) => {
+  const t = setup();
+  writeFileSync(
+    join(t.dir, 'jobs.json'),
+    JSON.stringify({
+      jobs: job === null ? [] : [{ name: 'Integration Tests', conclusion: job === 'active' ? null : job }],
+    }),
+  );
+  return t.run(['guard', ...args], { GITHUB_EVENT_NAME: 'push' });
+};
+
+test('guard: a job that ran passes (the verdict job judges it), whatever it concluded', () => {
+  for (const ran of ['success', 'failure', 'cancelled'])
+    expect(guardWith(null, ['success', ran, 'true', '']).status).toBe(0);
+});
+
+test('guard: a skip vouched for by a green or still-going run of the day passes', () => {
+  for (const job of ['success', 'active']) expect(guardWith(job, ['success', 'skipped', 'false', '5']).status).toBe(0);
+});
+
+test('guard: a skip nobody can vouch for fails the push', () => {
+  // the gate itself failed or was cancelled
+  for (const gate of ['failure', 'cancelled']) expect(guardWith(null, [gate, 'skipped', '', '']).status).toBe(1);
+  // the gate said run, the job was skipped anyway
+  expect(guardWith(null, ['success', 'skipped', 'true', '']).status).toBe(1);
+  // the gate skipped and cites nothing
+  expect(guardWith(null, ['success', 'skipped', 'false', '']).status).toBe(1);
+  // the cited run is red, or has no integration job at all
+  for (const job of ['failure', 'cancelled', 'skipped', null])
+    expect(guardWith(job, ['success', 'skipped', 'false', '5']).status).toBe(1);
+});
+
+test('guard: a covering run GitHub cannot be asked about is red, not assumed green', () => {
+  const t = setup();
+  expect(t.run(['guard', 'success', 'skipped', 'false', '5'], { FAKE_GH_FAIL: '1' }).status).toBe(1);
 });
 
 test('gate: the current run never counts, and a schedule or a plain dispatch always runs', () => {

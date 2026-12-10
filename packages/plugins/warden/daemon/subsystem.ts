@@ -41,6 +41,7 @@ import {
 } from './fleet.ts';
 import { maskedSummary } from './lib/masked-summary.ts';
 import { onceFiled } from './lib/filed-reports.ts';
+import { maskedRedactor } from './lib/masked-redactor.ts';
 import { createWardenRemedies } from './remedies.ts';
 import { ferretsWardenSpawner } from './spawner.ts';
 import { conversationStuckInbox, conversationStuckInput } from './stuck-ports.ts';
@@ -464,7 +465,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       // (tests/unit/jev-kernel-secret.test.ts).
       guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
       evidence: { evidence: async () => ({ recentTurns: [] }) },
-      redactor: { batch: async work => await kernel.redaction.read(scope => work({ text: text => scope.text(text) })) },
+      redactor: maskedRedactor(kernel.redaction),
       remedies,
       // An investigation is priced from its OWN analytics row — one keyed read per investigation, never a read of the
       // whole history per item. Unpriced (or Usage off) is `undefined`, and the sweep asks again for a day.
@@ -560,7 +561,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     ferrets,
     config: kernel.config,
     state: kernel.state,
-    mask: async text => await kernel.redaction.read(async scope => scope.text(text)),
+    mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     proposals: dialogProposals,
     record: (type, data) => kernel.log.info(type, data),
   });

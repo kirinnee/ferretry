@@ -111,8 +111,9 @@ const [repo, listed] = process.argv.slice(2);
 const problems = [];
 for (const target of JSON.parse(listed)) {
   let manifest;
-  for (const dir of ['plugins', 'core']) {
-    try { manifest = (await import(repo + '/packages/' + dir + '/' + target.plugin + '/manifest.ts')).default; break; } catch {}
+  // The kernel declares itself in plugin.ts (its manifest/ folder is the SDK every other manifest imports).
+  for (const [dir, file] of [['plugins', 'manifest.ts'], ['core', 'manifest.ts'], ['core', 'plugin.ts']]) {
+    try { manifest = (await import(repo + '/packages/' + dir + '/' + target.plugin + '/' + file)).default; break; } catch {}
   }
   if (manifest === undefined || manifest.id !== target.plugin) { problems.push(target.key + ': no manifest with id ' + target.plugin); continue; }
   const found = manifest.data.config.some(def => (target.file !== undefined ? def.file === target.file : def.collection === target.collection));
