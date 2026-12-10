@@ -9,7 +9,7 @@ import type {
 } from '../lib/agenda/service.ts';
 import type { AgendaHomeResolver } from '../lib/agenda/home.ts';
 import type { Lineage, SubFerretDirectory } from '../lib/sub-ferret/index.ts';
-import type { FerretReach } from '../lib/routes/ferret-reads.ts';
+import type { FerretReach } from '../lib/routes/visibility.ts';
 
 /** Deepest lead chain the lineage walk follows (Ferrets' own bound); a longer one is not a lineage. */
 const MAX_LINEAGE_DEPTH = 16;

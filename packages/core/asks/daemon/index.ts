@@ -38,8 +38,6 @@ import { AsksService } from './lib/service.ts';
 import { AsksStore } from './adapters/store/asks-store.ts';
 import { lazyDb } from './adapters/store/lazy-db.ts';
 import { AskEvents } from './adapters/ask-events.ts';
-import { sourceAnswers } from './adapters/source-answers.ts';
-import { TASK_SOURCE, taskAskAnswers } from './adapters/task-ask-answers.ts';
 import { FileAgendaLedgerRepository } from './adapters/agenda/file-agenda-ledger-repository.ts';
 import { FileAgendaOutboxRepository } from './adapters/agenda/file-agenda-outbox-repository.ts';
 import { FileAgendaSeenStore, SqliteAgendaVersionStore } from './adapters/agenda/file-agenda-versions.ts';
@@ -49,12 +47,9 @@ import { tellFerret } from './adapters/agenda/tell-ferret.ts';
 import { AgendaReplyBatcher, AgendaService } from './lib/agenda/index.ts';
 import { KeyedSerialQueue } from './lib/agenda/serial-queue.ts';
 import { AgendaChangeFanout, AgendaReplyDelivery, AgendaBoardUndelivered } from './lib/agenda/observers.ts';
-import { agendaRoutes } from './lib/routes/agenda.ts';
+import { askRoutes } from './lib/routes/ask-routes.ts';
 import { isAncestorOf } from './lib/sub-ferret/index.ts';
 import { AgendaRepliesFiles, AgendaPendingChangesFiles, AgendaPendingVersionsFiles } from '../manifest.ts';
-import { AsksConfigFile } from '../contract/index.ts';
-import { AgendaWaker, WAKE_SWEEP_MS } from './lib/agenda/waker.ts';
-import { AgendaResurfacer, RESURFACE_SWEEP_MS } from './lib/agenda/resurfacer.ts';
 import { AgendaLedgerFiles } from './lib/state.ts';
 
 /** The asks database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
@@ -172,24 +167,6 @@ export default implementDaemon(manifest, {
         await agenda.flushPending(error => warn(String(error)), signal);
       },
     });
-    const waker = new AgendaWaker(repository, agenda, boards.ferrets, now);
-    kernel.jobs.add({
-      id: 'wake',
-      schedule: { every: milliseconds(WAKE_SWEEP_MS) },
-      run: async () => {
-        await waker.sweep();
-      },
-    });
-    kernel.jobs.add({
-      id: 'resurface',
-      schedule: { every: milliseconds(RESURFACE_SWEEP_MS) },
-      run: async () => {
-        const afterMinutes = kernel.config.file(AsksConfigFile)?.resurfaceAfterMinutes;
-        if (afterMinutes === undefined) return;
-        await new AgendaResurfacer(repository, agenda, boards.ferrets, now, afterMinutes).sweep();
-      },
-    });
-
     // One port, one raise queue: the view without `tell` is the same port with that one call left off.
     const withTell = asksPort(agenda, boards, sources, tellFerret(replies));
     const { tell: _tell, ...withoutTell } = withTell;
@@ -202,12 +179,13 @@ export default implementDaemon(manifest, {
     const v2 = new AsksService({
       store,
       lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
-      clock: { now, nowMs: () => clock.nowMs() },
+      clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
       publish: {
         answered: payload => kernel.events.publish(AskAnsweredV2, payload),
         changed: payload => kernel.events.publish(AsksChangedV2, payload),
       },
       tellers: TELLING_PLUGINS,
+      warn,
     });
     const drainer = new OutboxDrainer({
       store,
@@ -236,14 +214,11 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
-        ...agendaRoutes(
-          agenda,
-          replies,
-          undefined,
-          undefined,
-          taskAskAnswers(agenda, () => sources(TASK_SOURCE), now),
-          sourceAnswers(agenda, sources, now),
-          context.reach,
+        // The per-ferret agenda routes answer from asks.sqlite (A1b-1); the v4 engine above serves only the v1 provider until A1b-2.
+        ...askRoutes(
+          v2,
+          { sessions: context.sessions, subFerrets: context.subFerrets, focus: context.focus, reach: context.reach },
+          { now },
         ),
       },
       provides: {

@@ -51,3 +51,40 @@ it('a drain stops before the next ferret once its signal aborts', async () => {
   await expect(service.flushPending(() => undefined, controller.signal)).rejects.toBeDefined();
   expect(counts.flushed).toEqual([]);
 });
+
+it('a committed change whose critical sink does not accept it fails the call, so its outbox stays pending', async () => {
+  const inner = new FakeLedgerRepository();
+  const repository: AgendaLedgerRepository = {
+    read: async () => await inner.read(),
+    transact: async (id, apply) => await inner.transact(id, apply),
+    changeOutbox: {
+      // The outbox hands the held change to the sink, as the real one does after a commit.
+      flush: async (id, sink) => await sink.changed(id, { change: 'created', snapshot: {} } as never),
+      pendingFerrets: () => [],
+    },
+  };
+  const service = new AgendaService(
+    repository,
+    { now: () => AT },
+    { has: async () => true },
+    { raised: async () => undefined },
+    {
+      requiresAcceptance: true,
+      changed: async () => {
+        throw new Error('not accepted');
+      },
+    },
+  );
+  await expect(
+    service.raise(
+      's1',
+      {
+        subject: 'Which region?',
+        why: 'The release waits.',
+        howToResolve: 'Answer in words.',
+        ask: { kind: 'open-question' },
+      } as never,
+      { kind: 'agent', sessionId: 's1', name: 'Ada' },
+    ),
+  ).rejects.toThrow('not accepted');
+});

@@ -68,10 +68,13 @@ import { type AsksStorePort, unwrap } from './store/ports.ts';
 import {
   type FeedScope,
   isWordSearch,
+  planBoard,
   planByIds,
+  planDismissers,
   planFeed,
   planFind,
   planSearchWindow,
+  planVersion,
   SEARCH_WINDOW,
 } from './store/queries.ts';
 import { type AskDb, type AskListDb, idNumber, idText, toFull, toRow } from './store/rows.ts';
@@ -95,14 +98,22 @@ import { deliveryText } from './delivery-text.ts';
 export interface AsksServiceDeps {
   readonly store: AsksStorePort;
   readonly lineage: AskLineage;
-  readonly clock: { now(): string; nowMs(): number };
+  /** `after` is the kernel clock's timer (a cancel is returned): the apply deadline never reads a global timer. */
+  readonly clock: { now(): string; nowMs(): number; after(delayMs: number, fn: () => void): () => void };
   readonly publish: {
     answered(payload: { readonly ask: AskId; readonly answerId: AnswerId; readonly raiser: string }): void;
     changed(payload: { readonly ask: AskId }): void;
   };
   /** The plugins whose view has `tell` (the Vault, Accounts). */
   readonly tellers: ReadonlySet<string>;
+  /** How long a raiser's `apply` may take before the answer is refused `source_timeout` (M6); default {@link APPLY_DEADLINE_MS}. */
+  readonly applyDeadlineMs?: number;
+  /** One-line warnings for the daemon's log; default none. */
+  readonly warn?: (message: string) => void;
 }
+
+/** A raiser that has not answered `apply` by then is stuck: the ask is freed, the answer stays owed (M6). */
+const APPLY_DEADLINE_MS = 30_000;
 
 /** What a decision wants committed: the statements, the marks and effects that ride in the same transaction, and what to publish afterwards. */
 interface Decision {
@@ -147,6 +158,14 @@ export class AsksService {
   readonly #sources = new Map<string, AskSourceV2>();
   /** The tail of each ask's queue of acts in this process (see {@link AsksService.#single}). */
   readonly #flights = new Map<number, Promise<unknown>>();
+  /** The answers already warned about (M6); an entry goes when its apply settles, so the set holds only what is stuck now. */
+  readonly #warned = new Set<string>();
+  /**
+   * M3: the raiser's `apply` that outlived its deadline, per ask. The ask's queue is free after the deadline, but a DIFFERENT
+   * answer must not reach the raiser while this one may still land in its world. It is refused `source_busy` (and stays owed:
+   * nothing was written) until the stuck one settles; the SAME answer asked again may repeat (its id makes `apply` safe to repeat).
+   */
+  readonly #late = new Map<number, { readonly answerId: string; readonly running: Promise<unknown> }>();
 
   constructor(deps: AsksServiceDeps) {
     this.#deps = deps;
@@ -220,11 +239,16 @@ export class AsksService {
               ...insertTabs(known.id, parsed),
               ...insertVersion(known.id, known.version + 1, at, parsed),
             ];
-        const done = await store.commit({
-          request: stamp(ref),
-          statements,
-          ...(same ? {} : { changes: [mark(known.id)] }),
-        });
+        // M5: the same single-flight as an answer, so a re-word never bumps the version under an `apply` in flight.
+        const done = await this.#single(
+          known.id,
+          async () =>
+            await store.commit({
+              request: stamp(ref),
+              statements,
+              ...(same ? {} : { changes: [mark(known.id)] }),
+            }),
+        );
         if (!done.ok && done.error.kind === 'stale') continue;
         const answer = unwrap(done);
         if (!answer.replayed && !same) this.#deps.publish.changed({ ask: ref });
@@ -281,7 +305,11 @@ export class AsksService {
         if (row.state !== 'open') return { statements: [] };
         const at = this.#deps.clock.now();
         const statements: Statement[] = [
-          moveAsk(row.id, row.version, { state: 'dismissed', closedAt: at, closeReason: closing.reason }),
+          moveAsk(row.id, row.version, {
+            state: 'dismissed',
+            closedAt: at,
+            closeReason: closing.reason,
+          }),
         ];
         const outbox: NonNullable<Decision['outbox']>[number][] = [];
         // The owner's (or lead's) own clear is an act in the feed with its effect, never an answer.
@@ -327,7 +355,11 @@ export class AsksService {
         const act = this.#act0(by, requestId, row, answer, at);
         const statements: Statement[] = [
           parsed.action === 'dismiss'
-            ? moveAsk(row.id, row.version, { state: 'dismissed', closedAt: at, closeReason: 'dismissed' })
+            ? moveAsk(row.id, row.version, {
+                state: 'dismissed',
+                closedAt: at,
+                closeReason: 'dismissed',
+              })
             : moveAsk(row.id, row.version, {
                 state: 'answered',
                 waiting: 'ferret',
@@ -343,6 +375,29 @@ export class AsksService {
       },
     });
     return (await this.show(parsed.ask)) as AskFull;
+  }
+
+  /**
+   * The raising ferret's own words on its open ask: one message the owner reads in the conversation. Nothing about the ask moves
+   * (not its version, so an answer the owner is composing is never refused `ask_changed` for a ferret's remark). Not part of
+   * AsksApiV2: only Asks' own routes hold the service, and only the ferret that raised the ask may speak on it.
+   */
+  async say(ref: AskRef, text: string, meta: RequestMeta & { readonly by: string }): Promise<void> {
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = meta.by;
+    await this.#act(by, requestId, 'say', ref, text, {
+      authorize: row => {
+        if (row.raised_by !== 'agent' || row.from_ferret !== by)
+          throw new AskForbiddenError(`only the ferret that raised an ask speaks on it; "${by}" did not`);
+      },
+      decide: row => {
+        if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+        return {
+          statements: [insertMessage(row.id, by, text.slice(0, MAX_MESSAGE), this.#deps.clock.now())],
+          changes: [mark(row.id)],
+        };
+      },
+    });
   }
 
   async tell(caller: string, ferret: string, text: string, sendId: string): Promise<'queued' | 'known'> {
@@ -369,24 +424,35 @@ export class AsksService {
       sql: "SELECT id FROM asks WHERE state = 'open' AND snoozed_until IS NOT NULL AND snoozed_until <= ? ORDER BY id LIMIT 500",
       params: [now],
     });
-    if (due.length === 0) return 0;
-    const done = unwrap(
-      await store.commit({
-        request: {
-          caller: 'self',
-          requestId: `wake:${crypto.randomUUID()}`,
-          digest: digestOf('wake', due.length),
-          result: '{}',
-        },
-        statements: due.map(row => ({
-          sql: "UPDATE asks SET snoozed_until = NULL, waiting = 'owner', version = version + 1 WHERE id = ? AND snoozed_until IS NOT NULL AND snoozed_until <= ?",
-          params: [row.id, now],
-        })),
-        changes: due.map(row => mark(row.id)),
-      }),
-    );
-    for (const row of due) this.#deps.publish.changed({ ask: idText(row.id) });
-    return done.statements.length;
+    let woken = 0;
+    for (const row of due) {
+      // M5: each ask is woken in ITS queue, after any answer already running on it; the write is guarded, so an ask that was
+      // answered, snoozed again or woken meanwhile is left alone.
+      const done = await this.#single(row.id, async () =>
+        unwrap(
+          await store.commit({
+            request: {
+              caller: 'self',
+              requestId: `wake:${crypto.randomUUID()}`,
+              digest: digestOf('wake', row.id),
+              result: '{}',
+            },
+            statements: [
+              {
+                sql: "UPDATE asks SET snoozed_until = NULL, waiting = 'owner', version = version + 1 WHERE id = ? AND state = 'open' AND snoozed_until IS NOT NULL AND snoozed_until <= ?",
+                params: [row.id, now],
+              },
+            ],
+            changes: [mark(row.id)],
+          }),
+        ),
+      );
+      if ((done.statements[0]?.changes ?? 0) > 0) {
+        woken += 1;
+        this.#deps.publish.changed({ ask: idText(row.id) });
+      }
+    }
+    return woken;
   }
 
   // ─── the act machinery ────────────────────────────────────────────────────────────────────────────────────────
@@ -514,7 +580,12 @@ export class AsksService {
       // The owner's own clear: a feed entry with its effect, never an answer, and the raiser's `apply` never runs.
       return {
         statements: [
-          moveAsk(row.id, row.version, { state: 'dismissed', closedAt: at, closeReason: 'dismissed', answer }),
+          moveAsk(row.id, row.version, {
+            state: 'dismissed',
+            closedAt: at,
+            closeReason: 'dismissed',
+            answer,
+          }),
           ...insertAct(act),
           ...talk,
         ],
@@ -537,7 +608,19 @@ export class AsksService {
     };
     // The raiser's world moves first (#1552); a refusal leaves the ask open with the sentence. `apply` may run twice for one
     // request (a crash between it and the commit): the answer id is the same both times, which is what makes it safe to repeat.
-    const applied = await this.#sources.get(row.raiser)?.apply?.(applying);
+    const stuck = this.#late.get(row.id);
+    if (stuck !== undefined && stuck.answerId !== act.answerId)
+      throw new AskRefusedError(
+        `${row.raiser} is still working on an earlier answer to this ask: your answer is not lost, try again in a moment`,
+        'source_busy',
+      );
+    const applied = await this.#withDeadline(
+      row.raiser,
+      row.id,
+      act.answerId,
+      this.#sources.get(row.raiser)?.apply?.(applying),
+    );
+    this.#warned.delete(act.answerId);
     if (applied !== undefined && applied !== 'applied') throw new AskRefusedError(applied.refused, 'source_refused');
     return {
       statements: [
@@ -549,6 +632,48 @@ export class AsksService {
       outbox: this.#deliver(row, by, act.answerId, answer),
       answered: { answerId: act.answerId, raiser: row.raiser },
     };
+  }
+
+  /**
+   * M6: a raiser's `apply` that does not answer in time is given up on: the ask stays open (nothing was written), the next act on
+   * it is not blocked, and the OWNER'S answer is not lost: asking again (same or new request id) applies it once the raiser is back.
+   * One warning per answer id, however often the owner retries into the same stuck raiser.
+   */
+  async #withDeadline<T>(
+    raiser: string,
+    askId: number,
+    answerId: string,
+    running: Promise<T> | undefined,
+  ): Promise<T | undefined> {
+    if (running === undefined) return undefined;
+    const deadline = this.#deps.applyDeadlineMs ?? APPLY_DEADLINE_MS;
+    let cancel: (() => void) | undefined;
+    const late = new Promise<'late'>(resolve => {
+      cancel = this.#deps.clock.after(deadline, () => resolve('late'));
+    });
+    try {
+      const outcome = await Promise.race([running, late]);
+      if (outcome !== 'late') return outcome as T;
+    } finally {
+      cancel?.();
+    }
+    // The raiser may still finish (or fail) later: nothing here waits for it, and a failure there must not be unhandled. Until it
+    // settles it is the ask's one late `apply` (M3); when it settles the ask is free again.
+    const entry = { answerId, running };
+    this.#late.set(askId, entry);
+    const settled = (): void => {
+      if (this.#late.get(askId) === entry) this.#late.delete(askId);
+      this.#warned.delete(answerId);
+    };
+    running.then(settled, settled);
+    if (!this.#warned.has(answerId)) {
+      this.#warned.add(answerId);
+      this.#deps.warn?.(`asks: ${raiser} did not answer within ${deadline} ms: the answer is still owed`);
+    }
+    throw new AskRefusedError(
+      `${raiser} did not answer in time: your answer is not lost, try again in a moment`,
+      'source_timeout',
+    );
   }
 
   #decideSnooze(row: AskDb, until: string | null): Decision {
@@ -662,6 +787,62 @@ export class AsksService {
     if (!parsed.success) return undefined;
     const row = await this.#deps.store.ask(idNumber(parsed.data));
     return row === undefined ? undefined : toFull(row, this.#deps.clock.now());
+  }
+
+  /**
+   * The whole row of an ask, for the per-ferret agenda routes' projection (the words, the fields and the raise key a summary
+   * never carries). Not part of AsksApiV2: only the daemon's own routes hold the service itself.
+   */
+  async row(ref: string): Promise<AskDb | undefined> {
+    const parsed = AskIdSchema.safeParse(ref);
+    return parsed.success ? await this.#deps.store.ask(idNumber(parsed.data)) : undefined;
+  }
+
+  /** One ferret's board, whole rows: what is open (at most 20 per ferret exist), and the newest closed ones, answered then dismissed. */
+  async board(ferret: string, closedLimit: number): Promise<{ open: readonly AskDb[]; closed: readonly AskDb[] }> {
+    const { store } = this.#deps;
+    const [open, answered, dismissed] = await Promise.all([
+      store.rows<AskDb>(planBoard(ferret, 'open', FIND_MAX_LIMIT)),
+      store.rows<AskDb>(planBoard(ferret, 'answered', closedLimit)),
+      store.rows<AskDb>(planBoard(ferret, 'dismissed', closedLimit)),
+    ]);
+    const closed = [...answered, ...dismissed]
+      .sort((a, b) =>
+        (a.closed_at ?? a.raised_at) < (b.closed_at ?? b.raised_at)
+          ? 1
+          : (a.closed_at ?? a.raised_at) > (b.closed_at ?? b.raised_at)
+            ? -1
+            : b.id - a.id,
+      )
+      .slice(0, closedLimit);
+    // The board reads in the order things were raised (v4's order); what was closed is newest first.
+    return { open: [...open].reverse(), closed };
+  }
+
+  /**
+   * Who dismissed each of these asks (the `by` of its `dismiss` act): what a board needs to say whether the OWNER cleared an ask
+   * or a lead did. An ask with no entry was closed by its raiser, with no act. At most one chunk of 200 per call.
+   */
+  async dismissers(ids: readonly number[]): Promise<ReadonlyMap<number, string>> {
+    const wanted = ids.slice(0, FIND_MAX_LIMIT);
+    if (wanted.length === 0) return new Map();
+    const rows = await this.#deps.store.rows<{ ask_id: number; by: string }>(planDismissers(wanted));
+    return new Map(rows.map(row => [row.ask_id, row.by]));
+  }
+
+  /** What one version of an ask said (title, why, …), or `undefined` when it was never kept (or pruned past the last 20). */
+  async versionContent(
+    ref: string,
+    version: number,
+  ): Promise<{ readonly at: string; readonly content: Record<string, unknown> } | undefined> {
+    const parsed = AskIdSchema.safeParse(ref);
+    if (!parsed.success) return undefined;
+    const found = await this.#deps.store.one<{ at: string; content_json: string }>(
+      planVersion(idNumber(parsed.data), version),
+    );
+    return found === undefined
+      ? undefined
+      : { at: found.at, content: JSON.parse(found.content_json) as Record<string, unknown> };
   }
 
   async child(
