@@ -18,7 +18,6 @@ import {
   FIND_DEFAULT_LIMIT,
   FIND_MAX_LIMIT,
   FIND_SINCE_WINDOW,
-  fitRow,
   offsetOf,
   type Page,
   parseFindQuery,
@@ -26,14 +25,14 @@ import {
 } from '../../contract/v2/index.ts';
 import { AskUnavailableError, type AsksStorePort, unwrap } from '../lib/store/ports.ts';
 import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
-import { type AskListDb, toRow } from '../lib/store/rows.ts';
+import { type AskListDb, summaryOf, toRow } from '../lib/store/rows.ts';
 import {
   cursorKey,
+  type Keyset,
   planAskExists,
   planDelta,
   planMessages,
   planRange,
-  planSearchWindow,
   planTab,
   planTabAfter,
   planVersions,
@@ -41,10 +40,17 @@ import {
   STATE_ORDER,
 } from './plans.ts';
 
-/** A page of tabs stops once it holds this many bytes of bodies (a tab is at most 64 KiB, six of them are 384 KiB). */
+/** A page of tabs stops before the tab that would take it past this many bytes of masked JSON (a tab is at most 64 KiB, six are 384 KiB). */
 const TAB_PAGE_BYTES = 192 * 1024;
 /** 100 messages of at most 2 KiB stay under the worker's 256 KiB page cap. */
 const MESSAGE_PAGE_MAX = 100;
+/** A version row carries the head of its `why` (2 KiB) to be masked, so fifty of them stay under the same cap. */
+const VERSION_PAGE_MAX = 50;
+/** Rows a list read takes at a time: each carries the head of its `why`, so fifty stay well under the worker's 256 KiB page cap. */
+const READ_CHUNK = 50;
+
+/** A list row as the reader reads it: the stored columns and the head of `why` its summary is made from. */
+type FoundDb = AskListDb & { readonly why_head: string };
 
 export interface FindReaderDeps {
   /** What a read needs of the database: the version, the indexed reads and the change log. */
@@ -94,31 +100,25 @@ export class FindReader {
     scope: RedactionScope,
     now: string,
   ): Promise<Page<AskRow>> {
-    const { store } = this.deps;
     const states = STATE_ORDER.filter(state => (query.state ?? ['open']).includes(state));
     const start = positionOf(query, states);
-    const found: AskListDb[] = [];
-    const visited: AskState[] = [];
+    const found: FoundDb[] = [];
+    let truncated = false;
     for (const state of states) {
       const rank = STATE_ORDER.indexOf(state);
       if (start !== undefined && rank < start.rank) continue;
       const after = start !== undefined && rank === start.rank ? start.keyset : undefined;
-      const need = query.limit + 1 - found.length;
-      visited.push(state);
-      found.push(...(await store.rows<AskListDb>(planRange(query, state, caller, now, after, need))).slice(0, need));
+      const read = await this.#range(query, state, caller, now, after, query.limit + 1 - found.length, scope);
+      found.push(...read.rows);
+      truncated ||= read.truncated;
       if (found.length > query.limit) break;
     }
     const served = found.slice(0, query.limit);
     const last = served.at(-1);
-    let truncated = false;
-    if (isWordSearch(query))
-      for (const state of visited)
-        if ((await store.one<{ n: number }>(planSearchWindow(query, state, caller, now)))?.n === SEARCH_WINDOW + 1)
-          truncated = true;
     return {
       v: 1,
       entity: 'ask',
-      rows: served.map(row => maskRow(toRow(row, now), scope)),
+      rows: served.map(row => toRow(row, now)),
       next:
         last !== undefined && found.length > query.limit
           ? encodeCursor({
@@ -131,6 +131,49 @@ export class FindReader {
       indexedAt: now,
       ...(truncated ? { stale: { reason: `truncated: only the newest ${SEARCH_WINDOW} asks were searched` } } : {}),
     };
+  }
+
+  /**
+   * `want` masked rows of one state's range after `after`, read a chunk at a time. A plain read takes exactly what the page
+   * needs. A word search reads the range's rows IN ORDER, masks each, and keeps those whose MASKED title or summary holds
+   * the words — at most {@link SEARCH_WINDOW} rows of the range (so `truncated` says when the window ended the search).
+   * The words are never matched against raw text, so a search is no way to ask a vault secret one character at a time.
+   */
+  async #range(
+    query: ReturnType<typeof parseFindQuery>,
+    state: AskState,
+    caller: string,
+    now: string,
+    after: Keyset | undefined,
+    want: number,
+    scope: RedactionScope,
+  ): Promise<{ rows: FoundDb[]; truncated: boolean }> {
+    const { store } = this.deps;
+    const words = isWordSearch(query) ? (query.search ?? '').toLowerCase() : undefined;
+    const rows: FoundDb[] = [];
+    let examined = 0;
+    let cursor = after;
+    let truncated = false;
+    while (rows.length < want && !truncated) {
+      const size =
+        words === undefined
+          ? Math.min(READ_CHUNK, want - rows.length)
+          : Math.min(READ_CHUNK, SEARCH_WINDOW + 1 - examined);
+      const read = await store.rows<FoundDb>(planRange(query, state, caller, now, cursor, size));
+      for (const raw of read) {
+        examined += 1;
+        // One row past the window only proves there was more: it is never searched.
+        if (words !== undefined && examined > SEARCH_WINDOW) {
+          truncated = true;
+          break;
+        }
+        const masked = maskRow(raw, scope);
+        if (words === undefined || holdsWords(masked, words)) rows.push(masked);
+        cursor = { urgency: raw.urgency, at: raw.raised_at, id: raw.id };
+      }
+      if (read.length < size) break;
+    }
+    return { rows: rows.slice(0, want), truncated: truncated && rows.length < want };
   }
 
   /** The delta page, or `undefined` when the caller must re-read page one (a `since` the store never issued, one older than its log, or too many changes to list). */
@@ -149,13 +192,27 @@ export class FindReader {
     // The last word on an id wins: a tombstone after a change is a removal.
     const latest = new Map<string, boolean>();
     for (const change of changed.rows) if (change.entity === 'ask') latest.set(change.id, change.tombstone);
-    const gone = [...latest].filter(([, tombstone]) => tombstone).map(([id]) => id as AskId);
     const live = [...latest].filter(([, tombstone]) => !tombstone).map(([id]) => idNumber(id));
-    const rows = live.length === 0 ? [] : await store.rows<AskListDb>(planDelta(live, query, caller));
+    const words = isWordSearch(query) ? (query.search ?? '').toLowerCase() : undefined;
+    const rows: AskRow[] = [];
+    const left: AskId[] = [];
+    // A changed ask in the query's scope is a row only while it still matches the parts of the query a row's state does not
+    // drop: `in: me` (it waits on the owner now) and a word search (its masked words). One that no longer does is `gone` —
+    // which the caller removes — so the delta never adds to a list an ask that does not belong in it.
+    for (let from = 0; from < live.length; from += READ_CHUNK)
+      for (const raw of await store.rows<FoundDb>(planDelta(live.slice(from, from + READ_CHUNK), query, caller))) {
+        const masked = maskRow(raw, scope);
+        const row = toRow(masked, now);
+        const waitsOnOwner = query.in !== 'me' || row.waiting === 'owner';
+        if (waitsOnOwner && (words === undefined || holdsWords(masked, words))) rows.push(row);
+        else left.push(row.id);
+      }
+    rows.sort((a, b) => idNumber(a.id) - idNumber(b.id));
+    const gone = [...[...latest].filter(([, tombstone]) => tombstone).map(([id]) => id as AskId), ...left];
     return {
       v: 1,
       entity: 'ask',
-      rows: rows.map(row => maskRow(toRow(row, now), scope)),
+      rows,
       ...(gone.length === 0 ? {} : { gone }),
       next: null,
       version: Math.max(version, changed.version),
@@ -171,7 +228,10 @@ export class FindReader {
     const parsed = AskIdSchema.safeParse(ref);
     if (!parsed.success) throw new AskNotFoundError(ref);
     const id = idNumber(parsed.data);
-    const limit = Math.min(query.limit ?? FIND_DEFAULT_LIMIT, which === 'messages' ? MESSAGE_PAGE_MAX : FIND_MAX_LIMIT);
+    const limit = Math.min(
+      query.limit ?? FIND_DEFAULT_LIMIT,
+      which === 'messages' ? MESSAGE_PAGE_MAX : which === 'versions' ? VERSION_PAGE_MAX : FIND_MAX_LIMIT,
+    );
     if (!Number.isInteger(limit) || limit < 1) throw new AskQueryError('limit is 1 to 200');
     const after = query.cursor === undefined ? undefined : offsetOf(query.cursor);
     return await this.#masked(async scope => {
@@ -183,14 +243,15 @@ export class FindReader {
           : which === 'messages'
             ? await this.#keyed(planMessages(id, after ?? 0, limit + 1), limit, 'seq', row => ({
                 seq: row.seq as number,
-                who: row.who as string,
+                who: scope.text(row.who as string),
                 text: scope.text(row.text as string),
                 at: row.at as string,
               }))
             : await this.#keyed(planVersions(id, after ?? 0, limit + 1), limit, 'v', row => ({
                 v: row.v as number,
                 at: row.at as string,
-                summary: scope.text(row.summary as string),
+                // Masked before it is cut: the stored `summary` column is already cut, so a secret it split would leak a prefix.
+                summary: summaryOf(scope.text(row.why_head as string)),
               }));
       return {
         v: 1 as const,
@@ -215,14 +276,18 @@ export class FindReader {
     let last = afterOrd;
     let bytes = 0;
     let exhausted = false;
-    while (rows.length < limit && bytes < pageBytes) {
+    while (rows.length < limit) {
       const tab = await store.one<{ tab: string; ord: number; body: string }>(planTab(id, last));
       if (tab === undefined) {
         exhausted = true;
         break;
       }
-      rows.push({ tab: tab.tab, body: scope.text(tab.body) });
-      bytes += Buffer.byteLength(tab.body);
+      const masked = { tab: scope.text(tab.tab), body: scope.text(tab.body) };
+      // The budget counts what is SENT (masked, JSON-escaped) and stops BEFORE the tab that would cross it; the first tab is always served.
+      const size = Buffer.byteLength(JSON.stringify(masked));
+      if (rows.length > 0 && bytes + size > pageBytes) break;
+      rows.push(masked);
+      bytes += size;
       last = tab.ord;
     }
     const more = !exhausted && (await store.one(planTabAfter(id, last))) !== undefined;
@@ -266,10 +331,21 @@ export class FindReader {
   }
 }
 
-/** A row with its title and summary masked, and still within its 512 B (a marker can be longer than what it hides). */
-const maskRow = (row: AskRow, scope: RedactionScope): AskRow =>
-  fitRow({
-    ...row,
-    title: scope.text(row.title),
-    ...(row.summary === undefined ? {} : { summary: scope.text(row.summary) }),
-  });
+/**
+ * A row with every free-text field masked BEFORE anything is cut: the title whole (`toRow`'s fit comes after), and the
+ * summary made fresh from the masked head of `why` (the stored summary was cut at write time, and a vault matches whole
+ * values only). GAP: a secret that starts in the first 160 characters and runs past `WHY_HEAD` is matched by no
+ * window, so its beginning would show in the summary; no vault value is that long today.
+ */
+const maskRow = (row: FoundDb, scope: RedactionScope): FoundDb => ({
+  ...row,
+  title: scope.text(row.title),
+  summary: summaryOf(scope.text(row.why_head)),
+  raiser: scope.text(row.raiser),
+  about_ref: row.about_ref === null ? null : scope.text(row.about_ref),
+  from_ferret: row.from_ferret === null ? null : scope.text(row.from_ferret),
+});
+
+/** Whether the MASKED title or summary holds the (lowered) words. */
+const holdsWords = (row: Pick<FoundDb, 'title' | 'summary'>, words: string): boolean =>
+  row.title.toLowerCase().includes(words) || row.summary.toLowerCase().includes(words);

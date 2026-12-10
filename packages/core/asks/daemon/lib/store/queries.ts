@@ -11,7 +11,7 @@ export interface Plan {
 export const SEARCH_WINDOW = 2_000;
 
 const REFERENCE = /^[\^!]?(A[1-9][0-9]*)$/u;
-export const escapeLike = (text: string): string => text.replace(/[\\%_]/gu, '\\$&');
+const escapeLike = (text: string): string => text.replace(/[\\%_]/gu, '\\$&');
 
 /** The ref a search names (`^A12`, `!A12`, `A12`), as its row number; `undefined` for words. */
 export const searchedId = (search: string | undefined): number | undefined => {

@@ -92,3 +92,84 @@ describe('since=<version>', () => {
     expect(old.reset).toBe(true);
   });
 });
+
+describe('since=<version> keeps the scope of the page it continues (M2)', () => {
+  const owner = (rig: Awaited<ReturnType<typeof asksRig>>, ref: string, waiting: 'owner' | 'ferret') =>
+    write(
+      rig,
+      [
+        {
+          sql: 'UPDATE asks SET waiting = ?, version = version + 1 WHERE id = ?',
+          params: [waiting, Number(ref.slice(1))],
+        },
+      ],
+      [{ id: ref }],
+    );
+
+  test('`in: me`: an ask that stopped waiting on the owner comes back as `gone`, not as a row', async () => {
+    const rig = await fresh();
+    const [one, two] = await seed(rig, 2);
+    const reader = readerOf(rig);
+    const first = await reader.find('plugin-a', { in: 'me' });
+    expect(ids(first)).toEqual([one as string, two as string].sort());
+    await owner(rig, one as string, 'ferret');
+    await write(rig, [noop()], [{ id: two as string }]);
+    const delta = await reader.find('plugin-a', { in: 'me', since: first.version });
+    expect(delta.rows.map(row => String(row.id))).toEqual([two as string]);
+    expect(delta.gone).toEqual([one as never]);
+  });
+
+  test('`in: me`: an ask that BEGAN waiting on the owner is a row', async () => {
+    const rig = await fresh();
+    const [one] = await seed(rig, 1);
+    await owner(rig, one as string, 'ferret');
+    const reader = readerOf(rig);
+    const first = await reader.find('plugin-a', { in: 'me' });
+    expect(first.rows).toEqual([]);
+    await owner(rig, one as string, 'owner');
+    const delta = await reader.find('plugin-a', { in: 'me', since: first.version });
+    expect(delta.rows.map(row => String(row.id))).toEqual([one as string]);
+    expect(delta.gone).toBeUndefined();
+  });
+
+  test('a word search: a changed ask that does not match the words is `gone`, one that does is a row', async () => {
+    const rig = await fresh();
+    const [one, two, three] = await seed(rig, 3);
+    const retitle = (ref: string, title: string) =>
+      write(
+        rig,
+        [{ sql: 'UPDATE asks SET title = ? WHERE id = ?', params: [title, Number(ref.slice(1))] }],
+        [{ id: ref }],
+      );
+    await retitle(one as string, 'the signing key');
+    await retitle(two as string, 'the signing cert');
+    const reader = readerOf(rig);
+    const first = await reader.find('plugin-a', { search: 'signing' });
+    expect(ids(first)).toEqual([one as string, two as string].sort());
+    await retitle(one as string, 'something else'); // left the search
+    await retitle(two as string, 'the SIGNING cert, renewed'); // still in it
+    await retitle(three as string, 'unrelated'); // never in it, but changed
+    const delta = await reader.find('plugin-a', { search: 'signing', since: first.version });
+    expect(delta.rows.map(row => String(row.id))).toEqual([two as string]);
+    expect([...(delta.gone ?? [])].map(String).sort()).toEqual([one as string, three as string].sort());
+  });
+
+  test('a delta never searches the raw text: a prefix of a masked secret matches no changed row', async () => {
+    const rig = await fresh();
+    const [one] = await seed(rig, 1);
+    const reader = readerOf(rig);
+    const first = await reader.find('plugin-a', {});
+    await write(
+      rig,
+      [
+        {
+          sql: 'UPDATE asks SET title = ? WHERE id = ?',
+          params: ['key sk-live-0123456789abcdef', Number(one?.slice(1))],
+        },
+      ],
+      [{ id: one as string }],
+    );
+    const delta = await reader.find('plugin-a', { search: 'sk-live-0123', since: first.version });
+    expect(delta.rows).toEqual([]);
+  });
+});

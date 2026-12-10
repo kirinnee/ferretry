@@ -1,6 +1,16 @@
 import { type AskFindParsed, type AskState, AskQueryError, decodeCursor, queryHash } from '../../contract/v2/index.ts';
-import { escapeLike, isWordSearch, type Plan, SEARCH_WINDOW, searchedId } from '../lib/store/queries.ts';
+import { type Plan, searchedId } from '../lib/store/queries.ts';
 import { ROW_COLUMNS } from '../lib/store/rows.ts';
+
+/**
+ * How much of an ask's `why` a read takes (characters), so the reader can mask it and THEN cut the summary from it. The
+ * stored `summary` is cut at write time: a secret the cut split would leave its prefix there, and the vault matches whole
+ * values only. A read therefore never serves the stored summary; it masks this head and summarises the result.
+ */
+const WHY_HEAD = 2_048;
+
+/** The list columns plus the head of `why` that a masked summary is built from. */
+const FIND_COLUMNS = `${ROW_COLUMNS}, substr(why, 1, ${WHY_HEAD}) AS why_head`;
 
 /** Where a walk stands inside one state's range: the last row served. */
 export interface Keyset {
@@ -130,29 +140,28 @@ export function planRange(
     }
   }
   const order = ORDER[query.sort];
-  const base = `SELECT ${ROW_COLUMNS} FROM asks WHERE ${where.join(' AND ')} ORDER BY ${order}`;
-  if (!isWordSearch(query)) return { sql: `${base} LIMIT ?`, params: [...params, limit] };
-  const like = `%${escapeLike((query.search ?? '').toLowerCase())}%`;
+  // Words are never matched here: that would search the RAW text (a prefix of a secret would find its ask). The reader
+  // masks each row of this range and matches the masked text itself.
   return {
-    sql: `SELECT * FROM (${base} LIMIT ${SEARCH_WINDOW}) WHERE (lower(title) LIKE ? ESCAPE '\\' OR lower(summary) LIKE ? ESCAPE '\\') ORDER BY ${order} LIMIT ?`,
-    params: [...params, like, like, limit],
+    sql: `SELECT ${FIND_COLUMNS} FROM asks WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`,
+    params: [...params, limit],
   };
 }
 
-/** The candidate set of a word search in one state, counted up to one past its window: more than {@link SEARCH_WINDOW} means truncated. */
-export function planSearchWindow(query: AskFindParsed, state: AskState, caller: string, now: string): Plan {
-  const { where, params } = rangeConditions(query, state, caller, now);
-  return {
-    sql: `SELECT count(*) AS n FROM (SELECT 1 FROM asks WHERE ${where.join(' AND ')} LIMIT ${SEARCH_WINDOW + 1})`,
-    params,
-  };
-}
-
-/** The rows of a `since` delta: the changed ids (at most 200) inside the query's scope, in ANY state. */
+/**
+ * The rows of a `since` delta: the changed ids (at most 50 a read: a row carries the head of its `why`) inside the query's
+ * scope (kind, `in` but not `me`, key, a reference search), in ANY state. `me` and word search are decided by the reader
+ * on the masked row.
+ */
 export function planDelta(ids: readonly number[], query: AskFindParsed, caller: string): Plan {
   const { where, params } = scopeConditions(query, caller, '', true);
+  const wanted = searchedId(query.search);
+  if (wanted !== undefined) {
+    where.push('id = ?');
+    params.push(wanted);
+  }
   return {
-    sql: `SELECT ${ROW_COLUMNS} FROM asks WHERE id IN (${ids.map(() => '?').join(', ')})${where.map(clause => ` AND ${clause}`).join('')} ORDER BY id LIMIT ${Math.max(1, ids.length)}`,
+    sql: `SELECT ${FIND_COLUMNS} FROM asks WHERE id IN (${ids.map(() => '?').join(', ')})${where.map(clause => ` AND ${clause}`).join('')} ORDER BY id LIMIT ${Math.max(1, ids.length)}`,
     params: [...ids, ...params],
   };
 }
@@ -180,6 +189,6 @@ export const planMessages = (id: number, afterSeq: number, limit: number): Plan 
 
 /** Versions after `afterV` by the primary key `(ask_id, v)`. */
 export const planVersions = (id: number, afterV: number, limit: number): Plan => ({
-  sql: 'SELECT v, at, summary FROM ask_versions WHERE ask_id = ? AND v > ? ORDER BY v LIMIT ?',
+  sql: `SELECT v, at, substr(coalesce(json_extract(content_json, '$.why'), ''), 1, ${WHY_HEAD}) AS why_head FROM ask_versions WHERE ask_id = ? AND v > ? ORDER BY v LIMIT ?`,
   params: [id, afterV, limit],
 });

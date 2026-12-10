@@ -61,3 +61,23 @@ test('versions page by their key, and an ask with no children answers an empty l
   expect((await readerOf(rig).child(ref, 'messages')).rows).toEqual([]);
   expect((await readerOf(rig).child(ref, 'messages')).next).toBeNull();
 });
+
+test('L1: the tab budget counts the masked, JSON-escaped bytes sent, and stops before the tab that would cross it', async () => {
+  // A `"` is one byte raw and two escaped: four 30,000-quote tabs are 120 KB raw but 240 KB on the wire.
+  const ref = await rig
+    .service()
+    .view('plugin-a')
+    .raise(ask(4, { tabs: ['a', 'b', 'c', 'd'].map(name => ({ name, body: '"'.repeat(30_000) })) }), {
+      requestId: 'c4',
+    });
+  const reader = readerOf(rig, undefined, { pageBytes: 100_000 });
+  const names: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await reader.child(ref, 'tabs', cursor === undefined ? {} : { cursor });
+    expect(Buffer.byteLength(JSON.stringify(page.rows))).toBeLessThanOrEqual(100_000);
+    names.push(...page.rows.map(row => (row as { tab: string }).tab));
+    cursor = page.next ?? undefined;
+  } while (cursor !== undefined);
+  expect(names).toEqual(['a', 'b', 'c', 'd']);
+});

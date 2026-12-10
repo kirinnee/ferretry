@@ -74,3 +74,56 @@ test('a write between two pages neither repeats nor skips a row the walk had not
   for (const row of second.rows) expect(before.has(row.id)).toBe(false);
   expect(second.rows.length).toBeGreaterThan(0);
 });
+
+test('M1: an ask whose state changes between two pages of a multi-state walk is seen again, never lost — and the delta since page one reports the move', async () => {
+  const fresh = await asksRig();
+  try {
+    const refs = await seed(fresh, 4);
+    const reader = readerOf(fresh);
+    const query = { state: ['open', 'answered'], limit: 2 } as never;
+    const first = await reader.find('plugin-a', query);
+    const firstIds = first.rows.map(row => String(row.id));
+    // The newest ask (already served on page one) is answered between the pages: it now sorts into the answered range.
+    await setState(fresh, firstIds[0] as string, 'answered');
+    const seen = [...firstIds];
+    let cursor = first.next ?? undefined;
+    while (cursor !== undefined) {
+      const page = await reader.find('plugin-a', { ...(query as object), cursor } as never);
+      seen.push(...page.rows.map(row => String(row.id)));
+      cursor = page.next ?? undefined;
+    }
+    // Stated rule (contract `Page`): a move may show an id twice in one walk; a client applies rows by id. Nothing is lost.
+    expect([...new Set(seen)].sort()).toEqual([...refs].sort());
+    expect(seen.filter(id => id === firstIds[0])).toHaveLength(2);
+    // And the delta from page one's version carries the move, so the final row for that id is the answered one.
+    const delta = await reader.find('plugin-a', { ...(query as object), since: first.version } as never);
+    expect(delta.rows.map(row => [String(row.id), row.state])).toEqual([[firstIds[0] as string, 'answered']]);
+  } finally {
+    await fresh.dispose();
+  }
+});
+
+test('M1: an ask that moves to an EARLIER state behind the cursor is skipped by the walk and reported by the delta', async () => {
+  const fresh = await asksRig();
+  try {
+    const refs = await seed(fresh, 4);
+    await setState(fresh, refs[0] as string, 'answered'); // the oldest ask starts in the later range
+    const reader = readerOf(fresh);
+    const query = { state: ['open', 'answered'], limit: 2 } as never;
+    const first = await reader.find('plugin-a', query);
+    await setState(fresh, refs[0] as string, 'open'); // moved to a range the walk has passed through
+    const seen = first.rows.map(row => String(row.id));
+    let cursor = first.next ?? undefined;
+    while (cursor !== undefined) {
+      const page = await reader.find('plugin-a', { ...(query as object), cursor } as never);
+      seen.push(...page.rows.map(row => String(row.id)));
+      cursor = page.next ?? undefined;
+    }
+    const delta = await reader.find('plugin-a', { ...(query as object), since: first.version } as never);
+    expect(delta.rows.map(row => [String(row.id), row.state])).toEqual([[refs[0] as string, 'open']]);
+    // Walk + delta together cover every ask.
+    expect([...new Set([...seen, ...delta.rows.map(row => String(row.id))])].sort()).toEqual([...refs].sort());
+  } finally {
+    await fresh.dispose();
+  }
+});

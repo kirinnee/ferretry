@@ -98,9 +98,17 @@ export interface Page<Row> {
   /** `since` was older than the tombstone window: the caller re-reads page one. */
   readonly reset?: true;
   /**
-   * A `since=` delta only: the asks a tombstone removed after `since`. How a caller applies a delta: replace each row by
-   * its id (or drop it when its `state` is not one the caller's query lists: a delta carries every change in the query's
-   * scope, in any state), drop every id in `gone`, and keep `version` as the next `since`.
+   * A `since=` delta only: the ids to remove from the list — the asks a tombstone removed after `since`, and the changed asks
+   * that no longer match the query's `in: me` or its words (so a delta never adds to a list an ask that does not belong in
+   * it). How a caller applies a delta: replace each row by its id (or drop it when its `state` is not one the caller's
+   * query lists: a delta carries every change in the query's scope, in any state), drop every id in `gone`, and keep
+   * `version` as the next `since`.
+   *
+   * A walk over SEVERAL states (`state: ['open', 'answered']`) lists one state after another, and a state can change while
+   * it runs. So a caller applies every page's rows BY ID: an ask that moved to a later state after its page was read may
+   * show again on that state's page (the second copy is the newer one), and one that moved to an earlier state behind the
+   * walk is not shown again — the delta from the first page's `version` carries both moves, so a caller that wants an exact
+   * list continues with `since` = page one's `version` after the walk.
    */
   readonly gone?: readonly AskId[];
 }

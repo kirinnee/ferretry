@@ -5,7 +5,6 @@ import {
   planDelta,
   planMessages,
   planRange,
-  planSearchWindow,
   planTab,
   planTabAfter,
   planVersions,
@@ -21,16 +20,13 @@ const planOf = async (sql: string, params: readonly unknown[]): Promise<string[]
   if (!answered.ok) throw new Error(`explain failed: ${answered.error.kind}`);
   return answered.value.map(row => row.detail);
 };
-const scans = (plan: readonly string[]): string[] =>
-  plan.filter(
-    line => /^SCAN (?!\(subquery|.*subquery)/u.test(line) && !/^SCAN [a-z_]+ USING (COVERING )?INDEX/u.test(line),
-  );
+// Any `SCAN` of a table OR of a whole index fails: a full index walk is still a walk of every row.
+const scans = (plan: readonly string[]): string[] => plan.filter(line => /^SCAN (?!\(subquery|.*subquery)/u.test(line));
 const sorts = (plan: readonly string[]): string[] => plan.filter(line => /TEMP B-TREE/u.test(line));
 
 /** Shapes that sort a small bounded set on purpose: each names why. */
 const MAY_SORT = new Set([
   'ferret', // the UNION of one ferret's two id lists: at most that ferret's own asks
-  'words', // the bounded 2,000-row window
 ]);
 
 const SHAPES: readonly [string, AskFindQuery][] = [
@@ -66,7 +62,8 @@ test('the delta, the search window, the child reads and the existence check use 
   const shapes = [
     planDelta([1, 2, 3], parseFindQuery({ in: 'ferret:s1', type: ['yesno'], key: 'k' }), 'plugin-a'),
     planDelta([1], parseFindQuery({ in: 'task:F1' }), 'plugin-a'),
-    planSearchWindow(parseFindQuery({ search: 'words' }), 'open', 'plugin-a', NOW),
+    planDelta([1, 2], parseFindQuery({ in: 'me', search: 'words' }), 'plugin-a'),
+    planDelta([1], parseFindQuery({ search: '^A12' }), 'plugin-a'),
     planAskExists(1),
     planTab(1, -1),
     planTabAfter(1, 0),
@@ -77,6 +74,9 @@ test('the delta, the search window, the child reads and the existence check use 
     const lines = await planOf(shape.sql, shape.params);
     expect(scans(lines)).toEqual([]);
   }
+  // A delta by id sorts only its own (at most 50) ids by the primary key: no temp b-tree on the non-ferret shapes.
+  const delta = planDelta([1, 2], parseFindQuery({ in: 'task:F1' }), 'plugin-a');
+  expect(sorts(await planOf(delta.sql, delta.params))).toEqual([]);
   // The messages and versions reads walk the primary key in order: no sorter. Tabs sort at most six rows by `ord`.
   expect(sorts(await planOf(planMessages(1, 0, 101).sql, planMessages(1, 0, 101).params))).toEqual([]);
   expect(sorts(await planOf(planVersions(1, 0, 101).sql, planVersions(1, 0, 101).params))).toEqual([]);
