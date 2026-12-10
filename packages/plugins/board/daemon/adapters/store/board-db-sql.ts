@@ -7,8 +7,7 @@ import { CARD_COLUMNS } from './card-rows.ts';
 
 /** The `tasks` columns, comma separated, in the order `cardParams` yields them. */
 export const COLUMN_LIST = CARD_COLUMNS.join(', ');
-/** One `?` per `tasks` column. */
-export const PLACEHOLDERS = CARD_COLUMNS.map(() => '?').join(', ');
+const PLACEHOLDERS = CARD_COLUMNS.map(() => '?').join(', ');
 
 /** A new card at version 1 (parameters: `cardParams(row)`). */
 export const INSERT_TASK_SQL = `INSERT INTO tasks (${COLUMN_LIST}, version) VALUES (${PLACEHOLDERS}, 1)`;
