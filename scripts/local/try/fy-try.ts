@@ -3,6 +3,8 @@
  * `fy-try`: one real Ferretry 5.0 test instance per pull request, on this box, each inside a Docker container
  * (design: the try-links DESIGN.md §3–§7; the container model replaces the systemd units).
  *
+ *   fy-try login claude|codex   sign a dedicated TRY login in, on the host, with the harness's own CLI
+ *   fy-try login status         whether each try login is signed in and allowed
  *   fy-try up <pr> [--no-app]   build the PR's merge commit, start its container, seed it, prove the logins are personal
  *   fy-try pair <pr>            the loop the owner meets in a terminal: a fresh pairing link until one is redeemed
  *   fy-try status               one line per slot
@@ -11,7 +13,8 @@
  * THE RULES THIS FILE KEEPS (each one is a measured failure of something simpler):
  *   - A test instance can touch only what is mounted into its container: `/nix/store` read-only (never `/nix`: its `var/`
  *     holds the nix-daemon socket), its own binaries read-only, its
- *     own home, and the two personal logins (`~/.claude`, `~/.claude.json`, `~/.codex`). No docker socket, not privileged,
+ *     own home, and the dedicated TRY logins (`~/.fy-try/logins/…`, never the owner's own `~/.claude`, `~/.claude.json` or
+ *     `~/.codex` unless `--real-logins` is asked for one PR). No docker socket, not privileged,
  *     bridge network, no published port, no added capability, uid 1000. The tool reads that back from `docker inspect`
  *     after every start and refuses an instance that differs.
  *   - Every `fy` call at an instance is a `docker exec` into its container: the container's environment is the only one the
@@ -25,6 +28,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -42,6 +46,11 @@ import {
   APP_WORKFLOW,
   type AccountFacts,
   BASE_BRANCH,
+  type LoginHarness,
+  type LoginMode,
+  type LoginState,
+  LOGIN_HARNESSES,
+  REAL_LOGINS_WARNING,
   CLEAR_SCREEN,
   IMAGE,
   SAMPLE_SCRIPT,
@@ -77,6 +86,19 @@ import {
   homeProblem,
   hostCredentialHome,
   isBunCacheVolumeName,
+  loginArgs,
+  loginChildEnv,
+  loginDoneText,
+  loginState,
+  loginStateText,
+  loginTerminalProblem,
+  loginsLabel,
+  parseLoginHarness,
+  slotLogins,
+  tryClaudeJson,
+  tryCodexAuth,
+  tryLoginDirs,
+  tryLoginsRefusal,
   inHome,
   instanceRunArgs,
   isTryContainerName,
@@ -328,17 +350,42 @@ function readJsonFile(path: string): unknown {
   }
 }
 
-/** The host's two accounts, checked against the allowlist and the liftoff rules. Names only; no address is ever printed. */
-function hostAccountProblems(): readonly string[] {
-  const allowedPath = join(ROOT, 'allowed-accounts');
-  if (!existsSync(allowedPath)) return [`${allowedPath} does not exist`];
-  const allowed = parseAllowedAccounts(readFileSync(allowedPath, 'utf8'));
-  const checks: readonly [string, AccountFacts][] = [
-    ['claude', claudeAccount(readJsonFile(join(USER_HOME, '.claude.json')))],
-    ['codex', codexAccount(readJsonFile(join(USER_HOME, '.codex', 'auth.json')))],
-  ];
+const ALLOWED_PATH = join(ROOT, 'allowed-accounts');
+const readAllowed = (): ReadonlySet<string> | undefined =>
+  existsSync(ALLOWED_PATH) ? parseAllowedAccounts(readFileSync(ALLOWED_PATH, 'utf8')) : undefined;
+
+/** The accounts of the logins a container of this mode mounts: the try ones, or (`--real-logins`) the owner's own. */
+function accountsFor(mode: LoginMode): Readonly<Record<LoginHarness, AccountFacts>> {
+  return mode === 'try'
+    ? {
+        claude: claudeAccount(readJsonFile(tryClaudeJson(ROOT))),
+        codex: codexAccount(readJsonFile(tryCodexAuth(ROOT))),
+      }
+    : {
+        claude: claudeAccount(readJsonFile(join(USER_HOME, '.claude.json'))),
+        codex: codexAccount(readJsonFile(join(USER_HOME, '.codex', 'auth.json'))),
+      };
+}
+
+const tryLoginStates = (): Readonly<Record<LoginHarness, LoginState>> => {
+  const allowed = readAllowed();
+  const accounts = accountsFor('try');
+  return { claude: loginState(accounts.claude, allowed), codex: loginState(accounts.codex, allowed) };
+};
+
+/**
+ * The accounts a container of this mode would hold, checked against the allowlist and the liftoff rules. Names only; no
+ * address is ever printed. Try mode: both try logins signed in and allowed, or one sentence (sign them in first).
+ */
+function accountProblems(mode: LoginMode): readonly string[] {
+  if (mode === 'try') {
+    const refusal = tryLoginsRefusal(tryLoginStates());
+    return refusal === undefined ? [] : [refusal];
+  }
+  if (!existsSync(ALLOWED_PATH)) return [`${ALLOWED_PATH} does not exist`];
+  const allowed = parseAllowedAccounts(readFileSync(ALLOWED_PATH, 'utf8'));
   const problems: string[] = [];
-  for (const [name, facts] of checks) {
+  for (const [name, facts] of Object.entries(accountsFor('real'))) {
     const problem = accountProblem(facts, allowed);
     if (problem !== undefined) problems.push(`${name}: ${ACCOUNT_PROBLEM_SENTENCE[problem]}`);
   }
@@ -356,6 +403,9 @@ function failProof(slot: number | undefined, problems: readonly string[], unlink
     `personal-login check failed${unlink ? ' (runtimes unlinked, instance removed)' : ''}:\n  - ${problems.join('\n  - ')}`,
   );
 }
+
+/** The logins THIS `up` call starts its container with: `try` unless `--real-logins` was given. A rebuild never inherits the old mode. */
+let upLogins: LoginMode = 'try';
 
 function listRuntimes(slot: number) {
   return parseRuntimes(json(fyCall(slot, ['runtime', 'ls', '--json']).out));
@@ -427,7 +477,7 @@ function proveContainer(slot: number): void {
   const problems =
     facts === undefined
       ? ['docker inspect did not describe the container']
-      : containerProblems(facts, pathsOf(slot), profileBin());
+      : containerProblems(facts, pathsOf(slot), profileBin(), upLogins);
   if (problems.length > 0) {
     loginProofFailed = true;
     removeContainer(containerName(slot));
@@ -628,6 +678,7 @@ function swapIn(slot: number): void {
   const next = slotBinNew(ROOT, slot);
   const old = slotBinOld(ROOT, slot);
   const wasRunning = containerRunning(slot);
+  const oldLogins = slotLogins(readSlots().find(record => record.slot === slot)?.logins);
   const hadBin = existsSync(bin);
   stopFerrets(slot);
   removeContainer(containerName(slot));
@@ -639,7 +690,7 @@ function swapIn(slot: number): void {
     removeContainer(containerName(slot));
     rmSync(bin, { recursive: true, force: true });
     if (existsSync(old)) renameSync(old, bin);
-    if (wasRunning && !loginProofFailed) docker([...instanceRunArgs(pathsOf(slot), profileBin())]);
+    if (wasRunning && !loginProofFailed) docker([...instanceRunArgs(pathsOf(slot), profileBin(), oldLogins)]);
   });
 }
 
@@ -651,7 +702,8 @@ function swapDone(slot: number): void {
 
 // ─── up ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-async function up(pr: number, noApp: boolean, want: number | undefined): Promise<void> {
+async function up(pr: number, noApp: boolean, want: number | undefined, logins: LoginMode): Promise<void> {
+  upLogins = logins;
   // Ctrl-C or a kill mid-build must undo the same things a failure does: the build tree, the half-built `bin.new/`, a reserved
   // slot that has no build yet, and the build container. (`fail` runs the hooks once; so does this.)
   for (const [signal, code] of [
@@ -665,8 +717,10 @@ async function up(pr: number, noApp: boolean, want: number | undefined): Promise
       process.exit(code);
     });
   }
-  const early = hostAccountProblems();
+  // Before anything is built: the logins this container would hold must be personal ones (try mode: signed in and allowed).
+  const early = accountProblems(logins);
   if (early.length > 0) failProof(undefined, early, false);
+  if (logins === 'real') console.log(REAL_LOGINS_WARNING);
   const pull = readPull(pr);
   const refusal = refusePull(pr, pull);
   if (refusal !== undefined) fail(refusal);
@@ -717,9 +771,10 @@ async function up(pr: number, noApp: boolean, want: number | undefined): Promise
   const paths = pathsOf(slot);
   swapIn(slot);
   mkdirSync(slotHome(ROOT, slot), { recursive: true, mode: 0o700 });
+  if (logins === 'try') ensureLoginDirs();
   step(`starting ${containerName(slot)}`);
   const booting = Date.now();
-  const started = docker([...instanceRunArgs(paths, profileBin())]);
+  const started = docker([...instanceRunArgs(paths, profileBin(), logins)]);
   if (started.code !== 0) fail(`docker run failed: ${started.err.trim()}`);
   await waitReady(slot);
   step(`ready in ${seconds(booting)}`);
@@ -727,7 +782,7 @@ async function up(pr: number, noApp: boolean, want: number | undefined): Promise
 
   seed(slot);
   const problems = proveLinked(slot);
-  const after = hostAccountProblems();
+  const after = accountProblems(logins);
   if (problems.length + after.length > 0) failProof(slot, [...problems, ...after], true);
 
   await withLock(() =>
@@ -735,6 +790,7 @@ async function up(pr: number, noApp: boolean, want: number | undefined): Promise
       upsertSlot(readSlots(), {
         ...(readSlots().find(record => record.slot === slot) ?? { created: new Date().toISOString(), pr, slot }),
         sha: built,
+        logins,
         ...(appRun === undefined ? {} : { appRunId: appRun.id }),
       }),
     ),
@@ -753,6 +809,7 @@ async function up(pr: number, noApp: boolean, want: number | undefined): Promise
   console.log(
     `  slot ${slot} · port ${slotPort(slot)} · container ${containerName(slot)} · built from ${short(built)}`,
   );
+  console.log(`  ${loginsLabel(logins)}`);
   console.log(`  link ${appLink(pr)}${noApp ? '  (no app was built: --no-app)' : ''}`);
   console.log(`  next: fy-try pair ${pr}`);
 }
@@ -796,6 +853,49 @@ function seed(slot: number): void {
   const project = fyCall(slot, ['project', 'add', sampleDir(USER_HOME), '--name', 'sample', '--json']);
   if (project.code !== 0)
     console.log(`  (the sample project was not registered: ${project.err.trim().split('\n')[0] ?? 'no answer'})`);
+}
+
+// ─── login ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** `~/.fy-try/logins` and its folders, each 0700 (`mkdir` mode is masked by umask, so it is set again). */
+function ensureLoginDirs(): void {
+  mkdirSync(ROOT, { recursive: true, mode: 0o700 });
+  for (const dir of tryLoginDirs(ROOT)) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+  }
+}
+
+/**
+ * Sign one try login in, ON THE HOST, with the trusted harness CLI: never in a container, never PR code. The child gets a
+ * minimal environment (its own home, PATH, TERM, LANG), so nothing of the caller's login steers it to the real one.
+ */
+function login(harness: LoginHarness): void {
+  const terminal = loginTerminalProblem(process.stdin.isTTY === true, process.stdout.isTTY === true);
+  if (terminal !== undefined) fail(terminal);
+  const command = harness === 'claude' ? 'claude' : 'codex';
+  const binary = Bun.which(command) ?? fail(`${command} was not found on PATH`);
+  ensureLoginDirs();
+  // A login that is already signed in and allowed is never touched: signing in again could replace it.
+  const already = tryLoginStates()[harness];
+  if (already.kind === 'allowed') {
+    console.log(`${harness} try login is already signed in (allowed); nothing to do`);
+    return;
+  }
+  step(`signing in the try ${harness} login (a sign-in of its own; your real ${command} login is not touched)`);
+  const run = spawnSync(binary, [...loginArgs(harness)], {
+    env: { ...loginChildEnv(harness, ROOT, process.env) },
+    stdio: 'inherit',
+  });
+  if (run.status !== 0) fail(`${command} login did not finish (exit ${run.status ?? run.signal ?? '?'})`);
+  const state = tryLoginStates()[harness];
+  if (state.kind !== 'allowed') fail(loginDoneText(harness, state));
+  console.log(loginDoneText(harness, state));
+}
+
+function loginStatus(): void {
+  const states = tryLoginStates();
+  for (const harness of LOGIN_HARNESSES) console.log(`${harness}: ${loginStateText(states[harness])}`);
 }
 
 // ─── pair ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -907,6 +1007,7 @@ function status(): void {
         `port ${slotPort(record.slot)}`,
         `${containerName(record.slot)} ${running}`,
         rebuildVerdict(record.sha, current),
+        loginsLabel(slotLogins(record.logins)),
         `mem ${running === 'running' ? instanceMemory(record.slot) : '-'}`,
         appLink(record.pr),
       ].join(' · '),
@@ -938,7 +1039,11 @@ async function down(pr: number): Promise<void> {
 // ─── main ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const usage = `usage:
-  fy-try up <pr> [--no-app] [--slot=0-2]   build the PR and start its test instance
+  fy-try login claude|codex   sign in a try login (once; personal accounts only)
+  fy-try login status         is each try login signed in and allowed?
+  fy-try up <pr> [--no-app] [--slot=0-2] [--real-logins]
+                              build the PR and start its test instance with the try logins
+                              (--real-logins: the owner's REAL logins; only on request, one ready PR at a time)
   fy-try pair <pr>            show a fresh pairing link until a device pairs
   fy-try status               every instance
   fy-try down <pr>            remove an instance and everything of it`;
@@ -952,6 +1057,12 @@ async function main(argv: readonly string[]): Promise<void> {
   const operands = rest.filter(arg => !arg.startsWith('--'));
   const pr = parsePr(operands[0]);
   if (verb === 'status') return status();
+  if (verb === 'login') {
+    if (flags.length > 0 || operands.length !== 1) return fail(`login takes claude, codex or status\n${usage}`);
+    if (operands[0] === 'status') return loginStatus();
+    const harness = parseLoginHarness(operands[0]);
+    return harness === undefined ? fail(`login takes claude, codex or status\n${usage}`) : login(harness);
+  }
   if (verb === 'up' || verb === 'pair' || verb === 'down') {
     if (pr === undefined || operands.length !== 1) return fail(`${verb} needs one PR number\n${usage}`);
     const badSlot = flags.find(flag => flag.startsWith('--slot=') && parseSlotFlag(flag) === undefined);
@@ -959,12 +1070,18 @@ async function main(argv: readonly string[]): Promise<void> {
       return fail(`${badSlot}: there are only slots 0 to ${MAX_SLOTS - 1}, so --slot takes one of those\n${usage}`);
     }
     const unknown = flags.filter(
-      flag => !(verb === 'up' && (flag === '--no-app' || parseSlotFlag(flag) !== undefined)),
+      flag =>
+        !(verb === 'up' && (flag === '--no-app' || flag === '--real-logins' || parseSlotFlag(flag) !== undefined)),
     );
     if (unknown.length > 0) return fail(`unknown option ${unknown.join(' ')}\n${usage}`);
     const slotFlag = flags.find(flag => flag.startsWith('--slot='));
     if (verb === 'up')
-      return up(pr, flags.includes('--no-app'), slotFlag === undefined ? undefined : parseSlotFlag(slotFlag));
+      return up(
+        pr,
+        flags.includes('--no-app'),
+        slotFlag === undefined ? undefined : parseSlotFlag(slotFlag),
+        flags.includes('--real-logins') ? 'real' : 'try',
+      );
     return verb === 'pair' ? pair(pr) : down(pr);
   }
   return fail(usage);

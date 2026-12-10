@@ -70,7 +70,16 @@ export interface SlotRecord {
   readonly created: string;
   /** The app workflow run, absent with `--no-app`. */
   readonly appRunId?: number;
+  /** Which logins the container was started with. A record from before this field mounted the owner's real ones. */
+  readonly logins?: LoginMode;
 }
+
+/** `try`: the dedicated try logins (the default). `real`: the owner's own homes (`--real-logins`, per PR, on request only). */
+export type LoginMode = 'try' | 'real';
+export const isLoginMode = (value: unknown): value is LoginMode => value === 'try' || value === 'real';
+/** What a slot record says; a record without the field predates try logins, so its container holds the real ones. */
+export const slotLogins = (logins: LoginMode | undefined): LoginMode => logins ?? 'real';
+export const loginsLabel = (mode: LoginMode): string => (mode === 'try' ? 'logins: try' : "logins: REAL (owner's)");
 
 export type SlotChoice =
   | { readonly kind: 'reuse'; readonly slot: number }
@@ -112,7 +121,7 @@ export function parseSlots(text: string | undefined): readonly SlotRecord[] {
   if (!Array.isArray(slots)) return [];
   const records: SlotRecord[] = [];
   for (const item of slots as Record<string, unknown>[]) {
-    const { pr, slot, sha, created, appRunId } = item ?? {};
+    const { pr, slot, sha, created, appRunId, logins } = item ?? {};
     if (typeof pr !== 'number' || typeof slot !== 'number' || typeof created !== 'string') continue;
     if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_SLOTS) continue;
     records.push({
@@ -121,6 +130,7 @@ export function parseSlots(text: string | undefined): readonly SlotRecord[] {
       created,
       ...(typeof sha === 'string' ? { sha } : {}),
       ...(typeof appRunId === 'number' ? { appRunId } : {}),
+      ...(isLoginMode(logins) ? { logins } : {}),
     });
   }
   return records;
@@ -311,22 +321,72 @@ export const pairTerminalProblem = (stdinTty: boolean, stdoutTty: boolean): stri
     ? undefined
     : "pair shows a live pairing code, so it needs a terminal on both input and output; run this in the owner's terminal";
 
+// ─── the try logins ──────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Dedicated logins, shared by every try instance and used by nothing else. `logins/claude` is a HOME, `logins/codex` a CODEX_HOME. */
+export const loginsRoot = (root: string): string => `${root}/logins`;
+export const tryClaudeHome = (root: string): string => `${loginsRoot(root)}/claude`;
+export const tryClaudeDir = (root: string): string => `${tryClaudeHome(root)}/.claude`;
+export const tryClaudeJson = (root: string): string => `${tryClaudeHome(root)}/.claude.json`;
+export const tryCodexHome = (root: string): string => `${loginsRoot(root)}/codex`;
+export const tryCodexAuth = (root: string): string => `${tryCodexHome(root)}/auth.json`;
+/** The folders that must exist (0700) before a login or a mount; parents first. */
+export const tryLoginDirs = (root: string): readonly string[] => [
+  loginsRoot(root),
+  tryClaudeHome(root),
+  tryClaudeDir(root),
+  tryCodexHome(root),
+];
+
+/** The owner's own homes: what a try container must never mount, or mount anything under (default mode). */
+export const realLoginPaths = (userHome: string): readonly string[] => [
+  `${userHome}/.claude`,
+  `${userHome}/.codex`,
+  `${userHome}/.claude.json`,
+];
+
+const stripSlashes = (path: string): string => path.replace(/\/+$/u, '') || '/';
+
+/** Whether a mount source IS one of the owner's real homes, lies under one, or is a folder that contains them (his home, `/`). */
+export function touchesRealLogins(src: string, userHome: string): boolean {
+  const clean = stripSlashes(src);
+  const home = stripSlashes(userHome);
+  return (
+    clean === '/' ||
+    clean === home ||
+    home.startsWith(`${clean}/`) ||
+    realLoginPaths(userHome).some(real => clean === real || clean.startsWith(`${real}/`))
+  );
+}
+
 /**
- * The ONLY paths an instance sees. Of the user's home it gets the two personal logins and nothing else: not `~/.ssh`, not
- * `~/.fy-try` (the allowlist lives there), not the other slots. `/nix/store` is read-only (never `/nix`: its `var/`
- * holds the nix-daemon socket); the slot's binaries are read-only;
- * the instance's own home is the one place it writes besides the two logins.
+ * The ONLY paths an instance sees. Of the user's home it gets NOTHING: not `~/.ssh`, not the owner's logins, not `~/.fy-try` (the
+ * allowlist lives there), not the other slots. `/nix/store` is read-only (never `/nix`: its `var/` holds the nix-daemon
+ * socket); the slot's binaries are read-only; the instance's own home is the one place it writes besides the logins.
+ * The logins are the dedicated try ones (`logins: 'try'`, the default); `'real'` (`--real-logins`) mounts the owner's own.
  */
-export function instanceMounts(paths: SlotPaths): readonly Mount[] {
-  return [
+export function instanceMounts(paths: SlotPaths, logins: LoginMode = 'try'): readonly Mount[] {
+  const base: readonly Mount[] = [
     { src: NIX_STORE, dst: NIX_STORE, readOnly: true },
     { src: slotBin(paths.root, paths.slot), dst: IN_BIN, readOnly: true },
     { src: slotHome(paths.root, paths.slot), dst: inHome(paths.userHome), readOnly: false },
-    { src: `${paths.userHome}/.claude`, dst: `${paths.userHome}/.claude`, readOnly: false },
-    { src: `${paths.userHome}/.codex`, dst: `${paths.userHome}/.codex`, readOnly: false },
-    // A single file: Claude Code's atomic rename onto it fails with EBUSY, and it then writes in place (measured).
-    { src: `${paths.userHome}/.claude.json`, dst: `${paths.userHome}/.claude.json`, readOnly: false },
   ];
+  const home = paths.userHome;
+  // The destinations are the same in both modes, so the in-container import of `store: host` does not change.
+  return logins === 'real'
+    ? [
+        ...base,
+        { src: `${home}/.claude`, dst: `${home}/.claude`, readOnly: false },
+        { src: `${home}/.codex`, dst: `${home}/.codex`, readOnly: false },
+        // A single file: Claude Code's atomic rename onto it fails with EBUSY, and it then writes in place (measured).
+        { src: `${home}/.claude.json`, dst: `${home}/.claude.json`, readOnly: false },
+      ]
+    : [
+        ...base,
+        { src: tryClaudeDir(paths.root), dst: `${home}/.claude`, readOnly: false },
+        { src: tryCodexHome(paths.root), dst: `${home}/.codex`, readOnly: false },
+        { src: tryClaudeJson(paths.root), dst: `${home}/.claude.json`, readOnly: false },
+      ];
 }
 
 /** The build's mounts: the toolchain, the one PR tree, bun's cache. No login, no home, no allowlist. */
@@ -394,10 +454,10 @@ const envFlags = (env: Readonly<Record<string, string>>): readonly string[] =>
   Object.entries(env).map(([name, value]) => `--env=${name}=${value}`);
 
 /** `docker run` arguments that start the daemon container. */
-export function instanceRunArgs(paths: SlotPaths, profileBin: string): readonly string[] {
+export function instanceRunArgs(paths: SlotPaths, profileBin: string, logins: LoginMode = 'try'): readonly string[] {
   return [
     ...commonFlags(containerName(paths.slot), 'daemon'),
-    ...instanceMounts(paths).map(mount => `--mount=${mountArg(mount)}`),
+    ...instanceMounts(paths, logins).map(mount => `--mount=${mountArg(mount)}`),
     ...envFlags(instanceEnv(paths, profileBin)),
     IMAGE,
     `${IN_BIN}/fyd`,
@@ -571,7 +631,12 @@ const GIB = 1024 ** 3;
  * no socket, not privileged, bridge network, nothing published, no added capability, the exact mount list, user 1000.
  * An empty list means it is.
  */
-export function containerProblems(facts: ContainerFacts, paths: SlotPaths, profileBin: string): readonly string[] {
+export function containerProblems(
+  facts: ContainerFacts,
+  paths: SlotPaths,
+  profileBin: string,
+  logins: LoginMode = 'try',
+): readonly string[] {
   const problems: string[] = [];
   if (!facts.running) problems.push('it is not running');
   if (facts.privileged) problems.push('it is privileged');
@@ -590,7 +655,10 @@ export function containerProblems(facts: ContainerFacts, paths: SlotPaths, profi
     problems.push('it mounts a docker socket');
   }
   if (facts.mounts.some(exposesNixVar)) problems.push('it mounts /nix/var (or /nix), where the nix-daemon socket is');
-  const wanted = instanceMounts(paths).map(mountKey).sort();
+  if (logins === 'try' && facts.mounts.some(mount => touchesRealLogins(mount.src, paths.userHome))) {
+    problems.push("it mounts the owner's real ~/.claude, ~/.codex or ~/.claude.json (or a folder holding them)");
+  }
+  const wanted = instanceMounts(paths, logins).map(mountKey).sort();
   const actual = facts.mounts.map(mountKey).sort();
   if (wanted.join('\n') !== actual.join('\n'))
     problems.push(`its mounts are not exactly the allowed set:\n    ${actual.join('\n    ')}`);
@@ -623,7 +691,8 @@ export const parseAllowedAccounts = (text: string): ReadonlySet<string> =>
 export function accountProblem(facts: AccountFacts, allowed: ReadonlySet<string>): AccountProblem | undefined {
   const email = facts.email?.trim().toLowerCase();
   if (email === undefined || email === '') return 'unreadable';
-  if (email.endsWith('@liftoff.ai')) return 'liftoff-address';
+  // Any liftoff domain (liftoff.ai, liftoff.io, a sub-domain of either): the part after the last "@" names liftoff.
+  if ((email.split('@').pop() ?? '').includes('liftoff')) return 'liftoff-address';
   if ((facts.organization ?? '').toLowerCase().includes('liftoff')) return 'liftoff-organization';
   if (!allowed.has(email)) return 'not-allowed';
   return undefined;
@@ -632,7 +701,7 @@ export function accountProblem(facts: AccountFacts, allowed: ReadonlySet<string>
 export const ACCOUNT_PROBLEM_SENTENCE: Readonly<Record<AccountProblem, string>> = {
   unreadable: 'the account could not be read',
   'not-allowed': 'the account is not a line of ~/.fy-try/allowed-accounts',
-  'liftoff-address': 'the account is a @liftoff.ai address',
+  'liftoff-address': 'the account is at a liftoff domain',
   'liftoff-organization': 'the account belongs to an organization named liftoff',
 };
 
@@ -659,6 +728,89 @@ export function codexAccount(json: unknown): AccountFacts {
     return { email: undefined };
   }
 }
+
+// ─── signing the try logins in ───────────────────────────────────────────────────────────────────────────────────
+
+export type LoginHarness = 'claude' | 'codex';
+export const LOGIN_HARNESSES: readonly LoginHarness[] = ['claude', 'codex'];
+export const parseLoginHarness = (text: string | undefined): LoginHarness | undefined =>
+  text === 'claude' || text === 'codex' ? text : undefined;
+
+/** The harness's own sign-in, as arguments of its command (`claude auth login` exists in the pinned version). */
+export const loginArgs = (harness: LoginHarness): readonly string[] =>
+  harness === 'claude' ? ['auth', 'login'] : ['login', '--device-auth'];
+
+/** A login prints a URL and reads a code: it needs a person's terminal on input and output. */
+export const loginTerminalProblem = (stdinTty: boolean, stdoutTty: boolean): string | undefined =>
+  stdinTty && stdoutTty
+    ? undefined
+    : "login needs a terminal on both input and output (it prints a link and reads a code); run this in the owner's terminal";
+
+/**
+ * The environment a login child gets: its own home and PATH, TERM, LANG, and nothing else. Nothing is copied from the caller
+ * but those three, so a `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `ANTHROPIC_*` of the caller cannot point it at the real login.
+ * Claude's HOME is the try home (its `.claude` and `.claude.json` land in it); Codex gets its CODEX_HOME, and a HOME that is
+ * the logins folder, which no container mounts.
+ */
+export function loginChildEnv(
+  harness: LoginHarness,
+  root: string,
+  caller: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string>> {
+  const common = {
+    PATH: caller.PATH ?? '/usr/bin:/bin',
+    TERM: caller.TERM ?? 'xterm-256color',
+    LANG: caller.LANG ?? 'C.UTF-8',
+  };
+  return harness === 'claude'
+    ? { HOME: tryClaudeHome(root), ...common }
+    : { HOME: loginsRoot(root), CODEX_HOME: tryCodexHome(root), ...common };
+}
+
+/** One try login: not signed in, signed in and allowed, or signed in and refused by a named rule. */
+export type LoginState =
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'allowed' }
+  | { readonly kind: 'refused'; readonly problem: AccountProblem };
+
+/** `facts` is the account read from the try login's file; `allowed` is the allowlist, absent when its file does not exist. */
+export function loginState(facts: AccountFacts, allowed: ReadonlySet<string> | undefined): LoginState {
+  if (facts.email === undefined || facts.email.trim() === '') return { kind: 'missing' };
+  const problem = accountProblem(facts, allowed ?? new Set());
+  return problem === undefined ? { kind: 'allowed' } : { kind: 'refused', problem };
+}
+
+/** `login status` text for one harness: never the address. */
+export const loginStateText = (state: LoginState): string =>
+  state.kind === 'missing'
+    ? 'not signed in'
+    : state.kind === 'allowed'
+      ? 'signed in (allowed)'
+      : `signed in (NOT allowed: ${ACCOUNT_PROBLEM_SENTENCE[state.problem]})`;
+
+export const SIGN_IN_FIRST = 'Sign in the try logins first: fy-try login claude && fy-try login codex';
+
+/** What `up` says about the two try logins: `undefined` when both are signed in and allowed. */
+export function tryLoginsRefusal(states: Readonly<Record<LoginHarness, LoginState>>): string | undefined {
+  if (LOGIN_HARNESSES.some(harness => states[harness].kind !== 'allowed')) {
+    const refused = LOGIN_HARNESSES.filter(harness => states[harness].kind === 'refused');
+    return refused.length === 0
+      ? SIGN_IN_FIRST
+      : `${SIGN_IN_FIRST}\n  (${refused.map(harness => `${harness}: ${loginStateText(states[harness])}`).join('; ')}; delete that login's folder under ~/.fy-try/logins and sign in again with a personal account)`;
+  }
+  return undefined;
+}
+
+/** What `login <harness>` says after the child exits 0 and its account was proved: never the address. */
+export const loginDoneText = (harness: LoginHarness, state: LoginState): string =>
+  state.kind === 'allowed'
+    ? `✅ ${harness} try login is signed in (allowed)`
+    : state.kind === 'missing'
+      ? `${harness}: the sign-in ended but no account was written; run fy-try login ${harness} again`
+      : `${harness}: signed in, but ${ACCOUNT_PROBLEM_SENTENCE[state.problem]}. Delete ~/.fy-try/logins/${harness} and sign in again with a personal account.`;
+
+export const REAL_LOGINS_WARNING =
+  "⚠️  --real-logins: this PR's code gets the owner's REAL Claude and Codex logins (~/.claude, ~/.claude.json, ~/.codex), read-write. It can read them, rewrite them, and plant hooks or MCP servers his own ferrets will run.";
 
 export interface LinkedRuntime {
   readonly name: string;

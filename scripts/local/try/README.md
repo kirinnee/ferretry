@@ -4,13 +4,38 @@ One real Ferretry 5.0 test instance per pull request, on this box, **each inside
 the owner opens one link.
 
 ```
-fy-try up <pr> [--no-app] [--slot=0-2]   build the PR's merge commit, start its container, seed it
+fy-try login claude|codex              sign a try login in (once; personal accounts only)
+fy-try login status                    is each try login signed in and allowed?
+fy-try up <pr> [--no-app] [--slot=0-2] [--real-logins]   build the PR's merge commit, start its container, seed it
 fy-try pair <pr>                       show a fresh pairing link until one device pairs
 fy-try status                          one line per instance
 fy-try down <pr>                       remove its container and everything of it
 ```
 
 Run it from a checkout of this repository, inside its dev shell (`direnv exec . scripts/local/try/fy-try …`).
+
+## Try logins (read this first)
+
+Try instances sign in with **their own try logins, never yours.** A PR's code runs in the container. If your real
+`~/.claude`, `~/.codex` and `~/.claude.json` were mounted, that code could read your tokens, rewrite them, or plant
+hooks and MCP servers that your own ferrets later run on the host. So they are not mounted.
+
+Sign the try logins in **once**, on the host, in your terminal (never in a container):
+
+1. `fy-try login claude`: it prints a link. Open it, authorise, paste the code back.
+2. `fy-try login codex`: it prints a link and a device code. Open the link, type the code.
+3. `fy-try login status`: each says "signed in (allowed)", "signed in (NOT allowed: <rule>)" or "not signed in". No address is printed.
+
+Only **personal** accounts pass: the address must be a line of `~/.fy-try/allowed-accounts` and must not be at a
+liftoff domain (`liftoff.ai`, `liftoff.io`, sub-domains), and Claude's organization must not name liftoff. A refused
+login: delete `~/.fy-try/logins/<claude|codex>` and sign in again with a personal account. A login that is already
+signed in and allowed is left alone (`fy-try login` says so and exits 0). `up` refuses, before building anything,
+until both are signed in: "Sign in the try logins first: fy-try login claude && fy-try login codex".
+
+**`--real-logins`** (on `up`, per call) mounts your real homes as before and prints a loud warning. Use it only for a PR
+whose review is READY and CI is green, one instance at a time, and only when the owner asks for it on that PR. Never for
+an unreviewed PR. A rebuild uses only the flag of that call: `fy-try up 3049 --slot=0` with no flag moves a real-login
+slot onto the try logins and keeps its home (pairing kept). `status` shows `logins: try` or `logins: REAL (owner's)`.
 
 ## Why a container
 
@@ -59,14 +84,18 @@ it can touch only what is mounted into it (below), and a PR's build runs in a th
 
 Mounts, and nothing else of the home:
 
-| Host                    | In the container        | Mode |
-| ----------------------- | ----------------------- | ---- |
-| `/nix/store`            | `/nix/store`            | ro   |
-| `~/.fy-try/<slot>/bin`  | `/fy/bin`               | ro   |
-| `~/.fy-try/<slot>/home` | `/home/kirin/.ferretry` | rw   |
-| `~/.claude`             | `~/.claude` (same path) | rw   |
-| `~/.codex`              | `~/.codex` (same path)  | rw   |
-| `~/.claude.json`        | `~/.claude.json`        | rw   |
+| Host                                   | In the container           | Mode |
+| -------------------------------------- | -------------------------- | ---- |
+| `/nix/store`                           | `/nix/store`               | ro   |
+| `~/.fy-try/<slot>/bin`                 | `/fy/bin`                  | ro   |
+| `~/.fy-try/<slot>/home`                | `/home/kirin/.ferretry`    | rw   |
+| `~/.fy-try/logins/claude/.claude`      | `/home/kirin/.claude`      | rw   |
+| `~/.fy-try/logins/claude/.claude.json` | `/home/kirin/.claude.json` | rw   |
+| `~/.fy-try/logins/codex`               | `/home/kirin/.codex`       | rw   |
+
+That is the default. With `--real-logins` the last three rows are instead `~/.claude`, `~/.claude.json` and `~/.codex`
+(same paths, rw), the mounts of before. In the default mode `up` refuses (and removes) a container with any mount source
+that is, or lies under, the real `~/.claude`, `~/.codex` or `~/.claude.json`.
 
 Only `/nix/store`, never `/nix`: `/nix/var` holds the host's nix-daemon socket, `kirin` is a trusted nix user, and a
 read-only mount does not stop `connect()`. `up` refuses (and removes) a container whose mounts expose `/nix/var` or `/nix`,
@@ -79,7 +108,7 @@ Why `FY_HOME` is `~/.ferretry` inside: a ferret's own `fy` is given no `FY_HOME`
 daemon through the default home's run record. At any other path it dials 7457 and is refused (measured: every `fy` call a
 ferret made failed with `ECONNREFUSED`).
 
-Why `~/.claude.json` is mounted as a single file: a rename onto a bind-mounted file fails with `EBUSY`, but Claude Code
+Why the Claude account file is mounted as a single file: a rename onto a bind-mounted file fails with `EBUSY`, but Claude Code
 then writes the file in place (measured: the file changed, stayed valid JSON, no temp file was left). No copy of any
 credential is made, and none is ever baked into an image.
 
@@ -88,22 +117,23 @@ daemon on the host. `pair` uses `docker exec -it` and still runs `tmux clear-his
 
 ## Where things live
 
-| What          | Where                                                                         |
-| ------------- | ----------------------------------------------------------------------------- |
-| state         | `~/.fy-try/slots.json` (pr, slot, built sha, created, app run id)             |
-| a slot        | `~/.fy-try/<slot>/` with `bin/` and `home/`                                   |
-| trusted base  | `~/.fy-try/base`: a worktree of `origin/rebuild/5.0-after`, only for its PATH |
-| port          | `7600 + slot` (inside the container; nothing is published)                    |
-| cache         | the docker volume `fy-try-bun-cache-<pr>` (one per PR; `down` removes it)     |
-| the allowlist | `~/.fy-try/allowed-accounts`: one address per line, `0600`, never printed     |
-| sample        | `/home/kirin/sample` in the container's own layer (made again by every `up`)  |
+| What          | Where                                                                                                             |
+| ------------- | ----------------------------------------------------------------------------------------------------------------- |
+| state         | `~/.fy-try/slots.json` (pr, slot, built sha, created, app run id, logins)                                         |
+| a slot        | `~/.fy-try/<slot>/` with `bin/` and `home/`                                                                       |
+| trusted base  | `~/.fy-try/base`: a worktree of `origin/rebuild/5.0-after`, only for its PATH                                     |
+| port          | `7600 + slot` (inside the container; nothing is published)                                                        |
+| cache         | the docker volume `fy-try-bun-cache-<pr>` (one per PR; `down` removes it)                                         |
+| the allowlist | `~/.fy-try/allowed-accounts`: one address per line, `0600`, never printed                                         |
+| try logins    | `~/.fy-try/logins/{claude,codex}` (`0700`): `claude` is a HOME (`.claude/`, `.claude.json`), `codex` a CODEX_HOME |
+| sample        | `/home/kirin/sample` in the container's own layer (made again by every `up`)                                      |
 
 ## Rules it keeps
 
 - **Containers are acted on by exact name.** No pattern, no `prune`, no `docker rm $(…)`, no `pkill`.
 - **PR code never runs on the host.** The compile is a throwaway container over an exported copy of the merge commit.
-- **Personal logins only.** The host Claude account (`~/.claude.json`) and the host Codex account (the `id_token` `email`
-  claim in `~/.codex/auth.json`) must each be a line of the allowlist, must not end in `@liftoff.ai`, and Claude's
+- **Personal logins only.** The try Claude account (`~/.fy-try/logins/claude/.claude.json`; with `--real-logins`, `~/.claude.json`) and the try Codex account (the `id_token` `email`
+  claim in `~/.fy-try/logins/codex/auth.json`; with `--real-logins`, `~/.codex/auth.json`) must each be a line of the allowlist, must not be at a liftoff domain, and Claude's
   organization must not name liftoff. After linking, each runtime must be a plain `store: host` login and the daemon's
   environment must hold no `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, which makes its homes `~/.claude` and `~/.codex`. A
   failure unlinks, removes, and names the check, never the address.
@@ -129,13 +159,16 @@ Permission denied`), so a container changes nothing here.
 
 ## Known limits
 
-- **The two logins are mounted read-write, so the instance can reach them.** `~/.claude`, `~/.claude.json` and `~/.codex`
-  are the host's own, mounted at the same paths. PR code, or any ferret inside the instance, can therefore plant hooks,
-  plugins or `mcpServers` in `~/.claude/settings.json` / `~/.claude.json`, or a notify command or MCP server in
-  `~/.codex/config.toml`, and the owner's host Claude and Codex (v4, fy5, his own shells) will later run them as `kirin`.
-  It can also read `~/.claude/.credentials.json` and `~/.codex/auth.json` and send them out over the bridge network. The
-  container is not a boundary for these three paths. What limits it: only branches of `kirinnee/ferretry` are built (a fork
-  PR is refused), so the code is the owner's own team's.
+- **The try logins are mounted read-write, so every try instance can reach them.** PR code, or any ferret inside an
+  instance, can use them, read `logins/claude/.claude/.credentials.json` and `logins/codex/auth.json` and send them out over
+  the bridge network, and plant hooks, plugins or MCP servers in them. Those run only in other try instances (they share the
+  try logins), not on the host. The owner's own `~/.claude`, `~/.claude.json` and `~/.codex` are no longer reachable in the
+  default mode, which is what closed the way out of the container. Try accounts are personal, so a leak costs that
+  account, not the owner's. Only branches of `kirinnee/ferretry` are built (a fork PR is refused).
+- **`--real-logins` is the old exposure, on purpose.** The PR's code gets the owner's real logins read-write: it can read and
+  rewrite them and plant hooks or MCP servers that his own Claude and Codex run on the host. That is why it is only for a
+  READY, green, reviewed PR the owner asked for.
+- A try login is signed in on the host with the harness's own CLI and a minimal environment, never by PR code.
 
 - `fy runtime link codex` makes a runtime that cannot launch yet (above). Claude Code launches.
 - Not here yet (later pieces): evicting the oldest instance (a fourth request is refused), the hourly `reap`, and the
