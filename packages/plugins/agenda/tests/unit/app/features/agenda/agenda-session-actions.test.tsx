@@ -133,6 +133,21 @@ describe('Agenda mode in a ferret’s toolbar', () => {
     await waitForText(root, 'Agenda mode could not be switched: operator access is closed');
   });
 
+  it('leaves the switch off and unread when the ferret’s mode cannot be read', async () => {
+    const calls: string[] = [];
+    const client = callFromFetch(async (input, init) => {
+      calls.push(`${init.method ?? 'GET'} ${new URL(input).pathname}`);
+      return Response.json({ error: 'down' }, { status: 503 });
+    });
+    mounted = await mount(<Page client={client} canControl />);
+    const root = mounted.container;
+    await waitFor(() => calls.length === 1, 'the read');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(toggleOf(root).hasAttribute('disabled')).toBe(true);
+    expect(textOf(root)).not.toContain('On');
+    expect(root.querySelector('[data-agenda-action-note]')).toBeNull();
+  });
+
   it('says HTTP when a refusal carries no words', async () => {
     const bare = callFromFetch(async () => new Response('not json', { status: 502 }));
     const refused = await patchSessionAgenda(bare, FERRET, true).catch((error: unknown) => error);

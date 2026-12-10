@@ -1,16 +1,16 @@
-import type { StatePort } from '@ferretry/kernel/contract';
 import { state } from '@ferretry/kernel/host';
 import { join } from 'node:path';
 import { AskVersionsFiles } from '../../../contract/index.ts';
+import { AsksDbFile } from '../../../contract/v2/state.ts';
 import { StateAgendaFiles } from '../../../daemon/adapters/agenda/state-agenda-files.ts';
 import { ASKS_STATE } from '../../../daemon/lib/state.ts';
 
 /** Asks' kernel state port over a real home folder, as the daemon opens it (`<home>/state/asks/`). */
-export function asksStateAt(home: string): StatePort {
+export function asksStateAt(home: string) {
   return state.createStatePort({
     home,
     pluginId: 'asks',
-    files: [...ASKS_STATE, AskVersionsFiles],
+    files: [...ASKS_STATE, AskVersionsFiles, AsksDbFile],
     fs: state.createNodeHostFs(),
   });
 }

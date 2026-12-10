@@ -318,7 +318,7 @@ export interface AgendaDeliveryPorts {
 }
 
 /** The outbox's state for the owner's screen, and the owner skipping the wait. */
-export interface AgendaRepliesSubsystem {
+interface AgendaRepliesSubsystem {
   /** The answers held for this ferret and when they go, or `undefined` when nothing is held. */
   pending(sessionId: string): Promise<AgendaReplies | undefined>;
   /** The answers on their way and not yet proven to arrive, or `undefined` when there are none. */

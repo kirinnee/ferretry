@@ -48,7 +48,7 @@ const OBLIGATION_PREFIX = 'ask:';
 const obligationOf = (source: string, entry: string): string => `${OBLIGATION_PREFIX}${source}:${entry}`;
 
 /** The obligation an item carries, or `undefined` for an item raised outside the port (a ferret's own `fy agenda add`). */
-export function parseObligation(sourceRef: string | null): { source: SourceKey; entry: EntryId } | undefined {
+function parseObligation(sourceRef: string | null): { source: SourceKey; entry: EntryId } | undefined {
   if (sourceRef === null || !sourceRef.startsWith(OBLIGATION_PREFIX)) return undefined;
   const rest = sourceRef.slice(OBLIGATION_PREFIX.length);
   const at = rest.indexOf(':');

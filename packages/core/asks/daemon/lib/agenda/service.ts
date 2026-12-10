@@ -292,25 +292,6 @@ export class AgendaService {
     };
   }
 
-  /**
-   * The token of a board as it stands, for a conditional read: `undefined` when this daemon's store cannot say, so the
-   * board is read whole. The refusals of `list` stand (an unknown or reserved session), because an unchanged answer is
-   * never given to a caller who could not have the board.
-   */
-  async stamp(sessionId: string): Promise<AgendaQueryResult<string | undefined>> {
-    const unauthorized = await this.authorize(sessionId);
-    if (unauthorized !== null) return { ok: false, error: unauthorized };
-    if (this.repository.stamp === undefined) return { ok: true, value: undefined };
-    // The same look `list` takes first, so a change event waiting in the outbox is delivered by a poll that finds nothing new.
-    await this.flushChanges(sessionId);
-    return { ok: true, value: await this.repository.stamp(sessionId) };
-  }
-
-  /** The instant an empty board answers as its `updatedAt`: now. A ferret's board with nothing it may read answers this. */
-  emptyBoardAt(): string {
-    return this.clock.now();
-  }
-
   async count(sessionId: string): Promise<AgendaQueryResult<number>> {
     const listed = await this.list(sessionId);
     return listed.ok ? { ok: true, value: listed.value.count } : listed;
@@ -451,37 +432,6 @@ export class AgendaService {
     );
   }
 
-  /** Validate under the board's mutation queue, apply in the source, then commit the same answer and receipt. */
-  async answerAfter(
-    sessionId: string,
-    id: AgendaId,
-    response: AgendaResponse | undefined,
-    actor: AgendaActor,
-    note: string | undefined,
-    receipt: string,
-    askVersion: number | undefined,
-    before: () => Promise<void>,
-  ): Promise<AgendaMutation> {
-    return this.mutations.run(sessionId, async () => {
-      const denied = await this.authorize(sessionId, actor);
-      if (denied !== null) return { ok: false, error: denied };
-      const command = {
-        ...(response === undefined ? { action: 'resolve' as const } : { action: 'answer' as const, response }),
-        actor,
-        id,
-        note,
-        receipt,
-        at: this.clock.now(),
-        ...(askVersion === undefined ? {} : { askVersion }),
-      };
-      const current = await this.read(sessionId);
-      const preview = applyAgendaCommandToSession(current, sessionId, command);
-      if (!preview.ok || !preview.changed) return preview;
-      await before();
-      return this.applyNow(sessionId, command);
-    });
-  }
-
   /**
    * `now`: the ferret says it is urgent, so an item the owner snoozed wakes too (at most once an hour).
    */
@@ -511,16 +461,6 @@ export class AgendaService {
     actor: AgendaActor,
   ): Promise<AgendaMutation> {
     return this.apply(sessionId, { action: 'progress', actor, id, step, done, at: this.clock.now() });
-  }
-
-  /** The owner asks the raising ferret for more information: the item stays open, waiting on the ferret. */
-  async needsInfo(sessionId: string, id: AgendaId, actor: AgendaActor, note?: string | null): Promise<AgendaMutation> {
-    return this.apply(sessionId, { action: 'needs-info', actor, id, note, at: this.clock.now() });
-  }
-
-  /** The owner wants to talk an item through before answering: it stays open, in discussion with the ferret. */
-  async discuss(sessionId: string, id: AgendaId, actor: AgendaActor, note?: string | null): Promise<AgendaMutation> {
-    return this.apply(sessionId, { action: 'discuss', actor, id, note, at: this.clock.now() });
   }
 
   /** The owner's chat message named this item: it closes as `replied`, their words kept; nobody is pushed. */
@@ -1093,15 +1033,15 @@ function versionsUnavailable(id: AgendaId, error: unknown): AgendaFailure {
 
 /**
  * What an item with no such version is answered: the one sentence `versionOf` gives an id that was never raised, and the
- * one a ferret is given for a Warden item it may not read (`routes/ferret-reads.ts`), so the two are the same bytes.
+ * one a conversation reader is given for a version that was never kept.
  */
-export const noSuchVersion = (id: AgendaId, version: number): AgendaFailure => ({
+const noSuchVersion = (id: AgendaId, version: number): AgendaFailure => ({
   code: 'not-found',
   message: `${id} has no version ${version} in this session`,
 });
 
 /** What `conversationOf` answers an item (or, with `version`, a version) that is not there; shared like {@link noSuchVersion}. */
-export const noSuchConversation = (version: number | undefined): AgendaFailure => ({
+const noSuchConversation = (version: number | undefined): AgendaFailure => ({
   code: 'not-found',
   message: version === undefined ? 'no such agenda item' : 'no such agenda version',
 });

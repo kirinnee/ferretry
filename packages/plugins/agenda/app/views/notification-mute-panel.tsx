@@ -31,11 +31,7 @@ function MuteButton({ mute, machine }: { readonly mute: MachineMute; readonly ma
 }
 
 /** `muteOf` builds a machine's mute; the filter store is this browser's one by default. */
-export function NotificationMutePanel({
-  muteOf = machineMute,
-}: {
-  readonly muteOf?: (daemon: string) => MachineMute;
-} = {}) {
+export function NotificationMutePanel({ muteOf = machineMute }: { readonly muteOf?: (daemon: string) => MachineMute }) {
   const rows = useEveryDaemon();
   if (rows.length === 0) return null;
   return (

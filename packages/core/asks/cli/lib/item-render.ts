@@ -340,19 +340,13 @@ function enrolmentWarning(enrolled: number | undefined): string[] {
 
 /**
  * The daemon's advice on how the item reads. Never a refusal — the owner has already been told — so it
- * says what to change and how: reword it with `agenda edit`.
+ * says what to change and how: withdraw it with `agenda dismiss` and raise it again in plainer words.
  */
 function writingAdvice(warnings: readonly string[] | undefined, id: AgendaId | undefined): string[] {
   if (warnings === undefined || warnings.length === 0) return [];
-  const fix = id === undefined ? 'agenda edit <id>' : `agenda edit ${agendaReference(id)}`;
+  const fix = id === undefined ? 'agenda dismiss <id>' : `agenda dismiss ${agendaReference(id)}`;
   return [
-    `Reads hard for someone who hasn't followed — fix it with \`${fix}\`:`,
+    `Reads hard for someone who hasn't followed — withdraw it with \`${fix}\` and raise it again:`,
     ...warnings.map(warning => `  - ${warning}`),
   ];
-}
-
-/** Confirmation for "Send now": which held answers went, or that nothing was held. */
-export function renderRepliesSent(held: readonly AgendaId[], sessionId: string): string {
-  if (held.length === 0) return `no answers were held for ${sessionId} — nothing to send`;
-  return `sent ${held.map(agendaReference).join(', ')} to ${sessionId} now`;
 }

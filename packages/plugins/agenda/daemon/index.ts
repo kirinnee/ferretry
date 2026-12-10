@@ -24,6 +24,7 @@ import { AgendaReferenceMenu } from './lib/reference-menu.ts';
 import { AGENDA_REST_NUDGE_ID_PREFIX, AgendaRestNudger, REST_NUDGE_SWEEP_MS } from './lib/rest-nudge.ts';
 import { AGENDA_NUDGE_ID_PREFIX, AgendaTurnNudge, NudgeSendFailure } from './lib/turn-nudge.ts';
 import { AgendaRollup } from './lib/rollup.ts';
+import { AskReads } from './lib/ask-reads.ts';
 import { readRows } from './lib/find-pages.ts';
 import { markSeenOnce } from './lib/seen.ts';
 import { agendaRoutes } from './routes.ts';
@@ -73,6 +74,7 @@ export default implementDaemon(manifest, {
     });
 
     const rollup = new AgendaRollup(asks);
+    const reads = new AskReads(asks);
     const clearer = new AgendaAgentClearer(
       {
         // v4's rule (`config.mode === 'auto'`, the set the app's Agents filter lists): a ferret that is not interactive.
@@ -243,6 +245,7 @@ export default implementDaemon(manifest, {
     return {
       routes: agendaRoutes({
         rollup,
+        reads,
         clearer,
         modes,
         machine,

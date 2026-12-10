@@ -224,4 +224,56 @@ describe('the agenda of a card, when its only ask is withdrawn', () => {
     should(closed.snapshot.resolved[0]).containDeep({ id: 'A1', disposition: 'done' });
     should(closed.snapshot.resolved[0]?.history?.at(-1)?.note).equal('&F1 moved on, so nothing is left to answer');
   });
+
+  it('should leave a closed thread as it is when the same answer arrives again, by its receipt', () => {
+    // Arrange — a gate whose answer closes the thread
+    const gate = {
+      cardId: 'F1',
+      laneId: 'tested',
+      laneName: 'Try it',
+      entry: 1,
+      projectId: 'p1',
+      cardTitle: 'Badge',
+      options: [{ id: 'o0', label: 'Done', outcome: 'close' as const }],
+    };
+    const opened = raise(DAEMON, { source: 'task', sourceRef: taskAgendaReference('F1'), task: { id: 'F1' } });
+    const asked = succeeded(
+      applyAgendaCommand(opened.ledger, {
+        action: 'card-ask',
+        actor: DAEMON,
+        id: 'A1',
+        operation: { kind: 'attach', ask: { gate } },
+        at: LATER,
+      }),
+    );
+    const operation = {
+      kind: 'answered' as const,
+      reference: gateReference(gate),
+      answer: {
+        at: '2026-07-30T12:00:00Z',
+        response: { kind: 'multiple-choice' as const, choice: 'Done' },
+        receipt: 'c'.repeat(64),
+      },
+    };
+    const answer = (ledger: typeof asked.ledger) =>
+      applyAgendaCommand(ledger, {
+        action: 'card-ask',
+        actor: DAEMON,
+        id: 'A1',
+        operation,
+        at: '2026-07-30T12:00:00Z',
+      } as never);
+
+    // Act — the answer lands and the owner closes the thread; then the very same answer is replayed
+    const first = succeeded(answer(asked.ledger) as never) as typeof asked;
+    const closed = succeeded(
+      applyAgendaCommand(first.ledger, { action: 'resolve', actor: HUMAN, id: 'A1', at: '2026-07-30T13:00:00Z' }),
+    );
+    const again = answer(closed.ledger);
+
+    // Assert — the replay changes nothing and is not an error
+    should(closed.snapshot.items).have.length(0);
+    should(again.ok).be.true();
+    should((again as { changed?: boolean }).changed).be.false();
+  });
 });

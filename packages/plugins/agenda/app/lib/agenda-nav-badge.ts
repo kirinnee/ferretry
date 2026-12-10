@@ -1,163 +1,93 @@
 /**
- * THE INBOX DOOR'S COUNT (`shell.navBadges.agenda`, S4): this machine's share of the number on the Agenda nav entry.
- * The shell builds one per paired, unlocked daemon over its background client and draws the SUM.
+ * THE AGENDA DOOR'S COUNT (`shell.navBadges.agenda`, S4): this machine's share of the number on the Agenda nav entry. The shell
+ * builds one per paired, unlocked daemon over its background client and draws the SUM.
  *
- * It is the Inbox page's own number, not a second rule: the machine's conversations, the boards this device holds of
- * them, the machine's own ledger, notifications, items in discussion, the rule suggestions the owner answered and the
- * answers still in their undo window are all derived by `deriveInbox` (`inbox-count.ts`), the function the page
- * counts with. What the page reads to count, the badge reads too — a conversation's board when its summary moves, the
- * machine's ledger — and only once the shell subscribes; the last unsubscribe stops watching: the badge's own runtime
- * lets go of its transport events and queued reads, so nothing reads for a badge nobody is listening to.
+ * It is the number of asks on the owner's turn (`in: 'me'`, notices and resting asks excluded: `needsYouCount`), read as ONE
+ * Find page, and the machine's own count when its page gives one. A page with more behind it and no exact count from the machine
+ * is a FLOOR (`partial()`: the pill says '25+', never a wrong exact number); when it holds nobody on the owner's turn yet it reads a few
+ * more pages (bounded) before it says so. A page this device only HOLDS is never counted, and until a
+ * live read has ended the last complete number stands (the nav entry is unmounted and mounted again as the owner moves, and a
+ * fresh read must not show 12 → 0 → 12). The badge reads only once the shell subscribes; the last unsubscribe stops it.
  */
 
-import type { FerretsNeedsYou } from '@ferretry/core-ferrets/contract';
-import { isMachineAgendaId, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
-import { suggestionsKey, sweepAnsweredSuggestions } from '../hooks/use-answered-suggestion-sweep.ts';
-import { ruleClientOf } from './rule-client.ts';
-import { type AgendaRuntime, createAgendaRuntime, type RuntimeClient } from './agenda-runtime.ts';
-import { browserDeferredTimers, type DeferredTimers, type UnreadSession } from './agenda-inbox.ts';
-import { answeredSuggestions } from './answered-suggestions.ts';
-import { boardWants, deriveInbox } from './inbox-count.ts';
-import { InboxBoardReads } from './inbox-board-reads.ts';
-import { type InboxLocal, inboxLocal } from './inbox-local.ts';
-import { daemonSessionKey, daemonSessionScope } from './machine.ts';
-import { createNeedsYou } from './needs-you-hook.ts';
-import { boardWithRollup, onSaverModeChange, saverModeNow } from './saver-mode.ts';
-
-/**
- * The conversations whose board the badge reads: all of them, except in the high performance mode, where a ferret's
- * board waits for a tap and only the machine's own ledger is read (`saver-mode.ts`).
- */
-const listedFor = (unread: readonly UnreadSession[]): readonly UnreadSession[] =>
-  saverModeNow() ? unread.filter(entry => isMachineAgendaId(entry.view.config.id)) : unread;
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import { browserListRefreshEnvironment, ListRefresh, type ListRefreshEnvironment } from '@ferretry/app';
+import { daemonOfClient } from '../shell.ts';
+import type { RuntimeClient } from './agenda-runtime.ts';
+import { ME_QUERY } from './ask-find.ts';
+import { AskStore } from './ask-store.ts';
+import { needsYouCount } from './group-asks.ts';
+import { daemonConnection } from './machine.ts';
 
 /** The shape the shell takes (`NavBadge`): this machine's share, and a way to hear it change. */
 export interface InboxBadge {
   readonly count: () => number;
+  /** The count is a floor: the read did not reach the end and the machine gave no exact count. */
+  readonly partial: () => boolean;
   readonly subscribe: (changed: () => void) => () => void;
 }
 
-/** What the badge reads besides the machine: the clock its board reads retry on, and what this device did locally. */
-export interface InboxBadgeSeams {
-  readonly timers?: DeferredTimers;
-  readonly local?: InboxLocal;
-}
+/** The shortest gap between two reads of the list: a burst of asks is one read. */
+const BADGE_REFRESH_MIN_MS = 750;
 
-export const inboxBadgeOf = (client: RuntimeClient, seams: InboxBadgeSeams = {}): InboxBadge => {
-  const local = seams.local ?? inboxLocal;
+/** How many more pages are read to find the first ask on the owner's turn, when the first page holds none. */
+const BADGE_WALK_PAGES = 3;
+
+export const inboxBadgeOf = (
+  client: RuntimeClient,
+  environment: ListRefreshEnvironment = browserListRefreshEnvironment,
+): InboxBadge => {
+  const connection = daemonConnection({ daemonId: daemonOfClient(client) ?? 'this-daemon' });
   const listeners = new Set<() => void>();
-  let runtime: AgendaRuntime | undefined;
+  let store: AskStore | undefined;
   let stop: (() => void) | undefined;
-  /**
-   * The last count taken when this machine's conversations were READ. The nav entry is unmounted and mounted again as
-   * the owner moves (opening an ask), which tears the runtime down and builds a fresh one; a fresh runtime reads the
-   * machine ledger before the conversations list, and counting that alone showed 12 -> 2 -> 12. Until the list, the
-   * roll-up (the ask summaries) and the conversations' boards are read the number is unknown, not smaller, so the last
-   * complete one stands.
-   */
+  /** The last count taken from a LIVE read: what stands while a fresh one is read. */
   let known = 0;
-  let boardReads: InboxBoardReads | undefined;
-  /** Runtimes whose roll-up read ended, in failure too: a read that cannot land must not hold the badge back for good. */
-  const rollupSettled = new WeakSet<AgendaRuntime>();
+  /** Whether `known` is a floor (the live list had more behind it and the machine gave no exact count). */
+  let floor = false;
 
-  /**
-   * Whether the reads the count stands on have each ended: the conversations list, the roll-up and every unread
-   * conversation's board. An ended read is one that landed OR failed, so an unreachable board never holds the badge.
-   */
-  const wholeRead = (machine: AgendaRuntime, derived: ReturnType<typeof derive>): boolean => {
-    const { daemonId } = machine.connection;
-    if ((machine.ferrets.getSnapshot().daemons.get(daemonId)?.sessions ?? null) === null) return false;
-    if (!machine.agenda.rollup.getSnapshot().complete.has(daemonId) && !rollupSettled.has(machine)) return false;
-    const failed = boardReads?.getSnapshot();
-    return boardWants(listedFor(derived.unread), () => machine.connection, machine.agenda).every(
-      want => want.held() || failed?.has(want.id) === true,
-    );
-  };
-
-  const derive = (machine: AgendaRuntime) => {
-    const boards = machine.agenda.store.getSnapshot().snapshots;
-    const { connection } = machine;
-    return deriveInbox(
-      [
-        {
-          connection,
-          name: machine.name,
-          sessions: machine.ferrets.getSnapshot().daemons.get(connection.daemonId)?.sessions ?? null,
-        },
-      ],
-      boardWithRollup(
-        (daemonId, sessionId) => boards.get(daemonSessionKey({ daemonId, sessionId })),
-        machine.agenda.rollup.getSnapshot(),
-        saverModeNow(),
-      ),
-      {
-        hidden: local.getSnapshot().hidden,
-        replied: local.getSnapshot().replied,
-        answered: answeredSuggestions.getSnapshot(),
-      },
-    );
+  const measure = (): void => {
+    const list = store?.list(connection.daemonId, ME_QUERY);
+    if (list !== undefined && !list.held && list.next !== undefined && !list.failed) {
+      known = list.total ?? needsYouCount(list.rows);
+      floor = list.total === undefined && list.next !== null;
+    }
   };
 
   const start = (): (() => void) => {
-    // The badge OWNS this runtime for as long as someone listens: its transport events and queued reads end with the
-    // last unsubscribe, and a new subscription builds a fresh one.
-    const machine = createAgendaRuntime(client);
-    runtime = machine;
-    const reads = new InboxBoardReads(seams.timers ?? browserDeferredTimers);
-    boardReads = reads;
-    const connection = machine.connection;
-    const connectionFor = () => connection;
-    // A rule suggestion the owner answered elsewhere leaves the count as it leaves the page: the same sweep, read once
-    // per change of the suggestions the deck holds.
-    let swept = '[]';
-    let cancelSweep: (() => void) | undefined;
+    const reads = new AskStore();
+    store = reads;
+    const refresh = new ListRefresh(
+      async () => {
+        await reads.read(connection.daemonId, client, ME_QUERY);
+        // Nobody on the owner's turn in the first page, and more pages wait: look a little further before saying so.
+        if (needsYouCount(reads.list(connection.daemonId, ME_QUERY).rows) === 0)
+          await reads.walk(connection.daemonId, client, ME_QUERY, BADGE_WALK_PAGES);
+      },
+      environment,
+      BADGE_REFRESH_MIN_MS,
+    );
     const changed = (): void => {
-      const derived = derive(machine);
-      if (wholeRead(machine, derived)) known = derived.total;
-      reads.sync(boardWants(listedFor(derived.unread), connectionFor, machine.agenda));
-      const key = suggestionsKey(derived.cards);
-      if (key !== swept) {
-        swept = key;
-        cancelSweep?.();
-        cancelSweep = sweepAnsweredSuggestions(derived.cards, connectionFor, async () => ruleClientOf(machine.client));
-      }
+      measure();
       for (const listener of [...listeners]) listener();
     };
-    const stops = [
-      machine.ferrets.subscribe(changed),
-      machine.agenda.store.subscribe(changed),
-      local.subscribe(changed),
-      reads.subscribe(changed),
-      answeredSuggestions.subscribe(changed),
-      onSaverModeChange(changed),
-      // The count is derived from the roll-up in the mode, so a roll-up that lands counts at once.
-      machine.agenda.rollup.subscribe(changed),
-    ];
-    machine.agenda.hydrate(connection, daemonSessionScope(connection, MACHINE_AGENDA_ID)).catch(() => undefined);
-    // The ferret store has already started this read; asking again joins it, and it settles whether it was read or failed.
-    let live = true;
-    void machine.agenda.rollup.read(connection).then(() => {
-      rollupSettled.add(machine);
-      if (live) changed();
-    });
-    changed();
+    const stops = [reads.subscribe(changed), client.subscribe?.(AsksChangedV2, () => void refresh.invalidate())];
+    void refresh.request();
     return () => {
-      live = false;
-      boardReads = undefined;
-      for (const off of stops) off();
-      cancelSweep?.();
-      reads.dispose();
-      machine.dispose();
-      runtime = undefined;
+      for (const off of stops) off?.();
+      refresh.stop();
+      store = undefined;
     };
   };
 
   return {
     count: () => {
-      if (runtime === undefined) return known;
-      const derived = derive(runtime);
-      if (wholeRead(runtime, derived)) known = derived.total;
+      measure();
       return known;
+    },
+    partial: () => {
+      measure();
+      return floor;
     },
     subscribe: listener => {
       listeners.add(listener);
@@ -169,18 +99,4 @@ export const inboxBadgeOf = (client: RuntimeClient, seams: InboxBadgeSeams = {})
       };
     },
   };
-};
-
-const SHARED = new WeakMap<object, FerretsNeedsYou>();
-
-/**
- * One machine's needs-you value, made once per client: Ferrets' list (`ferrets.needs-you`) reads it. It is the
- * ferrets' roll-up, not the Inbox's count (`inboxBadgeOf`).
- */
-export const needsYouOf = (client: Parameters<typeof createNeedsYou>[0]): FerretsNeedsYou => {
-  const known = SHARED.get(client);
-  if (known !== undefined) return known;
-  const made = createNeedsYou(client);
-  SHARED.set(client, made);
-  return made;
 };

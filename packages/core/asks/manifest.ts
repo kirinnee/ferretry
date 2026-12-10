@@ -122,13 +122,11 @@ export default definePlugin({
       // in it is a held configuration change's (`confirms.etag`, accepted in docs/security.md); no held-config port is wired today,
       // so no item carries one yet.
       route('GET /v1/ferrets/:ferretId/agenda', { ...read, compress: true }),
-      // No capability: the board is gated by who acts (docs/grants.md). But an answer that confirms a held
-      // configuration change asks that file's grant, so the boundary hands the handler the caller's standing.
-      // Applied once per request id for every caller (CORE-6b): an answer replayed up to a week later (the phone's outbox
-      // retries after days offline) is the same answer with one effect; `409 outcome_unknown` means read the board.
+      // No capability: the board is gated by who acts (docs/grants.md). Applied once per request id for every caller (CORE-6b):
+      // an answer replayed up to a week later (the phone's outbox retries after days offline) is the same answer with one
+      // effect; `409 outcome_unknown` means read the board.
       route('POST /v1/ferrets/:ferretId/agenda', {
         ...read,
-        consultsGrants: true,
         idempotent: { windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
       }),
       route('GET /v1/ferrets/:ferretId/agenda/:id/conversation', read),

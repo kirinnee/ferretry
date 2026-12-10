@@ -7,6 +7,7 @@ import {
   AskQueryError,
   AskRefusedError,
   type AsksApiV2,
+  type AskFindQuery,
   type AskFull,
   listedBoard,
   RequestIdSchema,
@@ -48,6 +49,7 @@ import type { AgendaAgentClearer } from './lib/clear-agents.ts';
 import { AgendaModeError, type AgendaModeService } from './lib/agenda-mode.ts';
 import { MachineAgendaError, type MachineAgendaView } from './lib/machine-agenda.ts';
 import type { AgendaRollup } from './lib/rollup.ts';
+import { type AskChildName, type AskReads } from './lib/ask-reads.ts';
 import { isCardAsk } from './lib/card-ask.ts';
 import { markSeen, type SeenStore, tagsToClear } from './lib/seen.ts';
 
@@ -63,6 +65,7 @@ const askBuzzes = (ask: Pick<AskFull, 'about' | 'raisedBy' | 'type' | 'urgency'>
 /** What the routes are built from. */
 export interface AgendaRouteParts {
   readonly rollup: AgendaRollup;
+  readonly reads: AskReads;
   readonly clearer: AgendaAgentClearer;
   readonly modes: AgendaModeService;
   readonly machine: MachineAgendaView;
@@ -153,6 +156,38 @@ function machineFailure(error: unknown): never {
   throw error;
 }
 
+/** The Find query a read names, from its query string: lists are comma-separated, numbers are numbers; the engine validates the rest. */
+const findQueryOf = (call: CallContext): AskFindQuery => {
+  const query: Record<string, unknown> = {};
+  const text = (name: string): string | undefined => {
+    const value = queryValue(call.request, name);
+    return value === undefined || value === '' ? undefined : value;
+  };
+  for (const name of ['type', 'state'] as const) {
+    const value = text(name);
+    if (value !== undefined) query[name] = value.split(',');
+  }
+  for (const name of ['in', 'key', 'search', 'sort', 'cursor'] as const) {
+    const value = text(name);
+    if (value !== undefined) query[name] = value;
+  }
+  for (const name of ['limit', 'since'] as const) {
+    const value = text(name);
+    if (value !== undefined) query[name] = /^[0-9]+$/u.test(value) ? Number(value) : value;
+  }
+  return query as AskFindQuery;
+};
+
+/** The one ask a path names. */
+const askParam = (call: CallContext): string => {
+  const decoded = decodeParameter(call.params.get('ask') ?? '');
+  if (decoded === undefined || decoded === '')
+    throw new ApiError(400, 'the ask id in the path is not usable', 'invalid');
+  return decoded;
+};
+
+const CHILDREN: ReadonlySet<string> = new Set(['tabs', 'messages', 'versions']);
+
 /** The routes Agenda declares, one handler each (today's descriptors live in the manifest). */
 export function agendaRoutes(parts: AgendaRouteParts) {
   const ferretMayTouch = (call: CallContext, target: string): void => {
@@ -179,6 +214,38 @@ export function agendaRoutes(parts: AgendaRouteParts) {
         return { status: 304, headers, body: '' };
       }
       return { ...answer, headers };
+    }) satisfies RouteHandler,
+
+    'GET /v1/agenda/asks': (async call => {
+      const page = await parts.reads.find(findQueryOf(call)).catch(machineFailure);
+      // The tag is a digest of the exact page served, so a device that holds this page asks again for the cost of a header (`304`).
+      const answer = jsonResponse(page);
+      const { etag, held } = conditionalTag(call.request, entityTag(answer.body));
+      const headers = new Map(answer.headers);
+      headers.set('etag', etag);
+      if (held) {
+        headers.delete('content-type');
+        return { status: 304, headers, body: '' };
+      }
+      return { ...answer, headers };
+    }) satisfies RouteHandler,
+
+    'GET /v1/agenda/asks/:ask': (async call =>
+      jsonResponse(await parts.reads.show(askParam(call)).catch(machineFailure))) satisfies RouteHandler,
+
+    'GET /v1/agenda/asks/:ask/:child': (async call => {
+      const child = call.params.get('child') ?? '';
+      if (!CHILDREN.has(child)) throw new ApiError(404, 'no such page of an ask', 'not-found');
+      const limit = queryValue(call.request, 'limit');
+      const cursor = queryValue(call.request, 'cursor');
+      return jsonResponse(
+        await parts.reads
+          .child(askParam(call), child as AskChildName, {
+            ...(limit !== undefined && /^[0-9]+$/u.test(limit) ? { limit: Number(limit) } : {}),
+            ...(cursor === undefined || cursor === '' ? {} : { cursor }),
+          })
+          .catch(machineFailure),
+      );
     }) satisfies RouteHandler,
 
     'POST /v1/agenda/clear-agents': (async call => {

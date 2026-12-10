@@ -10,7 +10,7 @@ const fakeFleet = () => {
       log.push(`offer ${daemon}`);
       return () => log.push(`withdraw ${daemon}`);
     },
-    agenda: {
+    answers: {
       outbox: {
         drainDaemon: async (daemon: string) => {
           log.push(`drain ${daemon}`);

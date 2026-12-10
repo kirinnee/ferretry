@@ -1,158 +1,158 @@
 /**
- * THE NEEDS YOU PANEL (`navPanels['needs-you']`, S4): the ferrets that wait on the owner, drawn once under the nav
- * entries from every machine the plugin may run on, and a locked machine left unread. A row is only a way in: it opens
- * the ask page at the ferret's first open item.
+ * THE NEEDS-YOU PANEL (S4): the ferrets that wait on the owner, across every machine this device may read, each a way in to
+ * the oldest ask of that ferret. It reads each unlocked machine's own `in: 'me'` list through that machine's own runtime.
  */
-import { afterEach, describe, expect, it } from 'bun:test';
-import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
-import {
-  deviceViewHarness,
-  ensureDom,
-  fakeReachRow,
-  interact,
-  type Mounted,
-  mount,
-  noteClientDaemon,
-  settleUntil,
-} from '@ferretry/app/testing';
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { deviceViewHarness, ensureDom, fakeReachRow, interact, type Mounted, mount } from '@ferretry/app/testing';
+import { RouterProvider } from '@ferretry/app/testing/router';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import type { ComponentType } from 'react';
-import { NeedsYouRail, needsYouAcross } from '../../../app/features/agenda/agenda-nav.tsx';
-import app from '../../../app/index.ts';
-import { agendaItem } from '../../support/app/agenda-inbox.tsx';
-import { sessionView } from '../../support/app/sessions.ts';
+import { agendaNeedsYouPanel } from '../../../app/views/agenda-needs-you-panel.tsx';
+import { fleetIn } from '../../../app/lib/agenda-fleet.ts';
+import { askWorld, page, row } from '../../support/app/ask-world.ts';
+import { AGENDA_SCREENS, goTo, here, listRequests, spin, tableOf } from '../../support/app/agenda-mount.tsx';
 
 ensureDom();
 
 const A = `fy_daemon_${'a'.repeat(43)}`;
 const B = `fy_daemon_${'b'.repeat(43)}`;
-const C = `fy_daemon_${'c'.repeat(43)}`;
-
-/** One machine: its ferrets and the items each holds; every route it is asked is recorded. */
-function machine(daemon: string, ferrets: Record<string, string>) {
-  const calls: string[] = [];
-  const client = {
-    call: async (route: string) => {
-      calls.push(route);
-      if (route === 'GET /v1/ferrets') return Object.keys(ferrets).map(id => ({ id, name: id, teammate: id }));
-      if (route === 'GET /v1/agenda/open')
-        return {
-          sessions: Object.entries(ferrets).map(([sessionId, ask]) => ({
-            sessionId,
-            items: [agendaItem('A1', { subject: ask, waitingSince: '2026-11-01T10:00:00.000Z' })],
-          })),
-        };
-      throw new Error(`no route ${route}`);
-    },
-    subscribe: () => () => undefined,
-  } as unknown as PluginClient;
-  noteClientDaemon(client as never, daemon);
-  return { client, calls };
-}
-
-let view: Mounted | null = null;
+let mounted: Mounted | null = null;
+beforeEach(() => goTo('/'));
 afterEach(async () => {
-  await view?.unmount();
-  view = null;
+  await mounted?.unmount();
+  mounted = null;
 });
 
-const Panel = app.shell.navPanels?.['needs-you'] as unknown as ComponentType;
+const asClient = (table: ReturnType<typeof tableOf>) => table.runtime.client as unknown as PluginClient;
 
-describe('the Needs you panel', () => {
-  it('lists the ferrets waiting on the owner on every unlocked machine, each opening its ask page', async () => {
-    const a = machine(A, { khristina: 'Ship the build?' });
-    const b = machine(B, { judson: 'Rotate the key?' });
-    const c = machine(C, { never: 'Never read' });
-    const harness = deviceViewHarness({ plugin: 'agenda', fragments: [] });
-    harness.setRows([
-      fakeReachRow({ daemon: A, client: a.client, machine: 'laptop' }),
-      fakeReachRow({ daemon: B, client: b.client, machine: 'server' }),
-      fakeReachRow({ daemon: C, client: c.client, machine: 'studio', locked: true }),
-    ]);
-    view = await mount(
-      <harness.Harness>
+/** The panel over these machines, drawn as the shell draws a device panel. */
+const draw = async (
+  machines: readonly { table: ReturnType<typeof tableOf>; machine?: string; locked?: boolean }[],
+  holder: object = {},
+): Promise<HTMLElement> => {
+  const harness = deviceViewHarness({ plugin: 'agenda', fragments: [] });
+  harness.setRows(
+    machines.map(each =>
+      fakeReachRow({
+        daemon: each.table.runtime.connection.daemonId,
+        client: asClient(each.table),
+        ...(each.machine === undefined ? {} : { machine: each.machine }),
+        locked: each.locked ?? false,
+      }),
+    ),
+  );
+  const Panel = agendaNeedsYouPanel(holder);
+  mounted = await mount(
+    <harness.Harness>
+      <RouterProvider screens={AGENDA_SCREENS}>
         <Panel />
-      </harness.Harness>,
-    );
-    const text = (): string => view?.container.textContent ?? '';
-    await settleUntil(
-      () => text().includes('Ship the build?') && text().includes('Rotate the key?'),
-      () => `both machines' ferrets did not draw; drew: ${text()}`,
-      interact,
-    );
-    expect(text()).not.toContain('Never read');
-    expect(c.calls).toEqual([]);
-    expect(view.container.querySelector('[data-sbar-needs-you-group] .fy-sbar__count')?.textContent).toBe('2');
-    const hrefs = [...view.container.querySelectorAll('[data-sbar-needs-you]')].map(link => link.getAttribute('href'));
-    expect(hrefs.toSorted()).toEqual([`/d/${A}/agenda/khristina/A1`, `/d/${B}/agenda/judson/A1`].toSorted());
-    expect(text()).toContain('laptop');
-    expect(text()).toContain('server');
+      </RouterProvider>
+    </harness.Harness>,
+  );
+  await spin();
+  return mounted.container;
+};
+
+const ferrets = (root: ParentNode): string[] =>
+  [...root.querySelectorAll('[data-sbar-needs-you]')].map(each => each.getAttribute('data-sbar-needs-you') ?? '');
+
+const WAITING = [
+  row(1, { title: 'Pick a colour', from: 'ferret-1', at: '2026-12-09T10:05:00.000Z' }),
+  row(2, { title: 'Pick a size', from: 'ferret-1', at: '2026-12-09T10:01:00.000Z' }),
+  row(3, { title: 'Approve it', from: 'ferret-2', type: 'permission', at: '2026-12-09T10:30:00.000Z' }),
+  row(4, { title: 'Build runs', from: 'ferret-3', waiting: 'ferret', at: '2026-12-09T10:40:00.000Z' }),
+  row(5, { title: 'Done for today', from: 'ferret-4', type: 'notice', at: '2026-12-09T10:50:00.000Z' }),
+];
+
+describe('the Needs-you panel', () => {
+  it('lists a way in per ferret that waits on the owner, newest first, naming what the oldest ask asked', async () => {
+    const table = tableOf(askWorld({ '': page(WAITING) }), A);
+    table.ferrets = [{ id: 'ferret-1', name: 'ms-98' }];
+    const root = await draw([{ table }]);
+    // A ferret's turn and a notice are not the owner's: only ferret-1 and ferret-2 are listed, newest raise first.
+    expect(ferrets(root)).toEqual(['ferret-2', 'ferret-1']);
+    const links = [...root.querySelectorAll('[data-sbar-needs-you]')];
+    expect(links[1]?.querySelector('.fy-sbar__name')?.textContent).toBe('Ms-98');
+    expect(links[1]?.querySelector('.fy-sbar__ask')?.textContent).toBe('! Pick a size');
+    expect(links[1]?.querySelector('[data-unread-badge]')?.getAttribute('data-count')).toBe('2');
+    // A ferret the list has not named is the callsign its id spells; one machine's heading says the machine.
+    expect(links[0]?.querySelector('.fy-sbar__name')?.textContent).toBe('Ferret-2');
+    expect(root.querySelector('.fy-sbar__machine')).toBeNull();
+    // The list asked is the machine's own, "in: me", and read once.
+    expect(table.world.daemon.asked.find(each => each.route === 'GET /v1/agenda/asks')?.query?.in).toBe('me');
+    expect(listRequests(table)).toBe(1);
   });
 
-  it('draws nothing while no machine has a ferret waiting', async () => {
-    const harness = deviceViewHarness({ plugin: 'agenda', fragments: [] });
-    harness.setRows([fakeReachRow({ daemon: A, client: machine(A, {}).client })]);
-    view = await mount(
-      <harness.Harness>
-        <Panel />
-      </harness.Harness>,
-    );
-    await interact(() => new Promise(resolve => setTimeout(resolve, 20)));
-    expect(view.container.querySelector('[data-sbar-needs-you-group]')).toBeNull();
-    expect(MACHINE_AGENDA_ID).toBeString();
+  it('a tap goes to the oldest ask of that ferret, on that machine', async () => {
+    const table = tableOf(askWorld({ '': page(WAITING) }), A);
+    const root = await draw([{ table }]);
+    await interact(() => (root.querySelector('[data-sbar-needs-you="ferret-1"]') as HTMLElement).click());
+    expect(here()).toBe(`/d/${A}/agenda/ferret-1/A2`);
   });
-});
 
-describe('the rows across machines', () => {
-  const asked = (open: number, latestAt: string) => ({ open, first: 'A1', ask: 'Pick one', latestAt });
+  it('marks the ferret whose ask page is open', async () => {
+    const table = tableOf(askWorld({ '': page(WAITING) }), A);
+    goTo(`/d/${A}/agenda/ferret-1/A2`);
+    const root = await draw([{ table }]);
+    const current = [...root.querySelectorAll('[data-sbar-needs-you]')].filter(
+      link => link.getAttribute('aria-current') === 'page',
+    );
+    expect(current.map(link => link.getAttribute('data-sbar-needs-you'))).toEqual(['ferret-1']);
+    // The same ferret id on another machine, or another screen, is not it.
+    await mounted?.unmount();
+    goTo(`/d/${B}/agenda/ferret-1/A2`);
+    const other = await draw([{ table }]);
+    expect(other.querySelector('[aria-current="page"]')).toBeNull();
+  });
 
-  it('are newest asked first across machines, and name a machine only when there are several', () => {
-    const old = sessionView('old', { state: { agenda: asked(1, '2026-11-01T10:00:00.000Z') } });
-    const fresh = sessionView('fresh', { state: { agenda: asked(2, '2026-11-02T10:00:00.000Z') } });
-    const quiet = sessionView('quiet');
-    const several = needsYouAcross([
-      { daemonId: 'one' as never, name: 'One', sessions: [old, quiet] },
-      { daemonId: 'two' as never, name: 'Two', sessions: [fresh] },
-      { daemonId: 'three' as never, name: 'Three', sessions: null },
+  it('names each machine on its rows when there is more than one, and reads each through its own runtime', async () => {
+    const one = tableOf(askWorld({ '': page([row(1, { from: 'ferret-1' })]) }), A);
+    const two = tableOf(askWorld({ '': page([row(2, { from: 'ferret-9', at: '2026-12-09T11:00:00.000Z' })]) }), B);
+    const holder = {};
+    const root = await draw(
+      [
+        { table: one, machine: 'Desktop' },
+        { table: two, machine: 'Laptop' },
+      ],
+      holder,
+    );
+    expect(
+      [...root.querySelectorAll('[data-sbar-needs-you]')].map(l => [
+        l.getAttribute('data-sbar-needs-you'),
+        l.querySelector('.fy-sbar__machine')?.textContent,
+      ]),
+    ).toEqual([
+      ['ferret-9', 'Laptop'],
+      ['ferret-1', 'Desktop'],
     ]);
-    expect(several.map(row => [row.view.config.id, row.machine])).toEqual([
-      ['fresh', 'Two'],
-      ['old', 'One'],
-    ]);
-    const alone = needsYouAcross([{ daemonId: 'one' as never, name: 'One', sessions: [old] }]);
-    expect(alone.map(row => row.machine)).toEqual([undefined]);
+    // One fleet per holder: both machines' runtimes are the ones the rest of the half reads.
+    expect(fleetIn(holder).clientOf(A as never)).toBe(one.runtime.client);
+    expect(fleetIn(holder).clientOf(B as never)).toBe(two.runtime.client);
+    expect(listRequests(one)).toBe(1);
+    expect(listRequests(two)).toBe(1);
   });
-});
 
-describe('the rail form', () => {
-  it('draws an icon per ferret with a dot, each opening the ask page, and nothing when none waits', async () => {
-    const view1 = sessionView('s-1', {
-      config: { teammate: 'zoe' },
-      state: { agenda: { open: 2, first: 'A4', ask: 'Ship it?', latestAt: '2026-11-01T10:00:00.000Z' } },
-    });
-    const noSummary = sessionView('s-2', { config: { teammate: 'kai' } });
-    const visited: string[] = [];
-    view = await mount(
-      <NeedsYouRail
-        isActive={row => row.view.config.id === 's-1'}
-        onNavigate={to => visited.push(to)}
-        rows={[
-          { daemonId: 'alpha' as never, view: view1 },
-          { daemonId: 'alpha' as never, view: noSummary },
-        ]}
-      />,
-    );
-    const links = [...view.container.querySelectorAll<HTMLAnchorElement>('[data-sbar-needs-you]')];
-    expect(links.map(link => link.getAttribute('href'))).toEqual(['/d/alpha/agenda/s-1/A4', '/d/alpha/agenda']);
-    expect(links[0]?.getAttribute('aria-current')).toBe('page');
-    expect(links[0]?.getAttribute('aria-label')).toBe('Zoe — 2 open Inbox items');
-    expect(links[0]?.querySelector('.fy-unread-badge--dot')).not.toBeNull();
-    expect(links[1]?.getAttribute('aria-label')).toBe('Kai');
-    expect(links[1]?.querySelector('.fy-unread-badge--dot')).toBeNull();
-    await interact(() => links[0]?.click());
-    expect(visited).toEqual(['/d/alpha/agenda/s-1/A4']);
-    await view.unmount();
-    view = await mount(<NeedsYouRail isActive={() => false} onNavigate={() => undefined} rows={[]} />);
-    expect(view.container.querySelector('[data-sbar-needs-you-rail]')).toBeNull();
+  it('reads no locked machine', async () => {
+    const open = tableOf(askWorld({ '': page([row(1, { from: 'ferret-1' })]) }), A);
+    const locked = tableOf(askWorld({ '': page([row(2, { from: 'ferret-2' })]) }), B);
+    const root = await draw([{ table: open }, { table: locked, locked: true }]);
+    expect(ferrets(root)).toEqual(['ferret-1']);
+    expect(listRequests(locked)).toBe(0);
+    // And with one machine open, the rows do not name the machine.
+    expect(root.querySelector('.fy-sbar__machine')).toBeNull();
+  });
+
+  it('never draws what this device only remembers as a need', async () => {
+    const w = askWorld({ '': page(WAITING) });
+    await draw([{ table: tableOf(w, A) }]);
+    await mounted?.unmount();
+    w.daemon.hang = true;
+    const root = await draw([{ table: tableOf(w, A) }]);
+    expect(root.innerHTML).toBe('');
+  });
+
+  it('draws nothing when nobody waits', async () => {
+    const root = await draw([{ table: tableOf(askWorld({ '': page([WAITING[3] as never]) }), A) }]);
+    expect(root.innerHTML).toBe('');
   });
 });

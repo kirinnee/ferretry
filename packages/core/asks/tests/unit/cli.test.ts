@@ -90,7 +90,7 @@ describe('fy notify', () => {
     expect(ids[0]).toBe(ids[1]);
   });
 
-  test('agenda send-now waits on a 409 in_flight under one id, and says a 409 outcome_unknown out loud', async () => {
+  test('agenda dismiss waits on a 409 in_flight under one id, and says a 409 outcome_unknown out loud', async () => {
     const refusal = (code: string) => Object.assign(new Error(code), { status: 409, code });
     const board = {
       v: 1,
@@ -105,7 +105,7 @@ describe('fy notify', () => {
     const waits = world(
       {
         'GET /v1/ferrets/:ferretId/agenda': board,
-        'POST /v1/ferrets/:ferretId/agenda/replies': () => {
+        'POST /v1/ferrets/:ferretId/agenda': () => {
           attempts += 1;
           if (attempts === 1) throw refusal('in_flight');
           return board;
@@ -114,7 +114,7 @@ describe('fy notify', () => {
       undefined,
       { FY_SESSION_ID: 'f1' },
     );
-    expect(await waits.verb('agenda send-now')).toBe(0);
+    expect(await waits.verb('agenda dismiss <id>', { args: ['A1'], options: {} })).toBe(0);
     const ids = waits.calls
       .filter(call => call.route.startsWith('POST'))
       .map(call => (call.init?.headers as Record<string, string> | undefined)?.['x-fy-request-id']);
@@ -122,7 +122,7 @@ describe('fy notify', () => {
     expect(ids[0]).toBe(ids[1]);
     const unknown = world(
       {
-        'POST /v1/ferrets/:ferretId/agenda/replies': () => {
+        'POST /v1/ferrets/:ferretId/agenda': () => {
           throw refusal('outcome_unknown');
         },
         'GET /v1/ferrets/:ferretId/agenda': board,
@@ -130,7 +130,7 @@ describe('fy notify', () => {
       undefined,
       { FY_SESSION_ID: 'f1' },
     );
-    await unknown.verb('agenda send-now');
+    await unknown.verb('agenda dismiss <id>', { args: ['A1'], options: {} });
     expect(unknown.err.join('')).toContain('Nothing was sent twice');
   });
 

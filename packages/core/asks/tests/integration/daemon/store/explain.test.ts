@@ -1,6 +1,14 @@
 import { afterAll, expect, test } from 'bun:test';
 import { parseFindQuery, type AskFindQuery } from '../../../../contract/v2/index.ts';
-import { planByIds, planFeed, planFind, planSearchWindow } from '../../../../daemon/lib/store/queries.ts';
+import {
+  planBoard,
+  planDismissers,
+  planByIds,
+  planFeed,
+  planFind,
+  planSearchWindow,
+  planVersion,
+} from '../../../../daemon/lib/store/queries.ts';
 import { CHILD_SQL } from '../../../../daemon/lib/store/queries.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
@@ -67,6 +75,12 @@ test('the word-search window count, the id lookup, the feed and every child page
     planFeed('plugin-a', 0, {}, 51),
     planFeed('plugin-a', 3, { ask: 1, raiseKey: 'k', about: { kind: 'task', ref: 'F1' } }, 51),
     planFeed('plugin-a', 0, { about: { kind: 'machine', ref: null } }, 51),
+    // A ferret's board (A1b-1): its open asks, and its closed ones newest first; and one kept version.
+    planBoard('s1', 'open', 500),
+    planBoard('s1', 'answered', 50),
+    planBoard('s1', 'dismissed', 50),
+    planDismissers([1, 2, 3]),
+    planVersion(1, 1),
     ...Object.values(CHILD_SQL).map(sql => ({ sql, params: [1, 10, 0] })),
     { sql: 'SELECT * FROM asks WHERE id = ? LIMIT 1', params: [1] },
     {
@@ -80,6 +94,17 @@ test('the word-search window count, the id lookup, the feed and every child page
     { sql: 'SELECT digest, result FROM requests WHERE caller = ? AND request_id = ? LIMIT 1', params: ['x', 'y'] },
   ];
   for (const shape of shapes) expect(scans(await planOf(shape.sql, shape.params))).toEqual([]);
+});
+
+test('M4: a board read cuts by state INSIDE each arm, so the closed history is never walked', async () => {
+  for (const state of ['open', 'answered', 'dismissed'] as const) {
+    const plan = planBoard('s1', state, 50);
+    const lines = (await planOf(plan.sql, plan.params)).join('\n');
+    expect(scans(await planOf(plan.sql, plan.params))).toEqual([]);
+    // Both arms use their index through the state column (not just the ferret), and each is cut by its own LIMIT.
+    expect(lines).toContain('asks_ferret (from_ferret=? AND state=?)');
+    expect(lines).toContain('asks_about (about_kind=? AND about_ref=? AND state=?)');
+  }
 });
 
 test('the cap on open asks per ferret counts through asks_ferret', async () => {
