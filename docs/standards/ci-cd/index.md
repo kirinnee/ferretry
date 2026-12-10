@@ -160,7 +160,12 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   ledger needs it) and every folder is now pinned, so the new group count cannot move a plugin by the folder hash; the four
   lightest groups keep `folderDefault` for a new plugin. The same 1,170 test files run before and after (verified from
   `group-files.sh`: every file in exactly one group). The shard growth warning fires at 2,100 s of a shard's file seconds
-  (`FY_INT_SHARD_WARN_SECONDS`). Runner minutes (M for before, G for after): one 8x16 for ~48 min becomes two 8x16 for ~35 min
+  (`FY_INT_SHARD_WARN_SECONDS`). **Files that bind the same fixed port stay in one shard.** The first dispatch (48645910011) and the
+  first PR run (48645846899) both ended red on one file: `inbox-second-refusal.visual.test.ts` died with `EADDRINUSE` on 7489 while
+  `move-machine.visual.test.ts`, in another shard of the same job, held it. Four files bind 7488 or 7489 (relocate, access, agenda, one
+  connector file by pid parity) and two more 7490 and 7491 (connections, browsers); the shards of one job run side by side on one
+  runner, so those folders are packed as one unit each and `scripts/ci/test-group-owners.test.ts` fails when they are split.
+  Runner minutes (M for before, G for after): one 8x16 for ~48 min becomes two 8x16 for ~35 min
   (~70) plus a ~4 min judge on a 4x8 (PR) or `ubuntu-latest`.
 - **Why the shards were re-balanced on 2026-12-08 (measured twice: nightly 48115115154 on 40bbc60ebb, then the full-ci run 48137989203 of the first re-balance).**
   The night ended at the 60-minute cap: per-file test seconds summed to `shard-1` 2.6k, `shard-2` 2.9k (385 s of them red

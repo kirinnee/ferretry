@@ -36,93 +36,90 @@
       "name": "shard-1",
       "job": "a",
       "prefixes": [
-        "packages/plugins/logins/",
-        "packages/core/asks/",
         "packages/plugins/projects/",
-        "packages/plugins/lessons/",
-        "packages/app/tests/integration/sc",
-        "packages/plugins/dsh/",
         "packages/plugins/voice/",
-        "packages/plugins/relocate/"
+        "packages/plugins/accounts/",
+        "packages/app/tests/integration/o",
+        "packages/plugins/warden/",
+        "packages/app/tests/integration/u",
+        "packages/plugins/chatgpt-signin/",
+        "packages/plugins/terminals/"
       ]
     },
     {
       "name": "shard-2",
       "job": "b",
       "prefixes": [
-        "packages/plugins/codex/",
-        "packages/app/tests/integration/h",
-        "packages/plugins/onboarding/tests/integration/app/permissions-step",
-        "packages/app/tests/integration/round-safe-",
-        "packages/app/tests/integration/z"
+        "packages/core/asks/",
+        "packages/app/tests/integration/l",
+        "packages/plugins/usage/",
+        "packages/plugins/claude-code/",
+        "packages/plugins/runtimes/",
+        "packages/app/tests/integration/sh"
       ]
     },
     {
       "name": "shard-3",
       "job": "b",
       "prefixes": [
-        "packages/app/tests/integration/t",
-        "packages/plugins/accounts/",
-        "packages/app/tests/integration/a",
+        "packages/plugins/codex/",
+        "packages/app/tests/integration/h",
+        "packages/app/tests/integration/z",
         "packages/app/tests/integration/sw",
-        "packages/app/tests/integration/o",
-        "packages/app/tests/integration/ra",
-        "packages/plugins/pulls/",
-        "packages/app/tests/integration/so"
+        "packages/plugins/onboarding/tests/integration/app/living-background",
+        "packages/plugins/onboarding/tests/integration/app/end-page",
+        "packages/app/tests/integration/b",
+        "packages/core/ferrets/"
       ]
     },
     {
       "name": "shard-4",
       "job": "a",
       "prefixes": [
-        "packages/plugins/conversation/",
-        "packages/app/tests/integration/c",
-        "packages/app/tests/integration/st",
-        "packages/plugins/catalogs/",
-        "packages/plugins/ferretry-harness/",
-        "packages/core/gate/",
-        "packages/plugins/onboarding/tests/integration/app/sign-in-step"
+        "packages/app/tests/integration/ra",
+        "packages/plugins/onboarding/tests/integration/app/sign-in-step",
+        "packages/plugins/search/",
+        "packages/plugins/skills/",
+        "packages/plugins/mcp/",
+        "packages/app/tests/integration/se",
+        "packages/plugins/layouts/"
       ]
     },
     {
       "name": "shard-5",
       "job": "a",
       "prefixes": [
-        "packages/app/tests/integration/l",
-        "packages/plugins/connections/",
-        "packages/plugins/usage/",
-        "packages/app/tests/integration/n",
-        "packages/plugins/access/",
-        "packages/plugins/acp/",
-        "packages/plugins/shells/",
-        "packages/plugins/onboarding/tests/integration/app/living-background"
+        "packages/plugins/dsh/",
+        "packages/app/tests/integration/t",
+        "packages/app/tests/integration/a",
+        "packages/plugins/pulls/",
+        "packages/app/tests/integration/st",
+        "packages/plugins/catalogs/",
+        "packages/core/vault/",
+        "packages/app/tests/integration/g"
       ]
     },
     {
       "name": "shard-6",
       "job": "b",
       "prefixes": [
+        "packages/core/gate/",
         "packages/plugins/onboarding/tests/integration/app/stepper",
-        "packages/plugins/search/",
         "packages/plugins/onboarding/tests/integration/app/appearance-step",
-        "packages/plugins/onboarding/tests/integration/app/end-page",
-        "packages/plugins/onboarding/tests/integration/app/setup-",
-        "packages/plugins/warden/",
-        "packages/app/tests/integration/f"
+        "packages/app/tests/integration/f",
+        "packages/app/tests/integration/re",
+        "packages/core/kernel/",
+        "packages/plugins/git-accounts/"
       ]
     },
     {
       "name": "shard-7",
       "job": "b",
       "prefixes": [
-        "packages/app/tests/integration/p",
-        "packages/plugins/updates/",
-        "packages/plugins/claude-code/",
-        "packages/plugins/packs/",
-        "packages/app/tests/integration/u",
-        "packages/plugins/browsers/",
-        "packages/app/tests/integration/re",
-        "packages/core/kernel/"
+        "packages/plugins/onboarding/tests/integration/app/permissions-step",
+        "packages/app/tests/integration/round-safe-",
+        "packages/plugins/onboarding/tests/integration/app/setup-",
+        "packages/plugins/board/"
       ],
       "folderDefault": true
     },
@@ -130,14 +127,13 @@
       "name": "shard-8",
       "job": "a",
       "prefixes": [
-        "packages/app/tests/integration/b",
-        "packages/plugins/skills/",
-        "packages/plugins/onboarding/tests/integration/app/agents-step",
-        "packages/plugins/connector/",
-        "packages/plugins/git-accounts/",
-        "packages/core/ferrets/",
-        "packages/plugins/agenda/",
-        "packages/plugins/mcp/"
+        "packages/plugins/logins/",
+        "packages/plugins/lessons/",
+        "packages/app/tests/integration/so",
+        "packages/plugins/conversation/",
+        "packages/app/tests/integration/c",
+        "packages/app/tests/integration/n",
+        "packages/plugins/packs/"
       ],
       "folderDefault": true
     },
@@ -145,13 +141,16 @@
       "name": "shard-9",
       "job": "a",
       "prefixes": [
-        "packages/app/tests/integration/e",
-        "packages/plugins/chatgpt-signin/",
+        "packages/app/tests/integration/sc",
+        "packages/plugins/connections/",
+        "packages/plugins/acp/",
+        "packages/plugins/shells/",
+        "packages/app/tests/integration/p",
+        "packages/plugins/updates/",
+        "packages/plugins/browsers/",
         "packages/app/tests/integration/m",
-        "packages/core/vault/",
-        "packages/plugins/runtimes/",
-        "packages/app/tests/integration/g",
-        "packages/plugins/terminals/"
+        "packages/core/mailbox/",
+        "packages/plugins/opencode/"
       ],
       "folderDefault": true
     },
@@ -159,17 +158,18 @@
       "name": "shard-10",
       "job": "b",
       "prefixes": [
-        "packages/app/tests/integration/se",
+        "packages/plugins/relocate/",
+        "packages/plugins/ferretry-harness/",
+        "packages/plugins/access/",
+        "packages/plugins/onboarding/tests/integration/app/agents-step",
+        "packages/plugins/connector/",
+        "packages/plugins/agenda/",
+        "packages/app/tests/integration/e",
         "packages/app/tests/integration/sp",
         "packages/plugins/onboarding/tests/integration/onboarding-host",
-        "packages/app/tests/integration/sh",
-        "packages/core/mailbox/",
-        "packages/plugins/board/",
         "packages/app/tests/integration/d",
         "packages/cli/",
-        "packages/plugins/layouts/",
-        "packages/plugins/copilot/",
-        "packages/plugins/opencode/"
+        "packages/plugins/copilot/"
       ],
       "folderDefault": true
     }
