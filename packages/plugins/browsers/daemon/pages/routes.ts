@@ -525,14 +525,25 @@ async function browserAction(
       await kernel.act(target, 'picture', async () => {
         const result = await act();
         const shownStatus = await answerStatus(result.status);
+        // The picture's bytes (base64, up to 24 MiB) are not text and are not masked; every other field of the answer is.
+        const answered = 'result' in result ? { ...result.result } : undefined;
+        const shot = answered !== undefined && 'screenshotBase64' in answered ? answered.screenshotBase64 : '';
+        if (answered !== undefined && 'screenshotBase64' in answered)
+          delete (answered as { screenshotBase64?: string }).screenshotBase64;
         answerBody = await kernel.redaction.read(
           scope =>
             ({
               status: maskedStatus(scope, shownStatus),
-              ...('result' in result ? { result: maskedSnapshot(scope, result.result) } : {}),
+              ...(answered === undefined
+                ? {}
+                : {
+                    result: {
+                      ...maskedSnapshot(scope, answered as NonNullable<typeof answered>),
+                      ...(shot === '' ? {} : { screenshotBase64: shot }),
+                    },
+                  }),
             }) as BrowserActionResult,
         );
-        const shot = 'result' in result && 'screenshotBase64' in result.result ? result.result.screenshotBase64 : '';
         return { kind: 'picture' as const, mime: 'image/png' as const, bytes: Buffer.from(shot, 'base64') };
       }),
     );
