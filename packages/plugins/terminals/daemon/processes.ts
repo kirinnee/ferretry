@@ -190,7 +190,10 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       const answer = await kernel.act(targetRef('terminal', paneId), 'read', async () => {
         const captured = await deps.tmux.execute(['capture-pane', '-p', '-t', paneId]);
         if (captured.code !== 0) throw new Error(captured.stderr.trim() || `tmux exited ${captured.code}`);
-        return await kernel.redaction.read(scope => ({ kind: 'content' as const, text: scope.text(captured.stdout) }));
+        return await redactorOf(kernel.redaction.read.bind(kernel.redaction)).batch(async scrub => ({
+          kind: 'content' as const,
+          text: await scrub.text(captured.stdout),
+        }));
       });
       return answer.ok ? answer.value.text : undefined;
     },

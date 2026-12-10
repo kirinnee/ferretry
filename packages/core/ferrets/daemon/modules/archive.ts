@@ -219,6 +219,12 @@ export function evictArchived(deps: {
   readonly log: Pick<Log, 'warn'>;
 }): (ids: readonly string[]) => Promise<readonly string[]> {
   return async ids => {
+    // An id that already left memory (archived, not held) is checked again below but never announced a second time.
+    const evicted = new Set(
+      ids.filter(
+        id => deps.registry.lineage.isArchived(id as FerretId) && deps.registry.get(id as FerretId) === undefined,
+      ),
+    );
     const marked = ids.filter(id => deps.registry.lineage.setArchived(id as FerretId, true));
     if (marked.length === 0) return [];
     if (!(await deps.flush())) {
@@ -239,9 +245,16 @@ export function evictArchived(deps: {
         deps.sessionArchived(id);
       if (!still) {
         deps.registry.lineage.setArchived(ferret, false);
-        await deps.retain(id);
+        // One id that cannot be put back never stops the others: it stays held and the pass says so once for it.
+        await deps.retain(id).catch((error: unknown) =>
+          deps.log.warn('a ferret kept live could not be put back in the session store archive; the pass goes on', {
+            ferret: id,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
         continue;
       }
+      if (evicted.has(id)) continue;
       const state = deps.registry.lineage.get(ferret)?.state ?? 'stopped';
       deps.registry.evict(ferret);
       deps.announce(ferret, state);

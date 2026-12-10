@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import type { SpawnPort, SpawnResult } from '@ferretry/kernel/contract';
 import { constants, lstat, open } from '../../../../daemon/adapters/host/fs.ts';
 import {
@@ -281,18 +280,51 @@ describe('whether a process runs a code program from a folder this account canno
     expect(await ExecutableCodePrograms.forPlatform('linux', undefined).codeProgram(process.pid)).toBe(false);
   });
 
-  test.skipIf(process.platform !== 'linux' || process.getuid?.() === 0 || !existsSync('/usr/bin/tail'))(
+  /**
+   * A real program from a root folder, found on THIS machine. The test used `/usr/bin/tail`, which is not one on every image: where
+   * coreutils is one multicall file, `tail` runs as `coreutils` (the kernel-kept executable is the file, not the name asked for),
+   * and `/usr/bin/coreutils` may not exist, so nothing in a root folder resolves to what runs (the CI image of 10 Dec: "tail" was
+   * proved as nothing). A candidate counts when the file it really is has an entry of its OWN name in a root folder that leads
+   * back to it; the first such candidate runs. With none (a machine with no such program) the test says so and ends.
+   */
+  const realRootProgram = async (): Promise<
+    { readonly path: string; readonly args: string[]; readonly name: string } | undefined
+  > => {
+    const candidates: [string, string[]][] = [
+      ['/usr/bin/tail', ['-f', '/dev/null']],
+      ['/usr/bin/cat', []],
+      ['/usr/bin/sleep', ['300']],
+      ['/usr/bin/dash', ['-c', 'read line']],
+      ['/usr/bin/bash', ['-c', 'read line']],
+    ];
+    for (const [path, args] of candidates) {
+      const real = await realpath(path).catch(() => undefined);
+      if (real === undefined) continue;
+      const name = basename(real);
+      if ((await realpath(`/usr/bin/${name}`).catch(() => undefined)) === real) return { path, args, name };
+    }
+    return undefined;
+  };
+
+  test.skipIf(process.platform !== 'linux' || process.getuid?.() === 0)(
     'a real program from a root folder is proved by its kernel-kept executable, not by its name',
     async () => {
-      const child = Bun.spawn(['/usr/bin/tail', '-f', '/dev/null'], {
-        stdin: 'ignore',
+      const program = await realRootProgram();
+      if (program === undefined) {
+        console.warn(
+          'host-adapters: no program of this machine has a root-folder entry of its own name; the real-program proof is skipped',
+        );
+        return;
+      }
+      const child = Bun.spawn([program.path, ...program.args], {
+        stdin: 'pipe',
         stdout: 'ignore',
         stderr: 'ignore',
       });
       try {
         const linux = ExecutableCodePrograms.forPlatform('linux', process.getuid?.());
 
-        expect(await linux.provenRootProgram(child.pid, new Set(['tail']))).toBe('tail');
+        expect(await linux.provenRootProgram(child.pid, new Set([program.name]))).toBe(program.name);
         expect(await linux.provenRootProgram(child.pid, new Set(['ssh']))).toBeUndefined();
       } finally {
         child.kill();

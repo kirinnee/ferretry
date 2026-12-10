@@ -115,6 +115,19 @@ while IFS= read -r project; do
   projects+=("${project}")
 done < <(find packages -path '*/node_modules' -prune -o -name tsconfig.json -print | sort)
 
+# The one-time converter folders under `migration/` import v5 contracts (`@ferretry/*/contract`) but are not workspace
+# packages, so no project above reached them: a contract export deleted by one pull request broke a converter's typecheck
+# on the base branch (TS2305) while every check on that pull request was green. They are checked here, on every pull
+# request. A tool has its own lockfile, so its few dependencies are installed first (a frozen install: it changes no
+# lockfile and fails when the lockfile is stale). Found by glob, never named: the isolation gate keeps the tool's name out.
+for tool in migration/*/; do
+  tool="${tool%/}"
+  [ -f "${tool}/tsconfig.json" ] || continue
+  [ -d "${tool}/node_modules" ] || (cd "${tool}" && bun install --frozen-lockfile)
+  projects+=("${tool}/tsconfig.json")
+  [ -f "${tool}/fixtures/tsconfig.json" ] && projects+=("${tool}/fixtures/tsconfig.json")
+done
+
 mapfile -t workspace_packages < <(
   jq -r '.workspaces[]' package.json | while IFS= read -r glob; do
     for dir in ${glob}; do [ -f "${dir}/package.json" ] && printf '%s\n' "${dir}"; done

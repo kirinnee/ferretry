@@ -97,7 +97,9 @@ window.__mcp = {
     render(config, true);
   },
   rerun(runId) {
-    if (lastConfig !== null) render(lastConfig, true, runId);
+    // Flushed at once, like `stop`: the next call must meet the new run, not race the render that carries it (a loaded CI runner lost that race).
+    const config = lastConfig;
+    if (config !== null) flushSync(() => render(config, true, runId));
   },
   // Flushed at once, so the stop's clear has run before the test's next step.
   stop() {

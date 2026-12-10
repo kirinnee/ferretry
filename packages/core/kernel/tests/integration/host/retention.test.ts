@@ -74,6 +74,8 @@ async function boot(
   recorded: unknown[] = [],
   /** Stands in for Gate: a governed device that has not unlocked the machine is refused `fleet.configure`. */
   governedLocked = false,
+  /** When the worker lane opens: far off for the route tests (a boot job's slice would charge the Pacer, and the purge asks it), 0 where a test kicks a job. */
+  backgroundDelayMs = 3_600_000,
 ) {
   const parent = await mkdtemp(`${tmpdir()}/fy-retention-`);
   homes.push(parent);
@@ -112,7 +114,7 @@ async function boot(
     version: '5.0.0',
     implementations: [implementDaemon(gate, { build: () => ({ provides: { admission } }) }), offering(things, calls)],
     adapters: realAdapters(home, () => {}, { binary: 'fy' }),
-    backgroundDelayMs: 0,
+    backgroundDelayMs,
   });
   if (outcome.kind !== 'running') throw new Error(outcome.sentence);
   running.push(outcome.host);
@@ -164,14 +166,29 @@ describe('POST /v1/retention/purge deletes archived things only, under the plugi
     const things = [thing('live', 500, false), thing('gone', 400, true), thing('busy', 450, true, { busy: true })];
     const recorded: unknown[] = [];
     const { host } = await boot(things, [], recorded);
-    const answer = await purge(host, { kind: 'thing' });
-    expect(answer.status).toBe(200);
-    const body = json(answer).kinds[0];
-    expect(body).toMatchObject({ kind: 'thing', deleted: 1, gone: 0, more: false });
-    expect(body.skipped).toEqual([{ id: 'busy', why: 'in_use', sentence: 'busy has a send in flight' }]);
+    // THE PURGE ANSWERS `more: true` when the Pacer says wait: the host's own background retention tick charges the same Pacer,
+    // and on a loaded runner its slice can come first, so the first answer holds nothing (CORE-70's CI run read exactly that).
+    // That is the contract working, and the caller's answer to it is to ask again, so the test does.
+    let calls = 0;
+    let deleted = 0;
+    // A refused thing is deferred once it is refused, so it is named in the answer that met it and not again in the next.
+    const skipped: unknown[] = [];
+    let body: Record<string, any> = {};
+    do {
+      if (calls > 0) await Bun.sleep(100);
+      const answer = await purge(host, { kind: 'thing' });
+      expect(answer.status).toBe(200);
+      body = json(answer).kinds[0];
+      deleted += body.deleted;
+      skipped.push(...body.skipped);
+      calls += 1;
+    } while (body.more === true && calls < 40);
+    expect(body).toMatchObject({ kind: 'thing', gone: 0, more: false });
+    expect(deleted).toBe(1);
+    expect(skipped).toEqual([{ id: 'busy', why: 'in_use', sentence: 'busy has a send in flight' }]);
     expect(things.map(each => each.id).sort()).toEqual(['busy', 'live']);
-    // ONE audit line for the one purge, of the kind the kernel declared for the route.
-    expect(recorded).toEqual([{ record: 'retention.purged' }]);
+    // ONE audit line for each purge request, of the kind the kernel declared for the route.
+    expect(recorded).toEqual(Array.from({ length: calls }, () => ({ record: 'retention.purged' })));
   });
 
   test('M8: a governed device that has not unlocked the machine is refused, and nothing is deleted or even listed', async () => {
@@ -196,7 +213,7 @@ describe('the runner, by retention.yaml, with the host’s own job', () => {
   test('archives what is older than archiveAfter and nothing younger; deletes nothing without deleteAfter', async () => {
     const things = [thing('young', 1, false), thing('older', 5, false), thing('arch', 900, true)];
     const calls: string[] = [];
-    const { host, home } = await boot(things, calls);
+    const { host, home } = await boot(things, calls, [], false, 0);
     await writeFile(`${home}/config/retention.yaml`, 'format: 1\nkinds:\n  thing:\n    archiveAfter: 3h\n');
     // The kind has no built-in default, so it is untouched until the file names it: wait for the file, then run the job.
     await waitUntil(async () => {
@@ -214,7 +231,7 @@ describe('the runner, by retention.yaml, with the host’s own job', () => {
   test('deleteAfter set by the owner is HELD (it destroys data): the file on disk waits, nothing is deleted', async () => {
     const things = [thing('arch', 900, true)];
     const calls: string[] = [];
-    const { host, home } = await boot(things, calls);
+    const { host, home } = await boot(things, calls, [], false, 0);
     await writeFile(
       `${home}/config/retention.yaml`,
       'format: 1\nkinds:\n  thing:\n    archiveAfter: 3h\n    deleteAfter: 10d\n',

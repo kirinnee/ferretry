@@ -39,7 +39,8 @@ const mayHaveLiveTargets = (manifest: Manifest): boolean =>
   manifest.kinds.includes('runner') || manifest.kinds.includes('tool');
 
 /**
- * §7.6 step 3 for one plugin: check every declared file's format; when the ONLY problems are lower formats in a
+ * §7.6 step 3 for one plugin: check every declared single file's format (a collection's members wait for their first read
+ * and the background `state-check` job); when the ONLY problems are lower formats in a
  * plugin with no live targets, move `state/<id>` aside (fenced, `0700`) and start empty; otherwise the plugin is
  * damaged and answers `store_damaged` naming each file.
  */
@@ -81,11 +82,23 @@ export function stateOpener(
           clock,
           kind,
           liveTargets: mayHaveLiveTargets(manifest),
+          // Boot looks at the single files only; a collection's members are checked at their first read and by the
+          // background `state-check` job (CORE-70), so a boot over 10,000 ferrets answers at once.
+          members: 'top-level',
         });
         if (opening.moveAside !== undefined) {
           await moveStateAside(fs, opening.moveAside);
           log.warn('a plugin folder in an older format was moved aside', { plugin: manifest.id });
-          opening = await openPluginState({ home, pluginId: manifest.id, files, fs, clock, kind, liveTargets: true });
+          opening = await openPluginState({
+            home,
+            pluginId: manifest.id,
+            files,
+            fs,
+            clock,
+            kind,
+            liveTargets: true,
+            members: 'top-level',
+          });
         }
         for (const damage of opening.narrowed)
           log.warn('a state file uses its narrower refusal', {
@@ -114,6 +127,8 @@ export function stateOpener(
         });
         return opening.damaged;
       },
+      checkPage: (cursor, limit) => port.checkPage(cursor, limit),
+      countMembers: () => port.countMembers(),
       onDamageChanged: listener => {
         listeners.add(listener);
         return () => {
