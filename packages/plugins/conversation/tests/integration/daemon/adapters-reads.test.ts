@@ -238,7 +238,11 @@ describe('the asks as work for the search', () => {
   test('every page is read: more asks than one page holds are all work', async () => {
     const store = new StubAsksV2Store();
     const asks = store.view('f1');
-    for (let n = 1; n <= 230; n += 1) await asks.raise(raise(n), { requestId: `r${n}` });
+    // The stub refuses a ferret's 21st open ask, so the 230 asks come from 25 ferrets (the listing reads them all).
+    for (let n = 1; n <= 230; n += 1) {
+      const ferret = `f${1 + (n % 25)}`;
+      await store.view(ferret).raise(raise(n, { from: ferret }), { requestId: `r${n}` });
+    }
 
     const works = await asksSource(asks).list();
 
