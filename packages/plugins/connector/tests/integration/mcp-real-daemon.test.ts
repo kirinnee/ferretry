@@ -183,6 +183,10 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(out).toEqual({ text: 'session e2e-lead has no transcript this daemon can prove is its own', isError: true });
   });
 
+  // In 5.0 an item is listed by its ask (the words of `fy agenda add`); `--title` does not name the list line.
+  const REGION_ASK = 'Which region should the relay use?';
+  const NOTES_ASK = 'Read the notes';
+
   test('the agenda: a seeded ask is read whole, its secrets masked, then snoozed and answered', async () => {
     // A real vault value, and an ask a real ferret raised that carries it, a session token, a device token and a digest.
     expect((await daemon.call('POST', '/v1/secrets', { name: 'E2E_VAULT_VALUE', value: VAULT_VALUE })).status).toBe(
@@ -214,8 +218,6 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
       '--title',
       'Release notes',
       '--todo',
-      '--new',
-      'a second, unrelated item',
       '--premise',
       'Friday release',
       '--context',
@@ -227,26 +229,27 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(note.code, note.err).toBe(0);
 
     const list = await call('list_attention');
-    expect(list.text).toContain('Region choice');
-    const idOf = (title: string) => new RegExp(`\\^(A\\d+) — from E2e-lead — ${title}`, 'u').exec(list.text)?.[1] ?? '';
-    const region = idOf('Region choice');
-    const notes = idOf('Release notes');
+    expect(list.text).toContain(REGION_ASK);
+    const idOf = (title: string) =>
+      new RegExp(`\\^(A\\d+) — from E2e-lead — ${title.replaceAll('?', '\\?')}`, 'u').exec(list.text)?.[1] ?? '';
+    const region = idOf(REGION_ASK);
+    const notes = idOf(NOTES_ASK);
     expect(region).not.toBe('');
     const whole = await call('get_attention', { item: region });
     expect(whole.isError, whole.text).toBe(false);
     // The raw board DOES hold them (the owner's own read is the daemon's, unmasked), so the masking below is the connector's work.
-    const raw = (await daemon.call('GET', '/v1/agenda/open')).text;
+    const raw = (await daemon.call('GET', `/v1/ferrets/e2e-lead/agenda/${region}`)).text;
     for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST]) expect(raw).toContain(secret);
     // The e2e that matters: no credential shape, digest or Vault value reaches Claude, whichever door it leaves by.
     for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST, VAULT_VALUE]) {
       expect(whole.text, secret.slice(0, 6)).not.toContain(secret);
       expect(list.text).not.toContain(secret);
     }
-    expect(whole.text).toContain('Region choice');
+    expect(whole.text).toContain(REGION_ASK);
 
     const snoozed = await call('snooze_attention', { item: region, duration: '2h' });
     expect(snoozed.isError, snoozed.text).toBe(false);
-    expect((await call('list_attention')).text).not.toContain('Region choice');
+    expect((await call('list_attention')).text).not.toContain(REGION_ASK);
     const open = await daemon.call('GET', '/v1/agenda/open');
     const parked = JSON.parse(open.text) as { sessions: { items: { id: string; parked?: { reason: string } }[] }[] };
     const item = parked.sessions.flatMap(session => session.items).find(entry => entry.id === region);
@@ -254,7 +257,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
 
     const answered = await call('answer_attention', { item: notes, answer: 'read it' });
     expect(answered.isError, answered.text).toBe(false);
-    expect((await call('list_attention')).text).not.toContain('Release notes');
+    expect((await call('list_attention')).text).not.toContain(NOTES_ASK);
   }, 60_000);
 
   test('send_to_ferret, restart_ferret, stop_ferret and spawn_ferret go through the real routes, and the journal names the connector', async () => {

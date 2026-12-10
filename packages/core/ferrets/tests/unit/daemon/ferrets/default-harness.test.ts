@@ -13,6 +13,7 @@ import {
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * A start that names no runtime, login or harness lands on Claude Code when it is installed, whatever order the plugin
@@ -41,7 +42,7 @@ function fixture(keys: readonly string[]) {
     folder: path => ok(fenced(path)),
     changed: () => {},
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { registry, service: new FerretsService(registry, new FerretTokenDirectory(), ports) };
 }

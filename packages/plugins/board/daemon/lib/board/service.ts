@@ -101,7 +101,7 @@ import { returnTask, returnLead } from './return-to-lead.ts';
 import { doneLane, doneMove, doneNote } from './signal-done.ts';
 import { helperCloseReason } from './sub-task-close.ts';
 import { defaultVisibility, visibilityVerdict } from './visibility.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import {
   closedScopeOf,
   daemonStamp,

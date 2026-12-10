@@ -14,12 +14,18 @@ import {
   type StatePort,
 } from '@ferretry/kernel/contract';
 import { type HookInvoker, type Needer, providedFor } from '@ferretry/kernel/manifest';
+import { bunWorkers, state, workersFor } from '@ferretry/kernel/host';
 import { testArrival, fixedClock, owner, type DrivenClock } from '@ferretry/kernel/testing';
 import type { AgendaFerretsContext } from '../../../contract/index.ts';
-import { isAgendaSessionId } from '../../../daemon/lib/agenda/index.ts';
 import asksDaemon from '../../../daemon/index.ts';
+import { AsksDbFile } from '../../../contract/v2/state.ts';
 import manifest from '../../../manifest.ts';
-import { asksStateAt } from './agenda-state.ts';
+
+/** Asks' kernel state port over a real home folder, as the daemon opens it (`<home>/state/asks/`): the one database. */
+const asksStateAt = (home: string) =>
+  state.createStatePort({ home, pluginId: 'asks', files: [AsksDbFile], fs: state.createNodeHostFs() });
+
+const FERRET_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 
 /**
  * What the kernel hands a route about its caller's grants: only what a case passes explicitly. A standing that carries
@@ -32,8 +38,8 @@ const governanceOf = (governance?: CallerGovernance): { governance?: CallerGover
  * Ferrets' half of `agenda.context` when a case names none: every well-formed ferret id exists and every ferret is a
  * lead. A case that tests lineage passes its own under `'agenda.context:ferrets'`, or `'unavailable'` for Ferrets off.
  */
-export const EVERY_FERRET: AgendaFerretsContext = {
-  has: async id => isAgendaSessionId(id),
+const EVERY_FERRET: AgendaFerretsContext = {
+  has: async id => FERRET_ID.test(id),
   leadOf: async () => undefined,
   addressOf: async id => id,
   get: async () => undefined,
@@ -78,7 +84,6 @@ export async function asksHalf(
   options: {
     home?: string;
     wrapState?: (state: StatePort) => StatePort;
-    resurfaceAfterMinutes?: number;
     /** The kernel clock; a perf case gives one whose `sleep` really yields a turn. Default: a fixed clock. */
     clock?: DrivenClock;
   } = {},
@@ -123,63 +128,50 @@ export async function asksHalf(
     await Bun.sleep(0);
     while (pending.size > 0) await Promise.allSettled([...pending]);
   };
-  /**
-   * Resolves once nothing the half started is still waiting on its state: a detached step (a timer's flush, a send
-   * let go of) has finished its reads and writes, whatever real time they took. A macrotask turn first, so every
-   * continuation that only needed microtasks has issued its next state call; then wait for the calls in flight.
-   */
-  const settle = async () => {
-    for (;;) {
-      await Bun.sleep(0);
-      if (pending.size === 0) return;
-      await Promise.allSettled([...pending]);
-    }
-  };
+  // The v2 store's worker thread, granted its one sqlite file the way the host grants it; ended with the half.
+  const started: { terminate(): Promise<void> }[] = [];
+  const workers = workersFor(
+    {
+      start: (url, startOptions) => {
+        const handle = bunWorkers().start(url, startOptions);
+        started.push(handle);
+        return handle;
+      },
+    },
+    () => (def, name) => stored.sqliteGrant(def, name),
+  );
   const kernel = {
     clock,
+    workers,
     log: silent,
     state: tracked,
     jobs: { add: (job: JobSpec) => jobs.push(job) },
     events: { publish: (event: { name: string }, payload: unknown) => events.push({ name: event.name, payload }) },
     lifecycle: { onStop: (stop: () => void | Promise<void>) => stops.push(stop) },
-    config: {
-      file: () =>
-        options.resurfaceAfterMinutes === undefined
-          ? undefined
-          : { resurfaceAfterMinutes: options.resurfaceAfterMinutes },
-    },
   } as unknown as KernelPorts;
   const build = asksDaemon.build;
   if (build === undefined) throw new Error('the Asks daemon half has no build');
   const half = build({ manifest, needs: { gate: new FakeGate() }, uses: {}, kernel, hooks } as never) as unknown as {
     readonly routes: Readonly<Record<string, RouteHandler>>;
-    readonly provides: { readonly asks: unknown };
+    readonly provides: { readonly asksV2: unknown };
   };
-  type Asks = import('../../../contract/index.ts').AsksApi;
-  /** The Asks view the kernel hands the plugin with this id: only the Vault's has `tell`. */
-  const asksFor = (id: string): Asks =>
-    providedFor(half.provides.asks, { id, permissions: {}, ownedSecretReferences: () => new Set() } as Needer) as Asks;
+  type AsksV2 = import('../../../contract/v2/index.ts').AsksApiV2;
+  /** The v2 view the kernel hands the plugin with this id (`tell` only on the Vault's and Accounts'). */
+  const asksV2For = (id: string): AsksV2 =>
+    providedFor(half.provides.asksV2, {
+      id,
+      permissions: {},
+      ownedSecretReferences: () => new Set(),
+    } as Needer) as AsksV2;
   return {
     home,
     clock,
-    /** The Vault's view (the one with `tell`); the other tests use no more than every view has. */
-    asks: asksFor('vault'),
-    asksFor,
-    settle,
-    events,
-    jobs,
-    start: async () => {
-      for (const job of jobs) await job.run(new AbortController().signal);
-    },
+    asksV2For,
     restart: async () => {
       for (const stop of stops) await stop();
+      await Promise.allSettled(started.map(async handle => await handle.terminate()));
       await drain();
-      return asksHalf(providers, {
-        home,
-        ...(options.resurfaceAfterMinutes === undefined
-          ? {}
-          : { resurfaceAfterMinutes: options.resurfaceAfterMinutes }),
-      });
+      return asksHalf(providers, { home });
     },
     async call(
       key: string,
@@ -220,6 +212,7 @@ export async function asksHalf(
     },
     close: async () => {
       for (const stop of stops) await stop();
+      await Promise.allSettled(started.map(async handle => await handle.terminate()));
       await drain();
       closed = true;
       await rm(home, { recursive: true, force: true });

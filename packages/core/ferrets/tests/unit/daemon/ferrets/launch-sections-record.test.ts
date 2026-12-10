@@ -14,6 +14,7 @@ import {
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * R-0128 what a launch records of the instructions it told (u6-r1 minor 5): a record that could not be written leaves
@@ -46,7 +47,7 @@ function fixture(records: readonly FerretRecord[], failWrite: () => boolean) {
     folder: path => ok(fenced(path)),
     changed: () => {},
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
     launchSections: {
       write: async (ferret, sections) => {
         if (failWrite()) throw new Error('disk full');

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { AgendaWorld } from './support.ts';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { ferretStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import type { CallStanding } from '@ferretry/kernel/contract';
@@ -151,7 +151,7 @@ class FakeFal {
 
 interface World {
   readonly fake: FakeFal;
-  readonly asks: FakeAsks;
+  readonly asks: AgendaWorld;
   readonly delivered: { ferret: string; name: string; bytes: number }[];
   readonly host: Awaited<ReturnType<typeof testHost>>;
   readonly standing: { current: CallStanding };
@@ -172,7 +172,7 @@ async function world(
 ): Promise<World> {
   const standing: { current: CallStanding } = { current: ferretStanding(ferretId('test-ferret')) };
   const fake = options.fake ?? new FakeFal();
-  const asks = new FakeAsks();
+  const asks = new AgendaWorld();
   const delivered: World['delivered'] = [];
   const ferrets = {
     harness: async (ferret: string) =>
@@ -193,7 +193,7 @@ async function world(
   const host = await testHost({
     plugins: [daemon],
     gate: new StandInAdmission(() => standing.current),
-    fakes: { asks, ferrets },
+    fakes: { asks: asks.port, ferrets },
     fetch: fake.fetch,
     vault: { FAL_KEY },
     config: { 'create.yaml': config },
@@ -295,12 +295,12 @@ describe('generate_video: queued, priced before it is sent, reserved at submit',
     expect(w.fake.to('queue.fal.run')).toHaveLength(0);
     expect(ledgerLines(w)).toHaveLength(0);
     expect(jobLines(w)).toHaveLength(0);
-    const [open] = await w.asks.open({});
-    expect(open).toMatchObject({ source: 'create-spend', kind: 'permission', blocking: true, ferret: 'test-ferret' });
-    expect(open!.subject).toContain('one video clip');
+    const [open] = await w.asks.open();
+    expect(open).toMatchObject({ type: 'permission', from: 'test-ferret', raisedBy: 'daemon' });
+    expect(open!.title).toContain('one video clip');
 
     // the owner approves: the SAME request goes through once, paid at the approved price, queued, and the approval is spent
-    w.asks.answerAs({ ferret: 'test-ferret', id: open!.id }, 'approve');
+    await w.asks.answerAs(open!.id, 'approve');
     const approved = await video(w, { model: 'veo-fast', audio: true });
     expect(approved.text).toContain('Queued one video clip');
     expect(net(w)).toBe(1_200_000);

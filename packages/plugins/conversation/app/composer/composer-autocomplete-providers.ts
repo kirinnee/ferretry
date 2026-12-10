@@ -27,7 +27,7 @@ import {
   type RecordedFamily,
 } from '@ferretry/core-ferrets/contract';
 import { formatReference, parseReferenceToken, type Reference } from '@ferretry/app';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import {
   REFERENCE_CATALOG_FILE_MAX_ENTRIES,
   type ReferenceCatalogEntry,

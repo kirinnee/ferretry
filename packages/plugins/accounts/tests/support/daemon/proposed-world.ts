@@ -4,12 +4,13 @@
  * card. Synthetic ids and text only.
  */
 import { expect } from 'bun:test';
-import { type AgendaItem, type AskOnScreen, AskOnScreenSchema } from '@ferretry/core-asks/contract';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import type { AskFull, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { FerretId } from '@ferretry/kernel/contract';
 import { ferret, fixedClock, testHost, type TestHost } from '@ferretry/kernel/testing';
+import { type SignInApprovalOnScreen, SignInApprovalOnScreenSchema } from '../../../contract/index.ts';
 import type { SignInSummary } from '../../../contract/routes/index.ts';
 import accounts from '../../../daemon/index.ts';
 
@@ -21,28 +22,30 @@ export const PROPOSAL_WHY = 'The page offers a passkey';
 
 export interface ProposedWorld {
   readonly h: TestHost;
-  readonly asks: FakeAsks;
+  readonly store: StubAsksV2Store;
+  readonly asks: AsksApiV2;
   readonly signIn: SignInSummary['id'];
-  /** The proposal's ask as its board holds it, read back after the ferret's call. */
-  readonly item: AgendaItem;
+  /** The proposal's ask as the store holds it, read back after the ferret's call. */
+  readonly item: AskFull;
 }
 
 /**
- * What Agenda hands Accounts' renderer for this item: the ref the board kept on it, with the ask's own words and the ferret it is
- * about (`AskOnScreen`). Agenda owns the mapping (`askRendererFor`, proven in its own tests over an item of this shape) and a package
- * reaches another's halves only through the contract, so the join between the two proofs is this contract shape.
+ * What Agenda hands Accounts' renderer for this ask: its raise key (the card's name), the ask's own words and the ferret it is
+ * about (`SignInApprovalOnScreen`). Agenda owns the mapping and a package reaches another's halves only through the
+ * contract, so the join between the two proofs is this contract shape.
  */
-export function onScreenOf(item: AgendaItem): AskOnScreen {
-  return AskOnScreenSchema.parse({
-    ref: item.askRef,
-    subject: item.subject,
-    ...(item.why === undefined || item.why === null ? {} : { why: item.why }),
+export function onScreenOf(item: AskFull): SignInApprovalOnScreen {
+  return SignInApprovalOnScreenSchema.parse({
+    raiseKey: item.raiseKey,
+    subject: item.title,
+    why: item.why,
     ferret: PROPOSER,
     ferretName: 'judson',
   });
 }
 
-export async function proposedWorld(asks: FakeAsks = new FakeAsks()): Promise<ProposedWorld> {
+export async function proposedWorld(store: StubAsksV2Store = new StubAsksV2Store()): Promise<ProposedWorld> {
+  const asks = store.view('accounts');
   const h = await testHost({
     plugins: [accounts],
     clock: fixedClock('2026-11-01T12:00:00.000Z'),
@@ -67,7 +70,7 @@ export async function proposedWorld(asks: FakeAsks = new FakeAsks()): Promise<Pr
     { as: ferret(PROPOSER) },
   );
   expect(proposed.isError === true, proposed.text).toBe(false);
-  const boards = await asks.snapshots();
-  const item = boards.flatMap(board => board.items).at(-1) as AgendaItem;
-  return { h, asks, signIn, item };
+  const row = (await asks.find({ sort: '-at', limit: 1 })).rows[0];
+  const item = (await asks.show(row?.id as never)) as AskFull;
+  return { h, store, asks, signIn, item };
 }

@@ -2,13 +2,12 @@ import type { CliContext, Manifest, VerbInvocation } from '@ferretry/kernel/mani
 import type { AsksController } from './controller.ts';
 import { milliseconds } from '@ferretry/std';
 import { RouteAgendaGateway } from './gateway.ts';
-import type { IAgendaPrompt } from './ports.ts';
 import { type Flags, type GrammarName, readVerb } from './verb-flags.ts';
 
 /** What the item verbs read of the shell: the plugin client, the terminal, the environment, files, the clock and a yes. */
 type ItemVerbContext<M extends Manifest> = Pick<
   CliContext<M>,
-  'client' | 'io' | 'env' | 'readText' | 'clock' | 'confirm' | 'sleep'
+  'client' | 'io' | 'env' | 'readText' | 'clock' | 'sleep'
 >;
 
 /**
@@ -21,12 +20,8 @@ export function itemVerbs<M extends Manifest, C extends AsksController>(
   ctx: ItemVerbContext<M>,
   make: (...args: ConstructorParameters<typeof AsksController>) => C,
 ) {
-  const { client, io, env, readText, clock, confirm, sleep } = ctx;
+  const { client, io, env, readText, clock, sleep } = ctx;
   const own = env?.FY_SESSION_ID?.trim() || undefined;
-  const prompt: IAgendaPrompt | undefined =
-    io.isTty && confirm !== undefined
-      ? { interactive: () => true, ask: async question => ((await confirm(question)) ? 'y' : 'n') }
-      : undefined;
   const controller = (): C =>
     make(
       new RouteAgendaGateway(
@@ -42,7 +37,6 @@ export function itemVerbs<M extends Manifest, C extends AsksController>(
         if (clock === undefined) throw new Error('this fy has no clock to read a time against');
         return clock.nowMs();
       },
-      prompt,
     );
   /** What a refused flag or word costs: the sentence, and exit 1 as v4's parser did (an unknown SUB-VERB is the shell's exit 2). */
   const refused = (message: string): number => {
@@ -62,5 +56,5 @@ export function itemVerbs<M extends Manifest, C extends AsksController>(
       }
       return 0;
     };
-  return { prompt, refused, item };
+  return { refused, item };
 }

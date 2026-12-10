@@ -348,9 +348,10 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
     };
   };
 
+  const ledger = new StateAnswerLedger(state, clock);
   const coordinator = new StructuredAnswerCoordinator({
     service,
-    ledger: new StateAnswerLedger(state, clock),
+    ledger,
     serial: deps.serial,
     clock,
     state: async id => (await documentOf(id)) as never,
@@ -388,6 +389,14 @@ export function buildQuestionAnswering(deps: QuestionAnsweringDeps) {
   };
 
   return {
+    /**
+     * Whether an answer under this request id was driven AND confirmed on that ferret (the durable receipt): a replay of an
+     * owner's answer that already landed is the same answer, not a question that stopped waiting.
+     */
+    async confirmed(reference: string, requestId: string): Promise<boolean> {
+      const id = tryParseSessionId(reference);
+      return id !== undefined && (await ledger.read(id, requestId))?.outcome === 'confirmed';
+    },
     async answer(reference: string, request: QuestionAnswerRequest): Promise<SessionView> {
       const id = await open(reference, request.caller);
       return await coordinator

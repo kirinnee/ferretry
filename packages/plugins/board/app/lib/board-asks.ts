@@ -6,7 +6,7 @@
  * is the pure join of the two, the reading is `board-client.ts`'s (`agenda`) and the drawing is the detail's.
  */
 
-import type { AskListSnapshot } from '@ferretry/core-asks/contract';
+import type { AskListSnapshot } from '@ferretry/core-asks/contract/v2';
 import type { TaskView } from '../../contract/index.ts';
 
 type OpenItem = AskListSnapshot['items'][number];

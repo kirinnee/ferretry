@@ -1,93 +1,95 @@
 /**
- * THE `sign-in-approval` ASK SOURCE (§2.3, F640 re-cut on 5.0): every question Accounts puts to the owner is an ask of
- * this one source, raised by the DAEMON only, naming an id and never an account or a value.
+ * THE `accounts` ASKS (AsksApi v2): every question Accounts puts to the owner is an ask raised by the DAEMON only, under a
+ * raise key `accounts.<kind>:<ids>` (contract/sign-in-approval-keys.ts) that names an id and never an account or a value.
  *
  * Today these were agenda cards with a daemon-only ref (`taskPlan`, `signInRuleSuggestion`, a recipe proposal's
  * `task`); `packages/daemon/src/lib/{task-plans,sign-in-rules}/agenda-adapter.ts` and `RecipeAgendaAdapter` raised them.
- * Here the same three ports are answered through `AsksApi`, so:
+ * Here the same three ports are answered through `AsksApiV2`, so:
  *
- * - a ferret can never raise one: the ref is set here, on a source the ferret's `fy ask` does not reach (Asks raises a
- *   ferret's ask under its own `ferret` source);
+ * - a ferret can never raise one: every raise here is `raisedBy: 'daemon'`, and the key namespace is this plugin's;
  * - THE ASK APPROVES NOTHING. Asks' generic answer is owner-only and is never read as an approval here: a plan is
  *   approved on its own routes (ticks and a passkey), a rule suggestion only opens the create sheet with nothing ticked,
- *   and a recipe proposal is approved only by the owner-only proposal route (I140). So the source declares no form.
+ *   and a recipe proposal is approved only by the owner-only proposal route (I140).
  */
+import { createHash } from 'node:crypto';
 import {
-  type AskDraft,
+  AskConflictError,
   AskIdSchema,
-  type AskSourceSpec,
-  type AsksApi,
+  type AsksApiV2,
   type CloseReason,
-  EntryIdSchema,
-  type SourceKey,
-} from '@ferretry/core-asks/contract';
-import type { z } from 'zod';
-import { SignInApprovalRefSchema } from '../../../contract/index.ts';
+  RaiseKeySchema,
+} from '@ferretry/core-asks/contract/v2';
+import { signInApprovalKey } from '../../../contract/index.ts';
 import { LoginRecipeProposalIdSchema, PhoneApprovalIdSchema, SignInIdSchema } from '../../../contract/routes/index.ts';
 import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } from '../phone-approval/ports.ts';
 import type { RecipeAgendaPort } from '../secrets/login-recipes.ts';
 import type { SignInRuleSuggestionAgendaPort, SignInRuleSuggestionCard } from '../sign-in-rules/suggestions.ts';
 import type { TaskPlanAgendaPort, TaskPlanCard } from '../task-plans/service.ts';
 
-export const SIGN_IN_APPROVAL_SOURCE = 'sign-in-approval' as SourceKey;
-
-type SignInApprovalAskRef = z.infer<typeof SignInApprovalRefSchema>;
-
-/** What Accounts registers under `ask.sources:sign-in-approval`. No form: an answer here approves nothing. */
-export const signInApprovalSource: AskSourceSpec = {
-  schema: SignInApprovalRefSchema,
-  title: 'Sign-in approval',
-  form: false,
-};
-
 /** One raise: the daemon's words only; the ferret this ask is about, so its sitrep shows it. */
 interface Raise {
-  readonly ref: SignInApprovalAskRef;
-  readonly entry: string;
+  /** The ask's raise key (`accounts.<kind>:<ids>`): one ask per key, however often it is raised. */
+  readonly key: string;
   readonly kind: 'permission' | 'task' | 'notice';
   readonly subject: string;
+  readonly why?: string;
   readonly context: string;
   readonly howToResolve: string;
 }
 
-/** `ferret` is the board the ask LANDED on: a sub-ferret's ask may be raised on its lead's, and `id` is numbered there. */
+/** Asks' refusals come back as words, never thrown into the service. `ferret` is the one the ask is about (ids are machine-wide, so closing never needs it). */
 type Raised = { ok: true; id: string; ferret: string } | { ok: false; message: string };
 
-/** The raise and close every adapter below shares. Asks' refusals come back as words, never thrown into the service. */
+/** The id of one raise: a retry (a restart, a second look) is the same request, however long its key. */
+const raiseRequestId = (key: string): string =>
+  `accounts.raise:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
+
+/** The raise and close every adapter below shares. */
 export class SignInApprovalAsks {
-  constructor(private readonly asks: Pick<AsksApi, 'raise' | 'close'>) {}
+  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find'>) {}
 
   async raise(ferret: string, raise: Raise): Promise<Raised> {
-    const entry = EntryIdSchema.safeParse(raise.entry);
-    if (!entry.success) return { ok: false, message: 'this approval has no id an ask can name' };
-    const draft: AskDraft = {
-      source: SIGN_IN_APPROVAL_SOURCE,
-      ref: raise.ref,
-      entry: entry.data,
-      kind: raise.kind,
-      subject: raise.subject,
-      why: raise.subject,
-      context: raise.context,
-      howToResolve: raise.howToResolve,
-      raisedBy: { kind: 'daemon' },
-      ferret,
-    };
+    const key = RaiseKeySchema.safeParse(raise.key);
+    if (!key.success) return { ok: false, message: 'this approval has no id an ask can name' };
     try {
-      const landed = await this.asks.raise(draft);
-      return { ok: true, id: landed.id, ferret: landed.ferret };
+      const id = await this.asks.raise(
+        {
+          kind: raise.kind,
+          title: raise.subject,
+          why: raise.why ?? raise.subject,
+          context: raise.context,
+          howToResolve: raise.howToResolve,
+          about: { kind: 'ferret', ref: ferret },
+          from: ferret,
+          raisedBy: 'daemon',
+        },
+        { requestId: raiseRequestId(key.data), raiseKey: key.data },
+      );
+      return { ok: true, id, ferret };
     } catch (error) {
+      // The same key raised again with other words is the same ask: the key names it for life.
+      if (error instanceof AskConflictError) {
+        const found = await this.asks
+          .find({ key: key.data, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 })
+          .catch(() => undefined);
+        const row = found?.rows[0];
+        if (row !== undefined) return { ok: true, id: row.id, ferret };
+      }
       return { ok: false, message: error instanceof Error ? error.message : 'the ask could not be raised' };
     }
   }
 
-  /**
-   * Closes one ask. TODO(contract): `AsksApi.close` takes a reason, not today's closing words ("Approved: the recipe
-   * was updated."); the words are dropped until Asks takes a note.
-   */
-  async close(ferret: string, id: string, reason: CloseReason): Promise<void> {
+  /** Closes one ask with the daemon's closing words as its note. A closed ask closes again as a no-op; a gone one is ignored. */
+  async close(id: string, reason: CloseReason, note?: string): Promise<void> {
     const parsed = AskIdSchema.safeParse(id);
     if (!parsed.success) return;
-    await this.asks.close({ ferret, id: parsed.data }, reason).catch(() => undefined);
+    await this.asks
+      .close(
+        parsed.data,
+        { reason, ...(note === undefined || note === '' ? {} : { note }) },
+        { requestId: `accounts.close:${parsed.data}:${reason}` },
+      )
+      .catch(() => undefined);
   }
 }
 
@@ -96,10 +98,9 @@ export class TaskPlanAsksAdapter implements TaskPlanAgendaPort {
   constructor(private readonly asks: SignInApprovalAsks) {}
 
   async raise(sessionId: string, card: TaskPlanCard): Promise<Raised> {
-    // One ask per plan, under the plan's own ref: its paste lines are answered on the plan, never a second ask.
+    // One ask per plan, under the plan's own key: its paste lines are answered on the plan, never a second ask.
     return await this.asks.raise(sessionId, {
-      ref: { kind: 'task-plan', planId: card.planId },
-      entry: card.planId,
+      key: signInApprovalKey({ kind: 'task-plan', planId: card.planId }),
       kind: 'permission',
       subject: card.ask,
       context: card.context,
@@ -107,8 +108,8 @@ export class TaskPlanAsksAdapter implements TaskPlanAgendaPort {
     });
   }
 
-  async close(sessionId: string, id: string, note: string): Promise<void> {
-    await this.asks.close(sessionId, id, note === 'The sign-in plan expired.' ? 'expired' : 'withdrawn');
+  async close(_sessionId: string, id: string, note: string): Promise<void> {
+    await this.asks.close(id, note === 'The sign-in plan expired.' ? 'expired' : 'withdrawn', note);
   }
 }
 
@@ -118,8 +119,7 @@ export class SignInRuleSuggestionAsksAdapter implements SignInRuleSuggestionAgen
 
   async raise(sessionId: string, card: SignInRuleSuggestionCard): Promise<Raised> {
     return await this.asks.raise(sessionId, {
-      ref: { kind: 'rule-suggestion', suggestion: card.suggestionId },
-      entry: card.suggestionId,
+      key: signInApprovalKey({ kind: 'rule-suggestion', suggestion: card.suggestionId }),
       kind: 'permission',
       subject: card.ask,
       context: card.context,
@@ -127,8 +127,8 @@ export class SignInRuleSuggestionAsksAdapter implements SignInRuleSuggestionAgen
     });
   }
 
-  async close(sessionId: string, id: string, _note: string): Promise<void> {
-    await this.asks.close(sessionId, id, 'expired');
+  async close(_sessionId: string, id: string, note: string): Promise<void> {
+    await this.asks.close(id, 'expired', note);
   }
 }
 
@@ -150,8 +150,7 @@ export class RecipeAsksAdapter implements RecipeAgendaPort {
     const proposal = LoginRecipeProposalIdSchema.safeParse(card.sourceRef);
     if (!signIn.success || !proposal.success) return { ok: false, message: 'this proposal has no id an ask can name' };
     return await this.asks.raise(sessionId, {
-      ref: { kind: 'recipe-proposal', signIn: signIn.data, proposal: proposal.data },
-      entry: card.sourceRef,
+      key: signInApprovalKey({ kind: 'recipe-proposal', signIn: signIn.data, proposal: proposal.data }),
       kind: 'task',
       subject: card.subject,
       context: card.context,
@@ -159,13 +158,26 @@ export class RecipeAsksAdapter implements RecipeAgendaPort {
     });
   }
 
-  async close(sessionId: string, id: string, note: string): Promise<void> {
-    await this.asks.close(sessionId, id, note === 'Replaced by a newer recipe proposal.' ? 'superseded' : 'answered');
+  async close(_sessionId: string, id: string, note: string): Promise<void> {
+    await this.asks.close(id, note === 'Replaced by a newer recipe proposal.' ? 'superseded' : 'withdrawn', note);
   }
 }
 
+/** The words a phone card closes with, by why it closed (v2 takes a reason and a note, not v1's "answered"). */
+const PHONE_CLOSE: Readonly<Record<PhoneApprovalClose, { readonly reason: CloseReason; readonly note: string }>> = {
+  answered: { reason: 'withdrawn', note: 'The sign-in went through.' },
+  expired: { reason: 'expired', note: 'The approval ran out of time.' },
+  withdrawn: { reason: 'withdrawn', note: 'The approval ended.' },
+  'source-gone': { reason: 'source-gone', note: 'The approval did not survive a restart.' },
+};
+
+/** Where the phone cards raised under this plugin's key namespace are found again. */
+const PHONE_APPROVAL_KEY_PREFIX = 'accounts.phone-approval:';
+/** A restart sweep reads at most this many pages of open notices (≤ 200 each): the owner's open notices are far fewer. */
+const MAX_OPEN_NOTICE_PAGES = 25;
+
 /**
- * An approve-on-phone card (docs/input-requests.md, "Approve on your phone"): a notice carrying the approval's ref,
+ * An approve-on-phone card (docs/input-requests.md, "Approve on your phone"): a notice carrying the approval's key,
  * worded by the daemon from what it observed. THE ASK APPROVES NOTHING and the generic answer is never read as an
  * approval: the owner's only act is "Not me" on the approval's own route, and the sign-in finishes on the phone. Its
  * words name the place only, never the account or the number (agenda text is every ferret's to read; I198).
@@ -173,7 +185,7 @@ export class RecipeAsksAdapter implements RecipeAgendaPort {
 export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
   private readonly base: SignInApprovalAsks;
 
-  constructor(private readonly asks: Pick<AsksApi, 'raise' | 'close' | 'open'>) {
+  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'>) {
     this.base = new SignInApprovalAsks(asks);
   }
 
@@ -181,26 +193,43 @@ export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
     const id = PhoneApprovalIdSchema.safeParse(card.approvalId);
     if (!id.success) return { ok: false, message: 'this approval has no id an ask can name' };
     return await this.base.raise(ferret, {
-      ref: { kind: 'phone-approval', id: id.data },
-      entry: card.approvalId,
+      key: signInApprovalKey({ kind: 'phone-approval', id: id.data }),
       kind: 'notice',
       subject: card.subject,
+      why: card.why,
       context: card.context,
       howToResolve: card.howToResolve,
     });
   }
 
-  async close(ferret: string, id: string, reason: PhoneApprovalClose): Promise<void> {
-    await this.base.close(ferret, id, reason);
+  async close(_ferret: string, id: string, reason: PhoneApprovalClose): Promise<void> {
+    const words = PHONE_CLOSE[reason];
+    await this.base.close(id, words.reason, words.note);
   }
 
-  /** The open asks that present an approval: no approval outlives a restart, so each is closed at start. */
+  /**
+   * The open asks that present an approval: no approval outlives a restart, so each is closed at start. v2 has no key
+   * prefix filter, so the open notices are paged (drained on `next`) and each is read for its key: only this plugin's
+   * namespace is ever touched.
+   */
   async open(): Promise<readonly { readonly ferret: string; readonly id: string }[]> {
-    const open = await this.asks.open({ source: SIGN_IN_APPROVAL_SOURCE, state: 'open' });
-    return open.flatMap(ask =>
-      ask.ferret !== undefined && PhoneApprovalIdSchema.safeParse(ask.entry).success
-        ? [{ ferret: ask.ferret, id: ask.id }]
-        : [],
-    );
+    const found: { ferret: string; id: string }[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
+      const page = await this.asks.find({
+        type: ['notice'],
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.rows) {
+        const full = await this.asks.show(row.id);
+        if (full?.raiseKey?.startsWith(PHONE_APPROVAL_KEY_PREFIX) === true)
+          found.push({ ferret: full.from ?? '', id: full.id });
+      }
+      if (page.next === null) break;
+      cursor = page.next;
+    }
+    return found;
   }
 }

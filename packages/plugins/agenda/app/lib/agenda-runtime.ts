@@ -1,84 +1,77 @@
 /**
- * THE AGENDA'S RUNTIME for one daemon: the agenda client and the ferret store over the one generated client the
- * shell builds this half with (§9.6), kept live by Asks' `asks.changed` and Ferrets' `ferrets.changed`. The shell
- * builds the half once per daemon, so this is built once per half and shared by every view: the Agenda page, the ask
- * page, a ferret's agenda panel and the Settings tab all count and deal the same items, and an answer still inside its
- * undo window survives a navigation between them.
+ * THE AGENDA'S RUNTIME for one daemon: the client the shell built this half with (§9.6), the device's one ask store and
+ * answer outbox, and the machine's ferret names, kept live by Asks' `asks.v2.changed`. The shell builds the half once per
+ * daemon, so this is built once per half and shared by every view: the Agenda page, the ask page, a ferret's agenda panel
+ * and the Settings tab all read the same lists, and an answer still on its way survives a navigation between them.
  */
 
-import { AsksChanged } from '@ferretry/core-asks/contract';
-import { FerretsChanged } from '@ferretry/core-ferrets/contract';
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { daemonOfClient } from '../shell.ts';
+import { daemonOfClient, ListRefresh, browserListRefreshEnvironment, type ListRefreshEnvironment } from '../shell.ts';
 import type { AgendaCall } from './agenda-call.ts';
 import type { ClearPort } from './agenda-clear-agents.ts';
-import { DaemonAgendaClient } from './agenda-client.ts';
-import { DaemonAgendaStore } from './agenda-store.ts';
-import { AgendaFerretStore } from './ferret-store.ts';
+import type { AgendaAnswers } from './ask-answers.ts';
+import type { AskStore } from './ask-store.ts';
+import { FerretNames } from './ferret-names.ts';
 import { type DaemonConnection, daemonConnection, THIS_MACHINE } from './machine.ts';
 
 /**
- * The harness fallback for the machine's name. A machine's real name comes from `useEveryDaemon()` (the Inbox's machine
- * names and the Needs-you panel read it there), so this is only what a runtime built with no shell says.
+ * The harness fallback for the machine's name. A machine's real name comes from `useEveryDaemon()`, so this is only what a
+ * runtime built with no shell says.
  */
 const THIS_MACHINE_NAME = 'This machine';
+
+/** How soon a change is read again: quick enough to feel live, slow enough that a burst is one read. */
+const REFRESH_MIN_MS = 1_000;
 
 export interface AgendaRuntime {
   readonly client: AgendaCall;
   readonly connection: DaemonConnection;
   readonly name: string;
-  readonly agenda: DaemonAgendaClient;
-  readonly ferrets: AgendaFerretStore;
+  readonly store: AskStore;
+  readonly answers: AgendaAnswers;
+  readonly names: FerretNames;
   readonly clearPort: ClearPort;
-  /**
-   * Lets go of the transport events this runtime listens to and stops the ferret store's queued reads. For the owner
-   * of a runtime made for one purpose (the nav badge); the device's shared runtime (`AgendaFleet`) lives with the
-   * connection. A disposed runtime does not read again — make a new one.
-   */
+  /** Reads this machine's lists again (what an `asks.v2.changed`, a reconnect and a given answer do). Coalesced. */
+  readonly refresh: () => void;
+  /** Lets go of the transport events this runtime listens to. A disposed runtime does not read again. */
   readonly dispose: () => void;
 }
 
 export type RuntimeClient = AgendaCall & Partial<Pick<PluginClient, 'subscribe' | 'feed'>>;
 
-/**
- * One machine's runtime over its client. `agenda` is the agenda client it counts and answers through: the device's
- * fleet hands its one client shared by every machine (`agenda-fleet.ts`); alone, the runtime builds its own.
- */
+/** One machine's runtime over its client, the device's store and its answers. */
 export const createAgendaRuntime = (
   client: RuntimeClient,
-  agenda: DaemonAgendaClient = new DaemonAgendaClient(new DaemonAgendaStore(), client),
+  store: AskStore,
+  answers: AgendaAnswers,
+  environment: ListRefreshEnvironment = browserListRefreshEnvironment,
 ): AgendaRuntime => {
   const id = daemonOfClient(client);
   const connection = id === undefined ? THIS_MACHINE : daemonConnection({ daemonId: id });
-  const ferrets = new AgendaFerretStore(client, connection, agenda.rollup);
-  const transport = [
-    client.subscribe?.(AsksChanged, payload => {
-      agenda.noteEvent(connection, payload);
-      ferrets.askChanged();
-    }),
-    client.subscribe?.(FerretsChanged, () => ferrets.ferretChanged()),
-  ];
-  // The bus has no memory: when the feed comes live after being away, what it said meanwhile is re-read (D4c).
+  const read = new ListRefresh(() => store.refresh(connection.daemonId, client), environment, REFRESH_MIN_MS);
+  const refresh = (): void => void read.invalidate().catch(() => undefined);
+  const transport = [client.subscribe?.(AsksChangedV2, refresh)];
+  // The bus has no memory: when the feed comes live after being away, what it said meanwhile is re-read.
   let wasLive = client.feed?.isLive() ?? false;
   const feed = client.feed?.subscribeLive(live => {
     const reopened = live && !wasLive;
     wasLive = live;
-    if (!reopened) return;
-    agenda.reconnected(connection);
-    ferrets.askChanged();
-    ferrets.ferretChanged();
+    if (reopened) refresh();
   });
   return {
     dispose: () => {
       feed?.();
       for (const off of transport.splice(0)) off?.();
-      ferrets.stop();
+      read.stop();
     },
     client,
     connection,
     name: THIS_MACHINE_NAME,
-    agenda,
-    ferrets,
+    store,
+    answers,
+    names: new FerretNames(),
     clearPort: { clientFor: target => (target.daemonId === connection.daemonId ? client : undefined) },
+    refresh,
   };
 };

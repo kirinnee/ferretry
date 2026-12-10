@@ -1,0 +1,117 @@
+/**
+ * THE DAEMON HALF'S OWN HOOKS (G1): `ferret.changed` (a started ferret adopts the machine default; a ferret that went idle
+ * with asks waiting buzzes ONCE for the stop) and the answered wake-up whose seen mark cannot be written. The hooks are
+ * taken from the built half and called as the host would; the buzz is what Access is handed.
+ */
+import { describe, expect, test } from 'bun:test';
+import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { testHost } from '@ferretry/kernel/testing';
+import type { AccessBuzzApi } from '../../../contract/others.ts';
+import agenda from '../../../daemon/index.ts';
+import { gateLikeAdmission } from '../../support/gate.ts';
+import { raiseAsk } from './support.ts';
+
+const ANSWER_ID = `an_${'0'.repeat(24)}`;
+
+async function world() {
+  const store = new StubAsksV2Store();
+  const ferrets = new FakeFerrets();
+  ferrets.add({ id: ferretId('f1'), name: 'builder' });
+  const buzzed: Array<Parameters<AccessBuzzApi['buzz']>[0]> = [];
+  const access: AccessBuzzApi = {
+    buzz: async message => {
+      buzzed.push(message);
+      return 1;
+    },
+    clear: async () => 1,
+  };
+  const built: { half?: ReturnType<NonNullable<typeof agenda.build>> } = {};
+  const implementation = {
+    ...agenda,
+    build: (ctx: Parameters<NonNullable<typeof agenda.build>>[0]) => {
+      built.half = agenda.build?.(ctx);
+      return built.half as NonNullable<typeof built.half>;
+    },
+  } as typeof agenda;
+  const host = await testHost({
+    plugins: [implementation],
+    gate: gateLikeAdmission(),
+    fakes: { asks: store.view('agenda'), ferrets },
+    uses: { access },
+  });
+  const changed = async (payload: { ferret: string; state: string; previous?: string; change: string }) => {
+    built.half?.hooks?.['ferret.changed']?.(payload as never);
+    // The hook starts its work and does not wait for it: give the turns it needs to finish.
+    for (let i = 0; i < 20; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    await host.settle();
+  };
+  const modes = () => host.state('agenda').files.get('modes.json');
+  const warnings = () => host.logs.filter(entry => entry.level === 'warn').map(entry => entry.message);
+  return { host, store, ferrets, buzzed, changed, modes, warnings };
+}
+
+describe('ferret.changed', () => {
+  test('a ferret that went idle with an ask waiting on the owner buzzes once, named by what is waiting', async () => {
+    const { store, buzzed, changed } = await world();
+    await raiseAsk(store, 'f1', 'e1', { kind: 'yesno', title: 'Ship it?' });
+    await changed({ ferret: 'f1', state: 'idle', previous: 'busy', change: 'state' });
+    expect(buzzed).toHaveLength(1);
+    expect(buzzed[0]?.title).toBe('builder is stopped · 1 needs you');
+    expect(buzzed[0]?.body).toContain('Ship it?');
+    expect(buzzed[0]?.tag).toContain('f1');
+  });
+
+  test('says how many are waiting, and a ferret Ferrets no longer lists is named by its id', async () => {
+    const { store, buzzed, changed } = await world();
+    await raiseAsk(store, 'ghost', 'g1', { kind: 'yesno', title: 'First' });
+    await raiseAsk(store, 'ghost', 'g2', { kind: 'yesno', title: 'Second' });
+    await changed({ ferret: 'ghost', state: 'idle', previous: 'busy', change: 'state' });
+    expect(buzzed).toHaveLength(1);
+    expect(buzzed[0]?.title).toBe('ghost is stopped · 2 need you');
+  });
+
+  test('buzzes nothing when no ask waits on the owner', async () => {
+    const { buzzed, changed } = await world();
+    await changed({ ferret: 'f1', state: 'idle', previous: 'busy', change: 'state' });
+    expect(buzzed).toEqual([]);
+  });
+
+  test('buzzes nothing for a ferret that was already idle, or that is busy, or for a change that is not its state', async () => {
+    const { store, buzzed, changed } = await world();
+    await raiseAsk(store, 'f1', 'e1', { kind: 'yesno', title: 'Ship it?' });
+    await changed({ ferret: 'f1', state: 'idle', previous: 'idle', change: 'state' });
+    await changed({ ferret: 'f1', state: 'busy', previous: 'idle', change: 'state' });
+    await changed({ ferret: 'f1', state: 'idle', previous: 'idle', change: 'renamed' });
+    expect(buzzed).toEqual([]);
+  });
+
+  test('a ferret that has just started follows the machine default: its mode is recorded on, once', async () => {
+    const { changed, modes } = await world();
+    expect(modes()).toBeUndefined();
+    await changed({ ferret: 'f1', state: 'busy', change: 'started' });
+    expect(modes()).toContain('f1');
+    const recorded = modes();
+    await changed({ ferret: 'f1', state: 'busy', change: 'started' });
+    expect(modes()).toBe(recorded);
+  });
+
+  test('a follow that fails is a warning in words, never a throw', async () => {
+    const { host, changed, warnings } = await world();
+    host.state('agenda').files.set('modes.json', '{ not json');
+    await changed({ ferret: 'f1', state: 'busy', change: 'started' });
+    expect(warnings().some(message => message.startsWith('agenda could not follow a ferret change:'))).toBe(true);
+  });
+});
+
+describe('asks.v2.answered', () => {
+  test('a seen mark that cannot be written is a warning in words, and the wake-up is not lost to a throw', async () => {
+    const { host, store, warnings } = await world();
+    const ref = await raiseAsk(store, 'f1', 'e1');
+    host.state('agenda').files.set('seen.json', '{ not json');
+    host.emit(AskAnsweredV2, { ask: ref, answerId: ANSWER_ID as never, raiser: 'agenda' });
+    await host.settle();
+    expect(warnings().some(message => message.startsWith('seen mark failed:'))).toBe(true);
+  });
+});

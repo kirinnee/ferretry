@@ -19,6 +19,7 @@ import { FerretRegistry } from '../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../daemon/lib/tokens/tokens.ts';
 import { SessionFiles } from '../../../daemon/modules/session-files.ts';
 import { memoryStorage } from './storage.ts';
+import { NO_ASKS } from '../no-asks.ts';
 
 /** The deliver seam's fixture daemon: shared by the unit file and the perf file that holds its timing claim. */
 
@@ -159,7 +160,7 @@ export async function world(
     folder: path => ok(fenced(path)),
     changed: () => {},
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
     session: files.port,
     history: async (ferret, type, data) => void history.push({ ferret, type, data }),
   };

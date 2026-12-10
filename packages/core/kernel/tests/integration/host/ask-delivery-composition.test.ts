@@ -1,19 +1,22 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { AsksPort } from '../../../../asks/contract/index.ts';
-import { defineState } from '../../../contract/index.ts';
+import { AsksPortV2 } from '../../../../asks/contract/v2/index.ts';
 import { Harnesses, Runners, StartDecide } from '../../../../ferrets/contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { daemonImplementations } from '../../../src/generated/plugins.ts';
-import { QUESTION_STATE } from '../../../../../plugins/conversation/contract/index.ts';
 import { testHost } from '../../../testing/index.ts';
 
 /**
- * R-0333 M3 + R-0334 V-0032 through the daemon, with NOTHING of the path substituted: the REAL Asks, Ferrets,
- * Conversation and Board halves, as the generated registry builds them. Only the edges are faked: the harness, the
+ * R-0333 M3 + R-0334 V-0032 through the daemon, with NOTHING of the path substituted: the REAL Asks (asks.sqlite on its own
+ * worker, A1b-1), Ferrets, Conversation and Board halves, as the generated registry builds them. An answer is one outbox
+ * effect that the `asks-drain` job types into the ferret through Conversation, once, under the effect id.
+ *
+ * Not carried over from v4 (the features are gone with the v4 engine): the card gate that refuses a second card-linked ask,
+ * the to-test offer-close, the held-answer batches and "send now", and the structured-question hand-back. The retry
+ * after Conversation starts is the drainer's own unit test (`packages/core/asks/tests/unit/daemon/store/drainer.test.ts`). Only the edges are faked: the harness, the
  * runner (the terminal an answer is typed into), the Packs start admission, and the transcript a receipt is proved from.
  * Lineage is Ferrets', focus and gates are Board's, delivery is Conversation's; no test double stands in for any.
  *
@@ -25,14 +28,6 @@ const real = (id: string) => {
   return found;
 };
 
-/** Asks' held-answers file, declared as Asks declares it: a plugin's own file is reached only through its contract. */
-const AgendaRepliesFiles = defineState({
-  name: 'replies',
-  path: 'ferrets/*/agenda-replies.json',
-  store: 'opaque',
-  format: 1,
-});
-
 const ASK = {
   action: 'add',
   title: 'Release unblock',
@@ -43,11 +38,12 @@ const ASK = {
   howToResolve: 'Answer yes or no.',
   ask: { kind: 'multiple-choice', options: [{ label: 'Yes' }, { label: 'No' }] },
 };
-const ANSWER = '[answer to ^A1 «Ship it?»] Yes';
+/** What the ferret is told: who acted, the ask (its reference and its question) and the choice. */
+const TOLD = 'The owner answered ^A1 (Ship it?): chose';
 
 type Entry = { id: string; role: string; text: string; at: string };
 
-const world = async () => {
+const world = async (options: { readonly conversation?: boolean } = {}) => {
   const runner = new FakeRunner();
   const harness = new FakeHarness();
   const transcript: Entry[] = [];
@@ -72,7 +68,7 @@ const world = async () => {
       real('asks'),
       real('ferrets'),
       real('mailbox'),
-      real('conversation'),
+      ...(options.conversation === false ? [] : [real('conversation')]),
       real('board'),
       stub('packs', { 'start.decide': () => ({ allow: true }) }, { takes: [{ hook: StartDecide }] }),
       stub('claude-code', { 'harnesses:claude-code': harness }, { takes: [{ hook: Harnesses, key: 'claude-code' }] }),
@@ -105,8 +101,8 @@ const worlds: Awaited<ReturnType<typeof world>>[] = [];
 afterEach(async () => {
   await Promise.all(worlds.splice(0).map(async w => await w.h.stop()));
 });
-const open = async () => {
-  const w = await world();
+const open = async (options: { readonly conversation?: boolean } = {}) => {
+  const w = await world(options);
   worlds.push(w);
   return w;
 };
@@ -159,138 +155,110 @@ describe('R-0333 M3: lineage, focus and home through the real Ferrets and Board'
     expect(added.json<{ items: { task?: { id: string } }[] }>().items[0]?.task?.id).toBe(taskId);
   });
 
-  test('a card in its gate refuses another explicitly card-linked ask and points at the existing one', async () => {
-    const w = await open();
-    const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
-    const task = await w.h.request('POST', '/v1/board/cards', {
-      body: {
-        kind: 'feature',
-        title: 'Ship release',
-        assignee: lead.id,
-        howToTest: 'Open the release and check its version.',
-        ask: { text: 'Ship the release.', source: 'owner' },
-      },
-    });
-    const taskId = task.json<{ task: { id: string } }>().task.id;
-    for (const to of ['doing', 'to-test'])
-      expect(
-        (await w.h.request('POST', `/v1/board/cards/${taskId}`, { body: { action: 'move', to, reason: 'Gate check' } }))
-          .status,
-      ).toBe(200);
-    await w.h.settle();
-    w.as(lead.id);
-
-    const second = await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
-      body: { ...ASK, title: 'Another release decision', subject: 'Another release decision?', task: { id: taskId } },
-      headers: { 'x-fy-request-id': crypto.randomUUID() },
-    });
-
-    expect(second.status).toBe(400);
-    expect(second.body).toContain('already asks the owner');
-  });
-
-  test('a standing notice about a sub-ferret lands on its lead, and the returned ref finds it (retry-safe)', async () => {
+  test('a notice about a sub-ferret stands on that sub-ferret’s board; its lead’s board does not gain it (no home rule in 5.0)', async () => {
     const w = await open();
     const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
     const child = await w.start({ folder: '/work/lead', parent: lead.id, prompt: 'Help the lead.' });
-    const asks = w.h.provided(AsksPort);
-    const notice = {
-      source: 'daemon' as never,
-      ref: {},
-      entry: 'helper-blocked' as never,
-      subject: 'Helper has blocked work',
-      why: 'It waits on a decision.',
-      raisedBy: { kind: 'daemon' as const },
-      ferret: child.id,
-    };
+    const asks = w.h.provided(AsksPortV2, 'board');
 
-    const ref = await asks.standing(notice);
-    const again = await asks.standing(notice);
-    const ordinary = await asks.notify({ ...notice, entry: 'helper-finished' as never, subject: 'Helper finished' });
+    const id = await asks.notify(
+      {
+        title: 'Helper has blocked work',
+        why: 'It waits on a decision.',
+        about: { kind: 'ferret', ref: child.id },
+        raisedBy: 'daemon',
+      },
+      { requestId: 'helper-blocked-1', raiseKey: 'helper-blocked' },
+    );
+    const again = await asks.notify(
+      {
+        title: 'Helper has blocked work',
+        why: 'It waits on a decision.',
+        about: { kind: 'ferret', ref: child.id },
+        raisedBy: 'daemon',
+      },
+      { requestId: 'helper-blocked-1', raiseKey: 'helper-blocked' },
+    );
 
-    expect(ref.ferret).toBe(lead.id);
-    expect((await asks.get(ref))?.subject).toBe('Helper has blocked work');
-    expect(again).toEqual(ref);
-    expect(ordinary.ferret).toBe(lead.id);
+    expect(again).toBe(id);
+    const childBoard = (await w.h.request('GET', `/v1/ferrets/${child.id}/agenda`)).json<{
+      items: { id: string; subject: string }[];
+    }>().items;
+    expect(childBoard.map(item => item.subject)).toEqual(['Helper has blocked work']);
+    const leadBoard = (await w.h.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<{ items: unknown[] }>().items;
+    expect(leadBoard).toHaveLength(0);
   });
 });
 
 describe('R-0334 V-0032: an owner’s answer reaches the ferret through the real Conversation', () => {
-  test('is typed into the runner once, settles to a delivered receipt from the transcript, and clears the outbox', async () => {
-    const w = await open();
-    const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
-    w.as(lead.id);
-    expect(
-      (
-        await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
-          body: ASK,
-          headers: { 'x-fy-request-id': crypto.randomUUID() },
-        })
-      ).status,
-    ).toBe(200);
-    w.as('owner');
-
-    const answered = await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
-      body: { action: 'resolve', id: 'A1', response: { kind: 'multiple-choice', choice: 'Yes' } },
-      headers: { 'x-fy-request-id': 'answer-1' },
-    });
-    expect(answered.status).toBe(200);
-    expect(
-      (
-        await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda/replies`, {
-          body: {},
-          headers: { 'x-fy-request-id': 'send-1' },
-        })
-      ).status,
-    ).toBe(200);
-    await w.h.settle();
-
-    // The runner types on real I/O turns the fake clock does not drive: wait for the send, bounded.
-    const settled = async (until: () => Promise<boolean>) => {
-      for (let i = 0; i < 100 && !(await until()); i += 1) {
-        await w.h.settle();
-        await Bun.sleep(20);
-      }
-    };
-    const sendsOf = async () =>
-      (await w.h.request('GET', `/v1/ferrets/${lead.id}/sends`)).json<{
-        sends: { sendId: string; message: string; matchText?: string; fate?: string }[];
-      }>().sends;
-    await settled(async () => (await sendsOf()).length > 0);
-    const typed = () => w.runner.deliveries.filter(d => d.delivery.text.includes('[answer to ^A1'));
-    const sends = await sendsOf();
-    expect(sends).toHaveLength(1);
-    expect(typed()).toHaveLength(1);
-    expect(typed()[0]?.delivery.text).toContain(ANSWER);
-    // Until the ferret's transcript shows the words, the owner is told the answer is on its way.
-    expect(
-      (await w.h.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<{ delivery?: unknown }>().delivery,
-    ).toBeDefined();
-
-    w.transcript.push({
-      id: 'u-proof',
-      role: 'user',
-      text: sends[0]?.matchText ?? sends[0]?.message ?? '',
-      at: new Date(w.h.clock.nowMs() + 1000).toISOString(),
-    });
-    await settled(async () => {
-      await w.h.clock.advance(5000);
-      return (await sendsOf())[0]?.fate === 'delivered';
-    });
-
-    expect(
-      (await w.h.request('GET', `/v1/ferrets/${lead.id}/sends`)).json<{ sends: { fate: string }[] }>().sends[0]?.fate,
-    ).toBe('delivered');
-    expect(
-      (await w.h.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<{ delivery?: unknown }>().delivery,
-    ).toBeUndefined();
-    // The same send id again types nothing a second time.
-    await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda/replies`, {
-      body: {},
+  const add = async (w: Awaited<ReturnType<typeof world>>, leadId: string) => {
+    w.as(leadId);
+    const added = await w.h.request('POST', `/v1/ferrets/${leadId}/agenda`, {
+      body: ASK,
       headers: { 'x-fy-request-id': crypto.randomUUID() },
     });
+    expect(added.status).toBe(200);
+    w.as('owner');
+  };
+  const answer = async (w: Awaited<ReturnType<typeof world>>, leadId: string, requestId = 'answer-1') =>
+    await w.h.request('POST', `/v1/ferrets/${leadId}/agenda`, {
+      body: { action: 'resolve', id: 'A1', response: { kind: 'multiple-choice', choice: 'Yes' } },
+      headers: { 'x-fy-request-id': requestId },
+    });
+  /** The drainer runs on real I/O turns the fake clock does not drive: run it until the runner has typed, bounded. */
+  const drain = async (w: Awaited<ReturnType<typeof world>>) => {
+    for (let i = 0; i < 100; i += 1) {
+      await w.h.runJob('asks-drain');
+      await w.h.settle();
+      if (w.runner.deliveries.some(d => d.delivery.text.includes(TOLD))) return;
+      await Bun.sleep(20);
+    }
+  };
+  const typed = (w: Awaited<ReturnType<typeof world>>) =>
+    w.runner.deliveries.filter(d => d.delivery.text.includes(TOLD));
+
+  test('is typed into the runner once, as one Mailbox send keyed by the effect id, and a second drain types nothing', async () => {
+    const w = await open();
+    const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
+    await add(w, lead.id);
+
+    expect((await answer(w, lead.id)).status).toBe(200);
+    await drain(w);
+
+    expect(typed(w)).toHaveLength(1);
+    expect(typed(w)[0]?.delivery.text).toContain('Yes');
+    const sends = (await w.h.request('GET', `/v1/ferrets/${lead.id}/sends`)).json<{ sends: { sendId: string }[] }>()
+      .sends;
+    expect(sends).toHaveLength(1);
+    // The same effect again (a second drain, and the same answer replayed under its request id) types nothing a second time.
+    await w.h.runJob('asks-drain');
     await w.h.settle();
-    expect(typed()).toHaveLength(1);
+    expect((await answer(w, lead.id)).status).toBe(200);
+    await w.h.runJob('asks-drain');
+    await w.h.settle();
+    expect(typed(w)).toHaveLength(1);
+    const board = (await w.h.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<{
+      items: unknown[];
+      resolved: { id: string }[];
+    }>();
+    expect(board.items).toEqual([]);
+    expect(board.resolved.map(item => item.id)).toEqual(['A1']);
+  });
+
+  test('with Conversation off the answer is recorded and held: nothing is typed, nothing is lost', async () => {
+    const w = await open({ conversation: false });
+    const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
+    await add(w, lead.id);
+
+    expect((await answer(w, lead.id)).status).toBe(200);
+    for (let i = 0; i < 5; i += 1) {
+      await w.h.runJob('asks-drain');
+      await w.h.settle();
+    }
+
+    expect(typed(w)).toHaveLength(0);
+    const board = (await w.h.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<{ resolved: { id: string }[] }>();
+    expect(board.resolved.map(item => item.id)).toEqual(['A1']);
   });
 });
 
@@ -319,148 +287,5 @@ describe('an owner’s answer with no request id, through the real halves', () =
     expect(refused.body).toContain('this request must carry x-fy-request-id');
     const board = (await w.h.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<{ items: { id: string }[] }>();
     expect(board.items.map(item => item.id)).toEqual(['A1']);
-  });
-});
-
-describe('the owner closing an item whose ferret cannot take the closing message, through the real halves', () => {
-  const REPLIES_OF = (ferret: string) => `/v1/ferrets/${ferret}/agenda/replies`;
-  const QUESTION = JSON.stringify({
-    format: 1,
-    toolUseId: 'pane:0123456789abcdef',
-    text: 'Deploy?',
-    options: [{ label: 'Yes' }, { label: 'No' }],
-    multiple: false,
-    askedAt: '2026-11-07T08:59:00.000Z',
-    transcript: '/transcripts/a.jsonl',
-  });
-  type Board = {
-    items: { id: string; undelivered?: { reason: string } }[];
-    resolved: { id: string }[];
-    delivery?: unknown;
-  };
-  const boardOf = async (w: Awaited<ReturnType<typeof world>>, ferret: string) =>
-    (await w.h.request('GET', `/v1/ferrets/${ferret}/agenda`)).json<Board>();
-  /** A lead with one open ask, closed by the owner (done, as `fy tidy` does), and the owner's "send now". */
-  const closed = async (w: Awaited<ReturnType<typeof world>>) => {
-    const lead = await w.start({ folder: '/work/lead', prompt: 'Lead the work.' });
-    w.as(lead.id);
-    expect(
-      (
-        await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
-          body: ASK,
-          headers: { 'x-fy-request-id': crypto.randomUUID() },
-        })
-      ).status,
-    ).toBe(200);
-    w.as('owner');
-    const done = await w.h.request('POST', `/v1/ferrets/${lead.id}/agenda`, {
-      body: { action: 'resolve', id: 'A1', note: 'tidied' },
-      headers: { 'x-fy-request-id': 'close-1' },
-    });
-    expect(done.status).toBe(200);
-    return { lead, done };
-  };
-  const sendNow = async (w: Awaited<ReturnType<typeof world>>, ferret: string) => {
-    expect(
-      (await w.h.request('POST', REPLIES_OF(ferret), { body: {}, headers: { 'x-fy-request-id': 'send-1' } })).status,
-    ).toBe(200);
-    for (let look = 0; look < 20; look += 1) {
-      await w.h.settle();
-      await Bun.sleep(20);
-    }
-  };
-  const resumes = (w: Awaited<ReturnType<typeof world>>) => {
-    const seen: string[] = [];
-    const resume = w.runner.resume.bind(w.runner);
-    w.runner.resume = async spec => {
-      seen.push('resume');
-      return await resume(spec);
-    };
-    return seen;
-  };
-
-  test('a ferret sitting at a structured question refuses the closing: it is handed back to the owner, not lost', async () => {
-    const w = await open();
-    const { lead } = await closed(w);
-    w.h.state('conversation').plant(QUESTION_STATE, QUESTION, lead.id as never);
-
-    await sendNow(w, lead.id);
-
-    const board = await boardOf(w, lead.id);
-    expect(board.items.map(item => item.id)).toEqual(['A1']);
-    expect(board.items[0]?.undelivered?.reason).toBeDefined();
-    expect(w.runner.deliveries.filter(d => d.delivery.text.includes('[answer to'))).toHaveLength(0);
-  });
-
-  test('a stopped ferret is closed quietly: nothing is sent, it is not resumed, the item never reopens, and the tidy count holds', async () => {
-    const w = await open();
-    const { lead, done } = await closed(w);
-    expect((await w.h.request('POST', `/v1/ferrets/${lead.id}/stop`, { body: {} })).status).toBeLessThan(300);
-    await w.h.settle();
-    const resumed = resumes(w);
-
-    await sendNow(w, lead.id);
-
-    const board = await boardOf(w, lead.id);
-    expect(resumed).toEqual([]);
-    expect(w.runner.deliveries.filter(d => d.delivery.text.includes('[answer to'))).toHaveLength(0);
-    expect(board.items).toEqual([]);
-    expect(board.resolved.map(item => item.id)).toEqual(['A1']);
-    expect(board.delivery).toBeUndefined();
-    // The count `fy tidy` printed was true: the close it counted is still closed, with nothing queued behind it.
-    expect(done.status).toBe(200);
-  });
-
-  test('a closing written down as sending but never accepted is not replayed to a stopped ferret by the recovery job after a restart', async () => {
-    const w = await open();
-    const { lead } = await closed(w);
-    // The staged pre-send boundary: the daemon died after the batch was written down as `sending`, before the send path
-    // accepted it (no `sentAt`). The held answer moves from `pending` to that batch.
-    const bytes = w.h.state('asks').rawBytes(AgendaRepliesFiles, lead.id);
-    expect(bytes).toBeDefined();
-    const outbox = JSON.parse(new TextDecoder().decode(bytes)) as {
-      pending: { id: string; message: string; at: string }[];
-      sending: unknown[];
-    };
-    expect(outbox.pending.map(each => each.id)).toEqual(['A1']);
-    outbox.sending = [
-      {
-        sendId: `agenda-${lead.id}-A1-staged`,
-        ids: ['A1'],
-        message: outbox.pending[0]?.message,
-        replies: outbox.pending,
-      },
-    ];
-    outbox.pending = [];
-    expect((await w.h.request('POST', `/v1/ferrets/${lead.id}/stop`, { body: {} })).status).toBeLessThan(300);
-    await w.h.settle();
-    w.h.state('asks').plantBytes(AgendaRepliesFiles, new TextEncoder().encode(JSON.stringify(outbox)), lead.id);
-    const resumed = resumes(w);
-
-    // The mounted recovery job runs again on a restarted daemon.
-    const again = await w.h.restart();
-    worlds.push({ ...w, h: again });
-    await again.runJob('recover');
-    await again.settle();
-    for (let look = 0; look < 20; look += 1) {
-      await again.settle();
-      await Bun.sleep(20);
-    }
-
-    const board = (await again.request('GET', `/v1/ferrets/${lead.id}/agenda`)).json<Board>();
-    expect(resumed).toEqual([]);
-    expect(w.runner.deliveries.filter(d => d.delivery.text.includes('[answer to'))).toHaveLength(0);
-    expect(board.items).toEqual([]);
-    expect(board.resolved.map(item => item.id)).toEqual(['A1']);
-    expect(board.delivery).toBeUndefined();
-  });
-
-  test('a ferret Ferrets still holds as live is sent to normally, and nothing is dropped', async () => {
-    const w = await open();
-    const { lead } = await closed(w);
-
-    await sendNow(w, lead.id);
-
-    expect(w.runner.deliveries.filter(d => d.delivery.text.includes('[answer to'))).toHaveLength(1);
   });
 });

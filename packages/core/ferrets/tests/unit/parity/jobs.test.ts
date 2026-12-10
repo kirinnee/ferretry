@@ -8,7 +8,7 @@ import { PERSON_ORIGIN } from '../../../contract/index.ts';
  */
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { queryFrom, type SocketDownstream, type StatePort } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { state } from '@ferretry/kernel/host';
@@ -190,7 +190,7 @@ async function host(
       ...more,
     ],
     gate: new StandInAdmission(standing),
-    fakes: { gate: new FakeGate(), vault, asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault, asks: new StubAsksV2() },
     secrets: [SECRET],
   });
   return { h, runner, heard, vault, harness };

@@ -1,108 +1,136 @@
 import { describe, it } from 'bun:test';
-import type { AskDraft, AskRef, CloseReason } from '@ferretry/core-asks/contract';
-import { askSourceConformance, FakeAsks } from '@ferretry/core-asks/contract/testing';
+import type { AsksApiV2, CloseReason } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
+import { signInApprovalKey, signInApprovalRefOfKey } from '../../../../contract/index.ts';
 import {
   PhoneApprovalAsksAdapter,
   RecipeAsksAdapter,
-  SIGN_IN_APPROVAL_SOURCE,
   SignInApprovalAsks,
   SignInRuleSuggestionAsksAdapter,
-  signInApprovalSource,
   TaskPlanAsksAdapter,
 } from '../../../../daemon/lib/sign-in-approval/asks.ts';
 
 /**
- * THE SIGN-IN-APPROVAL ASK SOURCE (F640 re-cut): every question Accounts puts to the owner is raised by the daemon under
- * this one source, names an id only, and approves nothing.
+ * THE `accounts` ASKS (F640 re-cut, AsksApi v2): every question Accounts puts to the owner is raised by the daemon under
+ * one key namespace, names an id only, and approves nothing.
  */
 
 const PLAN = 'a'.repeat(32);
 const SUGGESTION = `srg_${'b'.repeat(16)}`;
 const SIGN_IN = `si_${'c'.repeat(16)}`;
 const PROPOSAL = `rp_${'d'.repeat(16)}`;
-
-class Recording extends FakeAsks {
-  readonly raised: AskDraft[] = [];
-  readonly closed: [AskRef, CloseReason][] = [];
-  override async raise(draft: AskDraft): Promise<AskRef> {
-    this.raised.push(draft);
-    return await super.raise(draft);
-  }
-  override async close(id: AskRef, reason: CloseReason): Promise<void> {
-    this.closed.push([id, reason]);
-    await super.close(id, reason);
-  }
-}
-
 const APPROVAL = `pa_${'f'.repeat(24)}`;
+
+/** Accounts' view of one machine's asks, with the closes it made kept for a test to read. */
+function world() {
+  const store = new StubAsksV2Store();
+  const view = store.view('accounts');
+  const closed: { id: string; reason: CloseReason; note: string | undefined }[] = [];
+  const asks = {
+    raise: view.raise.bind(view),
+    find: view.find.bind(view),
+    show: view.show.bind(view),
+    close: async (...args: Parameters<AsksApiV2['close']>) => {
+      closed.push({ id: args[0], reason: args[1].reason, note: args[1].note });
+      await view.close(...args);
+    },
+  } satisfies Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close'>;
+  return { store, asks, closed };
+}
 
 const card = {
   ask: 'Approve the sign-ins for this task?',
   context: 'The ferret says: deploy',
   howToResolve: 'Open it',
 };
-
-askSourceConformance('sign-in-approval', signInApprovalSource, {
-  valid: [
-    { kind: 'task-plan', planId: PLAN },
-    { kind: 'copy-plan', planId: PLAN },
-    { kind: 'rule-suggestion', suggestion: SUGGESTION },
-    { kind: 'rule-suspended', rule: `sr_${'e'.repeat(24)}` },
-    { kind: 'phone-approval', id: `pa_${'f'.repeat(24)}` },
-    { kind: 'recipe-proposal', signIn: SIGN_IN, proposal: PROPOSAL },
-  ],
-  invalid: [
-    { kind: 'task-plan', planId: 'nope' },
-    { kind: 'phone-approval', id: 'pa_1', number: '42' },
-    { kind: 'recipe-proposal', signIn: SIGN_IN, proposal: PROPOSAL, account: 'GITHUB_WORK' },
-    { kind: 'account', account: 'GITHUB_WORK' },
-  ],
+const plan = { planId: PLAN, pastes: false, expiresAt: '2026-11-01T14:00:00.000Z', ...card };
+const approvalCard = (approvalId: string) => ({
+  approvalId,
+  title: 't',
+  subject: 'Approve the sign-in on your phone',
+  why: 'a sign-in waits',
+  context: 'c',
+  howToResolve: 'h',
 });
 
-describe('the sign-in-approval asks', () => {
-  it('I206 should be raised by the daemon alone, under its own source, and declare no answer form', async () => {
-    const asks = new Recording();
-    await new TaskPlanAsksAdapter(new SignInApprovalAsks(asks)).raise('s1', {
-      planId: PLAN,
-      pastes: false,
-      expiresAt: '2026-11-01T14:00:00.000Z',
-      ...card,
-    });
-    should(asks.raised).have.length(1);
-    should(asks.raised[0]).match({
-      source: SIGN_IN_APPROVAL_SOURCE,
-      ref: { kind: 'task-plan', planId: PLAN },
-      entry: PLAN,
-      raisedBy: { kind: 'daemon' },
-      ferret: 's1',
-    });
-    should(signInApprovalSource.form).be.false();
-  });
-
-  it('I206 should name an id only: no ref field holds an account, a username or a number', async () => {
+describe('the accounts ask keys', () => {
+  it('should read back every ref it names and refuse a key that is not a whole one of this plugin’s', () => {
     for (const ref of [
-      { kind: 'phone-approval', id: `pa_${'f'.repeat(24)}`, account: 'GITHUB_WORK' },
-      { kind: 'phone-approval', id: `pa_${'f'.repeat(24)}`, number: '42' },
-      { kind: 'rule-suggestion', suggestion: SUGGESTION, username: 'kirinnee' },
+      { kind: 'task-plan', planId: PLAN },
+      { kind: 'copy-plan', planId: PLAN },
+      { kind: 'rule-suggestion', suggestion: SUGGESTION },
+      { kind: 'rule-suspended', rule: `sr_${'e'.repeat(24)}` },
+      { kind: 'phone-approval', id: APPROVAL },
+      { kind: 'recipe-proposal', signIn: SIGN_IN, proposal: PROPOSAL },
+      { kind: 'two-factor-seed', stage: `st_${'a'.repeat(24)}` },
+    ] as const)
+      should(signInApprovalRefOfKey(signInApprovalKey(ref as never))).eql(ref);
+    should(signInApprovalRefOfKey(`accounts.identity-relink:${SIGN_IN}:work:2026-12-09T00:00:00.000Z`)).eql({
+      kind: 'identity-relink',
+      signIn: SIGN_IN,
+      identity: 'work',
+    });
+    for (const key of [
+      undefined,
+      'board.gate:A1',
+      'accounts.task-plan:nope',
+      'accounts.phone-approval:pa_1',
+      `accounts.recipe-proposal:${SIGN_IN}`,
+      'accounts.account:GITHUB_WORK',
     ])
-      should(signInApprovalSource.schema.safeParse(ref).success).be.false();
+      should(signInApprovalRefOfKey(key)).be.undefined();
+  });
+});
+
+describe('the accounts asks', () => {
+  it('I206 should be raised by the daemon alone, under its own key namespace, about the ferret', async () => {
+    const { store, asks } = world();
+    await new TaskPlanAsksAdapter(new SignInApprovalAsks(asks)).raise('s1', plan);
+    should(store.asks.size).equal(1);
+    const [held] = [...store.asks.values()];
+    should(held?.raiser).equal('accounts');
+    should(held?.full).match({
+      raiseKey: `accounts.task-plan:${PLAN}`,
+      raisedBy: 'daemon',
+      from: 's1',
+      about: { kind: 'ferret', ref: 's1' },
+      type: 'permission',
+      title: card.ask,
+    });
   });
 
-  it('I140 should raise a recipe proposal naming the sign-in and the proposal only, and close it as answered', async () => {
-    const asks = new Recording();
+  it('I206 should raise one ask per key: the same plan raised again, even reworded, is the first ask', async () => {
+    const { store, asks } = world();
+    const adapter = new TaskPlanAsksAdapter(new SignInApprovalAsks(asks));
+    const first = await adapter.raise('s1', plan);
+    const again = await adapter.raise('s1', plan);
+    const reworded = await adapter.raise('s1', { ...plan, ask: 'A different sentence?' });
+    if (!first.ok || !again.ok || !reworded.ok) throw new Error('not raised');
+    should(again.id).equal(first.id);
+    should(reworded.id).equal(first.id);
+    should(store.asks.size).equal(1);
+  });
+
+  it('I140 should raise a recipe proposal naming the sign-in and the proposal only, and close it with its words', async () => {
+    const { store, asks, closed } = world();
     const adapter = new RecipeAsksAdapter(new SignInApprovalAsks(asks));
     const raised = await adapter.raise('s1', { sourceRef: PROPOSAL, signIn: SIGN_IN, ...card, subject: card.ask });
     should(raised).match({ ok: true });
-    should(asks.raised[0]?.ref).eql({ kind: 'recipe-proposal', signIn: SIGN_IN, proposal: PROPOSAL });
+    should([...store.asks.values()][0]?.full.raiseKey).equal(`accounts.recipe-proposal:${SIGN_IN}:${PROPOSAL}`);
+    should([...store.asks.values()][0]?.full.type).equal('task');
     if (!raised.ok) throw new Error('not raised');
     await adapter.close('s1', raised.id, 'Approved: the recipe was updated.');
     await adapter.close('s1', raised.id, 'Replaced by a newer recipe proposal.');
-    should(asks.closed.map(([, reason]) => reason)).eql(['answered', 'superseded']);
+    should(closed.map(each => each.reason)).eql(['withdrawn', 'superseded']);
+    should(closed.map(each => each.note)).eql([
+      'Approved: the recipe was updated.',
+      'Replaced by a newer recipe proposal.',
+    ]);
   });
 
   it('I140 should refuse to raise a recipe proposal whose ids are not ids, without asking Asks', async () => {
-    const asks = new Recording();
+    const { store, asks } = world();
     const raised = await new RecipeAsksAdapter(new SignInApprovalAsks(asks)).raise('s1', {
       sourceRef: 'GITHUB_WORK',
       signIn: SIGN_IN,
@@ -110,120 +138,97 @@ describe('the sign-in-approval asks', () => {
       subject: card.ask,
     });
     should(raised).match({ ok: false });
-    should(asks.raised).eql([]);
+    should(store.asks.size).equal(0);
   });
 
-  it('S131 should raise a rule suggestion as one ask and close it when it lapses', async () => {
-    const asks = new Recording();
+  it('S131 should raise a rule suggestion as one ask and close it as expired when it lapses', async () => {
+    const { store, asks, closed } = world();
     const adapter = new SignInRuleSuggestionAsksAdapter(new SignInApprovalAsks(asks));
     const raised = await adapter.raise('s1', {
       suggestionId: SUGGESTION as never,
       expiresAt: '2026-11-01T14:00:00.000Z',
       ...card,
     });
-    should(asks.raised[0]?.ref).eql({ kind: 'rule-suggestion', suggestion: SUGGESTION });
+    should([...store.asks.values()][0]?.full.raiseKey).equal(`accounts.rule-suggestion:${SUGGESTION}`);
     if (!raised.ok) throw new Error('not raised');
     await adapter.close('s1', raised.id, 'The suggestion lapsed.');
-    should(asks.closed.map(([, reason]) => reason)).eql(['expired']);
+    should(closed.map(each => each.reason)).eql(['expired']);
   });
 
   it('should close a task plan’s ask as expired when its time ran out, and as withdrawn for any other reason', async () => {
-    const asks = new Recording();
+    const { asks, closed } = world();
     const adapter = new TaskPlanAsksAdapter(new SignInApprovalAsks(asks));
-    const raised = await adapter.raise('s1', {
-      planId: PLAN,
-      pastes: false,
-      expiresAt: '2026-11-01T14:00:00.000Z',
-      ...card,
-    });
+    const raised = await adapter.raise('s1', plan);
     if (!raised.ok) throw new Error('not raised');
 
     await adapter.close('s1', raised.id, 'The sign-in plan expired.');
     await adapter.close('s1', raised.id, 'The ferret took the plan back.');
 
-    should(asks.closed.map(([, reason]) => reason)).eql(['expired', 'withdrawn']);
+    should(closed.map(each => each.reason)).eql(['expired', 'withdrawn']);
   });
 
   it('should raise an approve-on-phone card as a daemon notice naming the approval id only', async () => {
-    const asks = new Recording();
-    const adapter = new PhoneApprovalAsksAdapter(asks);
-
-    const raised = await adapter.raise('s1', {
-      approvalId: APPROVAL,
-      title: 'Approve on your phone',
-      subject: 'Approve the sign-in on your phone',
-      why: 'a sign-in waits',
-      context: 'Place: login.example',
-      howToResolve: 'Approve on the phone, or say Not me',
-    });
+    const { store, asks } = world();
+    const raised = await new PhoneApprovalAsksAdapter(asks).raise('s1', approvalCard(APPROVAL));
 
     should(raised).match({ ok: true });
-    should(asks.raised).have.length(1);
-    should(asks.raised[0]).match({
-      source: SIGN_IN_APPROVAL_SOURCE,
-      ref: { kind: 'phone-approval', id: APPROVAL },
-      entry: APPROVAL,
-      kind: 'notice',
-      subject: 'Approve the sign-in on your phone',
-      raisedBy: { kind: 'daemon' },
-      ferret: 's1',
+    should(store.asks.size).equal(1);
+    should([...store.asks.values()][0]?.full).match({
+      raiseKey: `accounts.phone-approval:${APPROVAL}`,
+      type: 'notice',
+      title: 'Approve the sign-in on your phone',
+      why: 'a sign-in waits',
+      raisedBy: 'daemon',
+      from: 's1',
     });
   });
 
   it('should refuse to raise an approval card whose id is not an approval id, without asking Asks', async () => {
-    const asks = new Recording();
+    const { store, asks } = world();
 
-    const raised = await new PhoneApprovalAsksAdapter(asks).raise('s1', {
-      approvalId: 'pa_1',
-      title: 't',
-      subject: 's',
-      why: 'w',
-      context: 'c',
-      howToResolve: 'h',
-    });
+    const raised = await new PhoneApprovalAsksAdapter(asks).raise('s1', approvalCard('pa_1'));
 
     should(raised).eql({ ok: false, message: 'this approval has no id an ask can name' });
-    should(asks.raised).eql([]);
+    should(store.asks.size).equal(0);
   });
 
-  it('should close an approval card with the reason it was given', async () => {
-    const asks = new Recording();
+  it('should close an approval card with the reason it was given, and say it in words', async () => {
+    const { asks, closed } = world();
     const adapter = new PhoneApprovalAsksAdapter(asks);
-    const raised = await adapter.raise('s1', {
-      approvalId: APPROVAL,
-      title: 't',
-      subject: 's',
-      why: 'w',
-      context: 'c',
-      howToResolve: 'h',
-    });
+    const raised = await adapter.raise('s1', approvalCard(APPROVAL));
     if (!raised.ok) throw new Error('not raised');
 
     await adapter.close('s1', raised.id, 'source-gone');
+    await adapter.close('s1', raised.id, 'answered');
 
-    should(asks.closed.map(([, reason]) => reason)).eql(['source-gone']);
+    should(closed.map(each => each.reason)).eql(['source-gone', 'withdrawn']);
+    should(closed.every(each => (each.note ?? '') !== '')).be.true();
   });
 
   it('should list only the open approval cards, so a restart can close each one', async () => {
-    const asks = new Recording();
+    const { store, asks } = world();
     const adapter = new PhoneApprovalAsksAdapter(asks);
-    const approvalCard = (approvalId: string) => ({
-      approvalId,
-      title: 't',
-      subject: 's',
-      why: 'w',
-      context: 'c',
-      howToResolve: 'h',
-    });
     const first = await adapter.raise('s1', approvalCard(APPROVAL));
     const second = await adapter.raise('s2', approvalCard(`pa_${'1'.repeat(24)}`));
     if (!first.ok || !second.ok) throw new Error('not raised');
-    // An ask of the same source that is not an approval (a rule suggestion) is never listed.
-    await new SignInRuleSuggestionAsksAdapter(new SignInApprovalAsks(asks)).raise('s1', {
-      suggestionId: SUGGESTION as never,
-      expiresAt: '2026-11-01T14:00:00.000Z',
-      ...card,
+    // An open notice of this plugin that is not an approval, and one that is another plugin's, are never listed.
+    await new SignInApprovalAsks(asks).raise('s1', {
+      key: `accounts.rule-suggestion:${SUGGESTION}`,
+      kind: 'notice',
+      subject: 'a notice',
+      context: 'c',
+      howToResolve: 'h',
     });
+    await store.view('board').raise(
+      {
+        kind: 'notice',
+        title: 'another plugin',
+        why: 'w',
+        about: { kind: 'machine' },
+        raisedBy: 'daemon',
+      },
+      { requestId: 'board.raise:1', raiseKey: 'board.gate:9' },
+    );
     await adapter.close('s2', second.id, 'withdrawn');
 
     const open = await adapter.open();
@@ -231,27 +236,40 @@ describe('the sign-in-approval asks', () => {
     should(open).eql([{ ferret: 's1', id: first.id }]);
   });
 
-  it('should skip an open ask that names no ferret or whose entry is not an approval id', async () => {
-    const odd = [
-      { ferret: undefined, id: 'A1', entry: APPROVAL },
-      { ferret: 's1', id: 'A2', entry: 'not-an-approval' },
-      { ferret: 's1', id: 'A3', entry: APPROVAL },
+  it('should drain every page of open notices and read each for its key', async () => {
+    const rows = (...ids: string[]) => ids.map(id => ({ id }));
+    const pages = [
+      { rows: rows('A1', 'A2'), next: 'p2' },
+      { rows: rows('A3'), next: null },
     ];
+    const seen: (string | undefined)[] = [];
+    const keys: Record<string, { raiseKey?: string; from?: string }> = {
+      A1: { raiseKey: `accounts.phone-approval:${APPROVAL}`, from: 's1' },
+      A2: { raiseKey: 'board.gate:A2', from: 's1' },
+      A3: { raiseKey: `accounts.phone-approval:pa_${'2'.repeat(24)}`, from: 's2' },
+    };
     const adapter = new PhoneApprovalAsksAdapter({
-      raise: async () => ({ ferret: 's1', id: 'A1' }) as never,
+      raise: async () => 'A1' as never,
       close: async () => undefined,
-      open: async () => odd as never,
+      find: async query => {
+        seen.push(query.cursor);
+        return pages[seen.length - 1] as never;
+      },
+      show: async id => ({ id, ...keys[id] }) as never,
     });
 
-    should(await adapter.open()).eql([{ ferret: 's1', id: 'A3' }]);
+    should(await adapter.open()).eql([
+      { ferret: 's1', id: 'A1' },
+      { ferret: 's2', id: 'A3' },
+    ]);
+    should(seen).eql([undefined, 'p2']);
   });
 
-  it('should refuse to raise an ask whose entry is not an id Asks can name, without asking Asks', async () => {
-    const asks = new Recording();
+  it('should refuse to raise an ask whose key is not a key Asks can name, without asking Asks', async () => {
+    const { store, asks } = world();
 
     const raised = await new SignInApprovalAsks(asks).raise('s1', {
-      ref: { kind: 'task-plan', planId: PLAN },
-      entry: 'has spaces and !',
+      key: 'has spaces and !',
       kind: 'permission',
       subject: 's',
       context: 'c',
@@ -259,21 +277,22 @@ describe('the sign-in-approval asks', () => {
     });
 
     should(raised).eql({ ok: false, message: 'this approval has no id an ask can name' });
-    should(asks.raised).eql([]);
+    should(store.asks.size).equal(0);
   });
 
   it('should not close an ask whose id is not an ask id, and should swallow a close Asks refuses', async () => {
     const closed: string[] = [];
     const asks = new SignInApprovalAsks({
-      raise: async () => ({ ferret: 's1', id: 'A1' }) as never,
+      raise: async () => 'A1' as never,
+      find: async () => ({ rows: [] }) as never,
       close: async ref => {
-        closed.push(ref.id);
+        closed.push(ref);
         throw new Error('already gone');
       },
     });
 
-    await asks.close('s1', 'not an ask id!', 'expired');
-    await asks.close('s1', 'A1', 'expired');
+    await asks.close('not an ask id!', 'expired');
+    await asks.close('A1', 'expired');
 
     should(closed).eql(['A1']);
   });
@@ -281,12 +300,12 @@ describe('the sign-in-approval asks', () => {
   it('should word a non-Error rejection as the ask could not be raised', async () => {
     const asks = new SignInApprovalAsks({
       raise: async () => Promise.reject('boom'),
+      find: async () => ({ rows: [] }) as never,
       close: async () => undefined,
     });
 
     const raised = await asks.raise('s1', {
-      ref: { kind: 'task-plan', planId: PLAN },
-      entry: PLAN,
+      key: `accounts.task-plan:${PLAN}`,
       kind: 'permission',
       subject: 's',
       context: 'c',
@@ -297,13 +316,12 @@ describe('the sign-in-approval asks', () => {
   });
 
   it('should turn a refused raise into words, never a throw into the service', async () => {
-    const refusing = { raise: async () => Promise.reject(new Error('Asks is paused')), close: async () => undefined };
-    const raised = await new TaskPlanAsksAdapter(new SignInApprovalAsks(refusing)).raise('s1', {
-      planId: PLAN,
-      pastes: false,
-      expiresAt: '2026-11-01T14:00:00.000Z',
-      ...card,
-    });
+    const refusing = {
+      raise: async () => Promise.reject(new Error('Asks is paused')),
+      find: async () => ({ rows: [] }) as never,
+      close: async () => undefined,
+    };
+    const raised = await new TaskPlanAsksAdapter(new SignInApprovalAsks(refusing)).raise('s1', plan);
     should(raised).eql({ ok: false, message: 'Asks is paused' });
   });
 });

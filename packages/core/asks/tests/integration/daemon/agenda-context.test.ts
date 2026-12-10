@@ -1,130 +1,103 @@
-import { afterEach, describe, expect, it } from 'bun:test';
-import { ferretStanding } from '@ferretry/core-gate/contract/testing';
-import type { FerretId } from '@ferretry/kernel/contract';
+import { describe, expect, test } from 'bun:test';
 import type { AgendaBoardContext, AgendaFerretsContext } from '../../../contract/index.ts';
-import { asksHalf, EVERY_FERRET } from '../../support/daemon/asks-half.ts';
+import { MACHINE_AGENDA_ID } from '../../../contract/snapshot/agenda.ts';
+import { agendaContext } from '../../../daemon/adapters/agenda-context.ts';
+import { coverOf } from '../../../daemon/lib/routes/visibility.ts';
+import { subFerretRefusal } from '../../../daemon/lib/sub-ferret/index.ts';
 
-const BOARD = 'POST /v1/ferrets/:ferretId/agenda';
-const LIST = 'GET /v1/ferrets/:ferretId/agenda';
-const LEAD = { ferretId: 'lead' };
-const CHILD = { ferretId: 'child' };
-const as = (id: string) => ferretStanding(id as FerretId);
-
-const halves: { close(): Promise<void> }[] = [];
-afterEach(async () => {
-  await Promise.all(halves.splice(0).map(async half => await half.close()));
-});
-const world = async (providers: Record<string, unknown> = {}) => {
-  const half = await asksHalf(providers);
-  halves.push(half);
-  return half;
+/**
+ * The agenda context Asks binds from `agenda.context`, read the way the daemon reads it: each half is looked up again
+ * at every call, and the bound reach is what `coverOf` (the rule for what a ferret reads of a Warden ask) is handed.
+ * The Ferrets half here is a real lead chain over real ferret records; only the registry that holds them is in memory.
+ */
+const leads: Record<string, string> = {
+  investigator: 'lead',
+  child: 'investigator',
+  lead: 'owner-ferret',
+  loop: 'loop',
 };
+const origins: Record<string, 'warden' | 'owner'> = { investigator: 'warden', lead: 'owner', child: 'owner' };
 
-/** `child` was started by `lead`. */
-const lineage: AgendaFerretsContext = {
-  ...EVERY_FERRET,
-  leadOf: async id => (id === 'child' ? 'lead' : undefined),
+const ferrets: AgendaFerretsContext = {
+  has: async id => id in leads || id === 'owner-ferret',
+  leadOf: async id => (id === 'loop' ? 'loop' : leads[id]),
   addressOf: async id => (id === 'lead' ? 'lizzette' : id),
+  get: async id => (id in origins ? ({ id, mode: 'auto', updatedAt: '1', origin: origins[id] } as never) : undefined),
+  all: async () => Object.keys(leads),
 };
-const board = (over: Partial<AgendaBoardContext> = {}): AgendaBoardContext => ({
-  focusOf: async id => (id === 'lead' ? { id: 'F12' } : null),
-  inToTest: async () => false,
+const board: AgendaBoardContext = {
+  focusOf: async ferret => (ferret === 'lead' ? ({ id: 'F12' } as never) : null),
+  inToTest: async () => true,
   asking: async () => undefined,
-  ...over,
-});
-const add = (extra: Record<string, unknown> = {}) => ({
-  action: 'add',
-  title: 'Release unblock',
-  subject: 'Ship it?',
-  why: 'The release is ready.',
-  premise: 'A ferret needs the owner.',
-  context: 'The work waits on this answer.',
-  howToResolve: 'Answer yes or no.',
-  ask: { kind: 'multiple-choice', options: [{ label: 'Yes' }, { label: 'No' }] },
-  ...extra,
-});
-const items = async (half: Awaited<ReturnType<typeof world>>, ferret = LEAD) =>
-  (await half.call(LIST, ferret, undefined, as(ferret.ferretId))).json<{ items: { task?: { id: string } }[] }>().items;
+};
+const bind = (halves: { ferrets?: AgendaFerretsContext; board?: AgendaBoardContext }) =>
+  agendaContext(
+    key => (key === 'ferrets' ? (halves.ferrets ?? 'unavailable') : (halves.board ?? 'unavailable')) as never,
+  );
 
-describe('R-0333 M3 the agenda knows who started whom, and which card a ferret works on', () => {
-  it('refuses a sub-ferret’s add with the sentence that says whom to tell', async () => {
-    const half = await world({ 'agenda.context:ferrets': lineage, 'agenda.context:board': board() });
-    const refused = await half.call(BOARD, CHILD, add(), as('child'));
-    expect(refused.status).toBe(403);
-    expect(refused.body).toContain('You are a sub-ferret');
-    expect(refused.body).toContain('fy send lizzette');
-    expect(await items(half, CHILD)).toHaveLength(0);
+describe('the agenda context Asks binds from agenda.context, over real lineage', () => {
+  test('which ferrets exist: the machine agenda and a known ferret do; an unknown one, a failing read and no Ferrets do not', async () => {
+    const ctx = bind({ ferrets });
+    expect(await ctx.sessions.has(MACHINE_AGENDA_ID)).toBe(true);
+    expect(await ctx.sessions.has('lead')).toBe(true);
+    expect(await ctx.sessions.has('ghost')).toBe(false);
+    expect(await bind({}).sessions.has('lead')).toBe(false);
+    expect(await bind({}).sessions.has(MACHINE_AGENDA_ID)).toBe(true);
+    const down = bind({ ferrets: { ...ferrets, has: async () => Promise.reject(new Error('down')) } });
+    expect(await down.sessions.has('lead')).toBe(false);
   });
 
-  it('refuses an add when the lineage cannot be read, never reading "nobody started it" as "a lead"', async () => {
-    const down: AgendaFerretsContext = { ...EVERY_FERRET, leadOf: async () => Promise.reject(new Error('down')) };
-    const half = await world({ 'agenda.context:ferrets': down });
-    const refused = await half.call(BOARD, LEAD, add(), as('lead'));
-    expect(refused.status).toBe(403);
-    expect(refused.body).toContain('cannot be read');
-    expect(await items(half)).toHaveLength(0);
+  test('who started whom: the lead, the address, and a lineage that cannot be read is said so and refuses a raise', async () => {
+    const ctx = bind({ ferrets });
+    expect(await ctx.subFerrets.leadOf('child')).toBe('investigator');
+    expect(await bind({}).subFerrets.leadOf('child')).toBeUndefined();
+    expect(await ctx.subFerrets.addressOf('lead')).toBe('lizzette');
+    expect(await bind({}).subFerrets.addressOf('lead')).toBe('lead');
+    expect(await ctx.subFerrets.readable?.('child')).toBe(true);
+    expect(await ctx.subFerrets.lineage?.('child')).toEqual({ readable: true, lead: 'investigator' });
+    const down = bind({ ferrets: { ...ferrets, leadOf: async () => Promise.reject(new Error('down')) } });
+    expect(await down.subFerrets.lineage?.('child')).toEqual({ readable: false });
+    expect(await subFerretRefusal(down.subFerrets, 'child', 'raise agenda items')).not.toBeNull();
+    expect(await subFerretRefusal(ctx.subFerrets, 'child', 'raise agenda items')).not.toBeNull();
+    expect(await subFerretRefusal(ctx.subFerrets, 'owner-ferret', 'raise agenda items')).toBeNull();
   });
 
-  it('accepts a lead’s add and ties it to the lead’s focus card', async () => {
-    const half = await world({ 'agenda.context:ferrets': lineage, 'agenda.context:board': board() });
-    const added = await half.call(BOARD, LEAD, add(), as('lead'));
-    expect(added.status).toBe(200);
-    expect((await items(half))[0]?.task).toMatchObject({ id: 'F12' });
+  test('a focus task comes from Board; with Board off a ferret has none', async () => {
+    expect(await bind({ board }).focus.focusOf('lead')).toEqual({ id: 'F12' });
+    expect(await bind({ board }).focus.focusOf('child')).toBeNull();
+    expect(await bind({ ferrets }).focus.focusOf('lead')).toBeNull();
   });
 
-  it('refuses a second ask about a card whose gate already asks, and says where the card’s ask is', async () => {
-    const half = await world({
-      'agenda.context:ferrets': lineage,
-      'agenda.context:board': board({ asking: async () => ({ sessionId: 'lead', id: 'A7' as never }) }),
-    });
-    const refused = await half.call(BOARD, LEAD, add({ task: { id: 'F12' } }), as('lead'));
-    expect(refused.status).toBeGreaterThanOrEqual(400);
-    expect(refused.body).toContain('already asks the owner on ^A7');
+  test('reach.mayTouch: the ferret itself or a ferret whose lead chain reaches it; an unreadable chain reaches nobody', async () => {
+    const reach = bind({ ferrets }).reach;
+    expect(await reach.mayTouch('child', 'child')).toBe(true);
+    expect(await reach.mayTouch('lead', 'child')).toBe(true);
+    expect(await reach.mayTouch('child', 'lead')).toBe(false);
+    expect(await reach.mayTouch('stranger', 'child')).toBe(false);
+    // A chain that loops on itself is cut at the depth bound instead of walked for ever.
+    expect(await reach.mayTouch('stranger', 'loop')).toBe(false);
+    expect(await bind({}).reach.mayTouch('child', 'child')).toBe(false);
   });
 
-  it('with Board off, an add keeps only the card it names and a gate it cannot read is asking', async () => {
-    const half = await world({ 'agenda.context:ferrets': lineage });
-    const added = await half.call(BOARD, LEAD, add({ task: { id: 'F12' } }), as('lead'));
-    expect(added.status).toBe(200);
-    expect(added.body).toContain('gate could not be read');
-    expect((await items(half))[0]?.task).toBeUndefined();
+  test('reach.startedByWarden: only a ferret Ferrets records as the Warden’s; no Ferrets says no', async () => {
+    const reach = bind({ ferrets }).reach;
+    expect(await reach.startedByWarden('investigator')).toBe(true);
+    expect(await reach.startedByWarden('lead')).toBe(false);
+    expect(await reach.startedByWarden('ghost')).toBe(false);
+    expect(await bind({}).reach.startedByWarden('investigator')).toBe(false);
   });
 
-  describe('a to-do on a card in the to-test lane offers to close it, as far as Board can say so', () => {
-    const todo = () => add({ kind: 'task', ask: { kind: 'task' }, task: { id: 'F12' } });
-    const offered = async (providers: Record<string, unknown>) => {
-      const half = await world(providers);
-      const added = await half.call(BOARD, LEAD, todo(), as('lead'));
-      expect(added.status).toBe(200);
-      return (await items(half)).map(item => (item as { offerClose?: boolean }).offerClose);
-    };
-
-    it('offers when Board says the card is in the to-test lane', async () => {
-      expect(
-        await offered({
-          'agenda.context:ferrets': lineage,
-          'agenda.context:board': board({ inToTest: async () => true }),
-        }),
-      ).toEqual([true]);
-    });
-
-    it('does not offer when Board says it is elsewhere, cannot say, or is off', async () => {
-      expect(await offered({ 'agenda.context:ferrets': lineage, 'agenda.context:board': board() })).toEqual([
-        undefined,
-      ]);
-      expect(
-        await offered({
-          'agenda.context:ferrets': lineage,
-          'agenda.context:board': board({ inToTest: async () => Promise.reject(new Error('board unreadable')) }),
-        }),
-      ).toEqual([undefined]);
-      expect(await offered({ 'agenda.context:ferrets': lineage })).toEqual([undefined]);
-    });
-  });
-
-  it('with Ferrets off, no ferret has a board and no add is accepted', async () => {
-    const half = await world({ 'agenda.context:ferrets': 'unavailable' });
-    const refused = await half.call(BOARD, LEAD, add(), as('lead'));
-    expect(refused.status).toBe(404);
+  test('handed to the Warden-ask visibility rule: a lead reads its investigator’s notice projected, a stranger not at all', async () => {
+    const reach = bind({ ferrets }).reach;
+    const row = {
+      raiser: 'plugin',
+      raised_by: 'agent',
+      from_ferret: 'investigator',
+      about_kind: 'ferret',
+      about_ref: 'child',
+    } as never;
+    expect(await coverOf(reach, undefined, 'lead', row)).toBe('plain');
+    expect(await coverOf(reach, 'lead', 'lead', row)).toBe('project');
+    expect(await coverOf(reach, 'stranger', 'lead', row)).toBe('omit');
   });
 });

@@ -1,12 +1,11 @@
+import { createHash } from 'node:crypto';
 import {
-  type AsksApi,
-  type AskRef,
-  type AskSummary,
-  type EntryId,
-  MACHINE_AGENDA_ID,
-  type SourceKey,
-} from '@ferretry/core-asks/contract';
-import type { FerretId } from '@ferretry/kernel/contract';
+  type AsksApiV2,
+  type AskId,
+  type AskRow,
+  type AskState,
+  RaiseKeySchema,
+} from '@ferretry/core-asks/contract/v2';
 import type { NoticesState } from '../../../contract/index.ts';
 import type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './types.ts';
 import {
@@ -30,19 +29,36 @@ const MAX_LOGINS_PER_PASS = 200;
 /** The most distinct failing keys remembered for "warn once"; past it the set starts again. */
 const MAX_WARNED = 500;
 
-const SOURCE = 'daemon' as SourceKey;
-/** Every item lands on the machine agenda, so every read names it: no pass reads a ferret's own board. */
-const BOARD = MACHINE_AGENDA_ID;
-const ENDED_PREFIX = 'login-ended:';
-const SUBSCRIPTION_PREFIX = 'reminder.sub:';
-const TOKEN_PREFIX = 'reminder.token:';
-const entry = (value: string): EntryId => value as EntryId;
+/** Every raise key Logins makes starts here: its own namespace, so it only ever touches asks it raised. */
+const KEY_NAMESPACE = 'logins.';
+const ENDED_PREFIX = `${KEY_NAMESPACE}login-ended:`;
+const SUBSCRIPTION_PREFIX = `${KEY_NAMESPACE}reminder.sub:`;
+const TOKEN_PREFIX = `${KEY_NAMESPACE}reminder.token:`;
+/** The urgency from which an ask blocks its ferret now (v2 has no `blocking` flag; 2 is "soon", 3 "now"). */
+const BLOCKING_URGENCY = 2;
+/** Where every item lands: the machine's own ledger, so no pass reads a ferret's board. */
+const ABOUT = { kind: 'machine' } as const;
 
-/** `login-ended:<loginId>:<signIn>`: the one item per login and sign-in. A login id has no `:`, so the last colon splits it. */
+/** `logins.login-ended:<loginId>:<signIn>`: the one item per login and sign-in. A login id has no `:`, so the last colon splits it. */
 export const endedEntry = (loginId: string, signIn: number): string => `${ENDED_PREFIX}${loginId}:${signIn}`;
 const subscriptionReminderEntry = (loginId: string, signedInMs: number): string =>
   `${SUBSCRIPTION_PREFIX}${loginId}:${signedInMs}`;
 const tokenReminderEntry = (loginId: string, issuedMs: number): string => `${TOKEN_PREFIX}${loginId}:${issuedMs}`;
+
+/** The states an ask may be in: the lookup of a key's LATEST ask asks for every one of them. */
+const EVERY_STATE: readonly AskState[] = ['open', 'answered', 'dismissed', 'archived'];
+
+/** The most a title and a reason may say (the contract's own limits), so a long login name never fails a raise. */
+const MAX_TITLE = 240;
+const MAX_WHY = 2_048;
+const oneLine = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().slice(0, MAX_TITLE);
+
+/** The id of a raise: the key, the words and the key's latest ask (id and state), so a re-word or a raise after a close is new. */
+const raiseRequestId = (key: string, words: string, latest: Pick<AskRow, 'id' | 'state'> | undefined): string =>
+  `logins.raise:${createHash('sha256')
+    .update([key, words, latest === undefined ? 'none' : `${latest.id}:${latest.state}`].join('\u0000'))
+    .digest('hex')
+    .slice(0, 24)}`;
 
 /** `<prefix><loginId>:<number>` to its parts, or `undefined` when the entry is not that kind. */
 function parseEntry(value: string, prefix: string): { readonly loginId: string; readonly number: number } | undefined {
@@ -54,7 +70,7 @@ function parseEntry(value: string, prefix: string): { readonly loginId: string; 
 }
 
 interface LoginNoticesDeps {
-  readonly asks: () => AsksApi | undefined;
+  readonly asks: () => AsksApiV2 | undefined;
   readonly reader: LoginNoticeReader;
   readonly memory: NoticeMemoryStore;
   readonly nowMs: () => number;
@@ -75,28 +91,19 @@ interface MutableMemory {
   subscriptionReminded: Record<string, number>;
 }
 
-/** What one pass read from the machine agenda: its open and its closed items, by entry. Two reads, however many logins. */
-interface BoardIndex {
-  readonly open: ReadonlyMap<string, AskSummary>;
-  readonly closed: ReadonlyMap<string, AskSummary>;
-}
-
-async function readBoard(asks: AsksApi): Promise<BoardIndex> {
-  const by = async (state: 'open' | 'closed'): Promise<ReadonlyMap<string, AskSummary>> =>
-    new Map(
-      (await asks.open({ source: SOURCE, ferret: BOARD as FerretId, state })).map(
-        item => [item.entry as string, item] as const,
-      ),
-    );
-  return { open: await by('open'), closed: await by('closed') };
+/** The words of one item: its title (one line) and its reason. */
+interface Words {
+  readonly subject: string;
+  readonly why: string;
 }
 
 /**
- * The "a login ended" notice and its reminders. A pass is a LEVEL read: it states what should be on the board and makes
- * the board match, so a lost hint is repaired by the next pass and a repeat pass changes nothing (Asks writes nothing for
- * a restatement that is the same). What was already said is kept in Logins' OWN state, checked before the board: the
- * agenda keeps only its newest closed items, so a dismissed notice cannot be told from a never-raised one by the board
- * alone. Nothing here holds a credential, a token or a code: it reads names, counters and dates.
+ * The "a login ended" notice and its reminders. A pass is a LEVEL read: it states what should be on the machine agenda and
+ * makes the agenda match, so a lost hint is repaired by the next pass and a repeat pass changes nothing (a standing raise
+ * with the same words writes nothing). What was already said is kept in Logins' OWN state, checked before the agenda: the
+ * agenda keeps only its newest closed items, so a dismissed notice cannot be told from a never-raised one by the agenda
+ * alone. Every lookup is by one raise key, one row (`limit: 1`): a pass never walks the agenda, and only ever touches asks
+ * under the `logins.` namespace. Nothing here holds a credential, a token or a code: it reads names, counters and dates.
  */
 export class LoginNotices {
   /** The last `waiting` count seen per ended entry, so the closing line can say "N ferrets resumed". In memory only: a restart loses a count, never an item. */
@@ -124,7 +131,8 @@ export class LoginNotices {
       for (const map of [memory.raised, memory.tokenReminded, memory.subscriptionReminded])
         for (const id of Object.keys(map)) if (!present.has(id)) delete map[id];
     }
-    const board = await readBoard(asks);
+    // What was said before this pass: its items are the only ones that can have gone stale.
+    const said = rows.flatMap(row => this.#saidBefore(stored, row));
     let raised = 0;
     let closed = 0;
     let reminded = 0;
@@ -133,25 +141,24 @@ export class LoginNotices {
       if (signal?.aborted === true) break;
       try {
         if (row.ended !== undefined) {
-          if (await this.#ended(asks, board, memory, row, row.ended.signIn, row.ended.reason)) raised += 1;
-        } else reminded += await this.#reminders(asks, board, memory, row);
+          if (await this.#ended(asks, memory, row, row.ended.signIn, row.ended.reason)) raised += 1;
+        } else reminded += await this.#reminders(asks, memory, row);
       } catch (error) {
         this.#warnOnce(`${row.id}:pass`, 'a login notice could not be written', row.id, error);
       }
     }
 
-    // Close what no longer holds, from the one open read: an ended item whose (login, sign-in) is not ended now, and a
-    // reminder whose cause is gone (a new sign-in or token, or the login has since ended). Level, not edge.
+    // Close what no longer holds: an ended item whose (login, sign-in) is not ended now, and a reminder whose cause is gone
+    // (a new sign-in or token, or the login has since ended). Level, not edge. A login not read keeps its items (absence is not a restore).
     const byId = new Map(rows.map(row => [row.id, row] as const));
-    for (const item of board.open.values()) {
+    for (const key of said) {
       if (signal?.aborted === true) break;
-      const row = this.#staleOwner(item.entry, byId);
+      const row = this.#staleOwner(key, byId);
       if (row === undefined) continue;
       try {
-        await this.#close(asks, item, row);
-        closed += 1;
+        if (await this.#close(asks, key, row)) closed += 1;
       } catch (error) {
-        this.#warnOnce(`${row.id}:close:${item.entry}`, 'a login notice could not be closed', row.id, error);
+        this.#warnOnce(`${row.id}:close:${key}`, 'a login notice could not be closed', row.id, error);
       }
     }
 
@@ -159,7 +166,19 @@ export class LoginNotices {
     return { raised, closed, reminded };
   }
 
-  /** The login a stale open item belongs to, or `undefined` when the item still holds or its login was not read (absence is not a restore). */
+  /** The keys of the items this login was told about, from what Logins remembers saying (never from a walk of the agenda). */
+  #saidBefore(stored: NoticesState, row: LoginNoticeRow): readonly string[] {
+    const keys: string[] = [];
+    const ended = stored.raised[row.id];
+    if (ended !== undefined) keys.push(endedEntry(row.id, ended));
+    const token = stored.tokenReminded[row.id];
+    if (token !== undefined) keys.push(tokenReminderEntry(row.id, token));
+    const subscription = stored.subscriptionReminded[row.id];
+    if (subscription !== undefined) keys.push(subscriptionReminderEntry(row.id, subscription));
+    return keys;
+  }
+
+  /** The login a stale item belongs to, or `undefined` when the item still holds or its login was not read (absence is not a restore). */
   #staleOwner(item: string, byId: ReadonlyMap<string, LoginNoticeRow>): LoginNoticeRow | undefined {
     const ended = parseEntry(item, ENDED_PREFIX);
     if (ended !== undefined) {
@@ -171,66 +190,99 @@ export class LoginNotices {
       const row = byId.get(token.loginId);
       return row !== undefined && (row.ended !== undefined || tokenAnchor(row) !== token.number) ? row : undefined;
     }
+    // The only other key Logins said is a subscription reminder: every key here came from what Logins remembered saying.
     const subscription = parseEntry(item, SUBSCRIPTION_PREFIX);
-    if (subscription !== undefined) {
-      const row = byId.get(subscription.loginId);
-      return row !== undefined && (row.ended !== undefined || this.#subscriptionAnchor(row) !== subscription.number)
-        ? row
-        : undefined;
-    }
-    return undefined;
+    const row = subscription === undefined ? undefined : byId.get(subscription.loginId);
+    return row !== undefined && (row.ended !== undefined || this.#subscriptionAnchor(row) !== subscription?.number)
+      ? row
+      : undefined;
+  }
+
+  /** The latest ask this key ever made, in any state: ONE row. */
+  async #latest(asks: AsksApiV2, key: string): Promise<AskRow | undefined> {
+    const page = await asks.find({ key: RaiseKeySchema.parse(key), state: [...EVERY_STATE], limit: 1 });
+    return page.rows[0];
   }
 
   /** Raise or restate the one item for this sign-in. One already said and no longer open is settled, and never raised again. */
   async #ended(
-    asks: AsksApi,
-    board: BoardIndex,
+    asks: AsksApiV2,
     memory: MutableMemory,
     row: LoginNoticeRow,
     signIn: number,
     reason: NonNullable<LoginNoticeRow['ended']>['reason'],
   ): Promise<boolean> {
     const key = endedEntry(row.id, signIn);
-    const isOpen = board.open.has(key);
-    // Settled: we said this sign-in (or a later one) and the item is not open now, or the board shows it closed.
+    const latest = await this.#latest(asks, key);
+    const isOpen = latest?.state === 'open';
+    // Settled: we said this sign-in (or a later one) and the item is not open now, or the agenda shows it closed.
     // Our own record comes first: it outlives the agenda's cap on closed items.
-    if (!isOpen && ((memory.raised[row.id] ?? -1) >= signIn || board.closed.has(key))) {
+    if (!isOpen && ((memory.raised[row.id] ?? -1) >= signIn || latest !== undefined)) {
       memory.raised[row.id] = Math.max(memory.raised[row.id] ?? signIn, signIn);
       return false;
     }
     if (row.waiting !== undefined) this.#lastWaiting.set(key, row.waiting);
-    await asks.standing({
-      source: SOURCE,
-      ref: {},
-      entry: entry(key),
-      subject: endedSubject(row),
-      why: endedWhy(reason),
-      howToResolve: ENDED_HOW_TO_RESOLVE,
-      raisedBy: { kind: 'daemon' },
-      ferret: BOARD,
-      blocking: true,
-    });
+    await this.#standing(
+      asks,
+      key,
+      latest,
+      { subject: endedSubject(row), why: endedWhy(reason) },
+      BLOCKING_URGENCY,
+      ENDED_HOW_TO_RESOLVE,
+    );
     this.#warned.delete(`${row.id}:pass`);
     memory.raised[row.id] = Math.max(memory.raised[row.id] ?? signIn, signIn);
     return !isOpen;
   }
 
-  async #close(asks: AsksApi, item: AskSummary, row: LoginNoticeRow): Promise<void> {
-    const ref: AskRef = { ferret: item.ferret ?? BOARD, id: item.id };
-    if (item.entry.startsWith(ENDED_PREFIX)) {
-      const resumed = this.#lastWaiting.get(item.entry);
-      await asks.standing({
-        source: SOURCE,
-        ref: {},
-        entry: entry(item.entry),
-        subject: restoredSubject(row, resumed),
-        why: 'This login works again.',
-        raisedBy: { kind: 'daemon' },
-        ferret: ref.ferret,
-      });
+  /** States the one item for `key` whole: a new ask when none is open, the same ask re-worded in place when one is. */
+  async #standing(
+    asks: AsksApiV2,
+    key: string,
+    latest: AskRow | undefined,
+    words: Words,
+    urgency: number,
+    howToResolve: string | null,
+  ): Promise<AskId> {
+    const title = oneLine(words.subject);
+    const why = words.why.trim().slice(0, MAX_WHY);
+    return await asks.raise(
+      {
+        kind: 'notice',
+        title: title === '' ? 'Login' : title,
+        why: why === '' ? title || 'Login' : why,
+        ...(howToResolve === null ? {} : { howToResolve }),
+        urgency,
+        about: ABOUT,
+        raisedBy: 'daemon',
+      },
+      {
+        requestId: raiseRequestId(key, `${title}\u0000${why}\u0000${String(urgency)}`, latest),
+        raiseKey: RaiseKeySchema.parse(key),
+        mode: 'standing',
+      },
+    );
+  }
+
+  /** Closes the item for `key` when one is open: an ended item first says "this login works again", then withdraws. */
+  async #close(asks: AsksApiV2, key: string, row: LoginNoticeRow): Promise<boolean> {
+    const latest = await this.#latest(asks, key);
+    if (latest === undefined || latest.state !== 'open') return false;
+    let id: AskId = latest.id;
+    if (key.startsWith(ENDED_PREFIX)) {
+      const resumed = this.#lastWaiting.get(key);
+      id = await this.#standing(
+        asks,
+        key,
+        latest,
+        { subject: restoredSubject(row, resumed), why: 'This login works again.' },
+        1,
+        null,
+      );
     }
-    await asks.close(ref, 'withdrawn');
-    this.#lastWaiting.delete(item.entry);
+    await asks.close(id, { reason: 'withdrawn' }, { requestId: `logins.close:${id}` });
+    this.#lastWaiting.delete(key);
+    return true;
   }
 
   #subscriptionAnchor(row: LoginNoticeRow): number | undefined {
@@ -241,7 +293,7 @@ export class LoginNotices {
   }
 
   /** The two reminders, each said once per anchor time (the token's issue time, the sign-in time): a new one earns its own. */
-  async #reminders(asks: AsksApi, board: BoardIndex, memory: MutableMemory, row: LoginNoticeRow): Promise<number> {
+  async #reminders(asks: AsksApiV2, memory: MutableMemory, row: LoginNoticeRow): Promise<number> {
     const now = this.deps.nowMs();
     const token = tokenAnchor(row);
     if (token !== undefined) {
@@ -249,7 +301,6 @@ export class LoginNotices {
       if (now < end - TOKEN_REMIND_BEFORE_MS) return 0;
       return await this.#remind(
         asks,
-        board,
         memory.tokenReminded,
         row,
         token,
@@ -263,7 +314,6 @@ export class LoginNotices {
     if (now < end - SUBSCRIPTION_REMIND_BEFORE_MS) return 0;
     return await this.#remind(
       asks,
-      board,
       memory.subscriptionReminded,
       row,
       signedIn,
@@ -273,29 +323,31 @@ export class LoginNotices {
   }
 
   async #remind(
-    asks: AsksApi,
-    board: BoardIndex,
+    asks: AsksApiV2,
     said: Record<string, number>,
     row: LoginNoticeRow,
     anchor: number,
     key: string,
-    words: { readonly subject: string; readonly why: string },
+    words: Words,
   ): Promise<number> {
     if (said[row.id] === anchor) return 0;
-    if (board.open.has(key) || board.closed.has(key)) {
+    const latest = await this.#latest(asks, key);
+    if (latest !== undefined) {
       said[row.id] = anchor;
       return 0;
     }
-    await asks.notify({
-      source: SOURCE,
-      ref: {},
-      entry: entry(key),
-      subject: words.subject,
-      why: words.why,
-      howToResolve: ENDED_HOW_TO_RESOLVE,
-      raisedBy: { kind: 'daemon' },
-      ferret: BOARD,
-    });
+    const title = oneLine(words.subject);
+    const why = words.why.trim().slice(0, MAX_WHY);
+    await asks.notify(
+      {
+        title: title === '' ? 'Login' : title,
+        why: why === '' ? title || 'Login' : why,
+        howToResolve: ENDED_HOW_TO_RESOLVE,
+        about: ABOUT,
+        raisedBy: 'daemon',
+      },
+      { requestId: raiseRequestId(key, `${title}\u0000${why}`, undefined), raiseKey: RaiseKeySchema.parse(key) },
+    );
     said[row.id] = anchor;
     return 1;
   }

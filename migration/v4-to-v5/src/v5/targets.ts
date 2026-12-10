@@ -5,7 +5,6 @@
  */
 import { LimitsConfigFile } from '@ferretry/core-ferrets/contract';
 import { RetentionConfigFile } from '@ferretry/kernel/contract';
-import { AsksConfigFile } from '@ferretry/core-asks/contract';
 import { GateConfigFile } from '@ferretry/core-gate/contract';
 import { VaultConfigFile } from '@ferretry/core-vault/contract';
 import { AccountsConfigSchema } from '@ferretry/plugin-accounts/contract';
@@ -49,7 +48,6 @@ const file = (plugin: string, name: string, schema: V5ConfigDef['schema']): V5Co
 export const CONFIG_TARGETS = {
   RETENTION: owned('kernel', RetentionConfigFile),
   LIMITS: owned('ferrets', LimitsConfigFile),
-  ASKS: owned('asks', AsksConfigFile),
   GATE: owned('gate', GateConfigFile),
   VAULT: owned('vault', VaultConfigFile),
   ACCOUNTS: file('accounts', 'accounts.yaml', AccountsConfigSchema),

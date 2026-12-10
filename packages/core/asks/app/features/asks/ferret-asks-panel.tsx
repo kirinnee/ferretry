@@ -24,17 +24,13 @@ export function FerretAsksPanel({ client, daemon, ferret }: FerretAsksPanelProps
 }
 
 function Waiting({ client, ferret }: { readonly client: AsksClient; readonly ferret: string }) {
-  const view = useAsks(
-    client,
-    async quiet => {
-      const read = await readBoard(client, { id: ferret, name: ferret }, { quiet });
-      return {
-        asks: read.asks,
-        unread: read.unreadable === 0 ? [] : [`${String(read.unreadable)} items this app cannot read`],
-      };
-    },
-    ferret,
-  );
+  const view = useAsks(client, async quiet => {
+    const read = await readBoard(client, { id: ferret, name: ferret }, { quiet });
+    return {
+      asks: read.asks,
+      unread: read.unreadable === 0 ? [] : [`${String(read.unreadable)} items this app cannot read`],
+    };
+  });
   // Nothing to answer: the chat is the chat, with no empty box above its composer.
   if (view.read.status === 'ready' && view.read.asks.length === 0 && view.read.unread.length === 0) return null;
   if (view.read.status === 'loading') return null;

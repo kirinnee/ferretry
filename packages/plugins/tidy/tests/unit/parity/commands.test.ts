@@ -53,7 +53,7 @@ const plan: TidyPlan = {
   ferret: 'lead' as TidyPlan['ferret'],
   helper: false,
   drop: [{ id: 'F1', title: 'A throwaway task', why: 'the board is off and nobody but you asked for it' }],
-  close: [{ id: 'A2' as never, subject: 'Track it', code: 'status-only', why: 'it only tracks work' }],
+  close: [{ id: 'A123456789012345' as never, subject: 'Track it', code: 'status-only', why: 'it only tracks work' }],
   keep: [{ kind: 'card', id: 'F3', title: 'Wanted', code: 'board-on', why: 'the board is on, so the task is wanted' }],
 };
 
@@ -96,7 +96,7 @@ describe('fy tidy', () => {
     const t = run({
       'POST /v1/tidy/plan': plan,
       'POST /v1/board/tasks/:taskId': {},
-      'POST /v1/ferrets/:ferretId/agenda': {},
+      'POST /v1/tidy/close': {},
     });
     expect(await t.verb('tidy', { yes: true, reason: 'cleaning up' })).toBe(0);
     expect(t.calls.slice(1)).toEqual([
@@ -105,46 +105,31 @@ describe('fy tidy', () => {
         init: { params: { taskId: 'F1' }, body: { action: 'drop', reason: 'cleaning up' } },
       },
       {
-        route: 'POST /v1/ferrets/:ferretId/agenda',
-        init: {
-          params: { ferretId: 'lead' },
-          body: { action: 'resolve', id: 'A2', note: 'cleaning up' },
-          headers: { 'x-fy-request-id': expect.any(String) },
-        },
+        route: 'POST /v1/tidy/close',
+        init: { body: { ferret: 'lead', id: 'A123456789012345', note: 'cleaning up' } },
       },
     ]);
     expect(t.out[0]).toContain('Tidied: dropped 1 task(s), closed 1 ask(s).');
-  });
-  test('a 409 outcome_unknown on a close reads the board: gone from it is closed, still on it is said, and no new id is sent', async () => {
-    const unknown = new DaemonRefusal('may have happened', 409, 'outcome_unknown');
-    const gone = run({
-      'POST /v1/tidy/plan': plan,
-      'POST /v1/board/tasks/:taskId': {},
-      'POST /v1/ferrets/:ferretId/agenda': unknown,
-      'GET /v1/ferrets/:ferretId/agenda': { items: [] },
-    });
-    expect(await gone.verb('tidy', { yes: true })).toBe(0);
-    expect(gone.out[0]).toContain('closed 1 ask(s)');
-    expect(gone.calls.filter(call => call.route.startsWith('POST /v1/ferrets'))).toHaveLength(1);
-    const still = run({
-      'POST /v1/tidy/plan': plan,
-      'POST /v1/board/tasks/:taskId': {},
-      'POST /v1/ferrets/:ferretId/agenda': unknown,
-      'GET /v1/ferrets/:ferretId/agenda': { items: [{ id: 'A2' }] },
-    });
-    expect(await still.verb('tidy', { yes: true })).toBe(1);
-    expect(still.out[0]).toContain('nothing was sent twice');
   });
   test('a failed change is said, the rest still go, and the exit is not clean', async () => {
     const t = run({
       'POST /v1/tidy/plan': plan,
       'POST /v1/board/tasks/:taskId': new Error('the task is gone'),
-      'POST /v1/ferrets/:ferretId/agenda': {},
+      'POST /v1/tidy/close': {},
     });
     expect(await t.verb('tidy', { yes: true })).toBe(1);
     expect(t.out[0]).toContain('&F1  A throwaway task — FAILED: the task is gone');
     expect(t.out[0]).toContain('closed 1 ask(s); 1 failed.');
     expect(t.calls.at(-1)?.init?.body).toMatchObject({ note: 'tidy: the board is opt-in and this only tracked work' });
+  });
+  test('a failed ask close is said beside its reference, and the exit is not clean', async () => {
+    const t = run({
+      'POST /v1/tidy/plan': plan,
+      'POST /v1/board/tasks/:taskId': {},
+      'POST /v1/tidy/close': new Error('not an open ask of lead'),
+    });
+    expect(await t.verb('tidy', { yes: true })).toBe(1);
+    expect(t.out[0]).toContain('FAILED: not an open ask of lead');
   });
   test('--session stays refused, pointing the owner at --ferret, and an empty --reason needs words', async () => {
     const t = run({});
@@ -158,7 +143,7 @@ describe('fy tidy', () => {
     const t = run({
       'POST /v1/tidy/plan': { ...plan, ferret: 'worker' },
       'POST /v1/board/tasks/:taskId': {},
-      'POST /v1/ferrets/:ferretId/agenda': {},
+      'POST /v1/tidy/close': {},
     });
     expect(await t.verb('tidy', { ferret: 'worker' })).toBe(0);
     expect(t.calls).toEqual([{ route: 'POST /v1/tidy/plan', init: { body: { ferret: 'worker' } } }]);
@@ -171,12 +156,8 @@ describe('fy tidy', () => {
         init: { params: { taskId: 'F1' }, body: { action: 'drop', reason: 'owner clean-up' } },
       },
       {
-        route: 'POST /v1/ferrets/:ferretId/agenda',
-        init: {
-          params: { ferretId: 'worker' },
-          body: { action: 'resolve', id: 'A2', note: 'owner clean-up' },
-          headers: { 'x-fy-request-id': expect.any(String) },
-        },
+        route: 'POST /v1/tidy/close',
+        init: { body: { ferret: 'worker', id: 'A123456789012345', note: 'owner clean-up' } },
       },
     ]);
   });

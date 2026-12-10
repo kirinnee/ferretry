@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ferretStanding } from '@ferretry/core-gate/contract/testing';
 import type { FerretId } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
@@ -68,7 +68,7 @@ async function deliveredWith(saved: SavedLoginsProvider | undefined) {
   const admission = standInAdmission(() => owner());
   const host = await testHost({
     plugins: [vault, terminals(target), ...(saved === undefined ? [] : [accountsProviding(saved)])],
-    fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+    fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
     gate: {
       ...admission,
       admit: input =>
@@ -120,7 +120,7 @@ describe('the composed Vault’s saved logins', () => {
         pages(new FakeInputTarget('page', 'app')),
         accountsProviding(provider({ noticed: async report => void told.push(report) })),
       ],
-      fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+      fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
     });
     hosts.push(host);
     const notice = {
@@ -204,7 +204,7 @@ describe('the composed Vault asks the grants Accounts provides, and tells them o
         pages(new FakeInputTarget('page', 'app')),
         accountsProviding(provider({ grants: () => grantSource(told) })),
       ],
-      fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+      fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
     });
     hosts.push(host);
     await host.runJob('inputs-restore');
@@ -227,7 +227,7 @@ describe('the composed Vault asks the grants Accounts provides, and tells them o
     const source = grantSource(told);
     const host = await testHost({
       plugins: [vault, accountsProviding(provider({ grants: () => source }))],
-      fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+      fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
     });
     hosts.push(host);
     const api = host.provided(VaultPort);
@@ -243,7 +243,7 @@ describe('the composed Vault asks the grants Accounts provides, and tells them o
   test('should report scripts all the same when Accounts provides no grants', async () => {
     const host = await testHost({
       plugins: [vault, accountsProviding(provider())],
-      fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+      fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
     });
     hosts.push(host);
     const api = host.provided(VaultPort);

@@ -16,7 +16,7 @@ const SamplePort = definePort<SampleApi>('sample');
 const OtherPort = definePort<OtherApi>('other');
 const Started = defineEvent('other.started', z.strictObject({ id: z.string() }));
 const StartDecide = defineHook('start.decide', { mode: 'decide', input: z.strictObject({ ferret: z.string() }) });
-const Sources = defineHook('ask.sources', {
+const Sources = defineHook('sample.sources', {
   mode: 'provide',
   key: z.string(),
   value: z.strictObject({ form: z.boolean() }),
@@ -68,7 +68,7 @@ export const daemon = implementDaemon(manifest, {
       provides: { sample: { count: () => 1 } },
       hooks: {
         'start.decide': input => (input.ferret === 'x' ? ALLOW : { allow: false, reason: 'no' }),
-        'ask.sources:sample': { form: true },
+        'sample.sources:sample': { form: true },
       },
       subscribers: { 'other.started': payload => void payload.id },
     };
@@ -81,7 +81,7 @@ export const missingRoute = implementDaemon(manifest, {
     routes: {},
     tools: { sample_count: async () => ({ text: '1' }) },
     provides: { sample: { count: () => 1 } },
-    hooks: { 'start.decide': () => ALLOW, 'ask.sources:sample': { form: true } },
+    hooks: { 'start.decide': () => ALLOW, 'sample.sources:sample': { form: true } },
     subscribers: { 'other.started': () => undefined },
   }),
 });

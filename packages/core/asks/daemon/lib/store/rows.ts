@@ -1,0 +1,115 @@
+import type { AskAbout, AskFull, AskId, AskRow } from '../../../contract/v2/index.ts';
+import { fitRow } from '../../../contract/v2/index.ts';
+
+/** One row of `asks`, as SQLite hands it back (snake_case, `null` for absent). */
+export interface AskDb {
+  readonly id: number;
+  readonly kind: AskRow['type'];
+  readonly state: AskRow['state'];
+  readonly title: string;
+  readonly why: string;
+  readonly recommendation: string | null;
+  readonly how_to_resolve: string | null;
+  readonly context: string | null;
+  readonly options_json: string | null;
+  readonly fields_json: string | null;
+  readonly urgency: number;
+  readonly waiting: 'owner' | 'ferret';
+  readonly snoozed_until: string | null;
+  readonly about_kind: AskAbout['kind'];
+  readonly about_ref: string | null;
+  readonly from_ferret: string | null;
+  readonly raised_by: AskRow['raisedBy'];
+  readonly raiser: string;
+  readonly raise_key: string | null;
+  readonly raised_at: string;
+  readonly closed_at: string | null;
+  readonly close_reason: string | null;
+  readonly answer_json: string | null;
+  readonly answered_by: string | null;
+  readonly version: number;
+  readonly summary: string;
+  readonly wording: string;
+}
+
+/** The columns a LIST needs: never the body (`why`, `context`, `options`, tabs). */
+export const ROW_COLUMNS =
+  'id, kind, state, title, urgency, waiting, snoozed_until, about_kind, about_ref, from_ferret, raised_by, raiser, raised_at, summary';
+
+export type AskListDb = Pick<
+  AskDb,
+  | 'id'
+  | 'kind'
+  | 'state'
+  | 'title'
+  | 'urgency'
+  | 'waiting'
+  | 'snoozed_until'
+  | 'about_kind'
+  | 'about_ref'
+  | 'from_ferret'
+  | 'raised_by'
+  | 'raiser'
+  | 'raised_at'
+  | 'summary'
+>;
+
+export const idText = (id: number): AskId => `A${id}` as AskId;
+export const idNumber = (id: string): number => Number(id.slice(1));
+
+/** What the summary column holds: the first words of `why`, one line. */
+export const summaryOf = (why: string): string => why.replace(/\s+/gu, ' ').trim().slice(0, 160);
+
+const aboutOf = (kind: AskAbout['kind'], ref: string | null): AskAbout =>
+  (kind === 'machine' ? { kind } : { kind, ref: ref ?? '' }) as AskAbout;
+
+/**
+ * Who the ask waits on: `snoozed` while its `snoozed_until` lies ahead (nobody's turn), else what the row says. A snooze
+ * whose time has passed reads as the owner's turn at once; the wake job then clears the column.
+ */
+const waitingOf = (
+  row: Pick<AskDb, 'state' | 'waiting' | 'snoozed_until'>,
+  now: string,
+): 'owner' | 'ferret' | 'snoozed' =>
+  row.state === 'open' && row.snoozed_until !== null && row.snoozed_until > now ? 'snoozed' : row.waiting;
+
+export function toRow(row: AskListDb, now: string): AskRow {
+  const waiting = waitingOf(row, now);
+  const id = idText(row.id);
+  return fitRow({
+    id,
+    ref: `^${id}`,
+    type: row.kind,
+    state: row.state,
+    title: row.title,
+    urgency: row.urgency,
+    waiting,
+    ...(waiting === 'snoozed' && row.snoozed_until !== null ? { snoozedUntil: row.snoozed_until } : {}),
+    about: aboutOf(row.about_kind, row.about_ref),
+    ...(row.from_ferret === null ? {} : { from: row.from_ferret }),
+    raisedBy: row.raised_by,
+    raiser: row.raiser,
+    at: row.raised_at,
+    ...(row.summary === '' ? {} : { summary: row.summary }),
+  });
+}
+
+export function toFull(row: AskDb, now: string): AskFull {
+  const head = toRow(row, now);
+  const options = row.options_json === null ? undefined : (JSON.parse(row.options_json) as AskFull['options']);
+  return {
+    ...head,
+    // The row's own `summary` stays a summary; the full words are `why`.
+    why: row.why,
+    ...(row.recommendation === null ? {} : { recommendation: row.recommendation }),
+    ...(row.how_to_resolve === null ? {} : { howToResolve: row.how_to_resolve }),
+    ...(row.context === null ? {} : { context: row.context }),
+    ...(options === undefined ? {} : { options }),
+    ...(row.closed_at === null ? {} : { closedAt: row.closed_at }),
+    ...(row.close_reason === null ? {} : { closeReason: row.close_reason as NonNullable<AskFull['closeReason']> }),
+    ...(row.answer_json === null ? {} : { answer: JSON.parse(row.answer_json) as unknown }),
+    ...(row.answered_by === null ? {} : { answeredBy: row.answered_by }),
+    version: row.version,
+    ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+  };
+}

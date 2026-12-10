@@ -5,8 +5,7 @@
  * Synthetic ids, text and values only.
  */
 import { expect } from 'bun:test';
-import { AskSources, AskAnswerSchema, type AskSourceSpec } from '@ferretry/core-asks/contract';
-import { FakeAsks, sourceKey } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { DEFAULT_GATE_CONFIG, FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import { deviceStanding, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { InputSavedLogins, type SavedLoginsProvider } from '@ferretry/core-vault/contract';
@@ -21,7 +20,6 @@ export const NOW = '2026-11-27T11:00:00.000Z';
 export const PASSWORD = 'synthetic-graph-password-UNIQUE';
 export const OTHER_PASSWORD = 'synthetic-graph-other-UNIQUE';
 
-let source: AskSourceSpec | undefined;
 let looked: () => SavedLoginsProvider | undefined = () => undefined;
 const reader = implementDaemon(
   definePlugin({
@@ -31,12 +29,10 @@ const reader = implementDaemon(
     api: 5,
     core: true,
     kinds: [],
-    hooks: { offers: [{ hook: InputSavedLogins }, { hook: AskSources }] },
+    hooks: { offers: [{ hook: InputSavedLogins }] },
   }),
   {
     build: ctx => {
-      const found = ctx.hooks.provider(AskSources, sourceKey('sign-in-approval'));
-      source = found === 'unavailable' ? undefined : found;
       looked = () => {
         const found = ctx.hooks.provider(InputSavedLogins, 'saved');
         return found === 'unavailable' ? undefined : found;
@@ -51,7 +47,7 @@ type Asker = 'owner' | 'ferret' | { readonly use: boolean; readonly configure: b
 
 export interface GraphWorld {
   readonly h: TestHost;
-  readonly approve: (entry: string) => ReturnType<NonNullable<AskSourceSpec['apply']>>;
+  readonly approve: (raiseKey: string) => Promise<'applied' | { readonly refused: string }>;
   readonly provider: SavedLoginsProvider;
   readonly idOf: (account: string) => SignInSummary['id'];
   readonly as: (next: Asker) => void;
@@ -72,6 +68,7 @@ export async function graphWorld(): Promise<GraphWorld> {
             ),
     () => ({ ...DEFAULT_GATE_CONFIG, security: { ...DEFAULT_GATE_CONFIG.security, stepUpOnActions: true } }),
   );
+  const store = new StubAsksV2Store();
   const h = await testHost({
     plugins: [accounts, reader],
     gate: admission,
@@ -79,7 +76,7 @@ export async function graphWorld(): Promise<GraphWorld> {
     fakes: {
       gate: { audit: async () => undefined },
       vault: new FakeVault(),
-      asks: new FakeAsks(),
+      asks: store.view('accounts'),
       sealed: new FakeSealedDocuments(),
     },
   });
@@ -123,20 +120,17 @@ export async function graphWorld(): Promise<GraphWorld> {
   await noticeIn('GITHUB', 'github.com', 'work', '2');
   return {
     h,
-    approve: entry => {
-      if (source?.apply === undefined) throw new Error('no sign-in-approval source apply');
-      return source.apply(
-        AskAnswerSchema.parse({
-          id: 'an_000000000000000000000000',
-          ferret: 'owner-ferret',
-          ask: 'A1',
-          source: 'sign-in-approval',
-          entry,
-          effect: 'approve',
-          by: { kind: 'device', holder: 'device-u8' },
-          at: NOW,
-        }),
-      );
+    approve: async raiseKey => {
+      const apply = store.sources.get('accounts')?.apply;
+      if (apply === undefined) throw new Error('Accounts registered no ask source');
+      return await apply({
+        answerId: 'an_000000000000000000000000' as never,
+        ask: 'A1' as never,
+        by: 'device:device-u8',
+        answer: { effect: 'approve' },
+        at: NOW as never,
+        raiseKey,
+      });
     },
     provider,
     idOf,

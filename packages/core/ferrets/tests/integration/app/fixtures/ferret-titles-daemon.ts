@@ -13,6 +13,7 @@ import type { FerretDetails, FerretId, FerretRecord } from '../../../../contract
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 const AT = '2026-11-14T09:30:00.000Z' as never;
 const id = (value: string) => value as FerretId;
@@ -96,7 +97,7 @@ export const titlesDaemon = async (directory: string): Promise<TitlesDaemon> => 
       changed: heard,
       history: async () => {},
       vault: { childEnvironment: async () => ok({}) },
-      asks: { open: async () => [] },
+      asks: NO_ASKS,
       saveDetails: async (ferret: FerretId, details: FerretDetails) => {
         await writeFile(detailsFile(ferret), JSON.stringify(details));
       },
