@@ -297,11 +297,12 @@ Phone behavior is part of acceptance, not a later polish pass.
 
 Prevent repeated breakage in everyday development.
 
-|  ID | Todo | Feature                             | Definition of done                                                                              | 🔒 Hard | ↔ Soft  |
-| --: | :--: | ----------------------------------- | ----------------------------------------------------------------------------------------------- | ------- | ------- |
-|   3 |  ☑   | **Fix gitlint in worktrees**        | Make commit linting work reliably inside mandatory Git worktrees.                               | —       | #4, #31 |
-|   4 |  ☑   | **Stop hiding untracked files**     | Always show untracked files so new callees cannot disappear from reviews or commits.            | —       | #3, #31 |
-|   5 |  ☑   | **Land Tasks pane performance fix** | Make Tasks load quickly by eliminating sequential task-file reads; record before/after timings. | —       | #35     |
+|  ID | Todo | Feature                                            | Definition of done                                                                                                                                                                                                                                              | 🔒 Hard | ↔ Soft  |
+| --: | :--: | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ------- |
+|   3 |  ☑   | **Fix gitlint in worktrees**                       | Make commit linting work reliably inside mandatory Git worktrees.                                                                                                                                                                                               | —       | #4, #31 |
+|   4 |  ☑   | **Stop hiding untracked files**                    | Always show untracked files so new callees cannot disappear from reviews or commits.                                                                                                                                                                            | —       | #3, #31 |
+|   5 |  ☑   | **Land Tasks pane performance fix**                | Make Tasks load quickly by eliminating sequential task-file reads; record before/after timings.                                                                                                                                                                 | —       | #35     |
+|  70 |  ☐   | **Voice tests run on a CI page that decodes Opus** | `voice-e2e.visual` and `voice-mode-panel.visual` skip (named warning) when the page's `AudioDecoder` cannot decode Opus, as CI's browser shows (no sound is ever scheduled); turn them back on, delete the skip and its probe, when CI's browser answers `yes`. | —       | —       |
 
 **#3 is complete (2026-08-06).** PR #283 had diagnosed the mechanism correctly and then broken
 commit linting repo-wide: its `shellHook` block ran `pre-commit install` without `-f` on every

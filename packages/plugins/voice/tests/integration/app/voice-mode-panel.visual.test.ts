@@ -207,7 +207,9 @@ describe('Voice mode panel', () => {
           // up for seconds, and a person cannot talk over sound that has not started.
           const opus = await opusDecode(tab);
           if (opus !== 'yes') {
-            console.warn(`SKIPPED the talk-over measure: ${opus}, so the reply's sound can never be scheduled here`);
+            console.warn(
+              `SKIPPED the talk-over measure: ${opus}, so the reply's sound can never be scheduled here (handover.md #70: turn it back on when a CI page decodes Opus)`,
+            );
             return;
           }
           await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.sounds > 0, undefined, {

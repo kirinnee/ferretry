@@ -426,7 +426,9 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
       const opus = await opusDecode(tab);
       if (opus !== 'yes') {
-        console.warn(`SKIPPED voice end to end: ${opus}, so the reply's sound can never be scheduled here`);
+        console.warn(
+          `SKIPPED voice end to end: ${opus}, so the reply's sound can never be scheduled here (handover.md #70: turn it back on when a CI page decodes Opus)`,
+        );
         return;
       }
 
