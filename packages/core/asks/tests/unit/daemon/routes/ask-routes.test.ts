@@ -5,7 +5,7 @@ import { GONE_ACTIONS } from '../../../../daemon/lib/routes/gone.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { ZodError } from 'zod';
-import { type AskKind, AskRefusedError } from '../../../../contract/v2/index.ts';
+import { type AskKind, AskRefusedError, NOTICE_BUZZ_URGENCY } from '../../../../contract/v2/index.ts';
 import { AskUnavailableError } from '../../../../daemon/lib/store/ports.ts';
 import { agentIn, device, human, jsonBody, NO_CALLER, routeDispatcher, warden } from './support.ts';
 
@@ -826,5 +826,32 @@ describe('the conversation names who spoke, and a path that is no ferret id is 4
     expect((await call({ method: 'GET', path: '/v1/ferrets/%E0%A4%A/agenda', headers: human as never })).status).toBe(
       400,
     );
+  });
+});
+
+describe('a notice that asks for the phone (`fy notify --buzz`)', () => {
+  const NOTICE = {
+    action: 'add',
+    source: 'agent-raised',
+    subject: 'Relay is down',
+    why: 'Relay is down',
+    howToResolve: 'Read it in the agenda; opening it clears it.',
+    kind: 'info',
+    notice: true,
+    surface: true,
+  };
+
+  test('is raised at the urgency Access buzzes from; a quiet notice is not', async () => {
+    const loud = await send(FERRET, agentIn(FERRET), { ...NOTICE, subject: 'Buzz me', ping: true });
+    const quiet = await send(FERRET, agentIn(FERRET), { ...NOTICE, subject: 'Do not buzz me' });
+    const read = async (made: typeof loud, subject: string) =>
+      await rig
+        .service()
+        .view('asks')
+        .show(idOf(made, subject) as never);
+    const buzzing = await read(loud, 'Buzz me');
+    const silent = await read(quiet, 'Do not buzz me');
+    expect([buzzing?.type, buzzing?.urgency]).toEqual(['notice', NOTICE_BUZZ_URGENCY]);
+    expect([silent?.type, silent?.urgency]).toEqual(['notice', 1]);
   });
 });

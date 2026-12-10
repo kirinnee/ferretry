@@ -36,6 +36,7 @@ export { type AgendaBoardContext, AgendaContext } from '../context.ts';
 export { ownerAsks } from '../owner-asks.ts';
 export {
   AGENDA_PUSH_BODY_LENGTH,
+  NOTICE_BUZZ_URGENCY,
   agendaAskBuzzTag,
   askBuzzPath,
   buzzBody,

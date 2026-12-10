@@ -5,16 +5,14 @@ import {
   type BuzzWords,
   buzzBody,
   buzzTitle,
+  NOTICE_BUZZ_URGENCY,
 } from '@ferretry/core-asks/contract/v2';
 
-/** An ask as the buzz reads it: the full ask Asks keeps (v2 has no `blocking` flag; see {@link BUZZ_URGENCY}). */
+/** An ask as the buzz reads it: the full ask Asks keeps (v2 has no `blocking` flag; see {@link NOTICE_BUZZ_URGENCY}). */
 export type BuzzableAsk = Pick<
   AskFull,
   'id' | 'type' | 'state' | 'waiting' | 'title' | 'urgency' | 'about' | 'raisedBy' | 'from'
 >;
-
-/** The urgency from which a notice asks for the phone (`fy notify --buzz`): 2 is "soon", 3 "now". Agenda's buzz policy reads the same line. */
-const BUZZ_URGENCY = 2;
 
 /** The ledger key of an ask's own buzz: at most one per ask (a notice's `--buzz`, a card's ask). Ids are machine-wide. */
 export const askBuzzKey = (ask: string): string => `ask:${ask}`;
@@ -30,7 +28,7 @@ const isCardAsk = (ask: Pick<BuzzableAsk, 'about' | 'raisedBy'>): boolean =>
 export function askBuzzKind(ask: BuzzableAsk): AskBuzzKind | undefined {
   if (ask.state !== 'open' || ask.waiting !== 'owner') return undefined;
   if (isCardAsk(ask)) return 'card-ask';
-  if (ask.type === 'notice' && ask.urgency >= BUZZ_URGENCY) return 'notice';
+  if (ask.type === 'notice' && ask.urgency >= NOTICE_BUZZ_URGENCY) return 'notice';
   return undefined;
 }
 

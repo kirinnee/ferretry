@@ -97,6 +97,9 @@ export interface BuzzWords {
   readonly eventKey?: string;
 }
 
+/** The urgency from which a notice asks for the phone (`fy notify --buzz` raises it at this line): 2 is "soon", 3 "now". Asks raises it, Access reads it. */
+export const NOTICE_BUZZ_URGENCY = 2;
+
 /** The tag an ask's buzz goes out under: its own, so opening the ask can take down exactly that line on every device. */
 export const agendaAskBuzzTag = (ferret: string, ask: string): string => `agenda-${ferret}:${ask}`;
 

@@ -144,21 +144,23 @@ const browser = (): ShellWindow => ({
   document: { documentElement: document.documentElement },
 });
 
-/** One open ask, as the roll-up route answers it (the fields the Inbox's held list draws). */
-const ITEM = {
+/** One open ask, as the machine's ask list answers it (`GET /v1/agenda/asks`: a summary row, the fields the Agenda page draws). */
+const ROW = {
   id: 'A1',
-  source: 'agent-raised',
-  sourceRef: null,
-  subject: 'Rebase the held branch?',
-  why: 'Because it was waiting when the unlock ended.',
-  waitingSince: new Date(Date.UTC(2026, 11, 3, 12, 1)).toISOString(),
-  howToResolve: 'Answer it.',
+  ref: '^A1',
+  type: 'choice',
+  state: 'open',
+  title: 'Rebase the held branch?',
+  summary: 'Because it was waiting when the unlock ended.',
+  urgency: 1,
+  waiting: 'owner',
+  about: { kind: 'ferret', ref: 'a-ferret' },
+  from: 'a-ferret',
   raisedBy: 'agent',
-  raisedBySession: 'x',
-  raisedByName: null,
+  at: new Date(Date.UTC(2026, 11, 3, 12, 1)).toISOString(),
 };
 
-describe('the Inbox of a locked device draws what the device held, read-only', () => {
+describe('the Agenda page of a locked device draws what the device held, read-only', () => {
   let daemon: StartedDaemon;
   let held: HeldStores;
   let before: AppSession;
@@ -174,11 +176,11 @@ describe('the Inbox of a locked device draws what the device held, read-only', (
     await turnUnlockOffAtTheMachine(daemon);
     before = await openApp(daemon, { surfaces, appVersion }, { grants: 'full', held, passkey: true });
     await before.ready();
-    // The roll-up the device held while it was unlocked: the real client's own store and routes, the daemon's answer written
-    // in by hand (the daemon of a fresh home has no ferret asking anything).
+    // The ask list the device held while it was unlocked: the real client's own store and routes, the daemon's answer written
+    // in by hand (the daemon of a fresh home has no ferret asking anything). The query is the Agenda page's own first read.
     const real = before.runtime.client(before.daemonId, 'agenda');
     if (real === undefined) throw new Error('no agenda client');
-    const page = { sessions: [{ sessionId: 'a-ferret', items: [ITEM] }] };
+    const page = { v: 1, entity: 'ask', rows: [ROW], next: null, version: 1, indexedAt: ROW.at };
     await heldRead(
       {
         call: real.call,
@@ -186,8 +188,8 @@ describe('the Inbox of a locked device draws what the device held, read-only', (
         keeps: () => true,
         conditional: (async () => ({ status: 200, etag: '"seed"', body: page })) as typeof real.conditional,
       },
-      'GET /v1/agenda/open',
-      { query: { view: 'summary' }, headers: { 'x-fy-agenda-channel': '2' } },
+      'GET /v1/agenda/asks',
+      { query: { limit: '25', sort: '-urgency', state: 'open' } },
     );
     await turnUnlockOnAtTheMachine(daemon);
     after = await openApp(
@@ -220,16 +222,20 @@ describe('the Inbox of a locked device draws what the device held, read-only', (
       await dom.interact(() => new Promise<void>(resolve => nativeSetTimeout(resolve, 20)));
     expect(after.runtime.isLocked(after.daemonId)).toBe(true);
     // The held row is drawn once the page has read the held store: wait for it, not a fixed 1.5 s (a loaded CI runner was still
-    // "Reading ferrets…" then). A page that never draws it still fails, on the assertions below.
-    while (Date.now() < deadline && view.container.querySelector('[data-agenda-held-item]') === null)
+    // "Reading…" then). A page that never draws it still fails, on the assertions below.
+    while (Date.now() < deadline && view.container.querySelector('[data-ask][data-held]') === null)
       await dom.interact(() => new Promise<void>(resolve => nativeSetTimeout(resolve, 20)));
     const text = view.container.textContent ?? '';
     expect(text).toContain('Rebase the held branch?');
     expect(text).toContain('Because it was waiting when the unlock ended.');
     // Read-only: the held row carries no control of any kind, and the machine's one Unlock stands beside it.
-    const row = view.container.querySelector('[data-agenda-held-item]');
-    expect(row?.querySelector('button, input, textarea, a')).toBeNull();
-    expect(view.container.querySelector('[data-agenda-locked] button')?.textContent).toBe('Unlock');
+    const row = view.container.querySelector('[data-ask][data-held]');
+    // A held row is one open-the-ask button and nothing that answers: no input, no field, no link.
+    expect(row?.querySelectorAll('button')).toHaveLength(1);
+    expect(row?.querySelector('input, textarea, a')).toBeNull();
+    expect(view.container.querySelector('[data-asks-held]')).not.toBeNull();
+    expect(text).toContain('This machine is locked');
+    expect([...view.container.querySelectorAll('button')].some(button => button.textContent === 'Unlock')).toBe(true);
     // A held ask is not "nothing needs you".
     expect(text).not.toContain('Nothing needs you');
     await view.unmount();

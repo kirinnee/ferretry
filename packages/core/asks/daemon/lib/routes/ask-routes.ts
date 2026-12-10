@@ -35,6 +35,7 @@ import {
   AskNotFoundError,
   AskQueryError,
   AskRefusedError,
+  NOTICE_BUZZ_URGENCY,
   type AnswerInput,
   type AskKind,
   type RaiseInput,
@@ -569,6 +570,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
               .slice(0, 2_048),
           }),
       ...tabsOf(request),
+      // `fy notify --buzz` is a notice that asks for the phone: its urgency is the line Access buzzes from.
+      ...(kind === 'notice' && request.ping === true ? { urgency: NOTICE_BUZZ_URGENCY } : {}),
       ...(kind === 'choice' && request.ask?.kind === 'multiple-choice'
         ? {
             options: request.ask.options.map(option => ({
