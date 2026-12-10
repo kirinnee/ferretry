@@ -47,6 +47,22 @@ emit_output() {
   return 0
 }
 
+# What a run's integration part is, from GitHub: the integration set is a matrix of `Integration Shards (<part>)` jobs and one judge
+# job named `${job_name}` that needs them. Prints `success` when the judge ended green, `active` while any of it is not over (a shard
+# going, the judge not listed or not started yet), the conclusion of the first part or judge that ended NOT green (a shard that failed
+# or timed out is red at once, even while the judge still runs), and `none` when the run has none of these jobs (never reached them,
+# or the gate skipped them: a skipped judge also prints `skipped`).
+int_state() {
+  gh api "repos/${GITHUB_REPOSITORY:-}/actions/runs/$1/jobs" --jq "
+    ([.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first) as \$judge
+    | [.jobs[] | select(.name | startswith(\"Integration Shards\")) | (.conclusion // \"active\")] as \$shards
+    | ([\$shards[] | select(. != \"active\" and . != \"success\")] | first) as \$bad
+    | if \$bad != null then \$bad
+      elif \$judge != null and \$judge != \"active\" then \$judge
+      elif \$judge == null and (\$shards | length) == 0 then \"none\"
+      else \"active\" end"
+}
+
 # A job conclusion that stands for a day's full run: green, or not over yet.
 covers_the_day() {
   [[ $1 == "success" || $1 == "active" ]]
@@ -70,8 +86,7 @@ gate() {
   fi
   local id state
   for id in ${runs}; do
-    if ! state="$(gh api "repos/${repo}/actions/runs/${id}/jobs" \
-      --jq "[.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first // \"none\"")"; then
+    if ! state="$(int_state "${id}")"; then
       echo "⚠️ gate: could not read the jobs of run ${id}; running the full set" | tee -a "${summary}"
       emit_output "run=true"
       return 0
@@ -110,8 +125,7 @@ guard() {
     return 1
   fi
   local state
-  if ! state="$(gh api "repos/${repo}/actions/runs/${covered_by}/jobs" \
-    --jq "[.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first // \"none\"")"; then
+  if ! state="$(int_state "${covered_by}")"; then
     echo "❌ guard: could not read the covering run ${covered_by}; a skip nobody can vouch for is red" | tee -a "${summary}" >&2
     return 1
   fi
@@ -231,13 +245,15 @@ verdict() {
     cat "${detail}"
     # integration.sh's memory log (a sample every 15 s): its low point and its last sample, so a job the kernel killed for
     # memory reads as that, not as six shards that "never finished" a file.
-    if [[ -s ${dir}/memory.log ]]; then
-      echo "## Memory (integration.sh samples every 15 s: memory.log in the integration-parts artifact)"
+    local memory
+    for memory in "${dir}"/memory*.log; do
+      [[ -s ${memory} ]] || continue
+      echo "## Memory (integration.sh samples every 15 s: ${memory##*/} in the integration-parts artifacts)"
       echo
-      echo "- lowest available: \`$(sort -t$'\t' -k2.10n "${dir}/memory.log" | head -1)\`"
-      echo "- last sample: \`$(tail -1 "${dir}/memory.log")\`"
+      echo "- lowest available: \`$(sort -t$'\t' -k2.10n "${memory}" | head -1)\`"
+      echo "- last sample: \`$(tail -1 "${memory}")\`"
       echo
-    fi
+    done
   } >>"${report}"
   cat "${report}" >>"${summary}"
 

@@ -140,6 +140,28 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   gives back its runner heap and its Chromium, and a kill ends one chunk. Each chunk prints `📝 chunk i of n: exit X`. The
   memory log's `groups=<group>:<tree MB>/<runner MB>` column says whether a runner grows from file to file: raise or lower
   the chunk size from that, not by guessing.
+- **Why the integration set is ten shards in two jobs (measured 2026-12-10; `int-after.yaml` and ci.yaml).** Dispatch run 48618228003
+  (50d8e6c6da) hit the 60-minute job cap at 60m13s and was cancelled: four of six shards had ended at 3.35-3.46k s and `shard-1`
+  was still going. The green run 48607820690 (4c60118e87) took 45m04s. Slowest shard in the full runs of that day (`integration-parts`
+  `*.tsv`, seconds): 2,644 (48607820690), 2,613 (48590488826), 3,101 (48579067797), 2,815 (48555533769), 2,847 (48555525819); the job
+  is the slowest shard plus 56-69 s. On the 60 cap that is 14-33 % headroom, so under load the timeout became the flake, on the PR
+  side (full-ci runs of 45-58 min) as on the base. **The ceiling stays 60** (`scripts/validate/job-ceilings.sh` allows no more),
+  so the set is split instead: the per-file test seconds of those five runs sum to 14.1-16.9k s, and ten groups packed first-fit
+  from the per-file maximum of the five runs weigh 1,762-1,764 s each (M; the largest placement unit is `round-safe-`, 1,558 s).
+  A run's wall time is the slowest group, so a group of ~1.8k s (~2.0k s under load) is ~40 % under 3,600 s with the setup paid.
+  Ten streams do not fit one 8x16 (a seventh OOM-killed a shard, run 48268618789; six peaked at 12.5 GB of ~16, ~2.1 GB each, run 48607820690) and a 16x32 is a shape nothing here uses, so the groups run as **two jobs on the 8x16 shape: five streams each**.
+  Every int group names its job in `config/test-groups.json` (`"job": "a"` or `"b"`, each job ~8.8k s of tests;
+  `scripts/validate/test-tiers.sh` refuses a group with no job and a job with more than `FY_INT_MAX_STREAMS` (6) groups); a job runs
+  `integration.sh shards <job>` and uploads `coverage-int-<job>` and `integration-parts-<job>`. One last job, still named
+  **`Integration Tests`** (so the gate, the guard, the verdict and the required status keep their name), downloads both, runs
+  `integration.sh ledger` (the 100 % ledger, the guarantee proof, the parity ticks) over every group and is red when a part was.
+  The gate and the guard read a run's integration part as the shards plus that judge: a shard that ended red makes the run
+  non-covering at once, even while the judge still waits. Placement units are the old prefixes (a plugin stays whole: the
+  ledger needs it) and every folder is now pinned, so the new group count cannot move a plugin by the folder hash; the four
+  lightest groups keep `folderDefault` for a new plugin. The same 1,170 test files run before and after (verified from
+  `group-files.sh`: every file in exactly one group). The shard growth warning fires at 2,100 s of a shard's file seconds
+  (`FY_INT_SHARD_WARN_SECONDS`). Runner minutes (M for before, G for after): one 8x16 for ~48 min becomes two 8x16 for ~35 min
+  (~70) plus a ~4 min judge on a 4x8 (PR) or `ubuntu-latest`.
 - **Why the shards were re-balanced on 2026-12-08 (measured twice: nightly 48115115154 on 40bbc60ebb, then the full-ci run 48137989203 of the first re-balance).**
   The night ended at the 60-minute cap: per-file test seconds summed to `shard-1` 2.6k, `shard-2` 2.9k (385 s of them red
   timeouts), `shard-3` 3.1k, `shard-4` 3.1k, `shard-5` 3.5k and `shard-6` 3.6k, while a shard has only ~3.2k s (3,600 minus ~390 s of

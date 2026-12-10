@@ -357,3 +357,40 @@ test('gate: a gate that cannot ask GitHub runs the set rather than skip a night'
   expect(result.status).toBe(0);
   expect(t.output()).toContain('run=true');
 });
+
+// THE MATRIX. The integration set is two `Integration Shards (<part>)` jobs and one judge job named `Integration Tests`
+// that needs them; a run that is mid-way has the shards going and the judge not started (GitHub may not list it yet).
+const gateOverParts = (shards: (string | null)[], judge: string | null | undefined) => {
+  const t = setup();
+  writeFileSync(join(t.dir, 'runs.json'), JSON.stringify({ workflow_runs: [{ id: 5, run_started_at: hoursAgo(1) }] }));
+  const listed = (conclusion: string | null) => (conclusion === null ? null : conclusion);
+  writeFileSync(
+    join(t.dir, 'jobs.json'),
+    JSON.stringify({
+      jobs: [
+        { name: 'Gate', conclusion: 'success' },
+        ...shards.map((c, i) => ({ name: `Integration Shards (${'ab'[i]})`, conclusion: listed(c) })),
+        ...(judge === undefined ? [] : [{ name: 'Integration Tests', conclusion: listed(judge) }]),
+      ],
+    }),
+  );
+  t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after' });
+  return t.output().includes('run=false') ? 'covered' : 'runs';
+};
+
+test('gate: a run whose shards are going or green, judge not listed or going, covers the day', () => {
+  expect(gateOverParts([null, null], undefined)).toBe('covered');
+  expect(gateOverParts(['success', null], undefined)).toBe('covered');
+  expect(gateOverParts(['success', 'success'], undefined)).toBe('covered'); // the judge has not started: not over yet
+  expect(gateOverParts(['success', 'success'], null)).toBe('covered');
+  expect(gateOverParts(['success', 'success'], 'success')).toBe('covered');
+});
+
+test('gate: a shard that ended red, or a red judge, does not cover the day, even while the rest still runs', () => {
+  for (const bad of ['failure', 'cancelled', 'timed_out']) {
+    expect(gateOverParts([bad, null], null)).toBe('runs');
+    expect(gateOverParts(['success', 'success'], bad)).toBe('runs');
+  }
+  // a judge skipped by the workflow is not green either
+  expect(gateOverParts(['success', 'success'], 'skipped')).toBe('runs');
+});
