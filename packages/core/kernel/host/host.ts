@@ -79,6 +79,7 @@ import type {
   ToolResult,
 } from '../manifest/implement.ts';
 import type { Manifest, Needer, ToolDecl } from '../manifest/types.ts';
+import { RetentionConfigFile } from '../contract/retention-config.ts';
 import kernelManifest, {
   HostConfigFile,
   PluginsConfig,
@@ -125,6 +126,7 @@ import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './ac
 import { listenerPorts } from './listener-ports.ts';
 import { PluginLifecycle } from './lifecycle.ts';
 import { RetentionRegistry } from './retention.ts';
+import { wireRetention } from './retention/wire.ts';
 import { livePort } from './live-port.ts';
 import { KERNEL_NEEDER, neederOf, ProvidedPerNeeder } from './needer.ts';
 import { guardedToolResult } from './tool-result.ts';
@@ -403,7 +405,7 @@ export interface RunningHost {
   readonly hooks: HookEngine;
   readonly events: EventBus;
   readonly jobs: JobRunner;
-  /** Who offers which retention kind; read by the retention runner (CORE-20), which does not exist yet. */
+  /** Who offers which retention kind; the retention runner (CORE-20) reads it. */
   readonly retention: RetentionRegistry;
   readonly ids: MintedIdRegistry;
   readonly sessionLayer: SessionLayerHost;
@@ -1040,7 +1042,11 @@ async function bootLocked(
       roots: rootsPort,
       events: events.portFor(manifest.id, manifest.data?.publishes ?? []),
       jobs: jobs.portFor(manifest.id),
-      retention: retention.portFor(manifest.id, fn => lifecycle.onStop(fn)),
+      retention: retention.portFor(
+        manifest.id,
+        fn => lifecycle.onStop(fn),
+        caller => receipts.unsettled(caller),
+      ),
       workers: workersFor(
         adapters.workers,
         () => {
@@ -1398,7 +1404,16 @@ async function bootLocked(
   const eventPublishers = new Map<string, string>(
     manifests.flatMap(manifest => (manifest.data?.publishes ?? []).map(event => [event.name, manifest.id] as const)),
   );
+  const retentionRunner = wireRetention(jobs, {
+    offers: () => retention.offers(),
+    rules: () => config.port('kernel').file(RetentionConfigFile),
+    nowMs: () => clock.nowMs(),
+    pacer,
+    yieldToLoop: async () => await clock.sleep(milliseconds(0)),
+    log,
+  });
   const kernelSources: KernelHalfSources = {
+    retention: { runner: () => retentionRunner },
     version: options.version,
     buildTime: options.buildTime ?? BUILD_TIME,
     daemonName: () => identityPort.daemonName,

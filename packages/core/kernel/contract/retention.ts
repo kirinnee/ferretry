@@ -17,12 +17,6 @@ export interface RetentionRule {
   readonly deleteAfter?: Duration;
 }
 
-/** The whole `retention.yaml`: a rule per kind (`ferret`, `task`, `ask`). A kind with no entry keeps its default. */
-export interface RetentionFile {
-  readonly format: number;
-  readonly kinds: Readonly<Record<string, RetentionRule>>;
-}
-
 /** One candidate a plugin's `Archivable` offers: due items come from its index ordered by due time, never from a walk. */
 export interface RetentionCandidate {
   readonly id: string;
@@ -30,8 +24,13 @@ export interface RetentionCandidate {
 }
 
 /**
- * What a plugin offers so retention can reach its kind: `due` reads its own index (see the cutoff rule below), `archive` and `remove` act on one id, inside the owner's per-id serial. `remove` re-checks that
- * the thing is archived and has no non-final send, receipt or outbox row, and a refusal says why.
+ * What a plugin offers so retention can reach its kind: `due` reads its own index (see the cutoff rule below), `archive` and `remove` act on one id. THE OWNER'S PER-ID SERIAL IS THE OWNER'S: the kernel cannot take another plugin's
+ * lane, so `archive` and `remove` take it themselves, re-check under it, and only then act (`remove` re-checks that
+ * the thing is archived and has no non-final send, receipt or outbox row, tombstones it so a late write fails loudly, and
+ * a refusal says why). `FakeRetention.removeHolds` is the conformance check for it.
+ *
+ * `due('delete', cutoff, limit)` lists ARCHIVED items only, plus any removal that was begun and not finished (a crash
+ * part way), which is due whatever the cutoff. `fy purge` asks it with cutoff = now.
  *
  * `due(action, cutoff, limit)`: the time is a CUTOFF, not now. The runner passes cutoff = now - the kind's `archiveAfter`
  * (or `deleteAfter` for `delete`); the plugin returns items whose OWN time (closed, ended, last-seen) is <= cutoff,
@@ -43,8 +42,7 @@ export interface RetentionCandidate {
  * same kind throws, naming both plugins). The returned function withdraws the offer, and the host withdraws it when the
  * plugin stops. Offering records the offer and runs nothing; the runner (CORE-20) calls `due`, then `archive` or `remove`.
  *
- * `archive` and `remove` run INSIDE the owner's per-id serial (CORE-20), so they may assume no other write to that id is
- * in flight and must not take that serial themselves. `remove` MUST refuse (`not_archived`, `in_use`) when the thing is
+ * `remove` MUST refuse (`not_archived`, `in_use`) when the thing is
  * not archived or something still uses it, and must never delete a transcript, config or secret.
  * Tests: `FakeRetention` from `@ferretry/kernel/testing` (also `host.retention` on a test host).
  */

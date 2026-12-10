@@ -1,3 +1,4 @@
+import { ApiError } from '@ferretry/kernel/contract';
 import { type AgentAddressResolution, resolveAgentAddress } from '../../../contract/agent-address.ts';
 import type { FerretId } from '../../../contract/index.ts';
 import type { FerretRegistry } from './registry.ts';
@@ -31,16 +32,25 @@ export function archivedAccess(deps: {
     const bare = reference.startsWith(':') ? reference.slice(1) : reference;
     return resolveAgentAddress(
       reference,
-      deps.archive.addressed(bare).map(entry => ({ id: entry.id, name: entry.name, status: 'stopped' })),
+      deps.archive
+        .addressed(bare)
+        .filter(entry => !deps.registry.lineage.isPurged(entry.id as FerretId))
+        .map(entry => ({ id: entry.id, name: entry.name, status: 'stopped' })),
     );
   };
   const reviveForWrite = async (ferret: FerretId, method: string): Promise<void> => {
+    // A ferret the purge took is gone for every door, reads and writes alike, and says so (CORE-20).
+    if (deps.registry.lineage.isPurged(ferret))
+      throw new ApiError(410, `ferret ${ferret} was deleted by retention`, 'ferret_purged');
     if (method === 'GET' || method === 'HEAD') return;
     if (deps.registry.get(ferret) !== undefined || !deps.registry.lineage.isArchived(ferret)) return;
     // The session store's own record first; a session whose documents cannot be read keeps its archive flag (its next write
     // retries it), and the ferret is brought back all the same: a call that needs it must find its record.
     await deps.retain(ferret).catch(() => undefined);
     await deps.revive(ferret);
+    // A purge that began while the ferret was being brought back wins: the write finds it gone, loudly, never half-alive.
+    if (deps.registry.lineage.isPurged(ferret))
+      throw new ApiError(410, `ferret ${ferret} was deleted by retention`, 'ferret_purged');
   };
   return { resolve, reviveForWrite };
 }

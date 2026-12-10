@@ -121,7 +121,7 @@ export interface FerretsContext {
     readonly marks: OutdatedMark;
   };
   /** The lineage index's durable half: the archive pass reads the ferrets that are due from it by end time. */
-  readonly lineageStore: Pick<LineageStore, 'due'>;
+  readonly lineageStore: Pick<LineageStore, 'due' | 'dueDelete'>;
   /** Commits every pending lineage change to the index's database; whether it is all committed. */
   readonly lineageFlush: () => Promise<boolean>;
   /** A write to an archived ferret brings its record back first (a no-op for a held one or for a read method). */

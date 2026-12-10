@@ -136,3 +136,26 @@ describe('an archived ferret', () => {
     expect(await w.revive('ghost' as FerretId)).toBe(false);
   });
 });
+
+describe('a retain that lands in the purge window (CORE-20 R1)', () => {
+  test('a purged id is not put back in the live index, and its archive membership is still dropped', async () => {
+    const w = await world();
+    await archive(w, [KID, LEAD]);
+    w.storage.setPurgedCheck(id => id === parseSessionId(LEAD));
+    await w.storage.retainSession(parseSessionId(KID));
+    const listed = w.storage.listSessions().map(row => String(row.id));
+    expect(listed).toContain(KID);
+    expect(listed).not.toContain(LEAD);
+    expect(w.storage.isArchived(parseSessionId(LEAD))).toBe(false);
+    expect(w.revived).not.toContain(LEAD);
+  });
+
+  test('a purged id alone: nothing is listed and the membership still goes', async () => {
+    const w = await world();
+    await archive(w, [LEAD]);
+    w.storage.setPurgedCheck(() => true);
+    await w.storage.retainSession(parseSessionId(LEAD));
+    expect(w.storage.listSessions().map(row => String(row.id))).not.toContain(LEAD);
+    expect(w.storage.isArchived(parseSessionId(LEAD))).toBe(false);
+  });
+});

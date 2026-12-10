@@ -28,6 +28,12 @@ export interface LineageRow {
   readonly endedAtMs?: number;
   /** True once the ferret left memory: its record is read from disk by id and a write revives it. */
   readonly archived: boolean;
+  /**
+   * Set only by the purge (CORE-20): `started` once the tombstone is committed (the ferret is gone for every caller and its
+   * files are being removed; a crash leaves it here and the runner finishes it), `done` once nothing of it is left but
+   * this row. The row itself STAYS: who started whom never changes, so a live helper of a purged lead keeps its reach.
+   */
+  readonly purge?: 'started' | 'done';
 }
 
 /** Where rows are made durable: called after every change, never awaited by the index. */
@@ -57,7 +63,8 @@ const sameRow = (a: LineageRow, b: LineageRow): boolean =>
   a.state === b.state &&
   a.createdAtMs === b.createdAtMs &&
   a.endedAtMs === b.endedAtMs &&
-  a.archived === b.archived;
+  a.archived === b.archived &&
+  a.purge === b.purge;
 
 export class LineageIndex {
   private readonly rows = new Map<FerretId, LineageRow>();
@@ -94,6 +101,11 @@ export class LineageIndex {
 
   isArchived(id: FerretId): boolean {
     return this.rows.get(id)?.archived === true;
+  }
+
+  /** Whether a purge began on this ferret: it is gone for every caller, so a write to it fails loudly (`410`). */
+  isPurged(id: FerretId): boolean {
+    return this.rows.get(id)?.purge !== undefined;
   }
 
   /** The ferret that started this one; `undefined` for a lead or an unknown ferret. */
@@ -159,8 +171,14 @@ export class LineageIndex {
   }
 
   /** Adds or replaces a ferret's row. An unchanged row costs nothing and is not written. */
-  set(row: LineageRow): void {
-    const before = this.rows.get(row.id);
+  set(given: LineageRow): void {
+    const before = this.rows.get(given.id);
+    // THE TOMBSTONE IS FINAL: a row built from a record (a revive's `put`) never clears a purge mark, and `done` never
+    // goes back to `started`. Only {@link clearStartedPurge} takes a tombstone back, for one that could not commit.
+    const row =
+      before?.purge !== undefined && (given.purge === undefined || before.purge === 'done')
+        ? { ...given, archived: true, purge: before.purge }
+        : given;
     if (before !== undefined && sameRow(before, row)) return;
     this.place(row);
     this.sink?.upsert(row);
@@ -169,8 +187,27 @@ export class LineageIndex {
   /** The row for an archive or a revive: the same ferret, only its `archived` flag moved. Unknown ids answer false. */
   setArchived(id: FerretId, archived: boolean): boolean {
     const before = this.rows.get(id);
-    if (before === undefined) return false;
+    // A purged ferret never comes back: the tombstone is final (CORE-20).
+    if (before === undefined || before.purge !== undefined) return false;
     this.set({ ...before, archived });
+    return true;
+  }
+
+  /** The purge's two steps, the tombstone first: the same ferret, only its `purge` mark moved. Unknown ids answer false. */
+  setPurge(id: FerretId, purge: 'started' | 'done'): boolean {
+    const before = this.rows.get(id);
+    if (before === undefined) return false;
+    this.set({ ...before, archived: true, purge });
+    return true;
+  }
+
+  /** Takes back a `started` tombstone that could not be committed (nothing was removed). A `done` one is never taken back. */
+  clearStartedPurge(id: FerretId): boolean {
+    const before = this.rows.get(id);
+    if (before === undefined || before.purge !== 'started') return false;
+    const { purge: _started, ...restored } = before;
+    this.place(restored);
+    this.sink?.upsert(restored);
     return true;
   }
 
@@ -198,6 +235,28 @@ export class LineageIndex {
       )
       .sort((a, b) => (a.endedAtMs ?? 0) - (b.endedAtMs ?? 0) || a.id.localeCompare(b.id))
       .slice(0, limit);
+  }
+
+  /**
+   * The ferrets a purge can take, from memory: archived, autonomous, stopped, ended at or before `cutoffMs`, oldest end first,
+   * and AFTER every purge that was begun and not finished (those are due whatever the cutoff). The test double of
+   * {@link LineageStore.dueDelete}.
+   */
+  dueForDelete(cutoffMs: number, limit: number): readonly LineageRow[] {
+    const started = [...this.rows.values()]
+      .filter(row => row.purge === 'started')
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const archived = [...this.rows.values()]
+      .filter(
+        row =>
+          row.archived &&
+          row.purge === undefined &&
+          row.mode === 'auto' &&
+          row.state === 'stopped' &&
+          (row.endedAtMs ?? Infinity) <= cutoffMs,
+      )
+      .sort((a, b) => (a.endedAtMs ?? 0) - (b.endedAtMs ?? 0) || a.id.localeCompare(b.id));
+    return [...started, ...archived].slice(0, limit);
   }
 
   private place(row: LineageRow): void {

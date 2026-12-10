@@ -8,7 +8,7 @@ composition	contract/port.ts	-	-	the FerretsApi port and its token
 composition	contract/slots.ts	-	-	the app slots Ferrets offers (barrel of the generated list)
 composition	contract/state.ts	-	-	the declared state files (barrel of the generated list)
 composition	contract/testing/index.ts	-	-	the Ferrets fake every consumer test uses
-oversize	daemon/adapters/storage/session-storage.ts	1530	2026-12-16	CORE-21: the archive registry reads (archivedAddressed) and the retained-session listener (onRetained) land here; CORE-20 replaces archive.json and removes them
+oversize	daemon/adapters/storage/session-storage.ts	1560	2026-12-16	CORE-21: the archive registry reads (archivedAddressed) and the retained-session listener (onRetained) land here; CORE-20 adds the purge door (inLane, forgetArchived, setPurgedCheck); CORE-20b replaces archive.json and removes them
 composition	daemon/index.ts	-	-	implementDaemon shell: the composition root of the Ferrets daemon
 composition	daemon/lib/ferrets/service.ts	-	-	the lifecycle class; H5 U4/U6 slice it, a lifecycle change still edits it
 oversize	daemon/lib/ferrets/service.ts	2993	2026-12-16	lifecycle class; E-245 reads the harness Auto refusal before start/restart/resume; H5 U4/U6 are slicing it

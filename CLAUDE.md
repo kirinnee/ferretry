@@ -308,8 +308,8 @@ GitHub watcher that moves a task when its PR or release does, and the agenda and
 The contract, the CLI verbs and the declared gaps are [docs/board.md](docs/board.md); the one-time import of the
 old per-session task files is [docs/board-import.md](docs/board-import.md). Implement against those documents.
 
-**Finished autonomous ferrets are archived (72 hours after they ended; `config/archive.yaml` `afterHours` changes the age,
-`off` stops it), and an archived ferret leaves memory** — its record, summary and details leave the registry and the
+**Finished autonomous ferrets are archived (72 hours after they ended; `config/retention.yaml` `kinds.ferret.archiveAfter` changes the age,
+`off` stops it; the kernel's one retention runner does it and `fy purge` deletes archived things, [docs/retention.md](docs/retention.md)), and an archived ferret leaves memory** — its record, summary and details leave the registry and the
 session store's index and the live list (`GET /v1/ferrets`), while its directory, its documents and every read of it stay
 (read by id from disk). A compact **lineage index** (id, parent, mode, state, ended-at, archived; one sqlite file and one
 in-memory map) stays authoritative for `mayTouch` / `isAncestorOf`, so a live helper of an archived lead keeps the same
