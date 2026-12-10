@@ -38,7 +38,11 @@ set -euo pipefail
 #      no other branch, every job's `if` OPENS with exactly that one-ref guard (only `&&` may follow it, never a
 #      top-level `||`), its signing and deploy jobs use environments of their own, and its deploy job refuses a stale
 #      commit (the run branch's head must equal GITHUB_SHA) in a step before `wrangler pages deploy`.
-#   5. The Cloudflare token never meets checkout code: a deploy job (the two PWA workflows AND the hosted relay and
+#   4b. The try app workflow (`pwa-pages-try.yaml`, one app per pull request) is dispatched from `rebuild/5.0-after`: every job opens
+#      with that ref and a `workflow_dispatch` event, ONLY its `build` job checks out PR code (and holds no secret and no
+#      environment), `sign` names the RESOLVED merge commit, the never-backwards decision is per branch (a higher run number,
+#      no ancestry rule), and a stale PR or a branch that moved refuses the upload.
+#   5. The Cloudflare token never meets checkout code: a deploy job (the PWA workflows AND the hosted relay and
 #      link-store workflows) that reads a CLOUDFLARE secret (spelled any way: any case, `secrets[...]`, `toJSON(secrets)`,
 #      `secrets: inherit`) has no checkout, no action but the SHA-pinned download/upload-artifact, no reusable workflow, no
 #      nix, bun, bunx, npx, npm exec, npm x or clone, and runs wrangler only from an exact-version, secret-free npm install,
@@ -72,6 +76,8 @@ cd_workflow=.github/workflows/cd.yaml
 preview=.github/workflows/pwa-pages-v5.yaml
 main_ref="github.ref == 'refs/heads/main'"
 preview_ref_guard="github.ref == 'refs/heads/rebuild/preview'"
+try_app=.github/workflows/pwa-pages-try.yaml
+try_ref_guard="github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch'"
 
 # 1. Release
 if [[ -f ${release} ]]; then
@@ -139,7 +145,7 @@ fi
 
 # 3. Everything else that can write, use an environment or read a secret
 for workflow in "${workflows[@]}"; do
-  [[ ${workflow} == "${release}" || ${workflow} == "${cd_workflow}" || ${workflow} == "${preview}" ]] && continue
+  [[ ${workflow} == "${release}" || ${workflow} == "${cd_workflow}" || ${workflow} == "${preview}" || ${workflow} == "${try_app}" ]] && continue
   if triggers "${workflow}" | jq -e '(.push // {}) | has("tags")' >/dev/null; then
     fail "${workflow} is triggered by a tag; only CD may be"
   fi
@@ -226,6 +232,130 @@ if [[ -f ${preview} ]]; then
     fail "${preview} must deploy with secrets.CLOUDFLARE_PAGES_V5_API_TOKEN"
 fi
 
+# 4b. The try app workflow (`pwa-pages-try.yaml`): one try app per pull request, dispatched from the BASE branch. It is held to
+# the preview's rules, adapted: the ref is `rebuild/5.0-after` (and only a `workflow_dispatch` event runs a job; the push
+# trigger exists only so GitHub registers the file), the ONLY job that checks out PR code (`build`) holds no secret and no
+# environment, and the jobs that hold the try key or the try Cloudflare token run base code or none (section 5 holds the token
+# jobs to "no checkout"; token-jobs.sh pins their whole execution surface).
+if [[ -f ${try_app} ]]; then
+  triggers "${try_app}" | jq -e 'keys == ["push","workflow_dispatch"] and .push.branches == ["rebuild/5.0-after"] and ((.push | has("tags")) | not) and ((.push | has("paths")) | not)' >/dev/null ||
+    fail "${try_app} must be triggered only by workflow_dispatch and a push to rebuild/5.0-after (the push only registers the workflow; every job is skipped unless the event is workflow_dispatch)"
+  triggers "${try_app}" | jq -e '(.workflow_dispatch.inputs | keys) == ["pr"] and .workflow_dispatch.inputs.pr.required == true and .workflow_dispatch.inputs.pr.type == "string"' >/dev/null ||
+    fail "${try_app}: workflow_dispatch must take exactly one required string input, pr"
+  # Every job opens with the exact guard (the base ref AND a dispatch event) and only `&&` may follow it.
+  json "${try_app}" | jq -e --arg g "${try_ref_guard}" '
+    def top_level_or($s):
+      ($s | gsub("'"'"'[^'"'"']*'"'"'"; "'"''"'")) as $t
+      | (reduce ($t | explode[]) as $c ({d: 0, p: 0, bad: false};
+          if $c == 40 then .d += 1 | .p = $c
+          elif $c == 41 then .d -= 1 | .p = $c
+          elif $c == 124 and .p == 124 and .d == 0 then .bad = true | .p = 0
+          else .p = $c end)) | .bad;
+    [.jobs[] | .if // ""] | length > 0 and all(startswith($g) and (.[($g | length):] | top_level_or(.) | not))' >/dev/null ||
+    fail "every job of ${try_app} must open its if with ${try_ref_guard}, followed only by && conditions (no top-level ||)"
+  # The jobs, and what each may hold.
+  json "${try_app}" | jq -e '.jobs | keys == ["build","deploy","project","resolve","sign","verify"]' >/dev/null ||
+    fail "${try_app} must have exactly the jobs resolve, build, sign, project, verify and deploy"
+  json "${try_app}" | jq -e '
+    (.jobs.sign.environment == "pwa-release-try") and (.jobs.deploy.environment == "pwa-deploy-try") and (.jobs.project.environment == "pwa-deploy-try")
+    and ((.jobs.resolve.environment // null) == null) and ((.jobs.build.environment // null) == null) and ((.jobs.verify.environment // null) == null)' >/dev/null ||
+    fail "${try_app}: sign must use pwa-release-try, project and deploy pwa-deploy-try, and resolve, build and verify no environment"
+  # ONLY `build` checks out PR code, and it holds no secret at all (GITHUB_TOKEN included: it is not even read there).
+  json "${try_app}" | jq -e '
+    ([.jobs.build.steps[] | select((.uses // "") | startswith("actions/checkout"))
+        | select((.with.ref // "") == "refs/pull/${{ needs.resolve.outputs.pr }}/merge" and (.with["persist-credentials"] == false))] | length == 1)
+    and ((.jobs.build | tostring | test("secrets\\.|github\\.token"; "i")) | not)
+    and ([.jobs | to_entries[] | select(.key != "build") | .value.steps[]? | select((.uses // "") | startswith("actions/checkout"))
+        | select((.with.ref // null) != null)] | length == 0)
+    and ([.jobs | to_entries[] | select(.key != "build") | .value | tostring | select(test("refs/pull/"))] | length == 0)' >/dev/null ||
+    fail "${try_app}: only the build job may check out PR code (refs/pull/<n>/merge, persist-credentials: false) and it must hold no secret; every other job checks out the base (no ref) or nothing"
+  # Every job but resolve and the PR-less hand-offs requires the resolved pull request in its FIRST step, and the number is
+  # checked against the one pattern.
+  json "${try_app}" | jq -e '[.jobs[] | .steps[0].run // ""] | all(contains("^[1-9][0-9]{0,6}$"))' >/dev/null ||
+    fail "${try_app}: the first step of every job must require pr to match ^[1-9][0-9]{0,6}$"
+  # THE ORIGIN IS NEVER DERIVED BY THE BUILD JOB: resolve derives it from the validated number, and every other job takes it from resolve.
+  json "${try_app}" | jq -e '
+    ([.jobs | to_entries[] | select(.key != "resolve" and .key != "project" and .key != "deploy") | .value.env.FY_HOSTED_APP_ORIGIN // null] | all(. == "${{ needs.resolve.outputs.origin }}"))
+    and ([.jobs.resolve.steps[].run // ""] | any(contains("origin=https://try-pr-${PR}.ferretry-try.pages.dev")))' >/dev/null ||
+    fail "${try_app}: build, sign and verify must take FY_HOSTED_APP_ORIGIN from needs.resolve.outputs.origin, which resolve derives from the validated number"
+  # resolve: read-only, no secret, no checkout; it reads the PR and refuses one that is not open or not aimed at the base.
+  json "${try_app}" | jq -e '
+    (.jobs.resolve.permissions == {"contents": "read", "pull-requests": "read"})
+    and ([.jobs.resolve.steps[] | select((.uses // "") != "")] | length == 0)
+    and ((.jobs.resolve | tostring | test("secrets\\."; "i")) | not)
+    and ([.jobs.resolve.steps[].run // ""] | any(contains("repos/${REPOSITORY}/pulls/${PR}") and contains("[[ ${base} == rebuild/5.0-after ]]") and contains("[[ ${state} == open ]]") and contains("merge_commit_sha") and contains("GitHub has not made a merge commit")))' >/dev/null ||
+    fail "${try_app}: resolve must read the PR through the API (contents and pull-requests read only, no checkout, no action, no secret), require it open and aimed at rebuild/5.0-after, and name its merge_commit_sha"
+  # sign names the RESOLVED merge commit (its own checkout is the base and cannot say it) and this run's number.
+  json "${try_app}" | jq -e '([.jobs.sign.steps[].run // ""] | any(contains("sign-pwa-release.sh") and contains("--sequence \"${GITHUB_RUN_NUMBER}\"") and contains("--commit \"${MERGE_SHA}\"")))
+    and (([.jobs.sign.steps[].run // ""] | any(contains("GITHUB_SHA"))) | not)' >/dev/null ||
+    fail "${try_app}: sign must sign with --sequence \"\${GITHUB_RUN_NUMBER}\" and --commit \"\${MERGE_SHA}\" (the resolved merge commit), never GITHUB_SHA"
+  json "${try_app}" | jq -e '([.jobs.verify.steps[].run // ""] | any(contains("check-pwa-release.sh") and contains("--commit \"${MERGE_SHA}\"") and contains("verify-pwa-release.sh")))
+    and (([.jobs.verify.steps[].run // ""] | any(contains("GITHUB_SHA"))) | not)' >/dev/null ||
+    fail "${try_app}: verify must check the release against --commit \"\${MERGE_SHA}\" (the resolved merge commit), never GITHUB_SHA"
+  # NEVER BACKWARDS, PER BRANCH: project reads the latest deployment of THIS PR's branch with the token and no checkout; verify
+  # (no secret) proves its signed record and requires only a higher run number (no ancestry rule); deploy needs both, reads the
+  # branch again before the upload, refuses a PR that moved on, and uploads to the PR's own branch alias.
+  json "${try_app}" | jq -e '
+    ([.jobs.project.steps[]?
+       | select((.run // "") as $r
+           | ((.env // {}) | tostring | contains("secrets.CLOUDFLARE_PAGES_TRY_API_TOKEN"))
+             and ($r | contains("/pages/projects/ferretry-try/deployments"))
+             and ($r | contains("try-pr-${PR}"))
+             and ($r | contains("latest_stage"))
+             and (($r | contains("./scripts/")) | not))]
+      | length > 0)
+    and ([.jobs.verify.steps[]?
+          | select((.run // "") as $r
+              | (((.env // {}) | tostring | contains("secrets.")) | not)
+                and (($r | contains("CLOUDFLARE")) | not)
+                and ($r | contains("verify-pwa-release.sh"))
+                and ($r | contains("SEQUENCE <= live_sequence"))
+                and (($r | contains("merge-base")) | not)
+                and ($r | contains("fail")))]
+         | length > 0)
+    and ((.jobs.verify | tostring | contains("secrets.")) | not)
+    and ((.jobs.verify.needs // []) | index("project") != null)
+    and ((.jobs.deploy.needs // []) | (index("project") != null and index("verify") != null))
+    and ([.jobs.verify.steps[], .jobs.deploy.steps[], .jobs.project.steps[] | (.with.name // empty) | select(startswith("pages-branch") or startswith("pwa-release-verified"))]
+         | length > 0 and all(endswith("-${{ github.run_attempt }}")))' >/dev/null ||
+    fail "${try_app}: the project job (token, no checkout) must read the latest deployment of try-pr-<n> from the Cloudflare Pages API, the verify job (no secret, no Cloudflare variable) must verify its signed record and require a higher run number (no ancestry rule), deploy must need both, and the hand-off artifacts must be named with github.run_attempt"
+  json "${try_app}" | jq -e '
+    .jobs.deploy.steps as $steps
+    | ([$steps | to_entries[] | select((.value.run // "") | contains("wrangler pages deploy")) | .key] | first) as $deploy_at
+    | $deploy_at != null
+      and ([$steps | to_entries[] | select(.key < $deploy_at)
+            | select((.value.run // "") as $r
+                | ($r | contains("repos/${REPOSITORY}/pulls/${PR}"))
+                  and ($r | contains("!= \"${MERGE_SHA}\""))
+                  and ($r | contains("exit 1")))] | length > 0)
+      and ([$steps | to_entries[] | select(.key < $deploy_at)
+            | select((.value.run // "") as $r
+                | ($r | contains("/pages/projects/ferretry-try/deployments"))
+                  and ($r | contains("!= \"${decided}\""))
+                  and ($r | contains("exit 1")))] | length > 0)
+      and ($steps[$deploy_at].run | contains("--project-name=ferretry-try") and contains("--branch=\"try-pr-${PR}\""))' >/dev/null ||
+    fail "${try_app}: the deploy job must, before wrangler pages deploy, re-read the PR and refuse (exit 1) unless its merge commit is \${MERGE_SHA}, re-read the branch's latest deployment and refuse unless it is the one verify decided on, and then deploy to --project-name=ferretry-try --branch=\"try-pr-\${PR}\" only"
+  # Least privilege: contents read everywhere; pull-requests read only where the PR is read (resolve, deploy); nothing writes.
+  json "${try_app}" | jq -e '
+    ([.jobs[] | .permissions // {} | .["contents"] // "none"] | all(. == "read"))
+    and ([.jobs | to_entries[] | .value.permissions // {} | to_entries[] | select(.value != "read")] | length == 0)
+    and ([.jobs | to_entries[] | select((.value.permissions // {}) | has("pull-requests")) | .key] | sort == ["deploy","resolve"])' >/dev/null ||
+    fail "${try_app} may only read contents, and read pull-requests only in resolve and deploy"
+  # The concurrency group is per PR, never global.
+  json "${try_app}" | jq -e '.concurrency.group | startswith("try-pr-${{ inputs.pr")' >/dev/null ||
+    fail "${try_app}: concurrency.group must be per pull request (try-pr-<inputs.pr>)"
+  # The try deploy holds the try app's own token, never a repository-level one or another app's.
+  if rg -q 'secrets\.CLOUDFLARE_API_TOKEN|secrets\.CLOUDFLARE_ACCOUNT_ID|secrets\.CLOUDFLARE_PAGES_V5' "${try_app}"; then
+    fail "${try_app} must not read the repository-level or the preview's Cloudflare secrets; use the CLOUDFLARE_PAGES_TRY_* secrets of pwa-deploy-try"
+  fi
+  rg -q 'secrets\.CLOUDFLARE_PAGES_TRY_API_TOKEN' "${try_app}" ||
+    fail "${try_app} must deploy with secrets.CLOUDFLARE_PAGES_TRY_API_TOKEN"
+  # The deploy never prints the per-deployment address.
+  json "${try_app}" | jq -e '[.jobs.deploy.steps[] | select((.run // "") | contains("wrangler pages deploy")) | .run]
+    | length == 1 and all(contains(">\"${log}\" 2>&1") and contains("(per-deployment address hidden)"))' >/dev/null ||
+    fail "${try_app}: wrangler's output must go to a file and be shown with the per-deployment address hidden (only the branch alias is printed)"
+fi
+
 # 5. THE CLOUDFLARE TOKEN NEVER MEETS CHECKOUT CODE. A job of a PWA deploy workflow that can read a CLOUDFLARE secret
 # has no `actions/checkout`, no action but the SHA-pinned `actions/download-artifact` and `actions/upload-artifact` (an
 # allow-list: no local, remote-composite or third-party action), no reusable workflow (a job that passes `secrets: inherit`
@@ -253,7 +383,7 @@ forbidden_run_re='(^|[^A-Za-z0-9_./-])(nix|bun|bunx|npx|npm\s+(-\S+\s+)*(exec|x)
 #   forbidden_exec_re: a token job runs nothing it did not install: no `bash`, `sh`, `dash`, `zsh`, `ksh`, `source`, `.` or
 #           `node` on a file (`env` in front changes nothing, a path to the shell neither). `node -p` / `node -e` (inline
 #           code, as the install's version check) are the only `node` it may use.
-pages_workflows=(.github/workflows/pwa-pages.yaml "${preview}")
+pages_workflows=(.github/workflows/pwa-pages.yaml "${preview}" "${try_app}")
 worker_workflows=(.github/workflows/relay-hosted.yaml .github/workflows/link-store-hosted.yaml)
 command_start="(^|[\n;&|(])[[:space:]]*(env[[:space:]]+(-[^[:space:]]+[[:space:]]+)*)?"
 wrangler_use_re="(^|[\n;&|(])[[:space:]]*(node[[:space:]]+)?[\"']?([^[:space:]\"';&|()]*/)?(wrangler(\\.js)?|cli\\.js)[\"']?[[:space:]]"
@@ -359,9 +489,12 @@ for workflow in "${pages_workflows[@]}" "${worker_workflows[@]}"; do
   wrangler_versions+=("${version}")
   json "${workflow}" | jq -e --arg anysecret "${any_secret_re}" '(.env // {}) | tostring | test($anysecret; "i") | not' >/dev/null ||
     fail "${workflow}: a secret at workflow level reaches every job, the install steps included"
-  # Every deploy records the commit: wrangler outside a git checkout cannot read it, so the attribution is passed in.
-  json "${workflow}" | jq -e '[.jobs[].steps[]? | (.run // "") | select(test("wrangler pages deploy"))] | all(contains("--commit-hash=\"${GITHUB_SHA}\""))' >/dev/null ||
-    fail "${workflow}: a wrangler pages deploy step must pass --commit-hash=\"\${GITHUB_SHA}\" (there is no checkout in the token job, so wrangler cannot read the commit itself)"
+  # Every deploy records the commit: wrangler outside a git checkout cannot read it, so the attribution is passed in. The
+  # try app's run is for the base's commit but BUILDS the PR's test-merge commit, so it passes the resolved one instead.
+  commit_hash_var=GITHUB_SHA
+  [[ ${workflow} != "${try_app}" ]] || commit_hash_var=MERGE_SHA
+  json "${workflow}" | jq -e --arg var "${commit_hash_var}" '[.jobs[].steps[]? | (.run // "") | select(test("wrangler pages deploy"))] | all(contains("--commit-hash=\"${" + $var + "}\""))' >/dev/null ||
+    fail "${workflow}: a wrangler pages deploy step must pass --commit-hash=\"\${${commit_hash_var}}\" (there is no checkout in the token job, so wrangler cannot read the commit itself)"
   while IFS= read -r job; do
     json "${workflow}" | jq -e --arg job "${job}" --arg anysecret "${any_secret_re}" --arg use "${wrangler_use_re}" '
       .jobs[$job].steps as $steps
@@ -391,4 +524,4 @@ done
 
 bash "${script_dir}/release-guards/token-jobs.sh" || status=1
 ((status == 0)) || exit 1
-echo "✅ every job of cd.yaml sits behind main-only, so a tag off main publishes nothing for commits made after this guard lands (a v* tag on a 5.0 commit made before this guard would still publish; no agent ever creates or pushes a tag); the preview deploys from rebuild/preview alone"
+echo "✅ every job of cd.yaml sits behind main-only, so a tag off main publishes nothing for commits made after this guard lands (a v* tag on a 5.0 commit made before this guard would still publish; no agent ever creates or pushes a tag); the preview deploys from rebuild/preview alone, and a try app only from a dispatch on rebuild/5.0-after"

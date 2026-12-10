@@ -14,11 +14,13 @@ set -euo pipefail
 # `packages/core/kernel/contract/hosted-app.ts`. `scripts/validate/hosted-app-origin.sh` fails when a second literal
 # appears anywhere else, the way `relay-config.sh` does for the relay directory.
 #
-# THE SWITCH. `FY_HOSTED_APP_ORIGIN` names another hosted app (the 5.0 preview sets https://ferretry-v5.pages.dev).
-# It must be a plain https origin (no path, query, fragment or credentials), because it becomes a link a browser
-# launcher opens. Unset or blank is the production app, and then the key is `packages/app/release-signing-key.pub`
-# and no define is passed, so an ordinary build is byte-for-byte what it was. A named app signs with its OWN key,
-# `packages/app/release-signing-key.preview.pub`, committed on the branch that deploys it and nowhere else.
+# THE SWITCH. `FY_HOSTED_APP_ORIGIN` names another hosted app (the 5.0 preview sets https://ferretry-v5.pages.dev; a
+# try app, one per pull request, sets https://try-pr-<n>.ferretry-try.pages.dev). It must be a plain https origin (no
+# path, query, fragment or credentials), because it becomes a link a browser launcher opens, and it must be one of those
+# known shapes (`key_file` below: any other origin is refused). Unset or blank is the production app, and then the key
+# is `packages/app/release-signing-key.pub` and no define is passed, so an ordinary build is byte-for-byte what it was.
+# A named app signs with its OWN key: `packages/app/release-signing-key.preview.pub` for the preview,
+# `packages/app/release-signing-key.try.pub` for every try app, each committed on the branch that deploys it.
 #
 # Path/origin queries need only shell tools (the Pages sign job uses them).
 # --defines also uses Bun, already required by every daemon build, to validate keys.
@@ -48,19 +50,36 @@ json_string() {
   awk 'BEGIN { printf "\"" } { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); printf "%s%s", sep, $0; sep = "\\n" } END { printf "\\n\"" }'
 }
 
+# EXPLICIT ALLOWLIST: every origin a build may name maps to exactly one key, and any other origin FAILS. It used to fall
+# back to the preview's key, so a typo or a new origin compiled the wrong key in silently (review M1).
+#   the production origin                        -> release-signing-key.pub
+#   https://ferretry-v5.pages.dev (the preview)  -> release-signing-key.preview.pub
+#   https://try-pr-<n>.ferretry-try.pages.dev    -> release-signing-key.try.pub   (n: 1 to 7 digits, no leading zero)
+preview_origin='https://ferretry-v5.pages.dev'
+try_origin_re='^https://try-pr-[1-9][0-9]{0,6}\.ferretry-try\.pages\.dev$'
 key_file() {
   if [[ ${origin} == "${default_origin}" ]]; then
     printf '%s\n' "${app_dir}/release-signing-key.pub"
-  else
+  elif [[ ${origin} == "${preview_origin}" ]]; then
     printf '%s\n' "${app_dir}/release-signing-key.preview.pub"
+  elif [[ ${origin} =~ ${try_origin_re} ]]; then
+    printf '%s\n' "${app_dir}/release-signing-key.try.pub"
+  else
+    fail "no release signing key is known for the hosted app origin '${origin}' (known: ${default_origin}, ${preview_origin}, https://try-pr-<n>.ferretry-try.pages.dev); add it to key_file() in scripts/ci/hosted-app-origin.sh"
   fi
 }
+
+# Every mode but --default (which ignores the switch) refuses an origin that has no key, before it prints or defines anything.
+[[ ${1:-} == --default ]] || key_file >/dev/null
 
 case "${1:-}" in
 '') printf '%s\n' "${origin}" ;;
 --default) printf '%s\n' "${default_origin}" ;;
 --key-file) key_file ;;
---next-key-file) key_file | sed 's/\.pub$/.next.pub/' ;;
+--next-key-file)
+  next_key="$(key_file)"
+  printf '%s\n' "${next_key%.pub}.next.pub"
+  ;;
 --defines)
   key="$(key_file)"
   if [[ -f ${key} ]]; then
