@@ -159,6 +159,10 @@ export interface FerretsPorts {
   ready?(): Promise<void>;
   /** Whether the held records have finished loading AND every one was read whole: a synchronous flag, `false` until the load settles (never waits). Unbound: it is. */
   wholeRoster?(): boolean;
+  /** An archived ferret's summary, read by id from its own documents (CORE-21); a read never brings it back. */
+  archived?(ferret: FerretId): Promise<FerretSummary | undefined>;
+  /** What an id or a name addresses among the ARCHIVED ferrets (asked only when no held ferret answers). */
+  archivedAddress?(reference: string): FerretAddress;
   now(): Instant;
   /** A fresh, server-minted ferret id; a request never names one (today's `TimeSessionIdFactory`). */
   newId(): FerretId;
@@ -814,7 +818,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
   }
 
   async get(ferret: FerretId): Promise<FerretSummary | undefined> {
-    const summary = this.registry.summary(ferret);
+    const summary = this.registry.summary(ferret) ?? (await this.ports.archived?.(ferret));
     return summary === undefined ? undefined : this.mark(summary, await this.pins());
   }
 
@@ -828,7 +832,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     if (resolution.kind === 'session') return { kind: 'ferret', id: resolution.id as FerretId };
     if (resolution.kind === 'ambiguous')
       return { kind: 'ambiguous', message: ambiguousAgentAddressMessage(resolution.name, resolution.candidates) };
-    return { kind: 'unknown' };
+    return this.ports.archivedAddress?.(reference) ?? { kind: 'unknown' };
   }
 
   /**

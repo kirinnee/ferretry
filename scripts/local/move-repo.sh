@@ -9,7 +9,7 @@ set -euo pipefail
 #   page, and the fixtures that mirror them. `cli-contracts.sh repo-owner-single-source` refuses a
 #   hand-written owner afterwards.
 #   The root manifest is also an input of the Nix dependency build, so --apply records the new install digest in
-#   nix/bun-deps.hashes (Nix computes it offline, and the newest recorded hash is reused: no installed dependency
+#   nix/bun-deps.hashes.d/<digest> (Nix computes it offline, and the newest recorded hash is reused: no installed dependency
 #   changed); where Nix cannot, it ends INCOMPLETE (non-zero) naming the command.
 #
 # DRY RUN BY DEFAULT: it lists what it would change and writes nothing. Pass --apply to write.
@@ -105,7 +105,7 @@ rewrite='
 )
 
 printf "  1\tpackage.json (repository)\n"
-[ "${apply}" = 0 ] && [ -f nix/bun-deps.hashes ] && printf "  1\tnix/bun-deps.hashes (install digest, recomputed by Nix)\n"
+[ "${apply}" = 0 ] && [ -d nix/bun-deps.hashes.d ] && printf "  1\tnix/bun-deps.hashes.d (install digest, recomputed by Nix)\n"
 if [ "${apply}" = 1 ]; then
   jq --arg slug "github:${new_slug}" '.repository = $slug' package.json >package.json.tmp
   mv package.json.tmp package.json
@@ -114,28 +114,34 @@ if [ "${apply}" = 1 ]; then
   "${root_dir}/scripts/validate/cli-contracts.sh" repo-owner-single-source ||
     { echo "❌ leftovers above: fix them by hand, then re-run the check" >&2 && exit 1; }
 
-  # The root manifest is an install input, so the move changes the Nix install digest that nix/bun-deps.hashes is
-  # looked up by (scripts/validate/bun-deps-hash.sh fails until the new digest has a line). Nix computes the digest
-  # offline from the working tree; the dependency hash is the newest one recorded, because no installed dependency
-  # changed. Without Nix the move is INCOMPLETE and says exactly what to run.
-  pin="nix/bun-deps.hashes"
+  # The root manifest is an install input, so the move changes the Nix install digest that nix/bun-deps.hashes.d/ is
+  # looked up by (scripts/validate/bun-deps-hash.sh fails until the new digest has a file). Nix computes the digest
+  # offline from the working tree; the dependency hash is the one in the most recently committed file, because no
+  # installed dependency changed. Without Nix the move is INCOMPLETE and says exactly what to run.
+  pin="nix/bun-deps.hashes.d"
   digest_attribute=".#packages.x86_64-linux.bunDeps.installDigest"
-  if [ -f "${pin}" ]; then
+  if [ -d "${pin}" ]; then
     if digest="$(nix --extra-experimental-features 'nix-command flakes' eval --offline --raw "${digest_attribute}" 2>/dev/null)" &&
       [[ ${digest} =~ ^[0-9a-f]{64}$ ]]; then
-      if ! grep -q "^${digest} " "${pin}"; then
-        hash="$(grep -E '^[0-9a-f]{64} sha256-' "${pin}" | tail -n 1 | cut -d' ' -f2)"
+      if [ ! -f "${pin}/${digest}" ]; then
+        newest="$(git log --format= --name-only -n 1 -- "${pin}" 2>/dev/null | grep -E "^${pin}/[0-9a-f]{64}$" | head -n 1 || true)"
+        hash=""
+        if [ -n "${newest}" ] && [ -f "${newest}" ]; then
+          hash="$(grep -E '^sha256-[A-Za-z0-9+/]{43}=$' "${newest}" | head -n 1 || true)"
+        fi
         if [ -z "${hash}" ]; then
           echo "❌ incomplete: ${pin} records no dependency hash to reuse; run: scripts/validate/bun-deps-hash.sh --refresh" >&2
           exit 1
         fi
-        printf '%s %s\n' "${digest}" "${hash}" >>"${pin}"
+        printf '%s\n' "${hash}" >"${pin}/${digest}"
+        # A flake reads only what git knows: stage the new file so the digest gate can see it.
+        git add -- "${pin}/${digest}" 2>/dev/null || true
       fi
-      printf "  1\t%s (install digest)\n" "${pin}"
+      printf "  1\t%s/%s (install digest)\n" "${pin}" "${digest}"
     else
       echo "" >&2
       echo "❌ incomplete: the files moved, but the Nix install digest pin (${pin}) could not be refreshed here" >&2
-      echo "   next: scripts/validate/bun-deps-hash.sh --refresh   (records the line for the new digest in ${pin})" >&2
+      echo "   next: scripts/validate/bun-deps-hash.sh --refresh   (records the file for the new digest in ${pin})" >&2
       echo "   then: scripts/validate/bun-deps-hash.sh   (it must print ✅)" >&2
       exit 1
     fi

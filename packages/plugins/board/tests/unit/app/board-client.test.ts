@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  BOARD_MAX_PAGES,
-  BoardReadError,
-  clientBoardPort,
-  readWholeBoard,
-  REQUEST_ID_HEADER,
-} from '../../../app/lib/board-client.ts';
+import { BoardReadError, clientBoardPort, REQUEST_ID_HEADER } from '../../../app/lib/board-client.ts';
 import { NO_BOARD_FILTERS, toServerQuery } from '../../../app/lib/board-model.ts';
-import { boardAnswer, boardTask, fakePort, laneSetFor, laptop, PROJECT } from './board-support.ts';
+import { boardTask, COUNTS, laneSetFor, laptop, PROJECT } from './board-support.ts';
 
 type Call = {
   route: string;
@@ -37,31 +31,120 @@ const clientOf = (answers: Record<string, unknown | ((call: Call) => unknown)>) 
   };
 };
 
+const lane = { kind: 'lane', project: PROJECT, lane: 'implement', visibility: 'public' } as const;
+const page = (ids: string[], extra: Record<string, unknown> = {}) => ({
+  v: 1,
+  tasks: ids.map(id => boardTask(id)),
+  next: null,
+  version: 4,
+  category: 'active',
+  laneSet: laneSetFor(),
+  ...extra,
+});
+
 describe('the board read', () => {
-  it('asks for the query and parses the answer', async () => {
-    const client = clientOf({ 'GET /v1/board': boardAnswer([boardTask('F1')]) });
-    const answer = await clientBoardPort(client).board(laptop, { ...query, project: PROJECT }, 'c1', 10);
-    expect(answer.cards.map(entry => entry.id)).toEqual(['F1']);
-    expect(client.calls[0]?.init.query).toMatchObject({ project: PROJECT, cursor: 'c1', limit: '10' });
+  it('has no read that answers the whole board', () => {
+    expect(Object.keys(clientBoardPort(clientOf({})))).not.toContain('board');
+  });
+
+  it('asks for one lane page and parses the answer', async () => {
+    const client = clientOf({ 'GET /v1/board/find': page(['F1']) });
+    const answer = await clientBoardPort(client).find(laptop, { ...query, project: PROJECT, limit: 25 }, lane, 'c1');
+    expect(answer.tasks.map(entry => entry.id)).toEqual(['F1']);
+    expect(answer.version).toBe(4);
+    expect(client.calls[0]?.init.query).toMatchObject({
+      project: PROJECT,
+      lane: 'implement',
+      visibility: 'public',
+      cursor: 'c1',
+      limit: '25',
+      state: 'open',
+    });
   });
 
   it('throws the daemon’s refusal with its status', async () => {
     const client = clientOf({
-      'GET /v1/board': () => {
+      'GET /v1/board/find': () => {
         throw refusal(500, 'nope', 'x');
       },
     });
-    await expect(clientBoardPort(client).board(laptop, query)).rejects.toMatchObject({
+    await expect(clientBoardPort(client).find(laptop, query, lane)).rejects.toMatchObject({
       status: 500,
       message: 'nope',
       code: 'x',
     });
-    await expect(clientBoardPort(client).board(laptop, query)).rejects.toBeInstanceOf(BoardReadError);
+    await expect(clientBoardPort(client).find(laptop, query, lane)).rejects.toBeInstanceOf(BoardReadError);
   });
 
-  it('refuses an answer that is not a board', async () => {
-    const client = clientOf({ 'GET /v1/board': { cards: 1 } });
-    await expect(clientBoardPort(client).board(laptop, query)).rejects.toThrow();
+  it('refuses an answer that is not a page', async () => {
+    const client = clientOf({ 'GET /v1/board/find': { tasks: 1 } });
+    await expect(clientBoardPort(client).find(laptop, query, lane)).rejects.toThrow();
+  });
+
+  it('reads a page as a held read: the tag it holds is sent, and a 304 answers the held page', async () => {
+    const answers: unknown[] = [
+      { status: 200, etag: '"a"', body: page(['F1']) },
+      { status: 304, etag: '"a"' },
+    ];
+    const asked: unknown[] = [];
+    const client = {
+      ...clientOf({}),
+      conditional: async (_route: string, _params: unknown, init: { ifNoneMatch?: string }) => {
+        asked.push(init.ifNoneMatch);
+        return answers.shift() as never;
+      },
+    };
+    const port = clientBoardPort(client as never);
+    expect(await port.peekFind(laptop, query, lane)).toBeUndefined();
+    const first = await port.find(laptop, query, lane);
+    const again = await port.find(laptop, query, lane);
+    expect(asked).toEqual([undefined, '"a"']);
+    expect(again.tasks.map(entry => entry.id)).toEqual(first.tasks.map(entry => entry.id));
+    expect((await port.peekFind(laptop, query, lane))?.tasks.map(entry => entry.id)).toEqual(['F1']);
+    // Another page of the same lane is another read: it holds nothing yet.
+    expect(await port.peekFind(laptop, query, lane, 'c2')).toBeUndefined();
+  });
+
+  it('peeks the held counts: nothing held is undefined, a held answer is parsed', async () => {
+    const counts = { counts: COUNTS, lanes: { [PROJECT]: { implement: 3 } }, version: 4, quarantined: [] };
+    const client = {
+      ...clientOf({}),
+      conditional: async () => ({ status: 200, etag: '"c"', body: counts }) as never,
+    };
+    const port = clientBoardPort(client as never);
+    expect(await port.peekCounts(laptop, query)).toBeUndefined();
+    await port.counts(laptop, query);
+    expect((await port.peekCounts(laptop, query))?.lanes[PROJECT]).toEqual({ implement: 3 });
+  });
+
+  it('reads a person’s press live: the held read has no way to ask for the passkey', async () => {
+    const client = {
+      ...clientOf({ 'GET /v1/board/find': page(['F1']) }),
+      conditional: async () => {
+        throw new Error('a press must not be a held read');
+      },
+    };
+    await clientBoardPort(client as never).find(laptop, query, lane, undefined, { quiet: false });
+    expect(client.calls[0]?.init).toMatchObject({ quiet: false });
+  });
+
+  it('reads what changed since a version, never held', async () => {
+    const delta = { v: 1, tasks: [boardTask('F2')], gone: ['F9'], reset: false, version: 9 };
+    const client = clientOf({ 'GET /v1/board/find': delta });
+    const answer = await clientBoardPort(client).changes(laptop, { ...query, project: PROJECT }, 4);
+    expect(answer.gone).toEqual(['F9']);
+    expect(client.calls[0]?.init.query).toMatchObject({ project: PROJECT, since: '4', visibility: 'public' });
+  });
+
+  it('reads the counts and a task’s history page', async () => {
+    const client = clientOf({
+      'GET /v1/board/counts': { counts: COUNTS, lanes: { [PROJECT]: { implement: 3 } }, version: 4, quarantined: [] },
+      'GET /v1/board/tasks/:taskId/history': { events: [], before: 7 },
+    });
+    const port = clientBoardPort(client);
+    expect((await port.counts(laptop, query)).lanes[PROJECT]).toEqual({ implement: 3 });
+    expect((await port.history(laptop, 'F1', 9)).before).toBe(7);
+    expect(client.calls[1]?.init).toMatchObject({ params: { taskId: 'F1' }, query: { before: '9' } });
   });
 
   it('reads every card id of the machine in one request', async () => {
@@ -161,46 +244,5 @@ describe('the board writes', () => {
     const client = clientOf({ 'POST /v1/board/projects/:projectId/lanes': { nope: 1 } });
     const odd = await clientBoardPort(client).lanes(laptop, PROJECT, { action: 'confirm', version: 1 });
     expect(!odd.ok && odd.error.message).toContain('cannot read');
-  });
-});
-
-describe('readWholeBoard', () => {
-  it('sends only the first page as the person’s press (quiet: false); the pages after it follow unmarked', async () => {
-    const seen: unknown[] = [];
-    let page = 0;
-    const port = fakePort({
-      board: async (_daemon, _query, _cursor, _limit, press) => {
-        seen.push(press);
-        page += 1;
-        return boardAnswer([boardTask(`F${page}`)], { nextCursor: page < 2 ? `c${page}` : null });
-      },
-    });
-    await readWholeBoard(port, laptop, query, { quiet: false });
-    expect(seen).toEqual([{ quiet: false }, undefined]);
-  });
-
-  it('reads the board through the client with the press added to the call', async () => {
-    const client = clientOf({ 'GET /v1/board': boardAnswer([boardTask('F1')]) });
-    await clientBoardPort(client).board(laptop, query, undefined, undefined, { quiet: false });
-    await clientBoardPort(client).board(laptop, query);
-    expect(client.calls.map(call => (call.init as { quiet?: boolean }).quiet)).toEqual([false, undefined]);
-  });
-
-  it('follows each cursor and reports a board longer than the pages read as truncated', async () => {
-    let page = 0;
-    const port = fakePort({
-      board: async () => {
-        page += 1;
-        return boardAnswer([boardTask(`F${page}`)], { nextCursor: `c${page}` });
-      },
-    });
-    const read = await readWholeBoard(port, laptop, query);
-    expect(read.response.cards).toHaveLength(BOARD_MAX_PAGES);
-    expect(read.truncated).toBe(true);
-  });
-
-  it('is whole when the last page has no cursor', async () => {
-    const read = await readWholeBoard(fakePort(), laptop, query);
-    expect(read.truncated).toBe(false);
   });
 });

@@ -6,7 +6,13 @@ import {
   WorkflowSchema,
 } from '../../../contract/index.ts';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
-import { mergeBoard as mergeBoardOnClock } from '../../../app/lib/board-model.ts';
+import { isPrivateTask } from '../../../app/lib/board-human.ts';
+import {
+  type BoardServerQuery,
+  type BoardUnit,
+  mergeBoard as mergeBoardOnClock,
+  taskMatchesQuery,
+} from '../../../app/lib/board-model.ts';
 import type { BoardEnvironment } from '../../../app/lib/board-store.ts';
 import type { DaemonConnection, DaemonId } from '../../../app/lib/machine.ts';
 
@@ -159,14 +165,77 @@ export const boardAnswer = (tasks: readonly TaskView[], extra: Partial<BoardResp
   ...extra,
 });
 
+/** What a daemon would answer a board query with, for `servedBoard`. */
+type Served = (
+  daemon: DaemonConnection,
+  query: BoardServerQuery,
+  cursor?: string,
+  limit?: number,
+) => Promise<BoardResponse>;
+
+/** Whether a task is in the unit a page reads. */
+const inUnit = (task: TaskView, unit: BoardUnit): boolean =>
+  unit.kind === 'lane'
+    ? task.projectId === unit.project &&
+      task.laneId === unit.lane &&
+      isPrivateTask(task) === (unit.visibility === 'private')
+    : unit.kind === 'parent'
+      ? task.parent?.id === unit.parent
+      : unit.ferrets.some(ferret => task.owner === ferret || task.assignee === ferret);
+
+/**
+ * A daemon that answers its board from one function (the shape `GET /v1/board` used to have): every page, the counts and
+ * the projects are read from `read`, and a page is the tasks of its lane (or children, or ferrets). A page names no next
+ * page and a delta is everything held, so a test that wants more writes its own `find` / `changes`. The projects (and so
+ * the lanes a board view reads) are the test's own: `fakePort({ projects, ...servedBoard(read) })`.
+ */
+export const servedBoard = (read: Served): Partial<BoardPort> => ({
+  find: async (daemon, query, unit, cursor) => {
+    const answer = await read(daemon, query, cursor);
+    return {
+      v: 1 as const,
+      tasks: answer.cards.filter(task => inUnit(task, unit)),
+      next: answer.nextCursor,
+      version: 1,
+      category: null,
+      laneSet: answer.laneSet,
+    };
+  },
+  counts: async (daemon, query) => {
+    const answer = await read(daemon, query);
+    return { counts: answer.counts, lanes: {}, version: 1, quarantined: answer.quarantined };
+  },
+  // A delta of everything the daemon holds is a valid delta (a superset): the client keeps the ones in its scope.
+  changes: async (daemon, query, since) => ({
+    v: 1 as const,
+    tasks: (await read(daemon, query)).cards,
+    gone: [],
+    reset: false,
+    version: since + 1,
+  }),
+});
+
 /** A port that answers an empty board, no tasks and no projects route; override what a test cares about. */
-export const fakePort = (overrides: Partial<BoardPort> = {}): BoardPort & { readonly calls: string[] } => {
-  const calls: string[] = [];
+export const fakePort = (
+  overrides: Partial<BoardPort> & { readonly calls?: string[] } = {},
+): BoardPort & { readonly calls: string[] } => {
+  const { calls = [], ...rest } = overrides;
   const port: BoardPort = {
-    board: async (daemon, query, cursor) => {
-      calls.push(`board:${daemon.daemonId}:${query.project ?? '*'}:${cursor ?? ''}`);
-      return boardAnswer([]);
+    find: async (daemon, _query, unit, cursor) => {
+      calls.push(`find:${daemon.daemonId}:${unit.kind === 'lane' ? unit.lane : unit.kind}:${cursor ?? ''}`);
+      return { v: 1, tasks: [], next: null, version: 1, category: null, laneSet: null };
     },
+    peekFind: async () => undefined,
+    changes: async (daemon, _query, since) => {
+      calls.push(`changes:${daemon.daemonId}:${since}`);
+      return { v: 1, tasks: [], gone: [], reset: false, version: since };
+    },
+    counts: async daemon => {
+      calls.push(`counts:${daemon.daemonId}`);
+      return { counts: COUNTS, lanes: {}, version: 1, quarantined: [] };
+    },
+    peekCounts: async () => undefined,
+    history: async (_daemon, _id) => ({ events: [], before: null }),
     card: async (daemon, id) => {
       calls.push(`card:${daemon.daemonId}:${id}`);
       return null;
@@ -193,7 +262,7 @@ export const fakePort = (overrides: Partial<BoardPort> = {}): BoardPort & { read
     start: async () => {
       throw new Error('start was not expected');
     },
-    ...overrides,
+    ...rest,
   };
   return Object.assign(port, { calls });
 };
@@ -274,6 +343,8 @@ export const boardModelOf = async (
         ]),
         counts: COUNTS,
         quarantined: [],
+        laneCounts: new Map(),
+        moreLanes: new Set(),
       },
     ],
     filters ?? NO_BOARD_FILTERS,
@@ -287,3 +358,107 @@ export const mergeBoardAt = (
   filters: Parameters<typeof mergeBoardOnClock>[1],
   now: number = NOW,
 ) => mergeBoardOnClock(machines, filters, now);
+
+/**
+ * A daemon that holds tasks and answers the board's Find the way the real one does: a lane page is the tasks of its lane
+ * in id order, \`pageSize\` at a time with a cursor; a delta is the tasks written after \`since\` and the ids removed; the
+ * counts are each lane's number. Each machine has its own tasks (\`on(machine)\`); an unnamed machine reads \`default\`.
+ *
+ *     const daemon = fakeDaemon([boardTask('F1')]);
+ *     daemon.on(laptop).set(boardTask('F2', { laneId: 'review' }));   // a write: it is in the log
+ *     fakePort({ ...daemon.port })
+ */
+export interface FakeMachine {
+  readonly tasks: Map<string, TaskView>;
+  /** Every write, in order: the change counter is its length. */
+  readonly log: { readonly id: string; readonly gone: boolean }[];
+  set(task: TaskView): void;
+  remove(id: string): void;
+}
+
+export const fakeDaemon = (
+  initial: readonly TaskView[] = [],
+  options: { readonly pageSize?: number; readonly laneSet?: LaneSet } = {},
+) => {
+  const laneSet = options.laneSet ?? laneSetFor();
+  const machines = new Map<string, FakeMachine>();
+  const calls: string[] = [];
+  const on = (daemon: DaemonConnection): FakeMachine => {
+    const known = machines.get(daemon.daemonId);
+    if (known !== undefined) return known;
+    const machine: FakeMachine = {
+      tasks: new Map(initial.map(task => [task.id, task])),
+      log: initial.map(task => ({ id: task.id, gone: false })),
+      set: task => {
+        machine.tasks.set(task.id, task);
+        machine.log.push({ id: task.id, gone: false });
+      },
+      remove: id => {
+        machine.tasks.delete(id);
+        machine.log.push({ id, gone: true });
+      },
+    };
+    machines.set(daemon.daemonId, machine);
+    return machine;
+  };
+  const natural = (left: TaskView, right: TaskView): number =>
+    left.id.localeCompare(right.id, undefined, { numeric: true });
+  const port: Partial<BoardPort> & { readonly calls: string[] } = {
+    calls,
+    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/x', laneSet }] as never,
+    find: async (daemon, query, unit, cursor) => {
+      calls.push(
+        `find:${daemon.daemonId}:${unit.kind === 'lane' ? `${unit.lane}/${unit.visibility}` : unit.kind}:${cursor ?? ''}`,
+      );
+      const machine = on(daemon);
+      const wanted = [...machine.tasks.values()]
+        .filter(task => inUnit(task, unit) && taskMatchesQuery(task, laneSet, { ...query, laneIds: null, limit: null }))
+        .sort(natural);
+      const size = query.limit ?? options.pageSize ?? 50;
+      const from = cursor === undefined ? 0 : Number(cursor.slice(1));
+      const shown = wanted.slice(from, from + size);
+      return {
+        v: 1,
+        tasks: shown,
+        next: from + size < wanted.length ? `o${from + size}` : null,
+        version: machine.log.length,
+        category: null,
+        laneSet: unit.kind === 'lane' ? laneSet : null,
+      };
+    },
+    changes: async (daemon, query, since) => {
+      calls.push(`changes:${daemon.daemonId}:${since}`);
+      const machine = on(daemon);
+      if (since > machine.log.length) return { v: 1, tasks: [], gone: [], reset: true, version: machine.log.length };
+      const written = machine.log.slice(since);
+      const ids = [...new Set(written.map(entry => entry.id))];
+      const now = ids.flatMap(id => machine.tasks.get(id) ?? []);
+      const inScope = (task: TaskView) => taskMatchesQuery(task, laneSet, { ...query, laneIds: null });
+      return {
+        v: 1,
+        tasks: now.filter(inScope),
+        // A task that is no longer here, or no longer in the scope, is gone from it (the daemon says so, as it does).
+        gone: ids.filter(id => {
+          const task = machine.tasks.get(id);
+          return task === undefined || !inScope(task);
+        }),
+        reset: false,
+        version: machine.log.length,
+      };
+    },
+    counts: async daemon => {
+      calls.push(`counts:${daemon.daemonId}`);
+      const machine = on(daemon);
+      const lanes: Record<string, number> = {};
+      for (const task of machine.tasks.values())
+        if (!isPrivateTask(task) && task.dropped === null) lanes[task.laneId] = (lanes[task.laneId] ?? 0) + 1;
+      return { counts: COUNTS, lanes: { [PROJECT]: lanes }, version: machine.log.length, quarantined: [] };
+    },
+    card: async (daemon, id) => {
+      calls.push(`card:${daemon.daemonId}:${id}`);
+      const found = on(daemon).tasks.get(id);
+      return found === undefined ? null : { card: found, laneSet };
+    },
+  };
+  return { port, on, calls, laneSet };
+};

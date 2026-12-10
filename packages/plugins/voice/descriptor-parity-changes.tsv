@@ -1,0 +1,5 @@
+# Descriptor-parity changes for packages/plugins/voice. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	POST /v1/stt/enhance	changed	tightened by lead decision (R-0400): today caller=any, 5.0 caller=person; enhancement spends the operator's provider key, and a ferret must not trigger a paid call unattended
+socket	GET /v1/voice/stream	added	new in 5.0: voice mode streams the microphone to the machine and the machine sends each finished turn to the ferret (card F1268, unit 4; design: docs/design/voice-modes.md section 3); a person-only voice.use socket

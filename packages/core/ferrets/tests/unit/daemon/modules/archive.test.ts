@@ -16,10 +16,14 @@ import {
   ARCHIVE_TICK_MS,
   archiveAfterMs,
   buildArchive,
+  evictArchived,
+  ferretArchivable,
   hiddenFromLiveList,
 } from '../../../../daemon/modules/archive.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
 import { RecordingLog, SESSION_STORE_FILES, sessionConfig, sessionState } from '../../../support/daemon/storage.ts';
+import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
+import { memoryLineage } from '../../../support/daemon/lineage-fakes.ts';
 
 /**
  * The archive module on its own: the cadence the kernel job keeps (J-0185), and the paths where a pass fails, over the
@@ -72,14 +76,16 @@ async function world(
   const storage = new DaemonStorage(state, { now: () => iso(T0) }, log);
   await storage.loadArchive();
   const ended = iso(T0 - (options.endedHoursAgo ?? 48) * HOUR);
+  const lineage = memoryLineage();
   for (const id of ids) {
+    lineage.ended(id, Date.parse(ended));
     await storage.writeConfig(
       parseSessionId(id),
       sessionConfig(id, { mode: 'auto', createdAt: ended, updatedAt: ended, teammate: id.slice(0, 5) }),
     );
     await storage.writeState(parseSessionId(id), sessionState(id, { status: 'stopped', finishedAt: ended }));
   }
-  return { storage, folder, log };
+  return { storage, folder, log, lineage };
 }
 
 function mount(
@@ -96,6 +102,8 @@ function mount(
 ) {
   return buildArchive({
     storage: w.storage,
+    lineage: w.lineage.lineage,
+    archived: w.lineage.archived,
     settings: () => ({ afterHours: more.afterHours ?? 24 }),
     nowMs: () => clock.now,
     pinned: async () => new Map(),
@@ -111,12 +119,12 @@ function mount(
 }
 
 describe('the setting', () => {
-  test('archiveAfterMs reads whole hours, and absent or off is off', () => {
+  test('archiveAfterMs reads whole hours; ABSENT is 72 hours (archive is on), and only off is off', () => {
     expect(archiveAfterMs({ afterHours: 24 })).toBe(24 * HOUR);
     expect(archiveAfterMs({ afterHours: 1 })).toBe(HOUR);
     expect(archiveAfterMs({ afterHours: 'off' })).toBeUndefined();
-    expect(archiveAfterMs({})).toBeUndefined();
-    expect(archiveAfterMs(undefined)).toBeUndefined();
+    expect(archiveAfterMs({})).toBe(72 * HOUR);
+    expect(archiveAfterMs(undefined)).toBe(72 * HOUR);
   });
 });
 
@@ -141,6 +149,7 @@ describe('J-0185 the archive pass is a kernel job that runs a pass only when one
 
     // Nothing was left behind, so the next pass is an hour away: a session that ends meanwhile waits for it.
     const ended = iso(clock.now - 48 * HOUR);
+    w.lineage.ended('ee-1', Date.parse(ended));
     await w.storage.writeConfig(
       parseSessionId('ee-1'),
       sessionConfig('ee-1', { mode: 'auto', createdAt: ended, updatedAt: ended }),
@@ -181,6 +190,8 @@ describe('J-0185 the archive pass is a kernel job that runs a pass only when one
     const w = await world(['aa-1']);
     const off = buildArchive({
       storage: w.storage,
+      lineage: w.lineage.lineage,
+      archived: w.lineage.archived,
       settings: () => ({ afterHours: 'off' }),
       nowMs: () => T0,
       pinned: async () => new Map(),
@@ -493,5 +504,189 @@ describe('the archive module: hiddenFromLiveList and the check deadline (u6-r2)'
     await mount(w, { now: T0 }, { keeps: [board, counting] }).tick(controller.signal);
     expect(asked).toBe(0);
     expect(w.storage.archivedCount()).toBe(0);
+  });
+});
+
+describe('a ferret leaves memory only after the archived mark is committed (CORE-21 security order)', () => {
+  const record = (name: string) =>
+    ({
+      format: 1,
+      id: fid(name),
+      name,
+      role: 'lead',
+      mode: 'auto',
+      harness: 'claude-code',
+      runner: 'tmux',
+      folder: '/w',
+      state: 'stopped',
+      createdAt: iso(T0),
+      stateAt: iso(T0 - 100 * HOUR),
+    }) as never;
+
+  test('commit first, then evict, then announce: at every step the order is what a crash can survive', async () => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    const steps: string[] = [];
+    const evict = registry.evict.bind(registry);
+    registry.evict = ferret => {
+      steps.push(`evict ${ferret} (committed: ${String(registry.lineage.isArchived(ferret))})`);
+      return evict(ferret);
+    };
+    const left = await evictArchived({
+      registry,
+      flush: async () => {
+        steps.push('commit');
+        return true;
+      },
+      sessionArchived: () => true,
+      retain: async () => undefined,
+      announce: (ferret, state) => steps.push(`announce ${ferret} ${state}`),
+      log: { warn: () => undefined },
+    })(['aa-1']);
+    expect(left).toEqual(['aa-1']);
+    expect(steps).toEqual(['commit', 'evict aa-1 (committed: true)', 'announce aa-1 stopped']);
+    expect(registry.get(fid('aa-1'))).toBeUndefined();
+    expect(registry.lineage.isArchived(fid('aa-1'))).toBe(true);
+  });
+
+  test('an index that cannot commit evicts NOTHING, announces nothing, un-marks the ferret and says so', async () => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    const warned: string[] = [];
+    const announced: string[] = [];
+    const left = await evictArchived({
+      registry,
+      flush: async () => false,
+      sessionArchived: () => true,
+      retain: async () => undefined,
+      announce: ferret => announced.push(ferret),
+      log: { warn: message => void warned.push(message) },
+    })(['aa-1']);
+    expect(left).toEqual([]);
+    expect(registry.get(fid('aa-1'))).toBeDefined();
+    expect(registry.lineage.isArchived(fid('aa-1'))).toBe(false);
+    expect(announced).toEqual([]);
+    expect(warned).toHaveLength(1);
+  });
+
+  /** A world where `during` runs at the named point; the session store says archived until `retain` is called. */
+  const racing = (during: 'flush' | 'before', race: (registry: FerretRegistry) => void) => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    const announced: string[] = [];
+    const retained: string[] = [];
+    const storeSays = new Set<string>(['aa-1']);
+    const warned: string[] = [];
+    const run = evictArchived({
+      registry,
+      flush: async () => {
+        if (during === 'flush') race(registry);
+        return true;
+      },
+      sessionArchived: id => storeSays.has(id),
+      retain: async id => {
+        retained.push(id);
+        storeSays.delete(id);
+      },
+      announce: (ferret, state) => announced.push(`${ferret} ${state}`),
+      log: { warn: message => void warned.push(message) },
+    });
+    if (during === 'before') race(registry);
+    return { registry, announced, retained, warned, run };
+  };
+  const working = (registry: FerretRegistry) =>
+    registry.put({ ...registry.get(fid('aa-1')), state: 'working' } as never);
+
+  test('a write that lands INSIDE the commit keeps the ferret running: no eviction, no announce, not archived, token still authenticates', async () => {
+    const w = racing('flush', working);
+    expect(await w.run(['aa-1'])).toEqual([]);
+    expect(w.announced).toEqual([]);
+    expect(w.registry.get(fid('aa-1'))?.state).toBe('working');
+    expect(w.registry.lineage.get(fid('aa-1'))?.archived).toBe(false);
+    expect(w.retained).toEqual(['aa-1']);
+  });
+
+  test('a write that lands before the mark is committed (the late keeps window) is not evicted either', async () => {
+    const w = racing('before', working);
+    expect(await w.run(['aa-1'])).toEqual([]);
+    expect(w.announced).toEqual([]);
+    expect(w.registry.get(fid('aa-1'))?.state).toBe('working');
+    expect(w.registry.lineage.get(fid('aa-1'))?.archived).toBe(false);
+    expect(w.retained).toEqual(['aa-1']);
+  });
+
+  test('a session store that no longer says archived keeps the ferret in memory and un-marks it', async () => {
+    const registry = new FerretRegistry([record('aa-1')]);
+    const announced: string[] = [];
+    const left = await evictArchived({
+      registry,
+      flush: async () => true,
+      sessionArchived: () => false,
+      retain: async () => undefined,
+      announce: ferret => announced.push(ferret),
+      log: { warn: () => undefined },
+    })(['aa-1']);
+    expect(left).toEqual([]);
+    expect(announced).toEqual([]);
+    expect(registry.get(fid('aa-1'))).toBeDefined();
+    expect(registry.lineage.get(fid('aa-1'))?.archived).toBe(false);
+  });
+
+  test('the registry itself refuses to evict a held record that is not stopped', () => {
+    const registry = new FerretRegistry([{ ...(record('aa-1') as object), state: 'working' } as never]);
+    expect(registry.evict(fid('aa-1'))).toBe(false);
+    expect(registry.get(fid('aa-1'))?.state).toBe('working');
+    expect(registry.lineage.isArchived(fid('aa-1'))).toBe(false);
+  });
+
+  test('an id the index does not know is neither marked nor announced', async () => {
+    const registry = new FerretRegistry();
+    const announced: string[] = [];
+    const left = await evictArchived({
+      registry,
+      flush: async () => true,
+      sessionArchived: () => true,
+      retain: async () => undefined,
+      announce: ferret => announced.push(ferret),
+      log: { warn: () => undefined },
+    })(['ghost']);
+    expect(left).toEqual([]);
+    expect(announced).toEqual([]);
+  });
+});
+
+describe('the ferret kind the retention runner drives', () => {
+  test('due lists the lineage index by end time with the time each is due; delete is never due', async () => {
+    const lineage = memoryLineage();
+    lineage.ended('old-1', T0 - 100 * HOUR);
+    lineage.ended('older-1', T0 - 200 * HOUR);
+    lineage.ended('recent-1', T0 - 10 * HOUR);
+    const kind = ferretArchivable({ lineage: lineage.lineage, afterMs: () => 72 * HOUR, archiveOne: async () => true });
+    const due = await kind.due('archive', iso(T0) as never, 10);
+    expect(due.map(each => each.id)).toEqual(['older-1', 'old-1']);
+    expect(due[0]?.due).toBe(iso(T0 - 200 * HOUR + 72 * HOUR) as never);
+    expect(await kind.due('delete', iso(T0) as never, 10)).toEqual([]);
+  });
+
+  test('off is never due, and a removal is refused with a sentence (the purge is CORE-20)', async () => {
+    const lineage = memoryLineage();
+    lineage.ended('old-1', T0 - 100 * HOUR);
+    const kind = ferretArchivable({ lineage: lineage.lineage, afterMs: () => undefined, archiveOne: async () => true });
+    expect(await kind.due('archive', iso(T0) as never, 10)).toEqual([]);
+    const removed = await kind.remove('old-1');
+    expect(removed.done).toBe(false);
+  });
+
+  test('archive answers gone, done, or in_use with a reason', async () => {
+    const lineage = memoryLineage();
+    lineage.ended('old-1', T0 - 100 * HOUR);
+    lineage.ended('kept-1', T0 - 100 * HOUR);
+    const kind = ferretArchivable({
+      lineage: lineage.lineage,
+      afterMs: () => 72 * HOUR,
+      archiveOne: async id => id === 'old-1',
+    });
+    expect(await kind.archive('ghost')).toMatchObject({ done: false, why: 'gone' });
+    expect(await kind.archive('old-1')).toEqual({ done: true });
+    expect(await kind.archive('kept-1')).toMatchObject({ done: false, why: 'in_use' });
+    lineage.index.setArchived(fid('old-1'), true);
+    expect(await kind.archive('old-1')).toEqual({ done: true });
   });
 });

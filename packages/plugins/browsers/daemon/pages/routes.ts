@@ -15,6 +15,7 @@ import { ferretOf, isFerretCall, isHumanAdminActor } from '@ferretry/core-gate/c
 import { PAIRING_SCREEN_REFUSAL } from '@ferretry/std/pairing-screen';
 import { BrowserIdentityKeySchema, BrowserLoginActionSchema, DEFAULT_BROWSER_IDENTITY } from '../../contract/index.ts';
 import { mapStrings } from '../address-rule.ts';
+import { maskedPageText } from '../masked-text.ts';
 import { hostOfOrigin } from '../sealed/page-guards.ts';
 import { isWebUrl, WEB_URL_ONLY } from '../../contract/wire/limits.ts';
 import {
@@ -495,15 +496,25 @@ async function browserAction(
         const result = await act();
         const text = 'result' in result && 'text' in result.result ? result.result.text : '';
         const shownStatus = await answerStatus(result.status);
-        return await kernel.redaction.read(scope => ({
-          kind: 'content' as const,
-          data: {
-            status: maskedStatus(scope, shownStatus),
-            ...('result' in result
-              ? { result: { ...maskedSnapshot(scope, result.result), text: scope.text(text) } }
-              : {}),
-          } as never,
-        }));
+        return await kernel.redaction.read(async scope => {
+          // The page's words (up to 200,000 characters) are masked by the sliced door; the snapshot's short fields by the sync one.
+          const fields = 'result' in result ? { ...result.result } : undefined;
+          if (fields !== undefined && 'text' in fields) delete (fields as { text?: string }).text;
+          return {
+            kind: 'content' as const,
+            data: {
+              status: maskedStatus(scope, shownStatus),
+              ...('result' in result
+                ? {
+                    result: {
+                      ...maskedSnapshot(scope, fields as typeof result.result),
+                      text: await maskedPageText(scope, text),
+                    },
+                  }
+                : {}),
+            } as never,
+          };
+        });
       }),
     );
     return leaves(jsonResponse(content.data as BrowserActionResult));
@@ -514,14 +525,25 @@ async function browserAction(
       await kernel.act(target, 'picture', async () => {
         const result = await act();
         const shownStatus = await answerStatus(result.status);
+        // The picture's bytes (base64, up to 24 MiB) are not text and are not masked; every other field of the answer is.
+        const answered = 'result' in result ? { ...result.result } : undefined;
+        const shot = answered !== undefined && 'screenshotBase64' in answered ? answered.screenshotBase64 : '';
+        if (answered !== undefined && 'screenshotBase64' in answered)
+          delete (answered as { screenshotBase64?: string }).screenshotBase64;
         answerBody = await kernel.redaction.read(
           scope =>
             ({
               status: maskedStatus(scope, shownStatus),
-              ...('result' in result ? { result: maskedSnapshot(scope, result.result) } : {}),
+              ...(answered === undefined
+                ? {}
+                : {
+                    result: {
+                      ...maskedSnapshot(scope, answered as NonNullable<typeof answered>),
+                      ...(shot === '' ? {} : { screenshotBase64: shot }),
+                    },
+                  }),
             }) as BrowserActionResult,
         );
-        const shot = 'result' in result && 'screenshotBase64' in result.result ? result.result.screenshotBase64 : '';
         return { kind: 'picture' as const, mime: 'image/png' as const, bytes: Buffer.from(shot, 'base64') };
       }),
     );

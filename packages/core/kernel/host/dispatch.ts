@@ -40,7 +40,8 @@ import {
 import type { RefusalNote } from './refusal-log.ts';
 import { orderRoutesBySpecificity, Router } from './router.ts';
 import { PublicRouter } from './public-router.ts';
-import { callerOf, type ExactlyOnce, RECEIPT_CODES } from './receipts/exactly-once.ts';
+import { callerOf, ONCE_CODES } from '../contract/once.ts';
+import type { ExactlyOnce } from './receipts/exactly-once.ts';
 import type { SliceLog } from './pacer.ts';
 import { timedRoute, type WorkFeed } from './work-feed.ts';
 
@@ -460,17 +461,16 @@ export class Dispatcher {
       return errorResponse(
         503,
         'this daemon cannot keep a receipt right now, so it makes no change',
-        RECEIPT_CODES.unavailable,
+        ONCE_CODES.unavailable,
       );
-    return await receipts.run(
+    return await receipts.serve(
       {
         request: call.request,
         route: `${route.method} ${route.path}`,
         caller: callerOf(standing, call.request),
-        windowHours: idempotent.windowHours,
-        reconcile: idempotent.reconcile,
+        idempotent,
       },
-      request => effect({ ...call, request }),
+      (request, once) => effect({ ...call, request, ...(once === undefined ? {} : { once }) }),
     );
   }
 

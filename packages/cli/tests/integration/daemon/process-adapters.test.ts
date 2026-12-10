@@ -117,6 +117,18 @@ describe('signalling and probing a process', () => {
     }
   });
 
+  it('should not call a live process a zombie when its /proc entry cannot be read', async () => {
+    // A /proc that answers for `self` but holds no entry for this pid (a hidepid mount, or a process that raced away):
+    // the process answered `kill(pid, 0)`, so it is alive, and `ps` is never asked.
+    const dir = await temp();
+    const proc = join(dir, 'proc');
+    await mkdir(join(proc, 'self'), { recursive: true });
+    await writeFile(join(proc, 'self', 'stat'), '1 (fy) S 0\n');
+    const zombieByPs = await script(dir, 'ps-zombie', 'Z+\n', 0);
+
+    should(new BunDaemonProcess({ procDirectory: proc, ps: zombieByPs }).alive(process.pid)).be.true();
+  });
+
   it('should see a zombie as not alive on a host with no /proc too, by asking ps for its state', async () => {
     // macOS has no /proc: `ps -o stat=` is where an unreaped process shows as `Z`.
     const dir = await temp();

@@ -1,0 +1,110 @@
+import type { StatePort } from '@ferretry/kernel/contract';
+import {
+  type FerretDetails,
+  FerretDetailsFile,
+  FerretFiles,
+  type FerretId,
+  type FerretRecord,
+  type FerretSummary,
+  type FerretWaiting,
+  FerretWaitFiles,
+} from '../../../contract/index.ts';
+import { type FerretRegistry, summaryOf } from './registry.ts';
+
+/**
+ * A ferret's three documents as they are on disk, read by id: its record (`ferret.json`), its start options and title
+ * (`details.json`) and its declared wait (`waiting.json`). The ONE reader both the boot (every live ferret) and an
+ * archived ferret's on-demand read (CORE-21) use, so they cannot disagree about what a ferret is.
+ */
+export interface FerretDocuments {
+  readonly record: FerretRecord;
+  readonly details?: FerretDetails;
+  readonly waiting?: FerretWaiting;
+  readonly finishedAt?: string;
+  /** A document that exists but could not be read: the roster is not whole, and the caller says so. */
+  readonly unreadable: readonly string[];
+}
+
+export type FerretDiskRead =
+  | { readonly kind: 'read'; readonly documents: FerretDocuments }
+  /** No record file: the ferret is gone from disk (or never was). */
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unreadable'; readonly file: string };
+
+/** Reads one ferret's documents by id. A missing record is `absent`; a record that cannot be read is `unreadable`. */
+export async function readFerretDocuments(state: Pick<StatePort, 'read'>, id: string): Promise<FerretDiskRead> {
+  const record = await state.read(FerretFiles, id);
+  if (!record.ok) return { kind: 'unreadable', file: record.error.file };
+  if (record.value === undefined) return { kind: 'absent' };
+  const unreadable: string[] = [];
+  const details = await state.read(FerretDetailsFile, id);
+  if (!details.ok) unreadable.push(details.error.file);
+  const wait = await state.read(FerretWaitFiles, id);
+  if (!wait.ok) unreadable.push(wait.error.file);
+  return {
+    kind: 'read',
+    documents: {
+      record: record.value,
+      ...(details.ok && details.value !== undefined ? { details: details.value } : {}),
+      ...(wait.ok && wait.value?.waiting !== undefined ? { waiting: wait.value.waiting } : {}),
+      ...(wait.ok && wait.value?.finishedAt !== undefined ? { finishedAt: wait.value.finishedAt } : {}),
+      unreadable,
+    },
+  };
+}
+
+/** Puts what was read into the registry, in the order the boot always used (record, details, wait, finished). */
+export function holdDocuments(registry: FerretRegistry, documents: FerretDocuments): void {
+  registry.put(documents.record);
+  if (documents.details !== undefined) registry.putDetails(documents.record.id, documents.details);
+  if (documents.waiting !== undefined) registry.putWaiting(documents.record.id, documents.waiting);
+  if (documents.finishedAt !== undefined) registry.putFinished(documents.record.id, documents.finishedAt);
+}
+
+/**
+ * Brings an archived ferret back into memory (a write revives it): reads it by id and holds it. Single flight per id, so
+ * two writers racing for one ferret read it once. Answers whether the ferret is held afterwards.
+ */
+export function ferretReviver(
+  state: Pick<StatePort, 'read'>,
+  registry: FerretRegistry,
+  /** Runs once, after an ARCHIVED ferret is held again (the flight is single, so a race announces it once). */
+  revived?: (ferret: FerretId, state: FerretRecord['state']) => Promise<void>,
+): (ferret: FerretId) => Promise<boolean> {
+  const flights = new Map<FerretId, Promise<boolean>>();
+  return async ferret => {
+    if (registry.get(ferret) !== undefined) return true;
+    if (!registry.lineage.has(ferret)) return false;
+    const running = flights.get(ferret);
+    if (running !== undefined) return await running;
+    const flight = (async () => {
+      const read = await readFerretDocuments(state, ferret);
+      if (read.kind !== 'read') return false;
+      if (registry.get(ferret) === undefined) {
+        const wasArchived = registry.lineage.isArchived(ferret);
+        holdDocuments(registry, read.documents);
+        if (wasArchived) await revived?.(ferret, read.documents.record.state);
+      }
+      return true;
+    })().finally(() => flights.delete(ferret));
+    flights.set(ferret, flight);
+    return await flight;
+  };
+}
+
+/**
+ * An ARCHIVED ferret's summary, read by id from its own documents (a read never brings it back). `undefined` for a ferret
+ * that is not archived (the registry answers for those) or whose record is gone or unreadable.
+ */
+export function archivedSummaryReader(
+  state: Pick<StatePort, 'read'>,
+  registry: FerretRegistry,
+): (ferret: FerretId) => Promise<FerretSummary | undefined> {
+  return async ferret => {
+    if (!registry.lineage.isArchived(ferret)) return undefined;
+    const read = await readFerretDocuments(state, ferret);
+    if (read.kind !== 'read') return undefined;
+    const { record, details, waiting, finishedAt } = read.documents;
+    return summaryOf(record, details, waiting, finishedAt);
+  };
+}

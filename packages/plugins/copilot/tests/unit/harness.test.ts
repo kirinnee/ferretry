@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { definePort, type FerretId, type KernelPorts } from '@ferretry/kernel/contract';
+import { definePort, type FerretId, type KernelPorts, type Redaction } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
 import { ModelCatalogSourcesSchema } from '@ferretry/plugin-logins/contract';
@@ -17,6 +17,7 @@ import {
   emptyChildEnvironment,
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
+import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import { COPILOT_CONFIG, COPILOT_SESSIONS } from '../../contract/index.ts';
 
@@ -56,11 +57,14 @@ const harnessOwner = implementDaemon(
   },
 );
 
-async function fixture(options: { version?: string; subscription?: boolean; missing?: boolean } = {}) {
+async function fixture(
+  options: { version?: string; subscription?: boolean; missing?: boolean; redaction?: Redaction } = {},
+) {
   const calls: { program: string; args: readonly string[]; env: unknown; sealed?: boolean }[] = [];
   const events = await readFile(new URL('../fixtures/events.jsonl', import.meta.url), 'utf8');
   const host = await testHost({
     plugins: [harnessOwner, daemon],
+    ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
     clock: fixedClock('2026-11-28T08:00:00Z'),
     uses: {
       logins: {
@@ -124,9 +128,9 @@ async function fixture(options: { version?: string; subscription?: boolean; miss
     model: 'claude-sonnet-5.5',
   };
   /** The session a launch bound for this ferret, and its events file planted as the CLI would write it. */
-  const seed = (session = SESSION) => {
+  const seed = (session = SESSION, body = events) => {
     host.state('copilot').plant(COPILOT_SESSIONS, JSON.stringify({ format: 1, session }), spec.ferret);
-    host.putRoot('agent-homes', `${spec.ferret}/session-state/${session}/events.jsonl`, events);
+    host.putRoot('agent-homes', `${spec.ferret}/session-state/${session}/events.jsonl`, body);
   };
   return { host, probe, harness, spec, calls, seed, runner: new FakeRunner() };
 }
@@ -134,6 +138,34 @@ async function fixture(options: { version?: string; subscription?: boolean; miss
 harnessConformance('registered GitHub Copilot', async () => {
   const f = await fixture();
   return { harness: f.harness, runner: f.runner, spec: f.spec, deliveredCount: () => 0, deliversElsewhere: true };
+});
+
+describe('CORE-4c-3: Copilot masks a session through textAsync', () => {
+  const message = (id: string, text: string) =>
+    `${JSON.stringify({ id, type: 'user.message', timestamp: '2026-11-28T08:00:01.000Z', data: { content: text } })}\n`;
+  test('the transcript equals the sync text’s answer with a planted secret, and never asks the sync text for a large one (cap: 64 MiB events file, session-store.ts)', async () => {
+    const gauges = { sync: { big: 0, sliced: 0 }, sliced: { big: 0, sliced: 0 } };
+    const old = await fixture({ redaction: standIn(gauges.sync, false) });
+    const now = await fixture({ redaction: standIn(gauges.sliced, true) });
+    const body =
+      (await readFile(new URL('../fixtures/events.jsonl', import.meta.url), 'utf8')) +
+      message('e99', `key ${SECRET} end`);
+    old.seed(SESSION, body);
+    now.seed(SESSION, body);
+    const before = await old.harness.transcript.read(old.spec.ferret);
+    const after = await now.harness.transcript.read(now.spec.ferret);
+    expect(after).toEqual(before);
+    expect(JSON.stringify(after)).not.toContain(SECRET);
+    expect(JSON.stringify(after)).toContain(MASKED);
+    expect(gauges.sliced.sliced).toBeGreaterThan(0);
+    old.seed(SESSION, message('e1', `${SECRET} ${'y'.repeat(100 * 1024)}`));
+    now.seed(SESSION, message('e1', `${SECRET} ${'y'.repeat(100 * 1024)}`));
+    expect(await now.harness.transcript.read(now.spec.ferret)).toEqual(
+      await old.harness.transcript.read(old.spec.ferret),
+    );
+    expect(gauges.sliced.big).toBe(0);
+    for (const f of [old, now]) await f.host.stop();
+  }, 60_000);
 });
 
 describe('Copilot private launches', () => {

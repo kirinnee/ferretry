@@ -6,8 +6,16 @@
  * Daemon halves and tests only (`kernel-worker` area).
  */
 export { StoreDamagedError } from '../host/state/errors.ts';
-export { type CallOptions, type MainSlice, type OpenWorkerDbOptions, type WorkerDb, openWorkerDb } from './client.ts';
+export {
+  type CallOptions,
+  type MainSlice,
+  type OpenWorkerDbOptions,
+  type SettlingWorkerDb,
+  type WorkerDb,
+  openWorkerDb,
+} from './client.ts';
 export { requestDigest } from './digest.ts';
+export { callerFull, dbFailureResponse } from './once.ts';
 export {
   type ChangeMark,
   type ChangeRow,

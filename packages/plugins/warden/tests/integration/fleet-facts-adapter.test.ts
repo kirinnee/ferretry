@@ -129,3 +129,42 @@ describe('the fleet facts the Warden moves a ferret from (the real adapter)', ()
     });
   });
 });
+
+describe('the self-renewing login facts the adapter reads at the boundary', () => {
+  const read = async (login: Record<string, unknown>) =>
+    (
+      await facts({
+        logins: { list: async () => ({ logins: [{ id: 'l1', status: { word: 'ready' }, ...login }] }) as never },
+      })
+    ).credentials[0];
+
+  test('a well formed pool, provider, ended, counter and expected end are kept', async () => {
+    const credential = await read({
+      pool: 'work',
+      provider: 'openai',
+      ended: { signIn: 2, reason: 'revoked', since: NOW, extra: 'dropped' },
+      signInCounter: 3,
+      expectedEndAt: NOW,
+    });
+    expect(credential).toEqual({
+      id: 'l1',
+      status: { word: 'ready' },
+      pool: 'work',
+      provider: 'openai',
+      ended: { signIn: 2, reason: 'revoked', since: NOW },
+      signInCounter: 3,
+      expectedEndAt: NOW,
+    } as never);
+  });
+
+  test('a malformed one is absent, and the row is never rejected for it', async () => {
+    for (const bad of [
+      { pool: 'team', provider: 'google', ended: 'yes', signInCounter: -1, expectedEndAt: 5 },
+      { ended: { signIn: 1.5, reason: 'x', since: NOW }, signInCounter: 1.5 },
+      { ended: { signIn: 1, reason: 7, since: NOW } },
+      { ended: ['no'] },
+    ]) {
+      expect(await read(bad)).toEqual({ id: 'l1', status: { word: 'ready' } } as never);
+    }
+  });
+});

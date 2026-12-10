@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import { UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
 import { browserMic, type MicEnvironment, type OpenEncoder } from '../../../app/lib/stream/mic-source.ts';
-import { type MicUnit, openVoiceStream } from '../../../app/lib/stream/voice-stream.ts';
+import { type MicState, type MicUnit, openVoiceStream } from '../../../app/lib/stream/voice-stream.ts';
+import { quietPage } from '../../support/app/mic-page.ts';
 import { sentUnit } from '../../support/app/stream-wire.ts';
 
 /**
@@ -30,6 +31,13 @@ const flush = async (): Promise<void> => {
 };
 const peakOf = (unit: MicUnit): number => new Int16Array(unit.packet.buffer, unit.packet.byteOffset, 2)[1] ?? 0;
 
+interface FakeTrack {
+  readonly listeners: Map<string, (() => void)[]>;
+  readyState: 'live' | 'ended';
+  stopped: boolean;
+  fire(type: 'mute' | 'unmute' | 'ended'): void;
+}
+
 interface Fake {
   readonly environment: MicEnvironment;
   readonly constraints: MediaStreamConstraints[];
@@ -39,18 +47,47 @@ interface Fake {
   /** What the browser calls with each block of microphone samples. */
   process(block: Float32Array): void;
   readonly node: { onaudioprocess: ((event: unknown) => void) | null; disconnected: number };
+  /** Every capture the browser handed out, newest last. */
+  readonly tracks: FakeTrack[];
+  readonly page: { visible: boolean; now: number };
+  /** Page visibility changed (the page's `visibilitychange`). */
+  show(visible: boolean): void;
+  /** Time passes: the watchdog's timer runs once per 500 ms step. */
+  advance(ms: number): void;
+  /** The next `getUserMedia` fails with this. */
+  failNext(cause: unknown): void;
+  readonly sources: { connects: number; disconnects: number };
+  readonly contextResumes: () => number;
+  readonly watching: () => number;
 }
 
 function fake(sampleRate: number): Fake {
   const constraints: MediaStreamConstraints[] = [];
+  const tracks: FakeTrack[] = [];
   let stops = 0;
   let closes = 0;
+  let resumes = 0;
+  let failure: unknown;
   const gain = { value: 1 };
   const node = { onaudioprocess: null as ((event: unknown) => void) | null, disconnected: 0 };
+  const sources = { connects: 0, disconnects: 0 };
+  const page = { visible: true, now: 0 };
+  const visibility = new Set<() => void>();
+  const timers = new Set<{ run: () => void; ms: number; at: number }>();
   const context = {
     sampleRate,
     destination: {},
-    createMediaStreamSource: () => ({ connect: () => undefined }),
+    resume: async () => {
+      resumes += 1;
+    },
+    createMediaStreamSource: () => ({
+      connect: () => {
+        sources.connects += 1;
+      },
+      disconnect: () => {
+        sources.disconnects += 1;
+      },
+    }),
     createScriptProcessor: () => ({
       get onaudioprocess() {
         return node.onaudioprocess;
@@ -72,17 +109,52 @@ function fake(sampleRate: number): Fake {
     environment: {
       getUserMedia: async wanted => {
         constraints.push(wanted);
-        return {
-          getTracks: () => [
-            {
-              stop: () => {
-                stops += 1;
-              },
-            },
-          ],
-        } as unknown as MediaStream;
+        if (failure !== undefined) {
+          const cause = failure;
+          failure = undefined;
+          throw cause;
+        }
+        const track: FakeTrack & {
+          stop(): void;
+          addEventListener(type: string, run: () => void): void;
+          removeEventListener(type: string, run: () => void): void;
+        } = {
+          listeners: new Map(),
+          readyState: 'live',
+          stopped: false,
+          stop() {
+            stops += 1;
+            this.stopped = true;
+          },
+          addEventListener(type, run) {
+            this.listeners.set(type, [...(this.listeners.get(type) ?? []), run]);
+          },
+          removeEventListener(type, run) {
+            this.listeners.set(
+              type,
+              (this.listeners.get(type) ?? []).filter(other => other !== run),
+            );
+          },
+          fire(type) {
+            if (type === 'ended') this.readyState = 'ended';
+            for (const run of [...(this.listeners.get(type) ?? [])]) run();
+          },
+        };
+        tracks.push(track);
+        return { getTracks: () => [track] } as unknown as MediaStream;
       },
       createContext: () => context as unknown as AudioContext,
+      visible: () => page.visible,
+      onVisibility: run => {
+        visibility.add(run);
+        return () => void visibility.delete(run);
+      },
+      now: () => page.now,
+      repeat: (run, ms) => {
+        const timer = { run, ms, at: page.now + ms };
+        timers.add(timer);
+        return () => void timers.delete(timer);
+      },
     },
     constraints,
     trackStops: () => stops,
@@ -90,6 +162,29 @@ function fake(sampleRate: number): Fake {
     gain: () => gain.value,
     process: block => node.onaudioprocess?.({ inputBuffer: { getChannelData: () => block } }),
     node,
+    tracks,
+    page,
+    show: visible => {
+      page.visible = visible;
+      for (const run of [...visibility]) run();
+    },
+    advance: ms => {
+      const end = page.now + ms;
+      while (page.now < end) {
+        page.now = Math.min(end, page.now + 500);
+        for (const timer of [...timers])
+          if (timer.at <= page.now && timers.has(timer)) {
+            timer.at += timer.ms;
+            timer.run();
+          }
+      }
+    },
+    failNext: cause => {
+      failure = cause;
+    },
+    sources,
+    contextResumes: () => resumes,
+    watching: () => timers.size + visibility.size,
   };
 }
 
@@ -143,6 +238,7 @@ describe('the browser microphone', () => {
     let contexts = 0;
     const mic = browserMic(
       {
+        ...quietPage,
         getUserMedia: () => new Promise<MediaStream>(resolve => (release = resolve)),
         createContext: () => {
           contexts += 1;
@@ -243,6 +339,7 @@ describe('the browser microphone', () => {
   test('a refused microphone rejects start', async () => {
     const mic = browserMic(
       {
+        ...quietPage,
         getUserMedia: async () => {
           throw new Error('denied');
         },
@@ -257,10 +354,14 @@ describe('the browser microphone', () => {
 });
 
 describe("the default environment is the page's own", () => {
-  const real = { audioContext: (globalThis as { AudioContext?: unknown }).AudioContext };
+  const real = {
+    audioContext: (globalThis as { AudioContext?: unknown }).AudioContext,
+    document: (globalThis as { document?: unknown }).document,
+  };
   afterEach(() => {
     (globalThis as { AudioContext?: unknown }).AudioContext = real.audioContext;
     Reflect.deleteProperty(globalThis.navigator, 'mediaDevices');
+    (globalThis as { document?: unknown }).document = real.document;
   });
 
   test("getUserMedia is navigator.mediaDevices's and the context is opened at 16 kHz", async () => {
@@ -282,7 +383,7 @@ describe("the default environment is the page's own", () => {
         opened.push(options.sampleRate);
       }
       createMediaStreamSource() {
-        return { connect: () => undefined };
+        return { connect: () => undefined, disconnect: () => undefined };
       }
       createScriptProcessor() {
         return { connect: () => undefined, disconnect: () => undefined, onaudioprocess: null };
@@ -292,12 +393,29 @@ describe("the default environment is the page's own", () => {
       }
       async close() {}
     };
+    const states: MicState[] = [];
+    const listeners = new Set<() => void>();
+    (globalThis as { document?: unknown }).document = {
+      visibilityState: 'hidden',
+      addEventListener: (_type: string, run: () => void) => void listeners.add(run),
+      removeEventListener: (_type: string, run: () => void) => void listeners.delete(run),
+    };
     const mic = browserMic(undefined, encoder);
-    await mic.start(() => undefined, 'clean', FAILED);
+    await mic.start(
+      () => undefined,
+      'clean',
+      FAILED,
+      state => void states.push(state),
+    );
+    // The page's own clock, timers and visibility: a hidden page with no samples is paused once the check has run.
+    for (const run of [...listeners]) run();
+    await new Promise(resolve => setTimeout(resolve, 2_100));
     mic.stop();
+    expect(listeners.size).toBe(0);
+    expect(states).toEqual([{ paused: true }]);
     expect(opened).toEqual([16_000]);
     expect(wanted).toHaveLength(1);
-  });
+  }, 10_000);
 });
 
 describe('muted audio never leaves the microphone (the real browserMic into the real stream)', () => {
@@ -440,5 +558,155 @@ describe('the units are encoded here, in order, and a mute cannot be overtaken b
     await mic.start(() => undefined, 'clean', FAILED);
     mic.stop();
     expect(closed).toBe(1);
+  });
+});
+
+describe('a microphone that is paused, not ended (V-11, B-3)', () => {
+  const open = async (visible = true) => {
+    const f = fake(16_000);
+    f.page.visible = visible;
+    const states: MicState[] = [];
+    const units: MicUnit[] = [];
+    const mic = browserMic(f.environment, encoder);
+    await mic.start(
+      unit => void units.push(unit),
+      'clean',
+      FAILED,
+      state => void states.push(state),
+    );
+    return { f, mic, states, units };
+  };
+  const block = new Float32Array(2048).fill(0.25);
+
+  test('the track going mute pauses it: the capture stays open and the units keep their cadence', async () => {
+    const { f, states, units } = await open();
+    f.tracks[0]?.fire('mute');
+    expect(states).toEqual([{ paused: true }]);
+    expect(f.trackStops()).toBe(0);
+    f.process(block);
+    await flush();
+    expect(units).toHaveLength(3);
+  });
+
+  test('the track coming back unmuted, with the page visible, is the mic back', async () => {
+    const { f, states } = await open();
+    f.tracks[0]?.fire('mute');
+    f.tracks[0]?.fire('mute');
+    f.tracks[0]?.fire('unmute');
+    expect(states).toEqual([{ paused: true }, { paused: false }]);
+    // An unmute that was never a pause says nothing.
+    f.tracks[0]?.fire('unmute');
+    expect(states).toHaveLength(2);
+  });
+
+  test('an unmute while the page is hidden waits for the page', async () => {
+    const { f, states } = await open();
+    f.tracks[0]?.fire('mute');
+    f.page.visible = false;
+    f.tracks[0]?.fire('unmute');
+    expect(states).toEqual([{ paused: true }]);
+  });
+
+  test('an ended track pauses it and, the page being visible, reopens it at once with no tap', async () => {
+    const { f, states } = await open();
+    f.tracks[0]?.fire('ended');
+    await flush();
+    expect(states).toEqual([{ paused: true }, { paused: false }]);
+    expect(f.constraints).toHaveLength(2);
+    expect(f.tracks[0]?.stopped).toBe(true);
+    expect(f.contextResumes()).toBe(1);
+    expect(f.sources.connects).toBe(2);
+    expect(f.sources.disconnects).toBe(1);
+    // The new capture is the one listened to now.
+    f.tracks[1]?.fire('mute');
+    expect(states.at(-1)).toEqual({ paused: true });
+  });
+
+  test('a hidden page that stops delivering samples pauses it after 1.5 s; one that keeps delivering does not', async () => {
+    const { f, states } = await open();
+    f.show(false);
+    f.advance(1_000);
+    f.process(block);
+    f.advance(1_000);
+    expect(states).toEqual([]);
+    f.advance(1_000);
+    expect(states).toEqual([{ paused: true }]);
+    // Said once.
+    f.advance(5_000);
+    expect(states).toHaveLength(1);
+  });
+
+  test('a visible page that is quiet is not paused', async () => {
+    const { f, states } = await open();
+    f.advance(10_000);
+    expect(states).toEqual([]);
+  });
+
+  test('the page coming back reopens the capture by itself and says the mic is back', async () => {
+    const { f, states, units } = await open();
+    f.show(false);
+    f.advance(2_000);
+    expect(states).toEqual([{ paused: true }]);
+    f.show(false); // another change while hidden asks for nothing
+    expect(f.constraints).toHaveLength(1);
+    f.show(true);
+    await flush();
+    expect(f.constraints).toHaveLength(2);
+    expect(states).toEqual([{ paused: true }, { paused: false }]);
+    expect(f.tracks[0]?.stopped).toBe(true);
+    // The first block after a reopen is silence (it may hold what was captured while away), then audio again.
+    f.process(block);
+    f.process(block);
+    await flush();
+    expect(units.length).toBeGreaterThan(0);
+  });
+
+  test('a page that comes back with the mic not paused asks for nothing', async () => {
+    const { f } = await open();
+    f.show(false);
+    f.show(true);
+    await flush();
+    expect(f.constraints).toHaveLength(1);
+  });
+
+  test('a reopen that fails says why and stays paused; resume() tries again and succeeds', async () => {
+    const { f, mic, states } = await open();
+    f.tracks[0]?.fire('mute');
+    f.page.visible = false;
+    f.failNext(Object.assign(new Error('x'), { name: 'NotAllowedError' }));
+    f.show(true);
+    await flush();
+    expect(states.at(-1)).toEqual({
+      paused: true,
+      failure: 'The microphone is blocked. Allow it for this site, then tap Resume.',
+    });
+    f.failNext(new Error('busy'));
+    await mic.resume();
+    expect(states.at(-1)).toEqual({
+      paused: true,
+      failure: 'The microphone could not be reopened. Tap Resume to try again.',
+    });
+    await mic.resume();
+    expect(states.at(-1)).toEqual({ paused: false });
+  });
+
+  test('two reopens at once make one request', async () => {
+    const { f, mic } = await open();
+    f.tracks[0]?.fire('mute');
+    await Promise.all([mic.resume(), mic.resume()]);
+    expect(f.constraints).toHaveLength(2);
+  });
+
+  test('stop while paused lets go of the page, the timers and the capture; a reopen that lands after it is released', async () => {
+    const { f, mic } = await open();
+    f.tracks[0]?.fire('mute');
+    const pending = mic.resume();
+    mic.stop();
+    await pending;
+    await flush();
+    expect(f.tracks.every(track => track.stopped)).toBe(true);
+    expect(f.watching()).toBe(0);
+    await mic.resume(); // nothing is open: nothing to reopen
+    expect(f.constraints).toHaveLength(2);
   });
 });

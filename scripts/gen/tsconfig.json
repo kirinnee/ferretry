@@ -18,6 +18,7 @@
     "../validate/no-compat.ts",
     "../validate/one-format.ts",
     "../validate/pins.ts",
+    "../validate/security-index.ts",
     "../validate/plugin-graph.ts",
     "../validate/ports-pending.ts",
     "../validate/read-scoped.ts",

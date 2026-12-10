@@ -1,0 +1,234 @@
+import type { FerretId, FerretRecord, FerretState } from '../../../contract/index.ts';
+
+/**
+ * THE LINEAGE INDEX (CORE-21): one small row for EVERY ferret the machine ever started, archived or not, and the one
+ * authority for "who started whom". `mayTouch` and `isAncestorOf` read ONLY this index, so a ferret that left memory
+ * (its full record is read from disk by id) never changes what a live child of it may reach or be reached by.
+ *
+ * A row is the five facts the rule needs and nothing else (~40 B on disk): id, parent, mode, state and when it ended.
+ * The index is kept in memory as a plain map (so the answers stay synchronous, as every caller needs) and mirrored,
+ * write-through, to a sqlite file by a {@link LineageSink}; at boot it is loaded by keyset pages, never from the records.
+ *
+ * Pure: no file, no clock. The registry owns one and updates it in the same turn as its own maps.
+ */
+
+/** Deepest lineage the ancestor walk follows; a longer chain is treated as not an ancestor (today's value). */
+const MAX_LINEAGE_DEPTH = 16;
+
+export type LineageMode = 'auto' | 'interactive';
+
+/** One ferret's lineage row. `endedAtMs` is present only while the ferret is stopped (when it stopped). */
+export interface LineageRow {
+  readonly id: FerretId;
+  readonly parent?: FerretId;
+  readonly mode?: LineageMode;
+  readonly state: FerretState;
+  /** Creation instant in epoch ms: children come back in creation order. */
+  readonly createdAtMs: number;
+  readonly endedAtMs?: number;
+  /** True once the ferret left memory: its record is read from disk by id and a write revives it. */
+  readonly archived: boolean;
+}
+
+/** Where rows are made durable: called after every change, never awaited by the index. */
+export interface LineageSink {
+  upsert(row: LineageRow): void;
+  remove(id: FerretId): void;
+}
+
+/** The row for a record: its mode is the effective one (the record's own, else the start option). */
+export function lineageRowOf(record: FerretRecord, mode: LineageMode | undefined, archived = false): LineageRow {
+  const created = Date.parse(record.createdAt);
+  const ended = Date.parse(record.stateAt);
+  return {
+    id: record.id,
+    ...(record.parent === undefined ? {} : { parent: record.parent }),
+    ...(mode === undefined ? {} : { mode }),
+    state: record.state,
+    createdAtMs: Number.isNaN(created) ? 0 : created,
+    ...(record.state === 'stopped' && !Number.isNaN(ended) ? { endedAtMs: ended } : {}),
+    archived,
+  };
+}
+
+const sameRow = (a: LineageRow, b: LineageRow): boolean =>
+  a.parent === b.parent &&
+  a.mode === b.mode &&
+  a.state === b.state &&
+  a.createdAtMs === b.createdAtMs &&
+  a.endedAtMs === b.endedAtMs &&
+  a.archived === b.archived;
+
+export class LineageIndex {
+  private readonly rows = new Map<FerretId, LineageRow>();
+  private readonly kids = new Map<FerretId, Set<FerretId>>();
+  private archivedTotal = 0;
+
+  constructor(private sink: LineageSink | undefined = undefined) {}
+
+  /** Attaches (or detaches) the durable mirror. Rows loaded with {@link load} are never written back. */
+  attach(sink: LineageSink | undefined): void {
+    this.sink = sink;
+  }
+
+  size(): number {
+    return this.rows.size;
+  }
+
+  /** Every id held (archived included). In memory only: never a file. */
+  ids(): readonly FerretId[] {
+    return [...this.rows.keys()];
+  }
+
+  archivedCount(): number {
+    return this.archivedTotal;
+  }
+
+  get(id: FerretId): LineageRow | undefined {
+    return this.rows.get(id);
+  }
+
+  has(id: FerretId): boolean {
+    return this.rows.has(id);
+  }
+
+  isArchived(id: FerretId): boolean {
+    return this.rows.get(id)?.archived === true;
+  }
+
+  /** The ferret that started this one; `undefined` for a lead or an unknown ferret. */
+  leadOf(id: FerretId): FerretId | undefined {
+    return this.rows.get(id)?.parent;
+  }
+
+  /** Direct helpers, archived or not, in creation order. */
+  children(id: FerretId): readonly FerretId[] {
+    const found = this.kids.get(id);
+    if (found === undefined) return [];
+    return [...found].sort((a, b) => {
+      const left = this.rows.get(a)?.createdAtMs ?? 0;
+      const right = this.rows.get(b)?.createdAtMs ?? 0;
+      return left - right || a.localeCompare(b);
+    });
+  }
+
+  /** Direct helpers that are not archived. */
+  liveChildren(id: FerretId): readonly FerretId[] {
+    return this.children(id).filter(child => this.rows.get(child)?.archived !== true);
+  }
+
+  /**
+   * Whether `ancestor` started `ferret`, directly or through a chain of leads. Fails closed: an unknown ferret, a
+   * cycle, or a chain past {@link MAX_LINEAGE_DEPTH} is "no", because this widens authority.
+   */
+  isAncestorOf(ancestor: FerretId, ferret: FerretId): boolean {
+    const seen = new Set<FerretId>([ferret]);
+    let current = ferret;
+    for (let depth = 0; depth < MAX_LINEAGE_DEPTH; depth += 1) {
+      const lead = this.leadOf(current);
+      if (lead === undefined || seen.has(lead)) return false;
+      if (lead === ancestor) return true;
+      seen.add(lead);
+      current = lead;
+    }
+    return false;
+  }
+
+  /** "A ferret touches only its own; a lead also its helpers'": itself, or a ferret of its own lineage. */
+  mayTouch(caller: FerretId, target: FerretId): boolean {
+    // FAIL CLOSED: an id the index does not know is nobody's, not even its own.
+    if (!this.rows.has(target)) return false;
+    return caller === target || this.isAncestorOf(caller, target);
+  }
+
+  /** Every descendant of `root` with its depth (1 = a direct helper), breadth first, archived ones included; a cycle is cut. */
+  depths(root: FerretId): ReadonlyMap<FerretId, number> {
+    const depths = new Map<FerretId, number>([[root, 0]]);
+    const queue: FerretId[] = [root];
+    for (let at = 0; at < queue.length; at += 1) {
+      const current = queue[at] as FerretId;
+      const depth = depths.get(current) ?? 0;
+      if (depth >= MAX_LINEAGE_DEPTH) continue;
+      for (const child of this.children(current)) {
+        if (depths.has(child)) continue;
+        depths.set(child, depth + 1);
+        queue.push(child);
+      }
+    }
+    return depths;
+  }
+
+  /** Adds or replaces a ferret's row. An unchanged row costs nothing and is not written. */
+  set(row: LineageRow): void {
+    const before = this.rows.get(row.id);
+    if (before !== undefined && sameRow(before, row)) return;
+    this.place(row);
+    this.sink?.upsert(row);
+  }
+
+  /** The row for an archive or a revive: the same ferret, only its `archived` flag moved. Unknown ids answer false. */
+  setArchived(id: FerretId, archived: boolean): boolean {
+    const before = this.rows.get(id);
+    if (before === undefined) return false;
+    this.set({ ...before, archived });
+    return true;
+  }
+
+  /** Forgets a ferret (it was removed for good). */
+  delete(id: FerretId): void {
+    if (!this.drop(id)) return;
+    this.sink?.remove(id);
+  }
+
+  /** Rows read back from the durable mirror: held, never written again. */
+  load(rows: readonly LineageRow[]): void {
+    for (const row of rows) this.place(row);
+  }
+
+  /**
+   * The ferrets that are due to be archived by `cutoffMs`, oldest end first, from memory: an autonomous ferret that
+   * stopped at or before the cutoff and is not archived yet. The durable index answers the same question in sql
+   * ({@link LineageStore.due}); this is the test double of it and the boot-time reconcile's.
+   */
+  dueByEnd(cutoffMs: number, limit: number): readonly LineageRow[] {
+    return [...this.rows.values()]
+      .filter(
+        row =>
+          !row.archived && row.mode === 'auto' && row.state === 'stopped' && (row.endedAtMs ?? Infinity) <= cutoffMs,
+      )
+      .sort((a, b) => (a.endedAtMs ?? 0) - (b.endedAtMs ?? 0) || a.id.localeCompare(b.id))
+      .slice(0, limit);
+  }
+
+  private place(row: LineageRow): void {
+    const before = this.rows.get(row.id);
+    if (before?.parent !== row.parent) {
+      if (before?.parent !== undefined) {
+        const siblings = this.kids.get(before.parent);
+        siblings?.delete(row.id);
+        if (siblings?.size === 0) this.kids.delete(before.parent);
+      }
+      if (row.parent !== undefined) {
+        const siblings = this.kids.get(row.parent) ?? new Set<FerretId>();
+        siblings.add(row.id);
+        this.kids.set(row.parent, siblings);
+      }
+    }
+    if (before?.archived === true) this.archivedTotal -= 1;
+    if (row.archived) this.archivedTotal += 1;
+    this.rows.set(row.id, row);
+  }
+
+  private drop(id: FerretId): boolean {
+    const before = this.rows.get(id);
+    if (before === undefined) return false;
+    if (before.parent !== undefined) {
+      const siblings = this.kids.get(before.parent);
+      siblings?.delete(id);
+      if (siblings?.size === 0) this.kids.delete(before.parent);
+    }
+    if (before.archived) this.archivedTotal -= 1;
+    this.rows.delete(id);
+    return true;
+  }
+}

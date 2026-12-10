@@ -114,7 +114,7 @@ export default definePlugin({
     routes: [
       route('GET /v1/ferrets/:ferretId/agenda/:id', read),
       // BREACH-audited (docs/relay-protocol.md §14): ask words and status only, never a secret, token or pane text. The one digest
-      // in it is a held configuration change's (`confirms.etag`, accepted in docs/security.md); no held-config port is wired today,
+      // in it is a held configuration change's (`confirms.etag`, accepted in docs/security/agenda-answer-size.md); no held-config port is wired today,
       // so no item carries one yet.
       route('GET /v1/ferrets/:ferretId/agenda', { ...read, compress: true }),
       // No capability: the board is gated by who acts (docs/grants.md). But an answer that confirms a held
@@ -124,7 +124,7 @@ export default definePlugin({
       route('POST /v1/ferrets/:ferretId/agenda', {
         ...read,
         consultsGrants: true,
-        idempotent: { windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
       }),
       route('GET /v1/ferrets/:ferretId/agenda/:id/conversation', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions', read),
@@ -138,7 +138,7 @@ export default definePlugin({
       route('POST /v1/ferrets/:ferretId/agenda/replies', {
         ...read,
         caller: 'person',
-        idempotent: { reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
+        idempotent: { via: 'kernel', reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
       }),
       ...generated.routes,
     ],

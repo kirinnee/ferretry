@@ -179,7 +179,7 @@ pre-commit-lib.run {
 
     # A change to what `bun install` reads, committed without a recorded dependency hash, otherwise fails
     # only ten minutes into Quick Checks' Nix build. This asks Nix for nix/ferretry.nix's own
-    # `installDigest` and looks it up in nix/bun-deps.hashes. It needs `nix` and `jq` from
+    # `installDigest` and looks it up in nix/bun-deps.hashes.d/. It needs `nix` and `jq` from
     # the devshell PATH (the same Nix that runs the build), which a bun-script entry keeps, and it runs
     # in seconds. The files regex is only a trigger, so it is deliberately broad: any manifest, the
     # lockfile, anything vendored, all of nix/.
@@ -372,12 +372,12 @@ pre-commit-lib.run {
     # Daemon code holds exactly the reads that grow with history its ledger declares: a whole-store walk, a whole-file read,
     # a json document with no `maxBytes` and a sqlite query with no LIMIT cost more every day, free on a test home and an
     # outage at 10k ferrets / 8,400 tasks / 66k transcripts. See scripts/validate/no-unbounded.sh and
-    # scripts/validate/unbounded-allowlist.txt; scripts/test/scale-home builds the home the scale acceptances run on.
+    # each package's `unbounded-ledger.txt`; scripts/test/scale-home builds the home the scale acceptances run on.
     a-no-unbounded = {
       enable = true;
       name = "Daemon code declares every unbounded read";
       entry = validator "scripts/validate/no-unbounded.sh";
-      files = "^(packages/.*\\.ts|scripts/validate/(no-unbounded\\.(sh|ts)|unbounded-allowlist\\.txt))$";
+      files = "^(packages/.*(\\.ts|/unbounded-ledger\\.txt)|scripts/validate/no-unbounded\\.(sh|ts))$";
       pass_filenames = false;
       language = "system";
     };
@@ -484,7 +484,10 @@ pre-commit-lib.run {
     a-shellcheck = {
       enable = true;
       name = "Shellcheck";
-      entry = "${packages.shellcheck}/bin/shellcheck";
+      # `-x -P .`: follow a `# shellcheck source=<repo path>` directive from the repository root. Without it a sourced file is
+      # only found when it lands in the SAME batch of files pre-commit hands shellcheck, so adding or removing any .sh file moved
+      # the batch boundary and turned scripts/validate/typecheck.sh red (SC1091) with no change to it.
+      entry = "${packages.shellcheck}/bin/shellcheck -x -P .";
       files = "(.*\\.sh|^scripts/host/ferretry-loopback-firewall)$";
       pass_filenames = true;
       language = "system";

@@ -1,0 +1,7 @@
+# Descriptor-parity changes for packages/core/kernel. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/plugins	added	new in 5.0: the inventory of installed plugins (id, on/off, contract hash) the app reads to mount a plugin's views only on a matching contract (design §9.6); no table of today's to copy
+route	GET /v1/glossary	added	new in 5.0: the one vocabulary every plugin's words are merged into at build, served as public vocabulary (design §1.3); no table of today's to copy
+socket	GET /v1/bus	added	new in 5.0: the plugin event bus, one { name, payload } frame per event the caller may see, with no socket of today's to copy
+route	DELETE /v1/config/file	added	new in 5.0 (kernel batch #11): removes one declared config file for the CLI rm verbs over a config collection item; the same descriptor as PUT /v1/config/file, Gate admits it per file and a removal that loosens is held for the owner

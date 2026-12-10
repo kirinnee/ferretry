@@ -286,7 +286,9 @@ The runbook — key custody, rotation, compromise, and exactly what this does no
 [docs/pwa-release-signing.md](docs/pwa-release-signing.md).
 
 The **reader-facing security model** — every layer and what it stops, the threat table (one compromised
-machine included), recovery steps and what is not protected — is [docs/security.md](docs/security.md). It
+machine included), recovery steps and what is not protected — is [docs/security.md](docs/security.md); its long declared
+residuals (what a device keeps, an MCP App's trust, the known gaps) are one page per topic in `docs/security/`, listed by a
+generated [index](docs/security/index.md) (`bun scripts/validate/security-index.ts --write` after adding a page). It
 summarises the contracts above and owns none of them: when one of them moves, correct that page too.
 
 When a setting reaches a running ferret — live, on restart, or only for new ferrets — and how every launch
@@ -306,11 +308,14 @@ GitHub watcher that moves a task when its PR or release does, and the agenda and
 The contract, the CLI verbs and the declared gaps are [docs/board.md](docs/board.md); the one-time import of the
 old per-session task files is [docs/board-import.md](docs/board-import.md). Implement against those documents.
 
-**Finished autonomous sessions can be archived; the automatic pass is OFF by default** (`config/archive.yaml`
-`afterHours`), and it runs only once Board and Agenda both say what keeps a ferret live. When it runs, a session with
-`mode: auto` that ended longer ago than that leaves the session store's index and the live list (`GET /v1/ferrets`)
-while its record, its directory and every read of it stay; a write or a pin brings it back. Interactive sessions are
-never archived.
+**Finished autonomous ferrets are archived (72 hours after they ended; `config/archive.yaml` `afterHours` changes the age,
+`off` stops it), and an archived ferret leaves memory** — its record, summary and details leave the registry and the
+session store's index and the live list (`GET /v1/ferrets`), while its directory, its documents and every read of it stay
+(read by id from disk). A compact **lineage index** (id, parent, mode, state, ended-at, archived; one sqlite file and one
+in-memory map) stays authoritative for `mayTouch` / `isAncestorOf`, so a live helper of an archived lead keeps the same
+reach; an id it does not know is touched by nobody. The pass picks due ferrets from the index by end time and runs only once
+Board and Agenda both say what keeps a ferret live; a write or a pin brings one back. Interactive sessions are never
+archived.
 The rule, what keeps a session live, the timer and the declared gaps are [docs/session-archive.md](docs/session-archive.md).
 
 The **Claude connector** (`packages/plugins/connector`) lets the Claude app reach a machine's ferrets as a remote MCP
