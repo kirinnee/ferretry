@@ -8,8 +8,14 @@ import { decodeEvents, eventEntries, eventSession, eventUsage } from '../lib/eve
 const MAX_EVENTS_BYTES = 64 * 1024 * 1024;
 const POLL_MS = 1000;
 
-const scrub = async (value: JsonValue, mask: (text: string) => Promise<string>): Promise<JsonValue> => {
+/** Every string of a JSON value masked, its shape kept: an array stays an array. */
+export const scrub = async (value: JsonValue, mask: (text: string) => Promise<string>): Promise<JsonValue> => {
   if (typeof value === 'string') return await mask(value);
+  if (Array.isArray(value)) {
+    const items: JsonValue[] = [];
+    for (const item of value) items.push(await scrub(item, mask));
+    return items;
+  }
   if (typeof value === 'object' && value !== null) {
     const fields: Array<[string, JsonValue]> = [];
     for (const [key, item] of Object.entries(value)) fields.push([key, await scrub(item, mask)]);
@@ -108,12 +114,15 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'state' | 'cloc
             if (info?.folder === undefined) continue;
             if (folder !== undefined && info.folder !== folder) continue;
             found.push(
-              await kernel.redaction.read(scope => ({
-                id: session,
-                folder: scope.text(info.folder ?? ''),
-                ...(info.title === undefined ? {} : { title: scope.text(info.title) }),
-                updatedAt: instantFromEpochMs(info.updatedAt),
-              })),
+              await kernel.redaction.read(async scope => {
+                const text = asyncMask(scope);
+                return {
+                  id: session,
+                  folder: await text(info.folder ?? ''),
+                  ...(info.title === undefined ? {} : { title: await text(info.title) }),
+                  updatedAt: instantFromEpochMs(info.updatedAt),
+                };
+              }),
             );
           } catch {
             /* An unreadable private session is never guessed from recency or from a different home. */
