@@ -43,7 +43,7 @@ import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
 import { CORE_IDS, type PluginId } from '../contract/ids.ts';
-import { beforeListen } from './before-listen.ts';
+import { runBeforeListenHooks } from './before-listen.ts';
 import { type BootPhases, createBootPhases } from './boot-phases.ts';
 import { type HomeLockLease, StateHomeLockedError } from './state/home-lock.ts';
 import {
@@ -1791,13 +1791,7 @@ async function bootLocked(
     stop: () => stopHost(),
   };
 
-  for (const [id, ctx] of bootContexts) {
-    const record = records.get(id);
-    const run = record?.half?.beforeListen;
-    if (record?.status !== 'serving' || run === undefined) continue;
-    phases.mark(`beforeListen:${id}`);
-    await beforeListen(() => run(ctx), id, clock, log);
-  }
+  await runBeforeListenHooks(bootContexts, records, name => phases.mark(name), clock, log); // overlapped, CORE-70b
 
   // 7. Listen: the local listener and every carrier.
   phases.mark('listen');

@@ -12,6 +12,7 @@ import { createStartGate } from './lib/ferrets/start-gate.ts';
 import { lazyReservations } from './lib/ferrets/reservations.ts';
 import { archivedAccess, revivingService } from './lib/registry/archived-access.ts';
 import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retry.ts';
+import { BootAnnouncements } from './lib/registry/boot-announcements.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
@@ -126,6 +127,9 @@ const mintId = (nowMs: number): FerretId => `${nowMs.toString(36)}-${randomBytes
  */
 const FERRETS_READY_WAIT_MS = 4_000;
 
+/** How many boot announcements go out before the event loop gets a turn (CORE-70b). */
+const ANNOUNCE_SLICE = 100;
+
 /** The start reservations' database thread (`workers/reservations.worker.ts`; embedded in the binary by its declaration). */
 const RESERVATIONS_WORKER_URL = new URL('./workers/reservations.worker.ts', import.meta.url);
 /** The lineage index's database thread (`workers/lineage.worker.ts`; embedded in the binary by its declaration). */
@@ -135,12 +139,17 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   const { kernel, hooks, needs } = ctx;
   const log = kernel.log.child('ferrets');
   let generation = 0;
-  // I108: publish at the registry mutation, including removal, after the service's durable write.
+  // I108: announce at the registry mutation, including removal, after the service's durable write. The ones the boot makes while
+  // it fills the registry from disk wait for the listener and go out paced (CORE-70b); every later change goes out at once.
+  const announcements = new BootAnnouncements<ReturnType<typeof FerretsChanged.schema.parse>>(
+    event => kernel.events.publish(FerretsChanged, event),
+    ANNOUNCE_SLICE,
+  );
   const registry = new FerretRegistry(
     [],
     change => {
       generation += 1;
-      kernel.events.publish(FerretsChanged, { ...change, generation });
+      announcements.push({ ...change, generation });
     },
     summary => relocations.mark(summary),
   );
@@ -235,6 +244,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     if (held.ok && held.value !== undefined) for (const entry of held.value.tokens) tokens.add(entry as TokenEntry);
     hydrated = true;
   })();
+  // The boot's announcements, once the daemon is listening: ANNOUNCE_SLICE at a time, a turn for the loop between slices.
+  kernel.jobs.add({
+    id: 'ferrets.announce-boot',
+    schedule: { onceAfterStart: true },
+    run: async signal => {
+      await announcements.drain(ANNOUNCE_SLICE, async () => await kernel.clock.sleep(milliseconds(0)), signal);
+    },
+  });
   // A fresh runner has no launch bindings. Restore each persisted pane's registered key so its screen can be read and a
   // send can type. This cannot run while the records load: the Runners provider is built AFTER Ferrets (Terminals needs
   // Ferrets), so it is 'unavailable' there. A job runs once the daemon has started, when every provider is in place.
