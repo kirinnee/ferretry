@@ -2,8 +2,12 @@
  * THE SESSION ARCHIVE, MOUNTED (U6): finished autonomous ferrets leave the live set, and the people who asked can still
  * read them (docs/session-archive.md). Today's `createSessionArchive` over `DaemonStorage`, run by one kernel job.
  *
+ * ON BY DEFAULT (CORE-21): an autonomous ferret that ended 72 hours ago leaves memory; `archive.yaml` `afterHours` changes the
+ * age (until CORE-20's `retention.yaml` replaces it) and `off` stops the pass. An archived ferret keeps its row in the lineage
+ * index, so what it started and who started it are unchanged; its full record is read by id from disk and a write revives it.
+ *
  * FAIL SAFE, because archiving hides sessions:
- *   - It is OFF until `archive.yaml` names an age (`afterHours`); what is already archived stays readable either way.
+ *   - `off` stops the pass; what is already archived stays readable either way.
  *   - Board and Agenda each say what keeps a ferret live (`ArchiveKeeps`, a hook Ferrets offers because core imports no
  *     plugin). While EITHER has not contributed its half, no pass runs; and a source that fails keeps every ferret it was
  *     asked about. An absent answer is "keep live", never "archive".
@@ -19,7 +23,8 @@
  * THE TIMER is no timer of ours: the kernel job ticks every 60 s and a pass runs only when it is DUE: an hour after the
  * last one, or a minute after a pass that left qualifying sessions behind (the per-pass bound), as today. No dynamic timer.
  */
-import type { Log } from '@ferretry/kernel/contract';
+import type { Archivable, Log, RetentionOutcome } from '@ferretry/kernel/contract';
+import { epochMs, instantFromEpochMs } from '@ferretry/std';
 import { z } from 'zod';
 import {
   ArchiveCardStandingsSchema,
@@ -30,6 +35,9 @@ import {
 } from '../../contract/index.ts';
 import { createSessionArchive, type SessionArchive } from '../adapters/session/archive/session-archive.ts';
 import type { DaemonStorage } from '../adapters/storage/session-storage.ts';
+import type { LineageIndex } from '../lib/registry/lineage-index.ts';
+import type { LineageStore } from '../lib/registry/lineage-store.ts';
+import type { FerretRegistry } from '../lib/registry/registry.ts';
 import type { SessionArchiveSubsystem } from '../lib/runtime/mounts/session-archive.ts';
 import { ARCHIVE_PASS_LIMIT_DEFAULT } from '../lib/session/archive/index.ts';
 import type { LaneCategory, OpenTaskStanding } from '../lib/session/peers/board.ts';
@@ -59,10 +67,14 @@ const LANES: ReadonlySet<string> = new Set<LaneCategory>([
   'closed',
 ]);
 
-/** The setting as milliseconds, or `undefined` for "off" (absent, `off`, or no key). */
+/** How long an autonomous ferret stays in memory after it ended when nothing says otherwise. */
+const ARCHIVE_AFTER_HOURS_DEFAULT = 72;
+
+/** The setting as milliseconds: the number named, the default when none is, `undefined` only for `off`. */
 export function archiveAfterMs(settings: ArchiveSettings | undefined): number | undefined {
   const hours = settings?.afterHours;
-  return typeof hours === 'number' ? hours * HOUR_MS : undefined;
+  if (hours === 'off') return undefined;
+  return (typeof hours === 'number' ? hours : ARCHIVE_AFTER_HOURS_DEFAULT) * HOUR_MS;
 }
 
 /**
@@ -82,6 +94,10 @@ const standing = (task: z.output<typeof ArchiveCardStandingsSchema>[number]): Op
 
 export interface ArchiveDeps {
   readonly storage: DaemonStorage;
+  /** The lineage index: who is due by end time and who has live helpers, from memory and one indexed query. */
+  readonly lineage: { readonly index: LineageIndex; readonly store: Pick<LineageStore, 'due'> };
+  /** Ferrets that left the live set: their records leave memory and `FerretChanged` `archived` is announced. */
+  readonly archived: (ids: readonly string[]) => Promise<readonly string[]>;
   /** The one setting (`kernel.config.file(ArchiveConfigFile)`), read at each tick. */
   readonly settings: () => ArchiveSettings | undefined;
   readonly nowMs: () => number;
@@ -105,6 +121,8 @@ export interface ArchiveDeps {
 export interface MountedArchive {
   /** The routes' view: count and list always, and `run` only while a pass may run. */
   readonly subsystem: SessionArchiveSubsystem;
+  /** The `ferret` kind the kernel's retention runner drives (CORE-20): due from the lineage index, archive one by id. */
+  readonly archivable: Archivable;
   /** What the kernel job calls every {@link ARCHIVE_TICK_MS}: runs a pass only when one is due; `signal` stops it. */
   tick(signal?: AbortSignal): Promise<void>;
 }
@@ -171,6 +189,8 @@ export function buildArchive(deps: ArchiveDeps): MountedArchive {
     createSessionArchive({
       directory: deps.directory,
       storage: deps.storage,
+      lineage: deps.lineage,
+      archived: deps.archived,
       clock: { nowMs: deps.nowMs },
       afterMs,
       passLimit: deps.passLimit ?? ARCHIVE_PASS_LIMIT_DEFAULT,
@@ -193,8 +213,19 @@ export function buildArchive(deps: ArchiveDeps): MountedArchive {
   /** Whether Board AND Agenda have both answered for their half: the only condition a pass may run under. */
   const answered = (): boolean => boards().length > 0 && agendas().length > 0;
 
+  const archivable = ferretArchivable({
+    lineage: deps.lineage,
+    afterMs: () => archiveAfterMs(deps.settings()),
+    archiveOne: async id => {
+      const afterMs = archiveAfterMs(deps.settings());
+      if (afterMs === undefined || !answered()) return false;
+      await deps.loaded();
+      return (await archiving(afterMs).archiveOne?.(id)) === true;
+    },
+  });
   return {
     subsystem: reading,
+    archivable,
     tick: async signal => {
       if (signal?.aborted === true) return;
       const afterMs = archiveAfterMs(deps.settings());
@@ -223,5 +254,96 @@ export function buildArchive(deps: ArchiveDeps): MountedArchive {
         });
       }
     },
+  };
+}
+
+/**
+ * Ferrets that left the live set leave memory, in the order the security of it needs: the row that says "archived" is
+ * COMMITTED to the lineage database FIRST (`flush` answers whether everything pending is committed); only then is the record
+ * evicted and the change announced. A crash in between leaves the ferret live (the next boot reads it), never evicted and
+ * unmarked; an index that cannot commit evicts nothing and says so once. Answers the ferrets that really left memory.
+ */
+export function evictArchived(deps: {
+  readonly registry: Pick<FerretRegistry, 'lineage' | 'evict' | 'get'>;
+  readonly flush: () => Promise<boolean>;
+  /** Whether the session store's own archive still says this ferret is archived. */
+  readonly sessionArchived: (ferret: string) => boolean;
+  /** Takes a ferret back out of the session store's archive (what a write does), so both halves agree. */
+  readonly retain: (ferret: string) => Promise<void>;
+  readonly announce: (ferret: FerretId, state: FerretState) => void;
+  readonly log: Pick<Log, 'warn'>;
+}): (ids: readonly string[]) => Promise<readonly string[]> {
+  return async ids => {
+    const marked = ids.filter(id => deps.registry.lineage.setArchived(id as FerretId, true));
+    if (marked.length === 0) return [];
+    if (!(await deps.flush())) {
+      for (const id of marked) deps.registry.lineage.setArchived(id as FerretId, false);
+      deps.log.warn('the lineage index could not commit the archive, so no ferret was evicted from memory this time');
+      return [];
+    }
+    // The commit took time: a resume or prompt may have put the record back meanwhile (that resets the row to not archived
+    // and holds it running). Every id is checked AGAIN, right before it leaves; one that is no longer a stopped, archived
+    // ferret in BOTH halves is un-marked and kept, and the session store is told so its archive agrees.
+    const left: string[] = [];
+    for (const id of marked) {
+      const ferret = id as FerretId;
+      const held = deps.registry.get(ferret);
+      const still =
+        deps.registry.lineage.isArchived(ferret) &&
+        (held === undefined || held.state === 'stopped') &&
+        deps.sessionArchived(id);
+      if (!still) {
+        deps.registry.lineage.setArchived(ferret, false);
+        await deps.retain(id);
+        continue;
+      }
+      const state = deps.registry.lineage.get(ferret)?.state ?? 'stopped';
+      deps.registry.evict(ferret);
+      deps.announce(ferret, state);
+      left.push(id);
+    }
+    return left;
+  };
+}
+
+/**
+ * What the kernel's retention runner drives (CORE-20): the `ferret` kind. `due` is ONE indexed query of the lineage
+ * (autonomous, stopped, not archived, oldest end first, never a walk); `archive` takes one ferret through the same
+ * verification and commit as a pass (keeps included), inside the storage's own lanes. A ferret cannot be removed yet: the
+ * purge belongs to CORE-20, so `remove` refuses and says so.
+ */
+export function ferretArchivable(deps: {
+  readonly lineage: { readonly index: LineageIndex; readonly store: Pick<LineageStore, 'due'> };
+  readonly afterMs: () => number | undefined;
+  readonly archiveOne: (id: string) => Promise<boolean>;
+}): Archivable {
+  return {
+    kind: 'ferret',
+    due: async (action, now, limit) => {
+      const afterMs = deps.afterMs();
+      if (action !== 'archive' || afterMs === undefined) return [];
+      const rows = await deps.lineage.store.due(epochMs(now) - afterMs, limit);
+      if (!rows.ok) return [];
+      return rows.value.flatMap(row =>
+        row.endedAtMs === undefined ? [] : [{ id: row.id as string, due: instantFromEpochMs(row.endedAtMs + afterMs) }],
+      );
+    },
+    archive: async (id): Promise<RetentionOutcome> => {
+      const row = deps.lineage.index.get(id as never);
+      if (row === undefined) return { done: false, why: 'gone', sentence: `no ferret ${id}` };
+      if (row.archived) return { done: true };
+      return (await deps.archiveOne(id))
+        ? { done: true }
+        : {
+            done: false,
+            why: 'in_use',
+            sentence: `${id} is kept: it is running, pinned, on a task, has an open agenda item or a live helper`,
+          };
+    },
+    remove: async id => ({
+      done: false,
+      why: 'refused',
+      sentence: `ferret ${id} is not removed here: deleting a ferret is the purge (CORE-20), which is not built yet`,
+    }),
   };
 }

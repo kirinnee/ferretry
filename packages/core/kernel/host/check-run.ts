@@ -8,7 +8,8 @@ import { PRODUCT_BINARIES } from './binaries.ts';
 import { checkHost, EXIT_CHECK_FAILED, processAlive, tcpProbe } from './check.ts';
 import { inEffectConfigReader } from './check-config.ts';
 import { checkDeadlineMs, loadRegistry, runPluginChecks } from './check-plugins.ts';
-import { receiptFileProblem } from './receipts/store.ts';
+import { OLD_RECEIPT_FILE_NAME, oldReceiptsSentence } from './receipts/receipts-db.ts';
+import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export interface CheckRun {
@@ -66,10 +67,13 @@ export async function runCheck(run: CheckRun): Promise<number> {
     alive: processAlive,
     say: line => void process.stdout.write(`${line}\n`),
     plugins: async (say, verdict) => {
-      // The receipt file is read as bytes (nothing is opened or created): a file this daemon cannot use refuses every
-      // mutating request, so it is said here with its remedy. The home and address verdict stands.
-      const receipts = receiptFileProblem(join(home, 'state', 'kernel', 'receipts.sqlite'));
-      if (receipts !== undefined) say(`receipts     ! ${receipts}`);
+      // The file the previous receipt model left is never opened or converted: said once, with what it means. The home and
+      // address verdict stands.
+      const left = await stat(join(home, OLD_RECEIPT_FILE_NAME)).then(
+        () => true,
+        () => false,
+      );
+      if (left) say(`receipts     ! ${oldReceiptsSentence(OLD_RECEIPT_FILE_NAME)}`);
       // Armed BEFORE the plugins are imported or asked anything, so `--check` can never hang on one of them.
       // A check that did not finish failed: its exit is the home and address verdict, or EXIT_CHECK_FAILED over a 0.
       const failedExit = verdict === 0 ? EXIT_CHECK_FAILED : verdict;

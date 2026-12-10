@@ -305,8 +305,8 @@ describe('scripts/local/move-repo.sh', () => {
   test('a repository whose install digest cannot be recomputed ends INCOMPLETE and names the exact command to run', () => {
     // A pin with no flake beside it: nix cannot evaluate the digest, which is what a machine without nix looks like.
     const directory = checkout(p => {
-      mkdirSync(dirname(p('nix/bun-deps.hashes')), { recursive: true });
-      writeFileSync(p('nix/bun-deps.hashes'), `${'0'.repeat(64)} sha256-${'A'.repeat(43)}=\n`);
+      mkdirSync(p('nix/bun-deps.hashes.d'), { recursive: true });
+      writeFileSync(p(`nix/bun-deps.hashes.d/${'0'.repeat(64)}`), `sha256-${'A'.repeat(43)}=\n`);
     });
     const result = run(directory, '--owner', DEST_OWNER, '--apply');
     expect(result.status).not.toBe(0);

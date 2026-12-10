@@ -124,7 +124,7 @@ export default definePlugin({
       route('POST /v1/ferrets/:ferretId/agenda', {
         ...read,
         consultsGrants: true,
-        idempotent: { windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
       }),
       route('GET /v1/ferrets/:ferretId/agenda/:id/conversation', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions', read),
@@ -138,7 +138,7 @@ export default definePlugin({
       route('POST /v1/ferrets/:ferretId/agenda/replies', {
         ...read,
         caller: 'person',
-        idempotent: { reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
+        idempotent: { via: 'kernel', reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
       }),
       ...generated.routes,
     ],

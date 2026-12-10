@@ -1,7 +1,7 @@
 /**
  * A recording `StepHost` for a step page's tests: the REAL contract type (`@ferretry/kernel/contract`), a few lines of
  * recorder. It stands where O1's `stepHarness` (`@ferretry/plugin-onboarding/contract/testing`) would, because using
- * that harness here needs a cross-plugin devDependency, which edits `bun.lock` and `nix/bun-deps.hashes` in every unit
+ * that harness here needs a cross-plugin devDependency, which edits `bun.lock` and `nix/bun-deps.hashes.d/` in every unit
  * that does it and collides across the parallel r10 units. Swap it for the harness when that dependency is shared.
  */
 import type { StepAct, StepHost, StepSegmentMemory } from '@ferretry/kernel/contract';

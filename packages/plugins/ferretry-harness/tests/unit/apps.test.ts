@@ -147,7 +147,7 @@ describe('the declared routes', () => {
     expect(routes[0]?.idempotent).toBeUndefined();
     expect(routes[0]?.naturallyIdempotent).toBeUndefined();
     expect(routes[1]?.naturallyIdempotent).toBeUndefined();
-    expect(routes[1]?.idempotent).toEqual({ reconcile: 'GET /v1/audit' });
+    expect(routes[1]?.idempotent).toEqual({ via: 'kernel', reconcile: 'GET /v1/audit' });
     expect(routes[1]?.idempotent?.reconcile.startsWith('GET ')).toBe(true);
   });
 });

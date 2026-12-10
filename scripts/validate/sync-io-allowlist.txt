@@ -30,7 +30,6 @@
 2 packages/core/kernel/host/state/home-lock.ts  # boot: takes the home lock (creates run/, sets its mode) once while the daemon starts, before it serves
 1 packages/core/kernel/host/adapters/launch-guard.ts  # boot: resolves the home and the temporary folders through links once while the daemon starts, before it serves, to decide the launch guard
 4 packages/core/kernel/host/state/sqlite-store.ts  # boot: opens a plugin's database (directory, mode, existence, removal of a refused file) while plugins start, before the daemon serves; bun:sqlite itself is synchronous
-6 packages/core/kernel/host/receipts/store.ts  # boot: opens the receipt file once while the daemon starts (creates it 0600, reads its 100-byte header, sets the -wal and -shm modes), before it serves; a file that cannot be opened is retried only while unusable, and bun:sqlite itself is synchronous
 9 packages/core/kernel/host/adapters/pinned/posix-session-root-pinner.ts  # bracket: pins a session root by descriptor
 2 packages/core/kernel/host/adapters/pinned/working-directory.ts  # bracket: the descriptor of / the bracket falls back to
 5 packages/core/kernel/host/adapters/pinned/descriptor-bracket.ts  # bracket: a folder remove looks (lstat), lists (readdir), removes (rmdir) and holds the process's own folder (open) while a held folder is the working directory; none may yield

@@ -22,9 +22,3 @@ composition.tsv merge=union
 # (nix/git-hooks/install.sh sets merge.bun-lock.driver) and does nothing, so the lockfile conflicts as before, where it is not
 # defined, where bun is missing or where a package.json conflicts (scripts/local/merge-bun-lock.sh). GitHub's own merge never runs it.
 bun.lock merge=bun-lock
-
-# nix/bun-deps.hashes (nix/ferretry.nix's dependency hash, the one owner of it): a header, then one `<installDigest> <outputHash>`
-# line per lockfile state, looked up by digest. Two lockfile PRs each append their own line; the union keeps both instead of
-# a hash conflict, and a line for any other digest is never read, so extra, stale and duplicate lines are harmless.
-# `scripts/validate/bun-deps-hash.sh` says when the merged lockfile still has no line, and `--refresh` adds it and prunes.
-nix/bun-deps.hashes merge=union

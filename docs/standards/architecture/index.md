@@ -39,7 +39,7 @@ The GitHub owner and repo slug have one source too: the root `package.json` `rep
 (`github:<owner>/<repo>`). The cask, installer, GoReleaser, `RELEASE_OWNER`, install commands in docs and the
 onboarding page, and the fixtures that mirror them are rewritten from it by one repeatable command, a dry run
 unless `--apply` is given. It edits this working tree only: no push, no `gh`, no other repository.
-`--apply` also records the new Nix install digest in `nix/bun-deps.hashes` (the root manifest is an install input), computed
+`--apply` also records the new Nix install digest in `nix/bun-deps.hashes.d/<digest>` (the root manifest is an install input), computed
 by Nix offline; where Nix cannot, it ends _incomplete_ with a non-zero status and the exact command to run. The
 repository is a separate fact from the product name: `scripts/local/rename.sh --product` leaves every repository
 address alone, so a product rename never changes where releases are published.
@@ -117,7 +117,7 @@ Enforced on every pull request into `rebuild/5.0-after` by `scripts/ci/one-folde
   with the most changed lines, or the ones on a `Home: <package>[, <package>]` line of the body, and everything else.
 - Every other file must appear under a `## Outside files` heading of the PR body, by path or glob, with a reason:
   `- packages/core/kernel/src/x.ts: the new port has to be registered here`.
-- Never needs a reason: `bun.lock`, `nix/ferretry.nix` and `nix/bun-deps.hashes` when a `package.json` changed, generated
+- Never needs a reason: `bun.lock`, `nix/ferretry.nix` and `nix/bun-deps.hashes.d/<digest>` when a `package.json` changed, generated
   registries.
 - Editing the body re-runs the job, so fixing the body clears it. The PR template carries the empty section.
 

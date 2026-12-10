@@ -358,13 +358,18 @@ export interface RevivePlan {
   readonly cascade: boolean;
 }
 
-/** Whether `id` or anything above it is a session someone stopped. */
+/**
+ * Whether `id` or anything above it is a session someone stopped. A parent that is NOT in the fleet is read as stopped:
+ * the fleet list leaves out an ARCHIVED ferret (it left memory, its lineage stayed), and an archived ferret is a stopped one,
+ * so its helper must not be auto-revived under it (supervision and spend). A lead that is gone for good reads the same.
+ */
 function ancestorStopped(id: string, fleet: ReadonlyMap<string, ReviveFleetEntry>): boolean {
   const seen = new Set<string>([id]);
   for (let parent = fleet.get(id)?.parent; parent !== undefined; parent = fleet.get(parent)?.parent) {
     if (seen.has(parent)) return false;
     seen.add(parent);
-    if (fleet.get(parent)?.status === 'stopped') return true;
+    const entry = fleet.get(parent);
+    if (entry === undefined || entry.status === 'stopped') return true;
   }
   return false;
 }
