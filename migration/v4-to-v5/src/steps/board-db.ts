@@ -11,6 +11,7 @@ import { BOARD_DB_SCHEMA } from '../../../../packages/plugins/board/daemon/adapt
 import {
   INSERT_COUNTER_SQL,
   INSERT_EVENT_SQL,
+  FOCUS_COLUMNS,
   INSERT_LINK_SQL,
   INSERT_TASK_SQL,
 } from '../../../../packages/plugins/board/daemon/adapters/store/board-db-sql.ts';
@@ -25,6 +26,7 @@ import { Database } from 'bun:sqlite';
 import { mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { LaneCategory, Task } from '@ferretry/plugin-board/contract';
+import type { FocusEntry } from './board.ts';
 
 /** A card with the category of the lane it sits in (`undefined`: its board has no lane set). */
 export interface BoardDbCard {
@@ -42,6 +44,7 @@ export async function writeBoardDb(
   cards: readonly BoardDbCard[],
   local: Locality,
   next: Readonly<Record<string, number>>,
+  focus: readonly FocusEntry[],
 ): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const database = new Database(path, { create: true, strict: false });
@@ -63,7 +66,17 @@ export async function writeBoardDb(
         for (const event of task.history) handle.run(INSERT_EVENT_SQL, [...eventParams(task.id, event)]);
         for (const row of linkRows(task, local)) handle.run(INSERT_LINK_SQL, [...row]);
       }
-      for (const [prefix, value] of Object.entries(next)) if (value > 1) handle.run(INSERT_COUNTER_SQL, [prefix, value]);
+      // A ferret's task and anchor are stored as the JSON of the reference, as Board's focus store writes them.
+      for (const row of focus)
+        handle.run(`INSERT INTO focus_rows (${FOCUS_COLUMNS}) VALUES (?, ?, ?, ?, ?)`, [
+          row.ferret,
+          row.card === null ? null : JSON.stringify(row.card),
+          row.anchor === null ? null : JSON.stringify(row.anchor),
+          row.skip?.reason ?? null,
+          row.skip?.at ?? null,
+        ]);
+      for (const [prefix, value] of Object.entries(next))
+        if (value > 1) handle.run(INSERT_COUNTER_SQL, [prefix, value]);
     });
     database.exec('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {

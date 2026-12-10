@@ -33,7 +33,7 @@
  * Sweep (`state/board/sweep.json`): carried whole (`sweptAt`, `nudged`, `seen`). A damaged v4 sweep memory is, as in
  * v4, a fresh start.
  *
- * Focus (`state/sessions/<sid>/config.json` `focusTask`/`focusAnchor`/`boardSkip` → `state/board/focus.json`): v5's
+ * Focus (`state/sessions/<sid>/config.json` `focusTask`/`focusAnchor`/`boardSkip` → ``state/board/board.sqlite` (`focus_rows`)`): v5's
  * Board holds the facts v4 kept in each session's config.
  *
  * Errors name a file, a task id or a v4 event type, never a value from the file.
@@ -44,11 +44,11 @@ import {
   CardEventSchema,
   CardSchema,
   categoryOf,
-  FocusFileSchema,
   SweepFileSchema,
   type LaneSet as Lanes,
   type Task,
-  type FocusFile,
+  type BoardSkip,
+  type TaskRef,
 } from '@ferretry/plugin-board/contract';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -331,9 +331,17 @@ function switchOf(project: string, document: V4SwitchValue | undefined) {
   };
 }
 
+/** One ferret's focus row in `board.sqlite` (`focus_rows`): its task, its anchor and why its work has no task. */
+export interface FocusEntry {
+  readonly ferret: string;
+  readonly card: TaskRef | null;
+  readonly anchor: TaskRef | null;
+  readonly skip: BoardSkip | null;
+}
+
 /** Each v4 session's `focusTask`, `focusAnchor` and `boardSkip`, as v5's focus file holds them. */
-async function focusOf(ctx: StepContext): Promise<{ file: FocusFile | undefined; unreadable: number }> {
-  const ferrets: FocusFile['ferrets'] = {};
+async function focusOf(ctx: StepContext): Promise<{ rows: readonly FocusEntry[]; unreadable: number }> {
+  const rows: FocusEntry[] = [];
   let unreadable = 0;
   for (const ferret of await directories(ctx.v4.sessions).catch(() => {
     throw new BoardInputError('state/sessions is not a folder of session folders');
@@ -353,14 +361,9 @@ async function focusOf(ctx: StepContext): Promise<{ file: FocusFile | undefined;
       anchor: part('focusAnchor', V4FocusRef),
       skip: part('boardSkip', V4BoardSkip),
     };
-    if (entry.card !== null || entry.anchor !== null || entry.skip !== null) ferrets[ferret] = entry;
+    if (entry.card !== null || entry.anchor !== null || entry.skip !== null) rows.push({ ferret, ...entry });
   }
-  if (Object.keys(ferrets).length === 0) return { file: undefined, unreadable };
-  try {
-    return { file: FocusFileSchema.parse({ format: 1, ferrets }), unreadable };
-  } catch {
-    throw new BoardInputError('the ferrets’ board focus does not fit the v5 focus schema');
-  }
+  return { rows, unreadable };
 }
 
 /** Where v5 keeps every card, event, link and id counter: Board's own database (never a file per card). */
@@ -376,6 +379,7 @@ async function writeCards(
   tasks: readonly Task[],
   laneSets: ReadonlyMap<string, Lanes>,
   next: Readonly<Record<string, number>>,
+  focus: readonly FocusEntry[],
 ): Promise<void> {
   const seen = new Map<string, number>();
   for (const task of tasks) seen.set(task.machineId, (seen.get(task.machineId) ?? 0) + 1);
@@ -386,10 +390,10 @@ async function writeCards(
     return { task, category: category?.ok === true ? category.value : undefined };
   });
   const local = (machineId: string | undefined): boolean => machineId === undefined || machineId === own;
-  if (!ctx.dryRun) return await writeBoardDb(ctx.v5.resolve(BOARD_DB_PATH), cards, local, next);
+  if (!ctx.dryRun) return await writeBoardDb(ctx.v5.resolve(BOARD_DB_PATH), cards, local, next, focus);
   const scratch = await mkdtemp(join(tmpdir(), 'fy-board-'));
   try {
-    await writeBoardDb(join(scratch, 'board.sqlite'), cards, local, next);
+    await writeBoardDb(join(scratch, 'board.sqlite'), cards, local, next, focus);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -552,17 +556,9 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
 
   // ── focus ───────────────────────────────────────────────────────────────────────────────────────────────────────
   const focus = await focusOf(ctx);
-  if (focus.file !== undefined) {
-    const file = focus.file;
-    plan.push({
-      path: 'state/board/focus.json',
-      write: async target =>
-        await target.v5.json({ path: 'state/board/focus.json', format: 1, schema: FocusFileSchema }, file),
-    });
-  }
   kept.push({
     what: 'ferrets with a board focus, anchor or skip',
-    count: Object.keys(focus.file?.ferrets ?? {}).length,
+    count: focus.rows.length,
   });
   if (focus.unreadable > 0)
     notCarried.push({
@@ -571,7 +567,7 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
     });
 
   for (const item of plan) await item.write(ctx);
-  await writeCards(ctx, converted, laneSetOfProject, nextByPrefix);
+  await writeCards(ctx, converted, laneSetOfProject, nextByPrefix, focus.rows);
   return { kept, notCarried };
 }
 

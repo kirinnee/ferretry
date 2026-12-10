@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { BoardFileSchema, CardSchema, FocusFileSchema, SweepFileSchema } from '@ferretry/plugin-board/contract';
+import { BoardFileSchema, CardSchema, SweepFileSchema } from '@ferretry/plugin-board/contract';
 import { Database } from 'bun:sqlite';
 import { readdir, readFile, stat, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -601,18 +601,23 @@ test('a gate that reopens with an agenda conversation reopens with an ask in v5'
   });
 });
 
-test('each ferret’s focus, anchor and skip move from its session config to the board’s focus file', async () => {
+test('each ferret’s focus, anchor and skip move from its session config to the board’s focus rows', async () => {
   await f.session('lead', { focusTask: { id: 'F1' }, focusAnchor: { machineId: OTHER_MACHINE, id: 'F9' } });
   await f.session('helper', { boardSkip: { reason: 'fake chit-chat', at: AT } });
   await f.session('idle');
   const report = await boardStep.run(f.ctx());
   expect(report.status).toBe('converted');
-  expect(plain(FocusFileSchema.parse(await output('state/board/focus.json')))).toEqual({
-    format: 1,
-    ferrets: {
-      lead: { card: { id: 'F1' }, anchor: { machineId: OTHER_MACHINE, id: 'F9' }, skip: null },
-      helper: { card: null, anchor: null, skip: { reason: 'fake chit-chat', at: AT } },
+  expect(
+    withDb(db => db.query('SELECT ferret, task, anchor, skip_reason, skip_at FROM focus_rows ORDER BY ferret').all()),
+  ).toEqual([
+    { ferret: 'helper', task: null, anchor: null, skip_reason: 'fake chit-chat', skip_at: AT },
+    {
+      ferret: 'lead',
+      task: JSON.stringify({ id: 'F1' }),
+      anchor: JSON.stringify({ machineId: OTHER_MACHINE, id: 'F9' }),
+      skip_reason: null,
+      skip_at: null,
     },
-  });
+  ]);
   expect(report.kept).toContainEqual({ what: 'ferrets with a board focus, anchor or skip', count: 2 });
 });

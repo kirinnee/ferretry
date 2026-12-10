@@ -19,3 +19,5 @@ export const INSERT_LINK_SQL =
   'INSERT OR IGNORE INTO card_links (card_id, kind, ref, state, state_at) VALUES (?, ?, ?, ?, ?)';
 /** A counter that does not exist yet: its prefix and the NEXT number to hand out. */
 export const INSERT_COUNTER_SQL = 'INSERT INTO counters (prefix, next) VALUES (?, ?)';
+/** The `focus_rows` columns: ferret, task, anchor, skip reason, skip instant. */
+export const FOCUS_COLUMNS = 'ferret, task, anchor, skip_reason, skip_at';
