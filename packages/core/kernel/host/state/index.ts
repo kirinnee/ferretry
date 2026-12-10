@@ -21,4 +21,5 @@ export { KeyedSerialExecutor } from './serial-executor.ts';
 export type { SqliteFiles } from './sqlite-store.ts';
 export { nodeSqliteFiles } from './sqlite-store.ts';
 export type { HostStatePort, StateDamageEvent, StatePortOptions } from './state-port.ts';
-export { createStatePort, pluginStateRoot } from './state-port.ts';
+export type { StateCheckCursor, StateCheckPage } from './state-port.ts';
+export { checkCursorAdvanced, createStatePort, pluginStateRoot } from './state-port.ts';

@@ -168,6 +168,7 @@ import {
   workersFor,
 } from './permissions.ts';
 import type { HostStatePort, PrivatePin } from './state/state-port.ts';
+import { type StateCheckTarget, wireStateCheck } from './state-check.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
@@ -199,7 +200,7 @@ const NO_SCRATCH: ScratchPort = {
   },
 };
 import { buildSnapshot, type DataPluginManifest } from './snapshot.ts';
-import { V4_DAEMON_DOCUMENT } from './config/disk.ts';
+import { v4LeftoverNotes } from './v4-leftover-notes.ts';
 import { configEtagKey } from './config/etag.ts';
 import { type DaemonIdentity, daemonNameOf, loadIdentity } from './identity.ts';
 import {
@@ -210,9 +211,9 @@ import {
 } from './session/index.ts';
 
 /** What the store opens for one plugin (the store slice's `openPluginState`). */
-export interface PluginStateHandle {
+export interface PluginStateHandle extends Partial<Pick<StateCheckTarget, 'checkPage' | 'countMembers'>> {
   readonly port: StatePort;
-  /** Checks every declared file's format (§9.3); answers the damage found. */
+  /** Checks every declared single file's format (§9.3; a collection's members are checked later, CORE-70); answers the damage found. */
   open(): Promise<readonly StateDamage[]>;
   close(): Promise<void>;
   /** The real state port reports both subsystem damage and a successful repair synchronously. */
@@ -707,16 +708,7 @@ async function bootLocked(
   let enabled = yamlEnabled;
   let plan = planWith(enabled);
   const bootNotes: DoctorLine[] = [];
-  /** A setting left in v4's `config/daemon.json` that 5.0 ignores: a standing doctor line while it is there. Never its value. */
-  const leftoverNotes = (): readonly DoctorLine[] =>
-    (config.status?.().issues ?? [])
-      .filter(issue => issue.path === V4_DAEMON_DOCUMENT)
-      .map(({ message, fix }) => ({
-        plugin: 'kernel',
-        state: 'warn',
-        detail: `config/${V4_DAEMON_DOCUMENT} ${message}`,
-        fix,
-      }));
+  const leftoverNotes = (): readonly DoctorLine[] => v4LeftoverNotes(config.status?.());
   // Said once here, never per call: a host that cannot hold every folder it reads by descriptor.
   const reachNote = await descriptorReachNote(adapters.fs);
   if (reachNote !== undefined) bootNotes.push(reachNote);
@@ -1404,6 +1396,7 @@ async function bootLocked(
   const eventPublishers = new Map<string, string>(
     manifests.flatMap(manifest => (manifest.data?.publishes ?? []).map(event => [event.name, manifest.id] as const)),
   );
+  const stateCheck = wireStateCheck(jobs.portFor('kernel'), log.child('state'));
   const retentionRunner = wireRetention(jobs, {
     offers: () => retention.offers(),
     rules: () => config.port('kernel').file(RetentionConfigFile),
@@ -1494,6 +1487,7 @@ async function bootLocked(
       doctorReport([
         ...bootNotes,
         ...leftoverNotes(),
+        ...stateCheck.lines(),
         ...pastBudgetLines(home, pastBudget.current),
         ...(await receiptLines()),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
@@ -1784,6 +1778,7 @@ async function bootLocked(
     doctor: async () => [
       ...bootNotes,
       ...leftoverNotes(),
+      ...stateCheck.lines(),
       ...pastBudgetLines(home, pastBudget.current),
       ...(await receiptLines()),
       ...(await doctorLines(records, hooks, jobs, data.refused)),
@@ -1838,6 +1833,8 @@ async function bootLocked(
 
   // 8. Start jobs in start order.
   phases.mark('jobs');
+  // The members of every collection, which boot did not look at (CORE-70): a page at a time under the Pacer, after listen.
+  stateCheck.start(order.map(m => [m.id, records.get(m.id)?.state] as const));
   jobs.start();
   phase = 'started';
   serving = true;
