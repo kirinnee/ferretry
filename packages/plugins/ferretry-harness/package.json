@@ -23,7 +23,6 @@
   },
   "dependencies": {
     "@ferretry/core-ferrets": "workspace:*",
-    "@ferretry/core-gate": "workspace:*",
     "@ferretry/kernel": "workspace:*",
     "@ferretry/plugin-acp": "workspace:*",
     "@ferretry/plugin-logins": "workspace:*",
@@ -32,6 +31,7 @@
     "zod": "4.4.3"
   },
   "devDependencies": {
+    "@ferretry/core-gate": "workspace:*",
     "@ferretry/plugin-claude-code": "workspace:*"
   },
   "sideEffects": false
