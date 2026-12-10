@@ -95,4 +95,29 @@ describe('a purged ferret is gone for every door (CORE-20)', () => {
     }
     expect(w.calls).toEqual([]);
   });
+
+  test('a purge that begins while the ferret is being brought back wins: the write answers 410, never half-alive', async () => {
+    const registry = new FerretRegistry();
+    registry.lineage.set({
+      id: id('gone-1'),
+      state: 'stopped',
+      mode: 'auto',
+      createdAtMs: 0,
+      endedAtMs: 1,
+      archived: true,
+    });
+    const access = archivedAccess({
+      registry,
+      archive: { addressed: () => [] },
+      retain: async () => undefined,
+      revive: async ferret => {
+        registry.lineage.setPurge(ferret, 'started');
+        return true;
+      },
+    });
+    await expect(access.reviveForWrite(id('gone-1'), 'POST')).rejects.toMatchObject({
+      status: 410,
+      code: 'ferret_purged',
+    });
+  });
 });

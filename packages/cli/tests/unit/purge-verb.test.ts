@@ -121,4 +121,18 @@ describe('fy purge', () => {
     should(await runFy(['purge'], w)).equal(0);
     should(io.stdout()).containEql('Nothing is archived and old enough to delete.');
   });
+
+  it('should list the first ten and say how many more, and that more lie beyond the list', async () => {
+    const items = Array.from({ length: 13 }, (_, at) => ({
+      id: `mxg4k0${String(at).padStart(2, '0')}-11`,
+      due: '2026-10-01T00:00:00.000Z',
+    }));
+    const { world: w, io } = world({
+      'GET /v1/retention/due': { status: 200, body: { kinds: [{ kind: 'ferret', items, more: true }] } },
+    });
+    should(await runFy(['purge'], w)).equal(0);
+    should(io.stdout()).containEql('Would delete 13+ archived ferret items.');
+    should(io.stdout()).containEql('… 3 more (and more beyond the list)');
+    should(io.stdout()).not.containEql('mxg4k010-11');
+  });
 });
