@@ -117,6 +117,9 @@ const types = (h: TestHost, id: FerretId) => events(h, id).map(event => event.ty
  * (the lock file), which is not a microtask, so each turn waits a real millisecond.
  */
 async function advance(h: TestHost, by: number): Promise<void> {
+  // A real worker thread (the lineage database) may be answering: let it finish before the fake clock jumps past its deadline.
+  for (let turn = 0; turn < 10; turn += 1) await Bun.sleep(1);
+  await h.settle();
   await h.clock.advance(by);
   for (let turn = 0; turn < 40; turn += 1) {
     await h.clock.advance(0);
