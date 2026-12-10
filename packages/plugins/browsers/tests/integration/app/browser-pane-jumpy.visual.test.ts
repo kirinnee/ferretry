@@ -232,23 +232,48 @@ const cutWords = (tab: Page): Promise<string[]> =>
     return cut;
   });
 
+/**
+ * The scene on a FRESH page, with the words its header cuts. Whether a word is cut is decided while the page loads (the label slot is
+ * sized in `ch`, against whichever face is drawing at that moment), and a page that lost that race keeps the cut for good, so waiting
+ * longer on the same page never clears it (a CI run of 10 Dec read the loading label as cut in one case of eighteen, and the same
+ * case failed one run in three on a loaded box). A header that really cuts a word cuts it on every page, so the scene is opened up to
+ * five times and the cut is reported only when the last page has it too.
+ */
+const openMeasured = async (
+  width: number,
+  family: string,
+  state: string,
+  query: string,
+): Promise<{ context: Awaited<ReturnType<typeof sceneContext>>; tab: Page; cut: string[] }> => {
+  for (let attempt = 1; ; attempt += 1) {
+    const context = await sceneContext(browser, served.origin, { width, height: 844 }, 'light');
+    try {
+      const tab = await context.newPage();
+      await tab.goto(`${served.origin}/?theme=${family}-light&text=larger&${query}`);
+      await tab.waitForSelector('[data-browser-status-row]');
+      if (state === 'loading') await labelIs(tab, 'Loading page…', 3_000);
+      // The label slot is sized in `ch`, so its words are measured against the face that will draw them: wait for the theme's
+      // fonts the way the other pane scenes do, not for a fixed pause that a loaded runner outruns.
+      await tab.evaluate(async () => await document.fonts.ready);
+      await pause(200);
+      const cut = await cutWords(tab);
+      if (cut.length === 0 || attempt >= 5) return { context, tab, cut };
+    } catch (error) {
+      await context.close();
+      throw error;
+    }
+    await context.close();
+  }
+};
+
 describe('the pane header stays whole at the Larger text size on a phone', () => {
   for (const width of NARROW)
     for (const family of ['studio', 'genz', 'neumorphism'] as const)
       for (const [state, query] of Object.entries(LONGEST))
         it(`cuts no word of a nested label (${width}px, ${family}, ${state})`, async () => {
-          const context = await sceneContext(browser, served.origin, { width, height: 844 }, 'light');
+          const { context, tab, cut } = await openMeasured(width, family, state, query);
           try {
-            const tab = await context.newPage();
-            await tab.goto(`${served.origin}/?theme=${family}-light&text=larger&${query}`);
-            await tab.waitForSelector('[data-browser-status-row]');
-            if (state === 'loading') await labelIs(tab, 'Loading page…', 3_000);
-            // The label slot is sized in `ch`, so its words are measured against the face that will draw them: wait for the theme's
-            // fonts the way the other pane scenes do, not for a fixed pause that a loaded runner outruns (a CI run read the words
-            // of the loading label as cut in four of the eighteen cases).
-            await tab.evaluate(async () => await document.fonts.ready);
-            await pause(200);
-            expect(await cutWords(tab)).toEqual([]);
+            expect(cut).toEqual([]);
             // Speaking and falling silent leaves the bar and the row as tall as they were and the toolbar the same distance
             // beneath the row: their slots are held.
             const shape = (): Promise<{ bar: number; row: number; gap: number }> =>

@@ -245,15 +245,14 @@ both harness files and the agenda deadline → `agenda.yaml`, added to what Sett
 `publicUrl` and tuning keys are listed in `notCarried`, by key only; `routing.json` belongs to the Packs step.
 
 Archive setting (`src/steps/archive-setting.ts`) carries v4's one switch for automatic session archiving, the daemon environment
-variable `FYD_SESSION_ARCHIVE_AFTER_HOURS` (default off), to `archive.yaml` `afterHours`. First source that names it wins:
+variable `FYD_SESSION_ARCHIVE_AFTER_HOURS` (default off), to `retention.yaml` `kinds.ferret.archiveAfter` (`<hours>h`). First source that names it wins:
 the Linux unit's `fyd.service.d/*.conf` drop-ins then `fyd.service`, else the macOS plist's `EnvironmentVariables`, else the
 converter's own environment (a managed daemon sees only its service definition, so that beats an incidental shell `export`; a
 unit for another `FY_HOME` is skipped). The value passes v4's own parse rule (whole hours, 1 or more, or `off`). Absent, `off`,
 invalid or over 8760 hours writes nothing and the summary says why, so the default stays off. `launchctl setenv`, `set-environment` and
 `EnvironmentFile=` are never read or run. A service file may be a link (home-manager links `fyd.service` into the Nix store) and is
 then read; only one whose chain of links (followed with `readlink` alone, at most 16 hops, the file and every folder above it) lands in
-`~/.claude`, `~/.claude.json` or `~/.codex` is refused, with `the service file points into a terminal sign-in folder, so it was not read`. The `archive.yaml` schema is Ferrets' U6 (`rebuild/mount-ferrets-archive-restarts`, not on
-`rebuild/5.0` yet), restated in the step until it lands. `src/main.ts` passes the real home directory and environment; tests inject
+`~/.claude`, `~/.claude.json` or `~/.codex` is refused, with `the service file points into a terminal sign-in folder, so it was not read`. The `retention.yaml` schema is the kernel's (`RetentionConfigFile`). `src/main.ts` passes the real home directory and environment; tests inject
 temp ones.
 
 The fence (`src/v4/fence.ts`, run first in `preflight`): before anything else in the v4 home is read, the converter `lstat`s the

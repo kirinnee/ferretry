@@ -1,8 +1,9 @@
 /**
- * Archive setting: v4's `FYD_SESSION_ARCHIVE_AFTER_HOURS` environment variable → `archive.yaml` `afterHours`.
+ * Archive setting: v4's `FYD_SESSION_ARCHIVE_AFTER_HOURS` environment variable → `retention.yaml`
+ * `kinds.ferret.archiveAfter` (`<hours>h`).
  *
  * v4 turned automatic session archiving on ONLY through that variable (`docs/session-archive.md` § Setting); the
- * default is off. v5 reads `archive.yaml` and no plugin reads the environment, so an owner's live value would be
+ * default is off. v5 reads `retention.yaml` and no plugin reads the environment, so an owner's live value would be
  * lost without this step. It reads, first match wins:
  *
  *   1. the Linux user unit `fyd.service.d/*.conf` drop-ins (lexical order, a later one wins, as systemd applies
@@ -26,13 +27,13 @@
  * default is off too) and says why in the summary, so the default stays off. A whole number v5 cannot hold
  * (over a year) is not carried either. Only the whole number is ever echoed.
  *
- * SCHEMA: `archive.yaml` is Ferrets' (`ArchiveConfigFile` and `ARCHIVE_MAX_HOURS` in
- * `packages/core/ferrets/contract/state.ts`). It is IMPORTED, never restated, so what this step writes is checked by the
+ * SCHEMA: `retention.yaml` is the kernel's (`RetentionConfigFile` and `RETENTION_MAX_HOURS` in
+ * `packages/core/kernel/contract/retention-config.ts`; it replaced Ferrets' `archive.yaml`). It is IMPORTED, never restated, so what this step writes is checked by the
  * very schema the daemon reads it with (one fact, one owner).
  */
 import { readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { ARCHIVE_MAX_HOURS } from '@ferretry/core-ferrets/contract';
+import { RETENTION_MAX_HOURS } from '@ferretry/kernel/contract';
 import { Document } from 'yaml';
 import type { KeptItem, NotCarried, StepReport } from '../report.ts';
 import {
@@ -49,8 +50,8 @@ import { CONFIG_TARGETS } from '../v5/targets.ts';
 import { configPath, v5ConfigProblem, type V5ConfigTarget } from '../v5/write.ts';
 import type { Step, StepContext } from './index.ts';
 
-/** Ferrets' own `archive.yaml`: its file name and the schema the daemon reads it with. */
-export const ARCHIVE_CONFIG: V5ConfigTarget = CONFIG_TARGETS.ARCHIVE;
+/** The kernel's `retention.yaml`: its file name and the schema the daemon reads it with. */
+export const ARCHIVE_CONFIG: V5ConfigTarget = CONFIG_TARGETS.RETENTION;
 
 /** What a source said: where, and the raw value (`undefined` = it does not name the variable). */
 interface Found {
@@ -159,7 +160,7 @@ async function locate(ctx: StepContext): Promise<Located> {
     if (systemd.found !== undefined) return { found: systemd.found, notes };
     if (systemd.environmentFile)
       notes.push(
-        'the systemd unit names an EnvironmentFile=, which is never opened; set afterHours in archive.yaml by hand if it holds the variable',
+        'the systemd unit names an EnvironmentFile=, which is never opened; set kinds.ferret.archiveAfter in retention.yaml by hand if it holds the variable',
       );
   }
 
@@ -189,10 +190,10 @@ function decide(found: Found | undefined): Decision {
       kind: 'nothing',
       why: `${found.source} set it to a value v4 refuses (not a whole number of hours, 1 or more, or "off"); it is not carried`,
     };
-  if (parsed.hours > ARCHIVE_MAX_HOURS)
+  if (parsed.hours > RETENTION_MAX_HOURS)
     return {
       kind: 'nothing',
-      why: `${found.source} set ${String(parsed.hours)} hours; v5 holds at most ${String(ARCHIVE_MAX_HOURS)}, so it is not carried`,
+      why: `${found.source} set ${String(parsed.hours)} hours; v5 holds at most ${String(RETENTION_MAX_HOURS)}, so it is not carried`,
     };
   return { kind: 'write', hours: parsed.hours, source: found.source };
 }
@@ -200,7 +201,7 @@ function decide(found: Found | undefined): Decision {
 const STATIC_NOT_CARRIED: readonly NotCarried[] = [
   {
     what: `\`launchctl setenv ${V4_ARCHIVE_VARIABLE}\` and \`systemctl --user set-environment\``,
-    why: 'held in the service manager’s memory; reading them means running a command, which this tool never does. If you used one, set afterHours in archive.yaml by hand',
+    why: 'held in the service manager’s memory; reading them means running a command, which this tool never does. If you used one, set kinds.ferret.archiveAfter in retention.yaml by hand',
   },
 ];
 
@@ -226,7 +227,7 @@ export const archiveSettingStep: Step = {
       return {
         ...base,
         status: 'converted',
-        note: [`archive.yaml not written: ${error.message}; automatic archiving stays off`, ...dry].join('; '),
+        note: [`retention.yaml not written: ${error.message}; automatic archiving stays off`, ...dry].join('; '),
         kept: [],
         notCarried: this.notCarried,
       };
@@ -237,7 +238,7 @@ export const archiveSettingStep: Step = {
         ...base,
         status: 'converted',
         note: [
-          `archive.yaml not written: ${decision.why}; automatic archiving stays off`,
+          `retention.yaml not written: ${decision.why}; automatic archiving stays off`,
           ...located.notes,
           ...dry,
         ].join('; '),
@@ -245,7 +246,10 @@ export const archiveSettingStep: Step = {
         notCarried: this.notCarried,
       };
 
-    const document = new Document({ afterHours: decision.hours }, YAML_OPTIONS);
+    const document = new Document(
+      { format: 1, kinds: { ferret: { archiveAfter: `${String(decision.hours)}h` } } },
+      YAML_OPTIONS,
+    );
     document.commentBefore = ` Carried from v4 ${V4_ARCHIVE_VARIABLE} (${decision.source}) by the v4 → v5 converter.`;
     const text = document.toString({ lineWidth: 0 });
     const problem = v5ConfigProblem(ARCHIVE_CONFIG, undefined, text);

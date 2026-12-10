@@ -241,14 +241,59 @@ const gateWith = (
   return { result, run: /run=(true|false)/.exec(t.output())?.[1] };
 };
 
-test('gate: a push is skipped when a run started the full set in the last 22 hours, finished or still going', () => {
-  for (const job of ['success', 'failure', 'cancelled', 'active']) expect(gateWith(setup(), 3, job).run).toBe('false');
+test('gate: a push is skipped when a run has a green or still-going full set from the last 22 hours, and names it', () => {
+  for (const job of ['success', 'active']) {
+    const g = gateWith(setup(), 3, job);
+    expect(g.run).toBe('false');
+  }
+  const t = setup();
+  gateWith(t, 3, 'success');
+  expect(t.output()).toContain('covered_by=5');
 });
 
-test('gate: a push runs when the last run is older than 22 hours, or its job was itself skipped', () => {
+test('gate: a push runs when the last run is older than 22 hours, its job was skipped, or it was red', () => {
   expect(gateWith(setup(), 30, 'success').run).toBe('true');
   expect(gateWith(setup(), 3, 'skipped').run).toBe('true');
   expect(gateWith(setup(), 3, null).run).toBe('true');
+  // A failed, timed-out or cancelled run does not take the day: the next push proves the fix.
+  for (const job of ['failure', 'cancelled', 'timed_out']) expect(gateWith(setup(), 3, job).run).toBe('true');
+});
+
+const guardWith = (job: string | null, args: [string, string, string, string]) => {
+  const t = setup();
+  writeFileSync(
+    join(t.dir, 'jobs.json'),
+    JSON.stringify({
+      jobs: job === null ? [] : [{ name: 'Integration Tests', conclusion: job === 'active' ? null : job }],
+    }),
+  );
+  return t.run(['guard', ...args], { GITHUB_EVENT_NAME: 'push' });
+};
+
+test('guard: a job that ran passes (the verdict job judges it), whatever it concluded', () => {
+  for (const ran of ['success', 'failure', 'cancelled'])
+    expect(guardWith(null, ['success', ran, 'true', '']).status).toBe(0);
+});
+
+test('guard: a skip vouched for by a green or still-going run of the day passes', () => {
+  for (const job of ['success', 'active']) expect(guardWith(job, ['success', 'skipped', 'false', '5']).status).toBe(0);
+});
+
+test('guard: a skip nobody can vouch for fails the push', () => {
+  // the gate itself failed or was cancelled
+  for (const gate of ['failure', 'cancelled']) expect(guardWith(null, [gate, 'skipped', '', '']).status).toBe(1);
+  // the gate said run, the job was skipped anyway
+  expect(guardWith(null, ['success', 'skipped', 'true', '']).status).toBe(1);
+  // the gate skipped and cites nothing
+  expect(guardWith(null, ['success', 'skipped', 'false', '']).status).toBe(1);
+  // the cited run is red, or has no integration job at all
+  for (const job of ['failure', 'cancelled', 'skipped', null])
+    expect(guardWith(job, ['success', 'skipped', 'false', '5']).status).toBe(1);
+});
+
+test('guard: a covering run GitHub cannot be asked about is red, not assumed green', () => {
+  const t = setup();
+  expect(t.run(['guard', 'success', 'skipped', 'false', '5'], { FAKE_GH_FAIL: '1' }).status).toBe(1);
 });
 
 test('gate: the current run never counts, and a schedule or a plain dispatch always runs', () => {
