@@ -219,7 +219,10 @@ describe('the Inbox of a locked device draws what the device held, read-only', (
     while (Date.now() < deadline && !after.runtime.isLocked(after.daemonId))
       await dom.interact(() => new Promise<void>(resolve => nativeSetTimeout(resolve, 20)));
     expect(after.runtime.isLocked(after.daemonId)).toBe(true);
-    await dom.interact(() => new Promise<void>(resolve => nativeSetTimeout(resolve, 1500)));
+    // The held row is drawn once the page has read the held store: wait for it, not a fixed 1.5 s (a loaded CI runner was still
+    // "Reading ferrets…" then). A page that never draws it still fails, on the assertions below.
+    while (Date.now() < deadline && view.container.querySelector('[data-agenda-held-item]') === null)
+      await dom.interact(() => new Promise<void>(resolve => nativeSetTimeout(resolve, 20)));
     const text = view.container.textContent ?? '';
     expect(text).toContain('Rebase the held branch?');
     expect(text).toContain('Because it was waiting when the unlock ended.');

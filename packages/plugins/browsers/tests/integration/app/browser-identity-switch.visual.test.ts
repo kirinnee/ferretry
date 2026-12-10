@@ -91,11 +91,21 @@ describe('a display handed from one identity’s page to another’s', () => {
       await page.keyboard.type('hello');
       await page.waitForTimeout(150);
       const during = await sentCount(page);
-      release();
-      await page.waitForFunction(() => {
-        const image = document.querySelector<HTMLImageElement>('img[alt="Live remote browser frame"]');
-        return image?.complete === true && image.naturalWidth > 0;
+      // The viewer names the new page from the image's `load` event, which runs a task AFTER `complete` reads true: a click in
+      // between is refused (nothing is painted for it to name), as it must be. So the test waits for that event, not for
+      // `complete` (a CI run clicked in that gap and sent nothing). The viewer's handler was added when the image mounted, so this
+      // later one runs after it.
+      await page.evaluate(() => {
+        const image = document.querySelector<HTMLImageElement>(
+          'img[alt="Live remote browser frame"]',
+        ) as HTMLImageElement;
+        (window as unknown as { newFramePainted: Promise<void> }).newFramePainted = new Promise<void>(resolve =>
+          image.addEventListener('load', () => resolve(), { once: true }),
+        );
       });
+      release();
+      await page.evaluate(async () => await (window as unknown as { newFramePainted: Promise<void> }).newFramePainted);
+      expect(await painted(page)).toBe(true);
       await page.mouse.click(at.x, at.y);
       const after = await sentPages(page);
 
