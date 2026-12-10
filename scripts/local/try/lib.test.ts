@@ -18,6 +18,28 @@ import {
   FORBIDDEN_DOCKER_FLAGS,
   FORBIDDEN_ENV_NAMES,
   INSTANCE_ENV_NAMES,
+  REAL_LOGINS_WARNING,
+  SIGN_IN_FIRST,
+  loginArgs,
+  loginChildEnv,
+  loginDoneText,
+  loginState,
+  loginStateText,
+  loginTerminalProblem,
+  loginsLabel,
+  credentialFiles,
+  mountSourceProblems,
+  parseLoginHarness,
+  rollbackLogins,
+  slotLogins,
+  slotLoginsLabel,
+  stagingRoot,
+  tamperedText,
+  touchesRealLogins,
+  tryClaudeJson,
+  tryCodexAuth,
+  tryLoginDirs,
+  tryLoginsRefusal,
   accountProblem,
   appLink,
   builtFileProblem,
@@ -60,6 +82,7 @@ import {
   parseRuntimes,
   parseSlotFlag,
   parseSlots,
+  plainText,
   printable,
   rebuildVerdict,
   refusePull,
@@ -121,10 +144,21 @@ describe('origin, port and names', () => {
 });
 
 const profile = '/nix/store/p-profile/bin';
-const exactMounts = [
+const baseMounts = [
   '/nix/store -> /nix/store ro',
   '/home/u/.fy-try/2/bin -> /fy/bin ro',
   '/home/u/.fy-try/2/home -> /home/u/.ferretry rw',
+];
+// the default: the dedicated try logins, same destinations as the real ones
+const exactMounts = [
+  ...baseMounts,
+  '/home/u/.fy-try/logins/claude/.claude -> /home/u/.claude rw',
+  '/home/u/.fy-try/logins/codex -> /home/u/.codex rw',
+  '/home/u/.fy-try/logins/claude/.claude.json -> /home/u/.claude.json rw',
+];
+// `--real-logins`: the owner's own homes, as before
+const realMounts = [
+  ...baseMounts,
   '/home/u/.claude -> /home/u/.claude rw',
   '/home/u/.codex -> /home/u/.codex rw',
   '/home/u/.claude.json -> /home/u/.claude.json rw',
@@ -419,6 +453,9 @@ describe('the personal-login proof', () => {
     expect(accountProblem({ email: undefined }, allowed)).toBe('unreadable');
     expect(accountProblem({ email: 'stranger@example.com' }, allowed)).toBe('not-allowed');
     expect(accountProblem({ email: 'x@liftoff.ai' }, new Set(['x@liftoff.ai']))).toBe('liftoff-address');
+    expect(accountProblem({ email: 'x@liftoff.io' }, new Set(['x@liftoff.io']))).toBe('liftoff-address');
+    expect(accountProblem({ email: 'X@Eng.Liftoff.io' }, new Set(['x@eng.liftoff.io']))).toBe('liftoff-address');
+    expect(accountProblem({ email: 'liftoff@example.com' }, new Set(['liftoff@example.com']))).toBeUndefined();
     expect(accountProblem({ email: 'me@example.com', organization: 'LiftOff Inc' }, allowed)).toBe(
       'liftoff-organization',
     );
@@ -722,5 +759,272 @@ describe('r2: copying what the PR build wrote', () => {
     } finally {
       t.clean();
     }
+  });
+});
+
+describe('try logins: the mounts, the slot record, the login child', () => {
+  const home = '/home/u';
+  test('default mounts hold no real home, and nothing under or around one', () => {
+    for (const mount of instanceMounts(paths)) expect(touchesRealLogins(mount.src, home)).toBe(false);
+    expect(instanceMounts(paths).map(mountKey).sort()).toEqual([...exactMounts].sort());
+    const sources = instanceMounts(paths).map(mount => mount.src);
+    for (const real of ['/home/u/.claude', '/home/u/.codex', '/home/u/.claude.json'])
+      expect(sources).not.toContain(real);
+    // the argv follows the same set
+    const args = instanceRunArgs(paths, profile);
+    expect(args.filter(arg => arg.startsWith('--mount=')).length).toBe(exactMounts.length);
+    expect(args.some(arg => arg.includes('src=/home/u/.claude'))).toBe(false);
+  });
+  test("real mode has the owner's homes exactly as before", () => {
+    expect(instanceMounts(paths, 'real').map(mountKey).sort()).toEqual([...realMounts].sort());
+    const args = instanceRunArgs(paths, profile, 'real');
+    expect(args).toContain('--mount=type=bind,src=/home/u/.claude,dst=/home/u/.claude');
+    expect(args).toContain('--mount=type=bind,src=/home/u/.codex,dst=/home/u/.codex');
+    expect(args).toContain('--mount=type=bind,src=/home/u/.claude.json,dst=/home/u/.claude.json');
+  });
+  test('what counts as touching a real home', () => {
+    for (const src of [
+      '/home/u/.claude',
+      '/home/u/.claude/',
+      '/home/u/.codex/sessions',
+      '/home/u/.claude.json',
+      '/home/u',
+      '/home/u/',
+      '/',
+    ])
+      expect(touchesRealLogins(src, home)).toBe(true);
+    for (const src of ['/home/u/.claude-other', '/home/u/.fy-try/logins/codex', '/home/u/.fy-try/2/home', '/nix/store'])
+      expect(touchesRealLogins(src, home)).toBe(false);
+  });
+  test('containerProblems refuses a real-home mount in try mode, and accepts it in real mode', () => {
+    const facts = (mounts: readonly { src: string; dst: string; readOnly: boolean }[]) =>
+      parseInspect([
+        {
+          State: { Running: true },
+          Config: { User: '1000:1000', Env: Object.entries(instanceEnv(paths, profile)).map(([n, v]) => `${n}=${v}`) },
+          HostConfig: {
+            Init: true,
+            NetworkMode: 'bridge',
+            RestartPolicy: { Name: 'no' },
+            Memory: 8 * 1024 ** 3,
+            MemorySwap: 8 * 1024 ** 3,
+            PidsLimit: 4096,
+            CpuShares: 256,
+          },
+          Mounts: mounts.map(mount => ({
+            Type: 'bind',
+            Source: mount.src,
+            Destination: mount.dst,
+            RW: !mount.readOnly,
+          })),
+        },
+      ])!;
+    expect(containerProblems(facts(instanceMounts(paths)), paths, profile)).toEqual([]);
+    expect(containerProblems(facts(instanceMounts(paths, 'real')), paths, profile, 'real')).toEqual([]);
+    const realInTry = containerProblems(facts(instanceMounts(paths, 'real')), paths, profile);
+    expect(realInTry.some(text => text.includes('real ~/.claude'))).toBe(true);
+    // a try-mode container whose try home was swapped for the real one is refused by the exact set too
+    const swapped = instanceMounts(paths).map(mount =>
+      mount.dst === '/home/u/.claude' ? { ...mount, src: '/home/u/.claude' } : mount,
+    );
+    expect(containerProblems(facts(swapped), paths, profile).some(text => text.includes('real ~/.claude'))).toBe(true);
+    // and the other way: a real-mode flag cannot hide a container that holds the try set
+    expect(
+      containerProblems(facts(instanceMounts(paths)), paths, profile, 'real').some(text => text.includes('exactly')),
+    ).toBe(true);
+  });
+  test('the slot record round-trips the mode; a record without it is a real-login slot', () => {
+    const text = serializeSlots(
+      upsertSlot([{ ...record(5, 1), logins: 'real' }], { ...record(6, 0), logins: 'try', sha: 'a' }),
+    );
+    const read = parseSlots(text);
+    expect(read.map(item => [item.pr, item.logins])).toEqual([
+      [6, 'try'],
+      [5, 'real'],
+    ]);
+    expect(parseSlots('{"slots":[{"pr":1,"slot":0,"created":"t","logins":"bogus"}]}')[0]?.logins).toBeUndefined();
+    expect(slotLogins(undefined)).toBe('real');
+    expect(slotLogins('try')).toBe('try');
+    expect(loginsLabel('try')).toBe('logins: try');
+    expect(loginsLabel('real')).toBe("logins: REAL (owner's)");
+  });
+  test('the login child env is minimal: nothing of the caller steers it to the real login', () => {
+    const caller = {
+      PATH: '/p/bin',
+      TERM: 'xterm',
+      LANG: 'en_US.UTF-8',
+      HOME: '/home/u',
+      CLAUDE_CONFIG_DIR: '/home/u/.claude',
+      CODEX_HOME: '/home/u/.codex',
+      ANTHROPIC_API_KEY: 'k',
+      ANTHROPIC_BASE_URL: 'u',
+      FY_TOKEN: 't',
+    };
+    const claude = loginChildEnv('claude', '/home/u/.fy-try/staging/claude-x1', caller);
+    expect(claude).toEqual({
+      HOME: '/home/u/.fy-try/staging/claude-x1',
+      PATH: '/p/bin',
+      TERM: 'xterm',
+      LANG: 'en_US.UTF-8',
+    });
+    const codex = loginChildEnv('codex', '/home/u/.fy-try/staging/codex-x1', caller);
+    expect(codex.CODEX_HOME).toBe('/home/u/.fy-try/staging/codex-x1/codex');
+    expect(codex.HOME).toBe('/home/u/.fy-try/staging/codex-x1');
+    expect(Object.keys(codex).sort()).toEqual(['CODEX_HOME', 'HOME', 'LANG', 'PATH', 'TERM']);
+    for (const env of [claude, codex]) {
+      expect(env.HOME).not.toBe('/home/u');
+      expect(
+        Object.keys(env).some(
+          name => name === 'CLAUDE_CONFIG_DIR' || name.startsWith('ANTHROPIC_') || name === 'FY_TOKEN',
+        ),
+      ).toBe(false);
+    }
+    expect(loginChildEnv('claude', '/r', {}).PATH).toBe('/usr/bin:/bin');
+  });
+  test('the login commands, and where the try logins live', () => {
+    expect(loginArgs('claude')).toEqual(['auth', 'login']);
+    expect(loginArgs('codex')).toEqual(['login', '--device-auth']);
+    expect(parseLoginHarness('claude')).toBe('claude');
+    expect(parseLoginHarness('status')).toBeUndefined();
+    expect(tryLoginDirs('/r')).toEqual([
+      '/r/logins',
+      '/r/logins/claude',
+      '/r/logins/claude/.claude',
+      '/r/logins/codex',
+    ]);
+    expect(tryClaudeJson('/r')).toBe('/r/logins/claude/.claude.json');
+    expect(tryCodexAuth('/r')).toBe('/r/logins/codex/auth.json');
+    expect(loginTerminalProblem(true, true)).toBeUndefined();
+    expect(loginTerminalProblem(true, false)).toContain('terminal');
+  });
+  test('login state: missing, allowed, refused by a named rule; no address in any sentence', () => {
+    const allowed = new Set(['me@example.com']);
+    expect(loginState({ email: undefined }, allowed)).toEqual({ kind: 'missing' });
+    expect(loginState({ email: 'me@example.com' }, allowed)).toEqual({ kind: 'allowed' });
+    expect(loginState({ email: 'me@example.com' }, undefined)).toEqual({ kind: 'refused', problem: 'not-allowed' });
+    const liftoff = loginState({ email: 'a@liftoff.io' }, new Set(['a@liftoff.io']));
+    expect(liftoff).toEqual({ kind: 'refused', problem: 'liftoff-address' });
+    expect(loginStateText({ kind: 'missing' })).toBe('not signed in');
+    expect(loginStateText({ kind: 'allowed' })).toBe('signed in (allowed)');
+    expect(loginStateText(liftoff)).toContain('NOT allowed');
+    for (const text of [loginStateText(liftoff), loginDoneText('claude', liftoff)])
+      expect(text).not.toContain('liftoff.io');
+  });
+  test('up refuses before building when a try login is missing or refused', () => {
+    const ok = { kind: 'allowed' } as const;
+    const missing = { kind: 'missing' } as const;
+    expect(tryLoginsRefusal({ claude: ok, codex: ok })).toBeUndefined();
+    expect(tryLoginsRefusal({ claude: missing, codex: ok })).toBe(
+      'Sign in the try logins first: fy-try login claude && fy-try login codex',
+    );
+    expect(tryLoginsRefusal({ claude: ok, codex: missing })).toBe(SIGN_IN_FIRST);
+    expect(tryLoginsRefusal({ claude: ok, codex: { kind: 'refused', problem: 'not-allowed' } })).toContain(
+      'codex: signed in (NOT allowed',
+    );
+  });
+  test('the real-logins warning is loud and names both logins', () => {
+    expect(REAL_LOGINS_WARNING).toContain('--real-logins');
+    expect(REAL_LOGINS_WARNING).toContain('REAL Claude and Codex');
+  });
+});
+
+describe('r1: staging, tampered files, rollback, mount sources', () => {
+  test('a sign-in happens under staging/, which is not the logins folder and is never mounted', () => {
+    expect(stagingRoot('/r')).toBe('/r/staging');
+    for (const mount of instanceMounts(paths)) expect(mount.src.startsWith(stagingRoot(paths.root))).toBe(false);
+    for (const mount of instanceMounts(paths, 'real'))
+      expect(mount.src.startsWith(stagingRoot(paths.root))).toBe(false);
+    const claude = loginChildEnv('claude', '/r/staging/claude-1', {});
+    const codex = loginChildEnv('codex', '/r/staging/codex-1', {});
+    for (const env of [claude, codex]) for (const value of Object.values(env)) expect(value).not.toContain('/logins');
+  });
+  test('only the credential files are placed, account file last', () => {
+    expect(credentialFiles('claude', '/r/staging/c', '/r')).toEqual([
+      { from: '/r/staging/c/.claude/.credentials.json', toDir: '/r/logins/claude/.claude', name: '.credentials.json' },
+      { from: '/r/staging/c/.claude.json', toDir: '/r/logins/claude', name: '.claude.json' },
+    ]);
+    expect(credentialFiles('codex', '/r/staging/x', '/r')).toEqual([
+      { from: '/r/staging/x/codex/auth.json', toDir: '/r/logins/codex', name: 'auth.json' },
+    ]);
+  });
+  test('a tampered login reads as not allowed, names the path, and refuses up', () => {
+    const tampered = { kind: 'tampered', path: '/r/logins/codex/auth.json' } as const;
+    expect(loginStateText(tampered)).toBe(
+      'tampered: /r/logins/codex/auth.json; delete the try-login folder and sign in again',
+    );
+    expect(tamperedText('/x')).toContain('delete the try-login folder and sign in again');
+    const refusal = tryLoginsRefusal({ claude: { kind: 'allowed' }, codex: tampered });
+    expect(refusal).toContain(SIGN_IN_FIRST);
+    expect(refusal).toContain('codex: tampered: /r/logins/codex/auth.json');
+    expect(loginDoneText('codex', tampered)).toContain('tampered');
+  });
+  test('a too-large login file says "too large", never "tampered", and still refuses up', () => {
+    const big = { kind: 'tooLarge', path: '/r/logins/claude/.claude.json' } as const;
+    expect(loginStateText(big)).toBe('too large: /r/logins/claude/.claude.json; it was not read');
+    expect(loginStateText(big)).not.toContain('tampered');
+    const refusal = tryLoginsRefusal({ claude: big, codex: { kind: 'allowed' } });
+    expect(refusal).toContain('claude: too large: /r/logins/claude/.claude.json');
+    expect(refusal).not.toContain('tampered');
+    expect(loginDoneText('claude', big)).toContain('too large');
+  });
+  test('the rollback mode is decided by this call alone; a legacy record never brings back real homes', () => {
+    // no flag on this call: try logins, whatever the old record says (legacy included)
+    expect(rollbackLogins('try', undefined)).toBe('try');
+    expect(rollbackLogins('try', 'real')).toBe('try');
+    expect(rollbackLogins('try', 'try')).toBe('try');
+    // --real-logins on this call, and the old container held the real ones (a legacy record did): real
+    expect(rollbackLogins('real', 'real')).toBe('real');
+    expect(rollbackLogins('real', undefined)).toBe('real');
+    // --real-logins on this call moving a try slot: a failure puts the try container back
+    expect(rollbackLogins('real', 'try')).toBe('try');
+  });
+  test("a legacy record is shown as the owner's, and still never mounts real by itself", () => {
+    expect(slotLoginsLabel(undefined)).toBe("logins: REAL (owner's, legacy)");
+    expect(slotLoginsLabel('real')).toBe("logins: REAL (owner's)");
+    expect(slotLoginsLabel('try')).toBe('logins: try');
+    // the mount set a restart uses follows the mode only: the default has no real home
+    const mode = rollbackLogins('try', slotLogins(undefined));
+    for (const mount of instanceMounts(paths, mode)) expect(touchesRealLogins(mount.src, '/home/u')).toBe(false);
+  });
+  test('a mount source whose real path is not itself (a link in its path) is refused', () => {
+    const mounts = instanceMounts(paths);
+    const same = (path: string) => path;
+    expect(mountSourceProblems(mounts, paths.root, same)).toEqual([]);
+    const linked = (path: string) => (path.startsWith('/home/u/.fy-try/logins/codex') ? '/home/u/.codex' : path);
+    const problems = mountSourceProblems(mounts, paths.root, linked);
+    expect(problems.length).toBe(1);
+    expect(problems[0]).toContain('/home/u/.fy-try/logins/codex');
+    expect(problems[0]).toContain('resolves elsewhere');
+    // a folder that cannot be resolved is refused too
+    expect(mountSourceProblems(mounts, paths.root, () => undefined).length).toBe(3);
+    // real mode mounts none of the try folders, so nothing here applies
+    expect(mountSourceProblems(instanceMounts(paths, 'real'), paths.root, linked)).toEqual([]);
+  });
+});
+
+describe('printing what a container wrote', () => {
+  test('escape sequences, newlines, NUL and C1 controls cannot reach the terminal', () => {
+    const hostile = 'host\x1b[2J\x1b]0;pwned\x07\nforged line\r\0\x9b31m';
+    const text = plainText(hostile);
+    expect(text).not.toMatch(/\p{Cc}/u);
+    expect(text).toBe('host?[2J?]0;pwned??forged line???31m');
+  });
+  test('an ordinary string, accents and emoji included, is unchanged', () => {
+    expect(plainText('host')).toBe('host');
+    expect(plainText('café ✓ 🦡')).toBe('café ✓ 🦡');
+  });
+  test('a very long string is cut with an ellipsis, by characters', () => {
+    expect(plainText('x'.repeat(500))).toBe(`${'x'.repeat(120)}…`);
+    expect(plainText('🦡'.repeat(200), 10)).toBe(`${'🦡'.repeat(10)}…`);
+  });
+  test('a value that is not a string is shown, not thrown on', () => {
+    expect(plainText(undefined)).toBe('undefined');
+    expect(plainText(7)).toBe('7');
+  });
+  test('every container-written string in fy-try.ts that is printed goes through it', () => {
+    const source = readFileSync(join(import.meta.dir, 'fy-try.ts'), 'utf8');
+    expect(source).not.toMatch(/\$\{runtime\.(name|store)\}/u);
+    expect(source).not.toMatch(/\$\{read\.sentence\}/u);
+    expect(source).not.toMatch(/\$\{live\.join/u);
   });
 });

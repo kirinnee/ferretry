@@ -259,7 +259,10 @@ const dispatchShape = (input: string) => ({
 });
 assert.equal(dispatchShape('4x8').FY_CI_QUICK_PARALLEL, '3', 'a 4x8 dispatch runs three parts at once');
 assert.equal(dispatchShape('8x16').FY_CI_QUICK_PARALLEL, '6');
-assert.ok(runsOnOf('int').includes('nscloud-ubuntu-24.04-amd64-8x16-with-cache'));
+assert.ok(
+  runsOnOf('int-shards').includes('nscloud-ubuntu-24.04-amd64-8x16-with-cache'),
+  'the integration parts stay on the 8x16',
+);
 const prRunner = (name: string) =>
   evaluate(runsOnExpression(name), event('pull_request', 'synchronize', ['full-ci']), {}, {});
 assert.ok(prRunner('full-gates').includes('nscloud-ubuntu-24.04-amd64-4x8-with-cache'), 'Knip needs the 4x8');
@@ -368,7 +371,8 @@ const guard =
   "(github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null)";
 const legacy: Record<string, { needs: string[]; if: string }> = {
   quick: { needs: [], if: guard },
-  int: { needs: [], if: A },
+  'int-shards': { needs: [], if: A },
+  int: { needs: ['int-shards'], if: `!cancelled() && ${A}` },
   'strict-guarantees': { needs: ['quick', 'int'], if: `!cancelled() && ${A}` },
   'full-gates': { needs: [], if: A },
   compile: { needs: [], if: A },
