@@ -17,8 +17,12 @@ set -euo pipefail
 #   nightly-int-verdict.sh guard <gate-result> <int-result> <gate-run> <covered-by>
 #       The push is RED when the integration job was skipped without a reason: the gate itself did not succeed, the
 #       gate said `run=true` and the job was skipped anyway, or the gate skipped it and cites no covering run whose
-#       integration job is green or still going (read again from GitHub). A skip that is covered is the once-a-day
-#       rule working and passes; a job that ran is the verdict job's to judge, so the guard passes it.
+#       integration part ENDED `success` (read again from GitHub). A covering run that is still RUNNING is WAITED for
+#       (poll every FY_GUARD_POLL_SECONDS, 60; at most FY_GUARD_WAIT_SECONDS, 3300 s = 55 min, inside the Guard job's own
+#       60-minute timeout) and the push takes whatever it ends as: a covering run that is then cancelled, failed or timed
+#       out leaves the push RED, never green-but-untested (push 217c8d1762 was skipped under a running dispatch that was
+#       then cancelled, and nothing covered it). A job that ran is the verdict job's to judge, so the guard passes it.
+#       No loop: nothing here starts a run; the next push's gate sees the red covering run and runs the set.
 #
 #   nightly-int-verdict.sh verdict <parts-dir> <int-job-result>
 #       Judge the night from the logs and the per-shard `<shard>.expected` file lists (integration.sh writes them) of the
@@ -47,6 +51,22 @@ emit_output() {
   return 0
 }
 
+# What a run's integration part is, from GitHub: the integration set is a matrix of `Integration Shards (<part>)` jobs and one judge
+# job named `${job_name}` that needs them. Prints `success` when the judge ended green, `active` while any of it is not over (a shard
+# going, the judge not listed or not started yet), the conclusion of the first part or judge that ended NOT green (a shard that failed
+# or timed out is red at once, even while the judge still runs), and `none` when the run has none of these jobs (never reached them,
+# or the gate skipped them: a skipped judge also prints `skipped`).
+int_state() {
+  gh api "repos/${GITHUB_REPOSITORY:-}/actions/runs/$1/jobs" --jq "
+    ([.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first) as \$judge
+    | [.jobs[] | select(.name | startswith(\"Integration Shards\")) | (.conclusion // \"active\")] as \$shards
+    | ([\$shards[] | select(. != \"active\" and . != \"success\")] | first) as \$bad
+    | if \$bad != null then \$bad
+      elif \$judge != null and \$judge != \"active\" then \$judge
+      elif \$judge == null and (\$shards | length) == 0 then \"none\"
+      else \"active\" end"
+}
+
 # A job conclusion that stands for a day's full run: green, or not over yet.
 covers_the_day() {
   [[ $1 == "success" || $1 == "active" ]]
@@ -70,8 +90,7 @@ gate() {
   fi
   local id state
   for id in ${runs}; do
-    if ! state="$(gh api "repos/${repo}/actions/runs/${id}/jobs" \
-      --jq "[.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first // \"none\"")"; then
+    if ! state="$(int_state "${id}")"; then
       echo "⚠️ gate: could not read the jobs of run ${id}; running the full set" | tee -a "${summary}"
       emit_output "run=true"
       return 0
@@ -109,18 +128,40 @@ guard() {
     echo "❌ guard: the gate skipped the integration job and names no run that covers the day" | tee -a "${summary}" >&2
     return 1
   fi
-  local state
-  if ! state="$(gh api "repos/${repo}/actions/runs/${covered_by}/jobs" \
-    --jq "[.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first // \"none\"")"; then
-    echo "❌ guard: could not read the covering run ${covered_by}; a skip nobody can vouch for is red" | tee -a "${summary}" >&2
-    return 1
-  fi
-  if covers_the_day "${state}"; then
-    echo "✅ guard: skipped on purpose; run ${covered_by} has the day's full set (${state})" | tee -a "${summary}"
-    return 0
-  fi
-  echo "❌ guard: the integration job was skipped and the covering run ${covered_by} is not green or going (${state})" | tee -a "${summary}" >&2
-  return 1
+  local poll="${FY_GUARD_POLL_SECONDS:-60}" budget="${FY_GUARD_WAIT_SECONDS:-3300}"
+  local waited=0 state="" failed_reads=0 announced=0
+  while :; do
+    if state="$(int_state "${covered_by}")"; then
+      failed_reads=0
+    else
+      # The first read failing is red at once (a skip nobody can vouch for). Once the run was seen going, one flaky read in
+      # a long wait must not turn the push red: three in a row do.
+      failed_reads=$((failed_reads + 1))
+      if [[ ${announced} -eq 0 || ${failed_reads} -ge 3 ]]; then
+        echo "❌ guard: could not read the covering run ${covered_by}; a skip nobody can vouch for is red" | tee -a "${summary}" >&2
+        return 1
+      fi
+      state="active"
+    fi
+    if [[ ${state} == "success" ]]; then
+      echo "✅ guard: skipped on purpose; run ${covered_by} has the full set and it passed" | tee -a "${summary}"
+      return 0
+    fi
+    if [[ ${state} != "active" ]]; then
+      echo "❌ guard: the integration job was skipped and the covering run ${covered_by} did not end green (${state}): nothing tested ${GITHUB_SHA:-this commit}" | tee -a "${summary}" >&2
+      return 1
+    fi
+    if [[ ${waited} -ge ${budget} ]]; then
+      echo "❌ guard: the covering run ${covered_by} did not finish in ${budget} s; nothing vouches for ${GITHUB_SHA:-this commit}" | tee -a "${summary}" >&2
+      return 1
+    fi
+    if [[ ${announced} -eq 0 ]]; then
+      announced=1
+      echo "📝 guard: the covering run ${covered_by} is still running; waiting for it (up to ${budget} s)" | tee -a "${summary}"
+    fi
+    sleep "${poll}"
+    waited=$((waited + (poll > 0 ? poll : 1)))
+  done
 }
 
 # Files named by a log: STARTED, FINISHED and FAILING, one path per line each, in the order bun printed them.
@@ -231,13 +272,15 @@ verdict() {
     cat "${detail}"
     # integration.sh's memory log (a sample every 15 s): its low point and its last sample, so a job the kernel killed for
     # memory reads as that, not as six shards that "never finished" a file.
-    if [[ -s ${dir}/memory.log ]]; then
-      echo "## Memory (integration.sh samples every 15 s: memory.log in the integration-parts artifact)"
+    local memory
+    for memory in "${dir}"/memory*.log; do
+      [[ -s ${memory} ]] || continue
+      echo "## Memory (integration.sh samples every 15 s: ${memory##*/} in the integration-parts artifacts)"
       echo
-      echo "- lowest available: \`$(sort -t$'\t' -k2.10n "${dir}/memory.log" | head -1)\`"
-      echo "- last sample: \`$(tail -1 "${dir}/memory.log")\`"
+      echo "- lowest available: \`$(sort -t$'\t' -k2.10n "${memory}" | head -1)\`"
+      echo "- last sample: \`$(tail -1 "${memory}")\`"
       echo
-    fi
+    done
   } >>"${report}"
   cat "${report}" >>"${summary}"
 
