@@ -57,6 +57,7 @@ export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
         calls.push(mutation.statements.map(statement => statement.sql).join(' ; '));
         return lazy.mutate(mutation, options);
       },
+      changesSince: (since, limit, options) => lazy.changesSince(since, limit, options),
       claim: (limit, leaseMs, options) => lazy.claim(limit, leaseMs, options),
       complete: (effectId, token, options) => lazy.complete(effectId, token, options),
       release: (effectId, token, retryAt, options) => lazy.release(effectId, token, retryAt, options),

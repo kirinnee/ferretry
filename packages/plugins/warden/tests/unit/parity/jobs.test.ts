@@ -44,8 +44,8 @@ describe('job parity', () => {
     const { host } = await wardenHost();
 
     const [first, second] = await Promise.all([
-      host.request('POST', '/v1/warden/run', { as: owner() }),
-      host.request('POST', '/v1/warden/run', { as: owner() }),
+      host.request('POST', '/v1/warden/run', { as: owner(), headers: { 'x-fy-request-id': crypto.randomUUID() } }),
+      host.request('POST', '/v1/warden/run', { as: owner(), headers: { 'x-fy-request-id': crypto.randomUUID() } }),
     ]);
 
     expect([first.status, second.status]).toEqual([200, 200]);

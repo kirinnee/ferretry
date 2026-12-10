@@ -53,7 +53,12 @@ export const wardenClientOf = (client: PluginClient): WardenClient => ({
   verdicts: () => client.call<readonly WardenVerdict[]>('GET /v1/warden/verdicts'),
   report: reportPath => client.call<string>('GET /v1/warden/report', { query: { path: reportPath } }),
   agenda: () => client.call<WardenAgendaView>('GET /v1/warden/agenda'),
-  run: (spawn = false) => client.call<WardenRunView>('POST /v1/warden/run', { body: { spawn } }),
+  // One id per sweep (the route is `idempotent`): the kernel replays the first answer for a repeat of it.
+  run: (spawn = false) =>
+    client.call<WardenRunView>('POST /v1/warden/run', {
+      body: { spawn },
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    }),
   investigate: request => client.call<WardenInvestigateView>('POST /v1/warden/investigate', { body: request }),
   leave: request => client.call<WardenLeaveView>('POST /v1/warden/leave', { body: request }),
   config: () => client.call<WardenConfigView>('GET /v1/warden/config'),

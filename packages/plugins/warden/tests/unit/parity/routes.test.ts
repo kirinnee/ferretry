@@ -325,7 +325,7 @@ describe('route parity', () => {
         { requestId: 'f1-q' },
       );
     await clock.advance(3 * 60 * 60 * 1000);
-    await host.request('POST', '/v1/warden/run', { as: owner() });
+    await host.request('POST', '/v1/warden/run', { as: owner(), headers: { 'x-fy-request-id': crypto.randomUUID() } });
 
     const left = await host.request('POST', '/v1/warden/leave', {
       body: { ferret: 'f1', duration: '1h' },

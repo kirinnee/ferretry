@@ -65,6 +65,7 @@ import { SqliteRetentionStore } from './adapters/store/retention-db.ts';
 import { archiveStepsOnFerretArchive, boardTaskArchivable } from './lib/retention/index.ts';
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
+import { CountsReader, FindReader } from './find/index.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   BoardService,
@@ -94,6 +95,7 @@ import {
   stillBuilding,
   ownerDelegation,
   BoardGateCheck,
+  FindViews,
   BoardTurnCheck,
   FerretTasks,
   type GateCheckItem,
@@ -141,6 +143,9 @@ export interface BoardWiringNeeds {
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
   readonly service: BoardService;
+  /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
+  readonly find: FindReader;
+  readonly counts: CountsReader;
   /** Board's tasks as work, for Conversation's `search.sources`: `fy search` and `search_work` find them. */
   readonly workSource: BoardWorkSource;
   readonly lanes: LaneSetService;
@@ -308,6 +313,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // gates are told after every committed write of a task; bound late for the same reason as the lanes.
   let gateItems: GateItems | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(obligations, asks), diagnostics);
+  const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
   const service = new BoardService({
     store,
     lanes,
@@ -316,7 +322,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     focus,
     reopen,
     done,
-    activity: new LivenessActivityDeriver({ sessions: liveness, clock }),
+    activity,
     liveness,
     asks: askLinks,
     changes: {
@@ -747,8 +753,30 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const heldBy = async (ferret: string): Promise<readonly TaskView[]> =>
     (await service.board(BoardQuerySchema.parse({ ferret, state: 'open', limit: 100 }))).cards;
 
+  // ── the Find: pages, deltas and counts, each bounded by a page and never the board whole (B3) ───────────────────
+  const findViews = new FindViews(
+    { store, machineId, activity, asks: askLinks, parents },
+    async projects => await service.laneSetsFor(projects),
+  );
+  const find = new FindReader({
+    store,
+    laneSetOf: async project => (await service.laneSetsFor([project])).get(project) ?? null,
+    viewsOf: async tasks => await findViews.viewsOf(tasks),
+  });
+  const counts = new CountsReader({
+    store,
+    header: async query => {
+      const read = await service.board(query);
+      return { counts: read.counts, quarantined: read.quarantined };
+    },
+    projects: async () => (await lanes.projects()).map(project => project.id),
+    nowMs: () => kernel.clock.nowMs(),
+  });
+
   return {
     service,
+    find,
+    counts,
     workSource: new BoardWorkSource(service),
     lanes,
     switches,

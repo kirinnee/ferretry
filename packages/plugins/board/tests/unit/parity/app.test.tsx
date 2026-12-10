@@ -17,7 +17,7 @@ import { parseWorkName } from '../../../app/lib/task-name.ts';
 import { boardTaskPath, boardPath, taskPagePath, projectLanesPath } from '../../../app/lib/paths.ts';
 import { BoardFilterSheet } from '../../../app/views/board-filters.tsx';
 import { TaskName } from '../../../app/views/task-name.tsx';
-import { boardAnswer, boardTask, laneSetFor, PROJECT } from '../app/board-support.ts';
+import { boardTask, COUNTS, laneSetFor, PROJECT } from '../app/board-support.ts';
 
 const LEAD = 'mvuc7tsf-0c3d50df';
 
@@ -32,10 +32,25 @@ let configText = '# the watch\ngithub:\n  watch: true\n';
 const puts: { text: string; etag: string }[] = [];
 let putOutcome: 'applied' | 'pending' = 'applied';
 const daemon: PluginClient = {
-  call: async (route: string, init?: { readonly params?: Readonly<Record<string, string>> }) => {
+  call: async (
+    route: string,
+    init?: { readonly params?: Readonly<Record<string, string>>; readonly query?: Readonly<Record<string, string>> },
+  ) => {
     switch (route) {
-      case 'GET /v1/board':
-        return boardAnswer(TASKS, { projectId: PROJECT, laneSet: laneSetFor() });
+      case 'GET /v1/board/find': {
+        const asked = init?.query ?? {};
+        if (asked.since !== undefined) return { v: 1, tasks: [], gone: [], reset: false, version: 1 };
+        const tasks = TASKS.filter(entry =>
+          asked.lane !== undefined
+            ? entry.laneId === asked.lane
+            : asked.parent !== undefined
+              ? entry.parent?.id === asked.parent
+              : (asked.ferrets ?? '').split(',').includes(entry.owner),
+        );
+        return { v: 1, tasks, next: null, version: 1, category: null, laneSet: laneSetFor() };
+      }
+      case 'GET /v1/board/counts':
+        return { counts: COUNTS, lanes: {}, version: 1, quarantined: [] };
       case 'GET /v1/board/projects':
         return {
           projects: [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }],
@@ -417,7 +432,8 @@ describe('the board page and its views', () => {
       node => node.querySelector('[data-task]') !== null,
       'the side tab drew a card',
     );
-    expect(asked).toContain('GET /v1/board');
+    expect(asked).toContain('GET /v1/board/find');
+    expect(asked).not.toContain('GET /v1/board');
     expect(asked.every(route => route.startsWith('GET /v1/'))).toBe(true);
   });
 

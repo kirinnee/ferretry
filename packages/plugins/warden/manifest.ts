@@ -125,6 +125,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_RAN_AUDIT },
         guard: secrets,
+        // A sweep is a real effect (`spawn: true` starts investigators): one per request id, then the first answer again (CORE-8b).
+        idempotent: { reconcile: 'GET /v1/warden/status' },
       }),
       route('POST /v1/warden/investigate', {
         minimum: 'operator',
@@ -133,6 +135,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_INVESTIGATED_AUDIT },
         guard: { none: 'answers a queue position and a sentence' },
+        naturallyIdempotent:
+          'a ferret holds one queue place (a repeat replaces it) and a running investigation is answered, never restarted',
       }),
       route('POST /v1/warden/leave', {
         minimum: 'operator',
@@ -141,6 +145,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_LEFT_ALONE_AUDIT },
         guard: { none: 'answers a blessing and a sentence' },
+        naturallyIdempotent:
+          'sets the ferret’s one blessing: a repeat only moves its expiry later and queues nothing more',
       }),
       route('GET /v1/warden/dialog/rules', {
         minimum: 'operator',
@@ -157,6 +163,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_CONFIGURED_AUDIT },
         guard: 'secrets',
+        naturallyIdempotent:
+          'learn only proposes (it replaces the waiting proposal); confirm consumes it, so a repeat finds nothing more to save',
       }),
       route('GET /v1/warden/config', {
         minimum: 'operator',
@@ -173,6 +181,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_CONFIGURED_AUDIT },
         guard: { none: 'settings only' },
+        naturallyIdempotent: 'sets settings values: the same patch twice leaves the same settings',
       }),
       route('POST /v1/warden/jev-key', {
         minimum: 'operator',
@@ -181,6 +190,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: WARDEN_CONFIGURED_AUDIT },
         guard: { none: 'names a reference, never a value' },
+        naturallyIdempotent: 'names the one reference: naming it again changes nothing',
       }),
     ],
     // `fy warden dialog learn`: teach Ferretry the way out of a screen it does not know (docs/harness-dialogs.md).

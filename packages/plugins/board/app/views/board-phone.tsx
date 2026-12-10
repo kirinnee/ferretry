@@ -19,7 +19,7 @@ import {
   UNPLACED_LANE,
 } from '../lib/board-phone.ts';
 import { type BoardGroupOf, groupTaskCount } from '../lib/board-view.ts';
-import { type BoardTaskEnv, PlacedTask } from './board-views.tsx';
+import { type BoardTaskEnv, PlacedTask, ShowMore } from './board-views.tsx';
 import { BoardProject, type BoardProjectFocus } from './board-project-head.tsx';
 
 export interface PhoneKanbanProps {
@@ -109,6 +109,7 @@ function PhoneBoard({
 
   const tasks =
     shown.id === UNPLACED_LANE ? group.unplaced : (group.lanes.find(lane => lane.id === shown.id)?.cards ?? []);
+  const shownMore = group.lanes.find(lane => lane.id === shown.id)?.more ?? false;
   const panelId = `${group.key}~panel`;
 
   return (
@@ -166,6 +167,9 @@ function PhoneBoard({
           ) : (
             tasks.map(task => <PlacedTask card={task} env={env} key={task.key} />)
           )}
+          {shownMore && env.loadMore !== undefined ? (
+            <ShowMore onMore={() => env.loadMore?.(group, shown.id)} what="" />
+          ) : null}
         </ul>
       </div>
     </div>

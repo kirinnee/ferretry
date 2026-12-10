@@ -25,7 +25,7 @@ export const OPENCODE_CONFIG = defineConfig({
 export const OPENCODE_HOMES = defineState({ name: 'agentHomes', path: 'agent-homes/*', store: 'opaque', format: 1 });
 export const OPENCODE_SESSIONS = defineState({
   name: 'sessions',
-  path: 'sessions/*.json',
+  path: 'bindings/*.json',
   store: 'json',
   format: 1,
   schema: z.strictObject({ format: z.literal(1), session: z.string().regex(/^ses_[A-Za-z0-9_-]{1,160}$/u) }),

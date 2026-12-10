@@ -155,3 +155,37 @@ describe('asking again what the board refused for now', () => {
     expect(attempts).toEqual(['lead:call_1', 'lead:call_1', 'lead:call_1']);
   });
 });
+
+describe('the form a question is on its card', () => {
+  test('carries each option’s description when it has one, and none when it is absent or empty', async () => {
+    const drafts: RaiseInput[] = [];
+    const asks = new QuestionAsks({
+      raise: async input => {
+        drafts.push(input);
+        return 'A1' as AskId;
+      },
+      find: async () => none,
+      show: async () => undefined,
+      close: async () => {},
+    });
+
+    await asks.raise('lead', {
+      ...question('call_1'),
+      options: [
+        { label: 'Fast', description: 'Skips the checks' },
+        { label: 'Slow', description: '' },
+        { label: 'Never' },
+      ],
+    });
+
+    expect(drafts[0]?.kind).toBe('form');
+    expect((drafts[0] as { fields?: unknown }).fields).toEqual([
+      {
+        id: '1',
+        type: 'one',
+        label: 'Which mode?',
+        options: [{ label: 'Fast', description: 'Skips the checks' }, { label: 'Slow' }, { label: 'Never' }],
+      },
+    ]);
+  });
+});

@@ -54,7 +54,11 @@ async function sweepOver(helper: Partial<FerretSummary>) {
     stateAt: ASKED_AT,
     ...helper,
   });
-  const ran = await host.request('POST', '/v1/warden/run', { body: { spawn: false }, as: owner() });
+  const ran = await host.request('POST', '/v1/warden/run', {
+    body: { spawn: false },
+    as: owner(),
+    headers: { 'x-fy-request-id': crypto.randomUUID() },
+  });
   expect(ran.status).toBe(200);
   const flags = ran.json<{ flags: { kind: string; ferret: string }[] }>().flags;
   return { flags: flags.map(flag => [flag.kind, flag.ferret]), typed, ferrets };

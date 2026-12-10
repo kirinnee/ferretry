@@ -347,13 +347,17 @@ describe('parity-ticks: a route also needs descriptor-parity', () => {
       );
     });
 
-    test('the shipped list names the ferret list, the agenda roll-up and the chat tail, ledger and queue, and their proofs and keep: true exist in this repository', () => {
+    test('the shipped list names the ferret list, the agenda roll-up, the chat tail, ledger and queue and the Board page, counts and task read, and their proofs and keep: true exist in this repository', () => {
       const keys = [
         'GET /v1/ferrets',
         'GET /v1/agenda/open',
         'GET /v1/ferrets/:ferretId/log-page',
         'GET /v1/ferrets/:ferretId/sends',
         'GET /v1/ferrets/:ferretId/queue',
+        'GET /v1/board/tasks/:taskId',
+        'GET /v1/board/cards/:cardId',
+        'GET /v1/board/find',
+        'GET /v1/board/counts',
       ];
       expect(KEPT_ROUTES.map(kept => `${kept.table} ${kept.key}`)).toEqual(keys.map(key => `route ${key}`));
       const root = join(import.meta.dir, '..', '..');
