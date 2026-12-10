@@ -199,6 +199,23 @@ export class ExactlyOnce {
       : undefined;
   }
 
+  /**
+   * A sentence when this caller holds a request that was begun and not settled (an `in-flight` or `unknown` receipt still inside
+   * its window), else `undefined`. One indexed read by caller, bounded by the per-caller cap. A store that cannot be read (or a
+   * receipt that cannot be parsed) answers with a sentence too: retention's purge never guesses.
+   */
+  async unsettled(caller: string): Promise<string | undefined> {
+    const db = await this.#store();
+    if (db === undefined) return 'the receipt store cannot be read';
+    const rows = await db.read<{ one: number }>(
+      `SELECT 1 AS one FROM requests WHERE caller = ? AND json_extract(result, '$.s') IN ('in-flight', 'unknown')
+         AND json_extract(result, '$.until') > ? LIMIT 1`,
+      [caller, this.#options.nowMs()],
+    );
+    if (!rows.ok) return 'the receipt store cannot be read';
+    return rows.value.length > 0 ? 'a request of it was begun and never settled' : undefined;
+  }
+
   /** Stops the sweep timer; the host closes the store itself. */
   close(): void {
     this.#closed = true;

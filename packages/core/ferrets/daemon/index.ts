@@ -1036,6 +1036,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         await lineageDurable.flush();
         return await lineageStore.due(cutoffMs, limit, after);
       },
+      dueDelete: async (cutoffMs, limit) => {
+        await lineageDurable.flush();
+        return await lineageStore.dueDelete(cutoffMs, limit);
+      },
     },
     lineageFlush: async () => await lineageDurable.flush(),
     pathFerret,

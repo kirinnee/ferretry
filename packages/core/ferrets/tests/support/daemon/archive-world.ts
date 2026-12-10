@@ -9,6 +9,7 @@ import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/c
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
+import { instantFromEpochMs } from '@ferretry/std';
 import {
   type ArchiveTaskStanding,
   ArchiveKeeps,
@@ -23,7 +24,6 @@ import { FakeHarness, FakeRunner } from '../../../contract/testing/index.ts';
 import { fakePacks } from '../../unit/daemon/ferrets/route-fixture.ts';
 import ferrets from '../../../daemon/index.ts';
 import type { ArchivedSessions } from '../../../daemon/lib/protocol/session.ts';
-import { ARCHIVE_PASS_JOB } from '../../../daemon/modules/archive.ts';
 
 export const HOUR_MS = 3_600_000;
 
@@ -120,7 +120,7 @@ const runnerPlugin = (runner: FakeRunner) =>
   );
 
 export interface ArchiveWorldOptions {
-  /** What `archive.yaml` says; absent writes no file at all. */
+  /** What `retention.yaml` says for the ferret kind, as the runner would read it: hours, or off. Absent is the 72 h default. */
   readonly afterHours?: number | 'off';
   /** Leave Board's half out (the plugin is not there). */
   readonly noBoard?: boolean;
@@ -133,6 +133,9 @@ export interface ArchiveWorldOptions {
   /** Every `ferret.changed` the host announces lands here. */
   readonly heard?: FerretChangedPayload[];
 }
+
+/** How long each test host's ferrets stay live before the runner archives them (what `retention.yaml` would say). */
+const ARCHIVE_AFTER = new WeakMap<object, number | 'off'>();
 
 export async function archiveWorld(options: ArchiveWorldOptions = {}) {
   const board = new FakeBoard();
@@ -154,8 +157,8 @@ export async function archiveWorld(options: ArchiveWorldOptions = {}) {
     ],
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
-    ...(options.afterHours === undefined ? {} : { config: { 'archive.yaml': { afterHours: options.afterHours } } }),
   });
+  ARCHIVE_AFTER.set(h, options.afterHours ?? 72);
   return { h, board, agenda, runner, harness };
 }
 
@@ -195,9 +198,23 @@ export async function pass(h: TestHost, by: number): Promise<void> {
   await settle(h);
 }
 
-/** Runs the archive job once, as a tick does (it runs a pass only when one is due). */
-export async function tickArchive(h: TestHost): Promise<void> {
-  await h.runJob(ARCHIVE_PASS_JOB);
+/**
+ * What the kernel's retention runner does with the ferret kind, once: it asks for what is due by `now - afterHours` (a CUTOFF,
+ * never now) and archives each, one by one. `off` asks for nothing.
+ */
+export async function tickArchive(h: TestHost, afterHours?: number | 'off'): Promise<void> {
+  const hours = afterHours ?? ARCHIVE_AFTER.get(h) ?? 72;
+  if (hours !== 'off') {
+    const cutoff = instantFromEpochMs(h.clock.nowMs() - hours * 3_600_000);
+    // As the runner does: one ask each, then one more for what was refused once something else on the page was archived.
+    const refused: string[] = [];
+    let acted = 0;
+    for (const candidate of await h.retention.due('ferret', 'archive', cutoff, 100)) {
+      if ((await h.retention.archive('ferret', candidate.id)).done) acted += 1;
+      else refused.push(candidate.id);
+    }
+    for (const id of acted > 0 ? refused : []) await h.retention.archive('ferret', id);
+  }
   await settle(h);
 }
 

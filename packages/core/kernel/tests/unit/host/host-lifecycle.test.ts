@@ -537,7 +537,8 @@ describe('live host ownership (§7.1, §9.3)', () => {
     await w.clock.advance(100);
     expect(runs).toBe(0);
     expect(stops).toBe(1);
-    expect(host.jobs.reports()).toEqual([]);
+    // Only the kernel's own retention job is left: the failed plugin's jobs are all gone.
+    expect(host.jobs.reports().filter(report => report.plugin !== 'kernel')).toEqual([]);
     expect(host.plugins.get('board')?.status).toBe('failed');
     expect(host.plugins.get('agenda')?.status).toBe('failed');
   });

@@ -311,3 +311,75 @@ describe('the durable mirror', () => {
     expect(sizes).toEqual([200, 200, 50]);
   });
 });
+
+describe('the purge on the lineage store (CORE-20)', () => {
+  test('purge started and done are written as 2 and 3, read back as the same row, and archived stays true', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    await store.write([
+      { row: row('half', { archived: true, purge: 'started' }) },
+      { row: row('done', { archived: true, purge: 'done' }) },
+    ]);
+    expect(db.raw.query('SELECT id, archived FROM lineage ORDER BY id').all()).toEqual([
+      { id: 'done', archived: 3 },
+      { id: 'half', archived: 2 },
+    ]);
+    const page = await store.page(undefined, 10);
+    expect(page.ok && page.value).toEqual([
+      row('done', { archived: true, purge: 'done' }),
+      row('half', { archived: true, purge: 'started' }),
+    ]);
+  });
+
+  test('dueDelete lists begun purges first (any time), then archived ferrets by end time; purged and live ones are in neither', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    await store.write([
+      { row: row('live', { endedAtMs: 100 }) },
+      { row: row('arch-new', { endedAtMs: 9_000, archived: true }) },
+      { row: row('arch-old', { endedAtMs: 100, archived: true }) },
+      { row: row('half', { endedAtMs: 9_999, archived: true, purge: 'started' }) },
+      { row: row('done', { endedAtMs: 100, archived: true, purge: 'done' }) },
+      { row: row('chat', { endedAtMs: 100, archived: true, mode: 'interactive' }) },
+    ]);
+    const due = await store.dueDelete(1_000, 10);
+    expect(due.ok && due.value.map(each => each.id)).toEqual([id('half'), id('arch-old')]);
+    const limited = await store.dueDelete(1_000, 1);
+    expect(limited.ok && limited.value.map(each => each.id)).toEqual([id('half')]);
+    const everything = await store.dueDelete(10_000, 10);
+    expect(everything.ok && everything.value.map(each => each.id)).toEqual([
+      id('half'),
+      id('arch-old'),
+      id('arch-new'),
+    ]);
+  });
+
+  test('a purged ferret costs the archive pass nothing: due (archive) never lists it', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    await store.write([
+      { row: row('done', { endedAtMs: 100, archived: true, purge: 'done' }) },
+      { row: row('live', { endedAtMs: 100 }) },
+    ]);
+    const due = await store.due(1_000, 10);
+    expect(due.ok && due.value.map(each => each.id)).toEqual([id('live')]);
+  });
+
+  test('the index: setPurge keeps the row and its place in the lineage, and a purged ferret is never revived by setArchived', () => {
+    const index = new LineageIndex();
+    index.set(row('lead'));
+    index.set(row('kid', { parent: id('lead'), archived: true }));
+    expect(index.setPurge(id('kid'), 'started')).toBe(true);
+    expect(index.isPurged(id('kid'))).toBe(true);
+    expect(index.isArchived(id('kid'))).toBe(true);
+    expect(index.setArchived(id('kid'), false)).toBe(false);
+    expect(index.isArchived(id('kid'))).toBe(true);
+    // The row stays: who started whom is unchanged, so the lead keeps its reach over the purged helper's id.
+    expect(index.leadOf(id('kid'))).toBe(id('lead'));
+    expect(index.mayTouch(id('lead'), id('kid'))).toBe(true);
+    expect(index.setPurge(id('ghost'), 'done')).toBe(false);
+    expect(index.dueForDelete(10_000, 10).map(each => each.id)).toEqual([id('kid')]);
+    index.setPurge(id('kid'), 'done');
+    expect(index.dueForDelete(10_000, 10)).toEqual([]);
+  });
+});
