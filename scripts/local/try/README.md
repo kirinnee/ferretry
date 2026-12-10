@@ -49,10 +49,14 @@ again" and is never read. A plain file over its cap is "too large: <path>", neve
 (Claude keeps its history there and it grows), 1 MiB for `auth.json`, `.credentials.json` and a slot yaml.
 **The slot home (`~/.fy-try/<n>/home`) is the container's.** A name taken from it (a runtime's login id) is checked as ONE
 entry name (not empty, at most 128 bytes, no `/` or `\`, not `.` or `..`, no control character) before it is part of a host
-path, or the login is "unknown". The read walks `home` → `config` → `logins` → file: each folder must be a real folder
-you own (`lstat`, never a link), the file is opened without following a link, and afterwards the open file must be the
-one the path names and the path's `realpath` must be exactly the slot home plus those names. A container that swaps
-entries while it is read can only cause a refusal, never a read outside the slot home.
+path, or the login is "unknown". The read walks `home` → `config` → `logins` → file **by file descriptor** (Linux): the
+home is opened `O_DIRECTORY|O_NOFOLLOW`, each next folder and the file are opened as `/proc/self/fd/<parent>/<name>` with
+`O_NOFOLLOW`, and each descriptor is judged by its own `fstat` (a folder you own; a plain single-link file within the cap).
+No step looks a path up a second time, so a container that swaps a folder for a link while it is read (even with
+`renameat2(RENAME_EXCHANGE)`) can only cause a refusal or the bytes of its own file, never a read outside the slot home
+(measured: 0 of 200,000 reads leaked; the earlier `lstat` + `realpath` walk leaked 3 % of them). Anything a container wrote
+that is printed (a runtime's name or store, an environment name) is shown with control characters replaced by `?`, so it
+cannot move the cursor or forge a line on your terminal.
 `.claude.json` is mounted as a single file and the sign-in replaces it, so an instance that is **already running** keeps the
 old file until its next `fy-try up`.
 A failed rebuild puts the old container back with the **try** logins unless that same call passed `--real-logins`; if the

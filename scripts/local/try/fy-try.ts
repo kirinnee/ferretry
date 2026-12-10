@@ -123,6 +123,7 @@ import {
   parseRuntimes,
   parseSlotFlag,
   parseSlots,
+  plainText,
   rebuildVerdict,
   refusePull,
   relayDiscovered,
@@ -453,7 +454,8 @@ function proveLinked(slot: number): readonly string[] {
   const live = environNames(docker(['exec', containerName(slot), 'cat', '/proc/1/environ']).out).filter(name =>
     /^(CLAUDE_|CODEX_|FY_SESSION|FY_TOKEN|FY_CREDENTIAL|FY_URL)/u.test(name),
   );
-  if (live.length > 0) problems.push(`the running daemon's environment holds ${live.join(', ')}`);
+  if (live.length > 0)
+    problems.push(`the running daemon's environment holds ${live.map(name => plainText(name)).join(', ')}`);
   const runtimes = listRuntimes(slot);
   for (const harness of ['claude-code', 'codex']) {
     const runtime = runtimes.find(item => item.harness === harness);
@@ -466,12 +468,12 @@ function proveLinked(slot: number): readonly string[] {
     // entry name, no folder on the way may be a link, and a link, a FIFO or an oversized file is never followed or waited on.
     const read = readSlotLoginYaml(slotHome(ROOT, slot), runtime.loginId);
     if (read.kind === 'refused') {
-      problems.push(`${harness}: the login is unknown, it was not used (${read.sentence})`);
+      problems.push(`${harness}: the login is unknown, it was not used (${plainText(read.sentence, 400)})`);
       continue;
     }
     const text = read.kind === 'ok' ? read.text : '';
     if (runtime.store !== 'host' || !loginIsPlainHost(text) || expected === undefined) {
-      problems.push(`${harness}: the login is not the plain host sign-in (store ${runtime.store})`);
+      problems.push(`${harness}: the login is not the plain host sign-in (store ${plainText(runtime.store)})`);
     }
   }
   return problems;
@@ -875,7 +877,7 @@ async function up(pr: number, noApp: boolean, want: number | undefined, logins: 
   for (const runtime of listRuntimes(slot)) {
     const home = hostCredentialHome(runtime.harness, USER_HOME) ?? '?';
     console.log(
-      `  ${runtime.name}: credential home ${home} (store host)${runtime.launchable ? '' : ', not launchable yet (needs sign-in)'}`,
+      `  ${plainText(runtime.name)}: credential home ${home} (store host)${runtime.launchable ? '' : ', not launchable yet (needs sign-in)'}`,
     );
   }
   console.log('');

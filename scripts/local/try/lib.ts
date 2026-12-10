@@ -883,6 +883,22 @@ export const loginDoneText = (harness: LoginHarness, state: LoginState): string 
 export const REAL_LOGINS_WARNING =
   "⚠️  --real-logins: this PR's code gets the owner's REAL Claude and Codex logins (~/.claude, ~/.claude.json, ~/.codex), read-write. It can read them, rewrite them, and plant hooks or MCP servers his own ferrets will run.";
 
+/** The most a printed container-written string shows; a longer one ends in an ellipsis. */
+export const PLAIN_TEXT_MAX_CHARS = 120;
+
+/**
+ * A string a CONTAINER wrote (a runtime's name or store, an environment name, a refusal sentence quoting one), made safe to
+ * print on the owner's terminal: every control character (ESC and so every terminal escape sequence, CR, newline, NUL, the C1
+ * range) becomes `?`, so it can neither recolour, move the cursor, retitle the window nor forge a line, and a very long one
+ * is cut. Not a parser of escapes: it removes the one byte that starts them.
+ */
+export function plainText(value: unknown, maxChars: number = PLAIN_TEXT_MAX_CHARS): string {
+  const text = typeof value === 'string' ? value : String(value);
+  const flat = text.replace(/\p{Cc}/gu, '?');
+  const chars = Array.from(flat);
+  return chars.length > maxChars ? `${chars.slice(0, maxChars).join('')}…` : flat;
+}
+
 export interface LinkedRuntime {
   readonly name: string;
   /** Whether a ferret can start on it now (`launch.available`). */

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn } from 'bun';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SLOT_YAML_MAX_BYTES } from './login-files.ts';
@@ -132,5 +133,57 @@ describe('reading under the slot home', () => {
     writeFileSync(join(home, 'config', 'logins', 'a.yaml'), 'store: host\n');
     expect(readSlotFile(home, ['config', 'logins'], 'a.yaml', undefined, me + 1)).toMatchObject({ kind: 'refused' });
     expect(readSlotFile(home, ['config', 'logins'], 'a.yaml', undefined, me).kind).toBe('ok');
+  });
+});
+
+describe('walking by descriptor', () => {
+  test('a login file inside a folder swapped for a link meanwhile is never read from outside (the race)', async () => {
+    // The stand-in container swaps `config` (a real folder holding its own yaml) with `config-link` (a link to a folder of
+    // the HOST's, outside the slot home, holding a login yaml of the same name) as fast as it can while the host reads.
+    const outside = join(work, 'outside');
+    mkdirSync(join(outside, 'logins'), { recursive: true });
+    writeFileSync(join(outside, 'logins', 'x.yaml'), 'HOST-FILE-OUTSIDE\n');
+    writeFileSync(join(home, 'config', 'logins', 'x.yaml'), 'harness: claude-code\nstore: host\n');
+    symlinkSync(outside, join(home, 'config-link'));
+    const swapper = spawn(
+      ['bun', join(import.meta.dir, 'slot-swapper.ts'), join(home, 'config'), join(home, 'config-link')],
+      {
+        stdout: 'pipe',
+        stderr: 'inherit',
+      },
+    );
+    try {
+      const reader = swapper.stdout.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain('ready');
+      const counts = { outside: 0, own: 0, refused: 0, missing: 0 };
+      for (let index = 0; index < 4000; index += 1) {
+        const read = readSlotLoginYaml(home, 'x');
+        if (read.kind === 'ok') counts[read.text.includes('HOST-FILE-OUTSIDE') ? 'outside' : 'own'] += 1;
+        else counts[read.kind] += 1;
+      }
+      expect(counts.outside).toBe(0);
+      // Not vacuous: the swap really happened between reads (both a read of the container's own file and a refusal occurred).
+      expect(counts.own).toBeGreaterThan(0);
+      expect(counts.refused + counts.missing).toBeGreaterThan(0);
+    } finally {
+      swapper.kill();
+      await swapper.exited;
+    }
+  }, 60_000);
+  test('a missing slot home is missing, and a slot home that is a file is refused', () => {
+    expect(readSlotLoginYaml(join(work, 'nowhere'), 'a')).toEqual({ kind: 'missing' });
+    writeFileSync(join(work, 'file'), 'x');
+    expect(readSlotLoginYaml(join(work, 'file'), 'a')).toMatchObject({ kind: 'refused' });
+  });
+  test('every descriptor is closed: thousands of reads, refused ones included, leak none', () => {
+    writeFileSync(join(home, 'config', 'logins', 'a.yaml'), 'store: host\n');
+    symlinkSync(join(work, 'nowhere'), join(home, 'config', 'logins', 'l.yaml'));
+    mkdirSync(join(home, 'config', 'logins', 'd.yaml'));
+    const open = () => readdirSync('/proc/self/fd').length;
+    const before = open();
+    for (let index = 0; index < 3000; index += 1) {
+      for (const id of ['a', 'l', 'd', 'nope', '../x']) readSlotLoginYaml(home, id);
+    }
+    expect(open()).toBeLessThanOrEqual(before + 2);
   });
 });

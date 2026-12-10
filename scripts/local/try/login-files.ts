@@ -26,6 +26,21 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { tooLargeText } from './lib.ts';
 
+/**
+ * Exactly `size` bytes (the count `fstat` gave) from the start of an open descriptor, fewer if the file shrank: a container
+ * that appends meanwhile cannot make this read more than the size that passed the cap.
+ */
+export function readFdBytes(fd: number, size: number): Buffer {
+  const buffer = Buffer.alloc(size);
+  let filled = 0;
+  while (filled < buffer.length) {
+    const got = readSync(fd, buffer, filled, buffer.length - filled, filled);
+    if (got === 0) break;
+    filled += got;
+  }
+  return buffer.subarray(0, filled);
+}
+
 /** What a try-login file is, judged without following a link. `tooLarge` is a plain file over the call site's cap. */
 export type SafeRead =
   | { readonly kind: 'missing' }
@@ -78,15 +93,7 @@ export function safeReadFile(
     if (!isPlain(open)) return { kind: 'tampered' };
     if (open.size > maxBytes) return { kind: 'tooLarge' };
     if (opened !== undefined && !opened(open)) return { kind: 'tampered' };
-    // Exactly the bytes `fstat` counted: a container that appends meanwhile cannot make this read more than the cap.
-    const buffer = Buffer.alloc(open.size);
-    let filled = 0;
-    while (filled < buffer.length) {
-      const got = readSync(fd, buffer, filled, buffer.length - filled, filled);
-      if (got === 0) break;
-      filled += got;
-    }
-    return { kind: 'ok', text: buffer.subarray(0, filled).toString('utf8') };
+    return { kind: 'ok', text: readFdBytes(fd, open.size).toString('utf8') };
   } finally {
     closeSync(fd);
   }
