@@ -50,9 +50,6 @@ import { AgendaChangeFanout, AgendaReplyDelivery, AgendaBoardUndelivered } from 
 import { askRoutes } from './lib/routes/ask-routes.ts';
 import { isAncestorOf } from './lib/sub-ferret/index.ts';
 import { AgendaRepliesFiles, AgendaPendingChangesFiles, AgendaPendingVersionsFiles } from '../manifest.ts';
-import { AsksConfigFile } from '../contract/index.ts';
-import { AgendaWaker, WAKE_SWEEP_MS } from './lib/agenda/waker.ts';
-import { AgendaResurfacer, RESURFACE_SWEEP_MS } from './lib/agenda/resurfacer.ts';
 import { AgendaLedgerFiles } from './lib/state.ts';
 
 /** The asks database's worker program: `fyd --check` starts it, and a compiled binary embeds it beside the entry. */
@@ -170,24 +167,6 @@ export default implementDaemon(manifest, {
         await agenda.flushPending(error => warn(String(error)), signal);
       },
     });
-    const waker = new AgendaWaker(repository, agenda, boards.ferrets, now);
-    kernel.jobs.add({
-      id: 'wake',
-      schedule: { every: milliseconds(WAKE_SWEEP_MS) },
-      run: async () => {
-        await waker.sweep();
-      },
-    });
-    kernel.jobs.add({
-      id: 'resurface',
-      schedule: { every: milliseconds(RESURFACE_SWEEP_MS) },
-      run: async () => {
-        const afterMinutes = kernel.config.file(AsksConfigFile)?.resurfaceAfterMinutes;
-        if (afterMinutes === undefined) return;
-        await new AgendaResurfacer(repository, agenda, boards.ferrets, now, afterMinutes).sweep();
-      },
-    });
-
     // One port, one raise queue: the view without `tell` is the same port with that one call left off.
     const withTell = asksPort(agenda, boards, sources, tellFerret(replies));
     const { tell: _tell, ...withoutTell } = withTell;

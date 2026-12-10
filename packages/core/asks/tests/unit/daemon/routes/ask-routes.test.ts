@@ -719,3 +719,55 @@ describe('L5: a request id that is present but malformed is a 400, not a quiet l
     expect(none.status).toBe(200);
   });
 });
+
+describe('the conversation names who spoke, and a path that is no ferret id is 400', () => {
+  test('owner, ferret and daemon (a lead) words each read as their own', async () => {
+    const ref = await rig
+      .service()
+      .view('conversation')
+      .raise(
+        {
+          kind: 'reply',
+          title: 'Words',
+          why: 'W FIXTURE',
+          about: { kind: 'ferret', ref: SUB },
+          raisedBy: 'daemon',
+          from: SUB,
+        },
+        { requestId: 'words-1' },
+      );
+    await rig.service().view(LEAD).answer(ref, { effect: 'clarify', text: 'lead words' }, { requestId: 'words-lead' });
+    const bys: string[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      const entry = JSON.parse((await get(SUB, human, `/${ref}/conversation`, [['index', String(index)]])).body) as {
+        entry?: { by: string };
+      };
+      if (entry.entry !== undefined) bys.push(entry.entry.by);
+    }
+    expect(bys).toEqual(['daemon']);
+    // The owner's note on an ask is the owner's words.
+    const second = await rig
+      .service()
+      .view('conversation')
+      .raise(
+        {
+          kind: 'reply',
+          title: 'Words 2',
+          why: 'W FIXTURE',
+          about: { kind: 'ferret', ref: SUB },
+          raisedBy: 'daemon',
+          from: SUB,
+        },
+        { requestId: 'words-2' },
+      );
+    await rig
+      .service()
+      .view('agenda')
+      .answer(second, { effect: 'clarify', text: 'owner words' }, { requestId: 'words-owner', by: 'host' });
+    const owner = JSON.parse((await get(SUB, human, `/${second}/conversation`)).body) as { entry: { by: string } };
+    expect(owner.entry.by).toBe('owner');
+    expect((await call({ method: 'GET', path: '/v1/ferrets/%E0%A4%A/agenda', headers: human as never })).status).toBe(
+      400,
+    );
+  });
+});

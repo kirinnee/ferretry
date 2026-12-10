@@ -224,3 +224,13 @@ describe('who reads what of a Warden ask', () => {
     expect(onBoard(row({ from_ferret: 'f2', about_ref: 'f2' }), 'f1')).toBe(false);
   });
 });
+
+describe('a dismissal with no act, by a human raiser', () => {
+  test('is its raiser’s: a human’s', () => {
+    expect(
+      resolvedOf(
+        row({ state: 'dismissed', closed_at: NOW, close_reason: 'dismissed', raised_by: 'human', from_ferret: null }),
+      ),
+    ).toMatchObject({ resolvedBy: 'human' });
+  });
+});
