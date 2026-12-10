@@ -30,7 +30,7 @@ sections below still describe the 4.x pipeline in places; on the 5.0 tree the di
   package, run side by side, longest first) with the repository tooling's own tests beside them, and the coverage
   ledger over every `lib/` directory at any depth.
 - **Static Checks** on exactly the same events, BESIDE Quick (`quick.sh --static`): treefmt, every
-  pre-commit hook (typecheck of every workspace package and `scripts/`, the 5.0 checks through
+  pre-commit hook (typecheck of every workspace package, `scripts/` and the v4 to v5 converter `migration/v4-to-v5` (so a contract export a pull request deletes fails THAT pull request, not the later Migration run), the 5.0 checks through
   `scripts/validate/rebuild-checks.sh`), and the build part (Nix `fy` + `fyd`, the Worker rehearsals once
   ported, the app bundle once it has a build script), and the `guards` part: the repository-tooling tests that open
   the real tree's TypeScript program (`config/static-tests.txt`, today `scripts/gen/tests/fleet-link-callers.test.ts`).
