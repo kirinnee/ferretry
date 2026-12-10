@@ -1,0 +1,83 @@
+import { afterAll, expect, test } from 'bun:test';
+import { type AskFindQuery, parseFindQuery } from '../../../../contract/v2/index.ts';
+import {
+  planAskExists,
+  planDelta,
+  planMessages,
+  planRange,
+  planSearchWindow,
+  planTab,
+  planTabAfter,
+  planVersions,
+} from '../../../../daemon/find/plans.ts';
+import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
+
+const rig = await asksRig();
+afterAll(async () => await rig.dispose());
+const NOW = '2030-01-01T00:00:00.000Z';
+
+const planOf = async (sql: string, params: readonly unknown[]): Promise<string[]> => {
+  const answered = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params);
+  if (!answered.ok) throw new Error(`explain failed: ${answered.error.kind}`);
+  return answered.value.map(row => row.detail);
+};
+const scans = (plan: readonly string[]): string[] =>
+  plan.filter(
+    line => /^SCAN (?!\(subquery|.*subquery)/u.test(line) && !/^SCAN [a-z_]+ USING (COVERING )?INDEX/u.test(line),
+  );
+const sorts = (plan: readonly string[]): string[] => plan.filter(line => /TEMP B-TREE/u.test(line));
+
+/** Shapes that sort a small bounded set on purpose: each names why. */
+const MAY_SORT = new Set([
+  'ferret', // the UNION of one ferret's two id lists: at most that ferret's own asks
+  'words', // the bounded 2,000-row window
+]);
+
+const SHAPES: readonly [string, AskFindQuery][] = [
+  ['default', {}],
+  ['by time, oldest first', { sort: 'at' }],
+  ['by urgency', { sort: '-urgency' }],
+  ['type filter', { type: ['yesno', 'permission'] }],
+  ['ferret', { in: 'ferret:s1' }],
+  ['task', { in: 'task:F12' }],
+  ['loop', { in: 'loop:L3' }],
+  ['machine-own', { in: 'machine-own' }],
+  ['me', { in: 'me' }],
+  ['machine', { in: 'machine' }],
+  ['raise key', { key: 'gate:F9:1' }],
+  ['reference', { search: '^A12' }],
+  ['words', { search: 'signing' }],
+];
+
+for (const state of ['open', 'answered', 'dismissed', 'archived'] as const)
+  for (const [name, query] of SHAPES)
+    for (const withCursor of [false, true]) {
+      test(`${state} page · ${name}${withCursor ? ' · after a cursor' : ''}: names an index, scans nothing${MAY_SORT.has(name) ? '' : ', sorts nothing'}`, async () => {
+        const parsed = parseFindQuery({ ...query, state: [state] });
+        const plan = planRange(parsed, state, 'plugin-a', NOW, withCursor ? { urgency: 1, at: NOW, id: 5 } : undefined);
+        const lines = await planOf(plan.sql, plan.params);
+        if (process.env.EXPLAIN_SHOW) console.log(state, name, withCursor, lines);
+        expect(scans(lines)).toEqual([]);
+        if (!MAY_SORT.has(name)) expect(sorts(lines)).toEqual([]);
+      });
+    }
+
+test('the delta, the search window, the child reads and the existence check use an index and scan nothing', async () => {
+  const shapes = [
+    planDelta([1, 2, 3], parseFindQuery({ in: 'ferret:s1', type: ['yesno'], key: 'k' }), 'plugin-a'),
+    planDelta([1], parseFindQuery({ in: 'task:F1' }), 'plugin-a'),
+    planSearchWindow(parseFindQuery({ search: 'words' }), 'open', 'plugin-a', NOW),
+    planAskExists(1),
+    planTab(1, -1),
+    planTabAfter(1, 0),
+    planMessages(1, 0, 101),
+    planVersions(1, 0, 101),
+  ];
+  for (const shape of shapes) {
+    const lines = await planOf(shape.sql, shape.params);
+    expect(scans(lines)).toEqual([]);
+  }
+  // The messages and versions reads walk the primary key in order: no sorter. Tabs sort at most six rows by `ord`.
+  expect(sorts(await planOf(planMessages(1, 0, 101).sql, planMessages(1, 0, 101).params))).toEqual([]);
+  expect(sorts(await planOf(planVersions(1, 0, 101).sql, planVersions(1, 0, 101).params))).toEqual([]);
+});
