@@ -1,0 +1,297 @@
+/**
+ * ONE ASK'S PAGE (G1): the answer buttons its kind offers, an answer sent through `runtime.answers.give` (it says Sent, or the
+ * machine's own refusal, or that the machine may already have had it), and the owner's own part drawn by RAISER.
+ */
+
+import { afterEach, describe, expect, it } from 'bun:test';
+import { ensureDom, type Mounted, mount } from '@ferretry/app/testing';
+import { RouterProvider } from '@ferretry/app/testing/router';
+import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
+import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
+import { pacificMoment } from '../../../../app/lib/ask-time.ts';
+import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
+import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+
+ensureDom();
+
+let mounted: Mounted | null = null;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+const posts = (table: ReturnType<typeof tableOf>) =>
+  table.world.daemon.asked.filter(each => each.route.startsWith('POST '));
+
+const open = async (table: ReturnType<typeof tableOf>, id = 'A1', onBack: () => void = () => {}) => {
+  mounted = await mountShell(<AskPage ask={id} onBack={onBack} runtime={table.runtime} />);
+  return mounted.container;
+};
+
+const labels = (root: ParentNode): string[] =>
+  [...root.querySelectorAll('.fy-ask-page__answers button')].map(b => b.textContent ?? '');
+
+describe('reading an ask', () => {
+  it('says it is reading, then draws the whole ask: title, ref, who it is from, its age and its why', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { why: 'Because **the build** broke', from: 'ferret-1' });
+    const table = tableOf(world);
+    table.ferrets = [{ id: 'ferret-1', name: 'ms-98' }];
+    const call = table.runtime.client.call;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => (release = resolve));
+    (table.runtime.client as { call: unknown }).call = async (...args: unknown[]) => {
+      await held;
+      return await (call as (...a: unknown[]) => Promise<unknown>)(...args);
+    };
+    mounted = await mount(
+      <RouterProvider>
+        <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+      </RouterProvider>,
+    );
+    expect(mounted.container.querySelector('[role="status"]')?.textContent).toBe('Reading…');
+    release();
+    await spin();
+    const root = mounted.container;
+    expect(root.querySelector('h1')?.textContent).toBe('Ask 1');
+    expect(
+      [...root.querySelectorAll('.fy-ask-page__meta span')].map(s => s.textContent?.replace(/\d+[mhd]$/u, 'AGE')),
+    ).toEqual(['^A1', 'from Ms-98', 'AGE']);
+    expect(root.querySelector('[data-ask-why] strong')?.textContent).toBe('the build');
+    // One read of the whole ask, nothing else asked of it.
+    expect(world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask')).toHaveLength(1);
+  });
+
+  it('says the ask is gone when the machine has no such ask', async () => {
+    const root = await open(tableOf(askWorld()), 'A9');
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('That ask isn’t on this machine any more.');
+    expect(root.querySelector('h1')).toBeNull();
+  });
+
+  it('says it could not read the ask for any other failure, and Back still goes back', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = { not: 'an ask' } as never;
+    const went: string[] = [];
+    const root = await open(tableOf(world), 'A1', () => void went.push('back'));
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Couldn’t read that ask.');
+    await click(root, { text: 'Back' });
+    expect(went).toEqual(['back']);
+  });
+
+  it('draws the row this device holds while the whole ask fails, and says it shows the summary only', async () => {
+    const world = askWorld({ '': page([row(1, { title: 'Held title' })]) });
+    world.daemon.asks.A1 = { not: 'an ask' } as never;
+    const table = tableOf(world);
+    await table.store.read(table.runtime.connection.daemonId, table.runtime.client, AGENDA_QUERY);
+    const root = await open(table);
+    expect(root.querySelector('h1')?.textContent).toBe('Held title');
+    expect(root.textContent).toContain('Couldn’t read the whole ask: showing its summary.');
+    // Nothing to answer with until the whole ask is read: no buttons, no why.
+    expect(root.querySelector('[data-ask-answer]')).toBeNull();
+    expect(root.querySelector('[data-ask-why]')).toBeNull();
+  });
+
+  it('says a machine’s own ask has no sender, and when a snoozed ask comes back', async () => {
+    const until = '2026-12-09T23:42:00.000Z';
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { from: undefined, waiting: 'snoozed', snoozedUntil: until });
+    const root = await open(tableOf(world));
+    const meta = [...root.querySelectorAll('.fy-ask-page__meta span')].map(s => s.textContent);
+    expect(meta.some(text => text?.startsWith('from'))).toBe(false);
+    expect(meta).toContain(`snoozed until ${pacificMoment(until)}`);
+  });
+
+  it('draws a closed ask with its state and nothing to answer', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, { state: 'answered' });
+    const root = await open(tableOf(world));
+    expect(root.querySelector('[data-ask-closed]')?.textContent).toBe('answered');
+    expect(root.querySelector('[data-ask-answer]')).toBeNull();
+  });
+});
+
+describe('answering an ask', () => {
+  const setup = (over: Parameters<typeof full>[1] = {}) => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, over);
+    return tableOf(world);
+  };
+
+  it('offers the answers its kind offers, with the primary one marked', async () => {
+    const root = await open(setup({ type: 'yesno' }));
+    expect(labels(root)).toEqual(['Yes', 'No']);
+    expect(root.querySelector('.fy-ask-page__answers button[data-primary]')?.textContent).toBe('Yes');
+    expect([...root.querySelectorAll('.fy-ask-page__tools button')].map(b => b.textContent)).toEqual([
+      'Skip',
+      'In 1 hour',
+      'In 4 hours',
+      'Tomorrow',
+    ]);
+  });
+
+  it('offers no words box for an ask with no answers of its own, only Skip and Snooze', async () => {
+    const root = await open(setup({ type: 'choice' }));
+    expect(labels(root)).toEqual([]);
+    expect(root.querySelector('textarea')).toBeNull();
+    expect(root.querySelector('.fy-ask-page__tools')).not.toBeNull();
+  });
+
+  it('offers one button per option for a choice', async () => {
+    const root = await open(setup({ type: 'choice', options: [{ label: 'Red' }, { label: 'Blue' }] }));
+    expect(labels(root)).toEqual(['Red', 'Blue']);
+  });
+
+  it('sends an answer once through the machine’s answer route, with the typed words, and says Sent', async () => {
+    const table = setup({ from: 'ferret-1' });
+    const root = await open(table);
+    await typeInto(root.querySelector('textarea') as HTMLTextAreaElement, '  shipped it ');
+    await click(root, { text: 'Done' });
+    expect(posts(table)).toHaveLength(1);
+    expect(posts(table)[0]?.params).toEqual({ ferretId: 'ferret-1' });
+    expect(posts(table)[0]?.body).toEqual({ action: 'resolve', id: 'A1', note: 'shipped it', askVersion: 1 });
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+    expect(root.querySelector('[data-ask-refused]')).toBeNull();
+    // Once sent, the buttons are held so it cannot be sent twice.
+    expect(posts(table)).toHaveLength(1);
+    expect([...root.querySelectorAll('button')].filter(b => b.textContent !== 'Back').every(b => b.disabled)).toBe(
+      true,
+    );
+  });
+
+  it('sends a machine’s own ask to the machine’s route', async () => {
+    const table = setup({ from: undefined, about: { kind: 'machine' } });
+    const root = await open(table);
+    await click(root, { text: 'Done' });
+    expect(posts(table)[0]?.route).toBe('POST /v1/machine/agenda');
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+  });
+
+  it('says the machine’s own words when it refuses, and offers the answers again', async () => {
+    const table = setup({ from: 'ferret-1' });
+    table.world.daemon.answer = { status: 409, code: 'stale', message: 'That ask has changed.' };
+    const root = await open(table);
+    await click(root, { text: 'Done' });
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('That ask has changed.');
+    expect(root.querySelector('[data-ask-sent]')).toBeNull();
+    expect(
+      [...root.querySelectorAll('.fy-ask-page__answers button')].every(b => !(b as HTMLButtonElement).disabled),
+    ).toBe(true);
+  });
+
+  it('says so in plain words when a refusal has no words of its own', async () => {
+    const table = setup();
+    (table.runtime.answers as { give: unknown }).give = async () => {
+      throw 'nope';
+    };
+    const root = await open(table);
+    await click(root, { text: 'Done' });
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('The machine did not take that answer.');
+  });
+
+  it('says the machine may already have had it when it settled the answer elsewhere', async () => {
+    const table = setup();
+    (table.runtime.answers as { give: unknown }).give = async () => 'maybe';
+    const root = await open(table);
+    await click(root, { text: 'Done' });
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent — the machine may already have had it.');
+  });
+
+  it('shows Sending… while the answer is on its way', async () => {
+    const table = setup();
+    (table.runtime.answers as { give: unknown }).give = () => new Promise(() => undefined);
+    const root = await open(table);
+    await click(root, { text: 'Done' });
+    expect(root.textContent).toContain('Sending…');
+  });
+
+  it('holds an answer that needs the owner’s words until there are some', async () => {
+    const table = setup({ type: 'review', from: 'ferret-1' });
+    const root = await open(table);
+    expect(labels(root)).toEqual(['Good', 'Not good']);
+    const notGood = [...root.querySelectorAll('button')].find(b => b.textContent === 'Not good') as HTMLButtonElement;
+    expect(notGood.disabled).toBe(true);
+    await typeInto(root.querySelector('textarea') as HTMLTextAreaElement, 'too long');
+    expect(notGood.disabled).toBe(false);
+    await click(root, { text: 'Not good' });
+    expect(posts(table)[0]?.body).toEqual({
+      action: 'resolve',
+      id: 'A1',
+      response: { kind: 'answer-review', verdict: 'clarify', clarification: 'too long' },
+      askVersion: 1,
+    });
+  });
+
+  it('skips with the typed words, and snoozes until a time ahead', async () => {
+    const skipped = setup({ from: 'ferret-1' });
+    let root = await open(skipped);
+    await typeInto(root.querySelector('textarea') as HTMLTextAreaElement, 'not now');
+    await click(root, { text: 'Skip' });
+    expect(posts(skipped)[0]?.body).toEqual({ action: 'dismiss', id: 'A1', note: 'not now', askVersion: 1 });
+    await mounted?.unmount();
+
+    const snoozed = setup({ from: 'ferret-1' });
+    root = await open(snoozed);
+    const before = Date.now();
+    await click(root, { text: 'In 4 hours' });
+    const body = posts(snoozed)[0]?.body as { action: string; id: string; until: string };
+    expect([body.action, body.id]).toEqual(['snooze', 'A1']);
+    expect(Date.parse(body.until) - before).toBeGreaterThanOrEqual(4 * 3_600_000 - 1_000);
+    expect(Date.parse(body.until) - before).toBeLessThan(4 * 3_600_000 + 60_000);
+  });
+
+  it('reads the ask again after an answer is given', async () => {
+    const table = setup({ from: 'ferret-1' });
+    const root = await open(table);
+    await click(root, { text: 'Done' });
+    expect(table.world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks/:ask')).toHaveLength(2);
+  });
+});
+
+describe('an input ask', () => {
+  const VAULT_ASK = {
+    type: 'input' as const,
+    raiser: 'vault',
+    from: undefined,
+    about: { kind: 'ferret' as const, ref: 'f1' },
+    raiseKey: `vault.input:${'a'.repeat(32)}`,
+    title: 'Enter the value',
+  };
+
+  it('is listed with the machine’s fixed sentences only', async () => {
+    const world = askWorld({
+      '': page([row(1, { type: 'input', title: INPUT_LIST_SUBJECT, summary: INPUT_LIST_WHY, from: 'ferret-1' })]),
+    });
+    const table = tableOf(world);
+    await table.store.read(table.runtime.connection.daemonId, table.runtime.client, AGENDA_QUERY);
+    const held = table.store.list(table.runtime.connection.daemonId, AGENDA_QUERY).rows[0];
+    expect([held?.title, held?.summary]).toEqual([INPUT_LIST_SUBJECT, INPUT_LIST_WHY]);
+  });
+
+  it('with Vault absent offers no text box and no Send, only Skip and where to answer, and stores nothing', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, VAULT_ASK as never);
+    const table = tableOf(world);
+    const root = await open(table);
+    expect(root.querySelector('h1')?.textContent).toBe('Enter the value');
+    expect(root.querySelector('textarea')).toBeNull();
+    expect(labels(root)).toEqual([]);
+    expect(root.textContent).toContain('Answer it in its input form');
+    expect([...root.querySelectorAll('button')].some(b => b.textContent === 'Send')).toBe(false);
+    expect(root.querySelector('.fy-ask-page__tools')?.textContent).toContain('Skip');
+    expect(await table.backend.all()).toEqual([]);
+  });
+
+  it('never puts words into an input ask’s answer, even asked to: nothing is sent or stored', async () => {
+    const table = tableOf(askWorld());
+    const subject = full(1, VAULT_ASK as never);
+    for (const body of [
+      { action: 'resolve', id: 'A1', response: { kind: 'open-question', answer: 'hunter2' } },
+      { action: 'resolve', id: 'A1', note: 'hunter2' },
+      { action: 'dismiss', id: 'A1', note: 'hunter2' },
+    ] as const)
+      await expect(table.answers.give(table.runtime.connection.daemonId, subject, body)).rejects.toThrow(/input form/u);
+    expect(posts(table)).toEqual([]);
+    expect(await table.backend.all()).toEqual([]);
+  });
+});

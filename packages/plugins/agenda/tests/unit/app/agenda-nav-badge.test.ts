@@ -1,362 +1,164 @@
 /**
- * THE INBOX DOOR'S COUNT (`navBadges.agenda`, S4): one machine's share of the number on the Agenda nav entry. It is the
- * Inbox page's own number (`inbox-count.ts`), so what the page leaves out or adds — a machine's notice, a notification,
- * an item in discussion, an answer inside its undo window — it leaves out or adds too. The page and the nav side by side
- * are `features/nav-inbox-agreement.test.tsx`.
+ * THE AGENDA DOOR'S COUNT: this machine's share of the number on the nav entry — the asks on the owner's turn, from ONE Find
+ * page, never counted from a page this device only holds, and kept across a fresh read.
  */
 import { describe, expect, it } from 'bun:test';
-import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
-import { noteClientDaemon } from '@ferretry/app/testing';
-import { publishLinkMode } from '@ferretry/plugin-connections/contract';
-import app from '../../../app/index.ts';
-import { inboxBadgeOf, needsYouOf } from '../../../app/lib/agenda-nav-badge.ts';
-import { inboxCardKey } from '../../../app/lib/agenda-inbox.ts';
-import { InboxLocal } from '../../../app/lib/inbox-local.ts';
-import manifest from '../../../manifest.ts';
-import { RepliedAgenda } from '../../../app/lib/agenda-replied.ts';
-import { deriveInbox } from '../../../app/lib/inbox-count.ts';
-import { agendaItem, inboxCard } from '../../support/app/agenda-inbox.tsx';
-import { sessionView } from '../../support/app/sessions.ts';
+import { inboxBadgeOf } from '../../../app/lib/agenda-nav-badge.ts';
+import { askWorld, page, row } from '../../support/app/ask-world.ts';
 
-const DAEMON = `fy_daemon_${'c'.repeat(43)}`;
+const immediate = {
+  now: () => Date.now(),
+  schedule: (run: () => void) => {
+    setTimeout(run, 0);
+    return () => undefined;
+  },
+};
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 12; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
+};
 
-const snapshot = (sessionId: string, items: ReturnType<typeof agendaItem>[]) => ({
-  v: 1,
-  sessionId,
-  items,
-  resolved: [],
-  count: items.length,
-  parseErrors: 0,
-  updatedAt: '2026-11-01T10:00:00.000Z',
-});
-
-/** A machine with one ferret and a machine ledger, counting what it is asked. */
-const machine = (
-  ferret: ReturnType<typeof agendaItem>[],
-  ledger: ReturnType<typeof agendaItem>[],
-  daemon: string = DAEMON,
-  /**
-   * While `gate` is set the machine's ferret list is not answered; while `rollupGate` is set the roll-up (the ask
-   * summaries, `GET /v1/agenda/open`) is not; while `rollupFails` is set the roll-up answers an error.
-   */
-  hold: { release?: () => void; gate?: Promise<void>; rollupGate?: Promise<void>; rollupFails?: boolean } = {},
-) => {
-  const routes: string[] = [];
-  /** The transport events the machine's runtime listens to, by the event it asked for. */
+const scripted = (body: () => ReturnType<typeof page>, feed = true) => {
   const listeners = new Set<(payload: unknown) => void>();
   const client = {
-    call: async (route: string) => {
-      routes.push(route);
-      if (route === 'GET /v1/ferrets') {
-        await hold.gate;
-        return [{ id: 'zoe', name: 'zoe', title: 'Release train' }];
-      }
-      if (route === 'GET /v1/agenda/open') {
-        await hold.rollupGate;
-        if (hold.rollupFails === true) throw new Error('roll-up down');
-        return { sessions: [{ sessionId: 'zoe', items: ferret }] };
-      }
-      if (route === 'GET /v1/sign-in-rules/suggestions') return { suggestions: [] };
-      if (route === 'GET /v1/machine/agenda') return snapshot(MACHINE_AGENDA_ID, ledger);
-      if (route.includes('/agenda')) return snapshot('zoe', ferret);
-      throw new Error(`no route ${route}`);
-    },
-    subscribe: (_event: unknown, listener: (payload: unknown) => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-  noteClientDaemon(client as never, daemon as never);
+    ...askWorld().client(),
+    conditional: async () => ({ status: 200, etag: `"${Math.random()}"`, body: body() }),
+    ...(feed
+      ? {
+          subscribe: ((_event: unknown, listener: (payload: unknown) => void) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          }) as never,
+        }
+      : { subscribe: undefined }),
+  } as never;
   return {
-    client: client as never,
-    routes,
-    listening: () => listeners.size,
-    /** Fires every event a live subscriber would hear. */
-    emit: () => {
-      for (const listener of [...listeners]) listener({ ferret: 'zoe' });
+    client,
+    listeners,
+    announce: () => {
+      for (const listener of listeners) listener({});
     },
   };
 };
 
-const until = async (ready: () => boolean): Promise<void> => {
-  for (let turn = 0; turn < 400 && !ready(); turn += 1) await new Promise(resolve => setTimeout(resolve, 5));
-};
-
-const ASK = agendaItem('A1', { subject: 'Ship?', raisedBySession: 'zoe' });
-const NOTICE = agendaItem('A2', { subject: 'Done', notice: true, raisedBySession: 'zoe' });
-const LEDGER = agendaItem('A3', { subject: 'Machine notice', notice: true });
-
-describe('the Inbox count on the nav entry', () => {
-  it('reads nothing until the shell subscribes, and counts 0 meanwhile', () => {
-    const { client, routes } = machine([ASK], []);
-    const badge = inboxBadgeOf(client);
+describe('the Agenda door’s count', () => {
+  it('reads nothing until the shell subscribes, and says 0 meanwhile', () => {
+    const daemon = scripted(() => page([row(1)]));
+    const badge = inboxBadgeOf(daemon.client, immediate);
     expect(badge.count()).toBe(0);
-    expect(routes).toEqual([]);
+    expect(daemon.listeners.size).toBe(0);
   });
 
-  it('counts the Inbox: asks, notifications and the machine’s own ledger, once their boards are read', async () => {
-    const { client } = machine([ASK, NOTICE], [LEDGER]);
-    const badge = inboxBadgeOf(client, { local: new InboxLocal() });
+  it('counts the asks on the owner’s turn, not a notice or an ask resting on its ferret', async () => {
+    const daemon = scripted(() =>
+      page([row(1), row(2), row(3, { type: 'notice' }), row(4, { waiting: 'ferret' })], null),
+    );
+    const badge = inboxBadgeOf(daemon.client, immediate);
     let heard = 0;
-    const stop = badge.subscribe(() => {
-      heard += 1;
-    });
-    await until(() => badge.count() === 3);
-    expect(badge.count()).toBe(3);
+    const stop = badge.subscribe(() => (heard += 1));
+    await settle();
+    expect(badge.count()).toBe(2);
     expect(heard).toBeGreaterThan(0);
     stop();
   });
 
-  it('leaves out an answer still inside its undo window, as the page does, and hears it change', async () => {
-    const { client } = machine([ASK, NOTICE], [LEDGER]);
-    const local = new InboxLocal();
-    const badge = inboxBadgeOf(client, { local });
+  it('takes the machine’s own exact count when its page gives one', async () => {
+    const daemon = scripted(() => page([row(1)], 'c2', { total: { n: 40, exact: true } } as never));
+    const badge = inboxBadgeOf(daemon.client, immediate);
     const stop = badge.subscribe(() => undefined);
-    await until(() => badge.count() === 3);
-    let heard = 0;
-    const stopHearing = badge.subscribe(() => {
-      heard += 1;
-    });
-    const owner = {};
-    local.publish(owner, {
-      hidden: new Set([inboxCardKey(DAEMON as never, 'zoe', 'A1' as never)]),
-      replied: { entries: [], notice: null, restores: [] },
-    });
-    expect(heard).toBe(1);
+    await settle();
+    // A first page with more behind it is not "the whole": only a page that ends, or the machine's own count, is counted.
+    expect(badge.count()).toBe(40);
+    stop();
+  });
+
+  it('says a count is a floor when more pages wait and the machine gave no exact count, and exact once it ends', async () => {
+    let more: string | null = 'c2';
+    const daemon = scripted(() => page([row(1), row(2)], more));
+    const badge = inboxBadgeOf(daemon.client, immediate);
+    expect(badge.partial()).toBe(false);
+    const stop = badge.subscribe(() => undefined);
+    await settle();
+    expect([badge.count(), badge.partial()]).toEqual([2, true]);
+    more = null;
+    daemon.announce();
+    await settle();
+    expect([badge.count(), badge.partial()]).toEqual([2, false]);
+    stop();
+  });
+
+  it('reads a few more pages when the first holds nobody on the owner’s turn, so a notice-only page is not a false nothing', async () => {
+    const asked: (string | undefined)[] = [];
+    const client = {
+      ...askWorld().client(),
+      conditional: async (_route: string, _params: unknown, init?: { query?: Record<string, string> }) => {
+        asked.push(init?.query?.cursor);
+        const cursor = init?.query?.cursor;
+        const body =
+          cursor === undefined
+            ? page([row(1, { type: 'notice' })], 'c2')
+            : cursor === 'c2'
+              ? page([row(2, { type: 'notice' })], 'c3')
+              : page([row(3)], null);
+        return { status: 200, etag: `"${cursor}"`, body };
+      },
+    } as never;
+    const badge = inboxBadgeOf(client, immediate);
+    const stop = badge.subscribe(() => undefined);
+    await settle();
+    expect(asked).toEqual([undefined, 'c2', 'c3']);
+    expect([badge.count(), badge.partial()]).toEqual([1, false]);
+    stop();
+  });
+
+  it('keeps the last whole count while a fresh read is made, and reads again when an ask changes', async () => {
+    let rows = [row(1), row(2)];
+    const daemon = scripted(() => page(rows, null));
+    const badge = inboxBadgeOf(daemon.client, immediate);
+    const stop = badge.subscribe(() => undefined);
+    await settle();
     expect(badge.count()).toBe(2);
-    local.publish(owner, null);
-    expect(badge.count()).toBe(3);
-    stopHearing();
     stop();
-  });
-
-  it('drops a rule suggestion the owner already answered, with no Inbox page mounted', async () => {
-    const suggestion = agendaItem('A1', {
-      subject: 'Standing rule?',
-      kind: 'permission',
-      signInRuleSuggestion: { suggestion: 'srg_0000000000000007' },
-      raisedBySession: 'zoe',
-    } as never);
-    const { client, routes } = machine([suggestion], []);
-    const badge = inboxBadgeOf(client, { local: new InboxLocal() });
-    const stop = badge.subscribe(() => undefined);
-    await until(() => routes.includes('GET /v1/sign-in-rules/suggestions') && badge.count() === 0);
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(badge.count()).toBe(0);
-    stop();
-  });
-
-  it('stops watching when the last listener goes', async () => {
-    const { client, routes } = machine([ASK], []);
-    const badge = inboxBadgeOf(client, { local: new InboxLocal() });
-    const stop = badge.subscribe(() => undefined);
-    await until(() => badge.count() === 1);
-    stop();
-    const quiet = routes.length;
-    await new Promise(resolve => setTimeout(resolve, 20));
-    expect(routes.length).toBe(quiet);
-  });
-
-  it('lets go of the machine’s events and queued reads on the last unsubscribe, and watches again on the next', async () => {
-    const { client, routes, listening, emit } = machine([ASK], []);
-    const badge = inboxBadgeOf(client, { local: new InboxLocal() });
-    const stop = badge.subscribe(() => undefined);
-    await until(() => badge.count() === 1);
-    expect(listening()).toBe(2);
-    // An event inside the refresh cooldown leaves a read queued; the last unsubscribe must cancel it too.
-    emit();
-    stop();
-    expect(listening()).toBe(0);
-    // The last COMPLETE count is kept (see "never drops to a partial value" below), not reset to 0.
-    expect(badge.count()).toBe(1);
-    await new Promise(resolve => setTimeout(resolve, 1100));
-    const quiet = routes.length;
-    emit();
-    await new Promise(resolve => setTimeout(resolve, 30));
-    expect(routes.length).toBe(quiet);
-
+    rows = [row(1)];
     const again = badge.subscribe(() => undefined);
-    expect(listening()).toBe(2);
-    await until(() => badge.count() === 1);
+    expect(badge.count()).toBe(2);
+    daemon.announce();
+    await settle();
     expect(badge.count()).toBe(1);
-    expect(routes.length).toBeGreaterThan(quiet);
-    const resumed = routes.length;
-    emit();
-    await until(() => routes.length > resumed);
-    expect(routes.length).toBeGreaterThan(resumed);
     again();
-    expect(listening()).toBe(0);
   });
-});
 
-describe('the Inbox count never drops to a partial value (E4b: 12 -> 2 -> 12 on opening an ask)', () => {
-  it('keeps the last complete count while a rebuilt badge has read only the machine ledger, not yet the conversations', async () => {
-    // The nav entry is unmounted and mounted again when an ask opens: the last unsubscribe tears the badge's runtime down and
-    // the next subscribe builds a fresh one, which reads the machine ledger before the conversations list.
-    const hold: { gate?: Promise<void>; release?: () => void } = {};
-    const { client, routes } = machine([ASK, NOTICE], [LEDGER], DAEMON, hold);
-    const badge = inboxBadgeOf(client, { local: new InboxLocal() });
-    const stop = badge.subscribe(() => undefined);
-    await until(() => badge.count() === 3);
-    expect(badge.count()).toBe(3);
+  it('shares one read between its subscribers and lets go when the last one does, once', async () => {
+    const daemon = scripted(() => page([row(1)], null));
+    const badge = inboxBadgeOf(daemon.client, immediate);
+    const a = badge.subscribe(() => undefined);
+    const b = badge.subscribe(() => undefined);
+    await settle();
+    expect(daemon.listeners.size).toBe(1);
+    a();
+    a();
+    expect(daemon.listeners.size).toBe(1);
+    b();
+    expect(daemon.listeners.size).toBe(0);
+  });
+
+  it('counts with no event feed at all, and never counts a page that failed', async () => {
+    const quiet = inboxBadgeOf(scripted(() => page([row(1)], null), false).client, immediate);
+    const stopQuiet = quiet.subscribe(() => undefined);
+    await settle();
+    expect(quiet.count()).toBe(1);
+    stopQuiet();
+    const failing = inboxBadgeOf(
+      {
+        ...askWorld().client(),
+        conditional: async () => {
+          throw new Error('down');
+        },
+      } as never,
+      immediate,
+    );
+    const stop = failing.subscribe(() => undefined);
+    await settle();
+    expect(failing.count()).toBe(0);
     stop();
-
-    hold.gate = new Promise<void>(resolve => {
-      hold.release = resolve;
-    });
-    const seen: number[] = [];
-    const again = badge.subscribe(() => seen.push(badge.count()));
-    seen.push(badge.count());
-    // The ledger (1 item) is read while the conversations (2 items) are still on the way.
-    await until(() => routes.filter(route => route === 'GET /v1/machine/agenda').length >= 2);
-    await new Promise(resolve => setTimeout(resolve, 30));
-    seen.push(badge.count());
-    hold.release?.();
-    await until(() => badge.count() === 3);
-    seen.push(badge.count());
-
-    expect(seen.every(count => count === 3)).toBe(true);
-    again();
-  });
-
-  it('keeps the last complete count when the roll-up lands AFTER the conversations list', async () => {
-    const hold: { rollupGate?: Promise<void>; release?: () => void } = {};
-    const { client, routes } = machine([ASK, NOTICE], [LEDGER], DAEMON, hold);
-    const badge = inboxBadgeOf(client, { local: new InboxLocal() });
-    const stop = badge.subscribe(() => undefined);
-    await until(() => badge.count() === 3);
-    stop();
-
-    hold.rollupGate = new Promise<void>(resolve => {
-      hold.release = resolve;
-    });
-    const seen: number[] = [];
-    const again = badge.subscribe(() => seen.push(badge.count()));
-    seen.push(badge.count());
-    // The list and the ledger are read; the roll-up is still on the way.
-    await until(() => routes.filter(route => route === 'GET /v1/ferrets').length >= 2);
-    await new Promise(resolve => setTimeout(resolve, 30));
-    seen.push(badge.count());
-    hold.release?.();
-    await until(() => badge.count() === 3);
-    await new Promise(resolve => setTimeout(resolve, 30));
-    seen.push(badge.count());
-
-    expect(seen).toEqual(seen.map(() => 3));
-    again();
-  });
-
-  it('counts again once a roll-up that failed has settled, instead of holding the old number for good', async () => {
-    const hold: { rollupFails?: boolean } = {};
-    const { client } = machine([ASK, NOTICE], [LEDGER], DAEMON, hold);
-    const badge = inboxBadgeOf(client, { local: new InboxLocal() });
-    const stop = badge.subscribe(() => undefined);
-    await until(() => badge.count() === 3);
-    stop();
-
-    hold.rollupFails = true;
-    const again = badge.subscribe(() => undefined);
-    // Without the roll-up the ask summaries are the ones the conversations' own boards carry: the count moves off the stale 3.
-    await until(() => badge.count() !== 3);
-    expect(badge.count()).not.toBe(3);
-    again();
-  });
-});
-
-describe('the Inbox count across machines: a reply Undo belongs to its own machine', () => {
-  const A = `fy_daemon_${'d'.repeat(43)}`;
-  const B = `fy_daemon_${'e'.repeat(43)}`;
-  const view = sessionView('zoe', { config: { teammate: 'zoe', name: 'Release train' } });
-  const aCard = inboxCard(ASK, view, 'A', A as never);
-
-  /** A reply sent from A's card and taken back with Undo, as the Inbox page does it, published to the device's local state. */
-  const undone = async (local: InboxLocal) => {
-    const replied = new RepliedAgenda({ withdraw: async () => 'withdrawn', unsnooze: async () => undefined });
-    expect(replied.mark(aCard, { words: 'yes', sendId: 'send-1' })).toBe(true);
-    await replied.undo(aCard.key);
-    expect(replied.getSnapshot().entries.map(entry => entry.phase)).toEqual(['back']);
-    local.publish({}, { hidden: new Set(), replied: replied.getSnapshot() });
-  };
-
-  it('counts A’s card once across two unlocked machines: the nav is the Inbox', async () => {
-    const local = new InboxLocal();
-    const a = machine([ASK], [], A);
-    const b = machine([], [], B);
-    const badgeA = inboxBadgeOf(a.client, { local });
-    const badgeB = inboxBadgeOf(b.client, { local });
-    const stops = [badgeA.subscribe(() => undefined), badgeB.subscribe(() => undefined)];
-    await until(() => badgeA.count() === 1);
-    await undone(local);
-    expect(badgeA.count()).toBe(1);
-    expect(badgeB.count()).toBe(0);
-    expect(badgeA.count() + badgeB.count()).toBe(1);
-    for (const stop of stops) stop();
-  });
-
-  it('does not count a card of a machine that is locked or unpaired', async () => {
-    const local = new InboxLocal();
-    await undone(local);
-    const machineOf = (daemon: string, name: string) => ({
-      connection: { daemonId: daemon as never },
-      name,
-      sessions: [],
-    });
-    const a = machineOf(A, 'A');
-    const b = machineOf(B, 'B');
-    const total = (machines: (typeof a)[]) =>
-      deriveInbox(machines, () => undefined, { ...local.getSnapshot(), answered: new Set() }).total;
-    // Unlocked, A's replied card is its own to count; with A gone, B counts nothing of it.
-    expect(total([a, b])).toBe(total([a]));
-    expect(total([b])).toBe(0);
-  });
-});
-
-describe('the Agenda half’s shell parts', () => {
-  const client = {
-    call: async (route: string) => {
-      if (route === 'GET /v1/agenda/open')
-        return { sessions: [{ sessionId: 'khristina', items: [agendaItem('A1'), agendaItem('A2')] }] };
-      throw new Error(`no route ${route}`);
-    },
-    subscribe: () => () => undefined,
-  } as never;
-
-  it('declares the Inbox count for its nav screen and the Needs you panel for the nav slot', () => {
-    expect(Object.keys(app.shell.navBadges ?? {})).toEqual(['agenda']);
-    expect(Object.keys(app.shell.navPanels ?? {})).toEqual(['needs-you']);
-    const navScreens = (manifest.ui?.screens ?? []).filter(screen => screen.nav !== undefined).map(screen => screen.id);
-    expect(navScreens).toContain('agenda');
-    expect((manifest.ui?.panels ?? []).filter(panel => panel.slot === 'nav').map(panel => panel.id)).toEqual([
-      'needs-you',
-    ]);
-  });
-
-  it('builds the count over the machine’s client, reading nothing until it is subscribed', () => {
-    const badge = app.shell.navBadges?.agenda?.({ client } as never);
-    expect(badge?.count()).toBe(0);
-  });
-
-  it('shares one needs-you value per client with Ferrets’ list', () => {
-    expect(needsYouOf(client)).toBe(needsYouOf(client));
-    expect(needsYouOf({ call: (async () => ({ sessions: [] })) as never })).not.toBe(needsYouOf(client));
-  });
-});
-
-describe('the Inbox count on the nav entry, in the high performance mode', () => {
-  it('counts from the roll-up and reads no ferret’s board', async () => {
-    const withdraw = publishLinkMode({ linkMode: () => 'saver', subscribe: () => () => undefined });
-    try {
-      const { client, routes } = machine([ASK, NOTICE], [LEDGER], `fy_daemon_${'d'.repeat(43)}`);
-      const badge = inboxBadgeOf(client, { local: new InboxLocal() });
-      const stop = badge.subscribe(() => undefined);
-      await until(() => badge.count() === 3);
-      expect(badge.count()).toBe(3);
-      expect(routes.filter(route => route.startsWith('GET /v1/ferrets/:ferretId/agenda'))).toEqual([]);
-      stop();
-    } finally {
-      withdraw();
-    }
   });
 });

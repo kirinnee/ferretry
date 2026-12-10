@@ -84,6 +84,15 @@ const countOf = (badge: NavBadge): number => {
   }
 };
 
+/** Whether a machine's share is only a floor; a provider that throws or says nothing is exact. */
+const partialOf = (badge: NavBadge): boolean => {
+  try {
+    return badge.partial?.() === true;
+  } catch {
+    return false;
+  }
+};
+
 const subscribeTo = (badge: NavBadge, changed: () => void): (() => void) => {
   try {
     return badge.subscribe(changed);
@@ -119,16 +128,21 @@ export function NavCount({
     [runtime, plugin, screen, version],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` re-reads the providers when a machine comes or goes.
-  const read = useCallback(
-    () => runtime.navBadges(plugin, screen).reduce((sum, badge) => sum + countOf(badge), 0),
-    [runtime, plugin, screen, version],
-  );
-  const total = useSyncExternalStore(subscribe, read, read);
+  const read = useCallback(() => {
+    const badges = runtime.navBadges(plugin, screen);
+    const sum = badges.reduce((n, badge) => n + countOf(badge), 0);
+    // A floor from any machine makes the sum a floor too: 5+ is never drawn as a wrong exact 5. One primitive, so a change in
+    // either re-draws.
+    return badges.some(badge => partialOf(badge)) ? `${sum}+` : `${sum}`;
+  }, [runtime, plugin, screen, version]);
+  const reading = useSyncExternalStore(subscribe, read, read);
+  const floor = reading.endsWith('+');
+  const total = Number.parseInt(reading, 10);
   if (total === 0) return null;
   return (
     <span className="fy-nav__badge" data-count={total}>
-      <span aria-hidden="true">{total > BADGE_CAP ? `${BADGE_CAP}+` : total}</span>
-      <span className="sr-only">{`${total} open ${label} ${total === 1 ? 'item' : 'items'}`}</span>
+      <span aria-hidden="true">{total > BADGE_CAP ? `${BADGE_CAP}+` : floor ? `${total}+` : total}</span>
+      <span className="sr-only">{`${total}${floor ? ' or more' : ''} open ${label} ${total === 1 && !floor ? 'item' : 'items'}`}</span>
     </span>
   );
 }
