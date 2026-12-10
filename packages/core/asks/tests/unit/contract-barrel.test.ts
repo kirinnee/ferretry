@@ -37,3 +37,9 @@ test('the barrel file defines no port, event, hook, state or config of its own',
   const source = readFileSync(new URL('../../contract/index.ts', import.meta.url), 'utf8');
   expect(source).not.toMatch(/\bdefine(Port|Event|Hook|State|Config)\b\s*\(/u);
 });
+
+test('the barrel source declares none of the v1 API as a type or interface either', () => {
+  const source = readFileSync(new URL('../../contract/index.ts', import.meta.url), 'utf8');
+  // `Object.hasOwn` sees runtime values only: a re-added `export type AsksApi` would not show there.
+  for (const name of V1_API) expect(source).not.toMatch(new RegExp(`export\\s+(type|interface)\\s+${name}\\b`, 'u'));
+});

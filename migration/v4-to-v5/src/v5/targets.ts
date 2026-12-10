@@ -4,7 +4,6 @@
  * because the kernel reads a record only for the plugin it names. A test checks each entry against the manifests.
  */
 import { ArchiveConfigFile, LimitsConfigFile } from '@ferretry/core-ferrets/contract';
-import { AsksConfigFile } from '@ferretry/core-asks/contract';
 import { GateConfigFile } from '@ferretry/core-gate/contract';
 import { VaultConfigFile } from '@ferretry/core-vault/contract';
 import { AccountsConfigSchema } from '@ferretry/plugin-accounts/contract';
@@ -48,7 +47,6 @@ const file = (plugin: string, name: string, schema: V5ConfigDef['schema']): V5Co
 export const CONFIG_TARGETS = {
   ARCHIVE: owned('ferrets', ArchiveConfigFile),
   LIMITS: owned('ferrets', LimitsConfigFile),
-  ASKS: owned('asks', AsksConfigFile),
   GATE: owned('gate', GateConfigFile),
   VAULT: owned('vault', VaultConfigFile),
   ACCOUNTS: file('accounts', 'accounts.yaml', AccountsConfigSchema),
