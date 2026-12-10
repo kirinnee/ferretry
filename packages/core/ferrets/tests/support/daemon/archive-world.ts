@@ -13,6 +13,8 @@ import {
   type ArchiveTaskStanding,
   ArchiveKeeps,
   type ArchiveKeepSource,
+  FerretChanged,
+  type FerretChangedPayload,
   type FerretId,
   Harnesses,
   Runners,
@@ -75,6 +77,21 @@ const keeper = (id: 'board' | 'agenda', source: unknown) =>
     { build: () => ({ hooks: { 'session.archive-keeps': () => [{ id, item: source as ArchiveKeepSource }] } }) },
   );
 
+/** Hears `ferret.changed` the way Updates, Warden and Board do. */
+const listener = (heard: FerretChangedPayload[]) =>
+  implementDaemon(
+    definePlugin({
+      id: 'updates',
+      title: 'Updates (fake)',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: FerretChanged }] },
+    }),
+    { build: () => ({ hooks: { 'ferret.changed': (payload: FerretChangedPayload) => void heard.push(payload) } }) },
+  );
+
 const harnessPlugin = (harness: FakeHarness) =>
   implementDaemon(
     definePlugin({
@@ -113,6 +130,8 @@ export interface ArchiveWorldOptions {
   readonly boardItem?: unknown;
   /** Packs stands in, admitting every helper (a child start needs its yes, ruling #43). */
   readonly packs?: boolean;
+  /** Every `ferret.changed` the host announces lands here. */
+  readonly heard?: FerretChangedPayload[];
 }
 
 export async function archiveWorld(options: ArchiveWorldOptions = {}) {
@@ -131,6 +150,7 @@ export async function archiveWorld(options: ArchiveWorldOptions = {}) {
         : [keeper('board', 'boardItem' in options ? options.boardItem : board.source())]),
       ...(options.noAgenda === true ? [] : [keeper('agenda', agenda.source())]),
       ...(options.packs === true ? [fakePacks().plugin] : []),
+      ...(options.heard === undefined ? [] : [listener(options.heard)]),
     ],
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },

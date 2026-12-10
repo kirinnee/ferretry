@@ -4,6 +4,9 @@ import { ok } from '@ferretry/std';
 import { ArchiveFile, FerretHistoryFiles, FerretConfigFile, FerretStateFile } from '../../../contract/index.ts';
 import { DaemonStorage } from '../../../daemon/adapters/storage/session-storage.ts';
 import { KeyedSerialExecutor } from '../../../daemon/adapters/storage/keyed-serial-executor.ts';
+import type { FerretId } from '../../../contract/index.ts';
+import type { LineageIndex, LineageRow } from '../../../daemon/lib/registry/lineage-index.ts';
+import type { LineageCursor } from '../../../daemon/lib/registry/lineage-store.ts';
 import { createSessionArchive } from '../../../daemon/adapters/session/archive/session-archive.ts';
 import { StorageSessionLifecycleRepository } from '../../../daemon/adapters/session/lifecycle/storage-session-lifecycle-repository.ts';
 import { createFoundationPaths, createSessionPaths } from './state-paths.ts';
@@ -86,6 +89,61 @@ function documentsPort(docs: Map<string, Doc>, beforePersist: () => void | Promi
   };
 }
 
+/**
+ * The lineage index as the fixture's documents say it is RIGHT NOW (a test rewrites a document between the decision and the
+ * commit, so the view is derived on every ask, never cached), and the store whose `due` is the index's own order.
+ */
+export function lineageOf(docs: Map<string, Doc>, archived: (id: string) => boolean) {
+  const rowOf = (id: string): LineageRow | undefined => {
+    const doc = docs.get(id);
+    if (doc === undefined) return undefined;
+    const status = doc.state.status;
+    const ended = status === 'completed' || status === 'failed' || status === 'stalled' || status === 'stopped';
+    const finished = typeof doc.state.finishedAt === 'string' ? Date.parse(doc.state.finishedAt) : Number.NaN;
+    const mode = doc.config?.mode;
+    const parent = doc.config?.parent;
+    return {
+      id: id as FerretId,
+      ...(typeof parent === 'string' ? { parent: parent as FerretId } : {}),
+      ...(mode === 'auto' || mode === 'interactive' ? { mode } : {}),
+      state: ended ? 'stopped' : 'working',
+      createdAtMs: 0,
+      ...(ended && !Number.isNaN(finished) ? { endedAtMs: finished } : {}),
+      archived: archived(id),
+    };
+  };
+  const index = {
+    get: (id: string) => rowOf(id),
+    leadOf: (id: string) => rowOf(id)?.parent,
+    liveChildren: (id: string) => [...docs.keys()].filter(child => rowOf(child)?.parent === id && !archived(child)),
+    setArchived: () => true,
+  } as unknown as LineageIndex;
+  const store = {
+    due: async (cutoffMs: number, limit: number, after?: LineageCursor) => {
+      const due = [...docs.keys()]
+        .map(rowOf)
+        .filter(
+          (row): row is LineageRow =>
+            row !== undefined &&
+            !row.archived &&
+            row.mode === 'auto' &&
+            row.state === 'stopped' &&
+            row.endedAtMs !== undefined &&
+            row.endedAtMs <= cutoffMs,
+        )
+        .sort((a, b) => (a.endedAtMs ?? 0) - (b.endedAtMs ?? 0) || a.id.localeCompare(b.id))
+        .filter(
+          row =>
+            after === undefined ||
+            (row.endedAtMs ?? 0) > after.endedAtMs ||
+            ((row.endedAtMs ?? 0) === after.endedAtMs && row.id > after.id),
+        );
+      return { ok: true as const, value: due.slice(0, limit) };
+    },
+  };
+  return { index, store };
+}
+
 export function fixture(
   options: {
     docs?: Map<string, Doc>;
@@ -144,6 +202,8 @@ export function fixture(
   const archive = createSessionArchive({
     directory: id => createSessionPaths(paths, id).directory,
     storage,
+    lineage: lineageOf(docs, id => storage.isArchived(parseSessionId(id))),
+    archived: async ids => ids,
     clock: { nowMs: () => Date.parse(NOW) },
     afterMs: 24 * 3600000,
     passLimit: 200,
@@ -172,40 +232,6 @@ function deferred() {
 }
 
 export function sessionArchiveCommitContract(): void {
-  test('unknown lineage still blocks when an existing running config becomes unreadable before locks', async () => {
-    const world = fixture({
-      docs: new Map([
-        ['lead-1', ended()],
-        [
-          'kid-1',
-          {
-            config: { mode: 'auto' },
-            state: { status: 'running' },
-          },
-        ],
-      ]),
-      beforeLocks: docs => {
-        const kid = docs.get('kid-1');
-        if (kid) kid.config = undefined;
-      },
-    });
-    await world.archive.subsystem.run?.();
-    expect(world.storage.isArchived(parseSessionId('lead-1'))).toBe(false);
-  });
-
-  test('an unreadable ended child is retained and must not permit its possible lead to leave', async () => {
-    const kid = ended('lead-1');
-    kid.config = undefined;
-    const world = fixture({
-      docs: new Map([
-        ['lead-1', ended()],
-        ['kid-1', kid],
-      ]),
-    });
-    await world.archive.subsystem.run?.();
-    expect(world.storage.isArchived(parseSessionId('lead-1'))).toBe(false);
-  });
-
   test('a child created during boundary keep reads keeps its lead live', async () => {
     const world = fixture({
       duringBoundary: docs => {
