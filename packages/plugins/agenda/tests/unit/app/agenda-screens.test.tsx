@@ -1,0 +1,173 @@
+/**
+ * THE TWO SCREENS (G1) and the surfaces built over one runtime: the Agenda page (and the `?ask=` page a notification tap
+ * lands on) and the ask page a buzz opens, with the `agenda.item-opened` hook told when the owner opens an ask.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { ensureDom, type Mounted, mount, WithAppHooks } from '@ferretry/app/testing';
+import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
+import type { ReactNode } from 'react';
+import { AGENDA_ITEM_OPENED_HOOK } from '../../../contract/app-hooks.ts';
+import { createAgendaAskScreen } from '../../../app/views/agenda-ask-screen.tsx';
+import { createAgendaScreen } from '../../../app/views/agenda-screen.tsx';
+import { createSurfaces, deviceSettingsPanels } from '../../../app/views/surfaces.tsx';
+import { AgendaFleet, fleetIn } from '../../../app/lib/agenda-fleet.ts';
+import { NotificationMutePanel } from '../../../app/views/notification-mute-panel.tsx';
+import { askWorld, full, page, row } from '../../support/app/ask-world.ts';
+import { AGENDA_SCREENS, click, goTo, Shell, here, spin, tableOf } from '../../support/app/agenda-mount.tsx';
+
+ensureDom();
+
+const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+let mounted: Mounted | null = null;
+beforeEach(() => goTo('/'));
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+/** `shell: false` draws with no shell at all, as a harness does (no hook provider, no route table). */
+const draw = async (view: ReactNode, told: string[] = [], shell = true): Promise<HTMLElement> => {
+  mounted = await mount(
+    shell ? (
+      <WithAppHooks
+        provided={{
+          [AGENDA_ITEM_OPENED_HOOK]: async (ferret: string, ask: string) => void told.push(`${ferret}/${ask}`),
+        }}
+      >
+        <Shell screens={AGENDA_SCREENS}>{view}</Shell>
+      </WithAppHooks>
+    ) : (
+      <Shell screens={AGENDA_SCREENS}>{view}</Shell>
+    ),
+  );
+  await spin();
+  return mounted.container;
+};
+
+const screenProps = (params: Record<string, string> = {}): ScreenProps => ({ params }) as unknown as ScreenProps;
+
+const world = () => askWorld({ '': page([row(1, { from: 'ferret-1' }), row(2, { from: 'ferret-2' })]) });
+
+describe('the Agenda screen', () => {
+  it('draws the list, and a tap tells the provider the ask was opened and goes to the ask’s own page', async () => {
+    const table = tableOf(world(), DAEMON);
+    const told: string[] = [];
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(<Screen {...screenProps()} />, told);
+    expect(root.querySelector('[data-asks-page]')).not.toBeNull();
+    expect(root.querySelector('[data-ask-page]')).toBeNull();
+    await click(root, '[data-ask="A2"] button');
+    expect(told).toEqual(['ferret-2/A2']);
+    expect(here()).toBe(`/d/${DAEMON}/agenda/ferret-2/A2`);
+  });
+
+  it('draws one ask’s own page for ?ask=, and Back replaces the address with the list', async () => {
+    const w = world();
+    w.daemon.asks.A1 = full(1, { from: 'ferret-1' });
+    const table = tableOf(w, DAEMON);
+    goTo('/d/x/agenda?ask=A1');
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(<Screen {...screenProps()} />);
+    expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A1');
+    expect(root.querySelector('[data-asks-page]')).toBeNull();
+    await click(root, { text: 'Back' });
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+    expect(root.querySelector('[data-asks-page]')).not.toBeNull();
+  });
+
+  it('draws the list for a malformed ?ask=', async () => {
+    const table = tableOf(world(), DAEMON);
+    goTo('/d/x/agenda?ask=not-an-ask');
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(<Screen {...screenProps()} />);
+    expect(root.querySelector('[data-asks-page]')).not.toBeNull();
+  });
+
+  it('tells no provider of an open on a machine this device holds no client for', async () => {
+    const table = tableOf(world(), DAEMON);
+    const fleet = new AgendaFleet();
+    const Screen = createAgendaScreen(table.runtime, fleet);
+    const told: string[] = [];
+    const root = await draw(<Screen {...screenProps()} />, told);
+    await click(root, '[data-ask="A1"] button');
+    // The page's own machine is announced through the page's own client.
+    expect(told).toEqual(['ferret-1/A1']);
+    fleet.answers.outbox.stop();
+  });
+});
+
+describe('the ask screen', () => {
+  const props = (ferret: string | undefined, ask: string | undefined): ScreenProps =>
+    screenProps({ ...(ferret === undefined ? {} : { ferret }), ...(ask === undefined ? {} : { ask }) });
+
+  it('draws the ask’s page and tells the provider once that the owner opened it', async () => {
+    const w = world();
+    w.daemon.asks.A1 = full(1, { from: 'ferret-1' });
+    const table = tableOf(w, DAEMON);
+    const told: string[] = [];
+    const Screen = createAgendaAskScreen(table.runtime);
+    const root = await draw(<Screen {...props('ferret-1', 'A1')} />, told);
+    expect(root.querySelector('[data-ask-page]')?.getAttribute('data-ask')).toBe('A1');
+    expect(told).toEqual(['ferret-1/A1']);
+  });
+
+  it('Back goes to the Agenda page', async () => {
+    const w = world();
+    w.daemon.asks.A1 = full(1, { from: 'ferret-1' });
+    const table = tableOf(w, DAEMON);
+    const Screen = createAgendaAskScreen(table.runtime);
+    const root = await draw(<Screen {...props('ferret-1', 'A1')} />);
+    await click(root, { text: 'Back' });
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
+  it('says nothing is opened, and goes to the Agenda page, for an ask id that is not one', async () => {
+    const table = tableOf(world(), DAEMON);
+    const told: string[] = [];
+    goTo('/somewhere');
+    const Screen = createAgendaAskScreen(table.runtime);
+    // No shell: under a real one every render makes a new `useScreenHref`, and this redirect re-fires on each (see the report).
+    const root = await draw(<Screen {...props('ferret-1', 'nonsense')} />, told, false);
+    expect(root.innerHTML).toBe('');
+    expect(told).toEqual([]);
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
+  it('tells nobody of an open when the address names no ferret', async () => {
+    const w = world();
+    w.daemon.asks.A1 = full(1);
+    const table = tableOf(w, DAEMON);
+    const told: string[] = [];
+    const Screen = createAgendaAskScreen(table.runtime);
+    const root = await draw(<Screen {...props(undefined, 'A1')} />, told);
+    expect(root.querySelector('[data-ask-page]')).not.toBeNull();
+    expect(told).toEqual([]);
+  });
+});
+
+describe('the surfaces', () => {
+  it('builds every screen, panel and setting over one runtime of the machine’s client', () => {
+    const table = tableOf(world(), DAEMON);
+    const holder = {};
+    const surfaces = createSurfaces(table.runtime.client as unknown as PluginClient, holder);
+    expect(Object.keys(surfaces.screens)).toEqual(['agenda', 'agenda-ask']);
+    expect(Object.keys(surfaces.panels)).toEqual(['ferret-agenda', 'ferret-agenda-line', 'ferret-agenda-mode']);
+    expect(Object.keys(surfaces.settings)).toEqual(['agenda']);
+    // Every machine built with the same holder shares one fleet: its runtime for this client is the one the views read.
+    expect(fleetIn(holder).runtimeOf(table.runtime.client).client).toBe(table.runtime.client);
+    fleetIn(holder).answers.outbox.stop();
+  });
+
+  it('makes a fleet of its own when built alone, and one screen of it draws the machine’s asks', async () => {
+    const table = tableOf(world(), DAEMON);
+    const surfaces = createSurfaces(table.runtime.client as unknown as PluginClient);
+    const Screen = surfaces.screens.agenda as unknown as (props: ScreenProps) => ReactNode;
+    const root = await draw(<Screen {...screenProps()} />);
+    expect(root.querySelectorAll('li[data-ask]')).toHaveLength(2);
+  });
+
+  it('keeps the notification mute panel for the device’s own settings', () => {
+    expect(deviceSettingsPanels['notification-mute']).toBe(NotificationMutePanel);
+  });
+});

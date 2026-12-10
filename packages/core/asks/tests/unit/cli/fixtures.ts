@@ -119,7 +119,6 @@ export function snapshot(
 export class RecordingAgendaGateway implements IAgendaGateway {
   readonly read: string[] = [];
   readonly applied: Array<{ sessionId: string; request: AgendaActionRequest }> = [];
-  readonly flushed: string[] = [];
 
   constructor(
     private readonly board: AgendaSnapshot,
@@ -133,11 +132,6 @@ export class RecordingAgendaGateway implements IAgendaGateway {
 
   apply(sessionId: string, request: AgendaActionRequest): Promise<AgendaSnapshot> {
     this.applied.push({ sessionId, request });
-    return Promise.resolve(this.result);
-  }
-
-  sendReplies(sessionId: string): Promise<AgendaSnapshot> {
-    this.flushed.push(sessionId);
     return Promise.resolve(this.result);
   }
 

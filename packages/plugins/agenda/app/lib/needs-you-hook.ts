@@ -1,9 +1,9 @@
 /**
  * `ferrets.needs-you`, PROVIDED (docs/standards: app hooks, §5.2). Ferrets' list gathers the ferrets that wait on the
- * owner into "Needs you"; which ferrets wait is this half's fact (its open items), so this half answers it, over its
- * own client on one daemon. The value is the roll-up of every ferret's items (`GET /v1/agenda/open`) narrowed to the
- * ferrets with an open item (`agendaSummaryOf`, the daemon's own rule: a parked item or a notice waits on nobody),
- * kept live while a list watches it and re-read when Asks says an ask changed.
+ * owner into "Needs you"; which ferrets wait is this half's fact (its asks on the owner's turn), so this half answers it, over
+ * its own client on one daemon. The value is the machine's `in: 'me'` list (`ME_QUERY`, one Find page) grouped by ferret
+ * (`needsYouFerrets`: a ferret's resting asks and notices wait on nobody), kept live while a list watches it and re-read when
+ * Asks says an ask changed.
  *
  * Nothing is read until something watches, and the last release stops the subscription.
  */
@@ -11,17 +11,17 @@
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretNeedsYou, FerretsNeedsYou } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { AgendaRollupStore } from './agenda-rollup.ts';
-import { agendaCounts, agendaItems } from './agenda-chat.ts';
-import { chatLineMode, type ChatLineMode } from './chat-line-mode.ts';
-import { agendaSummaryOf } from './ferret-view.ts';
-import { daemonConnection } from './machine.ts';
 import { browserListRefreshEnvironment, daemonOfClient, ListRefresh, type ListRefreshEnvironment } from '@ferretry/app';
+import { ME_QUERY } from './ask-find.ts';
+import { AskStore } from './ask-store.ts';
+import { chatLineMode, type ChatLineMode } from './chat-line-mode.ts';
+import { daemonConnection } from './machine.ts';
+import { needsYouFerrets } from './needs-you-rows.ts';
 
 /**
  * One ferret that waits on the owner, with the two facts the app shell's side toggle needs to count it WITHOUT repeating the
- * agenda line: how many items are on the owner's turn (the number the line's pill says; `count` also holds items with the
- * ferret) and whether this ferret's chat draws the line (agenda mode on). It adds to Ferrets' entry; it changes none of it.
+ * agenda line: how many asks are on the owner's turn (the number the line's pill says) and whether this ferret's chat draws
+ * the line (agenda mode on). It adds to Ferrets' entry; it changes none of it.
  */
 interface AgendaNeedsYouEntry extends FerretNeedsYou {
   readonly waitingOnOwner: number;
@@ -32,17 +32,24 @@ export interface AgendaNeedsYou extends FerretsNeedsYou {
   readonly needing: () => ReadonlyMap<string, AgendaNeedsYouEntry>;
 }
 
-/** The shortest gap between two reads of the roll-up: a burst of asks is one read. */
+/** The shortest gap between two reads of the list: a burst of asks is one read. */
 const NEEDS_YOU_REFRESH_MIN_MS = 750;
 
 export function createNeedsYou(
-  client: Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>,
+  client: Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe' | 'conditional' | 'heldStore' | 'keeps'>>,
   environment: ListRefreshEnvironment = browserListRefreshEnvironment,
   lines: ChatLineMode = chatLineMode,
 ): AgendaNeedsYou {
   const connection = daemonConnection({ daemonId: daemonOfClient(client) ?? 'this-daemon' });
-  const rollup = new AgendaRollupStore(client);
-  const refresh = new ListRefresh(() => rollup.read(connection), environment, NEEDS_YOU_REFRESH_MIN_MS);
+  const store = new AskStore();
+  const refresh = new ListRefresh(
+    async () => {
+      await store.read(connection.daemonId, client, ME_QUERY);
+      await store.walk(connection.daemonId, client, ME_QUERY, 3);
+    },
+    environment,
+    NEEDS_YOU_REFRESH_MIN_MS,
+  );
   const listeners = new Set<() => void>();
   let held: ReadonlyMap<string, AgendaNeedsYouEntry> = new Map();
   let watching = 0;
@@ -50,23 +57,22 @@ export function createNeedsYou(
   let stopLines: (() => void) | undefined;
 
   const rebuild = (): void => {
-    const boards = rollup.getSnapshot().boards.get(connection.daemonId);
+    const list = store.list(connection.daemonId, ME_QUERY);
     const next = new Map<string, AgendaNeedsYouEntry>();
-    for (const [ferret, items] of boards ?? []) {
-      const summary = agendaSummaryOf(items);
-      if (summary !== undefined)
-        next.set(ferret, {
-          count: summary.open,
-          latestAt: summary.latestAt,
-          ask: summary.ask,
-          waitingOnOwner: agendaCounts(agendaItems(items)).needYou,
-          lineShown: lines.shown(connection.daemonId, ferret),
+    // A held page is what this device remembers: it is never counted as waiting.
+    if (!list.held)
+      for (const ferret of needsYouFerrets(list.rows))
+        next.set(ferret.ferret, {
+          count: ferret.count,
+          latestAt: ferret.latestAt,
+          ask: ferret.ask,
+          waitingOnOwner: ferret.count,
+          lineShown: lines.shown(connection.daemonId, ferret.ferret),
         });
-    }
     held = next;
     for (const listener of listeners) listener();
   };
-  rollup.subscribe(rebuild);
+  store.subscribe(rebuild);
 
   return {
     subscribe: listener => {
@@ -77,8 +83,8 @@ export function createNeedsYou(
       watching += 1;
       if (watching === 1) {
         stopLines = lines.subscribe(rebuild);
-        void refresh.request().catch(() => undefined);
-        stop = client.subscribe?.(AsksChangedV2, () => void refresh.invalidate().catch(() => undefined));
+        void refresh.request();
+        stop = client.subscribe?.(AsksChangedV2, () => void refresh.invalidate());
       }
       let released = false;
       return () => {
@@ -96,3 +102,14 @@ export function createNeedsYou(
     needing: () => held,
   };
 }
+
+const SHARED = new WeakMap<object, FerretsNeedsYou>();
+
+/** One machine's needs-you value, made once per client: Ferrets' list (`ferrets.needs-you`) reads it. */
+export const needsYouOf = (client: Parameters<typeof createNeedsYou>[0]): FerretsNeedsYou => {
+  const known = SHARED.get(client);
+  if (known !== undefined) return known;
+  const made = createNeedsYou(client);
+  SHARED.set(client, made);
+  return made;
+};

@@ -193,52 +193,6 @@ describe('context-imports: the app shell public API', () => {
   });
 });
 
-describe('context-imports: Create’s real paid-approval regressions', () => {
-  test('only the named regression may reach exactly the Asks adapter and its service fixture', () => {
-    for (const target of ['daemon/adapters/asks-port.ts', 'tests/unit/daemon/routes/support.ts']) {
-      const path = '../../../../core/asks/' + target;
-      expect(refusal(edge('create', 'tests/unit/spend-renewal.test.ts', path))).toBeUndefined();
-      expect(refusal(edge('create', 'tests/unit/another.test.ts', path))).toBeDefined();
-      expect(refusal(edge('agenda', 'tests/unit/spend-renewal.test.ts', path))).toBeDefined();
-      expect(
-        refusal(
-          edge('create', 'daemon/lib/tests/unit/spend-renewal.test.ts', join(ws.root, 'packages/core/asks', target)),
-        ),
-      ).toBeDefined();
-    }
-    expect(
-      refusal(edge('create', 'tests/unit/spend-renewal.test.ts', '../../../../core/asks/daemon/index.ts')),
-    ).toBeDefined();
-    expect(
-      refusal(edge('create', 'daemon/lib/spend.ts', '../../../../core/asks/daemon/adapters/asks-port.ts')),
-    ).toBeDefined();
-  });
-
-  test('only the sub-ferret regression can wire the real lineage service', () => {
-    for (const target of [
-      'daemon/adapters/asks-port.ts',
-      'daemon/lib/agenda/index.ts',
-      'tests/unit/daemon/routes/support.ts',
-    ]) {
-      const path = '../../../../core/asks/' + target;
-      expect(refusal(edge('create', 'tests/unit/spend-subferret.test.ts', path))).toBeUndefined();
-      expect(refusal(edge('create', 'tests/unit/another.test.ts', path))).toBeDefined();
-      expect(refusal(edge('agenda', 'tests/unit/spend-subferret.test.ts', path))).toBeDefined();
-      expect(
-        refusal(
-          edge('create', 'daemon/lib/tests/unit/spend-subferret.test.ts', join(ws.root, 'packages/core/asks', target)),
-        ),
-      ).toBeDefined();
-    }
-    expect(
-      refusal(edge('create', 'tests/unit/spend-subferret.test.ts', '../../../../core/asks/daemon/index.ts')),
-    ).toBeDefined();
-    expect(
-      refusal(edge('create', 'tests/unit/spend-renewal.test.ts', '../../../../core/asks/daemon/lib/agenda/index.ts')),
-    ).toBeDefined();
-  });
-});
-
 describe('context-imports: the kernel worker-db subpath', () => {
   test('a daemon half and a test may import @ferretry/kernel/worker-db; an app half, a contract and a CLI may not', () => {
     const specifier = '@ferretry/kernel/worker-db';

@@ -88,6 +88,6 @@ export const AskAnsweredV2 = defineEvent(
 /**
  * Something about the machine's asks changed (raised, closed, answered, snoozed): a wake-up for views and caches, at most
  * once per change, never the truth (read `find`). `ask` names the ask when the publisher knows it; absent, the change is
- * machine-wide. TRAIN: the bridge republishes today's `asks.changed`; A1 publishes this from asks.sqlite.
+ * machine-wide. Published from asks.sqlite.
  */
 export const AsksChangedV2 = defineEvent('asks.v2.changed', z.strictObject({ ask: AskIdSchema.optional() }));

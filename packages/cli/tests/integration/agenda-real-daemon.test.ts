@@ -1,7 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import should from 'should';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
@@ -19,9 +16,6 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
 setDefaultTimeout(120_000);
 
-const OWNER_SAID = 'Please pick eu-west for the relay';
-const OWNER_SAID_AT = '2026-11-13T09:00:00.000Z';
-
 let daemon: RealDaemon;
 beforeAll(async () => {
   daemon = await bootRealDaemon(
@@ -32,27 +26,7 @@ beforeAll(async () => {
       { id: 'done', mode: 'auto' },
       { id: 'dismiss', mode: 'auto' },
     ],
-    {
-      // The owner has already said something to f1 (a daemon with no live agent will not take a send, so it is in the
-      // queue file the way Conversation writes it); f5 has been told nothing.
-      'state/conversation/f1/queue.jsonl': `${JSON.stringify({
-        format: 1,
-        v: 1,
-        kind: 'enqueued',
-        at: OWNER_SAID_AT,
-        message: {
-          v: 1,
-          id: 'owner-msg-1',
-          sender: 'human',
-          text: OWNER_SAID,
-          attachmentIds: [],
-          enqueuedAt: OWNER_SAID_AT,
-          state: 'read',
-          stateAt: OWNER_SAID_AT,
-          revision: 1,
-        },
-      })}\n`,
-    },
+    {},
     { workOn: true },
   );
 });
@@ -60,7 +34,6 @@ beforeAll(async () => {
 interface Item {
   readonly id: string;
   readonly subject?: string;
-  readonly questionAnswer?: string;
 }
 interface Board {
   readonly items: readonly Item[];
@@ -78,8 +51,6 @@ const raise = (title: string): string[] => [
   'A relay ships Friday',
   '--context',
   'Two regions are near',
-  '--new',
-  'An independent decision',
   '--json',
 ];
 
@@ -117,8 +88,6 @@ describe('fy agenda: an unknown sub-verb after flags is refused, a known one is 
       'A relay ships Friday',
       '--context',
       'Two regions are near',
-      '--new',
-      'An independent decision',
     ]);
     expect(ran.code, ran.err).toBe(0);
     const board = await boardOf('f1');
@@ -135,32 +104,20 @@ describe('fy agenda answer: a switch never takes the word after it', () => {
     const [a, b] = (await boardOf('f2')).items.slice(-2) as [Item, Item];
     const answered = await daemon.fy('f2', ['agenda', 'answer', a.id, '--json', 'the-text-word']);
     expect(answered.code, answered.err).toBe(0);
-    const shownA = (await daemon.fy('f2', ['agenda', 'show', a.id, '--json'])).json as Item;
-    const shownB = (await daemon.fy('f2', ['agenda', 'show', b.id, '--json'])).json as Item;
-    should(shownA.questionAnswer).equal('the-text-word');
-    should(shownB.questionAnswer).equal(undefined);
-  });
-
-  it('V-0053: should tick step 1 for `step <id> --undo 1 --json`, as v4 did', async () => {
-    const made = await daemon.fy('f2', [...raise('Steps'), '--todo', '--step', 'Run the check']);
-    expect(made.code, made.err).toBe(0);
-    const id = ((made.json as Board).items.at(-1) as Item).id;
-    const ticked = await daemon.fy('f2', ['agenda', 'step', id, '1', '--json']);
-    expect(ticked.code, ticked.err).toBe(0);
-    const unticked = await daemon.fy('f2', ['agenda', 'step', id, '--undo', '1', '--json']);
-    expect(unticked.code, unticked.err).toBe(0);
+    // The answer is a message on the ask's conversation (the snapshot has no `questionAnswer`): it closes nothing, and the bystander is untouched.
+    should(await openIds('f2')).containEql(a.id);
+    should(await openIds('f2')).containEql(b.id);
   });
 });
 
 describe('fy agenda: nothing a verb was given is ignored', () => {
-  it('V-0037: should refuse an unknown flag on edit and write nothing', async () => {
+  it('V-0032: should refuse an unknown flag on answer and write nothing', async () => {
     const made = await daemon.fy('f3', raise('Typed flag'));
     const id = ((made.json as Board).items.at(-1) as Item).id;
-    const ran = await daemon.fy('f3', ['agenda', 'edit', id, '--title', 'Changed title', '--no-such-flag', '--json']);
+    const ran = await daemon.fy('f3', ['agenda', 'answer', id, 'some words', '--no-such-flag', '--json']);
     should(ran.code).equal(1);
     should(ran.err).containEql('unknown option --no-such-flag');
-    const shown = (await daemon.fy('f3', ['agenda', 'show', id, '--json'])).json as { title?: string };
-    should(shown.title).not.equal('Changed title');
+    should(await openIds('f3')).containEql(id);
   });
 
   it('V-0035: should refuse a second id on dismiss and dismiss neither', async () => {
@@ -183,52 +140,27 @@ describe('fy agenda: nothing a verb was given is ignored', () => {
   });
 });
 
-describe('fy agenda patch: one document, read back from the daemon', () => {
-  it('V-0045: should change the ask the owner reads, carrying the revision `show --yaml` printed', async () => {
-    const made = await daemon.fy('f4', raise('Patch me'));
-    expect(made.code, made.err).toBe(0);
-    const id = ((made.json as Board).items.at(-1) as Item).id;
-    const yaml = await daemon.fy('f4', ['agenda', 'show', id, '--yaml']);
-    expect(yaml.code, yaml.err).toBe(0);
-    const revision = /^revision:\s*(\S+)/mu.exec(yaml.out)?.[1];
-    should(revision).be.a.String();
-    const dir = await mkdtemp(join(tmpdir(), 'fy-agenda-patch-'));
-    try {
-      const file = join(dir, 'patch.json');
-      await writeFile(file, JSON.stringify({ revision, summary: 'Which destination now?' }));
-      const patched = await daemon.fy('f4', ['agenda', 'patch', id, '--file', file, '--json']);
-      expect(patched.code, patched.err).toBe(0);
-      const shown = (await daemon.fy('f4', ['agenda', 'show', id, '--json'])).json as { subject?: string };
-      should(shown.subject).equal('Which destination now?');
-      // The same revision again is stale: the daemon refuses it and nothing is written.
-      await writeFile(file, JSON.stringify({ revision, summary: 'Stale write' }));
-      const stale = await daemon.fy('f4', ['agenda', 'patch', id, '--file', file, '--json']);
-      should(stale.code).equal(1);
-      const after = (await daemon.fy('f4', ['agenda', 'show', id, '--json'])).json as { subject?: string };
-      should(after.subject).equal('Which destination now?');
-    } finally {
-      await rm(dir, { recursive: true, force: true });
+describe('fy agenda: the v4 verbs 5.0 removed are no verb at all', () => {
+  it('should exit 2 for each of them and change nothing', async () => {
+    const before = await openIds('f4');
+    for (const gone of [
+      'edit',
+      'rest',
+      'log',
+      'merge',
+      'split',
+      'step',
+      'patch',
+      'needs-info',
+      'discuss',
+      'surface',
+      'send-now',
+    ]) {
+      const ran = await daemon.fy('f4', ['agenda', gone, 'A1']);
+      should([gone, ran.code]).deepEqual([gone, 2]);
+      should(ran.err).containEql(`"${gone}" is not a sub-verb of agenda`);
     }
-  });
-});
-
-describe('fy agenda log: the owner’s own words are copied from the chat, not retyped', () => {
-  it('V-0040: should refuse while the owner has said nothing to this ferret, naming that', async () => {
-    const made = await daemon.fy('f5', raise('Log nothing yet'));
-    const id = ((made.json as Board).items.at(-1) as Item).id;
-    const ran = await daemon.fy('f5', ['agenda', 'log', id, '--reply', 'Use eu-west', '--json']);
-    should(ran.code).equal(1);
-    should(ran.err).containEql('no message');
-  });
-
-  it('V-0040: should log the owner’s latest message onto the item once they have sent one', async () => {
-    const made = await daemon.fy('f1', raise('Log what they said'));
-    const id = ((made.json as Board).items.at(-1) as Item).id;
-    const said = OWNER_SAID;
-    const logged = await daemon.fy('f1', ['agenda', 'log', id, '--reply', 'eu-west it is', '--json']);
-    expect(logged.code, logged.err).toBe(0);
-    const conversation = await daemon.fy('f1', ['agenda', 'show', id, '--json']);
-    should(JSON.stringify(conversation.json)).containEql(said);
+    should(await openIds('f4')).deepEqual(before);
   });
 });
 
@@ -242,7 +174,7 @@ describe('fy queue: a ferret that does not exist is not an empty queue', () => {
 });
 
 describe('fy agenda: the item verbs change the board the daemon serves', () => {
-  it('V-0036, V-0037, V-0035, V-0038, V-0050: should edit, then dismiss, then done three items, each read back', async () => {
+  it('V-0036, V-0037, V-0035, V-0038, V-0050: should dismiss one item, then done another, each read back', async () => {
     const one = await daemon.fy('f6', raise('Rename the relay'));
     expect(one.code, one.err + one.out).toBe(0);
     const two = await daemon.fy('f6', raise('Cache sizing'));
@@ -252,11 +184,6 @@ describe('fy agenda: the item verbs change the board the daemon serves', () => {
     ).toBe(0);
     const [a, b] = ((two.json as Board).items as readonly Item[]).slice(-2) as [Item, Item];
     expect(one.code, one.err).toBe(0);
-    const edited = await daemon.fy('f6', ['agenda', 'edit', a.id, '--title', 'A better title', '--json']);
-    expect(edited.code, edited.err).toBe(0);
-    const shown = await daemon.fy('f6', ['agenda', 'show', a.id, '--json']);
-    expect(shown.code, shown.err + shown.out).toBe(0);
-    should((shown.json as { title?: string }).title).equal('A better title');
     const dismissed = await daemon.fy('f6', ['agenda', 'dismiss', a.id, '--note', 'No longer needed', '--json']);
     expect(dismissed.code, dismissed.err).toBe(0);
     const closed = await daemon.fy('f6', ['agenda', 'done', b.id, '--reason', 'Settled', '--json']);
@@ -319,14 +246,15 @@ describe('fy agenda: a target said before the sub-verb is the target, never the 
       should((ran.json as Board).items.map(item => item.id)).deepEqual(expected);
     });
 
-  it('V-0035: should dismiss A1 on the board named "done", not resolve it on the board named "dismiss"', async () => {
+  it('V-0035: should dismiss the ask on the board named "done", not resolve the one on the board named "dismiss"', async () => {
     const target = await daemon.fy('done', raise('Target board'));
     expect(target.code, target.err).toBe(0);
     const bystander = await daemon.fy('dismiss', raise('Bystander board'));
     expect(bystander.code, bystander.err).toBe(0);
     const [targetItem] = (await boardOf('done')).items as readonly [Item];
     const [bystanderItem] = (await boardOf('dismiss')).items as readonly [Item];
-    should(targetItem.id).equal(bystanderItem.id);
+    // Ids are machine-wide in 5.0: the two boards' items are different asks.
+    should(targetItem.id).not.equal(bystanderItem.id);
     const ran = await daemon.fy('owner', [
       'agenda',
       '--session',

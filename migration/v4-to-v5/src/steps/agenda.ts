@@ -37,7 +37,6 @@ import {
   AgendaItemSchema,
   AgendaSnapshotSchema,
   AskItemSchema,
-  AskVersionsFiles,
   parseTaskAgendaReference,
   ResolvedAgendaItemSchema,
 } from '@ferretry/core-asks/contract';
@@ -73,10 +72,14 @@ const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 const COLLECTION_NAME = /^[A-Za-z0-9_][A-Za-z0-9._%~-]{0,200}$/u;
 const ASK_ID = /^A[1-9][0-9]*$/u;
 
+/** The version archives' path and sqlite format, as v4's own engine wrote them (no v5 piece declares them any more). */
+const V5_VERSIONS_PATH = 'versions/*.sqlite';
+const V5_VERSIONS_FORMAT = 1;
+
 /** Asks' declared per-ferret files (manifest.ts is not a contract, so its paths are named here). */
 export const v5AgendaFile = (ferret: string, name: string): string => join('state/asks/ferrets', ferret, name);
 export const v5VersionArchive = (ferret: string, id: string): string =>
-  join('state/asks', AskVersionsFiles.path.replace('*', `${ferret}~${id}`));
+  join('state/asks', V5_VERSIONS_PATH.replace('*', `${ferret}~${id}`));
 export const v5SetAside = (ferret: string, name: string): string => join('state/asks/set-aside', `${ferret}~${name}`);
 export const V5_BUZZES_FILE = join('state/agenda', BUZZES.path);
 export const V5_SEEN_FILE = join('state/agenda', SEEN.path);
@@ -292,7 +295,7 @@ function finishArchive(db: Database): number {
       ]);
       rewritten++;
     }
-    db.run(`PRAGMA user_version = ${AskVersionsFiles.format}`);
+    db.run(`PRAGMA user_version = ${V5_VERSIONS_FORMAT}`);
   })();
   return rewritten;
 }

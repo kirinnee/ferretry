@@ -15,14 +15,11 @@ const ferrets = (over: Partial<AgendaFerretsContext> = {}): AgendaFerretsContext
 const board = (over: Partial<AgendaBoardContext> = {}): AgendaBoardContext => ({
   focusOf: async () => TASK,
   inToTest: async () => true,
-  asking: async () => ({ sessionId: 'lead', id: 'A1' as never }),
+  asking: async () => undefined,
   ...over,
 });
 const of = (f?: AgendaFerretsContext, b?: AgendaBoardContext) =>
-  agendaContext(
-    key => (key === 'ferrets' ? (f ?? 'unavailable') : (b ?? 'unavailable')) as never,
-    () => undefined,
-  );
+  agendaContext(key => (key === 'ferrets' ? (f ?? 'unavailable') : (b ?? 'unavailable')) as never);
 
 describe('M3 the agenda context Asks binds from agenda.context', () => {
   test('sessions: only a ferret that exists has a board; no Ferrets means none does', async () => {
@@ -30,16 +27,6 @@ describe('M3 the agenda context Asks binds from agenda.context', () => {
     expect(await of(ferrets()).sessions.has('ghost')).toBe(false);
     expect(await of().sessions.has('lead')).toBe(false);
     expect(await of(ferrets({ has: async () => Promise.reject(new Error('x')) })).sessions.has('lead')).toBe(false);
-  });
-
-  test('only a successful registry read confirms removal; an unavailable provider gives no proof', async () => {
-    expect(await of(ferrets()).sessions.missing?.('ghost')).toBe(true);
-    expect(await of(ferrets()).sessions.missing?.('lead')).toBe(false);
-    expect(await of().sessions.missing?.('lead')).toBe(false);
-    expect(await of(ferrets()).sessions.missing?.('machine-agenda')).toBe(false);
-    await expect(
-      of(ferrets({ has: async () => Promise.reject(new Error('registry offline')) })).sessions.missing?.('lead'),
-    ).rejects.toThrow('registry offline');
   });
 
   test('subFerrets: lineage from Ferrets; unreadable lineage is said, never read as "a lead"', async () => {
@@ -73,49 +60,24 @@ describe('M3 the agenda context Asks binds from agenda.context', () => {
 
   test('a provider that answers once and then goes away refuses the raise (fail closed on the second read)', async () => {
     let gone = false;
-    const ctx = agendaContext(
-      key =>
-        key === 'ferrets'
-          ? gone
-            ? 'unavailable'
-            : ferrets({
-                leadOf: async id => {
-                  gone = true;
-                  return id === 'child' ? 'lead' : undefined;
-                },
-              })
-          : 'unavailable',
-      () => undefined,
+    const ctx = agendaContext(key =>
+      key === 'ferrets'
+        ? gone
+          ? 'unavailable'
+          : ferrets({
+              leadOf: async id => {
+                gone = true;
+                return id === 'child' ? 'lead' : undefined;
+              },
+            })
+        : 'unavailable',
     );
     const refusal = await subFerretRefusal(ctx.subFerrets, 'child', 'raise agenda items');
     expect(refusal).not.toBeNull();
   });
 
-  test('focus and cards come from Board; absent Board is benign (no focus card, not in to-test)', async () => {
+  test('focus comes from Board; absent Board is benign (no focus task)', async () => {
     expect(await of(undefined, board()).focus.focusOf('lead')).toEqual(TASK);
-    expect(await of(undefined, board()).cards.inToTest(TASK)).toBe(true);
     expect(await of().focus.focusOf('lead')).toBeNull();
-    expect(await of().cards.inToTest(TASK)).toBe(false);
-  });
-
-  test('gates: Board answers where the card asks; absent or throwing Board rejects so the service reads "asking"', async () => {
-    expect(await of(undefined, board()).gates.asking(TASK)).toEqual({ sessionId: 'lead', id: 'A1' });
-    await expect(of().gates.asking(TASK)).rejects.toThrow();
-    await expect(
-      of(undefined, board({ asking: async () => Promise.reject(new Error('x')) })).gates.asking(TASK),
-    ).rejects.toThrow();
-  });
-
-  test('homes: a sub-ferret of an owner-started lead lands on the lead', async () => {
-    const f = ferrets({
-      get: async id =>
-        id === 'lead'
-          ? { id, mode: 'interactive', updatedAt: '1', origin: 'human' }
-          : id === 'child'
-            ? { id, parent: 'lead', mode: 'auto', updatedAt: '2' }
-            : undefined,
-    });
-    expect(await of(f).homes.of('child')).toBe('lead');
-    expect(await of().homes.of('child')).toBe('child');
   });
 });

@@ -71,15 +71,6 @@ export class RouteAgendaGateway implements IAgendaGateway {
     return result.reconciled;
   }
 
-  async sendReplies(ferretId: string): Promise<AgendaListSnapshot> {
-    this.#requireMachineOwner(ferretId);
-    if (isMachineAgendaId(ferretId)) throw new Error('the machine agenda has no held replies to send');
-    const headers = { 'x-fy-request-id': crypto.randomUUID() };
-    return await this.#once(ferretId, () =>
-      this.client.call('POST /v1/ferrets/:ferretId/agenda/replies', { params: { ferretId }, body: {}, headers }),
-    );
-  }
-
   #requireMachineOwner(ferretId: string): void {
     if (isMachineAgendaId(ferretId) && this.ownFerretId !== undefined)
       throw new Error("the machine agenda is the owner's; ask them");

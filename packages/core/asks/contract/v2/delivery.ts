@@ -2,9 +2,8 @@ import { defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
 /**
- * How an answer is typed into a ferret: the v4 ENGINE's `ask.delivery:ferret` hook, not part of AsksApi v2. Defined
- * here (v2 owns it; the v1 barrel re-exports from here). A1 states whether asks.sqlite delivers through
- * ask.delivery; if so it adds a conformance test.
+ * How an answer is typed into a ferret: the `ask.delivery:ferret` hook, which the outbox drainer reads (Conversation is its one
+ * provider). Defined here; the barrel re-exports from here.
  */
 
 /**

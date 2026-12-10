@@ -74,28 +74,12 @@ describe('RouteAgendaGateway speaks the agenda routes through the plugin client'
     expect(calls).toEqual([]);
   });
 
-  test('sendReplies sends a ferret’s held replies, and the machine agenda has none to send', async () => {
-    const ferret = world({ ...board, resolved: [] });
-    await ferret.gateway.sendReplies(SESSION);
-    expect(ferret.calls[0]).toEqual({
-      route: 'POST /v1/ferrets/:ferretId/agenda/replies',
-      init: { params: { ferretId: SESSION }, body: {}, headers: ID },
-    });
-
-    const machine = world({});
-    await expect(machine.gateway.sendReplies(MACHINE_AGENDA_ID)).rejects.toThrow(
-      'the machine agenda has no held replies to send',
-    );
-    expect(machine.calls).toEqual([]);
-  });
-
   test('a ferret never touches the machine agenda: it is the owner’s', async () => {
     const { gateway, calls } = world({}, SESSION);
     const owners = "the machine agenda is the owner's; ask them";
     await expect(gateway.snapshot(MACHINE_AGENDA_ID)).rejects.toThrow(owners);
     await expect(gateway.readItem(MACHINE_AGENDA_ID, 'A1')).rejects.toThrow(owners);
     await expect(gateway.apply(MACHINE_AGENDA_ID, { action: 'dismiss', id: 'A1' })).rejects.toThrow(owners);
-    await expect(gateway.sendReplies(MACHINE_AGENDA_ID)).rejects.toThrow(owners);
     expect(calls).toEqual([]);
   });
 });
@@ -150,8 +134,6 @@ describe('RouteAgendaGateway is exactly-once (CORE-6b r1 B3)', () => {
     ]);
     expect(said).toHaveLength(1);
     expect(said[0]).toContain('Nothing was sent twice');
-    const replies = await gateway.sendReplies(SESSION);
-    expect(replies.sessionId).toBe(SESSION);
   });
 
   test('a 200 "applied, answer not kept" returns the reconcile board, says nothing doubtful and sends no new id (X2)', async () => {

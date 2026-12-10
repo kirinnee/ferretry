@@ -33,9 +33,8 @@ describe('halfB', () => {
     should(Object.keys(built.routes)).containEql('GET /v1/ferrets/:ferretId/copies');
   });
 
-  it('should take no ask source (v2 asks have none), and subscribe to Access’s DevicesChanged', () => {
+  it('should subscribe to Access’s DevicesChanged', () => {
     const takes = manifest.hooks.takes.map(take => `${take.hook.name}:${String(take.key)}`);
-    should(takes.filter(take => take.startsWith('ask.sources'))).eql([]);
     should(Object.keys(built.hooks)).eql(['input.phone-approval:phone', 'input.secure-copy:copy']);
     should(takes).containEql('input.phone-approval:phone');
     should(Object.keys(built.subscribers)).eql([DevicesChanged.name, 'ferrets.changed']);

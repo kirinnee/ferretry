@@ -1,11 +1,11 @@
 /**
  * THE ASKS A VIEW SHOWS, read live: one load function (a ferret's board, or every ferret's), read when the view opens,
- * again whenever Asks says an ask changed (`AsksChanged`), and again after each answer. Holds nothing of its own beyond the
+ * again whenever Asks says an ask changed (`AsksChangedV2`), and again after each answer. Holds nothing of its own beyond the
  * last read.
  */
 import { isStepUpRefusal } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AsksChanged } from '../../../contract/index.ts';
+import { AsksChangedV2 } from '../../../contract/v2/index.ts';
 import { type AllBoards, type AsksClient, answerAsk, reasonOf } from './asks-api.ts';
 import { type WaitingAsk, answerBody } from './asks-model.ts';
 import type { AgendaResponse } from '../../../contract/index.ts';
@@ -25,12 +25,7 @@ export interface AsksView {
   readonly answer: (ask: WaitingAsk, response: AgendaResponse | undefined) => Promise<void>;
 }
 
-export function useAsks(
-  client: AsksClient,
-  load: (quiet: boolean) => Promise<AllBoards>,
-  /** The ferret whose board an `AsksChanged` must be about, or every ferret's when absent. */
-  only?: string,
-): AsksView {
+export function useAsks(client: AsksClient, load: (quiet: boolean) => Promise<AllBoards>): AsksView {
   const [read, setRead] = useState<AsksRead>({ status: 'loading' });
   const generation = useRef(0);
   const loadRef = useRef(load);
@@ -52,10 +47,8 @@ export function useAsks(
 
   useEffect(() => {
     refresh(false);
-    return client.subscribe(AsksChanged, payload => {
-      if (only === undefined || payload.ferret === only) refresh(false);
-    });
-  }, [client, only, refresh]);
+    return client.subscribe(AsksChangedV2, () => refresh(false));
+  }, [client, refresh]);
 
   const answer = useCallback(
     async (ask: WaitingAsk, response: AgendaResponse | undefined): Promise<void> => {

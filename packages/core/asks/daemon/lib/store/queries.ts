@@ -14,7 +14,7 @@ const REFERENCE = /^[\^!]?(A[1-9][0-9]*)$/u;
 const escapeLike = (text: string): string => text.replace(/[\\%_]/gu, '\\$&');
 
 /** The ref a search names (`^A12`, `!A12`, `A12`), as its row number; `undefined` for words. */
-const searchedId = (search: string | undefined): number | undefined => {
+export const searchedId = (search: string | undefined): number | undefined => {
   const id = search === undefined ? undefined : REFERENCE.exec(search.trim())?.[1];
   return id === undefined ? undefined : Number(id.slice(1));
 };
@@ -172,3 +172,28 @@ export const CHILD_SQL = {
   messages: 'SELECT seq, who, text, at FROM ask_messages WHERE ask_id = ? ORDER BY seq LIMIT ? OFFSET ?',
   versions: 'SELECT v, at, summary FROM ask_versions WHERE ask_id = ? ORDER BY v LIMIT ? OFFSET ?',
 } as const;
+
+/**
+ * One ferret's board, whole rows (the agenda route needs the words a list never carries): its own asks and the asks ABOUT it, one state,
+ * newest first, at most `limit`. The state and the limit sit INSIDE each arm, so each walks only its own `(…, state, raised_at, id)`
+ * index range for at most `limit` rows: a long-lived ferret's closed history is never read past the page (`asks_ferret`, `asks_about`).
+ * A row in both arms (a ferret's own ask about itself) is one row: `UNION` removes the repeat.
+ */
+export const planBoard = (ferret: string, state: 'open' | 'answered' | 'dismissed', limit: number): Plan => ({
+  sql: `SELECT * FROM (SELECT * FROM asks WHERE from_ferret = ? AND state = ? ORDER BY raised_at DESC, id DESC LIMIT ?)
+        UNION SELECT * FROM (SELECT * FROM asks WHERE about_kind = 'ferret' AND about_ref = ? AND state = ? ORDER BY raised_at DESC, id DESC LIMIT ?)
+        ORDER BY raised_at DESC, id DESC LIMIT ?`,
+  params: [ferret, state, limit, ferret, state, limit, limit],
+});
+
+/** Who dismissed each of these asks: the `dismiss` act each one has, by its primary key and `ask_acts_ask` (at most one per ask). */
+export const planDismissers = (ids: readonly number[]): Plan => ({
+  sql: `SELECT ask_id, by FROM ask_acts WHERE ask_id IN (${ids.map(() => '?').join(', ')}) AND effect = 'dismiss' LIMIT ?`,
+  params: [...ids, ids.length],
+});
+
+/** The words one version of an ask kept (`ask_versions`, by primary key). */
+export const planVersion = (id: number, version: number): Plan => ({
+  sql: 'SELECT v, at, summary, content_json FROM ask_versions WHERE ask_id = ? AND v = ?',
+  params: [id, version],
+});

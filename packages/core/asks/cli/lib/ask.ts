@@ -5,9 +5,9 @@ import {
   type AgendaKind,
   askForKind,
   kindOfAsk,
-  MAX_ASK_OPTION_LENGTH,
   MAX_AGENDA_TASK_ANSWERS,
 } from '@ferretry/core-asks/contract';
+import { MAX_OPTION } from '@ferretry/core-asks/contract/v2';
 
 /**
  * The kinds a task is raised as, keyed by the names `--kind` accepts — the older spellings included. A to-do is
@@ -89,7 +89,7 @@ export function parseAsk(flags: AskFlags): TaskAsk {
   if (!parsed.success) {
     throw new Error(
       `a choice needs 2 to ${MAX_AGENDA_TASK_ANSWERS} distinct --option labels, ` +
-        `each one line of at most ${MAX_ASK_OPTION_LENGTH} characters`,
+        `each one line of at most ${MAX_OPTION} characters`,
     );
   }
   return { kind: named ?? kindOfAsk(parsed.data), ask: parsed.data };

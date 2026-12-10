@@ -91,3 +91,80 @@ describe('IndexedDbAgendaOutboxBackend', () => {
     expect(browserAgendaOutboxBackend({ indexedDB: fakeFactory().factory })).not.toBeNull();
   });
 });
+
+/** An IndexedDB whose requests and transactions fail the way a test says. */
+const failing = (how: 'open-error' | 'blocked' | 'read-error' | 'abort' | 'tx-error') => {
+  const opens: string[] = [];
+  const database = {
+    objectStoreNames: { contains: () => true },
+    transaction: () => {
+      const transaction: Record<string, unknown> = {
+        error: how === 'abort' || how === 'tx-error' ? new Error('quota') : null,
+        objectStore: () => ({
+          getAll: () => {
+            const request: Record<string, unknown> = {
+              result: [],
+              error: how === 'read-error' ? new Error('read') : null,
+            };
+            queueMicrotask(() => (request.onerror as () => void)());
+            return request;
+          },
+          put: () => undefined,
+          delete: () => undefined,
+        }),
+      };
+      queueMicrotask(() => {
+        if (how === 'abort') (transaction.onabort as () => void)();
+        if (how === 'tx-error') (transaction.onerror as () => void)();
+      });
+      return transaction;
+    },
+  };
+  const factory = {
+    open: () => {
+      opens.push('open');
+      const request: Record<string, unknown> = {
+        result: database,
+        error: how === 'open-error' ? new Error('denied') : null,
+      };
+      queueMicrotask(() => {
+        if (how === 'open-error') (request.onerror as () => void)();
+        else if (how === 'blocked') (request.onblocked as () => void)();
+        else {
+          (request.onupgradeneeded as () => void)();
+          (request.onsuccess as () => void)();
+        }
+      });
+      return request;
+    },
+  };
+  return { factory: factory as unknown as IDBFactory, opens };
+};
+
+describe('IndexedDbAgendaOutboxBackend failures', () => {
+  test('says why it could not open, and tries to open again on the next call rather than remembering the failure', async () => {
+    const fake = failing('open-error');
+    const backend = new IndexedDbAgendaOutboxBackend(fake.factory);
+    await expect(backend.all()).rejects.toThrow('denied');
+    await expect(backend.all()).rejects.toThrow('denied');
+    expect(fake.opens).toHaveLength(2);
+  });
+
+  test('refuses an upgrade that is blocked', async () => {
+    const backend = new IndexedDbAgendaOutboxBackend(failing('blocked').factory);
+    await expect(backend.put(entry('a'))).rejects.toThrow('upgrade is blocked');
+  });
+
+  test('keeps a database it opened, and does not create a store it already has', async () => {
+    const fake = failing('read-error');
+    const backend = new IndexedDbAgendaOutboxBackend(fake.factory);
+    await expect(backend.all()).rejects.toThrow('read');
+    await expect(backend.all()).rejects.toThrow('read');
+    expect(fake.opens).toHaveLength(1);
+  });
+
+  test('fails a write whose transaction aborts or errors', async () => {
+    await expect(new IndexedDbAgendaOutboxBackend(failing('abort').factory).put(entry('a'))).rejects.toThrow('quota');
+    await expect(new IndexedDbAgendaOutboxBackend(failing('tx-error').factory).delete('a')).rejects.toThrow('quota');
+  });
+});
