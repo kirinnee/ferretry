@@ -4,7 +4,7 @@
  * anything is written. All files are mapped first and written only after every one succeeded, so a failure writes
  * nothing.
  *
- * Tasks (`state/board/tasks/<id>.json` → `state/board/cards/<id>.json`, `CardSchema`):
+ * Tasks (`state/board/tasks/<id>.json` → `state/board/board.sqlite` (`tasks`, `card_events`, `card_links`, `counters`), each card checked by `CardSchema`):
  *  - The id is kept exactly (`&F1792` still names the same task), as are machineId, projectId, laneId, kind, title,
  *    summary, the ask (its text AND its source), premise, context, terms, brief, howToTest, owner, assignee, parent,
  *    dependencies (with the owner's override), blocked, dropped, workflow, links with the PR cache, files, order,
@@ -33,7 +33,7 @@
  * Sweep (`state/board/sweep.json`): carried whole (`sweptAt`, `nudged`, `seen`). A damaged v4 sweep memory is, as in
  * v4, a fresh start.
  *
- * Focus (`state/sessions/<sid>/config.json` `focusTask`/`focusAnchor`/`boardSkip` → `state/board/focus.json`): v5's
+ * Focus (`state/sessions/<sid>/config.json` `focusTask`/`focusAnchor`/`boardSkip` → ``state/board/board.sqlite` (`focus_rows`)`): v5's
  * Board holds the facts v4 kept in each session's config.
  *
  * Errors name a file, a task id or a v4 event type, never a value from the file.
@@ -43,13 +43,16 @@ import {
   BoardProjectIdSchema,
   CardEventSchema,
   CardSchema,
-  CountersFileSchema,
-  FocusFileSchema,
+  categoryOf,
   SweepFileSchema,
+  type LaneSet as Lanes,
   type Task,
-  type FocusFile,
+  type BoardSkip,
+  type TaskRef,
 } from '@ferretry/plugin-board/contract';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { KeptItem, NotCarried, StepReport } from '../report.ts';
@@ -80,6 +83,7 @@ import {
   v4BoardPaths,
 } from '../v4/board.ts';
 import { v5FerretName } from './ferrets.ts';
+import { type BoardDbCard, writeBoardDb } from './board-db.ts';
 import type { Step, StepContext } from './index.ts';
 
 const BOARD_NOT_CARRIED: readonly NotCarried[] = [
@@ -327,9 +331,17 @@ function switchOf(project: string, document: V4SwitchValue | undefined) {
   };
 }
 
+/** One ferret's focus row in `board.sqlite` (`focus_rows`): its task, its anchor and why its work has no task. */
+export interface FocusEntry {
+  readonly ferret: string;
+  readonly card: TaskRef | null;
+  readonly anchor: TaskRef | null;
+  readonly skip: BoardSkip | null;
+}
+
 /** Each v4 session's `focusTask`, `focusAnchor` and `boardSkip`, as v5's focus file holds them. */
-async function focusOf(ctx: StepContext): Promise<{ file: FocusFile | undefined; unreadable: number }> {
-  const ferrets: FocusFile['ferrets'] = {};
+async function focusOf(ctx: StepContext): Promise<{ rows: readonly FocusEntry[]; unreadable: number }> {
+  const rows: FocusEntry[] = [];
   let unreadable = 0;
   for (const ferret of await directories(ctx.v4.sessions).catch(() => {
     throw new BoardInputError('state/sessions is not a folder of session folders');
@@ -349,19 +361,48 @@ async function focusOf(ctx: StepContext): Promise<{ file: FocusFile | undefined;
       anchor: part('focusAnchor', V4FocusRef),
       skip: part('boardSkip', V4BoardSkip),
     };
-    if (entry.card !== null || entry.anchor !== null || entry.skip !== null) ferrets[ferret] = entry;
+    if (entry.card !== null || entry.anchor !== null || entry.skip !== null) rows.push({ ferret, ...entry });
   }
-  if (Object.keys(ferrets).length === 0) return { file: undefined, unreadable };
+  return { rows, unreadable };
+}
+
+/** Where v5 keeps every card, event, link and id counter: Board's own database (never a file per card). */
+const BOARD_DB_PATH = 'state/board/board.sqlite';
+
+/**
+ * Stores the cards in `board.sqlite`. A dry run fills a scratch file that is removed at once, so it checks the same
+ * rows without touching the new home. A card's parent or dependency on ANOTHER machine's task is not a local link:
+ * the machine id is the one every task of a v4 home carries (the commonest, as v4 stamps its own).
+ */
+async function writeCards(
+  ctx: StepContext,
+  tasks: readonly Task[],
+  laneSets: ReadonlyMap<string, Lanes>,
+  next: Readonly<Record<string, number>>,
+  focus: readonly FocusEntry[],
+): Promise<void> {
+  const seen = new Map<string, number>();
+  for (const task of tasks) seen.set(task.machineId, (seen.get(task.machineId) ?? 0) + 1);
+  const own = [...seen].sort((left, right) => right[1] - left[1])[0]?.[0];
+  const cards: BoardDbCard[] = tasks.map(task => {
+    const laneSet = laneSets.get(task.projectId);
+    const category = laneSet === undefined ? undefined : categoryOf(laneSet, task.laneId);
+    return { task, category: category?.ok === true ? category.value : undefined };
+  });
+  const local = (machineId: string | undefined): boolean => machineId === undefined || machineId === own;
+  if (!ctx.dryRun) return await writeBoardDb(ctx.v5.resolve(BOARD_DB_PATH), cards, local, next, focus);
+  const scratch = await mkdtemp(join(tmpdir(), 'fy-board-'));
   try {
-    return { file: FocusFileSchema.parse({ format: 1, ferrets }), unreadable };
-  } catch {
-    throw new BoardInputError('the ferrets’ board focus does not fit the v5 focus schema');
+    await writeBoardDb(join(scratch, 'board.sqlite'), cards, local, next, focus);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
   }
 }
 
 async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried: NotCarried[] }> {
   const paths = v4BoardPaths(ctx.v4.home);
   const plan: Planned[] = [];
+  const converted: Task[] = [];
   const kept: KeptItem[] = [];
   const notCarried: NotCarried[] = [];
   const names = new FerretNames(ctx);
@@ -404,11 +445,7 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
     if (task.dropped !== null) dropped++;
     if (task.approval !== undefined) approvals++;
     events += task.history.length;
-    plan.push({
-      path: `state/board/cards/${id}.json`,
-      write: async target =>
-        await target.v5.json({ path: `state/board/cards/${id}.json`, format: 1, schema: CardSchema }, task),
-    });
+    converted.push(task);
   }
   kept.push(
     { what: 'tasks (ids unchanged; dropped and closed tasks included)', count: tasks },
@@ -449,12 +486,9 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
       return [kind, value];
     }),
   );
-  const countersFile = CountersFileSchema.parse({ format: 1, next });
-  plan.push({
-    path: 'state/board/counters.json',
-    write: async target =>
-      await target.v5.json({ path: 'state/board/counters.json', format: 1, schema: CountersFileSchema }, countersFile),
-  });
+  const nextByPrefix = Object.fromEntries(
+    Object.entries(V4_COUNTER_LETTERS).map(([kind, letter]) => [letter, next[kind] as number]),
+  );
   kept.push({ what: 'task id counters (continue after the highest id)', count: 1 });
 
   // ── boards: lane sets + switch ──────────────────────────────────────────────────────────────────────────────────
@@ -475,6 +509,7 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
     if (parsed.data.projectId !== project) throw new BoardInputError(`${label} names another project`);
     laneSets.set(project, laneSetOf(parsed.data, label));
   }
+  const laneSetOfProject = new Map<string, Lanes>();
   const projects = [...new Set([...laneSets.keys(), ...Object.keys(switches?.boards ?? {})])].sort();
   for (const project of projects) {
     if (!BoardProjectIdSchema.safeParse(project).success)
@@ -490,6 +525,7 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
     } catch {
       throw new BoardInputError(`the board of project ${project} does not fit the v5 board schema`);
     }
+    if (board.laneSet !== null) laneSetOfProject.set(project, board.laneSet);
     const path = `state/board/boards/${project}.json`;
     plan.push({
       path,
@@ -520,17 +556,9 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
 
   // ── focus ───────────────────────────────────────────────────────────────────────────────────────────────────────
   const focus = await focusOf(ctx);
-  if (focus.file !== undefined) {
-    const file = focus.file;
-    plan.push({
-      path: 'state/board/focus.json',
-      write: async target =>
-        await target.v5.json({ path: 'state/board/focus.json', format: 1, schema: FocusFileSchema }, file),
-    });
-  }
   kept.push({
     what: 'ferrets with a board focus, anchor or skip',
-    count: Object.keys(focus.file?.ferrets ?? {}).length,
+    count: focus.rows.length,
   });
   if (focus.unreadable > 0)
     notCarried.push({
@@ -539,6 +567,7 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
     });
 
   for (const item of plan) await item.write(ctx);
+  await writeCards(ctx, converted, laneSetOfProject, nextByPrefix, focus.rows);
   return { kept, notCarried };
 }
 
