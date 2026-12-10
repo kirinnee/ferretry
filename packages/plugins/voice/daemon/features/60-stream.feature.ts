@@ -1,0 +1,58 @@
+import { codecOverThread, type CodecPort, type OpusThread } from '../lib/stream/opus.ts';
+import { type VoiceStreamDeps, voiceStreamAccept } from '../lib/stream/accept.ts';
+import { StreamRegistry } from '../lib/stream/registry.ts';
+import { type VoiceFeature, built } from './types.ts';
+
+/**
+ * THE VOICE STREAM: the microphone up, the words down. Each finished turn is sent to the ferret through Conversation's
+ * send, as the person's own message. It owns the registry of live streams and how a turn reaches a ferret, which the
+ * kept words and the entry route (the next features) read.
+ */
+export default {
+  id: 'stream',
+  register: f => {
+    const { kernel, gate, ferrets } = f;
+    const host = built(f.late.host, 'voice host');
+    const streamLog = kernel.log.child('stream');
+    const registry = new StreamRegistry();
+    const send: VoiceStreamDeps['send'] = () => {
+      const conversation = f.daemon.uses.conversation.current();
+      if (conversation === undefined) return undefined;
+      return async (ferretId, message, sendId) => {
+        const sent = await conversation.send(
+          ferretId as Parameters<typeof conversation.send>[0],
+          { kind: 'owner' },
+          { message, sendId },
+        );
+        return sent.ok ? { ok: true } : { ok: false, code: 'send_refused' };
+      };
+    };
+    const resolveFerret: VoiceStreamDeps['resolveFerret'] = async reference => {
+      const address = await ferrets.resolve(reference);
+      return address.kind === 'ferret' ? address.id : undefined;
+    };
+    const fleetUseGranted = (): boolean => gate.policy()?.grants.fleet.use === true;
+    const log: VoiceStreamDeps['log'] = { info: (message, fields) => streamLog.info(message, fields) };
+    f.late.stream = { registry, send, resolveFerret, fleetUseGranted, log };
+    // The sound codec of each stream (Opus, WebAssembly) is a channel of the voice host: a stream's sound is never decoded here.
+    const codecs: CodecPort = {
+      open: linkClass => codecOverThread(() => host.channel('opus', 'sound codec') as OpusThread, linkClass),
+    };
+    return {
+      sockets: {
+        'GET /v1/voice/stream': voiceStreamAccept({
+          engine: built(f.late.engine, 'speech engine'),
+          codecs,
+          reply: built(f.late.replyVoice, 'reply voice'),
+          clock: kernel.clock,
+          registry,
+          send,
+          resolveFerret,
+          fleetUseGranted,
+          audit: async draft => await gate.audit(draft),
+          log,
+        }),
+      },
+    };
+  },
+} satisfies VoiceFeature;
