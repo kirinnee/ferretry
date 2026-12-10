@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { sha256Hex } from '../snapshot/sha256.ts';
-import { AskIdSchema, RaiseKeySchema } from './ids.ts';
+import { type AskId, AskIdSchema, RaiseKeySchema } from './ids.ts';
 import {
   AskAboutSchema,
   AskKindSchema,
@@ -18,7 +18,7 @@ export const FIND_MAX_PAGE_BYTES = 256 * 1024;
 /**
  * How far behind a store's version a `since` may be and still get a delta (L5). A `since` older than that, or AHEAD of
  * the store's version (one it never issued), answers `reset`: the caller re-reads page one. A store with no change log
- * (the train's bridge) always answers `reset`; A2 serves deltas inside the window.
+ * (the train's bridge) always answers `reset`; the asks store serves deltas inside the window.
  */
 export const FIND_SINCE_WINDOW = 1_000;
 /** A row is a summary: at most this many bytes of JSON (F10). */
@@ -97,6 +97,20 @@ export interface Page<Row> {
   readonly stale?: { readonly reason: string };
   /** `since` was older than the tombstone window: the caller re-reads page one. */
   readonly reset?: true;
+  /**
+   * A `since=` delta only: the ids to remove from the list — the asks a tombstone removed after `since`, and the changed asks
+   * that no longer match the query's `in: me` or its words (so a delta never adds to a list an ask that does not belong in
+   * it). How a caller applies a delta: replace each row by its id (or drop it when its `state` is not one the caller's
+   * query lists: a delta carries every change in the query's scope, in any state), drop every id in `gone`, and keep
+   * `version` as the next `since`.
+   *
+   * A walk over SEVERAL states (`state: ['open', 'answered']`) lists one state after another, and a state can change while
+   * it runs. So a caller applies every page's rows BY ID: an ask that moved to a later state after its page was read may
+   * show again on that state's page (the second copy is the newer one), and one that moved to an earlier state behind the
+   * walk is not shown again — the delta from the first page's `version` carries both moves, so a caller that wants an exact
+   * list continues with `since` = page one's `version` after the walk.
+   */
+  readonly gone?: readonly AskId[];
 }
 
 /** The full ask (`show`): a point read, with the body. Tabs, messages and versions are child pages. */

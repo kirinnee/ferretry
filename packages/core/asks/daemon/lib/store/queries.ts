@@ -14,7 +14,7 @@ const REFERENCE = /^[\^!]?(A[1-9][0-9]*)$/u;
 const escapeLike = (text: string): string => text.replace(/[\\%_]/gu, '\\$&');
 
 /** The ref a search names (`^A12`, `!A12`, `A12`), as its row number; `undefined` for words. */
-const searchedId = (search: string | undefined): number | undefined => {
+export const searchedId = (search: string | undefined): number | undefined => {
   const id = search === undefined ? undefined : REFERENCE.exec(search.trim())?.[1];
   return id === undefined ? undefined : Number(id.slice(1));
 };

@@ -1,7 +1,8 @@
 {
-  "entry": ["app/views/*.tsx", "manifest/actions/*.actions.ts"],
+  "entry": ["app/views/*.tsx", "manifest/actions/*.actions.ts", "daemon/find/index.ts"],
   "project": ["**/*.{ts,tsx}", "!tests/**"],
   "allowed": {
-    "entry:manifest/actions/*.actions.ts": "an Asks manifest fragment (one feature's verbs) is listed by the generator into the git-ignored manifest/generated/actions.ts (scripts/gen/registries.ts), which knip does not read, so each fragment file is an entry by its name: a new verb edits one fragment and no list (docs/standards/architecture). Not a pending-port gap."
+    "entry:manifest/actions/*.actions.ts": "an Asks manifest fragment (one feature's verbs) is listed by the generator into the git-ignored manifest/generated/actions.ts (scripts/gen/registries.ts), which knip does not read, so each fragment file is an entry by its name: a new verb edits one fragment and no list (docs/standards/architecture). Not a pending-port gap.",
+    "entry:daemon/find/index.ts": "A2 ships the Find reader before it is wired: AsksService.find/child and daemon/index.ts belong to A1b-1 (zero-overlap rule, tiffiny 2026-12-09), so the small cleanup that moves service.find/child onto FindReader removes this entry when it lands."
   }
 }
