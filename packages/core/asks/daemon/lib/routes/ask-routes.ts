@@ -46,7 +46,7 @@ import type { AskDb } from '../store/rows.ts';
 import { SUB_FERRET_MAY_ON_AGENDA, type SubFerretDirectory, subFerretRefusal } from '../sub-ferret/index.ts';
 import { parseBody } from './body.ts';
 import { GONE_ACTIONS, gone } from './gone.ts';
-import { itemOf, resolvedOf, snapshotOf } from './project.ts';
+import { type Dismissers, itemOf, resolvedOf, snapshotOf } from './project.ts';
 import { type Cover, coverOf, type FerretReach, onBoard, projectedRow } from './visibility.ts';
 
 /** What the routes read of the daemon beyond the store: who exists, who leads whom, the focus task. */
@@ -99,10 +99,16 @@ export function actorId(call: Call): string {
   throw new NoEffectError(403, 'agenda mutations require established human or session provenance', 'forbidden');
 }
 
-/** The id the kernel keeps a request once by; a client always sends one, so a missing one is a fresh one. */
+/**
+ * The id the kernel keeps a request once by; a client always sends one, so a missing one is a fresh one. One that is present but
+ * unusable is refused: a silent fresh id would turn the client's retry into a second ask.
+ */
 const requestIdOf = (call: Call): string => {
   const header = call.request.headers.get('x-fy-request-id');
-  return header != null && /^[A-Za-z0-9_.:-]{1,128}$/u.test(header) ? header : crypto.randomUUID();
+  if (header == null) return crypto.randomUUID();
+  if (!/^[A-Za-z0-9_.:-]{1,128}$/u.test(header))
+    throw new NoEffectError(400, 'x-fy-request-id must be 1 to 128 letters, digits or _ . : -', 'invalid_request_id');
+  return header;
 };
 
 const STATUS: Readonly<Record<string, number>> = {
@@ -111,6 +117,7 @@ const STATUS: Readonly<Record<string, number>> = {
   full: 409,
   busy: 409,
   source_refused: 409,
+  source_busy: 409,
   source_timeout: 503,
   invalid: 400,
 };
@@ -129,6 +136,15 @@ function refusal(error: unknown): never {
   throw error;
 }
 
+/**
+ * Whether the caller may read `board` at all: the owner and a device read every board; a ferret reads its own and its sub-ferrets'
+ * (self or a lead chain). A reach that cannot answer counts as no: a lineage that cannot be read is no lineage.
+ */
+async function mayRead(ctx: AskRouteContext, call: Call, board: string): Promise<boolean> {
+  const caller = ferretOf(call);
+  return caller === undefined || (await ctx.reach.mayTouch(caller, board).catch(() => false));
+}
+
 /** What a ferret caller reads of an item, resolved once per row. */
 async function readable(
   ctx: AskRouteContext,
@@ -136,6 +152,8 @@ async function readable(
   board: string,
   row: AskDb | undefined,
 ): Promise<{ readonly row: AskDb; readonly cover: Cover } | undefined> {
+  // A board the caller may not read answers like an absent id (no existence oracle), before the row is even looked at.
+  if (!(await mayRead(ctx, call, board))) return undefined;
   if (row === undefined || row.state === 'archived' || !onBoard(row, board)) return undefined;
   const cover = await coverOf(ctx.reach, ferretOf(call), board, row);
   return cover === 'omit' ? undefined : { row, cover };
@@ -144,12 +162,15 @@ async function readable(
 const shown = (found: { row: AskDb; cover: Cover }): AskDb =>
   found.cover === 'project' ? projectedRow(found.row) : found.row;
 
-const itemOfRow = (row: AskDb, now: string): AgendaItem | ResolvedAgendaItem =>
-  row.state === 'open' ? itemOf(row, now) : resolvedOf(row);
+const itemOfRow = (row: AskDb, now: string, dismissers?: Dismissers): AgendaItem | ResolvedAgendaItem =>
+  row.state === 'open' ? itemOf(row, now) : resolvedOf(row, dismissers);
 
 /** A board as the CALLER reads it: every ask through the one visibility rule, so no route has a copy of it. */
 async function boardOf(ctx: AskRouteContext, service: AsksService, call: Call, ferret: string, now: string) {
-  const { open, closed } = await service.board(ferret, CLOSED_LIMIT);
+  // A ferret that may not read this board reads exactly what a board with no asks reads like.
+  const { open, closed } = (await mayRead(ctx, call, ferret))
+    ? await service.board(ferret, CLOSED_LIMIT)
+    : { open: [], closed: [] };
   const rows = [...open, ...closed];
   const covers = await Promise.all(rows.map(async row => await coverOf(ctx.reach, ferretOf(call), ferret, row)));
   const keep = (row: AskDb): AskDb | undefined => {
@@ -170,7 +191,9 @@ async function boardOf(ctx: AskRouteContext, service: AsksService, call: Call, f
             : newest,
       '',
     ) || now;
-  return snapshotOf(ferret, visible(open), visible(closed), now, updatedAt);
+  const shownClosed = visible(closed);
+  const dismissers = await service.dismissers(shownClosed.filter(row => row.state === 'dismissed').map(row => row.id));
+  return snapshotOf(ferret, visible(open), shownClosed, now, updatedAt, dismissers);
 }
 
 const servedList = (call: Call, snapshot: AgendaSnapshot) =>
@@ -302,7 +325,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const ferret = pathFerret(call);
     const found = await readable(ctx, call, ferret, await service.row(pathAsk(call)));
     if (found === undefined) return notThere();
-    return jsonResponse(itemOfRow(shown(found), clock.now()));
+    return jsonResponse(itemOfRow(shown(found), clock.now(), await service.dismissers([found.row.id])));
   });
 
   const conversation: RouteHandler = guarded(async call => {
@@ -415,7 +438,9 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
       by: versionBy(found.row),
       change: number === 1 ? 'created' : 'edited',
       lifecycle: closed ? 'addressed' : 'active',
-      item: closed ? resolvedOf(then) : itemOf({ ...then, state: 'open', closed_at: null }, clock.now()),
+      item: closed
+        ? resolvedOf(then, await service.dismissers([found.row.id]))
+        : itemOf({ ...then, state: 'open', closed_at: null }, clock.now()),
     });
   });
 

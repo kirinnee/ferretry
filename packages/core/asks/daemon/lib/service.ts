@@ -70,6 +70,7 @@ import {
   isWordSearch,
   planBoard,
   planByIds,
+  planDismissers,
   planFeed,
   planFind,
   planSearchWindow,
@@ -157,8 +158,14 @@ export class AsksService {
   readonly #sources = new Map<string, AskSourceV2>();
   /** The tail of each ask's queue of acts in this process (see {@link AsksService.#single}). */
   readonly #flights = new Map<number, Promise<unknown>>();
-  /** The answers already warned about (M6): bounded by the owner's own retries. */
+  /** The answers already warned about (M6); an entry goes when its apply settles, so the set holds only what is stuck now. */
   readonly #warned = new Set<string>();
+  /**
+   * M3: the raiser's `apply` that outlived its deadline, per ask. The ask's queue is free after the deadline, but a DIFFERENT
+   * answer must not reach the raiser while this one may still land in its world. It is refused `source_busy` (and stays owed:
+   * nothing was written) until the stuck one settles; the SAME answer asked again may repeat (its id makes `apply` safe to repeat).
+   */
+  readonly #late = new Map<number, { readonly answerId: string; readonly running: Promise<unknown> }>();
 
   constructor(deps: AsksServiceDeps) {
     this.#deps = deps;
@@ -601,11 +608,19 @@ export class AsksService {
     };
     // The raiser's world moves first (#1552); a refusal leaves the ask open with the sentence. `apply` may run twice for one
     // request (a crash between it and the commit): the answer id is the same both times, which is what makes it safe to repeat.
+    const stuck = this.#late.get(row.id);
+    if (stuck !== undefined && stuck.answerId !== act.answerId)
+      throw new AskRefusedError(
+        `${row.raiser} is still working on an earlier answer to this ask: your answer is not lost, try again in a moment`,
+        'source_busy',
+      );
     const applied = await this.#withDeadline(
       row.raiser,
+      row.id,
       act.answerId,
       this.#sources.get(row.raiser)?.apply?.(applying),
     );
+    this.#warned.delete(act.answerId);
     if (applied !== undefined && applied !== 'applied') throw new AskRefusedError(applied.refused, 'source_refused');
     return {
       statements: [
@@ -624,7 +639,12 @@ export class AsksService {
    * it is not blocked, and the OWNER'S answer is not lost: asking again (same or new request id) applies it once the raiser is back.
    * One warning per answer id, however often the owner retries into the same stuck raiser.
    */
-  async #withDeadline<T>(raiser: string, answerId: string, running: Promise<T> | undefined): Promise<T | undefined> {
+  async #withDeadline<T>(
+    raiser: string,
+    askId: number,
+    answerId: string,
+    running: Promise<T> | undefined,
+  ): Promise<T | undefined> {
     if (running === undefined) return undefined;
     const deadline = this.#deps.applyDeadlineMs ?? APPLY_DEADLINE_MS;
     let cancel: (() => void) | undefined;
@@ -637,8 +657,15 @@ export class AsksService {
     } finally {
       cancel?.();
     }
-    // The raiser may still finish (or fail) later: nothing here waits for it, and a failure there must not be unhandled.
-    running.catch(() => undefined);
+    // The raiser may still finish (or fail) later: nothing here waits for it, and a failure there must not be unhandled. Until it
+    // settles it is the ask's one late `apply` (M3); when it settles the ask is free again.
+    const entry = { answerId, running };
+    this.#late.set(askId, entry);
+    const settled = (): void => {
+      if (this.#late.get(askId) === entry) this.#late.delete(askId);
+      this.#warned.delete(answerId);
+    };
+    running.then(settled, settled);
     if (!this.#warned.has(answerId)) {
       this.#warned.add(answerId);
       this.#deps.warn?.(`asks: ${raiser} did not answer within ${deadline} ms: the answer is still owed`);
@@ -790,6 +817,17 @@ export class AsksService {
       .slice(0, closedLimit);
     // The board reads in the order things were raised (v4's order); what was closed is newest first.
     return { open: [...open].reverse(), closed };
+  }
+
+  /**
+   * Who dismissed each of these asks (the `by` of its `dismiss` act): what a board needs to say whether the OWNER cleared an ask
+   * or a lead did. An ask with no entry was closed by its raiser, with no act. At most one chunk of 200 per call.
+   */
+  async dismissers(ids: readonly number[]): Promise<ReadonlyMap<number, string>> {
+    const wanted = ids.slice(0, FIND_MAX_LIMIT);
+    if (wanted.length === 0) return new Map();
+    const rows = await this.#deps.store.rows<{ ask_id: number; by: string }>(planDismissers(wanted));
+    return new Map(rows.map(row => [row.ask_id, row.by]));
   }
 
   /** What one version of an ask said (title, why, …), or `undefined` when it was never kept (or pruned past the last 20). */

@@ -111,3 +111,59 @@ test('a dismissal stores the real by in the feed: a leadâ€™s is never the ownerâ
   // What a reader that acts only on the owner's word sees: the lead's dismissals are not the owner's.
   expect(feed.map(row => isOwner(row.by))).toEqual([false, false, true]);
 }, 30_000);
+
+test('M3: after the deadline a DIFFERENT answer never overlaps the stuck apply; it is refused source_busy and stays owed', async () => {
+  const warnings: string[] = [];
+  const rig = await fresh({ applyDeadlineMs: 40, warn: message => void warnings.push(message) });
+  const plugin = rig.service().view('plugin-a');
+  const owner = rig.service().view('agenda');
+  const entered: string[] = [];
+  let release: (() => void) | undefined;
+  plugin.registerSource({
+    apply: async applying => {
+      entered.push(applying.answer.effect);
+      if (applying.answer.effect === 'approve' && release === undefined)
+        await new Promise<void>(resolve => (release = resolve));
+      return 'applied';
+    },
+  });
+  const ref = await plugin.raise({ kind: 'permission', title: 't', why: 'w', raisedBy: 'daemon' }, { requestId: 'r1' });
+  // 1. The approve hangs past the deadline: source_timeout, the ask is open.
+  expect(
+    ((await failure(owner.answer(ref, { effect: 'approve' }, { requestId: 'a1', by: 'host' }))) as { code?: string })
+      .code,
+  ).toBe('source_timeout');
+  // 2. A different answer while it is still running: refused, and apply is NOT entered again.
+  const busy = await failure(owner.answer(ref, { effect: 'reject' }, { requestId: 'a2', by: 'host' }));
+  expect((busy as { code?: string }).code).toBe('source_busy');
+  expect(entered).toEqual(['approve']);
+  expect((await plugin.show(ref))?.state).toBe('open');
+  // 4. The raiser settles: the ask is free, and the owed different answer is now applied.
+  release?.();
+  await Bun.sleep(20);
+  expect(await failure(owner.answer(ref, { effect: 'reject' }, { requestId: 'a2', by: 'host' }))).toBeUndefined();
+  expect(entered).toEqual(['approve', 'reject']);
+  expect((await plugin.show(ref))?.state).toBe('answered');
+  expect(warnings).toHaveLength(1);
+}, 30_000);
+
+test('M3: the same answer, asked again while the first apply still hangs, reaches apply again (the answer id makes it safe)', async () => {
+  const rig = await fresh({ applyDeadlineMs: 40 });
+  const plugin = rig.service().view('plugin-a');
+  const owner = rig.service().view('agenda');
+  let calls = 0;
+  plugin.registerSource({
+    apply: async () => {
+      calls += 1;
+      if (calls === 1) await new Promise<never>(() => undefined);
+      return 'applied';
+    },
+  });
+  const ref = await plugin.raise({ kind: 'yesno', title: 't', why: 'w', raisedBy: 'daemon' }, { requestId: 'r1' });
+  expect(
+    ((await failure(owner.answer(ref, { effect: 'approve' }, { requestId: 'a1', by: 'host' }))) as { code?: string })
+      .code,
+  ).toBe('source_timeout');
+  expect(await failure(owner.answer(ref, { effect: 'approve' }, { requestId: 'a1', by: 'host' }))).toBeUndefined();
+  expect(calls).toBe(2);
+}, 30_000);

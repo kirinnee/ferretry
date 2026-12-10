@@ -122,9 +122,22 @@ describe('a closed ask as a resolved item, and who ended it', () => {
       resolvedBy: 'agent',
       resolvedBySession: 'f-lead',
     });
-    expect(resolvedOf(row({ state: 'dismissed', closed_at: NOW, close_reason: 'dismissed' }))).toMatchObject({
+    // M2: who dismissed it is read from the ask's act (`dismissers`), never assumed to be the owner.
+    const dismissed = row({ state: 'dismissed', closed_at: NOW, close_reason: 'dismissed' });
+    expect(resolvedOf(dismissed, new Map([[1, 'host']]))).toMatchObject({
       disposition: 'dismissed',
       resolvedBy: 'human',
+    });
+    expect(resolvedOf(dismissed, new Map([[1, 'device:phone']]))).toMatchObject({ resolvedBy: 'human' });
+    expect(resolvedOf(dismissed, new Map([[1, 'f-lead']]))).toMatchObject({
+      disposition: 'dismissed',
+      resolvedBy: 'agent',
+      resolvedBySession: 'f-lead',
+    });
+    // A dismissal with no act (the raiser's own close) is its raiser's, never the owner's.
+    expect(resolvedOf(dismissed)).toMatchObject({ resolvedBy: 'agent', resolvedBySession: 'f1' });
+    expect(resolvedOf({ ...dismissed, raised_by: 'daemon', from_ferret: null })).toMatchObject({
+      resolvedBy: 'daemon',
     });
     expect(resolvedOf(row({ state: 'dismissed', closed_at: NOW, close_reason: 'withdrawn' }))).toMatchObject({
       resolvedBy: 'agent',

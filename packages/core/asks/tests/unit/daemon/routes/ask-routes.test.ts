@@ -614,3 +614,108 @@ describe('how a failure of the store reads', () => {
     expect((await read(new Error('boom'))).status).toBeGreaterThanOrEqual(500);
   });
 });
+
+describe('M1: a ferret reads only its own board and its sub-ferrets’, an unrelated ferret reads an empty one', () => {
+  const STRANGE = 'f-unrelated';
+  test('every read route: unrelated → absent-id 404 / empty board, lead → 200, owner → 200', async () => {
+    const about = rig.service().view('conversation');
+    const ref = await about.raise(
+      {
+        kind: 'notice',
+        title: 'M1 FIXTURE about the sub-ferret',
+        why: 'M1 FIXTURE words only its lineage may read',
+        howToResolve: 'Read it.',
+        about: { kind: 'ferret', ref: SUB },
+        raisedBy: 'daemon',
+      },
+      { requestId: 'm1-notice' },
+    );
+    // The unrelated ferret: the same 404 as an id that was never raised, on every id route.
+    for (const suffix of ['', '/conversation', '/versions', '/versions/1']) {
+      const hidden = await get(SUB, agentIn(STRANGE), `/${ref}${suffix}`);
+      const absent = await get(SUB, agentIn(STRANGE), `/A9999${suffix}`);
+      expect([suffix, hidden.status, hidden.body.replaceAll(ref, '<ID>')]).toEqual([
+        suffix,
+        404,
+        absent.body.replaceAll('A9999', '<ID>'),
+      ]);
+    }
+    // …and the list is exactly what a board with no asks reads like (no words, no gap that tells there are some).
+    const stranger = await get(SUB, agentIn(STRANGE));
+    expect(stranger.status).toBe(200);
+    expect(stranger.body).not.toContain('M1 FIXTURE');
+    const empty = await get('f-never-raised', agentIn('f-never-raised'));
+    expect(stranger.body.replaceAll(SUB, '<F>')).toBe(empty.body.replaceAll('f-never-raised', '<F>'));
+    // The lead and the owner read it.
+    for (const who of [agentIn(LEAD), human]) {
+      const board = await get(SUB, who);
+      expect(AgendaSnapshotSchema.parse(jsonBody(board)).items.map(item => item.id)).toContain(ref);
+      for (const suffix of ['', '/conversation', '/versions'])
+        expect((await get(SUB, who, `/${ref}${suffix}`)).status).toBe(200);
+    }
+    // A ferret reads itself.
+    expect((await get(SUB, agentIn(SUB))).status).toBe(200);
+  });
+});
+
+describe('M2: a lead’s dismissal is never shown as the owner’s', () => {
+  test('owner dismissal → human; lead dismissal → agent with the lead’s session; on the list and the one-item read', async () => {
+    const raise = async (key: string) =>
+      await rig
+        .service()
+        .view('conversation')
+        .raise(
+          {
+            kind: 'notice',
+            title: `M2 ${key}`,
+            why: 'M2 FIXTURE',
+            howToResolve: 'Clear it.',
+            about: { kind: 'ferret', ref: SUB },
+            raisedBy: 'daemon',
+            from: SUB,
+          },
+          { requestId: `m2-${key}` },
+        );
+    const byOwner = await raise('owner');
+    const byLead = await raise('lead');
+    await rig
+      .service()
+      .view('agenda')
+      .close(byOwner, { reason: 'dismissed' }, { requestId: 'm2-owner-dismiss', by: 'host' });
+    await rig.service().view(LEAD).close(byLead, { reason: 'dismissed' }, { requestId: 'm2-lead-dismiss' });
+    const board = AgendaListSnapshotSchema.parse(jsonBody(await get(SUB, human)));
+    expect(board.resolved.find(item => item.id === byOwner)).toMatchObject({
+      disposition: 'dismissed',
+      resolvedBy: 'human',
+    });
+    expect(board.resolved.find(item => item.id === byLead)).toMatchObject({
+      disposition: 'dismissed',
+      resolvedBy: 'agent',
+      resolvedBySession: LEAD,
+    });
+    const one = JSON.parse((await get(SUB, agentIn(LEAD), `/${byLead}`)).body) as Record<string, unknown>;
+    expect(one).toMatchObject({ resolvedBy: 'agent', resolvedBySession: LEAD });
+  });
+});
+
+describe('L5: a request id that is present but malformed is a 400, not a quiet loss of exactly-once', () => {
+  test('a malformed x-fy-request-id adds nothing; an absent one is still a fresh one', async () => {
+    const before = AgendaSnapshotSchema.parse(jsonBody(await get(FERRET, human))).items.length;
+    const bad = await call({
+      method: 'POST',
+      path: path(FERRET),
+      headers: { ...(agentIn(FERRET) as object), 'x-fy-request-id': 'not valid!' } as never,
+      body: JSON.stringify({ ...ADD, subject: 'L5 bad id' }),
+    });
+    expect(bad.status).toBe(400);
+    expect(AgendaSnapshotSchema.parse(jsonBody(await get(FERRET, human))).items).toHaveLength(before);
+    const none = await call({
+      method: 'POST',
+      path: path(FERRET),
+      headers: agentIn(FERRET) as never,
+      body: JSON.stringify({ ...ADD, subject: 'L5 no id' }),
+      withoutRequestId: true,
+    });
+    expect(none.status).toBe(200);
+  });
+});

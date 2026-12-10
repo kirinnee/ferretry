@@ -150,22 +150,40 @@ export function responseOf(row: Pick<AskDb, 'kind' | 'answer_json'>): AgendaResp
   return undefined;
 }
 
-/** A closed ask (answered or dismissed) as a resolved item; `archived` asks are not on the board at all. */
-export function resolvedOf(row: AskDb): ResolvedAgendaItem {
+/** Who dismissed each ask, by ask id: the `by` of its `dismiss` act (see `AsksService.dismissers`). */
+export type Dismissers = ReadonlyMap<number, string>;
+
+const isOwnerActor = (who: string): boolean => who === 'host' || who.startsWith('device:');
+
+/**
+ * A closed ask (answered or dismissed) as a resolved item; `archived` asks are not on the board at all. `dismissers` says who
+ * cleared a dismissed ask: the owner's own act is a human's, a lead's is its ferret's (never the owner's), and an ask closed with
+ * no act at all was closed by its raiser.
+ */
+export function resolvedOf(row: AskDb, dismissers?: Dismissers): ResolvedAgendaItem {
   const base = baseOf(row);
   const done = row.state === 'answered';
   const resolvedAt = row.closed_at ?? row.raised_at;
   // Who ended it: the owner's own act is a human's; an answer a lead gave is its ferret's; otherwise the raiser withdrew it.
   const answeredBy = row.answered_by;
   const owner = answeredBy === null || answeredBy === 'host' || answeredBy.startsWith('device:');
+  const dismisser = row.close_reason === 'dismissed' ? dismissers?.get(row.id) : undefined;
+  const raiserEnded =
+    base.raisedBy === 'agent'
+      ? { resolvedBy: 'agent' as const, resolvedBySession: base.raisedBySession, resolvedByName: null }
+      : base.raisedBy === 'human'
+        ? { resolvedBy: 'human' as const, resolvedBySession: null, resolvedByName: null }
+        : { resolvedBy: 'daemon' as const, resolvedBySession: null, resolvedByName: null };
   const by =
     done && !owner
       ? { resolvedBy: 'agent' as const, resolvedBySession: answeredBy, resolvedByName: null }
-      : row.close_reason !== null && row.close_reason !== 'dismissed'
-        ? base.raisedBy === 'agent'
-          ? { resolvedBy: 'agent' as const, resolvedBySession: base.raisedBySession, resolvedByName: null }
-          : { resolvedBy: 'daemon' as const, resolvedBySession: null, resolvedByName: null }
-        : { resolvedBy: 'human' as const, resolvedBySession: null, resolvedByName: null };
+      : done
+        ? { resolvedBy: 'human' as const, resolvedBySession: null, resolvedByName: null }
+        : dismisser === undefined
+          ? raiserEnded
+          : isOwnerActor(dismisser)
+            ? { resolvedBy: 'human' as const, resolvedBySession: null, resolvedByName: null }
+            : { resolvedBy: 'agent' as const, resolvedBySession: dismisser, resolvedByName: null };
   const response = done ? responseOf(row) : undefined;
   return {
     ...base,
@@ -184,13 +202,14 @@ export function snapshotOf(
   closed: readonly AskDb[],
   now: string,
   updatedAt: string,
+  dismissers?: Dismissers,
 ): AgendaSnapshot & AgendaListSnapshot {
   const items = open.map(row => itemOf(row, now));
   return {
     v: AGENDA_SCHEMA_VERSION,
     sessionId: ferret,
     items,
-    resolved: closed.map(resolvedOf),
+    resolved: closed.map(row => resolvedOf(row, dismissers)),
     count: items.length,
     parseErrors: 0,
     updatedAt,
