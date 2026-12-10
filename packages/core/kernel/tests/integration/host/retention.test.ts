@@ -74,6 +74,8 @@ async function boot(
   recorded: unknown[] = [],
   /** Stands in for Gate: a governed device that has not unlocked the machine is refused `fleet.configure`. */
   governedLocked = false,
+  /** When the worker lane opens: far off for the route tests (a boot job's slice would charge the Pacer, and the purge asks it), 0 where a test kicks a job. */
+  backgroundDelayMs = 3_600_000,
 ) {
   const parent = await mkdtemp(`${tmpdir()}/fy-retention-`);
   homes.push(parent);
@@ -112,7 +114,7 @@ async function boot(
     version: '5.0.0',
     implementations: [implementDaemon(gate, { build: () => ({ provides: { admission } }) }), offering(things, calls)],
     adapters: realAdapters(home, () => {}, { binary: 'fy' }),
-    backgroundDelayMs: 0,
+    backgroundDelayMs,
   });
   if (outcome.kind !== 'running') throw new Error(outcome.sentence);
   running.push(outcome.host);
@@ -196,7 +198,7 @@ describe('the runner, by retention.yaml, with the host’s own job', () => {
   test('archives what is older than archiveAfter and nothing younger; deletes nothing without deleteAfter', async () => {
     const things = [thing('young', 1, false), thing('older', 5, false), thing('arch', 900, true)];
     const calls: string[] = [];
-    const { host, home } = await boot(things, calls);
+    const { host, home } = await boot(things, calls, [], false, 0);
     await writeFile(`${home}/config/retention.yaml`, 'format: 1\nkinds:\n  thing:\n    archiveAfter: 3h\n');
     // The kind has no built-in default, so it is untouched until the file names it: wait for the file, then run the job.
     await waitUntil(async () => {
@@ -214,7 +216,7 @@ describe('the runner, by retention.yaml, with the host’s own job', () => {
   test('deleteAfter set by the owner is HELD (it destroys data): the file on disk waits, nothing is deleted', async () => {
     const things = [thing('arch', 900, true)];
     const calls: string[] = [];
-    const { host, home } = await boot(things, calls);
+    const { host, home } = await boot(things, calls, [], false, 0);
     await writeFile(
       `${home}/config/retention.yaml`,
       'format: 1\nkinds:\n  thing:\n    archiveAfter: 3h\n    deleteAfter: 10d\n',
