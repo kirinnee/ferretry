@@ -136,14 +136,19 @@ Masking never holds the daemon's main thread for long, whatever the size of the 
   also charged a fixed 512) and hands the event loop a turn when a slice of work has passed; a walk over a large value
   does the same every 8 ms. A caller whose text can pass 64 KiB (a transcript, a page, a tool output, a terminal
   capture, a file) uses one of these and awaits it inside the read. The masks are the same as the synchronous ones.
-- **Synchronous, at most 64 KiB.** `cells` and `lines` cannot hand the loop back, so each takes at most 64 KiB
-  (65,536 characters, joined) and **throws above it**: `N characters are too large for the synchronous lines; use
-linesAsync`. That is a programming error, never a silent pass. It fails closed: the sentence carries only the size,
+- **Synchronous, at most 64 KiB.** `text`, `cells` and `lines` cannot hand the loop back, so each takes at most 64 KiB
+  (65,536 characters, joined) and **throws above it**: `N characters are too large for the synchronous text; use
+textAsync`. That is a programming error, never a silent pass. It fails closed: the sentence carries only the size,
   nothing unmasked is shown, logged, saved or sent, and every caller ends in a refusal (a closed stream, an unread
-  screen, a failed capture), never in the raw text. Sync `text` is for text that is small by construction (a title, a
-  path, a status line); a text that can pass 64 KiB goes through `textAsync`. **Declared gap:** sync `text` does not
-  yet refuse above 64 KiB (the callers that could pass it are being moved first); it never leaves text unmasked, it
-  only holds the thread for the length of the text.
+  screen, a failed capture), never in the raw text. A scrub used after its read ended still throws first. A caller of the
+  synchronous `text` passes a text that is small by construction (a title, a path, a status line, a field with a schema
+  cap) — every one is checked against its source and none can pass 64 KiB — and a text that can pass it goes through
+  `textAsync`. Two callers stay synchronous by design, because a text over the cap there is a refusal and not a wait:
+  the fleet reads' subtree redaction (`core/ferrets/daemon/features/fleet-reads.feature.ts`: no live source carries an
+  `at`, so it is latent) and the browsers' hold and page error messages (`browsers/daemon/holds/index.ts`,
+  `pages/routes.ts`: both already answer one fixed sentence when the mask throws). One declared residual: the
+  conversation title mask re-scans the NFKC copy of a title (at most 20,000 characters as written, at most about 360,000
+  once normalised, adversarially); that call throws and so fails closed.
 
 The rest of what keeps a pass short:
 

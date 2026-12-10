@@ -114,12 +114,15 @@ export function sessionStore(
             const { info } = await snapshot(name as FerretId);
             if (folder !== undefined && info.location.directory !== folder) continue;
             found.push(
-              await kernel.redaction.read(scope => ({
-                id: info.id,
-                folder: scope.text(info.location.directory),
-                ...(info.title === undefined ? {} : { title: scope.text(info.title) }),
-                updatedAt: instantFromEpochMs(info.time.updated ?? info.time.created),
-              })),
+              await kernel.redaction.read(async scope => {
+                const text = asyncMask(scope);
+                return {
+                  id: info.id,
+                  folder: await text(info.location.directory),
+                  ...(info.title === undefined ? {} : { title: await text(info.title) }),
+                  updatedAt: instantFromEpochMs(info.time.updated ?? info.time.created),
+                };
+              }),
             );
           } catch {
             /* An unreadable private session is never guessed from recency or from a different home. */
