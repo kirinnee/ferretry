@@ -150,8 +150,13 @@ async function pairThenOptions(host: RunningHost, machineName: string | undefine
   const pulling = (async () => {
     while (live) {
       for (let next = link.outbound.next(); next !== undefined; next = link.outbound.next()) {
-        if (isSessionEnd(next)) live = false;
-        else session?.receiveBinary(next.bytes);
+        // After the end every pull answers the same end (`SealedOutbound`), so stop pulling: carrying on spins this
+        // loop forever without yielding, and no test timeout can fire.
+        if (isSessionEnd(next)) {
+          live = false;
+          break;
+        }
+        session?.receiveBinary(next.bytes);
       }
       await new Promise(resolve => setTimeout(resolve, 3));
     }
