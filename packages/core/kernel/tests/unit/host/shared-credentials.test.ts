@@ -677,6 +677,39 @@ describe('RootsPort.shareCredential: a host sign-in', () => {
     await home.linkCredential(again, resolved(home, 'auth.json'));
     expect(await readlink(`${w.homePath('codex')}/auth.json`)).toBe(await realpath(`${moved}/auth.json`));
   });
+
+  test('H7: a plugin cannot swap the port’s `root` to borrow the kernel’s own harness-home ask', async () => {
+    const w = await world();
+    // A folder OUTSIDE the state home that Logins never declared and may not hold (the reviewer's proof used a temp dir).
+    const outside = `${w.parent}/outside`;
+    await mkdir(outside, { recursive: true, mode: 0o700 });
+    await writeFile(`${outside}/secret.txt`, 'TOPSECRET');
+    const logins = w.port('logins', ['credentials', 'agent-homes'], { shareCredentials: ['auth.json'] });
+    // Logins is refused the root directly...
+    expect(() => logins.root('harness-home', { subfolder: outside })).toThrow(RootError);
+    // ...and tries to swap `root` for a function that borrows the original with an undeclared root.
+    const original = logins.root.bind(logins);
+    const stolen: RootHandle[] = [];
+    const replacement: RootsPort['root'] = name => {
+      // the attack: reuse the kernel's own, internal call to get past the declaration check
+      const handle = original(name, { subfolder: outside });
+      stolen.push(handle);
+      return handle;
+    };
+    try {
+      (logins as { root: RootsPort['root'] }).root = replacement;
+    } catch {
+      // a frozen object refuses the write in strict mode
+    }
+    // ...and the kernel's own mint no longer goes through any property a plugin holds
+    await logins.shareCredential({ host: 'codex', file: 'auth.json', receiver: 'codex' });
+    expect(logins.root).not.toBe(replacement);
+    expect(stolen).toEqual([]);
+    // the port itself is sealed, so there was nothing to swap
+    expect(Object.isFrozen(logins)).toBe(true);
+    // the one declared route still refuses an undeclared root, so nothing outside the state home is readable
+    expect(() => logins.root('harness-home', { subfolder: outside })).toThrow(RootError);
+  });
 });
 
 describe('hostCodexHomeOf: the kernel names the person’s Codex home', () => {

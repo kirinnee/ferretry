@@ -3267,8 +3267,111 @@ export function rootsPortFor(
   options.onStop?.(() => {
     life.live = false;
   });
-  /** The one root the kernel asks for itself, for the very next `port.root` call: it skips the declaration check only. */
-  let kernelRoot: RootName | undefined;
+  /**
+   * Hands out a root. `kernelAsked` is the kernel's OWN request (`shareCredential` naming the harness home it judges):
+   * it skips the declaration check only. It is a parameter of this PRIVATE function, never a property of the port, so no
+   * plugin can reach it, replace the way the kernel gets here, or ask for it.
+   */
+  const rootOf = (name: RootName, scope: Parameters<RootsPort['root']>[1], kernelAsked: boolean): RootHandle => {
+    if (!kernelAsked && (!allowed.has(name) || !mayHoldRoot(layout.plugin, name))) throw new RootError('not_declared');
+    const subfolder = scope?.subfolder;
+    const internal = internalRootBase(home, layout.plugin, name);
+    const anchor = ((): string | undefined => {
+      if (internal !== undefined) return home;
+      return name === 'worktrees' ? dirname(absolute(layout.worktrees, 'the worktrees folder')) : undefined;
+    })();
+    const within = scope?.within;
+    /**
+     * A `within` anchor is judged BEFORE the folder is named: it must be the scoped folder itself or an ancestor of it,
+     * component by component, on a root that takes an absolute folder at all. Anything else names no folder, so every
+     * call on the handle is refused `outside`, as for any scope the kernel does not accept.
+     */
+    const anchored = (folder: string | undefined): string | undefined =>
+      within === undefined || (folder !== undefined && takesAnchor(name) && anchorWalk(folder, within) !== undefined)
+        ? folder
+        : undefined;
+    const unanchoredBase = (): string | undefined => {
+      switch (name) {
+        case 'agent-homes':
+        case 'fleet': {
+          const below = scopedSubfolder(name, subfolder);
+          return below === undefined || internal === undefined ? undefined : absolute(join(internal, below), 'a root');
+        }
+        case 'sessions': {
+          // One ferret's own folder and nothing else: never the whole base, never a nested path.
+          const below = scopedSubfolder(name, subfolder);
+          return below === undefined || internal === undefined ? undefined : absolute(join(internal, below), 'a root');
+        }
+        case 'downloads':
+        case 'credentials':
+          return internal;
+        case 'worktrees':
+          return absolute(layout.worktrees, 'the worktrees folder');
+        case 'work':
+          return scope?.ferret === undefined ? undefined : workFolders()?.folderOf(scope.ferret);
+        case 'project-files':
+          // ONE absolute project folder per call, plain (no `.`, `..`, empty segment, NUL) and never the filesystem root.
+          return projectFilesScope(subfolder);
+        case 'harness-history':
+        case 'harness-home':
+        case 'imports':
+          // The owner-named folder, the harness's documented history folder, or the harness's own home (CLAUDE_CONFIG_DIR,
+          // CODEX_HOME or the default under the owner's home): absolute, given by the caller.
+          return subfolder?.startsWith('/') === true && !subfolder.includes('\0')
+            ? absolute(subfolder, 'a root')
+            : undefined;
+      }
+    };
+    const base = (): string | undefined => anchored(unanchoredBase());
+    /** The folders from the anchor down to the scoped folder, each to be no link; none without an anchor. */
+    const linkFreeFolders = (): readonly string[] | undefined => {
+      const folder = base();
+      return within === undefined || folder === undefined ? undefined : anchorWalk(folder, within);
+    };
+    const check = (path: string): Result<FencedPath, FolderRefusal> | undefined => {
+      if (name !== 'work' || scope?.ferret === undefined) return undefined;
+      return workFolders()?.check(scope.ferret, path) ?? err('unknown_ferret');
+    };
+    const scopedParent =
+      (name === 'agent-homes' || name === 'fleet' || name === 'sessions') && subfolder !== undefined && subfolder !== ''
+        ? internal
+        : undefined;
+    return rootHandle({
+      fs,
+      home,
+      name,
+      plugin: layout.plugin,
+      base,
+      linkFreeFolders,
+      ...(within === undefined ? {} : { within }),
+      anchor,
+      scopedParent,
+      ...(name === 'sessions' &&
+      subfolder !== undefined &&
+      nestedSessionScope(subfolder) !== undefined &&
+      base() !== undefined
+        ? { attachmentsScope: true as const }
+        : {}),
+      check,
+      immutable,
+      random,
+      pins: options.pins,
+      privateFiles,
+      ...(options.setMode === true ? { setMode: true } : {}),
+      pinWrite: () => options.pinWrite?.(name) === true,
+      ...(daemonUid === undefined ? {} : { daemonUid }),
+      ...(options.projectFiles === undefined ? {} : { projectFiles: options.projectFiles }),
+      ...(name === 'agent-homes' && internal !== undefined
+        ? {
+            history: {
+              permission: options.historyPool,
+              stateFiles: options.stateFiles ?? [],
+              top: absolute(internal, 'a root'),
+            },
+          }
+        : {}),
+    });
+  };
   const port: RootsPort = {
     historyPool: () => {
       const folder = ownHistoryPool(options.historyPool, options.stateFiles ?? []);
@@ -3325,12 +3428,14 @@ export function rootsPortFor(
       if (!mayHoldRoot(layout.plugin, 'credentials') || !allowed.has('credentials'))
         return refuseShared('not_permitted');
       // A HOST sign-in: the kernel names the Codex home and judges the file on a read-only handle, never reading it.
+      // A HOST sign-in: the kernel names the Codex home and judges the file on a read-only handle, never reading it.
       const host = 'host' in source;
       if (credentialSourceRefusal(source) !== undefined) return refuseShared('not_own');
       const hostHome = host ? (options.hostCodexHome?.() ?? refuseShared('absent')) : undefined;
-      kernelRoot = hostHome === undefined ? undefined : 'harness-home';
       const handle =
-        hostHome === undefined ? port.root('credentials') : port.root('harness-home', { subfolder: hostHome });
+        hostHome === undefined
+          ? rootOf('credentials', undefined, false)
+          : rootOf('harness-home', { subfolder: hostHome }, true);
       const known = HANDLES.get(handle) as SourceAccess;
       const rootBase = hostHome ?? (internalRootBase(home, layout.plugin, 'credentials') as string);
       const path = handle.resolve(host ? source.file : `${source.folder}/${source.file}`);
@@ -3360,116 +3465,9 @@ export function rootsPortFor(
         life,
       );
     },
-    root: (name, scope) => {
-      const asked = kernelRoot === name;
-      kernelRoot = undefined; // consumed by this very call, however it ends
-      if (!asked && (!allowed.has(name) || !mayHoldRoot(layout.plugin, name))) throw new RootError('not_declared');
-      const subfolder = scope?.subfolder;
-      const internal = internalRootBase(home, layout.plugin, name);
-      const anchor = ((): string | undefined => {
-        if (internal !== undefined) return home;
-        return name === 'worktrees' ? dirname(absolute(layout.worktrees, 'the worktrees folder')) : undefined;
-      })();
-      const within = scope?.within;
-      /**
-       * A `within` anchor is judged BEFORE the folder is named: it must be the scoped folder itself or an ancestor of it,
-       * component by component, on a root that takes an absolute folder at all. Anything else names no folder, so every
-       * call on the handle is refused `outside`, as for any scope the kernel does not accept.
-       */
-      const anchored = (folder: string | undefined): string | undefined =>
-        within === undefined || (folder !== undefined && takesAnchor(name) && anchorWalk(folder, within) !== undefined)
-          ? folder
-          : undefined;
-      const unanchoredBase = (): string | undefined => {
-        switch (name) {
-          case 'agent-homes':
-          case 'fleet': {
-            const below = scopedSubfolder(name, subfolder);
-            return below === undefined || internal === undefined
-              ? undefined
-              : absolute(join(internal, below), 'a root');
-          }
-          case 'sessions': {
-            // One ferret's own folder and nothing else: never the whole base, never a nested path.
-            const below = scopedSubfolder(name, subfolder);
-            return below === undefined || internal === undefined
-              ? undefined
-              : absolute(join(internal, below), 'a root');
-          }
-          case 'downloads':
-          case 'credentials':
-            return internal;
-          case 'worktrees':
-            return absolute(layout.worktrees, 'the worktrees folder');
-          case 'work':
-            return scope?.ferret === undefined ? undefined : workFolders()?.folderOf(scope.ferret);
-          case 'project-files':
-            // ONE absolute project folder per call, plain (no `.`, `..`, empty segment, NUL) and never the filesystem root.
-            return projectFilesScope(subfolder);
-          case 'harness-history':
-          case 'harness-home':
-          case 'imports':
-            // The owner-named folder, the harness's documented history folder, or the harness's own home (CLAUDE_CONFIG_DIR,
-            // CODEX_HOME or the default under the owner's home): absolute, given by the caller.
-            return subfolder?.startsWith('/') === true && !subfolder.includes('\0')
-              ? absolute(subfolder, 'a root')
-              : undefined;
-        }
-      };
-      const base = (): string | undefined => anchored(unanchoredBase());
-      /** The folders from the anchor down to the scoped folder, each to be no link; none without an anchor. */
-      const linkFreeFolders = (): readonly string[] | undefined => {
-        const folder = base();
-        return within === undefined || folder === undefined ? undefined : anchorWalk(folder, within);
-      };
-      const check = (path: string): Result<FencedPath, FolderRefusal> | undefined => {
-        if (name !== 'work' || scope?.ferret === undefined) return undefined;
-        return workFolders()?.check(scope.ferret, path) ?? err('unknown_ferret');
-      };
-      const scopedParent =
-        (name === 'agent-homes' || name === 'fleet' || name === 'sessions') &&
-        subfolder !== undefined &&
-        subfolder !== ''
-          ? internal
-          : undefined;
-      return rootHandle({
-        fs,
-        home,
-        name,
-        plugin: layout.plugin,
-        base,
-        linkFreeFolders,
-        ...(within === undefined ? {} : { within }),
-        anchor,
-        scopedParent,
-        ...(name === 'sessions' &&
-        subfolder !== undefined &&
-        nestedSessionScope(subfolder) !== undefined &&
-        base() !== undefined
-          ? { attachmentsScope: true as const }
-          : {}),
-        check,
-        immutable,
-        random,
-        pins: options.pins,
-        privateFiles,
-        ...(options.setMode === true ? { setMode: true } : {}),
-        pinWrite: () => options.pinWrite?.(name) === true,
-        ...(daemonUid === undefined ? {} : { daemonUid }),
-        ...(options.projectFiles === undefined ? {} : { projectFiles: options.projectFiles }),
-        ...(name === 'agent-homes' && internal !== undefined
-          ? {
-              history: {
-                permission: options.historyPool,
-                stateFiles: options.stateFiles ?? [],
-                top: absolute(internal, 'a root'),
-              },
-            }
-          : {}),
-      });
-    },
+    root: (name, scope) => rootOf(name, scope, false),
   };
-  return port;
+  return Object.freeze(port);
 }
 
 /**
