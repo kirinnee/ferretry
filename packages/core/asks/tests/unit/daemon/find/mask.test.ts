@@ -59,7 +59,8 @@ test('an error of the read itself is not turned into "unavailable"', async () =>
   expect(await failure(readerOf(rig).child('A99999' as never, 'tabs'))).toBeInstanceOf(AskNotFoundError);
 });
 
-test('a search that holds a secret is refused, not searched', async () => {
-  expect(await failure(readerOf(rig).find('plugin-a', { search: SECRET }))).toBeInstanceOf(AskQueryError);
+test('a search that holds a secret finds nothing (rows are matched masked) and says nothing about the guess', async () => {
+  const page = await readerOf(rig).find('plugin-a', { search: SECRET });
+  expect(page.rows).toHaveLength(0);
   expect((await readerOf(rig).find('plugin-a', { search: 'Rotate' })).rows).toHaveLength(1);
 });

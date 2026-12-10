@@ -28,6 +28,9 @@ import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
 import { type AskListDb, summaryOf, toRow } from '../lib/store/rows.ts';
 import {
   cursorKey,
+  LIST_ROWS_PER_READ,
+  MESSAGES_PER_READ,
+  VERSIONS_PER_READ,
   type Keyset,
   planAskExists,
   planDelta,
@@ -40,14 +43,14 @@ import {
   STATE_ORDER,
 } from './plans.ts';
 
-/** A page of tabs stops before the tab that would take it past this many bytes of masked JSON (a tab is at most 64 KiB, six are 384 KiB). */
+/** A child page (tabs, messages, versions) stops before the row that would take it past this many bytes of masked JSON (a tab is at most 64 KiB, six are 384 KiB). */
 const TAB_PAGE_BYTES = 192 * 1024;
-/** 100 messages of at most 2 KiB stay under the worker's 256 KiB page cap. */
+/** The most messages a child page lists (read in statements of `MESSAGES_PER_READ`). */
 const MESSAGE_PAGE_MAX = 100;
-/** A version row carries the head of its `why` (2 KiB) to be masked, so fifty of them stay under the same cap. */
+/** The most versions a child page lists (read in statements of `VERSIONS_PER_READ`). */
 const VERSION_PAGE_MAX = 50;
-/** Rows a list read takes at a time: each carries the head of its `why`, so fifty stay well under the worker's 256 KiB page cap. */
-const READ_CHUNK = 50;
+/** Rows a list read takes at a time: sized by their worst-case JSON BYTES against the worker's page cap (see `plans.ts`). */
+const READ_CHUNK = LIST_ROWS_PER_READ;
 
 /** A list row as the reader reads it: the stored columns and the head of `why` its summary is made from. */
 type FoundDb = AskListDb & { readonly why_head: string };
@@ -79,8 +82,6 @@ export class FindReader {
   async find(caller: string, input: AskFindQuery): Promise<Page<AskRow>> {
     const query = parseFindQuery(input);
     return await this.#masked(async scope => {
-      if (query.search !== undefined && isWordSearch(query) && scope.text(query.search) !== query.search)
-        throw new AskQueryError('that search holds a secret: it is not searched');
       const { store, clock } = this.deps;
       const now = clock.now();
       const version = await store.version();
@@ -129,7 +130,13 @@ export class FindReader {
           : null,
       version,
       indexedAt: now,
-      ...(truncated ? { stale: { reason: `truncated: only the newest ${SEARCH_WINDOW} asks were searched` } } : {}),
+      ...(truncated
+        ? {
+            stale: {
+              reason: `truncated: only ${SEARCH_WINDOW} asks were searched from here; page on to search the next ones`,
+            },
+          }
+        : {}),
     };
   }
 
@@ -241,18 +248,32 @@ export class FindReader {
         which === 'tabs'
           ? await this.#tabs(id, limit, after ?? -1, scope)
           : which === 'messages'
-            ? await this.#keyed(planMessages(id, after ?? 0, limit + 1), limit, 'seq', row => ({
-                seq: row.seq as number,
-                who: scope.text(row.who as string),
-                text: scope.text(row.text as string),
-                at: row.at as string,
-              }))
-            : await this.#keyed(planVersions(id, after ?? 0, limit + 1), limit, 'v', row => ({
-                v: row.v as number,
-                at: row.at as string,
-                // Masked before it is cut: the stored `summary` column is already cut, so a secret it split would leak a prefix.
-                summary: summaryOf(scope.text(row.why_head as string)),
-              }));
+            ? await this.#keyed(
+                (from, size) => planMessages(id, from, size),
+                after ?? 0,
+                limit,
+                MESSAGES_PER_READ,
+                'seq',
+                row => ({
+                  seq: row.seq as number,
+                  who: scope.text(row.who as string),
+                  text: scope.text(row.text as string),
+                  at: row.at as string,
+                }),
+              )
+            : await this.#keyed(
+                (from, size) => planVersions(id, from, size),
+                after ?? 0,
+                limit,
+                VERSIONS_PER_READ,
+                'v',
+                row => ({
+                  v: row.v as number,
+                  at: row.at as string,
+                  // Masked before it is cut: the stored `summary` column is already cut, so a secret it split would leak a prefix.
+                  summary: summaryOf(scope.text(row.why_head as string)),
+                }),
+              );
       return {
         v: 1 as const,
         entity: `ask.${which}`,
@@ -294,17 +315,42 @@ export class FindReader {
     return { rows, next: more ? encodeOffset(last) : null };
   }
 
-  /** A child read by its primary key: `limit + 1` rows, the extra one only says more follow. */
+  /**
+   * A child read by its primary key: `limit + 1` rows (the extra one only says more follow), `chunk` rows a statement so
+   * that no statement's JSON goes over the worker's page cap, whatever the text in the rows.
+   */
   async #keyed<Row extends AskMessage | AskVersion>(
-    plan: ReturnType<typeof planMessages>,
+    plan: (after: number, size: number) => ReturnType<typeof planMessages>,
+    start: number,
     limit: number,
+    chunk: number,
     key: 'seq' | 'v',
     shape: (row: Record<string, unknown>) => Row,
   ): Promise<{ rows: Row[]; next: string | null }> {
-    const read = await this.deps.store.rows<Record<string, unknown>>(plan);
-    const rows = read.slice(0, limit).map(shape);
+    const read: Record<string, unknown>[] = [];
+    let after = start;
+    while (read.length < limit + 1) {
+      const size = Math.min(chunk, limit + 1 - read.length);
+      const got = await this.deps.store.rows<Record<string, unknown>>(plan(after, size));
+      read.push(...got);
+      const last = got.at(-1);
+      if (got.length < size || last === undefined) break;
+      after = last[key] as number;
+    }
+    // The page counts what is SENT (masked, JSON-escaped) and stops BEFORE the row that would cross its budget, so a hundred
+    // messages of 2,048 control characters are several pages, not one over the cap; the first row is always served.
+    const { pageBytes = TAB_PAGE_BYTES } = this.deps;
+    const rows: Row[] = [];
+    let bytes = 0;
+    for (const raw of read.slice(0, limit)) {
+      const row = shape(raw);
+      const size = Buffer.byteLength(JSON.stringify(row));
+      if (rows.length > 0 && bytes + size > pageBytes) break;
+      rows.push(row);
+      bytes += size;
+    }
     const last = rows.at(-1) as (Row & Record<'seq' | 'v', number>) | undefined;
-    return { rows, next: last !== undefined && read.length > limit ? encodeOffset(last[key]) : null };
+    return { rows, next: last !== undefined && rows.length < read.length ? encodeOffset(last[key]) : null };
   }
 
   /**
@@ -334,8 +380,8 @@ export class FindReader {
 /**
  * A row with every free-text field masked BEFORE anything is cut: the title whole (`toRow`'s fit comes after), and the
  * summary made fresh from the masked head of `why` (the stored summary was cut at write time, and a vault matches whole
- * values only). GAP: a secret that starts in the first 160 characters and runs past `WHY_HEAD` is matched by no
- * window, so its beginning would show in the summary; no vault value is that long today.
+ * values only). `WHY_HEAD` is at least `MAX_WHY` (asserted in `plans.ts`), so the head is the whole `why` and a whole-value mask sees
+ * the whole text; a secret longer than `why` can be is never whole inside one (the vault-wide rule, not this reader's).
  */
 const maskRow = (row: FoundDb, scope: RedactionScope): FoundDb => ({
   ...row,

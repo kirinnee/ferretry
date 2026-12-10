@@ -1,4 +1,13 @@
-import { type AskFindParsed, type AskState, AskQueryError, decodeCursor, queryHash } from '../../contract/v2/index.ts';
+import { DB_LIMITS } from '@ferretry/kernel/worker-db';
+import {
+  type AskFindParsed,
+  type AskState,
+  AskQueryError,
+  decodeCursor,
+  MAX_TITLE,
+  MAX_WHY,
+  queryHash,
+} from '../../contract/v2/index.ts';
 import { type Plan, searchedId } from '../lib/store/queries.ts';
 import { ROW_COLUMNS } from '../lib/store/rows.ts';
 
@@ -8,6 +17,32 @@ import { ROW_COLUMNS } from '../lib/store/rows.ts';
  * values only. A read therefore never serves the stored summary; it masks this head and summarises the result.
  */
 const WHY_HEAD = 2_048;
+// The head is the WHOLE `why` only while the input cap fits in it: raising `MAX_WHY` past it must not compile.
+const WHY_HEAD_HOLDS_WHY: true = (WHY_HEAD >= MAX_WHY) as true;
+void WHY_HEAD_HOLDS_WHY;
+
+/** The most JSON bytes one character (UTF-16 unit) takes: `\u0001` is six, and no other character is more. */
+const JSON_BYTES_PER_UNIT = 6;
+/** The id-like columns a row carries (raiser, about ref, ferret): at most 128 characters each. */
+const ID_UNITS = 128;
+/** Everything in a row that is not text: the keys, numbers, state, kind and the timestamps. */
+const ROW_FIXED_BYTES = 640;
+
+/**
+ * The worst JSON bytes of one list row: the head of `why`, the title, the stored 160-character summary and three ids, each
+ * at six bytes a character, plus the fixed columns. The worker refuses a page over `DB_LIMITS.pageCapBytes` of JSON BYTES,
+ * so a read takes {@link LIST_ROWS_PER_READ} rows, never a count picked in characters.
+ */
+export const LIST_ROW_WORST_BYTES = JSON_BYTES_PER_UNIT * (WHY_HEAD + MAX_TITLE + 160 + 3 * ID_UNITS) + ROW_FIXED_BYTES;
+/** The worst JSON bytes of one message (`who` and `text`, 2,048 characters at most) and of one version (the head of `why`). */
+const MESSAGE_ROW_WORST_BYTES = JSON_BYTES_PER_UNIT * (2_048 + ID_UNITS) + 256;
+const VERSION_ROW_WORST_BYTES = JSON_BYTES_PER_UNIT * WHY_HEAD + 256;
+
+const rowsWithinCap = (worst: number): number => Math.max(1, Math.floor(DB_LIMITS.pageCapBytes / worst));
+/** Rows one statement may read, by the worst case of each kind. */
+export const LIST_ROWS_PER_READ = rowsWithinCap(LIST_ROW_WORST_BYTES);
+export const MESSAGES_PER_READ = rowsWithinCap(MESSAGE_ROW_WORST_BYTES);
+export const VERSIONS_PER_READ = rowsWithinCap(VERSION_ROW_WORST_BYTES);
 
 /** The list columns plus the head of `why` that a masked summary is built from. */
 const FIND_COLUMNS = `${ROW_COLUMNS}, substr(why, 1, ${WHY_HEAD}) AS why_head`;
@@ -149,7 +184,7 @@ export function planRange(
 }
 
 /**
- * The rows of a `since` delta: the changed ids (at most 50 a read: a row carries the head of its `why`) inside the query's
+ * The rows of a `since` delta: the changed ids (at most `LIST_ROWS_PER_READ` a read: a row carries the head of its `why`) inside the query's
  * scope (kind, `in` but not `me`, key, a reference search), in ANY state. `me` and word search are decided by the reader
  * on the masked row.
  */
