@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { FerretDetailsFile, FerretFiles, type FerretId, type FerretRecord } from '../../../../contract/index.ts';
+import { PurgeMarkFile } from '../../../../contract/state/purge-mark.state.ts';
 import { T0 } from '../../../../contract/testing/index.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 
@@ -27,7 +28,7 @@ const record = (name: string, over: Partial<FerretRecord> = {}): FerretRecord =>
 });
 
 /** A state port that counts every ferret record it is asked to read. */
-function disk(records: readonly FerretRecord[]) {
+function disk(records: readonly FerretRecord[], options: { readonly marked?: boolean } = {}) {
   const reads: string[] = [];
   const port = {
     list: async () => records.map(each => each.id as string),
@@ -36,6 +37,8 @@ function disk(records: readonly FerretRecord[]) {
         reads.push(name as string);
         return { ok: true, value: records.find(each => each.id === name) };
       }
+      if (file === PurgeMarkFile && options.marked === true)
+        return { ok: true, value: { firstAt: '2026-01-01T00:00:00.000Z' } };
       return { ok: true, value: undefined };
     },
   } as unknown as Pick<StatePort, 'read' | 'list'>;
@@ -44,7 +47,6 @@ function disk(records: readonly FerretRecord[]) {
 
 /** The index rows the store hands back, as `loadLineage` pages them. */
 const storeOf = (rows: readonly LineageRow[]) => ({
-  anyArchived: async () => ({ ok: true as const, value: rows.some(row => row.archived) }),
   page: async (after: string | undefined, limit: number) => ({
     ok: true as const,
     value: rows
@@ -130,7 +132,6 @@ describe('the boot reads only the ferrets that are live', () => {
       registry,
       store: {
         page: async () => ({ ok: false, error: { kind: 'damaged' } }) as never,
-        anyArchived: async () => ({ ok: true, value: true }),
       },
       sessionArchived: () => false,
       sessionArchivedCount: () => 1,
@@ -154,7 +155,6 @@ describe('the boot reads only the ferrets that are live', () => {
       state: port,
       registry,
       store: {
-        anyArchived: async () => ({ ok: true, value: true }),
         page: async () =>
           (pages++ === 0 ? { ok: true, value: first } : { ok: false, error: { kind: 'damaged' } }) as never,
       },
@@ -220,7 +220,7 @@ describe('the boot reads only the ferrets that are live', () => {
   });
 
   test('a PURGED ferret is never read or held, and its tombstone row is never forgotten, even with no record left', async () => {
-    const { port, reads } = disk([record('half')]);
+    const { port, reads } = disk([record('half')], { marked: true });
     const registry = new FerretRegistry();
     await loadRoster({
       state: port,
@@ -268,7 +268,6 @@ describe('the boot reads only the ferrets that are live', () => {
       state: port,
       registry,
       store: {
-        anyArchived: async () => ({ ok: true, value: false }),
         page: async () => {
           pages += 1;
           return { ok: true as const, value: [] };

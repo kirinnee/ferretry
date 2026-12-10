@@ -58,8 +58,6 @@ export interface LineageStore {
    * a purged ferret (`archived = 3`) is in neither, so a long history of purges costs nothing here.
    */
   dueDelete(cutoffMs: number, limit: number): Promise<DbResult<readonly LineageRow[]>>;
-  /** Whether the database holds any archived or purged row: one probe of the `archived` prefix of the due index. */
-  anyArchived(): Promise<DbResult<boolean>>;
   write(changes: readonly LineageChange[]): Promise<DbResult<unknown>>;
 }
 
@@ -95,10 +93,6 @@ export function workerLineageStore(db: Pick<WorkerDb, 'page' | 'mutate'>, now: (
           [cutoffMs, after?.endedAtMs ?? -1, after?.endedAtMs ?? -1, after?.id ?? '', limit],
         ),
       ),
-    anyArchived: async () => {
-      const found = await db.page<LineageDbRow>(`SELECT ${COLUMNS} FROM lineage WHERE archived >= 1 LIMIT 1`, []);
-      return found.ok ? { ok: true, value: found.value.length > 0 } : found;
-    },
     dueDelete: async (cutoffMs, limit) => {
       const started = parse(
         await db.page<LineageDbRow>(`SELECT ${COLUMNS} FROM lineage WHERE archived = 2 ORDER BY id LIMIT ?`, [limit]),
@@ -293,7 +287,6 @@ export function lazyLineageStore(options: LazyLineageOptions): LineageStore & {
     page: async (after, limit) => await through(store => store.page(after, limit)),
     due: async (cutoffMs, limit, after) => await through(store => store.due(cutoffMs, limit, after)),
     dueDelete: async (cutoffMs, limit) => await through(store => store.dueDelete(cutoffMs, limit)),
-    anyArchived: async () => await through(store => store.anyArchived()),
     write: async changes => await through(store => store.write(changes)),
     sweep: async () => {
       await (await open()).db.sweep();

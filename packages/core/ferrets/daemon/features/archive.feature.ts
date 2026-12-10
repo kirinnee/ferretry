@@ -5,6 +5,7 @@ import { tryParseSessionId } from '../lib/session-id.ts';
 import { ferretRemover } from '../lib/registry/ferret-purge.ts';
 import { buildArchive, evictArchived } from '../modules/archive.ts';
 import { ferretFileRemover, ferretUnfinished } from '../modules/purge.ts';
+import { PurgeMarkFile } from '../../contract/state/purge-mark.state.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
@@ -45,6 +46,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       archivedInStore: id => {
         const session = isFerretSession(id);
         return session !== undefined && sessionStore.isArchived(session);
+      },
+      markPurging: async () => {
+        // Written once; a mark already there is the answer. Never removed: a tombstone is final.
+        if ((await kernel.state.version(PurgeMarkFile).catch(() => undefined)) !== undefined) return;
+        await kernel.state.write(PurgeMarkFile, { firstAt: new Date(kernel.clock.nowMs()).toISOString() });
       },
       inUse: ferretUnfinished({
         roots: kernel.roots,

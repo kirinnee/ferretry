@@ -55,7 +55,7 @@ the archive registry forgets it; (4) `purge: done` is committed (a commit that f
 A crash between (2) and (4) leaves `started`, which the runner finds by one indexed query and finishes. The lineage **row
 stays** (who started whom never changes) and the tombstone is **final**: a put of the same id never clears it, a boot never
 reads or holds a purged ferret (even one whose `ferret.json` a crash left behind) and never forgets its row, and the boot
-loads the index whenever the database holds any archived or purged row. A write that revives an archived ferret while a
+loads the index whenever the session store holds an archived ferret or the purge mark (`state/ferrets/purge-mark.json`, written once before the first tombstone, never removed) exists, so a machine that never archived or purged never opens the lineage database to boot. A write that revives an archived ferret while a
 purge is under way gets the purge's answer: `not_archived` for the purge, or `410 ferret_purged` for the write — never both. The harness's
 own transcript lives outside every folder named here and is never touched.
 

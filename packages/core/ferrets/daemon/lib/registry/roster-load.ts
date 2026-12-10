@@ -1,5 +1,6 @@
 import type { Log, StatePort } from '@ferretry/kernel/contract';
 import { FerretFiles, type FerretId } from '../../../contract/index.ts';
+import { PurgeMarkFile } from '../../../contract/state/purge-mark.state.ts';
 import { holdDocuments, readFerretDocuments } from './ferret-disk.ts';
 import type { LineageIndex } from './lineage-index.ts';
 import { type LineageStore, loadLineage } from './lineage-store.ts';
@@ -8,12 +9,12 @@ import type { FerretRegistry } from './registry.ts';
 export interface RosterLoadPorts {
   readonly state: Pick<StatePort, 'read' | 'list'>;
   readonly registry: FerretRegistry;
-  readonly store: Pick<LineageStore, 'page' | 'anyArchived'>;
+  readonly store: Pick<LineageStore, 'page'>;
   /** Whether the session store's own archive registry says this ferret is archived. */
   readonly sessionArchived: (ferret: string) => boolean;
   /**
-   * How many ferrets the session store's archive registry holds. With none AND no archived row in the database (a purge's
-   * tombstone is one), no record can be skipped or must be refused, so the index is not read.
+   * How many ferrets the session store's archive registry holds. With none AND no purge mark (a purge's
+   * tombstone is in the index), no record can be skipped or must be refused, so the index is not read.
    */
   readonly sessionArchivedCount: () => number;
   /** Attaches the durable mirror once the index is loaded, so loaded rows are never written back. */
@@ -36,7 +37,7 @@ export interface RosterLoad {
  * THE BOOT (CORE-21): the lineage index is read first, by keyset pages (it stops when a page does not advance), then every
  * ferret on disk is read EXCEPT the ones both the index and the session store's archive say are archived. Boot cost is the
  * live ferrets plus one query per thousand lineage rows, never the history. (Nothing archived in either half: nothing to skip,
- * so the index is not read. The database is asked, not only the session store: a purged ferret leaves the store's archive
+ * so the index is not read. The purge mark is asked, not only the session store: a purged ferret leaves the store's archive
  * but its tombstone stays in the index, and a boot must never hold a record the index says was purged.)
  *
  * Two ways the halves can disagree, and both resolve to the safe side:
@@ -49,9 +50,9 @@ export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
   const names = await state.list(FerretFiles);
   const archivedAny = async (): Promise<boolean> => {
     if (ports.sessionArchivedCount() > 0) return true;
-    const asked = await ports.store.anyArchived();
-    // An index that cannot answer is read like one that is unreadable: the load below says so.
-    return !asked.ok || asked.value;
+    // A purge's tombstone lives in the index only: the mark (written before the first one) says one may exist. A mark that cannot be read is read as present.
+    const mark = await state.read(PurgeMarkFile);
+    return !mark.ok || mark.value !== undefined;
   };
   const loaded = (await archivedAny())
     ? await loadLineage(ports.store, registry.lineage)

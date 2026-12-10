@@ -33,6 +33,11 @@ export interface FerretPurgeDeps {
    * record, so a revive already under way makes the purge answer `not_archived` instead of racing it.
    */
   readonly archivedInStore: (id: FerretId) => boolean;
+  /**
+   * Records, durably, that a purge has begun on this machine (the purge mark): called before the FIRST tombstone is committed,
+   * so a boot that finds no archived ferret still knows the index may hold one. A failure refuses the purge: nothing has gone.
+   */
+  readonly markPurging: () => Promise<void>;
   /** A sentence naming what is not finished (a send, a receipt, an outbox row, a move), or none. */
   readonly inUse: (id: FerretId) => Promise<string | undefined>;
   /** Removes the ferret's files and its archive entry. Idempotent: a missing file is fine. Throws on a real fault. */
@@ -74,6 +79,11 @@ export function ferretRemover(deps: FerretPurgeDeps): (id: string) => Promise<Re
         if (busy !== undefined) return { done: false, why: 'in_use', sentence: `ferret ${raw} is kept: ${busy}` };
         // The check and the tombstone are ONE synchronous step: a revive that held the record during `inUse` is seen here.
         if (!stillArchived()) return notArchived();
+        try {
+          await deps.markPurging();
+        } catch {
+          return { done: false, why: 'refused', sentence: `ferret ${raw} is kept: the purge could not be recorded` };
+        }
         deps.lineage.setPurge(id, 'started');
         if (!(await deps.flush())) {
           deps.lineage.clearStartedPurge(id);

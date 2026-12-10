@@ -354,15 +354,6 @@ describe('the purge on the lineage store (CORE-20)', () => {
     ]);
   });
 
-  test('anyArchived is true for an archived row and for a tombstone, false for live rows only', async () => {
-    const db = sqliteDb();
-    const store = workerLineageStore(db, () => 0);
-    await store.write([{ row: row('live', { endedAtMs: 100 }) }]);
-    expect(await store.anyArchived()).toEqual({ ok: true, value: false });
-    await store.write([{ row: row('done', { endedAtMs: 100, archived: true, purge: 'done' }) }]);
-    expect(await store.anyArchived()).toEqual({ ok: true, value: true });
-  });
-
   test('a purged ferret costs the archive pass nothing: due (archive) never lists it', async () => {
     const db = sqliteDb();
     const store = workerLineageStore(db, () => 0);
