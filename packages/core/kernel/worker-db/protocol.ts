@@ -6,6 +6,7 @@
  */
 import type { Result } from '@ferretry/std';
 import type { StateDamage } from '../contract/index.ts';
+import type { LedgerReceipt } from '../contract/http.ts';
 
 export const DB_LIMITS = {
   /** A call that is not answered by then answers `timeout` (the worker is NOT freed: bun:sqlite is synchronous). */
@@ -45,7 +46,7 @@ export type DbFailure =
   | { readonly kind: 'busy' }
   /** The same caller and request id arrived with another digest: answer 409. */
   | { readonly kind: 'conflict'; readonly caller: string; readonly requestId: string }
-  /** A caller already holds as many request ids as one caller may (`ONCE_CAPS`): this id is new, so nothing ran. */
+  /** A caller already holds as many request ids as one caller may (`ONCE_CAPS`): on a `mutate` the id is new, so nothing ran; on a `settle` the result would push its kept bytes over the budget. */
   | { readonly kind: 'caller-full'; readonly caller: string; readonly rows: number; readonly bytes: number }
   /** A guarded statement (`expectChanges`) changed another number of rows: the whole mutation rolled back. */
   | { readonly kind: 'stale'; readonly statement: number; readonly expected: number; readonly changes: number }
@@ -116,6 +117,8 @@ export interface MutationAnswer {
   readonly version: number;
   /** One entry per statement, in order; empty on a replay (nothing ran). */
   readonly statements: readonly StatementAnswer[];
+  /** Names the caller and id this call recorded (or found recorded); absent for the store's own `SELF_CALLER` writes. */
+  readonly receipt?: LedgerReceipt;
 }
 
 export interface LeasedEffect {

@@ -10,6 +10,7 @@ import {
 import { BodyTooLargeError, MAX_REQUEST_BODY_BYTES } from '../../contract/body.ts';
 import {
   isPerson,
+  isRefusal,
   keepsAnswer,
   markReplayed,
   ONCE_CODES,
@@ -19,6 +20,7 @@ import {
   RECONCILE_HEADER,
   REPLAYED_HEADER,
   requestIdReused,
+  requireLedger,
 } from '../../contract/once.ts';
 import type { IdempotentRoute } from '../../contract/route.ts';
 import { callerFull } from '../../worker-db/once.ts';
@@ -77,6 +79,8 @@ export interface OnceInput {
 type Outcome =
   | { readonly kind: 'answered'; readonly response: ApiResponse }
   | { readonly kind: 'unknown' }
+  /** The id was already used for another request: a waiting repeat of THIS call's body mismatches that row too (422). */
+  | { readonly kind: 'reused' }
   /** The first attempt succeeded and its answer was not kept. */
   | { readonly kind: 'unkept'; readonly status: number }
   /** The first attempt certainly did nothing: a waiting repeat is a first attempt itself. */
@@ -261,8 +265,10 @@ export class ExactlyOnce {
       throw error;
     }
     const digest = fingerprintOf(input.request, body.text);
-    if (input.idempotent.via === 'store')
-      return await effect(body.request, { caller: input.caller, requestId: id.id, digest });
+    if (input.idempotent.via === 'store') {
+      const once = { caller: input.caller, requestId: id.id, digest };
+      return requireLedger(await effect(body.request, once), once, input.route);
+    }
     return await this.#kernel(input, id.id, body, digest, request => effect(request, undefined));
   }
 
@@ -300,13 +306,13 @@ export class ExactlyOnce {
         finish({ kind: 'released' });
         return this.#unavailable();
       }
-      const begun = await this.#begin(db, input.caller, recordId, fingerprint, windowMs);
+      const begun = await this.#begin(db, input.caller, recordId, fingerprint, windowMs, reconcile);
       switch (begun.kind) {
         case 'refused':
           finish({ kind: 'released' });
           return begun.response;
         case 'mismatch':
-          finish({ kind: 'unknown' });
+          finish({ kind: 'reused' });
           return requestIdReused();
         case 'held': {
           const held = begun.held;
@@ -334,7 +340,14 @@ export class ExactlyOnce {
   }
 
   /** Writes the `in-flight` row. An expired row of the same key is forgotten first, so an id is reusable after its window. */
-  async #begin(db: ReceiptDb, caller: string, recordId: string, digest: string, windowMs: number): Promise<Begun> {
+  async #begin(
+    db: ReceiptDb,
+    caller: string,
+    recordId: string,
+    digest: string,
+    windowMs: number,
+    reconcile: string,
+  ): Promise<Begun> {
     for (let attempt = 0; ; attempt++) {
       const now = this.#options.nowMs();
       const stamp = {
@@ -368,8 +381,14 @@ export class ExactlyOnce {
         return { kind: 'mismatch' };
       }
       if (failure.kind === 'caller-full') return { kind: 'refused', response: callerFull(failure) };
-      // A worker timeout may have written the row: a repeat of this id then reads it as unknown, never runs it blindly.
       this.#trouble = `the receipt store did not answer (${failure.kind}).`;
+      if (failure.kind === 'timeout') {
+        // A timeout may have committed the `in-flight` row even though no answer came, so "no effect" would be a false claim and
+        // the row would stick as unknown for the whole window. Release it once (digest-guarded, a no-op when it never landed),
+        // then say what is true: the handler never ran, but the receipt store did not answer, so read the reconcile route.
+        await db.settle(caller, recordId, digest, null);
+        return { kind: 'refused', response: outcomeUnknown(reconcile) };
+      }
       return { kind: 'refused', response: this.#unavailable() };
     }
   }
@@ -391,7 +410,8 @@ export class ExactlyOnce {
     const end = async (held: Held | null, outcome: Outcome): Promise<void> => {
       let ended = await write(held);
       // An answer too big for the store's cap is kept as `unkept`: the effect is known to have worked.
-      if (!ended.ok && ended.error.kind === 'too-large' && held?.s === 'done')
+      // (Also an answer that would push the caller over its byte budget: the cap is applied at settle, where the bytes arrive.)
+      if (!ended.ok && (ended.error.kind === 'too-large' || ended.error.kind === 'caller-full') && held?.s === 'done')
         ended = await write({ s: 'unkept', until, status: held.status });
       if (!ended.ok && held !== null) ended = await write({ s: 'unknown', until });
       finish(ended.ok ? outcome : { kind: 'unknown' });
@@ -405,14 +425,14 @@ export class ExactlyOnce {
         throw error;
       }
       // An ordinary refusal (4xx) did nothing, so it is NOT kept: the same id may be sent again once the cause is fixed.
-      if (error instanceof ApiError && error.status < 500) {
+      if (error instanceof ApiError && isRefusal(error.status)) {
         await end(null, { kind: 'released' });
         return failureResponse(error);
       }
       await end({ s: 'unknown', until }, { kind: 'unknown' });
       throw error;
     }
-    if (response.noEffect === true || (response.status >= 400 && response.status < 500)) {
+    if (response.noEffect === true || isRefusal(response.status)) {
       await end(null, { kind: 'released' });
       return response;
     }
@@ -442,6 +462,7 @@ export class ExactlyOnce {
         return errorResponse(409, 'that request is still being applied; try again shortly', ONCE_CODES.inFlight);
       if (settled.kind === 'released') return 'again';
       if (settled.kind === 'unknown') return outcomeUnknown(reconcile);
+      if (settled.kind === 'reused') return requestIdReused();
       if (settled.kind === 'unkept') return unkept(settled.status, reconcile);
       return markReplayed(settled.response);
     } finally {

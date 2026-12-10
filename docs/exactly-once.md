@@ -41,8 +41,9 @@ A worker `timeout` is the one outcome-unknown: `dbFailureResponse` (from `@ferre
 | a call while `receipts.db` cannot be used                 | `503 receipts_unavailable`, nothing applied; the sentence names the file    |
 
 The in-flight write and every settle are worker calls with a deadline (2 s); the main thread only hashes the body. A begin
-that times out may have written its row: the retry then reads `in-flight` with nobody running it and answers
-`outcome_unknown` (conservative, never a second effect).
+that times out may have written its row, so the kernel releases it once (a digest-guarded `settle` to nothing; a no-op when the
+row never landed) and answers `409 outcome_unknown` naming the `reconcile` read, never a false "no effect" 503. The handler did not
+run. A begin whose id was already used for another request answers every waiting repeat `422 request_id_reused` too.
 
 ## The 4xx rule
 
@@ -55,6 +56,10 @@ kept**: the id is released, so the same id may be sent again once the cause is f
 - `via: 'store'`: a refusal inside the transaction (`stale`, an `OpFailure`) rolls the effect AND the request row back; a 4xx
   after a `mutate` that succeeded would be a bug (the effect is recorded, so the repeat replays the 2xx). Answer 4xx before
   the `mutate`, or from its failure.
+- `via: 'store'` **must** make `mutate` the sole effect of the handler (two concurrent calls with one id both run the handler's code before
+  the store picks a winner), pass `call.once` to it, and copy the `LedgerReceipt` from its answer onto its 2xx (`ApiResponse.ledger`).
+  A 2xx without the receipt for THIS call's caller and id is answered `500 receipt_missing` by the kernel (`requireLedger`): a handler
+  that ignored its ledger has no exactly-once, and the sentence says so.
 - `via: 'kernel'`: a handler that changed state and then answers 4xx will run again on the retry, because the kernel cannot
   see the effect. It must not. (No dev-mode assert: the kernel cannot tell a handler that changed state from one that did not.)
 
@@ -71,6 +76,19 @@ Over its cap a caller's NEW id is `429 receipts_caller_full` with a sentence ("â
 nothing ran. An id it already holds still replays. **There is no store-wide cap and no refusal for everyone** (the old
 200,000-row `receipts_full` 503 is gone). The figures are G (a ferret at one write a minute holds 1,440 ids a day); the
 10,000-caller test is measured (M): `tests/integration/host/receipts-caps.test.ts`.
+
+**The byte half is enforced where the bytes arrive.** A kernel receipt's begin row is a few bytes; the answer lands when the row is
+settled. So the store applies the byte cap at `settle` too: the caller's other rows plus the new result must fit, else the
+settle is refused `caller-full` and the kernel keeps the answer as `unkept` (the effect is known to have worked; a repeat says
+so, `answerKept: false`, and the client reads the route's `reconcile`). N concurrent ids therefore cannot hold more than the budget.
+A state marker (â‰¤ 1 KiB) always settles. Bytes are bytes (`octet_length`), never characters.
+
+**How the check stays cheap.** The store keeps a RUNNING total per caller per hour in `meta` (`held\n<caller>\n<hour>` = `{r, b}`),
+changed in the same transaction as the row (add, settle, release, sweep). A check reads at most 24 (ferret) or 168 (person) small
+rows, however many rows the caller holds. Measured (M, a person with 19,950 rows / ~32 MB, box load ~15): summing the rows took
+37-57 ms per begin; the running total takes about 2 ms. The window is whole hours; rows that predate the totals are not counted.
+
+The cap counts per STORE, not globally per caller: a caller may hold its cap in each worker-db store it writes.
 
 A write a store makes for itself (`SELF_CALLER`) is never capped. Rows leave by age: the store's chunked 7-day sweep (the
 kernel runs it hourly for `receipts.db`), plus a receipt past its own window is replaced by the next call that uses its id.

@@ -14,6 +14,7 @@ import { StoreDamagedError } from '../../../host/state/errors.ts';
 import { createSliceLog } from '../../../host/pacer.ts';
 import { type MemoryReceiptDb, memoryReceiptDb } from '../../../testing/memory-receipts.ts';
 import { requestDigest } from '../../../worker-db/digest.ts';
+import { adjustHeld } from '../../../worker-db/ops.ts';
 
 const HOUR = 3_600_000;
 const owner = { plugin: 'asks' as PluginId, title: 'Asks', serving: () => ({ kind: 'serving' as const }) };
@@ -266,7 +267,7 @@ describe('exactly-once, via the kernel (CORE-6b over a worker store)', () => {
   test('CRASH before the begin commits: the effect never ran, so the retry runs it exactly once', async () => {
     const world = newWorld();
     const { dispatcher } = open(world);
-    world.db.failNext(1); // the begin's worker call dies before it commits
+    world.db.failNext(1, { kind: 'busy' }); // the begin's worker call is refused before it commits: certainly nothing
     const first = await send(dispatcher, 'early', { a: 1 });
     expect(first.status).toBe(503);
     expect(json(first).code).toBe('receipts_unavailable');
@@ -355,6 +356,7 @@ describe('per-caller caps: no global refusal', () => {
           [caller, `old-${i}`, 'd', 'x'.repeat(resultBytes), world.now],
         );
     });
+    adjustHeld(world.db.raw, caller, world.now, count, count * resultBytes); // raw rows bypass `mutate`: counted by hand
   }
 
   test('a caller over its row cap is 429 with a sentence and runs nothing; another caller still gets room', async () => {
@@ -396,6 +398,7 @@ describe('per-caller caps: no global refusal', () => {
     fill(world, 'ferret:ferret-hog', ONCE_CAPS.ferret.rows);
     expect((await send(dispatcher, 'later', { a: 1 }, 'ferret-hog')).status).toBe(429);
     world.db.raw.run("DELETE FROM requests WHERE request_id LIKE 'old-%'");
+    adjustHeld(world.db.raw, 'ferret:ferret-hog', world.now, -ONCE_CAPS.ferret.rows, -ONCE_CAPS.ferret.rows * 20);
     expect((await send(dispatcher, 'later', { a: 1 }, 'ferret-hog')).status).toBe(200);
     expect(world.effects).toHaveLength(1);
   });
@@ -554,7 +557,8 @@ describe('exactly-once, via the store (the id goes INTO the store transaction)',
           if (done.error.kind === 'stale') return jsonResponse({ error: 'no such card' }, 409);
           return dbFailureResponse(done.error, 'GET /v1/answers/:id');
         }
-        return done.value.replayed ? replayedResponse(done.value.result) : answered;
+        const response = done.value.replayed ? replayedResponse(done.value.result) : answered;
+        return { ...response, ledger: done.value.receipt };
       },
     };
     return route;
@@ -631,6 +635,7 @@ describe('exactly-once, via the store (the id goes INTO the store transaction)',
           [`old-${i}`, world.now],
         );
     });
+    adjustHeld(world.db.raw, 'ferret:ferret-hog', world.now, ONCE_CAPS.ferret.rows, ONCE_CAPS.ferret.rows);
     const refused = await send(dispatcher, 'new', 'card-a', 'ferret-hog');
     expect(refused.status).toBe(429);
     expect(cards(world)).toEqual([]);
@@ -679,5 +684,162 @@ describe('exactly-once under the pacer (CORE-6b over CORE-2)', () => {
     expect(json(await send(dispatcher, 'id-1', { a: 1 }))).toEqual({ applied: 1, replayed: true });
     expect(handled()).toBe(1);
     expect(lines).toHaveLength(1);
+  });
+});
+
+describe('CORE-6d round 1: the byte cap at settle, a begin that times out, a begin mismatch', () => {
+  test('B1: N concurrent ids of one ferret, each settling ~200 KiB: the total kept stays within its 1 MiB, the rest replay answerKept:false and no effect runs twice', async () => {
+    const world = newWorld();
+    const { dispatcher } = open(world);
+    const answer = 'x'.repeat(MAX_ANSWER_BYTES - 400);
+    const ids = Array.from({ length: 12 }, (_, i) => `big-${i}`);
+    let gate: () => void = () => undefined;
+    const open_ = new Promise<void>(resolve => {
+      gate = resolve;
+    });
+    world.handler = async () => {
+      world.effects.push('ran');
+      await open_;
+      return jsonResponse({ board: answer });
+    };
+    const firsts = ids.map(id => send(dispatcher, id, { id }, 'ferret-big'));
+    await wait(20);
+    gate();
+    expect((await Promise.all(firsts)).map(response => response.status)).toEqual(ids.map(() => 200));
+    const kept = world.db.raw.query<{ n: number }>(
+      "SELECT sum(octet_length(result)) AS n FROM requests WHERE caller = 'ferret:ferret-big'",
+    )[0]?.n as number;
+    expect(kept).toBeLessThanOrEqual(ONCE_CAPS.ferret.bytes);
+    world.handler = undefined;
+    const repeats = await Promise.all(ids.map(id => send(dispatcher, id, { id }, 'ferret-big')));
+    expect(repeats.map(response => response.status)).toEqual(ids.map(() => 200));
+    const notKept = repeats.filter(response => json(response).answerKept === false);
+    expect(notKept.length).toBeGreaterThanOrEqual(7);
+    expect(notKept.length).toBeLessThan(ids.length);
+    expect(world.effects).toHaveLength(ids.length);
+  });
+
+  /** A store whose begin commits but whose answer is lost (a worker timeout after the commit). */
+  function lostBegin(world: World): { db: ReceiptDb; calls: string[] } {
+    const calls: string[] = [];
+    let lose = true;
+    const db: ReceiptDb = {
+      ...world.db,
+      mutate: async mutation => {
+        calls.push('mutate');
+        const real = await world.db.mutate(mutation);
+        if (lose) {
+          lose = false;
+          return { ok: false, error: { kind: 'timeout' } };
+        }
+        return real;
+      },
+      settle: async (...args) => {
+        calls.push('settle');
+        return await world.db.settle(...args);
+      },
+    };
+    return { db, calls };
+  }
+
+  test('N1: a begin that TIMES OUT releases its row once and answers outcome_unknown (reconcile), never a false 503 noEffect; the handler never ran', async () => {
+    const world = newWorld();
+    const { db, calls } = lostBegin(world);
+    const { dispatcher } = open(world, { db: async () => db });
+    const first = await send(dispatcher, 'lost', { a: 1 });
+    expect(first.status).toBe(409);
+    expect(json(first).code).toBe('outcome_unknown');
+    expect(first.headers.get('x-fy-reconcile')).toBe('GET /v1/answers/:id');
+    expect(first.noEffect).toBeUndefined();
+    expect(calls).toEqual(['mutate', 'settle']); // exactly one release attempt
+    expect(world.effects).toEqual([]);
+    // The committed in-flight row was released, so the retry is not stuck as unknown: it runs once.
+    expect((await send(dispatcher, 'lost', { a: 1 })).status).toBe(200);
+    expect(world.effects).toHaveLength(1);
+  });
+
+  test('N1: a begin that times out AND whose release also fails still answers outcome_unknown (the row, if any, stays in-flight)', async () => {
+    const world = newWorld();
+    world.db.failNext(2);
+    const { dispatcher } = open(world);
+    const first = await send(dispatcher, 'lost2', { a: 1 });
+    expect(first.status).toBe(409);
+    expect(json(first).code).toBe('outcome_unknown');
+    expect(world.effects).toEqual([]);
+  });
+
+  test('N2: a begin mismatch answers every waiter 422 request_id_reused, not 409 outcome_unknown', async () => {
+    const world = newWorld();
+    const { dispatcher } = open(world);
+    await send(dispatcher, 'held', { a: 1 });
+    const [first, second, third] = await Promise.all([
+      send(dispatcher, 'held', { b: 2 }),
+      send(dispatcher, 'held', { b: 2 }),
+      send(dispatcher, 'held', { b: 2 }),
+    ]);
+    for (const response of [first, second, third]) {
+      expect(response.status).toBe(422);
+      expect(json(response).code).toBe('request_id_reused');
+    }
+    expect(world.effects).toHaveLength(1);
+  });
+});
+
+describe('CORE-6d round 1, N4: a via:store handler must carry its ledger receipt', () => {
+  const storeHandler =
+    (world: World, ledger: 'carry' | 'forget' | 'forge' | 'replayed-without') =>
+    async (call: Parameters<NonNullable<MountedRoute['handle']>>[0]) => {
+      const text = await call.request.text();
+      const once = call.once;
+      if (once === undefined) throw new Error('a via:store route must get call.once');
+      const answered = jsonResponse({ created: text });
+      const done = await world.db.mutate({ request: requestStamp(once, storeResult(answered)), statements: [] });
+      if (!done.ok) return dbFailureResponse(done.error, 'GET /v1/answers/:id');
+      const response = done.value.replayed ? replayedResponse(done.value.result) : answered;
+      if (ledger === 'carry') return { ...response, ledger: done.value.receipt };
+      if (ledger === 'forge')
+        return {
+          ...response,
+          ledger: { caller: 'someone-else', requestId: 'x' } as unknown as typeof done.value.receipt,
+        };
+      if (ledger === 'replayed-without' && done.value.replayed) return response;
+      return ledger === 'replayed-without' ? { ...response, ledger: done.value.receipt } : response;
+    };
+  const route = (world: World, ledger: Parameters<typeof storeHandler>[1]): MountedRoute => ({
+    ...descriptor({ idempotent: { via: 'store', windowHours: 168, reconcile: 'GET /v1/answers/:id' } }),
+    owner,
+    handle: storeHandler(world, ledger),
+  });
+
+  test('mutate hands back a LedgerReceipt naming the caller and id, and a handler that carries it answers 200 (and again on a replay)', async () => {
+    const world = newWorld();
+    const { dispatcher } = open(world, { routes: [route(world, 'carry')] });
+    expect((await send(dispatcher, 'id-1', 'a')).status).toBe(200);
+    expect(json(await send(dispatcher, 'id-1', 'a')).replayed).toBe(true);
+  });
+
+  test('a handler that answers 2xx WITHOUT the receipt is a 500 ledger_missing (a via:store handler that ignored its ledger)', async () => {
+    const world = newWorld();
+    const { dispatcher } = open(world, { routes: [route(world, 'forget')] });
+    const response = await send(dispatcher, 'id-1', 'a');
+    expect(response.status).toBe(500);
+    expect(json(response).code).toBe('receipt_missing');
+  });
+
+  test('a receipt that names another caller or id is refused too', async () => {
+    const world = newWorld();
+    const { dispatcher } = open(world, { routes: [route(world, 'forge')] });
+    expect((await send(dispatcher, 'id-1', 'a')).status).toBe(500);
+  });
+
+  test('a 4xx answer needs no receipt (nothing was kept)', async () => {
+    const world = newWorld();
+    const refusing: MountedRoute = {
+      ...descriptor({ idempotent: { via: 'store', reconcile: 'GET /v1/answers/:id' } }),
+      owner,
+      handle: async () => jsonResponse({ error: 'no' }, 409),
+    };
+    const { dispatcher } = open(world, { routes: [refusing] });
+    expect((await send(dispatcher, 'id-1', 'a')).status).toBe(409);
   });
 });

@@ -17,10 +17,16 @@
  * - **caps (no global refusal)**: per caller only ({@link ONCE_CAPS}); a caller over its cap is `429` with a sentence and
  *   no other caller is affected. An id the caller already holds still replays.
  *
+ * - **`via: 'store'` is the handler's duty, and checked**: `mutate` MUST be the sole effect of such a handler (two concurrent calls
+ *   with one id both run the handler's code BEFORE the store's transaction picks a winner, so anything done outside `mutate`
+ *   would run twice). The store's answer carries a `LedgerReceipt`; the handler copies it onto its 2xx answer
+ *   (`ApiResponse.ledger`) and the kernel refuses a 2xx without the receipt of THIS call ({@link requireLedger}).
+ *
  * A route that dedupes in its own ledger declares `naturallyIdempotent: '<reason>'` and names that ledger in the reason; it is
  * not converted to `idempotent`.
  */
 import { type ApiRequest, type ApiResponse, errorResponse, jsonResponse } from './http.ts';
+export type { LedgerReceipt } from './http.ts';
 
 export const REQUEST_ID_HEADER = 'x-fy-request-id';
 /** The header naming the read a client makes to learn what a call did when its answer was not kept. */
@@ -37,6 +43,7 @@ export const ONCE_CODES = {
   badId: 'invalid_request_id',
   callerFull: 'receipts_caller_full',
   unavailable: 'receipts_unavailable',
+  receiptMissing: 'receipt_missing',
 } as const;
 
 /**
@@ -128,6 +135,25 @@ export function readRequestId(
 
 /** The 4xx rule: only a 2xx answer is kept for an id. */
 export const keepsAnswer = (status: number): boolean => status >= 200 && status < 300;
+
+/** The 4xx rule's other half: an ordinary refusal (4xx) is released, never kept. */
+export const isRefusal = (status: number): boolean => status >= 400 && status < 500;
+
+/**
+ * A `via: 'store'` handler's answer, checked: a 2xx must carry the store's receipt for THIS call's caller and id, else the
+ * handler never put the id into its transaction and the route has no exactly-once. That is a bug in the handler, said at
+ * once (500, a sentence naming the route) instead of leaving a duplicate to be found in the data.
+ */
+export function requireLedger(response: ApiResponse, once: OnceStamp, route: string): ApiResponse {
+  if (!keepsAnswer(response.status)) return response;
+  const { ledger } = response;
+  if (ledger?.caller === once.caller && ledger.requestId === once.requestId) return response;
+  return errorResponse(
+    500,
+    `${route} is a via:'store' route but answered without the store's receipt for this request id: its handler must pass call.once to mutate and copy the receipt onto its answer. This request may have changed something; read its reconcile route.`,
+    ONCE_CODES.receiptMissing,
+  );
+}
 
 /**
  * A repeat is the first answer again, marked: the header `x-fy-replayed: true`, and `replayed: true` in a JSON object body, so

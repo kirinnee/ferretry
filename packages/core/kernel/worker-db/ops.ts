@@ -4,6 +4,7 @@
  * none holds state, and none reads a clock (the caller's `now` arrives with the call).
  */
 import { createHash } from 'node:crypto';
+import type { LedgerReceipt } from '../contract/http.ts';
 import type { SqliteHandle } from '../contract/index.ts';
 import { capsOf } from '../contract/once.ts';
 import { StoreDamagedError } from '../host/state/errors.ts';
@@ -134,6 +135,10 @@ function checkWrite(text: string): void {
   if (bytes > DB_LIMITS.writeCapBytes) throw new OpFailure({ kind: 'too-large', bytes, cap: DB_LIMITS.writeCapBytes });
 }
 
+/** The proof a request's id went into the transaction; the store's own writes (`SELF_CALLER`) have none. */
+const receiptOf = (caller: string, requestId: string): { receipt?: LedgerReceipt } =>
+  caller === SELF_CALLER ? {} : { receipt: { caller, requestId } as unknown as LedgerReceipt };
+
 /**
  * One transaction: the request's replay check, the caller's statements (guarded ones included), the change marks, the
  * request row (with the version it answers) and the outbox effects. All of it commits or none of it does (a crash
@@ -158,7 +163,13 @@ export function mutate(db: SqliteHandle, now: number, mutation: Mutation): Mutat
     if (seen !== undefined) {
       if (seen.digest !== request.digest)
         throw new OpFailure({ kind: 'conflict', caller: request.caller, requestId: request.requestId });
-      return { replayed: true, result: seen.result, version: seen.version, statements: [] };
+      return {
+        replayed: true,
+        result: seen.result,
+        version: seen.version,
+        statements: [],
+        ...receiptOf(request.caller, request.requestId),
+      };
     }
     if (request.caller !== SELF_CALLER) checkCallerCap(db, now, request.caller);
     const answers: StatementAnswer[] = [];
@@ -197,13 +208,20 @@ export function mutate(db: SqliteHandle, now: number, mutation: Mutation): Mutat
       version,
       now,
     ]);
+    adjustHeld(db, request.caller, now, 1, bytesOf(request.result));
     for (const effect of mutation.outbox ?? [])
       db.run('INSERT OR IGNORE INTO outbox (effect_id, kind, payload) VALUES (?, ?, ?)', [
         effect.effectId,
         effect.kind,
         effect.payload,
       ]);
-    return { replayed: false, result: request.result, version, statements: answers };
+    return {
+      replayed: false,
+      result: request.result,
+      version,
+      statements: answers,
+      ...receiptOf(request.caller, request.requestId),
+    };
   });
 }
 
@@ -306,10 +324,21 @@ export function changesSince(db: SqliteHandle, since: number, limit: number): Ch
  */
 export function sweepChunk(db: SqliteHandle, now: number): SweepAnswer {
   const before = now - DB_LIMITS.retentionMs;
-  const requests = db.run(
-    `DELETE FROM requests WHERE (caller, request_id) IN (SELECT caller, request_id FROM requests WHERE at < ? LIMIT ${DB_LIMITS.sweepChunk})`,
-    [before],
-  ).changes;
+  const requests = db.transaction(() => {
+    const old = db.query<{ caller: string; id: string; at: number; size: number }>(
+      `SELECT caller, request_id AS id, at, octet_length(result) AS size FROM requests WHERE at < ? ORDER BY at LIMIT ${DB_LIMITS.sweepChunk}`,
+      [before],
+    );
+    const freed = new Map<string, { caller: string; at: number; rows: number; bytes: number }>();
+    for (const row of old) {
+      db.run('DELETE FROM requests WHERE caller = ? AND request_id = ?', [row.caller, row.id]);
+      const key = heldKey(row.caller, row.at);
+      const group = freed.get(key) ?? { caller: row.caller, at: row.at, rows: 0, bytes: 0 };
+      freed.set(key, { ...group, rows: group.rows + 1, bytes: group.bytes + row.size });
+    }
+    for (const group of freed.values()) adjustHeld(db, group.caller, group.at, -group.rows, -group.bytes);
+    return old.length;
+  });
   if (requests > 0) return { deleted: requests, more: true };
   return db.transaction(() => {
     const top = db.query<{ top: number | null }>(
@@ -328,24 +357,76 @@ export function sweepChunk(db: SqliteHandle, now: number): SweepAnswer {
 
 /**
  * A caller's own cap (no global one): at most `rows` request ids and `bytes` of stored results inside the caller's window.
- * Counted on the (caller, request_id) key, over at most `rows` rows, so the cost is bounded by the cap and never by the
- * history. Only a NEW id is refused: a held id replays before this runs.
+ * Only a NEW id is refused: a held id replays before this runs.
+ *
+ * The totals are RUNNING ones, kept per caller and per HOUR in `meta` (`held\n<caller>\n<hour>` = `{r, b}`), updated in the
+ * same transaction as every row that is added, settled or removed. A check therefore reads at most `windowHours` small rows
+ * (24 for a ferret, 168 for a person) however many rows the caller holds: summing the rows instead measured ~35-60 ms for a
+ * person near the cap (M, CORE-6d round 1). The window is whole hours (a row counts until its hour leaves the window), and a
+ * caller's rows that predate the totals are simply not counted (there is no backfill; a store with none starts at zero).
  */
 function checkCallerCap(db: SqliteHandle, now: number, caller: string): void {
   const caps = capsOf(caller);
-  const since = now - caps.windowHours * 3_600_000;
-  const held = db.query<{ rows: number; bytes: number | null }>(
-    'SELECT count(*) AS rows, sum(length(result)) AS bytes FROM (SELECT result FROM requests WHERE caller = ? AND at >= ? LIMIT ?)',
-    [caller, since, caps.rows],
-  )[0];
-  const rows = held?.rows ?? 0;
-  const bytes = held?.bytes ?? 0;
+  const { rows, bytes } = heldBy(db, now, caller);
   if (rows >= caps.rows || bytes >= caps.bytes) throw new OpFailure({ kind: 'caller-full', caller, rows, bytes });
 }
 
-/** One request row rewritten or forgotten (see the `settle` request). The rows changed. */
+const HOUR_MS = 3_600_000;
+const hourOf = (at: number): number => Math.floor(at / HOUR_MS);
+/** A `\n` cannot occur in a caller name, so one caller's keys never start another's. */
+const heldPrefix = (caller: string): string => `held\n${caller}\n`;
+const heldKey = (caller: string, at: number): string => heldPrefix(caller) + String(hourOf(at)).padStart(10, '0');
+
+/**
+ * Adds `rows` and `bytes` (either may be negative) to the caller's total for the hour of `at`, in the caller's transaction.
+ * An hour that holds no row any more is removed, so the totals clean themselves up as rows age out through the sweep.
+ */
+export function adjustHeld(db: SqliteHandle, caller: string, at: number, rows: number, bytes: number): void {
+  if (caller === SELF_CALLER) return;
+  const key = heldKey(caller, at);
+  const stored = db.query<{ r: number; b: number }>(
+    "SELECT json_extract(value, '$.r') AS r, json_extract(value, '$.b') AS b FROM meta WHERE key = ? LIMIT 1",
+    [key],
+  )[0];
+  const r = (stored?.r ?? 0) + rows;
+  if (r <= 0) {
+    if (stored !== undefined) db.run('DELETE FROM meta WHERE key = ?', [key]);
+    return;
+  }
+  db.run('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [
+    key,
+    JSON.stringify({ r, b: Math.max(0, (stored?.b ?? 0) + bytes) }),
+  ]);
+}
+
+/** What a caller holds inside its window: BYTES (`octet_length`, never characters) and ids, from the running totals. */
+function heldBy(db: SqliteHandle, now: number, caller: string): { readonly rows: number; readonly bytes: number } {
+  const first = hourOf(now - capsOf(caller).windowHours * HOUR_MS);
+  const prefix = heldPrefix(caller);
+  const held = db.query<{ rows: number; bytes: number }>(
+    "SELECT coalesce(sum(json_extract(value, '$.r')), 0) AS rows, coalesce(sum(json_extract(value, '$.b')), 0) AS bytes FROM meta WHERE key >= ? AND key < ?",
+    [prefix + String(first).padStart(10, '0'), prefix + 'a'],
+  )[0];
+  return { rows: held?.rows ?? 0, bytes: held?.bytes ?? 0 };
+}
+
+/**
+ * A result up to this size always settles: it is a state marker (`in-flight`, `unkept`, `unknown`), the row cap already bounds how
+ * many a caller holds, and refusing one would leave a finished effect looking unfinished.
+ */
+const MARKER_BYTES = 1024;
+
+/**
+ * One request row rewritten or forgotten (see the `settle` request). The rows changed.
+ *
+ * The byte half of the cap is applied HERE too, where the bytes arrive (CORE-6d review B1): a begin row is a few bytes and
+ * the answer lands at settle, so concurrent ids could each pass the begin check and then together hold far more than the
+ * budget. The caller's OTHER rows plus this result must fit (the row being settled is replaced, not added), else
+ * `caller-full` and the row is left as it was. A result up to {@link MARKER_BYTES} always settles.
+ */
 export function settleRequest(
   db: SqliteHandle,
+  now: number,
   caller: string,
   requestId: string,
   digest: string | undefined,
@@ -354,7 +435,23 @@ export function settleRequest(
   if (result !== null) checkWrite(result);
   const guard = digest === undefined ? '' : ' AND digest = ?';
   const key = digest === undefined ? [caller, requestId] : [caller, requestId, digest];
-  return result === null
-    ? db.run(`DELETE FROM requests WHERE caller = ? AND request_id = ?${guard}`, key).changes
-    : db.run(`UPDATE requests SET result = ? WHERE caller = ? AND request_id = ?${guard}`, [result, ...key]).changes;
+  return db.transaction(() => {
+    const old = db.query<{ at: number; size: number }>(
+      `SELECT at, octet_length(result) AS size FROM requests WHERE caller = ? AND request_id = ?${guard} LIMIT 1`,
+      key,
+    )[0];
+    if (old === undefined) return 0;
+    const size = result === null ? 0 : bytesOf(result);
+    if (caller !== SELF_CALLER && size > MARKER_BYTES) {
+      const caps = capsOf(caller);
+      const { rows, bytes } = heldBy(db, now, caller);
+      const own = hourOf(old.at) >= hourOf(now - caps.windowHours * HOUR_MS) ? old.size : 0;
+      if (bytes - own + size > caps.bytes)
+        throw new OpFailure({ kind: 'caller-full', caller, rows, bytes: bytes - own + size });
+    }
+    if (result === null) db.run(`DELETE FROM requests WHERE caller = ? AND request_id = ?${guard}`, key);
+    else db.run(`UPDATE requests SET result = ? WHERE caller = ? AND request_id = ?${guard}`, [result, ...key]);
+    adjustHeld(db, caller, old.at, result === null ? -1 : 0, size - old.size);
+    return 1;
+  });
 }
