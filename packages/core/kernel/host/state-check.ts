@@ -1,4 +1,4 @@
-import type { Log } from '../contract/ports.ts';
+import type { JobsPort, Log } from '../contract/ports.ts';
 import { checkCursorAdvanced, type StateCheckCursor, type StateCheckPage } from './state/state-port.ts';
 
 /** How many collection members one slice looks at: the Pacer measures the real slice and spaces the next one. */
@@ -83,4 +83,55 @@ export class StateCheck {
     for (const target of this.targets) total += (await target.countMembers?.().catch(() => 0)) ?? 0;
     this.total = total;
   }
+}
+
+/** The check's targets: every plugin whose state handle can walk its members, in start order. */
+export function stateCheckTargets(
+  handles: Iterable<readonly [string, Partial<Pick<StateCheckTarget, 'checkPage' | 'countMembers'>> | undefined]>,
+): StateCheckTarget[] {
+  const targets: StateCheckTarget[] = [];
+  for (const [plugin, handle] of handles) {
+    if (handle?.checkPage === undefined) continue;
+    targets.push({
+      plugin,
+      checkPage: handle.checkPage,
+      ...(handle.countMembers === undefined ? {} : { countMembers: handle.countMembers }),
+    });
+  }
+  return targets;
+}
+
+/** The kernel's paced `state-check` job: one page per run; the Pacer spaces the runs, and a fire while one runs queues exactly one more. */
+export function addStateCheckJob(jobs: JobsPort, check: StateCheck): void {
+  jobs.add({
+    id: 'state-check',
+    schedule: { onceAfterStart: true },
+    lane: 'worker',
+    run: async () => {
+      if (await check.step()) jobs.kick('state-check');
+    },
+  });
+}
+
+/** What `fy doctor` says about the walk: how far it is while it runs, and a plugin whose walk stopped on an error. */
+export function stateCheckLines(
+  check: StateCheck | undefined,
+): readonly { plugin: 'kernel'; state: 'warn'; detail: string }[] {
+  const progress = check?.progress();
+  if (progress === undefined) return [];
+  const lines = progress.stopped.map(plugin => ({
+    plugin: 'kernel' as const,
+    state: 'warn' as const,
+    detail: `state check: the walk of ${plugin} stopped on an error, so its remaining members are looked at only when they are read`,
+  }));
+  if (!progress.finished)
+    lines.push({
+      plugin: 'kernel',
+      state: 'warn',
+      detail:
+        progress.total === undefined
+          ? 'state check: starting; collection members are looked at when they are read until it has gone through them'
+          : `state check: ${String(progress.checked)} of ${String(progress.total)} members looked at so far; the rest are looked at when they are read`,
+    });
+  return lines;
 }

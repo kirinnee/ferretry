@@ -166,7 +166,7 @@ import {
   workersFor,
 } from './permissions.ts';
 import type { HostStatePort, PrivatePin, StateCheckCursor, StateCheckPage } from './state/state-port.ts';
-import { StateCheck } from './state-check.ts';
+import { addStateCheckJob, StateCheck, stateCheckLines, stateCheckTargets } from './state-check.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
@@ -710,27 +710,8 @@ async function bootLocked(
   let enabled = yamlEnabled;
   let plan = planWith(enabled);
   const bootNotes: DoctorLine[] = [];
-  /** The background check of collection members (CORE-70): set when jobs start; the doctor says how far it is. */
+  /** The background check of collection members (CORE-70), set when jobs start; the doctor says how far it is. */
   let stateCheckRun: StateCheck | undefined;
-  const stateCheckLines = (): readonly DoctorLine[] => {
-    const progress = stateCheckRun?.progress();
-    if (progress === undefined) return [];
-    const lines: DoctorLine[] = progress.stopped.map(plugin => ({
-      plugin: 'kernel',
-      state: 'warn',
-      detail: `state check: the walk of ${plugin} stopped on an error, so its remaining members are looked at only when they are read`,
-    }));
-    if (!progress.finished)
-      lines.push({
-        plugin: 'kernel',
-        state: 'warn',
-        detail:
-          progress.total === undefined
-            ? 'state check: starting; collection members are looked at when they are read until it has gone through them'
-            : `state check: ${String(progress.checked)} of ${String(progress.total)} members looked at so far; the rest are looked at when they are read`,
-      });
-    return lines;
-  };
   /** A setting left in v4's `config/daemon.json` that 5.0 ignores: a standing doctor line while it is there. Never its value. */
   const leftoverNotes = (): readonly DoctorLine[] =>
     (config.status?.().issues ?? [])
@@ -1505,8 +1486,8 @@ async function bootLocked(
       doctorReport([
         ...bootNotes,
         ...leftoverNotes(),
-        ...stateCheckLines(),
-        ...stateCheckLines(),
+        ...stateCheckLines(stateCheckRun),
+        ...stateCheckLines(stateCheckRun),
         ...pastBudgetLines(home, pastBudget.current),
         ...(await receiptLines()),
         ...(await doctorLines(records, hooks, jobs, data.refused)),
@@ -1852,28 +1833,11 @@ async function bootLocked(
   // 8. Start jobs in start order.
   phases.mark('jobs');
   // The members of every collection, which boot did not look at (CORE-70): a page at a time under the Pacer, after listen.
-  const stateCheck = new StateCheck(
-    order.flatMap(manifest => {
-      const handle = records.get(manifest.id)?.state;
-      const checkPage = handle?.checkPage?.bind(handle);
-      const countMembers = handle?.countMembers?.bind(handle);
-      return checkPage === undefined
-        ? []
-        : [{ plugin: manifest.id, checkPage, ...(countMembers === undefined ? {} : { countMembers }) }];
-    }),
+  stateCheckRun = new StateCheck(
+    stateCheckTargets(order.map(m => [m.id, records.get(m.id)?.state] as const)),
     log.child('state'),
   );
-  stateCheckRun = stateCheck;
-  const checkJobs = jobs.portFor('kernel');
-  checkJobs.add({
-    id: 'state-check',
-    schedule: { onceAfterStart: true },
-    lane: 'worker',
-    run: async () => {
-      // One page per run: the Pacer spaces the runs, and a fire while this one runs queues exactly one more.
-      if (await stateCheck.step()) checkJobs.kick('state-check');
-    },
-  });
+  addStateCheckJob(jobs.portFor('kernel'), stateCheckRun);
   jobs.start();
   phase = 'started';
   serving = true;
