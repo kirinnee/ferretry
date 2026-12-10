@@ -165,7 +165,50 @@ export default definePlugin({
         guard: taskText,
         naturallyIdempotent: KEYED,
       }),
+      // AT-REST REASON FOR `keep: true` on the three reads the app paints from (this one, `GET /v1/board/find` and
+      // `GET /v1/board/counts`; docs/security/held-board.md). This one answers the tag today; the app does not hold a
+      // copy of it yet. `noStore` said "may carry credentials, working-tree bytes,
+      // or a live feed whose value is freshness". None holds here:
+      //  - what is served is authored task text only (`guard`: no pane, page or vault text): titles, summaries, now /
+      //    done / next, PR links and their state, lanes, who owns a task, an ask's text a task shows, and the newest
+      //    five history entries (notes included, which can quote what a ferret saw: the accepted risk the held roll-up
+      //    already names);
+      //  - freshness is kept honest by the etag, a digest of the exact body: a held page is drawn at once, replaced or
+      //    confirmed (`304`) by the next read, and activity going stale with time changes the body, so it changes the
+      //    tag; every write still reads the task itself, never what is held;
+      //  - the device holds it sealed per machine (AES-GCM, non-extractable key), 512 KiB an entry and 4 MiB a machine,
+      //    wiped on unpair, 4403 and a narrowed standing.
       ...taskRoute('GET /v1/board/tasks/:taskId', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        keep: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // One page of tasks (a lane of a project, a task's children, a ferret's tasks) or, with `since`, what changed. HELD
+      // (see the reason above) when a page; a delta's query names a moving version, so it is never held by the device.
+      route('GET /v1/board/find', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        keep: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // (Not compressed: a compressed answer's size depends on its words, and compression opt-in is an audited list, R513 in
+      // scripts/gen/tests/compress-optin.test.ts. A page is at most 50 tasks.)
+      // The header's counts and each lane's count: numbers and the ids of tasks that could not be read. HELD.
+      route('GET /v1/board/counts', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        keep: true,
+        audit: read,
+        guard: { none: 'counts and task ids only' },
+      }),
+      // A task's history behind its window: notes and clarifications, newest first, 50 a page. Live only.
+      ...taskRoute('GET /v1/board/tasks/:taskId/history', {
         minimum: 'operator',
         caller: 'any',
         capability: fleetUse,
