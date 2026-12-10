@@ -46,6 +46,7 @@ import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/sp
 import { splitForSpeech } from '../../../daemon/lib/reply/chunks.ts';
 import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
 import { realCodecs } from '../../support/daemon/stream-codec.ts';
+import { buildOpusWorker, OPUS_WORKER_URL } from '../../support/app/opus-worker.ts';
 
 setDefaultTimeout(180_000);
 
@@ -153,6 +154,7 @@ let browser: Awaited<ReturnType<typeof sharedChromium>>;
 let directory = '';
 let css = '';
 let js = '';
+let opusWorker = '';
 
 beforeAll(async () => {
   browser = await sharedChromium();
@@ -161,15 +163,17 @@ beforeAll(async () => {
     [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/voice-e2e-scene.tsx'],
     { cwd: import.meta.dir, stderr: 'pipe', stdout: 'pipe' },
   );
-  const [stdout, stderr, code] = await Promise.all([
+  const [stdout, stderr, code, worker] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
     child.exited,
+    buildOpusWorker(),
   ]);
   if (code !== 0) throw new Error(`the voice e2e scene did not build (${code}):\n${stderr}\n${stdout}`);
   const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
   css = await readFile(manifest.css, 'utf8');
   js = await readFile(manifest.js, 'utf8');
+  opusWorker = worker;
 }, 240_000);
 
 afterAll(async () => {
@@ -225,24 +229,6 @@ type Win = {
     idle(): boolean;
   } & PageRecord;
 };
-
-// What this browser says about decoding the reply's Opus: the page plays nothing it cannot decode, and CI's browser (its
-// runs show no sound ever scheduled, with no page error) is the one place that has not been shown to decode it.
-const opusDecode = async (page: { evaluate: <T>(fn: () => Promise<T>) => Promise<T> }): Promise<string> =>
-  await page.evaluate(async () => {
-    const decoder = (
-      globalThis as unknown as {
-        AudioDecoder?: { isConfigSupported(config: object): Promise<{ supported?: boolean }> };
-      }
-    ).AudioDecoder;
-    if (decoder === undefined) return 'this browser has no AudioDecoder';
-    try {
-      const answer = await decoder.isConfigSupported({ codec: 'opus', sampleRate: 16_000, numberOfChannels: 1 });
-      return answer.supported === true ? 'yes' : 'this browser says its AudioDecoder cannot decode Opus';
-    } catch (error) {
-      return `AudioDecoder.isConfigSupported threw: ${String(error)}`;
-    }
-  });
 
 describe('voice mode end to end, over a fake ferret and a fake voice of known length', () => {
   it('entry once, live lines at once, stale progress dropped, one heard-note on a barge-in, a plain hush on backgrounding, and the first spoken word', async () => {
@@ -336,6 +322,8 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
         if (url.pathname === '/stream')
           return bun.upgrade(request, { data: {} }) ? undefined : new Response('no', { status: 400 });
         if (url.pathname === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
+        if (url.pathname === OPUS_WORKER_URL)
+          return new Response(opusWorker, { headers: { 'content-type': 'text/javascript' } });
         return new Response(
           `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script>window.__bridge=location.origin</script><script type="module" src="/app.js"></script></body></html>`,
           { headers: { 'content-type': 'text/html' } },
@@ -424,13 +412,6 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       tab.on('pageerror', error => errors.push(error.message));
       await tab.goto(`http://127.0.0.1:${server.port}/`);
       await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
-      const opus = await opusDecode(tab);
-      if (opus !== 'yes') {
-        console.warn(
-          `SKIPPED voice end to end: ${opus}, so the reply's sound can never be scheduled here (handover.md #70: turn it back on when a CI page decodes Opus)`,
-        );
-        return;
-      }
 
       const record = async (): Promise<PageRecord> =>
         await tab.evaluate(() => {

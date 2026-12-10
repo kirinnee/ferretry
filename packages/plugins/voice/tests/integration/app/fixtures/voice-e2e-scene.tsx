@@ -21,7 +21,8 @@ import { VoiceModeButton } from '../../../../app/components/voice-mode-button.ts
 import { VoiceModeSlot } from '../../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../../app/hooks/use-read-aloud.ts';
 import { createPacketDecoder } from '../../../../app/lib/stream/opus-decoder.ts';
-import { browserOpusEnvironment } from '../../../../app/lib/stream/opus-env.ts';
+import { browserOpusEnvironment, provideOpusWorker } from '../../../../app/lib/stream/opus-env.ts';
+import { OPUS_WORKER_URL } from '../../../support/app/opus-worker.ts';
 import { createPacketEncoder, type PacketEncoder } from '../../../../app/lib/stream/opus-encoder.ts';
 import { createReplyPlayer, type PlayerContext } from '../../../../app/lib/stream/reply-player.ts';
 import type { MicSource, ReplyPlayer } from '../../../../app/lib/stream/voice-stream.ts';
@@ -108,10 +109,12 @@ const agent = {
 
 /**
  * How long the page's Opus decoder and encoder have to prove themselves before the player falls back to the worker. The product
- * allows 500 ms (a person waiting on a phone); a scene has NO worker, so a runner that is slow to open WebCodecs (six browser
- * groups at once on a CI box) would leave every line without sound. A scene waits as long as the test does.
+ * allows 500 ms (a person waiting on a phone); a runner that is slow to open WebCodecs (six browser groups at once on a CI box)
+ * would fall back for no reason of the browser's, so a scene waits as long as the test does.
  */
 const PROBE_MS = 30_000;
+// The real WebAssembly worker the decoder falls back to where WebCodecs answers at 48 kHz (CI's Chrome 156): `opus-worker.ts`.
+provideOpusWorker(async () => OPUS_WORKER_URL);
 
 const origin = performance.now();
 /**
@@ -185,6 +188,7 @@ const mic: MicSource = {
     const begun = performance.now();
     let sent = 0;
     let chain: Promise<void> = Promise.resolve();
+    let stopped = false;
     const timer = setInterval(() => {
       // Units are due 40 ms apart on the wall clock, so a late timer catches up instead of drifting.
       const due = Math.floor((performance.now() - begun) / 40);
@@ -195,10 +199,17 @@ const mic: MicSource = {
         const samples = Int16Array.from({ length: 640 }, (_, index) =>
           loud ? Math.round(12_000 * Math.sin(((sent * 640 + index) * 2 * Math.PI * 300) / 16_000)) : 0,
         );
-        chain = chain.then(async () => onUnit({ samples, packet: await encoder.encode(samples) }));
+        // A unit still waiting for the encoder when the microphone stops is dropped (closing the encoder refuses it), as a
+        // real microphone drops what it had not sent; any other failure stays a page error.
+        chain = chain
+          .then(async () => onUnit({ samples, packet: await encoder.encode(samples) }))
+          .catch((error: unknown) => {
+            if (!stopped) throw error;
+          });
       }
     }, 20);
     mic.stop = () => {
+      stopped = true;
       clearInterval(timer);
       encoder.close();
     };
