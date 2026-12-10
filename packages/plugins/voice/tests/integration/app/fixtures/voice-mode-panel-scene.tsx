@@ -14,7 +14,10 @@
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { decodeLineFrame, type StreamSnapshot } from '../../../../contract/index.ts';
+import { createPacketDecoder } from '../../../../app/lib/stream/opus-decoder.ts';
+import { browserOpusEnvironment } from '../../../../app/lib/stream/opus-env.ts';
 import { createPacketEncoder } from '../../../../app/lib/stream/opus-encoder.ts';
+import { createVoiceModePlayer } from '../../../../app/lib/stream/reply-player.ts';
 import { COLD_LINK_CLASS, downUnit, unitOf } from '../../../support/app/stream-wire.ts';
 import { ReadAloudProvider } from '../../../../app/hooks/use-read-aloud.ts';
 import { createReadAloud } from '../../../../app/lib/voice-chat/read-aloud.ts';
@@ -54,7 +57,15 @@ const fake = {
   entries: [] as { ferretId: string; session: string }[],
 };
 (window as unknown as { __fake: typeof fake }).__fake = fake;
+/**
+ * How long the page's Opus decoder and encoder have to prove themselves before the player falls back to the worker. The product
+ * allows 500 ms (a person waiting on a phone); a scene has NO worker, so a runner that is slow to open WebCodecs (six browser
+ * groups at once on a CI box) would leave every line without sound. A scene waits as long as the test does.
+ */
+const PROBE_MS = 30_000;
+
 // Watches the page's REAL audio context without changing what it does: counts each scheduled sound and keeps its clock readable.
+
 const createSource = AudioContext.prototype.createBufferSource;
 AudioContext.prototype.createBufferSource = function createBufferSource(this: AudioContext) {
   const source = createSource.call(this);
@@ -78,7 +89,7 @@ const snapshot = (patch: Partial<StreamSnapshot>, packets: readonly Uint8Array[]
  * page's real player decodes what the machine "says". Made once, on first use.
  */
 const tonePackets = (async (): Promise<Uint8Array[]> => {
-  const encoder = await createPacketEncoder('a');
+  const encoder = await createPacketEncoder('a', browserOpusEnvironment(), PROBE_MS);
   const pcm = Int16Array.from({ length: 3_200 }, (_, index) => Math.round(Math.sin(index / 9) * 1_500));
   const packets: Uint8Array[] = [];
   for (let frame = 0; frame < 5; frame += 1)
@@ -286,6 +297,7 @@ function Scene() {
           <VoiceModeSlot
             client={client as never}
             createMic={() => mic}
+            createPlayer={() => createVoiceModePlayer(() => createPacketDecoder(browserOpusEnvironment(), PROBE_MS))}
             fallback={
               <div data-fake-composer="" style={{ alignItems: 'center', display: 'flex', gap: 8 }}>
                 <textarea

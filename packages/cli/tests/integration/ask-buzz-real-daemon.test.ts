@@ -19,7 +19,8 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 setDefaultTimeout(180_000);
 
 const PRELOAD = join(import.meta.dir, 'support/push-capture-preload.ts');
-const AT = '2026-11-10T09:00:00.000Z';
+// Now, not a fixed day: the daemon removes a paired device idle for 30 days, so a planted date aged out of the test on 2026-12-10.
+const AT = new Date().toISOString();
 const DEVICE = `fy_device_id_${'p'.repeat(22)}`;
 
 /** One enrolled phone, planted as state for a daemon whose identity is planted too (a device grant belongs to ONE daemon id). */

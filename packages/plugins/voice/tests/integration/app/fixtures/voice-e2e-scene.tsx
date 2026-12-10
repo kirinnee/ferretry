@@ -20,6 +20,8 @@ import { decodeLineFrame, SPEAK_FRAME_BYTES } from '../../../../contract/index.t
 import { VoiceModeButton } from '../../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../../app/hooks/use-read-aloud.ts';
+import { createPacketDecoder } from '../../../../app/lib/stream/opus-decoder.ts';
+import { browserOpusEnvironment } from '../../../../app/lib/stream/opus-env.ts';
 import { createPacketEncoder, type PacketEncoder } from '../../../../app/lib/stream/opus-encoder.ts';
 import { createReplyPlayer, type PlayerContext } from '../../../../app/lib/stream/reply-player.ts';
 import type { MicSource, ReplyPlayer } from '../../../../app/lib/stream/voice-stream.ts';
@@ -104,6 +106,13 @@ const agent = {
 
 // ─── the audio device ───────────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * How long the page's Opus decoder and encoder have to prove themselves before the player falls back to the worker. The product
+ * allows 500 ms (a person waiting on a phone); a scene has NO worker, so a runner that is slow to open WebCodecs (six browser
+ * groups at once on a CI box) would leave every line without sound. A scene waits as long as the test does.
+ */
+const PROBE_MS = 30_000;
+
 const origin = performance.now();
 /**
  * The line each sound that is still being decoded belongs to, in the order the player was asked (it decodes one packet at a
@@ -142,7 +151,7 @@ const audio: PlayerContext = {
 
 /** The real player, watched: which line each sound belongs to, where the person's ears were when it was asked, and every stop. */
 const makePlayer = (): ReplyPlayer => {
-  const real = createReplyPlayer(audio);
+  const real = createReplyPlayer(audio, () => createPacketDecoder(browserOpusEnvironment(), PROBE_MS));
   return {
     play: (packets, samples, id) => {
       played.push({ id, samples, at: performance.now() });
@@ -172,7 +181,7 @@ let micMuted = false;
 const mic: MicSource = {
   start: async (onUnit, linkClass) => {
     // The page's REAL encoder (WebCodecs in this browser), so the machine's real stream decodes real Opus.
-    const encoder: PacketEncoder = await createPacketEncoder(linkClass);
+    const encoder: PacketEncoder = await createPacketEncoder(linkClass, browserOpusEnvironment(), PROBE_MS);
     const begun = performance.now();
     let sent = 0;
     let chain: Promise<void> = Promise.resolve();
