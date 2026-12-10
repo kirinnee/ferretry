@@ -5,7 +5,7 @@ import plugin from '../../../manifest.ts';
 import { ENTRY_LEASE_MS, VOICE_ENTRY_MESSAGE } from '../../../contract/index.ts';
 import { enterVoiceChat, VoiceEntryRefused, type VoiceEntryDeps } from '../../../daemon/lib/stream/entry.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
-import { voiceRoutes } from '../../../daemon/routes.ts';
+import { entryRoutes } from '../../../daemon/routes/entry.ts';
 
 /**
  * A phone's own voice mode asks the MACHINE to tell the ferret (`POST /v1/voice/entry`), against the same claim the stream
@@ -114,8 +114,7 @@ describe('the phone asks the machine to tell the ferret', () => {
 });
 
 describe('POST /v1/voice/entry', () => {
-  const none = {} as never;
-  const routes = (entry: Parameters<typeof voiceRoutes>[5]) => voiceRoutes(none, none, none, none, none, entry);
+  const routes = entryRoutes;
   const call = (body: string) =>
     ({ request: new Request('http://x/v1/voice/entry', { method: 'POST', body }) }) as never;
 
@@ -148,9 +147,7 @@ describe('who may ask, and how much', () => {
 
   test('the body is read under a route-sized limit, and an oversize body is a 413', async () => {
     let asked: number | undefined;
-    const handler = voiceRoutes(none, none, none, none, none, async body => enterVoiceChat(rig().deps, body))[
-      'POST /v1/voice/entry'
-    ];
+    const handler = entryRoutes(async body => enterVoiceChat(rig().deps, body))['POST /v1/voice/entry'];
     const request = {
       text: async (limit?: number) => {
         asked = limit;
@@ -173,5 +170,3 @@ describe('who may ask, and how much', () => {
     expect(refused.sent).toHaveLength(2);
   });
 });
-
-const none = {} as never;

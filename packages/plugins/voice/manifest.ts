@@ -1,7 +1,7 @@
-import { cap, GatePort } from '@ferretry/core-gate/contract';
+import { GatePort } from '@ferretry/core-gate/contract';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
-import { definePlugin, panel, settingsTab, socket, verb } from '@ferretry/kernel/manifest';
+import { definePlugin } from '@ferretry/kernel/manifest';
 import {
   CLEANUP_PROVIDERS,
   ELEVENLABS_HOST,
@@ -15,15 +15,10 @@ import {
   VOICE_READ_MODELS,
   VoicePort,
 } from './contract/index.ts';
-import {
-  CONVERSATION_ABOVE_COMPOSER_SLOT,
-  CONVERSATION_COMPOSER_SLOT,
-  CONVERSATION_ROW_ACTIONS_SLOT,
-  ConversationPort,
-} from '@ferretry/plugin-conversation/contract';
+import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
-import { voiceRoutes } from './manifest/routes.ts';
+import actions, { ui } from './manifest/generated/actions.ts';
 
 /**
  * Voice (§2.3): talk instead of type. Recognition runs in the browser; the daemon's part is the one JSON exchange a
@@ -33,6 +28,9 @@ import { voiceRoutes } from './manifest/routes.ts';
  *
  * Keys are Vault secrets by NAME (`GROQ_API_KEY`, `CEREBRAS_API_KEY`, `JEV_API_KEY`), spent only through the Vault's
  * outbound holder (`authorizeFetch`, S162–S166); `voice.yaml` never holds one.
+ *
+ * This file is the hand-written shell: who the plugin is, what it needs and what it may reach. Its routes, socket, verbs,
+ * panels and settings tabs are `manifest/actions/NN-<feature>.actions.ts`, merged by the generator in file-name order.
  */
 export default definePlugin({
   id: 'voice',
@@ -57,78 +55,9 @@ export default definePlugin({
   uses: { logins: LoginsPort, conversation: ConversationPort, connections: ConnectionsPort },
   provides: { voice: VoicePort },
 
-  actions: {
-    routes: voiceRoutes,
-    sockets: [
-      // The voice stream (§14, unit 4): the microphone up, the words down, and the machine sends each finished turn to the
-      // ferret itself, which needs fleet.use as well as voice.use (checked at the start and before every send). A person's own device only: a ferret's session credential is not a grant caller, so `caller: 'person'`
-      // is what keeps it from streaming audio to this machine or sending as the person.
-      socket('GET /v1/voice/stream', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: cap('voice', 'use'),
-        audit: {
-          skip: 'a stream is opened, not an act: each message it sends is recorded by the stream itself, as a typed send is (agent.prompted, action send)',
-        },
-        guard: {
-          none: "audio in and fixed-shape snapshots out; the words are the speaker's own, from no pane, page or vault",
-        },
-      }),
-    ],
-    cli: [
-      verb('voice [text...]', {
-        summary: 'clean up dictated text through the enhancement provider (same as voice enhance)',
-        args: [{ name: 'text', help: 'the text to clean up', variadic: true }],
-        options: [
-          { flag: '-m, --model <model>', help: 'the enhancement model to use instead of the provider default' },
-          { flag: '-t, --term <term>', help: 'a proper noun the model keeps mangling; repeat for each (default: [])' },
-          { flag: '-c, --context <text>', help: 'what the dictation is about, to disambiguate homophones' },
-          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
-        ],
-      }),
-      verb('voice enhance', {
-        summary: 'clean up dictated text — punctuation, casing and proper nouns',
-        args: [{ name: 'text', help: 'the text to clean up', variadic: true }],
-        options: [
-          { flag: '-m, --model <model>', help: 'the enhancement model to use instead of the provider default' },
-          { flag: '-t, --term <term>', help: 'a proper noun the model keeps mangling; repeat for each (default: [])' },
-          { flag: '-c, --context <text>', help: 'what the dictation is about, to disambiguate homophones' },
-          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
-        ],
-      }),
-    ],
-  },
+  actions: { ...actions },
 
-  ui: {
-    panels: [
-      panel('composer.tools', { id: 'dictation', order: 20 }),
-      // "Read aloud" in an assistant message's footer (Conversation's `conversation.row-actions` slot).
-      panel(CONVERSATION_ROW_ACTIONS_SLOT, { id: 'read-aloud', order: 10 }),
-      // "Read replies aloud": reads a finished reply (or a question) while the device setting is on (Conversation's `conversation.above-composer` slot).
-      panel(CONVERSATION_ABOVE_COMPOSER_SLOT, { id: 'auto-read', order: 40 }),
-      // Voice mode: its button in the composer's tools, and its panel standing in front of the composer (Conversation's `conversation.composer` slot).
-      panel('composer.tools', { id: 'voice-mode-button', order: 25 }),
-      panel(CONVERSATION_COMPOSER_SLOT, { id: 'voice-mode', order: 10 }),
-      // First-run steps (Onboarding's steps screen offers this slot): this device's two client steps, Voice then Speed-ups.
-      panel('onboarding.step', { id: 'onboarding-voice', order: 3 }),
-      panel('onboarding.step', { id: 'onboarding-speedups', order: 4 }),
-      // One provider's key row (subject = the provider): a page that is not Settings (the Warden's first run) mounts the Jev one.
-      panel('settings', { id: 'speedup-key', order: 80 }),
-    ],
-    settings: [
-      // Split by where it is kept (r10 S5): Voice holds what THIS BROWSER does (dictation, engine, shortcut, auto-read, device keys);
-      // Voice clean-up is the machine's own `voice.yaml` prompts, shared by every device paired to it.
-      settingsTab('voice', { icon: 'mic', group: 'behaviour', label: 'Voice', order: 60, scope: 'device' }),
-      settingsTab('voice-cleanup', {
-        icon: 'sparkles',
-        group: 'behaviour',
-        label: 'Voice clean-up',
-        order: 61,
-        scope: 'machine',
-      }),
-      settingsTab('speedups', { icon: 'zap', group: 'advanced', label: 'Speed-ups', order: 70 }),
-    ],
-  },
+  ui: { ...ui },
 
   data: {
     state: [SPEEDUP_TESTS_STATE, MODELS_STATE, REPLY_SPEND_STATE, VERIFIED_STATE],
