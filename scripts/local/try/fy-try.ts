@@ -9,7 +9,8 @@
  *   fy-try down <pr>            remove the container and everything of the instance
  *
  * THE RULES THIS FILE KEEPS (each one is a measured failure of something simpler):
- *   - A test instance can touch only what is mounted into its container: `/nix` read-only, its own binaries read-only, its
+ *   - A test instance can touch only what is mounted into its container: `/nix/store` read-only (never `/nix`: its `var/`
+ *     holds the nix-daemon socket), its own binaries read-only, its
  *     own home, and the two personal logins (`~/.claude`, `~/.claude.json`, `~/.codex`). No docker socket, not privileged,
  *     bridge network, no published port, no added capability, uid 1000. The tool reads that back from `docker inspect`
  *     after every start and refuses an instance that differs.
@@ -34,7 +35,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   ACCOUNT_PROBLEM_SENTENCE,
   APP_RUN_APPEAR_MS,
@@ -57,6 +58,7 @@ import {
   buildContainerName,
   buildRunArgs,
   buildTree,
+  bunCacheVolume,
   chooseSlot,
   claudeAccount,
   codexAccount,
@@ -72,7 +74,9 @@ import {
   findAppRun,
   fullSentence,
   gateYaml,
+  homeProblem,
   hostCredentialHome,
+  isBunCacheVolumeName,
   inHome,
   instanceRunArgs,
   isTryContainerName,
@@ -82,6 +86,7 @@ import {
   nixStoreDirs,
   pairFallbackLine,
   pairHeader,
+  pairTerminalProblem,
   pairedSentence,
   parseAllowedAccounts,
   parseInspect,
@@ -107,6 +112,7 @@ import {
   wasInterrupted,
   workflowUrl,
 } from './lib.ts';
+import { copyBuiltFile } from './safe-copy.ts';
 
 // ─── the machine ─────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -148,10 +154,14 @@ const withoutBanner = (text: string): string =>
     .join('\n');
 
 /** A host-side tool (gh, git, docker, direnv) with this process's own environment. Never used to run PR code. */
-function host(cmd: readonly string[], options: { cwd?: string; input?: string } = {}): Ran {
+function host(
+  cmd: readonly string[],
+  options: { cwd?: string; input?: string; env?: Readonly<Record<string, string>> } = {},
+): Ran {
   const [file, ...args] = cmd;
   const run = spawnSync(file ?? '', args, {
     cwd: options.cwd,
+    ...(options.env === undefined ? {} : { env: options.env }),
     input: options.input,
     encoding: 'utf8',
     maxBuffer: 1 << 28,
@@ -187,6 +197,13 @@ const docker = (args: readonly string[], options: { input?: string } = {}): Ran 
 function removeContainer(name: string): void {
   if (!isTryContainerName(name)) fail(`refusing to remove a container named ${name}`);
   docker(['rm', '--force', name]);
+}
+
+/** Remove one PR's bun cache volume by EXACT name (a name of any other shape is refused). */
+function removeBunCache(pr: number): void {
+  const name = bunCacheVolume(pr);
+  if (!isBunCacheVolumeName(name)) fail(`refusing to remove a volume named ${name}`);
+  docker(['volume', 'rm', '--force', name]);
 }
 
 const containerRunning = (slot: number): boolean =>
@@ -264,20 +281,23 @@ function writeSlots(records: readonly SlotRecord[]): void {
 }
 
 /** One `fy-try` changes the slot table at a time: a directory is the lock (its creation is atomic). */
-async function withLock<T>(action: () => T): Promise<T> {
-  const lock = join(ROOT, '.lock');
-  const deadline = Date.now() + 30_000;
+async function withLock<T>(
+  action: () => T,
+  { name = '.lock', staleMs = 120_000, waitMs = 30_000 }: { name?: string; staleMs?: number; waitMs?: number } = {},
+): Promise<T> {
+  const lock = join(ROOT, name);
+  const deadline = Date.now() + waitMs;
   for (;;) {
     try {
       mkdirSync(lock);
       break;
     } catch {
       try {
-        if (Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { recursive: true, force: true });
+        if (Date.now() - statSync(lock).mtimeMs > staleMs) rmSync(lock, { recursive: true, force: true });
       } catch {
         // the holder just released it
       }
-      if (Date.now() > deadline) fail('another fy-try holds the slot table; try again in a moment');
+      if (Date.now() > deadline) fail('another fy-try holds the lock ' + name + '; try again in a moment');
       await Bun.sleep(200);
     }
   }
@@ -483,19 +503,36 @@ async function buildApp(pr: number): Promise<AppRun> {
  * the code under test. The build container gets the `/nix/store` entries of that PATH (through its read-only `/nix`).
  */
 function toolchainDirs(repoDir: string): readonly string[] {
+  // A minimal environment: the caller's own PATH (its /nix/store entries) must not become part of the build's toolchain, and
+  // direnv/nix evaluate a flake the caller's variables could steer. Only HOME and the folders of the three tools it needs.
+  const tool = (name: string): string => Bun.which(name) ?? fail(`${name} was not found on PATH`);
+  const nixDefault = '/nix/var/nix/profiles/default/bin';
+  const env = {
+    HOME: USER_HOME,
+    LANG: 'C.UTF-8',
+    PATH: [
+      ...new Set([
+        dirname(tool('direnv')),
+        dirname(tool('git')),
+        ...(existsSync(nixDefault) ? [nixDefault] : []),
+        '/usr/bin',
+        '/bin',
+      ]),
+    ].join(':'),
+  };
   const fetched = host(
     ['git', 'fetch', '--quiet', 'origin', `+refs/heads/${BASE_BRANCH}:refs/remotes/origin/${BASE_BRANCH}`],
-    { cwd: repoDir },
+    { cwd: repoDir, env },
   );
   if (fetched.code !== 0) fail(`git fetch of ${BASE_BRANCH} failed: ${fetched.err.trim()}`);
   const base = baseTree(ROOT);
   const target = `origin/${BASE_BRANCH}`;
   const placed = existsSync(join(base, '.git'))
-    ? host(['git', 'checkout', '--quiet', '--detach', target], { cwd: base })
-    : host(['git', 'worktree', 'add', '--quiet', '--detach', base, target], { cwd: repoDir });
+    ? host(['git', 'checkout', '--quiet', '--detach', target], { cwd: base, env })
+    : host(['git', 'worktree', 'add', '--quiet', '--detach', base, target], { cwd: repoDir, env });
   if (placed.code !== 0) fail(`could not place the trusted base checkout at ${base}: ${placed.err.trim()}`);
-  host(['direnv', 'allow', base]);
-  const asked = host(['direnv', 'exec', base, 'sh', '-c', 'printf %s "$PATH"']);
+  host(['direnv', 'allow', base], { env });
+  const asked = host(['direnv', 'exec', base, 'sh', '-c', 'printf %s "$PATH"'], { env });
   const dirs = nixStoreDirs(asked.out);
   if (dirs.length === 0) fail(`the base checkout's dev shell gave no /nix/store tools: ${asked.err.trim()}`);
   return dirs;
@@ -511,7 +548,12 @@ async function buildDaemon(pr: number, slot: number, mergeCommit: string, repoDi
       `PR ${pr}'s merge ref is ${short(fetched)} but GitHub says ${short(mergeCommit)}: the PR just moved; run again`,
     );
   }
-  const toolDirs = toolchainDirs(repoDir);
+  // One at a time: two `up`s must not race on the base checkout's index lock. A first nix evaluation can be slow.
+  const toolDirs = await withLock(() => toolchainDirs(repoDir), {
+    name: '.base-lock',
+    staleMs: 15 * 60_000,
+    waitMs: 10 * 60_000,
+  });
   const tree = buildTree(ROOT, pr);
   rmSync(tree, { recursive: true, force: true });
   mkdirSync(tree, { recursive: true });
@@ -550,11 +592,11 @@ async function buildDaemon(pr: number, slot: number, mergeCommit: string, repoDi
       ['fyd-browser-worker', 'fyd-browser-worker'],
     ] as const) {
       const built = join(tree, 'dist', 'bin', `${from}-linux-x64-baseline`);
-      if (!existsSync(built)) fail(`the compile did not produce ${built}`);
       const target = join(bin, to);
       rmSync(target, { force: true });
-      host(['cp', '--', built, target]);
-      host(['chmod', '755', target]);
+      // The tree was written by PR code: a link, a FIFO or a hard link there is refused, never followed (`cp` would follow).
+      const refused = copyBuiltFile(tree, built, target);
+      if (refused !== undefined) fail(refused);
     }
     const origin = appOrigin(pr);
     if (!readFileSync(join(bin, 'fyd')).includes(Buffer.from(origin))) fail(`${origin} is not compiled into fyd`);
@@ -765,6 +807,8 @@ function clearScreen(): void {
 }
 
 async function pair(pr: number): Promise<void> {
+  const terminal = pairTerminalProblem(process.stdin.isTTY === true, process.stdout.isTTY === true);
+  if (terminal !== undefined) fail(terminal);
   const record = readSlots().find(item => item.pr === pr);
   if (record === undefined) fail(`PR ${pr} has no instance; run: fy-try up ${pr}`);
   const slot = record?.slot ?? 0;
@@ -879,13 +923,16 @@ async function down(pr: number): Promise<void> {
   stopFerrets(slot);
   removeContainer(containerName(slot));
   removeContainer(buildContainerName(slot));
+  removeBunCache(pr);
   rmSync(buildTree(ROOT, pr), { recursive: true, force: true });
   rmSync(join(ROOT, 'build', `pr-${pr}.log`), { force: true });
   const root = slotRoot(ROOT, slot);
   if (root !== join(ROOT, String(slot))) fail('refusing to remove an unexpected path');
   rmSync(root, { recursive: true, force: true });
   await withLock(() => writeSlots(dropSlot(readSlots(), slot)));
-  console.log(`✅ PR ${pr} is down: ${containerName(slot)} removed, ${root} removed, slot ${slot} is free`);
+  console.log(
+    `✅ PR ${pr} is down: ${containerName(slot)} removed, ${bunCacheVolume(pr)} removed, ${root} removed, slot ${slot} is free`,
+  );
 }
 
 // ─── main ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -897,6 +944,9 @@ const usage = `usage:
   fy-try down <pr>            remove an instance and everything of it`;
 
 async function main(argv: readonly string[]): Promise<void> {
+  // `os.homedir()` reads $HOME, and every mount path is built from it: it must be uid 1000's own passwd home.
+  const homeRefusal = homeProblem(USER_HOME, readFileSync('/etc/passwd', 'utf8'));
+  if (homeRefusal !== undefined) fail(homeRefusal);
   const [verb, ...rest] = argv;
   const flags = rest.filter(arg => arg.startsWith('--'));
   const operands = rest.filter(arg => !arg.startsWith('--'));

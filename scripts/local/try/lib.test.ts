@@ -1,4 +1,18 @@
 import { describe, expect, test } from 'bun:test';
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+  linkSync,
+  readFileSync,
+  existsSync,
+} from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { copyBuiltFile } from './safe-copy.ts';
 import { localOnlyNotice } from '../../../packages/plugins/access/cli/shell.ts';
 import {
   FORBIDDEN_DOCKER_FLAGS,
@@ -6,6 +20,14 @@ import {
   INSTANCE_ENV_NAMES,
   accountProblem,
   appLink,
+  builtFileProblem,
+  bunCacheVolume,
+  exposesNixVar,
+  homeProblem,
+  isBunCacheVolumeName,
+  mountSyntaxProblem,
+  pairTerminalProblem,
+  passwdHome,
   appOrigin,
   appRunTitle,
   buildContainerName,
@@ -100,7 +122,7 @@ describe('origin, port and names', () => {
 
 const profile = '/nix/store/p-profile/bin';
 const exactMounts = [
-  '/nix -> /nix ro',
+  '/nix/store -> /nix/store ro',
   '/home/u/.fy-try/2/bin -> /fy/bin ro',
   '/home/u/.fy-try/2/home -> /home/u/.ferretry rw',
   '/home/u/.claude -> /home/u/.claude rw',
@@ -136,7 +158,7 @@ describe('the instance container', () => {
       instanceMounts(paths)
         .filter(mount => mount.readOnly)
         .map(mount => mount.dst),
-    ).toEqual(['/nix', '/fy/bin']);
+    ).toEqual(['/nix/store', '/fy/bin']);
   });
   test('the forbidden flags never appear in any argv', () => {
     const everything = [
@@ -215,8 +237,8 @@ describe('the build container', () => {
     });
   });
   test('it sees the toolchain read-only, the one tree and the cache volume, and nothing of the home', () => {
-    expect(buildMounts('/t').map(mountKey)).toEqual(['/nix -> /nix ro', '/t -> /src rw']);
-    expect(args).toContain('--mount=type=volume,src=fy-try-bun-cache,dst=/cache');
+    expect(buildMounts('/t').map(mountKey)).toEqual(['/nix/store -> /nix/store ro', '/t -> /src rw']);
+    expect(args).toContain('--mount=type=volume,src=fy-try-bun-cache-3100,dst=/cache');
     expect(args.filter(arg => arg.startsWith('--mount=')).length).toBe(3);
     expect(args.join(' ')).not.toContain('.claude');
     expect(args.join(' ')).not.toContain('.fy-try/allowed');
@@ -544,5 +566,161 @@ describe('status', () => {
     expect(wasInterrupted(1, 'SIGINT')).toBe(true);
     expect(wasInterrupted(1, undefined)).toBe(false);
     expect(wasInterrupted(0, undefined)).toBe(false);
+  });
+});
+
+describe('r2: the nix-daemon socket, steered paths, links in the build tree, the pairing terminal', () => {
+  test('no container mounts /nix itself: only /nix/store, so /nix/var (the daemon socket) is not there', () => {
+    for (const mount of [...instanceMounts(paths), ...buildMounts('/t')]) {
+      expect(exposesNixVar(mount)).toBe(false);
+      expect(mount.src === '/nix' || mount.dst === '/nix').toBe(false);
+    }
+    expect(instanceMounts(paths)[0]).toEqual({ src: '/nix/store', dst: '/nix/store', readOnly: true });
+    expect(buildMounts('/t')[0]).toEqual({ src: '/nix/store', dst: '/nix/store', readOnly: true });
+  });
+  test('a mount that exposes /nix/var, /nix or / is a problem of the container', () => {
+    for (const src of ['/nix', '/nix/', '/nix/var', '/nix/var/nix/daemon-socket', '/']) {
+      expect(exposesNixVar({ src, dst: '/x', readOnly: true })).toBe(true);
+      expect(exposesNixVar({ src: '/x', dst: src, readOnly: true })).toBe(true);
+    }
+    expect(exposesNixVar({ src: '/nix/store', dst: '/nix/store', readOnly: true })).toBe(false);
+    const wide = [...instanceMounts(paths).slice(1), { src: '/nix', dst: '/nix', readOnly: true }].map(mount => ({
+      Source: mount.src,
+      Destination: mount.dst,
+      RW: !mount.readOnly,
+    }));
+    const facts = parseInspect([
+      {
+        State: { Running: true },
+        Config: { User: '1000:1000', Env: [] },
+        HostConfig: { Init: true, NetworkMode: 'bridge', RestartPolicy: { Name: 'no' } },
+        Mounts: wide,
+      },
+    ]);
+    expect(facts).toBeDefined();
+    expect(containerProblems(facts!, paths, profile).some(text => text.includes('/nix/var'))).toBe(true);
+  });
+  test('the bun cache volume is one per PR, and only that shape may be removed', () => {
+    expect(bunCacheVolume(3109)).toBe('fy-try-bun-cache-3109');
+    expect(bunCacheVolume(1)).not.toBe(bunCacheVolume(2));
+    expect(isBunCacheVolumeName('fy-try-bun-cache-3109')).toBe(true);
+    for (const bad of [
+      'fy-try-bun-cache',
+      'fy-try-bun-cache-',
+      'fy-try-bun-cache-0',
+      'fy-try-bun-cache-1 2',
+      'other',
+      'fy-try-bun-cache-*',
+    ])
+      expect(isBunCacheVolumeName(bad)).toBe(false);
+  });
+  test('a path with a comma or an equals sign cannot become a mount key', () => {
+    const bad = { src: '/home/u,x/.claude', dst: '/home/u/.claude', readOnly: false };
+    expect(mountSyntaxProblem(bad)).toContain('comma');
+    expect(mountSyntaxProblem({ src: '/a=b', dst: '/c', readOnly: false })).toBeDefined();
+    expect(mountSyntaxProblem({ src: '/a', dst: '/c,readonly=false', readOnly: false })).toBeDefined();
+    expect(mountSyntaxProblem({ src: '/a/b', dst: '/c', readOnly: false })).toBeUndefined();
+    expect(() => instanceRunArgs({ ...paths, userHome: '/home/u,x' }, profile)).toThrow('comma');
+    expect(() => buildRunArgs(2, 3100, '/t,u', ['/nix/store/x/bin'], '1')).toThrow('comma');
+  });
+  test('the home must be uid 1000 passwd home', () => {
+    const passwd = 'root:x:0:0::/root:/bin/sh\nkirin:x:1000:1000::/home/kirin:/usr/bin/zsh\n';
+    expect(passwdHome(passwd, 1000)).toBe('/home/kirin');
+    expect(passwdHome(passwd, 5)).toBeUndefined();
+    expect(homeProblem('/home/kirin', passwd)).toBeUndefined();
+    expect(homeProblem('/tmp/evil', passwd)).toContain('HOME');
+    expect(homeProblem('/home/kirin', 'root:x:0:0::/root:/bin/sh\n')).toContain('no line');
+  });
+  test('only a plain file with one name may be copied', () => {
+    expect(builtFileProblem({ regular: true, symlink: false, nlink: 1 }, 'f')).toBeUndefined();
+    expect(builtFileProblem({ regular: false, symlink: true, nlink: 1 }, 'f')).toContain('symbolic link');
+    expect(builtFileProblem({ regular: false, symlink: false, nlink: 1 }, 'f')).toContain('regular file');
+    expect(builtFileProblem({ regular: true, symlink: false, nlink: 2 }, 'f')).toContain('hard links');
+  });
+  test('pair needs a terminal on both ends', () => {
+    expect(pairTerminalProblem(true, true)).toBeUndefined();
+    expect(pairTerminalProblem(true, false)).toContain("owner's terminal");
+    expect(pairTerminalProblem(false, true)).toContain("owner's terminal");
+    expect(pairTerminalProblem(false, false)).toBeDefined();
+  });
+});
+
+describe('r2: copying what the PR build wrote', () => {
+  const made = (): { tree: string; bin: string; out: string; clean: () => void } => {
+    const tree = mkdtempSync(join(tmpdir(), 'fy-try-copy-'));
+    const bin = join(tree, 'dist', 'bin');
+    mkdirSync(bin, { recursive: true });
+    const out = mkdtempSync(join(tmpdir(), 'fy-try-out-'));
+    return {
+      tree,
+      bin,
+      out,
+      clean: () => {
+        rmSync(tree, { recursive: true, force: true });
+        rmSync(out, { recursive: true, force: true });
+      },
+    };
+  };
+  test('a regular file is copied, executable', () => {
+    const t = made();
+    try {
+      writeFileSync(join(t.bin, 'fy-linux-x64-baseline'), 'BYTES');
+      expect(copyBuiltFile(t.tree, join(t.bin, 'fy-linux-x64-baseline'), join(t.out, 'fy'))).toBeUndefined();
+      expect(readFileSync(join(t.out, 'fy'), 'utf8')).toBe('BYTES');
+    } finally {
+      t.clean();
+    }
+  });
+  test('a symlinked output is refused and its target never copied', () => {
+    const t = made();
+    try {
+      const secret = join(t.out, 'secret');
+      writeFileSync(secret, 'SECRET');
+      symlinkSync(secret, join(t.bin, 'fy-linux-x64-baseline'));
+      const refused = copyBuiltFile(t.tree, join(t.bin, 'fy-linux-x64-baseline'), join(t.out, 'fy'));
+      expect(refused).toContain('symbolic link');
+      expect(existsSync(join(t.out, 'fy'))).toBe(false);
+    } finally {
+      t.clean();
+    }
+  });
+  test('a FIFO output is refused without hanging', () => {
+    const t = made();
+    try {
+      const fifo = join(t.bin, 'fy-linux-x64-baseline');
+      expect(spawnSync('mkfifo', [fifo]).status).toBe(0);
+      const refused = copyBuiltFile(t.tree, fifo, join(t.out, 'fy'));
+      expect(refused).toContain('regular file');
+      expect(existsSync(join(t.out, 'fy'))).toBe(false);
+    } finally {
+      t.clean();
+    }
+  });
+  test('a hard link to a file outside the build is refused', () => {
+    const t = made();
+    try {
+      const other = join(t.out, 'theirs');
+      writeFileSync(other, 'THEIRS');
+      linkSync(other, join(t.bin, 'fy-linux-x64-baseline'));
+      const refused = copyBuiltFile(t.tree, join(t.bin, 'fy-linux-x64-baseline'), join(t.out, 'fy'));
+      expect(refused).toContain('hard links');
+      expect(existsSync(join(t.out, 'fy'))).toBe(false);
+    } finally {
+      t.clean();
+    }
+  });
+  test('a dist folder that is a link out of the tree is refused, and a missing file is said', () => {
+    const t = made();
+    try {
+      rmSync(join(t.tree, 'dist'), { recursive: true, force: true });
+      mkdirSync(join(t.out, 'elsewhere', 'bin'), { recursive: true });
+      writeFileSync(join(t.out, 'elsewhere', 'bin', 'fy-linux-x64-baseline'), 'X');
+      symlinkSync(join(t.out, 'elsewhere'), join(t.tree, 'dist'));
+      const refused = copyBuiltFile(t.tree, join(t.tree, 'dist', 'bin', 'fy-linux-x64-baseline'), join(t.out, 'fy'));
+      expect(refused).toContain('dist/bin');
+      expect(copyBuiltFile(t.tree, join(t.tree, 'nope'), join(t.out, 'fy'))).toContain('did not produce');
+    } finally {
+      t.clean();
+    }
   });
 });

@@ -212,8 +212,14 @@ export function findAppRun(listed: readonly ListedRun[], pr: number, startedMs: 
 
 /** The one local image every instance and every build runs in (see `Dockerfile`). Never pulled: built here, nothing secret in it. */
 export const IMAGE = 'fy-try-base';
-/** The named volume that keeps bun's download cache between builds (the build's own home is thrown away). */
-export const BUN_CACHE_VOLUME = 'fy-try-bun-cache';
+/**
+ * The named volume that keeps bun's download cache between builds of ONE PR (the build's own home is thrown away). One per
+ * PR, so a build can never plant packages that another PR's build then uses; `down` removes it, by this exact name.
+ */
+export const bunCacheVolume = (pr: number): string => `fy-try-bun-cache-${pr}`;
+export const isBunCacheVolumeName = (name: string): boolean => /^fy-try-bun-cache-[1-9][0-9]{0,8}$/u.test(name);
+/** The host's nix store, the ONLY part of `/nix` a container sees: `/nix/var` holds the nix-daemon socket (see `exposesNixVar`). */
+export const NIX_STORE = '/nix/store';
 /** Where the pieces appear INSIDE a container. */
 export const IN_BIN = '/fy/bin';
 /**
@@ -248,17 +254,72 @@ export interface Mount {
 }
 
 export const mountKey = (mount: Mount): string => `${mount.src} -> ${mount.dst} ${mount.readOnly ? 'ro' : 'rw'}`;
-const mountArg = (mount: Mount): string =>
-  `type=bind,src=${mount.src},dst=${mount.dst}${mount.readOnly ? ',readonly' : ''}`;
+/** `--mount` is a comma-separated list of `key=value`: a comma or an equals sign in a path could add a key of its own. */
+export const mountSyntaxProblem = (mount: Mount): string | undefined =>
+  /[,=\n\0]/u.test(mount.src) || /[,=\n\0]/u.test(mount.dst)
+    ? `a mount path holds a comma, an equals sign or a line break (${JSON.stringify(mount.src)} -> ${JSON.stringify(mount.dst)})`
+    : undefined;
+
+const mountArg = (mount: Mount): string => {
+  const problem = mountSyntaxProblem(mount);
+  if (problem !== undefined) throw new Error(problem);
+  return `type=bind,src=${mount.src},dst=${mount.dst}${mount.readOnly ? ',readonly' : ''}`;
+};
+
+/**
+ * Whether a mount shows a container `/nix/var` (where the nix-daemon's socket is: a read-only mount does not stop a
+ * `connect()`, and the daemon treats this user as trusted), or `/nix` or `/` themselves, which contain it.
+ */
+export const exposesNixVar = (mount: Mount): boolean =>
+  [mount.src, mount.dst].some(path => {
+    const clean = path.replace(/\/+$/u, '') || '/';
+    return clean === '/' || clean === '/nix' || clean === '/nix/var' || clean.startsWith('/nix/var/');
+  });
+
+/** The passwd home of a uid in `/etc/passwd` text; `undefined` when the uid has no line. */
+export function passwdHome(passwd: string, uid: number): string | undefined {
+  for (const line of passwd.split('\n')) {
+    const fields = line.split(':');
+    if (fields.length >= 6 && fields[2] === String(uid)) return fields[5];
+  }
+  return undefined;
+}
+
+/** Why this process's home is not one to run containers from, as a sentence; `undefined` when it is uid 1000's own. */
+export function homeProblem(home: string, passwd: string): string | undefined {
+  const own = passwdHome(passwd, 1000);
+  if (own === undefined) return 'uid 1000 has no line in /etc/passwd';
+  return home === own
+    ? undefined
+    : `HOME is not uid 1000's home (${own}); refusing to build mounts from a steered HOME`;
+}
+
+/** Whether a built file may be copied into a slot: a plain file, one name, not a link. `facts` come from `lstat`/`fstat`. */
+export function builtFileProblem(
+  facts: { readonly regular: boolean; readonly symlink: boolean; readonly nlink: number },
+  name: string,
+): string | undefined {
+  if (facts.symlink) return `the compile left ${name} as a symbolic link; refusing to copy through it`;
+  if (!facts.regular) return `the compile left ${name} as something other than a regular file; refusing to copy it`;
+  if (facts.nlink !== 1) return `the compile left ${name} with ${facts.nlink} hard links; refusing to copy it`;
+  return undefined;
+}
+
+/** `pair` prints a live pairing code: only to a person's terminal, never to a pipe or a file. */
+export const pairTerminalProblem = (stdinTty: boolean, stdoutTty: boolean): string | undefined =>
+  stdinTty && stdoutTty
+    ? undefined
+    : "pair shows a live pairing code, so it needs a terminal on both input and output; run this in the owner's terminal";
 
 /**
  * The ONLY paths an instance sees. Of the user's home it gets the two personal logins and nothing else: not `~/.ssh`, not
- * `~/.fy-try` (the allowlist lives there), not the other slots. `/nix` is read-only; the slot's binaries are read-only;
+ * `~/.fy-try` (the allowlist lives there), not the other slots. `/nix/store` is read-only (never `/nix`: its `var/`
+ * holds the nix-daemon socket); the slot's binaries are read-only;
  * the instance's own home is the one place it writes besides the two logins.
  */
 export function instanceMounts(paths: SlotPaths): readonly Mount[] {
   return [
-    { src: '/nix', dst: '/nix', readOnly: true },
+    { src: NIX_STORE, dst: NIX_STORE, readOnly: true },
     { src: slotBin(paths.root, paths.slot), dst: IN_BIN, readOnly: true },
     { src: slotHome(paths.root, paths.slot), dst: inHome(paths.userHome), readOnly: false },
     { src: `${paths.userHome}/.claude`, dst: `${paths.userHome}/.claude`, readOnly: false },
@@ -271,7 +332,7 @@ export function instanceMounts(paths: SlotPaths): readonly Mount[] {
 /** The build's mounts: the toolchain, the one PR tree, bun's cache. No login, no home, no allowlist. */
 export function buildMounts(tree: string): readonly Mount[] {
   return [
-    { src: '/nix', dst: '/nix', readOnly: true },
+    { src: NIX_STORE, dst: NIX_STORE, readOnly: true },
     { src: tree, dst: IN_SRC, readOnly: false },
   ];
 }
@@ -391,7 +452,7 @@ export function buildRunArgs(
     ...commonFlags(buildContainerName(slot), 'build'),
     `--workdir=${IN_SRC}`,
     ...buildMounts(tree).map(mount => `--mount=${mountArg(mount)}`),
-    `--mount=type=volume,src=${BUN_CACHE_VOLUME},dst=${IN_CACHE}`,
+    `--mount=type=volume,src=${bunCacheVolume(pr)},dst=${IN_CACHE}`,
     ...envFlags(buildEnv(pr, toolDirs, buildTime)),
     IMAGE,
     'bash',
@@ -528,6 +589,7 @@ export function containerProblems(facts: ContainerFacts, paths: SlotPaths, profi
   if (facts.mounts.some(mount => mount.src.includes('docker.sock') || mount.dst.includes('docker.sock'))) {
     problems.push('it mounts a docker socket');
   }
+  if (facts.mounts.some(exposesNixVar)) problems.push('it mounts /nix/var (or /nix), where the nix-daemon socket is');
   const wanted = instanceMounts(paths).map(mountKey).sort();
   const actual = facts.mounts.map(mountKey).sort();
   if (wanted.join('\n') !== actual.join('\n'))
