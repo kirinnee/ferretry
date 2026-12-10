@@ -1,3 +1,8 @@
 kind	path	limit	expires	reason
 oversize	app/features/sign-ins-tab.tsx	700	2026-12-31	r10 settings sweeps each edit the sign-ins tab (churn, not size); split by section after r10
 oversize	contract/wire.ts	1574	2026-12-16	the logins wire types; one file per flow to split out
+composition	daemon/features/compose.ts	-	-	composes the features' sections: routes, sockets and port members through the kernel kit, plus hooks and the other provided ports
+composition	daemon/features/spend-port.ts	-	-	the per-needer logins port: the shared members plus the one call that spends a key, held to the needer's own network
+composition	daemon/features/types.ts	-	-	the feature context, late bindings and contribution: a new field is a plugin contract change
+composition	daemon/index.ts	-	-	implementDaemon shell over composeLogins: the context every feature registers against and the logins port each needer is handed
+composition	manifest.ts	-	-	the Logins manifest shell: identity, needs, provides, privacy, data, permissions; spreads the generated fragments

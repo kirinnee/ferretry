@@ -59,6 +59,11 @@ const wait = async (ms: number): Promise<void> => {
     await interact(() => new Promise(resolve => setTimeout(resolve, 10)));
 };
 
+/** Waits for what an answer draws, up to a bound that only a hung screen reaches: the condition is the event, not the time. */
+const until = async (reached: () => boolean): Promise<void> => {
+  for (let slice = 0; slice < 300 && !reached(); slice += 1) await wait(10);
+};
+
 const settle = async (): Promise<void> => {
   await wait(30);
 };
@@ -98,7 +103,22 @@ interface OpenProps {
 const open = async (routes: Record<string, unknown>, props: OpenProps = {}) => {
   const calls: Call[] = [];
   const signedIn: string[] = [];
-  const client = scripted({ [GRANTS]: OPEN, ...routes }, calls);
+  // A screen waiting on a sign-in re-reads it on its own clock. Unless a test scripts that read, the daemon answers it with
+  // the flow it started, so a read that lands after the test's own step can never replace what the test is looking at.
+  const startAnswer = routes[LOGIN];
+  let latest: unknown = new Error('no sign-in was started');
+  const remembered: Record<string, unknown> =
+    LOGIN in routes
+      ? {
+          [LOGIN]: async (call: Call) => {
+            const answer =
+              typeof startAnswer === 'function' ? await (startAnswer as (call: Call) => unknown)(call) : startAnswer;
+            if (!(answer instanceof Error)) latest = answer;
+            return answer;
+          },
+        }
+      : {};
+  const client = scripted({ [GRANTS]: OPEN, [FLOW_GET]: () => latest, ...routes, ...remembered }, calls);
   const view = await mount(
     <LoginSignIn
       login={props.login ?? WORK}
@@ -180,7 +200,7 @@ describe('LoginSignIn', () => {
     const shared = login({ id: 'claude-work', usedBy: ['claude-a', 'claude-b', 'claude-c'] });
     let answer: unknown = { outcome: 'refused', reason: 'Claude didn’t take that code. Copy all of it.' };
     const { view, signedIn } = await open(
-      { [LOGIN]: claudeFlow('awaiting-code'), [FLOW_POST]: () => answer },
+      { [LOGIN]: claudeFlow('awaiting-code'), [FLOW_GET]: claudeFlow('awaiting-code'), [FLOW_POST]: () => answer },
       { login: shared },
     );
     expect(view.container.textContent).toContain('(3 runtimes)');
@@ -444,9 +464,13 @@ describe('LoginSignIn with a Codex link', () => {
   });
 
   it('moves a device code to a link in the same flow, then hands the address over and finishes', async () => {
-    // The daemon's answer to a re-read follows what was sent, so the poll can never run ahead of the person.
+    // The daemon's answer to a re-read follows what was sent, so the poll can never run ahead of the person: once the
+    // address is handed over, it answers nothing until the test has seen the finishing panel and says so.
     let stage: HarnessLoginFlow = codexFlow('awaiting-approval');
-    let delivered = 0;
+    let finish: () => void = () => undefined;
+    const finishing = new Promise<void>(resolve => {
+      finish = resolve;
+    });
     const { view, calls, signedIn } = await open(
       {
         [LOGIN]: codexFlow('awaiting-approval'),
@@ -454,9 +478,10 @@ describe('LoginSignIn with a Codex link', () => {
           stage = 'method' in (call.body as object) ? codexLink('awaiting-callback') : codexLink('finishing');
           return { outcome: 'accepted', flow: stage };
         },
-        [FLOW_GET]: () => {
-          if (stage.state === 'finishing') delivered += 1;
-          return delivered > 1 ? codexFlow('complete') : stage;
+        [FLOW_GET]: async () => {
+          if (stage.state !== 'finishing') return stage;
+          await finishing;
+          return codexFlow('complete');
         },
       },
       { login: CODEX, pollMs: 5 },
@@ -473,7 +498,8 @@ describe('LoginSignIn with a Codex link', () => {
     expect(view.container.textContent).toContain('Codex is finishing the sign-in…');
     expect(view.container.innerHTML).not.toContain('code-TESTONLY');
 
-    // Waits for the outcome rather than for a fixed time, so a slow machine cannot outrun it.
+    // The daemon now answers, and the outcome is waited for rather than for a fixed time, so a slow machine cannot outrun it.
+    finish();
     for (let slice = 0; slice < 300 && state(view.container) !== 'complete'; slice += 1) await wait(10);
     expect(state(view.container)).toBe('complete');
     expect(signedIn).toEqual(['signed-in']);
@@ -605,6 +631,11 @@ describe('LoginSignIn with a Codex link', () => {
   it('starts a new sign-in with an empty code field after a pasted, unsent code was left on the failed one', async () => {
     let started = 0;
     let reads = 0;
+    // The first flow's failure is held until the code is pasted: the person types, then the daemon says it failed.
+    let pasted: () => void = () => undefined;
+    const pastedFirst = new Promise<void>(resolve => {
+      pasted = resolve;
+    });
     const { view } = await open(
       {
         [LOGIN]: () => {
@@ -612,25 +643,28 @@ describe('LoginSignIn with a Codex link', () => {
           return started === 1 ? claudeFlow('awaiting-code') : { ...claudeFlow('awaiting-code'), flowId: 'flow-2' };
         },
         // Only the first flow fails: the new one must stay awaiting-code however fast the poll reads it.
-        [FLOW_GET]: (call: Call) => {
+        [FLOW_GET]: async (call: Call) => {
           reads += 1;
-          return call.params?.flowId === 'flow-2'
-            ? { ...claudeFlow('awaiting-code'), flowId: 'flow-2' }
-            : claudeFlow('failed');
+          if (call.params?.flowId === 'flow-2') return { ...claudeFlow('awaiting-code'), flowId: 'flow-2' };
+          await pastedFirst;
+          return claudeFlow('failed');
         },
       },
       { pollMs: 5 },
     );
     await click(view.container.querySelector('[data-change-submit]'), 'the start button');
+    await until(() => view.container.querySelector('input[type="password"]') !== null);
     await type(
       must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field'),
       'fake-unsent-code',
     );
+    pasted();
     // Waits for the failure to show rather than for a fixed time, so a slow machine cannot outrun it.
-    for (let slice = 0; slice < 300 && state(view.container) !== 'failed'; slice += 1) await wait(10);
+    await until(() => state(view.container) === 'failed');
     expect(reads).toBeGreaterThan(0);
     expect(state(view.container)).toBe('failed');
     await click(button(view.container, 'Start a new sign-in'), 'Start a new sign-in');
+    await until(() => state(view.container) === 'awaiting-code');
     expect(state(view.container)).toBe('awaiting-code');
     expect(must(view.container.querySelector<HTMLInputElement>('input[type="password"]'), 'the code field').value).toBe(
       '',
