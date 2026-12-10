@@ -44,6 +44,7 @@ function disk(records: readonly FerretRecord[]) {
 
 /** The index rows the store hands back, as `loadLineage` pages them. */
 const storeOf = (rows: readonly LineageRow[]) => ({
+  anyArchived: async () => ({ ok: true as const, value: rows.some(row => row.archived) }),
   page: async (after: string | undefined, limit: number) => ({
     ok: true as const,
     value: rows
@@ -127,7 +128,10 @@ describe('the boot reads only the ferrets that are live', () => {
     const roster = await loadRoster({
       state: port,
       registry,
-      store: { page: async () => ({ ok: false, error: { kind: 'damaged' } }) as never },
+      store: {
+        page: async () => ({ ok: false, error: { kind: 'damaged' } }) as never,
+        anyArchived: async () => ({ ok: true, value: true }),
+      },
       sessionArchived: () => false,
       sessionArchivedCount: () => 1,
       attach: () => undefined,
@@ -150,6 +154,7 @@ describe('the boot reads only the ferrets that are live', () => {
       state: port,
       registry,
       store: {
+        anyArchived: async () => ({ ok: true, value: true }),
         page: async () =>
           (pages++ === 0 ? { ok: true, value: first } : { ok: false, error: { kind: 'damaged' } }) as never,
       },
@@ -214,6 +219,24 @@ describe('the boot reads only the ferrets that are live', () => {
     expect(registry.known(id('here'))).toBe(true);
   });
 
+  test('a PURGED ferret is never read or held, and its tombstone row is never forgotten, even with no record left', async () => {
+    const { port, reads } = disk([record('half')]);
+    const registry = new FerretRegistry();
+    await loadRoster({
+      state: port,
+      registry,
+      store: storeOf([archivedRow('half', { purge: 'started' }), archivedRow('done-1', { purge: 'done' })]),
+      sessionArchived: () => false,
+      sessionArchivedCount: () => 0,
+      attach: () => undefined,
+      log,
+    });
+    expect(reads).toEqual([]);
+    expect(registry.get(id('half'))).toBeUndefined();
+    expect(registry.lineage.isPurged(id('half'))).toBe(true);
+    expect(registry.lineage.isPurged(id('done-1'))).toBe(true);
+  });
+
   test('M: 10,000 ended ferrets — the boot reads the live ones only', async () => {
     const live = Array.from({ length: 40 }, (_, at) =>
       record(`live-${String(at).padStart(5, '0')}`, { state: 'working' }),
@@ -245,6 +268,7 @@ describe('the boot reads only the ferrets that are live', () => {
       state: port,
       registry,
       store: {
+        anyArchived: async () => ({ ok: true, value: false }),
         page: async () => {
           pages += 1;
           return { ok: true as const, value: [] };

@@ -120,6 +120,8 @@ export class StorageArchiveSessions implements Pick<SessionArchivePorts, 'sessio
       leaving.add(id);
       return await this.verdictOf(id);
     });
+    // Nobody left, so there is nothing to reconcile (and a hung Board or Agenda is not asked a second time for no one).
+    if (left.length === 0) return 0;
     // Reconcile a signal published during the registry IO, including an outside file edit without a publication hook.
     // No session lane is held here: agenda and card writers can finish before these reads and revivals.
     const late = await this.keepsNow(left, signal);

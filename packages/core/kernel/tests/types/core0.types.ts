@@ -16,7 +16,7 @@ import type {
   Pacer,
   PacerGrant,
   PluginInventory,
-  RetentionFile,
+  RetentionRule,
   RouteDescriptor,
   FencedPath,
   RootHandle,
@@ -100,7 +100,7 @@ export const sizedWrong: BoundedCacheOptions<number> = {
 };
 
 // ─── Retention ───────────────────────────────────────────────────────────────────────────────────────────────────────
-export const retention: RetentionFile = { format: 1, kinds: { ferret: { archiveAfter: undefined } } };
+export const retention: RetentionRule = { archiveAfter: undefined };
 declare const archivable: Archivable;
 export const due = archivable.due('archive', undefined as never, 10);
 // @ts-expect-error retention knows archive and delete only

@@ -15,6 +15,7 @@ import type { SocketAccept } from '../contract/socket.ts';
 import { busAccept, type BusSources } from './bus-socket.ts';
 import type kernelManifest from '../plugin.ts';
 import { type ConfigRouteSources, configRoutes } from './config/routes.ts';
+import { type RetentionRouteSources, retentionRoutes } from './retention/routes.ts';
 import { type AgentConfigSources, agentConfig, agentDoorRefusal, configStatusView } from './config/agent.ts';
 import {
   AGENT_CONFIG_TOOL_OF,
@@ -79,6 +80,8 @@ export interface KernelHalfSources {
   };
   /** What the configuration-file routes act through (`./config/routes.ts`). */
   readonly config: ConfigRouteSources;
+  /** What the retention routes act through (`./retention/routes.ts`). */
+  readonly retention: RetentionRouteSources;
   /** What the agent's config door acts through (`./config/agent.ts`). */
   readonly agentConfig: AgentConfigSources;
   /** Admits a call to one of the KERNEL's own agent tools by its declaration, as the tool door would (the standing, or Gate's refusal). */
@@ -138,6 +141,7 @@ export function kernelSockets(sources: KernelHalfSources): Readonly<Record<Kerne
 export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<KernelRouteKey, RouteHandler>> {
   return {
     ...configRoutes(sources.config),
+    ...retentionRoutes(sources.retention),
     'GET /v1/config/status': async () => jsonResponse(configStatusView(sources.agentConfig)),
     'POST /v1/agent/config': async call => {
       // The route is served without a credential, so the CALLER is admitted before the body is read, whatever the body: no

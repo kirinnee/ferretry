@@ -74,3 +74,25 @@ describe('how an archived ferret is reached', () => {
     expect(w.calls).toEqual([]);
   });
 });
+
+describe('a purged ferret is gone for every door (CORE-20)', () => {
+  test('reads and writes alike answer 410 ferret_purged, and nothing is revived', async () => {
+    const w = world();
+    w.registry.lineage.set({
+      id: id('gone-1'),
+      state: 'stopped',
+      mode: 'auto',
+      createdAtMs: 0,
+      endedAtMs: 1,
+      archived: true,
+    });
+    w.registry.lineage.setPurge(id('gone-1'), 'done');
+    for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE']) {
+      await expect(w.access.reviveForWrite(id('gone-1'), method)).rejects.toMatchObject({
+        status: 410,
+        code: 'ferret_purged',
+      });
+    }
+    expect(w.calls).toEqual([]);
+  });
+});

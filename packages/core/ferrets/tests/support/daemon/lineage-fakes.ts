@@ -16,6 +16,10 @@ function memoryLineageStore(index: LineageIndex) {
         );
       return { ok: true as const, value: rest.slice(0, limit) };
     },
+    dueDelete: async (cutoffMs: number, limit: number) => ({
+      ok: true as const,
+      value: index.dueForDelete(cutoffMs, limit),
+    }),
   };
 }
 

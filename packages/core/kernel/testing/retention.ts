@@ -73,6 +73,43 @@ export class FakeRetention {
       throw new Error(` did not return the item at its own time  for a cutoff equal to it`);
   }
 
+  /**
+   * Conformance of one kind's `remove` (CORE-20): it takes the owner's own per-id serial, re-checks, and refuses.
+   * `notArchived` is an id of something NOT archived (must be refused `not_archived`, and `stillThere` must still say it
+   * exists); `inUse` (optional) is an archived id with a non-final send, receipt or outbox row (must be refused `in_use`);
+   * `archived` is an archived, idle id: it must be removed, `gone` afterwards, and a second remove must not throw. Throws a
+   * sentence on the first break.
+   */
+  async removeHolds(
+    kind: string,
+    probes: {
+      readonly notArchived: string;
+      readonly archived: string;
+      readonly inUse?: string;
+      readonly stillThere: (id: string) => Promise<boolean>;
+    },
+  ): Promise<void> {
+    const refused = await this.remove(kind, probes.notArchived);
+    if (refused.done || refused.why !== 'not_archived')
+      throw new Error(`${kind}: remove of a thing that is not archived must be refused not_archived`);
+    if (!(await probes.stillThere(probes.notArchived)))
+      throw new Error(`${kind}: a refused remove deleted ${probes.notArchived} anyway`);
+    if (probes.inUse !== undefined) {
+      const held = await this.remove(kind, probes.inUse);
+      if (held.done || held.why !== 'in_use')
+        throw new Error(
+          `${kind}: remove of an item with a non-final send, receipt or outbox row must be refused in_use`,
+        );
+      if (!(await probes.stillThere(probes.inUse)))
+        throw new Error(`${kind}: a refused remove deleted ${probes.inUse} anyway`);
+    }
+    const removed = await this.remove(kind, probes.archived);
+    if (!removed.done) throw new Error(`${kind}: remove of an archived, idle item was refused: ${removed.sentence}`);
+    if (await probes.stillThere(probes.archived))
+      throw new Error(`${kind}: remove answered done but ${probes.archived} is still there`);
+    await this.remove(kind, probes.archived);
+  }
+
   async archive(kind: string, id: string): Promise<RetentionOutcome> {
     const outcome = await this.offered(kind).archive(id);
     this.outcomes.push({ kind, action: 'archive', id, outcome });

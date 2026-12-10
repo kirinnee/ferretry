@@ -5,3 +5,5 @@ route	GET /v1/plugins	added	new in 5.0: the inventory of installed plugins (id, 
 route	GET /v1/glossary	added	new in 5.0: the one vocabulary every plugin's words are merged into at build, served as public vocabulary (design §1.3); no table of today's to copy
 socket	GET /v1/bus	added	new in 5.0: the plugin event bus, one { name, payload } frame per event the caller may see, with no socket of today's to copy
 route	DELETE /v1/config/file	added	new in 5.0 (kernel batch #11): removes one declared config file for the CLI rm verbs over a config collection item; the same descriptor as PUT /v1/config/file, Gate admits it per file and a removal that loosens is held for the owner
+route	GET /v1/retention/due	added	new in 5.0 (CORE-20): the dry run of fy purge; fleet.configure, a person only, no audit (it changes nothing)
+route	POST /v1/retention/purge	added	new in 5.0 (CORE-20): fy purge --yes deletes archived things; fleet.configure behind the passkey unlock, one retention.purged audit line per purge

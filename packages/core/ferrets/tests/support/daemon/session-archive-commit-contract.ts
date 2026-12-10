@@ -117,6 +117,7 @@ export function lineageOf(docs: Map<string, Doc>, archived: (id: string) => bool
     leadOf: (id: string) => rowOf(id)?.parent,
     liveChildren: (id: string) => [...docs.keys()].filter(child => rowOf(child)?.parent === id && !archived(child)),
     setArchived: () => true,
+    isPurged: () => false,
   } as unknown as LineageIndex;
   const store = {
     due: async (cutoffMs: number, limit: number, after?: LineageCursor) => {
