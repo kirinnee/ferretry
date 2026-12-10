@@ -20,6 +20,9 @@ import { decodeLineFrame, SPEAK_FRAME_BYTES } from '../../../../contract/index.t
 import { VoiceModeButton } from '../../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../../app/hooks/use-read-aloud.ts';
+import { createPacketDecoder } from '../../../../app/lib/stream/opus-decoder.ts';
+import { browserOpusEnvironment, provideOpusWorker } from '../../../../app/lib/stream/opus-env.ts';
+import { OPUS_WORKER_URL } from '../../../support/app/opus-worker.ts';
 import { createPacketEncoder, type PacketEncoder } from '../../../../app/lib/stream/opus-encoder.ts';
 import { createReplyPlayer, type PlayerContext } from '../../../../app/lib/stream/reply-player.ts';
 import type { MicSource, ReplyPlayer } from '../../../../app/lib/stream/voice-stream.ts';
@@ -104,7 +107,22 @@ const agent = {
 
 // ─── the audio device ───────────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * How long the page's Opus decoder and encoder have to prove themselves before the player falls back to the worker. The product
+ * allows 500 ms (a person waiting on a phone); a runner that is slow to open WebCodecs (six browser groups at once on a CI box)
+ * would fall back for no reason of the browser's, so a scene waits as long as the test does.
+ */
+const PROBE_MS = 30_000;
+// The real WebAssembly worker the decoder falls back to where WebCodecs answers at 48 kHz (CI's Chrome 156): `opus-worker.ts`.
+provideOpusWorker(async () => OPUS_WORKER_URL);
+
 const origin = performance.now();
+/**
+ * The line each sound that is still being decoded belongs to, in the order the player was asked (it decodes one packet at a
+ * time, in arrival order, and schedules exactly one sound per accepted `play`). The device reads its line from here when the
+ * sound STARTS: "the latest line played" would name a later line when decoding lags, as it does on a loaded runner.
+ */
+const pendingLines: number[] = [];
 let currentLine = -1;
 /** When the last scheduled sound ends (the page's clock): the device is idle after it, or after a stop. */
 let endsAt = 0;
@@ -124,7 +142,7 @@ const audio: PlayerContext = {
       connect: () => undefined,
       start: (when: number) => {
         const samples = (source.buffer as { length: number }).length;
-        audible.push({ id: currentLine, atMs: origin + when * 1000, samples });
+        audible.push({ id: pendingLines.shift() ?? currentLine, atMs: origin + when * 1000, samples });
         endsAt = Math.max(endsAt, origin + when * 1000 + (samples / 16_000) * 1000);
       },
       stop: () => undefined,
@@ -136,11 +154,12 @@ const audio: PlayerContext = {
 
 /** The real player, watched: which line each sound belongs to, where the person's ears were when it was asked, and every stop. */
 const makePlayer = (): ReplyPlayer => {
-  const real = createReplyPlayer(audio);
+  const real = createReplyPlayer(audio, () => createPacketDecoder(browserOpusEnvironment(), PROBE_MS));
   return {
     play: (packets, samples, id) => {
       played.push({ id, samples, at: performance.now() });
       currentLine = id;
+      if (packets.length > 0) pendingLines.push(id);
       real.play(packets, samples, id);
     },
     position: () => {
@@ -151,6 +170,7 @@ const makePlayer = (): ReplyPlayer => {
     stop: () => {
       stops.push(performance.now());
       endsAt = 0;
+      pendingLines.length = 0;
       real.stop();
     },
     remainingMs: () => real.remainingMs(),
@@ -164,10 +184,11 @@ let micMuted = false;
 const mic: MicSource = {
   start: async (onUnit, linkClass) => {
     // The page's REAL encoder (WebCodecs in this browser), so the machine's real stream decodes real Opus.
-    const encoder: PacketEncoder = await createPacketEncoder(linkClass);
+    const encoder: PacketEncoder = await createPacketEncoder(linkClass, browserOpusEnvironment(), PROBE_MS);
     const begun = performance.now();
     let sent = 0;
     let chain: Promise<void> = Promise.resolve();
+    let stopped = false;
     const timer = setInterval(() => {
       // Units are due 40 ms apart on the wall clock, so a late timer catches up instead of drifting.
       const due = Math.floor((performance.now() - begun) / 40);
@@ -178,10 +199,17 @@ const mic: MicSource = {
         const samples = Int16Array.from({ length: 640 }, (_, index) =>
           loud ? Math.round(12_000 * Math.sin(((sent * 640 + index) * 2 * Math.PI * 300) / 16_000)) : 0,
         );
-        chain = chain.then(async () => onUnit({ samples, packet: await encoder.encode(samples) }));
+        // A unit still waiting for the encoder when the microphone stops is dropped (closing the encoder refuses it), as a
+        // real microphone drops what it had not sent; any other failure stays a page error.
+        chain = chain
+          .then(async () => onUnit({ samples, packet: await encoder.encode(samples) }))
+          .catch((error: unknown) => {
+            if (!stopped) throw error;
+          });
       }
     }, 20);
     mic.stop = () => {
+      stopped = true;
       clearInterval(timer);
       encoder.close();
     };

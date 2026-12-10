@@ -466,11 +466,25 @@ describe('Conversation tab previews', () => {
       // The play ends (1.4 s, the last line delayed 320 ms) and the lines are written. The end is waited FOR, not timed: a
       // loaded runner paints late, and the page's animation clock then runs behind the wall clock (CI saw all three lines
       // still running after a fixed wait of two plays). A play that never ends fails this wait.
-      await tab.waitForFunction(
-        () => [...document.querySelectorAll('.fy-cvp-write')].every(node => node.getAnimations().length === 0),
-        undefined,
-        { timeout: 30_000 },
-      );
+      // A loaded runner can also report the strip off-screen for a moment (the play then holds at "paused" and never
+      // ends), so each poll puts the strip back in view when it reads paused. A play that still has not ended after a
+      // minute fails with what the strip last said.
+      const deadline = Date.now() + 60_000;
+      let last = '';
+      for (;;) {
+        const state = await tab.evaluate(() => ({
+          motion: document.querySelector('[data-cvp-motion]')?.getAttribute('data-cvp-motion'),
+          running: [...document.querySelectorAll('.fy-cvp-write')].reduce(
+            (count, node) => count + node.getAnimations().length,
+            0,
+          ),
+        }));
+        if (state.running === 0) break;
+        last = JSON.stringify(state);
+        if (Date.now() > deadline) throw new Error(`the width strip's play never ended: ${last}`);
+        if (state.motion === 'paused') await strip.scrollIntoViewIfNeeded();
+        await tab.waitForTimeout(500);
+      }
       // …and it rests: a whole further play and a half later nothing has started again (it writes once, it does not loop).
       await tab.waitForTimeout(LOOP_MS * 1.5);
       expect(await writes.evaluateAll(nodes => nodes.flatMap(node => node.getAnimations().length))).toEqual([0, 0, 0]);
