@@ -487,9 +487,17 @@ gh workflow run pwa-pages-try.yaml --ref rebuild/5.0-after -f pr=<n>
   (`release-guards.sh` holds it, and `token-jobs.sh` pins the three jobs that hold a secret). The workflow also lists a
   push to that branch **only so GitHub registers the file** for `gh workflow run`; every job is skipped on a push, so a
   push run is green and reads no secret.
-- **Six jobs; exactly one runs PR code.** `resolve` (API only: the PR is open and aimed at `rebuild/5.0-after`, and
-  GitHub has a `merge_commit_sha` for it) -> `build` (the **only** `actions/checkout` of PR code, `refs/pull/<n>/merge`,
-  `persist-credentials: false`; no secret, no environment; it must check out exactly the resolved commit) -> `sign`
+- **A fork's PR never gets one.** `resolve` requires the PR's head repository to be this repository (a deleted fork has
+  none and is refused too), and `deploy` repeats the check right before the upload: the test-merge commit exists for a
+  fork PR as well, and a try app is signed code on an origin where the owner's paired device key works. The refusal says
+  "a try app is built only for a branch of <repository>".
+- **A PR that edits `_headers` or `_redirects` cannot get one.** The release check compares the built `_headers` and
+  `_redirects` with the **base's** `packages/app/public` copies, never the PR's, so the signer cannot be made to sign a
+  PR's own headers; the price is that a PR which changes either file is refused by that check (its message says so) until
+  it lands on the base.
+- **Six jobs; exactly one runs PR code.** `resolve` (API only: the PR is open, from a branch of this repository and aimed
+  at `rebuild/5.0-after`, and GitHub has a `merge_commit_sha` for it) -> `build` (the **only** `actions/checkout` of PR
+  code, **by the resolved commit's id**, `persist-credentials: false`; no secret, no environment) -> `sign`
   (environment `pwa-release-try`; checks out the **base**) -> `project` (token, no checkout) -> `verify` (no secret;
   base) -> `deploy` (token, no checkout, the exactly pinned wrangler). `sign`, `project`, `verify` and `deploy` consume
   the build artifact only.
@@ -508,14 +516,17 @@ gh workflow run pwa-pages-try.yaml --ref rebuild/5.0-after -f pr=<n>
   its own signed `release-manifest.json` and `.sig` with the **try key** (read from the deployment's own address
   `https://<first 8 of its id>.ferretry-try.pages.dev`, not from the mutable alias) and requires only
   `run_number > live sequence`, which is what an installed copy enforces. **No ancestry rule.** No deployment of the
-  branch is the first deploy. Anything unreadable, unverifiable or disagreeing **fails the job**. Right before the
+  branch is the first deploy; paging stops at the first page whose oldest deployment predates the PR, so a new PR's first
+  deploy reads a page or two. Anything unreadable, unverifiable or disagreeing **fails the job**. Right before the
   upload, `deploy` reads the branch **again** and refuses unless its latest deployment is the one `verify` decided on.
-  The hand-off artifacts carry the run attempt in their names, as in the preview. A re-run of the very run that is live
-  is a green no-op.
+  **Every hand-off is bound to this attempt's producer, not to a name** (the build job runs PR code and could create an
+  artifact of any name ahead of time, for a later attempt too): `project` passes the branch's deployment as a job output,
+  and `verify` outputs the id of the artifact it uploaded, which `deploy` downloads by id. A re-run of the very run
+  that is live is a green no-op.
 - **A stale run never deploys.** Before the upload, `deploy` re-reads the PR and refuses unless its _current_
   `merge_commit_sha` is the one this run built: "PR <n> moved on; its next run deploys it". The job **fails**, so a
   refused deploy never reads as deployed. One run per PR at a time (`concurrency: try-pr-<n>`, not cancelled half way);
-  two PRs deploy side by side.
+  two PRs deploy side by side. A push run, which only registers the file, has a group of its own.
 - **Only the alias is shown.** `wrangler pages deploy` also prints a per-deployment `<hash>.ferretry-try.pages.dev`
   address. The daemon accepts no origin but the one compiled in, so the workflow writes wrangler's output to a file and
   prints it with that address hidden, then prints the branch alias.

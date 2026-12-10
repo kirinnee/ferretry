@@ -52,7 +52,7 @@ describe('the try app workflow (pwa-pages-try.yaml)', () => {
     expect(gate(checkout())).toMatchObject({ status: 0 });
     const text = readFileSync(join(repository, workflow), 'utf8');
     expect(text).toContain('workflow_dispatch:');
-    expect(text).toContain('group: try-pr-${{ inputs.pr');
+    expect(text).toContain("format('try-pr-{0}', inputs.pr)");
     expect(text).toContain('--project-name=ferretry-try');
     // Only the alias is ever printed.
     expect(text).toContain('(per-deployment address hidden)');
@@ -160,6 +160,18 @@ describe('the try app workflow (pwa-pages-try.yaml)', () => {
       }
     });
 
+    test('a build that checks out the merge ref instead of the resolved commit id is refused', () => {
+      refused(
+        p =>
+          edit(
+            p(workflow),
+            'ref: ${{ needs.resolve.outputs.merge_sha }}\n          persist-credentials: false',
+            'ref: refs/pull/${{ needs.resolve.outputs.pr }}/merge\n          persist-credentials: false',
+          ),
+        'only the build job may check out PR code',
+      );
+    });
+
     test('a secret (or the GitHub token) in the build job is refused', () => {
       refused(
         p =>
@@ -186,7 +198,7 @@ describe('the try app workflow (pwa-pages-try.yaml)', () => {
         p =>
           edit(
             p(workflow),
-            /(ref: refs\/pull\/\$\{\{ needs\.resolve\.outputs\.pr \}\}\/merge\n          persist-credentials: )false/u,
+            /(ref: \$\{\{ needs\.resolve\.outputs\.merge_sha \}\}\n          persist-credentials: )false/u,
             '$1true',
           ),
         'only the build job may check out PR code',
@@ -234,6 +246,22 @@ describe('the try app workflow (pwa-pages-try.yaml)', () => {
             '    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      # No checkout, no secret: only the API.',
           ),
         'must read the PR through the API',
+      );
+    });
+
+    test('a resolve that no longer refuses a fork (or a deleted fork) is refused', () => {
+      refused(
+        p => edit(p(workflow), '[[ ${head_repo} == "${REPOSITORY}" ]] ||', '[[ -n ${head_repo} ]] ||'),
+        'from a branch of this repository',
+      );
+      refused(
+        p =>
+          edit(
+            p(workflow),
+            '.head.repo.full_name // ""\' <<<"${pull}")"\n          [[ ${head_repo} ==',
+            '.head.repo.name // ""\' <<<"${pull}")"\n          [[ ${head_repo} ==',
+          ),
+        'from a branch of this repository',
       );
     });
 
@@ -287,15 +315,40 @@ describe('the try app workflow (pwa-pages-try.yaml)', () => {
       );
     });
 
-    test('a hand-off artifact that is not scoped to the run attempt is refused', () => {
+    test('a deploy that downloads the verified bytes by name instead of by the id verify output is refused', () => {
       refused(
         p =>
           edit(
             p(workflow),
-            'name: pages-branch-${{ github.run_attempt }}\n          path: ${{ runner.temp }}/pages-decision',
-            'name: pages-branch\n          path: ${{ runner.temp }}/pages-decision',
+            'artifact-ids: ${{ needs.verify.outputs.verified_id }}\n          merge-multiple: true',
+            'name: pwa-release-verified-${{ github.run_attempt }}',
           ),
-        'hand-off artifacts must be named with github.run_attempt',
+        "bound to this attempt's producer",
+      );
+    });
+
+    test('a verify that no longer outputs the id of the artifact it uploaded is refused', () => {
+      refused(
+        p => edit(p(workflow), 'verified_id: ${{ steps.verified.outputs.artifact-id }}', 'verified_id: x'),
+        "bound to this attempt's producer",
+      );
+    });
+
+    test('a decision handed over as an artifact found by name, not as the project job output, is refused', () => {
+      refused(
+        p => edit(p(workflow), 'decision: ${{ steps.branch.outputs.decision }}', 'decision: x'),
+        "bound to this attempt's producer",
+      );
+      refused(
+        p => edit(p(workflow), 'DECISION: ${{ needs.project.outputs.decision }}', 'DECISION: x'),
+        "bound to this attempt's producer",
+      );
+    });
+
+    test('a deploy that does not re-check the fork refusal before the upload is refused', () => {
+      refused(
+        p => edit(p(workflow), '[[ ${head_repo} != "${REPOSITORY}" ]]', '[[ -z "${head_repo}" ]]'),
+        'from a branch of this repository',
       );
     });
 
@@ -332,7 +385,18 @@ describe('the try app workflow (pwa-pages-try.yaml)', () => {
 
     test('a global concurrency group is refused', () => {
       refused(
-        p => edit(p(workflow), "group: try-pr-${{ inputs.pr || 'none' }}", 'group: try-pr'),
+        p => edit(p(workflow), /group: \$\{\{ github\.event_name == .*\n/u, 'group: try-pr\n'),
+        'concurrency.group must be per pull request',
+      );
+    });
+
+    test('a push run that shares the PR group (or a cancelling group) is refused', () => {
+      refused(
+        p => edit(p(workflow), 'cancel-in-progress: false', 'cancel-in-progress: true'),
+        'concurrency.group must be per pull request',
+      );
+      refused(
+        p => edit(p(workflow), "format('{0}-{1}', github.event_name, github.run_id)", "'try-pr-none'"),
         'concurrency.group must be per pull request',
       );
     });

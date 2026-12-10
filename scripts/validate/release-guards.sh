@@ -263,15 +263,16 @@ if [[ -f ${try_app} ]]; then
     (.jobs.sign.environment == "pwa-release-try") and (.jobs.deploy.environment == "pwa-deploy-try") and (.jobs.project.environment == "pwa-deploy-try")
     and ((.jobs.resolve.environment // null) == null) and ((.jobs.build.environment // null) == null) and ((.jobs.verify.environment // null) == null)' >/dev/null ||
     fail "${try_app}: sign must use pwa-release-try, project and deploy pwa-deploy-try, and resolve, build and verify no environment"
-  # ONLY `build` checks out PR code, and it holds no secret at all (GITHUB_TOKEN included: it is not even read there).
+  # ONLY `build` checks out PR code (by the RESOLVED merge commit's id, not by the merge ref, which can lag the API), and it
+  # holds no secret at all (GITHUB_TOKEN included: it is not even read there).
   json "${try_app}" | jq -e '
     ([.jobs.build.steps[] | select((.uses // "") | startswith("actions/checkout"))
-        | select((.with.ref // "") == "refs/pull/${{ needs.resolve.outputs.pr }}/merge" and (.with["persist-credentials"] == false))] | length == 1)
+        | select((.with.ref // "") == "${{ needs.resolve.outputs.merge_sha }}" and (.with["persist-credentials"] == false))] | length == 1)
     and ((.jobs.build | tostring | test("secrets\\.|github\\.token"; "i")) | not)
     and ([.jobs | to_entries[] | select(.key != "build") | .value.steps[]? | select((.uses // "") | startswith("actions/checkout"))
         | select((.with.ref // null) != null)] | length == 0)
-    and ([.jobs | to_entries[] | select(.key != "build") | .value | tostring | select(test("refs/pull/"))] | length == 0)' >/dev/null ||
-    fail "${try_app}: only the build job may check out PR code (refs/pull/<n>/merge, persist-credentials: false) and it must hold no secret; every other job checks out the base (no ref) or nothing"
+    and ([.jobs | to_entries[] | .value | tostring | select(test("refs/pull/"))] | length == 0)' >/dev/null ||
+    fail "${try_app}: only the build job may check out PR code (the resolved merge commit by id, persist-credentials: false) and it must hold no secret; every other job checks out the base (no ref) or nothing"
   # Every job but resolve and the PR-less hand-offs requires the resolved pull request in its FIRST step, and the number is
   # checked against the one pattern.
   json "${try_app}" | jq -e '[.jobs[] | .steps[0].run // ""] | all(contains("^[1-9][0-9]{0,6}$"))' >/dev/null ||
@@ -286,8 +287,9 @@ if [[ -f ${try_app} ]]; then
     (.jobs.resolve.permissions == {"contents": "read", "pull-requests": "read"})
     and ([.jobs.resolve.steps[] | select((.uses // "") != "")] | length == 0)
     and ((.jobs.resolve | tostring | test("secrets\\."; "i")) | not)
-    and ([.jobs.resolve.steps[].run // ""] | any(contains("repos/${REPOSITORY}/pulls/${PR}") and contains("[[ ${base} == rebuild/5.0-after ]]") and contains("[[ ${state} == open ]]") and contains("merge_commit_sha") and contains("GitHub has not made a merge commit")))' >/dev/null ||
-    fail "${try_app}: resolve must read the PR through the API (contents and pull-requests read only, no checkout, no action, no secret), require it open and aimed at rebuild/5.0-after, and name its merge_commit_sha"
+    and ([.jobs.resolve.steps[].run // ""] | any(contains("repos/${REPOSITORY}/pulls/${PR}") and contains("[[ ${base} == rebuild/5.0-after ]]") and contains("[[ ${state} == open ]]") and contains("merge_commit_sha") and contains("GitHub has not made a merge commit")
+       and contains("head.repo.full_name") and contains("[[ ${head_repo} == \"${REPOSITORY}\" ]]") and contains("a try app is built only for a branch of")))' >/dev/null ||
+    fail "${try_app}: resolve must read the PR through the API (contents and pull-requests read only, no checkout, no action, no secret), require it open, from a branch of this repository (head.repo.full_name is the repository: a fork or a deleted fork is refused) and aimed at rebuild/5.0-after, and name its merge_commit_sha"
   # sign names the RESOLVED merge commit (its own checkout is the base and cannot say it) and this run's number.
   json "${try_app}" | jq -e '([.jobs.sign.steps[].run // ""] | any(contains("sign-pwa-release.sh") and contains("--sequence \"${GITHUB_RUN_NUMBER}\"") and contains("--commit \"${MERGE_SHA}\"")))
     and (([.jobs.sign.steps[].run // ""] | any(contains("GITHUB_SHA"))) | not)' >/dev/null ||
@@ -319,9 +321,16 @@ if [[ -f ${try_app} ]]; then
     and ((.jobs.verify | tostring | contains("secrets.")) | not)
     and ((.jobs.verify.needs // []) | index("project") != null)
     and ((.jobs.deploy.needs // []) | (index("project") != null and index("verify") != null))
-    and ([.jobs.verify.steps[], .jobs.deploy.steps[], .jobs.project.steps[] | (.with.name // empty) | select(startswith("pages-branch") or startswith("pwa-release-verified"))]
-         | length > 0 and all(endswith("-${{ github.run_attempt }}")))' >/dev/null ||
-    fail "${try_app}: the project job (token, no checkout) must read the latest deployment of try-pr-<n> from the Cloudflare Pages API, the verify job (no secret, no Cloudflare variable) must verify its signed record and require a higher run number (no ancestry rule), deploy must need both, and the hand-off artifacts must be named with github.run_attempt"
+    and ([.jobs.deploy.steps[] | select((.uses // "") | startswith("actions/download-artifact")) | .with | has("name")] | any | not)
+    and ([.jobs.project.steps[], .jobs.verify.steps[] | select((.with.name // "") | startswith("pages-branch"))] | length == 0)
+    and (.jobs.project.outputs.decision == "${{ steps.branch.outputs.decision }}")
+    and ([.jobs.verify.steps[] | select((.env.DECISION // "") == "${{ needs.project.outputs.decision }}")] | length > 0)
+    and ([.jobs.deploy.steps[] | select((.env.DECISION // "") == "${{ needs.project.outputs.decision }}")] | length > 0)
+    and ([.jobs.verify.steps[] | select(.id == "verified" and ((.uses // "") | startswith("actions/upload-artifact")))] | length == 1)
+    and (.jobs.verify.outputs.verified_id == "${{ steps.verified.outputs.artifact-id }}")
+    and ([.jobs.deploy.steps[] | select((.uses // "") | startswith("actions/download-artifact"))
+          | select(.with["artifact-ids"] == "${{ needs.verify.outputs.verified_id }}")] | length == 1)' >/dev/null ||
+    fail "${try_app}: the project job (token, no checkout) must read the latest deployment of try-pr-<n> from the Cloudflare Pages API, the verify job (no secret, no Cloudflare variable) must verify its signed record and require a higher run number (no ancestry rule), deploy must need both, and every hand-off must be bound to this attempt's producer: the decision is project's job output and the verified bytes are downloaded by the artifact id verify outputs, never by an artifact name"
   json "${try_app}" | jq -e '
     .jobs.deploy.steps as $steps
     | ([$steps | to_entries[] | select((.value.run // "") | contains("wrangler pages deploy")) | .key] | first) as $deploy_at
@@ -330,6 +339,8 @@ if [[ -f ${try_app} ]]; then
             | select((.value.run // "") as $r
                 | ($r | contains("repos/${REPOSITORY}/pulls/${PR}"))
                   and ($r | contains("!= \"${MERGE_SHA}\""))
+                  and ($r | contains("head.repo.full_name"))
+                  and ($r | contains("!= \"${REPOSITORY}\""))
                   and ($r | contains("exit 1")))] | length > 0)
       and ([$steps | to_entries[] | select(.key < $deploy_at)
             | select((.value.run // "") as $r
@@ -337,16 +348,16 @@ if [[ -f ${try_app} ]]; then
                   and ($r | contains("!= \"${decided}\""))
                   and ($r | contains("exit 1")))] | length > 0)
       and ($steps[$deploy_at].run | contains("--project-name=ferretry-try") and contains("--branch=\"try-pr-${PR}\""))' >/dev/null ||
-    fail "${try_app}: the deploy job must, before wrangler pages deploy, re-read the PR and refuse (exit 1) unless its merge commit is \${MERGE_SHA}, re-read the branch's latest deployment and refuse unless it is the one verify decided on, and then deploy to --project-name=ferretry-try --branch=\"try-pr-\${PR}\" only"
+    fail "${try_app}: the deploy job must, before wrangler pages deploy, re-read the PR and refuse (exit 1) unless it is open, from a branch of this repository and its merge commit is \${MERGE_SHA}, re-read the branch's latest deployment and refuse unless it is the one verify decided on, and then deploy to --project-name=ferretry-try --branch=\"try-pr-\${PR}\" only"
   # Least privilege: contents read everywhere; pull-requests read only where the PR is read (resolve, deploy); nothing writes.
   json "${try_app}" | jq -e '
     ([.jobs[] | .permissions // {} | .["contents"] // "none"] | all(. == "read"))
     and ([.jobs | to_entries[] | .value.permissions // {} | to_entries[] | select(.value != "read")] | length == 0)
     and ([.jobs | to_entries[] | select((.value.permissions // {}) | has("pull-requests")) | .key] | sort == ["deploy","resolve"])' >/dev/null ||
     fail "${try_app} may only read contents, and read pull-requests only in resolve and deploy"
-  # The concurrency group is per PR, never global.
-  json "${try_app}" | jq -e '.concurrency.group | startswith("try-pr-${{ inputs.pr")' >/dev/null ||
-    fail "${try_app}: concurrency.group must be per pull request (try-pr-<inputs.pr>)"
+  # The concurrency group is per PR for a dispatch, never global; a push run (which does nothing) gets a group of its own.
+  json "${try_app}" | jq -e '.concurrency."cancel-in-progress" == false and .concurrency.group == "${{ github.event_name == '"'"'workflow_dispatch'"'"' && format('"'"'try-pr-{0}'"'"', inputs.pr) || format('"'"'{0}-{1}'"'"', github.event_name, github.run_id) }}"' >/dev/null ||
+    fail "${try_app}: concurrency.group must be per pull request (try-pr-<inputs.pr>) for a dispatch and unique per run (event name and run id) otherwise, and never cancel a run half way"
   # The try deploy holds the try app's own token, never a repository-level one or another app's.
   if rg -q 'secrets\.CLOUDFLARE_API_TOKEN|secrets\.CLOUDFLARE_ACCOUNT_ID|secrets\.CLOUDFLARE_PAGES_V5' "${try_app}"; then
     fail "${try_app} must not read the repository-level or the preview's Cloudflare secrets; use the CLOUDFLARE_PAGES_TRY_* secrets of pwa-deploy-try"

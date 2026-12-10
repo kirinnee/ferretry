@@ -26,16 +26,16 @@ run-name: try PR ${{ inputs.pr }}
 # WHAT RUNS PR CODE. Exactly one job, `build`, and it holds NO secret and no environment: any install script or build
 # plugin of the PR runs there, so nothing it produces is trusted downstream. Everything else works from the base.
 #
-#   resolve  holds no secret and checks out nothing. Reads the PR from the GitHub API, requires it open and aimed at
-#            `rebuild/5.0-after`, and names the test-merge commit (`merge_commit_sha`) the release will name. It also
+#   resolve  holds no secret and checks out nothing. Reads the PR from the GitHub API, requires it open, from a branch
+#            of THIS repository (never a fork) and aimed at `rebuild/5.0-after`, and names the test-merge commit (`merge_commit_sha`) the release will name. It also
 #            derives the try origin from the validated PR number: no other job takes either from `build`.
-#   build    the ONLY job with PR code. Checks out `refs/pull/<n>/merge`, requires its commit to be the resolved one, and
+#   build    the ONLY job with PR code. Checks out the resolved merge commit by its id, and
 #            builds with `FY_HOSTED_APP_ORIGIN` set to the try origin (so the app and its release key are the try ones).
 #   sign     holds the TRY signing key, and nothing else. Checks out the BASE, not the PR: the check
 #            (scripts/ci/check-pwa-release.sh) proves the list names THIS run's number, the RESOLVED merge commit and the
 #            try key's next-key state, and says only what this run decided, before the key is read.
 #   project  holds the Cloudflare token, no checkout. Ensures the Pages project exists and reads the latest successful
-#            deployment OF THIS PR'S BRANCH, leaving only the fields the decision needs as an artifact.
+#            deployment OF THIS PR'S BRANCH, leaving only the fields the decision needs as a job output.
 #   verify   holds no secret; checks out the BASE. Proves the signed release against the try key and decides
 #            never-backwards for this branch (below).
 #   deploy   holds the Cloudflare token, no checkout, no nix, no bun: it uploads the verified bytes with the exactly
@@ -48,8 +48,10 @@ run-name: try PR ${{ inputs.pr }}
 # what an installed copy of the app enforces. No ancestry rule. No deployment for the branch is the first deploy.
 # Anything unreadable, unverifiable or disagreeing FAILS the job (closed). `project` reads, `verify` decides, and `deploy`
 # reads the branch AGAIN right before the upload and refuses if its latest deployment is not the one `verify` decided on.
-# The hand-off artifacts are named with the run attempt, so a deploy-only re-run finds none of an earlier attempt's
-# decision and fails closed.
+# Every hand-off is bound to THIS attempt's producer, not to a name: `project` passes the branch's deployment as a job
+# output, and `verify` passes the id of the artifact it uploaded as a job output that `deploy` downloads by id
+# (`artifact-ids`). The build job runs PR code and could create an artifact of any NAME ahead of time; it cannot make
+# `verify` produce an id, so a "re-run failed jobs" of `deploy` alone still gets exactly the bytes `verify` proved.
 #
 # A STALE RUN NEVER DEPLOYS. A PR moves (a push, or the base moves, and GitHub makes a new test-merge commit). Right
 # before the upload `deploy` reads the PR again and refuses unless its CURRENT `merge_commit_sha` is the one this run
@@ -68,8 +70,10 @@ on:
         type: string
 
 # One run per PR at a time; two PRs deploy side by side. A run is never cancelled half way (it may be uploading).
+# A push run (which only registers the file and does nothing) gets a group of its own, so a burst of merges to the base
+# never queues behind, or cancels, another.
 concurrency:
-  group: try-pr-${{ inputs.pr || 'none' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && format('try-pr-{0}', inputs.pr) || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: false
 
 env:
@@ -94,6 +98,7 @@ jobs:
       pr: ${{ steps.resolve.outputs.pr }}
       origin: ${{ steps.resolve.outputs.origin }}
       merge_sha: ${{ steps.resolve.outputs.merge_sha }}
+      created_at: ${{ steps.resolve.outputs.created_at }}
     steps:
       # No checkout, no secret: only the API. The number is the one thing every later job derives an address from, so it
       # is checked before anything is built from it.
@@ -123,17 +128,27 @@ jobs:
           state="$(jq -er '.state' <<<"${pull}")"
           base="$(jq -er '.base.ref' <<<"${pull}")"
           [[ ${state} == open ]] || fail "PR ${PR} is ${state}; a try app is built for an open PR only"
+          # A fork's code is never built, signed or deployed here: GitHub makes a test-merge commit for a fork PR too.
+          # A deleted fork has no head repository at all, and is refused the same way.
+          head_repo="$(jq -r '.head.repo.full_name // ""' <<<"${pull}")"
+          [[ ${head_repo} == "${REPOSITORY}" ]] ||
+            fail "PR ${PR} comes from ${head_repo:-a deleted fork}; a try app is built only for a branch of ${REPOSITORY}"
           [[ ${base} == rebuild/5.0-after ]] || fail "PR ${PR} is aimed at ${base}; a try app is built for a PR aimed at rebuild/5.0-after only"
           [[ ${mergeable} == true ]] ||
             fail "GitHub has not made a merge commit for PR ${PR} yet (conflict or still computing); rebase it or retry"
           merge_sha="$(jq -er '.merge_commit_sha // empty' <<<"${pull}")" ||
             fail "GitHub has not made a merge commit for PR ${PR} yet (conflict or still computing); rebase it or retry"
           [[ ${merge_sha} =~ ^[0-9a-f]{40}$ ]] || fail "PR ${PR}'s merge commit '${merge_sha}' is not a commit id"
+          # The PR's creation time bounds how far back the branch's deployments can go (a try-pr-<n> branch cannot have
+          # a deployment before PR <n> exists), so the deployments are not paged past it.
+          created_at="$(jq -er '.created_at' <<<"${pull}")" || fail "PR ${PR} has no creation time"
+          [[ ${created_at} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "PR ${PR}'s creation time '${created_at}' is not a UTC timestamp"
           echo "PR ${PR} is open, aimed at ${base}; its test-merge commit is ${merge_sha}"
           {
             echo "pr=${PR}"
             echo "origin=https://try-pr-${PR}.ferretry-try.pages.dev"
             echo "merge_sha=${merge_sha}"
+            echo "created_at=${created_at}"
           } >>"${GITHUB_OUTPUT}"
 
   build:
@@ -161,17 +176,17 @@ jobs:
           [[ ${PR} =~ ^[1-9][0-9]{0,6}$ ]] || { echo "❌ pr must be a pull request number" >&2 && exit 1; }
           [[ ${PR_RESOLVED} == "${PR}" && ${ORIGIN} == "https://try-pr-${PR}.ferretry-try.pages.dev" && ${MERGE_SHA} =~ ^[0-9a-f]{40}$ ]] ||
             { echo "❌ resolve did not name PR ${PR}, its try origin and its merge commit" >&2 && exit 1; }
-      # THE ONLY CHECKOUT OF PR CODE IN THIS WORKFLOW. Its credentials are not kept, and this job holds no secret and
+      # THE ONLY CHECKOUT OF PR CODE IN THIS WORKFLOW. It is by the resolved commit's id. Its credentials are not kept, and this job holds no secret and
       # enters no environment.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          ref: refs/pull/${{ needs.resolve.outputs.pr }}/merge
+          ref: ${{ needs.resolve.outputs.merge_sha }}
           persist-credentials: false
           # The published model catalog is versioned by the commits that changed its model lists
           # (docs/model-catalog.md), which needs the history a shallow checkout leaves out.
           fetch-depth: 0
-      # The merge ref moves with the PR and the base. The release names the commit `resolve` read, so a build of any
-      # other one stops here: its next run deploys it.
+      # The checkout is by the commit id `resolve` read, so the merge ref lagging the API cannot give another commit. This
+      # states it: the release names that commit, and a build of any other one stops here.
       - name: Require the resolved merge commit
         env:
           PR: ${{ needs.resolve.outputs.pr }}
@@ -180,7 +195,7 @@ jobs:
           set -euo pipefail
           head="$(git rev-parse HEAD)"
           if [[ ${head} != "${MERGE_SHA}" ]]; then
-            echo "❌ PR ${PR} moved on: its merge commit is ${head}, not the ${MERGE_SHA} this run resolved; its next run deploys it" >&2
+            echo "❌ checked out ${head}, not the ${MERGE_SHA} this run resolved for PR ${PR}" >&2
             exit 1
           fi
       - uses: ./.github/actions/install-nix
@@ -277,6 +292,10 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    # The decision's input, handed over as a JOB OUTPUT of this very attempt: an artifact is found by name, and a name can be
+    # created ahead of time by the build job (which runs PR code); an output can only be written by this job's own step.
+    outputs:
+      decision: ${{ steps.branch.outputs.decision }}
     steps:
       - name: Require the resolved pull request
         env:
@@ -326,20 +345,26 @@ jobs:
           fi
       # THE INPUT OF THE NEVER-BACKWARDS DECISION: the latest SUCCESSFUL deployment of THIS PR'S BRANCH, from the
       # Cloudflare Pages deployments API (newest first, paged). The token is in this step's environment alone and reaches
-      # curl on stdin, never in an argument; only the fields `verify` reads leave this job, because the artifact is
-      # readable by anyone who can read this repository's runs. A page that cannot be read, a malformed answer or a list
-      # with no paging facts FAILS the step: never a guess. "No deployment of this branch" is the one first-deploy signal.
+      # curl on stdin, never in an argument; only the fields `verify` reads leave this job, because a job output is
+      # readable by anyone who can read this repository's runs. Paging stops at the first page whose OLDEST deployment is
+      # older than the PR itself (a `try-pr-<n>` branch cannot have one before PR <n> exists), so a first deploy of a new PR
+      # reads a page or two, however many deployments the project has gathered. A page that cannot be read, a malformed
+      # answer or a list with no paging facts FAILS the step: never a guess. "No deployment of this branch" is the one
+      # first-deploy signal.
       - name: Read the latest deployment of this branch
+        id: branch
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TRY_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PAGES_TRY_ACCOUNT_ID }}
           PR: ${{ inputs.pr }}
+          CREATED_AT: ${{ needs.resolve.outputs.created_at }}
         run: |
           set -euo pipefail
           fail() {
             echo "❌ $*" >&2
             exit 1
           }
+          [[ ${CREATED_AT} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "resolve did not name the pull request's creation time"
           branch="try-pr-${PR}"
           found=null
           page=1
@@ -362,23 +387,24 @@ jobs:
             if jq -e --argjson page "${page}" '.result_info | $page * .per_page >= .total_count' "${file}" >/dev/null; then
               break
             fi
+            # Newest first: once this page's oldest deployment predates the PR, no later page has one of this branch. An
+            # unparseable time is not "older", so it keeps paging (and the cap below fails closed).
+            if jq -e --arg created "${CREATED_AT}" '
+              (.result | length > 0)
+              and ((.result | last | .created_on | sub("\\.[0-9]+"; "") | fromdateiso8601) < ($created | fromdateiso8601))' "${file}" >/dev/null 2>&1; then
+              break
+            fi
             page=$((page + 1))
             ((page <= 200)) || fail "ferretry-try has more than 200 pages of deployments; refusing to guess what is live for ${branch}"
           done
-          mkdir -p "${RUNNER_TEMP}/pages-decision"
-          jq -n --arg branch "${branch}" --argjson deployment "${found}" \
-            '{project: "ferretry-try", branch: $branch, deployment: $deployment}' >"${RUNNER_TEMP}/pages-decision/pages-branch.json"
+          decision="$(jq -cn --arg branch "${branch}" --argjson deployment "${found}" \
+            '{project: "ferretry-try", branch: $branch, deployment: $deployment}')"
+          echo "decision=${decision}" >>"${GITHUB_OUTPUT}"
           if [[ ${found} == null ]]; then
             echo "ferretry-try has no successful deployment of ${branch}: a first deploy"
           else
             echo "the latest successful deployment of ${branch} is $(jq -r '.id' <<<"${found}")"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: pages-branch-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/pages-decision/pages-branch.json
-          if-no-files-found: error
-          retention-days: 1
 
   verify:
     timeout-minutes: 10
@@ -392,6 +418,8 @@ jobs:
       FY_HOSTED_APP_ORIGIN: ${{ needs.resolve.outputs.origin }}
     outputs:
       skip: ${{ steps.live.outputs.skip }}
+      # The id of the artifact THIS job uploads below; `deploy` downloads exactly it.
+      verified_id: ${{ steps.verified.outputs.artifact-id }}
     steps:
       - name: Require the resolved pull request
         env:
@@ -424,10 +452,6 @@ jobs:
           cp "${RUNNER_TEMP}/signature/release-manifest.sig" packages/app/dist/release-manifest.sig
           ./scripts/ci/check-pwa-release.sh --sequence "${GITHUB_RUN_NUMBER}" --commit "${MERGE_SHA}" packages/app/dist
           ./scripts/ci/verify-pwa-release.sh packages/app/dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: pages-branch-${{ github.run_attempt }}
-          path: ${{ runner.temp }}
       # THE NEVER-BACKWARDS DECISION, per branch. This step holds no token (and neither does this job), so the scripts it
       # runs never see one. The live record is read from the branch's latest deployment's OWN address (`https://<first 8 of
       # its id>.ferretry-try.pages.dev`, checked against the id and the project), because the alias is mutable and not
@@ -442,15 +466,18 @@ jobs:
           MERGE_SHA: ${{ needs.resolve.outputs.merge_sha }}
           SEQUENCE: ${{ github.run_number }}
           ATTEMPT: ${{ github.run_attempt }}
+          # What `project` read in this very attempt (a job output, not an artifact found by name).
+          DECISION: ${{ needs.project.outputs.decision }}
         run: |
           set -euo pipefail
           fail() {
             echo "❌ $*" >&2
             exit 1
           }
-          decision_file="${RUNNER_TEMP}/pages-branch.json"
           work_dir="$(mktemp -d)"
           trap 'rm -rf "${work_dir}"' EXIT
+          decision_file="${work_dir}/pages-branch.json"
+          printf '%s\n' "${DECISION}" >"${decision_file}"
           branch="try-pr-${PR}"
           # 1. The branch's latest deployment, as `project` left it.
           jq -e --arg branch "${branch}" '.project == "ferretry-try" and .branch == $branch and has("deployment")' "${decision_file}" >/dev/null ||
@@ -496,9 +523,11 @@ jobs:
           echo "this run's sequence ${SEQUENCE} exceeds the live ${live_sequence} of ${branch}: deploying ${MERGE_SHA}"
           echo "skip=false" >> "${GITHUB_OUTPUT}"
       # The bytes `deploy` uploads are exactly the ones proved above: signed list included, nothing else downloaded.
-      # Uploaded under a name only this step can create in this attempt: a build that pre-uploaded the same name makes
-      # this step fail (artifacts are not overwritten), never deploy its bytes.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      # `deploy` fetches them by the artifact ID this step outputs, never by name: a build that pre-uploaded the same name
+      # makes this step fail (artifacts are not overwritten), and one that pre-uploaded a name for a LATER attempt cannot
+      # make this step output its id, so a deploy-only re-run still gets the bytes of the attempt that verified them.
+      - id: verified
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.live.outputs.skip != 'true'
         with:
           name: pwa-release-verified-${{ github.run_attempt }}
@@ -529,16 +558,14 @@ jobs:
           [[ ${PR} =~ ^[1-9][0-9]{0,6}$ ]] || { echo "❌ pr must be a pull request number" >&2 && exit 1; }
           [[ ${PR_RESOLVED} == "${PR}" && ${ORIGIN} == "https://try-pr-${PR}.ferretry-try.pages.dev" && ${MERGE_SHA} =~ ^[0-9a-f]{40}$ ]] ||
             { echo "❌ resolve did not name PR ${PR}, its try origin and its merge commit" >&2 && exit 1; }
+      # By the id `verify` output for the artifact it uploaded, never by name (merge-multiple puts the files straight
+      # into the path).
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: needs.verify.outputs.skip != 'true'
         with:
-          name: pwa-release-verified-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.verify.outputs.verified_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: needs.verify.outputs.skip != 'true'
-        with:
-          name: pages-branch-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/decided
       - name: Install the pinned wrangler
         if: needs.verify.outputs.skip != 'true'
         run: |
@@ -567,6 +594,12 @@ jobs:
           }
           state="$(jq -er '.state' <<<"${pull}")"
           current="$(jq -r '.merge_commit_sha // ""' <<<"${pull}")"
+          # The fork refusal of `resolve`, again: the PR's head may have been repointed since it was read.
+          head_repo="$(jq -r '.head.repo.full_name // ""' <<<"${pull}")"
+          if [[ ${head_repo} != "${REPOSITORY}" ]]; then
+            echo "❌ PR ${PR} comes from ${head_repo:-a deleted fork}; a try app is built only for a branch of ${REPOSITORY}" >&2
+            exit 1
+          fi
           if [[ ${state} != open || ${current} != "${MERGE_SHA}" ]]; then
             echo "PR ${PR} moved on (state ${state}, merge commit ${current:-none}); its next run deploys it" >&2
             echo "❌ not deploying ${MERGE_SHA}: it is no longer PR ${PR}'s test-merge commit (this job concludes as failed on purpose, so it never reads as deployed)" >&2
@@ -583,14 +616,18 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TRY_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PAGES_TRY_ACCOUNT_ID }}
           PR: ${{ inputs.pr }}
+          CREATED_AT: ${{ needs.resolve.outputs.created_at }}
+          # What `project` read in this very attempt, which `verify` decided on (a job output, never an artifact by name).
+          DECISION: ${{ needs.project.outputs.decision }}
         run: |
           set -euo pipefail
           fail() {
             echo "❌ $*" >&2
             exit 1
           }
+          [[ ${CREATED_AT} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "resolve did not name the pull request's creation time"
           branch="try-pr-${PR}"
-          decided="$(jq -c '.deployment.id // null' "${RUNNER_TEMP}/decided/pages-branch.json")"
+          decided="$(jq -c '.deployment.id // null' <<<"${DECISION}")"
           current=null
           page=1
           while :; do
@@ -607,6 +644,12 @@ jobs:
               | first // null | if . == null then null else .id end' "${file}")"
             [[ ${current} == null ]] || break
             if jq -e --argjson page "${page}" '.result_info | $page * .per_page >= .total_count' "${file}" >/dev/null; then
+              break
+            fi
+            # As in `project`: stop once a page's oldest deployment predates the PR.
+            if jq -e --arg created "${CREATED_AT}" '
+              (.result | length > 0)
+              and ((.result | last | .created_on | sub("\\.[0-9]+"; "") | fromdateiso8601) < ($created | fromdateiso8601))' "${file}" >/dev/null 2>&1; then
               break
             fi
             page=$((page + 1))

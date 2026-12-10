@@ -99,7 +99,8 @@ while IFS=$'\t' read -r path hash; do
 done < <(jq -r '.files | to_entries[] | "\(.key)\t\(.value)"' "${manifest}")
 
 for config in _headers _redirects; do
-  cmp -s "${public_dir}/${config}" "${dist}/${config}" || fail "${dist}/${config} is not ${public_dir}/${config}"
+  cmp -s "${public_dir}/${config}" "${dist}/${config}" ||
+    fail "${dist}/${config} is not ${public_dir}/${config} (the base's: a pull request that changes _headers or _redirects cannot get a try app, because the build's copy differs from the base's)"
 done
 
 echo "✅ PWA release ${sequence} (${commit}) says only what this run decided"

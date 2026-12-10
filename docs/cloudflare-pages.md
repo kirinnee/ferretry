@@ -46,3 +46,6 @@ A third Pages project, `ferretry-try`, holds one **try app per pull request** as
 `gh workflow run pwa-pages-try.yaml --ref rebuild/5.0-after -f pr=<n>`. It never gets a deployment on its production
 branch (`try-production-unused`). The contract, the key and the same-account decision are in
 [pwa-release-signing.md](pwa-release-signing.md#try-apps-one-per-pull-request).
+
+A try app is built only for a branch of this repository: a fork's PR is refused, and so is a PR that changes
+`_headers` or `_redirects` (the release check compares them with the base's copies).
