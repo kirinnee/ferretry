@@ -162,8 +162,12 @@ for (const look of looks)
                 } else {
                   await page.waitForSelector('#fy-new-ferret-model');
                   await page.fill('#fy-new-ferret-prompt', 'Inspect this synthetic project');
-                  expect(await page.getByRole('button', { name: 'Create ferret', exact: true }).isDisabled()).toBe(
-                    true,
+                  // Awaited, not read once: on a loaded runner the form is read in the frame before discovery has settled.
+                  await page.waitForFunction(
+                    () =>
+                      [...document.querySelectorAll('button')].find(
+                        button => button.textContent?.trim() === 'Create ferret',
+                      )?.disabled === true,
                   );
                   await page.click('#fy-new-ferret-model');
                   await page.waitForSelector('[role="option"]');

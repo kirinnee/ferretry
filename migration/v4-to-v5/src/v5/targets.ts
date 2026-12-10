@@ -3,7 +3,8 @@
  * of its manifest). This is the ONE map from a written path to its owner: the accepted record names that plugin,
  * because the kernel reads a record only for the plugin it names. A test checks each entry against the manifests.
  */
-import { ArchiveConfigFile, LimitsConfigFile } from '@ferretry/core-ferrets/contract';
+import { LimitsConfigFile } from '@ferretry/core-ferrets/contract';
+import { RetentionConfigFile } from '@ferretry/kernel/contract';
 import { GateConfigFile } from '@ferretry/core-gate/contract';
 import { VaultConfigFile } from '@ferretry/core-vault/contract';
 import { AccountsConfigSchema } from '@ferretry/plugin-accounts/contract';
@@ -45,7 +46,7 @@ const file = (plugin: string, name: string, schema: V5ConfigDef['schema']): V5Co
 });
 
 export const CONFIG_TARGETS = {
-  ARCHIVE: owned('ferrets', ArchiveConfigFile),
+  RETENTION: owned('kernel', RetentionConfigFile),
   LIMITS: owned('ferrets', LimitsConfigFile),
   GATE: owned('gate', GateConfigFile),
   VAULT: owned('vault', VaultConfigFile),

@@ -51,10 +51,8 @@ export class AnswerFeed {
 
   /** Reads and applies every answer after the cursor; resolves with how many it went through. */
   drain(signal?: AbortSignal): Promise<number> {
-    const run = this.tail.then(
-      async () => await this.drainAlone(signal),
-      async () => await this.drainAlone(signal),
-    );
+    // `tail` never rejects (it is `run.catch` below), so one handler is the whole chain.
+    const run = this.tail.then(async () => await this.drainAlone(signal));
     this.tail = run.catch(() => undefined);
     return run;
   }

@@ -340,6 +340,25 @@ describe('the board on Asks v2 applies an owner answer once', () => {
     expect(await apply?.(accept)).toBe('applied');
   });
 
+  test('a damaged answers cursor reads as a fresh start: the feed is read again and the replayed answer moves nothing twice', async () => {
+    const world = await boot();
+    const { made, ask } = await atTryIt(world);
+    await world.ownerAnswer(ask.id, 'Not good', 'the badge is clipped');
+    await world.host.settle();
+    const lane = await laneOf(world, made.id);
+    expect(lane).not.toBe('to-test');
+    const moved = movesOf(world, made.id);
+
+    world.host.state('board').files.set('answers.json', '{ this is not json');
+    await world.jobs.get('board-sweep')?.run(AbortSignal.timeout(5000));
+    await world.host.settle();
+
+    expect(await laneOf(world, made.id)).toBe(lane);
+    expect(movesOf(world, made.id)).toBe(moved);
+    const file = JSON.parse(world.host.state('board').files.get('answers.json') ?? '{}') as { cursor: string | null };
+    expect(file.cursor).not.toBeNull();
+  }, 60000);
+
   test('an owner dismissal of a gate is not an answer: it moves no task and does not count the gate as answered', async () => {
     const world = await boot();
     const { made, ask } = await atTryIt(world);
