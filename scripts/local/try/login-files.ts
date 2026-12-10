@@ -15,6 +15,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -33,8 +34,14 @@ export type SafeRead =
 const isPlain = (stat: { isFile(): boolean; isSymbolicLink(): boolean; nlink: number }): boolean =>
   stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1;
 
-/** Read a file the container may have written. A link, FIFO, device, directory or hard-linked file is `tampered`, never read. */
-export function safeReadFile(path: string): SafeRead {
+/** The most a file a container wrote is read at: a login or config file is small, so a bigger one is not one of them. */
+export const SAFE_READ_MAX_BYTES = 1 << 20;
+
+/**
+ * Read a file the container may have written. A link, FIFO, device, directory, hard-linked file or one over `maxBytes` is
+ * `tampered`, never read.
+ */
+export function safeReadFile(path: string, maxBytes: number = SAFE_READ_MAX_BYTES): SafeRead {
   let before;
   try {
     before = lstatSync(path);
@@ -50,7 +57,8 @@ export function safeReadFile(path: string): SafeRead {
     return { kind: 'tampered' };
   }
   try {
-    if (!isPlain(fstatSync(fd))) return { kind: 'tampered' };
+    const open = fstatSync(fd);
+    if (!isPlain(open) || open.size > maxBytes) return { kind: 'tampered' };
     return { kind: 'ok', text: readFileSync(fd, 'utf8') };
   } finally {
     closeSync(fd);
@@ -107,6 +115,103 @@ export function withStaging<T>(stagingRoot: string, prefix: string, use: (dir: s
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** The exit code a shell reports for a process ended by this signal (128 + its number). */
+export const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
+export type CleanupSignal = keyof typeof SIGNAL_EXIT_CODES;
+const CLEANUP_SIGNALS = Object.keys(SIGNAL_EXIT_CODES) as readonly CleanupSignal[];
+
+/** The one child process a sign-in runs: how to pass a signal on, and a promise that is settled once it has exited. */
+export interface TrackedChild {
+  readonly kill: (signal: CleanupSignal) => void;
+  readonly exited: Promise<unknown>;
+}
+
+/** The slice of `process` the signal handlers need, so a test can hand in an emitter instead of the real thing. */
+export interface SignalHost {
+  on(signal: CleanupSignal, listener: () => void): unknown;
+  off(signal: CleanupSignal, listener: () => void): unknown;
+}
+
+/**
+ * While `use` runs, Ctrl-C (SIGINT), SIGTERM and SIGHUP do not kill this process on the spot: the signal is passed on to
+ * the tracked child, this waits for the child to exit, deletes the staging folder, and only then exits with the shell's
+ * code for that signal (130, 143, 129). Without it a Ctrl-C at the code prompt left `staging/<harness>-…` behind, because
+ * a blocked `spawnSync` never reaches its `finally`. The handlers are removed again when `use` ends.
+ */
+export async function withStagingUntilSignal<T>(
+  stagingRoot: string,
+  prefix: string,
+  use: (dir: string, track: (child: TrackedChild) => void) => Promise<T>,
+  signals: SignalHost = process,
+  exit: (code: number) => void = code => process.exit(code),
+): Promise<T> {
+  ensureDir(stagingRoot);
+  const dir = mkdtempSync(join(stagingRoot, `${prefix}-`));
+  let child: TrackedChild | undefined;
+  let leaving = false;
+  const handlers = CLEANUP_SIGNALS.map(signal => {
+    const handler = (): void => {
+      // A second signal while the child winds down changes nothing: the first one is already being handled.
+      if (leaving) return;
+      leaving = true;
+      child?.kill(signal);
+      void (child?.exited ?? Promise.resolve()).then(() => {
+        rmSync(dir, { recursive: true, force: true });
+        exit(SIGNAL_EXIT_CODES[signal]);
+      });
+    };
+    signals.on(signal, handler);
+    return [signal, handler] as const;
+  });
+  try {
+    return await use(dir, tracked => {
+      child = tracked;
+    });
+  } finally {
+    for (const [signal, handler] of handlers) signals.off(signal, handler);
+    // A signal that is being handled owns the folder's removal and the exit; do not race it.
+    if (!leaving) rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** A staging folder untouched this long belongs to a login that is gone (a SIGKILL, a power cut, a crash). */
+export const STALE_STAGING_MS = 60 * 60 * 1000;
+
+/**
+ * Delete the stale folders under `stagingRoot` that an earlier `login` left behind, and return how many. An entry is removed
+ * only when it is a real folder (`lstat`: a link is never one) owned by `uid`, directly under `stagingRoot`, not touched for
+ * `maxAgeMs`; it is removed with `rm`'s own semantics, so a link inside it is removed itself and never followed. A
+ * `stagingRoot` that is itself a link, or not ours, sweeps nothing.
+ */
+export function sweepStaging(
+  stagingRoot: string,
+  now: number = Date.now(),
+  maxAgeMs: number = STALE_STAGING_MS,
+  uid: number | undefined = process.getuid?.(),
+): number {
+  let swept = 0;
+  try {
+    const root = lstatSync(stagingRoot);
+    if (root.isSymbolicLink() || !root.isDirectory() || (uid !== undefined && root.uid !== uid)) return 0;
+    for (const name of readdirSync(stagingRoot)) {
+      const path = join(stagingRoot, name);
+      try {
+        const stat = lstatSync(path);
+        if (stat.isSymbolicLink() || !stat.isDirectory()) continue;
+        if (uid !== undefined && stat.uid !== uid) continue;
+        if (now - Math.max(stat.mtimeMs, stat.ctimeMs) < maxAgeMs) continue;
+        rmSync(path, { recursive: true, force: true });
+        swept += 1;
+      } catch {
+        /* one that cannot be removed is left; the next login tries again */
+      }
+    }
+  } catch {
+    /* no staging folder yet, or unreadable: nothing to sweep */
+  }
+  return swept;
 }
 
 /**

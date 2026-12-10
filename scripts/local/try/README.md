@@ -41,7 +41,8 @@ slot onto the try logins and keeps its home (pairing kept). `status` shows `logi
 `fy-try login` signs in into a fresh folder, `~/.fy-try/staging/<harness>-…` (0700, never mounted), proves the account
 there, and only then puts the credential files into the try login: Codex `auth.json`; Claude `.claude/.credentials.json`
 and `.claude.json`. Each is written as a temp file in its folder and `rename`d over the name, so a link a container planted
-there is replaced, never followed. The staging folder is deleted. The host reads a try-login file only without following
+there is replaced, never followed. The staging folder is deleted, also on Ctrl-C, SIGTERM or SIGHUP (the harness is ended first; exit 130 / 143 / 129),
+and every `login` first sweeps staging folders older than an hour that an earlier crash left (real folders you own only; a link is never followed). The host reads a try-login file (and the slot's own login yaml) only without following
 a link: a link, FIFO or other non-plain file is reported as "tampered: <path>; delete the try-login folder and sign in
 again" and is never read.
 `.claude.json` is mounted as a single file and the sign-in replaces it, so an instance that is **already running** keeps the
