@@ -1,0 +1,313 @@
+import { Database } from 'bun:sqlite';
+import { describe, expect, test } from 'bun:test';
+import type { DbResult, Mutation, WorkerDb } from '@ferretry/kernel/worker-db';
+import type { FerretId } from '../../../../contract/index.ts';
+import { LineageIndex, type LineageRow } from '../../../../daemon/lib/registry/lineage-index.ts';
+import { LINEAGE_SCHEMA } from '../../../../daemon/lib/registry/lineage-schema.ts';
+import {
+  durableLineage,
+  LINEAGE_PAGE,
+  type LineageChange,
+  lazyLineageStore,
+  loadLineage,
+  revivalAnnouncer,
+  workerLineageStore,
+} from '../../../../daemon/lib/registry/lineage-store.ts';
+
+const id = (value: string): FerretId => value as FerretId;
+const row = (ferret: string, over: Partial<LineageRow> = {}): LineageRow => ({
+  id: id(ferret),
+  state: 'stopped',
+  mode: 'auto',
+  createdAtMs: 1,
+  endedAtMs: 1_000,
+  archived: false,
+  ...over,
+});
+
+/** The worker-db surface the store uses, over a real sqlite file built from the real schema (a thread-free double). */
+function sqliteDb(): Pick<WorkerDb, 'page' | 'mutate'> & { readonly raw: Database; readonly pages: number[] } {
+  const raw = new Database(':memory:');
+  for (const statement of LINEAGE_SCHEMA) raw.run(statement);
+  const pages: number[] = [];
+  return {
+    raw,
+    pages,
+    page: async <Row>(sql: string, params: readonly unknown[] = []) => {
+      const rows = raw.query(sql).all(...(params as never[])) as Row[];
+      pages.push(rows.length);
+      return { ok: true, value: rows } as DbResult<readonly Row[]>;
+    },
+    mutate: async (mutation: Mutation) => {
+      raw.transaction(() => {
+        for (const statement of mutation.statements)
+          raw.query(statement.sql).run(...((statement.params ?? []) as never[]));
+      })();
+      return { ok: true, value: { replayed: false, result: '{}', version: 1, statements: [] } } as never;
+    },
+  };
+}
+
+describe('the lineage store over its sqlite table', () => {
+  test('a row written is read back whole, and a removal removes it', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    const written = row('a', { parent: id('lead'), archived: true });
+    await store.write([{ row: written }, { row: row('b') }]);
+    const page = await store.page(undefined, 10);
+    expect(page.ok && page.value).toEqual([written, row('b')]);
+    await store.write([{ remove: id('a') }]);
+    const after = await store.page(undefined, 10);
+    expect(after.ok && after.value.map(each => each.id)).toEqual([id('b')]);
+  });
+
+  test('a row whose parent is not a ferret id is DROPPED (unknown: touched by nobody), never read as a lead', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    await store.write([{ row: row('good', { parent: id('lead') }) }, { row: row('bad', { parent: id('x') }) }]);
+    db.raw.run("UPDATE lineage SET parent = 'not a ferret id!' WHERE id = 'bad'");
+    const page = await store.page(undefined, 10);
+    expect(page.ok && page.value.map(each => each.id)).toEqual([id('good')]);
+    const index = new LineageIndex();
+    await loadLineage(store, index);
+    expect(index.has(id('bad'))).toBe(false);
+    expect(index.mayTouch(id('lead'), id('bad'))).toBe(false);
+  });
+
+  test('due is ONE index range: autonomous, stopped, not archived, ended by the cutoff, oldest first, keyset-paged', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    await store.write(
+      [
+        row('c', { endedAtMs: 3_000 }),
+        row('a', { endedAtMs: 1_000 }),
+        row('b', { endedAtMs: 1_000 }),
+        row('human', { mode: 'interactive', endedAtMs: 500 }),
+        row('running', { state: 'working', endedAtMs: undefined }),
+        row('gone', { archived: true, endedAtMs: 100 }),
+        row('late', { endedAtMs: 9_000 }),
+      ].map(each => ({ row: each })),
+    );
+    const first = await store.due(5_000, 2);
+    expect(first.ok && first.value.map(each => each.id)).toEqual([id('a'), id('b')]);
+    const second = await store.due(5_000, 2, { endedAtMs: 1_000, id: 'b' });
+    expect(second.ok && second.value.map(each => each.id)).toEqual([id('c')]);
+    const plan = db.raw
+      .query(
+        `EXPLAIN QUERY PLAN SELECT id FROM lineage WHERE archived = 0 AND mode = 'auto' AND state = 'stopped' AND ended_at <= ? ORDER BY ended_at, id LIMIT ?`,
+      )
+      .all(5_000, 2)
+      .map(step => JSON.stringify(step))
+      .join(' ');
+    expect(plan).toContain('lineage_due');
+    expect(plan).not.toContain('SCAN lineage');
+  });
+
+  test('the whole index loads by keyset pages, and stops at the end', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    const total = LINEAGE_PAGE * 2 + 300;
+    const rows = Array.from({ length: total }, (_, at) => row(`f${String(at).padStart(6, '0')}`));
+    for (let at = 0; at < rows.length; at += 500)
+      await store.write(rows.slice(at, at + 500).map(each => ({ row: each })));
+    db.pages.length = 0;
+    const index = new LineageIndex();
+    const loaded = await loadLineage(store, index);
+    expect(loaded).toEqual({ ok: true, value: total });
+    expect(index.size()).toBe(total);
+    expect(db.pages).toEqual([LINEAGE_PAGE, LINEAGE_PAGE, 300]);
+  });
+
+  test('a feed that does not advance is not drained forever', async () => {
+    const stuck = {
+      page: async () => ({ ok: true, value: Array.from({ length: LINEAGE_PAGE }, () => row('same')) }) as never,
+    };
+    const loaded = await loadLineage(stuck, new LineageIndex());
+    expect(loaded.ok).toBe(true);
+  });
+
+  test('a failed page is the caller’s to decide: nothing is loaded and no throw', async () => {
+    const down = { page: async () => ({ ok: false, error: { kind: 'timeout' } }) as never };
+    const index = new LineageIndex();
+    expect((await loadLineage(down, index)).ok).toBe(false);
+    expect(index.size()).toBe(0);
+  });
+});
+
+describe('a store that cannot answer', () => {
+  test('a failed read is the caller’s typed failure, and the rows are never half-parsed', async () => {
+    const down = { ok: false, error: { kind: 'timeout' } } as const;
+    const store = workerLineageStore({ page: async () => down as never, mutate: async () => down as never }, () => 0);
+    expect((await store.page(undefined, 10)).ok).toBe(false);
+    expect((await store.due(1, 10)).ok).toBe(false);
+  });
+
+  test('the store opened lazily answers a typed failure for every call when its database cannot be opened', async () => {
+    const lazy = lazyLineageStore({ workers: {} as never, url: new URL('file:///none'), clock: {} as never });
+    expect((await lazy.page(undefined, 10)).ok).toBe(false);
+    expect((await lazy.due(1, 10)).ok).toBe(false);
+    expect((await lazy.write([])).ok).toBe(false);
+    await expect(lazy.sweep()).rejects.toThrow();
+    await lazy.stop();
+  });
+
+  test('loading stops at the page bound even when every page is full and advancing', async () => {
+    let served = 0;
+    const store = {
+      page: async () => {
+        const first = served;
+        served += LINEAGE_PAGE;
+        return {
+          ok: true,
+          value: Array.from({ length: LINEAGE_PAGE }, (_, at) => row(`f${String(first + at).padStart(8, '0')}`)),
+        } as never;
+      },
+    };
+    const loaded = await loadLineage(store, new LineageIndex(), 2);
+    expect(loaded).toEqual({ ok: true, value: LINEAGE_PAGE * 2 });
+  });
+
+  test('a write that throws is a failed write: the change stays pending and nothing throws', async () => {
+    const warned: string[] = [];
+    const mirror = durableLineage(
+      {
+        write: async () => {
+          throw new Error('worker gone');
+        },
+      },
+      { after: () => () => undefined } as never,
+      { warn: message => void warned.push(message) },
+    );
+    mirror.sink.upsert(row('a'));
+    expect(await mirror.flush()).toBe(false);
+    expect(mirror.pending()).toBe(1);
+    expect(warned).toHaveLength(1);
+  });
+});
+
+describe('the revival announcement waits for the committed row (N2)', () => {
+  const quiet = { warn: () => undefined };
+
+  test('announces only when the flush committed; a failed one warns once and the next commit announces it', async () => {
+    let commit = false;
+    const listeners: (() => void)[] = [];
+    const announced: string[] = [];
+    const warned: string[] = [];
+    const announce = revivalAnnouncer({
+      flush: async () => commit,
+      onCommitted: listener => void listeners.push(listener),
+      announce: (ferret, state) => announced.push(`${ferret} ${state}`),
+      log: { warn: message => void warned.push(message) },
+    });
+    await announce(id('a'), 'stopped');
+    await announce(id('b'), 'stopped');
+    expect(announced).toEqual([]);
+    expect(warned).toHaveLength(1);
+    commit = true;
+    for (const listener of listeners) listener();
+    expect(announced.sort()).toEqual(['a stopped', 'b stopped']);
+    // exactly once: a later commit announces nothing more
+    for (const listener of listeners) listener();
+    expect(announced).toHaveLength(2);
+  });
+
+  test('a committed flush announces at once', async () => {
+    const announced: string[] = [];
+    const announce = revivalAnnouncer({
+      flush: async () => true,
+      onCommitted: () => undefined,
+      announce: ferret => announced.push(ferret),
+      log: quiet,
+    });
+    await announce(id('a'), 'stopped');
+    expect(announced).toEqual(['a']);
+  });
+
+  test('the durable mirror tells its listeners when a flush committed', async () => {
+    let seen = 0;
+    const mirror = durableLineage(
+      { write: async () => ({ ok: true, value: {} }) as never },
+      { after: () => () => undefined } as never,
+      quiet,
+    );
+    mirror.onCommitted(() => {
+      seen += 1;
+    });
+    mirror.sink.upsert(row('a'));
+    await mirror.flush();
+    expect(seen).toBeGreaterThan(0);
+  });
+});
+
+describe('the durable mirror', () => {
+  const clock = () => {
+    const timers: (() => void)[] = [];
+    return {
+      timers,
+      after: (_ms: unknown, fire: () => void) => {
+        timers.push(fire);
+        return () => undefined;
+      },
+    };
+  };
+  const log = { warn: () => undefined };
+
+  test('changes to one ferret collapse to the newest, and a burst is ONE write', async () => {
+    const writes: (readonly LineageChange[])[] = [];
+    const timer = clock();
+    const mirror = durableLineage(
+      {
+        write: async changes => {
+          writes.push(changes);
+          return { ok: true, value: {} } as never;
+        },
+      },
+      timer as never,
+      log,
+    );
+    mirror.sink.upsert(row('a'));
+    mirror.sink.upsert(row('a', { archived: true }));
+    mirror.sink.upsert(row('b'));
+    mirror.sink.remove(id('b'));
+    expect(writes).toHaveLength(0);
+    expect(timer.timers).toHaveLength(1);
+    await mirror.flush();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toEqual([{ row: row('a', { archived: true }) }, { remove: id('b') }]);
+    expect(mirror.pending()).toBe(0);
+  });
+
+  test('a failed write keeps the change and tries again later; nothing throws', async () => {
+    let fail = true;
+    const timer = clock();
+    const mirror = durableLineage(
+      { write: async () => (fail ? { ok: false, error: { kind: 'timeout' } } : { ok: true, value: {} }) as never },
+      timer as never,
+      log,
+    );
+    mirror.sink.upsert(row('a'));
+    await mirror.flush();
+    expect(mirror.pending()).toBe(1);
+    expect(timer.timers.length).toBeGreaterThan(0);
+    fail = false;
+    await mirror.flush();
+    expect(mirror.pending()).toBe(0);
+  });
+
+  test('a long backlog is written in bounded transactions', async () => {
+    const sizes: number[] = [];
+    const mirror = durableLineage(
+      {
+        write: async changes => {
+          sizes.push(changes.length);
+          return { ok: true, value: {} } as never;
+        },
+      },
+      clock() as never,
+      log,
+    );
+    for (let at = 0; at < 450; at += 1) mirror.sink.upsert(row(`f${at}`));
+    await mirror.flush();
+    expect(sizes).toEqual([200, 200, 50]);
+  });
+});

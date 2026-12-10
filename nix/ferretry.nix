@@ -104,24 +104,19 @@ let
     }
   );
 
-  # The one owner of the dependency hash: nix/bun-deps.hashes, one `<installDigest> <outputHash>` line per
-  # lockfile state, looked up by the digest of the inputs as they are NOW. A line for a digest this tree does
-  # not have is never read, so stale, duplicate and merged-in lines are harmless; the first of two equal
-  # digests wins (listToAttrs), and a digest fixes its hash, so they agree. A line that is not exactly a
-  # digest and an SRI hash is ignored, so a mangled one reads as "no entry", never as a wrong hash.
-  recordedHashes = builtins.listToAttrs (
-    lib.concatMap (
-      line:
-      let
-        fields = builtins.match "([0-9a-f]{64}) (sha256-[A-Za-z0-9+/]{43}=)" line;
-      in
-      lib.optional (fields != null) {
-        name = builtins.elemAt fields 0;
-        value = builtins.elemAt fields 1;
-      }
-    ) (lib.splitString "\n" (builtins.readFile "${src}/nix/bun-deps.hashes"))
-  );
-  recordedHash = recordedHashes.${installDigest} or null;
+  # The one owner of the dependency hash: nix/bun-deps.hashes.d/, ONE FILE PER LOCKFILE STATE. The file is
+  # named by the digest of the install inputs and holds just the SRI hash, so two lockfile PRs add different
+  # paths and GitHub never sees a conflict (a shared file would, merge driver or not: GitHub ignores
+  # .gitattributes). Only the file for the digest of the inputs as they are NOW is read; any other file is
+  # never looked at, so stale and merged-in ones are harmless. A file that is not exactly an SRI hash reads
+  # as "no entry", never as a wrong hash.
+  recordedHashFile = "${src}/nix/bun-deps.hashes.d/${installDigest}";
+  recordedFields =
+    if builtins.pathExists recordedHashFile then
+      builtins.match "(sha256-[A-Za-z0-9+/]{43}=)[[:space:]]*" (builtins.readFile recordedHashFile)
+    else
+      null;
+  recordedHash = if recordedFields == null then null else builtins.elemAt recordedFields 0;
 
   bunDeps = pkgs.stdenvNoCC.mkDerivation {
     pname = "ferretry-bun-deps";

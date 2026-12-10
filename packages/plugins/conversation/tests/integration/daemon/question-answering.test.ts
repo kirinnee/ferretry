@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { FerretHarness, FerretsApi, FormKey, HarnessForm } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
@@ -526,5 +528,122 @@ describe('answering when something around the drive goes wrong', () => {
     });
 
     expect(world.keys).toEqual(['Enter']);
+  });
+});
+
+describe('answering when the pane is not where the drive expects it before a key', () => {
+  const no = { toolUseId: 't1', labels: ['No'], requestId: 'r1' };
+
+  it('types nothing into a screen that replaced the form after the first look, and says which refusal stopped it', async () => {
+    const world = new FormWorld();
+    world.onCapture = (capture, now) => {
+      if (capture === 2) now.mode = 'elsewhere';
+    };
+    const { answering, state, info } = answerPath(world);
+    await state.write(QUESTION_STATE, QUESTION as never, 'f1');
+
+    await expect(answering.answer('f1', yes)).rejects.toMatchObject({ failure: expect.any(String) });
+
+    expect(world.keys).toEqual([]);
+    expect(info).toContain('question.answer_retained');
+    expect(await questionOf(state)).toBe('t1');
+  });
+
+  it('waits out a redraw that has not caught up with the last arrow, then types the next key', async () => {
+    const world = new FormWorld();
+    let behind = false;
+    let lagged = false;
+    world.onCapture = (_capture, now) => {
+      if (behind) {
+        now.cursor += 1;
+        behind = false;
+      } else if (now.keys.at(-1) === 'Down' && !lagged) {
+        lagged = true;
+        behind = true;
+        now.cursor -= 1;
+      }
+    };
+    const slept: number[] = [];
+    const { answering, state } = answerPath(world, { sleep: async ms => void slept.push(ms), pollMs: 7 });
+    await state.write(QUESTION_STATE, QUESTION as never, 'f1');
+
+    await answering.answer('f1', no);
+
+    expect(slept.length).toBeGreaterThan(0);
+    expect(new Set(slept)).toEqual(new Set([7]));
+    expect(world.keys).toEqual(['Down', 'Enter']);
+    expect(await stampOf(state)).toBe('t1');
+  });
+
+  it('stops after the polls it allows when the redraw never catches up, and never presses Enter on the wrong row', async () => {
+    const world = new FormWorld();
+    world.onCapture = (_capture, now) => {
+      if (now.keys.at(-1) === 'Down') now.cursor = 0;
+    };
+    const slept: number[] = [];
+    const { answering, state } = answerPath(world, { sleep: async ms => void slept.push(ms) });
+    await state.write(QUESTION_STATE, QUESTION as never, 'f1');
+
+    await expect(answering.answer('f1', no)).rejects.toMatchObject({ failure: expect.any(String) });
+
+    expect(slept.length).toBeGreaterThanOrEqual(3);
+    expect(world.keys).not.toContain('Enter');
+  });
+});
+
+describe('answering a tabbed form that stops part-way', () => {
+  const TABS = join(import.meta.dir, '../../fixtures/question-forms/claude-2.1.281-tabs4');
+  const pending = JSON.parse(readFileSync(join(TABS, 'pending.json'), 'utf8')) as {
+    questions: { question: string; header?: string; options: { label: string; description?: string }[] }[];
+  };
+  const [first, ...rest] = pending.questions;
+  const tabs = {
+    format: 1,
+    toolUseId: 'toolu_tabs4',
+    text: first?.question,
+    header: first?.header,
+    options: first?.options,
+    multiple: false,
+    more: rest.map(each => ({ header: each.header, text: each.question, options: each.options, multiple: false })),
+    askedAt: '2026-11-07T08:59:00.000Z',
+    transcript: '/transcripts/f1.jsonl',
+  };
+
+  it('keeps the form open and the question stored when a tab holds text this drive did not type, and says how far it got', async () => {
+    const history = readFileSync(join(TABS, 'typed-revisited.txt'), 'utf8');
+    const frame = {
+      alive: true,
+      dead: false,
+      promptReady: false,
+      activeWork: false,
+      history,
+      visible: `${history.split('\n').slice(0, -1).slice(-24).join('\n')}\n`,
+    };
+    const typed: string[] = [];
+    const ferrets = ferretsWith({
+      form: {
+        capture: async () => ok(frame),
+        key: async (key: FormKey) => (typed.push(key), ok(undefined)),
+        paste: async (text: string) => (typed.push(text), ok(undefined)),
+      },
+      transcript: { read: async () => [{ tools: { results: [] } }] },
+    } as unknown as FerretHarness);
+    const { answering, state, info } = answerPath(new FormWorld(), {}, ferrets);
+    await state.write(QUESTION_STATE, tabs as never, 'f1');
+
+    const refused = await answering
+      .answer('f1', {
+        toolUseId: 'toolu_tabs4',
+        requestId: 'r1',
+        labels: [],
+        responses: ['Going in for lunch', 'Accept', 'Accept', 'Maybe'],
+      })
+      .catch((error: unknown) => error);
+
+    expect(refused).toMatchObject({ failure: 'paused' });
+    expect(typed).toEqual([]);
+    expect(await questionOf(state)).toBe('toolu_tabs4');
+    expect(await stampOf(state)).toBeUndefined();
+    expect(info).toContain('question.answer_paused');
   });
 });

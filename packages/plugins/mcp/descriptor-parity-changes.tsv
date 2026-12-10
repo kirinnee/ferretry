@@ -13,11 +13,6 @@ route	POST /v1/sessions/:sessionId/mcp/login/preview	removed	session routes rena
 route	POST /v1/sessions/:sessionId/mcp/project	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 route	POST /v1/sessions/:sessionId/mcp/project/preview	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 route	GET /v1/ferrets/:ferretId/mcp/servers	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
-route	GET /v1/mcp/auth	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
-route	POST /v1/mcp/auth/:component	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
-route	DELETE /v1/mcp/auth/:component	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
-route	POST /v1/mcp/auth/flows/:flowId	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
-route	DELETE /v1/mcp/auth/flows/:flowId	added	moved to the owning plugin's route prefix /v1/<id>/… (design §3.2); descriptor fields unchanged
 route	POST /v1/ferrets/:ferretId/mcp/project/preview	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 route	POST /v1/ferrets/:ferretId/mcp/login/preview	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 route	POST /v1/ferrets/:ferretId/mcp/project	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
@@ -26,5 +21,3 @@ route	GET /v1/ferrets/:ferretId/mcp	added	session routes renamed /v1/sessions/:s
 route	POST /v1/ferrets/:ferretId/mcp/token	added	new in 5.0 (v4 PR 2529, POST /v1/sessions/:sessionId/mcp/token): a running Claude ferret asks for the renewed token behind one of its OWN launch's MCP sign-in variables so its headersHelper keeps it fresh; the one named exception to "no route returns a secret value" (docs/secrets.md), answered only to that ferret's own session credential, secrets.use, noStore
 route	POST /v1/ferrets/:ferretId/mcp/servers/approve/preview	added	new in 5.0 (owner !A676): what one project .mcp.json server would run before a person approves it (a read on filesystem.use; variable names only, a digest of what is shown)
 route	POST /v1/ferrets/:ferretId/mcp/servers/approve	added	new in 5.0 (owner !A676): a person approves ONE project .mcp.json server by writing its name into the project's .claude/settings.local.json; the same filesystem.configure gate as adding a server to .mcp.json
-route	POST /v1/mcp/servers/preview	added	new in C58 (mcp): what adding one server for every ferret would do (replaces, ferret count, whether the address asks for a sign-in); person only, fleet configure (it makes one outbound probe, so it has the add's gate), no audit, writes nothing, no secret value
-route	POST /v1/mcp/servers	added	new in C58 (mcp): adds one server for every ferret (an item marked everywhere, no profile written); person only, fleet configure, audited as fleet.configured:mcp-add-machine with the name only

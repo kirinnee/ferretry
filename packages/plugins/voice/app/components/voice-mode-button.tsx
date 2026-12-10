@@ -17,8 +17,8 @@ import { linkModePort } from '@ferretry/plugin-connections/contract';
 import { AudioLines } from 'lucide-react';
 import { useState } from 'react';
 import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
-import { createReplyPlayer } from '../lib/stream/reply-player.ts';
-import { unlockEarconContext } from '../lib/voice-mode/earcon.ts';
+import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
+import { unlockVoiceOutput } from '../lib/stream/media-output.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
 import { keptOnPhoneBanner, slowLinkBanner, unreachableBanner } from '../lib/voice-mode/phone-loop.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
@@ -48,13 +48,14 @@ export function VoiceModeButton({
   store,
   client,
   keepOnPhone = false,
-  createPlayer = createReplyPlayer,
+  createPlayer = createVoiceModePlayer,
 }: VoiceModeButtonProps) {
   const state = useVoiceMode(store, ferretId);
   const [checking, setChecking] = useState(false);
   const press = async (): Promise<void> => {
     if (state.active || checking) return;
-    unlockEarconContext(); // inside the tap: a browser lets sound start only from a gesture
+    // inside the tap: a browser lets sound start only from a gesture; a refused play is logged as a code, never its message
+    unlockVoiceOutput(undefined, code => console.warn(`voice: the sound output could not play (${code})`));
     // Read now, not from a render: the mode may have turned on since the last one.
     if (keepOnPhone || linkModePort().linkMode() === 'saver') {
       store.start(ferretId, '', keepOnPhone ? keptOnPhoneBanner : slowLinkBanner);

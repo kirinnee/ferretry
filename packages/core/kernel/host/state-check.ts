@@ -8,6 +8,17 @@ const STATE_CHECK_PAGE = 64;
 export interface StateCheckTarget {
   readonly plugin: string;
   readonly checkPage: (cursor: StateCheckCursor | undefined, limit: number) => Promise<StateCheckPage>;
+  /** How many members the walk will look at: asked once, before the first page, for the doctor's "N of M". */
+  readonly countMembers?: () => Promise<number>;
+}
+
+/** How far the walk is, for the doctor. `total` is absent until it has been counted. */
+export interface StateCheckProgress {
+  readonly checked: number;
+  readonly total: number | undefined;
+  readonly finished: boolean;
+  /** The plugins whose walk stopped on an error (said once each; the rest of their members wait for a read). */
+  readonly stopped: readonly string[];
 }
 
 /**
@@ -20,6 +31,14 @@ export class StateCheck {
   private at = 0;
   private cursor: StateCheckCursor | undefined;
   private checked = 0;
+  private total: number | undefined;
+  private done = false;
+  private readonly failed: string[] = [];
+
+  /** How far the walk is: what the doctor says while it runs and after a plugin's walk stopped. */
+  progress(): StateCheckProgress {
+    return { checked: this.checked, total: this.total, finished: this.done, stopped: this.failed };
+  }
 
   constructor(
     private readonly targets: readonly StateCheckTarget[],
@@ -29,14 +48,19 @@ export class StateCheck {
 
   /** Looks at one page. True while there is more to look at. */
   async step(): Promise<boolean> {
+    if (this.total === undefined) await this.count();
     const target = this.targets[this.at];
-    if (target === undefined) return false;
+    if (target === undefined) {
+      this.done = true;
+      return false;
+    }
     let next: StateCheckCursor | undefined;
     try {
       const result = await target.checkPage(this.cursor, this.page);
       this.checked += result.checked;
       next = result.next;
     } catch (error) {
+      this.failed.push(target.plugin);
       this.log.warn('the background state check of a plugin stopped', {
         plugin: target.plugin,
         error: error instanceof Error ? error.message.slice(0, 200) : 'failed',
@@ -48,7 +72,15 @@ export class StateCheck {
       this.cursor = undefined;
     }
     if (this.at < this.targets.length) return true;
+    this.done = true;
     this.log.info('the background state check finished', { plugins: this.targets.length, members: this.checked });
     return false;
+  }
+
+  /** The members to walk, counted once (a plugin that cannot be counted adds none: the count is a progress figure only). */
+  private async count(): Promise<void> {
+    let total = 0;
+    for (const target of this.targets) total += (await target.countMembers?.().catch(() => 0)) ?? 0;
+    this.total = total;
   }
 }

@@ -632,6 +632,41 @@ the columns and indexes the archive and the steps read by (`closed_at`, `ferret`
 `(category, closed_at)`; the 30-day purge and the removal of an archived task's events use `archived_at` (`tasks_archived`,
 archived rows only). A scan of every task (`'all'`) never reads an archived row.
 
+**Steps and retention (B4).** A step is a private task that no person asked for (a ferret's own bookkeeping). It is
+never in the board count (a count excludes private tasks unless the query asks for them), never on a lane page, and
+**never keeps a ferret live**: the board's answer to `session.archive-keeps` leaves steps out. A private task a person
+asked for (a sub-task of the owner's ask, or an ask the owner made private) is **not** a step: a ferret's archive leaves
+it alone and it keeps its ferret live. The row has no column for this; the SQL reads the stored `askedBy` from the row's
+`body`, and for an older row the ask's source (any "owner" in it counts, so an unsure row is kept, not archived). A
+ferret's archive or removal (`ferret.changed`, `change: archived` or `removed`) archives that ferret's steps in any state
+and deletes its focus row in ONE transaction; a revive (`change: revived`, CORE-21) gives back its still-OPEN steps (its
+closed steps stay archived, and its focus stays lost: it sets focus again). The id comes from the parsed hook payload and
+no route does any of it, so a ferret cannot archive another ferret's steps or a person's task.
+
+The board offers retention the kernel's `Archivable` of kind `task`. `due` takes a **cutoff**: the runner passes
+`now − archiveAfter` (`deleteAfter` for delete), and the board returns the tasks whose own time (`closed_at` to archive,
+`archived_at` to delete) is at or before it, oldest first, at most 500. The board adds no age and reads no config.
+Closed or dropped tasks are archived (one id per call, never an open task), and an archived task's history rows are
+deleted in transactions of at most 500 rows (the task row stays, so `&F123` still opens). **Only a task that is closed
+AND archived loses history**: the delete re-checks that in the same transaction, and **a write that leaves a task open
+clears `archived_at`** (a reopened task is back on its lane, and a note written after the reopen is kept), as a session
+archive's "a write brings it back"; **a write to a task that stays closed and archived restarts `archived_at` to now**
+(it stays archived and the 30-day purge clock starts again, so a late note is never purged with the old history). The
+board offers its `Archivable` with `kernel.retention.offer` at start and withdraws it on stop. A ferret's focus is a `focus_rows` row (not `focus.json`, which is deleted), removed
+by the same archive.
+
+**Declared GAPs (B4):** (1) Ferrets emits `archived`, `removed` and `revived` nowhere until CORE-21 (the hook's enum gains
+`revived` then; the board already reads it as a string), and nothing runs the board's offered `Archivable` until CORE-20's
+runner exists, so neither fires yet. (2) Focus is not refused for an archived ferret: `FerretsApi.get` still answers for
+one, so a focus written after its archive re-creates its row until the next archive. (3) The event purge mark is the
+newest `archived_at` purged, so one failed `remove` followed by a later success skips the earlier task for ever (history
+kept: the safe direction); a backward clock step does the same. (4) The ages and the "lowering is held for the owner"
+rule are CORE-20's `retention.yaml`, not the board's; the kernel's `deleteAfter` is OFF by default, so history is not
+purged by default; and the kernel's `delete` ("remove from disk") is the board's "purge history, keep the row".
+(5) The `Task` wire type carries no `archivedAt`, so the app cannot yet show a task as archived; the board count with
+`visibility: 'all'` still leaves private tasks out. (6) `answers.json` moves into `board.sqlite` after the asks train
+merges.
+
 **Declared GAPs** (the whole-board reads that still scan every unarchived task, none on a hot path): the search index
 (`work-source`, closed tasks are searchable), `GET /v1/board/ids`, the approval licence check (one Yes makes one task,
 whichever lane it is in now) and a lane relocation (it moves closed tasks too). The rest of the board reads one task
@@ -1609,6 +1644,9 @@ The routes behind them, all needing the `fleet` capability at operator minimum f
 | Route                                           | Does                                                                          |
 | ----------------------------------------------- | ----------------------------------------------------------------------------- |
 | `GET /v1/board`                                 | the board view; `visibility=public\|private\|all` (default `all`)             |
+| `GET /v1/board/find`                            | one page of tasks (a lane, a parent, ferrets), or `since=N`: what changed     |
+| `GET /v1/board/counts`                          | the header's counts and each lane's count                                     |
+| `GET /v1/board/tasks/:taskId/history`           | a task's history behind its window, newest first                              |
 | `GET /v1/board/ids`                             | every task id on the machine, ids only: what `&F12` is proved against         |
 | `GET /v1/board/merge-gate?pr=`                  | whether a PR may merge as far as the queue goes, from one read of the board   |
 | `POST /v1/board/tasks`                          | create a task                                                                 |
@@ -1626,6 +1664,26 @@ The routes behind them, all needing the `fleet` capability at operator minimum f
 
 A write that fails answers with one of these codes: `invalid`, `not-found`, `forbidden`, `reason-required`,
 `owner-gate`, `blocked-by`, `cycle`, `unknown-lane`, `no-lane-set`, `version-conflict`.
+
+**The app reads the board one page at a time; it never reads it whole.** `GET /v1/board/find` answers one
+scope: a lane of a project (`project` + `lane`), a task's live children (`parent`) or the tasks some ferrets own or hold
+(`ferrets`). A page is 25 tasks by default and never more than 50; `next` is an opaque cursor that names the filter it was
+made for (another filter refuses it), and a filter that matches almost nothing is paid for at four batches a call, so the page
+may be short and still name a `next`. `version` is read BEFORE the rows, so `GET /v1/board/find?since=<version>` can never
+miss a write: it answers the tasks as they are now (`tasks`) and the ids that are `gone` (archived, or no longer in the
+scope), and `reset: true` when it cannot serve the cursor (ahead of the board, or over 200 changes waiting): the client reads
+its pages again. The client rule is to replace a task by id, remove any task that no longer matches its query, drop `gone`,
+and keep `version` as the next `since`. A task in a page carries its structural history and its newest five events
+(`historyBefore` names the older page, read from `GET /v1/board/tasks/:taskId/history`). `GET /v1/board/counts` answers the
+header's numbers and each lane's count over the open set (at most 5,000 public open tasks by design, from the `tasks_open`
+index), cached for 30 s per query and board version (a write is counted at once). A lane's count is public, not-dropped tasks
+whatever the filters say, so with a state, kind, PR or activity filter on, a lane's number can be larger than its filtered
+page (declared gap). The page, the counts and one task's read are **held** on the device and answer an etag over their
+body ([the Board's held pages](security/held-board.md)). `GET /v1/board` and `GET /v1/board/ids` remain for the CLI and the
+reference proof; the app calls neither for a board. **Declared gaps:** a deep-linked open task outside every loaded page has no
+"running on"; the archive's
+"dropped" list scans lanes at no more than four batches a call per lane (no index on dropped); the chat reads its ferret's
+and relatives' tasks by id order, a few pages, and reads the focus task by id besides, so the chip never depends on paging.
 
 The PWA shows the board as kanban, list, tree, dependencies and archive views, and opens a task from `&F412`
 wherever it appears ([reference-standard.md](reference-standard.md)). It is **read-only for the owner**

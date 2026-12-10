@@ -6,6 +6,7 @@
  */
 import type { Result } from '@ferretry/std';
 import type { StateDamage } from '../contract/index.ts';
+import type { LedgerReceipt } from '../contract/http.ts';
 
 export const DB_LIMITS = {
   /** A call that is not answered by then answers `timeout` (the worker is NOT freed: bun:sqlite is synchronous). */
@@ -45,6 +46,8 @@ export type DbFailure =
   | { readonly kind: 'busy' }
   /** The same caller and request id arrived with another digest: answer 409. */
   | { readonly kind: 'conflict'; readonly caller: string; readonly requestId: string }
+  /** A caller already holds as many request ids as one caller may (`ONCE_CAPS`): on a `mutate` the id is new, so nothing ran; on a `settle` the result would push its kept bytes over the budget. */
+  | { readonly kind: 'caller-full'; readonly caller: string; readonly rows: number; readonly bytes: number }
   /** A guarded statement (`expectChanges`) changed another number of rows: the whole mutation rolled back. */
   | { readonly kind: 'stale'; readonly statement: number; readonly expected: number; readonly changes: number }
   /** The effect is no longer this holder's (its lease ran out and another claim took it, or it is gone). */
@@ -114,6 +117,8 @@ export interface MutationAnswer {
   readonly version: number;
   /** One entry per statement, in order; empty on a replay (nothing ran). */
   readonly statements: readonly StatementAnswer[];
+  /** Names the caller and id this call recorded (or found recorded); absent for the store's own `SELF_CALLER` writes. */
+  readonly receipt?: LedgerReceipt;
 }
 
 export interface LeasedEffect {
@@ -171,6 +176,20 @@ export type DbRequest =
       readonly maxAttempts: number;
     }
   | { readonly op: 'changes'; readonly since: number; readonly limit: number }
+  /**
+   * Ends or rewrites ONE request row without writing a new one: `result` replaces what a repeat answers (the kernel's
+   * receipts settle an `in-flight` row this way), `null` forgets the row (an id released after a refusal). `digest`, when
+   * given, must match the row's, so a different request's row is never touched. The answer is the rows changed.
+   */
+  | {
+      readonly op: 'settle';
+      readonly caller: string;
+      readonly requestId: string;
+      readonly digest?: string;
+      /** When given, the row's CURRENT result must equal this text exactly, else the row is left alone (a release of "my own" row). */
+      readonly only?: string;
+      readonly result: string | null;
+    }
   | { readonly op: 'sweep' };
 
 /**
@@ -200,6 +219,18 @@ export interface WorkerHealth {
   /** Outbox effects out of tries, as of the last claim or release. */
   readonly deadEffects: number;
 }
+
+/**
+ * A caller's running counter could not be read as two non-negative whole numbers (or would go negative): that caller's NEW
+ * ids are refused with this sentence, never counted as "unlimited". It is a `failed` answer that starts with this prefix.
+ */
+const COUNTER_DAMAGED = 'request counter damaged';
+export const counterDamaged = (caller: string): DbFailure => ({
+  kind: 'failed',
+  message: `${COUNTER_DAMAGED}: the running totals kept for ${caller} cannot be read, so new request ids from this caller are refused until they age out of the window (ids it already holds still replay; other callers are not affected)`,
+});
+export const isCounterDamaged = (failure: DbFailure): failure is Extract<DbFailure, { kind: 'failed' }> =>
+  failure.kind === 'failed' && failure.message.startsWith(COUNTER_DAMAGED);
 
 /** Thrown inside an operation to answer a typed failure from within a transaction (it rolls back). */
 export class OpFailure extends Error {

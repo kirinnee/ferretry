@@ -1,154 +1,139 @@
+import type { FerretId } from '../../../../contract/index.ts';
+import type { LineageIndex, LineageRow } from '../../../lib/registry/lineage-index.ts';
+import type { LineageCursor, LineageStore } from '../../../lib/registry/lineage-store.ts';
 import {
   type ArchiveFacts,
+  type ArchivePage,
   type ArchiveSession,
   childrenStaying,
   selfKeepReason,
   type SessionArchivePorts,
-  unknownLineageBlocks,
 } from '../../../lib/session/archive/index.ts';
 import { jsonObject } from '@ferretry/std';
 import { parseSessionId, type SessionId } from '../../../lib/session-id.ts';
 import type { ArchiveVerdict, DaemonStorage } from '../../storage/session-storage.ts';
 
-type ArchiveStorage = Pick<
-  DaemonStorage,
-  'listSessions' | 'readConfig' | 'readState' | 'archiveSessions' | 'retainSession'
->;
-
-/** Sessions read together before the loop is handed back. */
-const READ_BATCH = 25;
+type ArchiveStorage = Pick<DaemonStorage, 'readConfig' | 'archiveSessions' | 'retainSession'>;
 
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value !== '' ? value : undefined);
 
+/** The most live descendants one page pulls in with its due ferrets: the rule needs them, and a runaway tree must not. */
+const DESCENDANT_CAP = 2_000;
+
+/** A lineage row as the rule reads it: an ended ferret's `state` is `stopped`, and it ended when the row says. */
+function archiveSessionOf(row: LineageRow): ArchiveSession {
+  return {
+    id: row.id,
+    mode: row.mode,
+    status: row.state === 'stopped' ? 'stopped' : row.state,
+    finishedAt: row.endedAtMs === undefined ? undefined : new Date(row.endedAtMs).toISOString(),
+    parent: row.parent,
+  };
+}
+
 /**
- * The session half of the archive: which sessions are live and what the rule needs to know of each, and the act of
- * archiving the ones it chose.
+ * The session half of the archive, over the LINEAGE INDEX (CORE-21).
  *
- * READ RAW, like the agenda's agent roster, so a document a newer field made unparseable elsewhere still answers.
- * A session whose documents cannot be read at all is handed to the rule as one that is NOT archivable (no mode, no
- * end) and whose lineage is UNKNOWN: it is kept itself, and since whose child it is cannot be said, the rule archives
- * no lead while it is unaccounted for. Unknown is never read as "no parent".
+ * WHICH FERRETS: the index says, not a walk of their documents. A page is one indexed query for the due ones (autonomous,
+ * stopped, not archived, ended by the cutoff, oldest end first) plus their live descendants from memory, so the rule
+ * can keep a lead whose helper is still running. Nothing else about the fleet is read.
  *
- * PACED: documents are read {@link READ_BATCH} at a time with the loop handed back between batches, and `heard`
- * freshness is used so a document the watchers already hold costs no system call.
+ * READ AT THE COMMIT: only what the storage's registry entry needs (the name and the configuration's times) is read from
+ * the ferret's own `config.json`, and only for a ferret that is really going.
+ *
+ * AFTER THE COMMIT: `archived(ids)` tells Ferrets which ferrets left the live set so it can drop their records from memory
+ * and say so (`FerretChanged` `archived`). A ferret a keep brought back in the meantime is restored first and never reported.
  */
 export class StorageArchiveSessions implements Pick<SessionArchivePorts, 'sessions' | 'archive'> {
   constructor(
     private readonly storage: ArchiveStorage,
+    private readonly lineage: { readonly index: LineageIndex; readonly store: Pick<LineageStore, 'due'> },
     private readonly clock: { nowMs(): number },
     private readonly afterMs: number,
-    private readonly yieldToLoop: () => Promise<void>,
     /** The keep signals asked again at the commit boundary: a pin, a card or an agenda item may have appeared since. */
     private readonly keepsNow: (ids: readonly string[], signal?: AbortSignal) => Promise<ReadonlyMap<string, string>>,
+    /** Ferrets that left the live set: their records leave memory and the change is announced. */
+    private readonly archived: (ids: readonly string[]) => Promise<readonly string[]>,
   ) {}
 
-  async sessions(): Promise<readonly ArchiveSession[]> {
-    const listed = this.storage.listSessions();
-    const out: ArchiveSession[] = [];
-    for (let at = 0; at < listed.length; at += READ_BATCH) {
-      if (at > 0) await this.yieldToLoop();
-      const batch = listed.slice(at, at + READ_BATCH);
-      out.push(...(await Promise.all(batch.map(async ({ id }) => await this.read(id, 'heard')))));
+  async sessions(after: LineageCursor | undefined, limit: number): Promise<ArchivePage> {
+    // One more than the page: it says whether the order goes on.
+    const due = await this.lineage.store.due(this.clock.nowMs() - this.afterMs, limit + 1, after);
+    // An index that cannot be read archives nothing (kept), and the cursor starts again at the next pass.
+    if (!due.ok) return { roster: [], next: undefined };
+    const rows = due.value.slice(0, limit);
+    const last = rows.at(-1);
+    const next =
+      due.value.length > limit && last?.endedAtMs !== undefined
+        ? { endedAtMs: last.endedAtMs, id: last.id as string }
+        : undefined;
+    const roster = new Map<string, ArchiveSession>();
+    const add = (row: LineageRow | undefined): void => {
+      if (row !== undefined && !row.archived) roster.set(row.id, archiveSessionOf(row));
+    };
+    // Each due ferret's live descendants: the lead leaves only after them, and a live one keeps it.
+    for (const row of rows) {
+      add(row);
+      const queue = [...this.lineage.index.liveChildren(row.id)];
+      for (let at = 0; at < queue.length && roster.size < DESCENDANT_CAP; at += 1) {
+        const child = queue[at];
+        if (child === undefined || roster.has(child)) continue;
+        add(this.lineage.index.get(child));
+        queue.push(...this.lineage.index.liveChildren(child));
+      }
     }
-    return out;
+    return { roster: [...roster.values()], next };
   }
 
-  /** One session as the rule sees it, and the name it answers to; unreadable documents read as a session that is kept. */
-  private async readSession(
-    id: SessionId,
-    freshness: 'heard' | 'proved',
-  ): Promise<{ readonly session: ArchiveSession; readonly verdict: ArchiveVerdict }> {
-    const [config, state] = await Promise.all([
-      this.storage.readConfig(id, freshness).catch(() => undefined),
-      this.storage.readState(id, freshness).catch(() => undefined),
-    ]);
-    const settings = jsonObject(config);
-    const document = jsonObject(state);
+  /** The name a ferret answers to and the configuration's times: what the storage's registry entry keeps. */
+  private async verdictOf(id: SessionId): Promise<ArchiveVerdict> {
+    const settings = jsonObject(await this.storage.readConfig(id, 'proved').catch(() => undefined));
+    const name = text(settings?.teammate);
     const createdAt = text(settings?.createdAt);
     const updatedAt = text(settings?.updatedAt);
-    const name = text(settings?.teammate);
-    const parent = text(settings?.parent);
-    // No readable config, or a `parent` that is there but means nothing: whose child this is is not known.
-    const parentUnknown = settings === undefined || (settings.parent !== undefined && parent === undefined);
     return {
-      verdict: {
-        ...(name === undefined ? {} : { name }),
-        ...(createdAt === undefined || updatedAt === undefined ? {} : { configTimes: { createdAt, updatedAt } }),
-      },
-      session: {
-        id,
-        mode: text(settings?.mode),
-        status: text(document?.status) ?? 'unknown',
-        finishedAt: text(document?.finishedAt),
-        parent,
-        ...(parentUnknown ? { parentUnknown } : {}),
-      },
+      ...(name === undefined ? {} : { name }),
+      ...(createdAt === undefined || updatedAt === undefined ? {} : { configTimes: { createdAt, updatedAt } }),
     };
   }
 
-  private async read(id: SessionId, freshness: 'heard' | 'proved'): Promise<ArchiveSession> {
-    return (await this.readSession(id, freshness)).session;
-  }
-
   /**
-   * Archives `ids`, every one of them checked again at the commit boundary and against the WHOLE group.
+   * Archives `ids`, every one of them checked again at the commit boundary, from the index as it is NOW.
    *
-   * With the lineage gates and sessions' lanes held, the first check rebuilds the
-   * roster as it is now (every current id read afresh, including existing ids) and asks the keep signals
-   * again; each session is then re-read and must still qualify on its own, and its lead may leave only when every
-   * session that names it as lead has left before it (`ids` come children first) or already left earlier. A child that
-   * revived, or was started, between the decision and the locks therefore keeps its lead live, and so does any session
-   * whose lineage is unknown.
+   * With the lineage gates and sessions' lanes held, each ferret must still qualify on its own (a ferret that started
+   * again, or was pinned meanwhile, stays), and its lead may leave only when every live helper of it has left before it
+   * (`ids` come helpers first) or already left earlier.
    */
   async archive(ids: readonly string[], _roster: readonly ArchiveSession[], signal?: AbortSignal): Promise<number> {
     const nowMs = this.clock.nowMs();
     const facts: ArchiveFacts = { nowMs, afterMs: this.afterMs, kept: new Map<string, string>(), limit: ids.length };
     const leaving = new Set<string>();
-    let boundary:
-      | Promise<{ live: readonly ArchiveSession[]; kept: ReadonlyMap<string, string>; blocked: boolean }>
-      | undefined;
-    const settle = (): NonNullable<typeof boundary> => (boundary ??= this.boundary(ids, signal));
-    const left = await this.storage.archiveSessions(
-      ids.map(parseSessionId),
-      // Re-read as it is NOW, with the session's lane held: a session that was revived since the decision stays.
-      async id => {
-        const { live, kept, blocked } = await settle();
-        if (blocked) return undefined;
-        const { session, verdict } = await this.readSession(id, 'proved');
-        if (selfKeepReason(session, { ...facts, kept }) !== undefined) return undefined;
-        if (childrenStaying(id, live, leaving).length > 0) return undefined;
-        leaving.add(id);
-        return verdict;
-      },
-    );
+    let boundary: Promise<ReadonlyMap<string, string>> | undefined;
+    const settle = (): Promise<ReadonlyMap<string, string>> => (boundary ??= this.keepsNow(ids, signal));
+    const left = await this.storage.archiveSessions(ids.map(parseSessionId), async id => {
+      const kept = await settle();
+      const row = this.lineage.index.get(id as unknown as FerretId);
+      if (row === undefined || row.archived) return undefined;
+      if (selfKeepReason(archiveSessionOf(row), { ...facts, kept }) !== undefined) return undefined;
+      const live = this.lineage.index.liveChildren(row.id).map(child => archiveSessionOf(this.rowOf(child)));
+      if (childrenStaying(id, live, leaving).length > 0) return undefined;
+      leaving.add(id);
+      return await this.verdictOf(id);
+    });
     // Reconcile a signal published during the registry IO, including an outside file edit without a publication hook.
     // No session lane is held here: agenda and card writers can finish before these reads and revivals.
     const late = await this.keepsNow(left, signal);
     const restored = new Set(late.keys());
-    const live = (await boundary)?.live ?? [];
-    const parents = new Map(live.map(session => [session.id, session.parent]));
-    for (const id of restored) {
-      const parent = parents.get(id);
-      if (parent !== undefined) restored.add(parent);
+    for (const id of [...restored]) {
+      const lead = this.lineage.index.leadOf(id as never);
+      if (lead !== undefined) restored.add(lead);
     }
     for (const id of left) if (restored.has(id)) await this.storage.retainSession(id);
-    return left.filter(id => !restored.has(id)).length;
+    const gone = left.filter(id => !restored.has(id));
+    return gone.length === 0 ? 0 : (await this.archived(gone)).length;
   }
 
-  /** The roster, the keep signals and the lineage verdict as they are at the commit boundary. */
-  private async boundary(
-    ids: readonly string[],
-    signal?: AbortSignal,
-  ): Promise<{ live: readonly ArchiveSession[]; kept: ReadonlyMap<string, string>; blocked: boolean }> {
-    const kept = await this.keepsNow(ids, signal);
-    const listed = this.storage.listSessions();
-    const live: ArchiveSession[] = [];
-    for (let at = 0; at < listed.length; at += READ_BATCH) {
-      if (at > 0) await this.yieldToLoop();
-      live.push(
-        ...(await Promise.all(listed.slice(at, at + READ_BATCH).map(async ({ id }) => await this.read(id, 'proved')))),
-      );
-    }
-    return { live, kept, blocked: unknownLineageBlocks(live) };
+  private rowOf(id: string): LineageRow {
+    return this.lineage.index.get(id as never) as LineageRow;
   }
 }

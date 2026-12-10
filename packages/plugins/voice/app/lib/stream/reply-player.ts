@@ -1,4 +1,5 @@
 import { STREAM_SAMPLE_RATE } from '../../../contract/index.ts';
+import { sharedOutputContext, wakeVoiceOutput } from './media-output.ts';
 import { createPacketDecoder, type PacketDecoder } from './opus-decoder.ts';
 import type { ReplyPlayer } from './voice-stream.ts';
 
@@ -41,9 +42,11 @@ export const PLAYBACK_LEAD_S = 0.15;
  * from a gesture, and one context unlocked there lasts the whole chat.
  */
 export function createReplyPlayer(
-  context: PlayerContext = browserContext(),
+  given?: PlayerContext,
   openDecoder: OpenDecoder = () => createPacketDecoder(),
 ): ReplyPlayer {
+  // With no context given it makes its own and closes it; the voice-mode panel gives it the page's one output (`createVoiceModePlayer`).
+  const context: PlayerContext = given ?? browserContext();
   /** The decoder opens once, on the first sound; sound that arrives while it opens waits for it, in order. */
   let decoder: Promise<PacketDecoder> | undefined;
   /** Bumped by every stop: sound still being decoded when it changed belongs to a reply that was cut off, and is never scheduled. */
@@ -141,4 +144,21 @@ export function createReplyPlayer(
 
 function browserContext(): PlayerContext {
   return new AudioContext() as unknown as PlayerContext;
+}
+
+/**
+ * The reply player of VOICE MODE (V-11): it sounds through the page's one `<audio>` output that the Voice button's tap started, so
+ * the earcons and the reply share it, and each reply it starts plays that element again if the OS paused it. Closing it leaves that
+ * output open. Where there is no such output (no audio) it makes its own, like any other player. Everything that is not voice
+ * mode (Settings › Voice › Hear it) uses {@link createReplyPlayer} with no context, so it never writes into a paused element.
+ */
+export function createVoiceModePlayer(openDecoder?: OpenDecoder): ReplyPlayer {
+  const inner = createReplyPlayer(sharedOutputContext() ?? undefined, openDecoder);
+  return {
+    ...inner,
+    play(packets, soundSamples, id) {
+      wakeVoiceOutput();
+      inner.play(packets, soundSamples, id);
+    },
+  };
 }

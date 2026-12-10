@@ -3,6 +3,7 @@ import { type LinkMode, type LinkModePort, publishLinkMode } from '@ferretry/plu
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import type { ReactElement } from 'react';
 import type { StreamSnapshot } from '../../../contract/index.ts';
+import { quietPage } from '../../support/app/mic-page.ts';
 import { COLD_LINK_CLASS, downUnit, micUnit } from '../../support/app/stream-wire.ts';
 import { PhoneSession } from '../../../app/components/voice-mode-phone.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
@@ -339,6 +340,7 @@ describe('the microphone is released when the handoff beats the permission promp
     let answer!: (stream: MediaStream) => void;
     const r = rig(undefined, () =>
       browserMic({
+        ...quietPage,
         getUserMedia: () => new Promise<MediaStream>(resolve => (answer = resolve)),
         createContext: () => {
           contexts.push(1);

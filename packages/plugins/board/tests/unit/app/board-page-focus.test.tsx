@@ -7,7 +7,15 @@ import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardPage } from '../../../app/views/board-page.tsx';
-import { boardAnswer, boardTask, fakeEnvironment, fakePort, laneSetFor, PROJECT } from './board-support.ts';
+import {
+  boardAnswer,
+  boardTask,
+  fakeEnvironment,
+  fakePort,
+  laneSetFor,
+  PROJECT,
+  servedBoard,
+} from './board-support.ts';
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -21,7 +29,7 @@ const projects = [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneS
 const draw = async (tasks: ReturnType<typeof boardTask>[], searches: string[]): Promise<HTMLElement> => {
   const store = new DaemonBoardStore(
     fakePort({
-      board: async () => boardAnswer(tasks, { laneSet: null, projectId: null }),
+      ...servedBoard(async () => boardAnswer(tasks, { laneSet: null, projectId: null })),
       projects: async () => projects,
     }),
     fakeEnvironment(),

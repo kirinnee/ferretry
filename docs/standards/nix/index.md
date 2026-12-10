@@ -19,7 +19,7 @@ nix/
 ├── packages.nix   # aggregate packages from registries
 ├── bun.nix        # pin Bun ahead of nixpkgs (the one owner of its version)
 ├── ferretry.nix   # build the shipped fy and fyd Bun executables
-├── bun-deps.hashes # the one owner of the Bun dependency hash (digest → hash lines)
+├── bun-deps.hashes.d/ # the one owner of the Bun dependency hash (one file per digest, holding the hash)
 ├── env.nix        # group packages by purpose
 ├── shells.nix     # define dev environments
 ├── fmt.nix        # configure formatters (treefmt)
@@ -132,40 +132,41 @@ passed on every warm CI cache volume and failed only on a cold one: an intermitt
   prebuilds arrive as optional packages, so no lifecycle script runs. A test-only dependency
   therefore re-runs the install but leaves the hash alone.
 
-**One file owns the hash, and it is looked up, not edited.** `nix/bun-deps.hashes` holds one
-`<installDigest> <outputHash>` line per lockfile state, and `nix/ferretry.nix` takes the line for the digest of
-the inputs as they are now. There is no `outputHash` literal and no second pin to keep in step ([Fact
-Ownership](../fact-ownership/index.md): one fact, one owner). A line for any other digest is never read, so stale,
-duplicate and merged-in lines are harmless. No line means `outputHash` is `lib.fakeHash`: the build fails with a
-mismatch whose `got:` hash is the one to record. Never rerun it away: the `got:` hash is the same on every builder,
-so a rerun that passes only found a stale cache.
+**One directory owns the hash, and it is looked up, not edited.** `nix/bun-deps.hashes.d/` holds one file per
+lockfile state: the file is named by the `installDigest` and contains just the `outputHash`. `nix/ferretry.nix` reads
+the file for the digest of the inputs as they are now. There is no `outputHash` literal and no second pin to keep in
+step ([Fact Ownership](../fact-ownership/index.md): one fact, one owner). A file for any other digest is never read, so
+stale and merged-in files are harmless, and a file that is not exactly an SRI hash reads as no entry. No file means
+`outputHash` is `lib.fakeHash`: the build fails with a mismatch whose `got:` hash is the one to record. Never rerun it
+away: the `got:` hash is the same on every builder, so a rerun that passes only found a stale cache.
 
-**Why a lookup.** The merged result of two lockfile changes is a third state neither branch computed, so no merge rule
-can pick a correct single hash. A single edited line therefore conflicted on every pair of parallel lockfile PRs (and
-re-queued both). `.gitattributes` marks the file `merge=union`: each PR appends its own line and the union keeps
-both, so the hash never conflicts. Only an append-only list of whole lines is union-safe, which is why the file is
-nothing else.
+**Why one file per digest.** The merged result of two lockfile changes is a third state neither branch computed, so no
+merge rule can pick a correct single hash. A single edited line therefore conflicted on every pair of parallel lockfile
+PRs. An appended line under `merge=union` fixed that for `git merge` but not for GitHub, whose mergeability check
+ignores `.gitattributes` merge drivers: two PRs that each appended a line still showed `CONFLICTING` and needed a manual
+base merge. With a file per digest, two PRs with different lockfiles add different paths, which git (and GitHub)
+never see as a conflict, and no merge driver is needed.
 
-**A missing line is caught in seconds, not in the build.** The digest in the dependency derivation's name is also its
-`installDigest`, and its `recordedHash` is the line found for it (or `null`). `scripts/validate/bun-deps-hash.sh`
+**A missing file is caught in seconds, not in the build.** The digest in the dependency derivation's name is also its
+`installDigest`, and its `recordedHash` is the file's hash found for it (or `null`). `scripts/validate/bun-deps-hash.sh`
 (the `a-bun-deps-hash` hook, so pre-commit and the `gates` part of Quick Checks, which starts beside the Nix build
 and ends long before it) asks Nix for both and fails when there is none. It never lists the inputs itself: it evaluates
 the one list in `nix/ferretry.nix`, so the check and the build cannot disagree about what counts. Change `bun.lock`,
 a manifest (other than `version`), a vendored file, the Bun version or the install command and the hook fails naming
-the line to add and the one command that adds it:
+the file to add and the one command that adds it:
 
 ```bash
 scripts/validate/bun-deps-hash.sh --refresh
 ```
 
-It builds the dependencies (a missing line makes the build report the hash), takes the `got:` hash, appends the line,
-drops a repeated digest and keeps the newest 50 lines, so the file stays bounded. It never commits or pushes: commit
-`nix/bun-deps.hashes` yourself. A change that leaves the hash alone (a test-only dependency) still gets its own line,
-with the same hash.
+It builds the dependencies (a missing file makes the build report the hash), takes the `got:` hash, writes
+`nix/bun-deps.hashes.d/<digest>` and stages it (a flake reads only what git knows), then deletes all but the newest 50
+files, by the commit that last touched each, so the directory stays bounded. It never commits or pushes: commit the
+file yourself. A change that leaves the hash alone (a test-only dependency) still gets its own file, with the same hash.
 
 **After a lockfile merge this failure is expected.** Two lockfile PRs merge without a conflict, but once one lands, the
 other's merged lockfile is a state nobody recorded, so its gate fails with exactly this message. Run the command above,
-commit the one line, and it is green. That replaces a conflict and a long re-queue with one command.
+commit the one file, and it is green. That replaces a conflict and a long re-queue with one command.
 
 ### nix/bun.nix — the pinned Bun
 

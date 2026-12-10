@@ -108,6 +108,8 @@ export interface HostStatePort extends StatePort {
    * notes it. Answers where the next slice starts, or `next: undefined` when every member has been looked at.
    */
   checkPage(cursor: StateCheckCursor | undefined, limit: number): Promise<StateCheckPage>;
+  /** How many members the background check will walk right now (one folder listing per collection). */
+  countMembers(): Promise<number>;
 }
 
 /** Where the background check stands in one plugin: opaque to the caller, which only hands it back. */
@@ -292,14 +294,54 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     return read.value;
   };
 
-  /** A file once found damaged is never written over: it is looked at again, and cleared only if it was repaired. */
+  /** Whether the background check walks this declared file's members: a single file was checked at boot, a cache is
+   * rebuilt, and a secret or an opaque file is only looked for when it must be there. */
+  const walksMembers = (def: StateFileDef): boolean =>
+    def.path.includes('*') &&
+    def.store !== 'sqlite-cache' &&
+    ((def.store !== 'secret' && def.store !== 'opaque') || def.required === true);
+
+  /**
+   * A JSON document read. A document over its cap is refused unread (it rejects, and the caller still sees that), but it is
+   * also NOTED as io damage when it is a collection member (boot no longer looks at those; a single file still is looked at at
+   * boot and a refusal at a read stays only a refusal), so the doctor says so before the background job reaches it.
+   */
+  const readJson = async <Shape>(def: StateFileDef<string, Shape>, at: Located) => {
+    try {
+      return await readJsonDocument(fs, def, at.path, at.label, meter);
+    } catch (error) {
+      if (error instanceof RangeError && def.path.includes('*'))
+        note(def, damageOf(at.label, 'io', describeFault(error)));
+      throw error;
+    }
+  };
+
+  /**
+   * A file once found damaged is never written over: it is looked at again, and cleared only if it was repaired. A
+   * collection member nobody has read yet is looked at FIRST (boot looks at none): a write or an append never goes over
+   * damage it has not seen. One look per member per run; a secret or an opaque member is only a presence.
+   */
   const guardWrite = async (def: StateFileDef, at: Located): Promise<void> => {
-    if (!damaged.has(at.label) && !narrowed.has(at.label)) return;
+    if (!damaged.has(at.label) && !narrowed.has(at.label)) {
+      if (!def.path.includes('*') || verified.has(at.label)) return;
+      if (def.store === 'jsonl') {
+        const found = await verifyMember(def, at);
+        if (found !== undefined) throw new StoreDamagedError(found);
+      } else if (def.store === 'json') {
+        const first = await readJson(def, at);
+        if (!first.ok) {
+          note(def, first.error);
+          throw new StoreDamagedError(first.error);
+        }
+        verified.add(at.label);
+      }
+      return;
+    }
     const again =
       def.store === 'jsonl'
         ? await readJsonlRecords(fs, def, at.path, at.label)
         : def.store === 'json'
-          ? await readJsonDocument(fs, def, at.path, at.label, meter)
+          ? await readJson(def, at)
           : ok(undefined);
     if (!again.ok) throw new StoreDamagedError(again.error);
     healthy(at.label);
@@ -317,7 +359,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     def.store === 'secret' ? PRIVATE_FILE_MODE : (def.mode ?? PRIVATE_FILE_MODE);
 
   const readRaw = async <Shape>(def: StateFileDef<string, Shape>, at: Located): Promise<StateRead<Shape>> => {
-    if (def.store === 'json') return await readJsonDocument(fs, def, at.path, at.label, meter);
+    if (def.store === 'json') return await readJson(def, at);
     if (def.store === 'secret' || def.store === 'opaque')
       return (await readBytesFile(fs, def, at.path, at.label)) as StateRead<Shape>;
     throw new TypeError(`state ${def.name}: a ${def.store} file is not read with read()`);
@@ -442,7 +484,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       const at = locate(def, name);
       if (def.store !== 'json') throw new TypeError(`state ${def.name}: only a json file is updated in place`);
       return await serial.run(at.path, async () => {
-        const current = await readJsonDocument(fs, def, at.path, at.label, meter);
+        const current = await readJson(def, at);
         // Damaged is not empty: a read-modify-write never starts from a file it could not read.
         if (!current.ok) {
           note(def, current.error);
@@ -619,6 +661,12 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       }
     },
 
+    async countMembers() {
+      let total = 0;
+      for (const def of options.files) if (walksMembers(def)) total += (await listCollection(fs, root, def)).length;
+      return total;
+    },
+
     async checkPage(cursor, limit) {
       let file = cursor?.file ?? 0;
       let names = cursor?.names;
@@ -626,12 +674,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       let checked = 0;
       while (file < options.files.length) {
         const def = options.files[file] as StateFileDef;
-        // A single file was checked at boot; a cache is rebuilt; a secret or an opaque file is only looked for when it must be there.
-        const walked =
-          def.path.includes('*') &&
-          def.store !== 'sqlite-cache' &&
-          ((def.store !== 'secret' && def.store !== 'opaque') || def.required === true);
-        if (!walked) {
+        if (!walksMembers(def)) {
           file += 1;
           names = undefined;
           from = 0;

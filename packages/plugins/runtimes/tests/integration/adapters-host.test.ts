@@ -308,6 +308,29 @@ describe('reading folders as text', () => {
     ]);
   });
 
+  it('should charge what was READ, not what the listing said, so a file that grew after it is still held to the total', async () => {
+    // Arrange — the listing says every file is empty; the files really are as large as the per-file cap allows.
+    const root = await temp();
+    const each = 256 * 1024;
+    const count = MAX_FOLDER_TOTAL_BYTES / each + 1;
+    for (let index = 0; index < count; index += 1)
+      await put(path.join(root, `f${String(index).padStart(2, '0')}`), 'x'.repeat(each));
+    const understated = {
+      ...nodeHostFiles,
+      lstat: async (file: string) => {
+        const found = await nodeHostFiles.lstat(file);
+        return found?.kind === 'file' ? { ...found, size: 0 } : found;
+      },
+    };
+
+    // Act
+    const reading = await readTextFolder(understated, root);
+
+    // Assert
+    should(reading.files.length).equal(MAX_FOLDER_TOTAL_BYTES / each);
+    should(reading.skipped.map(item => item.reason)).deepEqual(['the folder is larger than an import takes']);
+  });
+
   it('should enter no folder nested deeper than the depth limit and name it', async () => {
     // Arrange
     const root = await temp();

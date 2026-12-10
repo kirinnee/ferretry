@@ -128,6 +128,7 @@ export function stateOpener(
         return opening.damaged;
       },
       checkPage: (cursor, limit) => port.checkPage(cursor, limit),
+      countMembers: () => port.countMembers(),
       onDamageChanged: listener => {
         listeners.add(listener);
         return () => {

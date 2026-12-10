@@ -1,11 +1,7 @@
 # Descriptor-parity changes for packages/plugins/board. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
 # table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
 # scripts/validate/descriptor-parity.ts.
-route	GET /v1/board/cards	added	the path Board had before the noun became task (O18): a second key on the same handler as /v1/board/tasks…, with the same guard, grant and audit; the key is the old one to the letter, :cardId included
-route	POST /v1/board/cards	added	the path Board had before the noun became task (O18): a second key on the same handler as /v1/board/tasks…, with the same guard, grant and audit; the path parameter is :taskId
-route	GET /v1/board/cards/:cardId	added	the path Board had before the noun became task (O18): a second key on the same handler as /v1/board/tasks…, with the same guard, grant and audit; the path parameter is :taskId
-route	POST /v1/board/cards/:cardId	added	the path Board had before the noun became task (O18): a second key on the same handler as /v1/board/tasks…, with the same guard, grant and audit; the path parameter is :taskId
 route	POST /v1/board/tasks/:taskId/start	changed	5.0 adds the fleet configure capability (c58-sec3 r1): starting a task starts a ferret with the task text as its prompt, so it asks what POST /v1/ferrets asks (4.x asked fleet use); a tightening only: a device holding fleet use only (--limited) can no longer do it and a governed caller needs the live step-up; a ferret's own credential is never grant-governed and the owner's loopback admin token is ungoverned
-route	POST /v1/board/cards/:cardId/start	added	the path Board had before the noun became task (O18): a second key on the same handler as /v1/board/tasks…, with the same guard, grant and audit; the path parameter is :taskId; it asks fleet configure like POST /v1/board/tasks/:taskId/start
 tool	task_progress	added	new in 5.0: writes one task's progress (design §3.3)
 tool	card_progress	added	new in 5.0 as the first name of task_progress; kept as its old name on the same handler (O18)
+route	GET /v1/board/tasks/:taskId	changed	B3: the task read is held on the device (keep: true), so it no longer says noStore; the at-rest reason is written beside it in the manifest and in docs/security/held-board.md; it answers an etag over its body, and every write still reads the task itself, never the held copy

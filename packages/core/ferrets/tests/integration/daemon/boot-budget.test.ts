@@ -19,10 +19,12 @@ import { ferretIdOf, ferretRecord } from '../../../../../../scripts/test/scale-h
 const FERRETS = Number(process.env.FY_SCALE_FERRETS ?? 300);
 /**
  * The owner bar: the Gate answers (anything but 503) within 2 s of the daemon starting. It holds at 1,000 ferrets (M:
- * 0.95 s). At 10,000 it does NOT yet (M: 6.3 s, from 13.8 s before CORE-70): what is left is not state checking but the
- * 30,000 fenced reads of the hydrate, the per-ferret `ferrets.changed` fan-out into other plugins and the serial
- * `beforeListen` hooks, which CORE-21 (boot reads live records only) removes. Until it lands the 10k ceiling is the
- * regression guard (it was 13.8 s), and the 2 s bar is asserted wherever it holds.
+ * 0.91 s, box load 31). At 10,000 it does NOT yet (M: 5.2 s at load 30, after CORE-21 and the 16-wide hydrate; 13.8 s
+ * before CORE-70): what is left is not state checking but the 30,000 fenced reads of the hydrate, the per-ferret
+ * `ferrets.changed` fan-out into other plugins and the serial `beforeListen` hooks. This seed writes only
+ * `ferret.json` per ferret and no archive registry, so every ferret is read (CORE-21's skip of archived ferrets does not
+ * apply): a guard, not the owner's real home. The 10k ceiling is the regression guard; the 2 s bar is asserted wherever it
+ * holds.
  */
 const GATE_BUDGET_MS = FERRETS <= 1_000 ? 2_000 : 10_000;
 const NOW_MS = Date.parse('2026-12-08T12:00:00.000Z');

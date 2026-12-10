@@ -107,6 +107,18 @@ describe('sending a request to the daemon over HTTP', () => {
     await should(transport(url).send({ method: 'GET', path: '/' }, { repeatable: true })).be.rejected();
   });
 
+  it('should give a call its own time budget when it asks for one in range, instead of the transport’s long default', async () => {
+    const daemon = standInDaemon(async () => await new Promise<Response>(() => undefined));
+
+    const sending = transport(daemon.url, { timeoutMs: 60_000 }).send(
+      { method: 'GET', path: '/' },
+      { repeatable: false, timeoutMs: 1_000 },
+    );
+
+    // The transport's own budget is 60 s, so a rejection inside this test's 5 s limit can only be the call's 1 s.
+    await should(sending).be.rejected();
+  });
+
   it('should honour the caller’s own abort as well as its timeout', async () => {
     const daemon = standInDaemon(async () => await new Promise<Response>(() => undefined));
     const abort = new AbortController();

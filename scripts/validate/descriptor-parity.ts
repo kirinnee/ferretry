@@ -17,6 +17,10 @@
  * `audit` and `guard` fields have no counterpart today and are not compared. A field today's extractor could not
  * resolve (`unresolved:…`) is not compared and is counted in the output.
  *
+ * A new 5.0 `route` under its OWN plugin's prefix (`/v1/<plugin-id>` or `/v1/<plugin-id>/…`, the id being the folder of the
+ * package whose manifest declares it) that today has no counterpart is `added` with no record: the prefix is the plugin's, so
+ * nothing today could have had it (`withImplicitAdded`). A route elsewhere, a socket, a member route or a tool still needs one.
+ *
  * A record lives only in the file of the package that owns it: the package whose manifest declares the 5.0 key (for `moved`,
  * the NEW key), and for `removed` the package that declares the same route under its renamed words (`shape`). A `removed`
  * record no package replaces (a shim, a deleted feature) lives in `scripts/validate/descriptor-parity-retired.tsv`, the one
@@ -182,6 +186,50 @@ export const KEPT_ROUTES: readonly KeptRoute[] = [
     proof: {
       file: 'packages/core/mailbox/tests/unit/held-routes.test.ts',
       title: 'the ledger and the queue are kept, not noStore, and built under the secrets guard',
+    },
+  },
+  {
+    table: 'route',
+    key: 'GET /v1/board/tasks/:taskId',
+    reason:
+      "the board's task text as the board draws it (titles, summaries, now / done / next, PR links and their state, lanes, who owns a task, an ask's text, the newest five history entries; notes included, which can quote what a ferret saw; never a pane, page or vault text); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers; an accepted risk, listed in docs/security/held-board.md",
+    proof: {
+      file: 'packages/plugins/board/tests/unit/find-held.test.ts',
+      title:
+        'B3 the page, the counts and the task read are kept and no longer noStore, and no other Board read is kept',
+    },
+  },
+  {
+    table: 'route',
+    key: 'GET /v1/board/cards/:cardId',
+    reason:
+      "the board's task text as the board draws it (titles, summaries, now / done / next, PR links and their state, lanes, who owns a task, an ask's text, the newest five history entries; notes included, which can quote what a ferret saw; never a pane, page or vault text); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers; an accepted risk, listed in docs/security/held-board.md",
+    proof: {
+      file: 'packages/plugins/board/tests/unit/find-held.test.ts',
+      title:
+        'B3 the page, the counts and the task read are kept and no longer noStore, and no other Board read is kept',
+    },
+  },
+  {
+    table: 'route',
+    key: 'GET /v1/board/find',
+    reason:
+      "the board's task text as the board draws it (titles, summaries, now / done / next, PR links and their state, lanes, who owns a task, an ask's text, the newest five history entries; notes included, which can quote what a ferret saw; never a pane, page or vault text); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers; an accepted risk, listed in docs/security/held-board.md",
+    proof: {
+      file: 'packages/plugins/board/tests/unit/find-held.test.ts',
+      title:
+        'B3 the page, the counts and the task read are kept and no longer noStore, and no other Board read is kept',
+    },
+  },
+  {
+    table: 'route',
+    key: 'GET /v1/board/counts',
+    reason:
+      "the board's task text as the board draws it (titles, summaries, now / done / next, PR links and their state, lanes, who owns a task, an ask's text, the newest five history entries; notes included, which can quote what a ferret saw; never a pane, page or vault text); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers; an accepted risk, listed in docs/security/held-board.md",
+    proof: {
+      file: 'packages/plugins/board/tests/unit/find-held.test.ts',
+      title:
+        'B3 the page, the counts and the task read are kept and no longer noStore, and no other Board read is kept',
     },
   },
 ];
@@ -381,6 +429,36 @@ export function movedFindings(
   return out;
 }
 
+/** The plugin id of a package folder (`packages/plugins/logins` → `logins`). */
+const idOf = (pkg: string): string => pkg.slice(pkg.lastIndexOf('/') + 1);
+
+/** Whether a route key's path is the plugin's own prefix: `/v1/<id>` or `/v1/<id>/…` (not `/v1/<id>word`). */
+export const underOwnPrefix = (key: string, pkg: string): boolean => {
+  const path = key.slice(key.indexOf(' ') + 1);
+  const prefix = `/v1/${idOf(pkg)}`;
+  return path === prefix || path.startsWith(`${prefix}/`);
+};
+
+/**
+ * `changes` plus an `added` record for every new 5.0 route under its own plugin's prefix that has none and that today does
+ * not have: those need no line. A route today has (a `changed` or `removed` one) is never touched, and a written record wins.
+ */
+export function withImplicitAdded(
+  changes: ReadonlyMap<string, ChangeRecord>,
+  today: readonly DescriptorRow[],
+  packages: readonly { readonly pkg: string; readonly rows: readonly DescriptorRow[] }[],
+): Map<string, ChangeRecord> {
+  const out = new Map(changes);
+  const had = new Set(today.map(row => `${row.table}\t${row.key}`));
+  for (const { pkg, rows } of packages)
+    for (const row of rows) {
+      const key = `${row.table}\t${row.key}`;
+      if (row.table === 'route' && !had.has(key) && !out.has(key) && underOwnPrefix(row.key, pkg))
+        out.set(key, { change: 'added', reason: `implicit: under its own /v1/${idOf(pkg)}/ prefix` });
+    }
+  return out;
+}
+
 /** Which package declares each 5.0 row, by exact key and by `shape` (a route under its renamed words). */
 export interface RouteOwners {
   readonly byKey: ReadonlyMap<string, string>;
@@ -503,12 +581,13 @@ export const check: Check = {
       ];
     const today = (JSON.parse(readFileSync(fixture, 'utf8')) as { rows: DescriptorRow[] }).rows;
     const model = await ctx.model();
-    const owners = ownersOf(model.loaded.map(s => ({ pkg: s.pkg.rel, rows: rowsOf(s.manifest) })));
+    const packages = model.loaded.map(s => ({ pkg: s.pkg.rel, rows: rowsOf(s.manifest) }));
+    const owners = ownersOf(packages);
     const texts = changeFiles(ctx.root);
     const misfiled = texts.flatMap(({ file, text }) =>
       misfiledRecords(file, text, owners).map(message => ({ check: 'descriptor-parity', where: file, message })),
     );
-    const changes = readAllChanges(ctx.root);
+    const changes = withImplicitAdded(readAllChanges(ctx.root), today, packages);
     const next = model.loaded.flatMap(s => rowsOf(s.manifest));
     const keeps = new Set(
       model.loaded.flatMap(s =>

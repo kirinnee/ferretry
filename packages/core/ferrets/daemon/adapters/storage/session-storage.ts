@@ -113,6 +113,8 @@ export class DaemonStorage {
   private readonly lineages = new KeyedSerialExecutor();
   /** A keep published during verification or registry IO cancels that finite archive commit. */
   private retentionChanges = 0;
+  /** Told which archived sessions a write or a keep just brought back (Ferrets reads their records back into memory). */
+  private retained: ((ids: readonly SessionId[]) => Promise<void>) | undefined;
 
   constructor(
     private readonly state: StatePort,
@@ -1290,6 +1292,27 @@ export class DaemonStorage {
     return this.archived.has(id);
   }
 
+  /** The archived sessions whose id or agent name is `reference`: the ones a name or an id still addresses. In memory. */
+  archivedAddressed(reference: string): readonly { readonly id: SessionId; readonly name: string }[] {
+    const wanted = reference.trim().toLowerCase();
+    const out: { id: SessionId; name: string }[] = [];
+    const exact = tryParseSessionId(reference);
+    if (exact !== undefined) {
+      const entry = this.archived.get(exact);
+      if (entry !== undefined) out.push({ id: exact, name: entry.name ?? exact });
+    }
+    if (wanted === '') return out;
+    for (const [id, entry] of this.archived)
+      if (id !== exact && entry.name !== undefined && entry.name.toLowerCase() === wanted)
+        out.push({ id, name: entry.name });
+    return out;
+  }
+
+  /** Sets who hears of sessions brought back from the archive; called after the registry no longer holds them. */
+  onRetained(listener: (ids: readonly SessionId[]) => Promise<void>): void {
+    this.retained = listener;
+  }
+
   /**
    * One change to the archive registry, as a READ-MODIFY-WRITE inside the registry's own queue.
    *
@@ -1430,9 +1453,11 @@ export class DaemonStorage {
     this.assertOpen();
     this.retentionChanges += 1;
     const lineage = await this.ancestors(id, true);
+    const revived: SessionId[] = [];
     await this.changeRegistry(async current => {
       const restore = lineage.filter(session => current.has(session) || this.index.findSession(session) === undefined);
       if (restore.length === 0) return undefined;
+      revived.splice(0, revived.length, ...lineage.filter(session => current.has(session)));
       // Publish live rows before forgetting archive membership. A failed rebuild leaves every archived entry
       // available for retry; also repair a missing live row even when no registry entry remains.
       for (const session of restore) {
@@ -1444,6 +1469,7 @@ export class DaemonStorage {
       for (const session of lineage) next.delete(session);
       return next;
     });
+    if (revived.length > 0) await this.retained?.(revived);
   }
 
   /** Retain the lead before a child's first write; config publication owns the root gate and retains a new parent too. */

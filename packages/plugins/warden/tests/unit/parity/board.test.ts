@@ -88,7 +88,12 @@ async function wardenWith(board: BoardApi | undefined, options: WardenOptions = 
   ferrets.add({ id: ferretId('worker'), mode: 'auto', state: 'stopped', stateAt: T0 });
   if (options.liveOwner === true) ferrets.add({ id: ferretId('lead'), mode: 'auto', state: 'idle', stateAt: T0 });
   if (options.stoppedLead === true) ferrets.add({ id: ferretId('lead'), mode: 'auto', state: 'stopped', stateAt: T0 });
-  const run = async () => await host.request('POST', '/v1/warden/run', { body: { spawn: false }, as: owner() });
+  const run = async () =>
+    await host.request('POST', '/v1/warden/run', {
+      body: { spawn: false },
+      as: owner(),
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    });
   /** The notices standing on a ferret's board, as `source`/`entry` pairs. */
   const notices = async (ferret: string) =>
     (await fake.open({ ferret: ferretId(ferret), state: 'open' })).map(ask => String(ask.entry));

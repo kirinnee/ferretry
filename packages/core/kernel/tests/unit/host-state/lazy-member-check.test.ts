@@ -51,7 +51,7 @@ describe('openPluginState at boot: top-level files only', () => {
     expect((await open(fs, 'top-level')).damaged.map(d => d.file)).toEqual(['state/demo/counter.json']);
   });
 
-  test('the default still checks every member (a doctor, fyd --check, the tests)', async () => {
+  test("`all` (the default) checks every member: what a test asks for; a running daemon's full check is the background job", async () => {
     const { fs, path } = store();
     fs.seed(path('cards/a.json'), '{ torn');
     fs.seed(path('journals/a.jsonl'), BAD_LINE);
@@ -265,5 +265,120 @@ describe('the job and a reader at the same member at once', () => {
       expect(read.status).toBe(damaged ? 'rejected' : 'fulfilled');
       expect(port.damaged()).toHaveLength(damaged ? 1 : 0);
     }
+  });
+});
+
+describe('a write or an append never goes over a member nobody has read (CORE-70 B1)', () => {
+  // Boot looks at no member, so a damaged one the owner's data sits in must be looked at by the write itself.
+  const Pair = z.strictObject({ count: z.number().int() });
+  const cardV2 = defineState({ name: 'cardv2', path: 'cardsv2/*.json', store: 'json', format: 2, schema: Pair });
+  const logV2 = defineState({ name: 'logv2', path: 'logsv2/*.jsonl', store: 'jsonl', format: 2, schema: Pair });
+  const softCardV2 = defineState({
+    name: 'softv2',
+    path: 'softv2/*.json',
+    store: 'json',
+    format: 2,
+    schema: Pair,
+    onDamaged: { narrower: 'reads as empty' },
+  });
+  const all = [...files, cardV2, logV2, softCardV2] as const;
+  const LOWER_JSON = '{"format":1,"count":41}';
+  const LOWER_LINE = '{"format":1,"count":41}\n';
+  const TORN_JSON = '{ torn';
+  const TORN_LINE = '{"format":2,"count":1}\nnot json\n';
+  const GOOD_V2_JSON = '{"format":2,"count":3}';
+  const GOOD_V2_LINE = '{"format":2,"count":3}\n';
+
+  const unread = (seed: [string, string][]) => {
+    const { port, fs, path } = memoryStore({ files: all });
+    for (const [relative, text] of seed) fs.seed(path(relative), text);
+    return { port, fs, path };
+  };
+  const bytesAt = async (fs: ReturnType<typeof memoryStore>['fs'], at: string) => await fs.readText(at);
+
+  for (const [what, text] of [
+    ['a lower-format', LOWER_JSON],
+    ['a torn', TORN_JSON],
+  ] as const) {
+    test(`write refuses ${what} json member that was never read, and leaves its bytes alone`, async () => {
+      const { port, fs, path } = unread([['cardsv2/a.json', text]]);
+      await expect(port.write(cardV2, { count: 1 }, 'a')).rejects.toBeInstanceOf(StoreDamagedError);
+      expect(await bytesAt(fs, path('cardsv2/a.json'))).toBe(text);
+      expect(port.damaged().map(d => d.file)).toEqual(['state/demo/cardsv2/a.json']);
+    });
+  }
+
+  for (const [what, text] of [
+    ['a lower-format', LOWER_LINE],
+    ['a torn', TORN_LINE],
+  ] as const) {
+    test(`write and append refuse ${what} jsonl member that was never read, and leave its bytes alone`, async () => {
+      const { port, fs, path } = unread([['logsv2/a.jsonl', text]]);
+      await expect(port.append(logV2, { count: 1 }, 'a')).rejects.toBeInstanceOf(StoreDamagedError);
+      await expect(port.write(logV2, [{ count: 1 }] as never, 'a')).rejects.toBeInstanceOf(StoreDamagedError);
+      expect(await bytesAt(fs, path('logsv2/a.jsonl'))).toBe(text);
+    });
+  }
+
+  test('a narrower member is refused the same way (never written over unread)', async () => {
+    const { port, fs, path } = unread([['softv2/a.json', LOWER_JSON]]);
+    await expect(port.write(softCardV2, { count: 1 }, 'a')).rejects.toBeInstanceOf(StoreDamagedError);
+    expect(await bytesAt(fs, path('softv2/a.json'))).toBe(LOWER_JSON);
+  });
+
+  test('a healthy member is written and appended to, and is looked at once', async () => {
+    const { port, fs, path } = unread([
+      ['cardsv2/a.json', GOOD_V2_JSON],
+      ['logsv2/a.jsonl', GOOD_V2_LINE],
+    ]);
+    await port.write(cardV2, { count: 4 }, 'a');
+    await port.append(logV2, { count: 4 }, 'a');
+    expect(await bytesAt(fs, path('logsv2/a.jsonl'))).toBe(`${GOOD_V2_LINE}{"format":2,"count":4}\n`);
+    expect(port.damaged()).toEqual([]);
+  });
+
+  test('a member that does not exist yet is made by its first write', async () => {
+    const { port, fs, path } = unread([]);
+    await port.write(cardV2, { count: 1 }, 'new');
+    await port.append(logV2, { count: 1 }, 'new');
+    expect(await bytesAt(fs, path('logsv2/new.jsonl'))).toBe('{"format":2,"count":1}\n');
+  });
+});
+
+describe('progress the doctor reports, and an over-cap member (CORE-70 N3, N6)', () => {
+  test('countMembers is what the walk will look at, and StateCheck reports N of M until it finishes', async () => {
+    const { port, fs, path } = store();
+    for (let n = 0; n < 5; n += 1) fs.seed(path(`cards/c${String(n)}.json`), '{"format":1,"count":1}');
+    fs.seed(path('journals/a.jsonl'), GOOD);
+    expect(await port.countMembers()).toBe(6);
+    const silent = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
+    const check = new StateCheck(
+      [{ plugin: 'demo', checkPage: port.checkPage, countMembers: port.countMembers }],
+      silent,
+      4,
+    );
+    expect(check.progress()).toEqual({ checked: 0, total: undefined, finished: false, stopped: [] });
+    expect(await check.step()).toBe(true);
+    expect(check.progress()).toEqual({ checked: 4, total: 6, finished: false, stopped: [] });
+    expect(await check.step()).toBe(false);
+    expect(check.progress()).toEqual({ checked: 6, total: 6, finished: true, stopped: [] });
+  });
+
+  test('a plugin whose walk throws is named in the progress', async () => {
+    const silent = { debug() {}, info() {}, warn() {}, error() {}, child: () => silent };
+    const check = new StateCheck(
+      [{ plugin: 'bad', checkPage: async () => Promise.reject(new Error('disk gone')) }],
+      silent,
+      4,
+    );
+    while (await check.step());
+    expect(check.progress()).toMatchObject({ finished: true, stopped: ['bad'] });
+  });
+
+  test('an over-cap json member read is refused and noted as io damage, not left unsaid until the job arrives', async () => {
+    const { port, fs, path } = store();
+    fs.seed(path('cards/big.json'), `{"format":1,"count":1,"pad":"${'x'.repeat(5 * 1024 * 1024)}"}`);
+    await expect(port.read(taskFile, 'big')).rejects.toBeInstanceOf(RangeError);
+    expect(port.damaged().map(d => [d.file, d.reason])).toEqual([['state/demo/cards/big.json', 'io']]);
   });
 });

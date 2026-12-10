@@ -309,6 +309,17 @@ describe('who is revived, and who is refused', () => {
     should(planned.refused.map(entry => entry.why)).deepEqual(['parent_stopped']);
   });
 
+  it('should refuse a session whose lead left the fleet list: an archived lead is a stopped one', () => {
+    // Arrange: the fleet list leaves out an archived ferret, so its helper's lead is absent from it
+    const fleet = [{ id: 'kid', status: 'failed', parent: 'lead' }];
+
+    // Act
+    const planned = plan([subject('kid', { parent: 'lead' })], { fleet });
+
+    // Assert
+    should(planned.refused.map(entry => entry.why)).deepEqual(['parent_stopped']);
+  });
+
   it('should not loop on a parent cycle, and still revive the session', () => {
     // Arrange
     const fleet = [

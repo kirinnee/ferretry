@@ -21,6 +21,7 @@ import {
 } from '@ferretry/core-asks/contract';
 import {
   ArchiveKeeps,
+  FerretChanged,
   FerretStarted,
   FerretsPort,
   LaunchParts,
@@ -45,7 +46,6 @@ import {
   CardMoved,
   CardMoving,
   cap,
-  FocusFileSchema,
   formerPath,
   GithubFileSchema,
   LANES_CHANGED_AUDIT,
@@ -64,8 +64,6 @@ const BOARDS = defineState({
   schema: BoardFileSchema,
 });
 const SWEEP = defineState({ name: 'sweep', path: 'sweep.json', store: 'json', format: 1, schema: SweepFileSchema });
-/** Which task each ferret works on, its delegation anchor and its standing skip (Ferrets keeps none of it). */
-const FOCUS = defineState({ name: 'focus', path: 'focus.json', store: 'json', format: 1, schema: FocusFileSchema });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
 
 const BOARD_CONFIG = defineConfig({
@@ -84,6 +82,7 @@ const fleetConfigure = cap('fleet', 'configure');
 const fleetStart = { ...cap('fleet', 'configure'), promptsAsUse: true } as const;
 const read = { skip: 'a read of tasks and lanes' } as const;
 const taskText = { none: 'tasks are authored text; no pane, page or vault text' } as const;
+const KEYED = 'keyed by the request id in the board store (`requests`): the same id and body answers the first result';
 
 /**
  * Board (§2.3): tasks and lanes for the work you ask for, with each task's progress and its PRs.
@@ -164,8 +163,52 @@ export default definePlugin({
         noStore: true,
         audit: { record: TASK_CREATED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: KEYED,
       }),
+      // AT-REST REASON FOR `keep: true` on the three reads the app paints from (this one, `GET /v1/board/find` and
+      // `GET /v1/board/counts`; docs/security/held-board.md). This one answers the tag today; the app does not hold a
+      // copy of it yet. `noStore` said "may carry credentials, working-tree bytes,
+      // or a live feed whose value is freshness". None holds here:
+      //  - what is served is authored task text only (`guard`: no pane, page or vault text): titles, summaries, now /
+      //    done / next, PR links and their state, lanes, who owns a task, an ask's text a task shows, and the newest
+      //    five history entries (notes included, which can quote what a ferret saw: the accepted risk the held roll-up
+      //    already names);
+      //  - freshness is kept honest by the etag, a digest of the exact body: a held page is drawn at once, replaced or
+      //    confirmed (`304`) by the next read, and activity going stale with time changes the body, so it changes the
+      //    tag; every write still reads the task itself, never what is held;
+      //  - the device holds it sealed per machine (AES-GCM, non-extractable key), 512 KiB an entry and 4 MiB a machine,
+      //    wiped on unpair, 4403 and a narrowed standing.
       ...taskRoute('GET /v1/board/tasks/:taskId', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        keep: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // One page of tasks (a lane of a project, a task's children, a ferret's tasks) or, with `since`, what changed. HELD
+      // (see the reason above) when a page; a delta's query names a moving version, so it is never held by the device.
+      route('GET /v1/board/find', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        keep: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // (Not compressed: a compressed answer's size depends on its words, and compression opt-in is an audited list, R513 in
+      // scripts/gen/tests/compress-optin.test.ts. A page is at most 50 tasks.)
+      // The header's counts and each lane's count: numbers and the ids of tasks that could not be read. HELD.
+      route('GET /v1/board/counts', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        keep: true,
+        audit: read,
+        guard: { none: 'counts and task ids only' },
+      }),
+      // A task's history behind its window: notes and clarifications, newest first, 50 a page. Live only.
+      ...taskRoute('GET /v1/board/tasks/:taskId/history', {
         minimum: 'operator',
         caller: 'any',
         capability: fleetUse,
@@ -180,6 +223,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: TASK_ACTED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: KEYED,
       }),
       ...taskRoute('POST /v1/board/tasks/:taskId/start', {
         minimum: 'operator',
@@ -189,6 +233,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: TASK_STARTED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: KEYED,
       }),
       route('POST /v1/board/skip', {
         minimum: 'operator',
@@ -197,6 +242,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: BOARD_SKIPPED_AUDIT },
         guard: taskText,
+        naturallyIdempotent: 'sets the ferret’s one skip decision: a repeat rewrites the same decision',
       }),
 
       route('GET /v1/board/projects', {
@@ -220,6 +266,8 @@ export default definePlugin({
         noStore: true,
         audit: { record: LANES_CHANGED_AUDIT },
         guard: { none: 'lanes only' },
+        // A propose takes a NEW lane-set version and raises a new ask on every call, so a repeat is not harmless (CORE-8b).
+        idempotent: { via: 'kernel', reconcile: 'GET /v1/board/projects/:projectId/lanes' },
       }),
       route('GET /v1/board/projects/:projectId/switch', {
         minimum: 'operator',
@@ -235,6 +283,7 @@ export default definePlugin({
         noStore: true,
         audit: { record: BOARD_SWITCHED_AUDIT },
         guard: { none: 'a boolean' },
+        naturallyIdempotent: 'sets one boolean: the same value twice leaves the same switch',
       }),
     ],
     agentTools: [
@@ -770,7 +819,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, FOCUS, GITHUB],
+    state: [CARDS, BOARDS, SWEEP, GITHUB],
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
@@ -786,6 +835,8 @@ export default definePlugin({
       // The turn-end checks (D2 #12) and a started ferret's task (Ferrets' additive `ferret.started`).
       { hook: TurnEnded },
       { hook: FerretStarted },
+      // A ferret was archived: its steps leave the board with it (`change: 'archived'`; Ferrets emits it from CORE-21 on).
+      { hook: FerretChanged },
       // Board's tasks are work Conversation's search finds (`search.sources`).
       { hook: SearchSources },
       // The `&` menu of a ferret's composer: its tasks (reference.catalog, lead ruling 2026-11-07). Asked only when Conversation is on.

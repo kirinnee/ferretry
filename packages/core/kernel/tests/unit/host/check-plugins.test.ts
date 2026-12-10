@@ -405,8 +405,9 @@ describe('nothing here runs at boot, and the check changes no exit code', () => 
       clock: fixedClock(),
       homeLock: async () => ({ release: async () => {} }),
       workers: {
-        start: () => {
-          calls.push('worker');
+        // The kernel's own receipt worker starts at boot (CORE-6d); it is not a plugin's, and it is not what this proves.
+        start: url => {
+          if (!String(url).includes('kernel-receipts')) calls.push('worker');
           throw new Error('no');
         },
       },
