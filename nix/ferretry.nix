@@ -362,6 +362,8 @@ in
   # The same build for the 5.0 preview's own hosted app (nix profile install <flake>#preview). A separate
   # output, never a switch on `default`: this branch lands on main, and main's default must keep linking
   # to the production app. It is a TEST build (no passkey, two-hour codes): its daemon boots only on port 7457 with FY_PREVIEW_INSTANCE=1.
+  # The fy5 unit needs a systemd drop-in with Environment=FY_PREVIEW_INSTANCE=1 (and the daemon on port 7457); without it this
+  # test build refuses to boot (exit 78) and says why.
   fy-preview = preview.fy;
   fyd-preview = preview.fyd;
   preview = preview.bundle;

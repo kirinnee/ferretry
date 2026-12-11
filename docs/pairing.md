@@ -396,7 +396,7 @@ connect link on his agenda and use it when he gets to it (`fy-try link`, [script
   `~/.ferretry5`) carries the same define: codes live two hours, no passkey is asked, and the app says "TEST INSTANCE · PREVIEW · no passkey".
   The define is set by `pwa-pages-v5.yaml`'s build step (the app) and by the preview's daemon compile (`FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev
 FY_TRY_INSTANCE=1 ./scripts/release/compile.sh`, or the nix `#preview` package); `hosted-app-origin.sh` honours it on exactly that origin or a
-  try origin. Its boot guard admits exactly: the preview origin, port **7457** and `FY_PREVIEW_INSTANCE=1` (set in the `fy5.service` unit); any other
+  try origin. Its boot guard admits exactly: the preview origin, port **7457** and `FY_PREVIEW_INSTANCE=1` (set in the `fy5.service` unit through a systemd drop-in with `Environment=FY_PREVIEW_INSTANCE=1`, the daemon on port 7457; without it the preview refuses to boot with exit 78 and a sentence naming the missing field); any other
   field refuses with a sentence naming it. A release build never sets the define, and the daemon says no `tryInstance` on `/v1/health` (there is no pull request).
 - **Real logins are a try build too (owner order, 2026-12-11).** Every `fy-try` build, including `up --real-logins`, is compiled with the define, so its devices
   ask no passkey and its codes last two hours. `--owner-asked` is still accepted and does nothing. The only thing that keeps the define off a real install is
