@@ -562,6 +562,16 @@
         "@ferretry/plugin-claude-code": "workspace:*",
       },
     },
+    "packages/plugins/feed": {
+      "name": "@ferretry/plugin-feed",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+    },
     "packages/plugins/ferretry-harness": {
       "name": "@ferretry/plugin-ferretry-harness",
       "version": "5.0.0",
@@ -1205,6 +1215,8 @@
     "@ferretry/plugin-create": ["@ferretry/plugin-create@workspace:packages/plugins/create"],
 
     "@ferretry/plugin-dsh": ["@ferretry/plugin-dsh@workspace:packages/plugins/dsh"],
+
+    "@ferretry/plugin-feed": ["@ferretry/plugin-feed@workspace:packages/plugins/feed"],
 
     "@ferretry/plugin-ferretry-harness": ["@ferretry/plugin-ferretry-harness@workspace:packages/plugins/ferretry-harness"],
 
