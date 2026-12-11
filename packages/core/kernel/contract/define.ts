@@ -273,6 +273,9 @@ export const stepOf = (def: Pick<StateFileDef, 'upgrade'>): StateStep | undefine
   def.upgrade !== undefined && !('none' in def.upgrade) ? def.upgrade : undefined;
 
 const ADD_COLUMN = /^\s*alter\s+table\s+\S+\s+add\s+column\s/iu;
+const STEP_STARTS_WITH_COLUMN =
+  'a sqlite step starts with at least one ALTER TABLE … ADD COLUMN; a new table alone is an append, not a format';
+const CREATE = /^\s*create\s+(?:unique\s+)?(?:table|index|view|trigger)\s/iu;
 
 function checkUpgrade(spec: {
   readonly name: string;
@@ -296,9 +299,19 @@ function checkUpgrade(spec: {
   if (store === 'sqlite') {
     if (!('add' in upgrade) || !Array.isArray(upgrade.add) || upgrade.add.length === 0)
       throw new TypeError(`state ${name}: a sqlite upgrade is { from, add: [ALTER TABLE … ADD COLUMN …], backfill? }`);
-    const refused = upgrade.add.find(statement => typeof statement !== 'string' || !ADD_COLUMN.test(statement));
+    if (typeof upgrade.add[0] !== 'string' || !ADD_COLUMN.test(upgrade.add[0]))
+      throw new TypeError(`state ${name}: ${STEP_STARTS_WITH_COLUMN}`);
+    let created = false; // CREATEs may follow the ADD COLUMNs: tables appended while the step is live (docs/upgrade-step.md)
+    const refused = upgrade.add.find(statement => {
+      if (typeof statement !== 'string') return true;
+      if (CREATE.test(statement)) created = true;
+      else if (created || !ADD_COLUMN.test(statement)) return true;
+      return false;
+    });
     if (refused !== undefined)
-      throw new TypeError(`state ${name}: a sqlite upgrade may only ALTER TABLE … ADD COLUMN: ${String(refused)}`);
+      throw new TypeError(
+        `state ${name}: a sqlite upgrade may only ALTER TABLE … ADD COLUMN, then CREATE TABLE/INDEX/VIEW/TRIGGER: ${String(refused)}`,
+      );
     const { backfill } = upgrade;
     if (
       backfill !== undefined &&

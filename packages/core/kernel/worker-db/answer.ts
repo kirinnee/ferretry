@@ -6,6 +6,7 @@
  */
 import type { SqliteHandle, StateDamage } from '../contract/index.ts';
 import { StoreDamagedError } from '../host/state/errors.ts';
+import { damageOf } from '../host/state/format.ts';
 import {
   changesSince,
   claimOutbox,
@@ -15,6 +16,9 @@ import {
   releaseOutbox,
   settleRequest,
   sweepChunk,
+  type UpgradeRun,
+  upgradeBatch,
+  upgradeProgress,
 } from './ops.ts';
 import { DB_LIMITS, type DbFailure, OpFailure, type WireReply, type WireRequest } from './protocol.ts';
 
@@ -24,7 +28,7 @@ export function failureOf(error: unknown): DbFailure {
   return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
 }
 
-function run(db: SqliteHandle, request: WireRequest): unknown {
+function run(db: SqliteHandle, request: WireRequest, upgrade: UpgradeRun | undefined): unknown {
   switch (request.op) {
     case 'read':
       return readRows(db, request.sql, request.params, request.shape);
@@ -51,16 +55,34 @@ function run(db: SqliteHandle, request: WireRequest): unknown {
       );
     case 'sweep':
       return sweepChunk(db, request.at);
+    case 'upgrade':
+      return upgradeBatch(db, upgrade);
   }
 }
 
 const refuse = (id: number, failure: DbFailure): WireReply => ({ kind: 'answer', id, ok: false, failure });
 
-/** `now` is the worker's wall clock; `request.startedAt` is the caller's, taken when the call began. */
-export function answerRequest(db: SqliteHandle, request: WireRequest, now: number): WireReply {
+/**
+ * `now` is the worker's wall clock; `request.startedAt` is the caller's, taken when the call began. While `upgrade` is
+ * active (a backfill is still to run, CORE-76b) every call but `upgrade` answers `upgrading` with how far it is: nothing
+ * ran, so the request id is not consumed and the same call is safe to repeat. A backfill batch that threw marks the run
+ * failed: every call then answers `damaged upgrade_failed` naming the file (the cursor row stays, so a fixed release resumes).
+ */
+export function answerRequest(db: SqliteHandle, request: WireRequest, now: number, upgrade?: UpgradeRun): WireReply {
   if (now > request.startedAt + request.deadlineMs) return refuse(request.id, { kind: 'timeout' });
+  const failedRun = (): WireReply | undefined =>
+    upgrade?.failed === undefined
+      ? undefined
+      : refuse(request.id, {
+          kind: 'damaged',
+          damage: damageOf(upgrade.file, 'upgrade_failed', `the backfill stopped: ${upgrade.failed}`),
+        });
   try {
-    const value = run(db, request);
+    const stopped = failedRun();
+    if (stopped !== undefined) return stopped;
+    if (upgrade?.active === true && request.op !== 'upgrade')
+      return refuse(request.id, { kind: 'upgrading', percent: upgradeProgress(db, upgrade) });
+    const value = run(db, request, upgrade);
     // A read was measured against its own cap already; everything else is measured here.
     if (request.op !== 'read') {
       const bytes = Buffer.byteLength(JSON.stringify(value) ?? 'null', 'utf8');
@@ -69,6 +91,6 @@ export function answerRequest(db: SqliteHandle, request: WireRequest, now: numbe
     }
     return { kind: 'answer', id: request.id, ok: true, value };
   } catch (error) {
-    return refuse(request.id, failureOf(error));
+    return failedRun() ?? refuse(request.id, failureOf(error));
   }
 }

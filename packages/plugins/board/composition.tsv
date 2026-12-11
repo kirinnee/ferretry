@@ -1,2 +1,3 @@
 kind	path	limit	expires	reason
+oversize	daemon/adapters/store/sqlite-task-store.ts	920	2026-12-16	CORE-76b: one `case upgrading` line (the new DbFailure variant) on a file many PRs touch; hot by count, not by size
 oversize	daemon/lib/board/service.ts	1600	2026-12-16	one board service class; split by concern when next touched

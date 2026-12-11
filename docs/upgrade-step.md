@@ -20,18 +20,35 @@
 
 ## What the owner sees
 
-| File                 | When it is upgraded                                            | Meanwhile                                                                                                                      |
-| -------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| JSON document        | the first call that reaches it (one document, one slice)       | that call waits one slice                                                                                                      |
-| JSONL journal        | at open, in the background, in 256 KiB slices under the Pacer  | every call answers `store_upgrading` (503, `retry-after`, `percent`); it did nothing, so the same request id may be sent again |
-| Collection member    | its first read, or the background `state-check` walk           | as above                                                                                                                       |
-| Core piece           | at open, **before it serves**                                  | Gate and Vault fail closed, as when damaged                                                                                    |
-| `sqlite` (worker-db) | `add` = `ALTER TABLE … ADD COLUMN` only; `backfill` in batches | built in CORE-76b; refused with one sentence until then                                                                        |
+| File                 | When it is upgraded                                                    | Meanwhile                                                                                                                      |
+| -------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| JSON document        | the first call that reaches it (one document, one slice)               | that call waits one slice                                                                                                      |
+| JSONL journal        | at open, in the background, in 256 KiB slices under the Pacer          | every call answers `store_upgrading` (503, `retry-after`, `percent`); it did nothing, so the same request id may be sent again |
+| Collection member    | its first read, or the background `state-check` walk                   | as above                                                                                                                       |
+| Core piece           | at open, **before it serves**                                          | Gate and Vault fail closed, as when damaged                                                                                    |
+| `sqlite` (worker-db) | its own database worker: `add` at open, `backfill` as batches after it | every call answers `upgrading` with a percent (`DbFailure`); nothing ran, so the same request id may be sent again             |
 
 A reader never sees an empty file, a damaged one or two shapes. The source is never edited in place:
 
 - **JSON:** the new text goes to a temp file, then a rename. The rename is the commit.
 - **JSONL:** lines stream into `<file>.upgrading`, then a rename. A crash leaves the source whole; the next open starts again from line 1.
+
+## A worker-db file (`sqlite`)
+
+`{ from: N - 1, add: [ALTER TABLE … ADD COLUMN …], backfill?: { sql, batch } }`. Only the file's own database worker runs it.
+
+1. **Open** (one transaction): the `add` columns, and a `meta.upgrade_cursor = 0` row plus the new schema hash when there is a backfill. All or none. With no backfill the same transaction writes the new format and schema hash. `user_version` always waits for the finish.
+2. **Backfill** (separate `upgrade` calls after open, one transaction per batch of `batch` rows, default 5,000): each batch commits with its cursor row. A killed worker reopens, sees the cursor row and resumes: a file at `N - 1` with a cursor row is _resuming_, not damaged.
+3. **Finish** (one transaction): `user_version = N` and the cursor row deleted. The format number is written last, so a half-done file is never read as `N`.
+4. **A batch that throws** marks the run failed: every call answers `damaged` `upgrade_failed` naming the file (the cursor row stays, so a fixed release resumes). The client's `health()` carries `upgrading` and `upgradePercent` for doctor and status while the backfill runs; once it has stopped, `upgrading` is gone and `lastError` holds the sentence.
+
+The `add` statements join the schema hash after the plugin's own list, so a fresh file and an upgraded one end alike.
+**While a step is live, a new table or index goes at the END of `add`** (after its ADD COLUMNs; never in the plugin list, which would move the `add` statements a file at `N` was hashed with). A file already at `N`, or mid-backfill, runs that tail on its next open. A plugin with a sqlite `add` step pins its schema list in its own test with `pinPluginSchema({ name, plugin, pin: { length, hash } })` (`@ferretry/kernel/worker-db`); `upgrade-fixture` fails without that call, and the call fails with "append new CREATEs to the end of add" when the list moved. **At the next format bump, move the whole old `add` (CREATEs included) verbatim to the end of the plugin's schema list** (the step is replaced, but a file at `N` was hashed with them).
+
+Refused by sentence, before anything runs: DROP, RENAME and every other ALTER; a column with `CHECK`, `GENERATED` or `REFERENCES` (SQLite scans the whole table for those, and open has a 10 s limit); `NOT NULL` without a `DEFAULT`.
+Every `add`, backfill and appended CREATE is ONE statement with no comment: a `;` before the end, `--` or a slash-star is refused (a trigger body is the one place a `;` may stand, and nothing may follow its `END`).
+The backfill must be exactly `UPDATE <table> SET … WHERE rowid IN (SELECT rowid FROM <table> WHERE rowid > ? AND <column> IS NULL ORDER BY rowid LIMIT ?) RETURNING rowid` (first parameter the cursor, second the batch size), matched at both ends: the SET list has no `?` and no WHERE of its own, and `<column>` is one `add` creates. Bounded, resumable, and a row is never updated twice. The table needs a rowid. At open the statement is only compiled (`EXPLAIN`), never run.
+A plain `sqlite` file opened outside worker-db gets no step: a def that carries one is refused there.
 
 ## What a step failing looks like
 
