@@ -8,8 +8,7 @@ import { skeletonSentence, WORK_PLUGINS } from '@ferretry/kernel/contract';
 import { KERNEL, PutSchema, readFile, writtenSentence } from './config.ts';
 import { daemonUrlPinned } from '../address.ts';
 import { optionOn } from '../argv.ts';
-import { routeFactsBeforeContact } from '../client.ts';
-import { inPane } from '../credential.ts';
+import { inPane, PERSON_ONLY_REFUSAL } from '../credential.ts';
 import type { RegistryEntry } from '../registry.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
 
@@ -158,6 +157,17 @@ const oneLine = (message: string): string =>
   (message.split('Run this again with')[0] ?? message).trim().split('\n')[0] ?? '';
 
 /**
+ * How to restart a daemon `fy daemon restart` could not: the exact command for the unit the RUNNING daemon is in (read-only,
+ * from its pid), with a warning when that unit would take the ferrets down with it; the generic words when no unit is found.
+ * Never another home, never a guess.
+ */
+async function restartAdvice(ctx: ShellContext): Promise<string> {
+  const found = await ctx.world.runningUnit?.();
+  if (found === undefined) return 'Restart it the way it was installed.\n';
+  return `Restart it with \`systemctl --user restart ${found.unit}\`.\n${found.keepsFerrets ? '' : 'This unit has no KillMode=process, so restarting it stops running ferrets too.\n'}`;
+}
+
+/**
  * The daemon picks its plugins at boot, so a written `plugins.yaml` changes nothing until it restarts. A person at the
  * machine gets it done in one command: this restarts the daemon through `fy daemon restart` (the same verb, so the
  * same lifecycle claim, and ferrets keep running through it: docs/updating.md), then reads the RUNNING inventory and
@@ -198,19 +208,17 @@ async function restartOrSay(
       : `Restarting the daemon so ${titleList(ctx, shown)} ${acts(to, shown.length)}.\n`,
   );
   const written = `config/${PLUGINS_FILE} is written (${titleList(ctx, shown)} ${to})`;
+  const notRestarted = async (reason?: string): Promise<string> =>
+    `${written}; the daemon did not restart, so ${titleList(ctx, shown)} ${acts(to, shown.length)} on its next restart.\n${reason === undefined ? '' : `${reason}\n`}${await restartAdvice(ctx)}`;
   let code: number;
   try {
     code = await ctx.runVerb(['daemon', 'restart']);
   } catch (error) {
-    io.err(
-      `${written}; the daemon did not restart, so ${titleList(ctx, shown)} ${acts(to, shown.length)} on its next restart.\n${oneLine(errorText(error))}\nRestart it the way it was installed.\n`,
-    );
+    io.err(await notRestarted(oneLine(errorText(error))));
     return EXIT.failure;
   }
   if (code !== EXIT.ok) {
-    io.err(
-      `${written}; the daemon did not restart, so ${titleList(ctx, shown)} ${acts(to, shown.length)} on its next restart.\nRestart it the way it was installed.\n`,
-    );
+    io.err(await notRestarted());
     return code;
   }
   let inventory: PluginInventory;
@@ -299,7 +307,7 @@ async function writePlugins(ctx: ShellContext, ids: readonly string[], to: 'on' 
 async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number> {
   const binary = ctx.world.identity.binary;
   // A ferret's pane may not turn plugins on or off, nor restart the daemon through this verb: refused before anything is read.
-  routeFactsBeforeContact(ctx.surfaces, inPane(ctx.world.environment), 'PUT /v1/config/file');
+  if (inPane(ctx.world.environment)) throw new ShellError(PERSON_ONLY_REFUSAL, EXIT.failure);
   const id = ctx.invocation.args[0];
   if (id === undefined) throw new ShellError(`usage: ${binary} plugin ${to} <id>`, EXIT.usage);
   const entry = ctx.world.registry.plugins.find(candidate => candidate.id === id);

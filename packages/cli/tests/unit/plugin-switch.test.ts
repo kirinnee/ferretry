@@ -8,6 +8,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { registry } from '../../src/generated/commands.ts';
 import type { DaemonController } from '../../src/lib/daemon/controller.ts';
+import type { RunningUnit } from '../../src/lib/daemon/running-unit.ts';
 import type { DaemonReply, SendOptions } from '../../src/lib/client.ts';
 import type { DaemonRequest } from '../../src/lib/request.ts';
 import { runFy } from '../../src/lib/run.ts';
@@ -41,6 +42,8 @@ interface Restarting {
   readonly code?: number;
   /** The restart throws this, the way a refused or timed-out controller does. */
   readonly throws?: Error;
+  /** The unit the running daemon lives in (read from its pid); absent: none found. */
+  readonly unit?: RunningUnit;
   /** The inventory read after the restart throws. */
   readonly readThrows?: Error;
   /** The environment of this `fy` (a ferret's pane, a pinned `FY_URL`). */
@@ -81,7 +84,11 @@ const world = (answers: Record<string, DaemonReply[]>, off: readonly string[] = 
       running.off = [...(after.offAfter ?? [])];
     },
   } as unknown as DaemonController;
-  const wired = { ...made.world, daemon: () => ({ controller, exitCode: () => after.code ?? 0 }) };
+  const wired = {
+    ...made.world,
+    daemon: () => ({ controller, exitCode: () => after.code ?? 0 }),
+    runningUnit: async () => after.unit,
+  };
   return { ...made, world: wired, transport, restarts };
 };
 
@@ -226,6 +233,26 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     });
     should(await runFy(['plugin', 'on', 'agenda'], behind.world)).equal(1);
     should(behind.io.stderr()).containEql('is written (Agenda on); the daemon did not restart');
+  });
+
+  it('names the exact restart for the unit the running daemon is in, and warns when that unit would stop ferrets', async () => {
+    const refusal = new Error('fyd.service supervises the fyd for /home/x/.ferretry; nothing was changed.');
+    const unsafe = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['agenda', 'board'], {
+      throws: refusal,
+      unit: { unit: 'fy5.service', keepsFerrets: false },
+    });
+    should(await runFy(['plugin', 'on', 'agenda'], unsafe.world)).equal(1);
+    should(unsafe.io.stderr()).equal(
+      'config/plugins.yaml is written (Board and Agenda on); the daemon did not restart, so Board and Agenda start on its next restart.\nfyd.service supervises the fyd for /home/x/.ferretry; nothing was changed.\nRestart it with `systemctl --user restart fy5.service`.\nThis unit has no KillMode=process, so restarting it stops running ferrets too.\n',
+    );
+    const safe = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['voice'], {
+      code: 3,
+      unit: { unit: 'fyd.service', keepsFerrets: true },
+    });
+    should(await runFy(['plugin', 'on', 'voice'], safe.world)).equal(3);
+    should(safe.io.stderr()).equal(
+      'config/plugins.yaml is written (Voice on); the daemon did not restart, so Voice starts on its next restart.\nRestart it with `systemctl --user restart fyd.service`.\n',
+    );
   });
 
   it('says the restart happened but could not be checked when the inventory read after it fails', async () => {

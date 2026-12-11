@@ -10,6 +10,7 @@ import type { Environment } from './credential.ts';
 import type { CommandRegistry } from './registry.ts';
 import type { StatuslinePorts } from './commands/statusline.ts';
 import type { DaemonController, DaemonControlReads } from './daemon/controller.ts';
+import type { RunningUnit } from './daemon/running-unit.ts';
 import type { IDaemonPrompt } from './update/machine.ts';
 import type { DaemonUpdateOptions } from './update/updater.ts';
 import type { IDaemonUpdateViewPort } from './update/ports.ts';
@@ -90,6 +91,11 @@ export interface CliWorld {
   readText?(path: string): Promise<string>;
   /** A regular file's text, never reached through a link; `undefined` when it is not one or cannot be read. */
   readRegularText?(path: string): Promise<string | undefined>;
+  /**
+   * The systemd user unit the RUNNING daemon lives in, read-only from its pid (Linux): what a person restarts when
+   * `daemon restart` cannot use its own unit. `undefined` off Linux, with no unit, or when nothing can be read.
+   */
+  runningUnit?(): Promise<RunningUnit | undefined>;
   /** `fy statusline`'s two effects: the passive usage file and the person's own command. Absent: nothing is recorded. */
   readonly statusline?: StatuslinePorts;
   /** The shell's local update transaction. Never depends on an enabled plugin. */
