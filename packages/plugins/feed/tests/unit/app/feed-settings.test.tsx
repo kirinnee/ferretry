@@ -82,6 +82,7 @@ describe('Settings › Updates & models', () => {
     expect(ageWords(NOW - 72 * 3_600_000, NOW)).toBe('3 days ago');
     expect(feedBadge(fresh({ state: 'stale' }))).toEqual({ tone: 'warn', text: 'Old' });
     expect(problemSentence(fresh())).toBeUndefined();
+    expect(feedBadge(fresh({ state: 'none', last: undefined }))).toEqual({ tone: 'pend', text: 'Nothing held' });
   });
 });
 
