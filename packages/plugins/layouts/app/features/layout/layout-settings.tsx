@@ -164,13 +164,17 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
     </>
   );
 
-  /** The machine's saved layouts: start over, save the one in use under a name, remove one. Every device can switch to them. */
+  /** The saved layouts: start over (this device's own on the device page, the machine's outside the shell), save the one in use under a name, remove one. Every device can switch to them. */
   const savedLayouts = (
     <LayoutGroup label="Saved layouts">
       <LayoutRow
         id={`${ids}-reset`}
         name="Start over"
-        hint="Drop your changes and use the built-in default"
+        hint={
+          device === undefined
+            ? 'Drop your changes and use the built-in default'
+            : 'Drop what this device changed and follow the shared layout again; other devices are not touched'
+        }
         control={() =>
           confirmingReset ? (
             <span className="flex items-center gap-1">
@@ -181,7 +185,9 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
                 disabled={busy}
                 onClick={() => {
                   setConfirmingReset(false);
-                  void run(() => client.reset());
+                  // On the device page "start over" is this device's own: the machine's layout, and every other device, stay as they are.
+                  if (device === undefined) void run(() => client.reset());
+                  else device.reset();
                 }}
               >
                 Confirm reset
@@ -191,7 +197,12 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
               </Button>
             </span>
           ) : (
-            <Button type="button" size="sm" disabled={busy} onClick={() => setConfirmingReset(true)}>
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy || (device !== undefined && changes === 0)}
+              onClick={() => setConfirmingReset(true)}
+            >
               Reset
             </Button>
           )

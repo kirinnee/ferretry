@@ -30,6 +30,9 @@ const choose = async (box: HTMLElement, label: string): Promise<void> => {
   await interact(() => option.click());
 };
 
+const row = (root: HTMLElement, name: string): HTMLElement =>
+  must(root.querySelector<HTMLElement>(`[data-setting-row="${name}"]`), `the ${name} row`);
+
 const press = (root: HTMLElement, name: string): HTMLButtonElement =>
   must(
     [...root.querySelectorAll('button')].find(
@@ -393,6 +396,32 @@ describe('the Layout tab', () => {
     await interact(() => press(view.container, 'Confirm reset').click());
     await settle();
     expect(script.calls).toEqual(['reset']);
+    await view.unmount();
+  });
+
+  test('on the device page Start over resets this device only and never the machine’s layout', async () => {
+    const script = scriptedLayouts(compactRead());
+    const device = fakeDevice({ inForce: COMPACT_LAYOUT, overrides: { density: 'compact' } });
+    const view = await mount(<LayoutSettings client={script.client} device={device} />);
+    await settle();
+    const startOver = (): HTMLButtonElement => press(row(view.container, 'Start over'), 'Reset');
+    await interact(() => startOver().click());
+    // Asking first, and keeping it, touches nothing.
+    await interact(() => press(view.container, 'Keep').click());
+    expect(device.calls).toEqual([]);
+    await interact(() => startOver().click());
+    await interact(() => press(view.container, 'Confirm reset').click());
+    await settle();
+    expect(device.calls).toEqual(['reset']);
+    expect(script.calls).toEqual([]);
+    await view.unmount();
+  });
+
+  test('on the device page Start over has nothing to do while this device follows the shared layout', async () => {
+    const script = scriptedLayouts();
+    const view = await mount(<LayoutSettings client={script.client} device={fakeDevice()} />);
+    await settle();
+    expect(press(row(view.container, 'Start over'), 'Reset').disabled).toBe(true);
     await view.unmount();
   });
 
