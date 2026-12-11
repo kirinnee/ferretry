@@ -33,6 +33,8 @@ const sound = (text: string): Float32Array => new Float32Array(text.length * 1_6
 interface Fake {
   state: 'ready' | 'not_installed';
   warmFails: boolean;
+  /** The voice never finishes loading. */
+  warmHangs?: boolean;
   spoken: string[];
   /** While set, `speak` waits for it. */
   gate?: Promise<void>;
@@ -40,7 +42,14 @@ interface Fake {
 }
 
 async function rig(
-  options: { reply?: 'fake' | 'none'; ready?: boolean; start?: object; fake?: Partial<Fake>; logged?: string[] } = {},
+  options: {
+    reply?: 'fake' | 'none';
+    ready?: boolean;
+    start?: object;
+    fake?: Partial<Fake>;
+    logged?: string[];
+    logs?: { message: string; fields?: Record<string, string | number | boolean> | undefined }[];
+  } = {},
 ) {
   const clock = fixedClock();
   const frames: Uint8Array[] = [];
@@ -70,6 +79,7 @@ async function rig(
       : {
           view: async () => ({ state: fake.state }) as Awaited<ReturnType<NonNullable<StreamParts['reply']>['view']>>,
           warm: async () => {
+            if (fake.warmHangs === true) await new Promise<never>(() => undefined);
             if (fake.warmFails) throw new VoiceEngineError('no_memory', 'no memory');
           },
           speak: async text => {
@@ -100,7 +110,12 @@ async function rig(
     onEnd: () => {
       ended += 1;
     },
-    log: { info: message => void options.logged?.push(message) },
+    log: {
+      info: (message, fields) => {
+        options.logged?.push(message);
+        options.logs?.push({ message, fields });
+      },
+    },
   });
   await stream.open();
   stream.fromClient(
@@ -624,5 +639,56 @@ describe('V-2: the reply audio is Opus, sized to the unit', () => {
     await r.run(600);
     expect(r.audio().find(unit => unit.snapshot.audio?.id === 0)?.snapshot.audio?.failed).toBe('reply_voice_failed');
     expect(r.closes).toEqual([]);
+  });
+
+  test('a voice that never finishes loading is given up on at 20 s: absent, the queued line failed as slow, and the log says so', async () => {
+    const logs: { message: string; fields?: Record<string, string | number | boolean> | undefined }[] = [];
+    const r = await rig({ fake: { warmHangs: true }, logs });
+    r.speak(0, 'First.');
+    await r.run(19_000);
+    expect(r.units().at(-1)?.snapshot.reply).toBe('loading');
+    await r.run(2_000);
+    expect(r.units().at(-1)?.snapshot.reply).toBe('absent');
+    expect(r.audio().map(unit => unit.snapshot.audio)).toEqual([
+      { id: 0, samples: 0, last: true, failed: 'reply_voice_slow' },
+    ]);
+    const warm = logs.find(line => line.message === 'voice.reply.warm');
+    expect(warm?.fields).toMatchObject({ stream: 's1', outcome: 'timeout', code: 'reply_voice_slow' });
+    // The next line goes straight to the device.
+    r.speak(1, 'Second.');
+    await r.run(400);
+    expect(r.audio().at(-1)?.snapshot.audio).toMatchObject({ id: 1, failed: 'reply_voice_absent' });
+  });
+
+  test('a voice that fails to load logs why (it used to be silent)', async () => {
+    const logs: { message: string; fields?: Record<string, string | number | boolean> | undefined }[] = [];
+    const r = await rig({ fake: { warmFails: true }, logs });
+    await r.run(400);
+    const warm = logs.find(line => line.message === 'voice.reply.warm');
+    expect(warm?.fields).toMatchObject({ stream: 's1', outcome: 'absent', code: 'no_memory' });
+    expect(typeof warm?.fields?.ms).toBe('number');
+  });
+
+  test('a voice that loads logs how long it took, and a stream end logs its code and how long it ran', async () => {
+    const logs: { message: string; fields?: Record<string, string | number | boolean> | undefined }[] = [];
+    const r = await rig({ logs });
+    await r.run(400);
+    expect(logs.find(line => line.message === 'voice.reply.warm')?.fields).toMatchObject({ outcome: 'ready' });
+    r.speak(0, 'Hi.');
+    await r.run(1_500);
+    r.stream.close({ code: 1000, reason: 'bye' });
+    const end = logs.find(line => line.message === 'voice.stream.end');
+    expect(end?.fields).toMatchObject({ stream: 's1', purpose: 'test', code: 1000, linesSpoken: 1 });
+    expect(Number(end?.fields?.ms)).toBeGreaterThan(1_000);
+    expect(Number(end?.fields?.unitsIn)).toBeGreaterThan(10);
+  });
+
+  test('a stream the machine ends itself logs the close it sent', async () => {
+    const logs: { message: string; fields?: Record<string, string | number | boolean> | undefined }[] = [];
+    const r = await rig({ logs, start: { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' } });
+    r.speak(0, 'Hello.');
+    expect(logs.find(line => line.message === 'voice.stream.end')?.fields).toMatchObject({
+      code: STREAM_CLOSES.protocol.code,
+    });
   });
 });

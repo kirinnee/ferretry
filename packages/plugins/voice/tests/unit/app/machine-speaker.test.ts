@@ -11,6 +11,8 @@ function rig(options: { state?: ReplyState | undefined; stream?: boolean; remain
   let ids = 0;
   let remaining = options.remaining ?? 0;
   let tick: (() => void) | undefined;
+  let late: (() => void) | undefined;
+  let lateMs: number | undefined;
   const active: boolean[] = [];
   const speaker = createMachineSpeaker({
     stream: () =>
@@ -32,6 +34,13 @@ function rig(options: { state?: ReplyState | undefined; stream?: boolean; remain
     replyState: () => ('state' in options ? options.state : 'ready'),
     player: { remainingMs: () => remaining },
     onActive: on => void active.push(on),
+    after: (fn, ms) => {
+      late = fn;
+      lateMs = ms;
+      return () => {
+        late = undefined;
+      };
+    },
     every: fn => {
       tick = fn;
       return () => {
@@ -52,6 +61,10 @@ function rig(options: { state?: ReplyState | undefined; stream?: boolean; remain
     interrupts: () => interrupts,
     ticking: () => tick !== undefined,
     tick: () => tick?.(),
+    /** The first-sound timer: how long it waits, and whether it is still running. */
+    waitMs: () => lateMs,
+    waiting: () => late !== undefined,
+    timeUp: () => late?.(),
     setRemaining: (ms: number) => {
       remaining = ms;
     },
@@ -303,6 +316,31 @@ describe('the machine speaker on its own clock', () => {
     speaker.onSpeech({ id: 0, event: 'finished' });
     await Bun.sleep(250);
     expect(events.at(-1)).toEqual({ type: 'end' });
+  });
+});
+
+describe('the machine speaker when no sound ever starts', () => {
+  test('a line whose first sound does not start in 8 s is "unavailable" and hushed, so the device reads it', () => {
+    const r = rig();
+    r.start(['Let me check.']);
+    expect(r.waitMs()).toBe(8_000);
+    r.timeUp();
+    expect(r.events).toEqual([{ type: 'error', reason: 'unavailable' }]);
+    expect(r.hushes()).toBe(1);
+    expect(r.active).toEqual([true, false]);
+  });
+
+  test('the limit stops once sound has started, and a stopped reading never fires it', () => {
+    const r = rig();
+    r.start(['One.']);
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    expect(r.waiting()).toBe(false);
+    r.speaker.onSpeech({ id: 0, event: 'finished' });
+    r.tick();
+    const other = rig();
+    other.start(['Two.']);
+    other.speaker.stop('automatic');
+    expect(other.waiting()).toBe(false);
   });
 });
 
