@@ -4,7 +4,12 @@ import { T0 } from '../../../../contract/testing/index.ts';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 
 const iso = (value: string): Instant => instantFromEpochMs(Date.parse(value));
-import { LineageIndex, type LineageRow, type LineageSink } from '../../../../daemon/lib/registry/lineage-index.ts';
+import {
+  type ArchiveInfo,
+  LineageIndex,
+  type LineageRow,
+  type LineageSink,
+} from '../../../../daemon/lib/registry/lineage-index.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 
 const id = (value: string): FerretId => value as FerretId;
@@ -209,6 +214,36 @@ describe('what an archive keeps (CORE-20b)', () => {
     endedAtMs: 100,
     archived: false,
     ...over,
+  });
+
+  test('a row set again with an equal record (another object) is unchanged and not written; any field of it that differs is a change', () => {
+    const full = {
+      archivedAtMs: 5_000,
+      name: 'oak',
+      configTimes: { createdAt: 'c1', updatedAt: 'u1' },
+      lastSequence: 3,
+      updatedAt: 't1',
+    };
+    const sink = recording();
+    const index = new LineageIndex();
+    index.set(ended('a', { archived: true, archive: full }));
+    index.attach(sink);
+    index.set(ended('a', { archived: true, archive: { ...full, configTimes: { ...full.configTimes } } }));
+    expect(sink.upserts).toHaveLength(0);
+    const changes: ArchiveInfo[] = [
+      { ...full, archivedAtMs: 6_000 },
+      { ...full, name: 'elm' },
+      { ...full, configTimes: { createdAt: 'c2', updatedAt: 'u1' } },
+      { ...full, configTimes: { createdAt: 'c1', updatedAt: 'u2' } },
+      { ...full, lastSequence: 4 },
+      { ...full, updatedAt: 't2' },
+    ];
+    for (const archive of changes) {
+      index.set(ended('a', { archived: true, archive }));
+      expect(sink.upserts).toHaveLength(1);
+      index.set(ended('a', { archived: true, archive: full }));
+      sink.upserts.length = 0;
+    }
   });
 
   test('the flag and its record move together; marking again keeps the record; a revive drops it', () => {

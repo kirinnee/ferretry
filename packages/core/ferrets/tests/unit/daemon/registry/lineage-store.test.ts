@@ -61,6 +61,29 @@ describe('the lineage store over its sqlite table', () => {
     expect(after.ok && after.value.map(each => each.id)).toEqual([id('b')]);
   });
 
+  test('an archived row keeps what it kept: when, name, the config times and the position, and drops it with the flag', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    const archive = {
+      archivedAtMs: 5_000,
+      name: 'oak',
+      configTimes: { createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z' },
+      lastSequence: 7,
+      updatedAt: '2026-01-03T00:00:00.000Z',
+    };
+    const written = row('a', { archived: true, archive });
+    await store.write([{ row: written }]);
+    const page = await store.page(undefined, 10);
+    expect(page.ok && page.value).toEqual([written]);
+    // The bare minimum (no name, no config times, no updatedAt) reads back bare too.
+    await store.write([{ row: row('b', { archived: true, archive: { archivedAtMs: 6_000, lastSequence: 0 } }) }]);
+    const bare = await store.page('a', 10);
+    expect(bare.ok && bare.value[0]?.archive).toEqual({ archivedAtMs: 6_000, lastSequence: 0 });
+    // A revive (the flag off) leaves no archive_info row behind.
+    await store.write([{ row: row('a') }]);
+    expect(db.raw.query('SELECT count(*) AS n FROM archive_info WHERE id = ?').get('a')).toEqual({ n: 0 });
+  });
+
   test('a row whose parent is not a ferret id is DROPPED (unknown: touched by nobody), never read as a lead', async () => {
     const db = sqliteDb();
     const store = workerLineageStore(db, () => 0);
