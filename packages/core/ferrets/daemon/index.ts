@@ -200,6 +200,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       store: lineageStore,
       attach: index => index.attach(lineageDurable.sink),
       log,
+      sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     });
     sessionStore.dropArchivedRows();
     if (roster.incomplete) missingRecord = true;

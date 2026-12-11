@@ -311,6 +311,21 @@ export function lazyLineageStore(options: LazyLineageOptions): LineageStore & {
   };
 }
 
+/** How long a read waits for the store to finish building an appended table or index (CORE-78): 600 x 500 ms = 5 minutes. */
+const UPGRADE_WAIT_MS = 500;
+const UPGRADE_WAIT_TRIES = 600;
+
+export interface LoadLineageOptions {
+  readonly maxPages?: number;
+  /**
+   * The store answers `upgrading` while it builds an appended statement (a lineage file made before `archive_info` existed).
+   * The index is the ONLY record of who is archived or purged, so a read that gave up then would let the boot hold an archived
+   * or purged ferret as live: with a `sleep` the read waits for the build (bounded) instead.
+   */
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly log?: Pick<Log, 'warn'>;
+}
+
 /**
  * Loads every row into `index` by keyset pages. NEVER spins: it stops at a short page and at a page whose last id does not
  * move past the cursor (a feed that does not advance), and gives up on a failure (the caller decides what that means).
@@ -318,12 +333,26 @@ export function lazyLineageStore(options: LazyLineageOptions): LineageStore & {
 export async function loadLineage(
   store: Pick<LineageStore, 'page'>,
   into: { load(rows: readonly LineageRow[]): void },
-  maxPages = 100_000,
+  options: LoadLineageOptions = {},
 ): Promise<DbResult<number>> {
+  const maxPages = options.maxPages ?? 100_000;
   let after: string | undefined;
   let total = 0;
+  let said = false;
   for (let pages = 0; pages < maxPages; pages += 1) {
-    const page = await store.page(after, LINEAGE_PAGE);
+    let page = await store.page(after, LINEAGE_PAGE);
+    for (
+      let waited = 0;
+      !page.ok && page.error.kind === 'upgrading' && options.sleep !== undefined && waited < UPGRADE_WAIT_TRIES;
+      waited += 1
+    ) {
+      if (!said) {
+        said = true;
+        options.log?.warn('the lineage index is still building a table added by this release; the boot waits for it');
+      }
+      await options.sleep(UPGRADE_WAIT_MS);
+      page = await store.page(after, LINEAGE_PAGE);
+    }
     if (!page.ok) return page;
     if (page.value.length === 0) return { ok: true, value: total };
     into.load(page.value);

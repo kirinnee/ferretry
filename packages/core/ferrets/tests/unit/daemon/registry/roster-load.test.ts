@@ -84,6 +84,29 @@ describe('the boot reads only the ferrets that are live', () => {
     expect(roster.incomplete).toBe(false);
   });
 
+  test('a store still building a table for this release is waited for: the archived ferrets stay archived and are not read', async () => {
+    const { port, reads } = disk([record('live', { state: 'working' }), record('old-1')]);
+    const registry = new FerretRegistry();
+    const rows = [archivedRow('old-1')];
+    let asked = 0;
+    const roster = await loadRoster({
+      state: port,
+      registry,
+      store: {
+        page: async () => {
+          asked += 1;
+          return (asked <= 2 ? { ok: false, error: { kind: 'upgrading' } } : { ok: true, value: rows }) as never;
+        },
+      },
+      attach: () => undefined,
+      log,
+      sleep: async () => undefined,
+    });
+    expect(reads).toEqual(['live']);
+    expect(registry.lineage.isArchived(id('old-1'))).toBe(true);
+    expect(roster.indexed).toBe(1);
+  });
+
   test('an unreadable index is an empty one: every ferret is read from its own record, and it is said in one sentence', async () => {
     const warned: string[] = [];
     const { port, reads } = disk([record('a'), record('b')]);

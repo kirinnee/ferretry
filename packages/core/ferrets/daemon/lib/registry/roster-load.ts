@@ -16,6 +16,8 @@ export interface RosterLoadPorts {
   /** Attaches the durable mirror once the index is loaded, so loaded rows are never written back. */
   readonly attach: (index: LineageIndex) => void;
   readonly log: Pick<Log, 'warn'>;
+  /** Waits for a lineage store that is still building (CORE-78); absent, a store that answers `upgrading` is "cannot be read". */
+  readonly sleep?: (ms: number) => Promise<void>;
 }
 
 export interface RosterLoad {
@@ -41,7 +43,10 @@ export interface RosterLoad {
 export async function loadRoster(ports: RosterLoadPorts): Promise<RosterLoad> {
   const { registry, state, log } = ports;
   const names = await state.list(FerretFiles);
-  const loaded = await loadLineage(ports.store, registry.lineage);
+  const loaded = await loadLineage(ports.store, registry.lineage, {
+    ...(ports.sleep === undefined ? {} : { sleep: ports.sleep }),
+    log,
+  });
   if (!loaded.ok) {
     // A failure part-way leaves the pages already read in the index: they would still make the boot skip records. Cleared
     // BEFORE the mirror attaches (nothing is written back), so "cannot load" is exactly "no eviction, every record read".

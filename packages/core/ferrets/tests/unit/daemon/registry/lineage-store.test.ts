@@ -163,8 +163,65 @@ describe('a store that cannot answer', () => {
         } as never;
       },
     };
-    const loaded = await loadLineage(store, new LineageIndex(), 2);
+    const loaded = await loadLineage(store, new LineageIndex(), { maxPages: 2 });
     expect(loaded).toEqual({ ok: true, value: LINEAGE_PAGE * 2 });
+  });
+
+  describe('the store is still building a table appended by this release (CORE-78: it answers upgrading)', () => {
+    const upgrading = { ok: false, error: { kind: 'upgrading' } } as const;
+    const building = (answers: number, rows: readonly LineageRow[]) => {
+      let asked = 0;
+      return {
+        asked: () => asked,
+        page: async () => {
+          asked += 1;
+          return (asked <= answers ? upgrading : { ok: true, value: rows }) as never;
+        },
+      };
+    };
+
+    test('a load waits for the build and then reads the whole index (an archived ferret is never read as live)', async () => {
+      const store = building(3, [row('old', { archived: true })]);
+      const slept: number[] = [];
+      const warned: string[] = [];
+      const index = new LineageIndex();
+      const loaded = await loadLineage(store, index, {
+        sleep: async ms => void slept.push(ms),
+        log: { warn: message => void warned.push(message) },
+      });
+      expect(loaded).toEqual({ ok: true, value: 1 });
+      expect(index.isArchived(id('old'))).toBe(true);
+      expect(slept).toHaveLength(3);
+      expect(warned).toHaveLength(1);
+    });
+
+    test('a build that never ends is waited for a bounded time, then it is the caller’s failure (not a hang)', async () => {
+      const store = building(Number.POSITIVE_INFINITY, []);
+      const slept: number[] = [];
+      const loaded = await loadLineage(store, new LineageIndex(), { sleep: async ms => void slept.push(ms) });
+      expect(loaded).toEqual({ ok: false, error: { kind: 'upgrading' } });
+      expect(slept).toHaveLength(600);
+    });
+
+    test('with no sleep to wait on, upgrading is an ordinary failure at once', async () => {
+      const store = building(1, []);
+      expect((await loadLineage(store, new LineageIndex())).ok).toBe(false);
+      expect(store.asked()).toBe(1);
+    });
+
+    test('the archive pass skips: due answers nothing, and an archive write stays pending and is tried again, never lost', async () => {
+      const down = { ok: false, error: { kind: 'upgrading' } } as never;
+      const store = workerLineageStore({ page: async () => down, mutate: async () => down }, () => 0);
+      expect((await store.due(1, 10)).ok).toBe(false);
+      const warned: string[] = [];
+      const mirror = durableLineage(store, { after: () => () => undefined } as never, {
+        warn: message => void warned.push(message),
+      });
+      mirror.sink.upsert(row('a', { archived: true }));
+      expect(await mirror.flush()).toBe(false);
+      expect(mirror.pending()).toBe(1);
+      expect(warned).toHaveLength(1);
+    });
   });
 
   test('a write that throws is a failed write: the change stays pending and nothing throws', async () => {
