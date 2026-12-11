@@ -74,3 +74,15 @@ export const planVersion = (id: number, version: number): Plan => ({
   sql: 'SELECT v, at, summary, content_json FROM ask_versions WHERE ask_id = ? AND v = ?',
   params: [id, version],
 });
+
+/**
+ * The reason a closer gave, per closed ask: the LAST message of the ask when it is stamped with the close (`close` writes it in
+ * the closing commit, after any other, for whoever closed: the raiser, the owner or a lead dismissing). By `asks` primary key,
+ * `ask_messages` primary key (`ask_id`, `seq`): no scan.
+ */
+export const planCloseNotes = (ids: readonly number[]): Plan => ({
+  sql: `SELECT a.id AS ask_id, m.text AS text FROM asks a
+        JOIN ask_messages m ON m.ask_id = a.id AND m.seq = (SELECT MAX(seq) FROM ask_messages WHERE ask_id = a.id)
+        WHERE a.id IN (${ids.map(() => '?').join(', ')}) AND a.close_reason IS NOT NULL AND m.at = a.closed_at LIMIT ?`,
+  params: [...ids, ids.length],
+});

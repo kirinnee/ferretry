@@ -17,3 +17,5 @@ route	PUT /v1/sessions/:sessionId/agenda/:id/seen	removed	session routes renamed
 route	PUT /v1/ferrets/:ferretId/agenda/:id/seen	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 route	POST /v1/sessions/:sessionId/agenda/replies	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 route	POST /v1/ferrets/:ferretId/agenda/replies	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+route	GET /v1/ferrets/:ferretId/agenda/:id/document	added	fy agenda patch: the item as one editable document (raiser or owner only; noStore)
+route	PUT /v1/ferrets/:ferretId/agenda/:id	added	fy agenda patch: replace the open item with the edited document; kernel exactly-once per request id, etag-checked

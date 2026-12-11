@@ -160,7 +160,7 @@ const isOwnerActor = (who: string): boolean => who === 'host' || who.startsWith(
  * cleared a dismissed ask: the owner's own act is a human's, a lead's is its ferret's (never the owner's), and an ask closed with
  * no act at all was closed by its raiser.
  */
-export function resolvedOf(row: AskDb, dismissers?: Dismissers): ResolvedAgendaItem {
+export function resolvedOf(row: AskDb, dismissers?: Dismissers, notes?: Dismissers): ResolvedAgendaItem {
   const base = baseOf(row);
   // An archived ask keeps how it closed: it is done only when it carries the owner's (or a lead's) answer.
   const done = row.state === 'answered' || (row.state === 'archived' && row.answered_by !== null);
@@ -189,7 +189,7 @@ export function resolvedOf(row: AskDb, dismissers?: Dismissers): ResolvedAgendaI
   return {
     ...base,
     resolvedAt,
-    resolutionNote: null,
+    resolutionNote: notes?.get(row.id) ?? null,
     disposition: done ? 'done' : 'dismissed',
     ...(response === undefined ? {} : { response }),
     ...by,
@@ -204,13 +204,14 @@ export function snapshotOf(
   now: string,
   updatedAt: string,
   dismissers?: Dismissers,
+  notes?: Dismissers,
 ): AgendaSnapshot & AgendaListSnapshot {
   const items = open.map(row => itemOf(row, now));
   return {
     v: AGENDA_SCHEMA_VERSION,
     sessionId: ferret,
     items,
-    resolved: closed.map(row => resolvedOf(row, dismissers)),
+    resolved: closed.map(row => resolvedOf(row, dismissers, notes)),
     count: items.length,
     parseErrors: 0,
     updatedAt,

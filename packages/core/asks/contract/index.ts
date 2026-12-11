@@ -17,7 +17,6 @@ export * from './snapshot/agenda-gate-wording.ts';
 export * from './snapshot/agenda-gate.ts';
 export * from './snapshot/agenda-list.ts';
 export * from './snapshot/agenda-message.ts';
-export * from './snapshot/agenda-patch.ts';
 export * from './snapshot/agenda-shape.ts';
 export * from './snapshot/agenda-stage.ts';
 export * from './snapshot/agenda-state.ts';
@@ -40,6 +39,7 @@ export {
 
 // The delivery hook (`ask.delivery`) lives in v2; re-exported from there, never copied.
 export * from './v2/delivery.ts';
+export * from './v2/document.ts';
 
 /** The pure detector the turn-end check reads a reply with (Agenda's nudge): Asks owns the rule, a consumer reads it here. */
 export * from './owner-asks.ts';

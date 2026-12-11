@@ -4,7 +4,10 @@ import {
   type AgendaId,
   type AgendaListSnapshot,
   agendaBriefRequiredProblems,
+  AskDocumentSchema,
+  MAX_DOCUMENT_FILE_BYTES,
 } from '@ferretry/core-asks/contract';
+import { documentYaml, readConfigText } from '@ferretry/std/yaml';
 import { parseAnswer } from './answer.ts';
 import { type BriefFile, composeAddRequest, composeEditRequest, linkFlagNotices, parseBriefFile } from './brief.ts';
 import { resolveCardFlag } from './card-flag.ts';
@@ -59,7 +62,11 @@ export class AsksController {
   }
 
   /** Prints one item, open or resolved; read-only, so a mistyped verb can never raise anything. */
-  async show(reference: string, options: AgendaCommandOptions & { readonly tab?: string }): Promise<void> {
+  async show(
+    reference: string,
+    options: AgendaCommandOptions & { readonly tab?: string; readonly yaml?: boolean },
+  ): Promise<void> {
+    if (options.yaml === true) return await this.#showDocument(reference, options);
     const id = parseAgendaReference(reference);
     const sessionId = this.#target(options);
     const snapshot = await this.gateway.snapshot(sessionId);
@@ -77,6 +84,56 @@ export class AsksController {
       options.json === true
         ? JSON.stringify(found, null, 2)
         : renderAgendaItem(found, new Date(this.now()).toISOString()),
+    );
+  }
+
+  /** `show --yaml`: the item as the one document its raiser edits, then `patch --file` writes it back. */
+  async #showDocument(reference: string, options: AgendaCommandOptions & { readonly tab?: string }): Promise<void> {
+    if (options.json === true || options.tab !== undefined)
+      throw new Error('--yaml prints the whole item as a file to edit: it cannot go with --json or --tab');
+    const id = parseAgendaReference(reference);
+    const { document } = await this.gateway.readDocument(this.#target(options), id);
+    this.out.success(
+      documentYaml({ ...document }, [
+        `${agendaReference(id)} as one document: edit it, then \`fy agenda patch ${id} --file <this file>\`.`,
+        'Change any words, options, tabs (add, remove, reorder, rename). `etag` and `kind` are the read-before-write token and what it is: leave them.',
+        'A key that is not here is refused, so nothing is silently ignored.',
+      ]),
+    );
+  }
+
+  /**
+   * `patch <id> --file f`: replaces the item with the document in `f` (what `show --yaml` printed, edited). Read against the
+   * etag it carries: an item that moved since is refused and nothing is written; a file that says what the item already says is
+   * "no change".
+   */
+  async patch(reference: string, options: AgendaCommandOptions & { readonly file?: string }): Promise<void> {
+    const id = parseAgendaReference(reference);
+    const path = text(options.file);
+    if (path === undefined) throw new Error(`say which file: \`agenda patch ${id} --file <path | ->\``);
+    const written = await this.#read(path);
+    if (Buffer.byteLength(written) > MAX_DOCUMENT_FILE_BYTES)
+      throw new Error(
+        `${path} is larger than the ${Math.round(MAX_DOCUMENT_FILE_BYTES / 1_024)} KiB an item document may be (the most an item can hold): cut it down to the item itself`,
+      );
+    const read = readConfigText(written, MAX_DOCUMENT_FILE_BYTES);
+    if (!read.ok)
+      throw new Error(
+        `${path} does not parse: ${read.errors.map(each => `${each.position === undefined ? '' : `line ${each.position.line}: `}${each.message}`).join('; ')}`,
+      );
+    const parsed = AskDocumentSchema.safeParse(read.read.value);
+    if (!parsed.success)
+      throw new Error(
+        `${path} is not an item document — ${parsed.error.issues.map(issue => `${issue.path.join('.') || 'file'}: ${issue.message}`).join('; ')}`,
+      );
+    const result = await this.gateway.putDocument(this.#target(options), id, parsed.data);
+    for (const warning of result.warnings ?? []) this.out.diagnostic(warning);
+    this.out.success(
+      options.json === true
+        ? JSON.stringify(result, null, 2)
+        : result.changed
+          ? `agenda ${agendaReference(id)} patched (${result.etag})`
+          : `agenda ${agendaReference(id)}: no change`,
     );
   }
 

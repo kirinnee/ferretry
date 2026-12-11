@@ -114,6 +114,7 @@ const UNGOVERNED: Readonly<Record<string, string>> = {
   'PATCH /v1/ferrets/:ferretId/agenda-mode': AGENDA,
   'POST /v1/ferrets/:ferretId/agenda': AGENDA,
   'POST /v1/ferrets/:ferretId/agenda/replies': AGENDA,
+  'PUT /v1/ferrets/:ferretId/agenda/:id': AGENDA,
   'PUT /v1/ferrets/:ferretId/agenda/:id/seen': AGENDA,
   'PATCH /v1/ferrets/:ferretId/compact-at': GAP('fleet.use'),
   'PATCH /v1/ferrets/:ferretId/hypermedia': GAP('fleet.use'),

@@ -7,9 +7,11 @@ import type {
   AgendaReadItem,
   AgendaResponse,
   AgendaSnapshot,
+  AskDocument,
+  AskDocumentRead,
   ResolvedAgendaItem,
 } from '@ferretry/core-asks/contract';
-import type { IAgendaGateway, IAgendaOutput } from '../../../cli/lib/ports.ts';
+import type { DocumentPutResult, IAgendaGateway, IAgendaOutput } from '../../../cli/lib/ports.ts';
 
 export const SESSION = 'ms8kkfyd-95b7037e';
 
@@ -139,6 +141,14 @@ export class RecordingAgendaGateway implements IAgendaGateway {
     this.read.push(sessionId);
     const found = [...this.board.items, ...this.board.resolved].find(item => item.id === id);
     return found === undefined ? Promise.reject(new Error('no such item')) : Promise.resolve(found as AgendaReadItem);
+  }
+
+  readDocument(_sessionId: string, _id: string): Promise<AskDocumentRead> {
+    return Promise.reject(new Error('no document in this fixture'));
+  }
+
+  putDocument(_sessionId: string, _id: string, _document: AskDocument): Promise<DocumentPutResult> {
+    return Promise.reject(new Error('no document in this fixture'));
   }
 }
 

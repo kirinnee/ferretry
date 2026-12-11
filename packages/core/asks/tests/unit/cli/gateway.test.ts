@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
+import { type AskDocument, MACHINE_AGENDA_ID } from '@ferretry/core-asks/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { RouteAgendaGateway } from '../../../cli/lib/gateway.ts';
 import { agentItem, SESSION, snapshot } from './fixtures.ts';
@@ -157,5 +157,65 @@ describe('RouteAgendaGateway is exactly-once (CORE-6b r1 B3)', () => {
       throw Object.assign(new Error('ask changed'), { status: 409, code: 'ask_changed' });
     });
     await expect(gateway.apply(SESSION, { action: 'dismiss', id: 'A1' })).rejects.toThrow('ask changed');
+  });
+});
+
+describe('RouteAgendaGateway speaks the document routes', () => {
+  const document: AskDocument = {
+    etag: 'A1.v1',
+    kind: 'reply',
+    title: 'Pick',
+    why: 'Because.',
+    tabs: [],
+  };
+
+  test('readDocument reads the item as one document from the ferret’s own route', async () => {
+    const { calls, gateway } = world({ document, etag: 'A1.v1' });
+    expect(await gateway.readDocument(SESSION, 'A1')).toEqual({ document, etag: 'A1.v1' });
+    expect(calls[0]).toEqual({
+      route: 'GET /v1/ferrets/:ferretId/agenda/:id/document',
+      init: { params: { ferretId: SESSION, id: 'A1' } },
+    });
+  });
+
+  test('putDocument sends the checked document under one request id and returns the daemon’s answer', async () => {
+    const { calls, gateway } = world({ etag: 'A1.v2', changed: true, warnings: ['shorter'] });
+    expect(await gateway.putDocument(SESSION, 'A1', document)).toEqual({
+      etag: 'A1.v2',
+      changed: true,
+      warnings: ['shorter'],
+    });
+    expect(calls[0]).toEqual({
+      route: 'PUT /v1/ferrets/:ferretId/agenda/:id',
+      init: {
+        params: { ferretId: SESSION, id: 'A1' },
+        body: document,
+        headers: { 'x-fy-request-id': expect.any(String) },
+      },
+    });
+  });
+
+  test('a put the daemon cannot vouch for is reconciled by reading the document again, and said', async () => {
+    const said: string[] = [];
+    const calls: string[] = [];
+    const client = {
+      call: async (route: string) => {
+        calls.push(route);
+        if (route.startsWith('PUT'))
+          throw Object.assign(new Error('unknown'), { status: 409, code: 'outcome_unknown' });
+        return { document: { ...document, etag: 'A1.v2' }, etag: 'A1.v2' };
+      },
+    } as unknown as PluginClient;
+    const gateway = new RouteAgendaGateway(client, undefined, sentence => said.push(sentence));
+    expect(await gateway.putDocument(SESSION, 'A1', document)).toEqual({ etag: 'A1.v2', changed: true });
+    expect(calls).toEqual(['PUT /v1/ferrets/:ferretId/agenda/:id', 'GET /v1/ferrets/:ferretId/agenda/:id/document']);
+    expect(said.join('')).toContain('cannot say whether that went through');
+  });
+
+  test('the machine agenda has no document: both calls are refused before anything is sent', async () => {
+    const { calls, gateway } = world({});
+    await expect(gateway.readDocument(MACHINE_AGENDA_ID, 'A1')).rejects.toThrow('no document to patch');
+    await expect(gateway.putDocument(MACHINE_AGENDA_ID, 'A1', document)).rejects.toThrow('no document to patch');
+    expect(calls).toEqual([]);
   });
 });

@@ -37,6 +37,8 @@ import {
   AskQueryError,
   AskRefusedError,
   NOTICE_BUZZ_URGENCY,
+  WARDEN_RAISER,
+  AskDocumentSchema,
   type AnswerInput,
   type AskKind,
   type RaiseInput,
@@ -134,6 +136,7 @@ const requestIdOf = (call: Call): string => {
 
 const STATUS: Readonly<Record<string, number>> = {
   ask_changed: 409,
+  stale: 409,
   closed: 409,
   full: 409,
   busy: 409,
@@ -187,8 +190,12 @@ async function readable(
 const shown = (found: { row: AskDb; cover: Cover }): AskDb =>
   found.cover === 'project' ? projectedRow(found.row) : found.row;
 
-const itemOfRow = (row: AskDb, now: string, dismissers?: Dismissers): AgendaItem | ResolvedAgendaItem =>
-  row.state === 'open' ? itemOf(row, now) : resolvedOf(row, dismissers);
+const itemOfRow = (
+  row: AskDb,
+  now: string,
+  dismissers?: Dismissers,
+  notes?: Dismissers,
+): AgendaItem | ResolvedAgendaItem => (row.state === 'open' ? itemOf(row, now) : resolvedOf(row, dismissers, notes));
 
 /** A board as the CALLER reads it: every ask through the one visibility rule, so no route has a copy of it. */
 async function boardOf(ctx: AskRouteContext, service: AsksService, call: Call, ferret: string, now: string) {
@@ -218,7 +225,10 @@ async function boardOf(ctx: AskRouteContext, service: AsksService, call: Call, f
     ) || now;
   const shownClosed = visible(closed);
   const dismissers = await service.dismissers(shownClosed.filter(row => row.state === 'dismissed').map(row => row.id));
-  return snapshotOf(ferret, visible(open), shownClosed, now, updatedAt, dismissers);
+  const notes = await service.closeNotes(
+    shownClosed.filter(row => row.close_reason !== null && row.raiser !== WARDEN_RAISER).map(row => row.id),
+  );
+  return snapshotOf(ferret, visible(open), shownClosed, now, updatedAt, dismissers, notes);
 }
 
 const servedList = (call: Call, snapshot: AgendaSnapshot) =>
@@ -350,7 +360,8 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const ferret = pathFerret(call);
     const found = await readable(ctx, call, ferret, await service.row(pathAsk(call)), true);
     if (found === undefined) return notThere();
-    return jsonResponse(itemOfRow(shown(found), clock.now(), await service.dismissers([found.row.id])));
+    const notes = found.row.raiser === WARDEN_RAISER ? undefined : await service.closeNotes([found.row.id]);
+    return jsonResponse(itemOfRow(shown(found), clock.now(), await service.dismissers([found.row.id]), notes));
   });
 
   const conversation: RouteHandler = guarded(async call => {
@@ -624,10 +635,39 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     return jsonResponse({ ...snapshot, ...(warnings.length === 0 ? {} : { warnings }) });
   }
 
+  /** The item as the one document its raiser or the owner edits: `fy agenda show --yaml`. */
+  const documentRead: RouteHandler = guarded(async call => {
+    const ferret = pathFerret(call);
+    const by = actorId(call);
+    const id = pathAsk(call);
+    if ((await readable(ctx, call, ferret, await service.row(id))) === undefined) return notThere();
+    const read = await service.document(by, id as never);
+    return read === undefined ? notThere() : jsonResponse(read);
+  });
+
+  /** Replaces the open item with the document (`fy agenda patch --file`): read-before-write by its etag, once per request id. */
+  const documentWrite: RouteHandler = guarded(async call => {
+    const ferret = pathFerret(call);
+    const document = await parseBody(call.request, AskDocumentSchema);
+    const by = actorId(call);
+    requireOwnBoard(call, ferret);
+    const id = pathAsk(call);
+    if ((await readable(ctx, call, ferret, await service.row(id))) === undefined) return notThere();
+    const { etag, changed } = await service.patch('asks', id as never, document, { requestId: requestIdOf(call), by });
+    const after = await service.row(id);
+    const warnings =
+      after === undefined || ferretOf(call) === undefined || after.state !== 'open'
+        ? []
+        : lintAgendaWriting(itemOf(after, clock.now()));
+    return jsonResponse({ etag, changed, ...(warnings.length === 0 ? {} : { warnings }) });
+  });
+
   return {
     'GET /v1/ferrets/:ferretId/agenda/:id': item,
     'GET /v1/ferrets/:ferretId/agenda': list,
     'POST /v1/ferrets/:ferretId/agenda': apply,
+    'GET /v1/ferrets/:ferretId/agenda/:id/document': documentRead,
+    'PUT /v1/ferrets/:ferretId/agenda/:id': documentWrite,
     'GET /v1/ferrets/:ferretId/agenda/:id/conversation': conversation,
     'GET /v1/ferrets/:ferretId/agenda/:id/versions': versions,
     'GET /v1/ferrets/:ferretId/agenda/:id/versions/:version': version,

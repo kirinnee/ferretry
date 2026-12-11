@@ -2,7 +2,10 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import {
   CONFIG_FILE_MAX_BYTES,
+  CONFIG_TOO_LARGE,
+  configTextTooLarge,
   clearYamlLogSwitches,
+  documentYaml,
   editConfigText,
   readConfigText,
   readConfigTextToEdit,
@@ -1057,5 +1060,44 @@ describe('clearYamlLogSwitches', () => {
       if (before.stream === undefined) delete process.env.LOG_STREAM;
       else process.env.LOG_STREAM = before.stream;
     }
+  });
+});
+
+describe('a caller may name its own larger cap (an item document is bigger than a config file)', () => {
+  const big = `k: ${'x'.repeat(CONFIG_FILE_MAX_BYTES + 10)}\n`;
+
+  it('the default cap refuses it, a cap that fits reads it, and a cap it exceeds refuses in the fixed sentence', () => {
+    should(configTextTooLarge(big)).equal(true);
+    should(configTextTooLarge(big, CONFIG_FILE_MAX_BYTES * 2)).equal(false);
+    should(configTextTooLarge('é'.repeat(40), 60)).equal(true);
+    should(configTextTooLarge('é'.repeat(20), 60)).equal(false);
+    should(readConfigText(big).ok).equal(false);
+    const read = readConfigText(big, CONFIG_FILE_MAX_BYTES * 2);
+    should(read.ok && (read.read.value as { k: string }).k.length).equal(CONFIG_FILE_MAX_BYTES + 10);
+    should(readConfigText(big, 100)).deepEqual({ ok: false, errors: [{ message: CONFIG_TOO_LARGE }] });
+  });
+});
+
+describe('documentYaml — what show prints is what a patch reads back', () => {
+  const tabsOf = (last: string) => ({
+    title: 't',
+    tabs: [
+      { name: 'n', body: 'first' },
+      { name: 'm', body: last },
+    ],
+  });
+  /** What the CLI prints (the text and one newline), read back. */
+  const roundTrip = (document: Record<string, unknown>) => meaningOf(`${documentYaml(document, ['h'])}\n`);
+
+  it('keeps every trailing newline of the last value, and only the one newline stringify adds is dropped', () => {
+    for (const last of ['a\n\n', '\n', 'a\n', 'a', '', '  x\n\n\n']) {
+      const document = tabsOf(last);
+      should(roundTrip(document)).deepEqual(document);
+    }
+    should(documentYaml({ a: 'x\n\n' }, [])).equal('\na: |+\n  x\n');
+  });
+
+  it('puts the header lines first as comments', () => {
+    should(documentYaml({ a: 1 }, ['one', 'two'])).equal('# one\n# two\na: 1');
   });
 });

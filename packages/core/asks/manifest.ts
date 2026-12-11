@@ -58,6 +58,12 @@ export default definePlugin({
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
       }),
+      route('GET /v1/ferrets/:ferretId/agenda/:id/document', read),
+      // The raiser's or the owner's replace-the-item (`fy agenda patch`): applied once per request id; a stale etag is a 409 and nothing changes.
+      route('PUT /v1/ferrets/:ferretId/agenda/:id', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/ferrets/:ferretId/agenda/:id/document' },
+      }),
       route('GET /v1/ferrets/:ferretId/agenda/:id/conversation', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions', read),
       route('GET /v1/ferrets/:ferretId/agenda/:id/versions/:version', read),
