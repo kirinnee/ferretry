@@ -68,6 +68,7 @@ export function SignInPage({
   subscribe,
   flowOf,
   pools,
+  commandOf,
   makeRuntimes,
 }: {
   readonly step: StepHost | undefined;
@@ -80,6 +81,11 @@ export function SignInPage({
   readonly flowOf: FlowOf;
   /** The logins' files, for the Personal / Work choice. */
   readonly pools: PoolFiles;
+  /**
+   * The absolute command this machine resolves for a tool whose own CLI holds its sign-in, read only when the person presses Sign in
+   * (`undefined`: it could not say, and the page says to run the tool's own command). Absent: the same.
+   */
+  readonly commandOf?: (key: string) => Promise<string | undefined>;
   /**
    * Makes the built-in agent's runtime(s) for the key login that made its row Ready (`ensureBuiltinRuntimes`). Run by Next, the person's act, so a
    * passkey step-up can be asked; an answer that refuses stops Next and says why. Absent: nothing is made.
@@ -96,7 +102,16 @@ export function SignInPage({
   /** Said `notNeeded` on mount: the run passes over the page, so it draws nothing for the moment it is still mounted. */
   const [passed, setPassed] = useState(false);
   const memory = step?.segment ?? {};
-  const press = (row: SignInRow): void => setOpened({ key: row.key, way: 'sign-in' });
+  /** The command each machine sign-in tool answered when its Sign in was pressed; `null` means it could not say. */
+  const [commands, setCommands] = useState<Readonly<Record<string, string | null>>>({});
+  const press = (row: SignInRow): void => {
+    setOpened({ key: row.key, way: 'sign-in' });
+    if (row.state.kind !== 'machine') return;
+    (commandOf?.(row.key) ?? Promise.resolve(undefined)).then(
+      command => setCommands(previous => ({ ...previous, [row.key]: command ?? null })),
+      () => setCommands(previous => ({ ...previous, [row.key]: null })),
+    );
+  };
 
   const rows = read.kind === 'ready' ? rowsOf(read.tools, memory, read.list) : [];
 
@@ -206,7 +221,14 @@ export function SignInPage({
                   </p>
                 )}
                 {way === undefined ? null : state.kind === 'machine' ? (
-                  <MachineSignIn label={row.label} program={programOf(row.key)} onCheck={check} />
+                  commands[row.key] === undefined ? null : (
+                    <MachineSignIn
+                      label={row.label}
+                      program={programOf(row.key)}
+                      command={commands[row.key] ?? undefined}
+                      onCheck={check}
+                    />
+                  )
                 ) : (
                   flowOf(row, way, onAct)
                 )}

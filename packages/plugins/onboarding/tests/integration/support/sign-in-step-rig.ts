@@ -426,9 +426,14 @@ export function registerSignInStep(options: SignInStepOptions): void {
         phoneNote: (document.querySelector('[data-sign-in-phone]')?.textContent ?? '').includes(
           'From a phone: not yet',
         ),
+        // The main text and the short name never carry a host path; only the closed "Show full command" does.
         hostPath: /\/home\/|\.ferretry|downloads/u.test(
-          document.querySelector('[data-sign-in-machine]')?.textContent ?? '',
+          [...(document.querySelector('[data-sign-in-machine]')?.children ?? [])]
+            .filter(child => !child.hasAttribute('data-sign-in-full'))
+            .map(child => child.textContent ?? '')
+            .join(' '),
         ),
+        fullCommandShown: document.querySelector('[data-sign-in-full] summary')?.textContent === 'Show full command',
       };
     });
     const expectedRows = scene.startsWith('codex') ? 2 : 1;
@@ -452,7 +457,8 @@ export function registerSignInStep(options: SignInStepOptions): void {
       if (!page.check) fails.push('no Check again');
       if (!page.terminalSentence) fails.push('no "open a terminal" sentence');
       if (!page.phoneNote) fails.push('no "From a phone" note');
-      if (page.hostPath) fails.push('a path on the host is shown');
+      if (page.hostPath) fails.push('a path on the host is shown in the main text');
+      if (!page.fullCommandShown) fails.push('no "Show full command" for the pinned copy');
       if (page.commandOverflow > 0) fails.push(`the command overflows its box by ${page.commandOverflow}px`);
       if (!page.commandInside) fails.push('the command box leaves the row');
     } else if (page.command !== null) fails.push('a command is shown before the press');

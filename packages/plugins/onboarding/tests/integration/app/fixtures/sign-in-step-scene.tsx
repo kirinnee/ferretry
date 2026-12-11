@@ -67,7 +67,7 @@ const HARNESSES = [
     ? [{ key: 'antigravity', label: 'Antigravity', signIn: 'machine' as const, install: found('1.5.26') }]
     : []),
 ];
-/** The absolute command the machine resolves for Antigravity (the machine view carries it; the sign-in page no longer reads or shows it). */
+/** The absolute command the machine resolves for Antigravity: Ferretry's own pinned download (shown only behind "Show full command"). */
 const AGY_COMMAND = '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
 const MACHINE = {
   name: 'studio-mac',

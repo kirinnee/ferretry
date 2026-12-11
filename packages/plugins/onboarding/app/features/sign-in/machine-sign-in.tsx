@@ -1,47 +1,71 @@
 /**
- * What **Sign in** shows for a tool whose OWN CLI holds the machine's sign-in (Antigravity): the plain steps, the tool's own program
- * name with a Copy button, and a Check again. Nothing runs from here and no credential passes through Ferretry. It never shows a
- * path on the host: a person at a phone cannot use one, and a path is not an instruction. A phone cannot do this yet, and the page
- * says so rather than offering a button that would sign in the wrong place. Shown only on the press.
+ * What **Sign in** shows for a tool whose OWN CLI holds the machine's sign-in (Antigravity): the plain steps, the tool's short program name
+ * with a Copy button, and a Check again. Nothing runs from here and no credential passes through Ferretry.
+ *
+ * The short name is what is SHOWN; what Copy puts on the clipboard is the command that really runs in a fresh terminal on this machine
+ * (the full command the machine resolved: Ferretry's own copy sits in its state folder and no `agy` is on the PATH for it). The full
+ * command is behind a quiet "Show full command" and is never the main text. A phone cannot do this yet, and the page says so rather
+ * than offering a button that would sign in the wrong place. Shown only on the press.
  */
 import { Button } from '@ferretry/app';
 import { browserClipboardWriter, CopyButton } from '@ferretry/app/ui';
 import type { ReactNode } from 'react';
+import { commandWords } from './sign-in-model.ts';
 
 const write = browserClipboardWriter();
 
-/** The program a tool's own sign-in is run with (the name a person types in a terminal, never a path). */
+/** The short program name a tool's own sign-in is known by (never a path). */
 const PROGRAMS: Readonly<Record<string, string>> = { antigravity: 'agy' };
 
 export const programOf = (key: string): string | undefined => PROGRAMS[key];
 
+/** The file name at the end of a path, for a tool this page has no short name for. */
+const baseName = (command: string): string => command.slice(command.lastIndexOf('/') + 1);
+
+/** What Copy puts on the clipboard: the full command the machine resolved when it named one (it runs in a fresh terminal), else the short name. */
+export const copyTextOf = (shown: string | undefined, command: string | undefined): string | undefined =>
+  command === undefined ? shown : commandWords(command);
+
 export function MachineSignIn({
   label,
   program,
+  command,
   onCheck,
 }: {
   readonly label: string;
-  /** The program's name, or `undefined` when the tool has none this page knows. */
+  /** The tool's short program name, when this page knows one. */
   readonly program: string | undefined;
+  /** The absolute command this machine resolves for the tool, or `undefined` when it could not say. */
+  readonly command: string | undefined;
   readonly onCheck: () => void;
 }): ReactNode {
+  const shown = program ?? (command === undefined ? undefined : baseName(command));
+  const copied = copyTextOf(shown, command);
   return (
     <div className="flex min-w-0 flex-col gap-2" data-sign-in-machine="">
       <p className="m-0 text-cell leading-base text-muted">
-        {program === undefined
+        {shown === undefined || copied === undefined
           ? `On the computer Ferretry runs on, open a terminal, run ${label} by its own command, follow its sign-in, then press Check again.`
           : 'On the computer Ferretry runs on, open a terminal, run this, follow its sign-in, then press Check again.'}
       </p>
-      {program === undefined ? null : (
+      {shown === undefined || copied === undefined ? null : (
         <div className="flex min-w-0 items-center gap-2">
           <code
             data-sign-in-command=""
             className="min-w-0 flex-1 select-all break-all rounded-input border border-border-soft bg-surface-2 px-[max(0.5rem,var(--radius-input))] py-1 text-cell text-fg"
           >
-            {program}
+            {shown}
           </code>
-          <CopyButton text={program} label={`Copy the ${label} sign-in command`} write={write} />
+          <CopyButton text={copied} label={`Copy the ${label} sign-in command`} write={write} />
         </div>
+      )}
+      {command === undefined || copied === shown ? null : (
+        <details className="min-w-0 text-cell text-muted" data-sign-in-full="">
+          <summary className="cursor-pointer">Show full command</summary>
+          <code className="mt-1 block min-w-0 select-all break-all text-fg" data-sign-in-full-command="">
+            {copied}
+          </code>
+        </details>
       )}
       <p className="m-0 text-cell leading-base text-muted" data-sign-in-phone="">
         From a phone: not yet, coming next.
