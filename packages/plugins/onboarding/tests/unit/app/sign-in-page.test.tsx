@@ -70,6 +70,8 @@ interface Options {
   /** What each login's file names (`null`: no file of its own); a login not listed names none. */
   readonly pools?: Readonly<Record<string, 'personal' | 'work' | null>>;
   readonly commandOf?: (key: string) => Promise<string | undefined>;
+  /** The daemon drives Antigravity's sign-in (its own panel is mounted). */
+  readonly drivenAgy?: boolean;
   readonly readCount?: { tools: number };
   readonly tools?: readonly HarnessView[];
   readonly memory?: Record<string, unknown>;
@@ -78,7 +80,10 @@ interface Options {
 }
 
 const opened: { row: string; way: string }[] = [];
+/** Whether the daemon drives Antigravity's sign-in (its plugin fills a panel): off, the page falls back to the terminal steps alone. */
+let drivenAgy = false;
 const flowOf: FlowOf = (row, way): ReactNode => {
+  if (row.key === 'antigravity') return drivenAgy ? <div data-fake-driven="antigravity" /> : null;
   opened.push({ row: row.key, way });
   return <div data-fake-flow={`${row.key}:${way}`} />;
 };
@@ -89,6 +94,7 @@ const written: { loginId: string; pool: string }[] = [];
 const mountPage = async (options: Options = {}) => {
   opened.length = 0;
   written.length = 0;
+  drivenAgy = options.drivenAgy === true;
   const files: PoolFiles = {
     read: async id => (options.pools?.[id] === undefined ? undefined : options.pools[id]),
     set: async (loginId, pool) => {
@@ -409,6 +415,24 @@ describe('a tool that signs in through its own CLI on this machine', () => {
     expect(view?.container.textContent).toContain('Check again');
     expect(view?.container.querySelector('[data-sign-in-phone]')?.querySelector('button')).toBeNull();
     expect(opened).toEqual([]);
+  });
+
+  it('when the daemon drives the sign-in, its panel comes first and the terminal steps are folded beneath it, with no phone excuse', async () => {
+    await mountPage({
+      tools: [AGY],
+      memory: { agentsOn: 'antigravity' },
+      commandOf: async () => PINNED,
+      drivenAgy: true,
+    });
+    await press('sign-in');
+    await settle();
+    const machine = must(view?.container.querySelector('[data-sign-in-machine]'), 'the machine sign-in');
+    expect(machine.firstElementChild?.getAttribute('data-fake-driven')).toBe('antigravity');
+    const terminal = must(machine.querySelector('[data-sign-in-terminal]'), 'the terminal fallback');
+    expect(terminal.tagName).toBe('DETAILS');
+    expect(terminal.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
+    expect(machine.querySelector('[data-sign-in-phone]')).toBeNull();
+    expect(machine.textContent).not.toContain('not yet, coming next');
   });
 
   it("when Ferretry installed it, the path is only behind 'Show full command' and is the full command Copy puts on the clipboard", async () => {
