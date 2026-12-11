@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { type BackgroundViewProps, provideToShell } from '../../../src/connect/provides.ts';
 import { storedOverrides } from '../../../src/layout/device-layout.ts';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
+import { SidePaneToggle } from '../../../src/shell/side-pane-toggle.tsx';
 import {
   announcePanelReveal,
   CARD_MODAL_ATTRIBUTE,
@@ -62,6 +63,7 @@ function Mark({ ferret }: { readonly ferret: string }) {
 function Chat() {
   return (
     <div data-testid="chat">
+      <SidePaneToggle daemon="d1" subject="zoe" />
       <Mark ferret="zoe" />
       <Mark ferret="kai" />
     </div>

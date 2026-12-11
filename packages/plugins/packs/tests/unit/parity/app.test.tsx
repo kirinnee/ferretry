@@ -78,10 +78,10 @@ describe('app parity', () => {
     expect(settingsSource).toContain('function ConnectedPackSettings');
   });
 
-  test('S-0315 the pack feature folder is this app half: the tab, the helpers panel and the Pack card', () => {
+  test('S-0315 the pack feature folder is this app half: the tab, the Modes switch, the helpers panel and the Pack card', () => {
     expect(Object.keys(half?.settings ?? {})).toEqual(['pack']);
-    expect(manifest.ui?.panels?.map(panel => panel.id)).toEqual(['helpers', 'pack-call']);
-    expect(Object.keys(half?.panels ?? {})).toEqual(['helpers', 'pack-call']);
+    expect(manifest.ui?.panels?.map(panel => panel.id)).toEqual(['helpers', 'pack-mode', 'pack-call']);
+    expect(Object.keys(half?.panels ?? {})).toEqual(['helpers', 'pack-mode', 'pack-call']);
   });
 
   test('S-0422 S-0521 S-0522 the settings entry, navigation and catalog link resolve to the tab this half draws', () => {

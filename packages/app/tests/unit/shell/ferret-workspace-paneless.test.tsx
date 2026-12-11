@@ -3,6 +3,7 @@ import { implementApp, type PanelProps } from '@ferretry/kernel/manifest';
 import { provideToShell } from '../../../src/connect/provides.ts';
 import { storedOverrides } from '../../../src/layout/device-layout.ts';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
+import { SidePaneToggle } from '../../../src/shell/side-pane-toggle.tsx';
 import type { AgentProcessFacts } from '../../../src/shell/ferret-workspace-model.ts';
 import { panelWidths } from '../../../src/shell/panel-widths.ts';
 import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
@@ -52,8 +53,16 @@ const plugin = entryOf(
     implementApp(manifest, {
       build: () => ({
         screens: {
-          tmux: () => <FerretWorkspace chat={<p>chat</p>} daemon="d1" subject="zoe" />,
-          acp: () => <FerretWorkspace agentProcess={FACTS} chat={<p>chat</p>} daemon="d1" paneless subject="kai" />,
+          tmux: () => <FerretWorkspace chat={<SidePaneToggle daemon="d1" subject="zoe" />} daemon="d1" subject="zoe" />,
+          acp: () => (
+            <FerretWorkspace
+              agentProcess={FACTS}
+              chat={<SidePaneToggle daemon="d1" paneless subject="kai" />}
+              daemon="d1"
+              paneless
+              subject="kai"
+            />
+          ),
         },
         panels: { console: Console as never, processes: Processes },
       }),

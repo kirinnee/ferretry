@@ -7,6 +7,7 @@ import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
 import { useFerretWorkspace } from '../../../src/shell/ferret-workspace-actions.tsx';
 import { panelWidths } from '../../../src/shell/panel-widths.ts';
 import { sidePaneOpen } from '../../../src/shell/side-pane-open.ts';
+import { SidePaneToggle } from '../../../src/shell/side-pane-toggle.tsx';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { interact, type Mounted } from '../../support/dom.ts';
@@ -46,10 +47,18 @@ function Note({ subject }: PanelProps) {
   return <p data-testid="side-note">note for {String(subject)}</p>;
 }
 
-/** The chat is always drawn, so it is the one that reads what a panel may ask of the workspace. */
-function Chat({ words }: { readonly words: string }) {
+/**
+ * The chat is always drawn, so it is the one that reads what a panel may ask of the workspace. Its header bar holds the
+ * side column's toggle, as the real chat's does.
+ */
+function Chat({ words, subject }: { readonly words: string; readonly subject: string }) {
   bring = useFerretWorkspace()?.showPanel;
-  return <p data-testid="chat">{words}</p>;
+  return (
+    <div data-testid="chat-header-bar">
+      <SidePaneToggle daemon="d1" subject={subject} />
+      <p data-testid="chat">{words}</p>
+    </div>
+  );
 }
 
 const manifest = manifestOf('ferretpage', {
@@ -70,8 +79,10 @@ const plugin = entryOf(
     implementApp(manifest, {
       build: () => ({
         screens: {
-          page: () => <FerretWorkspace chat={<Chat words="the chat" />} daemon="d1" subject="zoe" />,
-          other: () => <FerretWorkspace chat={<Chat words="the other chat" />} daemon="d1" subject="kai" />,
+          page: () => <FerretWorkspace chat={<Chat subject="zoe" words="the chat" />} daemon="d1" subject="zoe" />,
+          other: () => (
+            <FerretWorkspace chat={<Chat subject="kai" words="the other chat" />} daemon="d1" subject="kai" />
+          ),
         },
         panels: { note: Note, files: () => <p data-testid="side-files">files</p> },
       }),
@@ -281,23 +292,34 @@ describe('the open side column is a row of tabs over ONE panel, with a draggable
     expect(onShow(page)).toEqual(['ferretpage.note']);
   });
 
-  test('the side column’s tabs wrap onto a second line instead of being clipped at its edge', async () => {
+  test('the side column’s tabs stay on ONE line that scrolls sideways, filed under named groups, with no More menu', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
-    const strip = page.querySelector('[data-phone-tab-row] [role="tablist"]');
-    expect(strip?.className).toContain('flex-wrap');
-    expect(strip?.className).not.toContain('mask-image');
-    expect(strip?.className).not.toContain('overflow-x-auto');
+    const strip = page.querySelector('[data-side-tab-row] [role="tablist"]');
+    expect(strip).not.toBeNull();
+    expect(strip?.className).not.toContain('flex-wrap');
+    expect(strip?.className).toContain('overflow-x-auto');
+    expect(page.querySelector('[data-phone-more]'), 'no tab hides behind a menu').toBeNull();
+    // Both tabs are in the row, each under its group's label (Files is Live; an unfiled panel is Other, last).
+    expect([...page.querySelectorAll('[data-tab-group]')].map(group => group.getAttribute('data-tab-group'))).toEqual([
+      'Live',
+      'Other',
+    ]);
+    expect(page.querySelectorAll('[data-side-tab-row] [role="tab"]').length).toBe(2);
   });
 
-  test('the toggle is inside the tab row while open and on the slim rail while closed — never both', async () => {
+  test('the toggle is in the chat’s top bar, open or closed: a closed column draws no rail and takes no room', async () => {
     const page = await open();
-    expect(page.querySelector('[data-side-rail] [data-side-toggle]')).not.toBeNull();
+    const inBar = (): boolean => page.querySelector('[data-testid="chat-header-bar"] [data-side-toggle]') !== null;
+    expect(inBar()).toBe(true);
+    expect(page.querySelector('[data-side-rail]')).toBeNull();
+    // Closed, the page's row holds the chat and nothing else.
+    expect(page.querySelector('.fy-ferret-row')?.children.length).toBe(1);
     await interact(() => toggle(page).click());
     await settle();
-    expect(page.querySelector('[data-side-rail]')).toBeNull();
-    expect(page.querySelector('[data-phone-tab-row] [data-side-toggle]')).not.toBeNull();
+    expect(inBar()).toBe(true);
+    expect(page.querySelector('[data-phone-tab-row] [data-side-toggle]')).toBeNull();
     expect(page.querySelectorAll('[data-side-toggle]').length).toBe(1);
   });
 
