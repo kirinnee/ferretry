@@ -2,11 +2,12 @@ import type { Clock, Log, WorkersPort } from '@ferretry/kernel/contract';
 import { type DbResult, type WorkerDb, SELF_CALLER, openWorkerDb, requestDigest } from '@ferretry/kernel/worker-db';
 import { FerretIdSchema, type FerretId, type FerretState, LineageFile } from '../../../contract/index.ts';
 import type { LineageMode, LineageRow, LineageSink } from './lineage-index.ts';
+import { COLUMNS, type LineageChange, lineageStatements } from './lineage-statements.ts';
 
 /** The most rows one page read or one write carries: a row is ~110 B of JSON, so a page stays far under the 256 KiB cap. */
 export const LINEAGE_PAGE = 1_000;
-/** The most statements one flush sends (one transaction); the rest follows in the next. */
-const FLUSH_CHUNK = 200;
+/** The most changes one flush sends (one transaction of at most twice as many statements); the rest follows in the next. */
+const FLUSH_CHUNK = 100;
 /** After a failed flush, the wait before the next try. */
 const RETRY_MS = 5_000;
 /** The pause after a change before it is written, so a burst becomes one transaction. */
@@ -20,9 +21,20 @@ interface LineageDbRow {
   readonly created_at: number;
   readonly ended_at: number | null;
   readonly archived: number;
+  /** The `archive_info` columns, present only on a page read (a left join); NULL for a ferret that is not archived. */
+  readonly archived_at?: number | null;
+  readonly name?: string | null;
+  readonly config_created_at?: string | null;
+  readonly config_updated_at?: string | null;
+  readonly last_sequence?: number | null;
+  readonly updated_at?: string | null;
 }
 
-const COLUMNS = 'id, parent, mode, state, created_at, ended_at, archived';
+/** The page read: each lineage row with what its archive kept (one join on the primary key, never a second query). */
+const PAGE_COLUMNS = `l.id AS id, l.parent AS parent, l.mode AS mode, l.state AS state, l.created_at AS created_at,
+  l.ended_at AS ended_at, l.archived AS archived, a.archived_at AS archived_at, a.name AS name,
+  a.config_created_at AS config_created_at, a.config_updated_at AS config_updated_at, a.last_sequence AS last_sequence,
+  a.updated_at AS updated_at`;
 
 const rowOf = (row: LineageDbRow): LineageRow | undefined => {
   const id = FerretIdSchema.safeParse(row.id);
@@ -40,6 +52,22 @@ const rowOf = (row: LineageDbRow): LineageRow | undefined => {
     ...(row.ended_at === null ? {} : { endedAtMs: row.ended_at }),
     archived: row.archived >= 1,
     ...(row.archived === 2 ? { purge: 'started' as const } : row.archived === 3 ? { purge: 'done' as const } : {}),
+    ...(row.archived === 1 && row.archived_at !== undefined && row.archived_at !== null
+      ? {
+          archive: {
+            archivedAtMs: row.archived_at,
+            ...(row.name === undefined || row.name === null ? {} : { name: row.name }),
+            ...(row.config_created_at === undefined ||
+            row.config_created_at === null ||
+            row.config_updated_at === undefined ||
+            row.config_updated_at === null
+              ? {}
+              : { configTimes: { createdAt: row.config_created_at, updatedAt: row.config_updated_at } }),
+            lastSequence: row.last_sequence ?? 0,
+            ...(row.updated_at === undefined || row.updated_at === null ? {} : { updatedAt: row.updated_at }),
+          },
+        }
+      : {}),
   };
 };
 
@@ -67,7 +95,7 @@ export interface LineageCursor {
   readonly id: string;
 }
 
-export type LineageChange = { readonly row: LineageRow } | { readonly remove: FerretId };
+export type { LineageChange };
 
 /** The store over a worker-db database (`lineage.worker.ts`); exported for its unit test. */
 export function workerLineageStore(db: Pick<WorkerDb, 'page' | 'mutate'>, now: () => number): LineageStore {
@@ -80,10 +108,10 @@ export function workerLineageStore(db: Pick<WorkerDb, 'page' | 'mutate'>, now: (
   return {
     page: async (after, limit) =>
       parse(
-        await db.page<LineageDbRow>(`SELECT ${COLUMNS} FROM lineage WHERE id > ? ORDER BY id LIMIT ?`, [
-          after ?? '',
-          limit,
-        ]),
+        await db.page<LineageDbRow>(
+          `SELECT ${PAGE_COLUMNS} FROM lineage l LEFT JOIN archive_info a ON a.id = l.id WHERE l.id > ? ORDER BY l.id LIMIT ?`,
+          [after ?? '', limit],
+        ),
       ),
     due: async (cutoffMs, limit, after) =>
       parse(
@@ -110,22 +138,7 @@ export function workerLineageStore(db: Pick<WorkerDb, 'page' | 'mutate'>, now: (
     write: async changes => {
       // A request id is per caller and unique per write: an upsert is idempotent, so a replay would change nothing anyway.
       sequence += 1;
-      const statements = changes.map(change =>
-        'remove' in change
-          ? { sql: 'DELETE FROM lineage WHERE id = ?', params: [change.remove] }
-          : {
-              sql: `INSERT OR REPLACE INTO lineage (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-              params: [
-                change.row.id,
-                change.row.parent ?? null,
-                change.row.mode ?? null,
-                change.row.state,
-                change.row.createdAtMs,
-                change.row.endedAtMs ?? null,
-                change.row.purge === 'done' ? 3 : change.row.purge === 'started' ? 2 : change.row.archived ? 1 : 0,
-              ],
-            },
-      );
+      const statements = lineageStatements(changes);
       return await db.mutate({
         request: {
           caller: SELF_CALLER,
@@ -298,6 +311,21 @@ export function lazyLineageStore(options: LazyLineageOptions): LineageStore & {
   };
 }
 
+/** How long a read waits for the store to finish building an appended table or index (CORE-78): 600 x 500 ms = 5 minutes. */
+const UPGRADE_WAIT_MS = 500;
+const UPGRADE_WAIT_TRIES = 600;
+
+export interface LoadLineageOptions {
+  readonly maxPages?: number;
+  /**
+   * The store answers `upgrading` while it builds an appended statement (a lineage file made before `archive_info` existed).
+   * The index is the ONLY record of who is archived or purged, so a read that gave up then would let the boot hold an archived
+   * or purged ferret as live: with a `sleep` the read waits for the build (bounded) instead.
+   */
+  readonly sleep?: (ms: number) => Promise<void>;
+  readonly log?: Pick<Log, 'warn'>;
+}
+
 /**
  * Loads every row into `index` by keyset pages. NEVER spins: it stops at a short page and at a page whose last id does not
  * move past the cursor (a feed that does not advance), and gives up on a failure (the caller decides what that means).
@@ -305,12 +333,26 @@ export function lazyLineageStore(options: LazyLineageOptions): LineageStore & {
 export async function loadLineage(
   store: Pick<LineageStore, 'page'>,
   into: { load(rows: readonly LineageRow[]): void },
-  maxPages = 100_000,
+  options: LoadLineageOptions = {},
 ): Promise<DbResult<number>> {
+  const maxPages = options.maxPages ?? 100_000;
   let after: string | undefined;
   let total = 0;
+  let said = false;
   for (let pages = 0; pages < maxPages; pages += 1) {
-    const page = await store.page(after, LINEAGE_PAGE);
+    let page = await store.page(after, LINEAGE_PAGE);
+    for (
+      let waited = 0;
+      !page.ok && page.error.kind === 'upgrading' && options.sleep !== undefined && waited < UPGRADE_WAIT_TRIES;
+      waited += 1
+    ) {
+      if (!said) {
+        said = true;
+        options.log?.warn('the lineage index is still building a table added by this release; the boot waits for it');
+      }
+      await options.sleep(UPGRADE_WAIT_MS);
+      page = await store.page(after, LINEAGE_PAGE);
+    }
     if (!page.ok) return page;
     if (page.value.length === 0) return { ok: true, value: total };
     into.load(page.value);

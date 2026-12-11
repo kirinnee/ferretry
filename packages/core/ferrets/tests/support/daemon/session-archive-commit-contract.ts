@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
 import type { StateFileDef, StatePort } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
-import { ArchiveFile, FerretHistoryFiles, FerretConfigFile, FerretStateFile } from '../../../contract/index.ts';
+import { FerretHistoryFiles, FerretConfigFile, FerretStateFile } from '../../../contract/index.ts';
 import { DaemonStorage } from '../../../daemon/adapters/storage/session-storage.ts';
 import { KeyedSerialExecutor } from '../../../daemon/adapters/storage/keyed-serial-executor.ts';
 import type { FerretId } from '../../../contract/index.ts';
-import type { LineageIndex, LineageRow } from '../../../daemon/lib/registry/lineage-index.ts';
+import { lineageArchive } from '../../../daemon/lib/registry/archive-membership.ts';
+import { LineageIndex, type LineageRow } from '../../../daemon/lib/registry/lineage-index.ts';
 import type { LineageCursor } from '../../../daemon/lib/registry/lineage-store.ts';
 import { createSessionArchive } from '../../../daemon/adapters/session/archive/session-archive.ts';
 import { StorageSessionLifecycleRepository } from '../../../daemon/adapters/session/lifecycle/storage-session-lifecycle-repository.ts';
@@ -24,25 +25,17 @@ export const ended = (parent?: string): Doc => ({
 });
 
 /**
- * A state port over the fixture's documents: the session files are `docs`, the journal is always empty, and the
- * archive registry is one value whose every write first runs `beforePersist` (the registry IO a test interleaves with).
+ * A state port over the fixture's documents: the session files are `docs` and the journal is always empty.
  */
-function documentsPort(docs: Map<string, Doc>, beforePersist: () => void | Promise<void>): StatePort {
-  let registry: unknown;
+function documentsPort(docs: Map<string, Doc>): StatePort {
   const kindOf = (file: StateFileDef): 'config' | 'state' | undefined =>
     file === FerretConfigFile ? 'config' : file === FerretStateFile ? 'state' : undefined;
   return {
     read: async (file, name) => {
-      if (file === ArchiveFile) return ok(registry as never);
       const kind = kindOf(file);
       return ok((kind === undefined || name === undefined ? undefined : docs.get(name)?.[kind]) as never);
     },
     write: async (file, value, name) => {
-      if (file === ArchiveFile) {
-        await beforePersist();
-        registry = value;
-        return;
-      }
       const kind = kindOf(file);
       if (kind === undefined || name === undefined) throw new Error(`the fixture does not hold ${file.path}`);
       const doc = docs.get(name) ?? { state: {} };
@@ -171,8 +164,27 @@ export function fixture(
   const pins = new Map<string, string>();
   const serial = new KeyedSerialExecutor();
   let keepReads = 0;
+  // The archive record is the lineage index (CORE-20b). Its commit is the registry IO a test interleaves with
+  // (`beforePersist`); a session created after the fixture was built (a scripted child) gets its row when it is first asked for.
+  const recorded = new LineageIndex();
+  const seed = (): void => {
+    for (const id of docs.keys())
+      if (!recorded.has(id as FerretId))
+        recorded.set({
+          id: id as FerretId,
+          mode: 'auto',
+          state: 'stopped',
+          createdAtMs: 0,
+          endedAtMs: 1,
+          archived: false,
+        });
+  };
+  const committing = lineageArchive(recorded, async () => {
+    await options.beforePersist?.(docs, pins);
+    return true;
+  });
   const storage = new DaemonStorage(
-    documentsPort(docs, async () => await options.beforePersist?.(docs, pins)),
+    documentsPort(docs),
     { now: () => NOW },
     new RecordingLog(),
     {
@@ -189,6 +201,14 @@ export function fixture(
           return await work();
         }),
     } as never,
+    undefined,
+    {
+      ...committing,
+      archive: async records => {
+        seed();
+        return await committing.archive(records);
+      },
+    },
   );
   storage.readConfig = async id => {
     const config = docs.get(id)?.config;
@@ -464,7 +484,8 @@ export function sessionArchiveCommitContract(): void {
           : world.storage.retainSession(id);
         await persisting.promise;
         expect(world.rows.has(id)).toBe(true);
-        expect(world.storage.isArchived(id)).toBe(true);
+        // The flag goes first (it is what the database commits), so the sweep sees a live session, never a half-archived one.
+        expect(world.storage.isArchived(id)).toBe(false);
         try {
           // Actual collectObservations skips archived dirs; actual reconciliation forgets the apparent stale live row.
           const reconciling = world.storage[sweep]();

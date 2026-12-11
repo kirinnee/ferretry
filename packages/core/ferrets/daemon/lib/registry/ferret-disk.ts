@@ -68,7 +68,7 @@ export function holdDocuments(registry: FerretRegistry, documents: FerretDocumen
 export function ferretReviver(
   state: Pick<StatePort, 'read'>,
   registry: FerretRegistry,
-  /** Runs once, after an ARCHIVED ferret is held again (the flight is single, so a race announces it once). */
+  /** Runs once, after a ferret that was not held (an archived one: the storage let it go first) is held again (the flight is single, so a race announces it once). */
   revived?: (ferret: FerretId, state: FerretRecord['state']) => Promise<void>,
 ): (ferret: FerretId) => Promise<boolean> {
   const flights = new Map<FerretId, Promise<boolean>>();
@@ -83,9 +83,8 @@ export function ferretReviver(
       // A purge may have tombstoned it while the documents were being read: nothing purged is ever held again.
       if (registry.lineage.isPurged(ferret)) return false;
       if (registry.get(ferret) === undefined) {
-        const wasArchived = registry.lineage.isArchived(ferret);
         holdDocuments(registry, read.documents);
-        if (wasArchived) await revived?.(ferret, read.documents.record.state);
+        await revived?.(ferret, read.documents.record.state);
       }
       return true;
     })().finally(() => flights.delete(ferret));

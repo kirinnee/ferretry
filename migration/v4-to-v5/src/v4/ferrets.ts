@@ -166,3 +166,15 @@ export async function paneFor(sessions: string, config: V4Config) {
     throw new Error('v4 terminal identity mismatch');
   return pane;
 }
+
+/** One entry of v4's `state/archived-sessions.json`: when the session left the live set and what it kept (v4's own shape). */
+export const V4ArchivedSession = z.object({
+  archivedAt: Instant,
+  name: z.string().optional(),
+  configCreatedAt: z.string().optional(),
+  configUpdatedAt: z.string().optional(),
+  updatedAt: z.string().optional(),
+  lastSequence: z.number().int().nonnegative(),
+});
+export const V4Archive = z.object({ version: z.literal(1), sessions: z.record(V4Id, V4ArchivedSession) });
+export type V4ArchivedSession = z.infer<typeof V4ArchivedSession>;

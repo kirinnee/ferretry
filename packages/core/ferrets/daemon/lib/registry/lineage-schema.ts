@@ -8,4 +8,10 @@ export const LINEAGE_SCHEMA: readonly string[] = [
      created_at INTEGER NOT NULL, ended_at INTEGER, archived INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
   // The archive pass: "autonomous, stopped, not archived, ended by T, oldest first" is one index range, never a walk.
   'CREATE INDEX lineage_due ON lineage (archived, mode, state, ended_at, id)',
+  // CORE-20b: what an archived ferret keeps besides its flag (the old archive.json): when it left, the name it answered to,
+  // the configuration times its callsign hold is measured from, and the journal position it ended on. One row per ARCHIVED,
+  // not purged ferret; written in the SAME transaction as the flag and gone with it (a revive or a purge deletes it).
+  `CREATE TABLE archive_info (
+     id TEXT PRIMARY KEY, archived_at INTEGER NOT NULL, name TEXT, config_created_at TEXT, config_updated_at TEXT,
+     last_sequence INTEGER NOT NULL, updated_at TEXT) WITHOUT ROWID`,
 ];

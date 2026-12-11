@@ -5,7 +5,6 @@ import { tryParseSessionId } from '../lib/session-id.ts';
 import { ferretRemover } from '../lib/registry/ferret-purge.ts';
 import { buildArchive, evictArchived } from '../modules/archive.ts';
 import { ferretFileRemover, ferretUnfinished } from '../modules/purge.ts';
-import { PurgeMarkFile } from '../../contract/state/purge-mark.state.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 function register(f: FerretsContext): FeatureContribution | undefined {
@@ -22,11 +21,6 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     // the archived mark is COMMITTED first (see `evictArchived`).
     archived: evictArchived({
       registry,
-      flush: lineageFlush,
-      sessionArchived: id => {
-        const session = tryParseSessionId(id);
-        return session !== undefined && sessionStore.isArchived(session);
-      },
       retain: async id => {
         const session = tryParseSessionId(id);
         if (session !== undefined) await sessionStore.retainSession(session);
@@ -43,15 +37,6 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         return await sessionStore.inLane(session, work);
       },
       held: id => registry.get(id) !== undefined,
-      archivedInStore: id => {
-        const session = isFerretSession(id);
-        return session !== undefined && sessionStore.isArchived(session);
-      },
-      markPurging: async () => {
-        // Written once; a mark already there is the answer. Never removed: a tombstone is final.
-        if ((await kernel.state.version(PurgeMarkFile).catch(() => undefined)) !== undefined) return;
-        await kernel.state.write(PurgeMarkFile, { firstAt: new Date(kernel.clock.nowMs()).toISOString() });
-      },
       inUse: ferretUnfinished({
         roots: kernel.roots,
         state: kernel.state,
@@ -60,10 +45,6 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       removeFiles: ferretFileRemover({
         state: kernel.state,
         roots: kernel.roots,
-        forgetArchived: async id => {
-          const session = isFerretSession(id);
-          if (session !== undefined) await sessionStore.forgetArchived(session);
-        },
       }),
       warn: (message, fields) => log.warn(message, fields),
     }),

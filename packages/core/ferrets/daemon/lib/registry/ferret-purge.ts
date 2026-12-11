@@ -13,7 +13,8 @@ import type { LineageIndex } from './lineage-index.ts';
  *   2. THE TOMBSTONE is committed to the lineage database (`purge: started`) BEFORE a file goes. From here every door
  *      answers `410 ferret_purged` and a storage write throws `SessionPurgedError`, so nothing can make the folder again.
  *      A tombstone that cannot commit is un-written and the purge refused: no file has gone.
- *   3. The files go (the session folder, the other documents, `ferret.json` LAST) and the archive registry forgets the ferret.
+ *   3. The files go (the session folder, the other documents, `ferret.json` LAST); the tombstone row itself is the only archive record, and
+ *      `purge: done` takes what the archive kept with it.
  *   4. `purge: done` is committed. A crash anywhere between 2 and 4 leaves `started`, which the runner finds again by one
  *      indexed query (`dueDelete`) and finishes: removal is idempotent and never needs the first checks again.
  *
@@ -28,16 +29,6 @@ export interface FerretPurgeDeps {
   readonly inLane: <T>(id: FerretId, work: () => Promise<T>) => Promise<T>;
   /** Whether the daemon holds a record for this ferret in memory (a revived one is held). */
   readonly held: (id: FerretId) => boolean;
-  /**
-   * Whether the session store still lists this ferret as archived. A revive drops that membership BEFORE it reads the
-   * record, so a revive already under way makes the purge answer `not_archived` instead of racing it.
-   */
-  readonly archivedInStore: (id: FerretId) => boolean;
-  /**
-   * Records, durably, that a purge has begun on this machine (the purge mark): called before the FIRST tombstone is committed,
-   * so a boot that finds no archived ferret still knows the index may hold one. A failure refuses the purge: nothing has gone.
-   */
-  readonly markPurging: () => Promise<void>;
   /** A sentence naming what is not finished (a send, a receipt, an outbox row, a move), or none. */
   readonly inUse: (id: FerretId) => Promise<string | undefined>;
   /** Removes the ferret's files and its archive entry. Idempotent: a missing file is fine. Throws on a real fault. */
@@ -72,18 +63,12 @@ export function ferretRemover(deps: FerretPurgeDeps): (id: string) => Promise<Re
           why: 'not_archived',
           sentence: `ferret ${raw} is not archived, so it is not deleted`,
         });
-        const stillArchived = (): boolean =>
-          (deps.lineage.get(id)?.archived ?? false) && deps.archivedInStore(id) && !deps.held(id);
+        const stillArchived = (): boolean => (deps.lineage.get(id)?.archived ?? false) && !deps.held(id);
         if (!stillArchived()) return notArchived();
         const busy = await deps.inUse(id);
         if (busy !== undefined) return { done: false, why: 'in_use', sentence: `ferret ${raw} is kept: ${busy}` };
         // The check and the tombstone are ONE synchronous step: a revive that held the record during `inUse` is seen here.
         if (!stillArchived()) return notArchived();
-        try {
-          await deps.markPurging();
-        } catch {
-          return { done: false, why: 'refused', sentence: `ferret ${raw} is kept: the purge could not be recorded` };
-        }
         deps.lineage.setPurge(id, 'started');
         if (!(await deps.flush())) {
           deps.lineage.clearStartedPurge(id);

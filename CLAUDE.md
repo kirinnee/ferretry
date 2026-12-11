@@ -313,7 +313,9 @@ old per-session task files is [docs/board-import.md](docs/board-import.md). Impl
 session store's index and the live list (`GET /v1/ferrets`), while its directory, its documents and every read of it stay
 (read by id from disk). A compact **lineage index** (id, parent, mode, state, ended-at, archived; one sqlite file and one
 in-memory map) stays authoritative for `mayTouch` / `isAncestorOf`, so a live helper of an archived lead keeps the same
-reach; an id it does not know is touched by nobody. The pass picks due ferrets from the index by end time and runs only once
+reach; an id it does not know is touched by nobody. **It is also the only archive record** — the archived flag, the purge
+tombstone and a small `archive_info` row (when it left, its agent name, its configuration times) in the same transaction;
+there is no `archive.json`. The pass picks due ferrets from the index by end time and runs only once
 Board and Agenda both say what keeps a ferret live; a write or a pin brings one back. Interactive sessions are never
 archived.
 The rule, what keeps a session live, the timer and the declared gaps are [docs/session-archive.md](docs/session-archive.md).

@@ -5,7 +5,7 @@
  * unchanged; what changed is how a journal is READ. The state port hands back a window of a JSONL file as whole
  * lines, each with where it sits, so a pointer's `byteOffset` / `byteLength` are real bytes (the line's first byte and
  * its length without the newline) and a read of one event is those bytes and no others. What stays a LINE count is
- * the fingerprint's `size` and the row's `journalLine`: the number of records read, which the archive registry keeps.
+ * the fingerprint's `size` and the row's `journalLine`: the number of records read, which the archive record keeps.
  */
 import { canonicalJsonValue, type JsonValue } from '@ferretry/std';
 import { FerretHistoryEventSchema } from '../../../contract/state.ts';

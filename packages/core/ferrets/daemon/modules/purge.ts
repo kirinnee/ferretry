@@ -50,8 +50,6 @@ const EFFECT_RECORD_BYTES = 16 * 1024;
 export function ferretFileRemover(deps: {
   readonly state: Pick<StatePort, 'remove'>;
   readonly roots: Pick<RootsPort, 'root'>;
-  /** Drops the ferret from the session store's archive registry. */
-  readonly forgetArchived: (id: FerretId) => Promise<void>;
 }): (id: FerretId) => Promise<void> {
   return async id => {
     // The session folder's own `remove` is a descriptor walk that never follows a link out of the root.
@@ -59,10 +57,9 @@ export function ferretFileRemover(deps: {
     const folder = sessions.resolve(id);
     if (!folder.ok) throw new Error(`the session folder of ${id} is not a name the sessions root accepts`);
     if ((await sessions.lstat(folder.value)) !== undefined) await sessions.remove(folder.value);
-    // Order: the session folder, the other documents, `ferret.json`, then the archive entry. A crash anywhere leaves the
+    // Order: the session folder, the other documents, then `ferret.json`. A crash anywhere leaves the
     // tombstone (`started`) and, until `ferret.json` goes, a record a boot refuses to hold (it is purged): the next pass finishes.
     for (const file of PER_FERRET_DOCUMENTS) await deps.state.remove(file, id);
-    await deps.forgetArchived(id);
   };
 }
 

@@ -7,18 +7,12 @@ import {
   jsonObject,
   serializeJsonDocument,
 } from '@ferretry/std';
-import {
-  ArchiveFile,
-  FerretHistoryFiles,
-  FerretIndexFile,
-  FerretConfigFile,
-  FerretStateFile,
-} from '../../../contract/index.ts';
+import { FerretHistoryFiles, FerretIndexFile, FerretConfigFile, FerretStateFile } from '../../../contract/index.ts';
 import type { ClockPort, SessionIndex, YieldingSerialExecutor } from '../../lib/ports.ts';
 import { RefusedAppends } from './refused-appends.ts';
-import { archivedAddressedBy, listArchived, type ArchivedSession } from '../../lib/session/archive/registry.ts';
+import { type ArchiveMembership, type ArchiveRecord, lineageArchive } from '../../lib/registry/archive-membership.ts';
+import { LineageIndex } from '../../lib/registry/lineage-index.ts';
 import { type SessionId, tryParseSessionId } from '../../lib/session-id.ts';
-import { archiveRegistryValue, parseArchiveRegistryValue } from '../../lib/storage/archive-registry.ts';
 import {
   createSessionEvent,
   encodeSessionEvent,
@@ -70,7 +64,8 @@ export type { ArchiveVerdict, DocumentFreshness, SessionDirectorySurvey } from '
  * Today's `DaemonStorage`, with the same public surface, moved off the confined filesystem onto the kernel's
  * `StatePort` (§9.2). A session is three declared files under `state/ferrets/<session>/`: `config.json` and
  * `state.json` (the contract's `FerretStateFile`) and the journal `history.jsonl` (the contract's `FerretHistoryFiles`). The index is
- * the contract's `FerretIndexFile` and the archive registry its `ArchiveFile`.
+ * the contract's `FerretIndexFile`. Which sessions have left the live set is the lineage index's to say (CORE-20b), asked
+ * through {@link ArchiveMembership}: the store keeps no archive document of its own.
  *
  * WHAT WENT WITH THE FILESYSTEM. The session-version marker and every path that upgraded or refused an older
  * layout; the home lock (the kernel owns `state/ferrets/`); permission repair (the kernel sets each declared file's
@@ -81,7 +76,7 @@ export type { ArchiveVerdict, DocumentFreshness, SessionDirectorySurvey } from '
  * WHAT STAYED. The session lanes: a document write, its index sync and its state publication are one turn of the
  * session's lane, `holdSessions` holds several lanes at once, and the index sweeps hold all of them. The state
  * port's per-file chain serializes one file; these lanes order work across a session's three files, its index rows
- * and the archive registry, and a transform may be asynchronous (the exit observer's compare-and-set reads the pane
+ * and the archive commit, and a transform may be asynchronous (the exit observer's compare-and-set reads the pane
  * registration inside it), which `StatePort.update`'s synchronous function cannot host.
  */
 
@@ -100,14 +95,8 @@ export class DaemonStorage {
   private readonly stateListeners = new Set<(id: SessionId, state: JsonValue) => void>();
   /** How many session configs THIS storage has written: {@link configWrites}. */
   private configChanges = 0;
-  /**
-   * The sessions that have left the live set, by id (docs/session-archive.md). Their files are untouched, and the
-   * index holds no row for them: every walk of the index, the sessions or the survey passes them by, which is
-   * the whole point. A WRITE to one revives it ({@link reviveIfArchived}); a read does not.
-   */
-  private archived: ReadonlyMap<SessionId, ArchivedSession> = new Map();
-  /** Registry writes, one after another: an archive pass and a revive never interleave their documents. */
-  private registryWrites: Promise<void> = Promise.resolve();
+  /** Archive commits and revivals, one after another: an archive pass and a revive never interleave. */
+  private archiveTurns: Promise<void> = Promise.resolve();
   private readonly refused = new RefusedAppends();
   private readonly journalEnds: JournalEnds;
   /** Config writes and archive commits share root lanes, always taken before document lanes. */
@@ -127,6 +116,13 @@ export class DaemonStorage {
     private readonly serial: YieldingSerialExecutor = new KeyedSerialExecutor(),
     /** Hands the event loop back between the pages of a journal read. */
     private readonly yieldToLoop: () => Promise<void> = () => new Promise<void>(resolve => setImmediate(resolve)),
+    /**
+     * Which sessions have left the live set (docs/session-archive.md), and what they kept. Their files are untouched, and
+     * the index holds no row for them: every walk of the index, the sessions or the survey passes them by, which is the
+     * whole point. A WRITE to one revives it ({@link reviveIfArchived}); a read does not. The daemon hands it the lineage
+     * index; the default is an index of its own (a store opened alone has no ferrets, so nothing is ever archived in it).
+     */
+    private readonly archive: ArchiveMembership = lineageArchive(new LineageIndex(), async () => true),
   ) {
     this.journalEnds = new JournalEnds(state);
   }
@@ -393,7 +389,7 @@ export class DaemonStorage {
         });
         continue;
       }
-      if (this.archived.has(id)) continue;
+      if (this.archivedNow(id)) continue;
       try {
         const current = this.index.findSession(id);
         if (skipUnchanged && current?.journal != null && (await this.journalUnchanged(id, current))) {
@@ -467,7 +463,7 @@ export class DaemonStorage {
     const surveyed: SessionId[] = [];
     for (const name of names.all) {
       const id = tryParseSessionId(name);
-      if (id !== undefined && !this.archived.has(id)) surveyed.push(id);
+      if (id !== undefined && !this.archivedNow(id)) surveyed.push(id);
     }
     const held = new Set(this.index.listSessions().map(session => session.id));
     const missing = surveyed.filter(id => !held.has(id));
@@ -489,7 +485,7 @@ export class DaemonStorage {
         try {
           rebuilt += await this.serial.run(id, async () => {
             // Written, or rebuilt by a feed, since the survey: its row is already the newer one.
-            if (this.closed || this.archived.has(id) || this.index.findSession(id) !== undefined) return 0;
+            if (this.closed || this.archivedNow(id) || this.index.findSession(id) !== undefined) return 0;
             return (await this.syncSessionUnlocked(id)).session === undefined ? 0 : 1;
           });
         } catch (error) {
@@ -718,7 +714,7 @@ export class DaemonStorage {
         const parentId = typeof parent === 'string' ? tryParseSessionId(parent) : undefined;
         if (
           parentId !== undefined &&
-          (parent !== previous || (await this.ancestors(parentId, true)).some(session => this.archived.has(session)))
+          (parent !== previous || (await this.ancestors(parentId, true)).some(session => this.archivedNow(session)))
         )
           retain = parentId;
       } catch (error) {
@@ -855,7 +851,7 @@ export class DaemonStorage {
         if (compute === undefined) throw new InvalidStateDocumentError(fileOf(file, id), 'file is missing', 'missing');
         // Checked under the same lineage gate and session lane as archive publication: maintenance
         // never revives a session that left the live set while its caller was reading the transcript.
-        if (unlessArchived && this.archived.has(id)) return canonicalJsonValue(current);
+        if (unlessArchived && this.archivedNow(id)) return canonicalJsonValue(current);
         // The journal contract is settled BEFORE the transform runs and before any byte is written,
         // so a session that has lost its journal keeps its documents exactly as they were and nothing is
         // even computed to write.
@@ -1063,7 +1059,7 @@ export class DaemonStorage {
       throw new Error('limit must be an integer between 1 and 10000');
     }
     return await this.serial.run(id, async () => {
-      if (this.archived.has(id)) return await this.replayArchived(id, afterSequence, limit);
+      if (this.archivedNow(id)) return await this.replayArchived(id, afterSequence, limit);
       await this.synchronizedSession(id);
       let pointers = this.index.eventPointers(id, afterSequence, limit + 1);
       let selected = pointers.slice(0, limit);
@@ -1196,10 +1192,10 @@ export class DaemonStorage {
     });
   }
 
-  /** A live session's index row, or the one an archived session had when it left: both are sessions that exist. */
+  /** A live session's index row, or the one an archived session left with: both are sessions that exist. */
   findSession(id: SessionId): IndexedSession | undefined {
     this.assertOpen();
-    return this.index.findSession(id) ?? this.archived.get(id)?.indexed;
+    return this.index.findSession(id) ?? this.archivedRow(id);
   }
 
   listSessions(): readonly IndexedSession[] {
@@ -1233,7 +1229,7 @@ export class DaemonStorage {
     for (const name of names.all) {
       const id = tryParseSessionId(name);
       if (id === undefined) continue;
-      if (this.archived.has(id)) continue;
+      if (this.archivedNow(id)) continue;
       const indexed = this.index.findSession(id);
       const owesJournal = indexed !== undefined && indexed.journal !== null;
       survey.push({ id, journalLost: owesJournal && !names.histories.has(name) });
@@ -1255,44 +1251,72 @@ export class DaemonStorage {
   // ---------------------------------------------------------------------------------------------------
 
   /**
-   * Reads the archive registry and takes its sessions out of the index. Called once, at open, before anything
-   * walks the sessions. A damaged or absent registry is an empty one: every session is live again, which
-   * is the safe direction, and the next archive pass writes a good document.
+   * Takes the sessions the lineage index says are archived out of this store's index. Called once, after the lineage index is
+   * loaded and before anything walks the sessions. An index that could not be read says nothing is archived: every session
+   * is live, which is the safe direction. A crash between "archived" being committed and the rows going leaves rows this removes.
    */
-  async loadArchive(): Promise<number> {
+  dropArchivedRows(): number {
     this.assertOpen();
-    const read = await this.state.read(ArchiveFile);
-    const parsed = read.ok ? parseArchiveRegistryValue(read.value) : undefined;
-    if (parsed === undefined)
-      this.log.warn('the session archive registry is damaged; every session is live until the next archive pass', {
-        file: ArchiveFile.path,
-      });
-    this.archived = parsed ?? new Map();
-    // An archive that crashed between the registry write and the index removal leaves rows behind.
-    for (const id of this.archived.keys()) if (this.index.findSession(id) !== undefined) this.index.removeSession(id);
-    return this.archived.size;
+    for (const entry of this.archive.list())
+      if (this.index.findSession(entry.id) !== undefined) this.index.removeSession(entry.id);
+    return this.archive.count();
   }
 
   /** How many sessions have left the live set. */
   archivedCount(): number {
-    return this.archived.size;
+    return this.archive.count();
   }
 
-  /** The archived sessions, oldest archived first, as they were indexed when they left. */
-  listArchivedSessions(): ReturnType<typeof listArchived> {
-    return listArchived(this.archived);
+  /** The archived sessions, oldest archived first, as they left. */
+  listArchivedSessions(): readonly (IndexedSession & {
+    readonly archivedAt: string;
+    readonly name?: string;
+    readonly configTimes?: { readonly createdAt: string; readonly updatedAt: string };
+  })[] {
+    return this.archive.list().map(entry => ({
+      id: entry.id,
+      status: 'stopped',
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+      lastSequence: entry.lastSequence,
+      journalLine: 1,
+      journal: null,
+      archivedAt: entry.archivedAt,
+      ...(entry.name === undefined ? {} : { name: entry.name }),
+      ...(entry.configTimes === undefined ? {} : { configTimes: entry.configTimes }),
+    }));
   }
 
   isArchived(id: SessionId): boolean {
-    return this.archived.has(id);
+    return this.archivedNow(id);
+  }
+
+  /** Archived and not purged: a purged id's tombstone shares the lineage row, but it is gone, not archived. */
+  private archivedNow(id: SessionId): boolean {
+    return this.archive.isArchived(id) && !this.purgedCheck(id);
+  }
+
+  /** What an archived session answers to `findSession`: it exists, and its journal ended at that sequence. */
+  private archivedRow(id: SessionId): IndexedSession | undefined {
+    const entry = this.archive.get(id);
+    return entry === undefined
+      ? undefined
+      : {
+          id,
+          status: 'stopped',
+          createdAt: entry.createdAt,
+          updatedAt: entry.updatedAt,
+          lastSequence: entry.lastSequence,
+          journalLine: 1,
+          journal: null,
+        };
   }
 
   /** The archived sessions whose id or agent name is `reference`: the ones a name or an id still addresses. */
-  archivedAddressed(reference: string): ReturnType<typeof archivedAddressedBy> {
-    return archivedAddressedBy(this.archived, reference);
+  archivedAddressed(reference: string): readonly { readonly id: SessionId; readonly name: string }[] {
+    return this.archive.addressed(reference);
   }
 
-  /** Sets who hears of sessions brought back from the archive; called after the registry no longer holds them. */
   /** The purge's one question, answered by the lineage index (CORE-20). */
   setPurgedCheck(check: (id: SessionId) => boolean): void {
     this.purgedCheck = check;
@@ -1304,53 +1328,8 @@ export class DaemonStorage {
     return await this.serial.run(id, work);
   }
 
-  /** Drops a session's entry from the archive registry (the purge took it); a missing entry changes nothing. */
-  async forgetArchived(id: SessionId): Promise<void> {
-    this.assertOpen();
-    await this.changeRegistry(current => {
-      if (!current.has(id)) return undefined;
-      const next = new Map(current);
-      next.delete(id);
-      return next;
-    });
-  }
-
   onRetained(listener: (ids: readonly SessionId[]) => Promise<void>): void {
     this.retained = listener;
-  }
-
-  /**
-   * One change to the archive registry, as a READ-MODIFY-WRITE inside the registry's own queue.
-   *
-   * `change` is handed the registry as it is WHEN THIS TURN COMES, not as it was when the caller decided to change it,
-   * and answers the map to keep (or `undefined` for no change). The new map is written durably and only then
-   * published in memory, all inside the turn. Deriving the map before queueing would let two writers on different
-   * session lanes each clone the same registry and the later write lose the earlier one — a revived session archived
-   * again, or an archived one let back by an unrelated pass.
-   */
-  private async changeRegistry(
-    change: (
-      current: ReadonlyMap<SessionId, ArchivedSession>,
-    ) =>
-      | ReadonlyMap<SessionId, ArchivedSession>
-      | undefined
-      | Promise<ReadonlyMap<SessionId, ArchivedSession> | undefined>,
-    published?: () => Promise<void> | void,
-    valid: () => boolean = () => true,
-  ): Promise<void> {
-    await this.registryTurn(async () => {
-      if (!valid()) return;
-      const next = await change(this.archived);
-      if (next === undefined) return;
-      await this.state.write(ArchiveFile, archiveRegistryValue(next));
-      if (!valid()) {
-        // A keep landed while the write was pending. Restore the durable registry before publishing anything.
-        await this.state.write(ArchiveFile, archiveRegistryValue(this.archived));
-        return;
-      }
-      this.archived = next;
-      await published?.();
-    });
   }
 
   /** Shared publication lane: an index sweep must not erase a row rebuilt before registry removal.
@@ -1361,8 +1340,8 @@ export class DaemonStorage {
   }
 
   private async registryTurn<T>(work: () => Promise<T>): Promise<T> {
-    const turn = this.registryWrites.then(work);
-    this.registryWrites = turn.then(
+    const turn = this.archiveTurns.then(work);
+    this.archiveTurns = turn.then(
       () => undefined,
       () => undefined,
     );
@@ -1373,9 +1352,9 @@ export class DaemonStorage {
    * Takes sessions out of the live set, but only those `verify` still vouches for.
    *
    * HELD, THEN CHECKED: the sessions' lanes are held, so a revive or a write that was already queued has landed and
-   * none can start until this is done, and `verify` re-reads each session as it is NOW. The registry is written FIRST
-   * and durably; the index rows go after it, so a crash between them leaves rows `loadArchive` removes at the next
-   * open and never a session that is in neither place. Nothing on disk moves.
+   * none can start until this is done, and `verify` re-reads each session as it is NOW. The lineage index's "archived" row (and
+   * what it keeps) is committed FIRST and durably; the index rows go after it, so a crash between them leaves rows
+   * `dropArchivedRows` removes at the next open and never a session that is in neither place. Nothing on disk moves.
    */
   async archiveSessions(
     ids: readonly SessionId[],
@@ -1396,32 +1375,34 @@ export class DaemonStorage {
       if (currentRoots.some((root, at) => root !== roots[at])) return undefined;
       return await this.holdSessions(ids, async () => {
         const retention = this.retentionChanges;
-        const entries = new Map<SessionId, ArchivedSession>();
+        const entries = new Map<SessionId, ArchiveRecord>();
         const archivedAt = this.clock.now();
         for (const id of ids) {
           const indexed = this.index.findSession(id);
-          if (indexed === undefined || this.archived.has(id)) continue;
+          if (indexed === undefined || this.archivedNow(id)) continue;
           const verdict = await verify(id);
           if (verdict === undefined) continue;
           entries.set(id, {
             archivedAt,
             ...(verdict.name === undefined ? {} : { name: verdict.name }),
             ...(verdict.configTimes === undefined ? {} : { configTimes: verdict.configTimes }),
-            indexed,
+            lastSequence: indexed.lastSequence,
+            ...(indexed.updatedAt === undefined ? {} : { updatedAt: indexed.updatedAt }),
           });
         }
         if (entries.size === 0) return [];
-        // The delta joins the registry as it is when this turn comes: another session's revival may have landed meanwhile.
-        const left: SessionId[] = [];
-        await this.changeRegistry(
-          current => new Map([...current, ...entries]),
-          () => {
-            left.push(...entries.keys());
-            for (const id of left) this.index.removeSession(id);
-          },
-          () => this.retentionChanges === retention,
-        );
-        return left;
+        // One turn at a time: another session's revival may have landed meanwhile, and a keep published during the commit
+        // cancels it (the commit is taken back, the sessions stay live).
+        return await this.registryTurn(async () => {
+          if (this.retentionChanges !== retention) return [];
+          const left = await this.archive.archive(entries);
+          if (this.retentionChanges !== retention) {
+            await this.archive.release(left);
+            return [];
+          }
+          for (const id of left) this.index.removeSession(id);
+          return left;
+        });
       });
     });
     // Like a config writer, a commit queued behind a reparent must release the obsolete gates before retrying.
@@ -1460,24 +1441,24 @@ export class DaemonStorage {
     this.retentionChanges += 1;
     const lineage = await this.ancestors(id, true);
     const revived: SessionId[] = [];
-    await this.changeRegistry(async current => {
-      // A purged id (tombstone set, files going) is never put back in the live index, but its archive membership still goes.
+    await this.registryTurn(async () => {
+      // A purged id (tombstone set, files going) is never put back in the live index, and its tombstone is final.
       const gone = lineage.filter(session => this.purgedCheck(session));
       const restore = lineage.filter(
-        session => !gone.includes(session) && (current.has(session) || this.index.findSession(session) === undefined),
+        session =>
+          !gone.includes(session) &&
+          (this.archive.isArchived(session) || this.index.findSession(session) === undefined),
       );
-      if (restore.length === 0 && !gone.some(session => current.has(session))) return undefined;
-      revived.splice(0, revived.length, ...lineage.filter(session => current.has(session) && !gone.includes(session)));
-      // Publish live rows before forgetting archive membership. A failed rebuild leaves every archived entry
-      // available for retry; also repair a missing live row even when no registry entry remains.
+      if (restore.length === 0) return;
+      revived.splice(0, revived.length, ...restore.filter(session => this.archive.isArchived(session)));
+      // Publish live rows before letting the archive go. A failed rebuild leaves every archived session archived
+      // (so a retry finds it); also repair a missing live row even when nothing was archived.
       for (const session of restore) {
         await this.syncSessionUnlocked(session);
-        if (current.has(session) && this.index.findSession(session) === undefined)
+        if (this.archive.isArchived(session) && this.index.findSession(session) === undefined)
           throw new Error(`session ${session} could not be restored to the live index; archive membership retained`);
       }
-      const next = new Map(current);
-      for (const session of lineage) next.delete(session);
-      return next;
+      await this.archive.release(restore);
     });
     if (revived.length > 0) await this.retained?.(revived);
   }
@@ -1494,7 +1475,7 @@ export class DaemonStorage {
    */
   private async reviveIfArchived(id: SessionId): Promise<void> {
     if (this.purgedCheck(id)) throw new SessionPurgedError(id);
-    if (!this.archived.has(id)) return;
+    if (!this.archivedNow(id)) return;
     await this.retainSession(id);
   }
 

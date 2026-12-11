@@ -80,7 +80,6 @@ async function world() {
       new StateSqliteIndex(indexFolder.port(SESSION_STORE_FILES).sqlite(FerretIndexFile)),
     );
     const storage = new DaemonStorage(state, { now: () => T0 }, new RecordingLog(), index);
-    await storage.loadArchive();
     return storage;
   };
   const first = await open();
@@ -288,7 +287,6 @@ describe('session journal — replay by pages', () => {
       new StateSqliteIndex(new MemoryStateFolder().port(SESSION_STORE_FILES).sqlite(FerretIndexFile)),
     );
     const storage = new DaemonStorage(spied, { now: () => T0 }, new RecordingLog(), index, undefined, yieldToLoop);
-    await storage.loadArchive();
     return { storage, spy, slices, count, begin: () => (sliceStart = spy.ranges) };
   }
 

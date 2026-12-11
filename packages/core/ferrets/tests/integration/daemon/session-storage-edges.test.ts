@@ -68,7 +68,6 @@ async function openStorage(options: Options = {}) {
     new RecordingLog(),
     index,
   );
-  await storage.loadArchive();
   return { storage: appendingToNewSessions(storage, raw), folder, raw, real };
 }
 
