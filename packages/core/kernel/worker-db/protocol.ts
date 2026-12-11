@@ -13,7 +13,7 @@ export const DB_LIMITS = {
   deadlineMs: 2_000,
   /** Opening a file (format check, WAL) may take longer than a call. A schema tail is NOT built inside it (CORE-78). */
   openDeadlineMs: 10_000,
-  /** One appended schema statement (a `CREATE INDEX` over a big table) may build this long; past it the worker is treated as stuck, restarted, and the statement rolls back. */
+  /** One appended schema statement (a `CREATE INDEX` over a big table) may build this long; past it the worker is treated as stuck and restarted. A native sqlite call cannot be stopped, so the old thread may keep building and hold the file: the next worker may find it busy (declared GAP, docs/upgrade-step.md). */
   tailDeadlineMs: 30 * 60 * 1000,
   /** A point read's answer, in JSON bytes. */
   pointCapBytes: 1024 * 1024,

@@ -103,7 +103,7 @@ export function answerRequest(
     const stopped = failedRun();
     if (stopped !== undefined) return stopped;
     if (tailPending(tail) && request.op !== 'tail') return refuse(request.id, { kind: 'upgrading' });
-    if (upgrade?.active === true && request.op !== 'upgrade')
+    if (upgrade?.active === true && request.op !== 'upgrade' && request.op !== 'tail')
       return refuse(request.id, { kind: 'upgrading', percent: upgradeProgress(db, upgrade) });
     const value = run(db, request, upgrade, tail);
     // A read was measured against its own cap already; everything else is measured here.

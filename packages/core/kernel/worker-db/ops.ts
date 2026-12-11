@@ -277,15 +277,11 @@ export function openSchema(
       `${file}: the format step adds columns to a file at format ${step?.from} that is not mid-upgrade, and this one is ${resumed ? 'already upgrading' : `at format ${versionOf(db)}`}; refused, nothing was run`,
     );
   const pending = columns && backfill !== undefined;
-  // The head ends at the last ADD COLUMN: all of it is metadata-only, so it fits the open deadline. Every CREATE after it
-  // is the TAIL, built after `ready`.
+  // The head ends at the last ADD COLUMN: the columns are metadata-only, so they fit the open deadline. Every CREATE after
+  // it is the TAIL, built after `ready`. A CREATE BEFORE the last ADD COLUMN (a plugin-list CREATE a file skipped the
+  // release of) runs in the head as it did before CORE-78: refusing it would leave that file never opening.
   const headLength = tail.reduce((last, entry, at) => (entry.add && !isCreate(entry.statement) ? at + 1 : last), 0);
   const head = tail.slice(0, headLength);
-  const slow = head.find(entry => isCreate(entry.statement));
-  if (slow !== undefined)
-    throw new Error(
-      `${file}: a CREATE sits before a format step's ADD COLUMN, so it would build inside the open deadline; append it to the END of \`add\` instead; refused, nothing was run: ${slow.statement.trim()}`,
-    );
   if (head.length > 0)
     db.transaction(() => {
       for (const entry of head) db.run(entry.statement);
@@ -358,7 +354,7 @@ export function installSchema(
  * One backfill batch: the step's UPDATE for the next `batch` rows after the cursor, and the cursor row moved to the
  * last of them, in ONE transaction (a crash keeps both or neither, so a row is never updated twice; the statement's own
  * `IS NULL` guard is the second wall). A batch that changes nothing is the end: ONE transaction writes the format and
- * deletes the cursor (the schema hash went in with the cursor row; the format number is written last). A batch that
+ * deletes the cursor (the full schema hash landed with the last tail step; the format number is written last). A batch that
  * throws marks the run failed (every call then says so) and leaves the cursor row where it was.
  */
 export function upgradeBatch(db: SqliteHandle, run: UpgradeRun | undefined): UpgradeAnswer {

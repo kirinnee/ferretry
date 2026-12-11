@@ -153,6 +153,20 @@ describe('every call but `tail` answers upgrading, with no percent, while the ta
     expect(answerRequest(db, wire('upgrade'), 0, run, tail)).toMatchObject({ ok: true });
   });
 
+  test('a pending backfill does not refuse `tail`: the tail runs first, then the backfill (a step with an appended CREATE does not deadlock)', () => {
+    const { db, run, tail } = stepped([BY_TITLE]);
+    expect(run.active).toBe(true);
+    expect(answerRequest(db, wire('tail'), 0, run, tail)).toEqual({
+      kind: 'answer',
+      id: 1,
+      ok: true,
+      value: { done: true, remaining: 0 },
+    });
+    expect(objects(db)).toContain('cards_title');
+    expect(answerRequest(db, wire('read'), 0, run, tail)).toMatchObject({ failure: { kind: 'upgrading' } });
+    expect(answerRequest(db, wire('upgrade'), 0, run, tail)).toMatchObject({ ok: true }); // the backfill is now allowed
+  });
+
   test('the sentence says "being upgraded" and names a percent only when there is one', () => {
     const none = dbFailureResponse({ kind: 'upgrading' }, 'GET /x');
     const some = dbFailureResponse({ kind: 'upgrading', percent: 42 }, 'GET /x');
@@ -199,23 +213,37 @@ describe('a format step and an appended CREATE together', () => {
     expect(objects(db)).toContain('cards_title');
   });
 
-  test('a CREATE that sits BEFORE the ADD COLUMN would build inside the open deadline: refused by sentence, nothing runs', () => {
+  test('a CREATE before the last ADD COLUMN runs at open, in the head (as before CORE-78): a file that skipped the release that appended it still opens', () => {
+    // Release N appended BY_TITLE to the plugin list; release N+1 adds a format step. A file last opened by N - 1 skipped N.
+    const skipped = memory();
+    installSchema(skipped, [CARDS]);
+    skipped.run('PRAGMA user_version = 1');
+    const step: SqliteStep = { from: 1, add: [COLUMN] };
+    const opened = openSchema(skipped, [CARDS, BY_TITLE], 'f.sqlite', step);
+    expect(opened.tail.steps).toEqual([]); // nothing deferred: the CREATE already ran with the head
+    expect(objects(skipped)).toContain('cards_title');
+    expect(skipped.query<{ name: string }>('PRAGMA table_info(cards)').map(c => c.name)).toContain('done');
+    expect(hashOf(skipped)).toBe(schemaHash([CARDS, BY_TITLE, COLUMN]));
+    expect(skipped.query<{ user_version: number }>('PRAGMA user_version')[0]?.user_version).toBe(2);
+    // The file that WAS opened by N has the CREATE already and only runs the column.
+    const current = memory();
+    installSchema(current, [CARDS, BY_TITLE]);
+    current.run('PRAGMA user_version = 1');
+    openSchema(current, [CARDS, BY_TITLE], 'f.sqlite', step);
+    expect(hashOf(current)).toBe(hashOf(skipped));
+  });
+
+  test('...and with a backfill the same file opens: the early CREATE builds in the head, only CREATEs after the last ADD COLUMN are deferred', () => {
     const db = memory();
     installSchema(db, [CARDS]);
     db.run('PRAGMA user_version = 1');
-    const before = objects(db);
-    const step: SqliteStep = { from: 1, add: [COLUMN] };
-    let message = '';
-    try {
-      openSchema(db, [CARDS, BY_TITLE], 'f.sqlite', step);
-    } catch (error) {
-      message = (error as Error).message;
-    }
-    expect(message).toContain('f.sqlite');
-    expect(message).toContain('append it to the END of `add`');
-    expect(message).toContain(BY_TITLE);
-    expect(objects(db)).toEqual(before);
-    expect(hashOf(db)).toBe(schemaHash([CARDS]));
+    db.run("INSERT INTO cards (id, title) VALUES (1, 'a')");
+    const step: SqliteStep = { from: 1, add: [COLUMN, BY_ID_DESC], backfill: { sql: BACKFILL, batch: 2 } };
+    const opened = openSchema(db, [CARDS, BY_TITLE], 'f', step);
+    expect(objects(db)).toContain('cards_title');
+    expect(objects(db)).not.toContain('cards_id_desc');
+    expect(opened.run?.active).toBe(true);
+    expect(opened.tail.steps.map(s => s.sql)).toEqual([BY_ID_DESC]);
   });
 
   test('a resumed file (cursor row present) builds an index appended since, then goes on', () => {

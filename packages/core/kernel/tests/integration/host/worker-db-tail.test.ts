@@ -7,17 +7,18 @@ import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import type { WorkerHandle, WorkersPort } from '../../../contract/index.ts';
+import type { StateFileDef, WorkerHandle, WorkersPort } from '../../../contract/index.ts';
 import { systemClock } from '../../../host/adapters/clock.ts';
 import { bunWorkers } from '../../../host/adapters/process.ts';
 import { workersFor } from '../../../host/permissions.ts';
 import { createMemoryHostFs } from '../../../host/state/memory-fs.ts';
 import { createStatePort } from '../../../host/state/state-port.ts';
 import { type WorkerDb, openWorkerDb } from '../../../worker-db/index.ts';
-import { TailStore } from './fixtures/worker-db-tail-store.ts';
+import { TailStepStore, TailStore } from './fixtures/worker-db-tail-store.ts';
 
 const V1 = new URL('./fixtures/worker-db-tail-v1.worker.ts', import.meta.url);
 const V2 = new URL('./fixtures/worker-db-tail-v2.worker.ts', import.meta.url);
+const STEP = new URL('./fixtures/worker-db-tail-step.worker.ts', import.meta.url);
 const BAD = new URL('./fixtures/worker-db-tail-bad.worker.ts', import.meta.url);
 const ROWS = 1_200;
 
@@ -28,8 +29,13 @@ afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
 
-async function start(home: string, url: URL, options: { deadlineMs?: number; tailDeadlineMs?: number } = {}) {
-  const port = createStatePort({ home, pluginId: 'wdbt', fs: createMemoryHostFs(), files: [TailStore] });
+async function start(
+  home: string,
+  url: URL,
+  options: { deadlineMs?: number; tailDeadlineMs?: number } = {},
+  def: StateFileDef = TailStore,
+) {
+  const port = createStatePort({ home, pluginId: 'wdbt', fs: createMemoryHostFs(), files: [def] });
   const handles: WorkerHandle[] = [];
   const recording: WorkersPort = {
     start: (workerUrl, startOptions) => {
@@ -39,9 +45,9 @@ async function start(home: string, url: URL, options: { deadlineMs?: number; tai
     },
   };
   const workers = workersFor(recording, () => (d, name) => port.sqliteGrant(d, name));
-  const db = await openWorkerDb({ workers, url, def: TailStore, clock: systemClock(), ...options });
+  const db = await openWorkerDb({ workers, url, def, clock: systemClock(), ...options });
   opened.push(db);
-  return { db, handles, path: port.sqliteGrant(TailStore).path };
+  return { db, handles, path: port.sqliteGrant(def).path };
 }
 
 /** A file the previous release built: the table and `ROWS` cards, no index yet. */
@@ -105,6 +111,7 @@ describe('an appended CREATE INDEX is built after the open, not inside it', () =
     const home = await beforeTheIndex();
     const { db, handles, path } = await start(home, V2);
     await Bun.sleep(300); // inside the first, slow statement
+    expect(db.health().upgrading).toBe(true); // still building: the kill really lands mid-build
     await handles.at(-1)?.terminate();
     for (let spin = 0; spin < 2_000 && db.health().restarts < 1; spin++) await Bun.sleep(5);
     await waitBuilt(db);
@@ -143,6 +150,26 @@ describe('an appended CREATE INDEX is built after the open, not inside it', () =
     for (let spin = 0; spin < 2_000 && db.health().upgrading === true; spin++) await Bun.sleep(5);
     expect(db.health().upgrading).toBeUndefined();
     expect(db.health().lastError).toContain('wdbt.sqlite');
+  }, 60_000);
+
+  test('a format step with a backfill AND an appended CREATE INDEX opens: the tail builds, the backfill runs, the store serves (no deadlock)', async () => {
+    const home = await beforeTheIndex();
+    const { db, path } = await start(home, STEP, {}, TailStepStore);
+    await waitBuilt(db);
+    expect(db.health().upgrading).toBeUndefined();
+    expect(db.health().lastError).toBeUndefined();
+    expect(indexes(path)).toEqual(['cards_title']);
+    const raw = new Database(path, { readonly: true });
+    try {
+      expect(raw.query('SELECT count(*) AS n FROM cards WHERE done IS NULL').get()).toEqual({ n: 0 });
+      expect(raw.query('PRAGMA user_version').get()).toEqual({ user_version: 2 });
+    } finally {
+      raw.close();
+    }
+    expect(await db.read('SELECT count(*) AS n FROM cards', [], { deadlineMs: 4_000 })).toEqual({
+      ok: true,
+      value: [{ n: ROWS }],
+    });
   }, 60_000);
 
   test('a reopened, fully built store opens straight away with nothing to build', async () => {
