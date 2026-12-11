@@ -1,12 +1,15 @@
 /** `fy plugin …` (§3.6): list, show, on and off are complete; on and off check here and write `config/plugins.yaml` through the kernel. */
 import { editConfigText, sameConfigValue } from '@ferretry/std/yaml';
-import { DaemonRefusal, EXIT, ShellError } from '../errors.ts';
+import { DaemonRefusal, EXIT, errorText, ShellError } from '../errors.ts';
 import { parsePluginsFile } from '../plugins-file.ts';
 import { renderTable } from '../render.ts';
 import type { PluginInventory } from '../world.ts';
 import { skeletonSentence, WORK_PLUGINS } from '@ferretry/kernel/contract';
 import { KERNEL, PutSchema, readFile, writtenSentence } from './config.ts';
+import { daemonUrlPinned } from '../address.ts';
 import { optionOn } from '../argv.ts';
+import { routeFactsBeforeContact } from '../client.ts';
+import { inPane } from '../credential.ts';
 import type { RegistryEntry } from '../registry.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
 
@@ -150,6 +153,10 @@ const titleList = (ctx: ShellContext, ids: readonly string[]): string => {
 /** "start" or "stop", in the form that agrees with how many plugins the sentence names. */
 const acts = (to: 'on' | 'off', count: number): string => `${to === 'on' ? 'start' : 'stop'}${count === 1 ? 's' : ''}`;
 
+/** A failure's own reason on one line, cut before any advice to run it under another home: that is for the person to judge, not this verb to repeat. */
+const oneLine = (message: string): string =>
+  (message.split('Run this again with')[0] ?? message).trim().split('\n')[0] ?? '';
+
 /**
  * The daemon picks its plugins at boot, so a written `plugins.yaml` changes nothing until it restarts. A person at the
  * machine gets it done in one command: this restarts the daemon through `fy daemon restart` (the same verb, so the
@@ -165,10 +172,23 @@ async function restartOrSay(
 ): Promise<number> {
   const { io, identity } = ctx.world;
   const lead = already ? `config/${PLUGINS_FILE} already turns ${titleList(ctx, ids)} ${to}; ` : '';
+  const running = (await (await ctx.deps()).inventory.current()).plugins;
+  // A write that leaves the running set as it was has nothing to restart (a hand edit the daemon already matched).
+  if (!already && shown.every(id => running.find(held => held.id === id)?.on === (to === 'on'))) {
+    io.out(`The daemon already runs ${titleList(ctx, shown)} that way, so it was not restarted.\n`);
+    return EXIT.ok;
+  }
   // `--no-restart` parses as `restart: false` (argv.ts).
   if (ctx.invocation.options.restart === false) {
     io.out(
       `${lead}${titleList(ctx, shown)} ${acts(to, shown.length)} when the daemon restarts: \`${identity.binary} daemon restart\`\n`,
+    );
+    return EXIT.ok;
+  }
+  // A pinned `FY_URL` names a daemon this `fy` does not control (it may be another home or machine): restarting the local one would restart the wrong daemon.
+  if (daemonUrlPinned(ctx.world.environment)) {
+    io.out(
+      `${lead}${titleList(ctx, shown)} ${acts(to, shown.length)} when that daemon restarts: FY_URL names it, so restart it on its own machine with \`${identity.binary} daemon restart\`\n`,
     );
     return EXIT.ok;
   }
@@ -177,14 +197,31 @@ async function restartOrSay(
       ? `${lead}restarting the daemon to ${to === 'on' ? 'start' : 'stop'} ${ids.length === 1 ? 'it' : 'them'}.\n`
       : `Restarting the daemon so ${titleList(ctx, shown)} ${acts(to, shown.length)}.\n`,
   );
-  const code = await ctx.runVerb(['daemon', 'restart']);
+  const written = `config/${PLUGINS_FILE} is written (${titleList(ctx, shown)} ${to})`;
+  let code: number;
+  try {
+    code = await ctx.runVerb(['daemon', 'restart']);
+  } catch (error) {
+    io.err(
+      `${written}; the daemon did not restart, so ${titleList(ctx, shown)} ${acts(to, shown.length)} on its next restart.\n${oneLine(errorText(error))}\nRestart it the way it was installed.\n`,
+    );
+    return EXIT.failure;
+  }
   if (code !== EXIT.ok) {
     io.err(
-      `config/${PLUGINS_FILE} is written, but the daemon did not restart; run \`${identity.binary} daemon restart\` when you can\n`,
+      `${written}; the daemon did not restart, so ${titleList(ctx, shown)} ${acts(to, shown.length)} on its next restart.\nRestart it the way it was installed.\n`,
     );
     return code;
   }
-  const inventory = await (await ctx.deps()).inventory.refresh();
+  let inventory: PluginInventory;
+  try {
+    inventory = await (await ctx.deps()).inventory.refresh();
+  } catch (error) {
+    io.err(
+      `${written} and the daemon restarted, but what it runs could not be read afterwards.\n${oneLine(errorText(error))}\nCheck with \`${identity.binary} plugin list\`.\n`,
+    );
+    return EXIT.failure;
+  }
   const wrong = ids.filter(id => inventory.plugins.find(held => held.id === id)?.on !== (to === 'on'));
   if (wrong.length > 0)
     throw new ShellError(
@@ -261,6 +298,8 @@ async function writePlugins(ctx: ShellContext, ids: readonly string[], to: 'on' 
 /** `fy plugin off <id>` / `on <id>`: the checks a person needs said plainly, then the one write of `config/plugins.yaml`. */
 async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number> {
   const binary = ctx.world.identity.binary;
+  // A ferret's pane may not turn plugins on or off, nor restart the daemon through this verb: refused before anything is read.
+  routeFactsBeforeContact(ctx.surfaces, inPane(ctx.world.environment), 'PUT /v1/config/file');
   const id = ctx.invocation.args[0];
   if (id === undefined) throw new ShellError(`usage: ${binary} plugin ${to} <id>`, EXIT.usage);
   const entry = ctx.world.registry.plugins.find(candidate => candidate.id === id);

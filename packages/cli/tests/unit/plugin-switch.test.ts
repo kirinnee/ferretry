@@ -39,6 +39,12 @@ interface Restarting {
   readonly offAfter?: readonly string[];
   /** The exit code of the restart (default 0). */
   readonly code?: number;
+  /** The restart throws this, the way a refused or timed-out controller does. */
+  readonly throws?: Error;
+  /** The inventory read after the restart throws. */
+  readonly readThrows?: Error;
+  /** The environment of this `fy` (a ferret's pane, a pinned `FY_URL`). */
+  readonly environment?: Readonly<Record<string, string | undefined>>;
 }
 
 const world = (answers: Record<string, DaemonReply[]>, off: readonly string[] = [], after: Restarting = {}) => {
@@ -56,10 +62,22 @@ const world = (answers: Record<string, DaemonReply[]>, off: readonly string[] = 
     ],
   });
   const transport = new KernelTransport(answers);
-  const made = fakeWorld({ registry, inventory: inventory(), readInventory: async () => inventory(), transport });
+  let restarted = false;
+  const made = fakeWorld({
+    registry,
+    inventory: inventory(),
+    readInventory: async () => {
+      if (restarted && after.readThrows !== undefined) throw after.readThrows;
+      return inventory();
+    },
+    transport,
+    ...(after.environment === undefined ? {} : { environment: after.environment }),
+  });
   const controller = {
     restart: async (options: unknown) => {
       restarts.push(JSON.stringify(options));
+      if (after.throws !== undefined) throw after.throws;
+      restarted = true;
       running.off = [...(after.offAfter ?? [])];
     },
   } as unknown as DaemonController;
@@ -175,8 +193,103 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
       { code: 3 },
     );
     should(await runFy(['plugin', 'on', 'agenda'], w)).equal(3);
-    should(io.stderr()).containEql('is written, but the daemon did not restart').and.containEql('fy daemon restart');
+    should(io.stderr()).equal(
+      'config/plugins.yaml is written (Board and Agenda on); the daemon did not restart, so Board and Agenda start on its next restart.\nRestart it the way it was installed.\n',
+    );
     should(io.stdout()).not.containEql('is now on');
+  });
+
+  it('says the file is written and why the restart threw, steering to no other home and no raw systemctl', async () => {
+    const ownership = new Error(
+      '/h/.config/systemd/user/fyd.service supervises the fyd for /home/x/.ferretry, not /home/x/.ferretry5, and there is one per host; nothing was changed. Run this again with FY_HOME=/home/x/.ferretry to manage that daemon, or uninstall it that way first',
+    );
+    const refused = world(
+      { 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] },
+      ['agenda', 'board'],
+      { throws: ownership },
+    );
+    should(await runFy(['plugin', 'on', 'agenda'], refused.world)).equal(1);
+    should(refused.io.stderr()).equal(
+      'config/plugins.yaml is written (Board and Agenda on); the daemon did not restart, so Board and Agenda start on its next restart.\n/h/.config/systemd/user/fyd.service supervises the fyd for /home/x/.ferretry, not /home/x/.ferretry5, and there is one per host; nothing was changed.\nRestart it the way it was installed.\n',
+    );
+    should(refused.io.stderr()).not.containEql('FY_HOME=').and.not.containEql('systemctl --user restart');
+    should(refused.io.stdout()).not.containEql('is now on');
+    const timeout = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['voice'], {
+      throws: new Error('the daemon did not answer within 30s\nsecond line'),
+    });
+    should(await runFy(['plugin', 'on', 'voice'], timeout.world)).equal(1);
+    should(timeout.io.stderr()).equal(
+      'config/plugins.yaml is written (Voice on); the daemon did not restart, so Voice starts on its next restart.\nthe daemon did not answer within 30s\nRestart it the way it was installed.\n',
+    );
+    const behind = world({ 'GET /v1/config/file': [FILE('work: on\n')] }, ['agenda', 'board'], {
+      throws: new Error('no fyd found'),
+    });
+    should(await runFy(['plugin', 'on', 'agenda'], behind.world)).equal(1);
+    should(behind.io.stderr()).containEql('is written (Agenda on); the daemon did not restart');
+  });
+
+  it('says the restart happened but could not be checked when the inventory read after it fails', async () => {
+    const { world: w, io } = world(
+      { 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] },
+      ['agenda', 'board'],
+      { readThrows: new Error('connection refused') },
+    );
+    should(await runFy(['plugin', 'on', 'agenda'], w)).equal(1);
+    should(io.stderr()).equal(
+      'config/plugins.yaml is written (Board and Agenda on) and the daemon restarted, but what it runs could not be read afterwards.\nconnection refused\nCheck with `fy plugin list`.\n',
+    );
+  });
+
+  it('refuses in a ferret pane before reading anything, in every branch, and restarts nothing', async () => {
+    const environment = { FY_SESSION_ID: 'f1', FY_SESSION_TOKEN: 'fys_x' };
+    for (const [file, off] of [
+      ['', ['agenda', 'board']],
+      ['work: on\n', ['agenda', 'board']],
+      ['work: on\n', []],
+    ] as const) {
+      const pane = world({ 'GET /v1/config/file': [FILE(file)], 'PUT /v1/config/file': [APPLIED] }, off, {
+        environment,
+      });
+      should(await runFy(['plugin', 'on', 'agenda'], pane.world)).equal(1);
+      should(pane.io.stderr()).containEql("this is the owner's command");
+      should(pane.transport.sent).have.length(0);
+      should(pane.restarts).deepEqual([]);
+    }
+    const off = world({ 'GET /v1/config/file': [FILE('')] }, [], { environment });
+    should(await runFy(['plugin', 'off', 'voice'], off.world)).equal(1);
+    should(off.restarts).deepEqual([]);
+  });
+
+  it('does not restart a daemon FY_URL names; writes, then says to restart it on its own machine', async () => {
+    const pinned = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['agenda', 'board'], {
+      environment: { FY_URL: 'http://other:7457' },
+    });
+    should(await runFy(['plugin', 'on', 'agenda'], pinned.world)).equal(0);
+    should(pinned.io.stdout()).equal(
+      'Turned Agenda on. Board and Agenda come on together.\nBoard and Agenda start when that daemon restarts: FY_URL names it, so restart it on its own machine with `fy daemon restart`\n',
+    );
+    should(pinned.restarts).deepEqual([]);
+    should(puts(pinned.transport)).have.length(1);
+    const already = world({ 'GET /v1/config/file': [FILE('work: on\n')] }, ['agenda', 'board'], {
+      environment: { FY_URL: 'http://other:7457' },
+    });
+    should(await runFy(['plugin', 'on', 'agenda'], already.world)).equal(0);
+    should(already.io.stdout()).containEql('already turns Agenda on; Agenda starts when that daemon restarts');
+    should(already.restarts).deepEqual([]);
+  });
+
+  it('does not restart after a write when the running daemon already matches the new file', async () => {
+    const on = world({ 'GET /v1/config/file': [FILE('work: off\n')], 'PUT /v1/config/file': [APPLIED] });
+    should(await runFy(['plugin', 'on', 'agenda'], on.world)).equal(0);
+    should(on.io.stdout()).equal(
+      'Turned Agenda on. Board and Agenda come on together.\nThe daemon already runs Board and Agenda that way, so it was not restarted.\n',
+    );
+    const off = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['voice']);
+    should(await runFy(['plugin', 'off', 'voice'], off.world)).equal(0);
+    should(off.io.stdout()).equal(
+      'Turned Voice off.\nThe daemon already runs Voice that way, so it was not restarted.\n',
+    );
+    for (const done of [on, off]) should(done.restarts).deepEqual([]);
   });
 
   it('fails when the restarted daemon still does not run what was asked', async () => {
