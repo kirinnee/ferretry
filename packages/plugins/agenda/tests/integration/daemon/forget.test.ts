@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test';
 import type { StateFileDef } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { state } from '@ferretry/kernel/host';
-import { MODES, NUDGES, REST_NUDGES, SEEN } from '../../../contract/index.ts';
+import { DAEMON_AGENDA_ID, MODES, NUDGES, REST_NUDGES, SEEN } from '../../../contract/index.ts';
 import { StateForgetter } from '../../../daemon/adapters/state-forget.ts';
 
 const AT = InstantSchema.parse('2026-12-01T00:00:00.000Z');
@@ -114,5 +114,16 @@ describe('an archived ferret', () => {
       await forget.ask('f1', `A${n}`);
     }
     expect((await sizes()).seen).toBeLessThan(200);
+  }, 120_000);
+
+  test('30,000 MACHINE asks (no ferret: the machine board) are seen and archived one by one: the seen file stays empty', async () => {
+    const { seeds, sizes, held, forget } = world();
+    await seeds(DAEMON_AGENDA_ID, []);
+    for (let n = 0; n < 30_000; n += 1) {
+      await seeds(DAEMON_AGENDA_ID, [`A${n}`]);
+      await forget.ask(DAEMON_AGENDA_ID, `A${n}`);
+    }
+    expect((await sizes()).seen).toBeLessThan(200);
+    expect(Object.keys((await held(SEEN))?.seen ?? {})).toEqual([]);
   }, 120_000);
 });

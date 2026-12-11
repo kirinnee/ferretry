@@ -7,6 +7,7 @@ import {
   AgendaBuzzed,
   type AgendaApi,
   AgendaModeChanged,
+  DAEMON_AGENDA_ID,
   type AgendaConfig,
   type BuzzKind,
 } from '../contract/index.ts';
@@ -263,12 +264,12 @@ export default implementDaemon(manifest, {
       }),
       provides: { agenda: api },
       subscribers: {
-        // An ask was archived (retention): its seen mark and rest-nudge counters can never matter again. At most once, so a
-        // lost wake-up leaves the row until its ferret is archived (declared gap).
+        // An ask was archived (retention): its seen mark and rest-nudge counters can never matter again. A machine ask has no
+        // ferret and is marked seen under the machine board's own id, so it is forgotten there. At most once, so a lost
+        // wake-up leaves the row until its ferret is archived (declared gap; a machine row has no such later drop).
         'asks.v2.archived': async ({ ask, ferret }) => {
-          if (ferret === undefined) return;
           await forget
-            .ask(ferret, ask)
+            .ask(ferret ?? DAEMON_AGENDA_ID, ask)
             .catch(error => warn(`agenda could not forget the archived ask ${ask}: ${String(error)}`));
         },
         // The owner answered it, so they have seen it.

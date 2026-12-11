@@ -135,6 +135,26 @@ describe('what an archive makes the agenda forget (R1)', () => {
     expect(modes()).not.toContain('f1');
   });
 
+  test('a machine ask (no ferret) that was archived loses its seen mark too, and a ferret ask beside it keeps its own', async () => {
+    const { host, store, warnings } = await world();
+    const ref = await raiseAsk(store, 'f1', 'e1');
+    host.emit(AskAnsweredV2, { ask: ref, answerId: ANSWER_ID as never, raiser: 'agenda' });
+    await host.settle();
+    const files = host.state('agenda').files;
+    const held = JSON.parse(files.get('seen.json') ?? '{}') as { seen: Record<string, Record<string, string>> };
+    const at = Object.values(held.seen.f1 ?? {})[0] ?? '2026-12-01T00:00:00.000Z';
+    held.seen['machine-agenda'] = { A901: at };
+    files.set('seen.json', JSON.stringify(held));
+
+    host.emit(AskArchivedV2, { ask: 'A901' as never });
+    await host.settle();
+
+    const after = JSON.parse(files.get('seen.json') ?? '{}') as { seen: Record<string, Record<string, string>> };
+    expect(Object.keys(after.seen)).toEqual(['f1']);
+    expect(Object.keys(after.seen.f1 ?? {})).toEqual([ref]);
+    expect(warnings()).toEqual([]);
+  });
+
   test('an archive of a ferret or an ask the agenda never recorded is a warning-free no-op', async () => {
     const { host, store, changed, warnings } = await world();
     const ref = await raiseAsk(store, 'f1', 'e1');

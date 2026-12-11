@@ -7,6 +7,7 @@ import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { ZodError } from 'zod';
 import { type AskKind, AskRefusedError, NOTICE_BUZZ_URGENCY } from '../../../../contract/v2/index.ts';
 import { AskUnavailableError } from '../../../../daemon/lib/store/ports.ts';
+import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
 import { write } from '../../../support/daemon/find-rig.ts';
 import { agentIn, device, human, jsonBody, NO_CALLER, routeDispatcher, warden } from './support.ts';
 
@@ -910,5 +911,51 @@ describe('a notice that asks for the phone (`fy notify --buzz`)', () => {
     const silent = await read(quiet, 'Do not buzz me');
     expect([buzzing?.type, buzzing?.urgency]).toEqual(['notice', NOTICE_BUZZ_URGENCY]);
     expect([silent?.type, silent?.urgency]).toEqual(['notice', 1]);
+  });
+});
+
+describe('R1 M1: an archived ask (closed, then old) is still read by the per-ferret routes, and still refuses acts', () => {
+  test('show, versions and conversation serve it read-only; an answer to it is "not there" as before', async () => {
+    const added = AgendaSnapshotSchema.parse(
+      jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Archive me' })),
+    );
+    const id = added.items.find(item => item.subject === 'Archive me')?.id as string;
+    const answered = await send(FERRET, human, {
+      action: 'resolve',
+      id,
+      response: { kind: 'multiple-choice', choice: 'Yes' },
+    });
+    expect(answered.status).toBe(200);
+    expect(await new AsksRetentionDb(rig.store()).archive({ id })).toMatchObject({ result: 'archived' });
+    expect(
+      (
+        await rig
+          .service()
+          .view('asks')
+          .show(id as never)
+      )?.state,
+    ).toBe('archived');
+
+    const shown = await get(FERRET, human, `/${id}`);
+    expect(shown.status).toBe(200);
+    expect(jsonBody(shown)).toMatchObject({ id, subject: 'Archive me' });
+    expect((await get(FERRET, human, `/${id}/versions`)).status).toBe(200);
+    expect((await get(FERRET, human, `/${id}/conversation`)).status).toBe(200);
+
+    // Acts keep refusing: a closed ask takes no answer, said as today.
+    const again = await send(FERRET, human, {
+      action: 'resolve',
+      id,
+      response: { kind: 'multiple-choice', choice: 'No' },
+    });
+    expect(again.status).toBe(404);
+    expect(
+      (
+        (await rig
+          .service()
+          .view('asks')
+          .show(id as never)) as { answer?: { choice?: string } }
+      ).answer?.choice,
+    ).toBe('Yes');
   });
 });
