@@ -66,7 +66,7 @@ describe('a try build (the define compiled in)', () => {
     const answer = await compiled(TRY, { FY_TRY_SLOT: '0' }, 7600);
     expect(answer.exit).toBe(78);
     expect(answer.said.join('')).toContain('https://ferretry.pages.dev');
-    expect(answer.said.join('')).toContain('fyd: this is a TRY build');
+    expect(answer.said.join('')).toContain('fyd: this is a TEST build');
   });
 
   test('refuses off a try port', async () => {
@@ -81,5 +81,31 @@ describe('a try build (the define compiled in)', () => {
       expect(answer.exit).toBe(78);
       expect(answer.said.join('')).toContain('FY_TRY_SLOT');
     }
+  });
+});
+
+describe('the preview build (the define compiled in, on the preview origin)', () => {
+  const PREVIEW = { ...TRY, __FY_HOSTED_APP_ORIGIN__: '"https://ferretry-v5.pages.dev"' };
+
+  test('boots on port 7457 with FY_PREVIEW_INSTANCE=1', async () => {
+    expect(await compiled(PREVIEW, { FY_PREVIEW_INSTANCE: '1' }, 7457)).toEqual({ exit: null, said: [] });
+  });
+
+  test('refuses without the unit marker, off 7457, or with a try slot instead of the marker', async () => {
+    const noMarker = await compiled(PREVIEW, {}, 7457);
+    expect(noMarker.exit).toBe(78);
+    expect(noMarker.said.join('')).toContain('FY_PREVIEW_INSTANCE is not 1');
+    const wrongPort = await compiled(PREVIEW, { FY_PREVIEW_INSTANCE: '1' }, 7458);
+    expect(wrongPort.exit).toBe(78);
+    expect(wrongPort.said.join('')).toContain('its port is 7458, not 7457');
+    const slotOnly = await compiled(PREVIEW, { FY_TRY_SLOT: '0' }, 7600);
+    expect(slotOnly.exit).toBe(78);
+  });
+
+  test('a build on the preview origin WITHOUT the define never looks (it is an ordinary build)', async () => {
+    expect(await compiled({ __FY_HOSTED_APP_ORIGIN__: '"https://ferretry-v5.pages.dev"' }, {}, 7000)).toEqual({
+      exit: null,
+      said: [],
+    });
   });
 });

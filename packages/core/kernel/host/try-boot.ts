@@ -1,14 +1,14 @@
 import { HOSTED_APP_ORIGIN } from '../contract/hosted-app.ts';
-import { TRY_INSTANCE, tryBootRefusal } from '../contract/try-instance.ts';
+import { PREVIEW_MARKER_NAME, TRY_INSTANCE, tryBootRefusal } from '../contract/try-instance.ts';
 
 /**
- * Whether this daemon may start where it is: always, unless it is a TRY build, which starts only in a `fy-try` container.
+ * Whether this daemon may start where it is: always, unless it is a TEST build (try or preview), which starts only in a `fy-try` container or as the preview (origin, port 7457 and FY_PREVIEW_INSTANCE=1).
  * The answer is a sentence (the boot is refused with exit 78) or `undefined`. A normal build never looks at its
  * environment here: `TRY_INSTANCE` is a compile-time `false` there.
  */
 export function tryBootRefusalFor(env: Readonly<Record<string, string | undefined>>, port: number): string | undefined {
   if (!TRY_INSTANCE) return undefined;
-  return tryBootRefusal({ origin: HOSTED_APP_ORIGIN, port, slot: env.FY_TRY_SLOT });
+  return tryBootRefusal({ origin: HOSTED_APP_ORIGIN, port, slot: env.FY_TRY_SLOT, preview: env[PREVIEW_MARKER_NAME] });
 }
 
 /** The exit a refused try boot ends with (`EX_CONFIG`, as every other refused boot). */

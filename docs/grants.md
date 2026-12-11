@@ -1073,9 +1073,14 @@ request schemas are empty objects. That is a real weakening and it is stated rat
 
 ## Test builds ask no passkey
 
-A **try instance** (`scripts/local/try/`, one per pull request) is compiled with a build-time fact,
+A **test build** is one of exactly two things: a **try instance** (`scripts/local/try/`, one per pull request) or the
+owner's **5.0 preview** (`https://ferretry-v5.pages.dev`, the `fy5` test install on port 7457; owner order 2026-12-11, because
+the passkey was blocking testing). Both are compiled with a build-time fact,
 `TRY_INSTANCE` (`packages/core/kernel/contract/try-instance.ts`), and nothing else can turn it on: no file,
-variable or route. In such a build a paired device counts as **unlocked and stepped up for every use and configure
+variable or route. The preview is told apart from a try instance by its origin alone (one check, `testInstanceKind`); it also
+needs `FY_PREVIEW_INSTANCE=1` in its unit and exactly port 7457 to boot, and its app shows "TEST INSTANCE · PREVIEW · no passkey".
+A **release build can never carry it**: `scripts/validate/try-instance.sh` fails when any release, nix-release, Homebrew,
+deb/rpm or goreleaser route could set it, and the build script refuses it on any origin but the two test ones. In such a build a paired device counts as **unlocked and stepped up for every use and configure
 act**, so no passkey ceremony is ever asked (the test machine has none to give). Gate's step-up witness
 (`FailClosedStepUps.skipsPasskey`) is the one place it lives; the app's passkey prompt, its "Add a passkey / Not now" screen after
 pairing, the onboarding Passkey step and the "no passkey yet" line are all quiet under the same fact.
