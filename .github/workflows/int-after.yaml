@@ -6,19 +6,19 @@ name: Integration (5.0-after)
 # the branch and found some). This workflow is the guard: the same `integration.sh` as ci.yaml's `int` job (every
 # group, then the 100% ledger and the guarantee proof), ONCE A DAY, not on every push.
 #
-# WHEN IT RUNS. `schedule` (10:00 UTC, 2am PST) and `workflow_dispatch`, and a `push` to `rebuild/5.0-after` behind the
-# `gate` job. GitHub fires `schedule` only from the DEFAULT branch, and this file is not on `main` yet: until 5.0 is the
-# default branch the push is what starts the day's run (the first push after 22 h; every later push is skipped, and a
-# skipped run reads "skipped", never "cancelled"), and the cron takes over by itself on the switch. A dispatch always
-# runs, unless it sets `gate`, which applies the 22 h rule to it exactly as to a push.
+# WHEN IT RUNS. `schedule` (10:00 UTC, 2am PST), `workflow_dispatch` and EVERY `push` to `rebuild/5.0-after`: a push runs
+# the integration jobs exactly as a dispatch does and is never skipped (a skipped push once left a base break hidden behind
+# a green check). GitHub fires `schedule` only from the DEFAULT branch, and this file is not on `main` yet. A dispatch
+# always runs, unless it sets `gate`, which applies the 22 h rule (a green or running run of the last 22 h covers it).
 #
-# WHY NOT EVERY PUSH. The full set is ten shards of ~1.8k s in two 8x16 jobs (it was six shards of 2.6-3.1k s in one: 45-52 min wall, 60 min ceiling) and the
-# branch took 140 pushes in the 24 h to 10 Dec 08:00 UTC (measured: gh run list), so a run per push would queue
-# 100+ hours of runner time a day; once a day is the smallest schedule that still verifies the branch.
-# The day is taken only by a run whose integration job PASSED or is still going: a red, timed-out or cancelled run does
-# not hide the next push, so a fix is proven by the very next push (one running and one waiting run at most).
+# WHAT EVERY PUSH COSTS. The full set is ten shards of ~1.8k s in two 8x16 jobs (it was six shards of 2.6-3.1k s in one: 45-52 min wall, 60 min ceiling) and the
+# branch took 140 pushes in the 24 h to 10 Dec 08:00 UTC (measured: gh run list), so a run per push queues
+# 100+ hours of runner time a day: the owner's decision (2026-12-11) is that a base break hidden for a day costs more. A
+# job's concurrency group holds one running and one waiting run, so a newer push replaces the waiting one (that older
+# push then reads "cancelled", never green). The 22 h day-taking rule below is the dispatch `gate: true` option only.
 #
-# THE GUARD. A skipped push is not allowed to be silent: `guard` fails the push when the integration job was skipped and
+# THE GUARD. A skipped push is not allowed to be silent: `verdict` and `guard` both fail a PUSH whose integration job was
+# skipped. `guard` fails it when the integration job was skipped and
 # the gate did not succeed, or said run=true, or cites no covering run whose integration part (the shard jobs and the
 # judge job `Integration Tests`) ENDED green (scripts/ci/nightly-int-verdict.sh guard). A covering run still going is WAITED for
 # (at most 55 minutes, in this job's 60-minute timeout) and the push takes what it ends as: a cancelled, failed or timed-out
@@ -158,14 +158,14 @@ jobs:
         run: echo "❌ an integration part ended ${{ needs.int-shards.result }}; the verdict names its shards and files" >&2 && exit 1
 
   # A red night must reach a person: this reads the parts, turns a timeout or a cancel into red, and files the issue.
-  # `issues: write` is on THIS job only. It judges only a run whose `int` job actually started (success, failure,
-  # cancelled or timed out): a skipped `int` (the once-a-day gate said no, or the gate itself was cancelled by the
-  # next push) is not a night and files nothing; a broken gate shows as its own red Gate job. One group serialises the
+  # `issues: write` is on THIS job only. It judges a run whose `int` job actually started (success, failure,
+  # cancelled or timed out); a skipped `int` on a dispatch with `gate: true` is not a night and files nothing, but on a
+  # PUSH it is red (the push never skips the set); a broken gate shows as its own red Gate job. One group serialises the
   # issue find-then-create, so two runs can never both open "Nightly full CI red".
   verdict:
     name: Verdict
     needs: [gate, int]
-    if: ${{ always() && needs.int.result != 'skipped' }}
+    if: ${{ always() && (needs.int.result != 'skipped' || github.event_name == 'push') }}
     concurrency:
       group: ${{ github.workflow }}-verdict
       cancel-in-progress: false

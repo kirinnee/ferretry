@@ -169,10 +169,19 @@ test('integration.sh writes every shard list BEFORE the first test starts, so a 
   expect(script.indexOf('./scripts/ci/test.sh int')).toBeGreaterThan(listed);
 });
 
-test('a skipped integration job is no night: exit 0, no issue opened, commented on or closed', () => {
+test('a skipped integration job on a push is RED: the verdict fails, no issue is touched', () => {
   const t = setup();
   writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
-  const result = t.run(['verdict', t.parts, 'skipped']);
+  const result = t.run(['verdict', t.parts, 'skipped'], { GITHUB_EVENT_NAME: 'push' });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('never skips it');
+  expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
+});
+
+test('a skipped integration job on a gated dispatch is no night: exit 0, no issue opened, commented on or closed', () => {
+  const t = setup();
+  writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
+  const result = t.run(['verdict', t.parts, 'skipped'], { GITHUB_EVENT_NAME: 'workflow_dispatch' });
   expect(result.status).toBe(0);
   expect(result.stderr).not.toContain('❌');
   expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
@@ -278,11 +287,23 @@ const gateWith = (
       ],
     }),
   );
-  const result = t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after', ...env });
+  const result = t.run(['gate'], {
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    FY_NIGHTLY_GATE_INPUT: 'true',
+    GITHUB_REF_NAME: 'rebuild/5.0-after',
+    ...env,
+  });
   return { result, run: /run=(true|false)/.exec(t.output())?.[1] };
 };
 
-test('gate: a push is skipped when a run has a green or still-going full set from the last 22 hours, and names it', () => {
+test('gate: a push ALWAYS runs the full set, even when a green or running run of the last 22 hours exists', () => {
+  for (const job of ['success', 'active']) {
+    const g = gateWith(setup(), 3, job, { GITHUB_EVENT_NAME: 'push', FY_NIGHTLY_GATE_INPUT: 'false' });
+    expect(g.run).toBe('true');
+  }
+});
+
+test('gate: a gated dispatch is skipped when a run has a green or still-going full set from the last 22 hours, and names it', () => {
   for (const job of ['success', 'active']) {
     const g = gateWith(setup(), 3, job);
     expect(g.run).toBe('false');
@@ -292,7 +313,7 @@ test('gate: a push is skipped when a run has a green or still-going full set fro
   expect(t.output()).toContain('covered_by=5');
 });
 
-test('gate: a push runs when the last run is older than 22 hours, its job was skipped, or it was red', () => {
+test('gate: a gated dispatch runs when the last run is older than 22 hours, its job was skipped, or it was red', () => {
   expect(gateWith(setup(), 30, 'success').run).toBe('true');
   expect(gateWith(setup(), 3, 'skipped').run).toBe('true');
   expect(gateWith(setup(), 3, null).run).toBe('true');
@@ -400,9 +421,14 @@ test('gate: the current run never counts, and a schedule or a plain dispatch alw
     join(t.dir, 'jobs.json'),
     JSON.stringify({ jobs: [{ name: 'Integration Tests', conclusion: 'success' }] }),
   );
-  t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after' });
+  t.run(['gate'], {
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    FY_NIGHTLY_GATE_INPUT: 'true',
+    GITHUB_REF_NAME: 'rebuild/5.0-after',
+  });
   expect(t.output()).toContain('run=true');
   expect(gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'schedule' }).run).toBe('true');
+  expect(gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'push' }).run).toBe('true');
   expect(
     gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'workflow_dispatch', FY_NIGHTLY_GATE_INPUT: 'false' }).run,
   ).toBe('true');
@@ -438,7 +464,11 @@ const gateOverParts = (shards: (string | null)[], judge: string | null | undefin
       ],
     }),
   );
-  t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after' });
+  t.run(['gate'], {
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    FY_NIGHTLY_GATE_INPUT: 'true',
+    GITHUB_REF_NAME: 'rebuild/5.0-after',
+  });
   return t.output().includes('run=false') ? 'covered' : 'runs';
 };
 

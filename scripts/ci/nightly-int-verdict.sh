@@ -6,11 +6,12 @@ set -euo pipefail
 # a stock GitHub runner with no Nix.
 #
 #   nightly-int-verdict.sh gate
-#       Decide whether the full set runs. A PUSH (and a dispatch that asks for it with `gate: true`) runs it only when
+#       Decide whether the full set runs. A PUSH to the base branch ALWAYS runs it (a skipped push once hid a base break
+#       behind a green check); only a dispatch that asks for it with `gate: true` runs it only when
 #       no run of this workflow on this branch has a GREEN or STILL-GOING integration job that started in the last
 #       FY_NIGHTLY_GATE_HOURS (22) hours: a day is taken by a run that is passing or not over yet, never by one that
 #       failed, timed out or was cancelled (the next push proves the fix instead of waiting for tomorrow; the job's
-#       concurrency group keeps that to one running and one waiting run). Every other event (schedule, plain dispatch)
+#       concurrency group keeps that to one running and one waiting run). Every other event (push, schedule, plain dispatch)
 #       always runs. Writes `run=true|false` and, when it skips, `covered_by=<run id>` to $GITHUB_OUTPUT.
 #       A gate that cannot ask GitHub says so and RUNS: a broken gate must never skip a night.
 #
@@ -75,7 +76,7 @@ covers_the_day() {
 gate() {
   local event="${GITHUB_EVENT_NAME:-}" hours="${FY_NIGHTLY_GATE_HOURS:-22}" branch="${GITHUB_REF_NAME:-}"
   local repo="${GITHUB_REPOSITORY:-}" current="${GITHUB_RUN_ID:-0}"
-  if [[ ${event} != "push" && ! (${event} == "workflow_dispatch" && ${FY_NIGHTLY_GATE_INPUT:-false} == "true") ]]; then
+  if [[ ! (${event} == "workflow_dispatch" && ${FY_NIGHTLY_GATE_INPUT:-false} == "true") ]]; then
     echo "📝 gate: ${event} always runs the full set" | tee -a "${summary}"
     emit_output "run=true"
     return 0
@@ -184,6 +185,11 @@ bullets() {
 verdict() {
   local dir=${1:?usage: $0 verdict <parts-dir> <int-job-result>} int_result=${2:?usage: $0 verdict <parts-dir> <int-job-result>}
   local groups="config/test-groups.json" red=0 report="${dir}/report.md"
+  # A PUSH to the base branch never skips the integration job: a skip there is red (no issue: nothing ran to report on).
+  if [[ ${int_result} == "skipped" && ${GITHUB_EVENT_NAME:-} == "push" ]]; then
+    echo "❌ the integration job was skipped on a push: a push to the base branch runs the full set, never skips it" | tee -a "${summary}" >&2
+    return 1
+  fi
   # A skipped integration job is not a night: nothing ran, so there is nothing to judge, no issue to open or close.
   if [[ ${int_result} == "skipped" ]]; then
     echo "📝 the integration job was skipped (the once-a-day gate); nothing to judge, no issue opened or closed" | tee -a "${summary}"
