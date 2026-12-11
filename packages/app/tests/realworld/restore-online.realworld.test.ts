@@ -46,7 +46,12 @@ const header = (page: Page): Promise<{ words: string; shown: boolean }> =>
         shown: box !== undefined && box.width > 0 && box.left >= 0 && box.right <= window.innerWidth,
       };
     })
-    .catch(() => ({ words: 'unreadable', shown: false }));
+    .catch((error: unknown) => ({
+      words: `unreadable (${String(error instanceof Error ? error.message : error)
+        .split('\n')[0]
+        ?.slice(0, 120)})`,
+      shown: false,
+    }));
 
 /** How long "Online" must hold before it counts: a header that has not yet noticed the cut says "Online" too. */
 const SETTLE_MS = 2_500;
@@ -111,6 +116,15 @@ for (const carrier of ['direct', 'relayed'] as const) {
       const target = await world.pairTarget();
       page = (await world.phone()).page;
       sessions = watchSessions(page);
+      // What the page itself says happened to it: a navigation, a crash or a close is not the feed's doing and is named.
+      page.on('crash', () => console.log(`PAGE ${carrier} crashed`));
+      page.on('close', () => console.log(`PAGE ${carrier} closed`));
+      page.on('framenavigated', frame => {
+        if (frame === page.mainFrame())
+          console.log(
+            `PAGE ${carrier} navigated to ${new URL(frame.url()).pathname.replace(/\/d\/[^/]+/, '/d/<daemon>')}`,
+          );
+      });
       await page.goto(target.url);
       // The code goes in after the navigation, where no tool echoes it.
       await page.evaluate(fragment => {
@@ -173,7 +187,14 @@ for (const carrier of ['direct', 'relayed'] as const) {
 
     test(`the idle case: quiet for ${Math.round(IDLE_MS / 1000)} s, one cut, no one touches the page`, async () => {
       await quietPage(390);
-      await sleep(IDLE_MS);
+      // Quiet, but looked at once in a while (a read of the header, never a press), so a page the browser lost is found when it
+      // was lost and not at the end.
+      for (let waited = 0; waited < IDLE_MS; waited += 30_000) {
+        await sleep(Math.min(30_000, IDLE_MS - waited));
+        const seen = await header(page);
+        if (seen.words !== 'Online')
+          console.log(`IDLE ${carrier} after ${Math.round((waited + 30_000) / 1000)} s the header says ${seen.words}`);
+      }
       expect((await header(page)).words).toBe('Online'); // idle alone costs nothing
       const cdp = await page.context().newCDPSession(page);
       await cdp.send('Network.enable');
