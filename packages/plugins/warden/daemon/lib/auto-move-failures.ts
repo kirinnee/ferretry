@@ -66,6 +66,17 @@ export class AutoMoveFailures {
     });
   }
 
+  /** The owner has been asked to approve the move, so the ferret is no longer one the Warden failed: drop it from the list. */
+  forget(sessionId: string): Promise<void> {
+    return this.queue.run(async () => {
+      const held = await this.store.read();
+      if (!(sessionId in held)) return;
+      const { [sessionId]: _dropped, ...rest } = held;
+      await this.store.write(rest);
+      await this.refresh();
+    });
+  }
+
   /** Drop what no longer needs a move, then raise, refresh or close the item. */
   reconcile(): Promise<void> {
     return this.queue.run(async () => await this.refresh());

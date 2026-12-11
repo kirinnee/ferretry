@@ -26,9 +26,6 @@ interface UsageWindow {
   readonly usedPercent?: number | undefined;
   readonly resetsAt?: string | undefined;
 }
-/** The pool a login names (Logins' `LoginPoolSchema`): the owner says which before any automatic move may use it. */
-type LoginPoolWord = 'personal' | 'work';
-
 /** A login that ended: the sign-in counter it ended at, why and since when (Logins' `LoginEndedSchema`). */
 interface LoginEndedFact {
   readonly signIn: number;
@@ -40,8 +37,6 @@ export interface FleetCredentialView {
   readonly id: string;
   readonly harness?: string;
   readonly store?: string;
-  /** `personal` or `work`. Absent: never an automatic move's target, and never moved by one (fail closed). */
-  readonly pool?: LoginPoolWord | undefined;
   /** The provider the login declares it is; absent for a login that says nothing. */
   readonly provider?: 'anthropic' | 'openai' | undefined;
   /** Set while the login is ended. A level, re-stated by every read while it holds. */

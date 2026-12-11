@@ -486,37 +486,6 @@ describe('the Warden’s resumes are automatic and its own (ResumeOptions.automa
   });
 });
 
-describe('the Warden moves a ferret to another login (a failover, through Ferrets’ move)', () => {
-  it('should move the same ferret onto the named runtime moved by the Warden (today’s movedBy only), and report it done', async () => {
-    // Arrange
-    const { ferrets, remedies, acted } = subject();
-    ferrets.add({ id: ferretId('f1'), state: 'working', runtime: 'claude-a' as never });
-
-    // Act
-    await remedies.failover('f1', 'claude-b');
-
-    // Assert
-    should(ferrets.moves).eql([
-      { ferret: 'f1', runtime: 'claude-b', options: { movedBy: 'warden', origin: AGENT_ORIGIN } },
-    ]);
-    should(acted).eql(['f1 failover done']);
-  });
-
-  it('should throw Ferrets’ own reason when the move is refused, and report it failed', async () => {
-    // Arrange
-    const { ferrets, remedies, acted } = subject();
-    ferrets.add({ id: ferretId('f1'), state: 'working' });
-    ferrets.refuseMove = { code: 'move_refused', reason: 'a tool is running' };
-
-    // Act
-    const refused = await remedies.failover('f1', 'claude-b').catch((error: Error) => error);
-
-    // Assert
-    should((refused as Error).message).equal('the move was refused: a tool is running');
-    should(acted).eql(['f1 failover failed']);
-  });
-});
-
 describe('D2 #19 every word the Warden types is Conversation’s warden caller, never the owner or a ferret', () => {
   const callers = (conversation: ConversationApi): { ferret: string; caller: unknown; label: unknown }[] => {
     const seen: { ferret: string; caller: unknown; label: unknown }[] = [];
