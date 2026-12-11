@@ -32,6 +32,7 @@ import {
 import {
   AskConflictError,
   AskForbiddenError,
+  encodeOffset,
   AskNotFoundError,
   AskQueryError,
   AskRefusedError,
@@ -63,6 +64,25 @@ const CLOSED_LIMIT = 100;
 /** One wire fragment of a conversation entry (UTF-16 units). */
 
 type Call = CallContext;
+
+/** The most child pages a conversation's message count walks (of up to 100 messages each): the count is bounded, never a drain. */
+const COUNT_PAGES = 5;
+
+/** How many messages a thread holds, counted over at most {@link COUNT_PAGES} child pages; `truncated` when the thread goes on past them (the count is then a floor). */
+async function countMessages(
+  asks: ReturnType<AsksService['view']>,
+  id: string,
+): Promise<{ total: number; truncated: boolean }> {
+  let total = 0;
+  let cursor: string | undefined;
+  for (let pages = 0; pages < COUNT_PAGES; pages += 1) {
+    const page = await asks.child(id as never, 'messages', { limit: 100, ...(cursor === undefined ? {} : { cursor }) });
+    total += page.rows.length;
+    if (page.next === null) return { total, truncated: false };
+    cursor = page.next;
+  }
+  return { total, truncated: true };
+}
 
 /** The same body for an ask that is not there and one the caller may not know of: no existence oracle. */
 const notThere = (): never => {
@@ -346,13 +366,21 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const found = await readable(ctx, call, ferret, await service.row(id));
     if (found === undefined) return notThere();
     // A Warden ask's conversation is not a ferret's to read; the page of an empty thread is what it gets.
-    const messages = found.cover === 'project' ? [] : (await asks.child(id as never, 'messages', { limit: 200 })).rows;
     const { index, offset } = query.data;
-    const entry = messages[index];
-    if (index > messages.length || (entry === undefined ? offset !== 0 : offset > entry.text.length))
-      throw new NoEffectError(400, 'conversation cursor is outside the thread', 'invalid');
-    if (entry === undefined)
-      return jsonResponse(AgendaConversationPageSchema.parse({ total: messages.length, index, offset }));
+    const warden = found.cover === 'project';
+    const { total, truncated } = warden ? { total: 0, truncated: false } : await countMessages(asks, id);
+    // The entry is ONE child page of one row, read by its key: a message's `seq` is its index plus one (messages are never
+    // deleted), so the cursor after `index` names the message at `index`, whatever a child page holds. No thread is drained.
+    const read = warden
+      ? undefined
+      : await asks.child(id as never, 'messages', { limit: 1, cursor: encodeOffset(index) });
+    const entry = read?.rows[0];
+    // With no message at `index` the page is the end of the thread, which only a count that was not cut short can vouch for.
+    const outside = entry === undefined ? truncated || index !== total || offset !== 0 : offset > entry.text.length;
+    if (outside) throw new NoEffectError(400, 'conversation cursor is outside the thread', 'invalid');
+    // A cut-short count is a floor (`truncated`): the page still says it, and the message is served.
+    const counted = { total: Math.max(total, index + 1), ...(truncated ? { truncated: true as const } : {}) };
+    if (entry === undefined) return jsonResponse(AgendaConversationPageSchema.parse({ total, index, offset }));
     // A message is at most 2 KiB (the store's cap), so it is always one page: the cursor only walks from message to message.
     const text = entry.text.slice(offset);
     const by =
@@ -361,10 +389,10 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         : entry.who === found.row.from_ferret
           ? 'ferret'
           : 'daemon';
-    const next = index + 1 < messages.length ? { index: index + 1, offset: 0 } : undefined;
+    const next = read?.next === null ? undefined : { index: index + 1, offset: 0 };
     return jsonResponse(
       AgendaConversationPageSchema.parse({
-        total: messages.length,
+        ...counted,
         index,
         offset,
         entry: { at: entry.at, by, text: text === '' ? ' ' : text, via: 'answer' },

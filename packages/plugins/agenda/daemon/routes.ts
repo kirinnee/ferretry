@@ -10,6 +10,7 @@ import {
   type AskFindQuery,
   type AskFull,
   listedBoard,
+  NOTICE_BUZZ_URGENCY,
   RequestIdSchema,
 } from '@ferretry/core-asks/contract/v2';
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
@@ -58,9 +59,9 @@ const entityTag = (body: string): string => `"${createHash('sha256').update(body
 
 const OWNER_ONLY = 'only the owner answers the machine agenda';
 
-/** Whether an ask made a buzz of its own: a task's ask, or a notice that is urgent (G: v2 has no `blocking` flag; urgency 2+ is its stand-in). */
+/** Whether an ask made a buzz of its own: a task's ask, or a notice that is urgent (G: v2 has no `blocking` flag; urgency from NOTICE_BUZZ_URGENCY is its stand-in). */
 const askBuzzes = (ask: Pick<AskFull, 'about' | 'raisedBy' | 'type' | 'urgency'>): boolean =>
-  isCardAsk(ask) || (ask.type === 'notice' && ask.urgency >= 2);
+  isCardAsk(ask) || (ask.type === 'notice' && ask.urgency >= NOTICE_BUZZ_URGENCY);
 
 /** What the routes are built from. */
 export interface AgendaRouteParts {

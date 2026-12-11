@@ -79,12 +79,30 @@ describe('the agenda context Asks binds from agenda.context, over real lineage',
     expect(await bind({}).reach.mayTouch('child', 'child')).toBe(false);
   });
 
-  test('reach.startedByWarden: only a ferret Ferrets records as the Warden’s; no Ferrets says no', async () => {
+  test('reach.startedByWarden: only a ferret Ferrets records as the Warden’s; Ferrets that cannot answer says it IS (the safe side)', async () => {
     const reach = bind({ ferrets }).reach;
     expect(await reach.startedByWarden('investigator')).toBe(true);
     expect(await reach.startedByWarden('lead')).toBe(false);
-    expect(await reach.startedByWarden('ghost')).toBe(false);
-    expect(await bind({}).reach.startedByWarden('investigator')).toBe(false);
+    // Ferrets off, a read that fails, or a ferret it cannot read (`get` says undefined): read as the Warden's, never plain.
+    expect(await reach.startedByWarden('ghost')).toBe(true);
+    expect(await bind({}).reach.startedByWarden('investigator')).toBe(true);
+    expect(await bind({}).reach.startedByWarden('lead')).toBe(true);
+    const down = bind({ ferrets: { ...ferrets, get: async () => Promise.reject(new Error('down')) } });
+    expect(await down.reach.startedByWarden('lead')).toBe(true);
+  });
+
+  test('with Ferrets unavailable a ferret caller reads an ask a ferret raised as omitted, not plain', async () => {
+    const reach = bind({}).reach;
+    const row = {
+      raiser: 'plugin',
+      raised_by: 'agent',
+      from_ferret: 'investigator',
+      about_kind: 'ferret',
+      about_ref: 'child',
+    } as never;
+    expect(await coverOf(reach, 'lead', 'lead', row)).toBe('omit');
+    // The owner and a device read everything whatever Ferrets says.
+    expect(await coverOf(reach, undefined, 'lead', row)).toBe('plain');
   });
 
   test('handed to the Warden-ask visibility rule: a lead reads its investigator’s notice projected, a stranger not at all', async () => {

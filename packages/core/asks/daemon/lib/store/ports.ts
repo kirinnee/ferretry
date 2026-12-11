@@ -1,6 +1,6 @@
 import type { DbFailure, DbResult, Mutation, MutationAnswer, WorkerDb } from '@ferretry/kernel/worker-db';
 import { AskConflictError } from '../../../contract/v2/index.ts';
-import type { Plan, CHILD_SQL } from './queries.ts';
+import type { Plan } from './queries.ts';
 import type { AskDb } from './rows.ts';
 
 /** The database could not answer in time or at all (busy, timed out, down, damaged): the act did NOT happen, or its outcome is unknown, so retry with the same request id. */
@@ -40,6 +40,5 @@ export interface AsksStorePort {
   keyed(raiser: string, raiseKey: string): Promise<AskDb | undefined>;
   rows<Row>(plan: Plan): Promise<readonly Row[]>;
   one<Row>(plan: Plan): Promise<Row | undefined>;
-  child<Row>(which: keyof typeof CHILD_SQL, id: number, limit: number, offset: number): Promise<readonly Row[]>;
   commit(mutation: Mutation): Promise<DbResult<MutationAnswer>>;
 }

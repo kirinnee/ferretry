@@ -204,16 +204,19 @@ export function planDelta(ids: readonly number[], query: AskFindParsed, caller: 
 /** Whether an ask exists, by its primary key: a child page of nothing is a 404, not an empty page. */
 export const planAskExists = (id: number): Plan => ({ sql: 'SELECT id FROM asks WHERE id = ? LIMIT 1', params: [id] });
 
-/** The next tab after `afterOrd`, ONE row (a tab body can be 64 KiB, so a page is built a row at a time). */
-export const planTab = (id: number, afterOrd: number): Plan => ({
-  sql: 'SELECT tab, ord, body FROM ask_tabs WHERE ask_id = ? AND ord > ? ORDER BY ord LIMIT 1',
-  params: [id, afterOrd],
+/** The first tab at or after `ord`, WITHOUT its body: its name and its length in characters (a body is read in chunks, see {@link planTabChunk}). */
+export const planTabFrom = (id: number, ord: number): Plan => ({
+  sql: 'SELECT tab, ord, length(body) AS len FROM ask_tabs WHERE ask_id = ? AND ord >= ? ORDER BY ord LIMIT 1',
+  params: [id, ord],
 });
 
-/** Whether a tab follows `ord`, without its body. */
-export const planTabAfter = (id: number, ord: number): Plan => ({
-  sql: 'SELECT ord FROM ask_tabs WHERE ask_id = ? AND ord > ? LIMIT 1',
-  params: [id, ord],
+/** The most characters of a tab body one statement reads: six JSON bytes each (`\u0001`) stay inside the worker's point cap, whatever the text. */
+export const TAB_CHUNK_CHARS = Math.floor((DB_LIMITS.pointCapBytes - 1_024) / JSON_BYTES_PER_UNIT);
+
+/** `size` characters of one tab's body from the 1-based character `from` (SQLite counts characters, never splitting a surrogate pair). */
+export const planTabChunk = (id: number, ord: number, from: number, size: number): Plan => ({
+  sql: 'SELECT substr(body, ?, ?) AS part FROM ask_tabs WHERE ask_id = ? AND ord = ?',
+  params: [from, size, id, ord],
 });
 
 /** Messages after `afterSeq` by the primary key `(ask_id, seq)`: a range, never an OFFSET. */
