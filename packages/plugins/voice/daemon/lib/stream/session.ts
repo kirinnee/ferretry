@@ -33,6 +33,7 @@ import { wasStopped } from '../native/stopped.ts';
 import { Deliverer, type SendMessage, type SendResult } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
 import { type KeptEntry, KeptOffer } from './kept.ts';
+import { logStreamEnd } from './end-log.ts';
 import { ReplyOut } from './reply-out.ts';
 import { startTailSpeak } from './tail-speak.ts';
 import type { CodecPort, StreamCodec } from './opus.ts';
@@ -679,15 +680,8 @@ export class VoiceStream implements SocketHandler {
   private finish(code: number): void {
     if (this.ended) return;
     this.ended = true;
-    // Counts and codes only, never words: when and why a stream ended, so a hang can be read off the log.
-    this.parts.log.info('voice.stream.end', {
-      stream: this.parts.streamId,
-      purpose: this.start?.purpose ?? 'none',
-      code,
-      ms: Math.round(this.parts.clock.nowMs() - this.openedAt),
-      unitsIn: this.uplink.unitsIn,
-      linesSpoken: this.replyOut.linesSpoken,
-    });
+    const end = { purpose: this.start?.purpose, code, openedAt: this.openedAt };
+    logStreamEnd(this.parts, { ...end, unitsIn: this.uplink.unitsIn, linesSpoken: this.replyOut.linesSpoken });
     this.dropStream();
     for (const cancel of this.cancels.splice(0)) cancel();
     this.nonces.release();
