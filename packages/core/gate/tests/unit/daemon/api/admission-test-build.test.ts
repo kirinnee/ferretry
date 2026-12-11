@@ -174,6 +174,15 @@ describe('define ON: no ceremony is ever asked, and the skip is named', () => {
     }
   });
 
+  test('a fresh proof is still granted when the audit log cannot be written', () => {
+    const w = world({ policy: tryGate, skipsPasskey: true, auditFails: true });
+    w.enrol('phone', FULL_DEVICE_GRANTS, false);
+    const { decision } = admit(w, terminalOpen, { device: 'phone' });
+    if (decision.outcome !== 'admitted') throw new Error('expected admitted');
+    expect(decision.standing.claimFreshStepUp?.(STEP_UP_ACTS.addDevice)).toBe(true);
+    expect(w.recorded).toEqual([]);
+  });
+
   test('the witness itself: with the fact on, fresh, stored and verify all yes; off, all no', async () => {
     const subject = { deviceId: 'phone', appSession: 's' };
     const on = new FailClosedStepUps(() => undefined, true);
