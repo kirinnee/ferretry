@@ -27,7 +27,7 @@ function Indicator({ runtime, entry }: { readonly runtime: ShellRuntime; readonl
   const identity = useMemo(() => identityOf(runtime, entry.plugin, 'device'), [runtime, entry.plugin]);
   const View = entry.view;
   return (
-    <ViewBoundary title={runtime.titleOf(entry.plugin)}>
+    <ViewBoundary title={runtime.titleOf(entry.plugin)} fallback={null}>
       <WithPluginIdentity identity={identity}>
         <WithoutShell>
           <Suspense fallback={null}>

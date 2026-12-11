@@ -46,6 +46,19 @@ describe('the top-chrome indicators', () => {
     expect(all('[data-slot="phone-title"] [data-page-theme-switch]')).toHaveLength(1);
   });
 
+  test('an indicator that throws draws nothing at all, so the phone title bar stays intact', async () => {
+    console.error = () => {};
+    const app = await bootApp({ surfaces: [signal], machines: ['d1'], path: '/d/d1/home', viewport: 'phone' });
+    view = app.view;
+    const slot = all('[data-slot="phone-title"] [data-slot="indicators"]');
+    expect(slot).toHaveLength(1);
+    // Only the working indicator is in the row: no "stopped working" sentence, no status line, from the one that threw.
+    expect(slot[0]?.children).toHaveLength(1);
+    expect(slot[0]?.querySelector('[role="status"]')).toBeNull();
+    expect(slot[0]?.textContent).toBe('');
+    expect(all('[data-slot="phone-title"] [data-page-theme-switch]')).toHaveLength(1);
+  });
+
   test('a wide screen draws them in the side bar top row, beside Find', async () => {
     console.error = () => {};
     const app = await bootApp({ surfaces: [signal], machines: ['d1'], path: '/d/d1/home', viewport: 'wide' });
