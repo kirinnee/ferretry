@@ -235,6 +235,9 @@ let
       # origin and the release key must come out, or the build stops (a missing key file only warns).
       definesStep = lib.optionalString preview ''
         export FY_HOSTED_APP_ORIGIN=${lib.escapeShellArg hostedAppOrigin}
+        # The preview is a TEST build (no passkey, two-hour codes): the one switch is honoured only for the preview origin,
+        # and this block exists only in the `-preview` derivations. scripts/validate/try-instance.sh holds both facts.
+        export FY_TRY_INSTANCE=1
         hosted_app_defines=()
         hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"
         while IFS= read -r define; do
