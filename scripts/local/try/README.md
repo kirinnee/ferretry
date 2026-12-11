@@ -93,7 +93,8 @@ it can touch only what is mounted into it (below), and a PR's build runs in a th
 6. Reads the running container back from `docker inspect` and refuses (and removes) an instance that is not exactly the
    shape below.
 7. Seeds it: `gate.yaml` (no passkey), `limits.yaml` (`enabled: false`), `runtime link claude-code` and `codex`, and a
-   sample project.
+   sample FOLDER (`/home/kirin/sample` in the container). It is NOT registered as a project: you do the Project step yourself
+   and pick it from the list.
 8. Proves the logins are personal, before and after linking (below).
 
 ## The container
@@ -142,16 +143,16 @@ daemon on the host. `pair` uses `docker exec -it` and still runs `tmux clear-his
 
 ## Where things live
 
-| What          | Where                                                                                                             |
-| ------------- | ----------------------------------------------------------------------------------------------------------------- |
-| state         | `~/.fy-try/slots.json` (pr, slot, built sha, created, app run id, logins)                                         |
-| a slot        | `~/.fy-try/<slot>/` with `bin/` and `home/`                                                                       |
-| trusted base  | `~/.fy-try/base`: a worktree of `origin/rebuild/5.0-after`, only for its PATH                                     |
-| port          | `7600 + slot` (inside the container; nothing is published)                                                        |
-| cache         | the docker volume `fy-try-bun-cache-<pr>` (one per PR; `down` removes it)                                         |
-| the allowlist | `~/.fy-try/allowed-accounts`: one address per line, `0600`, never printed                                         |
-| try logins    | `~/.fy-try/logins/{claude,codex}` (`0700`): `claude` is a HOME (`.claude/`, `.claude.json`), `codex` a CODEX_HOME |
-| sample        | `/home/kirin/sample` in the container's own layer (made again by every `up`)                                      |
+| What          | Where                                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| state         | `~/.fy-try/slots.json` (pr, slot, built sha, created, app run id, logins)                                          |
+| a slot        | `~/.fy-try/<slot>/` with `bin/` and `home/`                                                                        |
+| trusted base  | `~/.fy-try/base`: a worktree of `origin/rebuild/5.0-after`, only for its PATH                                      |
+| port          | `7600 + slot` (inside the container; nothing is published)                                                         |
+| cache         | the docker volume `fy-try-bun-cache-<pr>` (one per PR; `down` removes it)                                          |
+| the allowlist | `~/.fy-try/allowed-accounts`: one address per line, `0600`, never printed                                          |
+| try logins    | `~/.fy-try/logins/{claude,codex}` (`0700`): `claude` is a HOME (`.claude/`, `.claude.json`), `codex` a CODEX_HOME  |
+| sample        | `/home/kirin/sample` in the container's own layer (made again by every `up`; a folder, never a registered project) |
 
 ## Rules it keeps
 

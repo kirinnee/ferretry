@@ -922,13 +922,10 @@ function seed(slot: number): void {
     }
   }
 
-  step('registering the sample project');
+  // The folder is made but NOT registered: the person does the Project step themselves and picks it from the list.
+  step(`making the sample folder ${sampleDir(USER_HOME)} (not registered as a project: pick it in the Project step)`);
   const made = docker(['exec', containerName(slot), 'sh', '-c', SAMPLE_SCRIPT, 'sh', sampleDir(USER_HOME)]);
-  if (made.code !== 0) fail(`could not make the sample project: ${(made.err || made.out).trim()}`);
-  assertInstance(slot);
-  const project = fyCall(slot, ['project', 'add', sampleDir(USER_HOME), '--name', 'sample', '--json']);
-  if (project.code !== 0)
-    console.log(`  (the sample project was not registered: ${project.err.trim().split('\n')[0] ?? 'no answer'})`);
+  if (made.code !== 0) fail(`could not make the sample folder: ${(made.err || made.out).trim()}`);
 }
 
 // ─── login ───────────────────────────────────────────────────────────────────────────────────────────────────────

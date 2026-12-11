@@ -552,6 +552,8 @@ export function buildEnv(pr: number, toolDirs: readonly string[], buildTime: str
     LANG: 'C.UTF-8',
     PATH: [...toolDirs, '/usr/bin', '/bin'].join(':'),
     FY_HOSTED_APP_ORIGIN: appOrigin(pr),
+    // THE TRY SWITCH, set here and in `pwa-pages-try.yaml` and nowhere else: a daemon built with it asks no passkey of a paired device.
+    FY_TRY_INSTANCE: '1',
     COMPILE_TARGETS: BUILD_TARGET,
     // The tree is an export, not a checkout: `scripts/ci/setup.sh` would ask git for a toplevel. `compile.sh` installs itself.
     FY_CI_SETUP_DONE: '1',

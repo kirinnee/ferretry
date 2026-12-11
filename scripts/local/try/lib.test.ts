@@ -264,6 +264,7 @@ describe('the build container', () => {
       LANG: 'C.UTF-8',
       PATH: '/nix/store/a-bun/bin:/nix/store/b-jq/bin:/usr/bin:/bin',
       FY_HOSTED_APP_ORIGIN: 'https://try-pr-3100.ferretry-try.pages.dev',
+      FY_TRY_INSTANCE: '1',
       COMPILE_TARGETS: 'linux-x64-baseline',
       FY_CI_SETUP_DONE: '1',
       FY_BUILD_TIME: '1765000000',
@@ -1026,5 +1027,13 @@ describe('printing what a container wrote', () => {
     expect(source).not.toMatch(/\$\{runtime\.(name|store)\}/u);
     expect(source).not.toMatch(/\$\{read\.sentence\}/u);
     expect(source).not.toMatch(/\$\{live\.join/u);
+  });
+});
+
+describe('fy-try up seeds no project', () => {
+  test('the sample folder is made, and nothing registers it: the person does the Project step themselves', () => {
+    const source = readFileSync(new URL('./fy-try.ts', import.meta.url), 'utf8');
+    expect(source).toContain('SAMPLE_SCRIPT');
+    expect(source).not.toMatch(/'project',\s*'add'/u);
   });
 });
