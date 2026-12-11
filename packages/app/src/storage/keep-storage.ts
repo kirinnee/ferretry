@@ -2,53 +2,81 @@
  * ASK THE BROWSER TO KEEP THIS ORIGIN'S STORAGE (`navigator.storage.persist()`).
  *
  * Without it the machine list (`fy:app:daemons`) and the device keys (IndexedDB `fy-access`) are best-effort and a
- * browser under storage pressure may evict them, so a paired device silently loses its pairings. We ask once the
- * device holds something worth keeping: at start when a machine is stored, and after each pairing.
+ * browser under storage pressure may evict them, so a paired device silently loses its pairings. We ask when the
+ * device holds something worth keeping: at start when a machine is stored (here), and right after a pairing (Access,
+ * through {@link storageWarningAfterPairing}, which also says whether the person should be told).
  *
  * It is a request, never a gate: no prompt of ours, no waiting, no throwing. A browser that lacks the API, refuses, or
- * rejects changes nothing. Nothing is recorded; the answer is not a secret but nothing here needs it.
+ * rejects changes nothing, and nothing is recorded.
  */
 import type { DaemonListSnapshot } from '../daemons/daemon-list.ts';
+import type { KeyValueStore } from './records.ts';
 
 /** The one piece of `navigator` this reads. */
 export interface StorageNavigator {
   readonly storage?: { readonly persist?: () => Promise<boolean> } | undefined;
 }
 
-/** Asks the browser to keep the storage. Fire and forget: every failure is swallowed. */
-export function keepStorage(navigator: StorageNavigator): void {
+/**
+ * Asks the browser to keep the storage and answers what it said: `true` kept, `false` refused, `undefined` unknown (no
+ * such API, or it threw or rejected). Never rejects and never throws.
+ */
+export async function keepStorage(navigator: StorageNavigator): Promise<boolean | undefined> {
   try {
-    void navigator.storage?.persist?.()?.catch(() => {});
+    const answer = await navigator.storage?.persist?.();
+    return typeof answer === 'boolean' ? answer : undefined;
   } catch {
-    // an unsupported or throwing browser: the storage stays best-effort
+    return undefined;
   }
 }
 
-/** The list, as far as this module needs it. */
-export interface PairedListView {
-  snapshot(): DaemonListSnapshot;
-  subscribe(listener: () => void): () => void;
+/** Asks once at start when the device already holds a pairing; nothing to keep yet means nothing to ask. */
+export function keepStorageAtStart(list: { snapshot(): DaemonListSnapshot }, navigator: StorageNavigator): void {
+  if (list.snapshot().daemons.length > 0) void keepStorage(navigator);
 }
 
-/** What identifies a pairing: a re-pair mints a new device, so it changes this even when the machine stays. */
-const pairings = (snapshot: DaemonListSnapshot): string =>
-  snapshot.daemons
-    .map(entry => `${entry.daemon}:${entry.deviceId}`)
-    .sort()
-    .join(',');
+/** The stores a pairing lives in. A browser that refuses one reads as `null`/`undefined` (the app then runs memory-only). */
+export interface StorageProbe {
+  readonly storage: KeyValueStore | null | undefined;
+  readonly indexedDB: unknown;
+}
+
+/** Whether the browser refuses storage: localStorage missing or throwing on a write, or no IndexedDB. */
+export function storageRefused(probe: StorageProbe): boolean {
+  if (probe.indexedDB === null || probe.indexedDB === undefined) return true;
+  const store = probe.storage;
+  if (store === null || store === undefined) return true;
+  try {
+    const key = 'fy:app:storage-probe';
+    store.setItem(key, '1');
+    store.removeItem(key);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** What this page's browser offers, each read guarded: a refused store can throw on the property itself. */
+export function browserStorageProbe(scope: typeof globalThis = globalThis): StorageProbe {
+  const read = <T>(get: () => T): T | undefined => {
+    try {
+      return get();
+    } catch {
+      return undefined;
+    }
+  };
+  return { storage: read(() => scope.localStorage), indexedDB: read(() => scope.indexedDB) };
+}
 
 /**
- * Asks now when a machine is stored, and again whenever a pairing is added or replaced (not on a select or rename).
- * Returns the unsubscribe.
+ * Right after a pairing: asks the browser to keep the storage, then says whether the person should be told the
+ * browser may not remember the pairing — storage refused, or the browser answered `persist()` with `false`. An unknown
+ * answer (no API, a rejection) is no reason to warn. Resolves, never rejects; the caller never waits on it to pair.
  */
-export function keepStorageForPairings(list: PairedListView, navigator: StorageNavigator): () => void {
-  let known = pairings(list.snapshot());
-  if (known !== '') keepStorage(navigator);
-  return list.subscribe(() => {
-    const next = pairings(list.snapshot());
-    if (next === known) return;
-    const grew = next !== '' && next.split(',').some(entry => !known.split(',').includes(entry));
-    known = next;
-    if (grew) keepStorage(navigator);
-  });
+export async function storageWarningAfterPairing(
+  navigator: StorageNavigator,
+  probe: StorageProbe = browserStorageProbe(),
+): Promise<boolean> {
+  const kept = await keepStorage(navigator);
+  return storageRefused(probe) || kept === false;
 }

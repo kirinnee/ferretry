@@ -27,7 +27,7 @@ import { App } from './shell/app.tsx';
 import { createBrowserInstallPrompt } from './shell/install-prompt.ts';
 import { ShellRuntime } from './shell/runtime.ts';
 import { browserHeldStores } from './storage/held-store.ts';
-import { keepStorageForPairings } from './storage/keep-storage.ts';
+import { keepStorageAtStart } from './storage/keep-storage.ts';
 import type { KeyValueStore } from './storage/records.ts';
 import { preloadThemeFonts } from './theme/fonts.ts';
 import { ThemePreferenceStore } from './theme/preferences.ts';
@@ -135,7 +135,7 @@ const layouts = new DeviceLayoutStore(storage);
 // Another tab changed the theme, this device's layout or its pairings (`fy pair --open`): take it on without writing it back.
 const shared = [themes, layouts, daemons];
 window.addEventListener('storage', () => shared.forEach(store => void store.adopt()));
-keepStorageForPairings(daemons, navigator); // ask the browser not to evict the pairings (a request, never a gate)
+keepStorageAtStart(daemons, navigator); // ask the browser to keep the pairings (a request, never a gate)
 preloadThemeFonts(themes.snapshot().style);
 installPortraitLock(window, document); // a phone held sideways gets today's portrait gate
 themes.subscribe(() => preloadThemeFonts(themes.snapshot().style));

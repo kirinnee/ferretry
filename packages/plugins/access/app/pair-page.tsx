@@ -20,6 +20,7 @@ import {
   type DaemonlessScreenProps,
   daemonHomeHref,
   distinctDaemonName,
+  storageWarningAfterPairing,
   useFragment,
 } from '@ferretry/app';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -180,7 +181,10 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
             // make): never away from a button the person could still press. The machine's own home is where it lands, and
             // Onboarding's steps opener takes a machine with setup left into the setup flow from there.
             landing.current = daemonHomeHref(paired.daemon);
+            // Ask the browser to keep what was just stored; the screen says so if it may not. Never awaited here.
+            const storageWarning = storageWarningAfterPairing(globalThis.navigator);
             return {
+              storageWarning,
               machine: paired.machine,
               via: paired.pairedOver === 'direct' ? 'direct' : 'relay',
               connection: daemonConnection({

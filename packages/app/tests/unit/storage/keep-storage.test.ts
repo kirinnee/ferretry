@@ -1,12 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import { DaemonList } from '../../../src/daemons/daemon-list.ts';
-import { keepStorage, keepStorageForPairings } from '../../../src/storage/keep-storage.ts';
+import {
+  keepStorage,
+  keepStorageAtStart,
+  storageRefused,
+  storageWarningAfterPairing,
+} from '../../../src/storage/keep-storage.ts';
 import { memoryStore } from '../../../src/storage/records.ts';
 
-const pairing = (daemon: string, deviceId = `dev-${daemon}`) => ({
+const pairing = (daemon: string) => ({
   daemon,
   machine: 'laptop',
-  deviceId,
+  deviceId: `dev-${daemon}`,
   address: 'http://127.0.0.1:40245',
 });
 
@@ -23,69 +28,86 @@ const counting = (answer: () => Promise<boolean> = async () => true) => {
   return { calls, navigator };
 };
 
+const working = { storage: memoryStore(), indexedDB: {} };
+const refusing = {
+  setItem: () => {
+    throw new Error('QuotaExceededError');
+  },
+  getItem: () => null,
+  removeItem: () => {},
+};
+
 describe('asking the browser to keep storage', () => {
-  test('asks after a pairing is added', () => {
-    const { calls, navigator } = counting();
-    const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
-    keepStorageForPairings(list, navigator);
-    expect(calls.persist).toBe(0);
-    list.add(pairing('d1'));
-    expect(calls.persist).toBe(1);
-  });
-
-  test('asks again on a re-pair, not on a select', () => {
-    const { calls, navigator } = counting();
-    const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
-    list.add(pairing('d1'));
-    keepStorageForPairings(list, navigator);
-    expect(calls.persist).toBe(1);
-    list.select('d1');
-    expect(calls.persist).toBe(1);
-    list.add(pairing('d1', 'dev-new'));
-    expect(calls.persist).toBe(2);
-  });
-
   test('asks at start when a machine is stored', () => {
     const { calls, navigator } = counting();
-    const store = memoryStore();
-    new DaemonList({ storage: store, now: () => 1 }).add(pairing('d1'));
-    keepStorageForPairings(new DaemonList({ storage: store, now: () => 1 }), navigator);
+    const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
+    list.add(pairing('d1'));
+    keepStorageAtStart(list, navigator);
     expect(calls.persist).toBe(1);
   });
 
-  test('does not ask at start with no machine, nor when one is removed', () => {
+  test('does not ask at start with no machine', () => {
     const { calls, navigator } = counting();
-    const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
-    keepStorageForPairings(list, navigator);
+    keepStorageAtStart(new DaemonList({ storage: memoryStore(), now: () => 1 }), navigator);
     expect(calls.persist).toBe(0);
-    list.add(pairing('d1'));
-    list.add(pairing('d2'));
-    expect(calls.persist).toBe(2);
-    list.remove('d1');
-    expect(calls.persist).toBe(2);
   });
 
-  test('a missing API is harmless', () => {
-    expect(() => keepStorage({})).not.toThrow();
-    expect(() => keepStorage({ storage: {} })).not.toThrow();
-  });
-
-  test('a rejection or a throw is harmless and never delays pairing', async () => {
+  test('says what the browser answered; a missing API, a rejection or a throw is unknown and harmless', async () => {
+    expect(await keepStorage(counting(async () => true).navigator)).toBe(true);
+    expect(await keepStorage(counting(async () => false).navigator)).toBe(false);
+    expect(await keepStorage({})).toBeUndefined();
+    expect(await keepStorage({ storage: {} })).toBeUndefined();
     const rejecting = counting(async () => {
       throw new Error('denied');
     });
-    const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
-    keepStorageForPairings(list, rejecting.navigator);
-    expect(() => list.add(pairing('d1'))).not.toThrow();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(rejecting.calls.persist).toBe(1);
+    expect(await keepStorage(rejecting.navigator)).toBeUndefined();
     const throwing = {
       storage: {
-        persist: () => {
+        persist: (): Promise<boolean> => {
           throw new Error('boom');
         },
       },
     };
-    expect(() => keepStorage(throwing)).not.toThrow();
+    expect(await keepStorage(throwing)).toBeUndefined();
+  });
+
+  test('keepStorageAtStart never throws for a throwing or missing API', () => {
+    const list = new DaemonList({ storage: memoryStore(), now: () => 1 });
+    list.add(pairing('d1'));
+    expect(() => keepStorageAtStart(list, {})).not.toThrow();
+  });
+});
+
+describe('when the person is told the browser may not remember', () => {
+  test('no warning when storage works and persist() is true', async () => {
+    const { calls, navigator } = counting(async () => true);
+    expect(await storageWarningAfterPairing(navigator, working)).toBe(false);
+    expect(calls.persist).toBe(1);
+  });
+
+  test('warns when persist() resolves false', async () => {
+    expect(await storageWarningAfterPairing(counting(async () => false).navigator, working)).toBe(true);
+  });
+
+  test('warns when localStorage is missing, throws on a write, or IndexedDB is missing — and still asks', async () => {
+    const { calls, navigator } = counting(async () => true);
+    expect(await storageWarningAfterPairing(navigator, { storage: null, indexedDB: {} })).toBe(true);
+    expect(await storageWarningAfterPairing(navigator, { storage: refusing, indexedDB: {} })).toBe(true);
+    expect(await storageWarningAfterPairing(navigator, { storage: memoryStore(), indexedDB: null })).toBe(true);
+    expect(calls.persist).toBe(3);
+  });
+
+  test('an unknown answer (no API, a rejection) is no reason to warn when storage works', async () => {
+    expect(await storageWarningAfterPairing({}, working)).toBe(false);
+    const rejecting = counting(async () => {
+      throw new Error('denied');
+    });
+    expect(await storageWarningAfterPairing(rejecting.navigator, working)).toBe(false);
+  });
+
+  test('the probe leaves nothing behind', () => {
+    const store = memoryStore();
+    expect(storageRefused({ storage: store, indexedDB: {} })).toBe(false);
+    expect(store.entries()).toEqual({});
   });
 });

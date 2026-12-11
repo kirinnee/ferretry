@@ -849,6 +849,59 @@ describe('PairingScreen never shows the loopback address of a relayed daemon', (
     await screen.unmount();
   });
 
+  describe('the browser may not keep the pairing', () => {
+    const NOTE = 'This browser may not remember this connection.';
+    const pairedWith = async (warning: (() => Promise<boolean>) | undefined) => {
+      const screen = await screenWith({
+        arrival: loopbackArrival,
+        sameMachine: false,
+        onPair: async () => ({
+          machine: 'studio',
+          via: 'relay',
+          ...(warning === undefined ? {} : { storageWarning: warning() }),
+        }),
+      });
+      await interact(() => buttonNamed(screen.container, 'Connect').click());
+      await interact(async () => await new Promise(resolve => setTimeout(resolve, 0)));
+      return screen;
+    };
+
+    it('says so once on the paired screen when storage is refused or persist() answered false', async () => {
+      const screen = await pairedWith(async () => true);
+      const note = must(screen.container.querySelector('[data-storage-note]'), 'the storage note');
+      expect(note.textContent).toContain(NOTE);
+      expect(screen.container.querySelectorAll('[data-storage-note]')).toHaveLength(1);
+      await screen.unmount();
+    });
+
+    it('says nothing when storage works and persist() is true', async () => {
+      const screen = await pairedWith(async () => false);
+      expect(screen.container.querySelector('[data-storage-note]')).toBeNull();
+      expect(screen.container.textContent).not.toContain(NOTE);
+      await screen.unmount();
+    });
+
+    it('says nothing when the host reports nothing, or the answer rejects', async () => {
+      for (const warning of [
+        undefined,
+        async (): Promise<boolean> => {
+          throw new Error('denied');
+        },
+      ]) {
+        const screen = await pairedWith(warning);
+        expect(screen.container.querySelector('[data-storage-note]')).toBeNull();
+        await screen.unmount();
+      }
+    });
+
+    it('never holds the paired screen back for the browser’s answer', async () => {
+      const screen = await pairedWith(() => new Promise<boolean>(() => {}));
+      expect(takePairedToast()).toBe('studio');
+      expect(screen.container.querySelector('[data-storage-note]')).toBeNull();
+      await screen.unmount();
+    });
+  });
+
   it('lists a loopback daemon by its name alone: no address and no path word', async () => {
     const relayed = daemonConnection({
       daemonId: 'relayed',

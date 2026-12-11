@@ -95,7 +95,7 @@ authenticated request session — on either carrier — and opens a separate str
 stream when it wants events or a terminal. Pairing is one exchange, and everything after it is the
 product's normal traffic over whichever carrier the walk won.
 
-**The browser is asked to keep what pairing stored.** At start with a machine stored, and after each pairing, the app calls `navigator.storage.persist()` (`packages/app/src/storage/keep-storage.ts`) so the machine list and device keys are not evicted under storage pressure; it is a request with no prompt of ours, and a missing API or a refusal changes nothing.
+**The browser is asked to keep what pairing stored.** At start with a machine stored, and right after each pairing, the app calls `navigator.storage.persist()` (`packages/app/src/storage/keep-storage.ts`) so the machine list and device keys are not evicted under storage pressure; it is a request with no prompt of ours. When storage is refused (no `localStorage` or IndexedDB, or a write throws) or `persist()` answers `false`, the paired screen says once, without blocking, "This browser may not remember this connection"; a missing API or a rejection says nothing.
 
 ### What a redemption hands back
 
