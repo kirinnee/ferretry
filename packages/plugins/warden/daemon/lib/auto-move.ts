@@ -18,7 +18,7 @@
  * - Never to another provider unless the owner named that login: "any ready login" stays within the provider
  *   ({@link providerOf}, which reads the login's DECLARED provider first).
  * - A move to a DIFFERENT login is never made by the Warden alone: it is PROPOSED to the owner as an approval
- *   ({@link crossesLogin}; `auto-move-service.ts`), and made only once they approve. There is no personal / work label any more.
+ *   ({@link crossesLogin}; `auto-move-service.ts`), and made only once they approve.
  * - `login_ended` ferrets are SPREAD over the logins that can take them ({@link pickSpread}), never onto a login that has
  *   ended itself or is about to ({@link LOGIN_END_SKIP_MS}).
  * - At most `maxMovesPerHour` moves of one ferret an hour ({@link movesInLastHour}).

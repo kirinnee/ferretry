@@ -154,7 +154,7 @@ Read, and User Memberships Read"_. This deployment needs exactly one of those, b
 and adds no route.
 
 In the Cloudflare dashboard, go to **Manage Account → API Tokens** and create a **custom token**
-(account-owned, so it survives you losing access to a personal login):
+(account-owned, so it survives you losing access to your own login):
 
 | Field                           | Value                                                                     |
 | ------------------------------- | ------------------------------------------------------------------------- |

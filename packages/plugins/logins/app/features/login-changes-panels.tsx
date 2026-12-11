@@ -48,7 +48,7 @@ export function LabelEditor({ login, machineName, changes, reload }: PanelProps)
           className="kt-input"
           autoComplete="off"
           value={label}
-          placeholder="e.g. personal or work"
+          placeholder="e.g. studio laptop"
           onChange={event => setLabel(event.target.value)}
         />
         <span className="fy-lg-field__hint text-meta leading-base text-muted">
