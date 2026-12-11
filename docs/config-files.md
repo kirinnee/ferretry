@@ -716,7 +716,7 @@ there too, and journalled as `fleet.warden_leftover_closed`.
 ### Moving a ferret that hit a limit
 
 > **5.0: the Warden proposes, you approve.** Every move this section describes goes to a different login, and the Warden
-> no longer makes one by itself (there is no personal / work label to tell it which logins may mix). It raises one
+> no longer makes one by itself (no login is marked as one it may mix with). It raises one
 > approval per ferret on your Asks — "Move <ferret> to <login>?" — and makes the move, through the same safety checks
 > below, only when you approve it; reject it and the ferret stays where it is. It asks once per limit, ended login or
 > budget stop, and a ferret that only waits for its own limit to reset is still resumed by rule. Read "is moved" below
@@ -750,7 +750,7 @@ autoMigrate:
   or another runtime on it. `targets: []` stays within the provider (a catalog's provider, the harness's own for
   a native login; a hand-made environment login is its own provider) and takes the one with most headroom. A
   named list is tried in order and is the only way a move crosses to another provider. **A non-empty `targets` is
-  a hard list:** a ferret goes to a login on it or nowhere, however much room another login has — a work login
+  a hard list:** a ferret goes to a login on it or nowhere, however much room another login has — a login
   you did not list is never a candidate. When nothing qualifies
   the owner is told once, in one line naming every login tried and why it was refused.
 - **Nowhere to go.** The ferret stays where it is and **resumes by itself at the reset time its login showed**, with Jev and

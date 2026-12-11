@@ -1,6 +1,6 @@
 /**
- * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT (the owner removed the personal / work label, and with it the
- * Warden's licence to move a ferret off its login by itself).
+ * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT (a login carries no kind label, so the Warden has
+ * no licence to move a ferret off its login by itself).
  *
  * The Warden still finds the login a ferret should go to (a limit hit, a login ended, a budget passed, a verdict), but it
  * raises ONE approval ("Move this ferret to X?") and the move is made only when the owner approves it. The approval is an

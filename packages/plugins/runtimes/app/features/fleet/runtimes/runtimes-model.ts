@@ -225,7 +225,7 @@ export const launchLabel = (
   return runtime.launch.available ? `Launch ${shownName}` : runtime.launch.reason;
 };
 
-/** The row under a runtime's name: "you@example.com (work) · Default profile · Sonnet 5.5". */
+/** The row under a runtime's name: "you@example.com (studio laptop) · Default profile · Sonnet 5.5". */
 export const runtimeDefaultModel = (runtime: RuntimeView): string =>
   runtime.discovery !== undefined
     ? runtime.discovery.default === undefined

@@ -5,7 +5,7 @@
  * rule about a recorded fact — the ferret's login is out of quota, or past its hard budget — and the owner's
  * explicit `autoMove` setting. So it spends nothing, and it is listed under Recent actions as `auto`.
  *
- * A MOVE TO ANOTHER LOGIN IS PROPOSED, NEVER MADE ALONE. The owner removed the personal / work label; with it went the Warden's
+ * A MOVE TO ANOTHER LOGIN IS PROPOSED, NEVER MADE ALONE. The Warden has no login-kind label to go by, so it has no
  * licence to move a ferret off its login by itself. Every login it would choose is another login (the ferret's own is
  * refused: it shares the quota that ran out), so it raises one approval ({@link WardenAutoMovePorts.propose}; `move-proposal.ts`)
  * and the move below is made only when the owner approves it ({@link WardenAutoMoveService.approve}). A move onto the ferret's

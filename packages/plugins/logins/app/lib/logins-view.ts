@@ -5,7 +5,7 @@
  * out would do. This module owns only the prose around them, so every sentence a person reads is pinned by a test, and
  * two screens cannot word one login two ways.
  *
- * - **A login is named by who it is** ("you@example.com (work)"): its email, else its plan, else where its sign-in comes
+ * - **A login is named by who it is** ("you@example.com (studio laptop)"): its email, else its plan, else where its sign-in comes
  *   from, in the words its runtime uses ("Claude · your terminal sign-in", "Claude · Anthropic") — never by an id or a
  *   folder. The id shows only on an "id" line.
  * - **Unknown is never zero.** A usage window nobody measured is "Not measured yet", not an empty bar.
@@ -68,7 +68,7 @@ const signInSource = (login: LoginView): string => {
 /** "Claude · your terminal sign-in", "Claude · Anthropic": what kind of login it is, with no id in it. */
 const loginKind = (login: LoginView): string => `${harnessWord(login.harness)} · ${signInSource(login)}`;
 
-/** "you@example.com (work)": how a login is named everywhere — its email, else its plan, else its kind; then the owner's label. */
+/** "you@example.com (studio laptop)": how a login is named everywhere — its email, else its plan, else its kind; then the owner's label. */
 export const loginName = (login: LoginView): string => {
   const plan = login.status.planType;
   const who = login.email ?? (plan === undefined ? loginKind(login) : `${loginKind(login)} — ${plan}`);

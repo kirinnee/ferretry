@@ -40,7 +40,7 @@ describe('LoginFileSchema: provider, token, tokenIssuedAt', () => {
     should(parsed.token).equal('${secret:CLAUDE_TOKEN_WORK}');
   });
 
-  // The personal / work label is gone from logins, but an old file may still carry it: it is accepted and ignored.
+  // The old login `pool` label is gone, but an old file may still carry it: it is accepted and ignored.
   it('accepts an old `pool` key and ignores it, while refusing any other unknown key', () => {
     const parsed = LoginFileSchema.safeParse({ ...BASE, pool: 'personal' });
     should(parsed.success).be.true();

@@ -280,7 +280,7 @@ function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readon
             className="kt-input"
             autoComplete="off"
             value={label}
-            placeholder="e.g. personal or work"
+            placeholder="e.g. studio laptop"
             onChange={event => setLabel(event.target.value)}
           />
           <span className="fy-lg-field__hint text-meta leading-base text-muted">
@@ -341,7 +341,7 @@ function LockedAddLogin({
                 className="kt-input"
                 autoComplete="off"
                 value={label}
-                placeholder="e.g. personal or work"
+                placeholder="e.g. studio laptop"
                 onChange={event => setLabel(event.target.value)}
               />
             </label>
