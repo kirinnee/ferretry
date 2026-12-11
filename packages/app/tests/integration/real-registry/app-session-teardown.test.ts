@@ -10,12 +10,8 @@ import { type AppSession, openApp, turnUnlockOffAtTheMachine } from '../two-rele
 /**
  * THE TEST FIXTURE'S OWN TEARDOWN, WITNESSED (`two-release/session.ts`): a session the app reopens AFTER `endAppSessions`
  * (a read through the same transport) is still one the final `close` must end, or the daemon's stop waits on a live socket for
- * ever. The real daemon, the real direct carrier, a loopback port in this unit's range (7480-7499).
+ * ever. The real daemon, the real direct carrier, a loopback port the system picks.
  */
-
-const PORTS = { from: 7480, to: 7499 } as const;
-/** This file's own port in the range, derived from the process id so two runs on one box rarely meet. */
-const PORT = PORTS.from + (process.pid % (PORTS.to - PORTS.from + 1));
 
 let daemonRegistry: DaemonRegistry;
 let surfaces: readonly SurfaceEntry[];
@@ -29,7 +25,7 @@ beforeAll(async () => {
   };
   surfaces = generated.generated.surfaces;
   appVersion = generated.generated.appVersion;
-  daemon = await startDaemon({ name: 'A', daemon: daemonRegistry } as never, { version: appVersion, port: PORT });
+  daemon = await startDaemon({ name: 'A', daemon: daemonRegistry } as never, { version: appVersion });
   await turnUnlockOffAtTheMachine(daemon);
 }, 90_000);
 

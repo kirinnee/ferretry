@@ -13,6 +13,7 @@ import type {
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { type RealDaemon, bootRealDaemon } from '../support/daemon.ts';
+import { systemPickedPort } from '../support/system-picked-port.ts';
 import { DEAD_CONNECTION_TEXT } from '../../daemon/lib/oauth/model.ts';
 
 /**
@@ -20,17 +21,16 @@ import { DEAD_CONNECTION_TEXT } from '../../daemon/lib/oauth/model.ts';
  * two seeded ferrets, and the official MCP SDK client at the connector's own address — dynamic client registration, the
  * owner's approval at the machine, the token, `initialize`, every one of the eleven tools through the daemon's REAL routes
  * and Gate as the connector principal, the per-grant budget, then a revoke and the 401 that says how to reconnect.
- * Fake values only, loopback only, a test-range loopback port for its own listener (the first one the daemon binds), and 7483 for the callback address.
+ * Fake values only, loopback only, a loopback port the system picks for its own listener (the first one the daemon binds), and a port-less callback address.
  */
-const CALLBACK = 'http://127.0.0.1:7483/cb';
+const CALLBACK = 'http://127.0.0.1/cb';
 /**
  * The connector's address is written into its config (the issuer names the port) before it listens, so the port cannot be
- * 0 and read back, and a port proved free beforehand can be taken again before the daemon binds. A single port picked by
- * process parity (7486 or 7487) was held by another file's HTML server on a CI shard: the connector never listened and every
- * call read that server's page. So the test walks the test range from a per-process start and keeps the first port the
- * DAEMON itself bound: the connector answers its own 400 there and says it is on. A held port is skipped, never trusted.
+ * 0 and read back, and a port proved free beforehand can be taken again before the daemon binds. So the test asks the system
+ * for a free port, keeps the first one the DAEMON itself bound (the connector answers its own 400 there and says it is on),
+ * and asks again when a port was taken in between. A held port is skipped, never trusted.
  */
-const CANDIDATES = Array.from({ length: 20 }, (_, step) => 7480 + ((process.pid + step) % 20));
+const ATTEMPTS = 8;
 let ORIGIN = '';
 const originOf = (port: number): string => `http://127.0.0.1:${String(port)}`;
 const configFor = (port: number): string =>
@@ -110,7 +110,8 @@ const call = async (name: string, args: Record<string, unknown> = {}): Promise<{
 describe('an MCP client signs in and uses the tools on a real daemon', () => {
   test('the owner confirms the connector at the machine, and it listens at its own address', async () => {
     let listening = false;
-    for (const candidate of CANDIDATES) {
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      const candidate = await systemPickedPort();
       const put = await daemon.call('PUT', '/v1/config/file', { path: 'connector.yaml', text: configFor(candidate) });
       expect(put.status, put.text).toBe(200);
       // A held port never answers the connector's 400, so a skipped candidate costs only these cheap fetches.
@@ -125,7 +126,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
         break;
       }
     }
-    expect(listening, 'the connector listened on none of the test-range ports').toBe(true);
+    expect(listening, 'the connector listened on none of the ports the system offered').toBe(true);
   }, 120_000);
 
   test('DCR → authorize → the match code → the owner approves at the machine → token → initialize', async () => {

@@ -84,7 +84,7 @@ describe('Pairing failed', () => {
         await tab.getByRole('button', { name: 'Connect' }).click();
         await tab.waitForSelector('[data-pairing-failure="transport"]');
         const lines = await tab.locator('[data-pairing-failure] p').allInnerTexts();
-        expect(lines[0]).toStartWith('First, directly at 127.0.0.1:7617: no answer.');
+        expect(lines[0]).toStartWith('First, directly at 127.0.0.1:1: no answer.');
         expect(lines[1]).toStartWith("Then Ferretry's relay");
         expect(lines[2]).toBe('Most likely fix:');
         expect(await tab.locator('[data-pairing-failure] ol > li').count()).toBe(4);

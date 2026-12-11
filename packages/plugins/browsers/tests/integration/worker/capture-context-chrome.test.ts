@@ -9,7 +9,8 @@ import { REAL_WORKER } from '../../support/process-workers.ts';
 import { wallClock } from '../../support/wall-clock.ts';
 
 const VALUE = 'synthetic-related-native-482913';
-const ORIGIN = 'http://context.localhost:7490';
+/** Set once the site is serving: the system picks the port. */
+let ORIGIN = '';
 let root: string;
 let context: BrowserContext;
 let client: BrowserWorkerClient;
@@ -27,12 +28,13 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'g27-context-'));
   site = Bun.serve({
     hostname: '127.0.0.1',
-    port: 7490,
+    port: 0,
     fetch: () =>
       new Response('<!doctype html><title>Context</title><input id="secret" type="password"><p id="echo"></p>', {
         headers: { 'content-type': 'text/html' },
       }),
   });
+  ORIGIN = `http://context.localhost:${String(site.port)}`;
   context = await chromium.launchPersistentContext(join(root, 'profile'), {
     executablePath: Bun.which('google-chrome') ?? Bun.which('chromium') ?? undefined,
     headless: true,
@@ -41,15 +43,17 @@ beforeEach(async () => {
       '--no-sandbox',
       '--no-proxy-server',
       '--disable-background-networking',
-      '--remote-debugging-port=7491',
+      '--remote-debugging-port=0',
       '--host-resolver-rules=MAP *.localhost 127.0.0.1, MAP * ~NOTFOUND',
     ],
   });
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
-    if (url.hostname.endsWith('.localhost') && url.port === '7490') await route.continue();
+    if (url.hostname.endsWith('.localhost') && url.port === String(site.port)) await route.continue();
     else await route.abort();
   });
+  // Chrome chose the port itself (`0`) and wrote it where it keeps its own record of it.
+  const cdp = Number((await Bun.file(join(root, 'profile', 'DevToolsActivePort')).text()).split('\n')[0]);
   // The captured tab precedes the source in context order, so discovery must finish before geometry is masked.
   target = await context.newPage();
   await target.goto(`${ORIGIN}/target`);
@@ -58,7 +62,7 @@ beforeEach(async () => {
   client = await BrowserWorkerClient.connect({
     start: REAL_WORKER().start,
     clock: wallClock(),
-    endpoint: 'http://127.0.0.1:7491',
+    endpoint: `http://127.0.0.1:${cdp}`,
     stageDirectory: join(root, 'stage'),
     environment: { HOME: process.env.HOME, PATH: process.env.PATH },
     frameIntervalMs: 0,

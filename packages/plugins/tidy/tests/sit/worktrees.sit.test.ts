@@ -122,18 +122,10 @@ mock.module(${JSON.stringify(branchModule)}, () => ({
   } })
 }));`,
   );
-  let port: number | undefined;
-  for (let candidate = 7480; candidate <= 7499; candidate++) {
-    try {
-      const probe = Bun.serve({ hostname: '127.0.0.1', port: candidate, fetch: () => new Response('') });
-      await probe.stop(true);
-      port = candidate;
-      break;
-    } catch {
-      /* another test owns this port */
-    }
-  }
-  if (port === undefined) throw new Error('no test port in 7480-7499 is available');
+  // Port 0: the system picks a free port, which is released at once for the daemon to bind.
+  const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
+  const port = probe.port;
+  await probe.stop(true);
   url = `http://127.0.0.1:${port}`;
   child = Bun.spawn([process.execPath, '--preload', preload, path.join(ROOT, 'packages/core/kernel/host/fyd.ts')], {
     cwd: ROOT,

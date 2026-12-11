@@ -793,6 +793,9 @@ reaches the live server. Three rules hold:
 - **Never by pattern.** Test code kills by pid, or a tmux process whose argv names `-S` and its own
   socket verbatim — never `pkill`/`killall`, which match every command line on the machine
   (`scripts/validate/no-pattern-kill.sh`).
+- **Never a fixed port.** An integration or SIT test serves on port 0 and reads the real port back; a literal
+  port collides with another parallel stream and can name a real daemon on a dev box
+  (`scripts/validate/integration-fixed-ports.sh`, with an allow list for files that only hold a string a fake answers to).
 
 The product keeps the same line: `fy daemon stop`'s escalation is `systemctl --user kill
 --kill-who=main`, because the unit's control group also holds the tmux server, and a kill of the whole

@@ -19,13 +19,15 @@ const shots = process.env.FY_PAIR_AGAIN_SHOTS_DIR ?? '';
 let browser: Awaited<ReturnType<typeof sharedChromium>>;
 const directories: string[] = [];
 const servers: ReturnType<typeof Bun.serve>[] = [];
+const origins = new Map<string, string>();
 
 const SCENES = [
-  { name: 'card', entry: 'fixtures/pair-again-card-scene.tsx', port: 7490 },
-  { name: 'stop', entry: 'fixtures/pair-again-stop-scene.tsx', port: 7491 },
+  { name: 'card', entry: 'fixtures/pair-again-card-scene.tsx' },
+  { name: 'stop', entry: 'fixtures/pair-again-stop-scene.tsx' },
 ] as const;
 
-async function serve(entry: string, port: number): Promise<void> {
+/** Serves one scene on a port the system picks; returns its origin. */
+async function serve(entry: string): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'ferretry-pair-again-'));
   directories.push(directory);
   const child = Bun.spawn([process.execPath, sceneBuilder, '--out', directory, '--entry', entry], {
@@ -43,21 +45,21 @@ async function serve(entry: string, port: number): Promise<void> {
   const css = await readFile(manifest.css, 'utf8');
   const js = await readFile(manifest.js, 'utf8');
   const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>html, body, #root { height: 100%; margin: 0; }</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
-  servers.push(
-    Bun.serve({
-      hostname: '127.0.0.1',
-      port,
-      fetch: request =>
-        new URL(request.url).pathname === '/app.js'
-          ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
-          : new Response(page, { headers: { 'content-type': 'text/html' } }),
-    }),
-  );
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: request =>
+      new URL(request.url).pathname === '/app.js'
+        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
+        : new Response(page, { headers: { 'content-type': 'text/html' } }),
+  });
+  servers.push(server);
+  return server.url.origin;
 }
 
 beforeAll(async () => {
   browser = await sharedChromium();
-  for (const scene of SCENES) await serve(scene.entry, scene.port);
+  for (const scene of SCENES) origins.set(scene.name, await serve(scene.entry));
   if (shots !== '') await mkdir(shots, { recursive: true });
 }, 480_000);
 
@@ -77,7 +79,7 @@ for (const scene of SCENES)
             colorScheme: scheme,
             reducedMotion: 'reduce',
           });
-          const origin = `http://127.0.0.1:${scene.port}`;
+          const origin = origins.get(scene.name) ?? '';
           await context.route('**/*', route =>
             new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
           );

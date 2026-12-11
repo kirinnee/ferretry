@@ -42,8 +42,6 @@ const FLAGS: readonly Flag[] = [
   text('up', 'up'),
   text('upWhy', 'up-why'),
   text('task', 'task'),
-  text('related', 'related'),
-  text('new', 'new'),
   text('why', 'why', 'w'),
   text('resolve', 'resolve', 'r'),
   text('recommend', 'recommend'),
