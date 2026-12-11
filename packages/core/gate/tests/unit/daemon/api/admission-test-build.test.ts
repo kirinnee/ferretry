@@ -95,6 +95,13 @@ describe('define ON: no ceremony is ever asked, and the skip is named', () => {
     expect(JSON.stringify(w.recorded)).not.toMatch(/token|secret|challenge/u);
   });
 
+  test('an audit log that cannot be written never stops the act: it is admitted either way', () => {
+    const w = world({ policy: tryGate, skipsPasskey: true, auditFails: true });
+    w.enrol('phone', FULL_DEVICE_GRANTS, false);
+    expect(admit(w, configureWrite, { device: 'phone' }).outcome).toBe('admitted');
+    expect(w.recorded).toEqual([]);
+  });
+
   test('grants still narrow exactly as before: a limited device cannot configure or use a terminal', () => {
     const w = world({ policy: tryGate, skipsPasskey: true });
     w.enrol('limited', LIMITED_DEVICE_GRANTS, false);
