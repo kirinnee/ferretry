@@ -2,6 +2,8 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import {
   CONFIG_FILE_MAX_BYTES,
+  CONFIG_TOO_LARGE,
+  configTextTooLarge,
   clearYamlLogSwitches,
   editConfigText,
   readConfigText,
@@ -1057,5 +1059,20 @@ describe('clearYamlLogSwitches', () => {
       if (before.stream === undefined) delete process.env.LOG_STREAM;
       else process.env.LOG_STREAM = before.stream;
     }
+  });
+});
+
+describe('a caller may name its own larger cap (an item document is bigger than a config file)', () => {
+  const big = `k: ${'x'.repeat(CONFIG_FILE_MAX_BYTES + 10)}\n`;
+
+  it('the default cap refuses it, a cap that fits reads it, and a cap it exceeds refuses in the fixed sentence', () => {
+    should(configTextTooLarge(big)).equal(true);
+    should(configTextTooLarge(big, CONFIG_FILE_MAX_BYTES * 2)).equal(false);
+    should(configTextTooLarge('é'.repeat(40), 60)).equal(true);
+    should(configTextTooLarge('é'.repeat(20), 60)).equal(false);
+    should(readConfigText(big).ok).equal(false);
+    const read = readConfigText(big, CONFIG_FILE_MAX_BYTES * 2);
+    should(read.ok && (read.read.value as { k: string }).k.length).equal(CONFIG_FILE_MAX_BYTES + 10);
+    should(readConfigText(big, 100)).deepEqual({ ok: false, errors: [{ message: CONFIG_TOO_LARGE }] });
   });
 });

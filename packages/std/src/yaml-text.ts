@@ -71,14 +71,14 @@ export const CONFIG_TOO_LARGE = `the file is larger than the ${String(CONFIG_FIL
  * Whether `text` is over {@link CONFIG_FILE_MAX_BYTES} in UTF-8. Bounded whatever the text: a string longer than the cap
  * in UTF-16 units is over it (every unit is at least one byte), and a shorter one is counted, stopping at the cap.
  */
-export function configTextTooLarge(text: string): boolean {
-  if (text.length > CONFIG_FILE_MAX_BYTES) return true;
+export function configTextTooLarge(text: string, max: number = CONFIG_FILE_MAX_BYTES): boolean {
+  if (text.length > max) return true;
   let bytes = 0;
   for (let index = 0; index < text.length; index += 1) {
     const unit = text.charCodeAt(index);
     // A surrogate pair is 4 bytes, 2 per unit; the rest of the BMP is 1–3.
     bytes += unit < 0x80 ? 1 : unit < 0x800 || (unit >= 0xd800 && unit <= 0xdfff) ? 2 : 3;
-    if (bytes > CONFIG_FILE_MAX_BYTES) return true;
+    if (bytes > max) return true;
   }
   return false;
 }
@@ -417,8 +417,11 @@ function aliasError(lineCounter: LineCounter, fault: AliasFault): ConfigSyntaxEr
  * aliases cannot be read (an alias to an anchor that is not set, an alias inside its own anchor, or too many): a
  * broken file is refused and its last good version stays in effect, it never throws into a reload.
  */
-export function readConfigText(text: string): { readonly ok: true; readonly read: ReadConfigText } | ConfigTextRefusal {
-  return readText(text).read;
+export function readConfigText(
+  text: string,
+  max: number = CONFIG_FILE_MAX_BYTES,
+): { readonly ok: true; readonly read: ReadConfigText } | ConfigTextRefusal {
+  return readText(text, max).read;
 }
 
 type ConfigTextRead = ReturnType<typeof readConfigText>;
@@ -437,9 +440,13 @@ export function readConfigTextToEdit(text: string): {
 }
 
 /** One read; `whole` says the text has no structure an edit could keep. */
-function readText(text: string): { readonly read: ConfigTextRead; readonly whole: boolean } {
+function readText(
+  text: string,
+  max: number = CONFIG_FILE_MAX_BYTES,
+): { readonly read: ConfigTextRead; readonly whole: boolean } {
   // Bounded before anything reads it: every cost below is linear in a text this size.
-  if (configTextTooLarge(text)) return { read: { ok: false, errors: [{ message: CONFIG_TOO_LARGE }] }, whole: true };
+  if (configTextTooLarge(text, max))
+    return { read: { ok: false, errors: [{ message: CONFIG_TOO_LARGE }] }, whole: true };
   const flood = directiveFlood(text);
   if (flood !== undefined) {
     // Refused before the parser sees it: it would take a second and a half to say the same thing at every one.

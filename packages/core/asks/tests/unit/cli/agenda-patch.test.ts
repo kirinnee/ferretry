@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
-import { type AskDocument, MACHINE_AGENDA_ID } from '../../../contract/index.ts';
+import {
+  type AskDocument,
+  MACHINE_AGENDA_ID,
+  MAX_DOCUMENT_FILE_BYTES,
+  MAX_DOCUMENT_TAB_BYTES,
+} from '../../../contract/index.ts';
 import cli from '../../../cli/index.ts';
 import manifest from '../../../manifest.ts';
 
@@ -152,5 +157,26 @@ describe('fy agenda patch', () => {
     expect(await t.verb('agenda patch <id>', [], { file: 'f' })).toBe(1);
     expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f', nonsense: true })).toBe(1);
     expect(t.err.join('')).toContain('usage: fy agenda patch <id> --file');
+  });
+});
+
+describe('how big a patch file may be', () => {
+  const head = 'etag: A3.v2\nkind: reply\ntitle: Big\nwhy: y\nurgency: 1\ntabs:\n';
+  const tab = (name: string) =>
+    `  - name: ${name}\n    body: |-\n${'      x\n'.repeat(1)}      ${'y'.repeat(MAX_DOCUMENT_TAB_BYTES - 10)}\n`;
+
+  test('an item at the store’s own maximum (six full tabs, over 256 KiB) is accepted', async () => {
+    const file = head + ['A', 'B', 'C', 'D', 'E', 'F'].map(tab).join('');
+    expect(Buffer.byteLength(file)).toBeGreaterThan(256 * 1_024);
+    const t = rig({ file });
+    expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(0);
+    expect((t.calls[0]?.init?.body as AskDocument | undefined)?.tabs).toHaveLength(6);
+  });
+
+  test('a file above the most an item can hold is refused by size, before anything is parsed or sent', async () => {
+    const t = rig({ file: 'x'.repeat(MAX_DOCUMENT_FILE_BYTES + 1) });
+    expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(1);
+    expect(t.err.join('')).toContain('KiB an item document may be');
+    expect(t.calls).toEqual([]);
   });
 });

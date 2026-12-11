@@ -4,16 +4,47 @@ import {
   AskOptionSchema,
   AskUrgencySchema,
   MAX_CONTEXT,
+  MAX_OPTION,
+  MAX_OPTION_DETAIL,
   MAX_OPTIONS,
   MAX_TITLE,
   MAX_WHY,
   RaiseInputSchema,
   RaiseTabSchema,
 } from './input.ts';
-import { AgendaFormFieldSchema, MAX_AGENDA_TABS } from '../snapshot/agenda.ts';
+import {
+  AgendaFormFieldSchema,
+  MAX_AGENDA_ASK_OPTION_DETAIL_LENGTH,
+  MAX_AGENDA_ASK_OPTION_LENGTH,
+  MAX_AGENDA_ASK_OPTIONS,
+  MAX_AGENDA_FIELD_ID_LENGTH,
+  MAX_AGENDA_FIELD_NAME_LENGTH,
+  MAX_AGENDA_FIELDS,
+  MAX_AGENDA_QUESTION_LENGTH,
+  MAX_AGENDA_TABS,
+} from '../snapshot/agenda.ts';
 
 /** One tab of an item may hold at most this many BYTES (PLAN §2.1 `ask_tabs`: 64 KiB each). */
 export const MAX_DOCUMENT_TAB_BYTES = 64 * 1_024;
+
+/**
+ * The most a document FILE may hold, in UTF-8 bytes: the sum of what the store lets each part be (a text is at most
+ * four bytes a character), doubled for the YAML around it (keys, indentation, quoting). Derived, never a number of its own:
+ * a limit the store changes moves this one. The CLI refuses a file above it before parsing.
+ */
+const UTF8_BYTES_PER_CHAR = 4;
+const YAML_ROOM = 2;
+const wordChars = MAX_TITLE + 3 * MAX_WHY + MAX_CONTEXT;
+const optionChars = MAX_OPTIONS * (MAX_OPTION + MAX_OPTION_DETAIL);
+const fieldChars =
+  MAX_AGENDA_FIELDS *
+  (MAX_AGENDA_FIELD_ID_LENGTH +
+    MAX_AGENDA_QUESTION_LENGTH +
+    MAX_AGENDA_FIELD_NAME_LENGTH +
+    MAX_AGENDA_ASK_OPTIONS * (MAX_AGENDA_ASK_OPTION_LENGTH + MAX_AGENDA_ASK_OPTION_DETAIL_LENGTH) +
+    MAX_AGENDA_ASK_OPTIONS * MAX_AGENDA_ASK_OPTION_LENGTH);
+export const MAX_DOCUMENT_FILE_BYTES =
+  YAML_ROOM * (UTF8_BYTES_PER_CHAR * (wordChars + optionChars + fieldChars) + MAX_AGENDA_TABS * MAX_DOCUMENT_TAB_BYTES);
 
 const bytes = (text: string): number => new TextEncoder().encode(text).length;
 
@@ -40,7 +71,7 @@ export const AskDocumentSchema = z
     howToResolve: z.string().trim().min(1).max(MAX_WHY).optional(),
     context: z.string().max(MAX_CONTEXT).optional(),
     options: z.array(AskOptionSchema).min(2).max(MAX_OPTIONS).optional(),
-    fields: z.array(AgendaFormFieldSchema).min(1).optional(),
+    fields: z.array(AgendaFormFieldSchema).min(1).max(MAX_AGENDA_FIELDS).optional(),
     urgency: AskUrgencySchema,
     tabs: z.array(RaiseTabSchema).max(MAX_AGENDA_TABS),
   })

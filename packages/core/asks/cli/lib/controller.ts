@@ -5,6 +5,7 @@ import {
   type AgendaListSnapshot,
   agendaBriefRequiredProblems,
   AskDocumentSchema,
+  MAX_DOCUMENT_FILE_BYTES,
 } from '@ferretry/core-asks/contract';
 import { documentYaml, readConfigText } from '@ferretry/std/yaml';
 import { parseAnswer } from './answer.ts';
@@ -110,7 +111,12 @@ export class AsksController {
     const id = parseAgendaReference(reference);
     const path = text(options.file);
     if (path === undefined) throw new Error(`say which file: \`agenda patch ${id} --file <path | ->\``);
-    const read = readConfigText(await this.#read(path));
+    const written = await this.#read(path);
+    if (Buffer.byteLength(written) > MAX_DOCUMENT_FILE_BYTES)
+      throw new Error(
+        `${path} is larger than the ${Math.round(MAX_DOCUMENT_FILE_BYTES / 1_024)} KiB an item document may be (the most an item can hold): cut it down to the item itself`,
+      );
+    const read = readConfigText(written, MAX_DOCUMENT_FILE_BYTES);
     if (!read.ok)
       throw new Error(
         `${path} does not parse: ${read.errors.map(each => `${each.position === undefined ? '' : `line ${each.position.line}: `}${each.message}`).join('; ')}`,
