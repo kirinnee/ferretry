@@ -1505,8 +1505,8 @@ taker of `sitrep.lines`: Ferrets reads blockers from the Asks port it already ne
 ```text
 fy plugin list                       every plugin: code or data, on/off, version, what it adds, what needs it
 fy plugin show <id>                  its manifest in words: actions, screens, hooks, permissions, state size
-fy plugin off <id> [--with-dependents]   refuses unless the dependents (§2.4) are confirmed; one write of config/plugins.yaml
-fy plugin on <id> [--with-needs]     turns it (and what it requires) on: one write; a work plugin also sets `work: on`; a person-only edit, held until `fy config confirm plugins.yaml` when it loosens
+fy plugin off <id> [--with-dependents] [--no-restart]   refuses unless the dependents (§2.4) are confirmed; one write of config/plugins.yaml, then a daemon restart
+fy plugin on <id> [--with-needs] [--no-restart]   turns it (and what it requires) on: one write, then a daemon restart (the daemon picks its plugins at boot; ferrets keep running); a work plugin also sets `work: on`; a person-only edit, held until `fy config confirm plugins.yaml` when it loosens; `--no-restart` only writes
 fy plugin add <path | git-url | share-link>   data plugins only: check, show, ask, install
 fy plugin remove <id>                data plugins only; its state is kept in <home>/plugins-removed/<id>-<date>/
 fy plugin check <path>               runs the data-plugin checks without installing (for authors)

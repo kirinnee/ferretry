@@ -193,8 +193,9 @@ NAME`, rewrite the login variable to `${secret:NAME}`, `fy config confirm logins
 - **Held loosening edits**: if v4 still held an edit when it stopped, v5 asks again; confirm with `fy config confirm …`
   or Allow in the app. A converter `--drop-uncarried` is the owner's choice and never a default.
 - **Board and Agenda are off after conversion**: the cards and agenda items are carried, but stay off until you turn Work on:
-  `fy plugin on agenda` (it sets `work: on` in `config/plugins.yaml`; a person at the machine only, and held until
-  `fy config confirm plugins.yaml` if the daemon asks). Open questions from ferrets appear under Waiting on you meanwhile.
+  `fy plugin on agenda` (one command: it sets `work: on` in `config/plugins.yaml`, then restarts the daemon so they start;
+  ferrets keep running; a person at the machine only, and held until `fy config confirm plugins.yaml` if the daemon
+  asks, then `fy daemon restart`; `--no-restart` only writes). Open questions from ferrets appear under Waiting on you meanwhile.
 - **Devices unlock once**: paired phones and browsers keep working (same hosted app origin) and unlock again with their
   passkey; pairing codes and live unlocks are not carried.
 - **Left behind by owner ruling (!A516)**: agents' browser sign-ins, named agent terminals, the Warden machine agenda

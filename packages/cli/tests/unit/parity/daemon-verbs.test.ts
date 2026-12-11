@@ -165,7 +165,7 @@ describe('fy daemon', () => {
       ),
     });
     expect(await runFy(['daemon', 'status'], off.world)).toBe(0);
-    expect(off.io.stdout()).toContain('work     Board and Agenda off until you turn Work on: `fy plugin on board`');
+    expect(off.io.stdout()).toContain('work     Board and Agenda off until you turn Work on: `fy plugin on agenda`');
     const on = await run(['daemon', 'status']);
     expect(on.out).not.toContain('turn Work on');
   });

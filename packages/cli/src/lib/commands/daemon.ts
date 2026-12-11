@@ -8,6 +8,8 @@ import { ClientResetInventory } from '../daemon/reset-inventory.ts';
 import { WORK_PLUGINS } from '@ferretry/kernel/contract';
 import { EXIT } from '../errors.ts';
 import { judgePlugin } from '../guard.ts';
+import { workFileState } from '../plugins-file.ts';
+import { readFile } from './config.ts';
 import { downLines, readSupervisor, readTunnel, supervisorJson, supervisorLines } from './daemon-supervisor.ts';
 import { MidTurnUnreadableError } from '../update/mid-turn.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
@@ -36,6 +38,44 @@ async function limitsLines(ctx: ShellContext): Promise<readonly string[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * The `work` line of `fy daemon status`: why Board and Agenda are off and the one command that cures it, read from
+ * `config/plugins.yaml` (the daemon picks its plugins at boot, so a file that already says on needs a restart).
+ */
+async function workLines(ctx: ShellContext, off: readonly string[]): Promise<readonly string[]> {
+  if (off.length === 0) return [];
+  const binary = ctx.world.identity.binary;
+  const titled = (ids: readonly string[]): string => ids.map(id => ctx.surfaces.titles[id] ?? id).join(' and ');
+  let file: { readonly text: string; readonly state?: string | undefined } | undefined;
+  try {
+    file = await readFile(ctx, 'plugins.yaml');
+  } catch {
+    file = undefined;
+  }
+  const states = off.map(id => ({
+    id,
+    state: file === undefined ? undefined : workFileState(file.text, file.state, id),
+  }));
+  const of = (wanted: string): string[] => states.filter(item => item.state === wanted).map(item => item.id);
+  const lines: string[] = [];
+  if (of('restart').length > 0)
+    lines.push(
+      `work     ${titled(of('restart'))} on in config/plugins.yaml but not started: restart the daemon with \`${binary} daemon restart\``,
+    );
+  if (of('held').length > 0)
+    lines.push(
+      `work     ${titled(of('held'))} wait for you to confirm config/plugins.yaml: \`${binary} config confirm plugins.yaml\`, then \`${binary} daemon restart\``,
+    );
+  for (const id of of('own-line'))
+    lines.push(`work     ${titled([id])} turned off in config/plugins.yaml: \`${binary} plugin on ${id}\``);
+  const unread = states.filter(item => item.state === undefined || item.state === 'work-off').map(item => item.id);
+  if (unread.length > 0)
+    lines.push(
+      `work     ${titled(unread)} off until you turn Work on: \`${binary} plugin on ${unread.includes('agenda') ? 'agenda' : (unread[0] ?? '')}\``,
+    );
+  return lines;
 }
 
 export const daemonStatus: ShellVerb = async ctx => {
@@ -78,11 +118,7 @@ export const daemonStatus: ShellVerb = async ctx => {
     const workOff = WORK_PLUGINS.filter(id => off.includes(id));
     lines.push(
       `plugins  ${String(inventory.plugins.length)} plugins, ${String(off.length)} off${off.length > 0 ? ` (${off.join(', ')})` : ''}`,
-      ...(workOff.length === 0
-        ? []
-        : [
-            `work     ${workOff.map(id => ctx.surfaces.titles[id] ?? id).join(' and ')} off until you turn Work on: \`${identity.binary} plugin on ${workOff[0] ?? ''}\``,
-          ]),
+      ...(await workLines(ctx, workOff)),
       apart.length === 0
         ? `contract every plugin of this ${identity.binary} agrees with the daemon`
         : `contract ${apart.map(entry => entry.id).join(', ')} differ or are missing: restart the daemon with \`${identity.binary} daemon restart\``,

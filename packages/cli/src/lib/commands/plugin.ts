@@ -1,7 +1,7 @@
 /** `fy plugin …` (§3.6): list, show, on and off are complete; on and off check here and write `config/plugins.yaml` through the kernel. */
-import { readConfigText, editConfigText, sameConfigValue } from '@ferretry/std/yaml';
-import { z } from 'zod';
+import { editConfigText, sameConfigValue } from '@ferretry/std/yaml';
 import { DaemonRefusal, EXIT, ShellError } from '../errors.ts';
+import { parsePluginsFile } from '../plugins-file.ts';
 import { renderTable } from '../render.ts';
 import type { PluginInventory } from '../world.ts';
 import { skeletonSentence, WORK_PLUGINS } from '@ferretry/kernel/contract';
@@ -111,12 +111,6 @@ export const pluginShow: ShellVerb = async ctx => {
   return EXIT.ok;
 };
 
-/** `config/plugins.yaml` as this verb reads it: the kernel's own schema (`PluginsYamlSchema`) is what refuses a bad write. */
-const PluginsFileSchema = z.looseObject({
-  work: z.enum(['on', 'off']).optional(),
-  plugins: z.record(z.string(), z.enum(['on', 'off'])).default({}),
-});
-
 const PLUGINS_FILE = 'plugins.yaml';
 
 /** `plugins.yaml` after `ids` are turned `to`, editing only the keys that change (comments stay); `undefined` if nothing changes. */
@@ -127,13 +121,11 @@ function switchedText(
   to: 'on' | 'off',
 ): string | undefined {
   const binary = ctx.world.identity.binary;
-  const read = readConfigText(existing);
-  const parsed = read.ok ? PluginsFileSchema.safeParse(read.read.value ?? {}) : undefined;
-  if (parsed?.success !== true)
+  const before = parsePluginsFile(existing);
+  if (before === undefined)
     throw new ShellError(
       `config/${PLUGINS_FILE} cannot be read as it is; fix it first (\`${binary} config show ${PLUGINS_FILE}\`, then \`${binary} config check\`)`,
     );
-  const before = parsed.data;
   let work = before.work;
   const plugins = { ...before.plugins };
   for (const id of ids) {
@@ -155,36 +147,107 @@ const titleList = (ctx: ShellContext, ids: readonly string[]): string => {
     : `${titles.slice(0, -1).join(', ')} and ${titles[titles.length - 1] ?? ''}`;
 };
 
+/** "start" or "stop", in the form that agrees with how many plugins the sentence names. */
+const acts = (to: 'on' | 'off', count: number): string => `${to === 'on' ? 'start' : 'stop'}${count === 1 ? 's' : ''}`;
+
+/**
+ * The daemon picks its plugins at boot, so a written `plugins.yaml` changes nothing until it restarts. A person at the
+ * machine gets it done in one command: this restarts the daemon through `fy daemon restart` (the same verb, so the
+ * same lifecycle claim, and ferrets keep running through it: docs/updating.md), then reads the RUNNING inventory and
+ * says what it shows. `--no-restart` only says the command. `already`: the file needed no write, the daemon was behind it.
+ */
+async function restartOrSay(
+  ctx: ShellContext,
+  ids: readonly string[],
+  to: 'on' | 'off',
+  shown: readonly string[],
+  already: boolean,
+): Promise<number> {
+  const { io, identity } = ctx.world;
+  const lead = already ? `config/${PLUGINS_FILE} already turns ${titleList(ctx, ids)} ${to}; ` : '';
+  // `--no-restart` parses as `restart: false` (argv.ts).
+  if (ctx.invocation.options.restart === false) {
+    io.out(
+      `${lead}${titleList(ctx, shown)} ${acts(to, shown.length)} when the daemon restarts: \`${identity.binary} daemon restart\`\n`,
+    );
+    return EXIT.ok;
+  }
+  io.out(
+    already
+      ? `${lead}restarting the daemon to ${to === 'on' ? 'start' : 'stop'} ${ids.length === 1 ? 'it' : 'them'}.\n`
+      : `Restarting the daemon so ${titleList(ctx, shown)} ${acts(to, shown.length)}.\n`,
+  );
+  const code = await ctx.runVerb(['daemon', 'restart']);
+  if (code !== EXIT.ok) {
+    io.err(
+      `config/${PLUGINS_FILE} is written, but the daemon did not restart; run \`${identity.binary} daemon restart\` when you can\n`,
+    );
+    return code;
+  }
+  const inventory = await (await ctx.deps()).inventory.refresh();
+  const wrong = ids.filter(id => inventory.plugins.find(held => held.id === id)?.on !== (to === 'on'));
+  if (wrong.length > 0)
+    throw new ShellError(
+      `The daemon restarted, but ${titleList(ctx, wrong)} ${wrong.length === 1 ? 'is' : 'are'} still ${to === 'on' ? 'off' : 'on'} (see \`${identity.binary} plugin list\`)`,
+    );
+  io.out(`${titleList(ctx, ids)} ${ids.length === 1 ? 'is' : 'are'} now ${to}.\n`);
+  return EXIT.ok;
+}
+
+/** The file already says what was asked: held for the owner, behind a daemon that has not restarted, or truly done. */
+async function alreadyWritten(
+  ctx: ShellContext,
+  file: Awaited<ReturnType<typeof readFile>>,
+  ids: readonly string[],
+  to: 'on' | 'off',
+  shown: readonly string[],
+): Promise<number> {
+  const { io, identity } = ctx.world;
+  if (file.state === 'pending') {
+    io.out(
+      `config/${PLUGINS_FILE} already has this change, and it waits for your confirmation.\n  confirm: ${identity.binary} config confirm ${PLUGINS_FILE}\n  ${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart: \`${identity.binary} daemon restart\`\n`,
+    );
+    return EXIT.ok;
+  }
+  const inventory = await (await ctx.deps()).inventory.current();
+  const behind = ids.filter(id => inventory.plugins.find(held => held.id === id)?.on !== (to === 'on'));
+  if (behind.length === 0) {
+    ctx.world.io.out(`${titleList(ctx, ids)} ${ids.length === 1 ? 'is' : 'are'} already ${to}.\n`);
+    return EXIT.ok;
+  }
+  return restartOrSay(ctx, behind, to, behind, true);
+}
+
 /**
  * The one write: read `plugins.yaml` and its etag, edit it, `PUT` it (the kernel's person-only, loosening-held route, the
- * way `fy config write` does). A stale etag is read again and tried once more; a refusal (an agent, a bad file) is the
- * kernel's own sentence and means nothing changed.
+ * way `fy config write` does), then restart the daemon so it takes effect. A stale etag is read again and tried once
+ * more; a refusal (an agent, a bad file) is the kernel's own sentence and means nothing changed.
  */
 async function writePlugins(ctx: ShellContext, ids: readonly string[], to: 'on' | 'off'): Promise<number> {
   const { io, identity } = ctx.world;
+  const together = to === 'on' && ids.some(id => WORK_PLUGINS.includes(id));
+  // Turning one work plugin on turns Work on, so Board and Agenda both start; only `ids` are checked afterwards.
+  const shown = together ? [...new Set([...WORK_PLUGINS, ...ids])] : ids;
   for (let attempt = 0; ; attempt += 1) {
     const file = await readFile(ctx, PLUGINS_FILE);
     const text = switchedText(ctx, file.text, ids, to);
-    if (text === undefined) {
-      io.out(`${titleList(ctx, ids)} ${ids.length === 1 ? 'is' : 'are'} already ${to}.\n`);
-      return EXIT.ok;
-    }
+    if (text === undefined) return alreadyWritten(ctx, file, ids, to, shown);
     try {
       const written = PutSchema.parse(
         await ctx.client(KERNEL).call('PUT /v1/config/file', {
           body: { path: PLUGINS_FILE, text, etag: file.etag },
         }),
       );
-      const together =
-        to === 'on' && ids.some(id => WORK_PLUGINS.includes(id))
-          ? ` ${titleList(ctx, WORK_PLUGINS)} come on together.`
-          : '';
+      if (written.outcome === 'pending') {
+        io.out(
+          `${writtenSentence(written, PLUGINS_FILE, identity.binary)}\n  Once you confirm it, ${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart: \`${identity.binary} daemon restart\`\n`,
+        );
+        return EXIT.ok;
+      }
       io.out(
-        written.outcome === 'applied'
-          ? `Turned ${titleList(ctx, ids)} ${to}.${together}\n`
-          : `${writtenSentence(written, PLUGINS_FILE, identity.binary)}\n`,
+        `Turned ${titleList(ctx, ids)} ${to}.${together ? ` ${titleList(ctx, WORK_PLUGINS)} come on together.` : ''}\n`,
       );
-      return EXIT.ok;
+      return restartOrSay(ctx, ids, to, shown, false);
     } catch (error) {
       if (!(error instanceof DaemonRefusal) || error.status !== 409) throw error;
       if (attempt > 0)
