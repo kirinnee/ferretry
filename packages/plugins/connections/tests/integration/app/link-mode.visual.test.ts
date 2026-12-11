@@ -129,3 +129,60 @@ describe('the slow-connection indicator and its status line', () => {
         }
       });
 });
+
+describe('Hide for this visit and a new outage', () => {
+  for (const viewport of VIEWPORTS)
+    for (const theme of THEMES)
+      it(`a new outage brings back a hidden icon; drops of the same outage do not (${viewport.name}, ${theme})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+        });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        const drop = (afterSeconds: number): Promise<void> =>
+          tab.evaluate(
+            seconds => (window as unknown as { __drop: (after: number) => void }).__drop(seconds),
+            afterSeconds,
+          );
+        const icon = tab.getByRole('button', { name: 'Slow connection: saving data. Show why' });
+        const hide = async (): Promise<void> => {
+          await icon.click();
+          await tab.locator('[data-link-indicator-hide]').click();
+          await tab.locator('[data-link-indicator]').waitFor({ state: 'detached' });
+        };
+        try {
+          await tab.goto(`${origin}/?theme=${theme}`);
+          await tab.locator('[data-link-mode-status]').waitFor({ state: 'visible' });
+          // Two cuts a minute apart: two outages, so the mode is on and the icon shows.
+          await drop(1);
+          await drop(60);
+          await icon.waitFor({ state: 'visible' });
+          await hide();
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `hidden-${viewport.name}-${theme}.png`) });
+
+          // A cut two seconds after the first is the same outage: still hidden.
+          await drop(2);
+          expect(await tab.locator('[data-link-indicator]').count()).toBe(0);
+
+          // A cut a minute later is a new outage: the icon is back, and the mode never went off in between.
+          await drop(60);
+          await icon.waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-link-mode-status]').innerText()).toContain('Saving data now');
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `back-${viewport.name}-${theme}.png`) });
+
+          // Hidden again, and quiet again until the next new outage.
+          await hide();
+          await drop(1);
+          expect(await tab.locator('[data-link-indicator]').count()).toBe(0);
+        } finally {
+          await context.close();
+        }
+      });
+});

@@ -14,6 +14,7 @@ import {
   type LinkReason,
   type LinkState,
   median,
+  outagesOf,
   readLink,
   RTT_STALE_MS,
 } from './detector.ts';
@@ -70,10 +71,14 @@ export class LinkModeStore implements LinkModePort {
   readonly #listeners = new Set<() => void>();
   #state: LinkState = INITIAL_LINK_STATE;
   #mode: LinkMode;
+  #outages = 0;
+  #latestOutage: number | undefined;
 
   constructor(private readonly deps: LinkModeStoreDependencies) {
     this.#state = this.#read();
     this.#mode = this.#decide();
+    // What the log held when the page opened is history, not news: only an outage after this counts as a new one.
+    this.#latestOutage = this.#newestOutage();
     // A new drop is a reading of its own: two outages in five minutes turn the mode on though no ping has come back.
     deps.drops.subscribe(() => this.#update(this.#read()));
   }
@@ -82,6 +87,12 @@ export class LinkModeStore implements LinkModePort {
 
   /** Why the mode is on (what was measured when it turned on); `undefined` while it is off. */
   reason = (): LinkReason | undefined => this.#state.reason;
+
+  /**
+   * How many NEW outages this page has seen since it opened (drops folded into one outage count once). It only grows, so
+   * a surface that was told to be quiet at one number comes back when it is higher.
+   */
+  outages = (): number => this.#outages;
 
   /** The median of the round trips still fresh now (the detector's own measure), or `undefined` where none is. */
   medianRttMs = (): number | undefined => {
@@ -112,10 +123,18 @@ export class LinkModeStore implements LinkModePort {
     });
   }
 
+  #newestOutage(): number | undefined {
+    return outagesOf(countedDrops(this.deps.drops.snapshot())).at(-1);
+  }
+
   #update(next: LinkState): void {
     this.#state = next;
     const mode = this.#decide();
-    if (mode === this.#mode) return;
+    const newest = this.#newestOutage();
+    const fresh = newest !== undefined && (this.#latestOutage === undefined || newest > this.#latestOutage);
+    this.#latestOutage = newest ?? this.#latestOutage;
+    if (fresh) this.#outages += 1;
+    if (mode === this.#mode && !fresh) return;
     this.#mode = mode;
     for (const listener of [...this.#listeners]) listener();
   }

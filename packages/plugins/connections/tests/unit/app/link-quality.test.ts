@@ -273,3 +273,36 @@ describe('the store: always automatic', () => {
     expect(store.reason()).toEqual({ kind: 'browser' });
   });
 });
+
+describe('new outages, as a surface that was told to be quiet reads them', () => {
+  test('drops of one outage count once; a drop after it is a new one; what the page opened with is history', () => {
+    const { store, clock, addDrop } = storeWith();
+    clock.at = 1_000 * S;
+    addDrop(drop(100 * S));
+    expect(store.outages()).toBe(1);
+    // The other lane of the same cut, and one two seconds later: the same outage.
+    addDrop(drop(100 * S + 50));
+    addDrop(drop(102 * S));
+    expect(store.outages()).toBe(1);
+    addDrop(drop(200 * S));
+    expect(store.outages()).toBe(2);
+    // A drop with a far-side code, or one from a hidden page, is no outage at all.
+    addDrop(drop(300 * S, { code: 1000 }));
+    addDrop(drop(310 * S, { hidden: true }));
+    expect(store.outages()).toBe(2);
+  });
+
+  test('a new outage tells the listeners even while the mode stays on', () => {
+    const { store, clock, addDrop } = storeWith();
+    clock.at = 400 * S;
+    addDrop(drop(150 * S));
+    addDrop(drop(250 * S));
+    expect(store.linkMode()).toBe('saver');
+    let told = 0;
+    store.subscribe(() => (told += 1));
+    addDrop(drop(350 * S));
+    expect(told).toBe(1);
+    addDrop(drop(351 * S));
+    expect(told).toBe(1);
+  });
+});

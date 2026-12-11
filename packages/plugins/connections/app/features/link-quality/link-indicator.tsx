@@ -5,7 +5,7 @@
  *
  * A tap opens one small panel: what the mode does and WHY it is on — only what was measured. A second tap, Escape or a tap
  * outside closes it. "Hide for this visit" removes the icon until the page is reloaded; within the visit it comes back once
- * the link was fine and then slow again, because that is a new thing to say. The mode is always automatic, so there is no
+ * the link was fine and then slow again, or when a NEW outage lands while it is hidden, because either is a new thing to say. The mode is always automatic, so there is no
  * switch to offer.
  *
  * The shell may draw the indicator in more than one place at once (the title bar, and the phone's menu), so what is shared —
@@ -40,6 +40,8 @@ export const linkIndicatorWhy = (reason: LinkReason | undefined): string => `Sho
 interface LinkIndicatorSource extends LinkModePort {
   /** Why the mode is on; `undefined` while it is off. */
   reason(): LinkReason | undefined;
+  /** How many new outages this page has seen; a source without drops has none. */
+  outages?(): number;
 }
 
 export interface LinkIndicatorPorts {
@@ -48,11 +50,12 @@ export interface LinkIndicatorPorts {
 
 /* ---------- hidden for this visit: one value for every copy, gone on reload ---------- */
 
-let hiddenThisVisit = false;
+/** The outage count when the icon was hidden, or `undefined` while it is not hidden: a higher count is a new outage. */
+let hiddenAt: number | undefined;
 const hideListeners = new Set<() => void>();
-const setHidden = (next: boolean): void => {
-  if (next === hiddenThisVisit) return;
-  hiddenThisVisit = next;
+const setHidden = (next: number | undefined): void => {
+  if (next === hiddenAt) return;
+  hiddenAt = next;
   for (const listener of [...hideListeners]) listener();
 };
 const subscribeHidden = (listener: () => void): (() => void) => {
@@ -61,11 +64,11 @@ const subscribeHidden = (listener: () => void): (() => void) => {
     hideListeners.delete(listener);
   };
 };
-const readHidden = (): boolean => hiddenThisVisit;
+const readHidden = (): number | undefined => hiddenAt;
 
 /** Test-only: start a new visit, as a reload does. */
 export const newVisitForTest = (): void => {
-  hiddenThisVisit = false;
+  hiddenAt = undefined;
 };
 
 /** Where the panel opens: under the icon, kept on screen with a 16 px gutter. */
@@ -79,7 +82,14 @@ const placeUnder = (button: HTMLElement): { top: number; left: number; width: nu
 
 function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
   const mode = useSyncExternalStore(held.mode.subscribe, held.mode.linkMode, () => 'normal' as const);
-  const hidden = useSyncExternalStore(subscribeHidden, readHidden, readHidden);
+  const outages = useSyncExternalStore(
+    held.mode.subscribe,
+    () => held.mode.outages?.() ?? 0,
+    () => 0,
+  );
+  const hiddenWhen = useSyncExternalStore(subscribeHidden, readHidden, readHidden);
+  // Hidden only for the outage it was hidden at: a new one is news.
+  const hidden = hiddenWhen !== undefined && outages <= hiddenWhen;
   const saver = mode === 'saver';
   const [open, setOpen] = useState<{ top: number; left: number; width: number } | undefined>(undefined);
   const button = useRef<HTMLButtonElement>(null);
@@ -88,7 +98,7 @@ function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
   // The link is fine again: what was hidden is over, so the next slow spell is told afresh.
   useEffect(() => {
     if (!saver) {
-      setHidden(false);
+      setHidden(undefined);
       setOpen(undefined);
     }
   }, [saver]);
@@ -164,7 +174,7 @@ function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
                 'data-link-indicator-hide': '',
                 onClick: () => {
                   setOpen(undefined);
-                  setHidden(true);
+                  setHidden(held.mode.outages?.() ?? 0);
                 },
                 className: 'inline-flex min-h-[44px] items-center self-start bg-transparent text-accent underline',
               },
