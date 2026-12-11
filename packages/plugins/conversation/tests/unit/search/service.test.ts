@@ -283,3 +283,43 @@ describe('the work search index failing to build', () => {
     expect((await service.search(query('relay'))).total).toBe(1);
   });
 });
+
+describe('a query that names a piece of work by id', () => {
+  test('finds it at any age through the source’s point lookup, though its listing never held it', async () => {
+    const old = askWork({ id: 'A7', title: 'An old question' });
+    const looked: string[] = [];
+    const source = {
+      id: 'asks',
+      list: async () => [] as never,
+      lookup: async (text: string) => {
+        looked.push(text);
+        return /^\^?A7$/u.test(text) ? [old] : [];
+      },
+    };
+    const { service } = build([source as never]);
+    expect((await service.search(query('^A7'))).hits.map(hit => hit.id)).toEqual(['A7']);
+    expect((await service.search(query('nothing like it'))).total).toBe(0);
+    expect(looked).toEqual(['^A7', 'nothing like it']);
+  });
+});
+
+describe('a point lookup that fails or finds what is already indexed', () => {
+  test('a lookup that throws is named in a warning and the search still answers; the same piece found twice is indexed once', async () => {
+    const old = askWork({ id: 'A7', title: 'An old question' });
+    let failing = true;
+    const source = {
+      id: 'asks',
+      list: async () => [] as never,
+      lookup: async () => {
+        if (failing) throw new Error('asks is down');
+        return [old];
+      },
+    };
+    const { service, warnings } = build([source as never]);
+    expect((await service.search(query('^A7'))).total).toBe(0);
+    expect(warnings.some(line => line.includes('could not look up'))).toBe(true);
+    failing = false;
+    expect((await service.search(query('^A7'))).hits.map(hit => hit.id)).toEqual(['A7']);
+    expect((await service.search(query('^A7'))).hits.map(hit => hit.id)).toEqual(['A7']);
+  });
+});

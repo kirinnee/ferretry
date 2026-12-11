@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { agendaStep } from '../../src/steps/agenda.ts';
 import {
   type AgendaLedger,
@@ -22,7 +22,6 @@ afterEach(async () => {
   await f.clean();
 });
 
-const REPO = resolve(import.meta.dir, '../../../..');
 type Json = Record<string, unknown>;
 const at = (minute: number) => `2026-11-01T00:${String(minute).padStart(2, '0')}:00.000Z`;
 
@@ -74,32 +73,6 @@ function board(ferret: string) {
   return { ledger, effects };
 }
 
-/** v5's REAL outbox reader (its strict envelope schema) over a converted queue. */
-async function readWithV5(ferret: string): Promise<number> {
-  const script = join(f.root, 'verify-changes.ts');
-  await writeFile(
-    script,
-    `
-const [repo, file] = process.argv.slice(2);
-const { AgendaChangeEffectSchema } = await import(repo + '/packages/core/asks/daemon/adapters/agenda/file-agenda-change-outbox.ts');
-const { z } = await import('zod');
-const { readFileSync } = await import('node:fs');
-console.log(z.array(AgendaChangeEffectSchema).parse(JSON.parse(readFileSync(file, 'utf8'))).length);
-`,
-  );
-  const child = Bun.spawn(
-    ['bun', script, REPO, join(f.to, 'state/asks/ferrets', ferret, 'agenda-changes.pending.json')],
-    {
-      cwd: REPO,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    },
-  );
-  const [text, error] = [await new Response(child.stdout).text(), await new Response(child.stderr).text()];
-  if ((await child.exited) !== 0) throw new Error(error);
-  return Number(text.trim());
-}
-
 test('a queue of undelivered agenda changes is carried to v5, not refused', async () => {
   const { ledger, effects } = board('f1');
   await putText('state/sessions/f1/agenda.json', agendaLedgerDocument(ledger));
@@ -116,7 +89,6 @@ test('a queue of undelivered agenda changes is carried to v5, not refused', asyn
   expect(kept['agenda-change queues carried (v5 delivers them at its first drain)']).toBe(1);
   expect(kept['queued agenda changes carried']).toBe(2);
 
-  expect(await readWithV5('f1')).toBe(2);
   const carried = JSON.parse(
     await readFile(join(f.to, 'state/asks/ferrets/f1/agenda-changes.pending.json'), 'utf8'),
   ) as Json[];

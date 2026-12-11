@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import mailboxDaemon from '@ferretry/core-mailbox/daemon';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type {
   FerretHarness,
   FerretId,
@@ -238,7 +238,7 @@ async function conversation(
   } as typeof mailboxDaemon;
   const host = await testHost({
     plugins: [mailbox, implementation, wardenStandIn],
-    fakes: { ferrets, asks: new FakeAsks() },
+    fakes: { ferrets, asks: new StubAsksV2() },
     clock,
     secrets,
   });

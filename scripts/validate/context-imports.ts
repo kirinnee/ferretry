@@ -5,7 +5,6 @@ import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
-import { createSpendExemption } from './create-spend-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
@@ -268,7 +267,6 @@ export function refusal(edge: ImportEdge): string | undefined {
     return undefined;
 
   if (identityJourneyExemption(edge)) return undefined;
-  if (createSpendExemption(edge)) return undefined; // V-B35, named in its own file
   // Antigravity's one delivery test drives Terminals' REAL tmux delivery with its own screen reader.
   if (
     from === 'tests' &&

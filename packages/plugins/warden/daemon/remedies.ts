@@ -1,4 +1,4 @@
-import type { AsksApi } from '@ferretry/core-asks/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretId, FerretsApi, LaunchOrigin } from '@ferretry/core-ferrets/contract';
 import type { BrowsersApi, LeftoverBrowsersClosed } from '@ferretry/plugin-browsers/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
@@ -15,7 +15,7 @@ import { authorizeWardenResume, WardenResumeRefused } from './resume-guard.ts';
 export interface WardenRemedyHost {
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
-  readonly asks: AsksApi;
+  readonly asks: AsksApiV2;
   /**
    * Told after every remedy, whether it was done or failed (the `WardenActed` event), with the browsers a leftover
    * close left alone (each pid and why), so the owner is told what was not closed.

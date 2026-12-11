@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, realpath, rename, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import {
   AutoResumeDecide,
   DAEMON_ORIGIN,
@@ -159,7 +159,7 @@ async function swappedHelper(stopped: boolean, stopLead = false) {
       const raw = request.headers.get(caller);
       return raw ? ferretStanding(raw as FerretId) : ownerStanding();
     }),
-    fakes: { gate: new FakeGate(), vault, asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault, asks: new StubAsksV2() },
   });
   const lead = await h.request('POST', '/v1/ferrets', {
     headers: { 'x-fy-request-id': 'lead' },

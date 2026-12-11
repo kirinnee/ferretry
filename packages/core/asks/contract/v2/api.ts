@@ -1,0 +1,126 @@
+import { definePort } from '@ferretry/kernel/contract';
+import type {
+  AskChild,
+  AskChildQuery,
+  AskFindQuery,
+  AskFull,
+  AskMessage,
+  AskRow,
+  AskTab,
+  AskVersion,
+  Page,
+} from './find.ts';
+import type { AnswersScope, AskAnswerV2 } from './answers.ts';
+import type { AskRef, RaiseMeta, RequestMeta } from './ids.ts';
+import type { AskSourceV2 } from './sources.ts';
+import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
+
+/** What a notice is: a raise without a question's shape (no kind, options or fields). */
+export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
+
+/** The same request id with a different payload (or a different verb): the id is never mistaken for new. */
+export class AskConflictError extends Error {
+  override readonly name = 'AskConflictError';
+  readonly code = 'request_id_reused';
+  constructor(requestId: string) {
+    super(`request ${requestId} was already used for a different request`);
+  }
+}
+
+export class AskNotFoundError extends Error {
+  override readonly name = 'AskNotFoundError';
+  readonly code = 'not-found';
+  constructor(ref: string) {
+    super(`no ask ${ref}`);
+  }
+}
+
+/** The caller may not do that: a ferret answering its own or an unrelated ferret's ask, a lead answering a Warden escalation, a plugin answering at all. */
+export class AskForbiddenError extends Error {
+  override readonly name = 'AskForbiddenError';
+  readonly code = 'forbidden';
+}
+
+/** A query a reader got wrong (400): an unknown type, state or sort, or a cursor from another query. The message lists the valid values. */
+export class AskQueryError extends Error {
+  override readonly name = 'AskQueryError';
+  readonly code = 'bad-query';
+}
+
+/**
+ * AsksApi v2 (PLAN §1, §2.1, §4): one agenda per machine, machine-wide `A<n>` ids, Find-shaped reads, and exactly-once
+ * mutations. Every mutation takes a request id; the same id from the same caller with the same payload returns the first
+ * result, the same id with another payload is {@link AskConflictError}.
+ *
+ * **Who acts** (M2, in the contract so A1 inherits it): a call acts as `actorOf(caller, meta.by)`. `by` is believed only from a
+ * transport plugin ({@link TRANSPORT_PLUGINS}); everyone else is pinned to their own caller id. The owner (`host`,
+ * `device:<holder>`) answers, snoozes or dismisses, and so does a LEAD over its own sub-ferret's ask (lineage from the
+ * Ferrets port, {@link AskLineage}; the rule of today's `overSubFerret`); a Warden escalation (raiser
+ * {@link WARDEN_RAISER}) stays the owner's alone, and a ferret never answers its own or an unrelated ferret's ask.
+ * `close`, whatever its reason, is the owner's or the raiser's (a lead may also close `dismissed`); owner actions are the
+ * owner's through a transport; an `agent` raise names the caller's own ferret as `from`. A refusal is {@link AskForbiddenError}.
+ *
+ * Reads are never "everything": {@link AsksApiV2.find} is one page of summary rows (≤ 200, ≤ 512 B each), {@link AsksApiV2.show}
+ * is one ask, and tabs, messages and versions are child pages.
+ */
+export interface AsksApiV2 {
+  /**
+   * Raises an ask. Idempotent twice over: by `requestId` (a retry) and by `raiseKey` (a second request for the same
+   * escalation). Both return the same {@link AskRef}. With `mode: 'standing'` the raise keeps ONE notice or task current
+   * (see {@link RaiseMeta}): the wording is replaced in place while the ask is open, and a closed one makes a new ask.
+   */
+  raise(input: RaiseInput, meta: RaiseMeta): Promise<AskRef>;
+  /** A notice: something the owner should know; no answer. Exactly like a `notice` raise (and standing with `mode: 'standing'`). */
+  notify(input: NoticeInput, meta: RaiseMeta): Promise<AskRef>;
+  /**
+   * The owner's answers to the asks THE CALLER raised, oldest first by `sequence`, narrowed by `scope`; `after` is a
+   * cursor from {@link answerCursor}. A consumer applies each answer once, by `answerId`, and learns of one from
+   * {@link AskAnsweredV2} (a wake-up, never the truth). An `input` ask's value never rides here (the Vault holds it).
+   */
+  answers(scope: AnswersScope, after?: string): Promise<Page<AskAnswerV2>>;
+  /**
+   * Registers this caller's `apply` hook (see {@link AskSourceV2}): the store runs it BEFORE it marks an ask THIS caller
+   * raised as answered. One registration per caller; a later one replaces the earlier. Called at build time, never per ask.
+   */
+  registerSource(source: AskSourceV2): void;
+  /** Reserves a durable owner-order barrier: a number greater than every owner answer given so far. */
+  ownerAnswerBarrier(): Promise<number>;
+  /**
+   * The owner's verbs on the machine's own asks (dismiss, resolve, snooze, unsnooze), applied once by `requestId`. Only a
+   * transport (the Agenda plugin) speaks for the owner here; the ask must be one the machine agenda holds. Returns the ask after.
+   */
+  ownerAction(action: OwnerAction, meta: RequestMeta): Promise<AskFull>;
+  /**
+   * Tells a ferret something in its own terminal, once per `sendId` (`'known'`: already queued, sent or delivered). ONLY the
+   * Vault's and Accounts' views have this; every other caller's view has no `tell`. The text is the caller's and never a secret.
+   */
+  tell?(ferret: string, text: string, sendId: string): Promise<'queued' | 'known'>;
+  /** The owner's (or a lead's, over its sub-ferret's ask) answer, applied once by `requestId`; the raiser's `apply` runs first. */
+  answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
+  /** Closes without an answer (`dismissed` is the owner's own clear, or a lead's over its sub-ferret). Owner or raiser only. A closed ask closes again as a no-op. */
+  close(ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void>;
+  /** Snooze until a future instant; `until: null` brings it back. The owner's, or a lead's over its sub-ferret's ask. */
+  snooze(ref: AskRef, input: SnoozeInput, meta: RequestMeta): Promise<void>;
+  /** One page of summary rows. `key` finds the ask a raise key made. */
+  find(query: AskFindQuery): Promise<Page<AskRow>>;
+  /** The full ask, or `undefined`. */
+  show(ref: AskRef): Promise<AskFull | undefined>;
+  /** A child page of one ask; `limit` and `cursor` page it like any other. */
+  child(ref: AskRef, which: 'tabs', query?: AskChildQuery): Promise<Page<AskTab>>;
+  child(ref: AskRef, which: 'messages', query?: AskChildQuery): Promise<Page<AskMessage>>;
+  child(ref: AskRef, which: 'versions', query?: AskChildQuery): Promise<Page<AskVersion>>;
+  child(ref: AskRef, which: AskChild, query?: AskChildQuery): Promise<Page<AskTab | AskMessage | AskVersion>>;
+}
+
+export const AsksPortV2 = definePort<AsksApiV2>('asks.v2');
+
+/** The engine read the request and said no, in its own sentence (the ask changed, the board is full, …). Asking again is refused again. */
+export class AskRefusedError extends Error {
+  override readonly name = 'AskRefusedError';
+  constructor(
+    message: string,
+    readonly code: string = 'refused',
+  ) {
+    super(message);
+  }
+}

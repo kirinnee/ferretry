@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { ownerStanding, ferretStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
@@ -25,7 +25,7 @@ const reviewed = (path: string) => ({
 
 describe('worktree routes and optional ports', () => {
   test('without Projects the route is unavailable and existing scratch routes still work', async () => {
-    const h = await testHost({ plugins: [daemon], fakes: { ferrets: new FakeFerrets(), asks: new FakeAsks() } });
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets: new FakeFerrets(), asks: new StubAsksV2() } });
     try {
       expect((await h.request('GET', base)).status).toBe(503);
       expect((await h.request('GET', '/v1/gc')).status).toBe(200);
@@ -35,7 +35,7 @@ describe('worktree routes and optional ports', () => {
   });
 
   test('validates project and exact paths before invoking services; rejects all force flags', async () => {
-    const h = await testHost({ plugins: [daemon], fakes: { ferrets: new FakeFerrets(), asks: new FakeAsks() } });
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets: new FakeFerrets(), asks: new StubAsksV2() } });
     try {
       expect((await h.request('GET', '/v1/tidy/worktrees/not-an-id')).status).toBe(400);
       expect((await h.request('GET', `${base}?unknown=x`)).status).toBe(400);
@@ -65,7 +65,7 @@ describe('worktree routes and optional ports', () => {
       plugins: [daemon],
       gate: new StandInAdmission(() => ownerStanding()),
       fakes: {
-        asks: new FakeAsks(),
+        asks: new StubAsksV2(),
         ferrets: Object.assign(ferrets, {
           repoWorktrees: async () => ({
             commonDirectory: '/synthetic/project/.git',
@@ -111,7 +111,7 @@ describe('worktree routes and optional ports', () => {
     const h = await testHost({
       plugins: [daemon],
       gate: new StandInAdmission(() => ferretStanding(ferretId('self'))),
-      fakes: { asks: new FakeAsks(), ferrets },
+      fakes: { asks: new StubAsksV2(), ferrets },
     });
     try {
       expect(
@@ -145,7 +145,7 @@ describe('worktree routes and optional ports', () => {
     const h = await testHost({
       plugins: [daemon],
       gate: new StandInAdmission(() => ferretStanding(ferretId('missing'))),
-      fakes: { asks: new FakeAsks(), ferrets: new FakeFerrets() },
+      fakes: { asks: new StubAsksV2(), ferrets: new FakeFerrets() },
     });
     try {
       expect((await h.request('GET', base)).status).toBe(503);

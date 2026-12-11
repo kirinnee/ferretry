@@ -1,4 +1,4 @@
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import type { CliContext, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import type {
   KeepResult,

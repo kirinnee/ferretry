@@ -13,6 +13,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { effectiveMode, FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { switchesOfRecord } from '../../../../daemon/lib/agent-control/launch-environment.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * A ferret converted from v4 carries NO `ferret.json.mode`: v4's mode survives as
@@ -64,7 +65,7 @@ function launching(options: { readonly record?: 'auto' | 'interactive'; readonly
         return ok(emptyChildEnvironment());
       },
     },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   const service = new FerretsService(registry, new FerretTokenDirectory(), ports);
   return { id, registry, harness, handed, service };

@@ -1,4 +1,4 @@
-import { AskSources, AsksPort, type SourceKey } from '@ferretry/core-asks/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
 import { AccessPort, DevicesChanged, StepUpStages } from '@ferretry/plugin-access/contract';
@@ -30,7 +30,6 @@ import {
   GUARD_NONE,
   NARROW,
   NARROW_CONFIGURE,
-  SignInApprovalRefSchema,
   SignInsChanged,
   SKIP_BY_SERVICE,
   SKIP_READ,
@@ -65,7 +64,7 @@ export default definePlugin({
   words: ACCOUNTS_WORDS,
 
   /** `sealed`: the passwords and 2FA seeds, in Accounts' own sealed document (`login-secrets.json`). */
-  needs: { vault: VaultPort, asks: AsksPort, sealed: SealedDocumentsPort, gate: GatePort },
+  needs: { vault: VaultPort, asks: AsksPortV2, sealed: SealedDocumentsPort, gate: GatePort },
   /** Optional: a revoked or expired device's standing sign-in rules are suspended (P124, S119). */
   /**
    * `browsers`: the address of a page a ferret names (`account_hint` by page). `ferrets`: where a ferret works, which
@@ -1189,7 +1188,6 @@ export default definePlugin({
       { hook: InputSecureCopies, key: 'copy' },
       /** The Vault's input card offers saved logins, Save-as, the card order and sign-in facts from the account store. */
       { hook: InputSavedLogins, key: 'saved' },
-      { hook: AskSources, key: 'sign-in-approval' satisfies string as SourceKey, schema: SignInApprovalRefSchema },
       /** Access issues a passkey challenge for a staged act only through the plugin that staged it (G83): each act is Accounts'. */
       { hook: StepUpStages, key: 'add-2fa-key' },
       { hook: StepUpStages, key: 'approve-task-plan' },

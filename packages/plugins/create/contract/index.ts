@@ -297,12 +297,8 @@ export const MAX_CHAT_MEDIA_BYTES = 1024 * 1024;
 
 // ─── the ask over the limit ──────────────────────────────────────────────────────────────────────────────────────
 
-/** The ask source Create registers (`ask.sources:create-spend`): one ask per dear call, answered Approve or Reject. */
+/** The raise-key prefix of Create's asks (`create-spend:<entry>`): one ask per dear call, answered Approve or Reject. */
 export const CREATE_SPEND_SOURCE = 'create-spend';
-export const CreateSpendRefSchema = z.strictObject({
-  tool: SpendToolSchema,
-  request: z.string().regex(/^[0-9a-f]{16}$/u),
-});
 
 // ─── policy ──────────────────────────────────────────────────────────────────────────────────────────────────────
 

@@ -16,8 +16,12 @@
  * 4. Closed, dropped and addressed work older than the window is left out — except an exact id, which
  *    names one thing and finds it at any age, and a query that asks for `all`. What the window left out is
  *    counted, so a client can say so instead of looking like the work does not exist.
+ *
+ * DECLARED GAP (asks on v2): the asks source lists only the newest 5,000 asks, and a row carries a title and a 200
+ * character summary, not the premise, history or resolution. An ask older than that is not found by WORDS; it is still
+ * found by its reference (`^A12`), which the service reads with a point `show` (`WorkSource.lookup`).
  */
-import { ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract/v2';
 import { type WorkHit, type WorkSearchQuery, WORK_SEARCH_CLOSED_WINDOW_DAYS } from '../../../contract/index.ts';
 import type { WorkDocument, WorkField } from './documents.ts';
 import { matchLine, meaningfulTokens, normalizePhrase, tokensOf } from './text.ts';

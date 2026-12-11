@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import { deviceStanding, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -45,7 +45,7 @@ async function host(
     fakes: {
       vault: new FakeVault(),
       sealed: new FakeSealedDocuments(),
-      asks: new FakeAsks(),
+      asks: new StubAsksV2Store().view('accounts'),
       gate: { audit: async (entry: AuditDraft) => void audits.push(entry) },
     },
   });
@@ -161,7 +161,7 @@ async function placedHost(placed: Placed, gate?: StandInAdmission) {
     fakes: {
       vault: placed.vault ?? new FakeVault(),
       sealed: new FakeSealedDocuments(),
-      asks: new FakeAsks(),
+      asks: new StubAsksV2Store().view('accounts'),
       gate: { audit: async (_entry: AuditDraft) => undefined },
     },
   });

@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { milliseconds } from '@ferretry/std';
-import type { AsksApi } from '@ferretry/core-asks/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, type FerretsApi, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
@@ -101,7 +101,7 @@ export interface WardenHost {
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
-  readonly asks: AsksApi;
+  readonly asks: AsksApiV2;
   readonly usage: () => UsageHeadroomApi | undefined;
   /** Logins, when it is on: each login's sign-in word, quota and budget, for the auto-move's facts. Off: nothing is moved. */
   readonly logins?: () => LoginFactsApi | undefined;
@@ -445,7 +445,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     {
       orphans: {
         // Every orphaned card nobody can be messaged about is a row of ONE item on the machine board, as v4 listed
-        // them (`AsksApi.standing`): the same item while the list changes, nothing written when it is the same,
+        // them (a standing raise): the same item while the list changes, nothing written when it is the same,
         // closed when it is empty, and raised again after the owner closed it only when a card joins. An Agenda that
         // refuses it makes the sweep journal `fleet.warden_orphan_failed` once per reason and try again next sweep:
         // one attempt of one item.

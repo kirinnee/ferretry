@@ -8,7 +8,6 @@
  * approve-paste-rule) and half a's `add-2fa-key` (`TwoFactorSeedStages.boundSubjectOf`) are provided below, so Access
  * issues a passkey challenge only for a stage that is waiting.
  */
-import type { SourceKey } from '@ferretry/core-asks/contract';
 import type { StagedStepUp } from '@ferretry/plugin-access/contract';
 import { errorResponse, KERNEL_REFUSALS, skeletonSentence } from '@ferretry/kernel/contract';
 import { type DaemonHalf, implementDaemon, type ToolHandler } from '@ferretry/kernel/manifest';
@@ -21,8 +20,6 @@ import { buildRules } from './rules.ts';
 type Half = DaemonHalf<typeof manifest>;
 type Routes = Half['routes'];
 type Tools = Half['tools'];
-
-const SIGN_IN_APPROVAL_HOOK: keyof Half['hooks'] = `ask.sources:${'sign-in-approval' as SourceKey}`;
 
 const NOT_BUILT = skeletonSentence(manifest.title);
 const notBuiltRoute = async () =>
@@ -44,6 +41,9 @@ export default implementDaemon(manifest, {
     const a = buildAccounts(ctx, { recipes: () => rules?.recipes });
     rules = buildRules(ctx, a.core);
     const b = rules;
+    // The owner's answer to one of Accounts' asks reaches this plugin BEFORE Asks marks it answered: owner only, and it
+    // approves nothing (a plan, a suggestion, a recipe and a 2FA seed are decided on their own routes). One source.
+    ctx.needs.asks.registerSource({ apply: a.core.relink.apply });
     const answered: Record<string, unknown> = { ...b.routes, ...a.routes };
     const tools: Record<string, ToolHandler> = { ...a.tools, ...b.tools };
     return {
@@ -55,11 +55,7 @@ export default implementDaemon(manifest, {
       ) as Tools,
       provides: { accounts: { ...a.provides.accounts, ownerHold: b.ownerHold } },
       subscribers: b.subscribers,
-      // One source for every Accounts card: a plan, a rule suggestion or suspension, a phone approval, a recipe
-      // proposal, a staged 2FA seed. Its refs name an id only; Asks' generic answer creates nothing.
       hooks: {
-        // The one answer that does something: yes to "link it again" (every other card's answer approves nothing).
-        [SIGN_IN_APPROVAL_HOOK]: { ...b.hooks['ask.sources:sign-in-approval'], apply: a.core.relink.apply },
         'input.phone-approval:phone': b.hooks['input.phone-approval:phone'],
         'input.secure-copy:copy': b.hooks['input.secure-copy:copy'],
         // The Vault's input card reads saved logins from the account store only through this hook (no route, no tool).

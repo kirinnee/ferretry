@@ -22,7 +22,18 @@ args=("$@")
 for ((i = 0; i < \${#args[@]}; i++)); do [[ \${args[i]} == --jq ]] && jq_expr=\${args[i + 1]}; done
 case "$1 $2" in
 api\\ *)
-  if [[ $2 == */jobs ]]; then fixture=jobs.json; else fixture=runs.json; fi
+  if [[ $2 == */jobs ]]; then
+    fixture=jobs.json
+    # jobs.seq: one answer per read (a conclusion, "active" for a job still going, "error" for a failed read); the last
+    # answer repeats once the list is spent. Lets a test play a covering run that is running, then ends.
+    if [[ -s $FAKE_DIR/jobs.seq ]]; then
+      first=$(head -1 "$FAKE_DIR/jobs.seq")
+      if [[ $(wc -l <"$FAKE_DIR/jobs.seq") -gt 1 ]]; then tail -n +2 "$FAKE_DIR/jobs.seq" >"$FAKE_DIR/jobs.seq.next" && mv "$FAKE_DIR/jobs.seq.next" "$FAKE_DIR/jobs.seq"; fi
+      [[ $first == error ]] && exit 1
+      conclusion="\\"$first\\""; [[ $first == active ]] && conclusion=null
+      echo "{\\"jobs\\":[{\\"name\\":\\"Integration Tests\\",\\"conclusion\\":$conclusion}]}" >"$FAKE_DIR/jobs.json"
+    fi
+  else fixture=runs.json; fi
   jq -r "$jq_expr" "$FAKE_DIR/$fixture" ;;
 issue\\ list) jq -r "$jq_expr" "$FAKE_DIR/issues.json" ;;
 *) exit 0 ;;
@@ -305,8 +316,61 @@ test('guard: a job that ran passes (the verdict job judges it), whatever it conc
     expect(guardWith(null, ['success', ran, 'true', '']).status).toBe(0);
 });
 
-test('guard: a skip vouched for by a green or still-going run of the day passes', () => {
-  for (const job of ['success', 'active']) expect(guardWith(job, ['success', 'skipped', 'false', '5']).status).toBe(0);
+// The covering run is still RUNNING: the guard WAITS for it and judges what it ends as. A push whose covering run was
+// then cancelled (push 217c8d1762, run 48629912947) was green and covered by nothing.
+const GUARD_FAST = { FY_GUARD_POLL_SECONDS: '0', FY_GUARD_WAIT_SECONDS: '30' };
+const guardWaiting = (seq: string[], env: Record<string, string> = {}) => {
+  const t = setup();
+  writeFileSync(join(t.dir, 'jobs.seq'), seq.join('\n') + '\n');
+  const result = t.run(['guard', 'success', 'skipped', 'false', '5'], {
+    GITHUB_EVENT_NAME: 'push',
+    ...GUARD_FAST,
+    ...env,
+  });
+  return {
+    result,
+    reads: t.calls().filter(call => call.startsWith('api repos/o/r/actions/runs/5/jobs')).length,
+    summary: readFileSync(join(t.dir, 'summary'), 'utf8'),
+  };
+};
+
+test('guard: a skip vouched for by a green covering run passes, without waiting', () => {
+  const { result, reads } = guardWaiting(['success']);
+  expect(result.status).toBe(0);
+  expect(reads).toBe(1);
+});
+
+test('guard: a covering run still running is waited for, and a green end passes the push', () => {
+  const { result, reads, summary } = guardWaiting(['active', 'active', 'active', 'success']);
+  expect(result.status).toBe(0);
+  expect(reads).toBe(4);
+  expect(summary).toContain('waiting for it');
+});
+
+test('guard: a covering run that ends failed, cancelled, timed out or skipped turns the push red', () => {
+  for (const end of ['failure', 'cancelled', 'timed_out', 'skipped']) {
+    const { result, reads, summary } = guardWaiting(['active', 'active', end]);
+    expect(result.status).toBe(1);
+    expect(reads).toBe(3);
+    expect(summary).toContain(end);
+  }
+});
+
+test('guard: a covering run that never ends within the bound is red, and the bound fits the Guard job timeout', () => {
+  const { result, summary } = guardWaiting(['active'], { FY_GUARD_POLL_SECONDS: '1', FY_GUARD_WAIT_SECONDS: '2' });
+  expect(result.status).toBe(1);
+  expect(summary).toContain('did not finish');
+  // 55 minutes of waiting inside the Guard job's 60-minute timeout (the job-ceiling contract allows no more).
+  expect(readFileSync(SCRIPT, 'utf8')).toContain('FY_GUARD_WAIT_SECONDS:-3300');
+  const workflow = readFileSync(join(import.meta.dir, '..', '..', '.github', 'workflows', 'int-after.yaml'), 'utf8');
+  expect(/\n  guard:\n(?:.*\n)*?    timeout-minutes: 60\n/u.test(workflow)).toBe(true);
+});
+
+test('guard: one failed read while waiting is tolerated, three in a row are red', () => {
+  expect(guardWaiting(['active', 'error', 'active', 'success']).result.status).toBe(0);
+  expect(guardWaiting(['active', 'error', 'error', 'error', 'success']).result.status).toBe(1);
+  // the very first read failing is red at once: a skip nobody can vouch for
+  expect(guardWaiting(['error', 'success']).result.status).toBe(1);
 });
 
 test('guard: a skip nobody can vouch for fails the push', () => {

@@ -1,19 +1,17 @@
 import { ferretOf } from '@ferretry/core-gate/contract';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import {
-  CreateConfigFile,
-  CreateConfigSchema,
-  CreateSpendRefSchema,
-  type ResolvedCreateConfig,
-} from '../contract/index.ts';
+import { CreateConfigFile, CreateConfigSchema, type ResolvedCreateConfig } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { avatarVideoTools } from './lib/heygen.ts';
 import { generateAudioTools } from './lib/generate-audio.ts';
 import { generateImageTool } from './lib/generate-image.ts';
 import { generateVideoTools } from './lib/generate-video.ts';
 import { type DeliverMedia, serialQueue, type ToolAnswer } from './lib/paid-call.ts';
-import { SpendLedger } from './lib/spend.ts';
+import { catchUpAnswers, SpendLedger } from './lib/spend.ts';
+
+/** The answers feed is re-read this often (a Duration in whole ms; Create does not depend on std for one number). */
+const CATCH_UP_EVERY_MS = 5 * 60_000;
 
 const hostTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -49,6 +47,14 @@ export default implementDaemon(manifest, {
       deliver,
       serial: serialQueue(),
     };
+    // Boot and a slow safety net: read what was answered while this plugin was not looking, from the durable cursor.
+    kernel.jobs.add({
+      id: 'catch-up-answers',
+      schedule: { every: CATCH_UP_EVERY_MS as never },
+      run: async () => {
+        await deps.serial(() => catchUpAnswers(deps.asks, deps.ledger));
+      },
+    });
     const video = generateVideoTools({ ...deps, state: kernel.state });
     const avatar = avatarVideoTools({ ...deps, state: kernel.state });
     const generateImage = generateImageTool(deps);
@@ -77,13 +83,14 @@ export default implementDaemon(manifest, {
         avatar_video_status: forFerret(avatar.avatar_video_status),
       },
       subscribers: {
+        // An answer that landed while Create was not looking is read from the durable cursor: at boot and on each wake-up.
+        'asks.v2.answered': async () => {
+          await deps.serial(() => catchUpAnswers(deps.asks, deps.ledger));
+        },
         // A ferret that ends takes its rejections with it: its holds are lifted, durably, on the one money queue.
         'ferrets.changed': async ({ ferret, state, gone }) => {
           if (gone === true || state === 'stopped') await deps.serial(() => deps.ledger.release(ferret));
         },
-      },
-      hooks: {
-        'ask.sources:create-spend': { schema: CreateSpendRefSchema, title: 'Spend on a creative tool', form: false },
       },
     };
   },

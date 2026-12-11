@@ -1,6 +1,6 @@
-/** A ferret asking you mid-turn, and your answer: the two question routes, the app's Answer, the events and the asks it hears. */
+/** A ferret asking you mid-turn, and your answer: the two question routes, the app's Answer, the events and the answers it hears. */
 import { appAction, route } from '@ferretry/kernel/manifest';
-import { AskAnswered, AsksChanged } from '@ferretry/core-asks/contract';
+import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { cap, QUESTION_ANSWERED_AUDIT, QuestionAnswered, QuestionAsked } from '../../contract/index.ts';
 import { ACK, FERRET, FLEET_USE, fragment, PERSON, READ, SECRETS } from '../kit.ts';
 
@@ -18,5 +18,5 @@ export default fragment({
     }),
   ],
   app: [appAction('question.answer', { on: 'ask', label: 'Answer', calls: 'POST /v1/ferrets/:ferretId/answer' })],
-  data: { publishes: [QuestionAsked, QuestionAnswered], subscribes: [AskAnswered, AsksChanged] },
+  data: { publishes: [QuestionAsked, QuestionAnswered], subscribes: [AskAnsweredV2] },
 });

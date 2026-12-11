@@ -1,0 +1,34 @@
+/* WHERE THE COUNT BADGE SITS ON EACH PLACE of the shell's navigation (the nav entry and the phone's tab bar). */
+.kt-appnav__link .fy-unread-badge {
+  margin-left: 6px;
+}
+/* On the phone bar the badge rides the icon's top-right corner, ringed in the bar's own surface. */
+.kt-tabbar__icon {
+  position: relative;
+  display: inline-flex;
+}
+.kt-tabbar__badge {
+  position: absolute;
+  top: -6px;
+  left: calc(100% - 8px);
+  outline: var(--stroke-heavy) solid var(--surface);
+}
+/* SIX PLACES SHARE 390px (65px each), so a label is capped at 12px however large the family's phone
+   ramp sets --text-xs: "Inbox" in bold is the longest, and it must fit whole, never wrap or clip. */
+.kt-tabbar__label {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: min(var(--text-xs), 12px);
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Below 360px a place is 53px wide: the labels step down once more rather than clip. */
+@media (max-width: 359.98px) {
+  .kt-tabbar .kt-tabbar__item {
+    padding-inline: 0;
+  }
+  .kt-tabbar__label {
+    font-size: min(var(--text-xs), 10.5px);
+  }
+}

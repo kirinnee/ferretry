@@ -16,6 +16,14 @@ export type AgendaAnswerMapping =
 
 type Asked = Pick<Question, 'options' | 'multiple'>;
 
+/**
+ * Whether an owner act carries the owner's WORDS for a form: a clarification, a choice, or a form's own values. A
+ * dismissal, a bare "done", a rejection, an approval or a "needs more info" is an act on the card, not an answer, so it
+ * types nothing (the question is left to the chat). The Agenda's feed lists every owner act, so this is decided here.
+ */
+export const carriesFormWords = (answer: { readonly effect: string; readonly values?: unknown }): boolean =>
+  answer.effect === 'clarify' || answer.effect === 'choose' || answer.values !== undefined;
+
 /** The questions one tool call asked, in order: the first, then each of `more`. */
 const askedOf = (question: Question): readonly Asked[] => [question, ...(question.more ?? [])];
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { Harnesses, Runners } from '../../../../ferrets/contract/index.ts';
 import type {
   HarnessHistoryFiles,
@@ -202,7 +202,7 @@ async function boot(): Promise<World> {
       bearerProbe,
     ],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     everyDirectory: true,
   });
   const started = await h.request('POST', '/v1/ferrets', {

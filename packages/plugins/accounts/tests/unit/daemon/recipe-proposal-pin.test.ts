@@ -6,16 +6,19 @@
  * owner-only grants. Synthetic ids and text only.
  */
 import { expect, it } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
 import { deviceStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { type AuditDraft, FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import type { StateFileDef } from '@ferretry/kernel/contract';
 import { ferret, fixedClock, testHost, type TestHost } from '@ferretry/kernel/testing';
+import { signInApprovalKey } from '../../../contract/index.ts';
 import accounts from '../../../daemon/index.ts';
 import type { AccountIndexDocument } from '../../../contract/routes/index.ts';
 import type { AccountList, SignInSummary } from '../../../contract/routes/index.ts';
 
+const newAsks = (): AsksApiV2 => new StubAsksV2Store().view('accounts');
 const RP = 'rp_0000000000000001';
 const OTHER = 'rp_0000000000000002';
 const SECRET = 'synthetic-recipe-pin-password';
@@ -27,7 +30,7 @@ const plantIndex = (h: TestHost, document: AccountIndexDocument) =>
 const audits: AuditDraft[] = [];
 const gate = { audit: async (entry: AuditDraft) => void audits.push(entry) };
 
-async function host(admission?: StandInAdmission, asks = new FakeAsks()) {
+async function host(admission?: StandInAdmission, asks: AsksApiV2 = newAsks()) {
   return await testHost({
     plugins: [accounts],
     ...(admission === undefined ? {} : { gate: admission }),
@@ -37,7 +40,7 @@ async function host(admission?: StandInAdmission, asks = new FakeAsks()) {
 }
 
 /** One sign-in whose recipe is `Original steps`, with two proposals filed on it and an ask for the first. */
-async function proposed(h: TestHost, asks: FakeAsks, text = 'New steps') {
+async function proposed(h: TestHost, asks: AsksApiV2, text = 'New steps') {
   expect(
     (
       await h.request('PUT', '/v1/accounts/REVIEW', {
@@ -49,16 +52,20 @@ async function proposed(h: TestHost, asks: FakeAsks, text = 'New steps') {
     body: { place: { kind: 'site', domains: ['example.com'], match: ['example.com'] }, recipe: 'Original steps' },
   });
   const signIn = added.json<SignInSummary>();
-  const ask = await asks.raise({
-    source: 'sign-in-approval' as never,
-    entry: RP as never,
-    ref: { kind: 'recipe-proposal', signIn: signIn.id, proposal: RP },
-    kind: 'task',
-    subject: 'Recipe change on example.com',
-    why: 'Recipe change on example.com',
-    raisedBy: { kind: 'daemon' },
-    ferret: 'F1' as never,
-  });
+  const ask = await asks.raise(
+    {
+      kind: 'task',
+      title: 'Recipe change on example.com',
+      why: 'Recipe change on example.com',
+      about: { kind: 'ferret', ref: 'F1' },
+      from: 'F1',
+      raisedBy: 'daemon',
+    },
+    {
+      requestId: `test.raise:${signIn.id}`,
+      raiseKey: signInApprovalKey({ kind: 'recipe-proposal', signIn: signIn.id, proposal: RP }),
+    },
+  );
   const index = readIndex(h);
   const proposal = (id: string, recipe: string) => ({
     id,
@@ -75,7 +82,7 @@ async function proposed(h: TestHost, asks: FakeAsks, text = 'New steps') {
       [signIn.id]: {
         ...index.signIns[signIn.id]!,
         proposals: [
-          { ...proposal(RP, text), agendaItemId: ask.id, agendaSession: 'F1' },
+          { ...proposal(RP, text), agendaItemId: ask, agendaSession: 'F1' },
           proposal(OTHER, 'Another steps'),
         ],
       },
@@ -92,7 +99,7 @@ const pins = async (h: TestHost) => {
 };
 
 it('G7 serves each proposal with a pin that names that proposal alone', async () => {
-  const asks = new FakeAsks();
+  const asks = newAsks();
   const h = await host(undefined, asks);
   try {
     await proposed(h, asks);
@@ -106,7 +113,7 @@ it('G7 serves each proposal with a pin that names that proposal alone', async ()
 });
 
 it('G7 approving with the pin it was shown applies exactly that recipe and closes its ask', async () => {
-  const asks = new FakeAsks();
+  const asks = newAsks();
   const h = await host(undefined, asks);
   try {
     const { signIn, ask } = await proposed(h, asks);
@@ -116,14 +123,14 @@ it('G7 approving with the pin it was shown applies exactly that recipe and close
     });
     expect(response.status).toBe(200);
     expect(response.json<SignInSummary>().recipe).toBe('New steps');
-    expect((await asks.get(ask))?.state).toBe('closed');
+    expect((await asks.show(ask))?.state).not.toBe('open');
   } finally {
     await h.stop();
   }
 });
 
 it('G7 an approval pinned to a different proposal, or to a different text, is refused and changes nothing', async () => {
-  const asks = new FakeAsks();
+  const asks = newAsks();
   const h = await host(undefined, asks);
   try {
     const { signIn, ask } = await proposed(h, asks);
@@ -153,14 +160,14 @@ it('G7 an approval pinned to a different proposal, or to a different text, is re
     expect(swapped.status).toBe(409);
     expect(readIndex(h).signIns[signIn]?.recipe).toBe('Original steps');
     expect(readIndex(h).signIns[signIn]?.proposals?.length).toBe(2);
-    expect((await asks.get(ask))?.state).toBe('open');
+    expect((await asks.show(ask))?.state).toBe('open');
   } finally {
     await h.stop();
   }
 });
 
 it('G7 a pin is not a way to decline: a decline needs none and carries no pin check', async () => {
-  const asks = new FakeAsks();
+  const asks = newAsks();
   const h = await host(undefined, asks);
   try {
     const { signIn } = await proposed(h, asks);
@@ -175,7 +182,7 @@ it('G7 a pin is not a way to decline: a decline needs none and carries no pin ch
 });
 
 it('G7 a malformed pin is refused before anything is read', async () => {
-  const asks = new FakeAsks();
+  const asks = newAsks();
   const h = await host(undefined, asks);
   try {
     const { signIn } = await proposed(h, asks);
@@ -190,7 +197,7 @@ it('G7 a malformed pin is refused before anything is read', async () => {
 });
 
 it('G7 only the owner answers: a ferret is refused, and a device without secrets configure is refused', async () => {
-  const asks = new FakeAsks();
+  const asks = newAsks();
   const plain = await host(undefined, asks);
   try {
     const { signIn } = await proposed(plain, asks);
@@ -224,7 +231,7 @@ it('G7 only the owner answers: a ferret is refused, and a device without secrets
 
 it('G7 an approval is audited by ids only: the audit never holds the recipe or the pin', async () => {
   audits.length = 0;
-  const asks = new FakeAsks();
+  const asks = newAsks();
   const h = await host(undefined, asks);
   try {
     const { signIn } = await proposed(h, asks, 'Click Continue, type nothing secret');

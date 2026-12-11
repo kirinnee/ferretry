@@ -128,4 +128,6 @@ export interface WorkSource {
   /** Read on every search (a source held in memory) rather than only when it changed or a sweep runs. */
   readonly cheap?: true;
   list(): Promise<readonly RawWork[]>;
+  /** The pieces of work a query NAMES by id, read directly: an id finds its work at any age, however far `list` reads. */
+  lookup?(query: string): Promise<readonly RawWork[]>;
 }

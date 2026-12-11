@@ -13,6 +13,7 @@ import { FerretsService, type FerretsPorts } from '../../../daemon/lib/ferrets/s
 import { FerretRegistry } from '../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../daemon/lib/tokens/tokens.ts';
 import { expectGolden } from './golden-file.ts';
+import { NO_ASKS } from '../../support/no-asks.ts';
 
 /**
  * E-276 PR 16: how a Ferrets launch treats OpenCode, captured on the base.
@@ -79,7 +80,7 @@ function fixture(subject: Subject) {
         return ok(emptyChildEnvironment());
       },
     },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { harness, runner, events, state, service: new FerretsService(registry, tokens, ports) };
 }

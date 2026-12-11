@@ -121,8 +121,8 @@ describe('useItemOpened on the opened card’s machine', () => {
     const a = machine(A);
     const b = machine(B);
     const fleet = new AgendaFleet();
-    fleet.runtimeOf(a.client as never).ferrets.stop();
-    fleet.runtimeOf(b.client as never).ferrets.stop();
+    fleet.runtimeOf(a.client as never);
+    fleet.runtimeOf(b.client as never);
     let tell: (daemon: typeof A, ferret: string, ask: string) => void = () => undefined;
     function Probe() {
       const itemOpened = useItemOpened({ daemon: A, client: a.client as never }, fleet);

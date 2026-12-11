@@ -1,6 +1,7 @@
-import { askBuzzKey, askBuzzKind, askBuzzWords, type BuzzableAsk, type BuzzWords } from '@ferretry/core-asks/contract';
+import type { BuzzWords } from '@ferretry/core-asks/contract/v2';
 import type { Instant } from '@ferretry/std';
 import type { AskBuzzRecord } from '../../../contract/index.ts';
+import { askBuzzKey, askBuzzKind, askBuzzWords, type BuzzableAsk } from './ask-buzz-moment.ts';
 
 /** The durable memory of which asks already buzzed. A rejection means the ledger cannot testify. */
 export interface AskBuzzLedger {
@@ -41,8 +42,8 @@ export class AskBuzzer {
   /** Buzzes once for `ask`, when it is a moment that buzzes. Resolves whether a device was reached. Total. */
   buzz(ask: BuzzableAsk): Promise<boolean> {
     const kind = askBuzzKind(ask);
-    if (kind === undefined || ask.ferret === undefined) return Promise.resolve(false);
-    const key = askBuzzKey(ask.ferret, ask.id);
+    if (kind === undefined) return Promise.resolve(false);
+    const key = askBuzzKey(ask.id);
     const running = this.#inFlight.get(key);
     if (running !== undefined) return running.then(() => false);
     const run = this.#make(key, kind, ask).finally(() => {
@@ -57,8 +58,8 @@ export class AskBuzzer {
    * An ask closed or was answered: its key is no longer kept, and a buzz for it still looking up is cancelled. A running buzz
    * is awaited first, so the forget cannot run ahead of its append and leave the key behind. Total.
    */
-  async settle(ferret: string, ask: string): Promise<void> {
-    const key = askBuzzKey(ferret, ask);
+  async settle(ask: string): Promise<void> {
+    const key = askBuzzKey(ask);
     try {
       const running = this.#inFlight.get(key);
       if (running !== undefined) {

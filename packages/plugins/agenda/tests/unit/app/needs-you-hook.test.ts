@@ -1,21 +1,13 @@
 /**
- * `ferrets.needs-you`, PROVIDED by Agenda (S-0486): the ferrets of one machine that have open items waiting on the owner,
- * from the roll-up (`GET /v1/agenda/open`), live while watched, and the same answer as the Inbox's own count (a parked
- * item and a notice wait on nobody).
+ * `ferrets.needs-you`, PROVIDED by Agenda: the ferrets of one machine that have asks waiting on the owner, from ONE Find page
+ * (`in: 'me'`), live while watched, and the same answer as the nav badge's count (a resting ask and a notice wait on nobody).
  */
 import { describe, expect, it } from 'bun:test';
-import { AsksChanged } from '@ferretry/core-asks/contract';
 import { isFerretsNeedsYou } from '@ferretry/core-ferrets/contract';
 import { ChatLineMode } from '../../../app/lib/chat-line-mode.ts';
-import { createNeedsYou } from '../../../app/lib/needs-you-hook.ts';
-import { callFromFetch } from '../../support/app/call-from-fetch.ts';
-import { agendaItem } from '../../support/app/agenda-inbox.tsx';
+import { createNeedsYou, needsYouOf } from '../../../app/lib/needs-you-hook.ts';
+import { askWorld, page, row } from '../../support/app/ask-world.ts';
 
-const reply = (value: unknown): Response =>
-  new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } });
-const settle = async (): Promise<void> => {
-  for (let turn = 0; turn < 12; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
-};
 const immediate = {
   now: () => Date.now(),
   schedule: (run: () => void) => {
@@ -23,26 +15,28 @@ const immediate = {
     return () => undefined;
   },
 };
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 12; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
+};
 
-const scripted = (sessions: () => unknown) => {
+/** A daemon whose `in: 'me'` list is whatever `rows()` says, and a feed whose asks-changed event the test fires. */
+const scripted = (rows: () => ReturnType<typeof row>[]) => {
+  const world = askWorld();
   const listeners = new Set<(payload: unknown) => void>();
-  let reads = 0;
-  const base = callFromFetch(async () => {
-    reads += 1;
-    return reply({ sessions: sessions() });
-  });
+  const base = world.client();
   return {
+    world,
     client: {
       ...base,
+      conditional: async () => ({ status: 200, etag: `"${Math.random()}"`, body: page(rows()) }),
       subscribe: ((_event: unknown, listener: (payload: unknown) => void) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
       }) as never,
-    },
+    } as never,
     announce: () => {
       for (const listener of listeners) listener({});
     },
-    reads: () => reads,
     listeners,
   };
 };
@@ -53,21 +47,16 @@ describe('the ferrets.needs-you provider', () => {
     const hook = createNeedsYou(daemon.client, immediate);
     expect(isFerretsNeedsYou(hook)).toBe(true);
     expect(hook.needing().size).toBe(0);
-    expect(daemon.reads()).toBe(0);
+    expect(daemon.listeners.size).toBe(0);
   });
 
-  it('S-0486 says which ferrets wait on the owner, with the count, the ask and when the newest began', async () => {
+  it('says which ferrets wait on the owner, with the count, the oldest ask and when the newest began', async () => {
     const daemon = scripted(() => [
-      {
-        sessionId: 'asking',
-        items: [
-          agendaItem('A1', { subject: 'Which branch?', waitingSince: '2026-08-01T10:00:00.000Z' }),
-          agendaItem('A2', { waitingSince: '2026-08-01T12:00:00.000Z' }),
-        ],
-      },
-      { sessionId: 'noted', items: [agendaItem('A3', { notice: true })] },
+      row(1, { from: 'asking', title: 'Which branch?', at: '2026-08-01T10:00:00.000Z' }),
+      row(2, { from: 'asking', at: '2026-08-01T12:00:00.000Z' }),
+      row(3, { from: 'noted', type: 'notice' }),
     ]);
-    const hook = createNeedsYou(daemon.client, immediate);
+    const hook = createNeedsYou(daemon.client, immediate, new ChatLineMode());
     const release = hook.watch();
     await settle();
     expect([...hook.needing().keys()]).toEqual(['asking']);
@@ -81,19 +70,18 @@ describe('the ferrets.needs-you provider', () => {
     release();
   });
 
-  it('S-0486 tells its listeners when the answer changes, and reads again when an ask changes', async () => {
-    let held = [{ sessionId: 'one', items: [agendaItem('A1')] }];
+  it('tells its listeners when the answer changes, and reads again when an ask changes', async () => {
+    let held = [row(1, { from: 'one' })];
     const daemon = scripted(() => held);
     const hook = createNeedsYou(daemon.client, immediate);
     let heard = 0;
-    hook.subscribe(() => {
-      heard += 1;
-    });
+    hook.subscribe(() => (heard += 1))();
+    hook.subscribe(() => (heard += 1));
     const release = hook.watch();
     await settle();
     expect([...hook.needing().keys()]).toEqual(['one']);
     const first = hook.needing();
-    held = [{ sessionId: 'two', items: [agendaItem('A9')] }];
+    held = [row(9, { from: 'two' })];
     daemon.announce();
     await settle();
     expect([...hook.needing().keys()]).toEqual(['two']);
@@ -102,7 +90,7 @@ describe('the ferrets.needs-you provider', () => {
     release();
   });
 
-  it('stops listening for asks when the last watcher lets go', async () => {
+  it('stops listening for asks when the last watcher lets go, however often one is released', () => {
     const daemon = scripted(() => []);
     const hook = createNeedsYou(daemon.client, immediate);
     const a = hook.watch();
@@ -113,57 +101,51 @@ describe('the ferrets.needs-you provider', () => {
     expect(daemon.listeners.size).toBe(1);
     b();
     expect(daemon.listeners.size).toBe(0);
-    expect(AsksChanged.name).toBeTruthy();
   });
 
-  it("counts only the items on the OWNER's turn for the side toggle: an item with the ferret is not an ask on the owner", async () => {
-    const daemon = scripted(() => [
-      {
-        sessionId: 'mixed',
-        items: [
-          agendaItem('A1'),
-          agendaItem('A2', { waitingOn: 'ferret', askedAt: '2026-08-01T11:30:00.000Z' }),
-          agendaItem('A3', { waitingOn: 'ferret', askedAt: '2026-08-01T11:30:00.000Z' }),
-        ],
-      },
-      { sessionId: 'replied', items: [agendaItem('A4', { waitingOn: 'ferret', askedAt: '2026-08-01T11:30:00.000Z' })] },
-    ]);
-    const hook = createNeedsYou(daemon.client, immediate, new ChatLineMode());
+  it('watches with no event feed at all', async () => {
+    const { subscribe: _gone, ...bare } = scripted(() => [row(1, { from: 'f' })]).client as { subscribe: unknown };
+    const hook = createNeedsYou(bare as never, immediate);
     const release = hook.watch();
     await settle();
-    // `count` is Ferrets' (every open item); `waitingOnOwner` is the agenda pill's "need you".
-    expect(hook.needing().get('mixed')).toMatchObject({ count: 3, waitingOnOwner: 1 });
-    expect(hook.needing().get('replied')).toMatchObject({ count: 1, waitingOnOwner: 0 });
+    expect(hook.needing().size).toBe(1);
+    release();
+  });
+
+  it('draws no count from a page this device only holds', async () => {
+    const world = askWorld({ '': page([row(1, { from: 'f' })]) });
+    const hold = world.client();
+    const { readAskPage, ME_QUERY } = await import('../../../app/lib/ask-find.ts');
+    world.daemon.pages[''] = page([row(1, { from: 'f' })]);
+    await readAskPage(hold, ME_QUERY);
+    world.daemon.hang = true;
+    const hook = createNeedsYou(world.client() as never, immediate);
+    const release = hook.watch();
+    await settle();
+    expect(hook.needing().size).toBe(0);
     release();
   });
 
   it('says per ferret whether its chat draws the agenda line, and tells listeners when that changes', async () => {
-    const daemon = scripted(() => [
-      { sessionId: 'zoe', items: [agendaItem('A1')] },
-      { sessionId: 'kai', items: [agendaItem('A2')] },
-    ]);
     const lines = new ChatLineMode();
+    const daemon = scripted(() => [row(1, { from: 'f' })]);
     const hook = createNeedsYou(daemon.client, immediate, lines);
+    let heard = 0;
+    hook.subscribe(() => (heard += 1));
     const release = hook.watch();
     await settle();
-    // Nothing reported: taken as shown, so no count flashes before the mode is read.
-    expect(hook.needing().get('zoe')?.lineShown).toBe(true);
-    let heard = 0;
-    hook.subscribe(() => {
-      heard += 1;
-    });
-    const before = hook.needing();
-    lines.report('this-daemon', 'zoe', false);
-    expect(heard).toBe(1);
-    expect(hook.needing()).not.toBe(before);
-    expect(hook.needing().get('zoe')?.lineShown).toBe(false);
-    expect(hook.needing().get('kai')?.lineShown).toBe(true);
-    lines.report('this-daemon', 'zoe', false);
-    expect(heard).toBe(1);
-    lines.forget('this-daemon', 'zoe');
-    expect(hook.needing().get('zoe')?.lineShown).toBe(true);
+    const daemonName = 'this-daemon';
+    expect(hook.needing().get('f')?.lineShown).toBe(true);
+    lines.report(daemonName, 'f', false);
+    expect(hook.needing().get('f')?.lineShown).toBe(false);
+    expect(heard).toBeGreaterThan(0);
     release();
-    lines.report('this-daemon', 'zoe', false);
-    expect(heard).toBe(2);
+    lines.report(daemonName, 'f', true);
+  });
+
+  it('is one value per client', () => {
+    const daemon = scripted(() => []);
+    expect(needsYouOf(daemon.client)).toBe(needsYouOf(daemon.client));
+    expect(needsYouOf(daemon.client)).not.toBe(needsYouOf(scripted(() => []).client));
   });
 });

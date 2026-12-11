@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type {
   FerretId,
   ForkFailure,
@@ -169,7 +169,7 @@ async function world(
   } as typeof daemon;
   const host = await testHost({
     plugins: [conversation],
-    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new FakeAsks() },
+    fakes: { mailbox: new FakeMailbox(), ferrets, asks: new StubAsksV2() },
     clock: fixedClock('2026-11-07T09:00:00Z'),
     gate,
   });

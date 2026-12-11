@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
@@ -41,7 +41,7 @@ const host = async (uses?: Readonly<Record<string, unknown>>, gate?: StandInAdmi
     fakes: {
       gate: { audit: async () => undefined },
       vault: new FakeVault(),
-      asks: new FakeAsks(),
+      asks: new StubAsksV2Store().view('accounts'),
       sealed: new FakeSealedDocuments(),
     },
   });

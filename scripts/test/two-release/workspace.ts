@@ -124,10 +124,10 @@ export const AlphaPort = definePort('alpha');
 
 const MANIFEST_HEAD = `import { definePlugin, route, socket, tool, screen, verb, renderer } from '${sdk('manifest')}';
 import { CAPABILITIES } from '${realFile('packages/core/gate/contract/index.ts')}';
-import { AskSources } from '${realFile('packages/core/asks/contract/index.ts')}';
 `;
 
 const alphaManifest = `${MANIFEST_HEAD}import { AlphaChangedEvent, AlphaGetInput, AlphaItemAsk, AlphaPort } from './contract/index.ts';
+import { AskSources } from '../delta/contract/index.ts';
 
 const use = { capability: CAPABILITIES.filesystem, axis: 'use' };
 export default definePlugin({
@@ -187,14 +187,16 @@ export default definePlugin({
 `;
 
 const deltaContract = `import { z } from '${zodPath()}';
-import { defineEvent } from '${sdk('contract')}';
+import { defineEvent, defineHook } from '${sdk('contract')}';
 
 export const DeltaItem = z.strictObject({ item: z.string() });
 export const DeltaChanged = z.strictObject({ item: z.string() });
 export const DeltaChangedEvent = defineEvent('delta.changed', DeltaChanged);
+// A source hook the fixture owns (no real core piece offers one any more): Delta offers it, Alpha takes it.
+export const AskSources = defineHook('ask.sources', { mode: 'provide', key: z.string(), value: z.custom<unknown>() });
 `;
 
-const deltaManifest = `${MANIFEST_HEAD}import { DeltaChangedEvent } from './contract/index.ts';
+const deltaManifest = `${MANIFEST_HEAD}import { AskSources, DeltaChangedEvent } from './contract/index.ts';
 
 const use = { capability: CAPABILITIES.fleet, axis: 'use' };
 export default definePlugin({
@@ -211,6 +213,7 @@ export default definePlugin({
     cli: [verb('delta show', { summary: 'show delta' }), verb('delta watch', { summary: 'watch delta' })],
   },
   data: { publishes: [DeltaChangedEvent] },
+  hooks: { offers: [{ hook: AskSources }] },
   ui: { screens: [screen('delta', { path: 'delta', nav: { label: 'Delta', order: 13 } })] },
 });
 `;

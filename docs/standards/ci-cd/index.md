@@ -167,6 +167,17 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   runner, so those folders are packed as one unit each and `scripts/ci/test-group-owners.test.ts` fails when they are split.
   Runner minutes (M for before, G for after): one 8x16 for ~48 min becomes two 8x16 for ~35 min
   (~70) plus a ~4 min judge on a 4x8 (PR) or `ubuntu-latest`.
+- **Why the Guard waits for a running covering run (`int-after.yaml`, `scripts/ci/nightly-int-verdict.sh guard`).** Push 217c8d1762
+  was skipped by the once-a-day gate because a dispatch (run 48629912947's day) was still running, the Guard saw "going" and passed,
+  and the dispatch was then cancelled: the push was green and nothing had tested it. The Guard now accepts a covering run only when
+  its integration part (the shard jobs plus the judge `Integration Tests`) ENDED `success`. While it is still going the Guard polls
+  every `FY_GUARD_POLL_SECONDS` (60) for at most `FY_GUARD_WAIT_SECONDS` (3,300 s = 55 min) and takes what it ends as: failed,
+  cancelled, timed out or skipped is red; a run that outlasts the bound is red ("did not finish"). The first failed read is red at
+  once; once the run was seen going, three failed reads in a row are red (one flaky read in a long wait is not). The Guard job's
+  `timeout-minutes` is 60, the most `scripts/validate/job-ceilings.sh` allows, so the bound is 55 minutes and not the 100 a
+  covering run could in theory take; a covering run is at most ~35 min of shards plus the judge, and it started before the push
+  that waits. Nothing here starts a run: the next push's gate sees the red covering run and runs the set. Cost (G): one
+  `ubuntu-latest` runner idling at most 55 min on a push that is skipped under a running run, about once a day.
 - **Why the shards were re-balanced on 2026-12-08 (measured twice: nightly 48115115154 on 40bbc60ebb, then the full-ci run 48137989203 of the first re-balance).**
   The night ended at the 60-minute cap: per-file test seconds summed to `shard-1` 2.6k, `shard-2` 2.9k (385 s of them red
   timeouts), `shard-3` 3.1k, `shard-4` 3.1k, `shard-5` 3.5k and `shard-6` 3.6k, while a shard has only ~3.2k s (3,600 minus ~390 s of

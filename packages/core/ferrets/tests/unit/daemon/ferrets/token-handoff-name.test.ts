@@ -5,6 +5,7 @@ import { FakeHarness, FakeRunner, fenced, ferretId, T0 } from '../../../../contr
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * A Claude 1-year token login hands its `${secret:NAME}` reference to the launch as ONE login variable, and the Claude
@@ -59,7 +60,7 @@ function world(loginEnv: Readonly<Record<string, string>>) {
         return ok(Object.freeze({ names: Object.keys(env) }) as never);
       },
     },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   } as unknown as FerretsPorts;
   return { asked, runner, service: new FerretsService(new FerretRegistry([]), new FerretTokenDirectory(), ports) };
 }

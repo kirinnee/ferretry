@@ -9,7 +9,7 @@
  * applies, and a command's `${HOME}` and `${secret:NAME}` fill as the harness fills them. Fake credentials only.
  */
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { FakeFerrets, ferretId } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate } from '../../../../gate/contract/testing/index.ts';
 import { ChildEnvironmentPort, RedactionPort, type SecretName, VaultPort } from '../../../../vault/contract/index.ts';
@@ -194,7 +194,7 @@ async function world(options: {
   const host = await testHost({
     redaction: { read: async fn => await (redactionOf.current as Redaction).read(fn) },
     plugins: [vault, guarded],
-    fakes: { ferrets, asks: new FakeAsks(), gate: new FakeGate() },
+    fakes: { ferrets, asks: new StubAsksV2(), gate: new FakeGate() },
     uses: { runtimes },
     config: options.config,
     fetch: async (url, init) => {

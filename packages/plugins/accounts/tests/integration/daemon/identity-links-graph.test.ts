@@ -129,7 +129,7 @@ describe('only the governed Accounts action restores a forgotten link', () => {
     for (const actor of ['ferret', { use: false, configure: false }, { use: true, configure: false }] as const) {
       w.as(actor);
       expect((await w.h.request('POST', `${base}/link-again`, { body })).status).toBe(403);
-      expect(await w.approve(`identity-relink:${w.idOf('GITHUB')}:work:${held?.forgottenAt}`)).toBe('applied');
+      expect(await w.approve(`accounts.identity-relink:${w.idOf('GITHUB')}:work:${held?.forgottenAt}`)).toBe('applied');
       expect([...w.h.state('accounts').files.entries()]).toEqual(before);
     }
     w.as({ use: true, configure: true, stepUp: false });

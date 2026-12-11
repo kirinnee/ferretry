@@ -1,4 +1,4 @@
-/** DOM helpers the Learning suites share: find by visible text, click, type, choose. */
+/** DOM helpers the Learning suites share: find by visible text, click, wait. */
 
 import { interact, settleUntil } from '@ferretry/app/testing';
 
@@ -7,14 +7,6 @@ export const textOf = (root: ParentNode): string => (root as HTMLElement).textCo
 export const click = async (element: Element): Promise<void> => {
   await interact(() => {
     element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-  });
-};
-
-export const typeInto = async (field: HTMLInputElement | HTMLTextAreaElement, value: string): Promise<void> => {
-  const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-  await interact(() => {
-    Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(field, value);
-    field.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
 

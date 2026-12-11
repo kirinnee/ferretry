@@ -1,6 +1,8 @@
-import type { AsksApi, AskId } from '@ferretry/core-asks/contract';
+import type { AsksApiV2, AskId } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { AgendaClearAgentsResult } from '../../contract/index.ts';
+import { readRows } from './find-pages.ts';
+import { isCardAsk } from './card-ask.ts';
 
 /** The note each dismissal carries, so the ferret and the audit say who cleared it and why. */
 const CLEARED_NOTE = 'cleared by the owner (agenda clear --agents)';
@@ -11,16 +13,15 @@ export interface AgentFerretDirectory {
 }
 
 /**
- * THE OWNER'S "CLEAR ALL FROM AGENT FERRETS" (docs/agenda.md § Clearing the agent ferrets' backlog): every open ask on the
- * board of every non-interactive ferret on this machine is DISMISSED, as the owner. An interactive ferret's board is never
- * read. One ask at a time through the owner's own dismissal (`ownerDismiss`: the human actor, not the daemon's close, which may dismiss only what the daemon raised), so each leaves the same trail and tells its ferret as any dismiss
- * does; a board that cannot be read, or an ask that cannot be closed, is skipped and not counted — the number is what
- * actually went.
+ * THE OWNER'S "CLEAR ALL FROM AGENT FERRETS" (docs/agenda.md § Clearing the agent ferrets' backlog): every open ask about
+ * every non-interactive ferret on this machine is DISMISSED, as the owner. An interactive ferret's asks are never read.
+ * Each ask goes through the owner's own dismissal (`close` as `dismissed`, by the Agenda transport acting as `host`; `ownerAction` is for the machine's own asks only) with a request id made from the ask (`agenda.clear:<id>`), so a clear
+ * that is repeated or retried dismisses each ask once; an ask that cannot be closed is skipped and not counted.
  */
 export class AgendaAgentClearer {
   constructor(
     private readonly agents: AgentFerretDirectory,
-    private readonly asks: Pick<AsksApi, 'open' | 'ownerDismiss'>,
+    private readonly asks: Pick<AsksApiV2, 'find' | 'close'>,
   ) {}
 
   /** What a clear would dismiss now; changes nothing. */
@@ -35,18 +36,19 @@ export class AgendaAgentClearer {
     return { cleared, ferrets };
   }
 
-  /** Dismisses every open ask on the agent ferrets' boards. */
-  async clear(): Promise<AgendaClearAgentsResult> {
+  /** Dismisses every open ask about the agent ferrets. */
+  async clear(by: string = 'host'): Promise<AgendaClearAgentsResult> {
     let cleared = 0;
     let ferrets = 0;
     for (const ferret of await this.agents.agentFerrets()) {
       let here = 0;
       for (const id of await this.openIds(ferret)) {
-        // The owner's own dismissal, whoever raised the ask: the daemon's close would dismiss only what the daemon raised.
-        const closed = await this.asks.ownerDismiss({ ferret, id }, CLEARED_NOTE).then(
-          () => true,
-          () => false,
-        );
+        const closed = await this.asks
+          .close(id, { reason: 'dismissed', note: CLEARED_NOTE }, { requestId: `agenda.clear:${id}` as never, by })
+          .then(
+            () => true,
+            () => false,
+          );
         if (closed) here += 1;
       }
       cleared += here;
@@ -56,8 +58,8 @@ export class AgendaAgentClearer {
   }
 
   private async openIds(ferret: FerretId): Promise<readonly AskId[]> {
-    const open = await this.asks.open({ ferret, state: 'open' }).catch(() => []);
-    // A card's ask is the owner's question about a card, not a ferret's backlog: clearing never touches one.
-    return open.filter(ask => ask.source !== 'card').map(ask => ask.id);
+    const found = await readRows(this.asks, { in: `ferret:${ferret}`, state: ['open'] }, 2).catch(() => undefined);
+    // A task's ask is the owner's question about a task, not a ferret's backlog: clearing never touches one.
+    return (found?.rows ?? []).filter(row => !isCardAsk(row)).map(row => row.id);
   }
 }

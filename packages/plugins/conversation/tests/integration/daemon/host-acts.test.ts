@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type { FerretId, FerretTurns } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { ferretStanding } from '@ferretry/core-gate/contract/testing';
@@ -94,7 +94,7 @@ async function world(setup: (ferrets: TurnsFerrets) => void = () => undefined) {
   } as typeof daemon;
   const host = await testHost({
     plugins: [mailboxDaemon, implementation, wardenStandIn],
-    fakes: { ferrets, asks: new FakeAsks() },
+    fakes: { ferrets, asks: new StubAsksV2() },
     clock: fixedClock('2026-11-08T09:00:00Z'),
   });
   // The Mailbox looks at every ferret once at boot (what a restart left open moves again): let that look finish on the

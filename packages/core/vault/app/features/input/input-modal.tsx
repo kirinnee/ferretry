@@ -21,7 +21,7 @@
  *
  * The card's client is the shell's BACKGROUND client for this machine: it never raises a passkey prompt by itself.
  */
-import { AsksChanged } from '@ferretry/core-asks/contract';
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { type BackgroundViewProps, useLockedDaemons } from '@ferretry/app';
 import { Dialog } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -114,7 +114,7 @@ export function InputModalHost({ daemon, client }: BackgroundViewProps) {
     const now = live.current;
     now.alive = true;
     void relist();
-    const cancel = client.subscribe?.(AsksChanged, () => void relist());
+    const cancel = client.subscribe?.(AsksChangedV2, () => void relist());
     const tapped = tappedAsks.take(daemon) ?? takeColdAsk(daemon);
     if (tapped !== undefined) openAsk(tapped);
     const unsubscribe = tappedAsks.subscribe(who => {

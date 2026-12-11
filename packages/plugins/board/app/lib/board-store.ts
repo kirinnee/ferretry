@@ -29,7 +29,7 @@
  */
 
 import type { ReadPress } from '@ferretry/app/ui';
-import type { AskListSnapshot } from '@ferretry/core-asks/contract';
+import type { AskListSnapshot } from '@ferretry/core-asks/contract/v2';
 import {
   type BoardCounts,
   type BoardCountsResponse,
@@ -448,10 +448,9 @@ export class DaemonBoardStore {
     return ferrets.map(ferret => this.#agendas.get(agendaKey(daemonId, ferret))?.stamp ?? 0).join(',');
   }
 
-  /** `asks.changed` for one ferret's board: re-reads that agenda if anything watches it, and only that one. */
-  noteAsksChanged(daemonId: DaemonId, ferret: string): void {
-    const watch = this.#agendas.get(agendaKey(daemonId, ferret));
-    if (watch !== undefined) void this.#readAgenda(watch);
+  /** `asks.v2.changed` (machine-wide): re-reads every agenda something watches on that machine, and no other. */
+  noteAsksChanged(daemonId: DaemonId): void {
+    for (const watch of this.#agendas.values()) if (watch.daemonId === daemonId) void this.#readAgenda(watch);
   }
 
   async #readAgenda(watch: AgendaWatch): Promise<void> {

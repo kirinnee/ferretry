@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
@@ -181,7 +181,7 @@ describe('Conversation’s port answers what the owner said', () => {
     const queue = new FakeMailbox();
     const host = await testHost({
       plugins: [implementation],
-      fakes: { mailbox: queue, ferrets, asks: new FakeAsks() },
+      fakes: { mailbox: queue, ferrets, asks: new StubAsksV2() },
       clock: fixedClock('2026-11-07T09:00:00Z'),
     });
     return { host, state, queue, api: () => host.provided(ConversationPort) };

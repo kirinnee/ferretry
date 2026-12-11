@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { BearerDigest, FerretBearerDirectory } from '@ferretry/core-gate/contract';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import { FerretFiles, FerretTokensFile } from '../../../../contract/index.ts';
@@ -26,7 +26,7 @@ test('S47 R-0364 a persisted live digest cannot authenticate a stopped or absent
     everyDirectory: true,
     plugins: [watched],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
   for (const state of ['working', 'starting', 'stopped'] as const) {
     h.state('ferrets').plant(FerretFiles, JSON.stringify({ ...record(state), state }), state);
@@ -75,7 +75,7 @@ test('a valid token is known the moment the daemon listens: boot waits for the t
     everyDirectory: true,
     plugins: [watched],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
   h.state('ferrets').plant(FerretFiles, JSON.stringify({ ...record('working'), state: 'working' }), 'working');
   h.state('ferrets').plant(

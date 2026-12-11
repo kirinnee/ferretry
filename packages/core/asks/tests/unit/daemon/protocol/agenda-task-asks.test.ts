@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type AgendaTaskAsk, type AgendaGate, AgendaItemSchema } from '../../../../daemon/lib/protocol/agenda.ts';
+import { type AgendaTaskAsk, type AgendaGate, AgendaItemSchema } from '../../../../contract/snapshot/agenda.ts';
 import {
   askedTaskAsks,
   askLineRepeatsTaskAsk,
@@ -20,7 +20,7 @@ import {
   ownTaskAsk,
   parseTaskAgendaReference,
   repliedToOwnAsk,
-} from '../../../../daemon/lib/protocol/agenda-task-asks.ts';
+} from '../../../../contract/snapshot/agenda-task-asks.ts';
 import { canonicalJson } from '@ferretry/std';
 
 const AT = '2026-11-03T09:00:00.000Z';
