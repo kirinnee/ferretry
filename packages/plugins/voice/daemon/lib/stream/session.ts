@@ -227,8 +227,9 @@ export class VoiceStream implements SocketHandler {
     }
   }
 
-  close(_ended?: SocketEnded): void {
-    this.finish();
+  close(ended?: SocketEnded): void {
+    // 1005 is "no status was given": the peer went without saying why.
+    this.finish(ended?.code ?? 1005);
   }
 
   grantsChanged(): void {
@@ -671,13 +672,22 @@ export class VoiceStream implements SocketHandler {
 
   private endWith(close: { readonly code: number; readonly reason: string }): void {
     if (this.ended) return;
-    this.finish();
+    this.finish(close.code);
     this.parts.downstream.close(close.code, close.reason);
   }
 
-  private finish(): void {
+  private finish(code: number): void {
     if (this.ended) return;
     this.ended = true;
+    // Counts and codes only, never words: when and why a stream ended, so a hang can be read off the log.
+    this.parts.log.info('voice.stream.end', {
+      stream: this.parts.streamId,
+      purpose: this.start?.purpose ?? 'none',
+      code,
+      ms: Math.round(this.parts.clock.nowMs() - this.openedAt),
+      unitsIn: this.uplink.unitsIn,
+      linesSpoken: this.replyOut.linesSpoken,
+    });
     this.dropStream();
     for (const cancel of this.cancels.splice(0)) cancel();
     this.nonces.release();
