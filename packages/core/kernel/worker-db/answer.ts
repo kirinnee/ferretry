@@ -15,7 +15,10 @@ import {
   readRows,
   releaseOutbox,
   settleRequest,
+  runTailStep,
   sweepChunk,
+  type TailRun,
+  tailPending,
   type UpgradeRun,
   upgradeBatch,
   upgradeProgress,
@@ -28,7 +31,12 @@ export function failureOf(error: unknown): DbFailure {
   return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
 }
 
-function run(db: SqliteHandle, request: WireRequest, upgrade: UpgradeRun | undefined): unknown {
+function run(
+  db: SqliteHandle,
+  request: WireRequest,
+  upgrade: UpgradeRun | undefined,
+  tail: TailRun | undefined,
+): unknown {
   switch (request.op) {
     case 'read':
       return readRows(db, request.sql, request.params, request.shape);
@@ -57,6 +65,8 @@ function run(db: SqliteHandle, request: WireRequest, upgrade: UpgradeRun | undef
       return sweepChunk(db, request.at);
     case 'upgrade':
       return upgradeBatch(db, upgrade);
+    case 'tail':
+      return runTailStep(db, tail);
   }
 }
 
@@ -68,21 +78,34 @@ const refuse = (id: number, failure: DbFailure): WireReply => ({ kind: 'answer',
  * ran, so the request id is not consumed and the same call is safe to repeat. A backfill batch that threw marks the run
  * failed: every call then answers `damaged upgrade_failed` naming the file (the cursor row stays, so a fixed release resumes).
  */
-export function answerRequest(db: SqliteHandle, request: WireRequest, now: number, upgrade?: UpgradeRun): WireReply {
+export function answerRequest(
+  db: SqliteHandle,
+  request: WireRequest,
+  now: number,
+  upgrade?: UpgradeRun,
+  tail?: TailRun,
+): WireReply {
   if (now > request.startedAt + request.deadlineMs) return refuse(request.id, { kind: 'timeout' });
-  const failedRun = (): WireReply | undefined =>
-    upgrade?.failed === undefined
+  const failedRun = (): WireReply | undefined => {
+    if (tail?.failed !== undefined)
+      return refuse(request.id, {
+        kind: 'damaged',
+        damage: damageOf(tail.file, 'upgrade_failed', `building the schema stopped: ${tail.failed}`),
+      });
+    return upgrade?.failed === undefined
       ? undefined
       : refuse(request.id, {
           kind: 'damaged',
           damage: damageOf(upgrade.file, 'upgrade_failed', `the backfill stopped: ${upgrade.failed}`),
         });
+  };
   try {
     const stopped = failedRun();
     if (stopped !== undefined) return stopped;
-    if (upgrade?.active === true && request.op !== 'upgrade')
+    if (tailPending(tail) && request.op !== 'tail') return refuse(request.id, { kind: 'upgrading' });
+    if (upgrade?.active === true && request.op !== 'upgrade' && request.op !== 'tail')
       return refuse(request.id, { kind: 'upgrading', percent: upgradeProgress(db, upgrade) });
-    const value = run(db, request, upgrade);
+    const value = run(db, request, upgrade, tail);
     // A read was measured against its own cap already; everything else is measured here.
     if (request.op !== 'read') {
       const bytes = Buffer.byteLength(JSON.stringify(value) ?? 'null', 'utf8');

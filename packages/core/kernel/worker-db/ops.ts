@@ -23,6 +23,7 @@ import {
   SELF_CALLER,
   type StatementAnswer,
   type SweepAnswer,
+  type TailAnswer,
   type UpgradeAnswer,
 } from './protocol.ts';
 
@@ -209,29 +210,36 @@ export function upgradeProgress(db: SqliteHandle, run: UpgradeRun, at = cursorOf
  * statement. The standard tables and the plugin's own are built in a file that holds no table at all, with the hash of
  * the full list (that list may hold anything). A file that holds tables must carry the hash of the plugin list or of a
  * PREFIX of it: the longest matching prefix is what the file already has, and only the tail after it is run, in ONE
- * transaction, ending with the new hash. A tail statement must be ONE statement with no comment, and a CREATE TABLE /
- * INDEX / VIEW / TRIGGER; anything else is refused by sentence before anything runs. A hash that matches no prefix (an
- * edit, a reorder, a removal, a file this store did not build) is `damaged`, never wiped, never migrated.
+ * statement, each in its OWN transaction with the hash that holds once it has run (CORE-78: the stored hash is the
+ * cursor, so a crash keeps a statement and its hash together or neither, and the next open derives exactly what is
+ * left). A tail statement must be ONE statement with no comment, and a CREATE TABLE / INDEX / VIEW / TRIGGER; anything
+ * else is refused by sentence before anything runs. A hash that matches no prefix (an edit, a reorder, a removal, a file
+ * this store did not build) is `damaged`, never wiped, never migrated.
+ *
+ * OPEN IS BOUNDED (CORE-78). `openSchema` runs only the HEAD of a tail: the format step's ADD COLUMNs (metadata only) and
+ * what goes with them. The appended CREATEs (a `CREATE INDEX` over a 5 GB table takes ~100 s, ten times the open
+ * deadline) are returned as a {@link TailRun} that the worker builds AFTER it has said `ready`, one `tail` call per
+ * statement; until it is done every call answers `upgrading` (no percent: a build has none). A fresh, empty file still
+ * builds its whole schema at open in one transaction (empty tables are instant).
  *
  * The FORMAT STEP (CORE-76b, `step`): the list is the plugin's statements and then the step's `add` ones, in that order,
  * so a fresh file and an upgraded one end with the same columns and the same hash. A file at the step's `from` runs the
- * tail, whose `add` part is ALTER TABLE … ADD COLUMN statements and then CREATEs, in the same one transaction; with no
- * backfill that transaction also writes the new format. With a backfill it writes a cursor row (`meta.upgrade_cursor =
- * 0`) AND the new schema hash, and keeps the old format: the answer is the run the worker drives with `upgradeBatch`. A
- * file that has the cursor row is resumed, not damaged: any CREATE appended to the END of `add` since is run first, then
- * the run goes on. While a step is live, a new table or index goes at the end of `add` (never in the plugin list, which
- * would move the `add` statements a file at N was hashed with); at the next bump the whole `add` moves verbatim to the
- * plugin list.
+ * HEAD of the tail, whose `add` part is ALTER TABLE … ADD COLUMN statements, in one transaction; with no backfill that
+ * transaction also writes the new format. With a backfill it writes a cursor row (`meta.upgrade_cursor = 0`) and keeps
+ * the old format: the answer is the run the worker drives with `upgradeBatch`. A file that has the cursor row is
+ * resumed, not damaged: any CREATE appended to the END of `add` since is built first (the {@link TailRun}), then the run
+ * goes on. While a step is live, a new table or index goes at the end of `add` (never in the plugin list, which would
+ * move the `add` statements a file at N was hashed with; a plugin-list CREATE that lands before an ADD COLUMN runs in
+ * the head, inside the open deadline); at the next bump the whole `add` moves verbatim to the plugin list.
  *
- * It runs in the database worker (`serveWorkerDb` calls it on open), so a tail `CREATE INDEX` over a large table is the
- * worker's time and never holds the daemon's main thread.
+ * It runs in the database worker (`serveWorkerDb` calls it on open), so nothing here holds the daemon's main thread.
  */
-export function installSchema(
+export function openSchema(
   db: SqliteHandle,
   plugin: readonly string[],
   file = 'worker-db',
   step?: SqliteStep,
-): UpgradeRun | undefined {
+): { readonly run: UpgradeRun | undefined; readonly tail: TailRun } {
   if (step !== undefined) checkStep(step, file);
   const list = [...plugin, ...(step?.add ?? [])];
   const hashes = prefixHashes(list);
@@ -269,23 +277,84 @@ export function installSchema(
       `${file}: the format step adds columns to a file at format ${step?.from} that is not mid-upgrade, and this one is ${resumed ? 'already upgrading' : `at format ${versionOf(db)}`}; refused, nothing was run`,
     );
   const pending = columns && backfill !== undefined;
-  if (tail.length > 0)
+  // The head ends at the last ADD COLUMN: the columns are metadata-only, so they fit the open deadline. Every CREATE after
+  // it is the TAIL, built after `ready`. A CREATE BEFORE the last ADD COLUMN (a plugin-list CREATE a file skipped the
+  // release of) runs in the head as it did before CORE-78: refusing it would leave that file never opening.
+  const headLength = tail.reduce((last, entry, at) => (entry.add && !isCreate(entry.statement) ? at + 1 : last), 0);
+  const head = tail.slice(0, headLength);
+  if (head.length > 0)
     db.transaction(() => {
-      for (const entry of tail) db.run(entry.statement);
+      for (const entry of head) db.run(entry.statement);
       if (pending) {
         db.run(`EXPLAIN ${backfill.sql}`, [0, 0]); // compiles the statement and runs nothing: a wrong one rolls the open back
         db.run('INSERT INTO meta (key, value) VALUES (?, 0)', [CURSOR_KEY]);
-      } else if (columns && step !== undefined) db.run(`PRAGMA user_version = ${step.from + 1}`);
-      db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [expected]);
+      } else db.run(`PRAGMA user_version = ${(step as SqliteStep).from + 1}`);
+      db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [hashes[have + head.length]]);
     });
-  return pending || resumed ? run() : undefined;
+  const steps = tail.slice(headLength).map((entry, at) => ({
+    sql: entry.statement,
+    hash: hashes[have + headLength + at + 1] as string,
+  }));
+  return { run: pending || resumed ? run() : undefined, tail: { steps, done: 0, file } };
+}
+
+/** One deferred schema statement and the schema hash that holds once it has run. */
+interface TailStep {
+  readonly sql: string;
+  readonly hash: string;
+}
+
+/** The appended CREATEs still to build after open (CORE-78): `done` of `steps` have run; `failed` is the sentence of the one that threw. */
+export interface TailRun {
+  readonly steps: readonly TailStep[];
+  done: number;
+  /** The file's label, so a failure names it. */
+  readonly file: string;
+  failed?: string;
+}
+
+/** Whether a statement of the tail is still to be built (every call but `tail` answers `upgrading` until none is). */
+export const tailPending = (tail: TailRun | undefined): boolean => tail !== undefined && tail.done < tail.steps.length;
+
+/**
+ * Builds the NEXT deferred statement in ONE transaction together with the hash that holds after it: a crash keeps both
+ * or neither, so a reopened file derives exactly the statements still to run (no `IF NOT EXISTS`, no marker row). One
+ * statement per call keeps the worker answerable between statements. A statement that throws marks the run failed (every
+ * call then answers `damaged upgrade_failed`); the statements before it stay built and stay recorded.
+ */
+export function runTailStep(db: SqliteHandle, tail: TailRun | undefined): TailAnswer {
+  if (tail === undefined || !tailPending(tail)) return { done: true, remaining: 0 };
+  const next = tail.steps[tail.done] as TailStep;
+  try {
+    db.transaction(() => {
+      db.run(next.sql);
+      db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [next.hash]);
+    });
+  } catch (error) {
+    tail.failed = describeFault(error);
+    throw error;
+  }
+  tail.done += 1;
+  return { done: !tailPending(tail), remaining: tail.steps.length - tail.done };
+}
+
+/** {@link openSchema} and then every deferred statement now: for a caller with no open deadline to keep (a test, a tool). */
+export function installSchema(
+  db: SqliteHandle,
+  plugin: readonly string[],
+  file = 'worker-db',
+  step?: SqliteStep,
+): UpgradeRun | undefined {
+  const opened = openSchema(db, plugin, file, step);
+  while (tailPending(opened.tail)) runTailStep(db, opened.tail);
+  return opened.run;
 }
 
 /**
  * One backfill batch: the step's UPDATE for the next `batch` rows after the cursor, and the cursor row moved to the
  * last of them, in ONE transaction (a crash keeps both or neither, so a row is never updated twice; the statement's own
  * `IS NULL` guard is the second wall). A batch that changes nothing is the end: ONE transaction writes the format and
- * deletes the cursor (the schema hash went in with the cursor row; the format number is written last). A batch that
+ * deletes the cursor (the full schema hash landed with the last tail step; the format number is written last). A batch that
  * throws marks the run failed (every call then says so) and leaves the cursor row where it was.
  */
 export function upgradeBatch(db: SqliteHandle, run: UpgradeRun | undefined): UpgradeAnswer {
