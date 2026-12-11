@@ -729,6 +729,23 @@ test('a failed pinned install says the installer’s own sentence and the progre
   });
 });
 
+test('a failed pinned install never shows a path on this machine or a credential-shaped word', async () => {
+  const f = await fixture({
+    noInstall: true,
+    installer: true,
+    installerFails:
+      'Could not unpack /home/me/.ferretry/state/fourth/downloads/fourth/1.0.0/candidate with token=sk-ant-abcdefghijklmnopqrstuvwxyz123456.',
+  });
+  f.installed(false);
+  const answered = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  const reason = answered.json<{ outcomes: { reason: string }[] }>().outcomes[0]?.reason ?? '';
+  expect(reason).toContain('Fourth could not be installed: Could not unpack (a folder on this machine)');
+  expect(reason).not.toContain('/home/me');
+  expect(reason).not.toContain('sk-ant-');
+});
+
 test('a pinned install that works ends done, with how it gets here, and a retry starts the tool over', async () => {
   const f = await fixture({ noInstall: true, installer: true });
   f.installed(false);

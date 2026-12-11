@@ -45,6 +45,7 @@ import { isRuntimeName } from './account/schema.ts';
 import { supportedKindOfKey, supportedKinds } from './harness-kind.ts';
 import type { createRuntimesApi } from './service/runtimes-api.ts';
 import { InstallProgress } from './install-progress.ts';
+import { scrubInstallOutput } from './service/install-output.ts';
 import { FleetProposalStore, type FleetProposalRecord } from './service/proposals.ts';
 import { assertRequestLive } from './service/apply-bracket.ts';
 
@@ -85,10 +86,19 @@ const runtimesConfig = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>
  * The sentence a harness's own installer gave for a failure. The plugins spell it `sentence` or `reason` (the declared answer names
  * neither), so it is read as data: only a non-empty string is taken, and nothing else about the answer is trusted.
  */
+const PLACE_ON_DISK = /(^|[\s"'(=])~?\/[\w.@+-]*(?:\/[\w.@+-]*)+/gu;
+
 function sayingOf(done: object): string | undefined {
   for (const key of ['reason', 'sentence'] as const) {
     const said: unknown = Reflect.get(done, key);
-    if (typeof said === 'string' && said.trim() !== '') return said.trim().slice(0, 300);
+    if (typeof said !== 'string') continue;
+    // The plugin's sentence reaches a browser: a credential-shaped word is hidden, and a place on this machine (a downloads
+    // folder, a temp path) is never named.
+    const clean = scrubInstallOutput([said])
+      .join(' ')
+      .replaceAll(PLACE_ON_DISK, '$1(a folder on this machine)')
+      .slice(0, 300);
+    if (clean !== '') return clean;
   }
   return undefined;
 }
