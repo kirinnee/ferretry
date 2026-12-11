@@ -1,6 +1,7 @@
-import { definePlugin } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, route } from '@ferretry/kernel/manifest';
 import type { ConfigDef } from '@ferretry/kernel/contract';
 import { Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
+import { audit, cap } from '@ferretry/core-gate/contract';
 import { ANTIGRAVITY, ANTIGRAVITY_CONFIG, ANTIGRAVITY_HOMES, ANTIGRAVITY_RELEASE_HOST } from './contract/index.ts';
 
 export default definePlugin({
@@ -11,12 +12,54 @@ export default definePlugin({
   core: false,
   kinds: ['harness'],
   data: { config: [ANTIGRAVITY_CONFIG as ConfigDef], state: [ANTIGRAVITY_HOMES] },
+  actions: {
+    routes: [
+      route('GET /v1/antigravity/sign-in', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: { skip: 'a read of the one sign-in the person started; not recorded' },
+        guard: { none: "the state names Google's sign-in link, which authorizes nothing alone" },
+      }),
+      route('POST /v1/antigravity/sign-in', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit('fleet.configured:antigravity-sign-in'),
+        guard: { none: "starting runs agy's own sign-in; nothing is signed in until a person brings its code back" },
+        naturallyIdempotent: 'a start while one runs answers the one that runs and starts no second',
+      }),
+      route('POST /v1/antigravity/sign-in/code', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit('fleet.configured:antigravity-sign-in-answer'),
+        guard: { none: "the code is one short-lived value for agy's own sign-in and is kept nowhere" },
+        naturallyIdempotent: 'a code with no sign-in waiting for it is refused, so a repeat writes nothing',
+      }),
+      route('DELETE /v1/antigravity/sign-in', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit('fleet.configured:antigravity-sign-in-cancel'),
+        guard: { none: 'ends the one sign-in the person started' },
+        naturallyIdempotent: 'ending a sign-in that is already over changes nothing',
+      }),
+    ],
+  },
+  // Onboarding's Sign in page mounts this panel for Antigravity (its machine sign-in, driven from the app).
+  ui: { panels: [panel('settings', { id: 'sign-in', order: 30 })] },
   hooks: { takes: [{ hook: Harnesses, key: ANTIGRAVITY }, { hook: StartDecide }] },
   // `downloads` holds the one pinned release this plugin installs; `tar` unpacks the verified bytes (size and SHA-256 matched) from stdin.
   permissions: {
     roots: ['agent-homes', 'downloads'],
     // `antigravity` is the pinned tarball's one member: a declared name matches a program's basename, and the candidate check runs it.
-    spawn: ['agy', 'antigravity', 'env', 'printenv', 'tar', 'uname'],
+    // `script` is the pseudo-terminal agy's first-run sign-in needs (daemon/lib/sign-in-child.ts); nothing else runs under it.
+    spawn: ['agy', 'antigravity', 'env', 'printenv', 'script', 'tar', 'uname'],
     which: true,
     secrets: [],
     network: [ANTIGRAVITY_RELEASE_HOST],

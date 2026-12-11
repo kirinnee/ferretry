@@ -1,14 +1,39 @@
+import { milliseconds } from '@ferretry/std';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { ANTIGRAVITY_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
 import { antigravityHarness } from './harness.ts';
+import { AntigravitySignInFlow } from './lib/sign-in.ts';
+import { spawnSignInChild } from './lib/sign-in-child.ts';
+import { antigravitySignInRoutes } from './lib/sign-in-routes.ts';
 
 export default implementDaemon(manifest, {
   build(ctx) {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(ANTIGRAVITY_CONFIG) ?? {});
+    const harness = antigravityHarness(ctx.kernel, config);
+    // ONE machine-level home that agy's own sign-in runs in. Ferrets keep their private homes; how a sign-in made here
+    // reaches them is not built yet (README: Known gaps).
+    const signInHome = async (): Promise<string> => {
+      const root = ctx.kernel.roots.root('agent-homes');
+      const at = root.resolve('antigravity-sign-in');
+      if (!at.ok) throw new Error('The Antigravity sign-in home could not be placed');
+      await root.ensurePrivateDirectory(at.value);
+      return `${at.value}`;
+    };
+    const signIn = new AntigravitySignInFlow({
+      program: async () => {
+        const found = await harness.discover();
+        return found.found ? { binary: found.binary, version: found.version } : undefined;
+      },
+      spawn: async (binary, onOutput) => spawnSignInChild(ctx.kernel, await signInHome())(binary, onOutput),
+      nowMs: () => ctx.kernel.clock.nowMs(),
+      after: (ms, run) => ctx.kernel.clock.after(milliseconds(ms), run),
+    });
+    ctx.kernel.lifecycle.onStop(async () => signIn.shutdown());
     return {
+      routes: antigravitySignInRoutes(signIn),
       hooks: {
-        'harnesses:antigravity': antigravityHarness(ctx.kernel, config),
+        'harnesses:antigravity': harness,
         'start.decide': async input => {
           if (input.harness !== 'antigravity') return { allow: true };
           if (input.login !== undefined)

@@ -87,6 +87,18 @@ describe('a row from the logins', () => {
     expect(offersKey(row)).toBe(true);
   });
 
+  it('a row that needs a login says in one plain line how that tool gets it, from its own facts', () => {
+    const accepts = (kinds: string[]) => ({ key: 't', label: 'T', accepts: kinds });
+    expect(rowOf(accepts(['openai', 'api-key']), list()).state).toEqual({
+      kind: 'needs-sign-in',
+      words: 'Signs in with your ChatGPT account, or uses an API key',
+    });
+    expect(rowOf(accepts(['api-key']), list()).state).toEqual({
+      kind: 'needs-sign-in',
+      words: 'Uses an API key you add',
+    });
+  });
+
   it('no login at all offers the same two ways', () => {
     const row = rowOf(CLAUDE, list());
     expect(row.state).toMatchObject({ kind: 'needs-sign-in' });
@@ -248,7 +260,7 @@ describe('the built-in Ferretry row', () => {
     expect(row?.state.kind).toBe('ready');
   });
 
-  it('carries the login the Personal / Work choice is written to', () => {
+  it('carries the login the row stands for', () => {
     const [row] = rowsOf(BOTH, { agentsOn: 'ferretry-free,ferretry-strict' }, list(key('k')));
     expect(row?.loginId).toBe('k');
   });

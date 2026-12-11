@@ -1479,6 +1479,29 @@ button.fy-receipt {
   height: 36px;
   width: 36px;
 }
+/* A BUSY ROW ON A SMALL PHONE GIVES THE FIELD ITS ROOM BACK. While a turn runs the row holds attach, the mic, Voice mode,
+   Interrupt & send and Send: five 44px targets that leave a 390px phone's field 120px wide, and "Message this ferret" (156px)
+   is cut off. When that row is also narrow (the ROW's own width, a container query, never the screen's) each control steps
+   down to 36px — still above the 24px WCAG 2.2 target floor — which hands the field 40px back. Idle keeps the 44px targets,
+   and so does a roomy row. The dictation panel's own buttons are not row controls and keep their sizes. */
+.fy-composer[data-composer-layout='phone'] .fy-composer-row {
+  container: fy-composer-row / inline-size;
+}
+@container fy-composer-row (max-width: 420px) {
+  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='row']:has([data-composer-interrupt])
+    .fy-composer-row
+    :is(button, .fy-composer-send, .fy-composer-interrupt):not([data-dictation-panel] *),
+  .fy-composer[data-composer-layout='phone'][data-composer-dock-layout='auto'][data-composer-empty]:has(
+      [data-composer-interrupt]
+    )
+    .fy-composer-row
+    :is(button, .fy-composer-send, .fy-composer-interrupt):not([data-dictation-panel] *) {
+    height: 36px;
+    min-height: 36px;
+    min-width: 36px;
+    width: 36px;
+  }
+}
 .fy-composer[data-composer-layout='phone'] .fy-composer-input-layer {
   align-self: stretch;
   display: flex;

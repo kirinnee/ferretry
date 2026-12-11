@@ -30,6 +30,7 @@ import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -945,14 +946,24 @@ async function up(pr: number, noApp: boolean, want: number | undefined, logins: 
 
 /** The seeds, each behind the instance check. */
 function seed(slot: number): void {
-  // A rebuild rewrites no config: a seed already in effect is the owner's by now (they may have changed it), so only a missing
-  // or broken one is written. A new instance is seeded as before.
-  const current = configStates(json(fyCall(slot, ['config', 'status', '--json']).out));
-  const wanted = seedsToWrite(rebuilding, current, ['gate.yaml', 'limits.yaml']);
+  // A rebuild rewrites no config: a file that exists is the owner's by now (they may have changed it, or it may be held or
+  // broken), so a rebuild writes gate.yaml and limits.yaml ONLY when the file is absent from the home. That is read from the
+  // disk, never from `config status`, so a status that fails or does not parse cannot turn into a rewrite. A new instance is
+  // seeded as before.
+  const configDir = join(slotHome(ROOT, slot), 'config');
+  const present = (file: string): boolean => {
+    try {
+      lstatSync(join(configDir, file));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const wanted = seedsToWrite(rebuilding, present, ['gate.yaml', 'limits.yaml']);
   step(
     wanted.length > 0
       ? `seeding ${wanted.join(' and ')} (gate: no passkey, limits: off)`
-      : 'gate.yaml and limits.yaml are already in effect: left as they are',
+      : 'gate.yaml and limits.yaml already exist: a rebuild never rewrites them, so they are left as they are',
   );
   for (const [file, text] of [
     ['gate.yaml', gateYaml()],
@@ -964,9 +975,12 @@ function seed(slot: number): void {
     if (wrote.code !== 0 || !wrote.out.includes('in effect'))
       fail(`writing ${file} failed: ${(wrote.out + wrote.err).trim()}`);
   }
-  const states = configStates(json(fyCall(slot, ['config', 'status', '--json']).out));
-  for (const file of ['gate.yaml', 'limits.yaml']) {
-    if (states[file] !== 'ok') fail(`${file} is not in effect (state ${states[file] ?? 'missing'})`);
+  // Only what this call wrote is proven in effect; an existing file on a rebuild is the owner's and is not judged here.
+  if (wanted.length > 0) {
+    const states = configStates(json(fyCall(slot, ['config', 'status', '--json']).out));
+    for (const file of wanted) {
+      if (states[file] !== 'ok') fail(`${file} is not in effect (state ${states[file] ?? 'missing'})`);
+    }
   }
 
   const have = new Set(listRuntimes(slot).map(runtime => runtime.harness));

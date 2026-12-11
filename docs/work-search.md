@@ -21,9 +21,7 @@ member's session never reaches this route table at all. Both answers are `no-sto
 The related check is a `POST` only because a title and an ask do not fit in a URL. It reads and changes
 nothing.
 
-`fy agenda add` uses the check to rank the caller's own open agendas, which it lists before it opens a new one
-([agenda.md § One channel per topic](agenda.md#one-channel-per-topic)); `fy task create` lists the weaker related
-tasks it finds ([board.md § One task, one outcome](board.md#one-task-one-outcome)). The daemon itself asks it when
+`fy task create` lists the weaker related tasks it finds ([board.md § One task, one outcome](board.md#one-task-one-outcome)); `fy agenda add` does not call the check. The daemon itself asks it when
 it raises an input, to link it to the open agenda it strongly matches.
 
 Daemons that have these routes report `work.search.1` in `GET /v1/health` features. Against an older daemon,

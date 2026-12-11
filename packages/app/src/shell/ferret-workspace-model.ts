@@ -191,11 +191,46 @@ export function revealPanel(panels: readonly PanelRef[], panelId: string): void 
 export const addressNamesFile = (search: string): boolean => (new URLSearchParams(search).get('file') ?? '') !== '';
 
 /**
- * THE WIDE SIDE COLUMN'S TABS: the same chips the phone has, without Chat (the chat is the page beside the column). Console
- * comes first, so it is the tab the column opens on and the first thing the owner finds.
+ * THE SIDE COLUMN'S TAB GROUPS. Thirteen tabs in one row read as a jumble, so each is filed under what it is FOR: Live (what the
+ * agent is running now), Work (what it was asked and who helps), Setup (what it may use and how it is told) and Stats (what it
+ * cost and learned). The groups and their tabs are in this order; a panel nobody filed here goes last, under Other, in the
+ * layout's order. Console is first, so it is still the tab the column opens on.
+ */
+const GROUPS: readonly { readonly label: string; readonly panels: readonly string[] }[] = [
+  { label: 'Live', panels: ['console', 'processes', 'terminals', 'browser', 'files'] },
+  { label: 'Work', panels: ['ferret-agenda', 'cards-of-ferret', 'queue', 'helpers'] },
+  { label: 'Setup', panels: ['ferret-warden', 'mcp-servers', 'skills', 'instructions'] },
+  { label: 'Stats', panels: ['usage', 'insights'] },
+];
+const OTHER_GROUP = 'Other';
+
+export interface TabGroup {
+  readonly label: string;
+  readonly tabs: readonly PhoneTab[];
+}
+
+/** A tab key's panel id (`terminals.console` → `console`). */
+const panelIdOf = (key: string): string => key.slice(key.indexOf('.') + 1);
+
+/** The tabs filed under their groups, in the groups' order; a group with no tab here is left out. */
+export function groupTabs(tabs: readonly PhoneTab[]): readonly TabGroup[] {
+  const filed = new Set<string>();
+  const groups: TabGroup[] = [];
+  for (const group of GROUPS) {
+    const own = group.panels.flatMap(id => tabs.filter(tab => panelIdOf(tab.key) === id));
+    for (const tab of own) filed.add(tab.key);
+    if (own.length > 0) groups.push({ label: group.label, tabs: own });
+  }
+  const rest = tabs.filter(tab => !filed.has(tab.key));
+  return rest.length === 0 ? groups : [...groups, { label: OTHER_GROUP, tabs: rest }];
+}
+
+/**
+ * THE WIDE SIDE COLUMN'S TABS: the same tabs the phone has, without Chat (the chat is the page beside the column), in their
+ * groups' order (`groupTabs`). Console comes first, so it is the tab the column opens on and the first thing the owner finds.
  */
 export const sideTabs = (panels: readonly PanelRef[], paneless = false): readonly PhoneTab[] =>
-  phoneTabs(panels, paneless).slice(1);
+  groupTabs(phoneTabs(panels, paneless).slice(1)).flatMap(group => group.tabs);
 
 /** The side tab a key names, or the first one when it names nothing now (nothing chosen yet, or a panel no longer placed). */
 export const sideTabOrFirst = (tabs: readonly PhoneTab[], key: string | undefined): string =>

@@ -17,7 +17,6 @@ import { z } from 'zod';
 import { HarnessViewSchema } from '../../../contract/index.ts';
 import { BUILTIN_ROW } from '../agents/agents-model.ts';
 import { ensureBuiltinRuntimes } from './builtin-runtimes.ts';
-import { poolFilesOf } from './pool-files.ts';
 import { type FlowOf, SignInPage } from './sign-in-page.tsx';
 
 /** What each tool opens: its own sign-in slot (Logins fills it), and the subject that locks Logins' add-login panel to its keys. */
@@ -41,7 +40,6 @@ export function createSignInPanel(client: PluginClient) {
       tool => tool.harness === key,
     )?.command;
   const subscribe = (onChange: () => void) => client.subscribe(LoginChanged, onChange);
-  const pools = poolFilesOf(client);
   // Next makes the built-in agent's runtime(s) for the key login that made its row Ready. The login's chosen model is not read here yet (a gap
   // until Logins' keys-only panel says which it chose): no model is the safe answer, strict only.
   const makeRuntimes = (loginId: string) => ensureBuiltinRuntimes(client, { loginId, model: undefined });
@@ -61,6 +59,17 @@ export function createSignInPanel(client: PluginClient) {
               />
             </span>
           );
+        // Antigravity's own panel (its plugin fills it): the daemon drives agy's sign-in, so a phone can finish it.
+        if (row.key === 'antigravity')
+          return daemon === undefined ? null : (
+            <span className="contents" data-sign-in-antigravity="">
+              <PanelSlot
+                daemon={daemon}
+                slot="settings"
+                include={ref => ref.plugin === 'antigravity' && ref.id === 'sign-in'}
+              />
+            </span>
+          );
         const opens = OPENS[row.key];
         if (daemon === undefined || opens === undefined) return null;
         return way === 'sign-in' ? (
@@ -77,7 +86,7 @@ export function createSignInPanel(client: PluginClient) {
       },
       [daemon],
     );
-    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, pools, makeRuntimes }), []);
+    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, makeRuntimes }), []);
     return <SignInPage step={step} {...stable} flowOf={flowOf} />;
   };
 }

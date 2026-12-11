@@ -37,14 +37,20 @@ const handle = (scope: ParentNode, panel: string): HTMLElement =>
 const pointer = (target: HTMLElement, type: string, clientX: number): void => {
   target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX }));
 };
-/** Runs `body` in a window of this inner width (the fit to the window reads it), then puts the real width back. */
+/**
+ * Runs `body` in a window of this inner width (the fit to the window reads it), then puts the property back EXACTLY as it was.
+ * It restores the saved descriptor (or removes the own property when it was only inherited) rather than pinning a fixed value:
+ * a pinned value would replace happy-dom's live `innerWidth` for the rest of the process, so a later `setInnerWidth` in another
+ * shell test file would change nothing and its phone tests would render wide.
+ */
 async function inWindow(width: number, body: () => Promise<void>): Promise<void> {
-  const before = window.innerWidth;
+  const own = Object.getOwnPropertyDescriptor(window, 'innerWidth');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
   try {
     await body();
   } finally {
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: before });
+    if (own) Object.defineProperty(window, 'innerWidth', own);
+    else Reflect.deleteProperty(window, 'innerWidth');
   }
 }
 const stored = (): unknown => JSON.parse(window.localStorage.getItem(APP_STORAGE.panelWidths) ?? 'null');

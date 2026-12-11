@@ -945,11 +945,11 @@ export function parseRuntimes(value: unknown): readonly LinkedRuntime[] {
 /**
  * The keys a login file may carry and still be "the host's own sign-in". `harness` and `store: host` say which harness and
  * that its credential stays in the host's own folder; `pool` (which pool of the owner's logins it belongs to), `label` (a
- * name to show) and `disabled` (a switch) only describe the login to the person. None of them says WHERE the credential
- * comes from. Everything else is refused: `home`, `path` and `env` can point the harness at another folder or account, and
- * a nested block (`budget:`) cannot be read line by line here, so it is not trusted either.
+ * name to show) only describe the login to the person. Neither says WHERE the credential comes from. Everything else is
+ * refused: `home`, `path` and `env` can point the harness at another folder or account, and a nested block (`budget:`, and
+ * `disabled:`, which the logins schema makes a block) cannot be read line by line here, so it is not trusted either.
  */
-export const PLAIN_HOST_KEYS: readonly string[] = ['harness', 'store', 'pool', 'label', 'disabled'];
+export const PLAIN_HOST_KEYS: readonly string[] = ['harness', 'store', 'pool', 'label'];
 
 /** Why a login file is NOT the plain host sign-in, in one sentence naming the keys; `undefined` when it is. */
 export function loginPlainHostProblem(yamlText: string): string | undefined {
@@ -971,7 +971,7 @@ export function loginPlainHostProblem(yamlText: string): string | undefined {
 
 /**
  * Whether a login file says only "this harness, kept in the host's own folder": no `home`, `path` or variable that could
- * point it at another login (`pool`, `label` and `disabled` are allowed, see PLAIN_HOST_KEYS). With the daemon's environment
+ * point it at another login (`pool` and `label` are allowed, see PLAIN_HOST_KEYS). With the daemon's environment
  * proven free of CLAUDE_CONFIG_DIR / CODEX_HOME, such a login is the harness's own default folder under HOME: `~/.claude` / `~/.codex`.
  */
 export const loginIsPlainHost = (yamlText: string): boolean => loginPlainHostProblem(yamlText) === undefined;
@@ -998,12 +998,16 @@ export function proofFailurePlan(input: {
   };
 }
 
-/** The seed files a call writes: all of them on a new instance, only the ones not in effect on a rebuild. */
+/**
+ * The seed files a call writes: all of them on a new instance; on a rebuild only the ones that are ABSENT. Whether a file
+ * exists is read from the disk (`exists`), never from `config status`: a status that fails, does not parse or calls the file
+ * held or broken must not turn the owner's file into a rewrite.
+ */
 export const seedsToWrite = (
   rebuild: boolean,
-  states: Readonly<Record<string, string>>,
+  exists: (file: string) => boolean,
   files: readonly string[],
-): readonly string[] => (rebuild ? files.filter(file => states[file] !== 'ok') : files);
+): readonly string[] => (rebuild ? files.filter(file => !exists(file)) : files);
 
 /** Run a plan through the two ports. Nothing outside the plan is touched. */
 export function applyProofFailure(

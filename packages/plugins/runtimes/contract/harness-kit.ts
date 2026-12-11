@@ -374,7 +374,7 @@ export interface RuntimesHarnessKit {
      */
     readonly manualCommand?: string;
     /** Run the pinned install. An expected failure is answered, never thrown. */
-    readonly run: () => Promise<{ readonly installed: boolean; readonly reason?: string }>;
+    readonly run: () => Promise<{ readonly installed: boolean; readonly reason?: string; readonly sentence?: string }>;
     /** The absolute path of the pinned copy when it is on disk and runs, else `undefined`. Cheap: no launch of the harness. */
     readonly installed: () => Promise<string | undefined>;
   };

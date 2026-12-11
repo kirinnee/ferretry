@@ -98,7 +98,7 @@ const openSettings = async (
   );
   const tab = await context.newPage();
   tab.setDefaultTimeout(10_000);
-  await tab.goto(`${origin()}/settings?seed=${encodeURIComponent(JSON.stringify(seed))}`);
+  await tab.goto(`${origin()}/d/ws/settings/appearance?seed=${encodeURIComponent(JSON.stringify(seed))}`);
   await tab.waitForSelector('[data-specimen]');
   return { tab, close: async () => await context.close() };
 };
@@ -246,7 +246,9 @@ describe.skipIf(shotsDir === '')('the Look group, shot per style on its own defa
       );
       try {
         const tab = await context.newPage();
-        await tab.goto(`${origin()}/settings?seed=${encodeURIComponent(JSON.stringify(INDIGO_STUDIO))}`);
+        await tab.goto(
+          `${origin()}/d/ws/settings/appearance?seed=${encodeURIComponent(JSON.stringify(INDIGO_STUDIO))}`,
+        );
         await tab.waitForSelector('[data-specimen]');
         for (const style of ['studio', 'neo', 'genz']) {
           for (const mode of ['Light', 'Dark']) {

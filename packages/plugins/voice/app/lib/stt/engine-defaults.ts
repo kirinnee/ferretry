@@ -3,7 +3,7 @@
  * of 2026-10-22 (`research-numbers.ts`), and the owner's call of 2026-11-20 ("voice default to parakeet 110M"):
  *
  *   - EVERY device, phone or computer, defaults to Parakeet TDT 110M: its text arrives 1.7 s after Stop on a
- *     phone-speed CPU, with a download of about 150 MB. Google live words (the larger Parakeet 0.6B, run on
+ *     phone-speed CPU, with a download of about 150 MB. Parakeet 0.6B · live (the larger Parakeet 0.6B, run on
  *     LiteRT) and the browser's own voice are the other two engines (V-6b cut the rest). A pick is never
  *     changed — only an unset engine reads as 110M; a pick naming a removed engine reads as unset.
  *

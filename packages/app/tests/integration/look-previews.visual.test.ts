@@ -85,7 +85,7 @@ const open = async (variant: (typeof VARIANTS)[number]) => {
   tab.setDefaultTimeout(8_000);
   const problems: string[] = [];
   tab.on('pageerror', error => problems.push(error.message));
-  await tab.goto(`${origin}/settings?theme=studio-${variant.scheme}`);
+  await tab.goto(`${origin}/d/ws/settings/appearance?theme=studio-${variant.scheme}`);
   await tab.waitForSelector('[data-setting-row="Motion"] [data-setting-preview]');
   return { tab, problems, close: async () => await context.close() };
 };

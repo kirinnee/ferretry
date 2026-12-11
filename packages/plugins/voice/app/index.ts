@@ -6,7 +6,7 @@ import { voiceSurfaces } from './surfaces.tsx';
 import { speedupKeyPanel } from './features/speedups/key-row.tsx';
 
 /**
- * Voice's app half (§2.3): the Voice and Speed-ups settings tabs, the composer's dictation control, "Read aloud" in an
+ * Voice's app half (§2.3): the Audio settings tabs (Dictation, Read aloud, Voice mode, Voice clean-up) and the Speed-up keys tabs, the composer's dictation control, "Read aloud" in an
  * assistant message's footer, "Read replies aloud" above the composer, and the first run's two client steps: Voice ("How should this device hear you?", the engine cards) and Speed-ups
  * (the device-held keys, only after a local engine was picked), each drawn only for its own step.
  */
@@ -14,6 +14,9 @@ export default implementApp(manifest, {
   build: ({ client }) => {
     const {
       VoiceTab,
+      VoiceReplyTab,
+      VoiceModeTab,
+      SpeedupKeysTab,
       VoiceCleanupTab,
       SpeedupsTab,
       DictationPanel,
@@ -29,7 +32,14 @@ export default implementApp(manifest, {
     // The WebAssembly Opus worker's built URL, read only when a browser without WebCodecs Opus needs it.
     provideOpusWorker(async () => (await import('./opus-assets.ts')).opusWorkerUrl);
     return {
-      settings: { voice: VoiceTab, 'voice-cleanup': VoiceCleanupTab, speedups: SpeedupsTab },
+      settings: {
+        voice: VoiceTab,
+        'voice-reply': VoiceReplyTab,
+        'voice-mode': VoiceModeTab,
+        'voice-cleanup': VoiceCleanupTab,
+        'speedup-keys': SpeedupKeysTab,
+        speedups: SpeedupsTab,
+      },
       panels: {
         dictation: DictationPanel,
         'read-aloud': ReadAloudPanel,

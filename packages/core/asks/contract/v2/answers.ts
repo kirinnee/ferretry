@@ -91,3 +91,13 @@ export const AskAnsweredV2 = defineEvent(
  * machine-wide. Published from asks.sqlite.
  */
 export const AsksChangedV2 = defineEvent('asks.v2.changed', z.strictObject({ ask: AskIdSchema.optional() }));
+
+/**
+ * An ask was archived (R1, retention): it left every default list and kept its last version, and it is still opened by its
+ * reference. `ferret` is the ferret that raised it, when one did. A wake-up for the plugins that keep a row about an ask
+ * (the agenda's seen marks), delivered at most once; never the truth (read `show`).
+ */
+export const AskArchivedV2 = defineEvent(
+  'asks.v2.archived',
+  z.strictObject({ ask: AskIdSchema, ferret: z.string().min(1).optional() }),
+);

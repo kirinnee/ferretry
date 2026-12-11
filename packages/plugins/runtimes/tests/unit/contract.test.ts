@@ -150,9 +150,9 @@ describe('runtimes contract', () => {
     expect(ApplyOutcomeSchema.safeParse({ outcome: 'committed' }).success).toBe(false);
   });
 
-  test('the manifest owns sixteen routes and requires Logins', () => {
+  test('the manifest owns seventeen routes and requires Logins', () => {
     const keys = manifest.actions.routes.map(route => route.key);
-    expect(keys).toHaveLength(16);
+    expect(keys).toHaveLength(17);
     expect(keys.filter(key => !key.includes(' /v1/runtimes'))).toEqual([
       'GET /v1/ferrets/:id/runtime-models',
       'POST /v1/ferrets/:id/runtime',

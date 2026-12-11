@@ -71,6 +71,11 @@ describe('the voice-mode button in a fresh ferret chat', () => {
       await button.waitFor({ state: 'visible', timeout: 30_000 });
       expect(await button.count()).toBe(1);
       expect(await button.getAttribute('aria-label')).toBe('Start voice mode');
+      // The icon always; the word only on a roomy row (a phone's row, <= 420px, hides it: it cut off the reply placeholder).
+      const wordWidth = (await button.locator('.fy-voice-talk-word').boundingBox())?.width ?? 0;
+      if (size.touch) expect(wordWidth).toBeLessThanOrEqual(2);
+      else expect(wordWidth).toBeGreaterThan(10);
+      expect((await button.locator('svg').boundingBox())?.width ?? 0).toBeGreaterThan(8);
       const box = await button.boundingBox();
       expect(box?.height).toBeGreaterThanOrEqual(44);
       expect(box?.width).toBeGreaterThanOrEqual(44);
@@ -83,6 +88,10 @@ describe('the voice-mode button in a fresh ferret chat', () => {
       const notice = page.locator('[data-voice-mode-notice]');
       await notice.waitFor({ state: 'visible', timeout: 30_000 });
       expect((await notice.innerText()).toLowerCase()).toContain('speech');
+      // And the way out: one button that installs the speech on that machine.
+      const install = page.locator('[data-voice-install]');
+      await install.waitFor({ state: 'visible' });
+      expect((await install.boundingBox())?.height).toBeGreaterThanOrEqual(44);
       if (shots !== '') await page.screenshot({ path: `${shots}/pressed-${size.name}.png` });
     });
   }

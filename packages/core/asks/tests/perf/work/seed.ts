@@ -7,13 +7,34 @@ import type { AskState } from '../../../contract/v2/index.ts';
  * costs seconds, not 100k API calls. Call it with the store CLOSED (no worker holds the file), then reopen the real store.
  */
 
-const SEED_STATES: readonly { readonly state: AskState; readonly count: number }[] = [
+export interface SeedMix {
+  readonly state: AskState;
+  readonly count: number;
+}
+const SEED_STATES: readonly SeedMix[] = [
   { state: 'open', count: 5_000 },
   { state: 'answered', count: 40_000 },
   { state: 'dismissed', count: 25_000 },
   { state: 'archived', count: 30_000 },
 ];
 export const TOTAL_ASKS = SEED_STATES.reduce((sum, each) => sum + each.count, 0);
+
+/** The archived-asks bench (M1b): M1's 100k with its 30k archived, plus 500,000 more archived (ids last). */
+export const ARCHIVED_MIX: readonly SeedMix[] = SEED_STATES.map(each =>
+  each.state === 'archived' ? { ...each, count: each.count + 500_000 } : each,
+);
+export const ARCHIVED_BENCH_TOTAL = ARCHIVED_MIX.reduce((sum, each) => sum + each.count, 0);
+
+export interface SeedOptions {
+  /** The state mix to write, in id order (default: M1's 100k). */
+  readonly mix?: readonly SeedMix[];
+  /**
+   * Write an `archived` ask the way R1's sweep leaves it (`retention-db.ts`): the row stays in `asks` with its closing facts
+   * (`closed_at`, the answer or the dismissal) and `version` one up, and `ask_versions` keeps EXACTLY ONE row, the last. Off,
+   * an archived ask is a bare row (M1's seed, which has no version rows at all).
+   */
+  readonly r1Archive?: boolean;
+}
 const FERRETS = 2_000;
 const KINDS = ['task', 'yesno', 'permission', 'choice', 'review', 'notice', 'reply', 'form', 'input'] as const;
 const ABOUT = ['task', 'loop', 'ferret', 'machine'] as const;
@@ -46,7 +67,12 @@ const words = (next: () => number, min: number, max: number): string => {
 const ferretOf = (n: number): string => `s${String(n % FERRETS)}`;
 
 /** The last ask id a seed wrote (ids are 1..TOTAL_ASKS), and the id of the first ask of each state. */
-export function seedAsks(path: string): { readonly lastId: number; readonly firstIdOf: Record<AskState, number> } {
+export function seedAsks(
+  path: string,
+  options: SeedOptions = {},
+): { readonly lastId: number; readonly firstIdOf: Record<AskState, number> } {
+  const mix = options.mix ?? SEED_STATES;
+  const r1Archive = options.r1Archive === true;
   const db = new Database(path);
   const next = random(20261211);
   const firstIdOf = {} as Record<AskState, number>;
@@ -59,9 +85,13 @@ export function seedAsks(path: string): { readonly lastId: number; readonly firs
         .map(() => '?')
         .join(', ')})`,
     );
+    const insertVersion = r1Archive
+      ? db.prepare('INSERT INTO ask_versions (ask_id, v, at, summary, content_json) VALUES (?, ?, ?, ?, ?)')
+      : undefined;
+    // ONE transaction: the WAL may peak near the file size before the checkpoint below (~7 GB at 500k archived asks); mind the disk if you raise the count.
     db.run('BEGIN');
     let id = 0;
-    for (const { state, count } of SEED_STATES) {
+    for (const { state, count } of mix) {
       firstIdOf[state] = id + 1;
       for (let n = 0; n < count; n += 1) {
         id += 1;
@@ -71,6 +101,8 @@ export function seedAsks(path: string): { readonly lastId: number; readonly firs
         const closed = state === 'open' ? null : new Date(BASE_MS + id * 60_000 + 3_600_000).toISOString();
         const about = ABOUT[id % ABOUT.length] as (typeof ABOUT)[number];
         const fromFerret = id % 7 === 0 ? null : ferretOf(id);
+        // R1's archived ask kept the closing facts of the state it was archived from: 60 % were answered, 40 % dismissed.
+        const closedAs = r1Archive && state === 'archived' ? (id % 5 < 3 ? 'answered' : 'dismissed') : state;
         insert.run(
           id,
           KINDS[id % KINDS.length] as string,
@@ -93,13 +125,23 @@ export function seedAsks(path: string): { readonly lastId: number; readonly firs
           null,
           raised,
           closed,
-          state === 'open' ? null : state === 'dismissed' ? 'dismissed' : null,
-          state === 'answered' ? '{"choice":"yes"}' : null,
-          state === 'answered' ? 'owner' : null,
-          1,
+          closedAs === 'open' ? null : closedAs === 'dismissed' ? 'dismissed' : null,
+          closedAs === 'answered' ? '{"choice":"yes"}' : null,
+          closedAs === 'answered' ? 'owner' : null,
+          // raised = 1, closed = 2, archived = 3 (the sweep adds one).
+          r1Archive && state === 'archived' ? 3 : 1,
           why.replace(/\s+/gu, ' ').slice(0, 160),
           `w${String(id)}`,
         );
+        // The ONE version R1 keeps: the last one the raise wrote (`insertVersion`'s content shape).
+        if (insertVersion !== undefined && state === 'archived')
+          insertVersion.run(
+            id,
+            1,
+            raised,
+            why.replace(/\s+/gu, ' ').slice(0, 160),
+            JSON.stringify({ title, why, urgency: id % 4 }),
+          );
       }
     }
     db.run('COMMIT');

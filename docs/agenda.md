@@ -76,54 +76,15 @@ they would want to hear about in the same place, against the same background, an
   Q: answer ON it, options stay; no item: ONE `-k info`." (an owner's question about an item is answered on that
   item and its options stay; with no item to answer on, one `info` agenda carries the answer).
 
-**`fy agenda add` runs the check.** Before it opens anything it lists the open agendas on the caller's own agenda
-(its lineage: a sub-ferret has none of its own), closest first, each with its reference, its state (`needs you`,
-`resting` or `snoozed`), its title and its task:
+**Look first, then add.** `fy agenda ls` lists the open agendas; `fy agenda add` opens a new one and does not search
+for you. A ferret reads the list, and opens a new agenda only when none passes the test above. If one does, it puts
+the new ask there.
 
-```text
-Search, check, then open: these agendas are open, closest first.
-  ^A7  needs you  Ship the cache  &F9  ← carries &F9, which &F12 depends on
-  ^A2  resting    Relay choice
-
-Should this join ^A7? It does when all three hold: same place, same context, same pace;
-dependent things always share one. If unsure, join the closest. Add it there instead (nothing is opened):
-  fy agenda edit A7 --still-open 'Pick the relay region' --premise '…' --context '…'
-
-Open a new agenda only when none passes the test:
-  fy agenda add … --new "<why none fits>"
-```
-
-- **What a join carries.** `fy agenda edit` rewords an open agenda: it adds lines to what is still open, the premise,
-  the context and what is decided, but it cannot give the agenda a new question, options, a body, blocking, an
-  urgency or a deadline (the agenda edit verbs that can arrive later). So a **plain-words ask** (a line with its
-  premise and context) joins by the one printed `edit`, which keeps every line both agendas say: the old still-open
-  lines stay, the new ask is added to them, and the premise and context are the union of both. An item the owner
-  replied to is brought back by the same edit with `--question-answer '<the new ask>' --summary '<the new ask>'`, the old subject kept as a
-  still-open line. A **structured ask** (options, an approval, a form, questions, steps, a body, `--blocking`,
-  `--will-block`, `--by`, links, terms, an answer of its own such as `--up`, its own `--why` or `--resolve`, a different task, `--offer-close` onto an agenda that does not already offer the Done button) is never squeezed in:
-  the listing says what would be lost and the safe way out, `--new "<why none fits; closest is ^A7>"`.
-- **`--new` bypasses the refusal, not the listing.** With `--new "<why>"` the same search runs and the same list is
-  printed (to stderr, so `--json` still prints the raised item on stdout), ending "Opening a new agenda anyway: <why>";
-  then the agenda opens. `--new` always takes its reason; a bare or blank one is refused.
-- **At a terminal** the question is asked ("Should this join ^A7? [y/N]"). Only `y` joins (the edit is printed and
-  nothing is opened). Enter, `n` or anything else opens nothing either: the two ways out are printed, and a new
-  agenda needs `--new "<why>"`.
-
-- **The order.** An agenda carrying the task `--task` names, or a task that one depends on or blocks, comes first
-  (dependent things share one agenda); then the daemon's strong and weak related matches
-  ([work-search.md](work-search.md#the-related-check)); then the words they share; then the oldest.
-- **The candidates** are the items a ferret raised and can add to. The owner's own items, notices, held configuration
-  changes, gate items and the daemon's inputs are never listed.
-- **A ferret** (nobody at a terminal) is refused with the list and the two ways out; `--json` prints
-  `{candidates, related}` and refuses the same way. **A person at a terminal** is asked "Should this join ^A7?": yes
-  prints the edit and opens nothing, anything else opens nothing and prints the two ways out.
-- **With no candidate**, the add opens, unless the daemon's related check finds a STRONG match in someone else's work,
-  which refuses as before (`--related A3`, `--related F12`, `fy send`).
 - **Two decisions.** The add warns, and still opens, when the ask looks like two decisions: the one-line ask asks two
   questions or more, or its `-q` questions are wanted at different paces (one "now", one "next week"). The warning
   says both rules: independent decisions belong in two agendas, dependent ones share one. The heuristic is
-  `twoDecisionSignals` in `packages/cli/src/lib/agenda/two-decisions.ts`.
-- **A held configuration change** (`--confirms`) is its own item and skips the check.
+  `twoDecisionSignals` in `packages/core/asks/cli/lib/two-decisions.ts`.
+- **A held configuration change** (`--confirms`) is its own item.
 
 **What the daemon raises on a ferret's behalf.** An input request (`terminal_request_input`,
 `browser_request_input`) raises its own form item, because the form is what the owner answers. When the agent's
@@ -1211,28 +1172,28 @@ not take ferret credentials; `fy --as-owner`; `FY_TOKEN` set in a pane; and any 
 
 `fy agenda add | edit | patch | answer | rest | log | merge | split | step | show | ls | history | surface | snooze | unsnooze | done | dismiss | needs-info | discuss | send-now`
 
-| Verb                                | Does                                                                                                                                       |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `add`                               | Open an item with `--title` and its ask; `--stage`, `--where`, `--detail`. Lists open candidates; `--new "<why none fits>"` opens another. |
-| `add --offer-close`                 | With `--task`: the owner may close the task with the same tap that resolves it.                                                            |
-| `add --task <task>`                 | Refused for an agent when the task is already asking the owner ([One ask per thing](#one-ask-per-thing)).                                  |
-| `edit <id>`                         | Rewrite the item, its stage, `--where`, `--detail`; on the ferret's turn hands it back. A resting one stays.                               |
-| `edit <id> --kind <kind>`           | Replace the ask (with `--option` / `--question`): it asks again, fresh ([Editable asks](#editable-asks)).                                  |
-| `patch <id> --file <f\|->`          | Change the item as ONE YAML or JSON document (merge patch; tabs by name): one atomic edit ([Patch](#patch-the-item-as-one-document)).      |
-| `edit <id> --clear-question-answer` | Take a stale answer to the owner's question off the item.                                                                                  |
-| `answer <id> "<text>"`              | Answer the owner on it; a resting item goes back to their list in its old place.                                                           |
-| `rest <id> --why "<what>"`          | Take it on without asking anything: Resting, working, quiet, never nudged.                                                                 |
-| `log <id> --reply\|--rest`          | Copy the owner's chat words onto the item verbatim, then answer or rest ([`fy agenda log`](#fy-agenda-log)).                               |
-| `merge <into> <from>`               | Merge `<from>` into `<into>`: one conversation, every task kept ([Merge](#merge)).                                                         |
-| `split <id> …`                      | Split a new item off `<id>`, linked both ways ([Split](#split)).                                                                           |
-| `surface <id>`                      | Hand it back to the owner, unchanged (silent). Refused for a resting item.                                                                 |
-| `snooze <id>`                       | The owner's: put it away `--for 4h` or `--until 17:00`; it comes back fresh.                                                               |
-| `unsnooze <id>`                     | The owner's: bring a snoozed or resting item back to the list now.                                                                         |
-| `done <id>`                         | Close it, optionally answering its ask (`--choice`, `--yes`, `--other`…). Quiet on a resting item.                                         |
-| `dismiss <id>`                      | Close without answering; agents only their own. Quiet on a resting item.                                                                   |
-| `ls` / `show`                       | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full.                                       |
-| `show <id> --yaml`                  | The editable document `patch` takes back: every field a ferret may change, tabs as name → Markdown.                                        |
-| `needs-info`, `discuss`             | The owner's side, kept for old clients. They make it the ferret's turn.                                                                    |
+| Verb                                | Does                                                                                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `add`                               | Open an item with `--title` and its ask; `--stage`, `--where`, `--detail`. Warns when the ask looks like two decisions.               |
+| `add --offer-close`                 | With `--task`: the owner may close the task with the same tap that resolves it.                                                       |
+| `add --task <task>`                 | Refused for an agent when the task is already asking the owner ([One ask per thing](#one-ask-per-thing)).                             |
+| `edit <id>`                         | Rewrite the item, its stage, `--where`, `--detail`; on the ferret's turn hands it back. A resting one stays.                          |
+| `edit <id> --kind <kind>`           | Replace the ask (with `--option` / `--question`): it asks again, fresh ([Editable asks](#editable-asks)).                             |
+| `patch <id> --file <f\|->`          | Change the item as ONE YAML or JSON document (merge patch; tabs by name): one atomic edit ([Patch](#patch-the-item-as-one-document)). |
+| `edit <id> --clear-question-answer` | Take a stale answer to the owner's question off the item.                                                                             |
+| `answer <id> "<text>"`              | Answer the owner on it; a resting item goes back to their list in its old place.                                                      |
+| `rest <id> --why "<what>"`          | Take it on without asking anything: Resting, working, quiet, never nudged.                                                            |
+| `log <id> --reply\|--rest`          | Copy the owner's chat words onto the item verbatim, then answer or rest ([`fy agenda log`](#fy-agenda-log)).                          |
+| `merge <into> <from>`               | Merge `<from>` into `<into>`: one conversation, every task kept ([Merge](#merge)).                                                    |
+| `split <id> …`                      | Split a new item off `<id>`, linked both ways ([Split](#split)).                                                                      |
+| `surface <id>`                      | Hand it back to the owner, unchanged (silent). Refused for a resting item.                                                            |
+| `snooze <id>`                       | The owner's: put it away `--for 4h` or `--until 17:00`; it comes back fresh.                                                          |
+| `unsnooze <id>`                     | The owner's: bring a snoozed or resting item back to the list now.                                                                    |
+| `done <id>`                         | Close it, optionally answering its ask (`--choice`, `--yes`, `--other`…). Quiet on a resting item.                                    |
+| `dismiss <id>`                      | Close without answering; agents only their own. Quiet on a resting item.                                                              |
+| `ls` / `show`                       | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full.                                  |
+| `show <id> --yaml`                  | The editable document `patch` takes back: every field a ferret may change, tabs as name → Markdown.                                   |
+| `needs-info`, `discuss`             | The owner's side, kept for old clients. They make it the ferret's turn.                                                               |
 
 `edit` and `surface` take `--now` when it is urgent: it wakes an item the owner snoozed, once an hour per item.
 
@@ -1996,8 +1957,8 @@ source module does not exist yet), and fails the checklist once it does.
 
 | #   | The claim (the spec's words)                                                                                                                                                                                                                                                                                       | Proved by                                                                                                                                                                                                                                                     |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | A ferret only opens an agenda when no open one passes the 3-part test. Otherwise it adds to the closest.                                                                                                                                                                                                           | `DoD 1` (`fy agenda add` refuses without `--new` and prints the `fy agenda edit` join; the join and the `--new` path both run)                                                                                                                                |
-| 2   | Things that depend on each other are always in one agenda.                                                                                                                                                                                                                                                         | `DoD 2` (`fy agenda add --task` lists the agenda carrying a task the new one depends on, or blocks, first: "carries &F1, which &F2 depends on"); a task that already asks points the second ask at its agenda                                                 |
+| 1   | A ferret only opens an agenda when no open one passes the 3-part test. Otherwise it adds to the closest.                                                                                                                                                                                                           | `DoD 1` (the prompt teaches "search, check, then open"; `fy agenda add` warns when an ask looks like two decisions)                                                                                                                                           |
+| 2   | Things that depend on each other are always in one agenda.                                                                                                                                                                                                                                                         | `DoD 2` (a task that already asks points the second ask at its agenda)                                                                                                                                                                                        |
 | 3   | A Needs you item notifies you and opens straight at its ask. A Resting item never buzzes you.                                                                                                                                                                                                                      | `DoD 3` (the real notification service: one push, blockers first, opening at the ask; none for Resting or snoozed); the opening: `packages/pwa/tests/unit/features/agenda-inbox-notification-open.test.tsx` (PR 7)                                            |
 | 4   | Any reply or answer from you moves the item to Resting ("waiting on <ferret>") and out of Needs you. The ferret's answer on it brings it back to Needs you automatically, in its old spot. About 30 minutes of ferret silence gets a Warden nudge. Needs you never lists an agenda twice, and puts blockers first. | `DoD 4` (reply and owner answer rest it; the ferret's answer returns it ahead of a newer item; one nudge at 31 minutes, none at 29); `DoD 3` (unique queue, blockers first)                                                                                   |
 | 5   | Snooze keeps an item Resting until the time you picked, unless a blocker wakes it.                                                                                                                                                                                                                                 | `DoD 5`                                                                                                                                                                                                                                                       |

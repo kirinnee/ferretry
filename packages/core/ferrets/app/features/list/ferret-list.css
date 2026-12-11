@@ -87,11 +87,11 @@
   padding: var(--gap-sm);
   border-top: var(--stroke-control) solid var(--border);
 }
-/* The door is the width of its words (a floor so it is not a pip), at a finger's height: never a bar across the drawer. */
+/* The door fills the footer, at a finger's height: the list is a narrow column, and a small button floating in the middle of it
+   reads as unfinished (owner, 10 Dec 2026: "shouldn't buttons be balanced when it's small, full width"). */
 .fy-sbar__footer .kt-btn {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   justify-content: center;
-  min-width: 8rem;
   min-height: 44px;
 }
 .fy-sbar__empty {
@@ -146,16 +146,18 @@
   align-items: center;
   gap: 6px;
 }
+/* A list row's name is small and plain, like any list row (owner, 10 Dec 2026: "the name is too big"). The open row and a ferret that
+   waits on you stand out by their fill and their count, not by a bigger or bolder name. */
 .fy-sbar__name {
   min-width: 0;
   overflow: hidden;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .fy-sbar__session[aria-current='page'] .fy-sbar__name {
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
 }
 /* The detail lines under the task: the ask it waits on, then the directory. No callsign line. */
 .fy-sbar__detail {
@@ -225,7 +227,7 @@
   color: var(--accent);
 }
 .fy-sbar__session[data-sbar-needs-you] .fy-sbar__name {
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
 }
 .fy-sbar__unread {
   display: inline-flex;

@@ -77,12 +77,16 @@ export const leftToFinish = (steps: readonly SummaryStep[]): readonly string[] =
 
 /** Where a page left for later is finished: the page's own place when it has one (Connect GitHub is the GitHub accounts tab), else this device's settings. */
 const GITHUB_ACCOUNTS_PAGE = 'projects.github';
+/** The look moved out of This device to its own Look and feel page, so a skipped Appearance step is finished there. */
+const APPEARANCE_PAGE = 'onboarding.appearance';
 const finishHref = (daemon: string, segment: Segment): string =>
   segment.phase === 'daemon'
     ? daemonSettingsHref(daemon, segment.plugin)
     : `${segment.plugin}.${segment.id}` === GITHUB_ACCOUNTS_PAGE
       ? daemonSettingsHref(daemon, 'git-accounts', 'accounts')
-      : deviceSettingsHref(daemon);
+      : `${segment.plugin}.${segment.id}` === APPEARANCE_PAGE
+        ? daemonSettingsHref(daemon, 'appearance')
+        : deviceSettingsHref(daemon);
 
 /** What a row that is not fully set up says, quietly, under its name. */
 const NOTE: Record<Exclude<SegmentState, 'done'>, string> = { later: 'Finish later', partial: 'Partly set up' };

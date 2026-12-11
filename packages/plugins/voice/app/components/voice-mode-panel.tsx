@@ -38,6 +38,7 @@
 import { refusalSentence } from '../lib/stream/end-sentence.ts';
 import { Mic, MicOff, Square } from 'lucide-react';
 import './voice-mode.css';
+import { SpeechInstallNotice } from './speech-install-offer.tsx';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
@@ -116,7 +117,8 @@ interface Heard {
 export interface VoiceModeSlotProps {
   readonly ferretId: string;
   readonly store: VoiceModeStore;
-  readonly client: Pick<VoicePluginClient, 'socket'>;
+  /** The stream's socket; with `call` as well, a notice can offer to install the machine's speech. */
+  readonly client: Pick<VoicePluginClient, 'socket'> & Partial<Pick<VoicePluginClient, 'call'>>;
   readonly turn: Turn | undefined;
   /** The composer, already drawn by the chat. */
   readonly fallback: ReactNode;
@@ -191,7 +193,14 @@ export function VoiceModeSlot({
   }, [awayForLink, classSwitch, store, ferretId]);
   return (
     <>
-      {state.notice === null ? null : (
+      {state.notice !== null && state.offer !== undefined && client.call !== undefined ? (
+        <SpeechInstallNotice
+          client={{ call: client.call, socket: client.socket }}
+          offer={state.offer}
+          onDismiss={() => store.dismiss(ferretId)}
+          sentence={state.notice}
+        />
+      ) : state.notice === null ? null : (
         <p className="fy-voice-mode-notice" data-voice-mode-notice="" role="alert">
           <span>{state.notice}</span>
           <button className="kt-btn kt-btn--sm" onClick={() => store.dismiss(ferretId)} type="button">
