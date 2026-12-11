@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Result } from '@ferretry/std';
 import { err, ok } from '@ferretry/std';
-import type { StateFileDef } from '../contract/define.ts';
+import { type StateFileDef, stepOf } from '../contract/define.ts';
 import type { CliContext } from '../manifest/implement.ts';
 import type { Manifest } from '../manifest/types.ts';
 import {
@@ -144,16 +144,31 @@ export function parseDocument<Shape>(file: StateFileDef<string, Shape>, text: st
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value) || !('format' in value))
     return err(damage(file, 'no_format', 'it has no format number'));
-  const { format, ...rest } = value as { format: unknown };
+  const { format, ...old } = value as { format: unknown };
   if (typeof format !== 'number') return err(damage(file, 'no_format', 'its format is not a number'));
-  if (format < file.format) return err(damage(file, 'lower_format', `format ${format} is older than ${file.format}`));
+  let rest: Record<string, unknown> = old;
+  const step = stepOf(file);
+  if (format < file.format && step !== undefined && 'run' in step) {
+    // As the real port (CORE-76): the previous format is upgraded by the def's one step; older is too old. This store
+    // keeps the upgraded value in memory only, so the file on the "disk" is rewritten by the next write.
+    if (format < step.from) return err(damage(file, 'too_old', `format ${format} is too old to upgrade`));
+    try {
+      const made = step.run(old);
+      if (made === null || typeof made !== 'object' || Array.isArray(made)) throw new TypeError('not an object');
+      const { format: _own, ...body } = made as Record<string, unknown>;
+      rest = body;
+    } catch {
+      return err(damage(file, 'upgrade_failed', 'the upgrade step could not upgrade it'));
+    }
+  } else if (format < file.format)
+    return err(damage(file, 'lower_format', `format ${format} is older than ${file.format}`));
   if (format > file.format) return err(damage(file, 'higher_format', `format ${format} is newer than ${file.format}`));
   if (file.schema === undefined) return ok(rest as Shape);
   // As the real host (host/state/format.ts shapeOf): the bare body first, then the body stamped with its format, so a
   // schema that declares `format: z.literal(n)` itself reads back too.
   const parsed = file.schema.safeParse(rest);
   if (parsed.success) return ok(parsed.data);
-  const stamped = file.schema.safeParse({ format, ...rest });
+  const stamped = file.schema.safeParse({ format: file.format, ...rest });
   return stamped.success ? ok(stamped.data) : err(damage(file, 'schema', 'it does not match its schema'));
 }
 

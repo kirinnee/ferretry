@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { AskAnsweredV2, AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import { fakeProjects } from '@ferretry/plugin-projects/contract/testing';
 import { CardMoved } from '../../../contract/index.ts';
 import { MAX_ANSWER_AGE_MS, MAX_ANSWER_TRIES } from '../../../daemon/adapters/answer-feed.ts';
 import { as, boot, makeTask } from './harness.ts';
@@ -357,6 +358,147 @@ describe('the board on Asks v2 applies an owner answer once', () => {
     expect(movesOf(world, made.id)).toBe(moved);
     const file = JSON.parse(world.host.state('board').files.get('answers.json') ?? '{}') as { cursor: string | null };
     expect(file.cursor).not.toBeNull();
+  }, 60000);
+
+  const noteCount = async (world: Awaited<ReturnType<typeof boot>>, id: string, words: string): Promise<number> => {
+    const card = (await world.host.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') })).json<{
+      task: { clarifications: { text: string }[] };
+    }>().task;
+    return card.clarifications.filter(note => note.text === words).length;
+  };
+
+  /** A registered project on the PR flow, with a design-first card waiting at its Plan/Design gate (one option, so it offers "Not yet"). */
+  const atPlan = async () => {
+    const folder = '/work/badge';
+    const projects = fakeProjects({ folders: [folder] } as never);
+    const world = await boot({ uses: { projects } });
+    const registered = await projects.register({ kind: 'existing-folder', path: folder });
+    if (!registered.ok) throw new Error(registered.error.message);
+    const projectId = registered.value.id;
+    await world.host.request('POST', `/v1/board/projects/${projectId}/lanes`, {
+      body: { action: 'propose', template: 'pr', renames: {} },
+      headers: { ...as('owner'), 'x-fy-request-id': 'lanes-propose' },
+    });
+    await world.host.settle();
+    await world.host.request('POST', `/v1/board/projects/${projectId}/lanes`, {
+      body: { action: 'confirm', version: 1 },
+      headers: { ...as('owner'), 'x-fy-request-id': 'lanes-confirm' },
+    });
+    const made = await makeTask(world.host, { projectId, workflow: 'design-first', laneId: 'plan' });
+    await world.host.settle();
+    const ask = world.openAsks().find(each => String(each.raiseKey).includes(`:${made.id}:`));
+    if (ask === undefined) throw new Error('no gate ask was raised');
+    return { world, made, ask };
+  };
+
+  test('C1c (a): a Not yet is applied, the process dies before it is recorded, and the replay after a restart adds NO second note', async () => {
+    const { world, made, ask } = await atPlan();
+    const words = 'after lunch';
+
+    // The board is off when the owner says Not yet: the answer is committed with no apply.
+    world.asks.sources.delete('board');
+    await world.ownerAnswer(ask.id, 'Not yet', words);
+    await world.host.settle();
+
+    // The board comes back and keeps the words, but the process dies before the cursor is written.
+    const restarted = { ...world, host: await world.host.restart() };
+    const files = restarted.host.state('board').files;
+    const set = files.set.bind(files);
+    files.set = (key, value) => {
+      if (key.endsWith('answers.json')) throw new Error('the process died before the cursor was written');
+      return set(key, value);
+    };
+    await world.jobs
+      .get('board-gates')
+      ?.run(AbortSignal.timeout(5000))
+      .catch(() => undefined);
+    files.set = set;
+    expect(await noteCount(restarted, made.id, words)).toBe(1);
+    // WHAT THIS PROVES: the replay's write is keyed by the answer's id in the card database itself (a receipt row), not by what
+    // the process remembers. The note counts here also pass on the old code, whose content guard still sees the note; the
+    // receipt row is the check that only the id-keyed write satisfies. The behavioural REDs are (b), (c) and (d) below.
+    const answerId = world.asks.answers[0]?.answerId ?? '';
+    const receipts = await world.db.read<{ n: number }>('SELECT count(*) AS n FROM requests WHERE request_id LIKE ?', [
+      `%${answerId}%`,
+    ]);
+    expect(receipts.ok ? receipts.value[0]?.n : -1).toBe(1);
+
+    // Other notes pile up on the card meanwhile (the window the board reads a card with is bounded).
+    for (let n = 1; n <= 8; n += 1) {
+      const noted = await restarted.host.request('POST', `/v1/board/tasks/${made.id}`, {
+        body: { action: 'clarify', text: `more ${String(n)}`, source: 'owner' },
+        headers: { ...as('owner'), 'x-fy-request-id': `more-${String(n)}` },
+      });
+      expect(noted.status).toBe(200);
+    }
+
+    // The next boot reads the feed from the same cursor and applies the same answer again: still ONE note.
+    const again = { ...world, host: await restarted.host.restart() };
+    await world.jobs.get('board-gates')?.run(AbortSignal.timeout(5000));
+    await again.host.settle();
+    expect(await noteCount(again, made.id, words)).toBe(1);
+  }, 60000);
+
+  test('C1c (b): a write that committed and then threw is an UNKNOWN outcome: the ask stays owed (not refused), and the retry finds the write done', async () => {
+    const { world, made, ask } = await atPlan();
+    const words = 'after lunch';
+
+    world.failReadsAfterNextCommit();
+    const first = await world.ownerAnswer(ask.id, 'Not yet', words, 'host', 'click-1').then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    world.restoreReads();
+
+    // Not a refusal ("nothing changed"): the owner's answer is not recorded, the ask is still open, and the note IS stored.
+    expect(first).toBeDefined();
+    expect(String((first as { code?: unknown }).code)).not.toBe('source_refused');
+    expect(world.openAsks().some(open => open.id === ask.id)).toBe(true);
+    expect(await noteCount(world, made.id, words)).toBe(1);
+
+    // The app sends the same click again (same key, same answer id): applied, and still ONE note.
+    await world.ownerAnswer(ask.id, 'Not yet', words, 'host', 'click-1');
+    await world.host.settle();
+    expect(await noteCount(world, made.id, words)).toBe(1);
+  }, 60000);
+
+  test('C1c (c): a MOVE that committed and then threw is not "nothing was moved" on the retry: the same click answers applied, the ask closes, the task moved once', async () => {
+    const world = await boot();
+    const { made, ask } = await atTryIt(world);
+    const before = movesOf(world, made.id);
+
+    world.failReadsAfterNextCommit();
+    const first = await world.ownerAnswer(ask.id, 'Done', undefined, 'host', 'click-1').then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    world.restoreReads();
+
+    // The card DID move, and the answer is owed (not refused): the ask is still open.
+    expect(first).toBeDefined();
+    expect(String((first as { code?: unknown }).code)).not.toBe('source_refused');
+    expect(await laneOf(world, made.id)).toBe('closed');
+    expect(world.openAsks().some(open => open.id === ask.id)).toBe(true);
+
+    // The app sends the same click again: success (not a 4xx), the ask is closed as answered, and nothing moved twice.
+    await world.ownerAnswer(ask.id, 'Done', undefined, 'host', 'click-1');
+    await world.host.settle();
+    expect(world.openAsks().some(open => open.id === ask.id)).toBe(false);
+    expect(movesOf(world, made.id) - before).toBe(1);
+  }, 60000);
+
+  test('C1c (d): the same Not yet words under a NEW answer id after a write that committed and threw add no second note', async () => {
+    const { world, made, ask } = await atPlan();
+    const words = 'after lunch';
+
+    world.failReadsAfterNextCommit();
+    await world.ownerAnswer(ask.id, 'Not yet', words, 'host', 'click-1').catch(() => undefined);
+    world.restoreReads();
+    expect(await noteCount(world, made.id, words)).toBe(1);
+
+    await world.ownerAnswer(ask.id, 'Not yet', words, 'host', 'click-2');
+    await world.host.settle();
+    expect(await noteCount(world, made.id, words)).toBe(1);
   }, 60000);
 
   test('an owner dismissal of a gate is not an answer: it moves no task and does not count the gate as answered', async () => {

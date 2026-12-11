@@ -1,5 +1,5 @@
 import { err, ok, type Result } from '@ferretry/std';
-import type { StateDamage, StateFileDef } from '../../contract/index.ts';
+import { stepOf, type StateDamage, type StateFileDef } from '../../contract/index.ts';
 
 /**
  * The one-format rule (§9.3 "One file at a time"): a reader accepts EXACTLY the format its definition names. Every
@@ -29,6 +29,10 @@ const SENTENCES: Readonly<Record<Reason, (label: string, detail: string) => stri
   missing: label =>
     `${label} is missing, and Ferretry cannot start this part without it. Nothing was changed: restore the file from a backup.`,
   io: (label, detail) => `${label} could not be read (${detail}), so Ferretry will not use it. Nothing was changed.`,
+  upgrade_failed: (label, detail) =>
+    `${label} could not be upgraded to this version's format (${detail}), so Ferretry will not use it. Nothing was changed or deleted: the file is exactly as it was.`,
+  too_old: (label, detail) =>
+    `${label} was written in a format too old to upgrade (${detail}), so Ferretry will not use it. Nothing was changed or deleted. Run the Ferretry release in between once so it can upgrade the file, or restore a newer backup.`,
 };
 
 export function damageOf(label: string, reason: Reason, detail = ''): StateDamage {
@@ -50,8 +54,15 @@ export function openDocument(
   if (!isRecord(decoded)) return err(damageOf(label, 'no_format'));
   const { format, ...rest } = decoded;
   if (typeof format !== 'number' || !Number.isInteger(format)) return err(damageOf(label, 'no_format'));
-  if (format < def.format)
+  if (format < def.format) {
+    const step = stepOf(def);
+    // One step reaches N from N-1 only: a file older than that is too old to upgrade, and is never touched.
+    if (step !== undefined && format < step.from)
+      return err(
+        damageOf(label, 'too_old', `format ${format}; this release upgrades from ${step.from} and reads ${def.format}`),
+      );
     return err(damageOf(label, 'lower_format', `format ${format}; this release reads ${def.format}`));
+  }
   if (format > def.format) return err(damageOf(label, 'higher_format', String(format)));
   return ok(rest);
 }
@@ -62,6 +73,15 @@ export function shapeOf<Shape>(
   label: string,
   body: Record<string, unknown>,
 ): Result<Shape, StateDamage> {
+  const shaped = shapeFault(def, body);
+  return shaped.ok ? ok(shaped.value) : err(damageOf(label, 'schema', shaped.error));
+}
+
+/** {@link shapeOf} with the fault as its words (the first issue, with its path) rather than as a damage. */
+export function shapeFault<Shape>(
+  def: StateFileDef<string, Shape>,
+  body: Record<string, unknown>,
+): Result<Shape, string> {
   if (def.schema === undefined) return ok(body as Shape);
   const bare = def.schema.safeParse(body);
   if (bare.success) return ok(bare.data);
@@ -72,7 +92,7 @@ export function shapeOf<Shape>(
   const namesFormat = bare.error.issues.some(issue => issue.path.length === 1 && issue.path[0] === 'format');
   const first = (namesFormat ? stamped.error : bare.error).issues[0];
   const where = first === undefined || first.path.length === 0 ? '' : `${first.path.join('.')}: `;
-  return err(damageOf(label, 'schema', `${where}${first?.message ?? 'invalid'}`));
+  return err(`${where}${first?.message ?? 'invalid'}`);
 }
 
 /** Decode one JSON document's text: parse, then format, then schema. */

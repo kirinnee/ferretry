@@ -4,7 +4,16 @@ import type { StateFileDef } from '../define.ts';
 /** Why a declared file could not be used (§9.3). A damaged subsystem answers `store_damaged`, never as empty. */
 export interface StateDamage {
   readonly file: string;
-  readonly reason: 'unparsable' | 'no_format' | 'lower_format' | 'higher_format' | 'schema' | 'missing' | 'io';
+  readonly reason:
+    | 'unparsable'
+    | 'no_format'
+    | 'lower_format'
+    | 'higher_format'
+    | 'schema'
+    | 'missing'
+    | 'io'
+    | 'upgrade_failed'
+    | 'too_old';
   readonly sentence: string;
 }
 

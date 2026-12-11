@@ -459,6 +459,10 @@ export class MemoryBoardStore implements BoardStore {
     return seen.id;
   }
 
+  async requested(caller: string, requestId: string): Promise<boolean> {
+    return this.requests.has(`${caller}/${requestId}`);
+  }
+
   async create<T>(
     kind: TaskKind,
     make: (id: TaskId) => Promise<BoardWrite<T>>,
