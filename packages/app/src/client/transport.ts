@@ -61,9 +61,14 @@ export interface DaemonTransport {
   request(request: TransportRequest): Promise<TransportAnswer>;
   /**
    * Opens the daemon's event stream; every event is handed over raw. `onOpen` fires when the daemon accepted the
-   * stream (the feed is live from there to `onClose`). Returns a cancel.
+   * stream (the feed is live from there to `onClose`, whose `code` is the close code the stream ended with, as a
+   * socket's). Returns a cancel.
    */
-  events(listener: (event: RawEvent) => void, onClose: (reason: string) => void, onOpen?: () => void): () => void;
+  events(
+    listener: (event: RawEvent) => void,
+    onClose: (reason: string, code?: number) => void,
+    onOpen?: () => void,
+  ): () => void;
   /** Opens one socket route (`GET /v1/.../stream`). */
   socket(path: string, listeners: SocketListeners): TransportSocket;
   /** Fires after a reconnect, before anything resumes: the client re-reads the inventory first (§9.6). */
