@@ -40,6 +40,22 @@ export interface SignInStepOptions {
   readonly palettes: boolean;
 }
 
+/**
+ * A press holds the block's top (`data-pinned`, use-step-frame-marks.ts) only when the block has been the same height for 400 ms, so whether a
+ * scene's press holds it depends on how fast the runner got there: a held top reads "centred 0.747", a free one 0.4. The held top is
+ * the design (the stepper tests own it); the O1 centring check measures the centred block. A window `resize` is the hook's own way to let
+ * go of a held top, so the rig lets go before it measures and every run reads the same state.
+ */
+async function releaseHeldTop(tab: Page): Promise<void> {
+  await tab.evaluate(
+    () =>
+      new Promise<void>(done => {
+        window.dispatchEvent(new Event('resize'));
+        requestAnimationFrame(() => requestAnimationFrame(() => done()));
+      }),
+  );
+}
+
 export function registerSignInStep(options: SignInStepOptions): void {
   const styleList = STYLES.filter(candidate => options.styles === undefined || options.styles.includes(candidate.id));
 
@@ -193,6 +209,7 @@ export function registerSignInStep(options: SignInStepOptions): void {
     await load(tab, scene, style, palette, mode);
     const fails: string[] = [];
     const warns: string[] = [];
+    await releaseHeldTop(tab);
     const centre = await blockCentred(tab);
     const attached = await actionsAttached(tab);
     if (!centre.overflows) {
@@ -348,6 +365,7 @@ export function registerSignInStep(options: SignInStepOptions): void {
     await loadAgy(tab, scene, style, palette, mode);
     const fails: string[] = [];
     const warns: string[] = [];
+    await releaseHeldTop(tab);
     const centre = await blockCentred(tab);
     const attached = await actionsAttached(tab);
     if (!centre.overflows) {
@@ -554,6 +572,7 @@ export function registerSignInStep(options: SignInStepOptions): void {
     await loadBuiltin(tab, scene, style, palette, mode);
     const fails: string[] = [];
     const warns: string[] = [];
+    await releaseHeldTop(tab);
     const centre = await blockCentred(tab);
     const attached = await actionsAttached(tab);
     if (!centre.overflows) {
