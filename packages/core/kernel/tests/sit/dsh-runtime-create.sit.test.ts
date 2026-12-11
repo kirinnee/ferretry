@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { ChildHandle, SpawnOptions } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
-import { FakeAsks } from '../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../asks/contract/testing/v2.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../gate/contract/testing/index.ts';
 import type { ChildEnvironment } from '../../../vault/contract/index.ts';
 import { FakeSealedDocuments, FakeVault, fakeChildEnvironmentValues } from '../../../vault/contract/testing/index.ts';
@@ -169,7 +169,7 @@ async function build() {
     plugins: [...production, runtimes],
     clock: fixedClock('2026-12-02T09:00:00Z'),
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault, asks: new FakeAsks(), sealed: new FakeSealedDocuments() },
+    fakes: { gate: new FakeGate(), vault, asks: new StubAsksV2(), sealed: new FakeSealedDocuments() },
     uses: { runtimes: fakeRuntimes() },
     config: {
       'harness-dsh.yaml': { node: NODE, entry: ENTRY, permissionMode: 'skip' },

@@ -14,9 +14,9 @@ import {
   taskPlanRootWords,
 } from '../../../contract/routes/index.ts';
 import {
-  MAX_ASK_DETAIL_LENGTH as MAX_AGENDA_DETAIL_LENGTH,
-  MAX_ASK_SUBJECT_LENGTH as MAX_AGENDA_SUBJECT_LENGTH,
-} from '@ferretry/core-asks/contract';
+  MAX_TITLE as MAX_AGENDA_SUBJECT_LENGTH,
+  MAX_WHY as MAX_AGENDA_DETAIL_LENGTH,
+} from '@ferretry/core-asks/contract/v2';
 
 export { TASK_PLAN_HONEST_LIMIT };
 

@@ -23,7 +23,7 @@
  */
 import { type Task, TRACK_ASK_COMMAND } from '../../../contract/index.ts';
 import type { AnsweredAsk } from './ports.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 
 /** The question the owner's Yes must answer: "Track this on the board?", in the ferret's words for "this". */
 export const TRACK_QUESTION = /^\s*track\b[^?]*\bon the board\b\s*\??\s*$/iu;

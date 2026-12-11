@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks, entryId, sourceKey } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeBoard } from '@ferretry/plugin-board/contract/testing';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
@@ -28,7 +28,8 @@ async function setup(boardApi: BoardApi | undefined = board()) {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ME });
   ferrets.add({ id: OTHER, parent: ME, state: 'working' });
-  const asks = new FakeAsks();
+  const store = new StubAsksV2Store();
+  const asks = store.view('board');
   const service = new TidyService({ ferrets, asks, board: () => boardApi });
   const makeTask = async (by: typeof ME | 'owner', title: string, assignee: typeof ME | null = null) => {
     const made = await (boardApi as BoardApi).create(by, {
@@ -51,7 +52,7 @@ async function setup(boardApi: BoardApi | undefined = board()) {
     if (!made.ok) throw new Error(made.error.message);
     return made.value;
   };
-  return { ferrets, asks, service, makeCard: makeTask };
+  return { ferrets, asks, store, service, makeCard: makeTask };
 }
 
 describe('TidyService.plan', () => {
@@ -88,43 +89,53 @@ describe('TidyService.plan', () => {
       ...base,
       cards: async query => (await base.cards(query)).map(each => ({ ...each, assignee: OTHER })),
     };
-    const live = await new TidyService({ ferrets, asks: new FakeAsks(), board: () => handed }).plan(ME);
+    const live = await new TidyService({
+      ferrets,
+      asks: new StubAsksV2Store().view('board'),
+      board: () => handed,
+    }).plan(ME);
     expect(live.ok && live.plan.keep.map(k => k.code)).toEqual(['assigned-to-live-ferret']);
     ferrets.setState(OTHER, 'stopped');
-    const gone = await new TidyService({ ferrets, asks: new FakeAsks(), board: () => handed }).plan(ME);
+    const gone = await new TidyService({
+      ferrets,
+      asks: new StubAsksV2Store().view('board'),
+      board: () => handed,
+    }).plan(ME);
     expect(gone.ok && gone.plan.drop.map(d => d.id)).toEqual([task.id]);
   });
 
   test('keeps a card an open gate ask names', async () => {
     const { service, makeCard: makeTask, asks } = await setup();
     const task = await makeTask(ME, 'Gated');
-    await asks.raise({
-      source: sourceKey('card'),
-      ref: {},
-      ferret: ME,
-      entry: entryId(`${task.id}:gate`),
-      kind: 'yesno',
-      subject: 'Merge?',
-      why: 'ready',
-      raisedBy: { kind: 'daemon' },
-    });
+    await asks.raise(
+      {
+        kind: 'yesno',
+        title: 'Merge?',
+        why: 'ready',
+        about: { kind: 'task', ref: task.id as never },
+        from: ME,
+        raisedBy: 'daemon',
+      },
+      { requestId: 'gate-1', raiseKey: `${task.id}:gate` },
+    );
     const result = await service.plan(ME);
     expect(result.ok && result.plan.keep.map(k => k.code)).toEqual(['waiting-at-gate', 'gate']);
   });
 
   test('plans the ferret’s own asks: a task closes, a question stays', async () => {
-    const { service, asks } = await setup();
+    const { service, store } = await setup();
     const raise = (entry: string, kind: 'task' | 'yesno') =>
-      asks.raise({
-        source: sourceKey('ferret'),
-        ref: {},
-        entry: entryId(entry),
-        kind,
-        subject: entry,
-        why: 'w',
-        raisedBy: { kind: 'ferret', ferret: ME },
-        ferret: ME,
-      });
+      store.view(ME).raise(
+        {
+          kind,
+          ...(kind === 'yesno' ? {} : {}),
+          title: entry,
+          why: 'w',
+          from: ME,
+          raisedBy: 'agent',
+        },
+        { requestId: entry, by: ME },
+      );
     await raise('track', 'task');
     await raise('question', 'yesno');
     const result = await service.plan(ME);
@@ -133,22 +144,12 @@ describe('TidyService.plan', () => {
   });
 
   test('leaves a closed ask out of the plan', async () => {
-    const asks = new FakeAsks();
-    await asks.raise({
-      source: sourceKey('ferret'),
-      ref: {},
-      entry: entryId('track'),
-      kind: 'task',
-      subject: 'track',
-      why: 'w',
-      raisedBy: { kind: 'ferret', ferret: ME },
-      ferret: ME,
-    });
-    const open = await asks.open({ ferret: ME });
-    asks.open = async () => open.map(each => ({ ...each, state: 'closed' as const }));
-    const ferrets = new FakeFerrets();
-    ferrets.add({ id: ME });
-    const result = await new TidyService({ ferrets, asks, board: () => board() }).plan(ME);
+    const { service, store } = await setup();
+    const ref = await store
+      .view(ME)
+      .raise({ kind: 'task', title: 'track', why: 'w', from: ME, raisedBy: 'agent' }, { requestId: 'track', by: ME });
+    await store.view(ME).close(ref, { reason: 'withdrawn' }, { requestId: 'close-track', by: ME });
+    const result = await service.plan(ME);
     expect(result.ok && [result.plan.close, result.plan.keep]).toEqual([[], []]);
   });
 
@@ -161,7 +162,11 @@ describe('TidyService.plan', () => {
 
   test('says so when the board is off', async () => {
     const { service } = await setup();
-    const none = new TidyService({ ferrets: new FakeFerrets(), asks: new FakeAsks(), board: () => undefined });
+    const none = new TidyService({
+      ferrets: new FakeFerrets(),
+      asks: new StubAsksV2Store().view('board'),
+      board: () => undefined,
+    });
     expect(await none.plan(ME)).toEqual({
       ok: false,
       message: 'the board is not running, so there is no task to read',
@@ -170,11 +175,102 @@ describe('TidyService.plan', () => {
   });
 
   test('says so when the asks cannot be read', async () => {
-    const asks = new FakeAsks();
-    asks.open = async () => {
-      throw new Error('asks are damaged');
+    const asks = {
+      find: async () => {
+        throw new Error('asks are damaged');
+      },
+      show: async () => undefined,
+      close: async () => {},
     };
     const result = await new TidyService({ ferrets: new FakeFerrets(), asks, board: () => board() }).plan(ME);
     expect(result).toEqual({ ok: false, message: 'asks are damaged' });
+  });
+
+  test('close: an ask that is missing, another ferret’s, or not open is refused; a failing close says so', async () => {
+    const { store, asks } = await setup();
+    const service = new TidyService({ ferrets: new FakeFerrets(), asks: store.view('tidy'), board: () => undefined });
+    const mine = await store
+      .view(ME)
+      .raise({ kind: 'task', title: 'track', why: 'w', from: ME, raisedBy: 'agent' }, { requestId: 'c1', by: ME });
+    const theirs = await store
+      .view(OTHER)
+      .raise(
+        { kind: 'task', title: 'other', why: 'w', from: OTHER, raisedBy: 'agent' },
+        { requestId: 'c2', by: OTHER },
+      );
+    expect(await service.close(ME, 'A99999' as never, undefined, ME)).toMatchObject({
+      ok: false,
+      reason: 'not-closeable',
+    });
+    expect(await service.close(ME, theirs, undefined, ME)).toMatchObject({ ok: false, reason: 'not-closeable' });
+    expect(await service.close(ME, mine, 'done', ME)).toEqual({ ok: true });
+    expect(await service.close(ME, mine, undefined, ME)).toEqual({ ok: true });
+    const broken = new TidyService({
+      ferrets: new FakeFerrets(),
+      asks: {
+        ...asks,
+        find: asks.find.bind(asks),
+        show: async () => {
+          throw new Error('asks are damaged');
+        },
+        close: async () => {},
+      },
+      board: () => undefined,
+    });
+    expect(await broken.close(ME, mine, undefined, ME)).toEqual({
+      ok: false,
+      reason: 'unavailable',
+      message: 'asks are damaged',
+    });
+  });
+
+  test('close: a retried close of an ask this same request already withdrew is ok; one someone else closed is still refused', async () => {
+    const { store } = await setup();
+    const service = new TidyService({ ferrets: new FakeFerrets(), asks: store.view('tidy'), board: () => undefined });
+    const raise = (requestId: string) =>
+      store
+        .view(ME)
+        .raise({ kind: 'task', title: requestId, why: 'w', from: ME, raisedBy: 'agent' }, { requestId, by: ME });
+    const mine = await raise('r-mine');
+    expect(await service.close(ME, mine, 'done', ME)).toEqual({ ok: true });
+    // the first response was lost: the same close again answers ok, and closes nothing twice
+    expect(await service.close(ME, mine, 'done', ME)).toEqual({ ok: true });
+    const dismissed = await raise('r-dismissed');
+    await store.view('agenda').close(dismissed, { reason: 'dismissed' }, { requestId: 'd1', by: 'host' });
+    expect(await service.close(ME, dismissed, undefined, ME)).toMatchObject({ ok: false, reason: 'not-closeable' });
+    const expired = await raise('r-expired');
+    await store.view(ME).close(expired, { reason: 'expired' }, { requestId: 'e1', by: ME });
+    expect(await service.close(ME, expired, undefined, ME)).toMatchObject({ ok: false, reason: 'not-closeable' });
+  });
+
+  test('a store that ignores the state filter cannot make a closed ask part of the plan; gates are read across pages', async () => {
+    const { store, board: _unused } = { store: new StubAsksV2Store(), board: undefined };
+    const view = store.view(ME);
+    await view.raise(
+      { kind: 'task', title: 'open', why: 'w', from: ME, raisedBy: 'agent' },
+      { requestId: 'p1', by: ME },
+    );
+    const [row] = (await view.find({ state: ['open'] })).rows;
+    const closed = { ...row!, id: 'A7' as never, state: 'dismissed' as const };
+    let read = 0;
+    const asks = {
+      find: async (query: { in?: string }) => {
+        const own = query.in !== 'machine';
+        if (!own) read++;
+        return {
+          v: 1 as const,
+          entity: 'ask',
+          version: 1,
+          indexedAt: '',
+          rows: own ? [closed, row!] : [],
+          next: own || read > 1 ? null : 'page-2',
+        };
+      },
+      show: async () => undefined,
+      close: async () => {},
+    };
+    const result = await new TidyService({ ferrets: new FakeFerrets(), asks, board: () => board() }).plan(ME);
+    expect(result.ok && result.plan.close.map(close => close.id)).toEqual([row!.id]);
+    expect(read).toBeGreaterThanOrEqual(2);
   });
 });

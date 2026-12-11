@@ -20,6 +20,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { ferretsPort } from '../../../../daemon/lib/ferrets/port.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * The harness seam is OPEN (runtimes plan U4a): a harness the contract has never named (`fake-third`) boots, starts,
@@ -68,7 +69,7 @@ function fixture() {
     folder: path => ok(fenced(path)),
     changed: () => {},
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { registry, runner, claude, codex, third, service: new FerretsService(registry, tokens, ports) };
 }

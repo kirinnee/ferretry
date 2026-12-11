@@ -126,8 +126,6 @@ describe.each([
       'A relay ships Friday',
       '--context',
       'Two regions are near',
-      '--new',
-      'An independent decision',
       '--json',
     ]);
     expect(added.err).toBe('');

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { Harnesses, Runners } from '../../../../ferrets/contract/index.ts';
 import { FakeHarness, FakeRunner, ferretId } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
@@ -154,7 +154,7 @@ async function boot(): Promise<World> {
       consumer(port),
     ],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     everyDirectory: true,
     secrets: [SECRET],
   });

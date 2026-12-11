@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import type { ChildEnvironment, ChildEnvironmentOpener, FerretId, Log } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
@@ -97,7 +97,7 @@ async function setup(declared = true) {
   });
   const host = await testHost({
     plugins: declared ? [instrumented, accounts] : [instrumented],
-    fakes: { asks: new FakeAsks(), gate: new FakeGate() },
+    fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
   });
   hosts.push(host);
   opener = host.provided(ChildEnvironmentPort);

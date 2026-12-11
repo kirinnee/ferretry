@@ -3,23 +3,31 @@ import type { ApiRequest } from '@ferretry/kernel/contract';
 import { buildSearch } from '../../../daemon/search/index.ts';
 import { taskWork, FakeSource, NOW_MS, query } from '../../support/work.ts';
 
+const page = (rows: unknown[]) => ({
+  v: 1,
+  entity: 'ask',
+  rows,
+  next: null,
+  version: 0,
+  indexedAt: '2026-10-30T09:00:00.000Z',
+});
 const asks = {
-  open: async ({ state }: { state?: string }) =>
-    state === 'open'
-      ? [
-          {
-            id: 'a1',
-            source: 'question',
-            entry: 'e1',
-            kind: 'question',
-            subject: 'Pick a search backend',
-            raisedBy: { kind: 'ferret' },
-            ferret: 'lead',
-            state: 'open',
-            raisedAt: '2026-10-30T09:00:00.000Z',
-          },
-        ]
-      : [],
+  find: async () =>
+    page([
+      {
+        id: 'a1',
+        ref: '^a1',
+        type: 'choice',
+        state: 'open',
+        title: 'Pick a search backend',
+        urgency: 1,
+        waiting: 'owner',
+        about: { kind: 'machine' },
+        from: 'lead',
+        raisedBy: 'agent',
+        at: '2026-10-30T09:00:00.000Z',
+      },
+    ]),
 } as never;
 
 const built = buildSearch({
@@ -84,35 +92,23 @@ describe('v4 spellings of the search kind and the text of an agenda item', () =>
     expect(result.text).toContain('^a1');
   });
 
-  test('an ask is found by the premise, context and body of its item, not by its subject alone', async () => {
-    const summary = {
+  test('an ask is found by the one-line summary its row carries, not by its title alone', async () => {
+    const row = {
       id: 'A4',
-      source: 'question',
-      entry: 'e4',
-      kind: 'question',
-      subject: 'Pick one',
-      raisedBy: { kind: 'ferret' },
-      ferret: 'lead',
+      ref: '^A4',
+      type: 'choice',
       state: 'open',
-      raisedAt: '2026-10-30T09:00:00.000Z',
-    };
-    const board = {
-      sessionId: 'lead',
-      items: [
-        {
-          id: 'A4',
-          subject: 'Pick one',
-          premise: 'The signup form needs an ask on its first step',
-          why: 'blocks launch',
-        },
-      ],
-      resolved: [],
+      title: 'Pick one',
+      urgency: 1,
+      waiting: 'owner',
+      about: { kind: 'machine' },
+      from: 'lead',
+      raisedBy: 'agent',
+      at: '2026-10-30T09:00:00.000Z',
+      summary: 'The signup form needs an ask on its first step',
     };
     const search = buildSearch({
-      asks: {
-        open: async ({ state }: { state?: string }) => (state === 'open' ? [summary] : []),
-        snapshots: async () => [board],
-      } as never,
+      asks: { find: async () => page([row]) } as never,
       redaction: { read: async fn => await fn({ text: s => s, cells: g => g, lines: l => l }) },
       now: () => NOW_MS,
       warn: () => undefined,
@@ -121,7 +117,7 @@ describe('v4 spellings of the search kind and the text of an agenda item', () =>
     const found = await search.service.search(query('form ask'));
 
     expect(found.hits.map(hit => hit.id)).toEqual(['A4']);
-    expect(found.hits[0]?.match.field).toBe('premise');
+    expect(found.hits[0]?.match.field).toBe('summary');
   });
 });
 
@@ -129,7 +125,7 @@ describe('buildSearch', () => {
   const plain = {
     read: async <T>(fn: (scope: never) => T | Promise<T>) => await fn({ text: (s: string) => s } as never),
   };
-  const none = { open: async () => [] } as never;
+  const none = { find: async () => page([]) } as never;
 
   test('searches the sources other plugins contribute, asked again on every search', async () => {
     const contributed: FakeSource[] = [];

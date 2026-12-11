@@ -1,5 +1,5 @@
 /**
- * THE FACTS AGENDA'S REFERENCE PROOFS READ, for one machine: its fleet, its client and Ferrets' `ferrets.file-open` —
+ * THE FACTS AGENDA'S REFERENCE PROOFS READ, for one machine: its ferret names, its client and Ferrets' `ferrets.file-open` —
  * narrowed, so a missing hook or a value of another shape is no opener.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -8,154 +8,105 @@ import { FERRETS_FILE_OPEN_HOOK } from '@ferretry/core-ferrets/contract';
 import { useAgendaReferenceFacts } from '../../../app/hooks/use-agenda-reference-facts.ts';
 import type { AgendaFerretReferences, AgendaReferenceFacts } from '../../../app/lib/agenda-references.ts';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
+import type { FerretName } from '../../../app/lib/ferret-names.ts';
 import { daemonConnection } from '../../../app/shell.ts';
 
 ensureDom();
 
 let view: Mounted | null = null;
+const seen: AgendaReferenceFacts[] = [];
 afterEach(async () => {
   await view?.unmount();
   view = null;
+  seen.length = 0;
 });
 
 const connection = daemonConnection({ daemonId: 'd1' });
-const sessions = [{ config: { id: 'f1', teammate: 'aniya' }, state: { status: 'working' as const } }];
+const noop = (): void => undefined;
+const ferret: AgendaFerretReferences = { id: 'f1', showFiles: noop };
+const name = (handle: string, status: string, cwd: string): FerretName => ({ callsign: handle, handle, status, cwd });
 
-/** One runtime per answer: the store's snapshot must be the same value until it changes, as the real one is. */
-const runtimeWith = (daemons: ReadonlyMap<string, { sessions: typeof sessions }>): AgendaRuntime => {
-  const snapshot = { daemons };
-  return {
+/** A names store whose snapshot is a new value on every update, as the real one is. */
+const live = (initial: ReadonlyMap<string, FerretName>) => {
+  const listeners = new Set<() => void>();
+  let snapshot = initial;
+  const runtime = {
     connection,
     client: { call: async () => undefined },
-    ferrets: { subscribe: () => () => undefined, getSnapshot: () => snapshot },
+    names: {
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      getSnapshot: () => snapshot,
+    },
   } as unknown as AgendaRuntime;
+  const set = async (rows: ReadonlyArray<readonly [string, string, string, string]>) => {
+    snapshot = new Map(rows.map(([id, handle, status, cwd]) => [id, name(handle, status, cwd)]));
+    await interact(async () => {
+      for (const listener of listeners) listener();
+    });
+  };
+  return { runtime, set };
 };
-const READ = runtimeWith(new Map([[connection.daemonId, { sessions }]]));
-const UNREAD = runtimeWith(new Map());
-const noop = (): void => undefined;
 
-const seen: AgendaReferenceFacts[] = [];
-function Probe({ read, ferret }: { readonly read: boolean; readonly ferret?: AgendaFerretReferences }) {
-  seen.push(useAgendaReferenceFacts(read ? READ : UNREAD, noop, ferret));
+function Probe({ runtime, own }: { readonly runtime: AgendaRuntime; readonly own?: AgendaFerretReferences }) {
+  seen.push(useAgendaReferenceFacts(runtime, noop, own));
   return null;
 }
 
-const draw = async (provided: Record<string, unknown>, read = true, ferret?: AgendaFerretReferences) => {
+const draw = async (provided: Record<string, unknown>, runtime: AgendaRuntime, own?: AgendaFerretReferences) => {
   view = await mount(
     <WithAppHooks provided={provided}>
-      <Probe read={read} {...(ferret === undefined ? {} : { ferret })} />
+      <Probe runtime={runtime} {...(own === undefined ? {} : { own })} />
     </WithAppHooks>,
   );
   await interact(async () => undefined);
   return seen.at(-1) as AgendaReferenceFacts;
 };
 
-afterEach(() => {
-  seen.length = 0;
-});
-
-describe('useAgendaReferenceFacts, as the fleet changes', () => {
-  /** A store whose snapshot is a new value on every update, as the real one is. */
-  const live = () => {
-    const listeners = new Set<() => void>();
-    let snapshot = { daemons: new Map<string, { sessions: unknown }>() };
-    const runtime = {
-      connection,
-      client: { call: async () => undefined },
-      ferrets: {
-        subscribe: (listener: () => void) => {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-        getSnapshot: () => snapshot,
-      },
-    } as unknown as AgendaRuntime;
-    const set = async (rows: ReadonlyArray<readonly [string, string, string, string]>) => {
-      snapshot = {
-        daemons: new Map([
-          [
-            connection.daemonId,
-            {
-              sessions: rows.map(([id, teammate, status, cwd]) => ({
-                config: { id, teammate, cwd },
-                state: { status },
-              })),
-            },
-          ],
-        ]),
-      };
-      await interact(async () => {
-        for (const listener of listeners) listener();
-      });
-    };
-    return { runtime, set };
-  };
-  const ferret: AgendaFerretReferences = { id: 'f1', ledger: [], openAsk: noop, showFiles: noop };
-  function Own({ runtime }: { readonly runtime: AgendaRuntime }) {
-    seen.push(useAgendaReferenceFacts(runtime, noop, ferret));
-    return null;
-  }
-
+describe('useAgendaReferenceFacts, as the names change', () => {
   test('keeps the very facts across working <-> idle, and builds new ones when a fact the proofs read changes', async () => {
-    const { runtime, set } = live();
-    await set([['f1', 'aniya', 'working', '/repo']]);
-    view = await mount(
-      <WithAppHooks provided={{}}>
-        <Own runtime={runtime} />
-      </WithAppHooks>,
-    );
-    await interact(async () => undefined);
+    const { runtime, set } = live(new Map([['f1', name('aniya', 'working', '/repo')]]));
+    await draw({}, runtime, ferret);
     const first = seen.at(-1) as AgendaReferenceFacts;
-
-    // Act — the snapshot is a new value each time
     await set([['f1', 'aniya', 'idle', '/repo']]);
-    const idle = seen.at(-1) as AgendaReferenceFacts;
+    expect(seen.at(-1)).toBe(first);
     await set([
       ['f1', 'aniya', 'working', '/repo'],
       ['f2', 'kim', 'working', '/other'],
     ]);
     const grown = seen.at(-1) as AgendaReferenceFacts;
+    expect(grown).not.toBe(first);
     await set([
       ['f1', 'aniya', 'stopped', '/repo'],
       ['f2', 'kim', 'working', '/other'],
     ]);
-    const done = seen.at(-1) as AgendaReferenceFacts;
-
-    // Assert
-    expect(idle).toBe(first);
-    expect(grown).not.toBe(first);
-    expect(done).not.toBe(grown);
-    expect(done.fleet?.[0]?.state.status).toBe('stopped');
+    expect((seen.at(-1) as AgendaReferenceFacts).names.get('f1')?.status).toBe('stopped');
   });
 });
 
 describe('useAgendaReferenceFacts', () => {
-  test('hands over this machine’s fleet, its client and the opener Ferrets provides', async () => {
+  test('hands over this machine’s names, its client and the opener Ferrets provides', async () => {
     const open = { open: () => true };
-    const ferret: AgendaFerretReferences = {
-      id: 'f1',
-      ledger: [],
-      openAsk: () => undefined,
-      showFiles: () => undefined,
-    };
-
-    const facts = await draw({ [FERRETS_FILE_OPEN_HOOK]: open }, true, ferret);
-
+    const { runtime } = live(new Map([['f1', name('aniya', 'working', '/repo')]]));
+    const facts = await draw({ [FERRETS_FILE_OPEN_HOOK]: open }, runtime, ferret);
     expect(facts.daemonId).toBe(connection.daemonId);
-    expect(facts.fleet).toEqual(sessions);
+    expect([...facts.names.keys()]).toEqual(['f1']);
     expect(facts.fileOpen).toBe(open);
     expect(facts.ferret).toBe(ferret);
+    expect(facts.client).toBe(runtime.client);
   });
 
-  test('holds no fleet until it is read, and no opener without the hook or with a value of another shape', async () => {
-    const bare = await draw({}, false);
-    expect(bare.fleet).toBeNull();
+  test('holds no opener without the hook or with a value of another shape, and no ferret on the machine-wide page', async () => {
+    const { runtime } = live(new Map());
+    const bare = await draw({}, runtime);
+    expect(bare.names.size).toBe(0);
     expect(bare.fileOpen).toBeUndefined();
     expect(bare.ferret).toBeUndefined();
     await view?.unmount();
     view = null;
-
-    const wrong = await draw({ [FERRETS_FILE_OPEN_HOOK]: { open: 'no' } });
+    const wrong = await draw({ [FERRETS_FILE_OPEN_HOOK]: { open: 'no' } }, runtime);
     expect(wrong.fileOpen).toBeUndefined();
   });
 });

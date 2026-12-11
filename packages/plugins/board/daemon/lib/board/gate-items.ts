@@ -21,7 +21,6 @@
  * An internal task (its lead's bookkeeping) never asks: its owner ferret or a lead passes its gate itself. Nor does a
  * sub-card at a lane the owner tries things in: the owner tests the parent.
  */
-import type { AskDraft } from '@ferretry/core-asks/contract';
 import {
   type BoardReopenAttachments,
   type Task,
@@ -39,7 +38,9 @@ import {
   parseGateReference,
 } from '../../../contract/index.ts';
 import { type BoardCaller, effectiveAssignee } from './authority.ts';
+import { BoardError } from './errors.ts';
 import {
+  type GateAskDraft,
   taskAskDraft,
   type GateTask,
   type GateLanes,
@@ -49,7 +50,7 @@ import {
   tryItVerdict,
 } from './gate-policy.ts';
 import type { TaskWriteObserver } from './service.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 
 /** An open `task` ask, as the obligations port reports it. */
 export interface OpenTaskAskEntry {
@@ -64,17 +65,18 @@ export interface OpenTaskAskEntry {
 
 /**
  * The `task` source's obligations in Asks, as the Board lib uses them. The adapter maps each onto `AsksApi` (raise,
- * close, open, answers) and onto the `AskAnswered` wake-up; the lib never imports a plugin.
+ * close, find) and onto the `AskAnsweredV2` wake-up; the lib never imports a plugin.
  *
- * `raise` is idempotent by `(source, entry)`: a second raise of an entry that is open or answered changes nothing.
+ * `raise` is idempotent by the entry (the raise key): a second raise of an entry that is open or answered changes nothing.
  */
 export interface TaskObligations {
+  /** Raises the ask; `true` when it is new, `false` when that entry was already raised (open or answered). */
+  raise(draft: GateAskDraft): Promise<boolean>;
   /**
-   * Raises the ask; `true` when it is new, `false` when that entry was already raised. With `checked`, the caller has just
-   * read that the entry is neither open nor answered, so the port does not scan every agenda again to find out (Asks'
-   * own raise is idempotent by entry, so a race still raises nothing twice).
+   * Asks the owner once more about an answered entry whose answer the board gave up applying (a fresh ask under a new
+   * raise key); `false` when one is waiting already. A gate never answered is raised as usual.
    */
-  raise(draft: AskDraft, options?: { readonly checked: true }): Promise<boolean>;
+  askAgain(draft: GateAskDraft): Promise<boolean>;
   /** Withdraws the open ask of `entry`; nothing when it is not open. */
   withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void>;
   /** Every open `task` ask, or the open ones of one task. A read that fails THROWS: "not asking" would let a second ask through. */
@@ -156,6 +158,11 @@ export type GateAnswerOutcome =
 export interface GateRefusal {
   readonly code: 'forbidden' | 'invalid' | 'moved-on' | 'not-moved';
   readonly message: string;
+  /**
+   * Set only on a refusal that may clear by itself (the disk or the store failed, a write raced): the answer is tried
+   * again, within a bound. Every other refusal is final: asking again would refuse the same way.
+   */
+  readonly retry?: true;
 }
 
 /** One answer to a task ask, as the adapter read it from Asks (`asks.answered` -> `answers`). */
@@ -298,6 +305,23 @@ export class GateItems implements TaskWriteObserver {
   }
 
   /**
+   * The board gave up applying the owner's answer to `entry`: if the task is still at that gate, the owner is asked again
+   * (a new ask under a new raise key), so their choice is not lost silently. `false` when there is nothing to ask.
+   */
+  async askAgain(entry: string): Promise<boolean> {
+    const reference = parseGateReference(entry);
+    if (reference === undefined) return false;
+    return await serially(this.passes, reference.cardId, async () => {
+      const boardTask = await this.ports.board.card(reference.cardId);
+      const gate = boardTask === undefined ? undefined : gateOf(boardTask, this.ports.lanes);
+      if (boardTask === undefined || gate === undefined || gateReference(gate) !== entry) return false;
+      const { task } = boardTask;
+      const ferret = (await this.askersOf(task))[0] ?? task.owner;
+      return await this.ports.obligations.askAgain(taskAskDraft(gate, task, ferret, this.ports.product));
+    });
+  }
+
+  /**
    * The owner's answer to a task ask: the task moves first, as the owner, and a refusal says why. `handled: false` for
    * an entry that is not a gate's. Applied once per answer id.
    */
@@ -409,9 +433,7 @@ export class GateItems implements TaskWriteObserver {
     // Already open from the pass's own read: raising would find it and change nothing, after two more scans.
     if (pass !== undefined && openNow.some(open => open.entry === wanted)) return false;
     const ferret = (await this.askersOf(task))[0] ?? task.owner;
-    // `asked` and `openNow` above are this task's own look at Asks, so the raise need not look again (one scan per raise
-    // was ~900 file reads at 40 agendas: the boot backfill of ~1,000 asks read 917k files).
-    return await this.ports.obligations.raise(taskAskDraft(gate, task, ferret, this.ports.product), { checked: true });
+    return await this.ports.obligations.raise(taskAskDraft(gate, task, ferret, this.ports.product));
   }
 
   /**
@@ -599,17 +621,18 @@ export class GateItems implements TaskWriteObserver {
       return {
         code: 'not-moved',
         message: `${formatTaskRef(task)} was not moved: a file could not be carried to its ferret: ${errorText(error)}`,
+        retry: true,
       };
     }
   }
 
   /** "Not yet" with words: kept on the task as the owner's, and told to its ferret. The task stays where it is. */
   private async notYet(task: Task, words: string, answer: GateAnswer): Promise<void> {
-    const refusal = await this.act(
-      task.id,
-      { action: 'clarify', text: words, source: `owner (ask ${ASK_REFERENCE_SIGIL}${answer.ask.id})` },
-      answer,
-    );
+    const source = `owner (ask ${ASK_REFERENCE_SIGIL}${answer.ask.id})`;
+    // An ask is answered once, so these words from this ask are on the task already when the answer is replayed (a process
+    // that died after the write and before the feed's cursor): they are kept once.
+    const kept = task.clarifications.some(note => note.source === source && note.text === words);
+    const refusal = kept ? undefined : await this.act(task.id, { action: 'clarify', text: words, source }, answer);
     if (refusal !== undefined)
       this.ports.diagnostics.warn(`the owner's words on ${formatTaskRef(task)} were not kept: ${refusal.message}`);
     await this.ports.words
@@ -634,7 +657,13 @@ export class GateItems implements TaskWriteObserver {
       await this.ports.board.act(id, request, answer.caller, expect);
       return undefined;
     } catch (error) {
-      return { code: 'not-moved', message: `${formatTaskRef({ id })} was not moved: ${errorText(error)}` };
+      // Only a failure of the store can clear by itself (or a lost race); the board's own verdict is final.
+      const transient = !(error instanceof BoardError) || error.code === 'version-conflict';
+      return {
+        code: 'not-moved',
+        message: `${formatTaskRef({ id })} was not moved: ${errorText(error)}`,
+        ...(transient ? { retry: true as const } : {}),
+      };
     }
   }
 }

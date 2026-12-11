@@ -18,6 +18,7 @@ import {
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * C-45, the target's start of a ferret on a conversation that came from another machine (`StartRequest.relocated`): the
@@ -47,7 +48,7 @@ function fixture(harness: FakeHarness | undefined) {
     folder: path => ok(fenced(path)),
     changed: () => {},
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { saved, service: new FerretsService(new FerretRegistry([]), new FerretTokenDirectory(), ports) };
 }

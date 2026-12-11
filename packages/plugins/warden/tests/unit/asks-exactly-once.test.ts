@@ -1,0 +1,123 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
+import { findAll } from '../../daemon/ask-reads.ts';
+import type { ListedNoticesStore } from '../../daemon/lib/machine-notices.ts';
+import { type WardenEscalationRaise, wardenEscalationSourceRef } from '../../daemon/lib/escalation.ts';
+import { wardenAsks } from '../support/asks.ts';
+
+const raiseOf = (sessionId: string): WardenEscalationRaise => ({
+  sessionId,
+  anomalyKind: 'sus_thinking',
+  subjectKey: `${sessionId}|sus_thinking`,
+  source: 'agent-raised',
+  sourceRef: wardenEscalationSourceRef('sus_thinking'),
+  title: 'Looks stuck',
+  subject: `${sessionId} looks stuck thinking`,
+  why: 'no transcript growth',
+  premise: 'p',
+  context: 'c',
+  howToResolve: 'Look at it.',
+  waitingSince: '2026-11-07T12:00:00.000Z',
+  notice: true,
+  ping: true,
+  reason: 'needs_human',
+});
+
+/** What a machine notice listed, kept in memory the way the state file keeps it on disk. */
+const listed = (): ListedNoticesStore => {
+  const members = new Map<string, readonly string[]>();
+  return {
+    read: async ref => new Set(members.get(ref) ?? []),
+    write: async (ref, next) => void members.set(ref, next),
+    forget: async ref => void members.delete(ref),
+  };
+};
+
+const everyAsk = async (asks: ReturnType<typeof wardenAsks>['asks']) =>
+  await findAll(asks, { in: 'machine', state: ['open', 'answered', 'dismissed', 'archived'] });
+
+const wordsOf = (ids: string[]) => ({
+  title: `${ids.join(',')} stuck`,
+  subject: 's',
+  why: 'w',
+  howToResolve: 'h',
+});
+
+describe('a Warden notice is raised exactly once (Asks v2)', () => {
+  it('should make ONE ask when the same flag is raised twice, at once, and by a restarted Warden', async () => {
+    // Arrange
+    const { asks } = wardenAsks();
+    const boot = () => new AsksWardenAgenda(asks, new NoticeEntries());
+
+    // Act
+    const together = await Promise.all([boot().raise('f1', raiseOf('f1')), boot().raise('f1', raiseOf('f1'))]);
+    const again = await boot().raise('f1', raiseOf('f1'));
+
+    // Assert — the second look sees the ask standing and writes nothing; the first two made one between them.
+    should(together.filter(write => write === 'created').length).be.aboveOrEqual(1);
+    should(again).equal('unchanged');
+    should(await everyAsk(asks)).have.length(1);
+  });
+
+  it('should say a cause again after the owner closed it, once, and keep the closed ask closed', async () => {
+    // Arrange
+    const { asks, store } = wardenAsks();
+    const notices = new AsksWardenAgenda(asks, new NoticeEntries()).machineNotices(listed());
+    const words = { title: 'nelly is stuck', subject: 'one', why: 'the Enter never took', howToResolve: 'press Enter' };
+    await notices.raiseOrUpdate('warden:input-stuck', words, ['nelly']);
+    const [first] = await everyAsk(asks);
+    await store.view('agenda').close(first?.id as never, { reason: 'dismissed' }, { requestId: 'owner', by: 'host' });
+
+    // Act — the same member does not bring it back; a new one makes ONE new ask, and replaying that changes nothing.
+    await notices.raiseOrUpdate('warden:input-stuck', words, ['nelly']);
+    const quiet = (await everyAsk(asks)).length;
+    await notices.raiseOrUpdate('warden:input-stuck', words, ['nelly', 'ryu']);
+    await notices.raiseOrUpdate('warden:input-stuck', words, ['nelly', 'ryu']);
+    const rows = await everyAsk(asks);
+
+    // Assert
+    should(quiet).equal(1);
+    should(rows).have.length(2);
+    should(rows.filter(row => row.state === 'open')).have.length(1);
+    should(rows.find(row => row.id === first?.id)?.state).equal('dismissed');
+  });
+
+  it('should show the LAST wording while open when a member leaves, returns and leaves again (A, B, A)', async () => {
+    // Arrange
+    const { asks } = wardenAsks();
+    const notices = new AsksWardenAgenda(asks, new NoticeEntries()).machineNotices(listed());
+
+    // Act
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a', 'b']), ['a', 'b']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a']), ['a']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a', 'b']), ['a', 'b']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a']), ['a']);
+    const rows = await everyAsk(asks);
+
+    // Assert — one ask, saying the last wording (not the replayed older one).
+    should(rows).have.length(1);
+    should(rows[0]?.title).equal('a stuck');
+  });
+
+  it('should raise a NEW ask when a member rejoins after the owner closed a re-worded notice', async () => {
+    // Arrange
+    const { asks, store } = wardenAsks();
+    const notices = new AsksWardenAgenda(asks, new NoticeEntries()).machineNotices(listed());
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a', 'b']), ['a', 'b']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a']), ['a']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a', 'b']), ['a', 'b']);
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a']), ['a']);
+    const [first] = await everyAsk(asks);
+    await store.view('agenda').close(first?.id as never, { reason: 'dismissed' }, { requestId: 'owner', by: 'host' });
+
+    // Act
+    await notices.raiseOrUpdate('warden:input-stuck', wordsOf(['a', 'b']), ['a', 'b']);
+    const rows = await everyAsk(asks);
+
+    // Assert
+    should(rows).have.length(2);
+    should(rows.filter(row => row.state === 'open')).have.length(1);
+    should(rows.find(row => row.state === 'open')?.title).equal('a,b stuck');
+  });
+});

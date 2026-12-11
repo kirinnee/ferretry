@@ -18,8 +18,7 @@ import {
 } from '../../../../contract/routes/index.ts';
 import should from 'should';
 import { namesOnCard } from '../support/names-on-card.ts';
-import type { AskDraft } from '@ferretry/core-asks/contract';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { AuditEntry } from '../../../../daemon/lib/local-ports.ts';
 import { boundSelection } from '../../../../daemon/lib/task-plans/resolve.ts';
 import { type PasteRuleCaller, PasteRuleService } from '../../../../daemon/lib/secure-copy/rules.ts';
@@ -1154,20 +1153,17 @@ describe('TaskPlanService: secrev-1261', () => {
 
 describe('TaskPlanService: the card names no account (secrev-1261 L4)', () => {
   it('I215 I206 should leave every account label and username out of the sign-in-approval ask a terminal-only device or the ferret reads', async () => {
-    const raised: AskDraft[] = [];
-    const asks = new (class extends FakeAsks {
-      override async raise(draft: AskDraft) {
-        raised.push(draft);
-        return await super.raise(draft);
-      }
-    })();
+    const store = new StubAsksV2Store();
+    const asks = store.view('accounts');
     const w = world();
     await w.rules.load();
     const service = new TaskPlanService({ ...w.ports, agenda: new TaskPlanAsksAdapter(new SignInApprovalAsks(asks)) });
 
     await service.propose(SESSION, { lines: [WORK_LINE, SITE_LINE, SUDO_LINE, PASTE] });
+    const raised = [...store.asks.values()].map(each => each.full);
     should(raised).have.length(1);
-    should(raised[0]).match({ source: 'sign-in-approval', raisedBy: { kind: 'daemon' }, ferret: SESSION });
+    should(raised[0]).match({ raisedBy: 'daemon', from: SESSION });
+    should(raised[0]?.raiseKey).startWith('accounts.task-plan:');
     const card = JSON.stringify(raised);
 
     for (const name of ['GitHub work', 'GitHub home', 'kirin-work', 'kirinnee', 'GITHUB_WORK', 'GITHUB_HOME', 'KIRIN'])

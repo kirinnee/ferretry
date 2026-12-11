@@ -14,6 +14,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { buildStopPlan } from '../../../../cli/lib/stop/plan.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 function fixture() {
   const id = ferretId('fern');
@@ -50,7 +51,7 @@ function fixture() {
     stateHomeHolding: async () => undefined,
     changed: () => {},
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { id, registry, tokens, runner, harness, ports, service: new FerretsService(registry, tokens, ports) };
 }

@@ -299,6 +299,8 @@ export interface BackgroundViewProps {
 export interface NavBadge {
   /** This machine's share; a sum of 0 draws no badge. */
   readonly count: () => number;
+  /** The count is a floor, not the whole (a read that did not reach the end): the pill says 'n+'. Absent means exact. */
+  readonly partial?: () => boolean;
   readonly subscribe: (changed: () => void) => () => void;
 }
 

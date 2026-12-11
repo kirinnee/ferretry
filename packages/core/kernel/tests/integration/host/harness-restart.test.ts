@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { stripVTControlCharacters } from 'node:util';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { FakeGate } from '../../../../gate/contract/testing/index.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
 import { FerretFiles, FerretsPort } from '../../../../ferrets/contract/index.ts';
@@ -127,7 +127,7 @@ async function restartedPane(
       launchGuard: () => ({ active: true, searchPath: '/fake' }),
     }),
     everyDirectory: true,
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     spawn: (program, args, options) => {
       if (program !== 'tmux') throw new Error('the restart fixture runs only in-memory tmux commands');
       expect(args.slice(0, 2)).toEqual(['-u', '-S']);

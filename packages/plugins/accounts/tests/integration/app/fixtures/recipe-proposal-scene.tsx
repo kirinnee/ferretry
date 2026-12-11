@@ -1,13 +1,14 @@
 /**
- * The browser entry for a ferret's recipe proposal on its ask, from what a real accounts daemon made: `/fixture.json` holds the ask's
- * item as its board held it after a ferret called `account_propose` (its `askRef` is the daemon's) and the owner's account list.
- * The value is that item as Agenda hands it to the renderer (`AskOnScreen`), and the form is the REAL `ask:sign-in-approval`
+ * The browser entry for a ferret's recipe proposal on its ask, from what a real accounts daemon made: `/fixture.json` holds the ask
+ * as the store held it after a ferret called `account_propose` (its `raiseKey` is the daemon's) and the owner's account list.
+ * The value is that ask as Agenda hands it to the renderer (`SignInApprovalOnScreen`), and the form is the REAL `ask:sign-in-approval`
  * renderer (`signInApprovalCard`) inside the panel an agenda card draws it in. No ref is written by hand.
  *
  *   ?theme=<palette>-<mode>&state=ready|stale|gone|unreadable|approved|declined|refused
  */
 import { createRoot } from 'react-dom/client';
-import { type AgendaItem, AskOnScreenSchema } from '@ferretry/core-asks/contract';
+import type { AskFull } from '@ferretry/core-asks/contract/v2';
+import { SignInApprovalOnScreenSchema } from '../../../../contract/index.ts';
 import { type AccountList, AccountListSchema } from '../../../../contract/routes/index.ts';
 import { signInApprovalCard } from '../../../../app/surfaces.tsx';
 
@@ -16,7 +17,7 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const state = params.get('state') ?? 'ready';
 
 /** What the real daemon made, shown to the scene by the test. */
-const made = (await (await fetch('/fixture.json')).json()) as { item: AgendaItem; list: unknown };
+const made = (await (await fetch('/fixture.json')).json()) as { item: AskFull; list: unknown };
 const real: AccountList = AccountListSchema.parse(made.list);
 
 const list = (): AccountList => {
@@ -41,9 +42,9 @@ const client = {
   },
 };
 
-const value = AskOnScreenSchema.parse({
-  ref: made.item.askRef,
-  subject: made.item.subject,
+const value = SignInApprovalOnScreenSchema.parse({
+  raiseKey: made.item.raiseKey,
+  subject: made.item.title,
   why: made.item.why,
   ferret: 'F1',
   ferretName: 'judson',

@@ -333,14 +333,14 @@ export class SqliteTaskStore implements BoardStore {
       const chunk = ids.slice(at, at + 100);
       let after = '';
       for (;;) {
-        const rows = await this.rowsPage(
+        const { rows, size } = await this.rowsPage(
           `${SELECT_CARD} WHERE parent IN (${marks(chunk.length)}) AND dropped = 0 AND idk > ? ORDER BY idk LIMIT`,
           [...chunk, after],
         );
         if (rows.length === 0) break;
         found.push(...(await this.joinRows(rows, ALL_WINDOW)).tasks);
         after = rows[rows.length - 1]?.idk ?? after;
-        if (rows.length < SCAN_PAGE) break;
+        if (rows.length < size) break;
       }
     }
     return found;
@@ -705,8 +705,11 @@ export class SqliteTaskStore implements BoardStore {
     return { task, version: row.version, closedAt: row.closed_at };
   }
 
-  /** A page of rows (the statement ends in `LIMIT`; the page size is appended); a read that answers `too-large` is halved. */
-  private async rowsPage(sqlWithoutLimit: string, params: readonly unknown[]): Promise<readonly StoredCard[]> {
+  /** A page of rows (the statement ends in `LIMIT`; the page size is appended); a read that answers `too-large` is halved, and the size finally used comes back: only a page shorter than THAT is the last. */
+  private async rowsPage(
+    sqlWithoutLimit: string,
+    params: readonly unknown[],
+  ): Promise<{ readonly rows: readonly StoredCard[]; readonly size: number }> {
     let size = SCAN_PAGE;
     for (;;) {
       const rows = await this.db.read<StoredCard>(`${sqlWithoutLimit} ${size}`, params);
@@ -714,7 +717,7 @@ export class SqliteTaskStore implements BoardStore {
         size = Math.max(1, Math.floor(size / 2));
         continue;
       }
-      return this.unwrap(rows);
+      return { rows: this.unwrap(rows), size };
     }
   }
 

@@ -1,0 +1,67 @@
+/**
+ * `@ferretry/core-asks/contract/v2`: AsksApi v2, the one Asks API. The barrel `../index.ts` holds only the agenda snapshot
+ * and its helpers (until G1b), and does not re-export this.
+ */
+export * from './answers.ts';
+export * from './api.ts';
+export * from './authority.ts';
+export * from './find.ts';
+export * from './ids.ts';
+export * from './input.ts';
+export * from './page.ts';
+export * from './receipts.ts';
+export * from './sources.ts';
+export * from './state.ts';
+
+// Snapshot-folder constants plugins still need (A1 decides whether they survive). Re-exported, never copied.
+export {
+  AgendaFormFieldSchema,
+  agendaFormProblems,
+  type AgendaFormField,
+} from '../snapshot/agenda.ts';
+export { parseAgendaMessage } from '../snapshot/agenda-message.ts';
+export * from './delivery.ts';
+
+/**
+ * Non-API symbols a consumer still reads (the reference grammar, the agenda-context hook, the list snapshot). They live in
+ * files the contract keeps; re-exported here so a v2 consumer imports nothing from the barrel. Never copy them.
+ */
+export {
+  ASK_REFERENCE_SIGIL,
+  ASK_REFERENCE_SIGIL_CLASS,
+  askReference,
+  stripAskReferenceSigil,
+} from '../snapshot/ask-reference.ts';
+export { type AgendaBoardContext, AgendaContext } from '../context.ts';
+export { ownerAsks } from '../owner-asks.ts';
+export {
+  AGENDA_PUSH_BODY_LENGTH,
+  NOTICE_BUZZ_URGENCY,
+  agendaAskBuzzTag,
+  askBuzzPath,
+  buzzBody,
+  buzzTitle,
+  oneLine,
+  type BuzzWords,
+} from './buzz-words.ts';
+export { AGENDA_PUSH_TITLE_LENGTH, AgendaIdSchema, MAX_AGENDA_SUBJECT_LENGTH } from '../snapshot/agenda.ts';
+export { clipAtWord } from '../snapshot/agenda-task.ts';
+export { INPUT_LIST_SUBJECT, INPUT_LIST_WHY, listedItem, listedBoard } from '../snapshot/agenda-list.ts';
+
+// G1 DEBT: the v4 per-ferret agenda snapshot, under the names the board app and Agenda read it by. It is v1 data (not v2), so
+// it is not moved into v2: G1 deletes these lines with the snapshot. Kept on their own lines so another PR's edit above merges cleanly.
+export {
+  AgendaItemSchema as AskItemSchema,
+  AgendaListSnapshotSchema as AskListSnapshotSchema,
+  type AgendaItem as AskItem,
+  type AgendaListSnapshot as AskListSnapshot,
+} from '../snapshot/agenda.ts';
+
+// A fact the v1 barrel owned and that outlives it (A1 deletes the barrel): the ferret-facing Warden notice sentences.
+export { FERRET_NOTICE_SENTENCES } from '../ferret-notice.ts';
+
+// Where a push about an ask opens (the one definition lives in the snapshot file A1 keeps); Accounts' phone-approval push names it.
+export { agendaNotificationPath } from '../snapshot/agenda.ts';
+
+// What Ferrets' `agenda.context` taker names (the hook's own file stays in the contract folder A1 keeps).
+export type { AgendaContextSession, AgendaFerretsContext } from '../context.ts';

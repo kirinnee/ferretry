@@ -1,12 +1,12 @@
 /**
  * The ask buzz is Access's (docs/notifications.md): the phone hears an ask that buzzes by itself — a card's ask, a notice
- * that asked for it (`fy notify --buzz`) — once, with the Agenda plugin OFF (it is not in this host at all). Asks is the
- * kernel's fake, `pushes` counts what the push service received (no network), and a "restart" is a new host on the same
+ * that asked for it (`fy notify --buzz`, urgency 2 or more) — once, with the Agenda plugin OFF (it is not in this host at
+ * all). Asks is the v2 in-memory stub, `pushes` counts what the push service received (no network), and a "restart" is a new host on the same
  * ledger. Agenda sends no ask buzz (its own test), so with it on the phone still hears one.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { AsksChanged } from '@ferretry/core-asks/contract';
-import { FakeAsks, entryId, sourceKey } from '@ferretry/core-asks/contract/testing';
+import { type AsksApiV2, AsksChangedV2, type RaiseInput } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
@@ -23,7 +23,8 @@ const AT = '2026-11-10T09:00:00.000Z';
 
 /** Access alone on the kernel's test host (no Agenda), one paired device with ONE push enrolment, and a counting push service. */
 async function world(ledger?: string) {
-  const asks = new FakeAsks();
+  const store = new StubAsksV2Store();
+  const asks = store.view('plugin-a');
   const pushes: string[] = [];
   const host = await testHost({
     plugins: [daemon],
@@ -81,98 +82,121 @@ async function world(ledger?: string) {
     }),
   );
   if (ledger !== undefined) host.state('access').plant(AskBuzzesFile, ledger);
-  return { host, asks, pushes };
+  return { host, asks, store, pushes };
 }
 
+let counter = 0;
+/** One raise: a card's ask is about a task and raised by the daemon; a notice that asks for the phone has urgency 2. */
 const raise = async (
-  asks: FakeAsks,
+  asks: AsksApiV2,
   entry: string,
-  options: { source?: string; kind?: 'task' | 'notice'; blocking?: boolean } = {},
-) =>
-  await asks.raise({
-    source: sourceKey(options.source ?? 'ferret'),
-    ref: {},
-    entry: entryId(entry),
-    kind: options.kind ?? 'task',
-    subject: `Do ${entry}`,
-    why: 'because',
-    raisedBy: { kind: 'ferret', ferret: 'f1' },
-    ferret: 'f1',
-    ...(options.blocking === true ? { blocking: true } : {}),
-  });
+  options: { card?: boolean; kind?: RaiseInput['kind']; urgency?: number } = {},
+) => {
+  counter += 1;
+  return await asks.raise(
+    {
+      kind: options.kind ?? 'task',
+      title: `Do ${entry}`,
+      why: 'because',
+      urgency: options.urgency ?? 1,
+      about: options.card === true ? { kind: 'task', ref: 'F1' } : { kind: 'machine' },
+      raisedBy: 'daemon',
+    },
+    { requestId: `buzz-${String(counter)}`, raiseKey: `test.${entry}.${String(counter)}` },
+  );
+};
 
-const announce = async (host: TestHost, askId: string, times = 1) => {
-  for (let i = 0; i < times; i += 1) host.emit(AsksChanged, { ferret: 'f1', askId: askId as never, state: 'open' });
+const announce = async (host: TestHost, ask: string, times = 1) => {
+  for (let i = 0; i < times; i += 1) host.emit(AsksChangedV2, { ask: ask as never });
   await host.settle();
 };
 
 describe('the ask buzz, with the Agenda plugin off', () => {
   test("a card's ask buzzes the owner's phone exactly once, however often it is announced", async () => {
     const { host, asks, pushes } = await world();
-    const ref = await raise(asks, 'e1', { source: 'card' });
-    await announce(host, ref.id, 3);
+    const ref = await raise(asks, 'e1', { card: true });
+    await announce(host, ref, 3);
     expect(pushes).toHaveLength(1);
-    expect(host.state('access').files.get('ask-buzzes.jsonl')).toContain('ask:f1:A1');
+    expect(host.state('access').files.get('ask-buzzes.jsonl')).toContain(`ask:${ref}`);
   });
 
   test('a notice that asked for the phone buzzes once; a quiet notice and an ordinary ask do not', async () => {
     const { host, asks, pushes } = await world();
-    const loud = await raise(asks, 'e1', { kind: 'notice', blocking: true });
+    const loud = await raise(asks, 'e1', { kind: 'notice', urgency: 2 });
     const quiet = await raise(asks, 'e2', { kind: 'notice' });
     const plain = await raise(asks, 'e3');
-    await announce(host, quiet.id);
-    await announce(host, plain.id);
+    await announce(host, quiet);
+    await announce(host, plain);
     expect(pushes).toHaveLength(0);
-    await announce(host, loud.id, 2);
+    await announce(host, loud, 2);
     expect(pushes).toHaveLength(1);
   });
 
   test('a closed ask never buzzes', async () => {
     const { host, asks, pushes } = await world();
-    const ref = await raise(asks, 'e1', { source: 'card' });
-    host.emit(AsksChanged, { ferret: 'f1', askId: ref.id as never, state: 'closed' });
+    const ref = await raise(asks, 'e1', { card: true });
+    await asks.close(ref, { reason: 'withdrawn' }, { requestId: 'close-1' });
+    await announce(host, ref);
+    expect(pushes).toHaveLength(0);
+  });
+
+  test('a change that names no ask is not a raise and buzzes nothing', async () => {
+    const { host, asks, pushes } = await world();
+    await raise(asks, 'e1', { card: true });
+    host.emit(AsksChangedV2, {});
     await host.settle();
+    expect(pushes).toHaveLength(0);
+  });
+
+  test('an ask the owner snoozed does not buzz', async () => {
+    const { host, asks, store, pushes } = await world();
+    const ref = await raise(asks, 'e1', { card: true });
+    await store
+      .view('agenda')
+      .snooze(ref, { until: '2030-01-01T00:00:00.000Z' as never }, { requestId: 'snooze-1', by: 'host' });
+    await announce(host, ref);
     expect(pushes).toHaveLength(0);
   });
 
   test('an ask that closes drops its key from the ledger, and the ledger a restart reads is what is still open', async () => {
     const { host, asks, pushes } = await world();
-    const one = await raise(asks, 'e1', { source: 'card' });
-    const two = await raise(asks, 'e2', { source: 'card' });
-    await announce(host, one.id);
-    await announce(host, two.id);
+    const one = await raise(asks, 'e1', { card: true });
+    const two = await raise(asks, 'e2', { card: true });
+    await announce(host, one);
+    await announce(host, two);
     expect(pushes).toHaveLength(2);
-    host.emit(AsksChanged, { ferret: 'f1', askId: one.id as never, state: 'answered' });
-    await host.settle();
+    await asks.close(one, { reason: 'withdrawn' }, { requestId: 'close-1' });
+    await announce(host, one);
     const kept = host.state('access').files.get('ask-buzzes.jsonl') ?? '';
-    expect(kept).not.toContain('ask:f1:A1');
-    expect(kept).toContain('ask:f1:A2');
+    expect(kept).not.toContain(`ask:${one}`);
+    expect(kept).toContain(`ask:${two}`);
   });
 
   test('a restart replays no buzz: the ledger the new host reads still holds the key, and the bound holds', async () => {
     const first = await world();
-    const ref = await raise(first.asks, 'e1', { source: 'card' });
-    await announce(first.host, ref.id);
+    const ref = await raise(first.asks, 'e1', { card: true });
+    await announce(first.host, ref);
     expect(first.pushes).toHaveLength(1);
     const ledger = first.host.state('access').files.get('ask-buzzes.jsonl') ?? '';
     const second = await world(ledger);
-    const again = await raise(second.asks, 'e1', { source: 'card' });
-    await announce(second.host, again.id, 2);
+    const again = await raise(second.asks, 'e1', { card: true });
+    await announce(second.host, again, 2);
     expect(second.pushes).toHaveLength(0);
   });
 
   test('an ask that is gone by the time it is read buzzes nothing, and says nothing', async () => {
     const { host, pushes } = await world();
-    host.emit(AsksChanged, { ferret: 'f1', askId: 'A99' as never, state: 'open' });
+    host.emit(AsksChangedV2, { ask: 'A99' as never });
     await host.settle();
     expect(pushes).toHaveLength(0);
   });
 
   test('an ask that already buzzed before a restart does not buzz again: the ledger remembers', async () => {
-    const line = JSON.stringify({ format: 1, key: 'ask:f1:A1', at: AT, kind: 'card-ask' });
+    const line = JSON.stringify({ format: 1, key: 'ask:A1', at: AT, kind: 'card-ask' });
     const { host, asks, pushes } = await world(`${line}\n`);
-    const ref = await raise(asks, 'e1', { source: 'card' });
-    await announce(host, ref.id);
+    const ref = await raise(asks, 'e1', { card: true });
+    expect(ref).toBe('A1' as never);
+    await announce(host, ref);
     expect(pushes).toHaveLength(0);
   });
 });

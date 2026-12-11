@@ -12,7 +12,7 @@ import { RecipeValueError } from './secrets/login-recipes.ts';
 import { SecureCopyError } from './secure-copy/errors.ts';
 import { SignInRuleSuggestionError } from './sign-in-rules/suggestions.ts';
 import { TaskPlanError, type TaskPlanService } from './task-plans/service.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 
 /**
  * THE AGENT'S TWO ASKING TOOLS: `account_propose` (a recipe for a sign-in and/or a standing-rule suggestion) and

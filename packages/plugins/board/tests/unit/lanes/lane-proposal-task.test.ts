@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { MAX_ASK_DETAIL_LENGTH } from '@ferretry/core-asks/contract';
+import { MAX_WHY } from '@ferretry/core-asks/contract/v2';
 import should from 'should';
 import { WorkflowSchema } from '../../../contract/index.ts';
 import {
@@ -155,7 +155,7 @@ describe('laneChangeCard', () => {
     const task = laneChangeTask('Ferretry', crowded, disarmed);
 
     // Assert
-    should(task.why.length).be.belowOrEqual(MAX_ASK_DETAIL_LENGTH);
+    should(task.why.length).be.belowOrEqual(MAX_WHY);
     should(task.why).match(/\n- and \d+ more, all in the Board lane editor$/u);
     should(task.why).containEql(`- makes ${name(0)} automatic: it would stop waiting for the owner\n`);
     should(
@@ -247,7 +247,7 @@ describe('LaneProposalAcceptance', () => {
       },
     });
 
-    await subject.answered(answer(laneProposalReference(FERRETRY_ID, 2)));
+    should(await subject.answered(answer(laneProposalReference(FERRETRY_ID, 2)))).be.true();
 
     should(accepted).deepEqual([[FERRETRY_ID, 2]]);
   });
@@ -280,6 +280,13 @@ describe('LaneProposalAcceptance', () => {
       },
     });
 
-    await subject.answered(answer(laneProposalReference(FERRETRY_ID, 2)));
+    should(await subject.answered(answer(laneProposalReference(FERRETRY_ID, 2)))).be.false();
+  });
+
+  it('should say it handled an answer that is not an Accept, and a proposal that has moved on', async () => {
+    const subject = new LaneProposalAcceptance({ acceptProposal: async () => false });
+
+    should(await subject.answered(answer(null))).be.true();
+    should(await subject.answered(answer(laneProposalReference(FERRETRY_ID, 2)))).be.true();
   });
 });

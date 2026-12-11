@@ -15,6 +15,7 @@ import { applicableInstructions } from '../../../../daemon/lib/ferrets/launch-se
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * ONE RULE: a ferret with a parent is never role `lead`. A start that POSTs `role: 'lead'` beside a parent is recorded
@@ -62,7 +63,7 @@ function fixture() {
     folder: path => ok(fenced(path)),
     changed: () => {},
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { registry, decided, service: new FerretsService(registry, tokens, ports) };
 }

@@ -29,14 +29,6 @@ describe('an item verb reads the words as they were typed', () => {
     expect(got).toMatchObject({ ok: true, args: ['A1', 'A2'], flags: { json: true } });
   });
 
-  test('`step A4 --undo 1 --json` unticks step 1 of A4', () => {
-    expect(read('step', 'A4', '--undo', '1', '--json')).toMatchObject({
-      ok: true,
-      args: ['A4', '1'],
-      flags: { undo: true, json: true },
-    });
-  });
-
   test('keeps the order of the words around several switches', () => {
     expect(read('add', '--todo', 'First', '--json', 'Second')).toMatchObject({
       ok: true,
@@ -46,20 +38,9 @@ describe('an item verb reads the words as they were typed', () => {
   });
 
   test('a value flag takes the next word whatever it looks like, and `=` and the short spelling work', () => {
-    expect(read('edit', 'A1', '--title', '-dash-start')).toMatchObject({ ok: true, flags: { title: '-dash-start' } });
-    expect(read('edit', 'A1', '--title=Equals')).toMatchObject({ ok: true, flags: { title: 'Equals' } });
-    expect(read('edit', 'A1', '-t', 'Short')).toMatchObject({ ok: true, flags: { title: 'Short' } });
-  });
-
-  test('--move-tasks names the tasks that move, and the former --move-cards still reads', () => {
-    expect(read('split', 'A1', 'Ask', '--move-tasks', 'F12,F13')).toMatchObject({
-      ok: true,
-      flags: { moveCards: 'F12,F13' },
-    });
-    expect(read('split', 'A1', 'Ask', '--move-cards', 'F12,F13')).toMatchObject({
-      ok: true,
-      flags: { moveCards: 'F12,F13' },
-    });
+    expect(read('add', 'Ask', '--title', '-dash-start')).toMatchObject({ ok: true, flags: { title: '-dash-start' } });
+    expect(read('add', 'Ask', '--title=Equals')).toMatchObject({ ok: true, flags: { title: 'Equals' } });
+    expect(read('add', 'Ask', '-t', 'Short')).toMatchObject({ ok: true, flags: { title: 'Short' } });
   });
 
   test('repeats of a list flag keep every value in order', () => {
@@ -103,7 +84,7 @@ describe('nothing a verb was given is ignored', () => {
   });
 
   test('a value flag with no value, and a switch given one, are refused', () => {
-    expect(read('edit', 'A1', '--title')).toMatchObject({ ok: false });
+    expect(read('add', 'Ask', '--title')).toMatchObject({ ok: false });
     expect(read('ls', '--json=maybe')).toMatchObject({ ok: false });
   });
 
@@ -118,10 +99,10 @@ describe('nothing a verb was given is ignored', () => {
 
   test('a caller that has only the shell’s reading gets the same grammar', () => {
     expect(readVerb('dismiss', { args: ['A1', 'A2'], options: { json: true } })).toMatchObject({ ok: false });
-    expect(readVerb('rest', { args: ['A1'], options: { why: 'Reading the logs' } })).toMatchObject({
+    expect(readVerb('dismiss', { args: ['A1'], options: { note: 'Not needed' } })).toMatchObject({
       ok: true,
       args: ['A1'],
-      flags: { why: 'Reading the logs' },
+      flags: { note: 'Not needed' },
     });
   });
 });
@@ -135,8 +116,8 @@ describe('a switch can be turned off with --no-<name>', () => {
   });
 
   test('`--no-` before a value flag is not a switch, so it is an unknown option naming what the verb takes', () => {
-    const got = read('edit', 'A1', '--no-title');
+    const got = read('dismiss', 'A1', '--no-note');
     expect(got.ok).toBe(false);
-    if (!got.ok) expect(got.message).toContain('unknown option --no-title; it takes --json');
+    if (!got.ok) expect(got.message).toContain('unknown option --no-note; it takes --json');
   });
 });

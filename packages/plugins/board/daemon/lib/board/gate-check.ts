@@ -2,7 +2,7 @@ import { type TaskId, type TaskRef, type TaskResponse, type Lane, laneStage } fr
 import type { TranscriptEvent } from './transcript-events.ts';
 import { BoardError } from './errors.ts';
 import { BOARD_CHECK_TAIL, lastTurn } from './turn-check.ts';
-import { ASK_REFERENCE_SIGIL, ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL, ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract/v2';
 
 /**
  * THE BACKSTOP UNDER "ONE ASK PER THING" (docs/board.md § Tasks show progress; docs/agenda.md § Task asks).

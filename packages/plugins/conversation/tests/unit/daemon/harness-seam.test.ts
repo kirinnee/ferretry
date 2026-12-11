@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { CHANNEL_WRITE_BUDGET_MS } from '../../../contract/wire-channel.ts';
 import mailboxDaemon from '@ferretry/core-mailbox/daemon';
 import { join } from 'node:path';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import type {
   FerretChangedPayload,
   DeliveryOutcome,
@@ -321,7 +321,7 @@ async function conversation(
   const clock = fixedClock('2026-11-08T09:00:00Z');
   const host = await testHost({
     plugins: [mailbox, implementation, ...(options.consumers ?? []).map(consumerPlugin)],
-    fakes: { ferrets, asks: new FakeAsks() },
+    fakes: { ferrets, asks: new StubAsksV2() },
     clock,
   });
   const asking = async () =>

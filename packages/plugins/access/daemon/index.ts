@@ -1,4 +1,3 @@
-import type { BuzzableAsk } from '@ferretry/core-asks/contract';
 import { CORE_IDS } from '@ferretry/kernel/contract';
 import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
 import { HOSTED_APP_ORIGIN, StepUpStages } from '../contract/index.ts';
@@ -78,12 +77,12 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         // A raise, a close or a change: an ask that is a buzzing moment (a card's ask, a notice that asked for the phone) makes its one buzz.
-        'asks.changed': async ({ ferret, askId, state }) => {
-          if (state !== 'open') return void (await askBuzzer.settle(ferret, askId));
-          const ask = (await ctx.needs.asks.get({ ferret, id: askId }).catch(() => undefined)) as
-            | BuzzableAsk
-            | undefined;
-          if (ask !== undefined) await askBuzzer.buzz({ ...ask, ferret: ask.ferret ?? ferret });
+        // A change that names no ask (machine-wide) is not a raise, so it buzzes nothing.
+        'asks.v2.changed': async ({ ask }) => {
+          if (ask === undefined) return;
+          const full = await ctx.needs.asks.show(ask).catch(() => undefined);
+          if (full === undefined || full.state !== 'open') return void (await askBuzzer.settle(ask));
+          await askBuzzer.buzz(full);
         },
       },
       // Whether this daemon can buzz a phone (today's `notifications` row): enrolled devices and the newest push.

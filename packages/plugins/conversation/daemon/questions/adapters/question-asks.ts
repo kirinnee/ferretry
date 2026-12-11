@@ -3,34 +3,54 @@ import {
   type AgendaFormField,
   AgendaFormFieldSchema,
   AskRefusedError,
-  type AskSummary,
-  type AsksApi,
-  type CloseReason,
-  type EntryId,
-  EntryIdSchema,
-  type SourceKey,
+  type AsksApiV2,
+  type AskRow,
+  type CloseInput,
   agendaFormProblems,
-} from '@ferretry/core-asks/contract';
+} from '@ferretry/core-asks/contract/v2';
 import { ZodError } from 'zod';
 import type { Question } from '../../../contract/index.ts';
 
-/** The ask source Conversation registers (`ask.sources:question`): the agenda draws it with the `ask:question` renderer. */
-const QUESTION_SOURCE = 'question' as SourceKey;
+/** What the question obligations need of Asks: raise (idempotent by raise key), find, read one and close. */
+export type QuestionAsksPort = Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close'>;
 
-/** What the question obligations need of Asks: raise (idempotent by source and entry), read what is open, and close. */
-export type QuestionAsksPort = Pick<AsksApi, 'raise' | 'open' | 'close'>;
+/** A question's entry: the ferret and the tool-use id, in the grammar a raise key can carry. */
+export type QuestionEntry = string & { readonly __brand: 'QuestionEntry' };
+const ENTRY = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}$/u;
+
+/** The prefix of a question card's raise key: the key is `conversation.question:<entry>`, and an answer's `raiseKey` names its question. */
+const KEY_PREFIX = 'conversation.question:';
+const questionKey = (entry: string): string => `${KEY_PREFIX}${entry}`;
+/** The entry a card's raise key names, or `undefined` when it is not a question card's. */
+export const entryOfKey = (key: string | undefined): QuestionEntry | undefined =>
+  key?.startsWith(KEY_PREFIX) === true && ENTRY.test(key.slice(KEY_PREFIX.length))
+    ? (key.slice(KEY_PREFIX.length) as QuestionEntry)
+    : undefined;
+
+/** Why a question's card closes: the owner answered it elsewhere (the chat), or the question was withdrawn. */
+export type QuestionCloseReason = 'answered' | 'withdrawn';
+
+const closeInputOf = (reason: QuestionCloseReason): CloseInput =>
+  reason === 'answered' ? { reason: 'withdrawn', note: 'Answered in the ferret’s own chat.' } : { reason: 'withdrawn' };
+
+/** A request id is the act it is: the same act twice is one request, another payload is another id (never a conflict). */
+const requestIdOf = (verb: string, ...parts: readonly unknown[]): string =>
+  `q-${verb}-${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 40)}`;
 
 const MAX_SUBJECT = 240;
+const MAX_CONTEXT = 8_000;
+/** The most pages of open asks a reconcile reads: the owner's open question cards are far fewer. */
+const MAX_RECONCILE_PAGES = 50;
 
 /**
  * The obligation's entry id: the ferret and the tool-use id together (two ferrets may use the same call id), as written
  * when that fits Asks' entry grammar and as a digest when it does not, so the key is always valid and always the same.
  */
-export function questionEntry(ferret: string, toolUseId: string): EntryId {
-  const plain = EntryIdSchema.safeParse(`${ferret}:${toolUseId}`);
-  if (plain.success) return plain.data;
+export function questionEntry(ferret: string, toolUseId: string): QuestionEntry {
+  const plain = `${ferret}:${toolUseId}`;
+  if (ENTRY.test(plain)) return plain as QuestionEntry;
   const digest = createHash('sha256').update(ferret).update('\0').update(toolUseId).digest('hex').slice(0, 40);
-  return EntryIdSchema.parse(`q:${digest}`);
+  return `q:${digest}` as QuestionEntry;
 }
 
 /** One line, bounded: the question's words as the agenda card's subject. */
@@ -81,7 +101,7 @@ const refusalOf = (error: unknown): 'permanent' | 'for-now' | undefined => {
 
 type Owed =
   | { readonly kind: 'raise'; readonly ferret: string; readonly question: Question }
-  | { readonly kind: 'close'; readonly entry: EntryId; readonly reason: CloseReason };
+  | { readonly kind: 'close'; readonly entry: QuestionEntry; readonly reason: QuestionCloseReason };
 
 /**
  * THE QUESTION OBLIGATIONS: a stored `question.json` is an obligation on the Agenda (Asks' source `question`), keyed by
@@ -119,19 +139,20 @@ export class QuestionAsks {
       // The stored file's proof of its transcript is the daemon's own; the card carries the question only.
       const { transcript: _proof, conversation: _conversation, ...shown } = question;
       const fields = questionFields(question);
-      await this.asks.raise({
-        source: QUESTION_SOURCE,
-        ref: shown,
-        entry,
-        kind: fields === undefined ? 'reply' : 'form',
+      const raise = {
+        kind: fields === undefined ? ('reply' as const) : ('form' as const),
         ...(fields === undefined ? {} : { fields: [...fields] }),
-        subject: subjectOf(question.text),
+        title: subjectOf(shown.text),
         why: `${ferret} is waiting on your answer.`,
         howToResolve: 'Answer the question here or in the ferret’s chat; the answer is typed into its own form.',
-        raisedBy: { kind: 'daemon' },
-        ferret,
-        blocking: true,
-      });
+        ...(shown.text.trim() === '' ? {} : { context: shown.text.slice(0, MAX_CONTEXT) }),
+        urgency: 2,
+        about: { kind: 'ferret' as const, ref: ferret },
+        from: ferret,
+        raisedBy: 'daemon' as const,
+      };
+      // The raise key makes the card once per question; the request id makes a retry of this very raise a replay.
+      await this.asks.raise(raise, { requestId: requestIdOf('raise', entry, raise), raiseKey: questionKey(entry) });
       this.#owed.delete(key);
       this.#waiting.delete(key);
     } catch (error) {
@@ -158,22 +179,45 @@ export class QuestionAsks {
   }
 
   /** That exact question is over (answered, retired by the transcript or withdrawn): its card is closed. */
-  async close(ferret: string, toolUseId: string, reason: CloseReason): Promise<void> {
+  async close(ferret: string, toolUseId: string, reason: QuestionCloseReason): Promise<void> {
     await this.#closeEntry(questionEntry(ferret, toolUseId), reason);
   }
 
-  async #closeEntry(entry: EntryId, reason: CloseReason): Promise<void> {
+  async #closeEntry(entry: QuestionEntry, reason: QuestionCloseReason): Promise<void> {
     // Whatever was owed to raise for it is moot now.
     this.#owed.delete(`raise:${entry}`);
     this.#waiting.delete(`raise:${entry}`);
     try {
-      for (const ask of await this.asks.open({ source: QUESTION_SOURCE, entry, state: 'open' }))
-        await this.asks.close({ ferret: ask.ferret ?? '', id: ask.id }, reason, entry);
+      const input = closeInputOf(reason);
+      for (const ask of (await this.asks.find({ key: questionKey(entry), state: ['open'] })).rows)
+        await this.asks.close(ask.id, input, { requestId: requestIdOf('close', ask.id, input) });
       this.#owed.delete(`close:${entry}`);
     } catch (error) {
       this.#owed.set(`close:${entry}`, { kind: 'close', entry, reason });
       throw error;
     }
+  }
+
+  /**
+   * The open cards that could be a question's: a form or a reply about a ferret, waiting on the owner. (v2 lists no asks by
+   * raiser, so each is read once to see whether its raise key is a question's; a snoozed card is not listed and is left.)
+   */
+  async #openCards(): Promise<readonly AskRow[]> {
+    const cards: AskRow[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_RECONCILE_PAGES; page += 1) {
+      const read = await this.asks.find({
+        in: 'me',
+        type: ['form', 'reply'],
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      cards.push(...read.rows.filter(row => row.about.kind === 'ferret'));
+      if (read.next === null) break;
+      cursor = read.next;
+    }
+    return cards;
   }
 
   /** Tries again what failed before; cheap (nothing is read) when nothing is owed. A failure stays owed. */
@@ -208,19 +252,29 @@ export class QuestionAsks {
     }
   }
 
+  /** How many raises the board refused for now and that wait for it to change. */
+  get waiting(): number {
+    return this.#waiting.size;
+  }
+
   /**
    * Makes the Agenda say what the stored questions say: every stored question has its card (idempotently), and a card
-   * of this source whose question is no longer stored (a clear that never reached Asks, a crash between the two) is
-   * closed. `stored` is the question each ferret holds NOW, read without failure: an unreadable file is the caller's to
-   * refuse, never "no question", or every card would be closed. Throws when Asks cannot be read or written.
+   * of this plugin's own keys (`conversation.question:`) whose question is no longer stored (a clear that never reached
+   * Asks, a crash between the two) is closed. `stored` is the question each ferret holds NOW, read without failure: an
+   * unreadable file is the caller's to refuse, never "no question", or every card would be closed. Throws when Asks
+   * cannot be read or a raise cannot be made; a card that cannot be closed is owed (see {@link settle}) and the pass goes on.
    */
   async reconcile(stored: ReadonlyMap<string, Question>): Promise<void> {
     const wanted = new Set<string>();
     for (const [ferret, question] of stored) wanted.add(questionEntry(ferret, question.toolUseId));
-    const open: readonly AskSummary[] = await this.asks.open({ source: QUESTION_SOURCE, state: 'open' });
-    for (const ask of open) {
-      if (wanted.has(ask.entry)) continue;
-      await this.asks.close({ ferret: ask.ferret ?? '', id: ask.id }, 'withdrawn', ask.entry);
+    for (const ask of await this.#openCards()) {
+      const entry = entryOfKey((await this.asks.show(ask.id))?.raiseKey);
+      if (entry === undefined || wanted.has(entry)) continue;
+      try {
+        await this.#closeEntry(entry, 'withdrawn');
+      } catch {
+        // Owed by `#closeEntry`: the next settle closes it; the rest of the pass is not held up by one card.
+      }
     }
     for (const [ferret, question] of stored) await this.raise(ferret, question);
   }

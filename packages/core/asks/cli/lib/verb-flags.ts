@@ -1,28 +1,8 @@
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
-import type {
-  AgendaAddOptions,
-  AgendaEditOptions,
-  AgendaLogOptions,
-  AgendaPatchOptions,
-  AgendaResolveOptions,
-  AgendaRestOptions,
-  AgendaSnoozeOptions,
-  AgendaSplitOptions,
-  AgendaStepOptions,
-  AgendaSurfaceOptions,
-} from './options.ts';
+import type { AgendaAddOptions, AgendaResolveOptions, AgendaSnoozeOptions } from './options.ts';
 
 /** Every flag any item verb reads, as the controller's options name them: a verb reads only the ones it knows. */
-export type Flags = AgendaAddOptions &
-  AgendaEditOptions &
-  AgendaSplitOptions &
-  AgendaResolveOptions &
-  AgendaSnoozeOptions &
-  AgendaSurfaceOptions &
-  AgendaLogOptions &
-  AgendaRestOptions &
-  AgendaPatchOptions &
-  AgendaStepOptions;
+export type Flags = AgendaAddOptions & AgendaResolveOptions & AgendaSnoozeOptions;
 
 /**
  * Every flag any `fy agenda` item verb takes, once: the camelCase name the controller's options use, the long flag, the
@@ -193,74 +173,16 @@ const WRITING = [
 /** v4's registration, verb by verb: the flags each took, and the words each wanted. */
 const GRAMMARS = {
   add: {
-    flags: [
-      ...WRITING,
-      'ask',
-      'summary',
-      'up',
-      'up-why',
-      'task',
-      'offer-close',
-      'todo',
-      'related',
-      'new',
-      'why',
-      'resolve',
-      'confirms',
-      'json-file',
-    ],
+    flags: [...WRITING, 'ask', 'summary', 'up', 'up-why', 'task', 'offer-close', 'todo', 'why', 'resolve', 'json-file'],
     min: 0,
     usage: 'add --title "<what>" "<the ask>" …',
   },
-  edit: {
-    flags: [
-      ...WRITING,
-      'summary',
-      'rename-tab',
-      'move-tab',
-      'remove-tab',
-      'question-answer',
-      'clear-question-answer',
-      'not-blocking',
-      'clear-will-block',
-      'clear-by',
-      'now',
-    ],
-    min: 1,
-    max: 1,
-    usage: 'edit <id> [flags]',
-  },
   answer: { flags: [], min: 2, usage: 'answer <id> "<text>"' },
-  rest: { flags: ['why'], min: 1, max: 1, usage: 'rest <id> --why "<what you are doing>"' },
-  log: { flags: ['reply', 'rest', 'message'], min: 1, max: 1, usage: 'log <id> --reply "<text>" | --rest "<text>"' },
-  merge: { flags: [], min: 2, max: 2, usage: 'merge <into> <from>' },
-  split: {
-    flags: [
-      'title',
-      'premise',
-      'context',
-      'decided',
-      'still-open',
-      'kind',
-      'stage',
-      'move-tasks',
-      'body-file',
-      'json-file',
-    ],
-    min: 2,
-    usage: 'split <id> --title "<what>" "<the new ask>" …',
-  },
-  step: { flags: ['undo'], min: 2, max: 2, usage: 'step <id> <n> [--undo]' },
-  show: { flags: ['tab', 'yaml'], min: 1, max: 1, usage: 'show <id> [--tab <name>] [--yaml]' },
-  patch: { flags: ['file', 'now'], min: 1, max: 1, usage: 'patch <id> [--file <path>]' },
+  show: { flags: ['tab'], min: 1, max: 1, usage: 'show <id> [--tab <name>]' },
   ls: { flags: [], min: 0, max: 0, usage: 'ls' },
   history: { flags: [], min: 0, max: 0, usage: 'history' },
-  'needs-info': { flags: ['note'], min: 1, max: 1, usage: 'needs-info <id> [--note <text>]' },
-  discuss: { flags: ['note'], min: 1, max: 1, usage: 'discuss <id> [--note <text>]' },
-  surface: { flags: ['why', 'now'], min: 1, max: 1, usage: 'surface <id> [--why <line>] [--now]' },
   snooze: { flags: ['for', 'until'], min: 1, max: 1, usage: 'snooze <id> --for <time> | --until <time>' },
   unsnooze: { flags: [], min: 1, max: 1, usage: 'unsnooze <id>' },
-  'send-now': { flags: [], min: 0, max: 0, usage: 'send-now' },
   done: { flags: DONE, min: 1, max: 1, usage: 'done <id> [answer flags]' },
   dismiss: { flags: ['note'], min: 1, max: 1, usage: 'dismiss <id> [--note <text>]' },
   open: { flags: ['limit', 'after'], min: 0, max: 0, usage: 'open [--limit <n>] [--after <cursor>]' },

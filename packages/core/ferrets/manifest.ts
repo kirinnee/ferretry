@@ -1,4 +1,4 @@
-import { AgendaContext, AsksPort } from '@ferretry/core-asks/contract';
+import { AgendaContext, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { Bearers, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
 import { type ConfigDef, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
@@ -56,7 +56,7 @@ export default definePlugin({
     { word: 'stop', means: "end a ferret's process; it can resume", insteadOf: ['kill'] },
     { word: 'state', means: 'starting, working, idle, stopped' },
   ],
-  needs: { gate: GatePort, vault: VaultPort, asks: AsksPort },
+  needs: { gate: GatePort, vault: VaultPort, asks: AsksPortV2 },
   provides: { ferrets: FerretsPort, workFolders: WorkFoldersPort, agentControl: AgentControlPort },
   actions,
   // The ferret's own pages and header (today's packages/pwa new-session page, migrate sheet, session top bar, Actions ▾,

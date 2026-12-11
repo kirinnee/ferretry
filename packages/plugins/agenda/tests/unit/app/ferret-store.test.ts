@@ -1,183 +1,136 @@
 import { describe, expect, it } from 'bun:test';
-import { AgendaRollupStore } from '../../../app/lib/agenda-rollup.ts';
 import { AgendaFerretStore } from '../../../app/lib/ferret-store.ts';
-import { daemonConnection } from '../../../app/shell.ts';
-import { listClock } from '../../support/app/list-clock.ts';
-import { agendaItem } from '../../support/app/agenda-inbox.tsx';
-import { callFromFetch } from '../../support/app/call-from-fetch.ts';
+import { ferretViews } from '../../../app/lib/ferret-view.ts';
+import { daemonConnection, daemonId } from '../../../app/lib/machine.ts';
+import { askWorld } from '../../support/app/ask-world.ts';
 
-const daemon = daemonConnection({ daemonId: 'daemon-a' });
-const json = (value: unknown, status = 200): Response =>
-  new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
-
-const flush = async (): Promise<void> => {
-  for (let index = 0; index < 30; index += 1) await Promise.resolve();
+const D = daemonId('daemon-a');
+const immediate = {
+  now: () => Date.now(),
+  schedule: (run: () => void) => {
+    setTimeout(run, 0);
+    return () => undefined;
+  },
+};
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 8; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
 };
 
-/** A store over a scripted Ferrets list and roll-up; `reads` counts each. */
-const build = (answer: { list: () => Response; open: () => Response }) => {
-  const reads = { list: 0, open: 0 };
-  const client = callFromFetch(async input => {
-    if (new URL(input).pathname === '/v1/ferrets') {
-      reads.list += 1;
-      return answer.list();
-    }
-    reads.open += 1;
-    return answer.open();
-  });
-  const clock = listClock();
-  const rollup = new AgendaRollupStore(client);
-  const store = new AgendaFerretStore(client, daemon, rollup, clock.environment);
-  return { store, rollup, clock, reads };
-};
-
-const open = (...ids: string[]) => json({ sessions: ids.map(sessionId => ({ sessionId, items: [agendaItem('A1')] })) });
-
-describe('AgendaFerretStore', () => {
-  it('knows no ferrets until the list is read, then draws them with the roll-up’s summary', async () => {
-    const { store, clock } = build({
-      list: () => json([{ id: 'f1', title: 'Fix it', state: 'idle' }]),
-      open: () => open('f1'),
+describe('the ferret views', () => {
+  it('reads each row of the list as a view, with where it stands and why it ended', () => {
+    const views = ferretViews([
+      {
+        id: 'f1',
+        title: 'Work',
+        name: 'ms-98',
+        label: 'L',
+        parent: 'p',
+        projectId: 'proj',
+        mode: 'auto',
+        folder: '/w',
+        createdAt: '2026-12-09T10:00:00.000Z',
+        state: 'stopped',
+        stateAt: '2026-12-09T11:00:00.000Z',
+        cause: { kind: 'agent_crashed', exitCode: 1 },
+      },
+      { id: 'f2', state: 'bogus', cause: { kind: 'agent_crashed', exitCode: 1 }, mode: 'wild' },
+      { id: 'f3', state: 'working', cause: 'junk' },
+      { nope: 1 },
+      null,
+    ]);
+    expect(views.map(view => view.config.id)).toEqual(['f1', 'f2', 'f3']);
+    expect(views[0]).toEqual({
+      config: {
+        id: 'f1',
+        name: 'Work',
+        teammate: 'ms-98',
+        label: 'L',
+        parent: 'p',
+        projectId: 'proj',
+        mode: 'auto',
+        cwd: '/w',
+        createdAt: '2026-12-09T10:00:00.000Z',
+      },
+      state: {
+        id: 'f1',
+        status: 'stopped',
+        lastActivityAt: '2026-12-09T11:00:00.000Z',
+        cause: { kind: 'agent_crashed', exitCode: 1 },
+      },
     });
-    expect(store.getSnapshot().daemons.get(daemon.daemonId)?.sessions).toBeNull();
+    expect(views[1]?.state).toEqual({ id: 'f2', status: 'idle' });
+    expect(views[2]?.state).toEqual({ id: 'f3', status: 'working' });
+    expect(ferretViews({ ferrets: [{ id: 'f9' }] })).toHaveLength(1);
+    expect(ferretViews('x')).toEqual([]);
+  });
+});
 
+describe('the store the notification watch reads', () => {
+  it('reads the list when watched, says null before, and tells listeners', async () => {
+    const world = askWorld();
+    const client = {
+      ...world.client(),
+      conditional: async () => ({ status: 200, etag: '"x"', body: [{ id: 'f1', state: 'working' }] }),
+    } as never;
+    const store = new AgendaFerretStore(client, daemonConnection({ daemonId: D }), immediate);
+    expect(store.getSnapshot().daemons.get(D)?.sessions).toBeNull();
     let heard = 0;
     const stop = store.subscribe(() => (heard += 1));
-    await clock.advance(0);
-    const sessions = store.getSnapshot().daemons.get(daemon.daemonId)?.sessions;
-    expect(sessions?.map(each => each.config.id)).toEqual(['f1']);
-    expect(sessions?.[0]?.state.agenda?.open).toBe(1);
+    await settle();
+    expect(
+      store
+        .getSnapshot()
+        .daemons.get(D)
+        ?.sessions?.map(view => view.config.id),
+    ).toEqual(['f1']);
     expect(heard).toBeGreaterThan(0);
-
-    const before = heard;
     stop();
     store.ferretChanged();
-    await clock.advance(5_000);
-    expect(heard).toBe(before);
-  });
-
-  it('does not read again for a second subscriber once the list is held', async () => {
-    const { store, clock, reads } = build({ list: () => json([]), open: () => open() });
-    store.subscribe(() => undefined);
-    await clock.advance(0);
-    const listReads = reads.list;
-    store.subscribe(() => undefined);
-    await clock.advance(0);
-    expect(reads.list).toBe(listReads);
-  });
-
-  it('reads the list again when a ferret changed, and the roll-up again when an ask changed', async () => {
-    const { store, clock, reads } = build({ list: () => json([{ id: 'f1' }]), open: () => open('f1') });
     await store.refresh();
-    await clock.advance(0);
-    const { list, open: rolled } = reads;
-
-    store.ferretChanged();
-    await clock.advance(2_000);
-    expect(reads.list).toBe(list + 1);
-    expect(reads.open).toBe(rolled);
-
-    store.askChanged();
-    await clock.advance(2_000);
-    expect(reads.open).toBe(rolled + 1);
-  });
-
-  it('keeps the ferrets it has, and shows none at the first failure, when the list cannot be read', async () => {
-    let failing = true;
-    const { store, clock } = build({
-      list: () => (failing ? json({}, 500) : json([{ id: 'f1' }])),
-      open: () => open(),
-    });
-    store.subscribe(() => undefined);
-    await clock.advance(0);
-    expect(store.getSnapshot().daemons.get(daemon.daemonId)?.sessions).toEqual([]);
-
-    failing = false;
-    store.ferretChanged();
-    await clock.advance(2_000);
-    expect(
-      store
-        .getSnapshot()
-        .daemons.get(daemon.daemonId)
-        ?.sessions?.map(each => each.config.id),
-    ).toEqual(['f1']);
-
-    failing = true;
-    store.ferretChanged();
-    await clock.advance(2_000);
-    expect(
-      store
-        .getSnapshot()
-        .daemons.get(daemon.daemonId)
-        ?.sessions?.map(each => each.config.id),
-    ).toEqual(['f1']);
-  });
-
-  it('says a list that could not be read is missing, not empty, and asks for it again by itself until it lands', async () => {
-    let failing = true;
-    const { store, clock, reads } = build({
-      list: () => (failing ? json({}, 500) : json([{ id: 'f1' }])),
-      open: () => open(),
-    });
-    store.subscribe(() => undefined);
-    await clock.advance(0);
-    expect(store.getSnapshot().daemons.get(daemon.daemonId)?.listFailed).toBe(true);
-    const first = reads.list;
-
-    // Nothing changes on the machine, yet the list is asked again (the first retry waits 15 s).
-    await clock.advance(14_000);
-    expect(reads.list).toBe(first);
-    await clock.advance(2_000);
-    expect(reads.list).toBe(first + 1);
-    expect(store.getSnapshot().daemons.get(daemon.daemonId)?.listFailed).toBe(true);
-
-    failing = false;
-    await clock.advance(31_000);
-    const landed = store.getSnapshot().daemons.get(daemon.daemonId);
-    expect(landed?.listFailed).toBeUndefined();
-    expect(landed?.sessions?.map(each => each.config.id)).toEqual(['f1']);
-    const after = reads.list;
-    await clock.advance(120_000);
-    expect(reads.list).toBe(after);
-  });
-
-  it('says the list is missing, and asks for it again, when a refresh fails after an earlier read landed (round 2)', async () => {
-    let failing = false;
-    const { store, clock, reads } = build({
-      list: () => (failing ? json({}, 500) : json([{ id: 'f1' }])),
-      open: () => open('f1'),
-    });
-    store.subscribe(() => undefined);
-    await clock.advance(0);
-    expect(store.getSnapshot().daemons.get(daemon.daemonId)?.listFailed).toBeUndefined();
-
-    failing = true;
-    store.ferretChanged();
-    await clock.advance(2_000);
-    const failed = store.getSnapshot().daemons.get(daemon.daemonId);
-    // The ferrets it knew stay shown, but the list is marked unread: never the base of "Nothing needs you".
-    expect(failed?.listFailed).toBe(true);
-    expect(failed?.sessions?.map(each => each.config.id)).toEqual(['f1']);
-
-    const before = reads.list;
-    await clock.advance(16_000);
-    expect(reads.list).toBeGreaterThan(before);
-
-    failing = false;
-    await clock.advance(31_000);
-    expect(store.getSnapshot().daemons.get(daemon.daemonId)?.listFailed).toBeUndefined();
-  });
-
-  it('stops reading when it is stopped', async () => {
-    const { store, clock, reads } = build({ list: () => json([]), open: () => open() });
-    await store.refresh();
-    await clock.advance(0);
     store.stop();
-    const before = { ...reads };
+    // A stopped store answers no change and no watcher: a refused read is not an unhandled one.
     store.ferretChanged();
-    store.askChanged();
-    await flush();
-    await clock.advance(5_000);
-    expect(reads).toEqual(before);
+    store.subscribe(() => undefined)();
+    await settle();
+  });
+
+  it('reads nothing after it is stopped, whoever asks', async () => {
+    const store = new AgendaFerretStore(askWorld().client() as never, daemonConnection({ daemonId: D }), immediate);
+    store.stop();
+    await expect(store.refresh()).rejects.toThrow();
+    store.subscribe(() => undefined)();
+    await settle();
+  });
+
+  it('keeps the last good list and says a read failed, never "no ferrets"', async () => {
+    let fail = false;
+    const client = {
+      ...askWorld().client(),
+      conditional: async () => {
+        if (fail) throw new Error('down');
+        return { status: 200, etag: '"x"', body: [{ id: 'f1' }] };
+      },
+    } as never;
+    const store = new AgendaFerretStore(client, daemonConnection({ daemonId: D }), immediate);
+    await store.refresh();
+    fail = true;
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    await store.refresh();
+    expect(store.getSnapshot().daemons.get(D)).toMatchObject({ listFailed: true });
+    expect(store.getSnapshot().daemons.get(D)?.sessions).toHaveLength(1);
+    store.stop();
+  });
+
+  it('says a first read that failed is an empty list that failed', async () => {
+    const client = {
+      ...askWorld().client(),
+      conditional: async () => {
+        throw new Error('down');
+      },
+    } as never;
+    const store = new AgendaFerretStore(client, daemonConnection({ daemonId: D }), immediate);
+    await store.refresh();
+    expect(store.getSnapshot().daemons.get(D)).toEqual({ sessions: [], listFailed: true });
+    store.stop();
   });
 });

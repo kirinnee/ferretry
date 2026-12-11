@@ -16,6 +16,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { signInApprovalKey } from '../../../contract/index.ts';
 import type { PasteRule, PasteRuleStaged } from '../../../contract/routes/index.ts';
 import { RUNS_WHAT_IT_READS_WARNING } from '../../../contract/routes/index.ts';
 import { bindPasskeys } from '../../../app/passkeys.ts';
@@ -475,7 +476,13 @@ describe('a task plan’s ticks and a staged 2FA seed, on the ask card', () => {
       expiresAt: '2026-08-05T11:58:00.000Z',
     },
   };
-  const value = (ref: unknown) => ({ ref, ferret: SESSION, ferretName: 'judson', subject: 's', why: 'w' });
+  const value = (ref: Parameters<typeof signInApprovalKey>[0]) => ({
+    raiseKey: signInApprovalKey(ref),
+    ferret: SESSION,
+    ferretName: 'judson',
+    subject: 's',
+    why: 'w',
+  });
 
   const planCard = async (plan: ReturnType<typeof planOf>, extra: Record<string, unknown> = {}) => {
     const fake = answeredClient({

@@ -15,6 +15,7 @@ import { PERSON_ORIGIN } from '../../../../contract/index.ts';
 import { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
 import { WorktreesFile } from '../../../../contract/index.ts';
 import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 afterAll(cleanupTempDirectories);
 
@@ -119,7 +120,7 @@ describe('ask-first project worktree move through the daemon handlers and real G
         sitrepSources: () => [],
         instructions: () => [],
         vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-        asks: { open: async () => [] },
+        asks: NO_ASKS,
         session: fleet.files.port,
       });
       const w = await fixture(`project-move-destination-${kind}`, service);

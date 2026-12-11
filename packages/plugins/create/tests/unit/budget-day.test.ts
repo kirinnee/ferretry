@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { ferretStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
@@ -55,7 +55,7 @@ async function budgetDay(options: {
     plugins: [daemon],
     gate: new StandInAdmission(() => ferretStanding(ferretId('test-ferret'))),
     fakes: {
-      asks: new FakeAsks(),
+      asks: new StubAsksV2(),
       ferrets: {
         harness: async () => ({
           deliverMedia: async (files: readonly { name: string }[]) => files.map(file => file.name),

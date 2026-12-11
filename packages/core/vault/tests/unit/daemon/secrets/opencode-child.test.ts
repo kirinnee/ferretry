@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { ChildEnvironmentPort, VaultPort } from '../../../../contract/index.ts';
 import vault from '../../../../daemon/index.ts';
 
 test('the sealed child path refuses Anthropic OAuth material in every OpenCode variable, never returning it', async () => {
-  const host = await testHost({ plugins: [vault], fakes: { asks: new FakeAsks(), gate: new FakeGate() } });
+  const host = await testHost({ plugins: [vault], fakes: { asks: new StubAsksV2(), gate: new FakeGate() } });
   try {
     const api = host.provided(VaultPort);
     // Synthetic shapes only; these are deliberately not live credentials.

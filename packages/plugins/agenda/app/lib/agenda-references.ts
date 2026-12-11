@@ -1,18 +1,14 @@
 /**
- * WHAT AGENDA PROVES IN AN ASK'S WORDS, beyond Board's `&F12` (`agenda-board-hooks.tsx`): `!A3` from a ferret's own
- * ledger, `:agent` from this daemon's fleet, and `@file` through Ferrets' file proof. Proof-before-link
- * (docs/reference-standard.md): each is supplied only when its evidence is in hand, and the text of an unproved
- * reference stays text.
+ * WHAT AGENDA PROVES IN AN ASK'S WORDS, beyond Board's `&F12`: `:agent` from this daemon's ferrets and `@file` through Ferrets'
+ * file proof. Proof-before-link (docs/reference-standard.md): each is supplied only when its evidence is in hand, and the
+ * text of an unproved reference stays text.
  *
- *   - `!A3` ........ only on a ferret's own page, from THAT ferret's ledger (open and resolved items). Item ids are a
- *     ferret's own, so the machine-wide Inbox, which mixes ferrets, proves none.
- *   - `:agent` ..... Ferrets' addressing rule (`provedAgentReference`) over the fleet this half already reads; an
- *     unread fleet proves nothing. Every answer carries THIS daemon.
- *   - `@file` ...... Ferrets' folder-listing proof (`resolveFilePaths`) through this daemon's client, so the
- *     `filesystem` grant and the agent fence decide; and only with a ferret to ask about AND Ferrets' `ferrets.file-open`
- *     as the opener. No hook, a refused listing, or a denied, ignored or escaping entry leaves the path as prose.
+ *   - `:agent` ..... Ferrets' addressing rule (`provedAgentReference`) over the ferret names this half already reads; an
+ *     unread list proves nothing. Every answer carries THIS daemon.
+ *   - `@file` ...... Ferrets' folder-listing proof (`resolveFilePaths`) through this daemon's client, so the `filesystem`
+ *     grant and the agent fence decide; and only with a ferret to ask about AND Ferrets' `ferrets.file-open` as the opener.
  *
- * A kind the surface the ask sits in already proves (a chat that built its own) is left as it is.
+ * A kind the surface the ask sits in already proves is left as it is.
  */
 
 import {
@@ -22,25 +18,21 @@ import {
   resolveFilePaths,
 } from '@ferretry/core-ferrets/contract';
 import type { AgendaCall } from './agenda-call.ts';
-import type { FerretView } from './ferret-view.ts';
+import type { FerretName } from './ferret-names.ts';
 import type { DaemonId } from './machine.ts';
 import type { ReferenceSurface } from '../shell.ts';
 
-/** What one ferret's own page knows that the machine-wide Inbox does not. */
+/** The ferret an ask is about, when it has one. */
 export interface AgendaFerretReferences {
   readonly id: string;
-  /** Every item id on the ferret's agenda, open and resolved: an answered item is still on the record. */
-  readonly ledger: readonly string[];
-  /** Opens one proved item. */
-  readonly openAsk: (id: string) => void;
   /** Brings Files on screen after the opener asked for a path. */
   readonly showFiles: () => void;
 }
 
 export interface AgendaReferenceFacts {
   readonly daemonId: DaemonId;
-  /** This daemon's ferrets; `null` is not read yet. */
-  readonly fleet: readonly FerretView[] | null;
+  /** This daemon's ferrets by id; empty until the list is read. */
+  readonly names: ReadonlyMap<string, FerretName>;
   readonly client: AgendaCall;
   /** Ferrets' `ferrets.file-open` (narrowed), when exactly one provider gives it. */
   readonly fileOpen: FerretsFileOpen | undefined;
@@ -50,46 +42,33 @@ export interface AgendaReferenceFacts {
 }
 
 /**
- * A key over exactly the facts the proofs read from a fleet: each ferret's id, callsign and LIVENESS (never its raw
- * status), and the folder of `ferretId`. Equal keys mean the fleet may be kept as it is.
+ * A key over exactly the facts the proofs read from the names: each ferret's id, callsign and LIVENESS (never its raw
+ * status), and the folder of `ferretId`. Equal keys mean the names may be kept as they are.
  */
-export const referenceFleetKey = (
-  fleet: readonly FerretView[] | null | undefined,
-  ferretId: string | undefined,
-): string =>
-  fleet === undefined || fleet === null
-    ? ''
-    : JSON.stringify([
-        fleet.map(view => [
-          view.config.id,
-          view.config.teammate,
-          isLiveAgentCandidate({ id: view.config.id, status: view.state.status }),
-        ]),
-        fleet.find(view => view.config.id === ferretId)?.config.cwd ?? null,
-      ]);
+export const referenceNamesKey = (names: ReadonlyMap<string, FerretName>, ferretId: string | undefined): string =>
+  JSON.stringify([
+    [...names].map(([id, name]) => [id, name.handle, isLiveAgentCandidate({ id, status: name.status ?? 'idle' })]),
+    (ferretId === undefined ? undefined : names.get(ferretId)?.cwd) ?? null,
+  ]);
 
 /** `outer` plus every kind the facts prove that `outer` does not already. */
 export const agendaReferenceSurface = (outer: ReferenceSurface, facts: AgendaReferenceFacts): ReferenceSurface => {
-  const { daemonId, fleet, client, fileOpen, ferret, onNavigate } = facts;
-  const cwd = fleet?.find(view => view.config.id === ferret?.id)?.config.cwd;
-  const ledger = ferret === undefined ? undefined : new Set(ferret.ledger);
+  const { daemonId, names, client, fileOpen, ferret, onNavigate } = facts;
+  const cwd = ferret === undefined ? undefined : names.get(ferret.id)?.cwd;
   return {
     ...outer,
-    ...(outer.agentReferenceResolver !== undefined || fleet === null
+    ...(outer.agentReferenceResolver !== undefined || names.size === 0
       ? {}
       : {
           agentReferenceResolver: lookup => {
             const proved = provedAgentReference(
               lookup,
-              fleet.map(view => ({ id: view.config.id, name: view.config.teammate, status: view.state.status })),
+              [...names].map(([id, name]) => ({ id, name: name.handle, status: name.status ?? 'idle' })),
             );
             return proved === null ? null : { daemonId, sessionId: proved.id, name: proved.name };
           },
         }),
     ...(outer.onNavigate === undefined ? { onNavigate } : {}),
-    ...(outer.agendaReferenceResolver !== undefined || ledger === undefined || ferret === undefined
-      ? {}
-      : { agendaReferenceResolver: id => ledger.has(id), onAgendaOpen: id => ferret.openAsk(id) }),
     ...(outer.resolveFilePaths !== undefined || ferret === undefined || fileOpen === undefined
       ? {}
       : {

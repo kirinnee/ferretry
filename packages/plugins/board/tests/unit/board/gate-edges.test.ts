@@ -88,12 +88,12 @@ describe('an ask whose steps are too long to show', () => {
 
   it('should point an approval at the card instead of cutting its plan', () => {
     const { task, gate } = gateFor('plan');
-    should(String(taskAskDraft(gate, task, 'grandchild').context)).match(/characters, too long to show here/u);
+    should(String(taskAskDraft(gate, task, 'grandchild').input.context)).match(/characters, too long to show here/u);
   });
 
   it('should point a try-it at the card instead of cutting its steps', () => {
     const { task, gate } = gateFor('tested');
-    should(String(taskAskDraft(gate, task, 'grandchild').context)).match(/characters, too long to show here/u);
+    should(String(taskAskDraft(gate, task, 'grandchild').input.context)).match(/characters, too long to show here/u);
   });
 });
 

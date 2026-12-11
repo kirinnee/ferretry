@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
-import type { AsksApi } from '@ferretry/core-asks/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { secretReferencesIn, type ChildEnvironment, type VaultApi } from '@ferretry/core-vault/contract';
 import type { FencedPath, HookDecision, InstructionEntry, SharedCredential } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
@@ -144,6 +144,8 @@ import { STATE_HOME_UNRESOLVED, stateHomeSentence } from '../route-security/stat
  * failure `stopped` with its token revoked.
  */
 
+/** The most open asks a sitrep names as blockers: one page of the owner-facing list, never a ferret's whole board. */
+const SITREP_BLOCKERS_MAX = 50;
 /** Today's launch variables: the ferret's own bearer and id, read by `fy` inside the pane. */
 const FERRET_TOKEN_VARIABLE = 'FY_SESSION_TOKEN';
 const FERRET_ID_VARIABLE = 'FY_SESSION_ID';
@@ -353,7 +355,7 @@ export interface FerretsPorts {
   /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
   loginHint?(login: string): void;
   vault: Pick<VaultApi, 'childEnvironment'>;
-  asks: Pick<AsksApi, 'open'>;
+  asks: Pick<AsksApiV2, 'find'>;
 }
 
 /**
@@ -1744,8 +1746,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       await Promise.all(sources.map(source => source.lines(ferret).catch(() => [] as readonly SitrepLine[])))
     ).flat();
     const blockers = await this.ports.asks
-      .open({ ferret } as Parameters<AsksApi['open']>[0])
-      .then(open => open.map(ask => ask.id as string))
+      .find({ in: `ferret:${ferret}`, state: ['open'], limit: SITREP_BLOCKERS_MAX })
+      .then(page => page.rows.map(ask => ask.id as string))
       .catch(() => [] as string[]);
     return { ferret: summary, lines, blockers };
   }

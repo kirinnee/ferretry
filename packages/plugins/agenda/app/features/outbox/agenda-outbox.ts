@@ -24,10 +24,10 @@
 
 import { RECORD_FORMAT } from '../../shell.ts';
 
-/** What one answer asks of the daemon: a board action (`POST …/agenda`) or "send the held answers now" (`…/replies`). */
-export interface AgendaOutboxRequest {
-  readonly route: 'act' | 'replies';
-  /** The validated body of an `act`; empty for `replies`. Plain JSON, so it survives IndexedDB and a reload. */
+/** What one answer asks of the daemon: a board action (`POST …/agenda`, or the machine agenda's own route). */
+interface AgendaOutboxRequest {
+  readonly route: 'act';
+  /** The body of the act. Plain JSON, so it survives IndexedDB and a reload. */
   readonly body: unknown;
 }
 
@@ -386,7 +386,7 @@ export class AgendaOutbox {
       createdAt: new Date(this.#clock()).toISOString(),
       seq: this.#seq,
     };
-    let queued: () => void = () => undefined;
+    let queued!: () => void;
     const queuedPromise = new Promise<void>(resolve => {
       queued = resolve;
     });
