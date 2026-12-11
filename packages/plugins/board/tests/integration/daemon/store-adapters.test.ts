@@ -6,6 +6,7 @@ import type { BoardProjectId } from '../../../contract/index.ts';
 import { BoardFiles, BoardSwitchFiles, LaneSetFiles } from '../../../daemon/adapters/lanes/index.ts';
 import type { BoardDb } from '../../../daemon/adapters/store/lazy-db.ts';
 import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
+import { SqliteRequestReceipts } from '../../../daemon/adapters/store/request-receipts.ts';
 import { KernelSweepMemory } from '../../../daemon/adapters/store/sweep-memory.ts';
 import { BoardUnavailableError, EMPTY_SWEEP_MEMORY } from '../../../daemon/lib/board/index.ts';
 import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
@@ -207,5 +208,30 @@ describe('the per-project board files over the state folder', () => {
     await expect(new BoardSwitchFiles(files).set(PROJECT, true, '2026-11-01T12:00:00.000Z')).rejects.toThrow();
     await expect(new LaneSetFiles(files).read(PROJECT)).rejects.toThrow();
     expect(folder.raw(BOARDS as never, PROJECT)).toBe('{ not json');
+  });
+});
+
+describe('the request receipts of the board database', () => {
+  const rigs: BoardDbRig[] = [];
+  afterEach(async () => {
+    for (const rig of rigs.splice(0)) await rig.dispose();
+  });
+
+  test('a stored receipt is found by its caller and request id, and another caller or id finds none', async () => {
+    const rig = await boardDbRig();
+    rigs.push(rig);
+    const receipts = new SqliteRequestReceipts(rig.db);
+    await rig.db.mutate({ request: { caller: 'c', requestId: 'r1', digest: 'd', result: 'null' }, statements: [] });
+
+    expect(await receipts.requested('c', 'r1')).toBe(true);
+    expect(await receipts.requested('c', 'r2')).toBe(false);
+    expect(await receipts.requested('other', 'r1')).toBe(false);
+  });
+
+  test('a database that cannot be read is refused, never read as no receipt', async () => {
+    const broken = { ok: false, error: { kind: 'failed', message: 'disk gone' } } as never;
+    const receipts = new SqliteRequestReceipts({ read: async () => broken } as never);
+
+    await expect(receipts.requested('c', 'r1')).rejects.toBeInstanceOf(BoardUnavailableError);
   });
 });
