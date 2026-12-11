@@ -30,12 +30,20 @@ export interface MachineSpeakerDeps {
   readonly onActive?: (active: boolean) => void;
   /** Runs `tick` every `ms` until the returned function is called. A suite supplies its own clock. */
   readonly every?: (tick: () => void, ms: number) => () => void;
+  /** Runs `fn` once after `ms` unless the returned function is called first. A suite supplies its own clock. */
+  readonly after?: (fn: () => void, ms: number) => () => void;
 }
 
 export interface MachineSpeaker extends SpeakerPort {
   /** Feed every `onSpeech` event of the stream here. */
   onSpeech(event: SpeechLineEvent): void;
 }
+
+/**
+ * How long a reading may wait for its first sound before the device's own voice reads it instead. Measured: the first sound
+ * comes 0.4 to 0.6 s after a line is sent; a reply voice stuck loading would otherwise leave the reading pending for ever.
+ */
+const FIRST_SOUND_LIMIT_MS = 8_000;
 
 /** How often a finished line is checked for having been heard to its end. */
 const DRAIN_CHECK_MS = 100;
@@ -48,7 +56,13 @@ interface Reading {
   heard: boolean;
   caption: number;
   stopDrain: (() => void) | null;
+  stopFirstSound: (() => void) | null;
 }
+
+const setTimeoutClock = (fn: () => void, ms: number): (() => void) => {
+  const timer = setTimeout(fn, ms);
+  return () => clearTimeout(timer);
+};
 
 const setIntervalClock = (tick: () => void, ms: number): (() => void) => {
   const timer = setInterval(tick, ms);
@@ -57,12 +71,14 @@ const setIntervalClock = (tick: () => void, ms: number): (() => void) => {
 
 export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
   const every = deps.every ?? setIntervalClock;
+  const after = deps.after ?? setTimeoutClock;
   let current: Reading | null = null;
 
   const finish = (reading: Reading, event: SpeakerEvent, hush: 'none' | 'flush' | 'person'): void => {
     if (current !== reading) return;
     current = null;
     reading.stopDrain?.();
+    reading.stopFirstSound?.();
     if (hush === 'person') deps.stream()?.interrupt();
     else if (hush === 'flush') deps.stream()?.hush();
     deps.onActive?.(false);
@@ -88,7 +104,21 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
         onEvent({ type: 'error', reason: 'unavailable' });
         return;
       }
-      current = { onEvent, captions, pending: new Set(captions.keys()), heard: false, caption: -1, stopDrain: null };
+      const reading: Reading = {
+        onEvent,
+        captions,
+        pending: new Set(captions.keys()),
+        heard: false,
+        caption: -1,
+        stopDrain: null,
+        stopFirstSound: null,
+      };
+      current = reading;
+      // No sound in time: the machine's voice is stuck, so nothing was heard and the device's own voice may read it all.
+      reading.stopFirstSound = after(
+        () => finish(reading, { type: 'error', reason: 'unavailable' }, 'flush'),
+        FIRST_SOUND_LIMIT_MS,
+      );
       deps.onActive?.(true);
     },
     stop(reason) {
@@ -100,6 +130,8 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
       if (reading === null || caption === undefined) return;
       if (event.event === 'started') {
         reading.heard = true;
+        reading.stopFirstSound?.();
+        reading.stopFirstSound = null;
         if (caption !== reading.caption) {
           reading.caption = caption;
           reading.onEvent({ type: 'segment', index: caption });
