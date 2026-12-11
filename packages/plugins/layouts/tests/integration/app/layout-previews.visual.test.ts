@@ -285,18 +285,53 @@ describe('the layout previews', () => {
   });
 
   it('a hidden tab pauses every loop', async () => {
-    const { tab, close } = await open(VARIANTS[0]);
+    // A frame only pauses a play that is RUNNING, and a play lasts 1.4 s of real time, so this case starts its own play
+    // on a frame in view and hides the tab in the SAME page task as the frame reports `playing`: no round trip for a
+    // loaded runner to stretch past the play, and no frame paused for being scrolled off-screen to stand in for it.
+    const { tab, close } = await open(VARIANTS[0], '', false);
     try {
-      await tab.evaluate(() => {
-        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
-        document.dispatchEvent(new Event('visibilitychange'));
-      });
-      await tab.waitForFunction(
-        () => document.querySelector('[data-setting-preview][data-sp-state="paused"]') !== null,
+      const frame = previewOf(tab, 'Navigation items').first();
+      await frame.scrollIntoViewIfNeeded();
+      const seen = await frame.evaluate(
+        node =>
+          new Promise<string[]>(done => {
+            const states = [node.getAttribute('data-sp-state') ?? ''];
+            const watch = new MutationObserver(() => {
+              watch.disconnect();
+              states.push(node.getAttribute('data-sp-state') ?? '');
+              Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+              document.dispatchEvent(new Event('visibilitychange'));
+              done(states);
+            });
+            watch.observe(node, { attributes: true, attributeFilter: ['data-sp-state'] });
+            document.querySelector<HTMLButtonElement>('button[aria-label^="Hide "]')?.click();
+          }),
       );
-      const states = await tab.evaluate(() => document.getAnimations().map(animation => animation.playState));
-      expect(states.length).toBeGreaterThan(0);
-      expect(states.every(state => state === 'paused')).toBe(true);
+      expect(seen, 'the frame was at rest, in view, then played').toEqual(['still', 'playing']);
+      await tab.waitForFunction(
+        () =>
+          document
+            .querySelector('[data-setting-row="Navigation items"] [data-setting-preview]')
+            ?.getAttribute('data-sp-state') === 'paused',
+      );
+      // The previews' movements, and any endless loop on the page; a button's own one-shot transition from the click is
+      // neither.
+      const { previews, loops } = await tab.evaluate(() => {
+        const animations = document.getAnimations();
+        const target = (animation: Animation): Element | null =>
+          animation.effect instanceof KeyframeEffect ? animation.effect.target : null;
+        return {
+          previews: animations
+            .filter(animation => target(animation)?.closest('[data-setting-preview]') != null)
+            .map(animation => animation.playState),
+          loops: animations
+            .filter(animation => animation.effect?.getComputedTiming().iterations === Number.POSITIVE_INFINITY)
+            .map(animation => animation.playState),
+        };
+      });
+      expect(previews.length).toBeGreaterThan(0);
+      expect(previews.every(state => state === 'paused')).toBe(true);
+      expect(loops.filter(state => state === 'running')).toEqual([]);
     } finally {
       await close();
     }
