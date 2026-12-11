@@ -702,7 +702,12 @@ test('an installer that says it installed, with nothing found afterwards, says s
   const answered = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
     body: { harnesses: ['fourth'] },
   });
-  expect(answered.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'failed' }] });
+  // The footer's sentence agrees with the card: installed but not found, said once, never "could not be installed".
+  const outcome = answered.json<{ outcomes: { cause: string; reason: string }[] }>().outcomes[0];
+  expect(outcome?.cause).toBe('not-found-after-install');
+  expect(outcome?.reason).toContain('Fourth was installed, but this machine still cannot find it.');
+  expect(outcome?.reason).not.toContain('could not be installed');
+  expect(outcome?.reason.split('Fourth').length).toBe(2);
   // The page is told the truer thing: the installer said it worked, and nothing was found afterwards.
   expect((await f.host.request('GET', '/v1/runtimes/machine/tools/install/progress')).json()).toMatchObject({
     running: false,
@@ -761,8 +766,30 @@ test('a failed pinned install never shows a path on this machine or a credential
   });
   const reason = answered.json<{ outcomes: { reason: string }[] }>().outcomes[0]?.reason ?? '';
   expect(reason).toContain('Fourth could not be installed: Could not unpack (a folder on this machine)');
+  expect(reason.split('could not be installed').length).toBe(2);
   expect(reason).not.toContain('/home/me');
   expect(reason).not.toContain('sk-ant-');
+});
+
+test('an installer whose own sentence already says it could not install is not wrapped a second time', async () => {
+  const f = await fixture({
+    noInstall: true,
+    installer: true,
+    installerFails: 'Codex could not be installed because the download did not match.',
+  });
+  f.installed(false);
+  const answered = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  const outcome = answered.json<{ outcomes: { cause: string; reason: string }[] }>().outcomes[0];
+  // The installer's sentence is the whole reason: no "Fourth could not be installed: " in front of it.
+  expect(outcome?.cause).toBe('failed');
+  expect(outcome?.reason).toBe('Codex could not be installed because the download did not match.');
+  expect(outcome?.reason).not.toContain('Fourth');
+  const progress = (await f.host.request('GET', '/v1/runtimes/machine/tools/install/progress')).json<{
+    items: { sentence: string }[];
+  }>();
+  expect(progress.items[0]?.sentence).toBe('Codex could not be installed because the download did not match.');
 });
 
 test('a pinned install that works ends done, with how it gets here, and a retry starts the tool over', async () => {
