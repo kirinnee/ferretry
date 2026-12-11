@@ -38,9 +38,12 @@ among them. Which carriers a daemon holds is the daemon's answer rather than the
 that a person may choose a carrier per device and machine — Auto, WebRTC only, tunnel only or relay
 only (§15) — and a later decision the same day made **Relay the default**, with no Auto mode unless it
 is chosen: a device and machine nobody chose for goes through the relay (each rendezvous the daemon
-published, in its own order, then the hosted fallback). **Later, on 2026-12-11, the unchosen default became "the
-tunnel when this machine published one, then the relay, then the address paired over"** (§15): nothing else about the
-default changed, and a chosen "Relay only" still walks the relay alone. Auto stays an explicit option — direct first,
+published, in its own order, then the hosted fallback). **The owner then said, on 2026-12-10, "also we should always go
+tunnel first -- can that work?", and on 2026-12-11 the unchosen default became the tunnel raced against the relay, but
+only for a machine that published a tunnel** (§15): a machine with none keeps the default it had, Relay (then the
+address paired over); the tunnel stays an owner opt-in per machine (the machine's tunnel switch), and the default never
+asks for one. A chosen "Relay only" still walks the relay alone. Auto stays an explicit option a person picks, never a
+default — direct first,
 because direct has fewer hops and fewer observers; then WebRTC; then a tunnel when the daemon published
 one; then the relays. This retires the earlier rule that a conforming product has no carrier
 chooser. What it does not retire: nothing has to be chosen to work, a carrier is still chosen by
@@ -3170,7 +3173,7 @@ and §7's records, and nothing a carrier operator holds can read, alter or inser
 
 **A connection preference is per device and per machine**, chosen in the PWA's Settings › This
 device and in the Connection status popover, and stored in that browser keyed by the daemon's
-fingerprint. **The default is the tunnel raced against the relay**: a machine with no stored choice is walked tunnel first (when this machine's daemon published one) with the relay dialled alongside after a short head start, then the address paired over, and Auto is a value a person has to pick. **"Relay only" is a choice, and is stored** — a saved `relay` is told apart from no saved value, because only the unchosen default may fall back (below). A device that held the earlier Auto-by-absence default moves to Relay on its first read of the current storage key; a deliberate WebRTC-only or Tunnel-only choice is carried forward as it was. It is never sent to the daemon and the daemon never reads one: the daemon still
+fingerprint. **The default is Relay, and where the machine published a tunnel it is the tunnel raced against the relay** (decision: the owner's 2026-12-10 words, "also we should always go tunnel first -- can that work?"): a machine with no stored choice and no published tunnel is walked the relay and then the address paired over, as before; one with a tunnel is walked tunnel first with the relay dialled alongside after a short head start, then the address paired over. The tunnel stays an owner opt-in per machine (the default never asks for one), and Auto is a value a person has to pick. **"Relay only" is a choice, and is stored** — a saved `relay` is told apart from no saved value, because only the unchosen default may fall back (below). A device that held the earlier Auto-by-absence default moves to Relay on its first read of the current storage key; a deliberate WebRTC-only or Tunnel-only choice is carried forward as it was. It is never sent to the daemon and the daemon never reads one: the daemon still
 publishes the carriers it holds (§13), and the preference decides only which of them this browser
 walks, and in what order.
 
@@ -3203,7 +3206,8 @@ together, the tunnel first:
 2. The relay is dialled after a **head start** of 4 × the machine's last round trip, at least 250 ms and at most 2 s
    (1 s when none is known; RFC 8305 §5's recommended delay and upper limit) — or **at once** when the tunnel fails first.
 3. The first socket to deliver the carrier's first frame (the daemon's `ready`) binds the session; a refusal frame or
-   a `4429` is that leg losing. The other socket is closed (`1000`, "another carrier answered first").
+   a `4429` is that leg losing the race; if nothing else wins, the `4429` leg is dialled again on its own, with the same
+   busy retries as a walk with no race. The other socket is closed (`1000`, "another carrier answered first").
 4. Nothing is sent on either socket before that frame (§14), so **the loser carried no byte of the session** — no
    handshake, no credential, no request: its cost is an empty WebSocket (or the relay's `open` and `closed`).
 5. If the winner then fails before the daemon accepts the session (a wrong fingerprint; a tunnel that said `ready` and

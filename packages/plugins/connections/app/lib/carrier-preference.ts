@@ -125,7 +125,7 @@ export class CarrierPreferenceStore {
     return this.#preferences;
   };
 
-  /** One machine's preference: what the walk follows. An unchosen machine reads as the default, Relay. */
+  /** One machine's preference: what the walk follows. An unchosen machine reads as the default: Relay, or the tunnel raced against it where one is published. */
   preference = (daemonId: DaemonId): CarrierPreference => this.snapshot()[daemonId] ?? DEFAULT_CARRIER_PREFERENCE;
 
   /** Whether the person chose this machine's preference. Unchosen, the walk is tunnel, relay, then the paired direct address. */

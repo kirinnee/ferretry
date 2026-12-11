@@ -112,6 +112,12 @@ interface Race {
   won(contender: Contender): boolean;
   /** A stream the rendezvous refused for its session ceiling, said once the race has nothing left to try. */
   refusal: LegFailure | undefined;
+  /**
+   * Legs a full link (`4429`) refused during the race, with the failure each would be booked as. Nothing is booked yet:
+   * once the race is over, a leg that nobody carried is dialled again on its own (its busy retries, exactly as a walk
+   * with no race), and only one that cannot be, or that lost to a winner, is booked.
+   */
+  busy: Array<{ readonly leg: WalkLeg; readonly failure: LegFailure }>;
 }
 
 /** What one leg came to before the daemon accepted a session over it. */
@@ -504,6 +510,7 @@ class WalkingSocket implements ScopedSocket {
       contenders: [],
       bound: undefined,
       refusal: undefined,
+      busy: [],
       won: winner => {
         if (race.bound !== undefined || this.#ended) return false;
         race.bound = winner;
@@ -559,11 +566,30 @@ class WalkingSocket implements ScopedSocket {
     });
     this.#race = undefined;
     if (!carried) this.#carryLeg = undefined;
+    this.#settleBusy(race, carried);
     if (!carried && race.refusal !== undefined) this.#end(race.refusal.code, race.refusal.reason);
     // A republish that landed while the race held no carrier could not withdraw it: it is asked here, before this
     // session speaks.
     if (carried) this.#staleReason();
     return carried;
+  }
+
+  /**
+   * A race is over: books the legs a full link refused during it. When nothing carried and the session goes on, the first
+   * such leg is dialled again on its own after a jittered wait (the walk's busy retry, so a dead tunnel and a full relay
+   * behave as the relay alone did); a leg that cannot be, or that lost to a winner, is booked as failed.
+   */
+  #settleBusy(race: Race, carried: boolean): void {
+    let retrying = false;
+    for (const { leg, failure } of race.busy) {
+      if (this.#ended) return;
+      if (!carried && !retrying && this.walk.retryBusy(leg)) {
+        retrying = true;
+        continue;
+      }
+      this.#legFailed(failure);
+      if (!carried && this.#streamRefused(failure.code)) race.refusal ??= failure;
+    }
   }
 
   /**
@@ -607,8 +633,13 @@ class WalkingSocket implements ScopedSocket {
             opened,
             ...(acceptanceDeadline === undefined ? {} : { acceptanceDeadline }),
           };
-          this.#legFailed(failure);
-          if (race !== undefined && this.#streamRefused(code)) race.refusal = failure;
+          if (race !== undefined && this.#linkFull(code)) {
+            // A full link in a race is that leg losing, but only while another leg can still win: it is settled with the race.
+            race.busy.push({ leg, failure });
+          } else {
+            this.#legFailed(failure);
+            if (race !== undefined && this.#streamRefused(code)) race.refusal = failure;
+          }
         }
         resolve(false);
       };
@@ -694,7 +725,8 @@ class WalkingSocket implements ScopedSocket {
       /** The rendezvous refused this leg: a stream's ceiling ends the stream, anything else moves the walk on. */
       const refuseWhileDialling = (code: number, reason: string): void => {
         // A full link is dialled again, on this same leg, before it counts as a refusal (a stream's included). In a race
-        // it is that leg losing: the other leg is already, or about to be, in flight.
+        // it is that leg losing while the other leg is in flight; once the race is over with no winner the leg is
+        // dialled again (`#settleBusy`), so its retries are the same as a walk with no race.
         if (
           race === undefined &&
           this.#linkFull(code) &&
