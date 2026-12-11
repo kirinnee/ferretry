@@ -38,8 +38,6 @@ import type { ConfigDef, PortToken } from '../contract/define.ts';
 import type { ApiRequest, ApiResponse } from '../contract/http.ts';
 import { ApiError, errorResponse } from '../contract/http.ts';
 import { BUILD_TIME } from '../contract/build-time.ts';
-import { HOSTED_APP_ORIGIN } from '../contract/hosted-app.ts';
-import { TRY_INSTANCE, tryInstancePullRequest } from '../contract/try-instance.ts';
 import { bootBuild } from './build-identity.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
@@ -1414,7 +1412,6 @@ async function bootLocked(
     retention: { runner: () => retentionRunner },
     version: options.version,
     buildTime: options.buildTime ?? BUILD_TIME,
-    tryPullRequest: tryInstancePullRequest(TRY_INSTANCE, HOSTED_APP_ORIGIN),
     daemonName: () => identityPort.daemonName,
     inventory,
     project,

@@ -5,6 +5,8 @@ import { parseBody } from '../contract/body.ts';
 import { z } from 'zod';
 import { type Health, type PluginInventory, SESSION_CREDENTIAL_FEATURE } from '../contract/kernel.ts';
 import { CORE_IDS } from '../contract/ids.ts';
+import { HOSTED_APP_ORIGIN } from '../contract/hosted-app.ts';
+import { TRY_INSTANCE, tryInstancePullRequest } from '../contract/try-instance.ts';
 import { PROTOCOL } from '../contract/session.ts';
 import type { DoctorReport } from '../contract/doctor.ts';
 import type { PostBuildSnapshot } from '../contract/snapshot.ts';
@@ -50,7 +52,7 @@ export interface KernelHalfSources {
   readonly version: string;
   /** This build's stamp, said on `GET /v1/health` (`BUILD_TIME`). */
   readonly buildTime: number;
-  /** The pull request a TRY build belongs to (`GET /v1/health` says it); absent in every other build. */
+  /** The pull request a TRY build belongs to (`GET /v1/health` says it): this build's own, unless a suite stands in another. */
   readonly tryPullRequest?: number;
   /** What this machine is called now (the owner's name, else its host name), read at every call. */
   daemonName(): string;
@@ -183,7 +185,7 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
         protocol: PROTOCOL,
         version: sources.version,
         build: sources.buildTime,
-        ...(sources.tryPullRequest === undefined ? {} : { tryInstance: sources.tryPullRequest }),
+        ...tryInstanceField(sources),
         features: [SESSION_CREDENTIAL_FEATURE],
       } satisfies Health),
     // A starting daemon answers 503 WITH the body (the step it is on and for how long) and `retry-after`, so a person and
@@ -238,4 +240,10 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
         })),
       }),
   };
+}
+
+/** `GET /v1/health`'s `tryInstance`: the pull request of a TRY build, and no field at all in every other build. */
+function tryInstanceField(sources: Pick<KernelHalfSources, 'tryPullRequest'>): { readonly tryInstance?: number } {
+  const pullRequest = sources.tryPullRequest ?? tryInstancePullRequest(TRY_INSTANCE, HOSTED_APP_ORIGIN);
+  return pullRequest === undefined ? {} : { tryInstance: pullRequest };
 }
