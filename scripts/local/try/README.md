@@ -67,7 +67,7 @@ try logins are missing it stays stopped, with a sentence.
 runtime, login, profile, project or config file, whatever a check says: a failed login check removes only the new container and
 any runtime that very call linked, leaves the home byte-identical, and starts the old instance again (a failure about the
 environment or the account leaves it stopped instead). `gate.yaml` and `limits.yaml` are written on a rebuild only when they
-are not already in effect. The ferrets of the old instance are stopped (the binary changes), named in the output, and kept: they
+are absent from the home (read from the disk, not from `config status`: a held, broken or unreadable file is still the owner's and is never rewritten). The ferrets of the old instance are stopped (the binary changes), named in the output, and kept: they
 can be resumed once the new instance is up.
 
 ## Why a container
@@ -215,8 +215,8 @@ daemon on the host. `pair` uses `docker exec -it` and still runs `tmux clear-his
 - **PR code never runs on the host.** The compile is a throwaway container over an exported copy of the merge commit.
 - **Personal logins only.** The try Claude account (`~/.fy-try/logins/claude/.claude.json`; with `--real-logins`, `~/.claude.json`) and the try Codex account (the `id_token` `email`
   claim in `~/.fy-try/logins/codex/auth.json`; with `--real-logins`, `~/.codex/auth.json`) must each be a line of the allowlist, must not be at a liftoff domain, and Claude's
-  organization must not name liftoff. After linking, each runtime's login must be `store: host` with only the keys `harness`, `store`, `pool`, `label` and
-  `disabled` (the last three only describe the login; `home`, `path`, `env` or a nested block could point it at another
+  organization must not name liftoff. After linking, each runtime's login must be `store: host` with only the keys `harness`, `store`, `pool` and
+  `label` (the last two only describe the login; `home`, `path`, `env` or a nested block, which includes a `disabled:` block, could point it at another
   folder or account, so they are refused, and the sentence names them), and the daemon's environment must hold no
   `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, which makes its homes `~/.claude` and `~/.codex`. The check may refuse to START a new
   instance (the runtimes that call linked are removed, and the container); on a rebuild it only fails with a sentence. It names the

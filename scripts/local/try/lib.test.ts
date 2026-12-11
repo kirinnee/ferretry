@@ -487,27 +487,56 @@ describe('the personal-login proof', () => {
     expect(loginIsPlainHost('harness: codex\nstore: ferretry\n')).toBe(false);
     expect(loginIsPlainHost('harness: codex\nstore: host\nenv:\n  CODEX_HOME: /x\n')).toBe(false);
   });
-  test("the owner's own host logins still pass: pool, label and disabled do not change where the credential comes from", () => {
+  test("the owner's own host logins still pass: pool and label do not change where the credential comes from", () => {
     expect(loginIsPlainHost('harness: claude-code\nstore: host\npool: work\n')).toBe(true);
-    expect(loginIsPlainHost('harness: codex\nstore: host\nlabel: Me\npool: work\ndisabled: false\n')).toBe(true);
+    expect(loginIsPlainHost('harness: codex\nstore: host\nlabel: Me\npool: work\n')).toBe(true);
     expect(loginPlainHostProblem('harness: codex\nstore: host\npool: work\n')).toBeUndefined();
   });
   test('what can change the credential source is refused, and the sentence names the key and what is allowed', () => {
-    for (const bad of ['home: /x', 'path: /x', 'env:\n  CODEX_HOME: /x', 'budget:\n  daily: 1']) {
+    for (const bad of [
+      'home: /x',
+      'path: /x',
+      'env:\n  CODEX_HOME: /x',
+      'budget:\n  daily: 1',
+      'disabled:\n  reason: x',
+      'disabled: false',
+    ]) {
       expect(loginIsPlainHost(`harness: codex\nstore: host\npool: work\n${bad}\n`)).toBe(false);
     }
     const sentence = loginPlainHostProblem('harness: codex\nstore: host\nhome: /x\n') ?? '';
     expect(sentence).toContain('home');
-    expect(sentence).toContain('allowed: harness, store, pool, label, disabled');
+    expect(sentence).toContain('allowed: harness, store, pool, label');
     expect(loginPlainHostProblem('harness: codex\nstore: ferretry\npool: work\n')).toContain('store: host');
     expect(loginIsPlainHost('harness: codex\nstore: host\nstore: host\n')).toBe(false);
     expect(loginIsPlainHost('')).toBe(false);
   });
   test('a rebuild seeds only the config that is not already in effect', () => {
     const files = ['gate.yaml', 'limits.yaml'];
-    expect(seedsToWrite(false, { 'gate.yaml': 'ok', 'limits.yaml': 'ok' }, files)).toEqual(files);
-    expect(seedsToWrite(true, { 'gate.yaml': 'ok', 'limits.yaml': 'ok' }, files)).toEqual([]);
-    expect(seedsToWrite(true, { 'gate.yaml': 'ok' }, files)).toEqual(['limits.yaml']);
+    expect(seedsToWrite(false, () => true, files)).toEqual(files);
+    expect(seedsToWrite(true, () => true, files)).toEqual([]);
+    expect(seedsToWrite(true, file => file === 'gate.yaml', files)).toEqual(['limits.yaml']);
+    expect(seedsToWrite(true, () => false, files)).toEqual(files);
+  });
+  test('a rebuild with config files already on disk leaves them byte-identical, whatever the status said', () => {
+    const home = mkdtempSync(join(tmpdir(), 'fy-try-seed-'));
+    try {
+      mkdirSync(join(home, 'config'));
+      const gate = 'owner: edited\n# held, broken, garbled: it does not matter\n';
+      const limits = '\u0000not yaml at all';
+      writeFileSync(join(home, 'config', 'gate.yaml'), gate);
+      writeFileSync(join(home, 'config', 'limits.yaml'), limits);
+      const wanted = seedsToWrite(true, file => existsSync(join(home, 'config', file)), ['gate.yaml', 'limits.yaml']);
+      expect(wanted).toEqual([]);
+      expect(readFileSync(join(home, 'config', 'gate.yaml'), 'utf8')).toBe(gate);
+      expect(readFileSync(join(home, 'config', 'limits.yaml'), 'utf8')).toBe(limits);
+      // Only a missing one is written, and the other is still the owner's.
+      rmSync(join(home, 'config', 'limits.yaml'));
+      expect(seedsToWrite(true, file => existsSync(join(home, 'config', file)), ['gate.yaml', 'limits.yaml'])).toEqual([
+        'limits.yaml',
+      ]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
   test('runtimes are read down to the login they use', () => {
     const list = parseRuntimes({
