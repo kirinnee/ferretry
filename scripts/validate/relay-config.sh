@@ -50,7 +50,7 @@ assert_hosted '.main == "src/adapters/worker.ts"' 'main must stay the Worker ent
 # and the failure would be an opaque curl error rather than anything naming the cause.
 assert_hosted '.name == "ferretry-hosted-relay"' 'name is the origin the deploy workflow derives; it cannot drift alone'
 assert_hosted '.workers_dev == true' 'workers.dev must stay enabled; it is the origin discovery falls back to'
-assert_hosted '.observability.enabled == true' 'observability is how an operator sees a failing deployment at all'
+assert_hosted '.observability.enabled == false' 'observability must stay disabled to avoid Workers Logs ingestion costs'
 
 # Three bindings, exactly. `RENDEZVOUS` carries sessions; `RELAY_CONTROL` is the single global meter,
 # kill switch and admission controller. Without it every hosted request refuses with "hosted relay
