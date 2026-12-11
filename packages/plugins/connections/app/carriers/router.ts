@@ -660,10 +660,13 @@ export class CarrierRouter {
     const leg: WalkLeg = {
       method,
       open: () => this.#dial(url),
+      // A tunnel is a remote carrier like the relay, not a LAN address: it gets the direct cap, never the 4 s direct floor.
       deadlineMs:
         method.kind === 'relay'
           ? RELAY_SESSION_DEADLINE_MS
-          : directAcceptDeadlineMs(this.deps.machineRtt?.last(daemon.daemon)),
+          : method.kind === 'tunnel'
+            ? DIRECT_ACCEPT_CAP_MS
+            : directAcceptDeadlineMs(this.deps.machineRtt?.last(daemon.daemon)),
     };
     return { kind: 'leg', leg };
   }
