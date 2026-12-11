@@ -37,7 +37,6 @@ export async function readDocument(store: Pick<AsksStorePort, 'one'>, row: AskDb
     ...(row.context === null ? {} : { context: row.context }),
     ...(row.options_json === null ? {} : { options: JSON.parse(row.options_json) as AskDocument['options'] }),
     ...(row.fields_json === null ? {} : { fields: JSON.parse(row.fields_json) as AskDocument['fields'] }),
-    urgency: row.urgency,
     tabs: await tabsOf(store, row.id),
   };
   return { document, etag };
@@ -54,10 +53,8 @@ export function patchedWords(row: AskDb, document: AskDocument): RaiseParsed {
       'invalid',
     );
   return documentWords(document, {
-    about:
-      row.about_kind === 'machine'
-        ? { kind: 'machine' }
-        : ({ kind: row.about_kind, ref: row.about_ref ?? '' } as never),
+    about: { kind: row.about_kind, ...(row.about_ref === null ? {} : { ref: row.about_ref }) } as never,
+    urgency: row.urgency,
     ...(row.from_ferret === null ? {} : { from: row.from_ferret }),
     raisedBy: row.raised_by,
   });

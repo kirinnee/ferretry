@@ -76,14 +76,13 @@ export const planVersion = (id: number, version: number): Plan => ({
 });
 
 /**
- * The reason a closer gave, per closed ask: the LAST message of the ask when it is stamped with the close and written by the
- * raiser or the owner (`close` writes it in the closing commit, after any other). By `asks` primary key, `ask_messages`
- * primary key (`ask_id`, `seq`): no scan. A message of the same millisecond by another author is never taken for it.
+ * The reason a closer gave, per closed ask: the LAST message of the ask when it is stamped with the close (`close` writes it in
+ * the closing commit, after any other, for whoever closed: the raiser, the owner or a lead dismissing). By `asks` primary key,
+ * `ask_messages` primary key (`ask_id`, `seq`): no scan.
  */
 export const planCloseNotes = (ids: readonly number[]): Plan => ({
   sql: `SELECT a.id AS ask_id, m.text AS text FROM asks a
         JOIN ask_messages m ON m.ask_id = a.id AND m.seq = (SELECT MAX(seq) FROM ask_messages WHERE ask_id = a.id)
-        WHERE a.id IN (${ids.map(() => '?').join(', ')}) AND a.close_reason IS NOT NULL AND m.at = a.closed_at
-          AND (m.who = a.raiser OR m.who = 'host' OR m.who LIKE 'device:%') LIMIT ?`,
+        WHERE a.id IN (${ids.map(() => '?').join(', ')}) AND a.close_reason IS NOT NULL AND m.at = a.closed_at LIMIT ?`,
   params: [...ids, ids.length],
 });

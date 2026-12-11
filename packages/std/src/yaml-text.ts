@@ -730,5 +730,7 @@ export function documentYaml(document: Record<string, unknown>, header: readonly
     blockQuote: 'literal',
     aliasDuplicateObjects: false,
   });
-  return `${comments}\n${body}`.trimEnd();
+  // `stringify` ends the text with ONE newline; every other trailing newline is the last value's own (a `|+` block) and stays.
+  const text = body.slice(0, -1);
+  return `${comments}\n${text}`;
 }

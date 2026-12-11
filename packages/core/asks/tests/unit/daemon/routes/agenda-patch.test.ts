@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { type AskDocument, AskDocumentSchema, MAX_DOCUMENT_TAB_BYTES } from '../../../../contract/v2/index.ts';
+import { MAX_AGENDA_TABS_LENGTH } from '../../../../contract/index.ts';
+import { type AskDocument, AskDocumentSchema } from '../../../../contract/v2/index.ts';
 import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
 import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
 import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -82,6 +83,16 @@ const putDoc = async (
 const docOf = async (ferret: string, id: string): Promise<AskDocument> =>
   AskDocumentSchema.parse((jsonBody(await readDoc(ferret, id)) as { document: unknown }).document);
 
+/** The urgency the store holds (a document never says it). */
+const urgencyOf = async (id: string): Promise<number> =>
+  (
+    (await rig
+      .store()
+      .one<{ urgency: number }>({ sql: 'SELECT urgency FROM asks WHERE id = ?', params: [Number(id.slice(1))] })) as {
+      urgency: number;
+    }
+  ).urgency;
+
 const versionsOf = async (ferret: string, id: string): Promise<number> =>
   (
     jsonBody(await call({ method: 'GET', path: `${base(ferret)}/${id}/versions`, headers: human })) as {
@@ -101,7 +112,6 @@ describe('show --yaml reads the item as one document', () => {
       why: 'The release is ready.',
       howToResolve: 'Answer yes or no.',
       options: [{ label: 'Ship' }, { label: 'Hold' }, { label: 'Ask later' }],
-      urgency: 1,
       tabs: ADD.tabs.map(({ name, body }) => ({ name, body })),
     });
   });
@@ -135,7 +145,6 @@ describe('patch replaces the item with the edited document', () => {
       title: 'Edited title',
       why: 'A new reason.',
       recommendation: 'Yes, today',
-      urgency: 2,
       options: [{ label: 'Ship', description: 'ship it' }, { label: 'Hold' }],
       // Risks first and renamed, Plan dropped, a new tab last.
       tabs: [
@@ -145,6 +154,8 @@ describe('patch replaces the item with the edited document', () => {
     };
     const answer = jsonBody(await putDoc(FERRET, id, edited)) as { etag: string; changed: boolean };
     expect(answer).toMatchObject({ etag: `${id}.v2`, changed: true });
+    // The item's own urgency is never part of a patch: it stays what it was.
+    expect(await urgencyOf(id)).toBe(1);
     const after = await docOf(FERRET, id);
     expect(after).toEqual({ ...edited, etag: `${id}.v2` });
     expect(await versionsOf(FERRET, id)).toBe(2);
@@ -213,15 +224,17 @@ describe('what a patch refuses changes nothing', () => {
     const id = await raise(FERRET, { subject: 'Refusals' });
     const before = await docOf(FERRET, id);
     expect((await putDoc(FERRET, id, { ...before, premise: 'not a key' })).status).toBe(400);
+    expect((await putDoc(FERRET, id, { ...before, urgency: 3 })).status).toBe(400);
     const { etag: _etag, ...withoutEtag } = before;
     expect((await putDoc(FERRET, id, withoutEtag)).status).toBe(400);
     const changedKind = await putDoc(FERRET, id, { ...before, kind: 'reply', options: undefined, why: 'x' });
     expect(changedKind.status).toBe(400);
     expect(JSON.stringify(changedKind.body)).toContain('kind');
     await unchanged(id, before);
+    expect(await urgencyOf(id)).toBe(1);
   });
 
-  test('options on a non-choice, duplicate tab names, more than six tabs and a tab over 64 KiB are 400', async () => {
+  test('options on a non-choice, duplicate tab names, more than six tabs and tabs over the raise limit are 400', async () => {
     const id = await raise(FERRET, { subject: 'Limits' });
     const before = await docOf(FERRET, id);
     const tab = (name: string, body = 'x') => ({ name, body });
@@ -229,14 +242,31 @@ describe('what a patch refuses changes nothing', () => {
       { ...before, options: [{ label: 'A' }] },
       { ...before, tabs: [tab('Same'), tab('same')] },
       { ...before, tabs: ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(name => tab(name)) },
-      { ...before, tabs: [tab('Big', 'x'.repeat(MAX_DOCUMENT_TAB_BYTES + 1))] },
-      { ...before, tabs: [tab('Wide', 'é'.repeat(MAX_DOCUMENT_TAB_BYTES / 2 + 1))] },
+      { ...before, tabs: [tab('Big', 'x'.repeat(MAX_AGENDA_TABS_LENGTH + 1))] },
+      { ...before, tabs: [tab('One', 'x'.repeat(MAX_AGENDA_TABS_LENGTH)), tab('Two', 'y')] },
     ];
     for (const body of refusals) expect((await putDoc(FERRET, id, body)).status).toBe(400);
-    // A tab of exactly 64 KiB is allowed, and reads back whole.
-    const exact = 'y'.repeat(MAX_DOCUMENT_TAB_BYTES);
+    await unchanged(id, before);
+    // Exactly the raise's own total (one tab, then two) is allowed, and reads back whole.
+    const exact = 'y'.repeat(MAX_AGENDA_TABS_LENGTH);
     expect((await putDoc(FERRET, id, { ...before, tabs: [tab('Exact', exact)] })).status).toBe(200);
     expect((await docOf(FERRET, id)).tabs).toEqual([tab('Exact', exact)]);
+    const halves = [tab('A', 'a'.repeat(MAX_AGENDA_TABS_LENGTH / 2)), tab('B', 'b'.repeat(MAX_AGENDA_TABS_LENGTH / 2))];
+    expect((await putDoc(FERRET, id, { ...(await docOf(FERRET, id)), tabs: halves })).status).toBe(200);
+  });
+
+  test('an item raised with a big tab through add can be shown, patched unchanged (no change) and edited', async () => {
+    const body = `${'big\n'.repeat(37_500)}end`; // 150,003 characters, over 64 KiB
+    const id = await raise(FERRET, { subject: 'Big tab', body, tabs: undefined });
+    const before = await docOf(FERRET, id);
+    expect(before.tabs.some(tab => tab.body.length >= 150_000)).toBe(true);
+    expect(jsonBody(await putDoc(FERRET, id, before))).toMatchObject({ etag: before.etag, changed: false });
+    expect(await versionsOf(FERRET, id)).toBe(1);
+    expect(jsonBody(await putDoc(FERRET, id, { ...before, title: 'Big tab, retitled' }))).toMatchObject({
+      etag: `${id}.v2`,
+      changed: true,
+    });
+    expect((await docOf(FERRET, id)).tabs).toEqual(before.tabs);
   });
 
   test('a closed item, another ferret, a lead and a missing item are refused', async () => {
@@ -254,8 +284,12 @@ describe('what a patch refuses changes nothing', () => {
       headers: human,
       body: JSON.stringify({ action: 'dismiss', id }),
     });
+    const before = await docOf(FERRET, id);
+    const versions = await versionsOf(FERRET, id);
     const closed = await putDoc(FERRET, id, { ...doc, why: 'too late' }, { headers: human });
     expect(closed.status).toBe(409);
+    expect(await docOf(FERRET, id)).toEqual(before);
+    expect(await versionsOf(FERRET, id)).toBe(versions);
   });
 });
 
@@ -310,5 +344,18 @@ describe('merge is done --reason plus a patch: the reason shows in history', () 
       resolved: { id: string; resolutionNote: string | null }[];
     };
     expect(after.resolved.find(item => item.id === bare)?.resolutionNote).toBeNull();
+  });
+
+  test("a lead that dismisses its sub-ferret's item with a reason has that reason shown too", async () => {
+    const id = await raise(SUB, { subject: 'Lead closes' });
+    // The lead acts on the store itself (the agenda route is the raiser's own board); the note is stored whoever closes.
+    await rig
+      .service()
+      .view(LEAD)
+      .close(id as never, { reason: 'dismissed', note: 'not needed any more' }, { requestId: 'lead-close-1' });
+    const one = jsonBody(await call({ method: 'GET', path: `${base(SUB)}/${id}`, headers: human })) as {
+      resolutionNote: string | null;
+    };
+    expect(one.resolutionNote).toBe('not needed any more');
   });
 });

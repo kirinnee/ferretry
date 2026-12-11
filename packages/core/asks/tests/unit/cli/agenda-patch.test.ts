@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, TerminalIo, VerbInvocation } from '@ferretry/kernel/manifest';
+import { documentYaml } from '@ferretry/std/yaml';
 import {
   type AskDocument,
   MACHINE_AGENDA_ID,
+  AskDocumentSchema,
+  MAX_AGENDA_TABS_LENGTH,
   MAX_DOCUMENT_FILE_BYTES,
-  MAX_DOCUMENT_TAB_BYTES,
 } from '../../../contract/index.ts';
+import { MAX_CONTEXT, MAX_TITLE, MAX_WHY } from '../../../contract/v2/index.ts';
 import cli from '../../../cli/index.ts';
 import manifest from '../../../manifest.ts';
 
@@ -18,7 +21,6 @@ const DOCUMENT: AskDocument = {
   title: 'Relay',
   why: 'Pick the region.\nTwo are near.',
   options: [{ label: 'East' }, { label: 'West', description: 'closer to users' }],
-  urgency: 1,
   tabs: [{ name: 'Plan', body: 'one\n\ntwo' }],
 };
 
@@ -102,7 +104,7 @@ describe('fy agenda patch', () => {
   });
 
   test('an edited file is sent whole and reported with the new etag; writing advice goes to stderr', async () => {
-    const edited = `etag: A3.v2\nkind: choice\ntitle: Relay region\nwhy: new\noptions:\n  - label: East\n  - label: West\nurgency: 1\ntabs: []\n`;
+    const edited = `etag: A3.v2\nkind: choice\ntitle: Relay region\nwhy: new\noptions:\n  - label: East\n  - label: West\ntabs: []\n`;
     const t = rig({ file: edited, put: () => ({ etag: 'A3.v3', changed: true, warnings: ['say it shorter'] }) });
     expect(await t.verb('agenda patch <id>', ['A3'], { file: '-' })).toBe(0);
     expect(t.calls[0]?.init?.body).toMatchObject({ title: 'Relay region', tabs: [], etag: 'A3.v2' });
@@ -130,7 +132,7 @@ describe('fy agenda patch', () => {
 
   test('a refusal from the daemon (stale etag) is its sentence with exit 1', async () => {
     const t = rig({
-      file: `etag: A3.v1\nkind: choice\ntitle: x\nwhy: y\noptions:\n  - label: a\n  - label: b\nurgency: 1\ntabs: []\n`,
+      file: `etag: A3.v1\nkind: choice\ntitle: x\nwhy: y\noptions:\n  - label: a\n  - label: b\ntabs: []\n`,
       put: () => {
         throw new Error('the item changed since you read it: show it again, then patch');
       },
@@ -141,7 +143,7 @@ describe('fy agenda patch', () => {
 
   test('when the daemon cannot say whether it applied, the item is read again and the answer says so', async () => {
     const t = rig({
-      file: `etag: A3.v1\nkind: choice\ntitle: x\nwhy: y\noptions:\n  - label: a\n  - label: b\nurgency: 1\ntabs: []\n`,
+      file: `etag: A3.v1\nkind: choice\ntitle: x\nwhy: y\noptions:\n  - label: a\n  - label: b\ntabs: []\n`,
       put: () => {
         throw Object.assign(new Error('unknown'), { status: 409, code: 'outcome_unknown' });
       },
@@ -161,22 +163,51 @@ describe('fy agenda patch', () => {
 });
 
 describe('how big a patch file may be', () => {
-  const head = 'etag: A3.v2\nkind: reply\ntitle: Big\nwhy: y\nurgency: 1\ntabs:\n';
-  const tab = (name: string) =>
-    `  - name: ${name}\n    body: |-\n${'      x\n'.repeat(1)}      ${'y'.repeat(MAX_DOCUMENT_TAB_BYTES - 10)}\n`;
+  /** The fullest item a raise allows: every word at its limit and the tabs at their total, six of them. */
+  const fullest = (character: string): AskDocument => {
+    const words = (length: number) => character.repeat(Math.floor(length / character.length));
+    return {
+      etag: 'A3.v2',
+      kind: 'reply',
+      title: words(MAX_TITLE),
+      why: words(MAX_WHY),
+      recommendation: words(MAX_WHY),
+      howToResolve: words(MAX_WHY),
+      context: words(MAX_CONTEXT),
+      tabs: ['A', 'B', 'C', 'D', 'E', 'F'].map((name, index) => ({
+        name,
+        body: words(Math.floor(MAX_AGENDA_TABS_LENGTH / 6) + (index === 0 ? MAX_AGENDA_TABS_LENGTH % 6 : 0)),
+      })),
+    };
+  };
 
-  test('an item at the store’s own maximum (six full tabs, over 256 KiB) is accepted', async () => {
-    const file = head + ['A', 'B', 'C', 'D', 'E', 'F'].map(tab).join('');
+  test('the fullest item a raise allows (over 256 KiB) is a legal document and passes the file cap', async () => {
+    const document = fullest('y');
+    expect(AskDocumentSchema.safeParse(document).success).toBe(true);
+    const file = documentYaml({ ...document }, []);
     expect(Buffer.byteLength(file)).toBeGreaterThan(256 * 1_024);
+    expect(Buffer.byteLength(file)).toBeLessThan(MAX_DOCUMENT_FILE_BYTES);
     const t = rig({ file });
     expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(0);
     expect((t.calls[0]?.init?.body as AskDocument | undefined)?.tabs).toHaveLength(6);
+  });
+
+  test('the same item in four-byte characters still fits the cap', async () => {
+    const document = fullest('😀');
+    expect(AskDocumentSchema.safeParse(document).success).toBe(true);
+    expect(Buffer.byteLength(documentYaml({ ...document }, []))).toBeLessThan(MAX_DOCUMENT_FILE_BYTES);
   });
 
   test('a file above the most an item can hold is refused by size, before anything is parsed or sent', async () => {
     const t = rig({ file: 'x'.repeat(MAX_DOCUMENT_FILE_BYTES + 1) });
     expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(1);
     expect(t.err.join('')).toContain('KiB an item document may be');
+    expect(t.calls).toEqual([]);
+  });
+
+  test('urgency is not a key of a document', async () => {
+    const t = rig({ file: 'etag: A3.v1\nkind: reply\ntitle: x\nwhy: y\nurgency: 2\ntabs: []\n' });
+    expect(await t.verb('agenda patch <id>', ['A3'], { file: 'f' })).toBe(1);
     expect(t.calls).toEqual([]);
   });
 });

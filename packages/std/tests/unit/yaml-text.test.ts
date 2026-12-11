@@ -5,6 +5,7 @@ import {
   CONFIG_TOO_LARGE,
   configTextTooLarge,
   clearYamlLogSwitches,
+  documentYaml,
   editConfigText,
   readConfigText,
   readConfigTextToEdit,
@@ -1074,5 +1075,29 @@ describe('a caller may name its own larger cap (an item document is bigger than 
     const read = readConfigText(big, CONFIG_FILE_MAX_BYTES * 2);
     should(read.ok && (read.read.value as { k: string }).k.length).equal(CONFIG_FILE_MAX_BYTES + 10);
     should(readConfigText(big, 100)).deepEqual({ ok: false, errors: [{ message: CONFIG_TOO_LARGE }] });
+  });
+});
+
+describe('documentYaml — what show prints is what a patch reads back', () => {
+  const tabsOf = (last: string) => ({
+    title: 't',
+    tabs: [
+      { name: 'n', body: 'first' },
+      { name: 'm', body: last },
+    ],
+  });
+  /** What the CLI prints (the text and one newline), read back. */
+  const roundTrip = (document: Record<string, unknown>) => meaningOf(`${documentYaml(document, ['h'])}\n`);
+
+  it('keeps every trailing newline of the last value, and only the one newline stringify adds is dropped', () => {
+    for (const last of ['a\n\n', '\n', 'a\n', 'a', '', '  x\n\n\n']) {
+      const document = tabsOf(last);
+      should(roundTrip(document)).deepEqual(document);
+    }
+    should(documentYaml({ a: 'x\n\n' }, [])).equal('\na: |+\n  x\n');
+  });
+
+  it('puts the header lines first as comments', () => {
+    should(documentYaml({ a: 1 }, ['one', 'two'])).equal('# one\n# two\na: 1');
   });
 });

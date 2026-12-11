@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   AskKindSchema,
   AskOptionSchema,
-  AskUrgencySchema,
   MAX_CONTEXT,
   MAX_OPTION,
   MAX_OPTION_DETAIL,
@@ -21,21 +20,21 @@ import {
   MAX_AGENDA_FIELD_NAME_LENGTH,
   MAX_AGENDA_FIELDS,
   MAX_AGENDA_QUESTION_LENGTH,
+  MAX_AGENDA_TAB_NAME_LENGTH,
   MAX_AGENDA_TABS,
+  MAX_AGENDA_TABS_LENGTH,
 } from '../snapshot/agenda.ts';
 
-/** One tab of an item may hold at most this many BYTES (PLAN §2.1 `ask_tabs`: 64 KiB each). */
-export const MAX_DOCUMENT_TAB_BYTES = 64 * 1_024;
-
 /**
- * The most a document FILE may hold, in UTF-8 bytes: the sum of what the store lets each part be (a text is at most
- * four bytes a character), doubled for the YAML around it (keys, indentation, quoting). Derived, never a number of its own:
- * a limit the store changes moves this one. The CLI refuses a file above it before parsing.
+ * The most a document FILE may hold, in UTF-8 bytes: the sum of what a raise lets each part be (a text is at most
+ * four bytes a character; the tabs hold `MAX_AGENDA_TABS_LENGTH` characters together), doubled for the YAML around it
+ * (keys, indentation, quoting). Derived, never a number of its own: a limit a raise changes moves this one. The CLI refuses a file above it before parsing.
  */
 const UTF8_BYTES_PER_CHAR = 4;
 const YAML_ROOM = 2;
 const wordChars = MAX_TITLE + 3 * MAX_WHY + MAX_CONTEXT;
 const optionChars = MAX_OPTIONS * (MAX_OPTION + MAX_OPTION_DETAIL);
+const tabChars = MAX_AGENDA_TABS_LENGTH + MAX_AGENDA_TABS * MAX_AGENDA_TAB_NAME_LENGTH;
 const fieldChars =
   MAX_AGENDA_FIELDS *
   (MAX_AGENDA_FIELD_ID_LENGTH +
@@ -44,15 +43,13 @@ const fieldChars =
     MAX_AGENDA_ASK_OPTIONS * (MAX_AGENDA_ASK_OPTION_LENGTH + MAX_AGENDA_ASK_OPTION_DETAIL_LENGTH) +
     MAX_AGENDA_ASK_OPTIONS * MAX_AGENDA_ASK_OPTION_LENGTH);
 export const MAX_DOCUMENT_FILE_BYTES =
-  YAML_ROOM * (UTF8_BYTES_PER_CHAR * (wordChars + optionChars + fieldChars) + MAX_AGENDA_TABS * MAX_DOCUMENT_TAB_BYTES);
-
-const bytes = (text: string): number => new TextEncoder().encode(text).length;
+  YAML_ROOM * UTF8_BYTES_PER_CHAR * (wordChars + optionChars + fieldChars + tabChars);
 
 /**
  * AN AGENDA ITEM AS ONE EDITABLE DOCUMENT (`fy agenda show <id> --yaml` / `fy agenda patch <id> --file`).
  *
- * It is exactly what the store holds of what a person writes: the words, the options or fields, the urgency and the tabs in
- * order. Nothing derived (no state, no history, no who raised it), so a patch cannot say what it must not. `etag` is the
+ * It is exactly what the store holds of what a person writes: the words, the options or fields and the tabs in
+ * order (the urgency is the item's own and a patch keeps it). Nothing derived (no state, no history, no who raised it), so a patch cannot say what it must not. `etag` is the
  * read-before-write token: the item as last read. `kind` is carried so the file says what it is, and may not change.
  * STRICT: an unknown key is refused by name, so a typo never silently does nothing.
  */
@@ -72,18 +69,17 @@ export const AskDocumentSchema = z
     context: z.string().max(MAX_CONTEXT).optional(),
     options: z.array(AskOptionSchema).min(2).max(MAX_OPTIONS).optional(),
     fields: z.array(AgendaFormFieldSchema).min(1).max(MAX_AGENDA_FIELDS).optional(),
-    urgency: AskUrgencySchema,
     tabs: z.array(RaiseTabSchema).max(MAX_AGENDA_TABS),
   })
   .superRefine((doc, context) => {
-    doc.tabs.forEach((tab, index) => {
-      if (bytes(tab.body) > MAX_DOCUMENT_TAB_BYTES)
-        context.addIssue({
-          code: 'custom',
-          path: ['tabs', index, 'body'],
-          message: `the tab "${tab.name}" is over ${MAX_DOCUMENT_TAB_BYTES / 1_024} KiB`,
-        });
-    });
+    // The one rule a raise has (`RaiseInputSchema`): each tab is at most `MAX_AGENDA_TABS_LENGTH` characters (`RaiseTabSchema`)
+    // and all of them together are too, so an item `add` made can always be read, edited and patched back.
+    if (doc.tabs.reduce((sum, tab) => sum + tab.body.length, 0) > MAX_AGENDA_TABS_LENGTH)
+      context.addIssue({
+        code: 'custom',
+        path: ['tabs'],
+        message: `the tabs together hold at most ${MAX_AGENDA_TABS_LENGTH} characters`,
+      });
   });
 export type AskDocument = z.infer<typeof AskDocumentSchema>;
 
@@ -96,10 +92,10 @@ export interface AskDocumentRead {
   readonly etag: string;
 }
 
-/** The raise-shaped words a document carries, validated by the one schema every ask is: so a patch can never hold what a raise cannot. */
+/** The raise-shaped words a document carries (with the item's own urgency, which a document never says), validated by the one schema every ask is: so a patch can never hold what a raise cannot. */
 export const documentWords = (
   document: AskDocument,
-  fixed: Pick<z.input<typeof RaiseInputSchema>, 'about' | 'from' | 'raisedBy'>,
+  fixed: Pick<z.input<typeof RaiseInputSchema>, 'about' | 'from' | 'raisedBy' | 'urgency'>,
 ): z.output<typeof RaiseInputSchema> => {
   const { etag: _etag, ...words } = document;
   return RaiseInputSchema.parse({

@@ -166,7 +166,6 @@ describe('RouteAgendaGateway speaks the document routes', () => {
     kind: 'reply',
     title: 'Pick',
     why: 'Because.',
-    urgency: 1,
     tabs: [],
   };
 
