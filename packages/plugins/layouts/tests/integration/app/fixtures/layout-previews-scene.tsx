@@ -1,15 +1,15 @@
 /**
  * The browser entry for the layout page over FAKE data (no daemon): the REAL Layout page, read from a scripted client,
  * under the settings header the shell draws (machine, state, and the scope chip ONLY when the tab's real declaration asks
- * for one), with a fake device so "Same on all my devices / Just this device" is drawn, and fake nav places that carry icons.
+ * for one), with a live fake device so the page's device-first rows and its "All my devices" block are drawn, and fake nav places that carry icons.
  *
- *   ?theme=<family>-<mode>   ?motion=reduced  sets Settings › Motion to Reduced   ?scope=device  opens on Just this device   ?painted=1  the theme in use sets its own colours
+ *   ?theme=<family>-<mode>   ?motion=reduced  sets Settings › Motion to Reduced   ?live=1  a change of this device is kept   ?scope=device  opens with a change of this device's own   ?painted=1  the theme in use sets its own colours
  */
-import type { DeviceLayout, NavCatalogItem } from '@ferretry/app';
+import type { NavCatalogItem } from '@ferretry/app';
 import { createRoot } from 'react-dom/client';
-import { DEFAULT_LAYOUT, DEFAULT_THEME } from '../../../../contract/index.ts';
+import { DEFAULT_THEME } from '../../../../contract/index.ts';
 import manifest from '../../../../manifest.ts';
-import { LayoutSettings } from '../../../../app/features/layout/layout-settings.tsx';
+import { LiveDeviceSettings } from './live-device.tsx';
 import { listOf, readOf, scriptedLayouts } from '../../../support/layouts-app.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -79,14 +79,6 @@ const catalog = PLACES.map(([id, label, icon], order) => ({
   entry: { kind: 'shell', item: 'settings' },
 })) as unknown as readonly NavCatalogItem[];
 
-const device: DeviceLayout = {
-  overrides: params.get('scope') === 'device' ? { density: 'compact' } : {},
-  base: DEFAULT_LAYOUT,
-  inForce: DEFAULT_LAYOUT,
-  set: () => undefined,
-  reset: () => undefined,
-};
-
 // The Layout tab as the plugin really declares it: the header below is the shell's own markup and classes.
 const tab = manifest.ui?.settings?.find(declared => declared.id === 'layout');
 const chip = tab === undefined || tab.scopeChip === false ? null : (tab.scope ?? 'machine');
@@ -109,6 +101,11 @@ if (root !== null)
           )}
         </p>
       </header>
-      <LayoutSettings client={script.client} device={device} navCatalog={catalog} />
+      <LiveDeviceSettings
+        client={script.client}
+        navCatalog={catalog}
+        live={params.get('live') === '1'}
+        initial={params.get('scope') === 'device' ? { density: 'compact' } : {}}
+      />
     </div>,
   );

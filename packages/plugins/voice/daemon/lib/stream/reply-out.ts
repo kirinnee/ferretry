@@ -9,6 +9,7 @@ import {
   type ReplySpeakerApi,
   type ReplyState,
   type SpeechCut,
+  VoiceEngineError,
   decodeLineFrame,
 } from '../../../contract/index.ts';
 import { splitForSpeech } from '../reply/chunks.ts';
@@ -25,6 +26,10 @@ import { toInt16 } from './units.ts';
 const LINE_ABSENT = 'reply_voice_absent';
 const LINE_FAILED = 'reply_voice_failed';
 const LINE_QUEUE_FULL = 'queue_full';
+/** The reply voice did not finish loading in time: the lines waiting for it are handed back so the device reads them. */
+const LINE_SLOW = 'reply_voice_slow';
+/** How long a stream waits for the reply voice to load before it gives up on it. Cold loads measure 1.7 to 3 s; this is about 7 times that. */
+const WARM_DEADLINE_MS = 20_000;
 /** The lines whose first sound went down that the voice still remembers as heard; the machine holds fewer than this waiting. */
 const BEGAN_MAX = 64;
 
@@ -58,7 +63,7 @@ const none = (id: number, failed?: string): Outgoing => ({
 /** What the reply voice needs from the stream that owns it. */
 export interface ReplyOutHost {
   readonly reply: ReplySpeakerApi | undefined;
-  readonly clock: Pick<Clock, 'after'>;
+  readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly streamId: string;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
   readonly ended: () => boolean;
@@ -96,11 +101,18 @@ export class ReplyOut {
    */
   private nextId = 0;
   private readonly began = new Set<number>();
+  /** How many lines were made whole and queued: the stream's end log says it. */
+  private made = 0;
 
   constructor(private readonly host: ReplyOutHost) {}
 
   get state(): ReplyState | undefined {
     return this.replyState;
+  }
+
+  /** Lines the machine finished making, for the stream's end log. */
+  get linesSpoken(): number {
+    return this.made;
   }
 
   /** A stream that asked for the machine's voice: learn whether there is one, and load it now so the first line is not what waits. */
@@ -111,15 +123,36 @@ export class ReplyOut {
       return;
     }
     this.replyState = 'loading';
+    const began = this.host.clock.nowMs();
+    let settled = false;
+    /** Says what happened to the load, once, whichever way it went. */
+    const settle = (outcome: 'ready' | 'absent' | 'timeout', code?: string): boolean => {
+      if (settled) return false;
+      settled = true;
+      cancel();
+      this.host.log.info('voice.reply.warm', {
+        stream: this.host.streamId,
+        ms: Math.round(this.host.clock.nowMs() - began),
+        outcome,
+        ...(code === undefined ? {} : { code }),
+      });
+      return !this.host.ended();
+    };
+    // A load that never answers must not leave the stream on "loading" for ever: the lines waiting go to the device.
+    const cancel = this.host.clock.after(milliseconds(WARM_DEADLINE_MS), () => {
+      if (!settle('timeout', LINE_SLOW)) return;
+      this.replyState = 'absent';
+      this.failQueued(LINE_SLOW);
+    });
     void (async () => {
       try {
         if ((await reply.view()).state !== 'ready') throw new Error('not installed');
         await reply.warm();
-        if (this.host.ended()) return;
+        if (!settle('ready')) return;
         this.replyState = 'ready';
         void this.drain();
-      } catch {
-        if (this.host.ended()) return;
+      } catch (error) {
+        if (!settle('absent', codeOf(error))) return;
         this.replyState = 'absent';
         this.failQueued(LINE_ABSENT);
       }
@@ -298,11 +331,8 @@ export class ReplyOut {
       let made: Awaited<ReturnType<typeof reply.speak>>;
       try {
         made = await reply.speak(piece);
-      } catch {
-        if (!this.host.ended() && hushes === this.hushes) {
-          if (index === 0) this.said.skip(id);
-          this.queueSound(none(id, LINE_FAILED));
-        }
+      } catch (error) {
+        this.speakFailed(hushes, id, index, codeOf(error));
         return;
       }
       if (this.host.ended() || hushes !== this.hushes) return;
@@ -325,17 +355,23 @@ export class ReplyOut {
       let packets: Uint8Array[] = [];
       try {
         if (whole > 0) packets = await this.host.encode(joined.subarray(0, whole));
-      } catch {
-        if (!this.host.ended() && hushes === this.hushes) {
-          if (index === 0) this.said.skip(id);
-          this.queueSound(none(id, LINE_FAILED));
-        }
+      } catch (error) {
+        this.speakFailed(hushes, id, index, codeOf(error));
         return;
       }
       if (this.host.ended() || hushes !== this.hushes || this.dropped.has(id)) return;
       this.said.made(id, samples.length);
       if (whole > 0 || last) this.queueSound({ id, packets, samples: whole, at: 0, last });
+      if (last) this.made += 1;
     }
+  }
+
+  /** A piece the voice or the codec could not make: the line fails (the device reads it) and the log says why, in a code and never in words. */
+  private speakFailed(hushes: number, id: number, index: number, code: string): void {
+    if (this.host.ended() || hushes !== this.hushes) return;
+    this.host.log.info('voice.stream.speak_failed', { stream: this.host.streamId, line: id, piece: index, code });
+    if (index === 0) this.said.skip(id);
+    this.queueSound(none(id, LINE_FAILED));
   }
 
   private markBegan(id: number): void {
@@ -383,3 +419,9 @@ export class ReplyOut {
     return { audio: { id: head.id, samples, last, ...(failed === undefined ? {} : { failed }) }, packets };
   }
 }
+
+/** A short code for why something failed: the engine's own code when it has one, else the error's name. Never its message, which may hold words. */
+const codeOf = (error: unknown): string => {
+  if (error instanceof VoiceEngineError) return error.code;
+  return error instanceof Error ? error.name : 'unknown';
+};

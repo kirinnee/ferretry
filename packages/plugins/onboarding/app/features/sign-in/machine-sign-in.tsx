@@ -6,6 +6,9 @@
  * (the full command the machine resolved: Ferretry's own copy sits in its state folder and no `agy` is on the PATH for it). The full
  * command is behind a quiet "Show full command" and is never the main text. A phone cannot do this yet, and the page says so rather
  * than offering a button that would sign in the wrong place. Shown only on the press.
+ *
+ * When the daemon can drive the sign-in (`driven`: the tool's own panel, Antigravity's), that panel comes first and works from a phone;
+ * the terminal steps stay below it, folded away, as the fallback.
  */
 import { Button } from '@ferretry/app';
 import { browserClipboardWriter, CopyButton } from '@ferretry/app/ui';
@@ -31,6 +34,7 @@ export function MachineSignIn({
   program,
   command,
   onCheck,
+  driven,
 }: {
   readonly label: string;
   /** The tool's short program name, when this page knows one. */
@@ -38,11 +42,13 @@ export function MachineSignIn({
   /** The absolute command this machine resolves for the tool, or `undefined` when it could not say. */
   readonly command: string | undefined;
   readonly onCheck: () => void;
+  /** The tool's own driven sign-in, when there is one: drawn first, with the terminal steps folded beneath it. */
+  readonly driven?: ReactNode;
 }): ReactNode {
   const shown = program ?? (command === undefined ? undefined : baseName(command));
   const copied = copyTextOf(shown, command);
-  return (
-    <div className="flex min-w-0 flex-col gap-2" data-sign-in-machine="">
+  const steps = (
+    <>
       <p className="m-0 text-cell leading-base text-muted">
         {shown === undefined || copied === undefined
           ? `On the computer Ferretry runs on, open a terminal, run ${label} by its own command, follow its sign-in, then press Check again.`
@@ -67,14 +73,31 @@ export function MachineSignIn({
           </code>
         </details>
       )}
-      <p className="m-0 text-cell leading-base text-muted" data-sign-in-phone="">
-        From a phone: not yet, coming next.
-      </p>
+      {driven === undefined ? (
+        <p className="m-0 text-cell leading-base text-muted" data-sign-in-phone="">
+          From a phone: not yet, coming next.
+        </p>
+      ) : null}
       <div>
         <Button variant="quiet" onClick={onCheck} data-sign-in-check="">
           Check again
         </Button>
       </div>
+    </>
+  );
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-sign-in-machine="">
+      {driven === undefined ? (
+        steps
+      ) : (
+        <>
+          {driven}
+          <details className="min-w-0 text-cell text-muted" data-sign-in-terminal="">
+            <summary className="cursor-pointer">Or sign in at a terminal on this computer</summary>
+            <div className="mt-2 flex min-w-0 flex-col gap-2">{steps}</div>
+          </details>
+        </>
+      )}
     </div>
   );
 }

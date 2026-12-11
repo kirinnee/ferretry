@@ -22,7 +22,14 @@ import {
   PanelReplace,
   PanelSlot,
 } from '@ferretry/app';
-import { ReferenceSurfaceProvider, TERMINAL_STATUSES, statusMark, useAppHook, useLiveActivity } from '@ferretry/app';
+import {
+  ReferenceSurfaceProvider,
+  SidePaneToggle,
+  TERMINAL_STATUSES,
+  statusMark,
+  useAppHook,
+  useLiveActivity,
+} from '@ferretry/app';
 import type { LiveActivityFeed } from '@ferretry/app';
 import {
   FERRETS_FILE_OPEN_HOOK,
@@ -411,6 +418,12 @@ export function SessionChatPage({
             </ChatTurnContext.Provider>
           </div>
           {session.movedTo === undefined ? <ModesMenu daemon={daemonId} ferret={ferretId} /> : null}
+          {/* The side column's open/close button lives here, in the top bar, so a closed column takes no room of its own. */}
+          {session.movedTo === undefined ? (
+            <div className="flex shrink-0 items-center pr-2">
+              <SidePaneToggle daemon={daemonId} paneless={paneless} subject={ferretId} />
+            </div>
+          ) : null}
         </div>
       )}
       {liveSample?.compaction?.phase === 'running' || liveStream !== undefined ? (

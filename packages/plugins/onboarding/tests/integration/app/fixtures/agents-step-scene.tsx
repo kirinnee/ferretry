@@ -10,6 +10,7 @@
  *                               computer, so the built-in Ferretry row is the ticked one | the same, but the harness is not built yet
  *                               (found: false): no built-in row at all and nothing ticked
  *                               (every state also lists the built-in "Ferretry (built in)" row)
+ *   &install=running|failed     (with facts=mixed) pressing Next installs OpenCode: it stays on its "installing" step | it fails with the installer's own sentence
  *   &motion=reduced             the app's own Motion = Reduced
  */
 import { LivingBackground } from '@ferretry/app/ui';
@@ -108,8 +109,27 @@ const SCAN = (() => {
   };
 })();
 
+const INSTALL = params.get('install');
+const HOW =
+  'Download OpenCode 1.2.3 from registry.npmjs.org (size and SHA-256 are checked first; npm and Node never run).';
+const FAILED =
+  'OpenCode could not be installed: The OpenCode download is not the release this version expects, so it was thrown away.';
+
 const client = {
   call: async (route: string) => {
+    if (route === 'POST /v1/runtimes/machine/tools/install') {
+      if (INSTALL === 'failed') throw new Error(FAILED);
+      return await new Promise(() => undefined);
+    }
+    if (route === 'GET /v1/runtimes/machine/tools/install/progress')
+      return {
+        running: INSTALL === 'running',
+        items: [
+          INSTALL === 'failed'
+            ? { harness: 'opencode', how: HOW, stage: 'failed', sentence: FAILED }
+            : { harness: 'opencode', how: HOW, stage: 'installing' },
+        ],
+      };
     if (route === 'GET /v1/logins/presets') return PROVIDER_PRESETS;
     if (route === 'GET /v1/onboarding') return { harnesses: HARNESSES };
     if (route === 'GET /v1/runtimes/setup/scan') return SCAN;

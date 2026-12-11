@@ -248,7 +248,9 @@ describe('the layout previews', () => {
   }
 
   it('hiding a Navigation item plays once and the frame is at rest 3 s later with nothing still running', async () => {
-    const { tab, close } = await open(VARIANTS[0]);
+    // A live device: hiding a place is a change of THIS device's layout, so the frame has something to play. No nudge first:
+    // it would hide and show every place, which a live device really does.
+    const { tab, close } = await open(VARIANTS[0], '&live=1', false);
     try {
       const frame = previewOf(tab, 'Navigation items').first();
       // Let every frame finish the play the setup gave it, so this one is measured from its own start.

@@ -11,7 +11,7 @@ import type { DaemonList, PairedDaemon } from '@ferretry/app';
 import { createElement, useSyncExternalStore } from 'react';
 import type { CarrierPreferenceStore } from '../../lib/carrier-preference.ts';
 import { settingOf } from '../../lib/carrier-preference.ts';
-import { LinkModeToggle, type LinkModeToggleSource } from '../link-quality/link-mode-toggle.tsx';
+import { LinkModeStatus, type LinkModeStatusSource } from '../link-quality/link-mode-status.tsx';
 import { CarrierDropsCard, type CarrierDropsSource } from './carrier-drops-card.tsx';
 import { CarrierPreferenceSelector } from './carrier-preference-selector.tsx';
 
@@ -20,8 +20,8 @@ export interface DeviceConnectionPorts {
   readonly preferences: CarrierPreferenceStore;
   /** The sessions this browser lost; absent where nothing records them, which draws no card. */
   readonly drops?: CarrierDropsSource;
-  /** This device's slow-connection switch; absent where nothing measures the link, which draws no switch. */
-  readonly linkMode?: LinkModeToggleSource;
+  /** What this device's automatic slow-connection mode sees; absent where nothing measures the link, which draws no line. */
+  readonly linkMode?: LinkModeStatusSource;
   /** Whether this build can dial WebRTC at all. */
   readonly webrtc: boolean;
 }
@@ -39,19 +39,15 @@ export function DeviceConnectionPanel({ daemons, preferences, drops, linkMode, w
     preferences.snapshot,
     preferences.snapshot,
   );
-  // The slow-connection switch is this device's own, not a machine's: with the last machine unpaired the section still
-  // draws it, or a device left on Always on would have no way to switch it off (the banner's Change lands here).
-  const paired = list.daemons.length > 0;
-  if (!paired && linkMode === undefined) return null;
+  // With no machine paired there is nothing to reach and no link to measure: the section draws nothing.
+  if (list.daemons.length === 0) return null;
   return (
     <section className="flex flex-col gap-3" aria-labelledby="device-connection-heading" data-device-connection="">
       <h3 id="device-connection-heading" className="m-0 text-row font-semibold text-fg">
         Connection
       </h3>
       <p className="m-0 text-cell leading-base text-muted">
-        {paired
-          ? 'How this device reaches each machine. It is kept on this device only.'
-          : 'No machine is paired with this device. These settings are kept on this device only.'}
+        How this device reaches each machine. It is kept on this device only.
       </p>
       {list.daemons.map(daemon =>
         createElement(CarrierPreferenceSelector, {
@@ -64,7 +60,7 @@ export function DeviceConnectionPanel({ daemons, preferences, drops, linkMode, w
           availability: { webrtc, tunnelPublished: publishesTunnel(daemon) },
         }),
       )}
-      {linkMode === undefined ? null : <LinkModeToggle source={linkMode} />}
+      {linkMode === undefined ? null : <LinkModeStatus source={linkMode} />}
       {drops === undefined
         ? null
         : list.daemons.map(daemon => (

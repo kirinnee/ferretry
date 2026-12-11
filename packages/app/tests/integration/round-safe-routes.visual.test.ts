@@ -52,7 +52,8 @@ afterAll(() => {
 /** Every route the fake machine draws, and what proves it has drawn (not the loading line, not an error). */
 export const ROUTES = [
   { name: 'daemon-home', path: '/d/ws', ready: '[data-home-tile]' },
-  { name: 'this-device-settings', path: '/settings', ready: '[data-palette-chips]' },
+  { name: 'look-and-feel-settings', path: '/d/ws/settings/appearance', ready: '[data-palette-chips]' },
+  { name: 'this-device-settings', path: '/d/ws/settings/device', ready: '[data-setting-row="Cached data"]' },
   { name: 'ferrets', path: '/d/ws/ferrets', ready: '[data-sbar-session]' },
   { name: 'chat', path: '/d/ws/ferrets/zoe/chat', ready: '[data-composer-send]' },
   { name: 'agenda', path: '/d/ws/agenda', ready: '.fy-main' },

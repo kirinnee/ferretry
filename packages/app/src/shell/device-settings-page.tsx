@@ -6,7 +6,7 @@ import { Loading } from '../ui/loading.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { CachedDataSetting } from './device-cached-data.tsx';
 import { DeviceAppearance } from './device-appearance.tsx';
-import { DevicePanels } from './device-panels.tsx';
+import { APPEARANCE_PANELS, DevicePanels } from './device-panels.tsx';
 import { Link } from './link.tsx';
 import { cameFromStop, stopOf } from './machine-stop.ts';
 import { useEffect } from 'react';
@@ -52,19 +52,37 @@ export function DeviceSettingsPage() {
           ))}
         </ul>
       )}
+      {/* With no machine to hold the sections, the recovery page keeps both: how it looks, then the device itself. */}
+      <AppearanceSettingsBody />
       <DeviceSettingsBody />
     </section>
   );
 }
 
-/** What this device's settings hold, drawn by the bare device page and by the section of a machine's Settings alike. */
+/**
+ * What the APPEARANCE page holds: the look (style, palette, colour mode, text size, motion) and the device panels that
+ * are about how things are drawn, not about the device (chat width, message marks). Saved in this browser.
+ */
+export function AppearanceSettingsBody() {
+  return (
+    <>
+      <DeviceAppearance />
+      <DevicePanels slot="device.settings" only={APPEARANCE_PANELS} />
+    </>
+  );
+}
+
+/**
+ * What THIS DEVICE page holds: only what is about this browser itself: its notifications, where links open, how it
+ * reaches the machine, installing the app, what it stores. Drawn by the bare device page and by the section of a
+ * machine's Settings alike. How it LOOKS is the Appearance page.
+ */
 export function DeviceSettingsBody() {
   const { layout, scroll } = useShell();
   return (
     <>
-      <DeviceAppearance />
       {/* Panels plugins declare in device.settings (S4, M3): no machine needed, by order. */}
-      <DevicePanels slot="device.settings" />
+      <DevicePanels slot="device.settings" except={APPEARANCE_PANELS} />
       <SettingGroup label="Storage">
         <CachedDataSetting onClear={async () => scroll.clear()} />
       </SettingGroup>

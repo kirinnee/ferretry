@@ -8,11 +8,12 @@ import { Icon } from './icons.tsx';
 import { Link } from './link.tsx';
 import {
   DEVICE_BLOCK_HEADING,
-  DEVICE_TAB,
   groupSettingsTabs,
+  SHELL_PAGES,
   splitTabsByScope,
   type GroupableTab,
   type SettingsScope,
+  type ShellPage,
 } from './settings-tab.ts';
 
 /** What the nav needs of a tab to list it. */
@@ -20,10 +21,24 @@ export interface NavTab extends GroupableTab {
   readonly label: string;
   readonly icon?: string;
   readonly scope?: SettingsScope;
+  /** Set on the shell's own pages (Look and feel, This device): they are listed in their group beside the plugins' tabs. */
+  readonly page?: ShellPage;
 }
 
+/** The shell's own pages as list entries, filed in the device block under their groups. */
+const SHELL_TABS: readonly NavTab[] = SHELL_PAGES.map(entry => ({
+  plugin: '@shell',
+  id: entry.page,
+  page: entry.page,
+  label: entry.label,
+  icon: entry.icon,
+  group: entry.group,
+  order: entry.order,
+  scope: 'device' as const,
+}));
+
 /**
- * THE SETTINGS LIST, split by WHERE a setting is kept: a block for this browser (the device page and every tab that
+ * THE SETTINGS LIST, split by WHERE a setting is kept: a block for this browser (the shell's own pages and every tab that
  * declares `scope: 'device'`) and a block for the machine (every device paired to it sees these). Each block holds its
  * tabs under their titled groups, only the group holding the current tab open. Text is the body colour and icons are
  * muted: the accent is spent on the one current item (a 3px bar and a soft fill), never on every link.
@@ -33,7 +48,7 @@ export function SettingsNav({
   machine,
   tabs,
   active,
-  deviceActive,
+  shellActive,
   named,
 }: {
   readonly daemon: string;
@@ -41,8 +56,8 @@ export function SettingsNav({
   readonly machine: string;
   readonly tabs: readonly NavTab[];
   readonly active: NavTab | undefined;
-  /** This device's own section is the one open (it is a section of THIS page, so the list keeps its place). */
-  readonly deviceActive: boolean;
+  /** One of the shell's own pages is the one open (it is a section of THIS page, so the list keeps its place). */
+  readonly shellActive: ShellPage | undefined;
   /** A tab is named by the address (so the list marks it current for assistive tech, not just by colour). */
   readonly named: boolean;
 }) {
@@ -66,7 +81,13 @@ export function SettingsNav({
       else if (at.top < edge.top) scroller.scrollTop -= edge.top - at.top + 8;
     }
   }, [active]);
-  const { device, machine: machineTabs } = splitTabsByScope(tabs);
+  const split = splitTabsByScope(tabs);
+  const device: readonly NavTab[] = [...SHELL_TABS, ...split.device];
+  const machineTabs = split.machine;
+  const isCurrent = (candidate: NavTab): boolean =>
+    candidate.page === undefined ? candidate === active : candidate.page === shellActive;
+  const hrefOf = (tab: NavTab): string =>
+    tab.page === undefined ? daemonSettingsHref(daemon, tab.plugin, tab.id) : daemonSettingsHref(daemon, tab.page);
   // The two blocks each group by the same headings; a machine group that shares its heading with a device group says
   // "· machine", so no heading reads twice down the list.
   const deviceHeadings = new Set(groupSettingsTabs(device).map(group => group.label));
@@ -74,7 +95,7 @@ export function SettingsNav({
     block === 'machine' && deviceHeadings.has(group.label) ? `${group.label} · machine` : group.label;
   const groups = (list: readonly NavTab[], block: 'device' | 'machine') =>
     groupSettingsTabs(list).map(group => (
-      <details key={group.id} className="fy-tab-group" open={group.tabs.some(candidate => candidate === active)}>
+      <details key={group.id} className="fy-tab-group" open={block === 'device' || group.tabs.some(isCurrent)}>
         <summary className="fy-tab-group__title">
           {headingOf(group, block)}
           <ChevronRight className="fy-tab-group__chevron" size={16} aria-hidden="true" />
@@ -83,9 +104,9 @@ export function SettingsNav({
           {group.tabs.map(candidate => (
             <Link
               key={`${candidate.plugin}.${candidate.id}`}
-              to={daemonSettingsHref(daemon, candidate.plugin, candidate.id)}
-              className={candidate === active ? 'fy-tab fy-tab--active' : 'fy-tab'}
-              current={candidate === active && named}
+              to={hrefOf(candidate)}
+              className={isCurrent(candidate) ? 'fy-tab fy-tab--active' : 'fy-tab'}
+              current={isCurrent(candidate) && named}
             >
               <Icon name={candidate.icon} />
               {candidate.label}
@@ -94,22 +115,18 @@ export function SettingsNav({
         </div>
       </details>
     ));
-  const deviceHref = daemonSettingsHref(daemon, DEVICE_TAB);
-  const hrefOf = (tab: NavTab): string => daemonSettingsHref(daemon, tab.plugin, tab.id);
+  const currentTab = [...device, ...machineTabs].find(isCurrent);
   /** The mid-width picker: every page of both blocks, in the same titled groups, as one grouped select that is always fully visible. */
-  const optionsOf = (blockTitle: string, list: readonly NavTab[], first?: SelectOption): SelectOption[] => {
-    const grouped = groupSettingsTabs(list).flatMap((group, index): SelectOption[] => [
-      ...(index === 0 && first !== undefined ? [{ ...first, group: `${blockTitle} · ${group.label}` }] : []),
-      ...group.tabs.map(candidate => ({
+  const optionsOf = (blockTitle: string, list: readonly NavTab[]): SelectOption[] =>
+    groupSettingsTabs(list).flatMap(group =>
+      group.tabs.map(candidate => ({
         value: hrefOf(candidate),
         label: candidate.label,
         group: `${blockTitle} · ${group.label}`,
       })),
-    ]);
-    return grouped.length === 0 && first !== undefined ? [{ ...first, group: blockTitle }] : grouped;
-  };
+    );
   const pickerOptions = [
-    ...optionsOf(DEVICE_BLOCK_HEADING, device, { value: deviceHref, label: 'This device' }),
+    ...optionsOf(DEVICE_BLOCK_HEADING, device),
     ...optionsOf(`${machine} · every device`, machineTabs),
   ];
   return (
@@ -124,23 +141,15 @@ export function SettingsNav({
           label="Settings page"
           onChange={href => leave(() => router.navigate(href))}
           options={pickerOptions}
-          value={deviceActive || active === undefined ? deviceHref : hrefOf(active)}
+          value={hrefOf(currentTab ?? (SHELL_TABS[0] as NavTab))}
         />
       </div>
       <section aria-labelledby="fy-settings-block-device" className="fy-settings-block">
         <p className="fy-settings-block__title" id="fy-settings-block-device">
           {DEVICE_BLOCK_HEADING}
         </p>
-        {/* This device's own settings (theme, text size, motion, notifications…) are saved in this browser, not on a daemon:
-        the shell's own section, opened INSIDE this page like any other (the bare /settings page is for a browser with no machine). */}
-        <Link
-          to={deviceHref}
-          className={deviceActive ? 'fy-tab fy-settings-device fy-tab--active' : 'fy-tab fy-settings-device'}
-          current={deviceActive && named}
-        >
-          <Icon name="monitor" />
-          This device
-        </Link>
+        {/* The shell's own pages (Look and feel, This device) are saved in this browser, not on a daemon: they are listed
+        in their groups below beside the plugins' tabs, opened INSIDE this page like any other. */}
         {groups(device, 'device')}
       </section>
       {machineTabs.length === 0 ? null : (

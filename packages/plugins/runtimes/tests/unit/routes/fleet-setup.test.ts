@@ -133,6 +133,15 @@ describe('the fleet setup mount', () => {
     should([calls.scans, calls.exports]).deepEqual([1, 1]);
   });
 
+  it('should answer what the running install is doing through the shared schema, uncached, and say nothing is running when none ever started', async () => {
+    const { assembly } = stub();
+    const hosted = await hostRuntimes(assembly);
+    const answered = await hosted.host.request('GET', '/v1/runtimes/machine/tools/install/progress');
+    should(answered.status).equal(200);
+    should(answered.headers.get('cache-control')).equal('no-store');
+    should(json(answered)).deepEqual({ running: false, items: [] });
+  });
+
   it('should answer a clone review through the shared schema, uncached, and refuse a body that is not one', async () => {
     // Arrange
     const { assembly, calls } = stub();

@@ -1,3 +1,5 @@
+import { AntigravitySignInFlow } from '../../daemon/lib/sign-in.ts';
+import { antigravitySignInRoutes } from '../../daemon/lib/sign-in-routes.ts';
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { dirname } from 'node:path';
@@ -118,6 +120,19 @@ async function launched(f: Awaited<ReturnType<typeof fixture>>, how: 'start' | '
   return { answer, run };
 }
 
+/** The sign-in routes over a flow that can run nothing: these tests are about the harness, not the sign-in. */
+const inertSignInRoutes = () =>
+  antigravitySignInRoutes(
+    new AntigravitySignInFlow({
+      program: async () => undefined,
+      spawn: async () => {
+        throw new Error('no program here');
+      },
+      nowMs: () => 0,
+      after: () => () => undefined,
+    }),
+  );
+
 describe('Antigravity on one machine sign-in', () => {
   test('it declares a machine sign-in, accepts no login kind, and discovers the binary by its version', async () => {
     const f = await fixture();
@@ -188,6 +203,7 @@ describe('Antigravity on one machine sign-in', () => {
       build(ctx) {
         own = ctx.kernel;
         return {
+          routes: inertSignInRoutes(),
           hooks: {
             'harnesses:antigravity': antigravityHarness(ctx.kernel, () => ({ permissionMode: 'skip' })),
             'start.decide': async () => ({ allow: true }),
@@ -211,7 +227,10 @@ describe('Antigravity on one machine sign-in', () => {
       build(ctx) {
         own = ctx.kernel;
         harness = antigravityHarness(ctx.kernel, () => ({ permissionMode: 'skip' }));
-        return { hooks: { 'harnesses:antigravity': harness, 'start.decide': async () => ({ allow: true }) } };
+        return {
+          routes: inertSignInRoutes(),
+          hooks: { 'harnesses:antigravity': harness, 'start.decide': async () => ({ allow: true }) },
+        };
       },
     });
     const host = await testHost({

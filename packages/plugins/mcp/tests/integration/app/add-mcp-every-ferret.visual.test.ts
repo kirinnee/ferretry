@@ -122,6 +122,44 @@ describe('Add MCP server: Every ferret', () => {
         await context.close();
       }, 60_000);
 
+      it(`every field of the form is one even width, at ${viewport.name}, ${mode}`, async () => {
+        const context = await newContext(viewport, mode);
+        const tab = await open(context, mode, 'default');
+        await tab.waitForSelector('[data-add-mcp] .fy-choice-card');
+        // The scope cards, the Type options and the text fields all start and end on the same two edges (the owner saw the
+        // cards stop short of the inputs, and the Type options as wide as their words).
+        const edges = await tab.evaluate(() => {
+          const read = (selector: string) =>
+            [...document.querySelectorAll(selector)].map(node => {
+              const box = node.getBoundingClientRect();
+              return { left: Math.round(box.left * 2) / 2, right: Math.round(box.right * 2) / 2 };
+            });
+          return {
+            cards: read('[data-add-mcp] .fy-choice-card'),
+            types: read('[data-add-mcp] .fy-segmented'),
+            options: read('[data-add-mcp] .fy-segmented__option'),
+            inputs: read('[data-add-mcp] input.kt-input'),
+          };
+        });
+        const field = edges.inputs[0];
+        if (field === undefined) throw new Error('the form drew no text field');
+        expect(edges.cards).toHaveLength(3);
+        for (const card of edges.cards) {
+          expect(card.left, 'a scope card starts where the fields start').toBeCloseTo(field.left, 0);
+          expect(card.right, 'a scope card ends where the fields end').toBeCloseTo(field.right, 0);
+        }
+        const [type] = edges.types;
+        expect(type?.right, 'the Type row ends where the fields end').toBeCloseTo(field.right, 0);
+        const [first, second] = edges.options;
+        expect(first && second, 'two Type options').toBeTruthy();
+        expect((first?.right ?? 0) - (first?.left ?? 0), 'the two Type options are one width').toBeCloseTo(
+          (second?.right ?? 0) - (second?.left ?? 0),
+          0,
+        );
+        await shoot(tab, `${viewport.name}-${mode}-even-fields`);
+        await context.close();
+      }, 60_000);
+
       it(`says you'll sign in next, at ${viewport.name}, ${mode}`, async () => {
         const context = await newContext(viewport, mode);
         const tab = await open(context, mode, 'oauth');

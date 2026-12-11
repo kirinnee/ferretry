@@ -1,0 +1,185 @@
+/**
+ * THE SLOW-CONNECTION INDICATOR: a small icon in the top chrome (the shell's `indicators` slot: the phone's title bar and the
+ * side bar's top row) while the link mode is `saver`. It is a status, not an error, and not a full-width banner: the
+ * connection works, it is only slow (owner: "the slow thing should be an indicator, not the full thing").
+ *
+ * A tap opens one small panel: what the mode does and WHY it is on — only what was measured. A second tap, Escape or a tap
+ * outside closes it. "Hide for this visit" removes the icon until the page is reloaded; within the visit it comes back once
+ * the link was fine and then slow again, because that is a new thing to say. The mode is always automatic, so there is no
+ * switch to offer.
+ *
+ * The shell may draw the indicator in more than one place at once (the title bar, and the phone's menu), so what is shared —
+ * hidden for this visit — lives in this module, not in one copy's state.
+ */
+
+import { Snail } from 'lucide-react';
+import { createElement, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
+import type { LinkModePort } from '../../../contract/index.ts';
+import { DROPS_WINDOW_MS, type LinkReason } from './detector.ts';
+
+/** What the mode does, the first line of the panel. */
+export const LINK_INDICATOR_TEXT = 'Slow connection: saving data. Text first, voice on this phone.';
+/** The icon's name for a screen reader (it has no visible words). */
+export const LINK_INDICATOR_LABEL = 'Slow connection: saving data. Show why';
+const LINK_INDICATOR_HIDE = 'Hide for this visit';
+
+const seconds = (ms: number): string => (ms / 1000).toFixed(1);
+
+/** What the detector measured when it turned on, as words that follow "because". */
+export const linkReasonWords = (reason: LinkReason | undefined): string => {
+  if (reason?.kind === 'slow') return `replies take about ${seconds(reason.medianMs)}\u00a0s`;
+  if (reason?.kind === 'drops')
+    return `the connection dropped ${String(reason.outages)} times in ${String(DROPS_WINDOW_MS / 60_000)} minutes`;
+  return 'this device says its network is slow, or saving data is on';
+};
+
+/** The one line that says why the indicator is up. */
+export const linkIndicatorWhy = (reason: LinkReason | undefined): string => `Shown because ${linkReasonWords(reason)}.`;
+
+interface LinkIndicatorSource extends LinkModePort {
+  /** Why the mode is on; `undefined` while it is off. */
+  reason(): LinkReason | undefined;
+}
+
+export interface LinkIndicatorPorts {
+  readonly mode: LinkIndicatorSource;
+}
+
+/* ---------- hidden for this visit: one value for every copy, gone on reload ---------- */
+
+let hiddenThisVisit = false;
+const hideListeners = new Set<() => void>();
+const setHidden = (next: boolean): void => {
+  if (next === hiddenThisVisit) return;
+  hiddenThisVisit = next;
+  for (const listener of [...hideListeners]) listener();
+};
+const subscribeHidden = (listener: () => void): (() => void) => {
+  hideListeners.add(listener);
+  return () => {
+    hideListeners.delete(listener);
+  };
+};
+const readHidden = (): boolean => hiddenThisVisit;
+
+/** Test-only: start a new visit, as a reload does. */
+export const newVisitForTest = (): void => {
+  hiddenThisVisit = false;
+};
+
+/** Where the panel opens: under the icon, kept on screen with a 16 px gutter. */
+const PANEL_WIDTH = 288;
+const placeUnder = (button: HTMLElement): { top: number; left: number; width: number } => {
+  const box = button.getBoundingClientRect();
+  const width = Math.min(PANEL_WIDTH, window.innerWidth - 32);
+  const left = Math.min(Math.max(16, box.right - width), window.innerWidth - width - 16);
+  return { top: box.bottom + 4, left, width };
+};
+
+function LinkIndicator({ held }: { readonly held: LinkIndicatorPorts }) {
+  const mode = useSyncExternalStore(held.mode.subscribe, held.mode.linkMode, () => 'normal' as const);
+  const hidden = useSyncExternalStore(subscribeHidden, readHidden, readHidden);
+  const saver = mode === 'saver';
+  const [open, setOpen] = useState<{ top: number; left: number; width: number } | undefined>(undefined);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  // The link is fine again: what was hidden is over, so the next slow spell is told afresh.
+  useEffect(() => {
+    if (!saver) {
+      setHidden(false);
+      setOpen(undefined);
+    }
+  }, [saver]);
+  const close = useCallback((refocus: boolean) => {
+    setOpen(undefined);
+    if (refocus) button.current?.focus();
+  }, []);
+  // Escape closes (focus back on the icon); a tap outside the icon and the panel closes too.
+  useEffect(() => {
+    if (open === undefined) return undefined;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      close(true);
+    };
+    const onPointer = (event: PointerEvent): void => {
+      const target = event.target as Node | null;
+      if (target !== null && (button.current?.contains(target) || panel.current?.contains(target))) return;
+      close(false);
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointer);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointer);
+    };
+  }, [open, close]);
+  if (!saver || hidden) return null;
+  return createElement(
+    'span',
+    { className: 'inline-flex', 'data-link-indicator': '' },
+    createElement(
+      'button',
+      {
+        ref: button,
+        type: 'button',
+        'aria-label': LINK_INDICATOR_LABEL,
+        'aria-expanded': open !== undefined,
+        'aria-controls': panelId,
+        'data-link-indicator-button': '',
+        onClick: (event: { currentTarget: HTMLButtonElement }) =>
+          open === undefined ? setOpen(placeUnder(event.currentTarget)) : close(false),
+        className:
+          'inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-control bg-transparent text-accent hover:bg-surface',
+      },
+      createElement(Snail, { size: 18, 'aria-hidden': true }),
+    ),
+    open === undefined
+      ? null
+      : createPortal(
+          createElement(
+            'div',
+            {
+              ref: panel,
+              id: panelId,
+              role: 'dialog',
+              'aria-label': 'Slow connection',
+              'data-link-indicator-panel': '',
+              style: { position: 'fixed', top: open.top, left: open.left, width: open.width, zIndex: 60 },
+              className:
+                'flex flex-col gap-1 rounded-control border border-border bg-surface px-3 py-2 text-meta text-fg shadow-lg',
+            },
+            createElement('p', { className: 'm-0' }, LINK_INDICATOR_TEXT),
+            createElement(
+              'p',
+              { className: 'm-0 text-muted', 'data-link-indicator-why': '' },
+              linkIndicatorWhy(held.mode.reason()),
+            ),
+            createElement(
+              'button',
+              {
+                type: 'button',
+                'data-link-indicator-hide': '',
+                onClick: () => {
+                  setOpen(undefined);
+                  setHidden(true);
+                },
+                className: 'inline-flex min-h-[44px] items-center self-start bg-transparent text-accent underline',
+              },
+              LINK_INDICATOR_HIDE,
+            ),
+          ),
+          document.body,
+        ),
+  );
+}
+
+/** The indicator the shell draws in its top chrome. `ports` is read when drawn: `undefined` until the connect parts exist. */
+export function linkIndicatorView(ports: () => LinkIndicatorPorts | undefined) {
+  return function LinkIndicatorView() {
+    const held = ports();
+    return held === undefined ? null : createElement(LinkIndicator, { held });
+  };
+}

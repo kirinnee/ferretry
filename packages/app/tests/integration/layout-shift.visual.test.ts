@@ -211,7 +211,9 @@ const ROUTES = [
   { name: 'projects', path: '/d/ws/projects', ready: '.fy-main' },
   { name: 'insights', path: '/d/ws/insights', ready: '.fy-main' },
   { name: 'settings', path: '/d/ws/settings', ready: '.fy-page' },
-  { name: 'this-device', path: '/settings', ready: '[data-palette-chips]' },
+  { name: 'look-and-feel', path: '/d/ws/settings/appearance', ready: '[data-palette-chips]' },
+  { name: 'this-device', path: '/d/ws/settings/device', ready: '[data-setting-row="Density"] [data-setting-preview]' },
+  // This device's lazy panels (Ferret list, from a plugin) draw above Storage; the page has settled once the last one has.
 ] as const;
 
 describe('a route draws and settles without moving anything that was already on screen', () => {

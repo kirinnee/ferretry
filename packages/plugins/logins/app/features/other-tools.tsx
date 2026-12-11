@@ -9,7 +9,7 @@
  * - A tool no provider is made for (OpenCode takes any key login) says so: the providers below are its logins.
  */
 import { daemonSettingsHref, useOptionalRouter } from '@ferretry/app';
-import type { ProviderPresetCatalog } from '../../contract/index.ts';
+import { LOGIN_ACTION_LABEL, loginWayOf, type ProviderPresetCatalog } from '../../contract/index.ts';
 import { HARNESSES } from '../lib/logins-view.ts';
 import { usableHarnesses } from './provider-grid.tsx';
 
@@ -50,13 +50,15 @@ export function OtherTools({
       <ul className="fy-lg-tiles">
         {tools.map(tool => {
           const providers = providersOfTool(catalog, tool.key);
+          // The one plain line of how this tool gets its login, the same words every tool row uses (login-way.ts).
+          const way = loginWayOf({ machine: tool.machine === true, accepts: tool.accepts });
           if (tool.machine === true) {
             const to = daemon === undefined ? undefined : addRuntimeHref(daemon, tool.key);
             const body = (
               <>
                 <span className="text-row font-semibold text-fg">{tool.label}</span>
                 <span className="text-cell leading-base text-muted" data-other-tool-note={tool.key}>
-                  {`${tool.label} signs in once for the whole machine, through its own program, so there is no login to add here. Set up its runtime in Settings › Runtimes, then sign in with its own program.`}
+                  {`${way.words}, once for the whole machine: there is no login to add here. Set up its runtime in Settings › Runtimes, then sign in with its program.`}
                 </span>
                 <span className="text-cell font-semibold text-accent" data-other-tool-action={tool.key}>
                   {`Set up the ${tool.label} runtime`}
@@ -89,14 +91,19 @@ export function OtherTools({
           }
           const note =
             providers.length > 0
-              ? `${tool.label} signs in with ${providers.map(preset => preset.label).join(' or ')}.`
-              : `${tool.label} takes any key login: add one from the providers below.`;
+              ? `${way.words}: ${providers.map(preset => preset.label).join(' or ')}.`
+              : `${way.words}: add one from the providers below.`;
           const content = (
             <>
               <span className="text-row font-semibold text-fg">{tool.label}</span>
               <span className="text-cell leading-base text-muted" data-other-tool-note={tool.key}>
                 {note}
               </span>
+              {providers.length > 0 ? (
+                <span className="text-cell font-semibold text-accent" data-other-tool-action={tool.key}>
+                  {LOGIN_ACTION_LABEL[way.action]}
+                </span>
+              ) : null}
             </>
           );
           return (
