@@ -352,3 +352,63 @@ describe('ordinary import paths are shown, secret-shaped values are not', () => 
       });
     });
 });
+
+describe('a real Go file with a CamelCase organisation stays readable (Files view, round 2)', () => {
+  const TIN_MAIN = [
+    'package main',
+    '',
+    'import (',
+    '\t"github.com/AtomiCloud/nitroso-tin/cmds"',
+    '\t"github.com/AtomiCloud/nitroso-tin/lib/auth"',
+    '\t"github.com/AtomiCloud/nitroso-tin/lib/buyer"',
+    '\t"github.com/AtomiCloud/nitroso-tin/lib/encryptor"',
+    '\t"github.com/AtomiCloud/nitroso-tin/lib/enricher"',
+    '\t"github.com/AtomiCloud/nitroso-tin/lib/otelredis"',
+    '\t"github.com/AtomiCloud/nitroso-tin/lib/zinc"',
+    '\t"github.com/AtomiCloud/nitroso-tin/system/config"',
+    '\t"github.com/AtomiCloud/nitroso-tin/system/telemetry"',
+    '\t"github.com/google/uuid"',
+    '\t"github.com/urfave/cli/v2"',
+    '\t"go.opentelemetry.io/otel"',
+    ')',
+  ].join('\n');
+
+  it('shows all twelve import lines unmasked', async () => {
+    await new FakeRedaction(new Map()).read(async scope => {
+      const text = await redactedFile(TIN_MAIN, scope);
+      should(text.covered).be.false();
+      should(text.text === TIN_MAIN).be.true();
+    });
+  });
+
+  it('still masks a token glued onto a Go import-shaped path', async () => {
+    const fake = `ghp_${'aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jL5'}`;
+    await new FakeRedaction(new Map()).read(async scope => {
+      const text = await redactedFile(`\t"github.com/org/repo/${fake}"`, scope);
+      should(text.covered).be.true();
+      should(text.text.includes(fake)).be.false();
+    });
+  });
+});
+
+describe('camelCase path words do not open a hole for mixed-case noise', () => {
+  for (const [name, line, secret] of [
+    [
+      'letters-only noise glued to a path',
+      '"github.com/AtomiCloud/nitroso-tin/lib/kQzXrWpLmNbVcDfGhJtYuIoPaSeRtYuIk"',
+      'kQzXrWpLmNbVcDfGhJtYuIoPaSeRtYuIk',
+    ],
+    [
+      'an AWS secret in a path',
+      '"github.com/AtomiCloud/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"',
+      'bPxRfiCYEXAMPLEKEY',
+    ],
+  ] as const)
+    it(`still masks ${name}`, async () => {
+      await new FakeRedaction(new Map()).read(async scope => {
+        const text = await redactedFile(line, scope);
+        should(text.covered).be.true();
+        should(text.text.includes(secret)).be.false();
+      });
+    });
+});
