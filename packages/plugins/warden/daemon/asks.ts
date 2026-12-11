@@ -5,6 +5,7 @@ import {
   ASK_STATES,
   type AskId,
   type RaiseInput,
+  NOTICE_BUZZ_URGENCY,
   type RaiseKey,
   RaiseKeySchema,
 } from '@ferretry/core-asks/contract/v2';
@@ -65,6 +66,19 @@ const sourceOf = (ask: AskRow): AgendaSource => {
   return ask.raisedBy === 'agent' && ask.type !== 'notice' ? 'question' : 'agent-raised';
 };
 
+/** The urgency of a notice that does not ask for the phone: one below the line Access buzzes from. */
+const QUIET_NOTICE_URGENCY = NOTICE_BUZZ_URGENCY - 1;
+
+/** A plain notice on one ferret's board that no flag stands behind; `ping` is the one thing that buzzes the phone. */
+interface WardenNotice {
+  readonly sourceRef: string;
+  readonly subject: string;
+  readonly why: string;
+  readonly howToResolve: string;
+  readonly context: string;
+  readonly ping?: true;
+}
+
 /** What a notice says, as one ask: the Warden's words, bounded to what Asks takes. */
 interface NoticeWords {
   readonly subject: string;
@@ -120,7 +134,8 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       await this.asks.close(ask.id, { reason: 'source-gone' }, { requestId: requestIdOf('close', ask.id) });
   }
 
-  private noticeInput(about: RaiseInput['about'], words: NoticeWords, urgency: number): RaiseInput {
+  /** A notice buzzes the phone exactly when it says `ping`: Asks reads the buzz off the urgency, Access buzzes once per ask. */
+  private noticeInput(about: RaiseInput['about'], words: NoticeWords, ping: boolean): RaiseInput {
     return {
       kind: 'notice',
       title: oneLine(words.subject, 240),
@@ -128,7 +143,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       howToResolve: oneLine(words.howToResolve, 2_048),
       ...(words.context === undefined || words.context === '' ? {} : { context: words.context }),
       raisedBy: 'daemon',
-      urgency,
+      urgency: ping ? NOTICE_BUZZ_URGENCY : QUIET_NOTICE_URGENCY,
       about,
     };
   }
@@ -199,7 +214,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
             howToResolve: request.howToResolve,
             context: request.context,
           },
-          1,
+          request.ping,
         ),
       );
       return 'created';
@@ -232,34 +247,19 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /** A plain notice on one ferret's board that no flag stands behind (the auto-revive breaker's). */
-  async notice(
-    sessionId: string,
-    notice: {
-      readonly sourceRef: string;
-      readonly subject: string;
-      readonly why: string;
-      readonly howToResolve: string;
-      readonly context: string;
-    },
-  ): Promise<WardenAgendaWrite> {
+  async notice(sessionId: string, notice: WardenNotice): Promise<WardenAgendaWrite> {
     return (await this.noticeOutcome(sessionId, notice)).write;
   }
 
   /** {@link notice}, and WHY when it was refused (the Asks port's own sentence, such as a full board). */
   async noticeOutcome(
     sessionId: string,
-    notice: {
-      readonly sourceRef: string;
-      readonly subject: string;
-      readonly why: string;
-      readonly howToResolve: string;
-      readonly context: string;
-    },
+    notice: WardenNotice,
   ): Promise<{ readonly write: WardenAgendaWrite; readonly reason?: string }> {
     try {
       const key = this.entries.entryOf(notice.sourceRef, sessionId);
       if ((await this.openByKey(key)).length > 0) return { write: 'unchanged' };
-      await this.raiseStanding(key, this.noticeInput({ kind: 'ferret', ref: sessionId }, notice, 1));
+      await this.raiseStanding(key, this.noticeInput({ kind: 'ferret', ref: sessionId }, notice, notice.ping === true));
       return { write: 'created' };
     } catch (error) {
       return { write: 'rejected', reason: error instanceof Error ? oneLine(error.message, 240) : 'it was refused' };
@@ -276,7 +276,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
     const key = RaiseKeySchema.parse(ORPHANS_ENTRY);
     if (item === undefined) return await this.close(await this.openByKey(key));
     if (!announce && (await this.openByKey(key)).length === 0) return;
-    await this.raiseStanding(key, this.noticeInput({ kind: 'machine' }, { ...item }, 2));
+    await this.raiseStanding(key, this.noticeInput({ kind: 'machine' }, { ...item }, false));
   }
 
   /**
@@ -304,7 +304,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
                 .filter(part => part !== undefined && part !== '')
                 .join('\n\n'),
             },
-            2,
+            request.ping === true,
           ),
         );
         await listed.write(ref, members);
