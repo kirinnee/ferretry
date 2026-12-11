@@ -100,10 +100,19 @@ export interface GateBoard {
   card(id: TaskId): Promise<GateTask | undefined>;
   cards(): Promise<readonly GateTask[]>;
   /**
-   * Applies one action as `caller`; throws the board's refusal. `expect` is checked in the same write: the task must
-   * still sit in that lane by that entry, or nothing is written.
+   * Applies one action as `caller`; throws a `BoardError` for the board's own refusal (nothing was written). `expect` is
+   * checked in the same write: the task must still sit in that lane by that entry, or nothing is written. `requestId` makes
+   * the write exactly-once in the card database itself: the same id again is answered from the first write, so an answer
+   * applied before a crash is not applied a second time after it. Any OTHER throw is an unknown outcome (the write may
+   * have committed).
    */
-  act(id: TaskId, request: TaskActionRequest, caller: BoardCaller, expect?: GateExpectation): Promise<void>;
+  act(
+    id: TaskId,
+    request: TaskActionRequest,
+    caller: BoardCaller,
+    expect?: GateExpectation,
+    requestId?: string,
+  ): Promise<void>;
   /**
    * The daemon's own move of a task out of a try-it lane into the closed lane, reason beside it: the one pass of a gate
    * that is not the owner's. Written only while the task still sits at `expect`; `false` when it did not close.
@@ -215,6 +224,9 @@ const serially = async <T>(queues: Map<TaskId, Promise<unknown>>, key: TaskId, w
  * timer and request queues, so a pass over thousands of tasks held the loop for its whole length (bs-M, F8190).
  */
 export const PASS_CHUNK = 50;
+
+/** The request id of a board write made for an owner's answer: the answer's id, so each answer writes once. */
+const GATE_ANSWER_REQUEST = 'gate-answer:';
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -629,10 +641,9 @@ export class GateItems implements TaskWriteObserver {
   /** "Not yet" with words: kept on the task as the owner's, and told to its ferret. The task stays where it is. */
   private async notYet(task: Task, words: string, answer: GateAnswer): Promise<void> {
     const source = `owner (ask ${ASK_REFERENCE_SIGIL}${answer.ask.id})`;
-    // An ask is answered once, so these words from this ask are on the task already when the answer is replayed (a process
-    // that died after the write and before the feed's cursor): they are kept once.
-    const kept = task.clarifications.some(note => note.source === source && note.text === words);
-    const refusal = kept ? undefined : await this.act(task.id, { action: 'clarify', text: words, source }, answer);
+    // The write is keyed by the answer's id in the card database, so a replay (a process that died after the write and
+    // before the feed's cursor) keeps these words once.
+    const refusal = await this.act(task.id, { action: 'clarify', text: words, source }, answer);
     if (refusal !== undefined)
       this.ports.diagnostics.warn(`the owner's words on ${formatTaskRef(task)} were not kept: ${refusal.message}`);
     await this.ports.words
@@ -646,7 +657,11 @@ export class GateItems implements TaskWriteObserver {
       );
   }
 
-  /** One board act as the owner; the board's refusal as a gate refusal. */
+  /**
+   * One board act as the owner, once per answer (the answer's id is the request id). The board's own refusal, made before
+   * anything was written, is a gate refusal; any other failure is an UNKNOWN outcome (the write may have committed) and
+   * throws, so the answer stays owed and is tried again, finding its first write.
+   */
   private async act(
     id: TaskId,
     request: TaskActionRequest,
@@ -654,15 +669,15 @@ export class GateItems implements TaskWriteObserver {
     expect?: GateExpectation,
   ): Promise<GateRefusal | undefined> {
     try {
-      await this.ports.board.act(id, request, answer.caller, expect);
+      await this.ports.board.act(id, request, answer.caller, expect, `${GATE_ANSWER_REQUEST}${answer.answerId}`);
       return undefined;
     } catch (error) {
-      // Only a failure of the store can clear by itself (or a lost race); the board's own verdict is final.
-      const transient = !(error instanceof BoardError) || error.code === 'version-conflict';
+      if (!(error instanceof BoardError)) throw error;
+      // The board's own verdict is final; a lost race wrote nothing and may clear by itself.
       return {
         code: 'not-moved',
         message: `${formatTaskRef({ id })} was not moved: ${errorText(error)}`,
-        ...(transient ? { retry: true as const } : {}),
+        ...(error.code === 'version-conflict' ? { retry: true as const } : {}),
       };
     }
   }

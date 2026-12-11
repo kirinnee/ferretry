@@ -172,7 +172,7 @@ const fixture = (
     readonly toldFails?: boolean;
     readonly carryFails?: boolean;
     readonly actFails?: (request: TaskActionRequest) => boolean;
-    /** What a failing `act` throws (the board's own verdict, a lost race, or a failure of the store); a plain error when omitted. */
+    /** What a failing `act` throws (the board's own verdict, a lost race, or a failure of the store); the board's own verdict when omitted. */
     readonly actError?: Error;
     readonly yieldToLoop?: () => Promise<void>;
   } = {},
@@ -204,6 +204,8 @@ const fixture = (
     };
   };
   const boardCalls = { card: 0 };
+  /** Every act the gates made, with the request id it carried. */
+  const acts: { readonly request: TaskActionRequest; readonly requestId: string | undefined }[] = [];
   const board: GateBoard = {
     card: async id => {
       boardCalls.card += 1;
@@ -211,9 +213,11 @@ const fixture = (
     },
     cards: async () =>
       (await Promise.all([...store.cards.keys()].map(read))).flatMap(each => (each === undefined ? [] : [each])),
-    act: async (id, request, caller, expect) => {
-      if (options.actFails?.(request) === true) throw options.actError ?? new Error('the board refused');
-      await service.act(id, request, caller, expect);
+    act: async (id, request, caller, expect, requestId) => {
+      if (options.actFails?.(request) === true)
+        throw options.actError ?? new BoardError('invalid', 'the board refused');
+      acts.push({ request, requestId });
+      await service.act(id, request, caller, expect, requestId);
     },
     closeNothingToTry: async (id, expect, reason) => await service.closeWhereNothingToTry(id, expect, reason),
   };
@@ -261,6 +265,7 @@ const fixture = (
     service,
     obligations,
     boardCalls,
+    acts,
     warnings,
     told,
     answer,
@@ -503,20 +508,14 @@ describe('answering a card ask', () => {
     should(w.stored().clarifications.at(-1)?.text).equal('after lunch');
   });
 
-  it('should keep the owner’s Not yet words once when the same ask is answered again after a restart lost the applied ids', async () => {
+  it('should write the owner’s Not yet words under the answer’s id, so the card database keeps them once however often the answer is applied', async () => {
     const w = fixture([external({ laneId: 'todo' })]);
     await w.service.act('F1', { action: 'move', to: 'plan', reason: 'plan first' }, OWNER);
     const [open] = await w.obligations.open('F1');
 
     await w.answer(open?.entry ?? '', { answerId: 'ans-first', choice: 'Not yet', text: 'after lunch' });
-    const replay = await w.answer(open?.entry ?? '', {
-      answerId: 'ans-second',
-      choice: 'Not yet',
-      text: 'after lunch',
-    });
 
-    should(replay).eql({ handled: true, applied: true });
-    should(w.stored().clarifications.filter(note => note.text === 'after lunch')).have.length(1);
+    should(w.acts.map(each => [each.request.action, each.requestId])).eql([['clarify', 'gate-answer:ans-first']]);
   });
 
   it('should refuse files with anything but a Not good, and where this daemon carries none', async () => {
@@ -796,7 +795,10 @@ describe('a gate that cannot reach its neighbours says so and goes on', () => {
 
 describe('an answer the board or the ferret does not take', () => {
   it('should refuse as not-moved, and look at the card’s ask again, when the board refuses the move', async () => {
-    const w = fixture([external()], { actFails: request => request.action === 'move' });
+    const w = fixture([external()], {
+      actFails: request => request.action === 'move',
+      actError: new BoardError('version-conflict', 'the board refused'),
+    });
     await w.service.trigger('F1', 'release.running');
     const [open] = await w.obligations.open('F1');
 
@@ -814,7 +816,6 @@ describe('an answer the board or the ferret does not take', () => {
       [new BoardError('reason-required', 'say why'), false],
       [new BoardError('not-found', 'no such task'), false],
       [new BoardError('version-conflict', 'read it again'), true],
-      [new BoardUnavailableError('the store is damaged'), true],
     ] as const) {
       const w = fixture([external()], { actFails: request => request.action === 'move', actError: error });
       await w.service.trigger('F1', 'release.running');
@@ -824,6 +825,21 @@ describe('an answer the board or the ferret does not take', () => {
 
       should(outcome).match({ handled: true, refused: { code: 'not-moved' } });
       should('retry' in (outcome as { refused: object }).refused).equal(retry);
+    }
+  });
+
+  it('should THROW, not refuse, when a board act fails any other way: the write may have committed, so the answer stays owed', async () => {
+    for (const error of [new BoardUnavailableError('the store is damaged'), new Error('the disk went away')]) {
+      const w = fixture([external()], { actFails: request => request.action === 'move', actError: error });
+      await w.service.trigger('F1', 'release.running');
+      const [open] = await w.obligations.open('F1');
+
+      const outcome = await w.answer(open?.entry ?? '', { choice: 'Done' }).then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+
+      should(outcome).equal(error);
     }
   });
 

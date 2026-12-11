@@ -392,8 +392,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
         blockedByOf: async task => (await service.card(task.id)).card.blockedBy,
       });
     },
-    act: async (id, request, caller, expect) => {
-      await service.act(id, request, caller, expect);
+    act: async (id, request, caller, expect, requestId) => {
+      await service.act(id, request, caller, expect, requestId);
     },
     closeNothingToTry: async (id, expect, reason) => await service.closeWhereNothingToTry(id, expect, reason),
   };
@@ -712,7 +712,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   /** The answers feed: the answer is already committed, so what happens next is about the CURSOR, not the ask. */
   const applyFromFeed = async (answer: ApplyingAnswer): Promise<FeedOutcome> => {
-    const outcome = await applyDetailed(answer);
+    // A throw is an unknown outcome (the write may have committed): the feed counts it and tries the answer again, which finds
+    // its first write by the answer id.
+    const outcome = await applyDetailed(answer).catch(
+      (error: unknown): Applied => refusal(`the board could not tell whether it wrote: ${String(error)}`, 'transient'),
+    );
     if (outcome === 'applied') return 'applied';
     if (outcome.kind === 'gone') return 'gone';
     return { refused: outcome.refused, retry: outcome.kind === 'transient' };
