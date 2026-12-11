@@ -6,36 +6,30 @@ set -euo pipefail
 # a stock GitHub runner with no Nix.
 #
 #   nightly-int-verdict.sh gate
-#       Decide whether the full set runs.
-#       A PUSH to the base branch runs it UNLESS it is COVERED (decided 2026-12-11 by the lead after a skipped push hid a
-#       base break (#3183); a run per push would be ~45 runner-hours a day and starve the pull requests' full-ci). Covered
-#       = the push is the merge of a pull request whose head has a SUCCESSFUL `Full CI` check that tested exactly the
-#       base this push sits on (the push commit's first parent): the check's job log names it ("Merge <head> into <base>").
-#       Everything else runs: a Quick, Static or One Folder merge, a test-only fix, a direct push, a Full CI against an
-#       older base, and ANY failure to ask GitHub (a broken check must RUN, never skip). Writes `covered_kind=full-ci`
-#       and `covered_by=<the Full CI run id>`.
-#       A dispatch that asks for it with `gate: true` runs only when no run of this workflow on this branch has a GREEN
-#       or STILL-GOING integration job that started in the last FY_NIGHTLY_GATE_HOURS (22) hours: a day is taken by a run
-#       that is passing or not over yet, never by one that failed, timed out or was cancelled. Every other event (the
-#       nightly dispatch, schedule, plain dispatch) always runs. Writes `run=true|false` and, when it skips, `covered_by`
-#       and `covered_kind` (`day` for the 22 h rule) to $GITHUB_OUTPUT.
-#       A gate that cannot ask GitHub says so and RUNS: a broken gate must never skip a night.
+#       Decide whether the full set runs: ONE rule, a 2-HOUR WINDOW (FY_NIGHTLY_GATE_HOURS, default 2), applied to a push to
+#       the base branch and to a dispatch that asks for it with `gate: true`. Decided 2026-12-11 by the lead after a skipped
+#       push hid a base break (#3183); a run per push would be ~45 runner-hours a day and starve the pull requests' full-ci.
+#       The set runs unless some OTHER run of this workflow on this branch STARTED its integration part in the last 2 hours
+#       and that part is GREEN or STILL GOING. A red, timed-out or cancelled part never takes the slot, and neither does a
+#       run that skipped it or never reached it: the next push proves the fix. A push inside the window is skipped and says
+#       "covered by run <id> (started <time>)"; the Guard then waits for that run's end. A plain dispatch (and any other
+#       event) always runs. Writes `run=true|false` and, when it skips, `covered_by` and `covered_at` to $GITHUB_OUTPUT.
+#       A gate that cannot ask GitHub says so and RUNS: a broken gate must never skip a push.
 #
-#   nightly-int-verdict.sh guard <gate-result> <int-result> <gate-run> <covered-by> [<covered-kind>]
+#   nightly-int-verdict.sh guard <gate-result> <int-result> <gate-run> <covered-by> [<covered-at>]
 #       The push is RED when the integration job was skipped without a reason: the gate itself did not succeed, the
-#       gate said `run=true` and the job was skipped anyway, or the gate skipped it and cites no covering run. A push
-#       covered by a Full CI (`covered-kind` full-ci: the gate already read that check as SUCCESSFUL and finished) says
-#       "covered by run <id>" and is green. Any other cited run (the 22 h rule) must have its integration part ENDED
-#       `success` (read again from GitHub). A covering run that is still RUNNING is WAITED for
-#       (poll every FY_GUARD_POLL_SECONDS, 60; at most FY_GUARD_WAIT_SECONDS, 3300 s = 55 min, inside the Guard job's own
+#       gate said `run=true` and the job was skipped anyway, or the gate skipped it and cites no covering run. The cited
+#       run must have its integration part ENDED `success` (read from GitHub). A covering run that is still RUNNING is WAITED
+#       for (poll every FY_GUARD_POLL_SECONDS, 60; at most FY_GUARD_WAIT_SECONDS, 3300 s = 55 min, inside the Guard job's own
 #       60-minute timeout) and the push takes whatever it ends as: a covering run that is then cancelled, failed or timed
 #       out leaves the push RED, never green-but-untested (push 217c8d1762 was skipped under a running dispatch that was
 #       then cancelled, and nothing covered it). A job that ran is the verdict job's to judge, so the guard passes it.
 #       No loop: nothing here starts a run; the next push's gate sees the red covering run and runs the set.
 #
-#   nightly-int-verdict.sh verdict <parts-dir> <int-job-result> [<shards-result> [<covered-kind> <covered-by>]]
-#       A push whose integration job was skipped because a Full CI covers it (<covered-kind> full-ci) says "covered by run
-#       <id>", exits 0 and touches no issue; any other skipped push is red.
+#   nightly-int-verdict.sh verdict <parts-dir> <int-job-result> [<shards-result> [<covered-by> [<covered-at>]]]
+#       A push whose integration job was skipped under a covering run (<covered-by>, named by the gate) says "covered by
+#       run <id> (started <time>)", exits 0 and touches no issue: the Guard job is what holds it to that run's end. Any other
+#       skipped push is red.
 #       Judge the night from the logs and the per-shard `<shard>.expected` file lists (integration.sh writes them) of the
 #       `integration-parts` artifact. RED when the job did not succeed, a shard
 #       exited non-zero or left no exit file, a test file failed, or any file never started or never finished: a
@@ -91,80 +85,16 @@ newer_run() {
     --jq "[.workflow_runs[] | select(.id > ${GITHUB_RUN_ID:-0}) | .id] | max // empty"
 }
 
-# A job conclusion that stands for a day's full run: green, or not over yet.
-covers_the_day() {
+# A job conclusion that holds the window's slot: green, or not over yet.
+covers_the_window() {
   [[ $1 == "success" || $1 == "active" ]]
 }
 
-# Is the pushed commit covered by a Full CI that passed against the base it sits on? Returns 0 with the Full CI run id in
-# `cover_run`, or 1 with the reason in `cover_why`. Every failure to read (commit, pull requests, checks, a job log) is
-# 1: a broken check must RUN the set, never skip it. Globals on purpose: a command substitution would lose the reason.
-cover_run="" cover_why=""
-full_ci_cover() {
-  local sha=$1 branch=$2 repo="${GITHUB_REPOSITORY:-}"
-  local parent head urls url run_id job_id tested
-  cover_run="" cover_why=""
-  if ! parent="$(gh api "repos/${repo}/commits/${sha}" --jq '.parents[0].sha // empty')" || [[ -z ${parent} ]]; then
-    cover_why="could not read the first parent of ${sha}"
-    return 1
-  fi
-  # The merged pull request of THIS commit into this branch (the endpoint also lists open pull requests that contain it).
-  if ! head="$(gh api "repos/${repo}/commits/${sha}/pulls?per_page=100" \
-    --jq "[.[] | select(.merged_at != null and .base.ref == \"${branch}\" and .merge_commit_sha == \"${sha}\")] | first | .head.sha // empty")"; then
-    cover_why="could not list the pull requests of ${sha}"
-    return 1
-  fi
-  if [[ -z ${head} ]]; then
-    cover_why="${sha} is not the merge of a pull request (a direct push)"
-    return 1
-  fi
-  # Every successful Full CI check of that head, newest first (a later skipped or cancelled check never hides an earlier pass).
-  if ! urls="$(gh api "repos/${repo}/commits/${head}/check-runs?check_name=Full%20CI&filter=all&per_page=100" \
-    --jq '[.check_runs[] | select(.name == "Full CI" and .conclusion == "success")] | sort_by(.completed_at) | reverse | .[].details_url')"; then
-    cover_why="could not list the checks of ${head}"
-    return 1
-  fi
-  if [[ -z ${urls} ]]; then
-    cover_why="pull request head ${head} has no successful Full CI check"
-    return 1
-  fi
-  for url in ${urls}; do
-    if [[ ! ${url} =~ /actions/runs/([0-9]+)/job/([0-9]+) ]]; then
-      continue
-    fi
-    run_id=${BASH_REMATCH[1]} job_id=${BASH_REMATCH[2]}
-    # The base a pull request run tested is only in its checkout log: "HEAD is now at <merge> Merge <head> into <base>".
-    if ! tested="$(gh api --allow-escape-sequences "repos/${repo}/actions/jobs/${job_id}/logs" |
-      grep -Eo "Merge ${head} into [0-9a-f]{40}" | head -1 | grep -Eo '[0-9a-f]{40}$')" || [[ -z ${tested} ]]; then
-      cover_why="could not read the tested base from the Full CI log of run ${run_id}"
-      continue
-    fi
-    if [[ ${tested} == "${parent}" ]]; then
-      cover_run=${run_id}
-      return 0
-    fi
-    cover_why="Full CI run ${run_id} tested base ${tested:0:10}, not this push's base ${parent:0:10}"
-  done
-  [[ -n ${cover_why} ]] || cover_why="no Full CI check of ${head} names its run"
-  return 1
-}
-
 gate() {
-  local event="${GITHUB_EVENT_NAME:-}" hours="${FY_NIGHTLY_GATE_HOURS:-22}" branch="${GITHUB_REF_NAME:-}"
+  local event="${GITHUB_EVENT_NAME:-}" hours="${FY_NIGHTLY_GATE_HOURS:-2}" branch="${GITHUB_REF_NAME:-}"
   local repo="${GITHUB_REPOSITORY:-}" current="${GITHUB_RUN_ID:-0}"
-  if [[ ${event} == "push" ]]; then
-    if full_ci_cover "${GITHUB_SHA:-}" "${branch}"; then
-      echo "📝 gate: covered by run ${cover_run}: its Full CI passed on this pull request's head against this push's base; the integration tier is skipped" | tee -a "${summary}"
-      emit_output "run=false"
-      emit_output "covered_by=${cover_run}"
-      emit_output "covered_kind=full-ci"
-    else
-      echo "📝 gate: not covered (${cover_why}); running the full set" | tee -a "${summary}"
-      emit_output "run=true"
-    fi
-    return 0
-  fi
-  if [[ ! (${event} == "workflow_dispatch" && ${FY_NIGHTLY_GATE_INPUT:-false} == "true") ]]; then
+  # A push and a dispatch that asks for the window are gated; a plain dispatch (and any other event) always runs.
+  if [[ ! (${event} == "push" || (${event} == "workflow_dispatch" && ${FY_NIGHTLY_GATE_INPUT:-false} == "true")) ]]; then
     echo "📝 gate: ${event} always runs the full set" | tee -a "${summary}"
     emit_output "run=true"
     return 0
@@ -172,35 +102,36 @@ gate() {
   local cutoff runs
   cutoff="$(date -u -d "${hours} hours ago" +%Y-%m-%dT%H:%M:%SZ)"
   if ! runs="$(gh api "repos/${repo}/actions/workflows/${workflow}/runs?branch=${branch}&per_page=50" \
-    --jq "[.workflow_runs[] | select(.id != ${current}) | select(.run_started_at >= \"${cutoff}\") | .id] | .[]")"; then
-    echo "⚠️ gate: could not list the runs of ${workflow}; running the full set rather than skipping a night" | tee -a "${summary}"
+    --jq "[.workflow_runs[] | select(.id != ${current}) | select(.run_started_at >= \"${cutoff}\") | \"\(.id) \(.run_started_at)\"] | .[]")"; then
+    echo "⚠️ gate: could not list the runs of ${workflow}; running the full set rather than skipping a push" | tee -a "${summary}"
     emit_output "run=true"
     return 0
   fi
-  local id state
-  for id in ${runs}; do
+  local id started state
+  while read -r id started; do
+    [[ -n ${id} ]] || continue
     if ! state="$(int_state "${id}")"; then
       echo "⚠️ gate: could not read the jobs of run ${id}; running the full set" | tee -a "${summary}"
       emit_output "run=true"
       return 0
     fi
-    # Only a job that PASSED or is still going has "taken the day". `skipped` (a gated run), `none` (a run that never
-    # reached the job) and a job that failed, timed out or was cancelled do not: a red run is not a verdict on the day,
-    # and a fix pushed after it must be proven by the next push, not hidden behind it for 22 hours.
-    if covers_the_day "${state}"; then
-      echo "📝 gate: run ${id} on ${branch} started the full set in the last ${hours} h (${state}); this run is skipped" | tee -a "${summary}"
+    # Only a part that PASSED or is still going has taken the slot. `skipped` (a gated run), `none` (a run that never
+    # reached the part) and a part that failed, timed out or was cancelled do not: a red run is not a verdict on the
+    # window, and a fix pushed after it must be proven by the next push, not hidden behind it.
+    if covers_the_window "${state}"; then
+      echo "📝 gate: covered by run ${id} (started ${started}): it started the full set on ${branch} in the last ${hours} h (${state}); this run is skipped" | tee -a "${summary}"
       emit_output "run=false"
       emit_output "covered_by=${id}"
-      emit_output "covered_kind=day"
+      emit_output "covered_at=${started}"
       return 0
     fi
-  done
-  echo "📝 gate: no run of ${workflow} on ${branch} started the full set in the last ${hours} h; running it" | tee -a "${summary}"
+  done <<<"${runs}"
+  echo "📝 gate: no run of ${workflow} on ${branch} started the full set in the last ${hours} h (green or still going); running it" | tee -a "${summary}"
   emit_output "run=true"
 }
 
 guard() {
-  local gate_result=${1:-} int_result=${2:-} gate_run=${3:-} covered_by=${4:-} covered_kind=${5:-day}
+  local gate_result=${1:-} int_result=${2:-} gate_run=${3:-} covered_by=${4:-} covered_at=${5:-}
   local repo="${GITHUB_REPOSITORY:-}"
   if [[ ${int_result} != "skipped" ]]; then
     echo "✅ guard: the integration job ran (${int_result}); the verdict job judges it" | tee -a "${summary}"
@@ -215,12 +146,8 @@ guard() {
     return 1
   fi
   if [[ -z ${covered_by} ]]; then
-    echo "❌ guard: the gate skipped the integration job and names no run that covers the day" | tee -a "${summary}" >&2
+    echo "❌ guard: the gate skipped the integration job and names no covering run" | tee -a "${summary}" >&2
     return 1
-  fi
-  if [[ ${covered_kind} == "full-ci" ]]; then
-    echo "✅ guard: covered by run ${covered_by}: its Full CI passed on this pull request's head against the base this push sits on" | tee -a "${summary}"
-    return 0
   fi
   local poll="${FY_GUARD_POLL_SECONDS:-60}" budget="${FY_GUARD_WAIT_SECONDS:-3300}"
   local waited=0 state="" failed_reads=0 announced=0
@@ -238,7 +165,7 @@ guard() {
       state="active"
     fi
     if [[ ${state} == "success" ]]; then
-      echo "✅ guard: skipped on purpose; run ${covered_by} has the full set and it passed" | tee -a "${summary}"
+      echo "✅ guard: covered by run ${covered_by}${covered_at:+ (started ${covered_at})}: its full set ended green" | tee -a "${summary}"
       return 0
     fi
     if [[ ${state} != "active" ]]; then
@@ -251,7 +178,7 @@ guard() {
     fi
     if [[ ${announced} -eq 0 ]]; then
       announced=1
-      echo "📝 guard: the covering run ${covered_by} is still running; waiting for it (up to ${budget} s)" | tee -a "${summary}"
+      echo "📝 guard: covered by run ${covered_by}${covered_at:+ (started ${covered_at})}, which is still running; waiting for it (up to ${budget} s)" | tee -a "${summary}"
     fi
     sleep "${poll}"
     waited=$((waited + (poll > 0 ? poll : 1)))
@@ -276,22 +203,22 @@ bullets() {
 }
 
 verdict() {
-  local dir=${1:?usage: $0 verdict <parts-dir> <int-job-result> [<shards-result> [<covered-kind> <covered-by>]]} int_result=${2:?usage: $0 verdict <parts-dir> <int-job-result> [<shards-result>]}
-  local shards_result=${3:-${int_result}} covered_kind=${4:-} covered_by=${5:-}
+  local dir=${1:?usage: $0 verdict <parts-dir> <int-job-result> [<shards-result> [<covered-by> [<covered-at>]]]} int_result=${2:?usage: $0 verdict <parts-dir> <int-job-result> [<shards-result>]}
+  local shards_result=${3:-${int_result}} covered_by=${4:-} covered_at=${5:-}
   local groups="config/test-groups.json" red=0 report="${dir}/report.md"
-  # A PUSH to the base branch skips the integration job only when a Full CI covers it (the gate said so and named the run).
-  if [[ ${int_result} == "skipped" && ${GITHUB_EVENT_NAME:-} == "push" && ${covered_kind} == "full-ci" && -n ${covered_by} ]]; then
-    echo "✅ covered by run ${covered_by}: its Full CI passed on this pull request's head against the base this push sits on; nothing to judge, no issue opened or closed" | tee -a "${summary}"
+  # A PUSH skips the integration job only under a covering run the gate named; the Guard job holds the push to that run's end.
+  if [[ ${int_result} == "skipped" && ${GITHUB_EVENT_NAME:-} == "push" && -n ${covered_by} ]]; then
+    echo "✅ covered by run ${covered_by}${covered_at:+ (started ${covered_at})}: it started the full set inside the 2 h window and the Guard waits for its end; nothing to judge here, no issue opened or closed" | tee -a "${summary}"
     return 0
   fi
   # Any other skipped push is red (no issue: nothing ran to report on).
   if [[ ${int_result} == "skipped" && ${GITHUB_EVENT_NAME:-} == "push" ]]; then
-    echo "❌ the integration job was skipped on a push that no Full CI covers: the full set must run" | tee -a "${summary}" >&2
+    echo "❌ the integration job was skipped on a push with no covering run: the full set must run" | tee -a "${summary}" >&2
     return 1
   fi
   # A skipped integration job is not a night: nothing ran, so there is nothing to judge, no issue to open or close.
   if [[ ${int_result} == "skipped" ]]; then
-    echo "📝 the integration job was skipped (the once-a-day gate); nothing to judge, no issue opened or closed" | tee -a "${summary}"
+    echo "📝 the integration job was skipped (the 2 h gate); nothing to judge, no issue opened or closed" | tee -a "${summary}"
     return 0
   fi
   # A SUPERSEDED push is not a night: its waiting run was replaced by a newer push before any shard started.
@@ -440,5 +367,5 @@ case "${1:-}" in
 gate) gate ;;
 verdict) shift && verdict "$@" ;;
 guard) shift && guard "$@" ;;
-*) echo "usage: $0 gate | verdict <parts-dir> <int-job-result> [<shards-result> [<covered-kind> <covered-by>]] | guard <gate-result> <int-result> <gate-run> <covered-by> [<covered-kind>]" >&2 && exit 2 ;;
+*) echo "usage: $0 gate | verdict <parts-dir> <int-job-result> [<shards-result> [<covered-by> [<covered-at>]]] | guard <gate-result> <int-result> <gate-run> <covered-by> [<covered-at>]" >&2 && exit 2 ;;
 esac

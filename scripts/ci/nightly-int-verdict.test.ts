@@ -182,7 +182,7 @@ test('a skipped integration job on a push is RED: the verdict fails, no issue is
   writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
   const result = t.run(['verdict', t.parts, 'skipped'], { GITHUB_EVENT_NAME: 'push' });
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain('no Full CI covers');
+  expect(result.stderr).toContain('no covering run');
   expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
 });
 
@@ -350,147 +350,123 @@ const gateWith = (
   return { result, run: /run=(true|false)/.exec(t.output())?.[1] };
 };
 
-test('gate: a push that no Full CI covers RUNS the set, even when a green or running run of the last 22 hours exists', () => {
+// THE 2 HOUR WINDOW. A push (and a dispatch with gate: true) is skipped when another run of the workflow on the branch STARTED its
+// integration part in the last 2 hours and that part is green or still going; the skip names the run and when it started.
+const pushGate = (
+  t: ReturnType<typeof setup>,
+  startedHoursAgo: number,
+  job: string | null,
+  env: Record<string, string> = {},
+) => gateWith(t, startedHoursAgo, job, { GITHUB_EVENT_NAME: 'push', FY_NIGHTLY_GATE_INPUT: 'false', ...env });
+
+test('gate: a push inside the 2 h window of a green or running run is skipped, and names that run and its start', () => {
   for (const job of ['success', 'active']) {
-    const g = gateWith(setup(), 3, job, { GITHUB_EVENT_NAME: 'push', FY_NIGHTLY_GATE_INPUT: 'false' });
-    expect(g.run).toBe('true');
+    const t = setup();
+    const g = pushGate(t, 1.5, job);
+    expect(g.run).toBe('false');
+    expect(t.output()).toContain('covered_by=5');
+    expect(t.output()).toMatch(/covered_at=\d{4}-\d\d-\d\dT/u);
+    const summary = readFileSync(join(t.dir, 'summary'), 'utf8');
+    expect(summary).toMatch(/covered by run 5 \(started \d{4}-\d\d-\d\dT/u);
   }
 });
 
-// THE PUSH'S COVER. The pushed commit is the merge of a pull request into the base; it is covered when that pull request's head
-// has a successful `Full CI` check whose job log says it tested exactly this push's first parent.
-const SHA = 'a'.repeat(40);
-const PARENT = 'b'.repeat(40);
-const HEAD = 'c'.repeat(40);
-const OLD_BASE = 'd'.repeat(40);
-const checkRun = (job: number, conclusion: string, completed: string) => ({
-  name: 'Full CI',
-  conclusion,
-  completed_at: completed,
-  details_url: `https://github.com/o/r/actions/runs/${job + 1000}/job/${job}`,
+test('gate: a push outside the 2 h window runs, whatever the older run was', () => {
+  for (const job of ['success', 'active', 'failure', null]) expect(pushGate(setup(), 2.5, job).run).toBe('true');
+  expect(pushGate(setup(), 20, 'success').run).toBe('true');
 });
-const mergeLog = (head: string, base: string) =>
-  `2026-12-11T13:07:46Z HEAD is now at b33b2ad Merge ${head} into ${base}\n`;
-const coverWith = (
-  opts: {
-    parents?: string[];
-    pulls?: object[] | null;
-    checks?: object[] | null;
-    logs?: Record<number, string>;
-    env?: Record<string, string>;
-  } = {},
-) => {
+
+test('gate: a red, timed-out, cancelled or skipped run inside the window never takes the slot: the push runs', () => {
+  for (const job of ['failure', 'cancelled', 'timed_out', 'skipped', null]) {
+    const t = setup();
+    expect(pushGate(t, 0.5, job).run).toBe('true');
+    expect(t.output()).not.toContain('covered_by');
+  }
+});
+
+test('gate: the window is 2 h by default and FY_NIGHTLY_GATE_HOURS changes it', () => {
+  expect(pushGate(setup(), 4, 'success').run).toBe('true');
+  expect(pushGate(setup(), 4, 'success', { FY_NIGHTLY_GATE_HOURS: '6' }).run).toBe('false');
+  expect(pushGate(setup(), 1, 'success', { FY_NIGHTLY_GATE_HOURS: '0' }).run).toBe('true');
+});
+
+test('gate: a later red run does not hide an earlier green one inside the window', () => {
   const t = setup();
-  const {
-    parents = [PARENT],
-    pulls = [
-      {
-        merged_at: '2026-12-11T13:29:32Z',
-        base: { ref: 'rebuild/5.0-after' },
-        merge_commit_sha: SHA,
-        head: { sha: HEAD },
-      },
-    ],
-    checks = [checkRun(7, 'success', '2026-12-11T13:07:49Z')],
-    logs = { 7: mergeLog(HEAD, PARENT) },
-    env = {},
-  } = opts;
-  writeFileSync(join(t.dir, 'commit.json'), JSON.stringify({ parents: parents.map(sha => ({ sha })) }));
-  if (pulls !== null) writeFileSync(join(t.dir, 'pulls.json'), JSON.stringify(pulls));
-  if (checks !== null) writeFileSync(join(t.dir, 'checks.json'), JSON.stringify({ check_runs: checks }));
-  for (const [job, text] of Object.entries(logs)) writeFileSync(join(t.dir, `log-${job}.txt`), text);
+  writeFileSync(
+    join(t.dir, 'runs.json'),
+    JSON.stringify({
+      workflow_runs: [
+        { id: 7, run_started_at: hoursAgo(0.2) },
+        { id: 5, run_started_at: hoursAgo(1) },
+      ],
+    }),
+  );
+  // the fake gh answers one jobs fixture for every run: seven red, then five green
+  writeFileSync(join(t.dir, 'jobs.seq'), 'failure\nsuccess\n');
+  t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after' });
+  expect(t.output()).toContain('run=false');
+  expect(t.output()).toContain('covered_by=5');
+});
+
+test('gate: a push that cannot ask GitHub for the runs or their jobs RUNS the set (a broken gate never skips)', () => {
+  const t = setup();
   const result = t.run(['gate'], {
     GITHUB_EVENT_NAME: 'push',
     GITHUB_REF_NAME: 'rebuild/5.0-after',
-    GITHUB_SHA: SHA,
-    ...env,
+    FAKE_GH_FAIL: '1',
   });
-  return { result, output: t.output(), summary: readFileSync(join(t.dir, 'summary'), 'utf8') };
-};
-
-test("gate: a push whose pull request passed Full CI against THIS push's base is covered: skipped, names the run", () => {
-  const { result, output, summary } = coverWith();
   expect(result.status).toBe(0);
-  expect(output).toContain('run=false');
-  expect(output).toContain('covered_by=1007');
-  expect(output).toContain('covered_kind=full-ci');
-  expect(summary).toContain('covered by run 1007');
+  expect(t.output()).toContain('run=true');
+  expect(t.output()).not.toContain('run=false');
+  // the run list answers, the jobs of a run inside the window do not
+  const u = setup();
+  writeFileSync(join(u.dir, 'runs.json'), JSON.stringify({ workflow_runs: [{ id: 5, run_started_at: hoursAgo(1) }] }));
+  writeFileSync(join(u.dir, 'jobs.seq'), 'error\n');
+  u.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after' });
+  expect(u.output()).toContain('run=true');
 });
 
-test('gate: a later skipped or cancelled Full CI never hides an earlier pass, and an older pass on the right base is found', () => {
-  const { output } = coverWith({
-    checks: [
-      checkRun(9, 'skipped', '2026-12-11T14:00:00Z'),
-      checkRun(8, 'success', '2026-12-11T13:30:00Z'),
-      checkRun(7, 'success', '2026-12-11T13:00:00Z'),
-    ],
-    logs: { 8: mergeLog(HEAD, OLD_BASE), 7: mergeLog(HEAD, PARENT) },
-  });
-  expect(output).toContain('covered_by=1007');
-});
-
-test('gate: a push is NOT covered (the set runs) with no Full CI, a Full CI against an older base, or no pull request', () => {
-  const none = coverWith({ checks: [] });
-  expect(none.output).toContain('run=true');
-  expect(none.summary).toContain('no successful Full CI');
-  // a Full CI that is not a success (failed, cancelled, skipped) is no cover
-  for (const bad of ['failure', 'cancelled', 'skipped'])
-    expect(coverWith({ checks: [checkRun(7, bad, '2026-12-11T13:07:49Z')] }).output).toContain('run=true');
-  // passed, but against an older base
-  const older = coverWith({ logs: { 7: mergeLog(HEAD, OLD_BASE) } });
-  expect(older.output).toContain('run=true');
-  expect(older.summary).toContain('not this push');
-  // a direct push, a pull request merged into another branch, or one whose merge commit is another commit
-  expect(coverWith({ pulls: [] }).output).toContain('run=true');
-  const open = { merged_at: null, base: { ref: 'rebuild/5.0-after' }, merge_commit_sha: SHA, head: { sha: HEAD } };
-  const other = { merged_at: 'x', base: { ref: 'main' }, merge_commit_sha: SHA, head: { sha: HEAD } };
-  const elsewhere = {
-    merged_at: 'x',
-    base: { ref: 'rebuild/5.0-after' },
-    merge_commit_sha: 'e'.repeat(40),
-    head: { sha: HEAD },
-  };
-  for (const pull of [open, other, elsewhere]) expect(coverWith({ pulls: [pull] }).output).toContain('run=true');
-  // a log of a different head
-  expect(coverWith({ logs: { 7: mergeLog('f'.repeat(40), PARENT) } }).output).toContain('run=true');
-});
-
-test('gate: a push whose cover cannot be read from GitHub RUNS the set (a broken check never skips)', () => {
-  // every endpoint failing
-  const broken = coverWith({ env: { FAKE_GH_FAIL: '1' } });
-  expect(broken.result.status).toBe(0);
-  expect(broken.output).toContain('run=true');
-  expect(broken.output).not.toContain('run=false');
-  // the log of the Full CI job is gone (retention) or the commit has no parent
-  const noLog = coverWith({ logs: {} });
-  expect(noLog.output).toContain('run=true');
-  expect(noLog.summary).toContain('could not read the tested base');
-  expect(coverWith({ parents: [] }).output).toContain('run=true');
-  // the check list is unreadable
-  expect(coverWith({ checks: null }).output).toContain('run=true');
-  expect(coverWith({ pulls: null }).output).toContain('run=true');
-});
-
-test('verdict and guard: a push covered by a Full CI is green, says "covered by run N", and touches no issue', () => {
+test('verdict and guard: a push skipped under a covering run says "covered by run N (started T)", exit 0, no issue; the Guard holds it to that run', () => {
   const t = setup();
-  const verdict = t.run(['verdict', t.parts, 'skipped', 'skipped', 'full-ci', '1007'], { GITHUB_EVENT_NAME: 'push' });
+  const verdict = t.run(['verdict', t.parts, 'skipped', 'skipped', '5', '2026-12-11T13:00:00Z'], {
+    GITHUB_EVENT_NAME: 'push',
+  });
   expect(verdict.status).toBe(0);
-  expect(readFileSync(join(t.dir, 'summary'), 'utf8')).toContain('covered by run 1007');
+  expect(readFileSync(join(t.dir, 'summary'), 'utf8')).toContain('covered by run 5 (started 2026-12-11T13:00:00Z)');
   expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
-  const guard = setup().run(['guard', 'success', 'skipped', 'false', '1007', 'full-ci'], { GITHUB_EVENT_NAME: 'push' });
-  expect(guard.status).toBe(0);
-  // the cover is never re-read from the integration job (a pull request run has none of the gate's shape)
-  const guardT = setup();
-  guardT.run(['guard', 'success', 'skipped', 'false', '1007', 'full-ci'], { GITHUB_EVENT_NAME: 'push' });
-  expect(guardT.calls().filter(call => call.includes('/jobs'))).toHaveLength(0);
-  // an unnamed cover, or a skip with no covered-kind, is still red
-  expect(
-    setup().run(['verdict', t.parts, 'skipped', 'skipped', 'full-ci', ''], { GITHUB_EVENT_NAME: 'push' }).status,
-  ).toBe(1);
+  // the verdict only names the run: it never reads it, the Guard does
+  expect(t.calls().filter(call => call.includes('/jobs'))).toHaveLength(0);
+  // a skipped push that names no covering run is red
   expect(setup().run(['verdict', t.parts, 'skipped', 'skipped', '', ''], { GITHUB_EVENT_NAME: 'push' }).status).toBe(1);
+  // the Guard passes only when that run ENDED green, and says which run and when it started
+  const green = setup();
+  writeFileSync(
+    join(green.dir, 'jobs.json'),
+    JSON.stringify({ jobs: [{ name: 'Integration Tests', conclusion: 'success' }] }),
+  );
+  const ok = green.run(['guard', 'success', 'skipped', 'false', '5', '2026-12-11T13:00:00Z'], {
+    GITHUB_EVENT_NAME: 'push',
+  });
+  expect(ok.status).toBe(0);
+  expect(readFileSync(join(green.dir, 'summary'), 'utf8')).toContain('covered by run 5 (started 2026-12-11T13:00:00Z)');
+  expect(green.calls().filter(call => call.includes('/runs/5/jobs'))).toHaveLength(1);
+  const red = setup();
+  writeFileSync(
+    join(red.dir, 'jobs.json'),
+    JSON.stringify({ jobs: [{ name: 'Integration Tests', conclusion: 'cancelled' }] }),
+  );
   expect(
-    setup().run(['guard', 'success', 'skipped', 'false', '', 'full-ci'], { GITHUB_EVENT_NAME: 'push' }).status,
+    red.run(['guard', 'success', 'skipped', 'false', '5', '2026-12-11T13:00:00Z'], { GITHUB_EVENT_NAME: 'push' })
+      .status,
   ).toBe(1);
+});
+
+test('the workflow has no Full-CI cover left: the gate sets the 2 h window and reads no checks or pull requests', () => {
+  const workflow = readFileSync(join(import.meta.dir, '..', '..', '.github', 'workflows', 'int-after.yaml'), 'utf8');
+  expect(workflow).toContain('FY_NIGHTLY_GATE_HOURS: 2');
+  expect(workflow).not.toContain('covered_kind');
+  expect(workflow).not.toMatch(/checks: read|pull-requests: read/u);
+  expect(readFileSync(SCRIPT, 'utf8')).not.toMatch(/full_ci_cover|covered_kind|check-runs/u);
 });
 
 test('int-after.yaml has no schedule: GitHub fires it only from the default branch, so the lane lead dispatches the morning run', () => {
@@ -498,23 +474,23 @@ test('int-after.yaml has no schedule: GitHub fires it only from the default bran
   expect(/\n {2}schedule:/u.test(readFileSync(join(root, 'int-after.yaml'), 'utf8'))).toBe(false);
 });
 
-test('gate: a gated dispatch is skipped when a run has a green or still-going full set from the last 22 hours, and names it', () => {
+test('gate: a gated dispatch is skipped when a run has a green or still-going full set from the last 2 hours, and names it', () => {
   for (const job of ['success', 'active']) {
-    const g = gateWith(setup(), 3, job);
+    const g = gateWith(setup(), 1, job);
     expect(g.run).toBe('false');
   }
   const t = setup();
-  gateWith(t, 3, 'success');
+  gateWith(t, 1, 'success');
   expect(t.output()).toContain('covered_by=5');
-  expect(t.output()).toContain('covered_kind=day');
+  expect(t.output()).toContain('covered_at=');
 });
 
-test('gate: a gated dispatch runs when the last run is older than 22 hours, its job was skipped, or it was red', () => {
-  expect(gateWith(setup(), 30, 'success').run).toBe('true');
-  expect(gateWith(setup(), 3, 'skipped').run).toBe('true');
-  expect(gateWith(setup(), 3, null).run).toBe('true');
-  // A failed, timed-out or cancelled run does not take the day: the next push proves the fix.
-  for (const job of ['failure', 'cancelled', 'timed_out']) expect(gateWith(setup(), 3, job).run).toBe('true');
+test('gate: a gated dispatch runs when the last run is older than 2 hours, its job was skipped, or it was red', () => {
+  expect(gateWith(setup(), 3, 'success').run).toBe('true');
+  expect(gateWith(setup(), 1, 'skipped').run).toBe('true');
+  expect(gateWith(setup(), 1, null).run).toBe('true');
+  // A failed, timed-out or cancelled run does not take the slot: the next push proves the fix.
+  for (const job of ['failure', 'cancelled', 'timed_out']) expect(gateWith(setup(), 1, job).run).toBe('true');
 });
 
 const guardWith = (job: string | null, args: [string, string, string, string]) => {
@@ -623,13 +599,12 @@ test('gate: the current run never counts, and a schedule or a plain dispatch alw
     GITHUB_REF_NAME: 'rebuild/5.0-after',
   });
   expect(t.output()).toContain('run=true');
-  expect(gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'schedule' }).run).toBe('true');
-  expect(gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'push' }).run).toBe('true');
+  expect(gateWith(setup(), 1, 'success', { GITHUB_EVENT_NAME: 'schedule' }).run).toBe('true');
   expect(
-    gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'workflow_dispatch', FY_NIGHTLY_GATE_INPUT: 'false' }).run,
+    gateWith(setup(), 1, 'success', { GITHUB_EVENT_NAME: 'workflow_dispatch', FY_NIGHTLY_GATE_INPUT: 'false' }).run,
   ).toBe('true');
   expect(
-    gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'workflow_dispatch', FY_NIGHTLY_GATE_INPUT: 'true' }).run,
+    gateWith(setup(), 1, 'success', { GITHUB_EVENT_NAME: 'workflow_dispatch', FY_NIGHTLY_GATE_INPUT: 'true' }).run,
   ).toBe('false');
 });
 
