@@ -163,6 +163,64 @@ describe('the pseudo-terminal child', () => {
       env: { HOME: '/state/agent-homes/antigravity-sign-in', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
     });
   });
+  test('what agy prints reaches the flow, stderr is drained, a write that throws is "not written", a kill that throws is quiet', async () => {
+    const chunks: string[] = [];
+    const calls: string[] = [];
+    const kernel = {
+      spawn: {
+        start: () => ({
+          stdout: new ReadableStream<Uint8Array>({
+            start: c => {
+              c.enqueue(new TextEncoder().encode('Select login'));
+              c.close();
+            },
+          }),
+          stderr: new ReadableStream<Uint8Array>({
+            start: c => {
+              c.enqueue(new TextEncoder().encode('noise'));
+              c.close();
+            },
+          }),
+          write: (value: string) => {
+            calls.push(value);
+            throw new Error('closed');
+          },
+          kill: (signal: string) => {
+            calls.push(signal);
+            throw new Error('gone');
+          },
+          exited: Promise.resolve(null),
+        }),
+      },
+    } as never;
+    const child = await spawnSignInChild(kernel, '/home')('/pinned/antigravity', chunk => chunks.push(chunk));
+    expect(child.write('x')).toBe(false);
+    expect(() => child.kill()).not.toThrow();
+    expect(await child.exited).toBe(1);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(chunks.join('')).toBe('Select login');
+    expect(calls).toEqual(['x', 'SIGTERM']);
+  });
+  test("a stream that breaks mid-way is the exit code's to tell, not an error", async () => {
+    const broken = () =>
+      new ReadableStream<Uint8Array>({
+        start: c => c.error(new Error('reset')),
+      });
+    const kernel = {
+      spawn: {
+        start: () => ({
+          stdout: broken(),
+          stderr: broken(),
+          write: () => undefined,
+          kill: () => undefined,
+          exited: Promise.resolve(2),
+        }),
+      },
+    } as never;
+    const child = await spawnSignInChild(kernel, '/home')('/pinned/antigravity', () => undefined);
+    expect(await child.exited).toBe(2);
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
   test('a program path that is not a plain absolute path is refused before anything starts', async () => {
     const record: { program?: string } = {};
     await expect(spawnSignInChild(fakeKernel(record), '/home')('agy; rm -rf /', () => undefined)).rejects.toThrow();

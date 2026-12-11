@@ -9,7 +9,9 @@ const MENU = 'Select login method:\r\n\r\n > 1. Google OAuth\r\n    2. Use a Goo
 const CODE = '4/0AVeryPrivateCode-123';
 
 /** A fake agy: a program that prints the 1.5.26 screens and records what is written to it. */
-function fixture(options: { version?: string | undefined; found?: boolean } = {}) {
+function fixture(
+  options: { version?: string | undefined; found?: boolean; spawnFails?: boolean; writeFails?: boolean } = {},
+) {
   const timers: { ms: number; run: () => void; live: boolean }[] = [];
   const written: string[] = [];
   let spawned = 0;
@@ -22,11 +24,13 @@ function fixture(options: { version?: string | undefined; found?: boolean } = {}
         ? undefined
         : { binary: '/pinned/antigravity', version: options.version ?? ANTIGRAVITY_VERSION },
     spawn: async (_binary, onOutput) => {
+      if (options.spawnFails === true) throw new Error('no pty');
       spawned += 1;
       print = onOutput;
       const exited = new Promise<number>(resolve => (exit = resolve));
       const child: SignInChild = {
         write: value => {
+          if (options.writeFails === true && value !== '\r') return false;
           written.push(value);
           return true;
         },
@@ -131,6 +135,32 @@ describe('Antigravity sign-in flow (fake agy printing the 1.5.26 screens)', () =
       state: 'failed',
       reason: expect.stringContaining('not ready on macOS yet'),
       remedy: expect.stringContaining('agy'),
+    });
+  });
+  test('a pseudo-terminal that cannot be started fails closed to the terminal', async () => {
+    const f = fixture({ spawnFails: true });
+    await f.flow.start();
+    expect(f.flow.view()).toMatchObject({ state: 'failed', reason: expect.stringContaining('could not be started') });
+    expect(f.flow.running).toBe(false);
+  });
+  test('a code agy is no longer reading goes back to waiting, marked rejected', async () => {
+    const f = fixture({ writeFails: true });
+    await f.flow.start();
+    f.print(MENU);
+    f.print(`${LINK}\r\n`);
+    expect(f.flow.submit(CODE)).toMatchObject({ written: false });
+    expect(f.flow.view()).toMatchObject({ state: 'awaiting-code', lastCode: 'rejected' });
+  });
+  test('agy ending while it waits for a code says it stopped before the sign-in finished', async () => {
+    const f = fixture();
+    await f.flow.start();
+    f.print(MENU);
+    f.print(`${LINK}\r\n`);
+    f.exit(1);
+    await settle();
+    expect(f.flow.view()).toMatchObject({
+      state: 'failed',
+      reason: expect.stringContaining('stopped before the sign-in finished'),
     });
   });
   test('one sign-in at a time: a second start answers the one running and spawns nothing', async () => {
