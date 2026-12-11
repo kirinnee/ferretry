@@ -3183,6 +3183,13 @@ life of the connection, and a surface always names the live carrier and why the 
 over. A preference that leaves nothing to try is a stated failure — "Tunnel only — this machine has no
 tunnel yet" — never a silent fall back to a carrier the person excluded.
 
+**How long a leg gets to be accepted.** A tunnel is a remote carrier reached through Cloudflare, like the relay, so it is
+not given the direct address's 4 s LAN floor: a tunnel leg gets the direct cap (15 s) with no history, and a relay leg gets
+the full heartbeat grace. Measured on a poor phone link (800 ms, 256 kbps, 3 % loss), the 4 s floor ended every first
+tunnel dial and no session was ever accepted (0 of 10 opens); at 15 s the tunnel opens as fast as the relay (10 of 10, 17.2 s
+against 16.8 s). The price is that a tunnel that accepts the connection and then goes silent costs up to 15 s before the walk
+moves on to the next carrier (a tunnel that refuses or errors costs nothing).
+
 **The default falls back to the address this device paired over.** Relay is the owner's default and
 asks nothing, but a device that paired over a direct address and then cannot reach a relay — none
 discovered, or one that does not answer — would otherwise be blocked for good, with the machine's own
