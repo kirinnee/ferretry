@@ -287,7 +287,7 @@ export function buildConnectionsApp(
     useEffect(() => {
       if (daemonId !== undefined) void tunnelSwitch?.refresh({ daemonId });
     }, []);
-    // What is carrying the connection now, beside what was asked for: with "Relay (default)" ticked while the direct
+    // What is carrying the connection now, beside what was asked for: with "Default (tunnel, then relay)" ticked while the direct
     // address carries (the relay could not be reached), the two differ, and only the measurement is the answer.
     const heard = useSyncExternalStore(measurements.subscribe.bind(measurements), () =>
       daemonId === undefined ? undefined : measurements.choice(daemonId),

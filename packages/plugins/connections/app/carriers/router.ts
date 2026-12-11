@@ -4,9 +4,11 @@
  *
  * The shell owns the sealed session and the generated client; this owns which carrier each session's socket crosses:
  *
- * - **The walk** is the preference's order (`carrierOrder`): the daemon's own addresses of each kind in the daemon's
+ * - **The walk** is the preference's order (`carrierOrder`; the unchosen default's is `DEFAULT_ORDER`, tunnel then relay): the daemon's own addresses of each kind in the daemon's
  *   order, WebRTC through its dialer, a published tunnel, and the hosted relay last — reached only by exhaustion, and
  *   only when the daemon authored no rendezvous, so the directory never delays a direct-first attempt.
+ * - **A published tunnel and the relay after it are RACED** (the default, and Auto): the tunnel is dialled now and the
+ *   relay after {@link raceHeadStartMs} (at once if the tunnel fails first), and the first socket to carry a frame wins.
  * - **The winner is remembered** per daemon once the daemon ACCEPTS a session over it, and tried first; when it stops
  *   carrying (before acceptance, or under an accepted session) it is forgotten and the walk runs again. The winner is the connection's fact: a later walk that happened to reach a
  *   relay does not turn timing into a relay preference.
@@ -47,6 +49,7 @@ import {
   type CarrierPreference,
   CARRIER_PREFERENCE_LABEL,
   carrierOrder,
+  DEFAULT_ORDER,
   DEFAULT_CARRIER_PREFERENCE,
 } from '../lib/carrier-preference.ts';
 import type { CarrierOutage } from '../lib/connection-health.ts';
@@ -240,6 +243,23 @@ const outlivesRepublish = (method: ConnectionMethod): boolean => method.kind ===
 
 /** The carriers that may introduce: everything addressed except a tunnel. */
 const introducer = (method: ConnectionMethod): boolean => method.kind === 'direct' || method.kind === 'relay';
+
+/** The tunnel's head start over the relay is at least this long (RFC 8305 §5: the recommended connection attempt delay). */
+const RACE_HEAD_START_FLOOR_MS = 250;
+/** ... and at most this long, so a stalled tunnel costs a connect no more than this (RFC 8305 §5's upper limit). */
+const RACE_HEAD_START_CAP_MS = 2_000;
+/** ... and this long when no round trip to the machine is known yet. */
+const RACE_HEAD_START_UNKNOWN_MS = 1_000;
+
+/**
+ * How long the tunnel runs alone before the relay is dialled alongside it (§15, "the race"): four round trips of the
+ * machine's last known one — a new WebSocket reaches the daemon's first frame in about three or four — clamped to
+ * 250 ms–2 s, and 1 s when nothing is known. A healthy tunnel answers inside it and the relay is never dialled.
+ */
+export const raceHeadStartMs = (lastRtt: number | undefined): number =>
+  lastRtt === undefined
+    ? RACE_HEAD_START_UNKNOWN_MS
+    : Math.min(RACE_HEAD_START_CAP_MS, Math.max(RACE_HEAD_START_FLOOR_MS, 4 * lastRtt));
 
 const untriedProbe = (method: ConnectionMethod, detail: string): ConnectionProbe => ({
   method,
@@ -688,6 +708,18 @@ export class CarrierRouter {
     const direct: WalkLeg[] = [];
     let relayed = false;
     for await (const step of this.#candidates(daemon, plan, entry)) {
+      if (step.kind === 'race') {
+        // Only a follower that resolves to a relay is a relay to fall back on.
+        yield {
+          ...step,
+          follower: async () => {
+            const leg = await step.follower();
+            if (leg !== undefined) relayed = true;
+            return leg;
+          },
+        };
+        continue;
+      }
       yield step;
       if (step.kind !== 'leg') continue;
       if (step.leg.method.kind === 'relay') relayed = true;
@@ -703,26 +735,81 @@ export class CarrierRouter {
       yield { kind: 'leg', leg: { ...leg, deadlineMs: DIRECT_ACCEPT_CAP_MS, retryOf: leg } };
   }
 
-  /** The walk: the remembered winner first, then the preference's order (today's `#candidates`). */
+  /**
+   * The walk: the remembered winner first, then the preference's order (today's `#candidates`).
+   *
+   * WHERE A PUBLISHED TUNNEL IS FOLLOWED BY A RELAY (the unchosen default, and Auto) THE TWO ARE RACED (§15): one `race`
+   * step, the tunnel dialled now and the relay after a head start ({@link raceHeadStartMs}) or at once if the tunnel
+   * fails first, and the first socket to deliver a frame carries the session. Not when the relay is the remembered
+   * winner (it is tried alone, as it was: a dead tunnel must not add its head start to every request on the page), and
+   * never under "Tunnel only" or "Relay only", which have nothing to race.
+   */
   async *#candidates(daemon: PairedDaemon, plan: WalkPlan, entry: CarrierEntry): AsyncGenerator<WalkStep> {
     // A direct address standing in for an unreachable relay is never the remembered winner: the relay is tried first
     // again, so the walk flips back the moment it answers.
     const winner = entry.choice?.ok === true && !entry.fellBack ? entry.choice.method : undefined;
-    if (winner !== undefined) yield this.#leg(daemon, winner);
     const authored = daemonCarriers(daemon);
-    for (const kind of carrierOrder(plan.preference)) {
+    const order = plan.fallsBackToPairedDirect ? DEFAULT_ORDER : carrierOrder(plan.preference);
+    const raced =
+      plan.preference !== 'tunnel' &&
+      order.indexOf('tunnel') >= 0 &&
+      order.indexOf('relay') > order.indexOf('tunnel') &&
+      winner?.kind !== 'relay' &&
+      (winner?.kind === 'tunnel' || authored.some(method => method.kind === 'tunnel'));
+    // The remembered winner, except a tunnel: that one is raced again (tunnel first), so it costs a head start, not a deadline.
+    if (winner !== undefined && !(raced && winner.kind === 'tunnel')) yield this.#leg(daemon, winner);
+    // The relays the walk would dial, resolved once: the published ones (labelled from the directory's answer, so awaited
+    // here and only here — see #hostedLabel) or else the hosted fallback; `plan.why` says when there are none.
+    let relays: Promise<readonly ConnectionMethod[]> | undefined;
+    const relayMethods = (): Promise<readonly ConnectionMethod[]> =>
+      (relays ??= (async (): Promise<readonly ConnectionMethod[]> => {
+        if (!this.#labelSettled && authored.some(method => method.kind === 'relay')) await this.#labelled;
+        const published = daemonCarriers(daemon, this.#hostedLabel).filter(method => method.kind === 'relay');
+        if (published.length > 0) return published;
+        if (relaySwitchedOff(daemon)) {
+          // The machine said its relay is off: nothing is dialled, and nothing is undetermined about it.
+          plan.why = RELAY_UNAVAILABLE;
+          plan.relayUndetermined = false;
+          return [];
+        }
+        const hosted = hostedRelayFallback(daemon, await this.deps.hostedRelay());
+        if (hosted !== undefined) return [hosted];
+        plan.why = RELAY_UNAVAILABLE;
+        plan.relayUndetermined = (await this.deps.relayUndetermined?.()) === true;
+        return [];
+      })());
+    for (const kind of order) {
       if (kind === 'webrtc') {
         if (this.deps.webrtc === undefined) plan.why = WEBRTC_UNAVAILABLE;
         if (winner === undefined || !sameCarrier(WEBRTC, winner)) yield this.#leg(daemon, WEBRTC);
         continue;
       }
-      // A published relay is labelled from the directory's answer, so it is awaited here and only here (see #hostedLabel).
-      if (kind === 'relay' && !this.#labelSettled && authored.some(method => method.kind === 'relay'))
-        await this.#labelled;
-      const ofKind = (kind === 'relay' ? daemonCarriers(daemon, this.#hostedLabel) : authored).filter(
-        method => method.kind === kind,
-      );
-      for (const method of ofKind)
+      if (kind === 'relay') {
+        // A raced walk's first relay is the race's follower (dialled in it, or owed by it): never a second time here.
+        const methods = await relayMethods();
+        for (const method of raced ? methods.slice(1) : methods)
+          if (winner === undefined || !sameCarrier(method, winner)) yield this.#leg(daemon, method);
+        continue;
+      }
+      const ofKind = authored.filter(method => method.kind === kind);
+      const racing = raced && kind === 'tunnel' ? (winner?.kind === 'tunnel' ? winner : ofKind[0]) : undefined;
+      const rest = racing === undefined ? ofKind : ofKind.filter(method => !sameCarrier(method, racing));
+      if (racing !== undefined) {
+        const lead = this.#leg(daemon, racing);
+        if (lead.kind === 'leg') {
+          yield {
+            kind: 'race',
+            lead: lead.leg,
+            headStartMs: raceHeadStartMs(this.deps.machineRtt?.last(daemon.daemon)),
+            follower: async () => {
+              const relay = (await relayMethods())[0];
+              const leg = relay === undefined ? undefined : this.#leg(daemon, relay);
+              return leg?.kind === 'leg' ? leg.leg : undefined;
+            },
+          };
+        } else yield lead;
+      }
+      for (const method of rest)
         if (winner === undefined || !sameCarrier(method, winner)) yield this.#leg(daemon, method);
       if (kind === 'tunnel') {
         if (plan.preference !== 'tunnel') continue;
@@ -740,21 +827,6 @@ export class CarrierRouter {
           plan.why = this.deps.tunnelSwitchedOff?.(daemon.daemon)
             ? TUNNEL_SWITCHED_OFF
             : noTunnelReason((await this.deps.tunnelService?.()) ?? 'unavailable');
-        continue;
-      }
-      if (ofKind.length > 0 || kind === 'direct') continue;
-      if (relaySwitchedOff(daemon)) {
-        // The machine said its relay is off: nothing is dialled, and nothing is undetermined about it.
-        plan.why = RELAY_UNAVAILABLE;
-        plan.relayUndetermined = false;
-        continue;
-      }
-      const hosted = hostedRelayFallback(daemon, await this.deps.hostedRelay());
-      if (hosted !== undefined) {
-        if (winner === undefined || !sameCarrier(hosted, winner)) yield this.#leg(daemon, hosted);
-      } else {
-        plan.why = RELAY_UNAVAILABLE;
-        plan.relayUndetermined = (await this.deps.relayUndetermined?.()) === true;
       }
     }
     // The unchosen default, and the relay carried nothing: the direct address this device paired over (that exact one;
@@ -833,6 +905,9 @@ export class CarrierRouter {
     };
     return {
       untried: (method: ConnectionMethod, detail: string) => probes.push(untriedProbe(method, detail)),
+      // Slower, not failed: it is said so, and counts as no outage and no drop (it was closed unused).
+      outraced: (method: ConnectionMethod, detail: string) =>
+        probes.push({ method, reachable: false, detail, outraced: true }),
       failed: (failure: LegFailure) => {
         forget(this.#current(daemonId, walked), failure.method);
         probes.push(
