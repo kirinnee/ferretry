@@ -174,8 +174,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/claude-env",
         "mode": 493,
-        "bytes": 16013,
-        "sha256": "3025f14f1b0595847109015cf24146e2821f4801de0e2ff88332dbad3488aacf"
+        "bytes": 16061,
+        "sha256": "11091818da3dc18b741fd65757b3fed5b3acb726d5ef2ce253d7e7dcc2c9ba1f"
       },
       {
         "kind": "directory",
@@ -260,8 +260,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/codex-env",
         "mode": 493,
-        "bytes": 12531,
-        "sha256": "42a54bbd03c1775126237d9881a70f6122ca13ef173f6ca9a5f25a21936fa874"
+        "bytes": 12579,
+        "sha256": "442873a1df7d2d93fe1e1729db08f308ae36d63c8e453c338916511e81aa8054"
       },
       {
         "kind": "prune",
@@ -481,8 +481,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/claude-env",
         "mode": 493,
-        "bytes": 16013,
-        "sha256": "3025f14f1b0595847109015cf24146e2821f4801de0e2ff88332dbad3488aacf"
+        "bytes": 16061,
+        "sha256": "11091818da3dc18b741fd65757b3fed5b3acb726d5ef2ce253d7e7dcc2c9ba1f"
       },
       {
         "kind": "directory",
@@ -567,8 +567,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/codex-env",
         "mode": 493,
-        "bytes": 12531,
-        "sha256": "42a54bbd03c1775126237d9881a70f6122ca13ef173f6ca9a5f25a21936fa874"
+        "bytes": 12579,
+        "sha256": "442873a1df7d2d93fe1e1729db08f308ae36d63c8e453c338916511e81aa8054"
       },
       {
         "kind": "prune",
@@ -788,8 +788,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/claude-env",
         "mode": 493,
-        "bytes": 16013,
-        "sha256": "3025f14f1b0595847109015cf24146e2821f4801de0e2ff88332dbad3488aacf"
+        "bytes": 16061,
+        "sha256": "11091818da3dc18b741fd65757b3fed5b3acb726d5ef2ce253d7e7dcc2c9ba1f"
       },
       {
         "kind": "directory",
@@ -874,8 +874,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/codex-env",
         "mode": 493,
-        "bytes": 12531,
-        "sha256": "42a54bbd03c1775126237d9881a70f6122ca13ef173f6ca9a5f25a21936fa874"
+        "bytes": 12579,
+        "sha256": "442873a1df7d2d93fe1e1729db08f308ae36d63c8e453c338916511e81aa8054"
       },
       {
         "kind": "prune",
@@ -1169,8 +1169,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/codex-env",
         "mode": 493,
-        "bytes": 12531,
-        "sha256": "42a54bbd03c1775126237d9881a70f6122ca13ef173f6ca9a5f25a21936fa874"
+        "bytes": 12579,
+        "sha256": "442873a1df7d2d93fe1e1729db08f308ae36d63c8e453c338916511e81aa8054"
       },
       {
         "kind": "prune",
@@ -1464,8 +1464,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/codex-env",
         "mode": 493,
-        "bytes": 12531,
-        "sha256": "42a54bbd03c1775126237d9881a70f6122ca13ef173f6ca9a5f25a21936fa874"
+        "bytes": 12579,
+        "sha256": "442873a1df7d2d93fe1e1729db08f308ae36d63c8e453c338916511e81aa8054"
       },
       {
         "kind": "prune",
@@ -1675,8 +1675,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/codex-env",
         "mode": 493,
-        "bytes": 12531,
-        "sha256": "42a54bbd03c1775126237d9881a70f6122ca13ef173f6ca9a5f25a21936fa874"
+        "bytes": 12579,
+        "sha256": "442873a1df7d2d93fe1e1729db08f308ae36d63c8e453c338916511e81aa8054"
       },
       {
         "kind": "prune",
@@ -1896,8 +1896,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/claude-env",
         "mode": 493,
-        "bytes": 16013,
-        "sha256": "3025f14f1b0595847109015cf24146e2821f4801de0e2ff88332dbad3488aacf"
+        "bytes": 16061,
+        "sha256": "11091818da3dc18b741fd65757b3fed5b3acb726d5ef2ce253d7e7dcc2c9ba1f"
       },
       {
         "kind": "file",
@@ -2124,8 +2124,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/claude-env",
         "mode": 493,
-        "bytes": 16013,
-        "sha256": "3025f14f1b0595847109015cf24146e2821f4801de0e2ff88332dbad3488aacf"
+        "bytes": 16061,
+        "sha256": "11091818da3dc18b741fd65757b3fed5b3acb726d5ef2ce253d7e7dcc2c9ba1f"
       },
       {
         "kind": "file",
@@ -2352,8 +2352,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/claude-env",
         "mode": 493,
-        "bytes": 16013,
-        "sha256": "3025f14f1b0595847109015cf24146e2821f4801de0e2ff88332dbad3488aacf"
+        "bytes": 16061,
+        "sha256": "11091818da3dc18b741fd65757b3fed5b3acb726d5ef2ce253d7e7dcc2c9ba1f"
       },
       {
         "kind": "file",
@@ -2580,8 +2580,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/claude-env",
         "mode": 493,
-        "bytes": 16013,
-        "sha256": "3025f14f1b0595847109015cf24146e2821f4801de0e2ff88332dbad3488aacf"
+        "bytes": 16061,
+        "sha256": "11091818da3dc18b741fd65757b3fed5b3acb726d5ef2ce253d7e7dcc2c9ba1f"
       },
       {
         "kind": "file",
@@ -2808,8 +2808,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/claude-env",
         "mode": 493,
-        "bytes": 16013,
-        "sha256": "3025f14f1b0595847109015cf24146e2821f4801de0e2ff88332dbad3488aacf"
+        "bytes": 16061,
+        "sha256": "11091818da3dc18b741fd65757b3fed5b3acb726d5ef2ce253d7e7dcc2c9ba1f"
       },
       {
         "kind": "directory",
@@ -2894,8 +2894,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/codex-env",
         "mode": 493,
-        "bytes": 12531,
-        "sha256": "42a54bbd03c1775126237d9881a70f6122ca13ef173f6ca9a5f25a21936fa874"
+        "bytes": 12579,
+        "sha256": "442873a1df7d2d93fe1e1729db08f308ae36d63c8e453c338916511e81aa8054"
       },
       {
         "kind": "prune",
@@ -3115,8 +3115,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/claude-env",
         "mode": 493,
-        "bytes": 16013,
-        "sha256": "3025f14f1b0595847109015cf24146e2821f4801de0e2ff88332dbad3488aacf"
+        "bytes": 16061,
+        "sha256": "11091818da3dc18b741fd65757b3fed5b3acb726d5ef2ce253d7e7dcc2c9ba1f"
       },
       {
         "kind": "file",
@@ -3343,8 +3343,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/claude-env",
         "mode": 493,
-        "bytes": 16013,
-        "sha256": "3025f14f1b0595847109015cf24146e2821f4801de0e2ff88332dbad3488aacf"
+        "bytes": 16061,
+        "sha256": "11091818da3dc18b741fd65757b3fed5b3acb726d5ef2ce253d7e7dcc2c9ba1f"
       },
       {
         "kind": "file",
@@ -3561,8 +3561,8 @@
         "kind": "file",
         "path": "/fy/fleet/bin/codex-env",
         "mode": 493,
-        "bytes": 12531,
-        "sha256": "42a54bbd03c1775126237d9881a70f6122ca13ef173f6ca9a5f25a21936fa874"
+        "bytes": 12579,
+        "sha256": "442873a1df7d2d93fe1e1729db08f308ae36d63c8e453c338916511e81aa8054"
       },
       {
         "kind": "prune",

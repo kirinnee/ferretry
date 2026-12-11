@@ -137,8 +137,9 @@ The owner's board-and-agenda teaching (&C48, 2026-11-04) then added five rules a
   daemon and in `--stage`'s help) by `--where-file|--body-file|--tab-file` written as one flag list. Review kept the open line's value
   placeholders, so a copied command runs.
 - **Agenda, 5.0 verbs** (1,386 → 1,340, cap 1,390): the prompt teaches only the verbs 5.0 has (`add`, `answer`, `show`, `ls`,
-  `done`, `dismiss`): `split`, `merge`, `rest`, `log` and `show --yaml` → `patch` are gone, and a changed item is
-  closed (`done <id> --reason`) and raised again with the old id in its context.
+  `done`, `dismiss`): `split`, `merge`, `rest` and `log` are gone. D3 then taught `show --yaml` → `patch` back (1,340 → 1,385: the
+  rewrite-the-whole-item rule, the merge recipe — `done <from> --reason "merged into ^A<to>"` then `patch` the target — and the
+  owner's words verbatim in a `Conversation` tab), paid for by "chat points there", "unsure→closest, say so", "answered" and "serial stays one".
 - **Hypermedia** (1,320 → 1,209): the owner's explainer rule — ADHD-friendly, said in those words, an example for each
   point, and interactive visuals the reader changes, never steppers (_"interactive should not be steppers -- there's no
   need for steppers"_) — paid for by tightening the section's first lines and its

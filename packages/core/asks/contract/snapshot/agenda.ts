@@ -789,7 +789,7 @@ export const agendaBriefRequiredProblems = (value: {
 const AGENDA_FLAG_CLEARABLE_FIELDS = ['blockingNow', 'willBlock', 'neededBy', 'questionAnswer'] as const;
 
 /**
- * The agenda fields an edit can clear. A PATCH's `null` (`fy agenda patch`, `agenda.patch.1`, docs/agenda.md § Patch)
+ * The agenda fields an edit can clear. An older PATCH's `null` (`agenda.patch.1`; 5.0's `fy agenda patch` writes a whole document instead, docs/agenda.md § Patch)
  * also clears the optional writing past {@link AGENDA_FLAG_CLEARABLE_FIELDS}; a daemon without that feature refuses
  * those as malformed, so a client sends them only to one that reports it. Never `title`, `subject`, `premise` or
  * `context` (a cold reader starts from them), nor the ask's shape (a new ask replaces it).
@@ -1325,11 +1325,11 @@ const AgendaItemBaseShape = {
   conversation: z.array(AgendaConversationEntrySchema).min(1).optional(),
   conversationCount: z.number().int().nonnegative().optional(),
   conversationLastAt: InstantSchema.optional(),
-  /** The items this one absorbed (`fy agenda merge`), oldest first; on the survivor. */
+  /** The items this one absorbed, oldest first; on the survivor (5.0 merges by `done <from> --reason "merged into ^A<to>"` + `patch`, which records no link). */
   mergedFrom: z.array(AgendaIdSchema).min(1).optional(),
   /** The item this one was merged into; on the closed, absorbed item. */
   mergedInto: AgendaIdSchema.optional(),
-  /** The item this one was split off (`fy agenda split`); on the new item. */
+  /** The item this one was split off; on the new item (5.0 has no `split` verb: `add` the new item). */
   splitFrom: AgendaIdSchema.optional(),
   /** The items split off this one, oldest first; on the original. */
   splitInto: z.array(AgendaIdSchema).min(1).optional(),
@@ -1898,7 +1898,7 @@ export const AgendaEditRequestSchema = z.strictObject({
   why: prose(MAX_AGENDA_DETAIL_LENGTH).optional(),
   howToResolve: prose(MAX_AGENDA_DETAIL_LENGTH).optional(),
   /**
-   * READ BEFORE WRITE (`agenda.patch.1`, `fy agenda patch`): the item's revision (`agendaItemRevision`) as the writer
+   * READ BEFORE WRITE (`agenda.patch.1`, the older patch; 5.0's `fy agenda patch` reads the document's `etag` instead): the item's revision (`agendaItemRevision`) as the writer
    * read it. When the item has changed since, the edit is refused `stale` and nothing is written: read it again.
    */
   revision: z
@@ -2001,7 +2001,7 @@ export const AgendaActionRequestSchema = z
       now: z.literal(true).optional(),
     }),
     /**
-     * The raising ferret TAKES AN ITEM ON without asking anything yet (`fy agenda rest --why`, `agenda.channel.1`):
+     * The raising ferret TAKES AN ITEM ON without asking anything yet (`agenda.channel.1`; 5.0 has no `rest` verb):
      * it rests as `working`, quiet and never nudged, until the ferret answers on it (it then asks again, fresh) or
      * marks it done.
      */
@@ -2011,7 +2011,7 @@ export const AgendaActionRequestSchema = z
       why: z.string().trim().min(1).max(MAX_AGENDA_REST_WHY_LENGTH),
     }),
     /**
-     * The ferret LOGS THE OWNER'S CHAT WORDS on an item (`fy agenda log`, `agenda.conversation.1`): the daemon copies
+     * The ferret LOGS THE OWNER'S CHAT WORDS on an item (`agenda.conversation.1`; 5.0 has no `log` verb, the ferret patches them in as a `Conversation` tab): the daemon copies
      * them verbatim from this session's own message store — the owner's latest chat message, or `messageId` — and
      * the ferret never retypes them. `reply` returns the item to its old place as an answer does; `rest` (what the
      * ferret is doing) leaves it resting as working.
