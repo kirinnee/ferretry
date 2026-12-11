@@ -55,8 +55,8 @@ interface PairedAs {
   /** The machine just paired with, so the passkey offer can reach it while its window is open. */
   readonly connection?: DaemonConnection;
   /**
-   * Whether the browser may not keep this pairing (storage refused, or `persist()` answered false): resolves `true` to
-   * warn. The screen never waits on it, and a rejection says nothing.
+   * Whether this browser cannot keep the pairing at all (its storage is unavailable): resolves `true` to warn. The screen
+   * never waits on it, and a rejection says nothing.
    */
   readonly storageWarning?: Promise<boolean>;
 }
@@ -170,8 +170,7 @@ const failureCause = (reason: unknown): PairingFailureCause => {
 const BROWSE: Stage = { kind: 'browse' };
 
 /** Said once on the paired screen when this browser may not keep the pairing; never blocks, never asks for anything. */
-const STORAGE_NOTE =
-  'This browser may not remember this connection. Its site data may not be kept: use a normal window, or allow this site to keep data.';
+const STORAGE_NOTE = 'This browser will not remember this connection: its site data is turned off here.';
 
 /** The stage a fresh mount starts in, decided entirely by how the tab was opened. */
 const initialStage = (arrival: PairingArrival): Stage => {
@@ -203,6 +202,7 @@ export function PairingScreen({
   onClose,
 }: PairingScreenProps) {
   const [stage, setStage] = useState<Stage>(() => initialStage(arrival));
+  // Text arrives after the paired screen (and its status region) is on screen, so a screen reader reads it once.
   const [storageNote, setStorageNote] = useState(false);
   const statedFailure = stage.kind === 'failed' && stage.cause === 'stated';
   useEffect(() => {
@@ -305,11 +305,13 @@ export function PairingScreen({
   if (stage.kind === 'paired') {
     return (
       <PairingMain stage="paired" announce={`Connected to ${stage.path.title}.`}>
-        {storageNote ? (
-          <p role="status" className="m-0 mb-3 text-ui leading-base text-fg" data-storage-note="">
-            {STORAGE_NOTE}
-          </p>
-        ) : null}
+        <p
+          role="status"
+          className={storageNote ? 'm-0 mb-3 text-ui leading-base text-fg' : 'sr-only'}
+          data-storage-note=""
+        >
+          {storageNote ? STORAGE_NOTE : ''}
+        </p>
         <PairedNext
           connection={stage.connection}
           createClient={passkeyClient}

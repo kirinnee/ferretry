@@ -85,12 +85,19 @@ describe('when the person is told the browser may not remember', () => {
     expect(calls.persist).toBe(1);
   });
 
-  test('warns when persist() resolves false', async () => {
-    expect(await storageWarningAfterPairing(counting(async () => false).navigator, working)).toBe(true);
+  test('persist() = false is still asked but never warns', async () => {
+    const { calls, navigator } = counting(async () => false);
+    expect(await storageWarningAfterPairing(navigator, working)).toBe(false);
+    expect(calls.persist).toBe(1);
+  });
+
+  test('a hanging persist() never holds the answer back', async () => {
+    const { navigator } = counting(() => new Promise<boolean>(() => {}));
+    expect(await storageWarningAfterPairing(navigator, working)).toBe(false);
   });
 
   test('warns when localStorage is missing, throws on a write, or IndexedDB is missing — and still asks', async () => {
-    const { calls, navigator } = counting(async () => true);
+    const { calls, navigator } = counting(async () => false);
     expect(await storageWarningAfterPairing(navigator, { storage: null, indexedDB: {} })).toBe(true);
     expect(await storageWarningAfterPairing(navigator, { storage: refusing, indexedDB: {} })).toBe(true);
     expect(await storageWarningAfterPairing(navigator, { storage: memoryStore(), indexedDB: null })).toBe(true);

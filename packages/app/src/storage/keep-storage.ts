@@ -7,7 +7,8 @@
  * through {@link storageWarningAfterPairing}, which also says whether the person should be told).
  *
  * It is a request, never a gate: no prompt of ours, no waiting, no throwing. A browser that lacks the API, refuses, or
- * rejects changes nothing, and nothing is recorded.
+ * rejects changes nothing, and nothing is recorded. What `persist()` answers is NEVER shown to the person: a plain
+ * tab is often answered `false` and its data is still normally kept.
  */
 import type { DaemonListSnapshot } from '../daemons/daemon-list.ts';
 import type { KeyValueStore } from './records.ts';
@@ -69,14 +70,15 @@ export function browserStorageProbe(scope: typeof globalThis = globalThis): Stor
 }
 
 /**
- * Right after a pairing: asks the browser to keep the storage, then says whether the person should be told the
- * browser may not remember the pairing — storage refused, or the browser answered `persist()` with `false`. An unknown
- * answer (no API, a rejection) is no reason to warn. Resolves, never rejects; the caller never waits on it to pair.
+ * Right after a pairing: asks the browser, silently, to keep the storage, and says whether the person should be told
+ * this browser will not remember the pairing — ONLY when storage is truly unavailable (no localStorage or IndexedDB,
+ * or a write throws, so the app runs memory-only). What `persist()` answers, `false` included, never changes the
+ * answer and is never waited on. Resolves, never rejects; the caller never waits on it to pair.
  */
-export async function storageWarningAfterPairing(
+export function storageWarningAfterPairing(
   navigator: StorageNavigator,
   probe: StorageProbe = browserStorageProbe(),
 ): Promise<boolean> {
-  const kept = await keepStorage(navigator);
-  return storageRefused(probe) || kept === false;
+  void keepStorage(navigator);
+  return Promise.resolve(storageRefused(probe));
 }

@@ -850,7 +850,7 @@ describe('PairingScreen never shows the loopback address of a relayed daemon', (
   });
 
   describe('the browser may not keep the pairing', () => {
-    const NOTE = 'This browser may not remember this connection.';
+    const NOTE = 'This browser will not remember this connection: its site data is turned off here.';
     const pairedWith = async (warning: (() => Promise<boolean>) | undefined) => {
       const screen = await screenWith({
         arrival: loopbackArrival,
@@ -866,17 +866,18 @@ describe('PairingScreen never shows the loopback address of a relayed daemon', (
       return screen;
     };
 
-    it('says so once on the paired screen when storage is refused or persist() answered false', async () => {
+    it('says so once on the paired screen when storage is unavailable, in a status region that was mounted empty', async () => {
       const screen = await pairedWith(async () => true);
       const note = must(screen.container.querySelector('[data-storage-note]'), 'the storage note');
-      expect(note.textContent).toContain(NOTE);
+      expect(note.textContent).toBe(NOTE);
+      expect(note.getAttribute('role')).toBe('status');
       expect(screen.container.querySelectorAll('[data-storage-note]')).toHaveLength(1);
       await screen.unmount();
     });
 
-    it('says nothing when storage works and persist() is true', async () => {
+    it('says nothing when storage works', async () => {
       const screen = await pairedWith(async () => false);
-      expect(screen.container.querySelector('[data-storage-note]')).toBeNull();
+      expect(must(screen.container.querySelector('[data-storage-note]'), 'the empty region').textContent).toBe('');
       expect(screen.container.textContent).not.toContain(NOTE);
       await screen.unmount();
     });
@@ -889,7 +890,7 @@ describe('PairingScreen never shows the loopback address of a relayed daemon', (
         },
       ]) {
         const screen = await pairedWith(warning);
-        expect(screen.container.querySelector('[data-storage-note]')).toBeNull();
+        expect(screen.container.querySelector('[data-storage-note]')?.textContent ?? '').toBe('');
         await screen.unmount();
       }
     });
@@ -897,7 +898,7 @@ describe('PairingScreen never shows the loopback address of a relayed daemon', (
     it('never holds the paired screen back for the browser’s answer', async () => {
       const screen = await pairedWith(() => new Promise<boolean>(() => {}));
       expect(takePairedToast()).toBe('studio');
-      expect(screen.container.querySelector('[data-storage-note]')).toBeNull();
+      expect(screen.container.querySelector('[data-storage-note]')?.textContent ?? '').toBe('');
       await screen.unmount();
     });
   });

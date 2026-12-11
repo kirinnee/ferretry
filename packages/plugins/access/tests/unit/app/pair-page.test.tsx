@@ -476,6 +476,50 @@ describe('the /pair page', () => {
 });
 
 /** The hosted page's first-passkey offer (P-H*): the success screen stays while the offer shows, and moves on as before when it does not. */
+describe('the /pair page tells the person when this browser cannot keep the pairing', () => {
+  const NOTE = 'This browser will not remember this connection: its site data is turned off here.';
+  const pairOnce = async (environment: Partial<PairPageEnvironment>) => {
+    const { Page } = setup(
+      async input => {
+        await input.key.save(answer as never);
+        return {
+          kind: 'paired',
+          response: answer,
+          via: { kind: 'direct', address: 'https://daemon.example.test' },
+        } as PairedOver;
+      },
+      [],
+      environment,
+    );
+    const shell = shellAt(`/pair${FRAGMENT}`);
+    view = await mount(
+      <shell.Harness place="daemonless" screen="pair">
+        <Page {...props(PAGE, [])} />
+      </shell.Harness>,
+    );
+    await interact(() => button('Connect').click());
+    await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    return must(view, 'the page').container;
+  };
+
+  it('asks after the pairing and shows the one sentence when storage is unavailable', async () => {
+    let asked = 0;
+    const page = await pairOnce({
+      storageWarning: async () => {
+        asked += 1;
+        return true;
+      },
+    });
+    expect(asked).toBe(1);
+    expect(page.querySelector('[data-storage-note]')?.textContent).toBe(NOTE);
+  });
+
+  it('shows nothing when this browser keeps storage', async () => {
+    const page = await pairOnce({ storageWarning: async () => false });
+    expect(page.textContent).not.toContain(NOTE);
+  });
+});
+
 describe('the /pair page offers the first passkey on its success screen', () => {
   const NOW = Date.parse('2026-11-17T10:00:00.000Z');
   const CLOSES = '2026-11-17T10:07:00.000Z';
