@@ -156,6 +156,11 @@ function backfillRefusal(sql: string, added: ReadonlySet<string>): string | unde
 const tableOf = (sql: string): string => BACKFILL_SHAPE.exec(sql.trim().replace(/;$/u, '').trim())?.[1] ?? '';
 
 function checkStep(step: SqliteStep, file: string): void {
+  const first = step.add[0];
+  if (first === undefined || !ADD_COLUMN.test(first.trimStart()))
+    throw new Error(
+      `${file}: the format step is refused, nothing was run: a sqlite step starts with at least one ALTER TABLE … ADD COLUMN; a new table alone is an append, not a format`,
+    );
   let afterCreate = false;
   for (const statement of step.add) {
     const refused = addRefusal(statement, afterCreate);

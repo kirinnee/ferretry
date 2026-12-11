@@ -374,6 +374,17 @@ describe('a CREATE appended while a step is live (review item 1)', () => {
     expect(columns(db)).toEqual(['id', 'title', 'done', 'touched']);
   });
 
+  test('a CREATE-only `add` is refused by sentence, nothing runs: a new table alone is an append, not a format', () => {
+    const db = atFormat1(3);
+    const message = refused(() => installSchema(db, PLUGIN, 'f', step({ add: [NOTES], backfill: undefined })));
+    expect(message).toContain('a sqlite step starts with at least one ALTER TABLE … ADD COLUMN');
+    expect(message).toContain('a new table alone is an append, not a format');
+    expect(tableNames(db)).not.toContain('notes');
+    expect(versionOf(db)).toBe(1);
+    expect(meta(db, 'upgrade_cursor')).toBeUndefined();
+    expect(meta(db, 'schema_hash')).toBe(schemaHash(PLUGIN));
+  });
+
   test('an ALTER after a CREATE in `add` is refused', () => {
     const db = atFormat1(3);
     expect(
