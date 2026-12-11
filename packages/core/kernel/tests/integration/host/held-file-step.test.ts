@@ -5,7 +5,8 @@
  * "closed on every path" is checked against the kernel (`fstat` of a closed descriptor answers `EBADF`), not against a
  * flag. Fixture text only, in fresh temp folders.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import * as nodeFs from 'node:fs';
 import { type BigIntStats, closeSync, constants, fstatSync, openSync, symlinkSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,7 +16,9 @@ import { folderSteps, type HeldIdentity } from '../../../host/adapters/pinned/de
 
 const parents: string[] = [];
 const folderFds: number[] = [];
+const restores: Array<() => void> = [];
 afterEach(async () => {
+  for (const restore of restores.splice(0)) restore();
   for (const fd of folderFds.splice(0)) {
     try {
       closeSync(fd);
@@ -50,6 +53,22 @@ const isOpen = (fd: number): boolean => {
     return false;
   }
 };
+
+/**
+ * Counts every `close(fd)` the process issues through `node:fs` (the one `FolderSteps` closes with), passing each
+ * through. The count is the proof that a second `close()` closes nothing: it does not depend on which number the kernel
+ * hands the next open, so a recycled number, a leftover async op or parallel load cannot change the answer.
+ */
+function countCloses(): (fd: number) => number {
+  const closed: number[] = [];
+  const real = nodeFs.close;
+  const spy = spyOn(nodeFs, 'close').mockImplementation(((fd: number, ...rest: unknown[]) => {
+    closed.push(fd);
+    return (real as (...args: unknown[]) => void)(fd, ...rest);
+  }) as never);
+  restores.push(() => spy.mockRestore());
+  return fd => closed.filter(seen => seen === fd).length;
+}
 
 /** The stand-in `openat` over `/proc/self/fd`, remembering every descriptor it handed out. */
 function trackedCalls(): { readonly calls: DescriptorCalls; readonly handed: number[] } {
@@ -109,18 +128,22 @@ describe('R-0198 FolderSteps.openFile reads a file below a held folder without a
     expect(handed.some(isOpen)).toBe(false);
   });
 
-  test('R-0198 row 142: closing a held file twice closes its descriptor once, so a descriptor that reused the number stays open', async () => {
+  test('R-0198 row 142: closing a held file twice closes its descriptor once (a second close issues no close(fd)), so a descriptor that reused the number stays open', async () => {
     const w = await scratch();
     await writeFile(`${w.parent}/folder/g.txt`, 'SECOND-FIXTURE');
     const { calls, handed } = trackedCalls();
+    const closesOf = countCloses();
     const steps = folderSteps(calls, w.held, identityOf);
     const first = await steps.openFile('f.txt');
     await first.close();
+    const firstFd = handed[0] as number;
+    expect(closesOf(firstFd)).toBe(1);
     const second = await steps.openFile('g.txt');
-    // The kernel hands out the lowest free number: the second file now holds the number the first one gave back.
-    expect(handed[1]).toBe(handed[0]);
+    const secondFd = handed[1] as number;
     await first.close();
-    expect(isOpen(handed[1] as number)).toBe(true);
+    // The second close issued no `close(fd)` at all, so whatever number the second file holds (the freed one or not) is untouched.
+    expect(closesOf(firstFd)).toBe(1);
+    expect(isOpen(secondFd)).toBe(true);
     expect(new TextDecoder().decode(await second.readAt(0, 100))).toBe('SECOND-FIXTURE');
     await second.close();
     expect(handed.some(isOpen)).toBe(false);
@@ -156,18 +179,21 @@ describe('R-0198 FolderSteps.openFile reads a file below a held folder without a
     expect(handed.some(isOpen)).toBe(false);
   });
 
-  test('R-0198 row 142: closing a held child folder twice closes its descriptor once, so a descriptor that reused the number stays open', async () => {
+  test('R-0198 row 142: closing a held child folder twice closes its descriptor once (a second close issues no close(fd)), so a descriptor that reused the number stays open', async () => {
     const w = await scratch();
     await mkdir(`${w.parent}/folder/one`);
     await mkdir(`${w.parent}/folder/two`);
     const { calls, handed } = trackedCalls();
+    const closesOf = countCloses();
     // `openFolder` proves the held folder and calls `openat`; it never runs the bracket, so a stub stands in for it.
     const steps = folderSteps(calls, w.held, identityOf, { bracket: {} as never, identityOfStats });
     const first = await steps.removal?.openFolder('one');
     await first?.close();
+    const firstFd = first?.fd as number;
+    expect(closesOf(firstFd)).toBe(1);
     const second = await steps.removal?.openFolder('two');
-    expect(second?.fd).toBe(first?.fd as number);
     await first?.close();
+    expect(closesOf(firstFd)).toBe(1);
     expect(isOpen(second?.fd as number)).toBe(true);
     await second?.close();
     expect(handed.some(isOpen)).toBe(false);

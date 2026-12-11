@@ -412,10 +412,11 @@ describe('EXPLAIN QUERY PLAN', () => {
     const used = Object.fromEntries(plans);
     should(used['lane page']).containEql('tasks_lane');
     should(used['private lane page']).containEql('tasks_lane_private');
+    should(used['lane counts']).containEql('COVERING INDEX tasks_lane_count');
     should(used.children).containEql('tasks_parent');
     should(used.ferrets).containEql('tasks_owner');
     should(used.ferrets).containEql('tasks_assignee');
-    // The sorts that remain are the named ones: a ferret's few ids united, and a project's lanes grouped.
+    // The sorts that remain are the named ones: a ferret's few ids united (a project's lanes are grouped in index order).
     for (const name of [
       'lane page',
       'lane page, first',
@@ -424,6 +425,7 @@ describe('EXPLAIN QUERY PLAN', () => {
       'delta rows',
       'delta archived',
       'delta ids',
+      'lane counts',
     ])
       should({ name, sorts: /TEMP B-TREE/u.test(used[name] ?? '') }).eql({ name, sorts: false });
   });

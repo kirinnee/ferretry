@@ -23,6 +23,7 @@ import { type CredentialsPort, type DeadlineSchedule, MACHINE_READ_DEADLINE_MS, 
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { PasskeysView } from '../../../contract/index.ts';
 import { holdInlinePasskeyOffer } from '../../lib/inline-passkey-offer.ts';
+import { passkeysSkipped } from '../../lib/passkey-skipped.ts';
 import { passkeyFailureSentence, registrationMinutesLeft, webAuthnSupported } from '../../lib/passkey-panel.ts';
 import { addPasskeyCeremony, browserCredentials } from '../../lib/step-up-ceremony.ts';
 import { fetchPasskeys, type StepUpClient } from '../../lib/step-up-client.ts';
@@ -36,6 +37,8 @@ export interface PasskeyStepProps {
   /** The machine in scope; absent, there is nothing to add a passkey to and the page skips. */
   readonly connection: DaemonConnection | undefined;
   readonly createClient: FirstPasskeyClientFactory;
+  /** Test seam: whether this is a test build that asks no passkey (the compiled fact otherwise). Then the step skips. */
+  readonly passkeysSkipped?: boolean;
   /** Test seam; production uses the browser's own credential container. */
   readonly credentials?: () => CredentialsPort;
   /** Test seam; production reads the page's own origin at the moment of the press. */
@@ -62,6 +65,7 @@ export function PasskeyStep({
   now = Date.now,
   deadlineMs = MACHINE_READ_DEADLINE_MS,
   schedule,
+  passkeysSkipped: skipped = passkeysSkipped(),
 }: PasskeyStepProps) {
   const [offer, setOffer] = useState<Offer | null>(null);
   const [adding, setAdding] = useState(false);
@@ -75,7 +79,8 @@ export function PasskeyStep({
   const canRun = supported();
   useEffect(() => {
     if (step === undefined) return;
-    if (connection === undefined || !canRun) {
+    // A TEST BUILD HAS NO PASSKEY: the step is never offered, and the machine is not asked about one.
+    if (skipped || connection === undefined || !canRun) {
       step.skip('not-needed');
       return;
     }
@@ -101,7 +106,7 @@ export function PasskeyStep({
     return () => {
       current = false;
     };
-  }, [canRun, connection, createClient, deadlineMs, schedule, step]);
+  }, [canRun, connection, createClient, deadlineMs, schedule, skipped, step]);
 
   // While the buttons show, this machine's own prompts hold back: the same offer must not pop up over them, unasked.
   const holdsMachine = offer !== null && connection !== undefined && !(added && !unlockPending);

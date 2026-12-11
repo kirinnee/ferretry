@@ -98,3 +98,40 @@ describe('readRows', () => {
     expect(whole.rows).toHaveLength(5);
   });
 });
+
+describe('R1 M4: the machine agenda reads an archived ask by how it closed', () => {
+  const archived = (over: Record<string, unknown>) =>
+    ({
+      id: 'A7',
+      ref: '^A7',
+      type: 'yesno',
+      state: 'archived',
+      title: 'Ship it?',
+      why: 'ready',
+      urgency: 1,
+      waiting: 'owner',
+      about: { kind: 'machine' },
+      raisedBy: 'daemon',
+      at: '2026-12-01T09:00:00.000Z',
+      closedAt: '2026-12-01T10:00:00.000Z',
+      version: 3,
+      ...over,
+    }) as never;
+  const viewOf = (full: unknown) =>
+    new MachineAgendaView(
+      { show: async () => full, find: async () => ({ rows: [] }), ownerAction: async () => undefined } as never,
+      () => '2026-12-11T00:00:00.000Z',
+    );
+
+  test('an archived ask that carries an answer is done', async () => {
+    const found = await viewOf(archived({ answer: { effect: 'choose', choice: 'Yes' }, answeredBy: 'host' })).find(
+      'A7',
+    );
+    expect(found).toMatchObject({ disposition: 'done' });
+  });
+
+  test('an archived ask closed without an answer is dismissed', async () => {
+    const found = await viewOf(archived({ closeReason: 'dismissed' })).find('A7');
+    expect(found).toMatchObject({ disposition: 'dismissed' });
+  });
+});

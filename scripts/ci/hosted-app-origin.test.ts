@@ -205,19 +205,28 @@ describe('scripts/ci/hosted-app-origin.sh', () => {
       }
     });
 
-    test('the opt-in on any other origin is refused, never ignored: nothing is built as a try build by accident', () => {
+    test('the opt-in on the PREVIEW origin is a test build too: the define is emitted and --try-instance says true', () => {
       const directory = tree({ previewKey: pem });
-      for (const origin of [undefined, 'https://ferretry-v5.pages.dev']) {
+      const preview = 'https://ferretry-v5.pages.dev';
+      expect(run(directory, ['--try-instance'], preview, on).out).toBe('true\n');
+      const defines = run(directory, ['--defines'], preview, on).out.trimEnd().split('\n');
+      expect(defines).toContain('__FY_TRY_INSTANCE__=true');
+      expect(defines[0]).toBe(`__FY_HOSTED_APP_ORIGIN__="${preview}"`);
+    });
+
+    test('the opt-in on any other origin is refused, never ignored: nothing is built as a test build by accident', () => {
+      const directory = tree({ previewKey: pem });
+      for (const origin of [undefined, 'https://ferretry.pages.dev']) {
         for (const mode of [[], ['--defines'], ['--try-instance'], ['--key-file']]) {
           const result = run(directory, mode, origin, on);
           expect(result.status).toBe(1);
           expect(result.out).toBe('');
-          expect(result.err).toContain('FY_TRY_INSTANCE=1 needs a try origin');
+          expect(result.err).toContain('FY_TRY_INSTANCE=1 needs a test origin');
         }
       }
     });
 
-    test('the production and preview builds never define it, and --default ignores the opt-in', () => {
+    test('the production and preview builds WITHOUT the opt-in never define it, and --default ignores the opt-in', () => {
       const directory = tree({ previewKey: pem });
       expect(run(directory, ['--try-instance'], undefined).out).toBe('false\n');
       expect(run(directory, ['--defines'], 'https://ferretry-v5.pages.dev').out).not.toContain('FY_TRY_INSTANCE');

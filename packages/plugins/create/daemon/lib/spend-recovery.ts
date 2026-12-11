@@ -12,8 +12,9 @@ export async function bindRecovery(
   remember: (record: SpendDecision) => Promise<void>,
 ): Promise<SpendDecision> {
   if (record.recovery?.ask !== undefined) return record;
-  const [row] = (await asks.find({ key: askKey(recoveryEntry(record)), state: ['open', 'answered', 'dismissed'] }))
-    .rows;
+  const [row] = (
+    await asks.find({ key: askKey(recoveryEntry(record)), state: ['open', 'answered', 'dismissed', 'archived'] })
+  ).rows;
   const bound = { ...record, recovery: row === undefined ? undefined : { ask: row.id } };
   await remember(bound);
   return bound;
@@ -37,8 +38,9 @@ export async function recoveryState(
   if (ref === undefined) return 'unbound';
   const item = await readApproval(asks, ref);
   if (item === 'unavailable') return item;
-  // Only Create's own retirement (closed as `superseded`) clears the task; a dismissal or done by anyone else is a cancel.
-  if (item?.state === 'dismissed' && item.closeReason === 'superseded') return 'cleared';
+  // Only Create's own retirement (closed as `superseded`, even once archived) clears the task; a dismissal or done by anyone else is a cancel.
+  if ((item?.state === 'dismissed' || item?.state === 'archived') && item.closeReason === 'superseded')
+    return 'cleared';
   return item?.state === 'open' ? 'open' : 'cancelled';
 }
 

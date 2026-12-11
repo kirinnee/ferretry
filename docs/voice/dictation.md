@@ -9,8 +9,8 @@ asks you to install it.
 | Engine                      | What it costs                                                          | Where the audio goes                                                                    |
 | --------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | **Parakeet 110M** (default) | A one-time download of about 150 MB; under 1 GB of memory while in use | Nowhere. It is recorded and transcribed inside this browser.                            |
-| **Google live words**       | A one-time download of about 615 MB; about 3 GB of memory while in use | Nowhere. Words appear while you speak, transcribed inside this browser.                 |
-| **Phone/browser voice**     | Nothing to download                                                    | To the browser's vendor (Google for Chrome and Android, Apple for Safari) to transcribe |
+| **Parakeet 0.6B · live**    | A one-time download of about 615 MB; about 3 GB of memory while in use | Nowhere. Words appear while you speak, transcribed inside this browser.                 |
+| **Your browser's speech**   | Nothing to download                                                    | To the browser's vendor (Google for Chrome and Android, Apple for Safari) to transcribe |
 
 Either way, **dictation never sends microphone audio to your daemon**. (Voice mode and Talk to test do, on purpose, and only
 over the stream below, sealed end to end and never stored.) Optional clean-up (Groq,
@@ -108,7 +108,7 @@ is the theme's accent. It is wired for every engine through one port (`lib/stt/l
 
 - **On-device engines** tap the stream their own recorder already holds with a read-only `AnalyserNode` that is never connected
   to a destination. There is no second `getUserMedia`, and the bars move for exactly the audio being transcribed.
-- **Browser voice** owns its microphone and exposes no level, so there is no stream to tap. The hook opens a **meter-only**
+- **Your browser's speech** owns its microphone and exposes no level, so there is no stream to tap. The hook opens a **meter-only**
   stream beside it (`audio: true`, nothing recorded), releases it the moment dictation ends, and treats any refusal as "no bars" —
   never as a failed dictation.
 
@@ -139,9 +139,11 @@ A default never downloads anything; until it is installed, the microphone says t
 engine this build no longer has (removed in 5.0: Whisper, Vosk, Parakeet 0.6B on ONNX Runtime, Zipformer, Moonshine) reads as
 having chosen nothing, and so dictates with the default; nothing is migrated or rewritten.
 
-## Google live words on this device (AudioTranscriber)
+## Parakeet 0.6B · live on this device (AudioTranscriber)
 
-The second on-device engine, tile **Google live words** in Settings › Voice (`google-audio-transcriber`): Google AI Edge's
+Each tile names the model, then one quiet line: who made it, which engine runs it, and where (`NVIDIA model, Google MediaPipe engine, on this device`). The tile was called "Google live words" until the owner asked whether that was a model or an engine.
+
+The second on-device engine, tile **Parakeet 0.6B · live** in Settings › Voice (`google-audio-transcriber`): Google AI Edge's
 [AudioTranscriber](https://developers.google.com/edge/mediapipe/solutions/audio/audio_transcriber) running **NVIDIA Parakeet
 TDT 0.6B v3** as one `.litertlm` file, on MediaPipe's WebAssembly runtime, in a worker. Words appear **while you speak**
 (settled phrases first, the phrase being heard greyed, corrected as you go), with punctuation and capitals from the model, in 25
@@ -200,14 +202,14 @@ Run it yourself (manual, never in CI): build the app, then
 `FY_VOICE_APP_DIST=<dist> FY_VOICE_GOOGLE_MODEL=<the .litertlm> CHROME_PATH=<chrome> bun test tests/realworld/google-transcriber.realworld.test.ts`
 in `packages/plugins/voice`; prefix it with `FY_VOICE_LIMITED=1 systemd-run --user --scope -p CPUQuota=25%` for the quarter-core column.
 
-## Phone/browser voice
+## Your browser's speech
 
 The browser's own `SpeechRecognition` (`lib/stt/browser-recognition.ts`). Nothing to download, live
 words while you speak, and on Chrome, Android and Safari the audio goes to the vendor's speech service,
 so it needs a connection and the vendor's privacy policy applies. Firefox does not offer it, and an
 installed iPhone/iPad Home Screen app cannot use it. **First-run onboarding never records with it**: the
 "Test your audio" step (`features/onboarding/voice-test.tsx`) only records with a verified on-device engine, so
-choosing Browser voice there sends no audio anywhere and Record says to pick an on-device voice.
+choosing Your browser's speech there sends no audio anywhere and Record says to pick an on-device voice.
 
 ## Dictation on the machine
 
@@ -248,5 +250,5 @@ const take = session.beginFinish(); // null when this engine cannot, or the mic 
 `finish()` reuses the early answer only when **every 20 ms frame** of the audio since the snapshot is quiet
 (RMS under 0.01) — a short burst of resumed speech followed by a long pause is not averaged away — and the
 attempt was not discarded, replaced or cleared meanwhile; otherwise it decodes the whole take afresh, so the words are always those of the audio that was said. It
-never stops the microphone and never sends anything. Offered by the whole-take engine (Parakeet 110M); not by Google live words
-(they stream) or Browser voice. Slice 4 (the Live loop) will call it; nothing ships calling it yet, in dictation or elsewhere.
+never stops the microphone and never sends anything. Offered by the whole-take engine (Parakeet 110M); not by Parakeet 0.6B · live
+(they stream) or Your browser's speech. Slice 4 (the Live loop) will call it; nothing ships calling it yet, in dictation or elsewhere.

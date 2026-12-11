@@ -59,7 +59,7 @@ const hostedAppOrigin = (() => {
 
 /**
  * WHETHER THIS BUNDLE IS A TRY APP (one per pull request, `pwa-pages-try.yaml`): the same script answers, from
- * `FY_TRY_INSTANCE=1` on a try origin. It shows the red test-instance banner; nothing else in the app reads it.
+ * `FY_TRY_INSTANCE=1` on a test origin (a try origin or the 5.0 preview). It shows the red test-instance banner and the app asks no passkey (`passkeysSkipped`); nothing else in the app reads it.
  */
 const tryInstance = (() => {
   const script = fileURLToPath(new URL('../../scripts/ci/hosted-app-origin.sh', import.meta.url));

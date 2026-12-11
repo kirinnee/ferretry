@@ -113,7 +113,7 @@ describe('timelineRows and <DictationTimelineDetails>', () => {
     expect(timelineRows(full)).toEqual([
       ['Recording', '6.0 s · 375 KB'],
       ['Prepare audio', '45 ms'],
-      ['Speech engine', 'Parakeet (on this device) · v3'],
+      ['Speech engine', 'Parakeet 110M (on this device) · v3'],
       ['Speech to text', '2.0 s'],
       ['Model load (first use)', '1.5 s'],
       ['Conversation read', '12 ms'],
@@ -186,8 +186,8 @@ describe('<TimingSummary>', () => {
         row => [...row.children].map(cell => cell.textContent).join('|'),
       );
     expect(rows('Speech to text')).toEqual([
-      'Parakeet (on this device)|2|100 ms|300 ms',
-      'Browser speech|1|50 ms|50 ms',
+      'Parakeet 110M (on this device)|2|100 ms|300 ms',
+      "Your browser's speech|1|50 ms|50 ms",
     ]);
     expect(rows('Cleanup')).toEqual(['Groq, this browser|2|200 ms|400 ms']);
     expect(view.textContent).toContain('Last 3 timed dictations');
@@ -211,5 +211,14 @@ describe('<TimingSummary>', () => {
     expect(none.querySelector('[data-timing-summary]')).toBeNull();
     const speechOnly = await show(<TimingSummary entries={[entry('web-speech', 80)]} />);
     expect(speechOnly.querySelector('[data-timing-table="Cleanup"]')).toBeNull();
+  });
+});
+
+describe('engine names in the timeline', () => {
+  it('uses the same names as the tiles', () => {
+    const row = (engine: 'google-audio-transcriber' | 'web-speech') =>
+      timelineRows(timeline({ speech: { engine, totalMs: 600 } })).find(([label]) => label === 'Speech engine');
+    expect(row('google-audio-transcriber')?.[1]).toBe('Parakeet 0.6B · live (on this device)');
+    expect(row('web-speech')?.[1]).toBe("Your browser's speech");
   });
 });

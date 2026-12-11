@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  PREVIEW_ORIGIN,
+  PREVIEW_PORT,
   TRY_INSTANCE,
   TRY_PORTS,
   tryBootRefusal,
   tryInstanceBuild,
   tryInstancePullRequest,
   tryPullRequest,
+  testInstanceKind,
 } from '../../../contract/try-instance.ts';
 
 const TRY_ORIGIN = 'https://try-pr-3100.ferretry-try.pages.dev';
@@ -44,7 +47,7 @@ describe('the try-build fact', () => {
 });
 
 describe('the boot guard of a try build', () => {
-  const good = { origin: TRY_ORIGIN, port: 7601, slot: '1' } as const;
+  const good = { origin: TRY_ORIGIN, port: 7601, slot: '1', preview: undefined } as const;
 
   test('a try origin, a try port and a fy-try slot start', () => {
     for (const [index, port] of TRY_PORTS.entries()) {
@@ -52,11 +55,17 @@ describe('the boot guard of a try build', () => {
     }
   });
 
-  test('a production or preview origin refuses, and says which origin', () => {
-    for (const origin of ['https://ferretry.pages.dev', 'https://ferretry-v5.pages.dev']) {
+  test('a production or any other origin refuses, says which origin, and names both shapes that may boot', () => {
+    for (const origin of [
+      'https://ferretry.pages.dev',
+      'https://ferretry-v5.pages.dev.evil.example',
+      'http://ferretry-v5.pages.dev',
+    ]) {
       const sentence = tryBootRefusal({ ...good, origin });
       expect(sentence).toContain(origin);
       expect(sentence).toContain('refuses to start');
+      expect(sentence).toContain('try-pr-<n>.ferretry-try.pages.dev');
+      expect(sentence).toContain(PREVIEW_ORIGIN);
     }
   });
 
@@ -72,9 +81,60 @@ describe('the boot guard of a try build', () => {
   });
 
   test('every broken fact is named at once', () => {
-    const sentence = tryBootRefusal({ origin: 'https://ferretry.pages.dev', port: 80, slot: undefined }) ?? '';
+    const sentence = tryBootRefusal({ ...good, origin: 'https://ferretry.pages.dev', port: 80, slot: undefined }) ?? '';
     expect(sentence).toContain('hosted app origin');
-    expect(sentence).toContain('its port is 80');
-    expect(sentence).toContain('FY_TRY_SLOT');
+    expect(sentence).not.toContain('its port is 80');
+    const broken = tryBootRefusal({ ...good, port: 80, slot: undefined }) ?? '';
+    expect(broken).toContain('its port is 80');
+    expect(broken).toContain('FY_TRY_SLOT');
+  });
+});
+
+describe('the boot guard of the 5.0 preview build', () => {
+  const preview = { origin: PREVIEW_ORIGIN, port: PREVIEW_PORT, slot: undefined, preview: '1' } as const;
+
+  test('exactly the preview origin, port 7457 and FY_PREVIEW_INSTANCE=1 start', () => {
+    expect(tryBootRefusal(preview)).toBeUndefined();
+  });
+
+  test('every wrong field refuses with its own sentence', () => {
+    expect(tryBootRefusal({ ...preview, port: 7458 })).toContain('its port is 7458, not 7457');
+    for (const marker of [undefined, '', '0', 'true', '2', ' 1'])
+      expect(tryBootRefusal({ ...preview, preview: marker })).toContain('FY_PREVIEW_INSTANCE is not 1');
+    const all = tryBootRefusal({ ...preview, port: 80, preview: undefined }) ?? '';
+    expect(all).toContain('PREVIEW build');
+    expect(all).toContain('its port is 80');
+    expect(all).toContain('FY_PREVIEW_INSTANCE');
+  });
+
+  test('a try slot or try port does not make a preview origin boot, and the marker does not make a try origin boot', () => {
+    expect(tryBootRefusal({ origin: PREVIEW_ORIGIN, port: 7600, slot: '0', preview: undefined })).toContain(
+      'FY_PREVIEW_INSTANCE',
+    );
+    expect(tryBootRefusal({ origin: TRY_ORIGIN, port: PREVIEW_PORT, slot: undefined, preview: '1' })).toContain(
+      'FY_TRY_SLOT',
+    );
+  });
+});
+
+describe('the one origin check', () => {
+  test('names the two test-build kinds and nothing else', () => {
+    expect(testInstanceKind(TRY_ORIGIN)).toBe('try');
+    expect(testInstanceKind(PREVIEW_ORIGIN)).toBe('preview');
+    for (const other of [
+      'https://ferretry.pages.dev',
+      'https://ferretry-v5.pages.dev/',
+      'https://ferretry-v5.pages.dev:443',
+      'http://ferretry-v5.pages.dev',
+      'https://xferretry-v5.pages.dev',
+      'https://ferretry-v5.pages.dev.evil.example',
+      '',
+    ])
+      expect(testInstanceKind(other)).toBeUndefined();
+  });
+
+  test('the preview origin names no pull request, so a daemon on it reports no try instance', () => {
+    expect(tryPullRequest(PREVIEW_ORIGIN)).toBeUndefined();
+    expect(tryInstancePullRequest(true, PREVIEW_ORIGIN)).toBeUndefined();
   });
 });

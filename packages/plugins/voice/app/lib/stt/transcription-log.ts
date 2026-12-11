@@ -22,6 +22,7 @@
 
 import { z } from 'zod';
 import { DictationTimelineSchema } from './dictation-timeline.ts';
+import { BROWSER_SPEECH_NAME } from './engine-names.ts';
 import { ON_DEVICE_MODEL_IDS, ON_DEVICE_MODELS, type OnDeviceModelId } from './model-catalog.ts';
 
 /** The sole browser-storage key for the recording switch. */
@@ -252,7 +253,7 @@ export const TRANSCRIPTION_ENGINE_LABELS: Readonly<Record<TranscriptionEntry['en
     OnDeviceModelId,
     string
   >),
-  'web-speech': 'Web Speech',
+  'web-speech': BROWSER_SPEECH_NAME,
 };
 
 /** Entries every word of the query appears in, across the words, the session, the engine and the prompt. */

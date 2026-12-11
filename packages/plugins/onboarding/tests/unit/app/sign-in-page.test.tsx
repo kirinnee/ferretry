@@ -11,6 +11,7 @@ import { sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { ACCEPTED_LOGINS, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry-harness/contract';
 import type { ReactNode } from 'react';
 import type { HarnessView } from '../../../contract/index.ts';
+import { copyTextOf } from '../../../app/features/sign-in/machine-sign-in.tsx';
 import { type FlowOf, SignInPage } from '../../../app/features/sign-in/sign-in-page.tsx';
 import type { PoolFiles } from '../../../app/features/sign-in/pool-files.ts';
 import type { BuiltinRuntimesAnswer } from '../../../app/features/sign-in/builtin-runtimes.ts';
@@ -370,13 +371,13 @@ describe('Personal / Work on a login', () => {
   });
 });
 
+const PINNED = '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
 const AGY: HarnessView = {
   key: 'antigravity',
   label: 'Antigravity',
   signIn: 'machine',
   install: { found: true, version: '1.5.26' },
 };
-const PINNED = '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
 
 describe('a tool that signs in through its own CLI on this machine', () => {
   it('has a row with one button, Sign in; nothing is shown or started until the press', async () => {
@@ -389,7 +390,7 @@ describe('a tool that signs in through its own CLI on this machine', () => {
   });
 
   it('gets no Personal / Work choice: it holds no login of ours, so there is no file to mark', async () => {
-    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => PINNED });
+    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' } });
     await press('sign-in');
     await settle();
     expect(view?.container.querySelector('[data-pool-choice]')).toBeNull();
@@ -397,27 +398,54 @@ describe('a tool that signs in through its own CLI on this machine', () => {
     expect(written).toEqual([]);
   });
 
-  it('on the press shows the exact command with a Copy button and says to run it in a terminal; no flow is opened', async () => {
-    await mountPage({
-      tools: [AGY],
-      memory: { agentsOn: 'antigravity' },
-      commandOf: async key => (key === 'antigravity' ? PINNED : undefined),
-    });
+  it('on the press shows the short name with a Copy button, the steps and the phone note; no flow is opened', async () => {
+    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => PINNED });
     await press('sign-in');
     await settle();
-    expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe(PINNED);
+    expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
     expect(view?.container.querySelector('[data-onboarding-copy]')).not.toBeNull();
-    expect(view?.container.textContent).toContain('terminal on this machine');
+    expect(view?.container.textContent).toContain('open a terminal');
+    expect(view?.container.textContent).toContain('From a phone: not yet, coming next.');
     expect(view?.container.textContent).toContain('Check again');
+    expect(view?.container.querySelector('[data-sign-in-phone]')?.querySelector('button')).toBeNull();
     expect(opened).toEqual([]);
   });
 
-  it('says to run its own command when the machine could not name a path', async () => {
+  it("when Ferretry installed it, the path is only behind 'Show full command' and is the full command Copy puts on the clipboard", async () => {
+    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => PINNED });
+    await press('sign-in');
+    await settle();
+    const details = must(view?.container.querySelector('[data-sign-in-full]'), 'the disclosure');
+    expect(details.querySelector('summary')?.textContent).toBe('Show full command');
+    expect(details.querySelector('[data-sign-in-full-command]')?.textContent).toBe(PINNED);
+    // The main text and the short name never carry the path.
+    expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
+    expect(copyTextOf('agy', PINNED)).toBe(PINNED);
+  });
+
+  it('copies a path with a space in single quotes so it runs as typed', () => {
+    expect(copyTextOf('agy', '/Users/Jo Bloggs/agy')).toBe("'/Users/Jo Bloggs/agy'");
+  });
+
+  it('when the machine could not name a path, shows and copies the short name, and offers no full command', async () => {
     await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => undefined });
     await press('sign-in');
     await settle();
+    expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
+    expect(view?.container.querySelector('[data-sign-in-full]')).toBeNull();
+    expect(copyTextOf('agy', undefined)).toBe('agy');
+  });
+
+  it('says to run its own command when it knows no program name for the tool', async () => {
+    await mountPage({
+      tools: [{ ...AGY, key: 'other-machine-tool', label: 'Other' }],
+      memory: { agentsOn: 'other-machine-tool' },
+      commandOf: async () => undefined,
+    });
+    await press('sign-in');
+    await settle();
     expect(view?.container.querySelector('[data-sign-in-command]')).toBeNull();
-    expect(view?.container.textContent).toContain('its own command');
+    expect(view?.container.textContent).toContain('by its own command');
   });
 
   it('Check again reads the tools once more', async () => {

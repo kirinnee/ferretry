@@ -459,6 +459,15 @@ export * from './compose/context-ring.tsx';
 export * from './compose/use-location-share.ts';
 export * from './compose/composer-draft.ts';
 export { type DevicePreference, devicePreference } from './storage/device-preference.ts';
+export {
+  browserStorageProbe,
+  keepStorage,
+  keepStorageAtStart,
+  type StorageNavigator,
+  type StorageProbe,
+  storageRefused,
+  storageWarningAfterPairing,
+} from './storage/keep-storage.ts';
 
 // ─── the chat's chrome: receipts, command rows, the live readout, quoting, the reading position (C3-1 … C3-6) ──────
 export { ReceiptMark, type SendReceiptKind } from './shared/receipt-mark.tsx';
