@@ -1286,6 +1286,11 @@ export const LoginFileSchema = z.strictObject({
   token: LoginTokenReferenceSchema.optional(),
   tokenIssuedAt: InstantSchema.optional(),
   label: z.string().min(1).optional(),
+  // pool was removed (F9010); an old file may still carry it, and it is ignored.
+  pool: z
+    .unknown()
+    .transform((): undefined => undefined)
+    .optional(),
   clonedFrom: z.string().min(1).optional(),
   clonedFromDaemon: z.string().min(1).optional(),
   clonedFromKey: z.string().min(1).optional(),

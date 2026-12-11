@@ -4,8 +4,10 @@
  * login. Nothing here has a behaviour yet; these pin what parses and what is refused.
  */
 import { describe, it } from 'bun:test';
+import { config } from '@ferretry/kernel/host';
 import should from 'should';
 import {
+  LOGINS_CONFIG,
   LOGIN_ENDED_REASONS,
   LoginEndedSchema,
   LoginFileSchema,
@@ -38,10 +40,28 @@ describe('LoginFileSchema: provider, token, tokenIssuedAt', () => {
     should(parsed.token).equal('${secret:CLAUDE_TOKEN_WORK}');
   });
 
-  // The personal / work label is gone from logins: a file that still names one is refused like any other unknown key.
-  it('refuses an old `pool` key, like any key it does not know', () => {
-    should(LoginFileSchema.safeParse({ ...BASE, pool: 'personal' }).success).be.false();
+  // The personal / work label is gone from logins, but an old file may still carry it: it is accepted and ignored.
+  it('accepts an old `pool` key and ignores it, while refusing any other unknown key', () => {
+    const parsed = LoginFileSchema.safeParse({ ...BASE, pool: 'personal' });
+    should(parsed.success).be.true();
+    if (parsed.success) should(parsed.data.pool).be.undefined();
     should(LoginFileSchema.safeParse({ ...BASE, colour: 'red' }).success).be.false();
+  });
+
+  it('keeps a login file with `pool: personal` a good login through the kernel, with nothing carried on', () => {
+    const text = 'harness: claude-code\nstore: host\npool: personal\n';
+    const result = config.evaluateConfig({
+      def: LOGINS_CONFIG,
+      path: 'logins/old.yaml',
+      disk: { kind: 'text', text },
+      accepted: { etag: 'stale', text },
+      digest: value => String(value.length),
+      binary: 'fy',
+    });
+    should(result.state).equal('ok');
+    should(result.issues).be.empty();
+    should(result.value).not.be.undefined();
+    should((result.value as Record<string, unknown>).pool).be.undefined();
   });
 
   it('refuses a provider that is not anthropic or openai', () => {
