@@ -63,7 +63,7 @@ beforeAll(async () => {
   const recover = await build(entry, join(directory, 'recover'), '/recover.js');
   server = Bun.serve({
     hostname: '127.0.0.1',
-    port: Number(process.env.FY_MOVE_TEST_PORT ?? 7489),
+    port: 0,
     fetch: request => {
       const path = new URL(request.url).pathname;
       const scene = path.startsWith('/recover') ? recover : path.startsWith('/actions') ? actions : move;

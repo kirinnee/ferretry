@@ -7,7 +7,7 @@ setDefaultTimeout(120_000);
 
 /**
  * THE SESSION FORK OVER A REAL DAEMON (the port of v4's `e2e/session-fork`, which spawned the compiled daemon): a real `fyd` on
- * a port in 7480-7499 over a temp `FY_HOME` and a temp `HOME`, real HTTP admission with the owner's admin token, and the REAL
+ * a port the system picks over a temp `FY_HOME` and a temp `HOME`, real HTTP admission with the owner's admin token, and the REAL
  * Claude Code harness cutting a SYNTHETIC transcript. No real `~/.claude`, `~/.ferretry` or network is touched, and the
  * `claude` command is a stand-in that only exits (so no real harness is ever launched).
  *
@@ -108,18 +108,10 @@ beforeAll(async () => {
   await writeFile(fake, '#!/bin/sh\nexit 0\n');
   await chmod(fake, 0o755);
 
-  let port: number | undefined;
-  for (let candidate = 7480; candidate <= 7499; candidate++) {
-    try {
-      const probe = Bun.serve({ hostname: '127.0.0.1', port: candidate, fetch: () => new Response('') });
-      await probe.stop(true);
-      port = candidate;
-      break;
-    } catch {
-      /* another test owns this port */
-    }
-  }
-  if (port === undefined) throw new Error('no test port in 7480-7499 is available');
+  // Port 0: the system picks a free port, which is released at once for the daemon to bind.
+  const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
+  const port = probe.port;
+  await probe.stop(true);
   url = `http://127.0.0.1:${port}`;
   child = Bun.spawn([process.execPath, path.join(ROOT, 'packages/core/kernel/host/fyd.ts')], {
     cwd: ROOT,
