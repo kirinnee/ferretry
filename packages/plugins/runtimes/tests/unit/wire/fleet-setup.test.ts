@@ -62,6 +62,22 @@ const bundle = {
 
 const cases: SchemaCase[] = [
   {
+    name: 'ToolInstallProgressSchema',
+    schema: setup.ToolInstallProgressSchema,
+    value: {
+      running: true,
+      items: [
+        { harness: 'kiro', how: 'Download Kiro 3.8.1 from its official release.', stage: 'installing' },
+        {
+          harness: 'opencode',
+          how: 'Runs npm install -g opencode.',
+          stage: 'failed',
+          sentence: 'It did not run here.',
+        },
+      ],
+    },
+  },
+  {
     name: 'ToolInstallPlanSchema',
     schema: setup.ToolInstallPlanSchema,
     value: { kind: 'no-package-manager', reason: 'No brew or npm was found.', manualCommand: 'npm i -g x' },

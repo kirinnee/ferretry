@@ -15,7 +15,7 @@
  *     install, so ticking it installs nothing. It is ticked by default iff no other tool is installed (and none is still being
  *     checked, so the tick never flips a moment later); installed tools keep the tick rule above.
  *   - A tool that is not installed is pickable only when Ferretry can install it (the machine scan's plan is runnable);
- *     otherwise the row says how to get it and is left alone. No package manager is ever named: a plan is "we install it", and
+ *     otherwise the row says how to get it and is left alone. A row says HOW it gets here (a pinned copy: "Downloads the official release, checked first"; a manager plan: the command it runs), and
  *     "(pinned)" when it is Ferretry's own pinned, verified download (the plan's `pinned` fact).
  *   - "Other models" opens the provider list FROM THE CATALOG (`GET /v1/logins/presets`): nothing here names Kimi, GLM or DeepSeek.
  *     Each ticked provider then asks "Which harness runs it?", offering only the harnesses that have an offered half for it.
@@ -312,7 +312,7 @@ export function rowFacts(harness: Harness, host: HostTool | undefined, installin
       status: 'not-installed',
       value: installing
         ? 'Installing…'
-        : `We install it${plan.pinned === true ? ' (pinned)' : ''}${needs === '' ? '' : ` · needs ${needs}`}`,
+        : `${plan.pinned === true ? 'Downloads the official release, checked first' : `Installs with ${plan.command}`}${needs === '' ? '' : ` · needs ${needs}`}`,
       disabled: false,
       plan: { command: plan.command, pinned: plan.pinned === true },
     };

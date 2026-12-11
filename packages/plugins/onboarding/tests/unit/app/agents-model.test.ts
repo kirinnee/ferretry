@@ -391,14 +391,15 @@ describe('what each row says: one fact, never a package manager', () => {
       install: { found: false, reason: 'npm i -g x' },
     };
     const manager = rowFacts(tool, host('not-installed', { kind: 'runnable', command: 'npm install -g x' }), false);
-    expect(manager.value).toBe('We install it · needs an API key');
+    expect(manager.value).toBe('Installs with npm install -g x · needs an API key');
     const pinned = rowFacts(
       tool,
       host('not-installed', { kind: 'runnable', command: 'npm download x', pinned: true }),
       false,
     );
-    expect(pinned.value).toBe('We install it (pinned) · needs an API key');
-    for (const facts of [manager, pinned]) expect(facts.value.toLowerCase()).not.toContain('npm');
+    expect(pinned.value).toBe('Downloads the official release, checked first · needs an API key');
+    // A pinned plan's text describes Ferretry's own download and is never shown as the row's words.
+    expect(pinned.value.toLowerCase()).not.toContain('npm');
     expect(pinned.plan).toEqual({ command: 'npm download x', pinned: true });
     expect(rowFacts(tool, host('not-installed', { kind: 'runnable', command: 'x' }), true).value).toBe('Installing…');
   });

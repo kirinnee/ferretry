@@ -123,15 +123,15 @@ const box = (name: string): HTMLInputElement =>
   must(view?.container.querySelector<HTMLInputElement>(`[data-choice="${name}"] input`), name);
 
 describe('the AI tools panel over the shared scan', () => {
-  it('turns the scan\'s plan into "we install it" and signed-in words, naming no package manager', async () => {
+  it('says how each tool gets here from the plan in the scan, and signed-in words', async () => {
     const { client } = machine(false);
     const Panel = createAgentsPanel(client);
     view = await mount(<Panel step={step} />);
     await settle();
-    expect(rowText('claude-code')).toContain('We install it');
-    // A harness beyond the first two takes its plan from the same scan, and says it is pinned; the plan's own text is never shown.
-    expect(rowText('opencode')).toContain('We install it (pinned) · needs an API key');
-    expect(view.container.textContent?.toLowerCase()).not.toContain('npm');
+    expect(rowText('claude-code')).toContain('Installs with ');
+    // A harness beyond the first two takes its plan from the same scan; a pinned one says it downloads the official release, and its plan's own text is never shown.
+    expect(rowText('opencode')).toContain('Downloads the official release, checked first · needs an API key');
+    expect(rowText('opencode').toLowerCase()).not.toContain('npm');
     // Codex has no plan in the scan: the registry's own sentence, and it cannot be ticked.
     expect(rowText('codex')).toContain('not here');
     expect(box('codex').disabled).toBe(true);
@@ -189,7 +189,7 @@ describe('the AI tools panel over the shared scan', () => {
     expect(failure).toContain('OpenCode could not be installed: The download could not be saved.');
     expect(failure).not.toContain('run:');
     expect(failure).not.toMatch(/npm/i);
-    expect(view.container.textContent).not.toMatch(/npm/i);
+    expect(rowText('opencode')).not.toMatch(/npm/i);
   });
 
   it('installs nothing for a tool that is already installed here', async () => {

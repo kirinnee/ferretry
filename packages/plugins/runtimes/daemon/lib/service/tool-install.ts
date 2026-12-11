@@ -572,7 +572,7 @@ export class ToolInstallService {
       done = { installed: false, reason: error instanceof Error ? error.message : String(error) };
     }
     if (!done.installed) {
-      const said = scrubInstallOutput([done.reason ?? '']).at(-1);
+      const said = scrubInstallOutput([done.reason ?? done.sentence ?? '']).at(-1);
       return failed(
         'failed',
         `Ferretry's own copy of ${name} could not be installed${said === undefined || said === '' ? '' : `: ${said}`}`,
