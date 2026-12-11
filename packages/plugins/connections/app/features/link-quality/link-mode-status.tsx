@@ -1,10 +1,10 @@
 /**
  * SETTINGS › THIS DEVICE › CONNECTION › SLOW CONNECTION: what the automatic link mode sees right now. There is nothing to
- * choose — the mode is always automatic — so this is one line, and when it is saving data it says why, in the banner's words.
+ * choose — the mode is always automatic — so this is one line, and when it is saving data it says why, in the indicator's words.
  */
 
 import { useSyncExternalStore } from 'react';
-import { linkReasonWords } from './link-banner.tsx';
+import { linkReasonWords } from './link-indicator.tsx';
 import type { LinkModeStore } from './link-mode-store.ts';
 
 /** What the status line reads. */
