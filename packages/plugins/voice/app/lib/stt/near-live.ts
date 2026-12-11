@@ -1,7 +1,7 @@
 /**
  * LIVE WORDS — what the dictation strip shows while recording, and the small helpers every engine shares.
  *
- * The engines that show words while you speak (Google live words, and the Parakeet 110M's streaming
+ * The engines that show words while you speak (Parakeet 0.6B · live, and the Parakeet 110M's streaming
  * sessions) report them as {@link NearLiveState}: COMMITTED words never change again, INTERIM words are
  * the phrase still being heard and are shown greyed. The 0.6B model's own near-live re-reading of a
  * rolling window is gone with that engine (V-6b); only the state they all report stays.
