@@ -1,8 +1,8 @@
 /**
- * The item verbs: `fy agenda add|answer|show|ls|history|snooze|unsnooze|done|dismiss`, and Asks'. Each speaks the per-ferret item
+ * The item verbs: `fy agenda add|answer|show|patch|ls|history|snooze|unsnooze|done|dismiss`, and Asks'. Each speaks the per-ferret item
  * routes (`/v1/ferrets/:ferretId/agenda…`), which are Asks' own: answering is a security act (§2.2). Asks is core, so a ferret can
  * raise, follow and answer its owner with the Agenda plugin off; the Agenda plugin adds only its own views (`fy agenda`, `open`,
- * `mode`, `clear`). The v4 verbs `edit rest log merge split step patch needs-info discuss surface send-now` are gone in 5.0
+ * `mode`, `clear`). The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone in 5.0
  * (`cli/index.ts` answers an old spelling "removed in 5.0").
  */
 import { manifestFragment, verb } from '@ferretry/kernel/manifest';
@@ -85,6 +85,21 @@ export default manifestFragment({
       options: [
         ...SESSION,
         { flag: '--tab <name>', help: 'print only this tab, exactly as written: main, body, or a tab of your own' },
+        {
+          flag: '--yaml',
+          help: 'print the whole item as one YAML file to edit, then write it back with `agenda patch`',
+        },
+      ],
+    }),
+    verb('agenda patch <id>', {
+      summary: 'replace an open item with the edited file `agenda show <id> --yaml` printed (words, options, tabs)',
+      args: [ITEM_ID],
+      options: [
+        ...SESSION,
+        {
+          flag: '-f, --file <path>',
+          help: 'the edited item file, or - for stdin; refused if the item changed since you read it',
+        },
       ],
     }),
     verb('agenda ls', { summary: 'list open items, oldest first', args: [], options: SESSION }),

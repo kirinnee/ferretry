@@ -21,6 +21,7 @@ export {
 } from '../snapshot/agenda.ts';
 export { parseAgendaMessage } from '../snapshot/agenda-message.ts';
 export * from './delivery.ts';
+export * from './document.ts';
 
 /**
  * Non-API symbols a consumer still reads (the reference grammar, the agenda-context hook, the list snapshot). They live in

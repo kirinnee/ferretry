@@ -1,5 +1,11 @@
 import { afterAll, expect, test } from 'bun:test';
-import { planBoard, planDismissers, planFeed, planVersion } from '../../../../daemon/lib/store/queries.ts';
+import {
+  planBoard,
+  planCloseNotes,
+  planDismissers,
+  planFeed,
+  planVersion,
+} from '../../../../daemon/lib/store/queries.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
 
 const rig = await asksRig();
@@ -28,6 +34,7 @@ test('the feed, the boards, a kept version and the store’s own point reads use
     planBoard('s1', 'answered', 50),
     planBoard('s1', 'dismissed', 50),
     planDismissers([1, 2, 3]),
+    planCloseNotes([1, 2, 3]),
     planVersion(1, 1),
     { sql: 'SELECT * FROM asks WHERE id = ? LIMIT 1', params: [1] },
     {

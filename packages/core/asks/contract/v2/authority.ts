@@ -2,7 +2,7 @@ import { AskForbiddenError } from './api.ts';
 import type { RaiseParsed } from './input.ts';
 
 /** The verbs of AsksApiV2 that act for someone: the ones a transport may carry a believed `by` on. */
-export type AskVerb = 'raise' | 'answer' | 'close' | 'snooze' | 'ownerAction' | 'tell';
+export type AskVerb = 'raise' | 'answer' | 'close' | 'snooze' | 'ownerAction' | 'tell' | 'patch';
 
 const EVERY_VERB: ReadonlySet<AskVerb> = new Set<AskVerb>([
   'raise',
@@ -11,6 +11,7 @@ const EVERY_VERB: ReadonlySet<AskVerb> = new Set<AskVerb>([
   'snooze',
   'ownerAction',
   'tell',
+  'patch',
 ]);
 
 /**
@@ -102,7 +103,7 @@ export function checkRaiseAuthority(
 /** `close`, whatever its reason, is the owner's or the raiser's. A raiser is one that raised it through this API. */
 export function requireOwnerOrRaiser(by: string, raiser: string | undefined): void {
   if (isOwner(by) || (raiser !== undefined && raiser === by)) return;
-  throw new AskForbiddenError(`closing is the owner's or the raiser's; "${by}" is neither`);
+  throw new AskForbiddenError(`that is the owner's or the raiser's to do; "${by}" is neither`);
 }
 
 /**

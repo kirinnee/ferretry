@@ -1,0 +1,314 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { type AskDocument, AskDocumentSchema, MAX_DOCUMENT_TAB_BYTES } from '../../../../contract/v2/index.ts';
+import { askRoutes } from '../../../../daemon/lib/routes/ask-routes.ts';
+import { NO_SUB_FERRETS } from '../../../../daemon/lib/sub-ferret/index.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { agentIn, device, human, jsonBody, routeDispatcher } from './support.ts';
+
+const FERRET = 'f-own';
+const OTHER = 'f-other';
+const LEAD = 'f-lead';
+const SUB = 'f-sub';
+
+let rig: AsksRig;
+let call: ReturnType<typeof routeDispatcher>;
+
+beforeAll(async () => {
+  rig = await asksRig();
+  rig.leads.set(SUB, LEAD);
+  call = routeDispatcher(
+    askRoutes(
+      rig.service(),
+      {
+        sessions: { has: async () => true },
+        subFerrets: { ...NO_SUB_FERRETS, leadOf: async () => undefined, addressOf: async id => `callsign-${id}` },
+        focus: { focusOf: async () => null },
+        reach: {
+          mayTouch: async (caller, target) => caller === target || (target === SUB && caller === LEAD),
+          startedByWarden: async () => false,
+        },
+      },
+      { now: () => '2026-12-08T13:00:00.000Z' },
+    ),
+  );
+});
+afterAll(async () => await rig.dispose());
+
+const base = (ferret: string) => `/v1/ferrets/${ferret}/agenda`;
+const ADD = {
+  action: 'add',
+  subject: 'Ship it?',
+  why: 'The release is ready.',
+  howToResolve: 'Answer yes or no.',
+  ask: { kind: 'multiple-choice', options: [{ label: 'Ship' }, { label: 'Hold' }, { label: 'Ask later' }] },
+  tabs: [
+    { id: 'plan', name: 'Plan', body: 'step one\n\nstep two' },
+    { id: 'risks', name: 'Risks', body: 'none known' },
+  ],
+};
+
+/** Raises an item as `ferret` and returns its id. */
+async function raise(ferret: string, overrides: Record<string, unknown> = {}): Promise<string> {
+  const answer = await call({
+    method: 'POST',
+    path: base(ferret),
+    headers: agentIn(ferret),
+    body: JSON.stringify({ ...ADD, ...overrides }),
+  });
+  expect([answer.status, answer.status === 200 ? '' : JSON.stringify(answer.body)]).toEqual([200, '']);
+  const { items } = jsonBody(answer) as { items: { id: string; subject: string }[] };
+  const found = items.find(item => item.subject === (overrides.subject ?? ADD.subject));
+  return (found as { id: string }).id;
+}
+
+const readDoc = async (ferret: string, id: string, who: Parameters<typeof call>[0] = {}) =>
+  await call({ method: 'GET', path: `${base(ferret)}/${id}/document`, headers: who.headers ?? agentIn(ferret) });
+
+const putDoc = async (
+  ferret: string,
+  id: string,
+  body: unknown,
+  extra: { requestId?: string; headers?: unknown } = {},
+) =>
+  await call({
+    method: 'PUT',
+    path: `${base(ferret)}/${id}`,
+    headers: (extra.requestId === undefined
+      ? (extra.headers ?? agentIn(ferret))
+      : { ...(extra.headers ?? agentIn(ferret)), 'x-fy-request-id': extra.requestId }) as never,
+    body: JSON.stringify(body),
+  });
+
+const docOf = async (ferret: string, id: string): Promise<AskDocument> =>
+  AskDocumentSchema.parse((jsonBody(await readDoc(ferret, id)) as { document: unknown }).document);
+
+const versionsOf = async (ferret: string, id: string): Promise<number> =>
+  (
+    jsonBody(await call({ method: 'GET', path: `${base(ferret)}/${id}/versions`, headers: human })) as {
+      versions: unknown[];
+    }
+  ).versions.length;
+
+describe('show --yaml reads the item as one document', () => {
+  test('it is what the store holds of what a person wrote, with its etag', async () => {
+    const id = await raise(FERRET);
+    const read = jsonBody(await readDoc(FERRET, id)) as { document: AskDocument; etag: string };
+    expect(read.etag).toBe(`${id}.v1`);
+    expect(read.document).toEqual({
+      etag: `${id}.v1`,
+      kind: 'choice',
+      title: 'Ship it?',
+      why: 'The release is ready.',
+      howToResolve: 'Answer yes or no.',
+      options: [{ label: 'Ship' }, { label: 'Hold' }, { label: 'Ask later' }],
+      urgency: 1,
+      tabs: ADD.tabs.map(({ name, body }) => ({ name, body })),
+    });
+  });
+
+  test('only the raiser and the owner read it: a lead over its sub-ferret, another ferret and an unknown id are refused alike', async () => {
+    const id = await raise(SUB);
+    expect((await readDoc(SUB, id)).status).toBe(200);
+    expect((await readDoc(SUB, id, { headers: human })).status).toBe(200);
+    expect((await readDoc(SUB, id, { headers: device('phone') })).status).toBe(200);
+    expect((await readDoc(SUB, id, { headers: agentIn(LEAD) })).status).toBe(403);
+    expect((await readDoc(SUB, id, { headers: agentIn(OTHER) })).status).toBe(404);
+    expect((await readDoc(SUB, 'A99999', { headers: human })).status).toBe(404);
+  });
+});
+
+describe('patch replaces the item with the edited document', () => {
+  test('a file with no edits is no change: no new version, and the document reads back the same', async () => {
+    const id = await raise(FERRET, { subject: 'Roundtrip' });
+    const before = await docOf(FERRET, id);
+    const answer = await putDoc(FERRET, id, before);
+    expect(jsonBody(answer)).toMatchObject({ etag: before.etag, changed: false });
+    expect(await docOf(FERRET, id)).toEqual(before);
+    expect(await versionsOf(FERRET, id)).toBe(1);
+  });
+
+  test('words, options and tabs (added, removed, reordered, renamed) change in one version; the app routes show it', async () => {
+    const id = await raise(FERRET, { subject: 'Edit me' });
+    const before = await docOf(FERRET, id);
+    const edited: AskDocument = {
+      ...before,
+      title: 'Edited title',
+      why: 'A new reason.',
+      recommendation: 'Yes, today',
+      urgency: 2,
+      options: [{ label: 'Ship', description: 'ship it' }, { label: 'Hold' }],
+      // Risks first and renamed, Plan dropped, a new tab last.
+      tabs: [
+        { name: 'Danger', body: 'none known' },
+        { name: 'Notes', body: 'x' },
+      ],
+    };
+    const answer = jsonBody(await putDoc(FERRET, id, edited)) as { etag: string; changed: boolean };
+    expect(answer).toMatchObject({ etag: `${id}.v2`, changed: true });
+    const after = await docOf(FERRET, id);
+    expect(after).toEqual({ ...edited, etag: `${id}.v2` });
+    expect(await versionsOf(FERRET, id)).toBe(2);
+    // The app reads the same item and its versions with no change of its own.
+    const item = jsonBody(await call({ method: 'GET', path: `${base(FERRET)}/${id}`, headers: human })) as {
+      subject: string;
+    };
+    expect(item.subject).toBe('Edited title');
+    const first = jsonBody(await call({ method: 'GET', path: `${base(FERRET)}/${id}/versions/1`, headers: human })) as {
+      item: { subject: string };
+    };
+    expect(first.item.subject).toBe('Edit me');
+    // And reading it back, then patching with nothing changed, stays at v2.
+    expect(jsonBody(await putDoc(FERRET, id, after))).toMatchObject({ etag: `${id}.v2`, changed: false });
+  });
+
+  test('the owner patches a ferret item too, as the owner', async () => {
+    const id = await raise(FERRET, { subject: 'Owner edit' });
+    const doc = await docOf(FERRET, id);
+    const answer = await putDoc(FERRET, id, { ...doc, why: 'The owner re-worded it.' }, { headers: device('phone') });
+    expect(jsonBody(answer)).toMatchObject({ changed: true });
+  });
+
+  test('a stale etag is 409 and nothing changes', async () => {
+    const id = await raise(FERRET, { subject: 'Stale' });
+    const old = await docOf(FERRET, id);
+    expect((await putDoc(FERRET, id, { ...old, why: 'First.' })).status).toBe(200);
+    const current = await docOf(FERRET, id);
+    const refused = await putDoc(FERRET, id, { ...old, why: 'Second, from the old read.' });
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain('stale');
+    expect(await docOf(FERRET, id)).toEqual(current);
+    expect(await versionsOf(FERRET, id)).toBe(2);
+  });
+
+  test('a document that says what the item says is no change even with an old etag (a retry under a new request id)', async () => {
+    const id = await raise(FERRET, { subject: 'Replayed' });
+    const old = await docOf(FERRET, id);
+    const edit = { ...old, why: 'Once.' };
+    expect(jsonBody(await putDoc(FERRET, id, edit))).toMatchObject({ changed: true });
+    expect(jsonBody(await putDoc(FERRET, id, edit))).toMatchObject({ changed: false });
+    expect(await versionsOf(FERRET, id)).toBe(2);
+  });
+
+  test('the same request id again is the same patch, applied once; with another body it is a conflict', async () => {
+    const id = await raise(FERRET, { subject: 'Once' });
+    const old = await docOf(FERRET, id);
+    const edit = { ...old, why: 'Sent twice.' };
+    const first = await putDoc(FERRET, id, edit, { requestId: 'patch-once-1' });
+    const again = await putDoc(FERRET, id, edit, { requestId: 'patch-once-1' });
+    expect([first.status, again.status]).toEqual([200, 200]);
+    expect(await versionsOf(FERRET, id)).toBe(2);
+    const clash = await putDoc(FERRET, id, { ...old, why: 'Something else.' }, { requestId: 'patch-once-1' });
+    expect(clash.status).toBe(409);
+    expect(await versionsOf(FERRET, id)).toBe(2);
+  });
+});
+
+describe('what a patch refuses changes nothing', () => {
+  const unchanged = async (id: string, before: AskDocument) => {
+    expect(await docOf(FERRET, id)).toEqual(before);
+    expect(await versionsOf(FERRET, id)).toBe(1);
+  };
+
+  test('an unknown key, a missing etag and a changed kind are 400', async () => {
+    const id = await raise(FERRET, { subject: 'Refusals' });
+    const before = await docOf(FERRET, id);
+    expect((await putDoc(FERRET, id, { ...before, premise: 'not a key' })).status).toBe(400);
+    const { etag: _etag, ...withoutEtag } = before;
+    expect((await putDoc(FERRET, id, withoutEtag)).status).toBe(400);
+    const changedKind = await putDoc(FERRET, id, { ...before, kind: 'reply', options: undefined, why: 'x' });
+    expect(changedKind.status).toBe(400);
+    expect(JSON.stringify(changedKind.body)).toContain('kind');
+    await unchanged(id, before);
+  });
+
+  test('options on a non-choice, duplicate tab names, more than six tabs and a tab over 64 KiB are 400', async () => {
+    const id = await raise(FERRET, { subject: 'Limits' });
+    const before = await docOf(FERRET, id);
+    const tab = (name: string, body = 'x') => ({ name, body });
+    const refusals: unknown[] = [
+      { ...before, options: [{ label: 'A' }] },
+      { ...before, tabs: [tab('Same'), tab('same')] },
+      { ...before, tabs: ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(name => tab(name)) },
+      { ...before, tabs: [tab('Big', 'x'.repeat(MAX_DOCUMENT_TAB_BYTES + 1))] },
+      { ...before, tabs: [tab('Wide', 'é'.repeat(MAX_DOCUMENT_TAB_BYTES / 2 + 1))] },
+    ];
+    for (const body of refusals) expect((await putDoc(FERRET, id, body)).status).toBe(400);
+    // A tab of exactly 64 KiB is allowed, and reads back whole.
+    const exact = 'y'.repeat(MAX_DOCUMENT_TAB_BYTES);
+    expect((await putDoc(FERRET, id, { ...before, tabs: [tab('Exact', exact)] })).status).toBe(200);
+    expect((await docOf(FERRET, id)).tabs).toEqual([tab('Exact', exact)]);
+  });
+
+  test('a closed item, another ferret, a lead and a missing item are refused', async () => {
+    const id = await raise(FERRET, { subject: 'Closed' });
+    const doc = await docOf(FERRET, id);
+    expect((await putDoc(FERRET, id, { ...doc, why: 'x' }, { headers: agentIn(OTHER) })).status).toBe(403);
+    expect((await putDoc(OTHER, id, { ...doc, why: 'x' }, { headers: agentIn(OTHER) })).status).toBe(404);
+    expect((await putDoc(FERRET, 'A99999', doc)).status).toBe(404);
+    const subId = await raise(SUB, { subject: 'Led' });
+    const subDoc = await docOf(SUB, subId);
+    expect((await putDoc(SUB, subId, { ...subDoc, why: 'x' }, { headers: agentIn(LEAD) })).status).toBe(403);
+    await call({
+      method: 'POST',
+      path: base(FERRET),
+      headers: human,
+      body: JSON.stringify({ action: 'dismiss', id }),
+    });
+    const closed = await putDoc(FERRET, id, { ...doc, why: 'too late' }, { headers: human });
+    expect(closed.status).toBe(409);
+  });
+});
+
+describe('a ferret patch carries the writing advice an add does', () => {
+  test('a title too long for a lock screen warns, the owner patch does not', async () => {
+    const id = await raise(FERRET, { subject: 'Advice' });
+    const doc = await docOf(FERRET, id);
+    const long = 'A very long title that goes on and on and on past what a lock screen can show in one line at all';
+    const warned = jsonBody(await putDoc(FERRET, id, { ...doc, title: long })) as { warnings?: string[] };
+    expect(warned.warnings?.join(' ')).toContain('title');
+    const next = await docOf(FERRET, id);
+    const quiet = jsonBody(await putDoc(FERRET, id, { ...next, title: `${long} again` }, { headers: human })) as {
+      warnings?: string[];
+    };
+    expect(quiet.warnings).toBeUndefined();
+  });
+});
+
+describe('merge is done --reason plus a patch: the reason shows in history', () => {
+  test('a ferret closes one item with a reason and the board lists it with that reason', async () => {
+    const from = await raise(FERRET, { subject: 'Merge from' });
+    const to = await raise(FERRET, { subject: 'Merge into' });
+    const closed = await call({
+      method: 'POST',
+      path: base(FERRET),
+      headers: agentIn(FERRET),
+      body: JSON.stringify({ action: 'resolve', id: from, note: `merged into ^${to}` }),
+    });
+    expect(closed.status).toBe(200);
+    const board = jsonBody(await call({ method: 'GET', path: base(FERRET), headers: human })) as {
+      resolved: { id: string; resolutionNote: string | null }[];
+    };
+    expect(board.resolved.find(item => item.id === from)?.resolutionNote).toBe(`merged into ^${to}`);
+    const one = jsonBody(await call({ method: 'GET', path: `${base(FERRET)}/${from}`, headers: human })) as {
+      resolutionNote: string | null;
+    };
+    expect(one.resolutionNote).toBe(`merged into ^${to}`);
+    // The target takes the merged words.
+    const doc = await docOf(FERRET, to);
+    expect(jsonBody(await putDoc(FERRET, to, { ...doc, context: `Merged from ^${from}.` }))).toMatchObject({
+      changed: true,
+    });
+    // A close with no reason shows none.
+    const bare = await raise(FERRET, { subject: 'No reason' });
+    await call({
+      method: 'POST',
+      path: base(FERRET),
+      headers: agentIn(FERRET),
+      body: JSON.stringify({ action: 'dismiss', id: bare }),
+    });
+    const after = jsonBody(await call({ method: 'GET', path: base(FERRET), headers: human })) as {
+      resolved: { id: string; resolutionNote: string | null }[];
+    };
+    expect(after.resolved.find(item => item.id === bare)?.resolutionNote).toBeNull();
+  });
+});

@@ -14,6 +14,9 @@ import {
   type AskChild,
   type AskChildQuery,
   AskConflictError,
+  type AskDocument,
+  type AskDocumentRead,
+  etagOf,
   type AskFindQuery,
   AskForbiddenError,
   type AskFull,
@@ -60,8 +63,9 @@ import {
   WARDEN_RAISER,
 } from '../../contract/v2/index.ts';
 import { FindReader } from '../find/index.ts';
+import { patchedWords, readDocument } from './document.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
-import { type FeedScope, planBoard, planDismissers, planFeed, planVersion } from './store/queries.ts';
+import { type FeedScope, planBoard, planCloseNotes, planDismissers, planFeed, planVersion } from './store/queries.ts';
 import { type AskDb, idNumber, idText, toFull } from './store/rows.ts';
 import {
   type NewAct,
@@ -300,6 +304,11 @@ export class AsksService {
             closedAt: at,
             closeReason: closing.reason,
           }),
+          // The reason the closer gave is a message stamped with the close, last in it: history reads it back (`planCloseNotes`).
+          // Never on an input card: what a person types beside it may be the secret (I109).
+          ...(closing.note === undefined || closing.note.trim() === '' || row.kind === 'input'
+            ? []
+            : [insertMessage(row.id, by, closing.note.trim().slice(0, MAX_MESSAGE), at)]),
         ];
         const outbox: NonNullable<Decision['outbox']>[number][] = [];
         // The owner's (or lead's) own clear is an act in the feed with its effect, never an answer.
@@ -322,6 +331,57 @@ export class AsksService {
       authorize: async row => await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'snoozing'),
       decide: row => this.#decideSnooze(row, snoozing.until),
     });
+  }
+
+  /**
+   * The ask as the one document its raiser or the owner edits (`fy agenda show --yaml`). Raw words, so only those two read it
+   * (`requireOwnerOrRaiser`): a Vault value in a tab is the raiser's own and is never masked into a file that is written back.
+   */
+  async document(by: string, ref: AskRef): Promise<AskDocumentRead | undefined> {
+    const row = await this.row(ref);
+    if (row === undefined) return undefined;
+    requireOwnerOrRaiser(by, row.raiser);
+    return await readDocument(this.#deps.store, row);
+  }
+
+  /**
+   * Replaces the open ask's words with the document, once per request id. A document that says what the ask already says is
+   * a no-op (no version, whatever its etag); otherwise its etag must be the ask's current one (`stale`), and the words, the
+   * tabs and a new version row go in ONE transaction (the standing re-raise's own statements).
+   */
+  async patch(
+    caller: string,
+    ref: AskRef,
+    document: AskDocument,
+    meta: RequestMeta,
+  ): Promise<{ readonly etag: string; readonly changed: boolean }> {
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'patch');
+    let changed = false;
+    await this.#act(by, requestId, 'patch', ref, document, {
+      authorize: row => requireOwnerOrRaiser(by, row.raiser),
+      decide: row => {
+        if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+        const words = patchedWords(row, document);
+        if (wordingOf(words) === row.wording) return { statements: [] };
+        if (document.etag !== etagOf(idText(row.id), row.version))
+          throw new AskRefusedError('the item changed since you read it: show it again, then patch', 'stale');
+        changed = true;
+        const at = this.#deps.clock.now();
+        return {
+          statements: [
+            replaceWording(row.id, row.version, words),
+            deleteTabs(row.id),
+            ...insertTabs(row.id, words),
+            ...insertVersion(row.id, row.version + 1, at, words),
+          ],
+          changes: [mark(row.id)],
+        };
+      },
+    });
+    const after = await this.row(ref);
+    if (after === undefined) throw new AskNotFoundError(ref);
+    return { etag: etagOf(idText(after.id), after.version), changed };
   }
 
   async ownerAction(caller: string, action: OwnerAction, meta: RequestMeta): Promise<AskFull> {
@@ -780,6 +840,14 @@ export class AsksService {
     if (wanted.length === 0) return new Map();
     const rows = await this.#deps.store.rows<{ ask_id: number; by: string }>(planDismissers(wanted));
     return new Map(rows.map(row => [row.ask_id, row.by]));
+  }
+
+  /** The reason each of these closed asks was closed with (see `planCloseNotes`): what history shows beside "withdrawn". At most one chunk of 200 per call. */
+  async closeNotes(ids: readonly number[]): Promise<ReadonlyMap<number, string>> {
+    const wanted = ids.slice(0, FIND_MAX_LIMIT);
+    if (wanted.length === 0) return new Map();
+    const rows = await this.#deps.store.rows<{ ask_id: number; text: string }>(planCloseNotes(wanted));
+    return new Map(rows.map(row => [row.ask_id, row.text]));
   }
 
   /** What one version of an ask said (title, why, …), or `undefined` when it was never kept (or pruned past the last 20). */

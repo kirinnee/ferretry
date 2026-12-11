@@ -10,8 +10,8 @@ const text = (value: string | boolean | readonly string[] | undefined): string |
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 
 /**
- * Asks' CLI half: every `fy agenda` item verb (`add`, `answer`, `show`, `ls`, `history`, `snooze`, `unsnooze`, `done`, `dismiss`) and
- * `fy notify`. The v4 verbs `edit rest log merge split step patch needs-info discuss surface send-now` are gone in 5.0: the shell
+ * Asks' CLI half: every `fy agenda` item verb (`add`, `answer`, `show`, `patch`, `ls`, `history`, `snooze`, `unsnooze`, `done`, `dismiss`) and
+ * `fy notify`. The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone in 5.0: the shell
  * refuses them as it refuses any word that is no verb (exit 2), and the routes answer their requests 410 "removed in 5.0".
  * They speak Asks' own board routes, so a ferret can raise, follow and answer its owner with the Agenda plugin off; the
  * Agenda plugin adds only its own views (`fy agenda`, `open`, `mode`, `clear`). `fy ask` is the shell's own list-and-answer.
@@ -28,6 +28,7 @@ export default implementCli(manifest, {
           async (c, [id, ...words], f) => void (await c.answer(id as string, words, f)),
         ),
         'agenda show <id>': item('show', async (c, [id], f) => void (await c.show(id as string, f))),
+        'agenda patch <id>': item('patch', async (c, [id], f) => void (await c.patch(id as string, f))),
         'agenda ls': item('ls', async (c, _args, f) => void (await c.list(f))),
         'agenda history': item('history', async (c, _args, f) => void (await c.history(f))),
         'agenda snooze <id>': item('snooze', async (c, [id], f) => void (await c.snooze(id as string, f))),

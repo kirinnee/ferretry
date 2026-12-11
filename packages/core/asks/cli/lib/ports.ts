@@ -1,4 +1,10 @@
-import type { AgendaActionRequest, AgendaListSnapshot, AgendaReadItem } from '@ferretry/core-asks/contract';
+import type {
+  AgendaActionRequest,
+  AgendaListSnapshot,
+  AgendaReadItem,
+  AskDocument,
+  AskDocumentRead,
+} from '@ferretry/core-asks/contract';
 
 /**
  * Presentation port for the agenda commands. Failures travel as thrown errors; the verb table turns those into stderr
@@ -18,6 +24,17 @@ export interface IAgendaGateway {
   readItem(ferretId: string, id: string): Promise<AgendaReadItem>;
   /** Raise, resolve or dismiss an item and return the board as the daemon left it. */
   apply(ferretId: string, request: AgendaActionRequest): Promise<AgendaListSnapshot>;
+  /** The item as the one document its raiser or the owner edits (`show --yaml`). */
+  readDocument(ferretId: string, id: string): Promise<AskDocumentRead>;
+  /** Replaces the open item with the document, once; `changed` is false for a document that says what the item already says. */
+  putDocument(ferretId: string, id: string, document: AskDocument): Promise<DocumentPutResult>;
+}
+
+/** What a patch answers: the item's etag after it, whether anything was written, and the writing-lint warnings a ferret's patch carries. */
+export interface DocumentPutResult {
+  readonly etag: string;
+  readonly changed: boolean;
+  readonly warnings?: readonly string[];
 }
 
 /** Reads the file a flag names (`--json-file`, `--body-file`, `--tab-file`, `patch --file`); `-` is standard input. */

@@ -138,7 +138,6 @@ describe('fy agenda item verbs', () => {
       'merge',
       'split',
       'step',
-      'patch',
       'needs-info',
       'discuss',
       'surface',

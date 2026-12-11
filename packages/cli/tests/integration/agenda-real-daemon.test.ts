@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import should from 'should';
 import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
@@ -20,7 +23,7 @@ let daemon: RealDaemon;
 beforeAll(async () => {
   daemon = await bootRealDaemon(
     [
-      ...['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9'].map(id => ({ id, mode: 'auto' as const })),
+      ...['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'p1'].map(id => ({ id, mode: 'auto' as const })),
       { id: 'i1', mode: 'interactive' },
       // Boards named like sub-verbs: a target said before the sub-verb must never be read as one.
       { id: 'done', mode: 'auto' },
@@ -150,7 +153,6 @@ describe('fy agenda: the v4 verbs 5.0 removed are no verb at all', () => {
       'merge',
       'split',
       'step',
-      'patch',
       'needs-info',
       'discuss',
       'surface',
@@ -284,5 +286,53 @@ describe('fy agenda: a target said before the sub-verb is the target, never the 
     should(ran.code).equal(2);
     should(ran.err).containEql('"frobnicate" is not a sub-verb of agenda');
     should(await openIds('f8')).deepEqual(before);
+  });
+});
+
+describe('fy agenda show --yaml and patch: the item is one file the raiser edits and writes back', () => {
+  it('V-0060: should round-trip the file untouched, apply an edit, refuse the old file as stale, and merge with done --reason', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fy-agenda-patch-'));
+    try {
+      expect((await daemon.fy('p1', raise('Patch me'))).code).toBe(0);
+      expect((await daemon.fy('p1', raise('Merge target'))).code).toBe(0);
+      const [item, target] = (await boardOf('p1')).items as readonly [Item, Item];
+      const shown = await daemon.fy('p1', ['agenda', 'show', item.id, '--yaml']);
+      expect(shown.code, shown.err).toBe(0);
+      const file = join(dir, 'item.yaml');
+      await writeFile(file, shown.out);
+      // No edits: nothing is written and the file reads back byte for byte.
+      const same = await daemon.fy('p1', ['agenda', 'patch', item.id, '--file', file]);
+      expect(same.code, same.err).toBe(0);
+      should(same.out).containEql('no change');
+      should((await daemon.fy('p1', ['agenda', 'show', item.id, '--yaml'])).out).equal(shown.out);
+      // An edit: the title and a tab, written once.
+      const edited = join(dir, 'edited.yaml');
+      await writeFile(
+        edited,
+        shown.out
+          .replace('title: Choose Patch me?', 'title: Patched title')
+          .replace('tabs: []', 'tabs:\n  - name: Notes\n    body: edited in a file'),
+      );
+      const patched = await daemon.fy('p1', ['agenda', 'patch', item.id, '--file', edited]);
+      expect(patched.code, patched.err).toBe(0);
+      should(patched.out).containEql('patched');
+      const after = (await daemon.fy('p1', ['agenda', 'show', item.id, '--yaml'])).out;
+      should(after).containEql('title: Patched title');
+      should(after).containEql('edited in a file');
+      // The file read before the edit is stale now: refused, and nothing changes.
+      const old = join(dir, 'old.yaml');
+      await writeFile(old, shown.out.replace('title: Choose Patch me?', 'title: From the old read'));
+      const stale = await daemon.fy('p1', ['agenda', 'patch', item.id, '--file', old]);
+      should(stale.code).equal(1);
+      should(stale.err).containEql('changed since you read it');
+      should((await daemon.fy('p1', ['agenda', 'show', item.id, '--yaml'])).out).equal(after);
+      // Merge: close one with the reason, patch the other.
+      const merged = await daemon.fy('p1', ['agenda', 'done', item.id, '--reason', `merged into ^${target.id}`]);
+      expect(merged.code, merged.err).toBe(0);
+      const history = (await daemon.fy('owner', ['agenda', 'history', '--session', 'p1'])).out;
+      should(history).containEql(`merged into ^${target.id}`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

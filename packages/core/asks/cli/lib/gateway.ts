@@ -2,15 +2,25 @@ import {
   AgendaActionRequestSchema,
   AgendaListSnapshotSchema,
   AgendaReadItemSchema,
+  AskDocumentSchema,
   callOnce,
   isMachineAgendaId,
   MAY_HAVE_APPLIED_WORDS,
   type AgendaActionRequest,
   type AgendaListSnapshot,
   type AgendaReadItem,
+  type AskDocument,
+  type AskDocumentRead,
 } from '@ferretry/core-asks/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import type { IAgendaGateway } from './ports.ts';
+import { z } from 'zod';
+import type { DocumentPutResult, IAgendaGateway } from './ports.ts';
+
+const PutAnswerSchema = z.strictObject({
+  etag: z.string(),
+  changed: z.boolean(),
+  warnings: z.array(z.string()).optional(),
+});
 
 /**
  * Speaks the agenda routes through the plugin client (§2.3): the ferret's own board and the machine ledger.
@@ -58,6 +68,37 @@ export class RouteAgendaGateway implements IAgendaGateway {
         ? this.client.call('POST /v1/machine/agenda', { body, headers })
         : this.client.call('POST /v1/ferrets/:ferretId/agenda', { params: { ferretId }, body, headers }),
     );
+  }
+
+  async readDocument(ferretId: string, id: string): Promise<AskDocumentRead> {
+    this.#requireOwnBoard(ferretId);
+    const answer = await this.client.call('GET /v1/ferrets/:ferretId/agenda/:id/document', {
+      params: { ferretId, id },
+    });
+    return z.strictObject({ document: AskDocumentSchema, etag: z.string() }).parse(answer);
+  }
+
+  async putDocument(ferretId: string, id: string, document: AskDocument): Promise<DocumentPutResult> {
+    this.#requireOwnBoard(ferretId);
+    const body = AskDocumentSchema.parse(document);
+    // One id per call, on every send of it: a retry after a dropped answer is the same patch (the daemon applies it once).
+    const headers = { 'x-fy-request-id': crypto.randomUUID() };
+    const result = await callOnce(
+      () => this.client.call('PUT /v1/ferrets/:ferretId/agenda/:id', { params: { ferretId, id }, body, headers }),
+      async () => (await this.readDocument(ferretId, id)).etag,
+      { pause: this.pause ?? (async () => undefined) },
+    );
+    if (result.kind !== 'done') {
+      this.said(MAY_HAVE_APPLIED_WORDS);
+      return { etag: result.reconciled, changed: result.reconciled !== document.etag };
+    }
+    return PutAnswerSchema.parse(result.answer);
+  }
+
+  /** The document is a ferret-board act: the machine agenda is the owner's and has none. */
+  #requireOwnBoard(ferretId: string): void {
+    if (isMachineAgendaId(ferretId))
+      throw new Error("the machine agenda has no document to patch: only a ferret's own items do");
   }
 
   /** A send that waits on `in_flight` under its one id, and on `outcome_unknown` reads the board the daemon names and says so. */
