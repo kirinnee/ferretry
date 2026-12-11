@@ -96,7 +96,11 @@ const PHONE = {
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
 } as const;
 
-export const startWorld = async (options: { readonly seed: number; readonly talk?: boolean }): Promise<World> => {
+export const startWorld = async (options: {
+  readonly seed: number;
+  readonly talk?: boolean;
+  readonly board?: boolean;
+}): Promise<World> => {
   const built = await buildSite();
   // Whatever startup has made so far is released, newest first, if a later step of startup fails.
   const release: (() => unknown)[] = [() => rm(built.work, { recursive: true, force: true })];
@@ -143,7 +147,10 @@ export const startWorld = async (options: { readonly seed: number; readonly talk
     // A CI run has no hands for a passkey: the owner at the machine turns the unlock off (what `fy daemon security set unlockOnOpen false` does).
     const unlock = await adminCall('PATCH', '/v1/security', { unlockOnOpen: false });
     if (unlock.status !== 200) throw new Error(`turning the unlock off answered ${unlock.status}`);
-    const boardItems = await raiseLeadBoard((method, path, body) => adminCall(method, path, body, LEAD_FERRET));
+    const boardItems =
+      options.board === false
+        ? 0
+        : await raiseLeadBoard((method, path, body) => adminCall(method, path, body, LEAD_FERRET));
     const daemonAddress = new URL(daemon.url);
     const siteShaper = startShaper({
       label: 'site',
