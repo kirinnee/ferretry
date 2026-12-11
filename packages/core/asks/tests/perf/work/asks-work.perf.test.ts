@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import { type AskFindQuery, type AskId, parseFindQuery } from '../../../contract/v2/index.ts';
 import {
   planAskExists,
@@ -15,7 +16,7 @@ import {
 import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
 import { ask, readerOf } from '../../support/daemon/find-rig.ts';
 import { idleWindow } from './idle-probe.ts';
-import { seedAsks, TOTAL_ASKS } from './seed.ts';
+import { ARCHIVED_BENCH_TOTAL, ARCHIVED_MIX, seedAsks, TOTAL_ASKS } from './seed.ts';
 
 /**
  * THE ASKS WORK BENCH (M1, PLAN §7 + §9): 100,000 asks in the REAL `asks.sqlite` on its REAL worker thread, read through the
@@ -61,6 +62,62 @@ const gate = (name: string, value: number, limit: number, unit: string): void =>
   console.log(`GATE ${name}: ${fixed(value)} ${unit} (limit ${String(limit)})`);
   expect(value).toBeLessThanOrEqual(limit);
 };
+
+/** Every Find shape's `EXPLAIN QUERY PLAN` on `db`: how many were checked and which have a SCAN of a table or a whole index. */
+async function explainScans(db: WorkerDb): Promise<{ checked: number; found: string[] }> {
+  const planOf = async (sql: string, params: readonly unknown[]): Promise<string[]> => {
+    const answered = await db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params);
+    if (!answered.ok) throw new Error(`explain failed: ${answered.error.kind}`);
+    return answered.value.map(row => row.detail);
+  };
+  // Any `SCAN` of a table or of a whole index is a walk of every row (a sub-select's own rows are its LIMIT's business).
+  const scans = (plan: readonly string[]): string[] =>
+    plan.filter(line => /^SCAN (?!\(subquery|.*subquery)/u.test(line));
+  const shapes: readonly [string, AskFindQuery][] = [
+    ['default', {}],
+    ['by time, oldest first', { sort: 'at' }],
+    ['by urgency', { sort: '-urgency' }],
+    ['type filter', { type: ['yesno', 'permission'] }],
+    ['ferret', { in: 'ferret:s1' }],
+    ['task', { in: 'task:F12' }],
+    ['loop', { in: 'loop:L3' }],
+    ['machine-own', { in: 'machine-own' }],
+    ['me', { in: 'me' }],
+    ['machine', { in: 'machine' }],
+    ['raise key', { key: 'gate:F9:1' }],
+    ['reference', { search: '^A12' }],
+    ['words', { search: 'signing' }],
+  ];
+  const now = '2030-01-01T00:00:00.000Z';
+  const found: string[] = [];
+  let checked = 0;
+  for (const state of ['open', 'answered', 'dismissed', 'archived'] as const)
+    for (const [name, query] of shapes)
+      for (const cursor of [undefined, { urgency: 1, at: now, id: 5 }]) {
+        const plan = planRange(parseFindQuery({ ...query, state: [state] }), state, 'plugin-a', now, cursor);
+        const lines = await planOf(plan.sql, plan.params);
+        checked += 1;
+        if (scans(lines).length > 0)
+          found.push(`${state} · ${name}${cursor ? ' · cursor' : ''}: ${scans(lines).join(' | ')}`);
+      }
+  const others = [
+    planDelta([1, 2, 3], parseFindQuery({ in: 'ferret:s1', type: ['yesno'], key: 'k' }), 'plugin-a'),
+    planDelta([1], parseFindQuery({ in: 'task:F1' }), 'plugin-a'),
+    planDelta([1, 2], parseFindQuery({ in: 'me', search: 'words' }), 'plugin-a'),
+    planDelta([1], parseFindQuery({ search: '^A12' }), 'plugin-a'),
+    planAskExists(1),
+    planTabFrom(1, -1),
+    planTabChunk(1, 0, 1, 1_000),
+    planMessages(1, 0, 101),
+    planVersions(1, 0, 101),
+  ];
+  for (const plan of others) {
+    const lines = await planOf(plan.sql, plan.params);
+    checked += 1;
+    if (scans(lines).length > 0) found.push(`${plan.sql.slice(0, 60)}: ${scans(lines).join(' | ')}`);
+  }
+  return { checked, found };
+}
 
 let home = '';
 let rig: AsksRig;
@@ -157,57 +214,7 @@ describe('100k asks', () => {
   }, 120_000);
 
   test('EXPLAIN QUERY PLAN: no Find shape scans the asks table', async () => {
-    const planOf = async (sql: string, params: readonly unknown[]): Promise<string[]> => {
-      const answered = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params);
-      if (!answered.ok) throw new Error(`explain failed: ${answered.error.kind}`);
-      return answered.value.map(row => row.detail);
-    };
-    // Any `SCAN` of a table or of a whole index is a walk of every row (a sub-select's own rows are its LIMIT's business).
-    const scans = (plan: readonly string[]): string[] =>
-      plan.filter(line => /^SCAN (?!\(subquery|.*subquery)/u.test(line));
-    const shapes: readonly [string, AskFindQuery][] = [
-      ['default', {}],
-      ['by time, oldest first', { sort: 'at' }],
-      ['by urgency', { sort: '-urgency' }],
-      ['type filter', { type: ['yesno', 'permission'] }],
-      ['ferret', { in: 'ferret:s1' }],
-      ['task', { in: 'task:F12' }],
-      ['loop', { in: 'loop:L3' }],
-      ['machine-own', { in: 'machine-own' }],
-      ['me', { in: 'me' }],
-      ['machine', { in: 'machine' }],
-      ['raise key', { key: 'gate:F9:1' }],
-      ['reference', { search: '^A12' }],
-      ['words', { search: 'signing' }],
-    ];
-    const now = '2030-01-01T00:00:00.000Z';
-    const found: string[] = [];
-    let checked = 0;
-    for (const state of ['open', 'answered', 'dismissed', 'archived'] as const)
-      for (const [name, query] of shapes)
-        for (const cursor of [undefined, { urgency: 1, at: now, id: 5 }]) {
-          const plan = planRange(parseFindQuery({ ...query, state: [state] }), state, 'plugin-a', now, cursor);
-          const lines = await planOf(plan.sql, plan.params);
-          checked += 1;
-          if (scans(lines).length > 0)
-            found.push(`${state} · ${name}${cursor ? ' · cursor' : ''}: ${scans(lines).join(' | ')}`);
-        }
-    const others = [
-      planDelta([1, 2, 3], parseFindQuery({ in: 'ferret:s1', type: ['yesno'], key: 'k' }), 'plugin-a'),
-      planDelta([1], parseFindQuery({ in: 'task:F1' }), 'plugin-a'),
-      planDelta([1, 2], parseFindQuery({ in: 'me', search: 'words' }), 'plugin-a'),
-      planDelta([1], parseFindQuery({ search: '^A12' }), 'plugin-a'),
-      planAskExists(1),
-      planTabFrom(1, -1),
-      planTabChunk(1, 0, 1, 1_000),
-      planMessages(1, 0, 101),
-      planVersions(1, 0, 101),
-    ];
-    for (const plan of others) {
-      const lines = await planOf(plan.sql, plan.params);
-      checked += 1;
-      if (scans(lines).length > 0) found.push(`${plan.sql.slice(0, 60)}: ${scans(lines).join(' | ')}`);
-    }
+    const { checked, found } = await explainScans(rig.db());
     console.log(`GATE explain: ${String(checked)} shapes checked, ${String(found.length)} with a SCAN`);
     for (const line of found) console.log(`  SCAN ${line}`);
     expect(found).toEqual([]);
@@ -224,9 +231,126 @@ describe('100k asks', () => {
       console.log('GATE idle CPU: no per-thread times on this OS; not gated here (Linux gates it)');
     else gate('idle CPU, main thread + workers', idle.daemonPct, IDLE_CPU_PCT, '%');
   }, 120_000);
+});
 
-  // TODO(R1): R1 (archive sweep of asks; PR not merged yet) shrinks an archived ask's versions and moves rows; tiffiny adds the
-  // archived-asks case after it merges: 1M archived asks beside the 100k live ones, Find first page / since= / show by ^A of an
-  // ARCHIVED ask all p99 <= 50 ms, and EXPLAIN again. `seed.ts` takes any state mix, so the case is one more seed call.
-  test.skip('archived asks: 1M archived asks keep Find, since= and show within the gates (needs R1)', () => undefined);
+/**
+ * THE ARCHIVED-ASKS CASE (M1b, PLAN §7 R1): the 100k of above plus 1,000,000 more ARCHIVED asks, each in the shape R1's sweep
+ * leaves (`seed.ts` `r1Archive`: the row stays in `asks`, `version` one up, ONE kept `ask_versions` row). Its own file, its own
+ * store and worker, so the gates above keep their numbers. The same gates: Find's default (open) first page, the archived list
+ * and its cursor page, `since=`, and `show` of a random ARCHIVED ask, all p99 <= 50 ms; then EXPLAIN again.
+ */
+describe('1M archived asks beside the 100k', () => {
+  let bigHome = '';
+  let big: AsksRig;
+  let bigLast = 0;
+  let firstArchived = 0;
+
+  beforeAll(async () => {
+    bigHome = await mkdtemp(join(tmpdir(), 'fy-asks-work-archived-'));
+    const empty = await asksRig({ home: bigHome });
+    const path = empty.path;
+    await empty.dispose();
+    const started = performance.now();
+    const seeded = seedAsks(path, { mix: ARCHIVED_MIX, r1Archive: true });
+    bigLast = seeded.lastId;
+    firstArchived = seeded.firstIdOf.archived;
+    const seedMs = performance.now() - started;
+    const size = (await stat(path)).size;
+    console.log(
+      `SEED ${String(bigLast)} asks (${String(bigLast - firstArchived + 1)} archived, R1 shape) in ${(seedMs / 1000).toFixed(1)} s; file ${(size / 1024 ** 3).toFixed(2)} GiB`,
+    );
+    big = await asksRig({ home: bigHome });
+  }, 900_000);
+
+  afterAll(async () => {
+    await big?.dispose();
+    await rm(bigHome, { recursive: true, force: true });
+  });
+
+  test('the seed is R1 shaped: archived rows keep their words, version 3, and exactly one version row each', async () => {
+    expect(bigLast).toBe(ARCHIVED_BENCH_TOTAL);
+    const counts = await big
+      .db()
+      .read<{ state: string; n: number }>('SELECT state, count(*) AS n FROM asks GROUP BY state');
+    if (!counts.ok) throw new Error('count failed');
+    expect(Object.fromEntries(counts.value.map(row => [row.state, row.n]))).toEqual({
+      open: 5_000,
+      answered: 40_000,
+      dismissed: 25_000,
+      archived: bigLast - 70_000,
+    });
+    const shape = await big.db().read<{ versions: number; one_each: number; v3: number }>(
+      `SELECT (SELECT count(*) FROM ask_versions) AS versions,
+                (SELECT count(*) FROM (SELECT ask_id FROM ask_versions GROUP BY ask_id HAVING count(*) = 1)) AS one_each,
+                (SELECT count(*) FROM asks WHERE state = 'archived' AND version = 3) AS v3`,
+    );
+    if (!shape.ok) throw new Error('shape failed');
+    const archived = bigLast - 70_000;
+    expect(shape.value[0]).toEqual({ versions: archived, one_each: archived, v3: archived });
+  }, 300_000);
+
+  test('Find: the default first page and the archived list, first and cursor page, p99 <= 50 ms and <= 16 KiB', async () => {
+    const reader = readerOf(big);
+    const open = await reader.find('plugin-a', { limit: PAGE });
+    expect(open.rows).toHaveLength(PAGE);
+    expect(open.next).not.toBeNull();
+    const openTimed = await timed(() => reader.find('plugin-a', { limit: PAGE }));
+    console.log(`GATE 1M find first page (open view) p50: ${fixed(openTimed.p50)} ms`);
+    gate('1M find first page (open view) p99', openTimed.p99, P99_MS, 'ms');
+    gate('1M find first page size', Buffer.byteLength(JSON.stringify(open), 'utf8') / 1024, PAGE_BYTES / 1024, 'KiB');
+
+    const archived = await reader.find('plugin-a', { limit: PAGE, state: ['archived'] });
+    expect(archived.rows).toHaveLength(PAGE);
+    expect(archived.rows.every(row => row.state === 'archived')).toBe(true);
+    expect(archived.next).not.toBeNull();
+    const archivedTimed = await timed(() => reader.find('plugin-a', { limit: PAGE, state: ['archived'] }));
+    gate('1M find archived first page p99', archivedTimed.p99, P99_MS, 'ms');
+    gate(
+      '1M find archived first page size',
+      Buffer.byteLength(JSON.stringify(archived), 'utf8') / 1024,
+      PAGE_BYTES / 1024,
+      'KiB',
+    );
+    const cursor = archived.next as string;
+    const second = await reader.find('plugin-a', { limit: PAGE, state: ['archived'], cursor });
+    expect(second.rows).toHaveLength(PAGE);
+    const secondTimed = await timed(() => reader.find('plugin-a', { limit: PAGE, state: ['archived'], cursor }));
+    gate('1M find archived cursor page p99', secondTimed.p99, P99_MS, 'ms');
+  }, 300_000);
+
+  test('Find: a since= delta p99 <= 50 ms', async () => {
+    const reader = readerOf(big);
+    const view = big.service().view('plugin-a');
+    for (let n = 0; n < 30; n += 1) await view.raise(ask(n), { requestId: `bench-head-archived-${String(n)}` });
+    const head = await reader.find('plugin-a', { limit: PAGE });
+    expect(head.version).toBeGreaterThanOrEqual(30);
+    for (const behind of [1, 10, 30]) {
+      const since = head.version - behind;
+      const delta = await reader.find('plugin-a', { limit: PAGE, since });
+      expect(delta.reset).toBeUndefined();
+      expect(delta.rows.length).toBeLessThanOrEqual(behind);
+      const { p99 } = await timed(() => reader.find('plugin-a', { limit: PAGE, since }));
+      gate(`1M find since= (${String(behind)} changes behind) p99`, p99, P99_MS, 'ms');
+    }
+  }, 300_000);
+
+  test('show: a point read by ^A of a random ARCHIVED ask p99 <= 50 ms', async () => {
+    const service = big.service();
+    const archivedCount = bigLast - firstArchived + 1;
+    let spread = 1;
+    const { p99 } = await timed(async () => {
+      spread = (spread * 48_271) % (archivedCount - 1);
+      const id = firstArchived + spread;
+      const found = await service.show(`A${String(id)}` as AskId);
+      expect(found?.state).toBe('archived');
+    });
+    gate('1M show by ^A (archived) p99', p99, P99_MS, 'ms');
+  }, 300_000);
+
+  test('EXPLAIN QUERY PLAN on the 1M file: no Find shape scans', async () => {
+    const { checked, found } = await explainScans(big.db());
+    console.log(`GATE 1M explain: ${String(checked)} shapes checked, ${String(found.length)} with a SCAN`);
+    for (const line of found) console.log(`  SCAN ${line}`);
+    expect(found).toEqual([]);
+  }, 300_000);
 });
