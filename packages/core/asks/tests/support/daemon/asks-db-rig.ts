@@ -71,6 +71,8 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
     store = new AsksStore(db);
     service = new AsksService({
       store,
+      // No vault in the rig: nothing is masked (the Find reader's own tests bring a vault that is).
+      redaction: { read: async fn => await fn({ text: (s: string) => s } as never) },
       lineage,
       clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
       publish: {

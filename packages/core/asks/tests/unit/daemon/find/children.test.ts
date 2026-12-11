@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
+import { type AskRef, AskQueryError, FIND_MAX_PAGE_BYTES } from '../../../../contract/v2/index.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { ask, readerOf, write } from '../../../support/daemon/find-rig.ts';
 
@@ -80,4 +81,68 @@ test('L1: the tab budget counts the masked, JSON-escaped bytes sent, and stops b
     cursor = page.next ?? undefined;
   } while (cursor !== undefined);
   expect(names).toEqual(['a', 'b', 'c', 'd']);
+});
+
+/** The whole body of one tab, read back page by page through `child(tabs)`: every page's JSON is checked against the contract cap. */
+async function readTab(ref: AskRef, name: string, reader = readerOf(rig)): Promise<{ body: string; pages: number }> {
+  let body = '';
+  let pages = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await reader.child(ref, 'tabs', cursor === undefined ? {} : { cursor });
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(FIND_MAX_PAGE_BYTES);
+    for (const row of page.rows as { tab: string; body: string; offset?: number }[]) {
+      expect(row.tab).toBe(name);
+      // Each part starts where the last one ended.
+      expect(row.offset ?? 0).toBe(body.length);
+      body += row.body;
+    }
+    cursor = page.next ?? undefined;
+    pages += 1;
+  } while (cursor !== undefined);
+  return { body, pages };
+}
+
+test('M1: one 200,000-character tab of CJK text is several pages, each within the cap, and joins back whole', async () => {
+  const text = '界'.repeat(200_000);
+  const ref = await rig
+    .service()
+    .view('plugin-a')
+    .raise(ask(5, { tabs: [{ name: 'log', body: text }] }), { requestId: 'c5' });
+  const read = await readTab(ref, 'log');
+  expect(read.body).toBe(text);
+  expect(read.pages).toBeGreaterThanOrEqual(3);
+});
+
+test('M1: one 200,000-character tab of control characters (1.2 MB of JSON) is readable, never a permanent too-large', async () => {
+  const text = '\u0001'.repeat(200_000);
+  const ref = await rig
+    .service()
+    .view('plugin-a')
+    .raise(ask(6, { tabs: [{ name: 'ansi', body: text }] }), { requestId: 'c6' });
+  const read = await readTab(ref, 'ansi');
+  expect(read.body).toBe(text);
+  expect(read.pages).toBeGreaterThanOrEqual(6);
+});
+
+test('M1: astral characters are never split across parts, and a vault value across a cut is still masked', async () => {
+  const secret = 'sk-live-0123456789abcdef';
+  // The secret sits where the first cut falls (a part holds about 42,000 six-byte characters).
+  const text = `${'😀'.repeat(60_000)}${secret}${'\u0001'.repeat(60_000)}`;
+  const ref = await rig
+    .service()
+    .view('plugin-a')
+    .raise(ask(7, { tabs: [{ name: 'mix', body: text }] }), { requestId: 'c7' });
+  const read = await readTab(ref, 'mix');
+  expect(read.body).toBe(text.replace(secret, '[masked]'));
+  expect(read.body).not.toContain(secret);
+  expect(read.body).not.toContain('\ud83d\u0000');
+});
+
+test('a cursor that is not a tabs cursor is refused as a query error', async () => {
+  const ref = await rig.service().view('plugin-a').raise(ask(8), { requestId: 'c8' });
+  const err = await readerOf(rig)
+    .child(ref, 'tabs', { cursor: 'not-a-cursor' })
+    .catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(AskQueryError);
 });

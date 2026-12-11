@@ -144,6 +144,8 @@ export async function asksHalf(
     clock,
     workers,
     log: silent,
+    // No vault here: nothing is masked (the Find reader's own tests bring one that is).
+    redaction: { read: async (fn: (scope: { text(s: string): string }) => unknown) => await fn({ text: s => s }) },
     state: tracked,
     jobs: { add: (job: JobSpec) => jobs.push(job) },
     events: { publish: (event: { name: string }, payload: unknown) => events.push({ name: event.name, payload }) },

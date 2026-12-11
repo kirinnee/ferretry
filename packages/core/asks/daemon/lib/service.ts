@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Instant } from '@ferretry/std';
+import type { Redaction } from '@ferretry/kernel/contract';
 import type { ChangeMark, MutationAnswer, Statement } from '@ferretry/kernel/worker-db';
 import {
   actorOf,
@@ -51,33 +52,17 @@ import {
   answerCursor,
   checkRaiseAuthority,
   digestOf,
-  encodeCursor,
-  encodeOffset,
   isOwnerOrLead,
-  offsetOf,
   parseAnswerCursor,
-  parseFindQuery,
-  queryHash,
   requireOwner,
   requireOwnerOrLead,
   requireOwnerOrRaiser,
   WARDEN_RAISER,
-  FIND_SINCE_WINDOW,
 } from '../../contract/v2/index.ts';
+import { FindReader } from '../find/index.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
-import {
-  type FeedScope,
-  isWordSearch,
-  planBoard,
-  planByIds,
-  planDismissers,
-  planFeed,
-  planFind,
-  planSearchWindow,
-  planVersion,
-  SEARCH_WINDOW,
-} from './store/queries.ts';
-import { type AskDb, type AskListDb, idNumber, idText, toFull, toRow } from './store/rows.ts';
+import { type FeedScope, planBoard, planDismissers, planFeed, planVersion } from './store/queries.ts';
+import { type AskDb, idNumber, idText, toFull } from './store/rows.ts';
 import {
   type NewAct,
   insertAct,
@@ -97,6 +82,8 @@ import { deliveryText } from './delivery-text.ts';
 /** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
 export interface AsksServiceDeps {
   readonly store: AsksStorePort;
+  /** The vault's read-scoped redaction: every title, summary and child text a Find read serves leaves it masked. */
+  readonly redaction: Pick<Redaction, 'read'>;
   readonly lineage: AskLineage;
   /** `after` is the kernel clock's timer (a cancel is returned): the apply deadline never reads a global timer. */
   readonly clock: { now(): string; nowMs(): number; after(delayMs: number, fn: () => void): () => void };
@@ -167,8 +154,11 @@ export class AsksService {
    */
   readonly #late = new Map<number, { readonly answerId: string; readonly running: Promise<unknown> }>();
 
+  readonly #reader: FindReader;
+
   constructor(deps: AsksServiceDeps) {
     this.#deps = deps;
+    this.#reader = new FindReader({ store: deps.store, clock: deps.clock, redaction: deps.redaction });
   }
 
   /** One caller's view of the machine: the id of the plugin (or transport) the kernel handed the port to. */
@@ -739,47 +729,9 @@ export class AsksService {
     };
   }
 
-  async find(caller: string, input: AskFindQuery): Promise<Page<AskRow>> {
-    const query = parseFindQuery(input);
-    const { store, clock } = this.#deps;
-    const now = clock.now();
-    const version = await store.version();
-    const envelope = { v: 1 as const, entity: 'ask', version, indexedAt: now };
-    if (query.since !== undefined) {
-      const delta = await this.#delta(query.since, version);
-      if (delta !== undefined)
-        return {
-          ...envelope,
-          rows: delta.length === 0 ? [] : (await store.rows<AskListDb>(planByIds(delta))).map(row => toRow(row, now)),
-          next: null,
-        };
-    }
-    const found = await store.rows<AskListDb>(planFind(query, caller, now));
-    const rows = found.slice(0, query.limit).map(row => toRow(row, now));
-    const last = rows.at(-1);
-    const lastDb = found[rows.length - 1];
-    const more = last !== undefined && lastDb !== undefined && found.length > query.limit;
-    const truncated =
-      isWordSearch(query) &&
-      (await store.one<{ n: number }>(planSearchWindow(query, caller, now)))?.n === SEARCH_WINDOW + 1;
-    return {
-      ...envelope,
-      rows,
-      next: more
-        ? encodeCursor({ h: queryHash(query), k: `${lastDb.urgency}|${lastDb.raised_at}`, id: last.id })
-        : null,
-      ...(truncated ? { stale: { reason: `truncated: only the newest ${SEARCH_WINDOW} asks were searched` } } : {}),
-      ...(query.since === undefined ? {} : { reset: true as const }),
-    };
-  }
-
-  /** The ask ids that changed after `since`, or `undefined` when the caller must re-read page one (a `since` the store never issued, or older than its log). */
-  async #delta(since: number, version: number): Promise<readonly number[] | undefined> {
-    if (since > version || version - since > FIND_SINCE_WINDOW) return undefined;
-    const changed = unwrap(await this.#deps.store.db.changesSince(since, FIND_MAX_LIMIT));
-    if (changed.reset || changed.rows.length >= FIND_MAX_LIMIT) return undefined;
-    const ids = [...new Set(changed.rows.filter(row => row.entity === 'ask').map(row => idNumber(row.id)))];
-    return ids.length === 0 ? [] : ids;
+  /** Ask Find (A2): the reader's page, masked by the vault and bounded by bytes (`daemon/find`). */
+  find(caller: string, input: AskFindQuery): Promise<Page<AskRow>> {
+    return this.#reader.find(caller, input);
   }
 
   async show(ref: AskRef): Promise<AskFull | undefined> {
@@ -845,34 +797,7 @@ export class AsksService {
       : { at: found.at, content: JSON.parse(found.content_json) as Record<string, unknown> };
   }
 
-  async child(
-    ref: AskRef,
-    which: AskChild,
-    query: AskChildQuery = {},
-  ): Promise<Page<AskTab | AskMessage | AskVersion>> {
-    const id = askNumber(ref);
-    const { store, clock } = this.#deps;
-    const limit = Math.min(query.limit ?? FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT);
-    if (!Number.isInteger(limit) || limit < 1) throw new AskQueryError('limit is 1 to 200');
-    const offset = offsetOf(query.cursor);
-    if ((await store.ask(id)) === undefined) throw new AskNotFoundError(ref);
-    const rows = await store.child<Record<string, unknown>>(which, id, limit + 1, offset);
-    const page = rows
-      .slice(0, limit)
-      .map((row): AskTab | AskMessage | AskVersion =>
-        which === 'tabs'
-          ? { tab: row.tab as string, body: row.body as string }
-          : which === 'messages'
-            ? { seq: row.seq as number, who: row.who as string, text: row.text as string, at: row.at as string }
-            : { v: row.v as number, at: row.at as string, summary: row.summary as string },
-      );
-    return {
-      v: 1,
-      entity: `ask.${which}`,
-      rows: page,
-      next: rows.length > limit ? encodeOffset(offset + page.length) : null,
-      version: await store.version(),
-      indexedAt: clock.now(),
-    };
+  child(ref: AskRef, which: AskChild, query: AskChildQuery = {}): Promise<Page<AskTab | AskMessage | AskVersion>> {
+    return this.#reader.child(ref, which, query);
   }
 }
