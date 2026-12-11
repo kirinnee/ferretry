@@ -8,10 +8,17 @@
  * records and the link-mode store reads. The direct half cuts the session's socket (`1006`, no close frame). Only the
  * network and the timers are scripted.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import type { PairedDaemon } from '@ferretry/app';
-import { connector, fakeDeviceClaims, type Mounted, mount, WebCryptoRelayCrypto } from '@ferretry/app/testing';
+import {
+  connector,
+  fakeDeviceClaims,
+  type Mounted,
+  mount,
+  unregisterDom,
+  WebCryptoRelayCrypto,
+} from '@ferretry/app/testing';
 import { jsonResponse } from '@ferretry/kernel/contract';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
 import { CarrierRouter } from '../../../app/carriers/router.ts';
@@ -192,6 +199,19 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
   newVisitForTest();
+});
+
+/**
+ * THIS FILE'S DOM DOES NOT OUTLIVE IT. `mount` registers happy-dom for the whole process, and `scripts/ci/test.sh` runs a
+ * group of integration files in ONE `bun test` process: left registered, its `AbortSignal` reaches the next file's real
+ * `fetch` ("signal is not of type AbortSignal"), which read as "could not reach" in every loopback test after this one.
+ * The preload guard puts back only the five network classes, so the file takes its DOM down the way the app's own
+ * integration files do: through the app's `unregisterDom` (it puts back everything the registrator replaced).
+ */
+afterAll(async () => {
+  await mounted?.unmount();
+  mounted = null;
+  await unregisterDom();
 });
 
 describe('Offline does not hide the icon, and a browser that remembers does not change the verdict', () => {
