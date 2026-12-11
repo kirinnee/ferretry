@@ -1,5 +1,5 @@
 /**
- * THE CONNECTION PREFERENCE FOR ONE MACHINE — Auto, WebRTC only, Tunnel only or Relay only
+ * THE CONNECTION PREFERENCE FOR ONE MACHINE — Tunnel then relay (the default), Auto, WebRTC only, Tunnel only or Relay only
  * (`docs/relay-protocol.md` §15 "The choice").
  *
  * One labelled radio group, used in two places so the two cannot drift: Settings › This device lists
@@ -11,9 +11,10 @@
  * hide the very sentence a person needs: the note under it is what they would otherwise have to choose
  * it to discover.
  *
- * A TUNNEL IS OPT-IN PER MACHINE (§15), so choosing one that would walk it — Tunnel only, or Auto — for a
- * machine whose tunnel is switched off asks, once, whether to turn it on. Saying no keeps the choice: Auto
- * simply walks the other carriers, and Tunnel only says why it has nothing to try.
+ * A TUNNEL IS OPT-IN PER MACHINE (§15), so a preference that would walk one — Tunnel, then relay (the
+ * default), Auto or Tunnel only — for a machine whose tunnel is switched off asks, once, whether to turn it
+ * on: a tunnel is what keeps the bytes off the relay. Saying no keeps the choice: Tunnel, then relay and Auto
+ * simply walk the other carriers, and Tunnel only says why it has nothing to try.
  */
 
 import { Check } from 'lucide-react';
@@ -25,10 +26,11 @@ import { Button } from '../../shell/primitives.tsx';
 
 /** What each preference does, in one line. WebRTC's says the relay only introduces — §15's own words. */
 export const CARRIER_PREFERENCE_DESCRIPTION: Readonly<Record<CarrierPreference, string>> = {
+  'tunnel-relay': 'Through this machine’s Cloudflare tunnel when it has one, otherwise a relay. The default.',
   auto: 'Direct first, then WebRTC, then a Cloudflare tunnel, then a relay — whichever answers.',
   webrtc: 'Peer to peer. The relay is used only to introduce the two ends.',
   tunnel: 'Through this machine’s Cloudflare tunnel, and nothing else.',
-  relay: 'Through a relay — the machine’s own, or Ferretry’s hosted one. The default.',
+  relay: 'Through a relay — the machine’s own, or Ferretry’s hosted one — and never a tunnel.',
 };
 
 /** What a selector needs to know about one machine to say what each option would do. */
@@ -84,7 +86,8 @@ const TUNNEL_OFFER_DETAIL =
 export const TUNNEL_OFF_NOTE = 'Off for this machine — tunnels are opt-in.';
 
 /** The preferences that walk a tunnel, and so are worth turning one on for. */
-export const walksTunnel = (preference: CarrierPreference): boolean => preference === 'tunnel' || preference === 'auto';
+export const walksTunnel = (preference: CarrierPreference): boolean =>
+  preference === 'tunnel' || preference === 'auto' || preference === 'tunnel-relay';
 
 /** Said under WebRTC only in a build with no dialer. */
 export const WEBRTC_UNAVAILABLE_NOTE = 'WebRTC isn’t available in this build yet.';

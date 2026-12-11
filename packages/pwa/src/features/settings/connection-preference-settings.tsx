@@ -8,7 +8,7 @@
  * than on a machine's own tab; the machine's Connection status carries the same selector for itself.
  *
  * Each row is the machine's name, what its current choice does in one line, and a segmented
- * Auto / WebRTC / Tunnel / Relay control. EVERY choice that can carry nothing right now says why in the row —
+ * Tunnel→Relay / Auto / WebRTC / Tunnel / Relay control. EVERY choice that can carry nothing right now says why in the row —
  * not only the selected one — and its radio is described by that sentence, so an unusable choice is known
  * before it is applied. What every choice does sits behind the (i). A tunnel switched off is offered, once,
  * under the row.

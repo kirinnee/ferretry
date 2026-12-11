@@ -1,6 +1,6 @@
 /**
  * The per-device, per-machine connection preference (`docs/relay-protocol.md` §15 "The choice"): what
- * each preference walks, and how it is kept — Relay for anything unknown, never an error.
+ * each preference walks, and how it is kept — Tunnel, then relay for anything unknown, never an error.
  */
 
 import { describe, test } from 'bun:test';
@@ -17,6 +17,7 @@ import {
   migrateLegacyCarrierPreferences,
   parseCarrierPreference,
   parseCarrierPreferences,
+  walksTunnelBeforeRelay,
 } from '../../src/lib/carrier-preference.ts';
 import type { DaemonId } from '../../src/lib/daemon-connection.ts';
 
@@ -36,8 +37,10 @@ describe('carrierOrder', () => {
     should(carrierOrder('webrtc')).eql(['webrtc']);
     should(carrierOrder('tunnel')).eql(['tunnel']);
     should(carrierOrder('relay')).eql(['relay']);
-    should(DEFAULT_CARRIER_PREFERENCE).equal('relay');
+    should(carrierOrder('tunnel-relay')).eql(['tunnel', 'relay']);
+    should(DEFAULT_CARRIER_PREFERENCE).equal('tunnel-relay');
     should(CARRIER_PREFERENCES.map(preference => CARRIER_PREFERENCE_LABEL[preference])).eql([
+      'Tunnel, then relay',
       'Auto',
       'WebRTC only',
       'Tunnel only',
@@ -46,21 +49,29 @@ describe('carrierOrder', () => {
   });
 });
 
+describe('walksTunnelBeforeRelay', () => {
+  test('is true for the two preferences that walk a tunnel and then a relay, and for no other', () => {
+    should(CARRIER_PREFERENCES.filter(walksTunnelBeforeRelay)).eql(['tunnel-relay', 'auto']);
+  });
+});
+
 describe('reading a stored preference', () => {
-  test('reads the four words and anything else as Relay, the default', () => {
+  test('reads the five words and anything else as Tunnel, then relay, the default', () => {
     for (const preference of CARRIER_PREFERENCES) should(parseCarrierPreference(preference)).equal(preference);
-    should(parseCarrierPreference('Relay')).equal('relay');
-    should(parseCarrierPreference('carrier-pigeon')).equal('relay');
-    should(parseCarrierPreference(3)).equal('relay');
-    should(parseCarrierPreference(null)).equal('relay');
+    should(parseCarrierPreference('Relay')).equal('tunnel-relay');
+    should(parseCarrierPreference('carrier-pigeon')).equal('tunnel-relay');
+    should(parseCarrierPreference(3)).equal('tunnel-relay');
+    should(parseCarrierPreference(null)).equal('tunnel-relay');
   });
 
   test('keeps every known entry, drops an unknown one, and refuses nothing over a damaged document', () => {
     should(parseCarrierPreferences(JSON.stringify({ [STUDIO]: 'tunnel', [LAPTOP]: 'telepathy' }))).eql({
       [STUDIO]: 'tunnel',
     });
-    // Auto is a choice now, so it is kept; Relay is what absent means, so it is not stored.
-    should(parseCarrierPreferences(JSON.stringify({ [STUDIO]: 'auto', [LAPTOP]: 'relay' }))).eql({ [STUDIO]: 'auto' });
+    // Auto and Relay only are choices, so they are kept; Tunnel, then relay is what absent means, so it is not stored.
+    should(
+      parseCarrierPreferences(JSON.stringify({ [STUDIO]: 'auto', [LAPTOP]: 'relay', fy_daemon_third: 'tunnel-relay' })),
+    ).eql({ [STUDIO]: 'auto', [LAPTOP]: 'relay' });
     should(parseCarrierPreferences('{not json')).eql({});
     should(parseCarrierPreferences('[]')).eql({});
     should(parseCarrierPreferences('null')).eql({});
@@ -75,7 +86,7 @@ describe('CarrierPreferenceStore', () => {
     const storage = memory({ [CARRIER_PREFERENCE_KEY]: JSON.stringify({ [STUDIO]: 'webrtc' }) });
     const store = new CarrierPreferenceStore(storage);
     should(store.preference(STUDIO)).equal('webrtc');
-    should(store.preference(LAPTOP)).equal('relay');
+    should(store.preference(LAPTOP)).equal('tunnel-relay');
     const first = store.snapshot();
     // Identity-stable until something changes, as `useSyncExternalStore` needs.
     should(store.snapshot()).equal(first);
@@ -91,12 +102,18 @@ describe('CarrierPreferenceStore', () => {
     should(heard).eql([LAPTOP]);
     should(store.snapshot()).not.equal(first);
 
-    // Choosing what is already in force is not a change; Relay is stored as nothing at all.
+    // Choosing what is already in force is not a change; the default, Tunnel then relay, is stored as nothing at all.
     store.set(LAPTOP, 'tunnel');
     should(heard).eql([LAPTOP]);
-    store.set(STUDIO, 'relay');
+    store.set(STUDIO, 'tunnel-relay');
     should(JSON.parse(storage.values.get(CARRIER_PREFERENCE_KEY) ?? '')).eql({ [LAPTOP]: 'tunnel' });
     should(heard).eql([LAPTOP, STUDIO]);
+
+    // Relay only is a choice now, not the default, so it IS stored.
+    store.set(STUDIO, 'relay');
+    should(store.preference(STUDIO)).equal('relay');
+    should(JSON.parse(storage.values.get(CARRIER_PREFERENCE_KEY) ?? '')).eql({ [LAPTOP]: 'tunnel', [STUDIO]: 'relay' });
+    should(new CarrierPreferenceStore(storage).preference(STUDIO)).equal('relay');
 
     // An explicit Auto IS stored: it is no longer what absent means.
     store.set(STUDIO, 'auto');
@@ -105,14 +122,14 @@ describe('CarrierPreferenceStore', () => {
 
     unsubscribe();
     store.set(STUDIO, 'webrtc');
-    should(heard).eql([LAPTOP, STUDIO, STUDIO]);
+    should(heard).eql([LAPTOP, STUDIO, STUDIO, STUDIO]);
   });
 
-  test('reads an unknown stored value as Relay', () => {
+  test('reads an unknown stored value as Tunnel, then relay', () => {
     const store = new CarrierPreferenceStore(
       memory({ [CARRIER_PREFERENCE_KEY]: JSON.stringify({ [STUDIO]: 'quic' }) }),
     );
-    should(store.preference(STUDIO)).equal('relay');
+    should(store.preference(STUDIO)).equal('tunnel-relay');
   });
 
   test('a denied storage still changes the preference for the rest of the tab', () => {
@@ -125,7 +142,7 @@ describe('CarrierPreferenceStore', () => {
       },
     };
     const store = new CarrierPreferenceStore(denied);
-    should(store.preference(STUDIO)).equal('relay');
+    should(store.preference(STUDIO)).equal('tunnel-relay');
     store.set(STUDIO, 'auto');
     should(store.preference(STUDIO)).equal('auto');
     const none = new CarrierPreferenceStore(undefined);
@@ -136,7 +153,7 @@ describe('CarrierPreferenceStore', () => {
   test('the browser default reads the real storage when there is one, and none when it throws', () => {
     globalThis.localStorage?.removeItem?.(CARRIER_PREFERENCE_KEY);
     globalThis.localStorage?.removeItem?.(LEGACY_CARRIER_PREFERENCE_KEY);
-    should(new CarrierPreferenceStore().preference(STUDIO)).equal('relay');
+    should(new CarrierPreferenceStore().preference(STUDIO)).equal('tunnel-relay');
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
     Object.defineProperty(globalThis, 'localStorage', {
       configurable: true,
@@ -145,7 +162,7 @@ describe('CarrierPreferenceStore', () => {
       },
     });
     try {
-      should(new CarrierPreferenceStore().preference(STUDIO)).equal('relay');
+      should(new CarrierPreferenceStore().preference(STUDIO)).equal('tunnel-relay');
     } finally {
       if (descriptor === undefined) Reflect.deleteProperty(globalThis, 'localStorage');
       else Object.defineProperty(globalThis, 'localStorage', descriptor);
@@ -160,7 +177,7 @@ describe('a browser whose storage is absent or not a store', () => {
       for (const value of [undefined, {}, { getItem: () => null }, { getItem: () => null, setItem: 'no' }]) {
         Object.defineProperty(globalThis, 'localStorage', { configurable: true, value });
         const store = new CarrierPreferenceStore();
-        should(store.preference(STUDIO)).equal('relay');
+        should(store.preference(STUDIO)).equal('tunnel-relay');
         store.set(STUDIO, 'tunnel');
         should(store.preference(STUDIO)).equal('tunnel');
       }
@@ -190,7 +207,7 @@ describe('moving from the v1 key', () => {
     });
     const store = new CarrierPreferenceStore(storage);
     should(store.preference(STUDIO)).equal('tunnel');
-    should(store.preference(LAPTOP)).equal('relay');
+    should(store.preference(LAPTOP)).equal('tunnel-relay');
     should(JSON.parse(storage.values.get(CARRIER_PREFERENCE_KEY) ?? '')).eql({ [STUDIO]: 'tunnel' });
     should(JSON.parse(storage.values.get(LEGACY_CARRIER_PREFERENCE_KEY) ?? '')).eql({
       [STUDIO]: 'tunnel',
@@ -201,7 +218,7 @@ describe('moving from the v1 key', () => {
     storage.values.set(CARRIER_PREFERENCE_KEY, JSON.stringify({ [LAPTOP]: 'auto' }));
     const later = new CarrierPreferenceStore(storage);
     should(later.preference(LAPTOP)).equal('auto');
-    should(later.preference(STUDIO)).equal('relay');
+    should(later.preference(STUDIO)).equal('tunnel-relay');
   });
 
   test('a store with no v1 and a denied write still answers with the default', () => {
@@ -211,7 +228,7 @@ describe('moving from the v1 key', () => {
         throw new Error('quota');
       },
     };
-    should(new CarrierPreferenceStore(refusing).preference(STUDIO)).equal('relay');
-    should(new CarrierPreferenceStore(undefined).preference(STUDIO)).equal('relay');
+    should(new CarrierPreferenceStore(refusing).preference(STUDIO)).equal('tunnel-relay');
+    should(new CarrierPreferenceStore(undefined).preference(STUDIO)).equal('tunnel-relay');
   });
 });

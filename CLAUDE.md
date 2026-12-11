@@ -70,8 +70,9 @@ Bun workspaces monorepo — see [README.md](README.md#layout). `packages/cli`, `
 `packages/relay` owns how a browser reaches a daemon: the end-to-end session protocol and the
 Cloudflare rendezvous that can carry it. The wire contract is
 [docs/relay-protocol.md](docs/relay-protocol.md) — implement against that document, not the code.
-Carriers are a per-device, per-machine **choice** (owner decision 2026-10-21, protocol §15): **Relay is the
-default** (a later same-day decision: no Auto unless chosen) and asks nothing; Auto walks direct → WebRTC →
+Carriers are a per-device, per-machine **choice** (owner decision 2026-10-21, protocol §15): **Tunnel, then
+relay is the default** (the hosted Cloudflare tunnel when the daemon published one, else the relay: relay
+bytes are billed, a tunnel's are not; no Auto unless chosen) and asks nothing; Auto walks direct → WebRTC →
 the hosted Cloudflare tunnel when the daemon published one → relay, and "WebRTC / tunnel / relay only"
 narrow that walk; every surface still names
 the live carrier and why the others were passed over. Pairing ignores the choice (direct, then the

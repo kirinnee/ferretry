@@ -20,7 +20,7 @@ import { render, run, runAsync } from '../../../support/react.ts';
 const text = (element: ReturnType<typeof render>): string => JSON.stringify(element.toJSON());
 
 describe('the connection preference selector', () => {
-  it('should be one labelled radio group with all four choices, the current one checked', () => {
+  it('should be one labelled radio group with all five choices, the current one checked', () => {
     const card = render(
       <CarrierPreferenceSelector
         legend="studio"
@@ -32,12 +32,13 @@ describe('the connection preference selector', () => {
     should(card.root.findByType('fieldset').props['data-carrier-preference']).equal('tunnel');
     should(card.root.findByType('legend').children.join('')).equal('studio');
     const radios = card.root.findAllByType('input');
-    should(radios.map(radio => radio.props.value)).eql(['auto', 'webrtc', 'tunnel', 'relay']);
-    should(radios.map(radio => radio.props.checked)).eql([false, false, true, false]);
+    should(radios.map(radio => radio.props.value)).eql(['tunnel-relay', 'auto', 'webrtc', 'tunnel', 'relay']);
+    should(radios.map(radio => radio.props.checked)).eql([false, false, false, true, false]);
     should(new Set(radios.map(radio => radio.props.name)).size).equal(1);
     should(radios.every(radio => radio.props.type === 'radio')).be.true();
     const rendered = text(card);
-    for (const label of ['Auto', 'WebRTC only', 'Tunnel only', 'Relay only']) should(rendered).containEql(label);
+    for (const label of ['Tunnel, then relay', 'Auto', 'WebRTC only', 'Tunnel only', 'Relay only'])
+      should(rendered).containEql(label);
     // §15's own words for WebRTC only: the relay introduces, and carries nothing.
     should(CARRIER_PREFERENCE_DESCRIPTION.webrtc).equal(
       'Peer to peer. The relay is used only to introduce the two ends.',
@@ -78,7 +79,7 @@ describe('the connection preference selector', () => {
       />,
     );
     for (const radio of card.root.findAllByType('input')) run(() => radio.props.onChange());
-    should(chosen).eql(['auto', 'webrtc', 'tunnel', 'relay']);
+    should(chosen).eql(['tunnel-relay', 'auto', 'webrtc', 'tunnel', 'relay']);
   });
 });
 
@@ -108,8 +109,8 @@ describe('the tunnel offer (tunnels are opt-in, §15)', () => {
     return found;
   };
 
-  it('should ask to turn the tunnel on when Tunnel only or Auto is chosen for a machine whose tunnel is off', () => {
-    for (const value of ['tunnel', 'auto'] as const) {
+  it('should ask to turn the tunnel on when Tunnel then relay, Tunnel only or Auto is chosen for a machine whose tunnel is off', () => {
+    for (const value of ['tunnel-relay', 'tunnel', 'auto'] as const) {
       const card = selector(value, offer());
       should(offered(card)).have.length(1);
       should(text(card)).containEql(TUNNEL_OFFER_QUESTION);
@@ -117,6 +118,12 @@ describe('the tunnel offer (tunnels are opt-in, §15)', () => {
     // The note under Tunnel only says why, in place of the service's sentence.
     const notes = selector('tunnel', offer()).root.findAllByProps({ 'data-carrier-preference-note': '' });
     should(notes.map(note => note.children.join(''))).eql([TUNNEL_OFF_NOTE]);
+    // The default always carries via the relay, so it has no note of its own.
+    should(selector('tunnel-relay', offer()).root.findAllByProps({ 'data-carrier-preference-note': '' })).have.length(
+      0,
+    );
+    should(CARRIER_PREFERENCE_DESCRIPTION['tunnel-relay']).containEql('The default.');
+    should(CARRIER_PREFERENCE_DESCRIPTION.relay).not.containEql('The default.');
   });
 
   it('should not ask for a preference that walks no tunnel, a tunnel that is on, or a machine that has not said', () => {

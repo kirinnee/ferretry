@@ -17,6 +17,7 @@ import { render, run } from '../../../support/react.ts';
 
 const STUDIO = 'fy_daemon_studio' as DaemonId;
 const LAPTOP = 'fy_daemon_laptop' as DaemonId;
+const DESK = 'fy_daemon_desk' as DaemonId;
 
 describe('the connection preferences for every machine', () => {
   it('should say there is nothing to choose before anything is paired', () => {
@@ -115,6 +116,12 @@ describe('the connection preferences for every machine', () => {
         machines={[
           { daemonId: STUDIO, label: 'studio', preference: 'auto', availability: { webrtc: false, tunnel: offer } },
           { daemonId: LAPTOP, label: 'laptop', preference: 'relay', availability: { webrtc: false, tunnel: offer } },
+          {
+            daemonId: DESK,
+            label: 'desk',
+            preference: 'tunnel-relay',
+            availability: { webrtc: false, tunnel: offer },
+          },
         ]}
         onChange={() => undefined}
       />,
@@ -124,6 +131,8 @@ describe('the connection preferences for every machine', () => {
 
     should(rowOf('studio').findAll(node => node.props['data-tunnel-offer'] !== undefined)).not.have.length(0);
     should(rowOf('laptop').findAll(node => node.props['data-tunnel-offer'] !== undefined)).have.length(0);
+    // The default walks a tunnel first, so a machine on it is offered one too: that is what saves the relay.
+    should(rowOf('desk').findAll(node => node.props['data-tunnel-offer'] !== undefined)).not.have.length(0);
   });
 
   it('should keep what every choice does behind the (i), not only the chosen one', () => {

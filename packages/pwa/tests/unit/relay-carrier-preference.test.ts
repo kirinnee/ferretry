@@ -115,7 +115,7 @@ const setup = async (options: Setup = {}) => {
   };
   let tunnelReads = 0;
   let hostedReads = 0;
-  // Auto unless a case names one: these cases prove each walk, and Relay (the app's default) is walked below.
+  // Auto unless a case names one: these cases prove each walk, and the app's default, Tunnel then relay, is walked below.
   const preference = options.preference ?? 'auto';
   const router = new DaemonCarrierRouter({
     crypto: relayCrypto,
@@ -248,7 +248,7 @@ describe('Auto', () => {
     await settle(5);
   });
 
-  it('should treat a preference this build does not know, read from storage, as Relay, the default', async () => {
+  it('should treat a preference this build does not know, read from storage, as Tunnel then relay, the default', async () => {
     const identity = await newDaemonIdentity();
     const stored = new CarrierPreferenceStore({
       getItem: key =>
@@ -262,8 +262,182 @@ describe('Auto', () => {
     });
 
     should((await fetchProjects(router, daemon)).status).equal(200);
+    should(hosts()).eql([TUNNEL_HOST]);
+    should(router.choice(daemon.daemonId)?.reason).equal('Connected over Cloudflare tunnel.');
+    await settle(5);
+  });
+});
+
+describe('Tunnel, then relay (the default)', () => {
+  it('should dial a published tunnel before the relay, and never direct or WebRTC', async () => {
+    const { router, daemon, hosts, paths, tunnelReads } = await setup({
+      published: [TUNNEL, RELAY],
+      reach: { [DIRECT_HOST]: 'live', [TUNNEL_HOST]: 'live', 'relay.example': 'live' },
+      preference: 'tunnel-relay',
+    });
+
+    should((await fetchProjects(router, daemon)).status).equal(200);
+
+    should(hosts()).eql([TUNNEL_HOST]);
+    should(paths()).not.containEql('/v1/carriers');
+    should(tunnelReads()).equal(0);
+    const choice = router.choice(daemon.daemonId);
+    if (choice?.ok !== true) throw new Error('the tunnel did not carry the request');
+    should(choice.method).eql(TUNNEL);
+    should(choice.reason).equal('Connected over Cloudflare tunnel.');
+    await settle(5);
+  });
+
+  it('should walk on to the relay when the tunnel does not answer, naming the tunnel', async () => {
+    const { router, daemon, hosts } = await setup({
+      published: [TUNNEL, RELAY],
+      reach: { 'relay.example': 'live' },
+      preference: 'tunnel-relay',
+    });
+
+    should((await fetchProjects(router, daemon)).status).equal(200);
+
+    should(hosts()).eql([TUNNEL_HOST, 'relay.example']);
+    const choice = router.choice(daemon.daemonId);
+    if (choice?.ok !== true) throw new Error('the relay did not carry the request');
+    should(choice.method).eql(RELAY);
+    should(choice.passedOver.map(skip => skip.method.kind)).eql(['tunnel']);
+    await settle(5);
+  });
+
+  it('should go straight to the relay when the daemon published no tunnel, asking nothing over it', async () => {
+    const { router, daemon, hosts, paths, tunnelReads, hostedReads } = await setup({
+      published: [RELAY],
+      reach: { [DIRECT_HOST]: 'live', 'relay.example': 'live' },
+      preference: 'tunnel-relay',
+      tunnelService: 'available',
+      publishes: [TUNNEL],
+    });
+
+    should((await fetchProjects(router, daemon)).status).equal(200);
+
+    // No lookup (that is "Tunnel only"'s question), no service read, no failure sentence: one dial, the relay.
     should(hosts()).eql(['relay.example']);
+    should(paths()).not.containEql('/v1/carriers');
+    should(tunnelReads()).equal(0);
+    should(hostedReads()).equal(0);
+    const choice = router.choice(daemon.daemonId);
+    if (choice?.ok !== true) throw new Error('the relay did not carry the request');
+    should(choice.method).eql(RELAY);
+    should(choice.reason).equal('Connected over your own relay.');
+    should(choice.passedOver).eql([]);
+    await settle(5);
+  });
+
+  it('should fall back to the hosted relay when the daemon authored none and no tunnel', async () => {
+    const { router, daemon, hosts } = await setup({
+      reach: { [DIRECT_HOST]: 'live', 'hosted.example': 'live' },
+      preference: 'tunnel-relay',
+      hostedRelay: HOSTED.relayUrl,
+    });
+
+    should((await fetchProjects(router, daemon)).status).equal(200);
+    should(hosts()).eql(['hosted.example']);
+    await settle(5);
+  });
+
+  it('should name itself when there is no tunnel and no relay at all, and dial nothing', async () => {
+    const { router, daemon, hosts } = await setup({ reach: { [DIRECT_HOST]: 'live' }, preference: 'tunnel-relay' });
+
+    await should(fetchProjects(router, daemon)).be.rejectedWith(`Tunnel, then relay: ${RELAY_UNAVAILABLE}.`);
+    should(hosts()).eql([]);
+  });
+});
+
+describe('a carrier refresh that newly publishes a tunnel', () => {
+  const upgraded = (daemon: DaemonConnection, carriers: readonly ConnectionMethod[]): DaemonConnection =>
+    daemonConnection({ ...daemon, carriers: [DIRECT, ...carriers] });
+
+  it('should drop a relay winner under the default, so the next request walks again onto the tunnel', async () => {
+    const { router, daemon, hosts, live } = await setup({
+      published: [RELAY],
+      reach: { [TUNNEL_HOST]: 'live', 'relay.example': 'live' },
+      preference: 'tunnel-relay',
+    });
+    should((await fetchProjects(router, daemon)).status).equal(200);
     should(router.choice(daemon.daemonId)?.reason).equal('Connected over your own relay.');
+    const relaySocket = live.sockets[0];
+
+    const refreshed = upgraded(daemon, [TUNNEL, RELAY]);
+    should((await fetchProjects(router, refreshed)).status).equal(200);
+
+    should(hosts()).eql(['relay.example', TUNNEL_HOST]);
+    const choice = router.choice(daemon.daemonId);
+    if (choice?.ok !== true) throw new Error('the tunnel did not carry the request');
+    should(choice.method).eql(TUNNEL);
+    // The relay session is still published, so it is not closed.
+    should(relaySocket?.closed).be.null();
+    await settle(5);
+  });
+
+  it('should drop a relay winner under Auto too', async () => {
+    const { router, daemon, hosts } = await setup({
+      published: [RELAY],
+      reach: { [TUNNEL_HOST]: 'live', 'relay.example': 'live' },
+      preference: 'auto',
+    });
+    should((await fetchProjects(router, daemon)).status).equal(200);
+
+    should((await fetchProjects(router, upgraded(daemon, [TUNNEL, RELAY]))).status).equal(200);
+
+    should(hosts()).eql([DIRECT_HOST, 'relay.example', DIRECT_HOST, TUNNEL_HOST]);
+    const choice = router.choice(daemon.daemonId);
+    if (choice?.ok !== true) throw new Error('the tunnel did not carry the request');
+    should(choice.method).eql(TUNNEL);
+    await settle(5);
+  });
+
+  it('should keep a relay winner when the tunnel was already named before the refresh', async () => {
+    const { router, daemon, hosts } = await setup({
+      published: [TUNNEL, RELAY],
+      reach: { 'relay.example': 'live' },
+      preference: 'tunnel-relay',
+    });
+    should((await fetchProjects(router, daemon)).status).equal(200);
+    const winner = router.choice(daemon.daemonId);
+    should(winner?.ok).be.true();
+
+    should((await fetchProjects(router, upgraded(daemon, [TUNNEL, RELAY, HOSTED]))).status).equal(200);
+
+    should(router.choice(daemon.daemonId)).equal(winner);
+    should(hosts()).eql([TUNNEL_HOST, 'relay.example']);
+    await settle(5);
+  });
+
+  it('should keep a relay winner under Relay only, which never walks a tunnel', async () => {
+    const { router, daemon, hosts } = await setup({
+      published: [RELAY],
+      reach: { [TUNNEL_HOST]: 'live', 'relay.example': 'live' },
+      preference: 'relay',
+    });
+    should((await fetchProjects(router, daemon)).status).equal(200);
+    const winner = router.choice(daemon.daemonId);
+
+    should((await fetchProjects(router, upgraded(daemon, [TUNNEL, RELAY]))).status).equal(200);
+
+    should(router.choice(daemon.daemonId)).equal(winner);
+    should(hosts()).eql(['relay.example']);
+    await settle(5);
+  });
+
+  it('should keep a winner that is not a relay', async () => {
+    const { router, daemon } = await setup({
+      published: [TUNNEL],
+      reach: { [TUNNEL_HOST]: 'live' },
+      preference: 'tunnel-relay',
+    });
+    should((await fetchProjects(router, daemon)).status).equal(200);
+    const winner = router.choice(daemon.daemonId);
+
+    const another: ConnectionMethod = { kind: 'tunnel', tunnelUrl: 'https://m7q2.tunnels.example.com' };
+    should((await fetchProjects(router, upgraded(daemon, [TUNNEL, another]))).status).equal(200);
+
+    should(router.choice(daemon.daemonId)).equal(winner);
     await settle(5);
   });
 });

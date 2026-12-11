@@ -297,7 +297,7 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
     id: 'connection-preference',
     label: 'Connection',
     description:
-      'How this device reaches each paired machine: Auto (direct, then WebRTC, then a Cloudflare tunnel, then a relay), WebRTC only, Tunnel only or Relay only. Chosen per machine, kept on this device, and never sent to the machine.',
+      'How this device reaches each paired machine: Tunnel, then relay (the default: the machine’s Cloudflare tunnel when it has one, otherwise a relay), Auto (direct, then WebRTC, then a tunnel, then a relay), WebRTC only, Tunnel only or Relay only. Chosen per machine, kept on this device, and never sent to the machine.',
     keywords: [
       'connection',
       'carrier',

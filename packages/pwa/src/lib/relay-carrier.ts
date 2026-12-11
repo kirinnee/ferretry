@@ -76,6 +76,7 @@ import {
   CARRIER_PREFERENCE_LABEL,
   type CarrierPreference,
   carrierOrder,
+  walksTunnelBeforeRelay,
   DEFAULT_CARRIER_PREFERENCE,
 } from './carrier-preference.ts';
 import type { CarrierOutage, ConnectionHealthReporter } from './connection-health.ts';
@@ -999,7 +1000,7 @@ export interface DaemonCarrierRouterOptions {
   readonly hostedRelay?: () => Promise<string | undefined>;
   /**
    * THIS BROWSER'S CONNECTION PREFERENCE FOR ONE MACHINE (§15 "The choice"), read at the start of every
-   * walk. Absent is Relay (the default) for every machine. A change must be followed by {@link DaemonCarrierRouter.rewalk},
+   * walk. Absent is Tunnel then relay (the default) for every machine. A change must be followed by {@link DaemonCarrierRouter.rewalk},
    * which forgets the winner the old preference chose.
    */
   readonly preference?: (daemonId: DaemonId) => CarrierPreference;
@@ -1967,13 +1968,15 @@ export class DaemonCarrierRouter {
    * addresses of each kind in the daemon's order, WebRTC through its dialer, and the hosted relay last.
    *
    * THE FALLBACK IS LAST AND IS REACHED ONLY BY EXHAUSTION, and only by a preference that walks relays
-   * at all (Auto, Relay only). A daemon that authored a rendezvous is answered entirely from its own
+   * at all (Tunnel then relay, Auto, Relay only). A daemon that authored a rendezvous is answered entirely from its own
    * set — the advertisement is never awaited — so the directory cannot delay a direct-first attempt on
    * the ordinary path. It is dialled and never written down; `hostedRelayFallbackCarrier` owns why,
    * and owns the fingerprint and address rules it is held to.
    *
    * A TUNNEL IS TRIED WHEN THE DAEMON PUBLISHED ONE (§15) — the last one this browser was told, kept
-   * across reloads. Under "Tunnel only", when there is none or the one kept did not carry, the daemon is
+   * across reloads. Under the default, Tunnel then relay, and under Auto that is the only question: neither
+   * asks the daemon over the relay, so a machine with no tunnel goes straight to the relay with no added
+   * delay and no failure sentence. Under "Tunnel only", when there is none or the one kept did not carry, the daemon is
    * ASKED ({@link #lookupTunnel}) before the walk gives up: a hostname re-provisioned since, or a tunnel
    * this browser never heard of, is dialled straight away. Only when that finds nothing either is the
    * service advertisement read, to say which of the two reasons applies. Nothing here is awaited
@@ -1996,6 +1999,7 @@ export class DaemonCarrierRouter {
       const ofKind = authored.filter(method => method.kind === kind);
       for (const method of ofKind) yield { method };
       if (kind === 'tunnel') {
+        // Tunnel then relay and Auto try only what is published or kept; only "Tunnel only" asks the daemon.
         if (plan.preference !== 'tunnel') continue;
         const learned = await this.#lookupTunnel(entry);
         if (learned !== undefined && !ofKind.some(method => sameDaemonCarrier(method, learned))) {
@@ -2078,6 +2082,12 @@ export class DaemonCarrierRouter {
    * exactly what the daemon said; the moment this winner stops carrying, `send` forgets
    * it like any other, and the next walk sees only the daemon-authored set.
    *
+   * A TUNNEL THE REFRESH NEWLY NAMES UPGRADES A RELAY WINNER. Under a preference that walks a tunnel before a
+   * relay (Tunnel then relay, Auto), a relay winner is forgotten when the refreshed set names a tunnel the
+   * previous connection's set did not, so the next request walks again and picks the tunnel — otherwise a
+   * device that first connected over the relay would keep carrying every byte through it for the life of the
+   * connection. Only the winner is forgotten: sessions the new set still publishes are not closed.
+   *
    * The identity fence is untouched: a changed `daemonId`, `baseUrl` or device token
    * is not a refresh and never reaches here.
    */
@@ -2103,9 +2113,24 @@ export class DaemonCarrierRouter {
       );
     }
     const chosen = current.choice;
-    const kept =
+    // §15 "upgrade on refresh": a winner is remembered for the life of a connection, so a device that first
+    // reached this machine over a relay would carry every byte through it for good even after the daemon
+    // publishes a tunnel. Under a preference that walks a tunnel before a relay (Tunnel then relay, Auto), a
+    // relay winner is forgotten when this refresh NEWLY names a tunnel — one the previous set did not — so the
+    // next request walks again and lands on it. Sessions still published are not closed.
+    const tunnelAppeared =
       chosen?.ok === true &&
-      (carriers.some(method => sameDaemonCarrier(method, chosen.method)) || outlivesRepublish(chosen.method))
+      chosen.method.kind === 'relay' &&
+      walksTunnelBeforeRelay(this.#preference(daemon.daemonId)) &&
+      carriers.some(
+        method =>
+          method.kind === 'tunnel' &&
+          !daemonCarriers(current.connection).some(before => sameDaemonCarrier(before, method)),
+      );
+    const kept = tunnelAppeared
+      ? undefined
+      : chosen?.ok === true &&
+          (carriers.some(method => sameDaemonCarrier(method, chosen.method)) || outlivesRepublish(chosen.method))
         ? chosen
         : undefined;
     const entry: CarrierEntry = {
@@ -2566,6 +2591,8 @@ const choiceFor = (probes: readonly ConnectionProbe[], plan: WalkPlan): Connecti
   const chosen = chooseConnection(probes);
   if (chosen.ok) return withWebRtcFallbackReason(chosen);
   const nothingTried = probes.every(probe => probe.untried === true);
+  // Tunnel then relay is named like the "X only" ones: it can only have tried nothing when no relay is
+  // available either, and the person is owed that sentence.
   if (plan.why === undefined || plan.preference === 'auto' || !nothingTried) return chosen;
   const passedOver: readonly ConnectionSkip[] = chosen.passedOver;
   return { ok: false, reason: `${CARRIER_PREFERENCE_LABEL[plan.preference]}: ${plan.why}.`, passedOver };

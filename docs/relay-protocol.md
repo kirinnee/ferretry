@@ -29,16 +29,17 @@ There are four **kinds** of carrier and one security model across all of them. T
 describe the first two; §15 adds WebRTC and the hosted Cloudflare tunnel, and the per-device choice
 among them. Which carriers a daemon holds is the daemon's answer rather than the browser's.
 
-| Carrier    | What it is                                                                      | Where it belongs                                                  |
-| ---------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| **Direct** | The browser opens a WebSocket straight at the daemon, and runs a session on it. | Attempted first under **Auto** (§15), and in first contact (§14). |
-| **Relay**  | A Cloudflare Worker + Durable Object forwarding opaque frames it cannot read.   | The **default** carrier (§15). Up to four; Ferretry operates one. |
+| Carrier    | What it is                                                                      | Where it belongs                                                              |
+| ---------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| **Direct** | The browser opens a WebSocket straight at the daemon, and runs a session on it. | Attempted first under **Auto** (§15), and in first contact (§14).             |
+| **Relay**  | A Cloudflare Worker + Durable Object forwarding opaque frames it cannot read.   | The **fallback** and the introducer (§15). Up to four; Ferretry operates one. |
 
 **The default asks nothing; a choice exists for whoever wants one.** The owner decided on 2026-10-21
 that a person may choose a carrier per device and machine — Auto, WebRTC only, tunnel only or relay
 only (§15) — and a later decision the same day made **Relay the default**, with no Auto mode unless it
-is chosen: a device and machine nobody chose for goes through the relay (each rendezvous the daemon
-published, in its own order, then the hosted fallback). Auto stays an explicit option — direct first,
+is chosen. That default has since moved on (§15): a device and machine nobody chose for walks the
+machine's Cloudflare tunnel when the daemon published one and falls back to the relay (each rendezvous
+the daemon published, in its own order, then the hosted fallback). Auto stays an explicit option — direct first,
 because direct has fewer hops and fewer observers; then WebRTC; then a tunnel when the daemon published
 one; then the relays. This retires the earlier rule that a conforming product has no carrier
 chooser. What it does not retire: nothing has to be chosen to work, a carrier is still chosen by
@@ -2941,29 +2942,38 @@ and §7's records, and nothing a carrier operator holds can read, alter or inser
 
 **A connection preference is per device and per machine**, chosen in the PWA's Settings › This
 device and in the Connection status popover, and stored in that browser keyed by the daemon's
-fingerprint. **Relay is the default**: a machine with no stored choice is walked as Relay only, and Auto is a value a person has to pick (so it is stored, where Relay is stored as nothing). A device that held the earlier Auto-by-absence default moves to Relay on its first read of the current storage key; a deliberate WebRTC-only or Tunnel-only choice is carried forward as it was. It is never sent to the daemon and the daemon never reads one: the daemon still
+fingerprint. **"Tunnel, then relay" is the default**: a machine with no stored choice walks the machine's Cloudflare tunnel first, when the daemon published one, and falls back to the relay. Every other value — Relay only and Auto included — is a value a person has to pick, so it is stored; the default is stored as nothing. The reason is cost: relay bytes are billed per Durable Object message and per wall-clock second, a tunnel's are not, so a default that sends every byte through the relay is the most expensive one. **Migration:** the storage key (`fy-carrier-preference-v2`) did not change, and absent has always meant "never chose", so every device on the earlier Relay default moves to Tunnel, then relay on its first read, and a person who wants Relay only picks it once (it is stored from then on); a deliberate WebRTC-only or Tunnel-only choice is carried forward as it was. It is never sent to the daemon and the daemon never reads one: the daemon still
 publishes the carriers it holds (§13), and the preference decides only which of them this browser
 walks, and in what order.
 
-| Preference      | Walk                                        | Notes                                                                                                                                                                                                                                                                                  |
-| --------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Auto**        | direct → WebRTC → tunnel → relay            | Chosen, never the default. Direct stays first because it has the fewest parties; WebRTC is the first remote carrier. A tunnel is tried only when the daemon published one. A WebRTC attempt costs about 0.4 s when it works and is bounded by its ICE deadline when it does not (§16). |
-| **WebRTC only** | WebRTC                                      | The relay (or direct) session is still used to **introduce** the two ends — signalling only, never the session's bytes.                                                                                                                                                                |
-| **Tunnel only** | tunnel                                      | Dials the tunnel this device kept; when there is none, or it does not carry, asks the daemon where it is (below). Says "not set up by the operator" when the hosted service advertises `available: false`, and "this machine has no tunnel yet" when the daemon still names none.      |
-| **Relay only**  | relay (published, then the hosted fallback) | **The default** for every device and machine that has not chosen — exactly the pre-choice relay behaviour.                                                                                                                                                                             |
+| Preference             | Walk                                        | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Tunnel, then relay** | tunnel → relay                              | **The default** for every device and machine that has not chosen. The relay carries only when the machine has no tunnel up, and always introduces (pairing, tunnel lookup, WebRTC signalling, tunnel switch). A tunnel is tried only when the daemon published one or the device kept one — no question is asked over the relay — so a machine with no tunnel goes straight to the relay with no added delay and no failure sentence. |
+| **Auto**               | direct → WebRTC → tunnel → relay            | Chosen, never the default. Direct stays first because it has the fewest parties; WebRTC is the first remote carrier. A tunnel is tried only when the daemon published one. A WebRTC attempt costs about 0.4 s when it works and is bounded by its ICE deadline when it does not (§16).                                                                                                                                                |
+| **WebRTC only**        | WebRTC                                      | The relay (or direct) session is still used to **introduce** the two ends — signalling only, never the session's bytes.                                                                                                                                                                                                                                                                                                               |
+| **Tunnel only**        | tunnel                                      | Dials the tunnel this device kept; when there is none, or it does not carry, asks the daemon where it is (below). Says "not set up by the operator" when the hosted service advertises `available: false`, and "this machine has no tunnel yet" when the daemon still names none.                                                                                                                                                     |
+| **Relay only**         | relay (published, then the hosted fallback) | Chosen, never the default. Every byte rides the relay — the pre-choice relay behaviour.                                                                                                                                                                                                                                                                                                                                               |
 
 The walk's rules from §13 are unchanged inside each preference: the carrier is chosen by **trying**
 it, only a transport failure from a replay-safe request advances, a winner is remembered for the
 life of the connection, and a surface always names the live carrier and why the others were passed
 over. A preference that leaves nothing to try is a stated failure — "Tunnel only: this machine has no
-tunnel yet" — never a silent fall back to a carrier the person excluded.
+tunnel yet" — never a silent fall back to a carrier the person excluded. Tunnel, then relay is named
+like the "only" ones, and can leave nothing to try only when no relay is available either.
+
+**A tunnel that appears upgrades a relay winner.** A winner is remembered for the life of a connection,
+so a device that first reached a machine over the relay would otherwise keep using it after the daemon's
+`GET /v1/carriers` refresh publishes a tunnel. Under a preference that walks a tunnel before a relay
+(Tunnel, then relay, and Auto), when the current winner is a relay and a refresh **newly** names a tunnel
+— one the previous connection's set did not — the winner is forgotten, so the next request walks again and
+picks the tunnel. Sessions the new set still publishes are not closed.
 
 **Pairing ignores the preference.** First contact is direct, then the hosted relay (§14), whatever is
 chosen: WebRTC needs a device key to signal and a tunnel is published only to a paired device.
 
 **A tunnel is opt-in per machine, so choosing one offers it.** A daemon runs a tunnel only when its
-operator or a paired device switched one on (`GET`/`PUT /v1/tunnel`, "The daemon end"). Choosing Tunnel
-only — or Auto, which walks a tunnel too — for a machine whose switch is off asks, under the choice,
+operator or a paired device switched one on (`GET`/`PUT /v1/tunnel`, "The daemon end"). Choosing Tunnel,
+then relay (the default), Tunnel only, or Auto — each walks a tunnel — for a machine whose switch is off asks, under the choice,
 "Turn on a Cloudflare tunnel for this machine?"; the choice itself is kept either way, and Tunnel only's
 note says "Off for this machine — tunnels are opt-in." — as does the walk's stated failure, "Tunnel only:
 this machine's tunnel is off (opt-in)", ahead of the service's two reasons. The Connection status shows the daemon's own line
@@ -3295,7 +3305,7 @@ one). That is stated as a gap, not solved.
 
 ## 16. The WebRTC carrier
 
-§15 is the carrier choice, where the owner first made WebRTC the preferred remote carrier and then made Relay the default. This section is the
+§15 is the carrier choice, where the owner first made WebRTC the preferred remote carrier, then made Relay the default, and then moved the default to Tunnel, then relay. This section is the
 WebRTC carrier itself: what crosses which wire, what it may and may not change, the native engine
 that carries it on the daemon, and what has been measured. It is built in stacked steps, and "What is
 built, and what is not" at the end of this section says which step this repository is at; every
@@ -3601,7 +3611,7 @@ rendezvous.
   the page's connection, as every winner does (§13, "The walk", rule 4); WebRTC is tried again only
   when that carrier fails or the page reloads. A background upgrade would be a second, racing walk,
   which §13 rules out until it can still say why each carrier won.
-- **GAP — first contact still pays the direct attempt.** Auto tries direct first (§15; the default, Relay, never reaches WebRTC), so a page away
+- **GAP — first contact still pays the direct attempt.** Auto tries direct first (§15; the default, Tunnel then relay, never reaches WebRTC), so a page away
   from home waits out its 4 seconds before WebRTC is even introduced; the measured 5.6–13.1 s above
   includes it.
 - **GAP — no NAT is in any test.** Both peers run on one machine, so ICE pairs host candidates;
