@@ -114,7 +114,10 @@ import {
   isTryContainerName,
   limitsYaml,
   linkExecuted,
-  loginIsPlainHost,
+  applyProofFailure,
+  seedsToWrite,
+  loginPlainHostProblem,
+  proofFailurePlan,
   nixStoreDirs,
   pairFallbackLine,
   pairHeader,
@@ -430,16 +433,30 @@ function accountProblems(mode: LoginMode): readonly string[] {
   return problems;
 }
 
-/** A login problem: unlink the runtimes (when asked), remove the container, say which check failed. */
-function failProof(slot: number | undefined, problems: readonly string[], unlink: boolean): never {
+/** True when this `up` call is a REBUILD: the slot's home existed before the call, so none of it is this call's to remove. */
+let rebuilding = false;
+/** The runtime names THIS call linked (`runtime link`): the only runtimes a failed check may remove. */
+const linkedThisCall: string[] = [];
+
+/**
+ * A login problem after the swap. The new container is removed, and so is any runtime THIS call linked; nothing else in the
+ * instance's home (runtimes, logins, profiles, projects, config) is touched, new instance or rebuild. On a rebuild the old
+ * instance is started again by the exit hooks, unless the problem is a safety one (the environment or the account): then the
+ * slot stays stopped. With no slot (the check before anything is built) there is nothing to remove.
+ */
+function failProof(slot: number | undefined, problems: readonly string[], safetyProblem: boolean): never {
   loginProofFailed = true;
-  if (slot !== undefined && unlink) {
-    for (const harness of ['claude-code', 'codex']) unlinkHarness(slot, harness);
-    removeContainer(containerName(slot));
-  }
-  return fail(
-    `personal-login check failed${unlink ? ' (runtimes unlinked, instance removed)' : ''}:\n  - ${problems.join('\n  - ')}`,
-  );
+  if (slot === undefined) return fail(`personal-login check failed:\n  - ${problems.join('\n  - ')}`);
+  const plan = proofFailurePlan({ rebuild: rebuilding, linkedThisCall, safetyProblem });
+  loginProofFailed = !plan.restartOld;
+  applyProofFailure(plan, {
+    removeRuntime: name => void fyCall(slot, ['runtime', 'rm', name, '--yes']),
+    removeContainer: () => removeContainer(containerName(slot)),
+  });
+  const outcome = rebuilding
+    ? `the instance's home was left exactly as it was${plan.restartOld ? ', and the old instance is started again' : ', and the old instance stays stopped'}`
+    : `${plan.removeRuntimes.length > 0 ? 'the runtimes this call linked were removed, ' : ''}the new instance was removed`;
+  return fail(`personal-login check failed (${outcome}):\n  - ${problems.join('\n  - ')}`);
 }
 
 /** The logins THIS `up` call starts its container with: `try` unless `--real-logins` was given. A rebuild never inherits the old mode. */
@@ -449,15 +466,10 @@ function listRuntimes(slot: number) {
   return parseRuntimes(json(fyCall(slot, ['runtime', 'ls', '--json']).out));
 }
 
-function unlinkHarness(slot: number, harness: string): void {
-  for (const runtime of listRuntimes(slot).filter(item => item.harness === harness)) {
-    fyCall(slot, ['runtime', 'rm', runtime.name, '--yes']);
-  }
-}
-
 /** After linking: each runtime is a plain host login, and the daemon that read the homes could not have been pointed elsewhere. */
-function proveLinked(slot: number): readonly string[] {
+function proveLinked(slot: number): { readonly safety: readonly string[]; readonly logins: readonly string[] } {
   const problems: string[] = [];
+  const loginProblems: string[] = [];
   const inspected = json(docker(['inspect', containerName(slot)]).out);
   const facts = parseInspect(inspected);
   const declared = envProblem(envNames(facts?.env ?? []));
@@ -472,7 +484,7 @@ function proveLinked(slot: number): readonly string[] {
   for (const harness of ['claude-code', 'codex']) {
     const runtime = runtimes.find(item => item.harness === harness);
     if (runtime === undefined) {
-      problems.push(`${harness}: no runtime was linked`);
+      loginProblems.push(`${harness}: no runtime was linked`);
       continue;
     }
     const expected = hostCredentialHome(harness, USER_HOME);
@@ -480,27 +492,38 @@ function proveLinked(slot: number): readonly string[] {
     // entry name, no folder on the way may be a link, and a link, a FIFO or an oversized file is never followed or waited on.
     const read = readSlotLoginYaml(slotHome(ROOT, slot), runtime.loginId);
     if (read.kind === 'refused') {
-      problems.push(`${harness}: the login is unknown, it was not used (${plainText(read.sentence, 400)})`);
+      loginProblems.push(`${harness}: the login is unknown, it was not used (${plainText(read.sentence, 400)})`);
       continue;
     }
     const text = read.kind === 'ok' ? read.text : '';
-    if (runtime.store !== 'host' || !loginIsPlainHost(text) || expected === undefined) {
-      problems.push(`${harness}: the login is not the plain host sign-in (store ${plainText(runtime.store)})`);
+    const why = runtime.store !== 'host' ? 'it is not store: host' : loginPlainHostProblem(text);
+    if (why !== undefined || expected === undefined) {
+      loginProblems.push(
+        `${harness}: the login ${plainText(runtime.loginId)} is not the plain host sign-in (store ${plainText(runtime.store)}): ${plainText(why ?? 'the harness has no host home', 300)}`,
+      );
     }
   }
-  return problems;
+  return { safety: problems, logins: loginProblems };
 }
 
 // ─── the containers ──────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Every running ferret of this instance, stopped by id, so a rebuild or a down leaves no agent behind. */
-function stopFerrets(slot: number): void {
-  if (!containerRunning(slot)) return;
+/**
+ * Every running ferret of this instance, stopped by id, so a rebuild or a down leaves no agent behind. Stopped is not
+ * deleted: the ferrets stay in the instance's home and can be resumed. Returns the ids it stopped.
+ */
+function stopFerrets(slot: number): readonly string[] {
+  if (!containerRunning(slot)) return [];
+  const stopped: string[] = [];
   const listed = json(fyCall(slot, ['ps', '--json']).out);
   const rows = Array.isArray(listed) ? listed : ((listed as { ferrets?: unknown } | undefined)?.ferrets ?? []);
   for (const row of rows as { id?: unknown }[]) {
-    if (typeof row.id === 'string' && /^[\w-]+$/u.test(row.id)) fyCall(slot, ['stop', row.id]);
+    if (typeof row.id === 'string' && /^[\w-]+$/u.test(row.id)) {
+      fyCall(slot, ['stop', row.id]);
+      stopped.push(row.id);
+    }
   }
+  return stopped;
 }
 
 async function waitReady(slot: number): Promise<void> {
@@ -772,7 +795,12 @@ function swapIn(slot: number): void {
   const oldRecord = readSlots().find(record => record.slot === slot)?.logins;
   const rollbackMode = rollbackLogins(upLogins, oldRecord);
   const hadBin = existsSync(bin);
-  stopFerrets(slot);
+  const stopped = stopFerrets(slot);
+  if (stopped.length > 0) {
+    step(
+      `stopped ${stopped.length} ferret${stopped.length === 1 ? '' : 's'} (${stopped.join(', ')}) because the binary changes: they are kept, not deleted, and can be resumed once the new instance is up`,
+    );
+  }
   removeContainer(containerName(slot));
   rmSync(old, { recursive: true, force: true });
   if (hadBin) renameSync(bin, old);
@@ -820,6 +848,8 @@ async function up(pr: number, noApp: boolean, want: number | undefined, logins: 
   mkdirSync(ROOT, { recursive: true, mode: 0o700 });
   mkdirSync(join(ROOT, 'build'), { recursive: true });
 
+  // A rebuild: the slot's home is already there. None of it (runtimes, logins, profiles, projects, config) is this call's to
+  // remove or rewrite, whatever a check says.
   const chosen = await withLock(() => {
     const records = readSlots();
     const choice = chooseSlot(records, pr, want);
@@ -830,12 +860,15 @@ async function up(pr: number, noApp: boolean, want: number | undefined, logins: 
   });
   const { slot } = chosen;
   upSlot = slot;
+  const homeExisted = existsSync(slotHome(ROOT, slot));
+  rebuilding = chosen.reused || homeExisted;
   step(
     `PR ${pr} → slot ${slot} (port ${slotPort(slot)}, ${chosen.reused ? 'rebuilding in place: same home, same identity' : 'new'})`,
   );
   // A slot whose first build never finished has nothing worth keeping: give it back, folder and all.
   exitHooks.push(() => {
     if (readSlots().find(record => record.slot === slot)?.sha !== undefined) return;
+    if (rebuilding) return; // a home that was there before this call is never given back, folder or record
     writeSlots(dropSlot(readSlots(), slot));
     if (slotRoot(ROOT, slot) === join(ROOT, String(slot)))
       rmSync(slotRoot(ROOT, slot), { recursive: true, force: true });
@@ -875,9 +908,11 @@ async function up(pr: number, noApp: boolean, want: number | undefined, logins: 
   proveContainer(slot);
 
   seed(slot);
-  const problems = proveLinked(slot);
+  const proof = proveLinked(slot);
   const after = accountProblems(logins);
-  if (problems.length + after.length > 0) failProof(slot, [...problems, ...after], true);
+  if (proof.safety.length + proof.logins.length + after.length > 0) {
+    failProof(slot, [...proof.safety, ...proof.logins, ...after], proof.safety.length + after.length > 0);
+  }
 
   await withLock(() =>
     writeSlots(
@@ -910,11 +945,20 @@ async function up(pr: number, noApp: boolean, want: number | undefined, logins: 
 
 /** The seeds, each behind the instance check. */
 function seed(slot: number): void {
-  step('seeding gate.yaml (no passkey) and limits.yaml (limits off)');
+  // A rebuild rewrites no config: a seed already in effect is the owner's by now (they may have changed it), so only a missing
+  // or broken one is written. A new instance is seeded as before.
+  const current = configStates(json(fyCall(slot, ['config', 'status', '--json']).out));
+  const wanted = seedsToWrite(rebuilding, current, ['gate.yaml', 'limits.yaml']);
+  step(
+    wanted.length > 0
+      ? `seeding ${wanted.join(' and ')} (gate: no passkey, limits: off)`
+      : 'gate.yaml and limits.yaml are already in effect: left as they are',
+  );
   for (const [file, text] of [
     ['gate.yaml', gateYaml()],
     ['limits.yaml', limitsYaml()],
   ] as const) {
+    if (!wanted.includes(file)) continue;
     assertInstance(slot);
     const wrote = fyCall(slot, ['config', 'write', file], { input: text });
     if (wrote.code !== 0 || !wrote.out.includes('in effect'))
@@ -930,12 +974,15 @@ function seed(slot: number): void {
     if (have.has(harness)) continue;
     step(`linking ${harness}`);
     assertInstance(slot);
+    const before = new Set(listRuntimes(slot).map(runtime => runtime.name));
     const linked = fyCall(slot, ['runtime', 'link', harness, '--yes', '--json']);
+    // Whatever this call made is recorded by name before anything is judged, so a failure removes exactly that.
+    for (const runtime of listRuntimes(slot)) if (!before.has(runtime.name)) linkedThisCall.push(runtime.name);
     if (linked.code !== 0 || !linkExecuted(json(linked.out))) {
       failProof(
         slot,
         [`${harness}: runtime link did not run (${linked.err.trim().split('\n')[0] ?? 'no answer'})`],
-        true,
+        false,
       );
     }
   }

@@ -943,22 +943,75 @@ export function parseRuntimes(value: unknown): readonly LinkedRuntime[] {
 }
 
 /**
- * Whether a login file says only "this harness, kept in the host's own folder": no `home`, `path` or variable that could
- * point it at another login. With the daemon's environment proven free of CLAUDE_CONFIG_DIR / CODEX_HOME, such a login is
- * the harness's own default folder under HOME: `~/.claude` / `~/.codex`.
+ * The keys a login file may carry and still be "the host's own sign-in". `harness` and `store: host` say which harness and
+ * that its credential stays in the host's own folder; `pool` (which pool of the owner's logins it belongs to), `label` (a
+ * name to show) and `disabled` (a switch) only describe the login to the person. None of them says WHERE the credential
+ * comes from. Everything else is refused: `home`, `path` and `env` can point the harness at another folder or account, and
+ * a nested block (`budget:`) cannot be read line by line here, so it is not trusted either.
  */
-export function loginIsPlainHost(yamlText: string): boolean {
-  const keys = yamlText
-    .split('\n')
-    .filter(line => line.trim() !== '' && !line.trimStart().startsWith('#'))
-    .map(line => (/^([A-Za-z_][\w-]*):\s*(.*)$/u.exec(line) ?? [])[1]);
-  if (keys.some(key => key === undefined)) return false;
-  const set = new Set(keys);
-  return (
-    set.size === keys.length &&
-    keys.every(key => key === 'harness' || key === 'store') &&
-    /^store:\s*host\s*$/mu.test(yamlText)
-  );
+export const PLAIN_HOST_KEYS: readonly string[] = ['harness', 'store', 'pool', 'label', 'disabled'];
+
+/** Why a login file is NOT the plain host sign-in, in one sentence naming the keys; `undefined` when it is. */
+export function loginPlainHostProblem(yamlText: string): string | undefined {
+  const lines = yamlText.split('\n').filter(line => line.trim() !== '' && !line.trimStart().startsWith('#'));
+  const keys: string[] = [];
+  for (const line of lines) {
+    const key = (/^([A-Za-z_][\w-]*):\s*(.*)$/u.exec(line) ?? [])[1];
+    if (key === undefined) return 'it has a nested or unreadable line, which could point the harness at another folder';
+    keys.push(key);
+  }
+  if (new Set(keys).size !== keys.length) return 'a key is written twice';
+  const refused = keys.filter(key => !PLAIN_HOST_KEYS.includes(key));
+  if (refused.length > 0) {
+    return `the key${refused.length > 1 ? 's' : ''} ${refused.join(', ')} could change where the credential comes from (allowed: ${PLAIN_HOST_KEYS.join(', ')})`;
+  }
+  if (!/^store:\s*host\s*$/mu.test(yamlText)) return 'it is not store: host';
+  return undefined;
+}
+
+/**
+ * Whether a login file says only "this harness, kept in the host's own folder": no `home`, `path` or variable that could
+ * point it at another login (`pool`, `label` and `disabled` are allowed, see PLAIN_HOST_KEYS). With the daemon's environment
+ * proven free of CLAUDE_CONFIG_DIR / CODEX_HOME, such a login is the harness's own default folder under HOME: `~/.claude` / `~/.codex`.
+ */
+export const loginIsPlainHost = (yamlText: string): boolean => loginPlainHostProblem(yamlText) === undefined;
+
+/** What a failed login check removes. A rebuild keeps the owner's runtimes, logins and config: only what THIS call made goes. */
+export interface ProofFailurePlan {
+  /** Runtime names this call linked: the only runtimes a failure may remove, on a new instance or a rebuild. */
+  readonly removeRuntimes: readonly string[];
+  /** The new container is always removed: it failed the check. */
+  readonly removeContainer: true;
+  /** Start the old instance again (the exit hooks do it). Never after a safety failure: those stay removed. */
+  readonly restartOld: boolean;
+}
+
+export function proofFailurePlan(input: {
+  readonly rebuild: boolean;
+  readonly linkedThisCall: readonly string[];
+  readonly safetyProblem: boolean;
+}): ProofFailurePlan {
+  return {
+    removeRuntimes: input.linkedThisCall,
+    removeContainer: true,
+    restartOld: input.rebuild && !input.safetyProblem,
+  };
+}
+
+/** The seed files a call writes: all of them on a new instance, only the ones not in effect on a rebuild. */
+export const seedsToWrite = (
+  rebuild: boolean,
+  states: Readonly<Record<string, string>>,
+  files: readonly string[],
+): readonly string[] => (rebuild ? files.filter(file => states[file] !== 'ok') : files);
+
+/** Run a plan through the two ports. Nothing outside the plan is touched. */
+export function applyProofFailure(
+  plan: ProofFailurePlan,
+  ports: { readonly removeRuntime: (name: string) => void; readonly removeContainer: () => void },
+): void {
+  for (const name of plan.removeRuntimes) ports.removeRuntime(name);
+  ports.removeContainer();
 }
 
 /** The home each harness's default sign-in lives in, under the user's HOME. */

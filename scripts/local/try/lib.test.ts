@@ -11,7 +11,9 @@ import {
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import { copyBuiltFile } from './safe-copy.ts';
 import { TRY_PAIRING_CODE_TTL_SECONDS } from '../../../packages/plugins/access/contract/pairing.ts';
 import { localOnlyNotice } from '../../../packages/plugins/access/cli/shell.ts';
@@ -74,7 +76,11 @@ import {
   instanceMounts,
   instanceRunArgs,
   isTryContainerName,
+  applyProofFailure,
   loginIsPlainHost,
+  loginPlainHostProblem,
+  proofFailurePlan,
+  seedsToWrite,
   mountKey,
   nixStoreDirs,
   pairHeader,
@@ -480,6 +486,28 @@ describe('the personal-login proof', () => {
     expect(loginIsPlainHost('harness: codex\nstore: host\nhome: /elsewhere\n')).toBe(false);
     expect(loginIsPlainHost('harness: codex\nstore: ferretry\n')).toBe(false);
     expect(loginIsPlainHost('harness: codex\nstore: host\nenv:\n  CODEX_HOME: /x\n')).toBe(false);
+  });
+  test("the owner's own host logins still pass: pool, label and disabled do not change where the credential comes from", () => {
+    expect(loginIsPlainHost('harness: claude-code\nstore: host\npool: work\n')).toBe(true);
+    expect(loginIsPlainHost('harness: codex\nstore: host\nlabel: Me\npool: work\ndisabled: false\n')).toBe(true);
+    expect(loginPlainHostProblem('harness: codex\nstore: host\npool: work\n')).toBeUndefined();
+  });
+  test('what can change the credential source is refused, and the sentence names the key and what is allowed', () => {
+    for (const bad of ['home: /x', 'path: /x', 'env:\n  CODEX_HOME: /x', 'budget:\n  daily: 1']) {
+      expect(loginIsPlainHost(`harness: codex\nstore: host\npool: work\n${bad}\n`)).toBe(false);
+    }
+    const sentence = loginPlainHostProblem('harness: codex\nstore: host\nhome: /x\n') ?? '';
+    expect(sentence).toContain('home');
+    expect(sentence).toContain('allowed: harness, store, pool, label, disabled');
+    expect(loginPlainHostProblem('harness: codex\nstore: ferretry\npool: work\n')).toContain('store: host');
+    expect(loginIsPlainHost('harness: codex\nstore: host\nstore: host\n')).toBe(false);
+    expect(loginIsPlainHost('')).toBe(false);
+  });
+  test('a rebuild seeds only the config that is not already in effect', () => {
+    const files = ['gate.yaml', 'limits.yaml'];
+    expect(seedsToWrite(false, { 'gate.yaml': 'ok', 'limits.yaml': 'ok' }, files)).toEqual(files);
+    expect(seedsToWrite(true, { 'gate.yaml': 'ok', 'limits.yaml': 'ok' }, files)).toEqual([]);
+    expect(seedsToWrite(true, { 'gate.yaml': 'ok' }, files)).toEqual(['limits.yaml']);
   });
   test('runtimes are read down to the login they use', () => {
     const list = parseRuntimes({
@@ -1049,5 +1077,109 @@ describe('every fy-try build carries the try switch (no passkey), real logins or
   });
   test("the link lifetime here is the daemon's own constant", () => {
     expect(TRY_LINK_MINUTES * 60).toBe(TRY_PAIRING_CODE_TTL_SECONDS);
+  });
+});
+
+describe('a failed login check never removes what the call did not make', () => {
+  /** A fake instance home: config files on disk and the runtimes the daemon would list, with the calls the ports saw. */
+  const home = (): { dir: string; hash: () => string; runtimes: Set<string>; calls: string[]; removed: () => void } => {
+    const dir = mkdtempSync(join(tmpdir(), 'fy-try-rebuild-'));
+    mkdirSync(join(dir, 'config', 'logins'), { recursive: true });
+    mkdirSync(join(dir, 'config', 'runtimes'), { recursive: true });
+    writeFileSync(join(dir, 'config', 'logins', 'claude-you.yaml'), 'harness: claude-code\nstore: host\npool: work\n');
+    writeFileSync(join(dir, 'config', 'logins', 'codex-you.yaml'), 'harness: codex\nstore: host\npool: work\n');
+    writeFileSync(join(dir, 'config', 'runtimes', 'claude-default.yaml'), 'login: claude-you\n');
+    writeFileSync(join(dir, 'config', 'runtimes', 'codex-default.yaml'), 'login: codex-you\n');
+    writeFileSync(join(dir, 'config', 'gate.yaml'), 'passkey: false\n');
+    const walk = (at: string): string[] =>
+      readdirSync(at, { withFileTypes: true }).flatMap(entry =>
+        entry.isDirectory() ? walk(join(at, entry.name)) : [join(at, entry.name)],
+      );
+    const hash = (): string =>
+      walk(join(dir, 'config'))
+        .sort()
+        .map(file => `${relative(dir, file)} ${createHash('sha256').update(readFileSync(file)).digest('hex')}`)
+        .join('\n');
+    const runtimes = new Set(['claude-default', 'codex-default']);
+    const calls: string[] = [];
+    return { dir, hash, runtimes, calls, removed: () => rmSync(dir, { recursive: true, force: true }) };
+  };
+  const portsOf = (h: ReturnType<typeof home>) => ({
+    removeRuntime: (name: string) => {
+      h.calls.push(`runtime rm ${name}`);
+      h.runtimes.delete(name);
+      rmSync(join(h.dir, 'config', 'runtimes', `${name}.yaml`), { force: true });
+    },
+    removeContainer: () => void h.calls.push('container rm'),
+  });
+
+  test('a rebuild over owner-made runtimes on pool: work host logins leaves every config file byte-identical', () => {
+    const h = home();
+    try {
+      const before = h.hash();
+      // The owner's logins are still the host's own sign-in, so the check itself passes; and even if it did not, nothing
+      // here was linked by the call, so the plan removes no runtime.
+      const text = readFileSync(join(h.dir, 'config', 'logins', 'claude-you.yaml'), 'utf8');
+      expect(loginIsPlainHost(text)).toBe(true);
+      const plan = proofFailurePlan({ rebuild: true, linkedThisCall: [], safetyProblem: false });
+      expect(plan.removeRuntimes).toEqual([]);
+      expect(plan.restartOld).toBe(true);
+      applyProofFailure(plan, portsOf(h));
+      expect(h.hash()).toBe(before);
+      expect([...h.runtimes].sort()).toEqual(['claude-default', 'codex-default']);
+      expect(h.calls).toEqual(['container rm']);
+    } finally {
+      h.removed();
+    }
+  });
+  test('a failing check on a rebuild deletes nothing, even for a login the check refuses', () => {
+    const h = home();
+    try {
+      writeFileSync(
+        join(h.dir, 'config', 'logins', 'claude-you.yaml'),
+        'harness: claude-code\nstore: host\nhome: /x\n',
+      );
+      const before = h.hash();
+      expect(loginIsPlainHost(readFileSync(join(h.dir, 'config', 'logins', 'claude-you.yaml'), 'utf8'))).toBe(false);
+      const plan = proofFailurePlan({ rebuild: true, linkedThisCall: [], safetyProblem: false });
+      applyProofFailure(plan, portsOf(h));
+      expect(h.hash()).toBe(before);
+      expect(h.calls.some(call => call.startsWith('runtime rm'))).toBe(false);
+      expect(plan.restartOld).toBe(true);
+    } finally {
+      h.removed();
+    }
+  });
+  test('a rebuild removes at most a runtime this very call linked, and a safety failure never restarts the old instance', () => {
+    const h = home();
+    try {
+      h.runtimes.add('codex-new');
+      writeFileSync(join(h.dir, 'config', 'runtimes', 'codex-new.yaml'), 'login: codex-you\n');
+      const plan = proofFailurePlan({ rebuild: true, linkedThisCall: ['codex-new'], safetyProblem: true });
+      expect(plan.restartOld).toBe(false);
+      applyProofFailure(plan, portsOf(h));
+      expect(h.calls).toEqual(['runtime rm codex-new', 'container rm']);
+      expect([...h.runtimes].sort()).toEqual(['claude-default', 'codex-default']);
+      expect(existsSync(join(h.dir, 'config', 'runtimes', 'claude-default.yaml'))).toBe(true);
+    } finally {
+      h.removed();
+    }
+  });
+  test('a new instance with a bad login is still refused, and only the runtimes it linked are removed', () => {
+    const h = home();
+    try {
+      const plan = proofFailurePlan({
+        rebuild: false,
+        linkedThisCall: ['claude-default', 'codex-default'],
+        safetyProblem: false,
+      });
+      expect(plan.restartOld).toBe(false);
+      applyProofFailure(plan, portsOf(h));
+      expect(h.calls).toEqual(['runtime rm claude-default', 'runtime rm codex-default', 'container rm']);
+      expect(h.runtimes.size).toBe(0);
+      expect(loginIsPlainHost('harness: claude-code\nstore: host\nenv:\n  CLAUDE_CONFIG_DIR: /x\n')).toBe(false);
+    } finally {
+      h.removed();
+    }
   });
 });
