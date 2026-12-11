@@ -4,10 +4,11 @@
  * read by this device's own voice. "Hear it" speaks one sentence through the real path (stream, machine, sound) and says
  * how long the first sound took, so what the person hears and what it cost are the same test.
  */
-import { AlertTriangle, Check, Download, Trash2, Volume2, Zap } from 'lucide-react';
+import { AlertTriangle, Check, Download, RotateCcw, Trash2, Volume2, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReplyVoiceView } from '../../../contract/index.ts';
 import type { ReplyState } from '../../../contract/index.ts';
+import { closedBeforeSpeaking } from '../../lib/stream/end-sentence.ts';
 import { silentMic } from '../../lib/stream/mic-source.ts';
 import { testClassOf } from '../../lib/voice-mode/link-switch.ts';
 import { createReplyPlayer } from '../../lib/stream/reply-player.ts';
@@ -30,6 +31,41 @@ const reason = (cause: unknown): string => (cause instanceof Error ? cause.messa
 
 /** The reply voice row names the model and the machine it runs on: "Kokoro 82M, on <machine>". */
 const REPLY_MODEL_NAME = 'Kokoro 82M';
+
+/**
+ * How long each step of "Hear it" may take before it stops and says so. Measured on a real machine: the voice is ready in 1.7 to
+ * 3 s when cold, the first sound comes 0.4 to 0.6 s after the line is sent, and the whole sentence is done in 2 s; the whole
+ * test took 2.6 to 5.4 s. Each limit is several times that, so a slow machine still passes and a stuck one never hangs.
+ */
+export const HEAR_IT_LIMITS = {
+  /** From the tap to the machine saying whether it has a reply voice. */
+  answerMs: 15_000,
+  /** From the line being sent to its first sound. */
+  startMs: 8_000,
+  /** From the first sound to the machine saying the sentence is whole. */
+  finishMs: 15_000,
+  /** On top of the sound still to play, for it to be heard to its end. */
+  drainSlackMs: 3_000,
+  /** The backstop for the whole test. */
+  wholeMs: 30_000,
+} as const;
+
+/** The timers "Hear it" uses; a suite supplies its own clock. */
+export interface HearItClock {
+  after(fn: () => void, ms: number): () => void;
+  repeat(fn: () => void, ms: number): () => void;
+}
+
+const browserClock: HearItClock = {
+  after: (fn, ms) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  },
+  repeat: (fn, ms) => {
+    const timer = setInterval(fn, ms);
+    return () => clearInterval(timer);
+  },
+};
 
 /** The sentence "Hear it" speaks: short, plain, and the kind of line a ferret says first. */
 const SAMPLE_LINE = 'Let me check the failing test.';
@@ -118,13 +154,21 @@ export interface HearItProps {
   readonly createMic?: () => MicSource;
   /** This device's own voice, the fallback; the page uses the browser's. */
   readonly device?: SpeakerPort;
+  /** A suite's own timers; the page uses the browser's. */
+  readonly clock?: HearItClock;
 }
 
 type Hearing =
   | { readonly step: 'idle' }
   | { readonly step: 'waiting' }
   | { readonly step: 'speaking'; readonly firstSoundMs: number | null }
-  | { readonly step: 'done'; readonly voice: ReplyVoiceSource; readonly firstSoundMs: number | null }
+  | {
+      readonly step: 'done';
+      readonly voice: ReplyVoiceSource;
+      readonly firstSoundMs: number | null;
+      /** The machine's voice began and then stopped: said, so a half sentence is not taken for the whole test. */
+      readonly cutShort?: boolean;
+    }
   | { readonly step: 'problem'; readonly sentence: string };
 
 /**
@@ -138,17 +182,21 @@ export function HearIt({
   createPlayer = createReplyPlayer,
   createMic = silentMic,
   device,
+  clock = browserClock,
 }: HearItProps) {
   const routed = useOptionalVoiceClient();
   const client: Pick<VoicePluginClient, 'socket'> | null = injected ?? routed;
   const [hearing, setHearing] = useState<Hearing>({ step: 'idle' });
   const handle = useRef<VoiceStreamHandle | null>(null);
   const player = useRef<ReplyPlayer | null>(null);
-  const drain = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** Stops every running time limit and the drain check. */
+  const timers = useRef<(() => void)[]>([]);
+  /** Bumped by every stop: what an older test's stream says after that is ignored. */
+  const run = useRef(0);
 
   const stop = useCallback(() => {
-    if (drain.current !== null) clearInterval(drain.current);
-    drain.current = null;
+    run.current += 1;
+    for (const cancel of timers.current.splice(0)) cancel();
     handle.current?.stop();
     handle.current = null;
     player.current?.close();
@@ -162,6 +210,8 @@ export function HearIt({
       return;
     }
     stop();
+    const mine = run.current;
+    const current = (): boolean => run.current === mine;
     setHearing({ step: 'waiting' });
     // Created here, inside the tap: a browser lets sound start only from one.
     player.current = createPlayer();
@@ -175,6 +225,23 @@ export function HearIt({
       replyState: () => reply,
       device: own,
     });
+    /** The test is over and went wrong: say why, and close the stream so nothing is left open on the machine. */
+    const fail = (sentence: string): void => {
+      stop();
+      setHearing({ step: 'problem', sentence });
+    };
+    /** One time limit: it is cancelled by `stop`, and by the step it guards finishing (the returned function). */
+    const limit = (ms: number, sentence: string): (() => void) => {
+      const cancel = clock.after(() => {
+        if (current()) fail(sentence);
+      }, ms);
+      timers.current.push(cancel);
+      return cancel;
+    };
+    limit(HEAR_IT_LIMITS.wholeMs, 'The test took too long, so it was stopped.');
+    const cancelAnswer = limit(HEAR_IT_LIMITS.answerMs, `${machine} did not answer in 15 seconds.`);
+    let cancelStart: (() => void) | undefined;
+    let cancelFinish: (() => void) | undefined;
     /** The device's voice took the line: the stream has nothing more to do. */
     const handOver = (): void => {
       stop();
@@ -187,16 +254,31 @@ export function HearIt({
       {
         onSnapshot: () => undefined,
         onWords: () => undefined,
-        onMicFailed: () => undefined,
+        onMicFailed: () => {
+          if (current()) fail('This browser could not start its sound codec.');
+        },
         onReply: state => {
+          if (!current()) return;
           reply = state;
           if (state === 'loading') return;
+          cancelAnswer();
           if (speaker.say(SAMPLE_LINE) === 'device') handOver();
+          else {
+            cancelStart?.();
+            cancelStart = limit(
+              HEAR_IT_LIMITS.startMs,
+              `${machine} did not start speaking. Its reply voice may have failed.`,
+            );
+          }
         },
         onSpeech: line => {
+          if (!current()) return;
           if (line.event === 'started') {
             began = true;
             firstSoundMs = line.firstSoundMs ?? null;
+            cancelStart?.();
+            cancelFinish?.();
+            cancelFinish = limit(HEAR_IT_LIMITS.finishMs, `${machine} stopped part way through the sentence.`);
             setHearing({ step: 'speaking', firstSoundMs });
           }
           // The speaker reads a line the machine could not begin; one it began and lost is not read twice.
@@ -204,26 +286,32 @@ export function HearIt({
           if (line.event === 'failed') {
             if (began) {
               stop();
-              setHearing({ step: 'done', voice: 'machine', firstSoundMs });
+              setHearing({ step: 'done', voice: 'machine', firstSoundMs, cutShort: true });
             } else handOver();
           }
           if (line.event === 'finished') {
-            // All the sound is here; the stream ends when it has been heard.
-            drain.current = setInterval(() => {
-              if ((player.current?.remainingMs() ?? 0) > 0) return;
-              stop();
-              setHearing({ step: 'done', voice: 'machine', firstSoundMs });
-            }, 200);
+            // All the sound is here; the stream ends when it has been heard, and never waits longer than the sound plus a little.
+            cancelFinish?.();
+            const left = player.current?.remainingMs() ?? 0;
+            timers.current.push(
+              clock.repeat(() => {
+                if ((player.current?.remainingMs() ?? 0) > 0) return;
+                stop();
+                setHearing({ step: 'done', voice: 'machine', firstSoundMs });
+              }, 200),
+            );
+            limit(left + HEAR_IT_LIMITS.drainSlackMs, 'No sound came out on this device.');
           }
         },
         onEnded: ended => {
+          if (!current()) return;
           handle.current = null;
-          if (ended.sentence !== undefined) setHearing({ step: 'problem', sentence: ended.sentence });
+          fail(ended.sentence ?? closedBeforeSpeaking(ended.code, machine));
         },
       },
       { player: player.current },
     );
-  }, [client, createMic, createPlayer, device, stop]);
+  }, [client, clock, createMic, createPlayer, device, machine, stop]);
 
   const running = hearing.step === 'waiting' || hearing.step === 'speaking';
   return (
@@ -259,10 +347,26 @@ export function HearIt({
           now.
         </p>
       )}
-      {hearing.step === 'problem' && (
-        <p role="alert" className="fy-vs-note" data-tone="warn">
-          {hearing.sentence}
+      {hearing.step === 'done' && hearing.voice === 'machine' && hearing.cutShort === true && (
+        <p className="fy-vs-note" role="status" data-voice-cut-short="">
+          The machine&apos;s voice stopped part way.
         </p>
+      )}
+      {hearing.step === 'problem' && (
+        <>
+          <p role="alert" className="fy-vs-note" data-tone="warn" data-voice-hear-problem="">
+            {hearing.sentence}
+          </p>
+          <button
+            type="button"
+            className="kt-btn max-[479px]:w-full"
+            onClick={start}
+            disabled={client === null}
+            data-voice-try-again=""
+          >
+            <RotateCcw size={14} aria-hidden="true" /> Try again
+          </button>
+        </>
       )}
     </div>
   );
