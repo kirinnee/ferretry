@@ -13,6 +13,9 @@ import {
   FULL_DEVICE_GRANTS,
   LIMITED_DEVICE_GRANTS,
   STEP_UP_ACTS,
+  openLooseningAct,
+  STEP_UP_SUBJECTS,
+  stepUpKeepsProof,
 } from '../../../../contract/index.ts';
 import { FailClosedStepUps } from '../../../../daemon/lib/step-up/witness.ts';
 import { admit, descriptor, fleetConfigure, terminalUse, world } from '../support.ts';
@@ -124,12 +127,69 @@ describe('define ON: no ceremony is ever asked, and the skip is named', () => {
     expect(admit(w, configureWrite, { bearer: 'wrong' }).outcome).toBe('401 unauthorized');
   });
 
-  test('a fresh proof (an act that ADDS access) is never skipped', () => {
-    const w = world({ policy: tryGate, skipsPasskey: true });
-    w.enrol('phone', FULL_DEVICE_GRANTS, false);
-    const { decision } = admit(w, terminalOpen, { device: 'phone' });
-    if (decision.outcome !== 'admitted') throw new Error('expected admitted');
-    expect(decision.standing.claimFreshStepUp?.(STEP_UP_ACTS.addDevice)).toBe(false);
-    expect(decision.standing.presentation?.freshStepUp).toBe(false);
+  test('every act in STEP_UP_ACTS is satisfied with no ceremony (fresh, every-caller and stored), each skip audited', () => {
+    const stageIds: Record<string, string> = {};
+    for (const [act, schema] of Object.entries(STEP_UP_SUBJECTS))
+      for (const prefix of ['st', 'tps', 'srs', 'prs'])
+        if (schema.safeParse(`${prefix}_0123456789abcdef01234567`).success)
+          stageIds[act] = `${prefix}_0123456789abcdef01234567`;
+    for (const skipsPasskey of [true, false]) {
+      const w = world({ policy: tryGate, skipsPasskey });
+      w.enrol('phone', FULL_DEVICE_GRANTS, false);
+      for (const act of Object.values(STEP_UP_ACTS)) {
+        // A fresh admission per act: one standing, one act.
+        const { decision } = admit(w, terminalOpen, { device: 'phone' });
+        if (decision.outcome !== 'admitted') throw new Error('expected admitted');
+        const { claimFreshStepUp, claimStoredProof, presentation } = decision.standing;
+        const name = act as string;
+        const bound = stageIds[name];
+        const claimed =
+          (bound === undefined
+            ? (claimFreshStepUp as (a: unknown) => boolean | undefined)(act)
+            : (claimFreshStepUp as (a: unknown, b: string) => boolean | undefined)(act, bound)) === true;
+        if (stepUpKeepsProof(act)) {
+          const proof = claimStoredProof?.(act, (bound ?? '') as never, new Uint8Array(32));
+          // Kept proofs are never claimed fresh; the stored claim is what answers.
+          expect(proof !== undefined).toBe(skipsPasskey);
+        }
+        if (!stepUpKeepsProof(act) || skipsPasskey) expect(claimed).toBe(skipsPasskey);
+        expect(presentation?.freshStepUp).toBe(skipsPasskey);
+      }
+      expect(w.recorded.length > 0).toBe(skipsPasskey);
+    }
+  });
+
+  test('add-login with a secret reference (openLooseningAct) is covered with no passkey; without the fact it asks', () => {
+    for (const skipsPasskey of [true, false]) {
+      const w = world({ policy: tryGate, skipsPasskey });
+      w.enrol('phone', FULL_DEVICE_GRANTS, false);
+      const { decision } = admit(w, terminalOpen, { device: 'phone' });
+      if (decision.outcome !== 'admitted') throw new Error('expected admitted');
+      const act = openLooseningAct(
+        { governance: decision.standing.governance, claimFreshStepUp: decision.standing.claimFreshStepUp } as never,
+        'save this login change',
+        'lc_0123456789abcdef01234567',
+      );
+      expect('refused' in act).toBe(!skipsPasskey);
+    }
+  });
+
+  test('the witness itself: with the fact on, fresh, stored and verify all yes; off, all no', async () => {
+    const subject = { deviceId: 'phone', appSession: 's' };
+    const on = new FailClosedStepUps(() => undefined, true);
+    expect(on.freshlyHeld(subject)).toBe(true);
+    expect(on.claimFresh(subject)).toBe(true);
+    const proof = on.claimStoredProof(
+      subject,
+      STEP_UP_ACTS.approveSignInRule as never,
+      'srs_0123456789abcdef01234567' as never,
+      new Uint8Array(1),
+    );
+    expect(proof?.deviceId).toBe('phone');
+    expect(await on.verifyStoredProof(proof!, new Uint8Array(1))).toBe(true);
+    const off = new FailClosedStepUps(() => undefined);
+    expect(off.freshlyHeld(subject)).toBe(false);
+    expect(off.claimFresh(subject)).toBe(false);
+    expect(await off.verifyStoredProof(proof!, new Uint8Array(1))).toBe(false);
   });
 });
