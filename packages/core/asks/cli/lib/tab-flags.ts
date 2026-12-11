@@ -93,7 +93,7 @@ export const tabFieldsOf = async (
 export const newItemTabs = (edits: readonly AgendaTabEdit[] | undefined): readonly AgendaTab[] | undefined => {
   if (edits === undefined) return undefined;
   if (edits.some(edit => edit.body === undefined))
-    throw new Error('a new item takes --tab-file only: rename, move or remove a tab with `agenda edit`');
+    throw new Error('a new item takes --tab-file only: it has no tab to rename, move or remove');
   const applied = applyAgendaTabEdits(undefined, edits);
   if (!applied.ok) throw new Error(applied.problem);
   return applied.tabs;

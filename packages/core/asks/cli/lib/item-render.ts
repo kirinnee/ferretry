@@ -110,14 +110,12 @@ function itemLines(item: AgendaItem, now?: string): string[] {
   if (item.notice === true) {
     lines.push(`${INDENT}notice: read, not answered${item.ping === true ? ' (pinged)' : ''}`);
   } else if (item.parked?.reason === 'snoozed') {
-    lines.push(
-      `${INDENT}snoozed by the owner until ${agendaWakeAt(item) ?? item.parked.until}: it comes back then — \`agenda surface --now\` only if it is urgent`,
-    );
+    lines.push(`${INDENT}snoozed by the owner until ${agendaWakeAt(item) ?? item.parked.until}: it comes back then`);
   } else if (item.parked?.reason === 'replied') {
     lines.push(...restingLines(item, now));
   } else if (agendaInDiscussion(item)) {
     lines.push(
-      `${INDENT}${restedPrefix(item, now)}ferret's turn: the owner wrote about this — \`agenda edit\` it, \`agenda surface\` it back, or \`agenda done\` it ${item.askedAt ?? ''}`.trimEnd(),
+      `${INDENT}${restedPrefix(item, now)}ferret's turn: the owner wrote about this — \`agenda answer\` it, or \`agenda done\` it ${item.askedAt ?? ''}`.trimEnd(),
     );
   } else if (item.waitingOn !== undefined) {
     lines.push(
@@ -162,7 +160,7 @@ function restingLines(item: AgendaItem, now: string | undefined): string[] {
     ];
   }
   return [
-    `${INDENT}${rested}, waiting on you: the owner replied — \`agenda answer ${item.id} "<text>"\` brings it back to their list, \`agenda rest ${item.id} --why "<what you are doing>"\` while you work on it, \`agenda done ${item.id}\` when nothing more is expected`,
+    `${INDENT}${rested}, waiting on you: the owner replied — \`agenda answer ${item.id} "<text>"\` brings it back to their list, \`agenda done ${item.id}\` when nothing more is expected`,
   ];
 }
 

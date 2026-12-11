@@ -163,7 +163,7 @@ export function restNudgeMessage(items: readonly RestItem[], binary: string): st
   const named = items.map(item => `${ASK_REFERENCE_SIGIL}${item.id} «${item.title}»`).join(', ');
   const first = items[0]?.id ?? 'A1';
   const them = items.length === 1 ? 'it' : 'each';
-  return `${AGENDA_NUDGE_MARK} The owner replied on ${named} and is waiting on you. Answer ${them}: \`${binary} agenda answer ${first} "<text>"\` (back to their list), \`${binary} agenda rest ${first} --why "<what you are doing>"\` while you work on it, or \`${binary} agenda done ${first}\` when nothing more is expected.`;
+  return `${AGENDA_NUDGE_MARK} The owner replied on ${named} and is waiting on you. Answer ${them}: \`${binary} agenda answer ${first} "<text>"\` (back to their list), or \`${binary} agenda done ${first}\` when nothing more is expected.`;
 }
 
 /**

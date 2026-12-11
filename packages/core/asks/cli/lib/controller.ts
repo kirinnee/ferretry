@@ -111,8 +111,7 @@ export class AsksController {
     for (const notice of linkFlagNotices(options.link)) this.out.diagnostic(notice);
     const sessionId = this.#target(options);
     // The board is read first so the item just raised can be named by identity rather than guessed at
-    // by matching its subject text — kteam's match reported the wrong id for two identical subjects. It is
-    // also the caller's own agenda: the open candidates "search, check, then open" lists.
+    // by matching its subject text — kteam's match reported the wrong id for two identical subjects.
     const before = await this.gateway.snapshot(sessionId);
     const warning = twoDecisionsWarning(composed);
     if (warning !== undefined) this.out.diagnostic(warning);
