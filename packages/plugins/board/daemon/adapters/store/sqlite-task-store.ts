@@ -908,7 +908,9 @@ export function refusalOf(failure: DbFailure): Error {
     case 'lease-lost':
       return new BoardUnavailableError(`the lease on effect ${failure.effectId} is no longer held`);
     case 'upgrading':
-      return new BoardUnavailableError(`the board's saved data is being upgraded (${failure.percent}%)`);
+      return new BoardUnavailableError(
+        `the board's saved data is being upgraded${failure.percent === undefined ? '' : ` (${failure.percent}%)`}`,
+      );
     case 'failed':
       return new BoardUnavailableError(failure.message);
   }

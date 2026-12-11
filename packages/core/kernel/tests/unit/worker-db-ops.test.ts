@@ -531,13 +531,13 @@ describe('worker-db schema is append-only: a file upgrades by running only the t
     expect(db.query('SELECT id FROM cards')).toEqual([{ id: 'c1' }]);
   });
 
-  test('a tail that fails midway is rolled back: B is not left behind and the hash is unchanged', () => {
+  test('a tail that fails midway (CORE-78: one statement per transaction): B stays built with its hash, the broken one leaves nothing', () => {
     const db = memory();
     installSchema(db, [A]);
-    const before = catalogue(db);
     expect(() => installSchema(db, [A, B, 'CREATE TABLE broken ('], 'x.sqlite')).toThrow();
-    expect(catalogue(db)).toEqual(before);
-    expect(storedHash(db)).toBe(schemaHash([A]));
+    expect(tableNames(db)).toContain('notes');
+    expect(tableNames(db)).not.toContain('broken');
+    expect(storedHash(db)).toBe(schemaHash([A, B]));
   });
 
   test('an empty file still takes anything in the full list, as before', () => {

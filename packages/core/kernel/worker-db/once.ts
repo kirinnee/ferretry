@@ -53,7 +53,7 @@ export function dbFailureResponse(failure: DbFailure, reconcile: string): ApiRes
     case 'upgrading':
       return nothing(
         503,
-        `this store's saved data is being upgraded (${failure.percent}%); nothing ran, try again shortly`,
+        `this store's saved data is being upgraded${failure.percent === undefined ? '' : ` (${failure.percent}%)`}; nothing ran, try again shortly`,
         KERNEL_REFUSALS.storeUpgrading.code,
       );
   }
