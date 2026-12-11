@@ -2,7 +2,8 @@
  * THE FERRETS PLUGIN'S POLISH (B3 rows L291e, L281c, E36), in a real browser over the REAL app and its REAL ferret list
  * (`fixtures/mobile-scene.tsx`: every shipped plugin's own app half), on a fake machine only (no daemon, no network).
  *
- *  - "+ New ferret" is a button the width of its words at a finger's height, not a bar across the whole drawer;
+ *  - "+ New ferret" fills the list's footer at a finger's height (owner, 10 Dec 2026: a small button floating in a narrow column looked unfinished);
+ *  - a ferret's name in the list is small and plain, like a list row (the owner: "the name is too big"), the open row at most medium weight;
  *  - the open Mine | All | Agents filter shows ONE selected cue (the shared neutral fill, ordinary text), and the keyboard's
  *    ring is kept for the keyboard;
  *  - Info › Project names the project the machine registered, never its id.
@@ -57,7 +58,7 @@ const VIEWPORTS = [
 describe('the drawer’s ferret list', () => {
   for (const viewport of VIEWPORTS)
     for (const mode of ['light', 'dark'] as const)
-      it(`${viewport.name} ${mode}: + New ferret hugs its words at a finger's height, and the selected filter has one cue`, async () => {
+      it(`${viewport.name} ${mode}: + New ferret fills the footer at a finger's height, and the selected filter has one cue`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           colorScheme: mode,
@@ -111,10 +112,33 @@ describe('the drawer’s ferret list', () => {
               onWeight: on.fontWeight,
               offWeight: off.fontWeight,
               onOutline: on.outlineStyle,
+              names: [...document.querySelectorAll('.fy-drawer .fy-sbar__name')].map(node => {
+                const style = getComputedStyle(node);
+                const open = node.closest('[aria-current="page"]') !== null;
+                return { open, size: Number.parseFloat(style.fontSize), weight: Number(style.fontWeight) };
+              }),
+              small: (() => {
+                const probe = document.createElement('span');
+                probe.style.fontSize = 'var(--text-sm)';
+                document.body.append(probe);
+                const size = Number.parseFloat(getComputedStyle(probe).fontSize);
+                probe.remove();
+                return size;
+              })(),
             };
           });
           expect(read.height, 'a finger-sized target').toBeGreaterThanOrEqual(44);
-          expect(read.width, 'the button is its words, not the whole footer').toBeLessThan(read.room - 40);
+          expect(read.names.length, 'the list draws ferret names').toBeGreaterThan(0);
+          for (const name of read.names) {
+            expect(name.size, 'a ferret name is the small text size, not larger').toBeLessThanOrEqual(read.small + 0.5);
+            expect(name.weight, 'a ferret name is not bold (the open one at most medium)').toBeLessThanOrEqual(
+              name.open ? 500 : 400,
+            );
+          }
+          expect(
+            Math.abs(read.width - read.room),
+            'the button fills the footer: a narrow list is not a small button in empty space',
+          ).toBeLessThanOrEqual(1);
           expect(read.onBackground, 'the shared selected fill').toBe(read.fill);
           expect(read.onBorder, 'no accent edge on top of the fill').toBe('rgba(0, 0, 0, 0)');
           expect(read.onInk, 'the ordinary text colour, not an accent').toBe(read.ink);

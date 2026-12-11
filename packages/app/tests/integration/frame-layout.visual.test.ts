@@ -372,8 +372,10 @@ describe('the ferret page', () => {
       const toggle = tab.locator('[data-side-toggle]');
       expect(await toggle.getAttribute('aria-expanded')).toBe('false');
       expect((await hitsItself(tab, '[data-side-toggle]')).hit, 'the toggle takes a press').toBe(true);
-      const rail = await width(tab, '[data-side-rail]');
-      expect(rail, 'a closed column costs a slim rail, not a column').toBeLessThanOrEqual(40);
+      expect(await tab.locator('[data-side-rail]').count(), 'a closed column draws no rail: it costs nothing').toBe(0);
+      expect(await tab.locator('[data-ferret-header] [data-side-toggle]').count(), 'the toggle is in the top bar').toBe(
+        1,
+      );
       await toggle.click();
       await tab.waitForSelector('[data-ferret-side] [data-side-panel]', { state: 'attached' });
       expect(await toggle.getAttribute('aria-expanded')).toBe('true');
@@ -390,7 +392,13 @@ describe('the ferret page', () => {
       await tab.click('[data-side-toggle]');
       await tab.waitForSelector('[data-ferret-side] [data-side-panel]', { state: 'attached' });
       const tabs = await tab.locator('[data-ferret-side] [role="tab"]').count();
-      expect(tabs, 'one tab per panel the default layout lists').toBe(15);
+      expect(tabs, 'one tab per panel the default layout lists, all in the one row').toBe(15);
+      expect(await tab.locator('[data-ferret-side] [data-phone-more]').count(), 'no More menu').toBe(0);
+      const rowHeight = await tab.evaluate(
+        () =>
+          (document.querySelector('[data-ferret-side] [role="tablist"]') as HTMLElement).getBoundingClientRect().height,
+      );
+      expect(rowHeight, 'the row never wraps').toBeLessThanOrEqual(40);
       expect(await tab.locator('[data-side-panel]:visible').count(), 'one panel on screen at a time').toBe(1);
       const column = await tab.evaluate(() => {
         const element = document.querySelector('[data-ferret-side]') as HTMLElement;

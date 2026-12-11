@@ -17,7 +17,7 @@
  * and decodes the whole take afresh otherwise.
  *
  * Offered by the whole-take engine (Parakeet 110M). Not offered where it buys nothing or cannot be exact: Google live
- * words stream while you speak (their finish is already quick), and Browser voice has no model of ours.
+ * words stream while you speak (their finish is already quick), and Your browser's speech has no model of ours.
  */
 
 /** One early finish. */

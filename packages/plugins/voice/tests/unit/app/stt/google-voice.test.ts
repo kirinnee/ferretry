@@ -107,7 +107,7 @@ describe('browserGoogleVoice', () => {
     const refused = browserGoogleVoice(page({ isSecureContext: false }), ASSETS, () => false);
     should(refused.getSnapshot()).containEql({
       phase: 'unsupported',
-      reason: 'Google live words needs a secure HTTPS page in this browser.',
+      reason: 'Parakeet 0.6B · live needs a secure HTTPS page in this browser.',
     });
     should(browserGoogleVoice(page(), null, () => false).getSnapshot().phase).equal('unsupported');
     should(() => browserGoogleVoice(page(), null, () => false).createSession(sessionOptions())).throw();

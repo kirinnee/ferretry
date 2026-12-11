@@ -102,6 +102,7 @@ const PHONE = {
 export const startWorld = async (options: {
   readonly seed: number;
   readonly talk?: boolean;
+  /** `false` skips the lead-sized board: a measurement that never reads it need not pay for raising it. */
   readonly board?: boolean;
   readonly voiceModels?: string;
   /** A compiled `fyd` to run as a process instead of the in-process daemon (the speech host needs one). */

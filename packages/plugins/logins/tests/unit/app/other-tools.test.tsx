@@ -48,9 +48,18 @@ describe('Add a login: the other tools on this machine', () => {
     );
     expect(tools).toEqual(['copilot', 'antigravity', 'opencode']);
     const note = must(view.container.querySelector('[data-other-tool-note="antigravity"]'), 'the Antigravity note');
-    expect(note.textContent).toContain('Google Antigravity signs in once for the whole machine');
+    expect(note.textContent).toContain('Signs in on this machine, with its own program');
     expect(note.textContent).toContain('no login to add here');
-    expect(view.container.querySelector('[data-other-tool-note="opencode"]')?.textContent).toContain('any key login');
+    expect(view.container.querySelector('[data-other-tool-note="opencode"]')?.textContent).toContain(
+      'add one from the providers below',
+    );
+    // The page says in one line what a login is and what a tool is, above every way to add one.
+    expect(view.container.querySelector('[data-add-login-explainer]')?.textContent).toContain(
+      'A login is how a tool proves who is paying',
+    );
+    expect(view.container.querySelector('[data-add-login-explainer]')?.textContent).toContain(
+      'A tool (Claude Code, Codex, OpenCode…) is the program',
+    );
     expect(view.container.querySelector('[data-other-tool-note="copilot"]')?.textContent).toContain(
       'GitHub Copilot token',
     );
@@ -130,7 +139,7 @@ describe('Add a login: dsh, a tool of DeepSeek’s shared key', () => {
     const view = await mount(<AddLoginPanel client={client} />);
     await settle();
     expect(view.container.querySelector('[data-other-tool-note="dsh"]')?.textContent).toBe(
-      'DeepSeek dsh signs in with DeepSeek.',
+      'Uses a login you add: DeepSeek.',
     );
     await interact(() =>
       must(view.container.querySelector<HTMLElement>('[data-other-tool-button="dsh"]'), 'the dsh tile').click(),

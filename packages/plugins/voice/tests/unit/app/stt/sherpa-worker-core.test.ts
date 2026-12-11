@@ -328,7 +328,7 @@ describe('SherpaWorkerCore with the shipped catalog (no lookup of its own)', () 
     ]);
   });
 
-  it('refuses a model that is not a sherpa catalog entry, such as Google live words', async () => {
+  it('refuses a model that is not a sherpa catalog entry, such as Parakeet 0.6B · live', async () => {
     const h = production();
     await h.core.handle({ type: 'load', model: 'google-audio-transcriber' });
     should(h.named).eql([]);

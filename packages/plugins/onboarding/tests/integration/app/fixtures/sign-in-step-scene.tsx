@@ -8,7 +8,6 @@
  *   &state=one        Claude is ready, Codex needs a sign-in (the row is open, with Sign in and Use an API key)
  *         ready       both needed one, then both are signed in a moment later (every row Ready)
  *         signing     as `one`; the test presses Sign in and the REAL Codex flow shows its link
- *   &pool=personal|work   (with state=one) every login file already names that pool; without it no file names one
  *         agy         only Antigravity is ticked (the tool whose own CLI signs in, `signIn: 'machine'`); the test presses Sign in
  *         agy-codex   Codex needs a sign-in and Antigravity is beside it
  *         builtin     only the built-in Ferretry agent is ticked and has no key login yet (Use an API key only, and the subscription sentence)
@@ -45,10 +44,13 @@ if (params.has('style')) {
 if (params.get('motion') === 'reduced') document.documentElement.dataset.motion = 'reduced';
 const mode = params.get('mode') === 'dark' || (params.get('theme') ?? '').endsWith('dark') ? 'dark' : 'light';
 const state = params.get('state') ?? 'one';
-const namedPool = params.get('pool');
 
 const found = (version: string) => ({ found: true as const, version });
-const AGY_STATE = state === 'agy' || state === 'agy-codex';
+const AGY_STATE = state === 'agy' || state === 'agy-codex' || state === 'agy-driven';
+/** The daemon-driven Antigravity sign-in (its own routes): the press answers the link, the code answers signed in. */
+let agyFlow: Record<string, unknown> = { state: 'idle' };
+const AGY_LINK =
+  'https://accounts.google.com/o/oauth2/auth?access_type=offline&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback';
 const BUILTIN_STATE = state === 'builtin' || state === 'builtin-claude';
 const BUILTIN_KEYS = ['ferretry-free', 'ferretry-strict'];
 const HARNESSES = [
@@ -138,28 +140,20 @@ const FLOW = {
   state: 'awaiting-callback',
   verificationUrl: 'https://auth.example.test/oauth/authorize?state=fake',
 };
-/** The login files the Personal / Work choice reads and writes: one text per login, as the kernel's config routes serve it. */
-const files = new Map<string, string>();
-const fileOf = (path: string): string => {
-  const id = path.replace(/^logins\//u, '').replace(/\.yaml$/u, '');
-  const harness = id.startsWith('codex') ? 'codex' : 'claude-code';
-  return files.get(path) ?? `harness: ${harness}\nstore: host\n${namedPool === null ? '' : `pool: ${namedPool}\n`}`;
-};
 const client = {
-  call: async (route: string, options?: { query?: { path?: string }; body?: { path: string; text: string } }) => {
-    if (route === 'GET /v1/config/file') {
-      const path = options?.query?.path ?? '';
-      return { path, exists: true, text: fileOf(path), etag: `etag-${String(files.size)}` };
-    }
-    if (route === 'PUT /v1/config/file' && options?.body !== undefined) {
-      files.set(options.body.path, options.body.text);
-      return { path: options.body.path, etag: 'etag-written', outcome: 'applied' };
-    }
+  call: async (route: string) => {
     if (route === 'GET /v1/onboarding') return { harnesses: HARNESSES };
     if (route === 'GET /v1/logins') return current;
     if (route === 'GET /v1/runtimes/machine') return MACHINE;
     if (route === 'GET /v1/grants') return OPEN;
     if (route === 'GET /v1/logins/presets') return PROVIDER_PRESETS;
+    if (route.endsWith('/v1/antigravity/sign-in') || route.endsWith('/v1/antigravity/sign-in/code')) {
+      if (route.startsWith('POST') && route.endsWith('/code')) agyFlow = { state: 'signed-in' };
+      else if (route.startsWith('POST'))
+        agyFlow = { state: 'awaiting-code', expiresAt: '2026-12-11T07:00:00.000Z', verificationUrl: AGY_LINK };
+      else if (route.startsWith('DELETE')) agyFlow = { state: 'idle' };
+      return agyFlow;
+    }
     if (route === 'POST /v1/logins/sign-in' || route === 'GET /v1/logins/sign-in/:flowId') return FLOW;
     throw new Error(`unexpected route ${route}`);
   },
@@ -180,7 +174,10 @@ const loginsClient = {
 const slots = {
   'claude-code.sign-in': [registeredPanel('logins', 'claude-code-sign-in', loginsClient)],
   'codex.sign-in': [registeredPanel('logins', 'codex-sign-in', loginsClient)],
-  settings: [registeredPanel('logins', 'add-login', loginsClient)],
+  settings: [
+    registeredPanel('logins', 'add-login', loginsClient),
+    registeredPanel('antigravity', 'sign-in', loginsClient),
+  ],
 };
 
 const STEP: FlowStep = {
@@ -236,7 +233,7 @@ function Page(): ReactNode {
       canBack
       segment={() => ({
         agentsOn:
-          state === 'agy'
+          state === 'agy' || state === 'agy-driven'
             ? 'antigravity'
             : state === 'agy-codex'
               ? 'codex,antigravity'

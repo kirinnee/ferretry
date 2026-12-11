@@ -38,12 +38,14 @@ import {
   type RegisteredBackgroundView,
   type RegisteredDeviceView,
   type RegisteredDevicePanel,
+  type RegisteredIndicator,
   type RegisteredNavBadge,
   registeredBackgroundViews,
   registeredLinkProvider,
   registeredDevicePanels,
   registeredNavBadges,
   registeredDeviceViews,
+  registeredIndicators,
   registeredForgets,
   registeredRefuseds,
   registeredFragments,
@@ -189,6 +191,8 @@ export class ShellRuntime {
   readonly handOffs: HandOffs;
   /** Every plugin's device views, mounted once each at the frame root (S3). */
   readonly deviceViews: readonly RegisteredDeviceView[];
+  /** Every plugin's top-chrome indicators (the phone title bar and the side bar's top row). */
+  readonly indicators: readonly RegisteredIndicator[];
   /** Taps the worker asked this page to open, held until the router is up and routed in the app (S6). */
   readonly notificationOpens: NotificationOpenInbox | undefined;
   /** Every plugin's background views, mounted once per paired daemon where the plugin may run (S5). */
@@ -241,6 +245,7 @@ export class ShellRuntime {
     this.address = new AddressTaker(registeredFragments(options.surfaces, screenOf), options.address, options.clock);
     this.handOffs = new HandOffs(screenOf, options.clock ?? REAL_CLOCK);
     this.deviceViews = registeredDeviceViews(options.surfaces);
+    this.indicators = registeredIndicators(options.surfaces);
     this.backgroundViews = registeredBackgroundViews(options.surfaces);
     this.#devicePanels = {
       'device.settings': registeredDevicePanels(options.surfaces, 'device.settings'),

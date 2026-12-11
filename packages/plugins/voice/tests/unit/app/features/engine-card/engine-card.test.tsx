@@ -47,7 +47,7 @@ class Store implements ModelInstaller {
 }
 
 const PARAKEET_110M = must(onDeviceModel('parakeet-tdt-110m'), 'the Parakeet 110M model');
-const GOOGLE_MODEL = must(onDeviceModel('google-audio-transcriber'), 'the Google live words model');
+const GOOGLE_MODEL = must(onDeviceModel('google-audio-transcriber'), 'the Parakeet 0.6B · live model');
 
 const voiceFor = (store: Store, model = PARAKEET_110M) =>
   new OnDeviceVoice({
@@ -226,7 +226,7 @@ describe('<EngineCardGrid>', () => {
     expect(radios.every(radio => radio.tabIndex <= 0)).toBe(true);
     expect(view.container.querySelector('[role="radiogroup"]')).not.toBeNull();
     expect(card(view.container, 'off').textContent).toContain('Off');
-    expect(card(view.container, 'google-audio-transcriber').textContent).toContain('Google live words');
+    expect(card(view.container, 'google-audio-transcriber').textContent).toContain('Parakeet 0.6B · live');
     await view.unmount();
   });
 
@@ -270,7 +270,7 @@ describe('<EngineCardGrid>', () => {
     await view.unmount();
   });
 
-  it('moves the focus on an arrow key and chooses only on Enter, so arrowing over Browser voice sends nothing', async () => {
+  it('moves the focus on an arrow key and chooses only on Enter, so arrowing over the browser tile sends nothing', async () => {
     const chosen: string[] = [];
     const view = await mount(<EngineCardGrid {...gridProps({ onChoose: choice => chosen.push(choice) })} />);
     const radios = [...view.container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];

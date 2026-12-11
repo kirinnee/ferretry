@@ -39,6 +39,7 @@ import {
   type RuntimeHomesApi,
   type RuntimeId,
   type RuntimesFile,
+  type ToolInstallProgress,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import type { HarnessKind } from './lib/manifest.ts';
@@ -94,6 +95,8 @@ export interface RuntimesAssembly {
     Partial<
       Pick<FleetCatalogService, 'republish' | 'runtimesAfterLoginChange' | 'publishFromFiles' | 'currentRuntimeName'>
     >;
+  /** What the tool install now running is doing, per tool (generic harnesses only). Absent: nothing is running. */
+  readonly installProgress?: () => ToolInstallProgress;
   readonly setup: Pick<
     FleetSetupService,
     'scan' | 'installTools' | 'exportBundle' | 'reviewClone' | 'forgetCloneSource' | 'recordCloneKeys' | 'executors'
@@ -617,7 +620,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       return {
         routes: {
           ...fleetCatalogRoutes(assembly.catalog, ctx.kernel.log),
-          ...fleetSetupRoutes(assembly.setup),
+          ...fleetSetupRoutes(assembly.setup, assembly.installProgress),
           ...ferretRuntimeRoutes(assembly.runtime ?? ctx.needs.ferrets.runtimeControl),
         },
         provides: {

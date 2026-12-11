@@ -19,7 +19,7 @@ import { CarrierInUse } from './features/carrier/carrier-in-use.tsx';
 import { DeviceConnectionPanel } from './features/carrier/device-connection-panel.tsx';
 import { CarrierDropLog, browserCarrierDropEnvironment } from './lib/carrier-drops.ts';
 import { browserLinkModeStore } from './features/link-quality/browser-link-mode.ts';
-import { linkBannerView } from './features/link-quality/link-banner.tsx';
+import { linkIndicatorView } from './features/link-quality/link-indicator.tsx';
 import { carrierEscapeView } from './features/carrier/carrier-escape.tsx';
 import { pairAgainView, relayOnly } from './features/carrier/pair-again-offer.tsx';
 import { relayFallbackView } from './features/carrier/relay-fallback-notice.tsx';
@@ -446,11 +446,13 @@ export default provideToShell(implementApp(manifest, { build: ctx => buildConnec
     ),
     // A machine whose plugin list cannot be read gets one stop page and none of this plugin's panels, so the same
     // "Pair again" offer for a long relay-only outage is also a device view (it stands down while the card is drawn).
-    // One quiet line while the link mode is on, with a link to its switch (Settings › This device).
-    'link-banner': linkBannerView(() => (connect === undefined ? undefined : { mode: connect.linkMode })),
     'pair-again': pairAgainView(() =>
       connect === undefined ? undefined : { health: connect.health, now: connect.now, daemons: connect.daemons },
     ),
+  },
+  // A small icon in the top chrome while the link mode is on; a tap says why.
+  indicators: {
+    'slow-link': linkIndicatorView(() => (connect === undefined ? undefined : { mode: connect.linkMode })),
   },
   background: {
     'relay-fallback': relayFallbackView(() => connect?.router),

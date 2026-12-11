@@ -15,12 +15,13 @@
  *     install, so ticking it installs nothing. It is ticked by default iff no other tool is installed (and none is still being
  *     checked, so the tick never flips a moment later); installed tools keep the tick rule above.
  *   - A tool that is not installed is pickable only when Ferretry can install it (the machine scan's plan is runnable);
- *     otherwise the row says how to get it and is left alone. No package manager is ever named: a plan is "we install it", and
+ *     otherwise the row says how to get it and is left alone. A row says HOW it gets here (a pinned copy: "Downloads the official release, checked first"; a manager plan: the command it runs), and
  *     "(pinned)" when it is Ferretry's own pinned, verified download (the plan's `pinned` fact).
  *   - "Other models" opens the provider list FROM THE CATALOG (`GET /v1/logins/presets`): nothing here names Kimi, GLM or DeepSeek.
  *     Each ticked provider then asks "Which harness runs it?", offering only the harnesses that have an offered half for it.
  *   - The answer is memory of this run (two comma lists of plugin ids) and nothing else.
  */
+import { loginWayOf } from '@ferretry/plugin-logins/contract';
 import type { ToolInstallPlan } from '@ferretry/plugin-runtimes/contract';
 import type { ToolModel } from '@ferretry/plugin-runtimes/import-kit';
 import { z } from 'zod';
@@ -253,21 +254,9 @@ export function hostToolsOf(models: Readonly<Record<string, ToolModel>> | null):
   );
 }
 
-/** How a login kind reads in "Needs …" (the kinds are the registry's closed list, not harness names). */
-const KIND_WORDS: Readonly<Record<string, string>> = {
-  anthropic: 'an Anthropic sign-in',
-  openai: 'an OpenAI sign-in',
-  'api-key': 'an API key',
-  proxy: 'a proxy',
-  endpoint: 'an endpoint',
-};
-
-/** "an OpenAI sign-in or an API key", or '' when the tool takes no login through Ferretry (or the registry did not say). */
-const needsWords = (accepts: readonly string[] | undefined): string =>
-  (accepts ?? [])
-    .map(kind => KIND_WORDS[kind])
-    .filter((word): word is string => word !== undefined)
-    .join(' or ');
+/** The ONE plain line of how this tool gets its login ("Signs in with your Claude account", "Uses an API key you add"): Logins' words, read from the tool's own facts. */
+const wayWords = (harness: Harness): string =>
+  loginWayOf({ machine: harness.signIn === 'machine', accepts: harness.accepts }).words;
 
 /** A sentence that names a place on disk (`/home/…`, `~/…`, `C:\…`) is never shown to a person here. */
 const namesAPath = (words: string): boolean => /(^|[\s"'(=])~?\/[\w.-]|\b[A-Za-z]:\\/u.test(words);
@@ -294,25 +283,28 @@ export function rowFacts(harness: Harness, host: HostTool | undefined, installin
   const fact = harness.install;
   if (fact === undefined) return { value: 'Checking…', disabled: false };
   if (fact.found) {
-    const needs = needsWords(harness.accepts);
     if (host === undefined)
-      return { status: 'ready', statusLabel: 'Installed', value: `Installed ${fact.version}`, disabled: false };
+      return {
+        status: 'ready',
+        statusLabel: 'Installed',
+        value: `Installed ${fact.version} · ${wayWords(harness)}`,
+        disabled: false,
+      };
     return host.stage === 'needs-sign-in'
       ? {
           status: 'needs-sign-in',
-          value: `Installed ${fact.version}${needs === '' ? '' : ` · needs ${needs}`}`,
+          value: `Installed ${fact.version} · ${wayWords(harness)}`,
           disabled: false,
         }
       : { status: 'ready', value: `Installed ${fact.version} · signed in`, disabled: false };
   }
   const plan = host?.install;
   if (plan?.kind === 'runnable') {
-    const needs = needsWords(harness.accepts);
     return {
       status: 'not-installed',
       value: installing
         ? 'Installing…'
-        : `We install it${plan.pinned === true ? ' (pinned)' : ''}${needs === '' ? '' : ` · needs ${needs}`}`,
+        : `${plan.pinned === true ? 'Downloads the official release, checked first' : `Installs with ${plan.command}`}${` · ${wayWords(harness)}`}`,
       disabled: false,
       plan: { command: plan.command, pinned: plan.pinned === true },
     };

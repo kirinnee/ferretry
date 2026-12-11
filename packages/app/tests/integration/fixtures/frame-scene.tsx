@@ -26,6 +26,7 @@ import { ScrollMemory } from '../../../src/scroll/scroll-memory.ts';
 import { App } from '../../../src/shell/app.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
+import { SidePaneToggle } from '../../../src/shell/side-pane-toggle.tsx';
 import { PanelSlot } from '../../../src/shell/views.tsx';
 import { useFerretWorkspace } from '../../../src/shell/ferret-workspace-actions.tsx';
 import { memoryStore } from '../../../src/storage/records.ts';
@@ -204,11 +205,12 @@ function FerretListScreen(): ReactNode {
 function FerretPageScreen(): ReactNode {
   return (
     <main className="flex h-full min-h-0 min-w-0 flex-col overflow-clip" data-session="zoe">
-      {MODES_HEADER ? (
-        <div className="flex min-w-0 items-center" data-ferret-header="">
-          <div className="min-w-0 flex-1">
-            <PanelSlot daemon="ws" slot="ferret.toolbar" subject="zoe" />
-          </div>
+      {/* The real chat's header bar: the name and status, Modes (with `?header=modes`) and the side column's toggle at its end. */}
+      <div className="flex min-w-0 items-center" data-ferret-header="">
+        <div className="min-w-0 flex-1">
+          <PanelSlot daemon="ws" slot="ferret.toolbar" subject="zoe" />
+        </div>
+        {MODES_HEADER ? (
           <div
             className="fy-modes"
             data-modes-menu=""
@@ -218,10 +220,11 @@ function FerretPageScreen(): ReactNode {
               Modes
             </button>
           </div>
+        ) : null}
+        <div className="flex shrink-0 items-center pr-2">
+          <SidePaneToggle daemon="ws" subject="zoe" />
         </div>
-      ) : (
-        <PanelSlot daemon="ws" slot="ferret.toolbar" subject="zoe" />
-      )}
+      </div>
       <FerretWorkspace
         chat={
           <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-chat="">

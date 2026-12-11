@@ -3,8 +3,8 @@
  * `?theme=<family>-<mode>&state=not_installed|ready|failed`. The fake machine downloads 35 % more on every read once Install
  * is pressed, and records every call on `window.__fake`: no audio and no secret exists in this scene to record.
  *
- * `&reply=not_installed|installing|ready|failed` is the reply voice's own row (default `not_installed`), and `&hear=ok|absent|failed`
- * scripts the sentence "Hear it" speaks through a fake socket and a fake player (no sound exists in this scene).
+ * `&reply=not_installed|installing|ready|failed` is the reply voice's own row (default `not_installed`), and `&hear=ok|absent|failed|stuck`
+ * scripts the sentence "Hear it" speaks through a fake socket and a fake player (no sound exists in this scene); `stuck` is a reply voice that never leaves loading.
  *
  * `&talk=hearing|heard|refused` scripts what the machine says to Talk to test after the person presses it (a fake socket and
  * a fake microphone that sends silent units, so units are counted but no audio exists): `hearing` stops at interim words,
@@ -382,6 +382,7 @@ const hearClient = {
         if (frame.length < 1_024) {
           fake.hearStarts.push(frame);
           setTimeout(() => listeners.onFrame(replySnapshot('loading')), 50);
+          if (hear === 'stuck') return;
           setTimeout(() => listeners.onFrame(replySnapshot(hear === 'absent' ? 'absent' : 'ready')), 200);
           return;
         }

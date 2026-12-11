@@ -138,9 +138,8 @@ describe('the self-renewing login facts the adapter reads at the boundary', () =
       })
     ).credentials[0];
 
-  test('a well formed pool, provider, ended, counter and expected end are kept', async () => {
+  test('a well formed provider, ended, counter and expected end are kept', async () => {
     const credential = await read({
-      pool: 'work',
       provider: 'openai',
       ended: { signIn: 2, reason: 'revoked', since: NOW, extra: 'dropped' },
       signInCounter: 3,
@@ -149,7 +148,6 @@ describe('the self-renewing login facts the adapter reads at the boundary', () =
     expect(credential).toEqual({
       id: 'l1',
       status: { word: 'ready' },
-      pool: 'work',
       provider: 'openai',
       ended: { signIn: 2, reason: 'revoked', since: NOW },
       signInCounter: 3,
@@ -159,7 +157,7 @@ describe('the self-renewing login facts the adapter reads at the boundary', () =
 
   test('a malformed one is absent, and the row is never rejected for it', async () => {
     for (const bad of [
-      { pool: 'team', provider: 'google', ended: 'yes', signInCounter: -1, expectedEndAt: 5 },
+      { provider: 'google', ended: 'yes', signInCounter: -1, expectedEndAt: 5 },
       { ended: { signIn: 1.5, reason: 'x', since: NOW }, signInCounter: 1.5 },
       { ended: { signIn: 1, reason: 7, since: NOW } },
       { ended: ['no'] },

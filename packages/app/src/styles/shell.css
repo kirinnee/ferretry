@@ -144,6 +144,21 @@
 }
 .fy-phone-title__end {
   justify-content: flex-end;
+  width: auto;
+  min-width: 44px;
+}
+/* The top-chrome indicators (indicators.tsx): small device-status controls in a row; an empty one takes no room. */
+.fy-indicators {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.fy-indicators:empty {
+  display: none;
+}
+.fy-drawer--rail .fy-indicators {
+  flex-direction: column;
 }
 .fy-phone-title__text {
   display: flex;
