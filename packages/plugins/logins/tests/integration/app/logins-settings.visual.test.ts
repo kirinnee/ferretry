@@ -90,6 +90,18 @@ const CASES: readonly Case[] = [
   { name: 'empty', view: 'empty', ready: '[data-logins-empty]' },
   { name: 'page', view: 'page', ready: '[data-login-page]' },
   { name: 'page-env', view: 'env', ready: '[data-login-environment]' },
+  {
+    name: 'page-env-auto',
+    view: 'env-auto',
+    ready: '[data-login-environment]',
+    act: async tab => {
+      // The runtime made from the key is named, and its name opens that runtime's page.
+      const used = tab.locator('[data-login-used-by]');
+      expect((await used.textContent())?.trim()).toBe('Used by 1 runtime (made automatically): glm-env');
+      const link = used.locator('a[data-login-used-by-runtime="glm-env"]');
+      expect(await link.getAttribute('href')).toBe('/d/box/settings/runtimes/runtimes#machines/box/runtimes/glm-env');
+    },
+  },
   { name: 'page-needs-sign-in', view: 'needs', ready: '[data-login-page]' },
   {
     name: 'add',

@@ -69,12 +69,12 @@ async function world(executables: readonly string[]) {
   const users = hooks?.provider(LoginsUsedBy, 'runtimes') as LoginUsers | 'unavailable' | undefined;
   if (users === undefined || users === 'unavailable' || users.listed === undefined)
     throw new Error('Runtimes lists no runtimes for Logins');
-  return { host, logins, listed: users.listed };
+  return { host, logins, listed: users.listed, derivedAmong: users.derivedAmong };
 }
 
 describe('Logins’ "Used by" and `runtime ls` agree through the composed daemon', () => {
   it('names the derived runtime of a ready login whose CLI is installed, before any catalogue read, as the route lists it', async () => {
-    const { host, logins, listed } = await world(['/fixture/bin/claude']);
+    const { host, logins, listed, derivedAmong } = await world(['/fixture/bin/claude']);
     try {
       // Asked FIRST: nothing has primed the command lookups on this daemon yet.
       const shown = await listed(logins);
@@ -83,6 +83,8 @@ describe('Logins’ "Used by" and `runtime ls` agree through the composed daemon
       const routeNames = onRoute.filter(runtime => runtime.credential.id === 'claude-you').map(runtime => runtime.name);
       expect(routeNames).toEqual(['claude-you']);
       expect(shown).toEqual({ 'claude-you': routeNames });
+      // No runtime file holds that name, so Logins is told it was made automatically.
+      expect(derivedAmong?.(routeNames)).toEqual(['claude-you']);
     } finally {
       await host.stop();
     }

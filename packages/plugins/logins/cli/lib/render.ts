@@ -117,6 +117,17 @@ function environmentLines(login: LoginView): string[] {
 }
 
 /** One login as a row and the facts under it. */
+/** "Used by: a, b", or — when Runtimes made one from this login itself — "Used by 1 runtime (made automatically): ds". */
+function usedByLine(login: LoginView): string {
+  const auto = new Set(login.usedByDerived ?? []);
+  if (login.usedBy.length === 0 || !login.usedBy.some(name => auto.has(name)))
+    return `Used by: ${listOrNone(login.usedBy, 'no runtime yet')}`;
+  const all = login.usedBy.every(name => auto.has(name));
+  const count = `${String(login.usedBy.length)} runtime${login.usedBy.length === 1 ? '' : 's'}`;
+  const names = login.usedBy.map(name => (!all && auto.has(name) ? `${name} (made automatically)` : name));
+  return `Used by ${count}${all ? ' (made automatically)' : ''}: ${names.join(', ')}`;
+}
+
 export function renderLoginRow(login: LoginView, binaryName: string): string[] {
   const who = [login.email, login.label].filter(Boolean).join(' · ');
   const off = disabledWords(login.disabled);
@@ -128,7 +139,7 @@ export function renderLoginRow(login: LoginView, binaryName: string): string[] {
       login.status.explanation,
       `Usage: ${window('5-hour', login.usage.fiveHour)} · ${window('weekly', login.usage.weekly)}`,
       ...budgetLines(login.budget, binaryName),
-      `Used by: ${listOrNone(login.usedBy, 'no runtime yet')}`,
+      usedByLine(login),
       `Login: ${whereKept(login)}`,
       ...environmentLines(login),
       ...(login.needsLabel ? ['Another login has the same email: give one a label to tell them apart.'] : []),

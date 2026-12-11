@@ -457,6 +457,8 @@ export const LoginViewSchema = z.strictObject({
   usage: LoginUsageSchema,
   /** The runtimes that use this credential, by name. */
   usedBy: z.array(NonEmptyStringSchema).readonly(),
+  /** The names in `usedBy` that Runtimes derived from this login (no runtime file holds them): shown as "made automatically". Absent: none. */
+  usedByDerived: z.array(NonEmptyStringSchema).readonly().optional(),
   /**
    * Set when none of the harnesses this login drives has its command installed on this machine, so nothing here can run
    * it. Absent when one does. A surface says which to install; the command was located, never run.

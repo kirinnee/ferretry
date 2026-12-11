@@ -204,6 +204,11 @@ export interface LoginUsers {
    */
   listed?(logins: readonly LoginView[]): Promise<Readonly<Record<string, readonly string[]>>>;
   /**
+   * Which of these runtime names are derived (no runtime file holds the name: Runtimes made it from a ready login), so a
+   * surface can say "made automatically". The same rule `resolve` uses, read here so it has no second source. Absent: none.
+   */
+  derivedAmong?(names: readonly string[]): readonly string[];
+  /**
    * The runtimes on the login as this change would leave them, each with whether it can launch then and why not. A
    * preview only: nothing is written. Absent, or throwing, the change's preview names the runtimes without a status.
    */

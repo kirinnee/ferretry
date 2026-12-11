@@ -13,6 +13,7 @@
  *   ?theme=<family>-<mode>   ?panel=<px>  the width of the Settings panel the tab sits in (default: fills the window)
  */
 import { createRoot } from 'react-dom/client';
+import { noteClientDaemon } from '@ferretry/app/testing/settings-shell';
 import { SignInsTab } from '../../../../app/features/sign-ins-tab.tsx';
 import { login, loginList } from '../../../unit/cli/fakes.ts';
 import { scripted } from '../../../unit/app/support/client.ts';
@@ -39,7 +40,9 @@ const glm = login({
   id: 'glm-env',
   store: 'environment',
   email: undefined,
-  usedBy: ['main'],
+  // `env-auto`: the key's only runtime is the one Runtimes made from it (no runtime file), as a new key login shows.
+  usedBy: view === 'env-auto' ? ['glm-env'] : ['main'],
+  ...(view === 'env-auto' ? { usedByDerived: ['glm-env'] } : {}),
   environment: {
     preset: { id: 'zai-glm', label: 'GLM / Z.ai', docs: 'https://docs.z.ai/devpack/tool/claude' },
     variables: [
@@ -130,9 +133,13 @@ const presets = [
 ];
 
 const shown = view === 'empty' ? [] : logins;
-const target = { page: 'claude-personal', env: 'glm-env', needs: 'claude-slot', 'needs-codex': 'codex-slot' }[
-  view as 'page' | 'env' | 'needs' | 'needs-codex'
-];
+const target = {
+  page: 'claude-personal',
+  env: 'glm-env',
+  'env-auto': 'glm-env',
+  needs: 'claude-slot',
+  'needs-codex': 'codex-slot',
+}[view as 'page' | 'env' | 'env-auto' | 'needs' | 'needs-codex'];
 window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
 if (target !== undefined) window.location.hash = `#machines/box/sign-ins/${target}`;
 
@@ -152,6 +159,9 @@ const client = scripted({
     state: 'pending',
   }),
 });
+
+// The shell tells a half which machine its client is for; the runtime's name links to that machine's Runtimes page.
+noteClientDaemon(client, 'box');
 
 const root = document.getElementById('root');
 if (root !== null)
