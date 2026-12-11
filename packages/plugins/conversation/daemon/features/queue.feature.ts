@@ -31,7 +31,7 @@ import { built, type ConversationFeature } from './types.ts';
 /**
  * What the owner says to a ferret and what happens to it: the queue (the Mailbox owns it, so every read and change goes
  * through its port), the send ledger and the Claude channel's files, the port's send, queue and composer members, the
- * owner's words as `fy agenda log` copies them, the sitrep lines, and the slot the Mailbox keeps its files through
+ * owner's words (a ferret puts them on an agenda item itself, in a `Conversation` tab, through `fy agenda patch`), the sitrep lines, and the slot the Mailbox keeps its files through
  * (`mailbox.host`: the queue log and send ledger stay in this plugin's folder).
  */
 export default {

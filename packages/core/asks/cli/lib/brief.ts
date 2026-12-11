@@ -617,7 +617,7 @@ function describeIssues(error: z.ZodError): string {
     .join('; ');
 }
 
-/** The fields `fy agenda edit` may change, as flags. */
+/** The fields a flag-driven edit may change (5.0 edits by `fy agenda patch`, one document; these flags are what `add` and the parser share). */
 export interface EditFlags {
   /** `--stage`: what the item needs from the owner now. */
   readonly stage?: string;
@@ -721,7 +721,7 @@ function replacementOf(flags: EditFlags):
 }
 
 /**
- * The edit request one `fy agenda edit <id>` describes, merged onto the item as it stands: only the
+ * The edit request a set of edit flags describes, merged onto the item as it stands: only the
  * writing changes. New question words replace the old in order and keep each question's options,
  * recommendation and reason, so reading the item again is never needed to reword it.
  */
