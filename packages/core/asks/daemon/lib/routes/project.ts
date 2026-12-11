@@ -156,13 +156,14 @@ export type Dismissers = ReadonlyMap<number, string>;
 const isOwnerActor = (who: string): boolean => who === 'host' || who.startsWith('device:');
 
 /**
- * A closed ask (answered or dismissed) as a resolved item; `archived` asks are not on the board at all. `dismissers` says who
+ * A closed ask (answered or dismissed, or archived after either) as a resolved item. `dismissers` says who
  * cleared a dismissed ask: the owner's own act is a human's, a lead's is its ferret's (never the owner's), and an ask closed with
  * no act at all was closed by its raiser.
  */
 export function resolvedOf(row: AskDb, dismissers?: Dismissers): ResolvedAgendaItem {
   const base = baseOf(row);
-  const done = row.state === 'answered';
+  // An archived ask keeps how it closed: it is done only when it carries the owner's (or a lead's) answer.
+  const done = row.state === 'answered' || (row.state === 'archived' && row.answered_by !== null);
   const resolvedAt = row.closed_at ?? row.raised_at;
   // Who ended it: the owner's own act is a human's; an answer a lead gave is its ferret's; otherwise the raiser withdrew it.
   const answeredBy = row.answered_by;

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { RowSlotProvider } from '../../../../app/chat/row-slots.tsx';
-import { ForkFromHere } from '../../../../app/fork/fork-from-here.tsx';
+import { MessageMenu } from '../../../../app/fork/message-menu.tsx';
 import { fakeClient } from '../../../support/app/fake-client.ts';
 import { withClient } from '../../../support/app/client.tsx';
 
@@ -32,29 +32,80 @@ const settle = async (): Promise<void> => {
   });
 };
 
-describe('Fork from here… on a message', () => {
+const inChat = (offsets: readonly number[], text = 'first question') => (
+  <RowSlotProvider daemon="d1" ferret="f1">
+    <article>
+      <MessageMenu offsets={offsets} text={text} />
+    </article>
+  </RowSlotProvider>
+);
+const trigger = (view: Mounted): HTMLButtonElement =>
+  must(view.container.querySelector<HTMLButtonElement>('[data-message-more]'), 'the ⋯ button');
+const menuKeys = (view: Mounted): string[] =>
+  [...view.container.querySelectorAll<HTMLElement>('[role="menuitem"]')].map(item => item.dataset.menuKey ?? '');
+const choose = async (view: Mounted, key: string): Promise<void> => {
+  await interact(() => trigger(view).click());
+  const item = must(view.container.querySelector<HTMLElement>(`[data-menu-key="${key}"]`), `the ${key} entry`);
+  await interact(() => item.click());
+};
+
+describe('the ⋯ menu on a message', () => {
   test('draws nothing outside a chat that says which ferret it is', async () => {
-    const view = await mount(withClient(fakeClient({}), <ForkFromHere offsets={[10]} />));
+    const view = await mount(withClient(fakeClient({}), <MessageMenu offsets={[10]} text="hi" />));
     mounted.push(view);
+    expect(view.container.querySelector('[data-message-more]')).toBeNull();
+  });
+
+  test('is ONE ⋯ button, not a Fork button, and holds Fork from here… and Copy message', async () => {
+    const view = await mount(withClient(fakeClient({}), inChat([10])));
+    mounted.push(view);
+    const button = trigger(view);
+    expect(button.getAttribute('aria-label')).toBe('Message actions');
+    expect(button.getAttribute('aria-haspopup')).toBe('menu');
+    expect(view.container.querySelectorAll('button')).toHaveLength(1);
     expect(view.container.querySelector('[data-fork-from-here]')).toBeNull();
+    expect(view.container.querySelector('[role="menu"]')).toBeNull();
+
+    await interact(() => button.click());
+
+    expect(menuKeys(view)).toEqual(['fork', 'copy']);
+    const labels = [...view.container.querySelectorAll('[role="menuitem"]')].map(item => item.textContent);
+    expect(labels.join('|')).toContain('Fork from here…');
+    expect(labels.join('|')).toContain('Copy message');
+  });
+
+  test('a right-click on the message opens the same menu, where the pointer is', async () => {
+    const view = await mount(withClient(fakeClient({}), inChat([10])));
+    mounted.push(view);
+    const article = must(view.container.querySelector('article'), 'the message');
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 60 });
+    await interact(() => {
+      article.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    expect(menuKeys(view)).toEqual(['fork', 'copy']);
+  });
+
+  test('Copy message writes the words that were sent', async () => {
+    const written: string[] = [];
+    Object.defineProperty(globalThis.navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    });
+    const view = await mount(withClient(fakeClient({}), inChat([10], 'ship the small change')));
+    mounted.push(view);
+    await choose(view, 'copy');
+    await settle();
+    expect(written).toEqual(['ship the small change']);
   });
 
   test('opens the form on THAT message rather than the latest', async () => {
     const client = fakeClient({ [MESSAGES]: () => page });
-    const view = await mount(
-      withClient(
-        client,
-        <RowSlotProvider daemon="d1" ferret="f1">
-          <ForkFromHere offsets={[10]} />
-        </RowSlotProvider>,
-      ),
-    );
+    const view = await mount(withClient(client, inChat([10])));
     mounted.push(view);
-    const button = must(view.container.querySelector('[data-fork-from-here]'), 'the button') as HTMLButtonElement;
-    expect(button.getAttribute('aria-label')).toBe('Fork from here…');
     expect(client.calls).toEqual([]);
 
-    await interact(() => button.click());
+    await choose(view, 'fork');
     await settle();
 
     const picked = must(
@@ -71,17 +122,9 @@ describe('Fork from here… on a message', () => {
     selectionBinding: `s2.${String(offset)}`,
   });
   const clickFork = async (client: ReturnType<typeof fakeClient>, offsets: readonly number[]) => {
-    const view = await mount(
-      withClient(
-        client,
-        <RowSlotProvider daemon="d1" ferret="f1">
-          <ForkFromHere offsets={offsets} />
-        </RowSlotProvider>,
-      ),
-    );
+    const view = await mount(withClient(client, inChat(offsets)));
     mounted.push(view);
-    const button = must(view.container.querySelector('[data-fork-from-here]'), 'the button') as HTMLButtonElement;
-    await interact(() => button.click());
+    await choose(view, 'fork');
     await settle();
     return view;
   };

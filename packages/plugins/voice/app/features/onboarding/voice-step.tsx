@@ -18,7 +18,7 @@
  *     transcribed by the pick, and hear a sample read aloud. It changes nothing and is never needed to go on.
  *   - "Voice mode" (`voiceMode`, `voice-mode-setup.tsx`) is the optional set-up of hands-free chat on the machine: its speech
  *     engine, the reply voice, a 10 s test. The person can leave it for Settings › Voice; Next never waits for it.
- *   - The list is the three engines (Parakeet 110M, Google live words, the browser's own) and Off.
+ *   - The list is the three engines (Parakeet 110M, Parakeet 0.6B · live, the browser's own) and Off.
  */
 
 import { StepDemo } from '@ferretry/app';
