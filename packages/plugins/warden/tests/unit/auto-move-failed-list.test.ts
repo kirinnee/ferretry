@@ -54,7 +54,6 @@ function wired(options: { moveFails: boolean }) {
       }),
     ownerHold: async () => undefined,
     blockingJobs: async () => [],
-    askToStopJobs: async () => undefined,
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
       if (options.moveFails) throw new Error('Ferrets refused: a job is running');
@@ -202,9 +201,11 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
     await service.run({ fleet: [limited()], config, nowMs: NOW });
 
     // Act
-    const run = approve(broken);
+    const approved = approve(broken);
+    const swept = broken.run({ fleet: [limited()], config, nowMs: NOW + 60_000 });
 
     // Assert
-    await should(run).be.fulfilled();
+    await should(approved).be.fulfilled();
+    await should(swept).be.fulfilled();
   });
 });

@@ -405,7 +405,6 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     // ferret with jobs is refused by the move's own check and the owner is told, as a failed move. The ask-to-stop and
     // force-stop paths need a Ferrets read of the jobs that 5.0 does not publish yet (GAP).
     blockingJobs: async () => [],
-    askToStopJobs: async () => undefined,
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
       if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');

@@ -292,14 +292,6 @@ function moveRefusal(
   return runtimeRefusal(runtime, undefined, facts)?.message ?? headroomRefusal(runtime, facts, minHeadroomPercent);
 }
 
-/**
- * Whether moving a ferret from `own` to `target` leaves its login. It does whenever the two runtimes sit on different
- * credentials; such a move is the owner's to approve. (Moving onto the ferret's own login is refused by `moveRefusal`: a second
- * runtime on it shares the quota that ran out.)
- */
-export const crossesLogin = (own: FleetRuntimeView, target: FleetRuntimeView): boolean =>
-  own.credential.id !== target.credential.id;
-
 /** The login row a runtime runs on, when Logins listed it. */
 const credentialOf = (runtime: FleetRuntimeView, facts: PackFleetFacts): FleetCredentialView | undefined =>
   facts.credentials.find(credential => credential.id === runtime.credential.id);
@@ -501,15 +493,6 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
 /** Why a ferret was held, as a key: the same trigger, login and reason is one episode, told once. */
 export function autoMoveHoldKey(subject: Pick<AutoMoveSubject, 'trigger' | 'agent'>, reason: string): string {
   return `${subject.trigger}|${subject.agent}|${reason}`;
-}
-
-/** Whether the ferret's ask to stop its jobs has had its time. */
-export function askExpired(
-  asked: NonNullable<AutoMoveSessionMemory['asked']>,
-  waitMinutes: number,
-  nowMs: number,
-): boolean {
-  return nowMs - (instantMs(asked.at) ?? 0) >= waitMinutes * 60_000;
 }
 
 const Instant = z.string().min(1);

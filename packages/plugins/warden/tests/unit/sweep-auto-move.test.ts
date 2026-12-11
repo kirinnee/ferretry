@@ -45,7 +45,6 @@ function mover(
     },
     ownerHold: async () => await guard.hold?.(),
     blockingJobs: async () => [],
-    askToStopJobs: async () => undefined,
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
       moved.push({ sessionId, agent: request.agent });

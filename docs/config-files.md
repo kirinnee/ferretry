@@ -720,7 +720,9 @@ there too, and journalled as `fleet.warden_leftover_closed`.
 > approval per ferret on your Asks — "Move <ferret> to <login>?" — and makes the move, through the same safety checks
 > below, only when you approve it; reject it and the ferret stays where it is. It asks once per limit, ended login or
 > budget stop, and a ferret that only waits for its own limit to reset is still resumed by rule. Read "is moved" below
-> as "is moved once you approve".
+> as "is moved once you approve". The approval is also when its background jobs are looked at: with
+> `forceStopBackground` on they are stopped as described below, otherwise the move is refused with the jobs named and the
+> approval stays open. The Warden no longer asks a ferret to stop its jobs and waits, so `waitMinutes` has no effect.
 
 **On by default** (owner ruling 2026-11-15; v4 shipped it off). Unless `warden.yaml` says `enabled: false` under
 this section — an explicit `false` is kept exactly as written, including in a home converted from v4 — a ferret

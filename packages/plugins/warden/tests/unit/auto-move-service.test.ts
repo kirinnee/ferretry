@@ -54,7 +54,6 @@ interface Recorded {
   readonly moves: Record<string, unknown>[];
   /** The approvals the Warden asked the owner for, with the sentence each was raised for. */
   readonly proposed: (MoveProposal & { readonly because: string })[];
-  readonly asked: string[];
   readonly resumed: string[];
   /** The turn each resume handed the ferret. */
   readonly resumeNotes: string[];
@@ -93,7 +92,6 @@ function subject(
   const recorded: Recorded = {
     moves: [],
     proposed: [],
-    asked: [],
     resumed: [],
     resumeNotes: [],
     stoppedFor: [],
@@ -107,9 +105,6 @@ function subject(
     facts: options.facts ?? (async () => fleetFacts),
     ownerHold: async () => options.holdNow?.() ?? options.hold,
     blockingJobs: async () => options.jobs?.() ?? [],
-    askToStopJobs: async sessionId => {
-      recorded.asked.push(sessionId);
-    },
     stopJobs: async sessionId => {
       recorded.stoppedFor.push(sessionId);
       return options.stop?.() ?? { stopped: [job], survivors: [] };
@@ -414,7 +409,6 @@ describe('WardenAutoMoveService.run', () => {
 
     // Assert: proposing touched nothing; the approved move reads the jobs and stays put.
     should(asked.actions.map(action => action.outcome)).deepEqual(['held']);
-    should(recorded.asked).deepEqual([]);
     should(recorded.stoppedFor).deepEqual([]);
     should(recorded.moves).deepEqual([]);
     should((outcome as { refused: string }).refused).match(
@@ -434,7 +428,6 @@ describe('WardenAutoMoveService.run', () => {
     // Assert: nothing was stopped when the move was only proposed.
     should(proposed.actions.map(action => action.outcome)).deepEqual(['held']);
     should(outcome).equal('moved');
-    should(recorded.asked).deepEqual([]);
     should(recorded.stoppedFor).deepEqual(['s1']);
     should(recorded.moves).deepEqual([
       {
@@ -505,6 +498,26 @@ describe('WardenAutoMoveService.run', () => {
     should(recorded.moves).deepEqual([]);
     should((outcome as { refused: string }).refused).match(/still running after the Warden stopped them: pid 4242/);
     should(recorded.notices).have.length(1);
+  });
+
+  it('should refuse an approval, in words, when something throws while it is being made', async () => {
+    // Arrange
+    let broken = false;
+    const { recorded, sweep, approve } = subject({
+      facts: async () => {
+        if (broken) throw new Error('the logins exploded');
+        return fleetFacts;
+      },
+    });
+    await sweep();
+    broken = true;
+
+    // Act
+    const outcome = await approve();
+
+    // Assert
+    should(outcome).deepEqual({ refused: 'not moved: the logins exploded' });
+    should(recorded.moves).deepEqual([]);
   });
 
   it('should say a move that did not take, and tell the owner, and leave the approval open', async () => {
@@ -606,7 +619,7 @@ describe('WardenAutoMoveService.relocate', () => {
     should(other.recorded.proposed).deepEqual([]);
   });
 
-  it('should not wait for jobs on a budget stop: without force-stop the ferret is left to the stop', async () => {
+  it('should propose a budget move without touching the ferret’s jobs: they are dealt with when the owner approves', async () => {
     // Arrange
     const { service, recorded } = subject({ jobs: () => [job] });
 
@@ -615,8 +628,9 @@ describe('WardenAutoMoveService.relocate', () => {
 
     // Assert
     should(result.away).be.false();
-    should(recorded.asked).deepEqual([]);
     should(result.action?.outcome).equal('held');
+    should(recorded.stoppedFor).deepEqual([]);
+    should(recorded.proposed).have.length(1);
   });
 });
 
@@ -718,7 +732,7 @@ describe('WardenAutoMoveService.failoverTarget', () => {
     const target = await service.failoverTarget(source, 'claude-b', config());
 
     // Assert
-    should(target).deepEqual({ agent: 'claude-b-wrapper', crossesLogin: true });
+    should(target).deepEqual({ agent: 'claude-b-wrapper' });
   });
 
   it('should answer the best ready login and why, when the named one is below the headroom floor', async () => {
@@ -741,7 +755,7 @@ describe('WardenAutoMoveService.failoverTarget', () => {
     // Assert
     should(target.agent).equal('claude-c-wrapper');
     should(target.note).match(/^claude-b was turned down \(only 10% is left/);
-    should(lowered).deepEqual({ agent: 'claude-b-wrapper', crossesLogin: true });
+    should(lowered).deepEqual({ agent: 'claude-b-wrapper' });
   });
 
   it('should refuse, naming every login tried, when none can take it', async () => {
@@ -805,22 +819,41 @@ describe('WardenAutoMoveService.moveCandidates', () => {
 });
 
 describe('WardenAutoMoveService.failover', () => {
+  it('should not propose a verdict’s move for a ferret that was already moved as often as the settings allow in an hour', async () => {
+    // Arrange: the owner approved one move a moment ago.
+    const { service, recorded, sweep, approve } = subject();
+    await sweep();
+    await approve();
+    recorded.agents.set('s1', 'claude-a-wrapper');
+    recorded.proposed.length = 0;
+
+    // Act
+    const refusal = await service
+      .failover(
+        { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
+        config(),
+        NOW + 10 * MINUTE,
+      )
+      .catch((error: Error) => error);
+
+    // Assert
+    should((refusal as Error).message).match(/^not moved: it was already moved once in the last hour/);
+    should(recorded.proposed).deepEqual([]);
+  });
+
   it('should PROPOSE a verdict’s move to another login instead of running it, and run nothing', async () => {
     // Arrange
     const { service, recorded } = subject();
-    const executed: unknown[] = [];
 
     // Act
     const target = await service.failover(
       { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
       config(),
       NOW,
-      async chosen => void executed.push(chosen),
     );
 
     // Assert
-    should(target).deepEqual({ agent: 'claude-b-wrapper', proposed: true });
-    should(executed).deepEqual([]);
+    should(target).deepEqual({ agent: 'claude-b-wrapper' });
     should(recorded.moves).deepEqual([]);
     should(recorded.proposed.map(proposal => [proposal.trigger, proposal.from, proposal.to])).deepEqual([
       ['verdict', 'claude-a-wrapper', 'claude-b-wrapper'],
@@ -838,7 +871,6 @@ describe('WardenAutoMoveService.failover', () => {
         { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
         config(),
         NOW,
-        async () => undefined,
       )
       .catch((error: Error) => error);
 
@@ -849,7 +881,6 @@ describe('WardenAutoMoveService.failover', () => {
   it('should not carry out a verdict’s move on a ferret something of the owner’s is open on, and run nothing', async () => {
     // Arrange
     const { service, recorded } = subject({ hold: 'it has an input card open' });
-    const executed: unknown[] = [];
 
     // Act
     const refusal = await service
@@ -857,13 +888,11 @@ describe('WardenAutoMoveService.failover', () => {
         { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
         config(),
         NOW,
-        async target => void executed.push(target),
       )
       .catch((error: Error) => error);
 
     // Assert
     should((refusal as Error).message).equal('not moved: it has an input card open');
-    should(executed).deepEqual([]);
     should(recorded.ledger).be.undefined();
   });
 
@@ -871,7 +900,6 @@ describe('WardenAutoMoveService.failover', () => {
     // Arrange: a sweep or a person already moved it.
     const { service, recorded } = subject();
     recorded.agents.set('s1', 'claude-c-wrapper');
-    const executed: unknown[] = [];
 
     // Act
     const refusal = await service
@@ -879,13 +907,11 @@ describe('WardenAutoMoveService.failover', () => {
         { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
         config(),
         NOW,
-        async target => void executed.push(target),
       )
       .catch((error: Error) => error);
 
     // Assert
     should((refusal as Error).message).equal('it is no longer on the login the verdict was about, so it was not moved');
-    should(executed).deepEqual([]);
   });
 });
 

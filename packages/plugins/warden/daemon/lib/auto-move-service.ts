@@ -43,11 +43,9 @@ import type { FleetRuntimeView, PackFleetFacts } from './foreign.ts';
 import {
   type AutoMoveMemory,
   type AutoMoveSubject,
-  askExpired,
   autoMoveHoldKey,
   chooseFailoverTarget,
   chooseMoveTarget,
-  crossesLogin,
   EMPTY_AUTO_MOVE_MEMORY,
   endKey,
   loginEndedSubjects,
@@ -99,8 +97,6 @@ export interface WardenAutoMovePorts {
   ownerHold(sessionId: string): Promise<string | undefined>;
   /** The ferret's own background jobs that keep the move's safety check from passing. Throws when it cannot look. */
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
-  /** Ask the ferret to stop them, with `fy move`'s own message. */
-  askToStopJobs(sessionId: string): Promise<void>;
   /** Stop the ferret's own jobs under its own pane, and nothing else. */
   stopJobs(sessionId: string): Promise<StoppedAgentJobs>;
   /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed. Throws when it did not move. */
@@ -173,9 +169,6 @@ interface Considered {
 
 /** Reasons that end an episode: nothing is tried again until the ferret is on another login or off its limit. */
 const STICKY_REASONS = ['failed', 'survivors', 'error'] as const;
-
-/** Whether the run may wait for the ferret: a sweep can come back; a budget stop cannot. */
-type Pace = 'sweep' | 'now';
 
 const TRIGGER_WORDS: Readonly<Record<WardenAutoMoveTrigger, (agent: string) => string>> = {
   rate_limited: agent => `${agent} hit its usage limit`,
@@ -251,15 +244,11 @@ export class WardenAutoMoveService {
       const moved = new Set<string>();
       const resumed = new Set<string>();
       for (const subject of subjects) {
-        const result = await this.guarded(subject, config, memory, nowMs, 'sweep', opened.wave);
+        const result = await this.guarded(subject, config, memory, nowMs, opened.wave);
         // Written after each ferret, not at the end: a daemon that dies mid-run has already counted the moves made.
         if (!sameMemory(result.memory, memory)) await this.ports.ledger.write(result.memory);
         memory = result.memory;
         if (result.action !== undefined) actions.push(result.action);
-        if (result.moved) {
-          moved.add(subject.id);
-          continue;
-        }
         if (subject.trigger === 'login_ended') {
           // Whatever kept it on the dead login (cap, owner hold, jobs, a refused move), it is PARKED, so `restoreParked`
           // resumes it once the login is signed in again. It never waits for a usage-limit reset: it cannot run until then.
@@ -499,7 +488,7 @@ export class WardenAutoMoveService {
     return await this.exclusive(async () => {
       if ((await this.ports.agentOf(subject.id)) !== subject.agent) return { away: true };
       const memory = await this.load();
-      const result = await this.guarded(subject, config, memory, nowMs, 'now');
+      const result = await this.guarded(subject, config, memory, nowMs);
       if (!sameMemory(result.memory, memory)) await this.ports.ledger.write(result.memory);
       return { ...(result.action === undefined ? {} : { action: result.action }), away: result.moved };
     });
@@ -514,22 +503,18 @@ export class WardenAutoMoveService {
     source: { readonly agent: string; readonly harness: AutoMoveSubject['harness'] },
     named: string,
     config: WardenConfig,
-  ): Promise<{ readonly agent: string; readonly note?: string; readonly crossesLogin: boolean }> {
-    const facts = await this.ports.facts();
+  ): Promise<{ readonly agent: string; readonly note?: string }> {
     const choice = chooseFailoverTarget({
       source,
       named,
-      facts,
+      facts: await this.ports.facts(),
       targets: config.autoMove.targets,
       minHeadroomPercent: config.autoMove.minHeadroomPercent,
     });
     if (choice.kind === 'none') throw new Error(`no login could take it. ${triedLine(choice.tried)}`);
     const refused = 'refusedNamed' in choice ? choice.refusedNamed : undefined;
-    const own = facts.runtimes.find(runtime => runtimeNamed(runtime, source.agent));
     return {
       agent: choice.runtime.wrapper,
-      // Unknown own login: treated as another login, which is the owner's to approve.
-      crossesLogin: own === undefined || crossesLogin(own, choice.runtime),
       ...(refused === undefined
         ? {}
         : { note: `${named} was turned down (${refused.why}), so it went to ${choice.runtime.name} instead.` }),
@@ -537,11 +522,10 @@ export class WardenAutoMoveService {
   }
 
   /**
-   * An investigation's `MOVE (agent)`, carried out under the SAME guard as a scheduled move: the one lock, a
-   * fail-closed owner-hold read, the hourly cap and the ledger. `execute` is the act itself (the sweep's failover
-   * remedy); it runs only after the target is chosen and the hold is read AGAIN, so a card opened while the facts
-   * were read still stops it. Throws, with the reason, when the ferret is not moved — the verdict is then a failed
-   * act. Whether a verdict may act alone at all (`mayActAlone.failover`) is the caller's, and unchanged.
+   * An investigation's `MOVE (agent)`, under the SAME guard as a scheduled move: the one lock, a fail-closed owner-hold
+   * read and the hourly cap. The target is always another login, so the move is PROPOSED to the owner and nothing is moved
+   * now; it is made when they approve (`approve`). Throws, with the reason, when it cannot be proposed — the verdict is
+   * then a failed act. Whether a verdict may act alone at all (`mayActAlone.failover`) is the caller's, and unchanged.
    */
   async failover(
     request: {
@@ -551,8 +535,7 @@ export class WardenAutoMoveService {
     },
     config: WardenConfig,
     nowMs: number,
-    execute: (target: { readonly agent: string; readonly note?: string }) => Promise<void>,
-  ): Promise<{ readonly agent: string; readonly note?: string; readonly proposed?: true }> {
+  ): Promise<{ readonly agent: string; readonly note?: string }> {
     const { sessionId, source, named } = request;
     return await this.exclusive(async () => {
       // Moved since the verdict was read — by a sweep, a budget stop or a person: there is nothing left to move.
@@ -567,44 +550,23 @@ export class WardenAutoMoveService {
           `not moved: it was already moved ${moves === 1 ? 'once' : `${moves} times`} in the last hour, the most the Warden settings allow`,
         );
       const target = await this.failoverTarget(source, named, config);
-      // A verdict that names another login is a proposal like any other move to one: the owner approves it, nothing is moved now.
-      if (target.crossesLogin) {
-        const proposal: MoveProposal = {
-          sessionId,
-          from: source.agent,
-          to: target.agent,
-          trigger: 'verdict',
-          episode: `h${String(Math.floor(nowMs / HOUR_MS))}`,
-        };
-        const because = `the Warden's investigation found it stuck on ${source.agent}`;
-        const outcome = await this.ports
-          .propose(proposal, because)
-          .catch(error => ({ refused: failureMessage(error) }));
-        if (outcome !== 'raised') throw new Error(`not moved: it could not be proposed to you: ${outcome.refused}`);
-        this.ports.journal.record('fleet.warden_move_proposed', {
-          sessionId,
-          from: source.agent,
-          to: target.agent,
-          trigger: 'verdict',
-        });
-        return {
-          agent: target.agent,
-          ...(target.note === undefined ? {} : { note: target.note }),
-          proposed: true,
-        };
-      }
-      // The facts read above awaited: read the hold once more, immediately before the move.
-      const late = await this.holdNow(sessionId);
-      if (late !== undefined) throw new Error(`not moved: ${late}`);
-      await execute(target);
-      await this.ports.ledger.write(recordMove(memory, sessionId, nowMs));
-      this.ports.journal.record('fleet.warden_auto_moved', {
+      const proposal: MoveProposal = {
+        sessionId,
+        from: source.agent,
+        to: target.agent,
+        trigger: 'verdict',
+        episode: `h${String(Math.floor(nowMs / HOUR_MS))}`,
+      };
+      const because = `the Warden's investigation found it stuck on ${source.agent}`;
+      const outcome = await this.ports.propose(proposal, because).catch(error => ({ refused: failureMessage(error) }));
+      if (outcome !== 'raised') throw new Error(`not moved: it could not be proposed to you: ${outcome.refused}`);
+      this.ports.journal.record('fleet.warden_move_proposed', {
         sessionId,
         from: source.agent,
         to: target.agent,
         trigger: 'verdict',
       });
-      return target;
+      return { agent: target.agent, ...(target.note === undefined ? {} : { note: target.note }) };
     });
   }
 
@@ -713,13 +675,12 @@ export class WardenAutoMoveService {
     config: WardenConfig,
     memory: AutoMoveMemory,
     nowMs: number,
-    pace: Pace,
     wave?: Wave,
   ): Promise<Considered> {
     try {
       // Moved since the fleet was read — by the other path, or by a person: this episode is over.
       if ((await this.ports.agentOf(subject.id)) !== subject.agent) return { memory, moved: false };
-      return await this.consider(subject, config, memory, nowMs, pace, wave);
+      return await this.consider(subject, config, memory, nowMs, wave);
     } catch (error) {
       // A provider outage is not this ferret's failure: it waits where it is, listed once, and the next sweep tries again.
       if (error instanceof FactsUnavailableError) return await this.holdUnavailable(subject, memory, nowMs, error);
@@ -738,7 +699,6 @@ export class WardenAutoMoveService {
     config: WardenConfig,
     memory: AutoMoveMemory,
     nowMs: number,
-    pace: Pace,
     wave?: Wave,
   ): Promise<Considered> {
     const settings = config.autoMove;
@@ -769,17 +729,14 @@ export class WardenAutoMoveService {
       );
 
     let target: FleetRuntimeView;
-    let facts: PackFleetFacts;
     if (endedKey !== undefined && wave !== undefined) {
       const picked = await this.chooseEnded(subject, config, memory, nowMs, wave, endedKey, because);
       if ('target' in picked) target = picked.target;
       else return picked;
-      facts = wave.facts;
     } else {
-      facts = await this.ports.facts();
       const choice = chooseMoveTarget({
         source: { agent: subject.agent, harness: subject.harness },
-        facts,
+        facts: await this.ports.facts(),
         targets: settings.targets,
         minHeadroomPercent: settings.minHeadroomPercent,
       });
@@ -794,11 +751,9 @@ export class WardenAutoMoveService {
       target = choice.runtime;
     }
 
-    // Another login: the owner's to approve, so nothing is stopped or moved now (jobs are dealt with when they approve).
-    const own = facts.runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
-    if (own !== undefined && crossesLogin(own, target))
-      return await this.propose(subject, target, memory, nowMs, because, wave);
-    return await this.carryOut(subject, config, memory, nowMs, pace, target, because, endedKey, wave);
+    // Every target is another login (never the one that ran out): the owner's to approve, so nothing is stopped or moved
+    // now. Its jobs are dealt with when they approve.
+    return await this.propose(subject, target, memory, nowMs, because, wave);
   }
 
   /**
@@ -886,11 +841,8 @@ export class WardenAutoMoveService {
           config,
           memory,
           nowMs,
-          'now',
           target,
           TRIGGER_WORDS[subject.trigger](proposal.from),
-          undefined,
-          undefined,
         );
         if (!sameMemory(result.memory, memory)) await this.ports.ledger.write(result.memory);
         return result.moved ? 'moved' : { refused: result.action?.detail ?? 'it was not moved' };
@@ -900,48 +852,22 @@ export class WardenAutoMoveService {
     });
   }
 
-  /** The part of a move that touches the ferret: its background jobs, the last look at the owner's hold, the move, the ledger. */
+  /**
+   * The part of an APPROVED move that touches the ferret: its background jobs, the last look at the owner's hold, the move,
+   * the ledger. A job the Warden may not stop is the reason the move is refused: the owner reads it in the answer.
+   */
   private async carryOut(
     subject: AutoMoveSubject,
     config: WardenConfig,
     memory: AutoMoveMemory,
     nowMs: number,
-    pace: Pace,
     target: FleetRuntimeView,
     because: string,
-    endedKey: string | undefined,
-    wave: Wave | undefined,
   ): Promise<Considered> {
-    const settings = config.autoMove;
     const jobs = await this.ports.blockingJobs(subject.id);
     let stopped: readonly AgentJob[] = [];
-    let next = memory;
     if (jobs.length > 0) {
-      if (settings.forceStopBackground) {
-        // The facts and jobs reads awaited: nothing is stopped under a card opened since the hold was read.
-        const late = await this.holdNow(subject.id);
-        if (late !== undefined)
-          return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${late}.`);
-        const result = await this.ports.stopJobs(subject.id);
-        stopped = result.stopped;
-        await this.ports.emit(subject.id, 'warden.auto_move_stopped_jobs', {
-          stopped: jobFacts(result.stopped),
-          survivors: jobFacts(result.survivors),
-        });
-        this.ports.journal.record('fleet.warden_auto_move_stopped_jobs', {
-          sessionId: subject.id,
-          stopped: result.stopped.map(job => job.pid),
-          survivors: result.survivors.map(job => job.pid),
-        });
-        if (result.survivors.length > 0)
-          return await this.holdAndTell(
-            subject,
-            memory,
-            nowMs,
-            'survivors',
-            `Not moved although ${because}: these background jobs were still running after the Warden stopped them: ${jobList(result.survivors)}.`,
-          );
-      } else if (pace === 'now') {
+      if (!config.autoMove.forceStopBackground)
         return this.hold(
           subject,
           memory,
@@ -949,45 +875,29 @@ export class WardenAutoMoveService {
           'jobs',
           `Not moved although ${because}: its background jobs are still running (${jobList(jobs)}), and the Warden may not stop them.`,
         );
-      } else if (subject.trigger === 'login_ended') {
-        // A ferret on a dead login cannot read a turn, so asking it to stop its jobs cannot work: it is parked instead.
-        return this.hold(
-          subject,
-          memory,
-          nowMs,
-          'jobs',
-          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)}), and the Warden may not stop them. It stays where it is and carries on by itself once ${subject.agent} is signed in again.`,
-        );
-      } else {
-        const asked = sessionMemory(memory, subject.id).asked;
-        if (asked === undefined || asked.from !== subject.agent) {
-          await this.ports.askToStopJobs(subject.id);
-          await this.ports.emit(subject.id, 'warden.auto_move_asked', {
-            to: target.wrapper,
-            jobs: jobs.map(job => job.pid),
-            waitMinutes: settings.waitMinutes,
-          });
-          this.ports.journal.record('fleet.warden_auto_move_asked', {
-            sessionId: subject.id,
-            jobs: jobs.map(job => job.pid),
-          });
-          return {
-            memory: withSession(memory, subject.id, entry => ({
-              ...entry,
-              asked: { at: isoFromMs(nowMs), trigger: subject.trigger, from: subject.agent },
-            })),
-            moved: false,
-          };
-        }
-        if (!askExpired(asked, settings.waitMinutes, nowMs)) return { memory, moved: false };
+      // The facts and jobs reads awaited: nothing is stopped under a card opened since the hold was read.
+      const late = await this.holdNow(subject.id);
+      if (late !== undefined)
+        return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${late}.`);
+      const result = await this.ports.stopJobs(subject.id);
+      stopped = result.stopped;
+      await this.ports.emit(subject.id, 'warden.auto_move_stopped_jobs', {
+        stopped: jobFacts(result.stopped),
+        survivors: jobFacts(result.survivors),
+      });
+      this.ports.journal.record('fleet.warden_auto_move_stopped_jobs', {
+        sessionId: subject.id,
+        stopped: result.stopped.map(job => job.pid),
+        survivors: result.survivors.map(job => job.pid),
+      });
+      if (result.survivors.length > 0)
         return await this.holdAndTell(
           subject,
           memory,
           nowMs,
-          'jobs',
-          `Not moved although ${because}: it was asked to stop its background jobs ${settings.waitMinutes} min ago and these still run: ${jobList(jobs)}.`,
+          'survivors',
+          `Not moved although ${because}: these background jobs were still running after the Warden stopped them: ${jobList(result.survivors)}.`,
         );
-      }
     }
 
     // Everything above awaited (facts, jobs, stopping them): read the hold once more, immediately before the move.
@@ -1005,32 +915,18 @@ export class WardenAutoMoveService {
       agent: target.wrapper,
       fromAgent: subject.agent,
     };
-    // Phase one of two: the INTENT is on disk before the ferret is touched, so a crash from here on is found and redone.
-    let current = memory;
-    if (endedKey !== undefined && subject.loginId !== undefined) {
-      current = withEnd(memory, endedKey, endRecord(subject, 'intent', target.wrapper, nowMs));
-      await this.ports.ledger.write(current);
-    }
     try {
       // NEVER FORCED, force-stop or not. Stopping its jobs is all the owner allowed; the move's own safety
       // check then reads the pane afresh, and anything else in the way — work it cannot see, a blocker that is not
       // one of the ferret's jobs, a job that came back — still keeps the ferret where it is.
       await this.ports.move(subject.id, { agent: target.wrapper, note });
     } catch (error) {
-      // A move that was REFUSED is not a crash: its intent is withdrawn, and the failed hold keeps the episode from looping.
-      const cleared = endedKey === undefined ? current : withoutEnd(current, endedKey);
-      next = withSession(cleared, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
+      // A move that was REFUSED is not a crash: the failed hold keeps the episode from looping.
+      const next = withSession(memory, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
       const detail = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.`;
-      // One item per login is Logins' (P5): a refused move of a `login_ended` ferret is listed, never told per ferret.
-      if (subject.trigger !== 'login_ended') await this.tell(subject, `Moving ${subject.id} failed`, detail);
+      await this.tell(subject, `Moving ${subject.id} failed`, detail);
       await this.listFailed(subject.id, detail);
       return { memory: next, action: { ...base, outcome: 'failed', detail }, moved: false };
-    }
-    next = recordMove(current, subject.id, nowMs);
-    if (endedKey !== undefined && subject.loginId !== undefined) {
-      // Phase two: done. The wave counts it, so the next ferret goes to the login with the least so far.
-      next = withEnd(next, endedKey, endRecord(subject, 'done', target.wrapper, nowMs));
-      wave?.placed.set(target.wrapper, (wave.placed.get(target.wrapper) ?? 0) + 1);
     }
     const detail =
       `Moved it from ${subject.agent} to ${target.wrapper} because ${because}.` +
@@ -1047,7 +943,7 @@ export class WardenAutoMoveService {
       to: target.wrapper,
       trigger: subject.trigger,
     });
-    return { memory: next, action: { ...base, outcome: 'done', detail }, moved: true };
+    return { memory: recordMove(memory, subject.id, nowMs), action: { ...base, outcome: 'done', detail }, moved: true };
   }
 
   /**

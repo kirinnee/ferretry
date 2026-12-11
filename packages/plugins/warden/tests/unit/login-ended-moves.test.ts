@@ -8,7 +8,6 @@ import {
   type AutoMoveMemory,
   chooseFailoverTarget,
   chooseMoveTarget,
-  crossesLogin,
   EMPTY_AUTO_MOVE_MEMORY,
   endKey,
   type LoginEndRecord,
@@ -92,7 +91,6 @@ interface Rig {
   readonly resumed: string[];
   readonly notices: { sessionId: string; trigger: string; title: string }[];
   readonly agents: Map<string, string>;
-  readonly asked: string[];
   ledger: unknown;
 }
 
@@ -117,16 +115,12 @@ function rig(
     resumed: [],
     notices: [],
     agents: new Map(Object.entries(agents)),
-    asked: [],
     ledger: options.ledger,
   };
   const service = new WardenAutoMoveService({
     facts: async () => fleetFacts,
     ownerHold: async sessionId => await options.ownerHold?.(sessionId),
     blockingJobs: async () => (options.jobs ?? []) as never,
-    askToStopJobs: async sessionId => {
-      state.asked.push(sessionId);
-    },
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
       await options.move?.(state);
@@ -188,17 +182,6 @@ describe('no label decides where a ferret may go', () => {
 
     // Assert
     for (const choice of [any, named, verdict]) should(choice.kind).equal('chosen');
-  });
-
-  it('should call a move another login whenever the two runtimes sit on different logins, and only then', () => {
-    // Arrange
-    const a = runtime('claude-a');
-    const b = runtime('claude-b');
-    const sameLogin = runtime('claude-c', { credential: a.credential });
-
-    // Assert
-    should(crossesLogin(a, b)).be.true();
-    should(crossesLogin(a, sameLogin)).be.false();
   });
 });
 
@@ -263,6 +246,30 @@ describe('login_ended moves', () => {
     should(r.moves).deepEqual([]);
     should(r.proposed.map(entry => entry.agent)).deepEqual(['claude-work-wrapper']);
     should(r.notices).deepEqual([]);
+  });
+
+  it('should park a ferret whose login ended when no other login can take it, say so once, and tell nobody', async () => {
+    // Arrange: the dead login is the only one there is.
+    const alone = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [runtime('claude-4')],
+      credentials: [login('claude-4-login', { ended: ENDED })],
+      tools: [tool('claude', true)],
+    });
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+    const r = rig(alone, onDead(['f0']));
+
+    // Act
+    const first = await r.service.run({ fleet, config: config(), nowMs: NOW });
+    const second = await r.service.run({ fleet, config: config(), nowMs: NOW + 60_000 });
+
+    // Assert
+    should(r.proposed).deepEqual([]);
+    should(first.actions.map(action => action.outcome)).deepEqual(['held']);
+    should(first.actions[0]?.detail).containEql('carries on by itself once claude-4-wrapper is signed in again');
+    should(second.actions).deepEqual([]);
+    should(r.notices).deepEqual([]);
+    should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
   });
 
   it('should ask once per ferret, not again on the next sweep, and park each without a notice', async () => {
@@ -330,7 +337,7 @@ describe('login_ended moves', () => {
     should(ends(r)[key]?.phase).equal('done');
   });
 
-  it('should leave an approved move that was refused where it is: the ferret stays parked, and the owner reads why', async () => {
+  it('should leave an approved move that was refused where it is: the ferret stays parked, and the owner reads why and is told', async () => {
     // Arrange
     const r = rig(world(), onDead(['f0']), {
       move: () => {
@@ -347,7 +354,7 @@ describe('login_ended moves', () => {
     should(r.moves).deepEqual([]);
     should((outcome as { refused: string }).refused).containEql('the move preflight said no');
     should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
-    should(r.notices).deepEqual([]);
+    should(r.notices.map(notice => notice.title)).deepEqual(['Moving f0 failed']);
   });
 
   it('should spread the proposals for 30 ferrets evenly over 2 subscriptions and 1 token login', async () => {
@@ -456,7 +463,6 @@ describe('login_ended moves', () => {
       },
       ownerHold: async () => undefined,
       blockingJobs: async () => [],
-      askToStopJobs: async () => undefined,
       stopJobs: async () => ({ stopped: [], survivors: [] }),
       move: async (sessionId, request) => {
         base.moves.push({ sessionId, agent: request.agent });
@@ -814,7 +820,6 @@ describe('a login_ended ferret that is held is parked, never told, and resumed o
     await r.service.run({ fleet, config: config(), nowMs: NOW });
 
     // Assert
-    should(r.asked).deepEqual([]);
     should(r.moves).deepEqual([]);
     should(r.notices).deepEqual([]);
     should(parkedPhases(r)).deepEqual(['f0:parked']);
