@@ -27,6 +27,7 @@ import { App } from './shell/app.tsx';
 import { createBrowserInstallPrompt } from './shell/install-prompt.ts';
 import { ShellRuntime } from './shell/runtime.ts';
 import { browserHeldStores } from './storage/held-store.ts';
+import { keepStorageForPairings } from './storage/keep-storage.ts';
 import type { KeyValueStore } from './storage/records.ts';
 import { preloadThemeFonts } from './theme/fonts.ts';
 import { ThemePreferenceStore } from './theme/preferences.ts';
@@ -37,7 +38,6 @@ import './ui/design-system.css';
 
 const host = document.getElementById('root');
 if (!host) throw new Error('missing #root — the host document is not this app’s index.html'); // never a silent fallback
-
 /** This origin's localStorage, or `null` where the browser refuses it (a private window, a sandbox). */
 function localStore(): KeyValueStore | null {
   try {
@@ -135,6 +135,7 @@ const layouts = new DeviceLayoutStore(storage);
 // Another tab changed the theme, this device's layout or its pairings (`fy pair --open`): take it on without writing it back.
 const shared = [themes, layouts, daemons];
 window.addEventListener('storage', () => shared.forEach(store => void store.adopt()));
+keepStorageForPairings(daemons, navigator); // ask the browser not to evict the pairings (a request, never a gate)
 preloadThemeFonts(themes.snapshot().style);
 installPortraitLock(window, document); // a phone held sideways gets today's portrait gate
 themes.subscribe(() => preloadThemeFonts(themes.snapshot().style));
@@ -142,7 +143,6 @@ themes.subscribe(() => preloadThemeFonts(themes.snapshot().style));
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   void navigator.serviceWorker.register(trustedWorkerUrl('/sw.verified.js'), { scope: '/' }).catch(() => {});
 }
-
 createRoot(host).render(
   <StrictMode>
     <App {...{ runtime, themes, layouts, install }} browser={window} scroll={new ScrollMemory(tabStore())} />
