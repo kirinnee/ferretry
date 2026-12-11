@@ -6,6 +6,8 @@
  *     synchronous), so the call keeps its place in the queue until the worker really answers.
  *   - At most 64 calls are in flight per database; the 65th answers `busy` at once.
  *   - A sweep is chunked (500 rows per transaction) and yields to the event loop between chunks.
+ *   - A file at its previous format is upgraded by its worker: the added columns at open, the backfill as `upgrade` calls
+ *     this end sends (CORE-76b); every other call answers `upgrading` with a percent until the last batch commits.
  *   - The worker is supervised. When its thread exits, or its oldest unanswered call is 5× its deadline old (the worker
  *     answers in order, so it is stuck), it is terminated and opened again with a backoff; the file is WAL, so killing
  *     it mid-transaction loses nothing that was committed. Calls it held answer `timeout` (the outcome is unknown: retry
@@ -25,6 +27,7 @@ import {
   type MutationAnswer,
   type ReleaseAnswer,
   type SweepAnswer,
+  type UpgradeAnswer,
   type WireReply,
   sharedClockMs,
   type WorkerHealth,
@@ -147,6 +150,9 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
   let current: Running | undefined;
   let watchdog: Cancel | undefined;
   let backoff: (() => void) | undefined;
+  let upgrading = false;
+  let upgradePercent = 0;
+  let driving = 0;
 
   const teardown = async (running: Running | undefined): Promise<void> => {
     if (running === undefined || running.torn) return;
@@ -215,6 +221,8 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
       }),
     );
     const ready = await opened;
+    upgrading = ready?.upgrading === true;
+    if (upgrading) upgradePercent = ready?.percent ?? 0;
     if (ready === undefined) {
       await teardown(running);
       return new Error('the database worker did not open its file in time');
@@ -260,6 +268,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
         restarts += 1;
         state = 'up';
         for (const wait of parked.splice(0)) if (!wait.settled) post(wait);
+        if (upgrading) void drive(); // a killed worker resumes from its cursor row
         return;
       }
       lastError = failure.message;
@@ -303,6 +312,37 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     throw first;
   }
   state = 'up';
+
+  /**
+   * The backfill of the file's format step (CORE-76b): one `upgrade` call per batch, each its own transaction on the
+   * worker, with a pause of four times the batch's own time between them (about a fifth of the worker's time) so the
+   * queue is never starved. Another call to the store answers `upgrading` meanwhile. A restart starts a new driver.
+   */
+  async function drive(): Promise<void> {
+    const mine = ++driving;
+    while (mine === driving && state === 'up') {
+      const started = performance.now();
+      const answer = await call<UpgradeAnswer>({ op: 'upgrade' }, { deadlineMs: 5 * deadlineMs });
+      if (mine !== driving) return;
+      if (!answer.ok && answer.error.kind !== 'timeout' && answer.error.kind !== 'busy') {
+        upgrading = false; // a stopped file is not "upgrading 42%": lastError says why, and a restart resumes
+        lastError =
+          answer.error.kind === 'failed'
+            ? answer.error.message
+            : answer.error.kind === 'damaged'
+              ? answer.error.damage.sentence
+              : answer.error.kind;
+        return;
+      }
+      if (answer.ok) upgradePercent = answer.value.percent;
+      if (answer.ok && answer.value.done) {
+        upgrading = false;
+        return;
+      }
+      await clock.sleep(milliseconds(answer.ok ? Math.max(1, Math.round(4 * (performance.now() - started))) : 250));
+    }
+  }
+  if (upgrading) void drive();
 
   function call<T>(request: DbRequest, callOptions: CallOptions = {}): Promise<DbResult<T>> {
     if (state === 'closed') return Promise.resolve(err(failed('the database is closed')));
@@ -380,6 +420,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
       state,
       restarts,
       deadEffects,
+      ...(upgrading ? { upgrading: true as const, upgradePercent } : {}),
       ...(lastError === undefined ? {} : { lastError }),
     }),
     close: async () => {

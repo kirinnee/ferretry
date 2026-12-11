@@ -223,6 +223,7 @@ describe('every refusal of the worker has its sentence', () => {
       [TOO_LARGE, '2000000'],
       [{ kind: 'damaged', damage }, 'damaged'],
       [{ kind: 'lease-lost', effectId: 'e1' }, 'e1'],
+      [{ kind: 'upgrading', percent: 42 }, '42%'],
       [{ kind: 'failed', message: 'boom' }, 'boom'],
     ];
     for (const [failure, sentence] of sentences) {

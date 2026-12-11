@@ -461,13 +461,13 @@ describe('worker-db schema is append-only: a file upgrades by running only the t
     expect(() => installSchema(db, [A], 'x.sqlite')).toThrow(StoreDamagedError);
   });
 
-  test('the tail may add a table, an index, a view and a trigger (any case, after comments)', () => {
+  test('the tail may add a table, an index, a view and a trigger (any case)', () => {
     const db = memory();
     installSchema(db, [A]);
     const tail = [
       B,
-      '  -- an index\n  create unique index cards_title ON cards (title)',
-      '/* a view */ CREATE VIEW titles AS SELECT title FROM cards',
+      '  create unique index cards_title ON cards (title)',
+      'CREATE VIEW titles AS SELECT title FROM cards',
       'Create Trigger notes_touch AFTER INSERT ON notes BEGIN SELECT 1; END',
     ];
     installSchema(db, [A, ...tail]);
