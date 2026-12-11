@@ -1,6 +1,6 @@
 import {
   invitationRedeemableByAnotherDevice,
-  PAIRING_CODE_TTL_SECONDS,
+  pairingCodeTtlSeconds,
   type PairingCodeMintResponse,
   type PairingMintOutcome,
   pairingMintOutcome,
@@ -190,9 +190,9 @@ export class PairController {
     if (!Number.isFinite(remaining) || remaining <= 0) {
       throw new Error('the daemon minted a code that has already expired — check the clock on this host');
     }
-    if (remaining > PAIRING_CODE_TTL_SECONDS * 1_000 + TTL_TOLERANCE_MS) {
+    if (remaining > pairingCodeTtlSeconds() * 1_000 + TTL_TOLERANCE_MS) {
       throw new Error(
-        `the daemon minted a code that outlives the ${PAIRING_CODE_TTL_SECONDS}s pairing window — refusing to show it`,
+        `the daemon minted a code that outlives the ${pairingCodeTtlSeconds()}s pairing window — refusing to show it`,
       );
     }
     return remaining;

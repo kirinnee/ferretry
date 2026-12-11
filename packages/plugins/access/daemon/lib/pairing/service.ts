@@ -11,7 +11,7 @@ import {
   HOSTED_APP_ORIGIN,
   LIMITED_DEVICE_GRANTS,
   PAIRING_CODE_MAX_ATTEMPTS,
-  PAIRING_CODE_TTL_SECONDS,
+  pairingCodeTtlSeconds,
   type PairedDevice,
   PairedDeviceSchema,
   type PairingCode,
@@ -413,6 +413,11 @@ interface PairingServiceOptions {
    */
   readonly liveWindow?: LiveWindowLedger;
   /**
+   * How long a minted code lives. Absent: `pairingCodeTtlSeconds()`, two minutes in every build but a try build (an hour).
+   * A suite names one to prove each; production wiring never does.
+   */
+  readonly codeTtlSeconds?: 120 | 3_600;
+  /**
    * The machine's idle period in days, read at every check so a shortened one applies at the next
    * (`idleExpiryDays`, `docs/design/zero-trust.md` B6). Absent means {@link DEVICE_IDLE_EXPIRY_DAYS}.
    */
@@ -510,7 +515,8 @@ export class PairingService {
 
     const pairingId = PairingIdSchema.parse(this.options.cryptography.pairingId());
     const code = PairingCodeSchema.parse(this.options.cryptography.pairingCode());
-    const expiresAtMs = this.options.clock.now() + PAIRING_CODE_TTL_SECONDS * 1_000;
+    const ttlSeconds = this.options.codeTtlSeconds ?? pairingCodeTtlSeconds();
+    const expiresAtMs = this.options.clock.now() + ttlSeconds * 1_000;
     const expiresAt = instant(expiresAtMs);
     // Written down BEFORE the answer below can leave this method: from here a page may show the code.
     this.liveWindow.open(pairingId, expiresAtMs);
@@ -520,7 +526,7 @@ export class PairingService {
     return PairingCodeMintResponseSchema.parse({
       pairingId,
       code,
-      ttlSeconds: PAIRING_CODE_TTL_SECONDS,
+      ttlSeconds,
       expiresAt,
       daemonId: this.daemonId,
       daemonName: this.daemonName,

@@ -7,6 +7,7 @@
  *   fy-try login status         whether each try login is signed in and allowed
  *   fy-try up <pr> [--no-app]   build the PR's merge commit, start its container, seed it, prove the logins are personal
  *   fy-try pair <pr>            the loop the owner meets in a terminal: a fresh pairing link until one is redeemed
+ *   fy-try link <pr> --out <f>  write ONE connect link (an hour on a try-login instance) into a 0600 file, printing nothing secret
  *   fy-try status               one line per slot
  *   fy-try down <pr>            remove the container and everything of the instance
  *
@@ -63,6 +64,10 @@ import {
   appLink,
   appOrigin,
   baseTree,
+  slotsUnreadableSentence,
+  buildsAsTry,
+  ownerAskedProblem,
+  parseLinkArgs,
   buildContainerName,
   buildRunArgs,
   buildTree,
@@ -145,6 +150,7 @@ import {
   ensureDir,
   placeCredential,
   readCapFor,
+  safeReadFile,
   safeReadJson,
   sweepStaging,
   withStagingUntilSignal,
@@ -152,6 +158,8 @@ import {
 } from './login-files.ts';
 import { readSlotLoginYaml } from './slot-files.ts';
 import { copyBuiltFile } from './safe-copy.ts';
+import { runLink } from './link-run.ts';
+import { acquireLinkLock, forgetLinkFile, linkLockPath, writeLinkFile } from './link-files.ts';
 
 // ─── the machine ─────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -309,8 +317,13 @@ function ensureImage(): string | undefined {
 
 // ─── state ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const readSlots = (): readonly SlotRecord[] =>
-  parseSlots(existsSync(SLOTS_FILE) ? readFileSync(SLOTS_FILE, 'utf8') : undefined);
+/** The slot table, read without following a link: `ownerAsked` in it is what lets a real-login instance get an hour link. */
+function readSlots(): readonly SlotRecord[] {
+  const read = safeReadFile(SLOTS_FILE);
+  if (read.kind === 'missing') return [];
+  if (read.kind !== 'ok') return fail(slotsUnreadableSentence(SLOTS_FILE, read.kind));
+  return parseSlots(read.text);
+}
 
 function writeSlots(records: readonly SlotRecord[]): void {
   mkdirSync(ROOT, { recursive: true, mode: 0o700 });
@@ -622,7 +635,13 @@ function toolchainDirs(repoDir: string): readonly string[] {
 }
 
 /** Fetch the PR's merge ref, export it, build it in a throwaway container, copy the three binaries into the slot. */
-async function buildDaemon(pr: number, slot: number, mergeCommit: string, repoDir: string): Promise<string> {
+async function buildDaemon(
+  pr: number,
+  slot: number,
+  mergeCommit: string,
+  repoDir: string,
+  tryBuild: boolean,
+): Promise<string> {
   const fetch = host(['git', 'fetch', '--quiet', 'origin', `refs/pull/${pr}/merge`], { cwd: repoDir });
   if (fetch.code !== 0) fail(`git fetch of PR ${pr}'s merge ref failed: ${fetch.err.trim()}`);
   const fetched = host(['git', 'rev-parse', 'FETCH_HEAD'], { cwd: repoDir }).out.trim();
@@ -651,7 +670,7 @@ async function buildDaemon(pr: number, slot: number, mergeCommit: string, repoDi
     const compiling = Date.now();
     step(`building PR ${pr} (${short(mergeCommit)}) in container ${buildContainerName(slot)}`);
     const code = await new Promise<number>(resolve => {
-      const child = spawn('docker', [...buildRunArgs(slot, pr, tree, toolDirs, stamp)], {
+      const child = spawn('docker', [...buildRunArgs(slot, pr, tree, toolDirs, stamp, tryBuild)], {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       writeFileSync(log, '');
@@ -776,7 +795,13 @@ function swapDone(slot: number): void {
 
 // ─── up ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-async function up(pr: number, noApp: boolean, want: number | undefined, logins: LoginMode): Promise<void> {
+async function up(
+  pr: number,
+  noApp: boolean,
+  want: number | undefined,
+  logins: LoginMode,
+  ownerAsked = false,
+): Promise<void> {
   upLogins = logins;
   // Ctrl-C or a kill mid-build must undo the same things a failure does: the build tree, the half-built `bin.new/`, a reserved
   // slot that has no build yet, and the build container. (`fail` runs the hooks once; so does this.)
@@ -833,7 +858,7 @@ async function up(pr: number, noApp: boolean, want: number | undefined, logins: 
     (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }) as const,
   );
   const repoDir = repoRoot();
-  const built = await buildDaemon(pr, slot, mergeCommit, repoDir);
+  const built = await buildDaemon(pr, slot, mergeCommit, repoDir, buildsAsTry(logins, ownerAsked));
   const app = await appSettled;
   if ('error' in app) {
     fail(`the app build failed, so nothing was started: ${app.error}`);
@@ -867,6 +892,7 @@ async function up(pr: number, noApp: boolean, want: number | undefined, logins: 
         ...(readSlots().find(record => record.slot === slot) ?? { created: new Date().toISOString(), pr, slot }),
         sha: built,
         logins,
+        ownerAsked: ownerAsked ? (true as const) : undefined,
         ...(appRun === undefined ? {} : { appRunId: appRun.id }),
       }),
     ),
@@ -1050,6 +1076,7 @@ async function pair(pr: number): Promise<void> {
   if (record === undefined) fail(`PR ${pr} has no instance; run: fy-try up ${pr}`);
   const slot = record?.slot ?? 0;
   if (!containerRunning(slot)) fail(`${containerName(slot)} is not running; run: fy-try up ${pr}`);
+  takeMinterLock(slot);
   const pull = readPull(pr);
   const header = pairHeader(pr, pull.title, record?.sha);
   const deadline = Date.now() + PAIR_LOOP_LIMIT_MS;
@@ -1116,6 +1143,72 @@ async function pair(pr: number): Promise<void> {
   process.exit(1);
 }
 
+// ─── link ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** One minter per instance: `link` and `pair` both take this, and give it back on every way out. */
+function takeMinterLock(slot: number): void {
+  const lock = acquireLinkLock(linkLockPath(slotRoot(ROOT, slot)));
+  if (!lock.held) {
+    fail(
+      `another fy-try link or pair is minting codes on ${containerName(slot)} (pid ${lock.holder}); a second minter would replace the code the first is showing. Wait for it, or stop it.`,
+    );
+    return;
+  }
+  process.on('exit', () => lock.release());
+}
+
+/**
+ * `link <pr> --out <file>`: mint ONE code on the instance and write ONLY its link into the file (the steps are `runLink`'s). The
+ * mint is `fy pair --no-wait` in the container with its output held in memory. Nothing here prints the link, the code or the
+ * screen: the only output is a sentence saying where the file is and how long the link lasts.
+ */
+async function link(request: Extract<ReturnType<typeof parseLinkArgs>, { kind: 'mint' }>): Promise<void> {
+  const outcome = await runLink(
+    {
+      record: pr => readSlots().find(item => item.pr === pr),
+      running: containerRunning,
+      mint: slot => fyCall(slot, ['pair', '--no-wait']),
+      devices: slot => {
+        const listed = fyCall(slot, ['device', 'ls', '--json']);
+        return listed.code === 0 ? json(listed.out) : undefined;
+      },
+      write: (file, line, replace) => writeLinkFile(file, line, { replace }),
+      forget: file => forgetLinkFile(file),
+      lock: slot => {
+        const lock = acquireLinkLock(linkLockPath(slotRoot(ROOT, slot)));
+        if (!lock.held) {
+          return `another fy-try link or pair is minting codes on ${containerName(slot)} (pid ${lock.holder}); a second minter would replace the code the first is showing. Wait for it, or stop it.`;
+        }
+        process.on('exit', () => lock.release());
+        return undefined;
+      },
+      say: line => console.log(line),
+      now: () => Date.now(),
+      sleep: ms => Bun.sleep(ms),
+      onStop: stop => {
+        for (const [signal, code] of [
+          ['SIGINT', 130],
+          ['SIGTERM', 143],
+        ] as const)
+          process.on(signal, () => {
+            stop(signal, code);
+            process.exit(code);
+          });
+      },
+    },
+    request,
+  );
+  if (!outcome.ok) return fail(outcome.sentence);
+  if (outcome.exitCode !== 0) process.exit(outcome.exitCode);
+}
+
+/** `link <pr> --forget <file>`: delete a link file, only if it is a plain file of yours. */
+function forgetLink(file: string): void {
+  const refused = forgetLinkFile(file);
+  if (refused !== undefined) return fail(refused);
+  console.log(`deleted ${file}`);
+}
+
 // ─── status ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** `docker stats` for the one container: the memory it uses against its cap. */
@@ -1178,10 +1271,15 @@ async function down(pr: number): Promise<void> {
 const usage = `usage:
   fy-try login claude|codex   sign in a try login (once; personal accounts only)
   fy-try login status         is each try login signed in and allowed?
-  fy-try up <pr> [--no-app] [--slot=0-2] [--real-logins]
+  fy-try up <pr> [--no-app] [--slot=0-2] [--real-logins [--owner-asked]]
                               build the PR and start its test instance with the try logins
                               (--real-logins: the owner's REAL logins; only on request, one ready PR at a time)
+                              (--owner-asked: also build the hour-link daemon on it; only when the owner asked for that)
   fy-try pair <pr>            show a fresh pairing link until a device pairs
+  fy-try link <pr> --out <file> [--replace] [--roll <minutes>]
+                              write ONE connect link (60 minutes on a try-login instance, 2 on a real-login one)
+                              into a new 0600 file; never prints it. --roll keeps it fresh until a device pairs
+  fy-try link <pr> --forget <file>   delete such a file
   fy-try status               every instance
   fy-try down <pr>            remove an instance and everything of it`;
 
@@ -1200,6 +1298,11 @@ async function main(argv: readonly string[]): Promise<void> {
     const harness = parseLoginHarness(operands[0]);
     return harness === undefined ? fail(`login takes claude, codex or status\n${usage}`) : login(harness);
   }
+  if (verb === 'link') {
+    const request = parseLinkArgs(rest);
+    if (request.kind === 'refused') return fail(request.sentence);
+    return request.kind === 'forget' ? forgetLink(request.file) : link(request);
+  }
   if (verb === 'up' || verb === 'pair' || verb === 'down') {
     if (pr === undefined || operands.length !== 1) return fail(`${verb} needs one PR number\n${usage}`);
     const badSlot = flags.find(flag => flag.startsWith('--slot=') && parseSlotFlag(flag) === undefined);
@@ -1208,16 +1311,27 @@ async function main(argv: readonly string[]): Promise<void> {
     }
     const unknown = flags.filter(
       flag =>
-        !(verb === 'up' && (flag === '--no-app' || flag === '--real-logins' || parseSlotFlag(flag) !== undefined)),
+        !(
+          verb === 'up' &&
+          (flag === '--no-app' ||
+            flag === '--real-logins' ||
+            flag === '--owner-asked' ||
+            parseSlotFlag(flag) !== undefined)
+        ),
     );
     if (unknown.length > 0) return fail(`unknown option ${unknown.join(' ')}\n${usage}`);
     const slotFlag = flags.find(flag => flag.startsWith('--slot='));
+    const mode: LoginMode = flags.includes('--real-logins') ? 'real' : 'try';
+    const asked = flags.includes('--owner-asked');
+    const askedProblem = verb === 'up' ? ownerAskedProblem(asked, mode) : undefined;
+    if (askedProblem !== undefined) return fail(askedProblem);
     if (verb === 'up')
       return up(
         pr,
         flags.includes('--no-app'),
         slotFlag === undefined ? undefined : parseSlotFlag(slotFlag),
-        flags.includes('--real-logins') ? 'real' : 'try',
+        mode,
+        asked,
       );
     return verb === 'pair' ? pair(pr) : down(pr);
   }

@@ -372,6 +372,32 @@ not who will **redeem**; the normal phone journey is minted locally and redeemed
 - the comparison is constant-time and runs even when there is no active code, so timing says nothing
   about whether one exists.
 
+### Try builds only: a code that lives an hour
+
+A **try build** is the daemon that `scripts/local/try/` compiles in a throwaway Docker container (and the hosted try app) to test one
+pull request. It is the only build in which a pairing code lives **60 minutes** instead of two, so the owner can be handed one
+connect link on his agenda and use it when he gets to it (`fy-try link`, [scripts/local/try/README.md](../scripts/local/try/README.md)).
+
+- **What changes:** the code's lifetime (`pairingCodeTtlSeconds()`, 3 600 s), the daemon says `tryInstance: <pr>` on
+  `GET /v1/health`, and the app shows a red "TEST INSTANCE · PR n" banner. Nothing else about pairing moves.
+- **What does not change:** a code still works **once**; the next mint still replaces it; the budget is still **five
+  guesses per code** (and the separate five on the relay path) — a **count**, not a rate, so an hour gives an attacker no more guesses
+  than two minutes did; a daemon still grants at most 10 redemptions an hour and holds at most 32 devices. A device that pairs
+  holds what any new device holds (the grants of [What a new device may do](#what-a-new-device-may-do)); the instance is
+  seeded with no passkey, so on it that is a full device grant until revoked or one day idle.
+- **How it stays off a real install:** it is a **compile-time define** (`__FY_TRY_INSTANCE__`), not a setting. No file,
+  environment variable or route turns it on. Only `fy-try`'s in-container compile of a **try-login** instance (or an owner-asked real-login one) and
+  `pwa-pages-try.yaml`'s build job set it (through `scripts/ci/hosted-app-origin.sh`, which requires a try origin too), and
+  `scripts/validate/try-instance.sh` fails if any release, preview, nix or CI route can. A daemon built with it **refuses to
+  boot** (exit 78, one sentence) unless its hosted-app origin is `https://try-pr-<n>.ferretry-try.pages.dev`, its port is 7600–7602
+  and `FY_TRY_SLOT` is 0, 1 or 2 — `fy-try` sets that variable on its containers. (The design first said "`FY_HOME` under
+  `~/.fy-try`"; inside Docker `FY_HOME` is the ordinary `~/.ferretry`, so the slot is the fact.)
+- **Real logins get the hour only when the owner asked.** An instance that mounts the owner's real logins is built **without** the define
+  (so its daemon mints two-minute codes whoever asks) unless the lead passed `--owner-asked` to `fy-try up --real-logins`, and `fy-try link`
+  refuses on it unless that build record AND the flag on the call both say so.
+- **The link may be copied onto the owner's agenda item.** That is an owner-accepted residual for try instances only: the copy is a
+  live credential until its code is paired or expires (an hour at most).
+
 ### What bounds how many devices
 
 A paired device may mint a code and redeem it itself, so guesses are not the only thing to bound. A

@@ -1,4 +1,4 @@
-import { HOSTED_APP_ORIGIN } from '@ferretry/kernel/contract';
+import { HOSTED_APP_ORIGIN, TRY_INSTANCE } from '@ferretry/kernel/contract';
 import { durationWords, InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { CAPABILITY_NAMES, type CapabilityName, CapabilityGrantsSchema } from '@ferretry/core-gate/contract';
@@ -7,8 +7,21 @@ import { ADVERTISEMENT_REFUSALS, type AdvertisementRefusal } from './address.ts'
 
 /** Pairing codes are deliberately short-lived and have a small online-attempt budget. */
 export const PAIRING_CODE_TTL_SECONDS = 120 as const;
+/**
+ * TRY BUILDS ONLY: a code minted by a fy-try test instance lives an hour (the owner's connect link on his agenda). Nothing
+ * else about the code changes: still single use, still 5 guesses per code (`PAIRING_CODE_MAX_ATTEMPTS`, a count and not a
+ * rate, so a longer life gives no more guesses), still replaced by the next mint, still at most 10 grants an hour.
+ * A normal build never reaches it: `pairingCodeTtlSeconds` reads a compile-time define (`docs/pairing.md`, "Try builds").
+ */
+export const TRY_PAIRING_CODE_TTL_SECONDS = 3_600 as const;
+/** How long a code of THIS kind of build lives: two minutes, or an hour in a try build. The only reader of the define. */
+export function pairingCodeTtlSeconds(
+  tryBuild: boolean = TRY_INSTANCE,
+): typeof PAIRING_CODE_TTL_SECONDS | typeof TRY_PAIRING_CODE_TTL_SECONDS {
+  return tryBuild ? TRY_PAIRING_CODE_TTL_SECONDS : PAIRING_CODE_TTL_SECONDS;
+}
 /** How long a pairing code lives, in words ("two minutes"): every screen and help text that says it. */
-export const PAIRING_CODE_LIFETIME_WORDS = durationWords(PAIRING_CODE_TTL_SECONDS);
+export const PAIRING_CODE_LIFETIME_WORDS = durationWords(pairingCodeTtlSeconds());
 export const PAIRING_CODE_MAX_ATTEMPTS = 5 as const;
 export const PAIRING_DEVICE_NAME_MAX_LENGTH = 100 as const;
 
@@ -347,7 +360,7 @@ export type PairingReach = (typeof PAIRING_REACHES)[number];
 const mintedCode = {
   pairingId: PairingIdSchema,
   code: PairingCodeSchema,
-  ttlSeconds: z.literal(PAIRING_CODE_TTL_SECONDS),
+  ttlSeconds: z.union([z.literal(PAIRING_CODE_TTL_SECONDS), z.literal(TRY_PAIRING_CODE_TTL_SECONDS)]),
   expiresAt: InstantSchema,
   daemonId: DaemonIdSchema,
   daemonName: DaemonNameSchema,
