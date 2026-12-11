@@ -68,7 +68,6 @@ const fakeStep = (memory: Record<string, unknown>) => {
 interface Options {
   /** What each login's file names (`null`: no file of its own); a login not listed names none. */
   readonly pools?: Readonly<Record<string, 'personal' | 'work' | null>>;
-  readonly commandOf?: (key: string) => Promise<string | undefined>;
   readonly readCount?: { tools: number };
   readonly tools?: readonly HarnessView[];
   readonly memory?: Record<string, unknown>;
@@ -112,7 +111,6 @@ const mountPage = async (options: Options = {}) => {
       }}
       flowOf={flowOf}
       pools={files}
-      {...(options.commandOf === undefined ? {} : { commandOf: options.commandOf })}
       {...(options.makeRuntimes === undefined ? {} : { makeRuntimes: options.makeRuntimes })}
     />,
   );
@@ -376,7 +374,6 @@ const AGY: HarnessView = {
   signIn: 'machine',
   install: { found: true, version: '1.5.26' },
 };
-const PINNED = '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
 
 describe('a tool that signs in through its own CLI on this machine', () => {
   it('has a row with one button, Sign in; nothing is shown or started until the press', async () => {
@@ -389,7 +386,7 @@ describe('a tool that signs in through its own CLI on this machine', () => {
   });
 
   it('gets no Personal / Work choice: it holds no login of ours, so there is no file to mark', async () => {
-    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => PINNED });
+    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' } });
     await press('sign-in');
     await settle();
     expect(view?.container.querySelector('[data-pool-choice]')).toBeNull();
@@ -397,32 +394,34 @@ describe('a tool that signs in through its own CLI on this machine', () => {
     expect(written).toEqual([]);
   });
 
-  it('on the press shows the exact command with a Copy button and says to run it in a terminal; no flow is opened', async () => {
-    await mountPage({
-      tools: [AGY],
-      memory: { agentsOn: 'antigravity' },
-      commandOf: async key => (key === 'antigravity' ? PINNED : undefined),
-    });
+  it('on the press shows the program name (never a path on the host) with a Copy button, the steps and the phone note; no flow is opened', async () => {
+    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' } });
     await press('sign-in');
     await settle();
-    expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe(PINNED);
+    expect(view?.container.querySelector('[data-sign-in-command]')?.textContent).toBe('agy');
     expect(view?.container.querySelector('[data-onboarding-copy]')).not.toBeNull();
-    expect(view?.container.textContent).toContain('terminal on this machine');
+    expect(view?.container.textContent).toContain('open a terminal');
+    expect(view?.container.textContent).toContain('From a phone: not yet, coming next.');
     expect(view?.container.textContent).toContain('Check again');
+    expect(view?.container.textContent).not.toMatch(/\/home\/|\.ferretry|downloads/u);
+    expect(view?.container.querySelector('[data-sign-in-phone]')?.querySelector('button')).toBeNull();
     expect(opened).toEqual([]);
   });
 
-  it('says to run its own command when the machine could not name a path', async () => {
-    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => undefined });
+  it('says to run its own command when it knows no program name for the tool', async () => {
+    await mountPage({
+      tools: [{ ...AGY, key: 'other-machine-tool', label: 'Other' }],
+      memory: { agentsOn: 'other-machine-tool' },
+    });
     await press('sign-in');
     await settle();
     expect(view?.container.querySelector('[data-sign-in-command]')).toBeNull();
-    expect(view?.container.textContent).toContain('its own command');
+    expect(view?.container.textContent).toContain('by its own command');
   });
 
   it('Check again reads the tools once more', async () => {
     const readCount = { tools: 0 };
-    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, commandOf: async () => PINNED, readCount });
+    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' }, readCount });
     await press('sign-in');
     await settle();
     const before = readCount.tools;

@@ -183,13 +183,6 @@ export const blocksNext = (row: SignInRow): boolean => needsLogin(row) && row.st
 export const offersSignIn = (row: SignInRow): boolean =>
   row.keysOnly !== true && (row.state.kind === 'needs-sign-in' || row.state.kind === 'machine');
 
-/**
- * The command as it is shown and copied: a path with a space or a quote is single-quoted for a POSIX shell (a quote inside becomes
- * `'\''`), anything plain stays as it is.
- */
-export const commandWords = (command: string): string =>
-  /^[A-Za-z0-9_@%+=:,./-]+$/u.test(command) ? command : `'${command.replaceAll("'", "'\\''")}'`;
-
 /** Whether a row offers **Use an API key**: every row that is not ready, except one still being checked. */
 export const offersKey = (row: SignInRow): boolean => row.state.kind === 'needs-sign-in' || row.state.kind === 'fixed';
 

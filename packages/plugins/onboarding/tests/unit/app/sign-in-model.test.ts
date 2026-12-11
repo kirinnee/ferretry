@@ -10,7 +10,6 @@ import { ACCEPTED_LOGINS, SUBSCRIPTION_REFUSAL } from '@ferretry/plugin-ferretry
 import {
   type SignInRow,
   blocksNext,
-  commandWords,
   holdWords,
   needsLogin,
   nothingToAsk,
@@ -183,15 +182,6 @@ describe('a tool that signs in through its own CLI on this machine', () => {
     expect(holdWords(rows)).toBe('Sign in to Codex, or press Later.');
     expect(rows.some(blocksNext)).toBe(true);
     expect(rowsOf([AGY], { agentsOn: 'antigravity' }, list()).some(blocksNext)).toBe(false);
-  });
-
-  it('puts the command in single quotes only when it has to', () => {
-    expect(commandWords('agy')).toBe('agy');
-    expect(commandWords('/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity')).toBe(
-      '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity',
-    );
-    expect(commandWords("/Users/me/It's here/agy")).toBe("'/Users/me/It'\\''s here/agy'");
-    expect(commandWords('/Users/Jo Bloggs/agy')).toBe("'/Users/Jo Bloggs/agy'");
   });
 });
 

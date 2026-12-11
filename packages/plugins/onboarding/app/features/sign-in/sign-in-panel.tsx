@@ -11,7 +11,6 @@ import {
   LoginChanged,
   LoginListSchema,
 } from '@ferretry/plugin-logins/contract';
-import { MachineViewSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { z } from 'zod';
 import { HarnessViewSchema } from '../../../contract/index.ts';
@@ -35,11 +34,6 @@ export function createSignInPanel(client: PluginClient) {
       .object({ harnesses: z.array(HarnessViewSchema).optional() })
       .parse(await client.call('GET /v1/onboarding', { quiet: true })).harnesses ?? [];
   const readLogins = async () => LoginListSchema.parse(await client.call('GET /v1/logins', { quiet: true }));
-  /** The absolute command this machine resolves for a tool (`GET /v1/runtimes/machine`: nothing is run to find it), or nothing when it cannot say. */
-  const commandOf = async (key: string): Promise<string | undefined> =>
-    MachineViewSchema.parse(await client.call('GET /v1/runtimes/machine', { quiet: true })).tools.find(
-      tool => tool.harness === key,
-    )?.command;
   const subscribe = (onChange: () => void) => client.subscribe(LoginChanged, onChange);
   const pools = poolFilesOf(client);
   // Next makes the built-in agent's runtime(s) for the key login that made its row Ready. The login's chosen model is not read here yet (a gap
@@ -77,7 +71,7 @@ export function createSignInPanel(client: PluginClient) {
       },
       [daemon],
     );
-    const stable = useMemo(() => ({ readTools, readLogins, subscribe, commandOf, pools, makeRuntimes }), []);
+    const stable = useMemo(() => ({ readTools, readLogins, subscribe, pools, makeRuntimes }), []);
     return <SignInPage step={step} {...stable} flowOf={flowOf} />;
   };
 }

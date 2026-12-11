@@ -328,11 +328,9 @@ export function registerSignInStep(options: SignInStepOptions): void {
 
   // ── Antigravity: the row for a tool whose OWN CLI holds the machine's sign-in (install PR4b) ────────────────────────────────────────
 
-  const AGY_SCENES = ['closed', 'pressed', 'long', 'codex', 'codex-pressed'] as const;
+  const AGY_SCENES = ['closed', 'pressed', 'codex', 'codex-pressed'] as const;
   type AgyScene = (typeof AGY_SCENES)[number];
-  const AGY_PATH = '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
-  const AGY_LONG_PATH =
-    '/home/a-very-long-user-name/.local/share/ferretry-studio/machines/studio-workstation-01/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
+  const AGY_COMMAND = 'agy';
 
   const loadAgy = async (
     tab: Page,
@@ -343,11 +341,11 @@ export function registerSignInStep(options: SignInStepOptions): void {
   ): Promise<void> => {
     const state = scene.startsWith('codex') ? 'agy-codex' : 'agy';
     await tab.goto(
-      `${server?.url.origin ?? ''}/?state=${state}${scene === 'long' ? '&path=long' : ''}&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
+      `${server?.url.origin ?? ''}/?state=${state}&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
     );
     await tab.waitForSelector('[data-choice="antigravity"]');
     if (scene === 'codex-pressed') await tab.locator('[data-choice="antigravity"]').click();
-    if (scene === 'pressed' || scene === 'long' || scene === 'codex-pressed') {
+    if (scene === 'pressed' || scene === 'codex-pressed') {
       await tab.locator('[data-sign-in-detail="antigravity"] [data-sign-in-way="sign-in"]').click();
       await tab.waitForSelector('[data-sign-in-command]');
     }
@@ -423,7 +421,13 @@ export function registerSignInStep(options: SignInStepOptions): void {
           group.getAttribute('data-pool-choice'),
         ),
         terminalSentence: (document.querySelector('[data-sign-in-machine]')?.textContent ?? '').includes(
-          'terminal on this machine',
+          'open a terminal',
+        ),
+        phoneNote: (document.querySelector('[data-sign-in-phone]')?.textContent ?? '').includes(
+          'From a phone: not yet',
+        ),
+        hostPath: /\/home\/|\.ferretry|downloads/u.test(
+          document.querySelector('[data-sign-in-machine]')?.textContent ?? '',
         ),
       };
     });
@@ -440,17 +444,17 @@ export function registerSignInStep(options: SignInStepOptions): void {
     // Antigravity holds no login of ours: it has no Personal / Work choice; only a login that exists (Codex's, beside it) gets one.
     if (page.pools.join(',') !== (scene.startsWith('codex') ? 'codex-main' : ''))
       fails.push(`Personal / Work choices: ${page.pools.join(',') || 'none'}`);
-    const pressed = scene === 'pressed' || scene === 'long' || scene === 'codex-pressed';
+    const pressed = scene === 'pressed' || scene === 'codex-pressed';
     if (pressed) {
-      const expected = scene === 'long' ? AGY_LONG_PATH : AGY_PATH;
+      const expected = AGY_COMMAND;
       if (page.command !== expected) fails.push(`the command is ${page.command ?? 'missing'}`);
       if (!page.copyShown || !page.copyBeside) fails.push('the Copy button is missing or not beside the command');
       if (!page.check) fails.push('no Check again');
-      if (!page.terminalSentence) fails.push('no "terminal on this machine" sentence');
+      if (!page.terminalSentence) fails.push('no "open a terminal" sentence');
+      if (!page.phoneNote) fails.push('no "From a phone" note');
+      if (page.hostPath) fails.push('a path on the host is shown');
       if (page.commandOverflow > 0) fails.push(`the command overflows its box by ${page.commandOverflow}px`);
       if (!page.commandInside) fails.push('the command box leaves the row');
-      if (scene === 'long' && width === 390 && page.commandLines < 2)
-        fails.push('the long command did not wrap at 390');
     } else if (page.command !== null) fails.push('a command is shown before the press');
 
     const text = await textContrast(tab, { within: '[data-step-page]', floor: 4.5 });
