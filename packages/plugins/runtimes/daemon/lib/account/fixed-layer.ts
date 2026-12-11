@@ -348,16 +348,17 @@ export { AGENDA_ENV };
 /**
  * The Agenda mode teaching. Short on purpose — it is in every prompt that turns it on. It teaches the model first
  * (what an agenda is, the three-part test, search-check-open, the states, the tabs as the live document rewritten
- * whole on every update with the chat as its log, tabs holding any kind of content, splitting, chat discussion),
- * then the commands that open, answer, rest, log, split and merge one (docs/pack-mode.md records their budget). It
+ * whole on every update with the chat as its log, tabs holding any kind of content, chat discussion),
+ * then the commands that open, answer and close one (`add`, `answer`, `show`, `ls`, `done`: the verbs 5.0 has;
+ * docs/pack-mode.md records their budget). It
  * teaches no item type: the tabs hold any kind of content (the owner, 2026-11-04: "now agenda doesn't have a "main"
  * type any more"), so the stage chain is the daemon's and `--stage`'s help, not the prompt's.
  */
 export const AGENDA_INSTRUCTION = (fy: string): string =>
   [
-    `Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (\`${fy} search\`): none fits→open, else closest. \`split\` misfits, \`merge\` items that share.`,
+    `Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (\`${fy} search\`): none fits→open, else closest. \`ls\`, \`show <id>\` read the open ones.`,
     `Open: \`${fy} agenda add --title "<topic>" --premise "<now>" --context "<facts>" "<ask>"\`. Title ≤40, ask ≤80. Read cold: no ids/paths/jargon (\`--term X=meaning\`); short points, answer first, no headings. ${AGENDA_SHAPE_LINE} \`--blocking\`=stuck, \`--will-block\`=later, \`--by <time>\`.`,
-    `Needs you buzzes; Resting is quiet. Owner reply/answer rests it; \`answer <id> "…"\` returns it. \`rest <id> --why …\`=working. Ask/answer stack on the topic's ONE item: \`show <id> --yaml\` whole→\`patch <id> --file f\`; chat points there. Float EVERY open ask in premise (where we are) + ask (what I need); answered Q&A→\`History\`, oldest first, with answer. Tabs by kind, serial stays one; steps/explainers stay. Only you mark it \`done\` when nothing's left. Chat: \`log <id> --reply|--rest\` logs their words verbatim; link it; unsure→closest, say so.`,
+    `Needs you buzzes; Resting is quiet. Owner reply/answer rests it; \`answer <id> "…"\` returns it. Ask/answer stack on the topic's ONE item; chat points there. To change one: \`done <id> --reason "<why>"\`, \`add\` the new, old id in its context. Float EVERY open ask in premise (where we are) + ask (what I need); answered Q&A→\`History\`, oldest first, with answer. Tabs by kind, serial stays one; steps/explainers stay. Only you mark it \`done\` when nothing's left. Chat: link the item; unsure→closest, say so.`,
     'Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `-k info`.',
   ].join('\n');
 

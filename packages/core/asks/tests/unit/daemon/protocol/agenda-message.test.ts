@@ -36,7 +36,7 @@ describe('the agenda chat forms — the words the daemon writes', () => {
     should(agendaNeedsInfoMessage(other)).equal('[needs more info ^A7 «Ship it?»] The owner needs more information.');
     should(agendaNeedsInfoMessage(other, 'which branch?')).equal('[needs more info ^A7 «Ship it?»] which branch?');
     should(agendaDiscussMessage(other, '', 'fy')).equal(
-      '[discuss ^A7 «Ship it?»] The owner wants to talk this through before answering: no note. Reply in chat to clear it up; then update the item (`fy agenda edit A7`) or close it if the premise was wrong (`fy agenda done A7`).',
+      '[discuss ^A7 «Ship it?»] The owner wants to talk this through before answering: no note. Reply in chat to clear it up; then answer it (`fy agenda answer A7 "<text>"`) or close it if the premise was wrong (`fy agenda done A7`).',
     );
   });
 

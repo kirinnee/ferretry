@@ -67,7 +67,7 @@ function renderHits(hits: readonly WorkHit[], own: string | undefined): string[]
     return [
       `${ref.padEnd(refWidth)}  ${hit.kind.padEnd(kindWidth)}  ${hit.standing.padEnd(standingWidth)}  ${flat(hit.title)}`,
       match === '' ? '' : ` — ${match}`,
-      mine ? `  (yours — ${BIN} agenda edit ${hit.id})` : '',
+      mine ? `  (yours — ${BIN} agenda show ${hit.id})` : '',
     ].join('');
   });
 }

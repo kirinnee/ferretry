@@ -737,8 +737,7 @@ fy task patch F12 --file f12.yaml    # one atomic edit; --file - reads stdin; JS
 - **The document**: `revision`, `title`, `summary`, `premise`, `context`, `terms` (a list of `{ term, meaning }`),
   `brief`, `howToTest`, `visibility` and the task's **Status** (`status: { now, doneSoFar, next }`, Markdown each,
   &C48) — the fields `fy task edit` changes. `show --yaml` prints the status whole when the task has one.
-- **Semantics: JSON Merge Patch (RFC 7386)**, as on the agenda
-  ([agenda.md § Patch](agenda.md#patch-the-item-as-one-document)): a key present replaces the field, an absent key
+- **Semantics: JSON Merge Patch (RFC 7386)**: a key present replaces the field, an absent key
   leaves it, `null` empties it; lists (`terms`, a point list) are replaced whole. `status` is the one object that
   merges by key: `status: { now: … }` rewrites Now and keeps the rest, `""` empties a part, and only the parts that
   differ are sent — the daemon merges them inside the task's write, so two ferrets rewriting different parts never
@@ -1583,7 +1582,7 @@ or an `*_ask_owner` tool) that is open on a task **currently** in a gate lane, a
 agenda carries that task's open ask, the ferret gets one queued message per item:
 
 ```text
-&F412 already asks the owner on ^A31, which carries the task: put yours on it (fy agenda edit A31 --where "<each existing point>" --where "<what you need>"; --where replaces them all, so repeat the ones already there), then drop ^A44: fy agenda dismiss ^A44
+&F412 already asks the owner on ^A31, which carries the task: say yours there (fy agenda answer A31 "<what you need>"), then drop ^A44: fy agenda dismiss A44
 ```
 
 - **Once per item.** The send id carries the item, so a turn end seen twice is one message.

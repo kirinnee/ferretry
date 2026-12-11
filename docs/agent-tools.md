@@ -889,8 +889,11 @@ Old closed work is left out unless `all` is true; when it was, a last line says 
 to search before it files (the board and agenda sections end their opening with the same rule), and
 `fy task create` runs the daemon's related check itself
 (`POST /v1/search/related`): a strong match refuses the create unless `--new` (or `--related <id>`) says what to
-do instead. `fy task create` also
-lists weaker related tasks and refuses an umbrella task ([board.md § One task, one outcome](board.md#one-task-one-outcome)). `fy agenda add` runs no search: it opens the item and warns when the ask looks like two decisions ([agenda.md § One channel per topic](agenda.md#one-channel-per-topic)). A daemon without `work.search.1` answers 404 and the create goes ahead with one dim line.
+do instead. `fy task create` also lists
+weaker related tasks and refuses an umbrella task
+([board.md § One task, one outcome](board.md#one-task-one-outcome)). `fy agenda add` runs no search: it opens the item and
+warns when the ask looks like two decisions ([agenda.md § One channel per topic](agenda.md#one-channel-per-topic)). A
+daemon without `work.search.1` answers 404 and the create goes ahead with one dim line.
 
 MCP tool names use `_` (`terminal_open`), because provider tool APIs refuse `.`; each maps one-to-one to
 the wire tool (`terminal.open`). A refusal comes back as a tool result with `isError: true` and the

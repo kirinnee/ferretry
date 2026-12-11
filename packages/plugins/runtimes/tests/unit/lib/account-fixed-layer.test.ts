@@ -824,7 +824,7 @@ describe('the always-on instruction', () => {
 });
 
 describe('AGENDA_INSTRUCTION', () => {
-  it('should teach what an agenda is first: one channel, the three-part test, search-check-open, split', () => {
+  it('should teach what an agenda is first: one channel, the three-part test, search-check-open, read', () => {
     // Act
     const text = AGENDA_INSTRUCTION('zz');
 
@@ -834,7 +834,7 @@ describe('AGENDA_INSTRUCTION', () => {
     // Dependent things are always one agenda: splitting them would make the owner decide half a thing.
     should(text).containEql('dependent things always share.');
     should(text).containEql('Search, check, then open (`zz search`): none fits→open, else closest.');
-    should(text).containEql('`split` misfits, `merge` items that share.');
+    should(text).containEql('`ls`, `show <id>` read the open ones.');
   });
 
   it('should teach the one command that opens one, cold-readable, with the shape of every kind', () => {
@@ -865,13 +865,12 @@ describe('AGENDA_INSTRUCTION', () => {
     should(text).containEql('Owner reply/answer rests it;');
     // The ferret's answer ON the item brings it back; an owner's question is answered there, its options open.
     should(text).containEql('`answer <id> "…"` returns it.');
-    should(text).containEql('`rest <id> --why …`=working.');
     // The owner (&C48): "make sure the chat ALWAYS update their asks, their body"; tabs hold any kind, and steps and
     // explainers stay in them.
     // And READ → EDIT (the owner: "we need to read to know what needs to be updated"): every part, the ask's too.
     // A-29 (the owner on !A404): asks stack on the one item, EVERY open ask stays floated, answered Q&A goes to History.
     should(text).containEql(
-      "Ask/answer stack on the topic's ONE item: `show <id> --yaml` whole→`patch <id> --file f`; chat points there.",
+      'Ask/answer stack on the topic\'s ONE item; chat points there. To change one: `done <id> --reason "<why>"`, `add` the new, old id in its context.',
     );
     should(text).not.containEql("rewrite all that's stale");
     should(text).containEql(
@@ -884,10 +883,11 @@ describe('AGENDA_INSTRUCTION', () => {
     // No item type (the owner: "now agenda doesn't have a "main" type any more"): the stage chain is not taught.
     should(text).not.containEql('Type:');
     should(text).not.containEql('`--stage`');
-    // All discussion about an agenda lands in it, the owner's words verbatim (^A304), copied by `log` (DoD 16).
-    should(text).containEql(
-      'Chat: `log <id> --reply|--rest` logs their words verbatim; link it; unsure→closest, say so.',
-    );
+    // A chat exchange about an agenda is linked to it; 5.0 has no `log` verb to copy the words.
+    should(text).containEql('Chat: link the item; unsure→closest, say so.');
+    // Only verbs 5.0 has: the removed ones are not taught.
+    for (const gone of ['split', 'merge', 'rest <id>', 'patch', 'log <id>', '--yaml'])
+      should(text).not.containEql(gone);
   });
 
   it("should keep the owner's two standing rules word for word: one agenda for a bug batch, and an owner's question answered on its item", () => {
@@ -906,9 +906,9 @@ describe('AGENDA_INSTRUCTION', () => {
     // Act
     const text = AGENDA_INSTRUCTION('zz');
 
-    // The conversation verbs ship on this branch, inside the unchanged section and total budgets.
-    should(text).containEql('`log <id> --reply|--rest`');
-    should(text).containEql('`split` misfits, `merge` items that share');
+    // Only the verbs 5.0 has (packages/core/asks/cli/index.ts): `add`, `answer`, `show`, `ls`, `done`.
+    should(text).containEql('`answer <id> "…"`');
+    should(text).containEql('`done <id> --reason "<why>"`');
     should(text).not.containEql('Attention');
     should(text).not.containEql('`fy ');
     // The retired rules: an agenda now evolves into a tracker, and a reply no longer parks it.

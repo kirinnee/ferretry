@@ -94,8 +94,7 @@ the next idle period is a new stop.
 - A ferret that is working. Items raised mid-turn wait for the stop.
 - A ferret that was **already idle when the daemon started**. The start-up pass looks at deadlines only;
   a stop is something the daemon sees happen.
-- A RESTING item: the owner replied to or answered it, asked for more or to discuss it, or the ferret took it on
-  (`fy agenda rest`). The ferret has the ball; the Warden's silence nudge goes to the ferret, never to the phone.
+- A RESTING item: the owner replied to or answered it, or asked for more or to discuss it. The ferret has the ball; the Warden's silence nudge goes to the ferret, never to the phone.
 - A snoozed item that has not yet woken. (An item the owner replied to is RESTING, above, not parked.)
 
 **Duplicate suppression is durable.** Each push is recorded in the notification ledger before it is
@@ -473,19 +472,19 @@ thing only the owner can decide or do on the agenda, as its own item (`fy agenda
 [agenda.md](agenda.md)); with it off, it is told only the notify rule above. A new ferret starts with it
 on unless the machine default (below) is turned off.
 
-The section (`AGENDA_INSTRUCTION` in `@ferretry/fleet`, 1,352 characters, capped at 1,360 by a test; the shipped
+The section (`AGENDA_INSTRUCTION` in `packages/plugins/runtimes/daemon/lib/account/fixed-layer.ts`, 1,340 characters, capped at 1,390 by a test; the shipped
 prompt as a whole has its own cap, so a new rule here is paid for by tightening words) teaches the model first: what an
-agenda is (one channel of the owner's attention), the three-part test, search-check-open, splitting, then the one
-command that opens one, then the states, the tabs as the live document (read whole, then every stale part edited — premise, context, the ask,
-its options, still-open and each tab — on every update; any kind of content, steps and explainers kept there), chat discussion, and the two standing rules (a bug batch is one
+agenda is (one channel of the owner's attention), the three-part test, search-check-open, then the one
+command that opens one, then the states, the tabs as the live document (every part written whole — premise, context, the ask,
+its options, still-open and each tab — when an item is closed and raised again; any kind of content, steps and explainers kept there), chat discussion, and the two standing rules (a bug batch is one
 agenda; an owner’s question is answered on its item)
 ([agenda.md § One channel per topic](agenda.md#one-channel-per-topic)). It names only verbs that exist. Exactly this,
 with the binary's name for `fy`:
 
 ```text
-Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (`fy search`): none fits→open, else closest. `split` misfits, `merge` items that share.
+Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (`fy search`): none fits→open, else closest. `ls`, `show <id>` read the open ones.
 Open: `fy agenda add --title "<topic>" --premise "<now>" --context "<facts>" "<ask>"`. Title ≤40, ask ≤80. Read cold: no ids/paths/jargon (`--term X=meaning`); short points, answer first, no headings. Kinds: choice=ONE question+2–3 `-o "Label: why"`, `--recommend`; reply=open or several asks (one `-q` each); form=several structured answers (`--field`); todo=`--step`s; info=Got it; permission=Approve/Deny. `--blocking`=stuck, `--will-block`=later, `--by <time>`.
-Needs you buzzes; Resting is quiet. Owner reply/answer rests it; `answer <id> "…"` returns it. `rest <id> --why …`=working. Ask/answer stack on the topic's ONE item: `show <id> --yaml` whole→`patch <id> --file f`; chat points there. Float EVERY open ask in premise (where we are) + ask (what I need); answered Q&A→`History`, oldest first, with answer. Tabs by kind, serial stays one; steps/explainers stay. Only you mark it `done` when nothing's left. Chat: `log <id> --reply|--rest` logs their words verbatim; link it; unsure→closest, say so.
+Needs you buzzes; Resting is quiet. Owner reply/answer rests it; `answer <id> "…"` returns it. Ask/answer stack on the topic's ONE item; chat points there. To change one: `done <id> --reason "<why>"`, `add` the new, old id in its context. Float EVERY open ask in premise (where we are) + ask (what I need); answered Q&A→`History`, oldest first, with answer. Tabs by kind, serial stays one; steps/explainers stay. Only you mark it `done` when nothing's left. Chat: link the item; unsure→closest, say so.
 Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `-k info`.
 ```
 

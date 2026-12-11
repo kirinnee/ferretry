@@ -121,7 +121,7 @@ describe('the words and the send id', () => {
     expect(message).toContain('^A1 «Ask A1», ^A2 «Ask A2»');
     expect(message).toContain('Answer each:');
     expect(message).toContain('fy agenda answer A1 "<text>"');
-    expect(message).toContain('fy agenda rest A1 --why');
+    expect(message).not.toContain('agenda rest');
     expect(message).toContain('fy agenda done A1');
     expect(restNudgeMessage([resting('A1')], 'fy')).toContain('Answer it:');
     expect(restNudgeMessage([], 'fy')).toContain('fy agenda answer A1');
