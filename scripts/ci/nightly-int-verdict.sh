@@ -25,13 +25,19 @@ set -euo pipefail
 #       then cancelled, and nothing covered it). A job that ran is the verdict job's to judge, so the guard passes it.
 #       No loop: nothing here starts a run; the next push's gate sees the red covering run and runs the set.
 #
-#   nightly-int-verdict.sh verdict <parts-dir> <int-job-result>
+#   nightly-int-verdict.sh verdict <parts-dir> <int-job-result> [<shards-result>]
 #       Judge the night from the logs and the per-shard `<shard>.expected` file lists (integration.sh writes them) of the
 #       `integration-parts` artifact. RED when the job did not succeed, a shard
 #       exited non-zero or left no exit file, a test file failed, or any file never started or never finished: a
 #       timeout or a cancel is red, never "cancelled", and it says "files never started: N" per shard.
 #       Writes <parts-dir>/<shard>.files.tsv (file, state) and <parts-dir>/report.md, then opens or comments on
 #       ONE issue titled "Nightly full CI red" (label nightly-red) on red, and closes it on green.
+#       EXCEPTION, a SUPERSEDED push: the shard concurrency group holds one running and one waiting run, so a newer push
+#       replaces the WAITING run and its shards end `cancelled` before a single file started. When a PUSH's shards
+#       (<shards-result>, default <int-job-result>) were cancelled, no shard log shows a file started, and a NEWER run of this
+#       workflow exists on this branch, the verdict says "superseded by run N", exits 0 and touches no issue (at ~140
+#       pushes a day a red-and-issue per replaced run would flap all day). A cancel with no newer run, or after a file
+#       started (a timeout reads `cancelled` too), stays red.
 #
 # How a file is found in a log: bun (under GITHUB_ACTIONS) opens every test file with a `::group::<path>:` line and
 # closes it with `::endgroup::`; a `(fail)` line between them is that file's. The summary bun prints at the very end
@@ -66,6 +72,13 @@ int_state() {
       elif \$judge != null and \$judge != \"active\" then \$judge
       elif \$judge == null and (\$shards | length) == 0 then \"none\"
       else \"active\" end"
+}
+
+# The id of a NEWER run of this workflow on this branch than the current one (run ids grow with creation), or nothing. Fails
+# (so the caller stays red) when GitHub cannot be asked.
+newer_run() {
+  gh api "repos/${GITHUB_REPOSITORY:-}/actions/workflows/${workflow}/runs?branch=${GITHUB_REF_NAME:-}&per_page=50" \
+    --jq "[.workflow_runs[] | select(.id > ${GITHUB_RUN_ID:-0}) | .id] | max // empty"
 }
 
 # A job conclusion that stands for a day's full run: green, or not over yet.
@@ -183,7 +196,8 @@ bullets() {
 }
 
 verdict() {
-  local dir=${1:?usage: $0 verdict <parts-dir> <int-job-result>} int_result=${2:?usage: $0 verdict <parts-dir> <int-job-result>}
+  local dir=${1:?usage: $0 verdict <parts-dir> <int-job-result> [<shards-result>]} int_result=${2:?usage: $0 verdict <parts-dir> <int-job-result> [<shards-result>]}
+  local shards_result=${3:-${int_result}}
   local groups="config/test-groups.json" red=0 report="${dir}/report.md"
   # A PUSH to the base branch never skips the integration job: a skip there is red (no issue: nothing ran to report on).
   if [[ ${int_result} == "skipped" && ${GITHUB_EVENT_NAME:-} == "push" ]]; then
@@ -194,6 +208,15 @@ verdict() {
   if [[ ${int_result} == "skipped" ]]; then
     echo "📝 the integration job was skipped (the once-a-day gate); nothing to judge, no issue opened or closed" | tee -a "${summary}"
     return 0
+  fi
+  # A SUPERSEDED push is not a night: its waiting run was replaced by a newer push before any shard started.
+  if [[ ${GITHUB_EVENT_NAME:-} == "push" && (${shards_result} == "cancelled" || ${int_result} == "cancelled") ]] &&
+    ! grep -qs '^::group::' "${dir}"/*.log; then
+    local newer
+    if newer="$(newer_run)" && [[ -n ${newer} ]]; then
+      echo "📝 superseded by run ${newer}: this push's integration run was cancelled before any file started, replaced by a newer run on ${GITHUB_REF_NAME:-this branch}; nothing to judge, no issue opened or closed" | tee -a "${summary}"
+      return 0
+    fi
   fi
   # Global on purpose: the EXIT trap runs after this function's locals are gone.
   work="$(mktemp -d)"
@@ -332,5 +355,5 @@ case "${1:-}" in
 gate) gate ;;
 verdict) shift && verdict "$@" ;;
 guard) shift && guard "$@" ;;
-*) echo "usage: $0 gate | verdict <parts-dir> <int-job-result> | guard <gate-result> <int-result> <gate-run> <covered-by>" >&2 && exit 2 ;;
+*) echo "usage: $0 gate | verdict <parts-dir> <int-job-result> [<shards-result>] | guard <gate-result> <int-result> <gate-run> <covered-by>" >&2 && exit 2 ;;
 esac

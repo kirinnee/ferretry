@@ -178,6 +178,52 @@ test('a skipped integration job on a push is RED: the verdict fails, no issue is
   expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
 });
 
+// A newer push replaces the WAITING run of the shard concurrency group: its shards end `cancelled` before any file started.
+// With a newer run on the branch that is "superseded" (neutral); with none, or once a file started, it stays red.
+const supersededWith = (newerRunIds: number[], env: Record<string, string> = {}, log = '') => {
+  const t = setup();
+  writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
+  writeFileSync(
+    join(t.dir, 'runs.json'),
+    JSON.stringify({ workflow_runs: [{ id: 100 }, { id: 99 }, ...newerRunIds.map(id => ({ id }))] }),
+  );
+  if (log) writeFileSync(join(t.parts, 'shard-1.log'), log);
+  const result = t.run(['verdict', t.parts, 'cancelled', 'cancelled'], {
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF_NAME: 'rebuild/5.0-after',
+    ...env,
+  });
+  return { result, t, summary: readFileSync(join(t.dir, 'summary'), 'utf8') };
+};
+
+test('a push superseded by a newer run is neutral: "superseded by run N", exit 0, no issue touched', () => {
+  const { result, t, summary } = supersededWith([101, 103]);
+  expect(result.status).toBe(0);
+  expect(result.stderr).not.toContain('❌');
+  expect(summary).toContain('superseded by run 103');
+  expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
+  // the run list is asked for THIS branch and THIS workflow
+  expect(t.calls().some(call => call.includes('workflows/int-after.yaml/runs?branch=rebuild/5.0-after'))).toBe(true);
+});
+
+test('a cancel with NO newer run stays red and files the issue', () => {
+  const { result, t } = supersededWith([]);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('RED');
+  expect(t.calls().some(call => call.startsWith('issue comment 7 '))).toBe(true);
+});
+
+test('a cancel after a file started (a timeout reads cancelled) stays red even with a newer run', () => {
+  const { result, t } = supersededWith([101], {}, group('a/tests/integration/x', '(pass) one').slice(0, 2).join('\n'));
+  expect(result.status).toBe(1);
+  expect(t.calls().some(call => call.startsWith('issue comment 7 '))).toBe(true);
+});
+
+test('a cancel that cannot ask GitHub about newer runs stays red, and a non-push cancel is never superseded', () => {
+  expect(supersededWith([101], { FAKE_GH_FAIL: '1' }).result.status).toBe(1);
+  expect(supersededWith([101], { GITHUB_EVENT_NAME: 'workflow_dispatch' }).result.status).toBe(1);
+});
+
 test('a skipped integration job on a gated dispatch is no night: exit 0, no issue opened, commented on or closed', () => {
   const t = setup();
   writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');

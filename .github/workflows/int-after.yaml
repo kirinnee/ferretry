@@ -13,9 +13,10 @@ name: Integration (5.0-after)
 #
 # WHAT EVERY PUSH COSTS. The full set is ten shards of ~1.8k s in two 8x16 jobs (it was six shards of 2.6-3.1k s in one: 45-52 min wall, 60 min ceiling) and the
 # branch took 140 pushes in the 24 h to 10 Dec 08:00 UTC (measured: gh run list), so a run per push queues
-# 100+ hours of runner time a day: the owner's decision (2026-12-11) is that a base break hidden for a day costs more. A
+# 100+ hours of runner time a day: decided 2026-12-11 after a skipped push hid a base break (#3183): a base break hidden for a day costs more. A
 # job's concurrency group holds one running and one waiting run, so a newer push replaces the waiting one (that older
-# push then reads "cancelled", never green). The 22 h day-taking rule below is the dispatch `gate: true` option only.
+# push then reads "cancelled", never green, and `verdict` calls it "superseded by run N": neutral, exit 0, no issue, because
+# a newer run of this workflow on the branch exists and no file had started; a cancel with no newer run stays red). The 22 h day-taking rule below is the dispatch `gate: true` option only.
 #
 # THE GUARD. A skipped push is not allowed to be silent: `verdict` and `guard` both fail a PUSH whose integration job was
 # skipped. `guard` fails it when the integration job was skipped and
@@ -31,7 +32,7 @@ name: Integration (5.0-after)
 #
 # NOT ci.yaml: a `rebuild/5.0-after` entry in its `push` trigger would also start compile, the smokes, the darwin smoke
 # and the strict report on every merge, and its `main`-only steps (the Nix store prune) are guarded on the ref, not the
-# workflow. This file has no deploy, no release and no secret: `contents: read`, and `issues: write` on `verdict` alone, and
+# workflow. This file has no deploy, no release and no secret: `contents: read`, and `issues: write` (and `actions: read`, to see a newer run) on `verdict` alone, and
 # Release listens to the CI workflow on `main` only. ci.yaml's triggers are unchanged: pull requests stay as they were.
 on:
   schedule:
@@ -164,7 +165,7 @@ jobs:
   # issue find-then-create, so two runs can never both open "Nightly full CI red".
   verdict:
     name: Verdict
-    needs: [gate, int]
+    needs: [gate, int-shards, int]
     if: ${{ always() && (needs.int.result != 'skipped' || github.event_name == 'push') }}
     concurrency:
       group: ${{ github.workflow }}-verdict
@@ -173,6 +174,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       issues: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -186,7 +188,7 @@ jobs:
           merge-multiple: true
           path: parts
       - name: Judge the night, file or close the issue
-        run: ./scripts/ci/nightly-int-verdict.sh verdict parts "${{ needs.int.result }}"
+        run: ./scripts/ci/nightly-int-verdict.sh verdict parts "${{ needs.int.result }}" "${{ needs.int-shards.result }}"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
