@@ -1,6 +1,6 @@
 /**
  * THE MACHINE NAME, in a real browser, on a phone and a desktop, in light and dark, over fake data
- * (`fixtures/machine-name-scene.tsx`): Settings › General › Name and the daemon list say the one name the
+ * (`fixtures/machine-name-scene.tsx`): Settings › This machine › Name and the daemon list say the one name the
  * owner gave, and the form falls back to the host name as its placeholder. No daemon, no pairing code.
  *
  * Set `FY_MACHINE_NAME_SHOTS_DIR` to keep `<viewport>-<scheme>-<view>.png`.
@@ -66,8 +66,8 @@ const VIEWPORTS = [
 
 const VIEWS = [
   // A phone shows the open panel alone (a master/detail drill-in with a back link), so the settings groups beside it
-  // (`General`) are named on the wide layouts only: `wide` words are expected where `viewport.phone` is false.
-  { view: 'name', path: '/d/ws/settings/kernel/name', words: ['Name', 'Shown now: pebox'], wide: ['General'] },
+  // (`This machine`) are named on the wide layouts only: `wide` words are expected where `viewport.phone` is false.
+  { view: 'name', path: '/d/ws/settings/kernel/name', words: ['Name', 'Shown now: pebox'], wide: ['This machine'] },
   { view: 'name-host', path: '/d/ws/settings/kernel/name', words: ['Using the host name (kirin-mbp.local)'] },
   { view: 'pair-name', path: '/d/ws', words: ['Name this machine', 'Machine name', 'Save name', 'Not now'] },
   { view: 'connecting', path: '/d/ws', words: ['pebox'] },
