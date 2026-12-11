@@ -11,10 +11,11 @@ import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from 
 import { createStartGate } from './lib/ferrets/start-gate.ts';
 import { lazyReservations } from './lib/ferrets/reservations.ts';
 import { archivedAccess, revivingService } from './lib/registry/archived-access.ts';
+import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retry.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
-import { durableLineage, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
+import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
 import { forkPortFor } from './features/forks.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
@@ -170,7 +171,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // whom. It is read first, by pages, and the boot then reads only the records of ferrets that are not archived.
   const lineageStore = lazyLineageStore({ workers: kernel.workers, url: LINEAGE_WORKER_URL, clock: kernel.clock });
   const lineageDurable = durableLineage(lineageStore, kernel.clock, log);
+  // Set when the daemon stops, so the background read of an index the boot could not read (CORE-79) ends.
+  let stopping = false;
+  const stopWaits = new AbortController();
   kernel.lifecycle.onStop(async () => {
+    stopping = true;
+    stopWaits.abort();
     await lineageDurable.flush();
     await lineageStore.stop();
   });
@@ -199,9 +205,27 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       registry,
       store: lineageStore,
       attach: index => index.attach(lineageDurable.sink),
+      hold: () => lineageDurable.hold(),
       log,
       sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     });
+    // An index the boot could not read is read again in the background, never awaited: until it is, the mirror is held and the
+    // archive and purge passes do not run; the first read that succeeds reconciles memory with it once (CORE-79).
+    if (!roster.lineageKnown)
+      void retryLineage({
+        store: lineageStore,
+        registry,
+        durable: lineageDurable,
+        seen: roster.seen,
+        sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal),
+        signal: stopWaits.signal,
+        stopped: () => stopping,
+        afterReconcile: afterLineageReconcile({
+          dropArchivedRows: () => sessionStore.dropArchivedRows(),
+          announce: ferret => hooks.observe(FerretChanged, { ferret, state: 'stopped', change: 'archived' }),
+        }),
+        log,
+      });
     sessionStore.dropArchivedRows();
     if (roster.incomplete) missingRecord = true;
     for (const [ferret, pane] of roster.panes) persistedPanes.set(ferret, pane);
@@ -1024,16 +1048,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     resolveFerret,
     reviveForWrite,
     // Reads its own writes: what the index holds in memory is committed before the database is asked who is due.
-    lineageStore: {
-      due: async (cutoffMs, limit, after) => {
-        await lineageDurable.flush();
-        return await lineageStore.due(cutoffMs, limit, after);
-      },
-      dueDelete: async (cutoffMs, limit) => {
-        await lineageDurable.flush();
-        return await lineageStore.dueDelete(cutoffMs, limit);
-      },
-    },
+    lineageStore: gatedLineageReads(lineageStore, lineageDurable),
     lineageFlush: async () => await lineageDurable.flush(),
     pathFerret,
     mayAct,

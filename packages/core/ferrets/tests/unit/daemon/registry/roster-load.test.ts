@@ -74,6 +74,7 @@ describe('the boot reads only the ferrets that are live', () => {
       registry,
       store: storeOf([archivedRow('old-1'), archivedRow('old-2')]),
       attach: index => attached.push(index),
+      hold: () => undefined,
       log,
     });
     expect(reads).toEqual(['live']);
@@ -99,6 +100,7 @@ describe('the boot reads only the ferrets that are live', () => {
         },
       },
       attach: () => undefined,
+      hold: () => undefined,
       log,
       sleep: async () => undefined,
     });
@@ -109,6 +111,7 @@ describe('the boot reads only the ferrets that are live', () => {
 
   test('an unreadable index is an empty one: every ferret is read from its own record, and it is said in one sentence', async () => {
     const warned: string[] = [];
+    const held: string[] = [];
     const { port, reads } = disk([record('a'), record('b')]);
     const registry = new FerretRegistry();
     const roster = await loadRoster({
@@ -117,13 +120,18 @@ describe('the boot reads only the ferrets that are live', () => {
       store: {
         page: async () => ({ ok: false, error: { kind: 'damaged' } }) as never,
       },
-      attach: () => undefined,
+      attach: () => void held.push('attach'),
+      hold: () => void held.push('hold'),
       log: { warn: message => void warned.push(message) },
     });
+    // CORE-79: the mirror is held, never attached: nothing this boot holds is written over the database.
+    expect(held).toEqual(['hold']);
+    expect(roster.lineageKnown).toBe(false);
+    expect([...roster.seen].sort()).toEqual(['a', 'b']);
     expect(reads.sort()).toEqual(['a', 'b']);
     expect(roster.indexed).toBe(0);
     expect(warned).toEqual([
-      'the lineage index could not be read, so no ferret is archived this run and every ferret is read from its own record',
+      'the lineage index could not be read, so no ferret is archived or deleted and the database is not written until it is read; every ferret is read from its own record and the index is read again in the background',
     ]);
   });
 
@@ -140,7 +148,10 @@ describe('the boot reads only the ferrets that are live', () => {
         page: async () =>
           (pages++ === 0 ? { ok: true, value: first } : { ok: false, error: { kind: 'damaged' } }) as never,
       },
-      attach: () => undefined,
+      attach: () => {
+        throw new Error('the mirror must not be attached after a failed read');
+      },
+      hold: () => undefined,
       log: { warn: message => void warned.push(message) },
     });
     expect(reads.sort()).toEqual(['live', 'old-0000']);
@@ -171,6 +182,7 @@ describe('the boot reads only the ferrets that are live', () => {
       registry,
       store: storeOf([]),
       attach: () => undefined,
+      hold: () => undefined,
       log: { warn: (message, fields) => void warned.push(`${message} ${JSON.stringify(fields)}`) },
     });
     expect(roster.incomplete).toBe(true);
@@ -189,6 +201,7 @@ describe('the boot reads only the ferrets that are live', () => {
       registry,
       store: storeOf([archivedRow('here', { archived: false }), archivedRow('purged')]),
       attach: () => undefined,
+      hold: () => undefined,
       log,
     });
     expect(registry.known(id('purged'))).toBe(false);
@@ -203,6 +216,7 @@ describe('the boot reads only the ferrets that are live', () => {
       registry,
       store: storeOf([archivedRow('half', { purge: 'started' }), archivedRow('done-1', { purge: 'done' })]),
       attach: () => undefined,
+      hold: () => undefined,
       log,
     });
     expect(reads).toEqual([]);
@@ -223,6 +237,7 @@ describe('the boot reads only the ferrets that are live', () => {
       registry,
       store: storeOf(ended.map(each => archivedRow(each.id as string))),
       attach: () => undefined,
+      hold: () => undefined,
       log,
     });
     expect(reads).toHaveLength(40);
@@ -246,6 +261,7 @@ describe('the boot reads only the ferrets that are live', () => {
         },
       },
       attach: () => undefined,
+      hold: () => undefined,
       log,
     });
     expect(pages).toBeGreaterThan(0);
@@ -280,6 +296,7 @@ describe('M: 10,000 ended ferrets on disk', () => {
       registry,
       store: storeOf(rows),
       attach: () => undefined,
+      hold: () => undefined,
       log,
     });
     expect(reads.length).toBe(live);
@@ -317,6 +334,7 @@ describe('the reads overlap, the answers are applied in name order (CORE-70)', (
       registry: new FerretRegistry(),
       store: storeOf([]),
       attach: () => undefined,
+      hold: () => undefined,
       log,
     });
     expect(peak).toBeGreaterThan(1);

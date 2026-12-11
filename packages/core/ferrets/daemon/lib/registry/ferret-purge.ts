@@ -79,6 +79,14 @@ export function ferretRemover(deps: FerretPurgeDeps): (id: string) => Promise<Re
           };
         }
       }
+      // A tombstone found on a ferret the daemon holds (it was resumed while the lineage index could not be read, CORE-79) is
+      // never finished over a running ferret: it waits for a later pass, once nothing holds it.
+      if (row.purge === 'started' && deps.held(id))
+        return {
+          done: false,
+          why: 'in_use',
+          sentence: `ferret ${raw} is kept: the daemon holds it while its deletion is pending`,
+        };
       try {
         await deps.removeFiles(id);
       } catch (error) {

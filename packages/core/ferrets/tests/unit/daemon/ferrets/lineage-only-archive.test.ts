@@ -71,10 +71,10 @@ describe('the lineage index is the only archive record', () => {
     await tickArchive(h);
     expect(await ids(h)).toEqual([id]);
 
-    // The test host has no sessions root, so the folder step refuses AFTER the tombstone is committed: that tombstone (`purge:
-    // started`, which the runner finishes later) is what this test is about.
+    // The purge goes through the ferret's own scoped sessions folder (CORE-79: an unscoped handle resolved nothing, so it
+    // used to be refused after the tombstone): the tombstone, then the files, then `purge: done`.
     const removed = await h.retention.remove('ferret', id);
-    expect(removed).toMatchObject({ done: false, why: 'refused' });
+    expect(removed).toEqual({ done: true });
     // A purged ferret is no longer in the archive (its tombstone shares the row), and it answers 410 at once.
     expect(await ids(h)).toEqual([]);
     expect((await h.request('GET', `/v1/ferrets/${id}`)).status).toBe(404);
