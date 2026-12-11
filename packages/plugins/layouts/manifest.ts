@@ -186,12 +186,15 @@ export default definePlugin({
     // The first-run step `layouts.layout` (a client step: this device's navigation side and density).
     panels: [panel('onboarding.step', { id: 'onboarding-step', order: 2 })],
     settings: [
+      // A layout is a DEVICE's look, so it is filed with this device's (Appearance, beside Look and feel): a change is saved on
+      // this device, and "Use on all my devices" is an explicit button on the page. The page names where each part is saved
+      // ITSELF (its caption and its "All my devices" heading), so the shell shows no fixed chip that the page could contradict.
       settingsTab('layout', {
         icon: 'layout-dashboard',
-        group: 'behaviour',
+        group: 'appearance',
         label: 'Layout',
         order: 15,
-        // Filed under the machine: the page's own switch is where a change is said to be saved (all devices, or just this one).
+        scope: 'device',
         scopeChip: false,
       }),
     ],

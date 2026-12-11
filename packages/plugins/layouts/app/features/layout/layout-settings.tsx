@@ -1,10 +1,13 @@
 /**
- * THE `layout` SETTINGS PAGE (§5.3): ONE page, one set of rows — sidebar side, navigation, panels, density — and one
- * switch that says where a change is saved: "Same on all my devices" or "Just this device".
+ * THE `layout` SETTINGS PAGE (§5.3): ONE page, one set of rows — sidebar side, navigation, panels, density — and it is
+ * DEVICE-FIRST (owner, 2026-12-11: "isn't the layout supposed to be device-based?"): a change is saved on THIS device, in the
+ * app's saved data (`--device`): no route, nothing sent to a daemon, and a phone and a laptop can differ. The page is filed
+ * with this device's look (Appearance), not under the machine.
  *
- * "Same on all my devices" saves through Layouts' own routes (`config/layout.yaml`, the same writes `fy layout set`
- * makes), so every open app follows at once. "Just this device" is the app's saved data (`--device`): no route, nothing
- * sent to a daemon, and a phone and a laptop can differ. Outside a shell there is no device, so the switch is not drawn.
+ * Saving for every device is a separate, explicit act: the "Use on all my devices" button writes this device's changes
+ * through Layouts' own routes (`config/layout.yaml`, the same writes `fy layout set` makes), so every open app follows. The
+ * machine's own Layout and Theme choosers and its saved layouts sit under that heading too. Outside a shell there is no
+ * device, so the page is the machine's layout alone, as before. A device with no changes of its own follows the machine's.
  */
 import type { DeviceLayout, NavCatalogItem } from '@ferretry/app';
 import { Button } from '@ferretry/app';
@@ -17,8 +20,7 @@ import { MiniShell } from './previews/mini-shell.tsx';
 import { stateOfLayout } from './previews/scene.ts';
 import { ThemePreview } from './previews/theme-preview.tsx';
 import { SettingPreview } from '@ferretry/app';
-import { ScopeSwitch } from './scope-switch.tsx';
-import { LAYOUT_ID, presetLabel, refusalSentence, type Scope } from '../../lib/layout-model.ts';
+import { changesFromOverrides, LAYOUT_ID, presetLabel, refusalSentence } from '../../lib/layout-model.ts';
 import type { LayoutsClient } from '../../lib/layouts-client.ts';
 import { navSources } from '../../lib/list-places.ts';
 import { useLayouts } from '../../hooks/use-layouts.ts';
@@ -83,9 +85,6 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
   const [saveAs, setSaveAs] = useState('');
   const ids = useId();
   const changes = device === undefined ? 0 : Object.keys(device.overrides).length;
-  // A device that already differs opens on its own changes; one that follows opens on the shared layout.
-  const [chosen, setScope] = useState<Scope | undefined>(undefined);
-  const scope: Scope = device === undefined ? 'all' : (chosen ?? (changes > 0 ? 'device' : 'all'));
 
   /** Runs one write on the daemon, then reads again; the refusal becomes the sentence the page shows. */
   const run = useCallback(
@@ -122,168 +121,213 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
     return undefined;
   };
 
+  /** The machine's own Layout and Theme choosers: what every device follows that has nothing of its own. */
+  const machineChoosers = (
+    <>
+      <LayoutRow
+        id={`${ids}-layout`}
+        name="Layout"
+        hint={`${nameOf(list.layouts, current.layout.id)} — the layout in use, with your changes applied`}
+        preview={
+          <SettingPreview
+            className="fy-ls"
+            label={`Layout: ${nameOf(list.layouts, current.layout.id)}`}
+            value={current.layout.id}
+            after={<MiniShell state={stateOfLayout(current.layout)} />}
+          />
+        }
+        control={() => (
+          <Choose
+            label="Layout"
+            value={list.current.layout}
+            ids={list.layouts}
+            busy={busy}
+            onChoose={id => void run(() => client.switchLayout(id))}
+          />
+        )}
+      />
+      <LayoutRow
+        id={`${ids}-theme`}
+        name="Theme"
+        hint={`${current.theme.label} — colours, type and spacing`}
+        preview={<ThemePreview theme={current.theme} />}
+        control={() => (
+          <Choose
+            label="Theme"
+            value={list.current.theme}
+            ids={list.themes}
+            busy={busy}
+            onChoose={id => void run(() => client.switchTheme(id))}
+          />
+        )}
+      />
+    </>
+  );
+
+  /** The machine's saved layouts: start over, save the one in use under a name, remove one. Every device can switch to them. */
+  const savedLayouts = (
+    <LayoutGroup label="Saved layouts">
+      <LayoutRow
+        id={`${ids}-reset`}
+        name="Start over"
+        hint="Drop your changes and use the built-in default"
+        control={() =>
+          confirmingReset ? (
+            <span className="flex items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="danger"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmingReset(false);
+                  void run(() => client.reset());
+                }}
+              >
+                Confirm reset
+              </Button>
+              <Button type="button" size="sm" onClick={() => setConfirmingReset(false)}>
+                Keep
+              </Button>
+            </span>
+          ) : (
+            <Button type="button" size="sm" disabled={busy} onClick={() => setConfirmingReset(true)}>
+              Reset
+            </Button>
+          )
+        }
+      />
+      <LayoutRow
+        id={`${ids}-save`}
+        name="Save as a new layout"
+        hint="Keep the layout in use under a name, to switch back to or share"
+        control={labelId => (
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            <input
+              type="text"
+              aria-labelledby={labelId}
+              className={`${INPUT_CLASS} max-w-[14rem]`}
+              value={saveAs}
+              placeholder="mine"
+              disabled={busy}
+              onChange={event => setSaveAs(event.target.value)}
+            />
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy || !LAYOUT_ID.test(saveAs)}
+              onClick={() => {
+                void run(() => client.save(saveAs)).then(refusal => {
+                  if (refusal === undefined) setSaveAs('');
+                });
+              }}
+            >
+              Save layout
+            </Button>
+          </span>
+        )}
+      />
+      {saved.map(layout => (
+        <LayoutRow
+          key={layout.id}
+          id={`${ids}-${layout.id}`}
+          name={layout.id}
+          hint="A saved layout"
+          control={() => (
+            <Button
+              type="button"
+              size="sm"
+              aria-label={`Remove ${layout.id}`}
+              disabled={busy}
+              onClick={() => void run(() => client.remove(layout.id))}
+            >
+              Remove
+            </Button>
+          )}
+        />
+      ))}
+    </LayoutGroup>
+  );
+
+  // Outside a shell there is no device: the machine's layout is the only one, as it always was.
+  if (device === undefined) {
+    return (
+      <div className="fy-lr-page" data-layout-settings="">
+        {notice === undefined ? null : <Problem>{notice}</Problem>}
+        <LayoutGroup label="In use">{machineChoosers}</LayoutGroup>
+        <LayoutKeys layout={current.layout} apply={owner} busy={busy} catalog={catalog} absentPanels={absentPanels} />
+        {savedLayouts}
+      </div>
+    );
+  }
+
   return (
     <div className="fy-lr-page" data-layout-settings="">
       {notice === undefined ? null : <Problem>{notice}</Problem>}
 
-      {device === undefined ? null : <ScopeSwitch scope={scope} onChange={setScope} changes={changes} />}
+      {/* Device first: this is where a change is saved unless the person says otherwise, said once, in a line. */}
+      <p className="fy-lr-caption" data-layout-scope="device" data-layout-caption="">
+        {changes === 0
+          ? 'Saved on this device only. It follows the shared layout until you change a row.'
+          : `Saved on this device only. ${changes} ${changes === 1 ? 'change is' : 'changes are'} yours here; other devices are not touched.`}
+      </p>
 
-      {scope === 'all' || device?.refused !== undefined ? (
+      {device.refused === undefined ? null : (
         <LayoutGroup label="In use">
-          {scope === 'all' ? (
-            <>
-              <LayoutRow
-                id={`${ids}-layout`}
-                name="Layout"
-                hint={`${nameOf(list.layouts, current.layout.id)} — the layout in use, with your changes applied`}
-                preview={
-                  <SettingPreview
-                    className="fy-ls"
-                    label={`Layout: ${nameOf(list.layouts, current.layout.id)}`}
-                    value={current.layout.id}
-                    after={<MiniShell state={stateOfLayout(current.layout)} />}
-                  />
-                }
-                control={() => (
-                  <Choose
-                    label="Layout"
-                    value={list.current.layout}
-                    ids={list.layouts}
-                    busy={busy}
-                    onChoose={id => void run(() => client.switchLayout(id))}
-                  />
-                )}
-              />
-              <LayoutRow
-                id={`${ids}-theme`}
-                name="Theme"
-                hint={`${current.theme.label} — colours, type and spacing`}
-                preview={<ThemePreview theme={current.theme} />}
-                control={() => (
-                  <Choose
-                    label="Theme"
-                    value={list.current.theme}
-                    ids={list.themes}
-                    busy={busy}
-                    onChoose={id => void run(() => client.switchTheme(id))}
-                  />
-                )}
-              />
-            </>
-          ) : null}
-          {device?.refused === undefined ? null : (
-            <LayoutRow
-              id={`${ids}-refused`}
-              name="Refused layout"
-              hint={`The layout "${device.refused.layout}" cannot be used here: ${device.refused.issues[0]?.message ?? 'a name it holds is not installed'}.`}
-              control={() => null}
-            />
+          <LayoutRow
+            id={`${ids}-refused`}
+            name="Refused layout"
+            hint={`The layout "${device.refused.layout}" cannot be used here: ${device.refused.issues[0]?.message ?? 'a name it holds is not installed'}.`}
+            control={() => null}
+          />
+        </LayoutGroup>
+      )}
+
+      <LayoutKeys layout={device.inForce} apply={theirs} busy={false} catalog={catalog} absentPanels={absentPanels} />
+
+      <LayoutGroup label="This device">
+        <LayoutRow
+          id={`${ids}-follow`}
+          name="Follow the shared layout"
+          hint={changes === 0 ? 'This device has no changes of its own' : 'Drop what this device changed'}
+          control={() => (
+            <Button type="button" size="sm" disabled={changes === 0} onClick={() => device.reset()}>
+              Follow again
+            </Button>
           )}
-        </LayoutGroup>
-      ) : null}
+        />
+      </LayoutGroup>
 
-      {scope === 'all' ? (
-        <LayoutKeys layout={current.layout} apply={owner} busy={busy} catalog={catalog} absentPanels={absentPanels} />
-      ) : device === undefined ? null : (
-        <LayoutKeys layout={device.inForce} apply={theirs} busy={false} catalog={catalog} absentPanels={absentPanels} />
-      )}
+      <LayoutGroup label="All my devices">
+        <LayoutRow
+          id={`${ids}-share`}
+          name="Use on all my devices"
+          hint={
+            changes === 0
+              ? 'Nothing to share yet: this device has no changes of its own'
+              : 'Save this device’s changes on this computer, so every device without its own follows them'
+          }
+          control={() => (
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy || changes === 0}
+              onClick={() => void run(() => shareWith(client, device.overrides))}
+            >
+              Use on all my devices
+            </Button>
+          )}
+        />
+        {machineChoosers}
+      </LayoutGroup>
 
-      {scope === 'all' ? (
-        <LayoutGroup label="Saved layouts">
-          <LayoutRow
-            id={`${ids}-reset`}
-            name="Start over"
-            hint="Drop your changes and use the built-in default"
-            control={() =>
-              confirmingReset ? (
-                <span className="flex items-center gap-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="danger"
-                    disabled={busy}
-                    onClick={() => {
-                      setConfirmingReset(false);
-                      void run(() => client.reset());
-                    }}
-                  >
-                    Confirm reset
-                  </Button>
-                  <Button type="button" size="sm" onClick={() => setConfirmingReset(false)}>
-                    Keep
-                  </Button>
-                </span>
-              ) : (
-                <Button type="button" size="sm" disabled={busy} onClick={() => setConfirmingReset(true)}>
-                  Reset
-                </Button>
-              )
-            }
-          />
-          <LayoutRow
-            id={`${ids}-save`}
-            name="Save as a new layout"
-            hint="Keep the layout in use under a name, to switch back to or share"
-            control={labelId => (
-              <span className="flex min-w-0 flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  aria-labelledby={labelId}
-                  className={`${INPUT_CLASS} max-w-[14rem]`}
-                  value={saveAs}
-                  placeholder="mine"
-                  disabled={busy}
-                  onChange={event => setSaveAs(event.target.value)}
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={busy || !LAYOUT_ID.test(saveAs)}
-                  onClick={() => {
-                    void run(() => client.save(saveAs)).then(refusal => {
-                      if (refusal === undefined) setSaveAs('');
-                    });
-                  }}
-                >
-                  Save layout
-                </Button>
-              </span>
-            )}
-          />
-          {saved.map(layout => (
-            <LayoutRow
-              key={layout.id}
-              id={`${ids}-${layout.id}`}
-              name={layout.id}
-              hint="A saved layout"
-              control={() => (
-                <Button
-                  type="button"
-                  size="sm"
-                  aria-label={`Remove ${layout.id}`}
-                  disabled={busy}
-                  onClick={() => void run(() => client.remove(layout.id))}
-                >
-                  Remove
-                </Button>
-              )}
-            />
-          ))}
-        </LayoutGroup>
-      ) : device === undefined ? null : (
-        <LayoutGroup label="This device">
-          <LayoutRow
-            id={`${ids}-follow`}
-            name="Follow the shared layout"
-            hint={changes === 0 ? 'This device has no changes of its own' : 'Drop what this device changed'}
-            control={() => (
-              <Button type="button" size="sm" disabled={changes === 0} onClick={() => device.reset()}>
-                Follow again
-              </Button>
-            )}
-          />
-        </LayoutGroup>
-      )}
+      {savedLayouts}
     </div>
   );
+}
+
+/** Saves this device's own changes as the machine's, in batches the route accepts (20 keys at most). */
+async function shareWith(client: LayoutsClient, overrides: DeviceLayout['overrides']): Promise<void> {
+  const changes = changesFromOverrides(overrides);
+  for (let start = 0; start < changes.length; start += 20) await client.setMany(changes.slice(start, start + 20));
 }

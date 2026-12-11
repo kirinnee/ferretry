@@ -4,7 +4,7 @@
  * Layouts' own routes, this device's choice in the app's saved data) both take the same dotted path and word the
  * `fy layout set` verb takes, so one row means the same thing in either scope.
  */
-import type { Layout } from '../../contract/index.ts';
+import type { Layout, LayoutOverrides } from '../../contract/index.ts';
 import type { Change } from './list-places.ts';
 
 interface ChoiceOption {
@@ -283,6 +283,19 @@ export const LAYOUT_SECTIONS: readonly {
   },
 ];
 
-/** The words the page uses for the two places a change can be saved. Owner words, verbatim. */
-export const SCOPE_WORDS = { all: 'Same on all my devices', device: 'Just this device' } as const;
-export type Scope = keyof typeof SCOPE_WORDS;
+/**
+ * THIS DEVICE'S OWN CHANGES as the dotted `path` / comma-list `value` pairs `fy layout set` takes: what "Use on all my devices"
+ * saves on the machine. A device holds its changes field by field (`{ nav: { side: 'bottom' }, phone: { density: 'compact' } }`);
+ * a list is joined with commas and a key the device did not change is not named, so the machine keeps its own for it.
+ */
+export function changesFromOverrides(overrides: LayoutOverrides): readonly Change[] {
+  const out: Change[] = [];
+  const walk = (value: unknown, path: string): void => {
+    if (Array.isArray(value)) out.push({ path, value: value.join(',') });
+    else if (typeof value === 'string') out.push({ path, value });
+    else if (typeof value === 'object' && value !== null)
+      for (const [key, inner] of Object.entries(value)) walk(inner, path === '' ? key : `${path}.${key}`);
+  };
+  walk(overrides, '');
+  return out;
+}

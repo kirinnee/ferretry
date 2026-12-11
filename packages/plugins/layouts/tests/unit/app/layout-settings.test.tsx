@@ -46,15 +46,6 @@ const pick = async (root: HTMLElement, label: string, word: string, scope = 0): 
   await interact(() => radio.click());
 };
 
-/** The one switch of the page: where a change is saved. */
-const pickScope = async (root: HTMLElement, scope: 'all' | 'device'): Promise<void> => {
-  const radio = must(
-    group(root, 'Where a change is saved').querySelector<HTMLInputElement>(`input[value="${scope}"]`),
-    scope,
-  );
-  await interact(() => radio.click());
-};
-
 const fakeDevice = (over: Partial<DeviceLayout> = {}): DeviceLayout & { readonly calls: string[] } => {
   const calls: string[] = [];
   return {
@@ -139,7 +130,7 @@ describe('the Layout tab', () => {
     await view.unmount();
   });
 
-  test('a phone row saves its `phone.*` key, in either scope, and shows what the phone holds', async () => {
+  test('a phone row saves its `phone.*` key: on this device, and on the machine when there is no device', async () => {
     const script = scriptedLayouts();
     const device = fakeDevice();
     const view = await mount(<LayoutSettings client={script.client} device={device} />);
@@ -149,14 +140,19 @@ describe('the Layout tab', () => {
       'left',
     );
     await pick(view.container, 'Phone navigation', 'bottom');
-    await settle();
-    expect(script.calls).toEqual(['set phone.nav.side bottom']);
-    await pickScope(view.container, 'device');
     await pick(view.container, 'Phone density', 'compact');
     await settle();
-    expect(device.calls).toEqual(['set phone.density compact']);
-    expect(script.calls).toEqual(['set phone.nav.side bottom']);
+    expect(device.calls).toEqual(['set phone.nav.side bottom', 'set phone.density compact']);
+    expect(script.calls).toEqual([]);
     await view.unmount();
+
+    const alone = scriptedLayouts();
+    const bare = await mount(<LayoutSettings client={alone.client} />);
+    await settle();
+    await pick(bare.container, 'Phone navigation', 'bottom');
+    await settle();
+    expect(alone.calls).toEqual(['set phone.nav.side bottom']);
+    await bare.unmount();
   });
 
   const list = (root: HTMLElement, path: string): HTMLElement =>
@@ -286,20 +282,25 @@ describe('the Layout tab', () => {
     await view.unmount();
   });
 
-  test('the phone lists save their own phone keys, in either scope', async () => {
+  test('the phone lists save their own phone keys: on this device by default, on the machine with no device', async () => {
     const script = scriptedLayouts();
     const device = fakeDevice();
     const view = await mount(<LayoutSettings client={script.client} device={device} />);
     await settle();
-    await interact(() => press(list(view.container, 'phone.nav.items'), 'Hide Projects').click());
-    await settle();
-    expect(script.calls).toEqual([
-      'set phone.nav.items ferrets,agenda,asks,board,projects,insights,settings + set phone.nav.hidden projects',
-    ]);
-    await pickScope(view.container, 'device');
     await interact(() => press(list(view.container, 'phone.top'), 'Move Daemon picker later').click());
     expect(device.calls).toEqual(['set phone.top search,daemon-picker']);
+    expect(script.calls).toEqual([]);
     await view.unmount();
+
+    const alone = scriptedLayouts();
+    const bare = await mount(<LayoutSettings client={alone.client} />);
+    await settle();
+    await interact(() => press(list(bare.container, 'phone.nav.items'), 'Hide Projects').click());
+    await settle();
+    expect(alone.calls).toEqual([
+      'set phone.nav.items ferrets,agenda,asks,board,projects,insights,settings + set phone.nav.hidden projects',
+    ]);
+    await bare.unmount();
   });
 
   test('a refusal is the daemon’s sentence and its first reason, and the row goes back to what the daemon holds', async () => {
@@ -434,69 +435,85 @@ describe('the Layout tab', () => {
     expect(script.listeners()).toBe(0);
   });
 
-  test('one page, one switch: "Same on all my devices" or "Just this device", and one set of rows', async () => {
+  test('the page is device-first: no switch, one set of rows, this device named as where a change is saved', async () => {
     const script = scriptedLayouts();
     const device = fakeDevice();
     const view = await mount(<LayoutSettings client={script.client} device={device} />);
     await settle();
-    const scope = group(view.container, 'Where a change is saved');
-    expect([...scope.querySelectorAll('label')].map(label => label.textContent)).toEqual([
-      'Same on all my devices',
-      'Just this device',
-    ]);
-    expect(scope.querySelector<HTMLInputElement>('input:checked')?.value).toBe('all');
-    // The label is the owner's; the caption under it says honestly where "all" reaches: this computer's daemon.
-    const caption = view.container.querySelector('[data-layout-scope] [data-layout-caption]')?.textContent;
-    expect(caption).toBe('Saved on this computer — every phone or browser that opens it gets this layout.');
-    // The page says what the switch is for once: no chip repeats the switch's words (they could only ever agree or contradict).
-    expect(view.container.querySelector('.fy-lr-scope-title')?.textContent).toBe('Where a change is saved');
-    expect(view.container.querySelector('[data-layout-scope-chip]')).toBeNull();
-    // One set of rows in either scope: a key is never drawn twice.
+    // There is no "where a change is saved" switch any more: a change is saved on this device.
+    expect(view.container.querySelector('[role="radiogroup"][aria-label="Where a change is saved"]')).toBeNull();
+    expect(view.container.textContent).not.toContain('Same on all my devices');
+    expect(
+      view.container
+        .querySelector('[data-layout-scope="device"] , [data-layout-scope]')
+        ?.getAttribute('data-layout-scope'),
+    ).toBe('device');
+    expect(view.container.querySelector('[data-layout-caption]')?.textContent).toBe(
+      'Saved on this device only. It follows the shared layout until you change a row.',
+    );
     expect(view.container.querySelectorAll('[role="radiogroup"][aria-label="Navigation"]')).toHaveLength(1);
-    await pickScope(view.container, 'device');
-    expect(view.container.querySelectorAll('[role="radiogroup"][aria-label="Navigation"]')).toHaveLength(1);
-    expect(view.container.querySelector('[data-layout-scope-chip]')).toBeNull();
-    expect(view.container.textContent).not.toContain('Layout — this device only');
-    expect(view.container.querySelectorAll('h1,h2')).toHaveLength(0);
+    await pick(view.container, 'Navigation', 'bottom');
+    expect(device.calls).toEqual(['set nav.side bottom']);
+    expect(script.calls).toEqual([]);
     await view.unmount();
   });
 
-  test('Just this device is saved in the app and sent nowhere; it hides what only the shared layout has', async () => {
+  test('"Use on all my devices" is an explicit button: it saves this device’s own changes on the machine', async () => {
     const script = scriptedLayouts();
-    const device = fakeDevice({ inForce: COMPACT_LAYOUT, overrides: { density: 'compact' } });
+    const device = fakeDevice({
+      overrides: {
+        nav: { side: 'bottom' },
+        density: 'compact',
+        phone: { top: ['search'] },
+        panels: { 'ferret.side': ['a', 'b'] },
+      },
+    });
     const view = await mount(<LayoutSettings client={script.client} device={device} />);
     await settle();
-    // A device that already differs opens on its own changes.
-    expect(
-      group(view.container, 'Where a change is saved').querySelector<HTMLInputElement>('input:checked')?.value,
-    ).toBe('device');
-    expect(group(view.container, 'Density').querySelector<HTMLInputElement>('input:checked')?.value).toBe('compact');
-    expect(view.container.textContent).toContain('This device has 1 change of its own');
-    expect(view.container.textContent).not.toContain('Save as a new layout');
-    await pick(view.container, 'Navigation', 'bottom');
-    await interact(() => press(view.container, 'Follow again').click());
-    expect(device.calls).toEqual(['set nav.side bottom', 'reset']);
     expect(script.calls).toEqual([]);
-    await pickScope(view.container, 'all');
-    expect(view.container.textContent).toContain('Save as a new layout');
+    await interact(() => press(view.container, 'Use on all my devices').click());
+    await settle();
+    expect(script.calls).toEqual([
+      'set nav.side bottom + set density compact + set phone.top search + set panels.ferret.side a,b',
+    ]);
+    expect(device.calls).toEqual([]);
     await view.unmount();
   });
 
-  test('a device with no changes of its own has nothing to follow again', async () => {
+  test('a device with nothing of its own has nothing to share, and nothing to follow again', async () => {
     const script = scriptedLayouts();
     const view = await mount(<LayoutSettings client={script.client} device={fakeDevice()} />);
     await settle();
-    await pickScope(view.container, 'device');
+    expect(press(view.container, 'Use on all my devices').disabled).toBe(true);
     expect(press(view.container, 'Follow again').disabled).toBe(true);
     expect(view.container.textContent).toContain('This device has no changes of its own');
     await view.unmount();
   });
 
-  test('outside a shell there is no device, so there is no switch', async () => {
+  test('a device that already differs says so, follows again on request, and still reaches the machine’s own rows', async () => {
+    const script = scriptedLayouts();
+    const device = fakeDevice({ inForce: COMPACT_LAYOUT, overrides: { density: 'compact' } });
+    const view = await mount(<LayoutSettings client={script.client} device={device} />);
+    await settle();
+    expect(group(view.container, 'Density').querySelector<HTMLInputElement>('input:checked')?.value).toBe('compact');
+    expect(view.container.querySelector('[data-layout-caption]')?.textContent).toBe(
+      'Saved on this device only. 1 change is yours here; other devices are not touched.',
+    );
+    await interact(() => press(view.container, 'Follow again').click());
+    expect(device.calls).toEqual(['reset']);
+    // The machine's own Layout and Theme choosers and its saved layouts are still here, under "All my devices".
+    expect(view.container.textContent).toContain('All my devices');
+    expect(view.container.textContent).toContain('Save as a new layout');
+    expect(script.calls).toEqual([]);
+    await view.unmount();
+  });
+
+  test('outside a shell there is no device, so the page is the machine’s layout alone', async () => {
     const script = scriptedLayouts();
     const view = await mount(<LayoutSettings client={script.client} />);
     await settle();
     expect(view.container.querySelector('[data-layout-scope]')).toBeNull();
+    expect(view.container.textContent).not.toContain('Use on all my devices');
     await view.unmount();
   });
 
