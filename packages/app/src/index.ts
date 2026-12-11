@@ -424,6 +424,15 @@ export { RendererView } from './shell/renderer-view.tsx';
 // The two pages onboarding's setup flow draws from the shell: name this machine, and this device's appearance.
 export { type NameDecision, NameThisMachine } from './shell/name-machine.tsx';
 export { DeviceAppearance } from './shell/device-appearance.tsx';
+// The one arbiter for banners (one at a time, most important first) and for setup holding a machine's page.
+export {
+  BANNER_ORDER,
+  type BannerId,
+  BannerQueue,
+  BannerQueueProvider,
+  useBanner,
+  useSetupHold,
+} from './shell/banner-queue.ts';
 export { ScreenHrefProvider, type ScreenHrefOf, screenHref, useScreenHref } from './router/screen-href.ts';
 
 // ─── the composer's shared kit: the editor, quoting, this device's controls and preferences ───────────────────────

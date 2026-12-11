@@ -29,6 +29,7 @@
  * the row is hidden (`data-kb-hide`) and its sheet closed, so it never sits over what is being typed.
  */
 
+import { useBanner } from '@ferretry/app';
 import { Check, CircleAlert, ShieldAlert, Trash2, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { type PairedDevice, type PairedDevicesView, PairedDevicesViewSchema } from '../../../contract/index.ts';
@@ -259,7 +260,9 @@ function MachineNewDevices({
     </>
   );
 
-  if (fresh.length === 0 && removed === null) return null;
+  // One banner at a time (`@ferretry/app` banner queue): a device nobody has seen waits behind "locked" and "no passkey".
+  const { turn } = useBanner(String(daemonId), 'new-device', fresh.length > 0 || removed !== null);
+  if ((fresh.length === 0 && removed === null) || !turn) return null;
   return (
     <>
       {removed === null ? null : (

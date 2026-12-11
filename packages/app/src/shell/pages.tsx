@@ -1,4 +1,5 @@
 import { daemonTitle } from '../daemons/daemon-list.ts';
+import { useSetupHolder } from './banner-queue.ts';
 import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { daemonHomeHref, daemonSettingsHref, DEVICE_SETTINGS_HREF, HOME_HREF } from '../router/routes.ts';
 import { destinationPath, useRouter } from '../router/router.tsx';
@@ -102,12 +103,18 @@ export function DaemonListPage() {
 export function DaemonHomePage({ daemon }: { readonly daemon: string }) {
   const { runtime } = useShell();
   useRuntimeVersion(runtime);
+  // While first-run setup holds the page, only the panel that holds it (the setup rail) is drawn: everything else waits.
+  const holder = useSetupHolder(daemon);
   const paired = runtime.daemons.get(daemon);
   if (paired === undefined) return <ShellLine>This device is not paired with that daemon.</ShellLine>;
   return (
     <section className="fy-page">
       <h1>{daemonTitle(paired)}</h1>
-      <PanelSlot daemon={daemon} slot="daemon.status" />
+      <PanelSlot
+        daemon={daemon}
+        slot="daemon.status"
+        {...(holder === undefined ? {} : { include: panel => `${panel.plugin}.${panel.id}` === holder })}
+      />
     </section>
   );
 }

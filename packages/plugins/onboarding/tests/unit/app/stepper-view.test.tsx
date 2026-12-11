@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { act } from 'react';
 import { StepperView } from '../../../app/features/stepper/stepper-view.tsx';
 import { deriveSteps, type StepperFacts } from '../../../app/features/stepper/stepper-model.ts';
 import { StepperHarness } from './stepper-harness.tsx';
@@ -90,6 +91,56 @@ describe('the stepper view', () => {
     must(done.container.querySelector<HTMLElement>('[data-first-run-stepper-dismiss]'), 'dismiss').click();
     expect(dismissed).toEqual(['x']);
     await done.unmount();
+  });
+});
+
+describe('Skip for now: setup holds the machine page until it is done or skipped', () => {
+  it('offers Skip for now while a step is open, and not once every step is done', async () => {
+    const skipped: string[] = [];
+    const open = await mount(
+      <StepperView
+        onDismiss={() => undefined}
+        onSkip={() => skipped.push('x')}
+        steps={deriveSteps({ ...ALL, project: false })}
+      />,
+    );
+    must(open.container.querySelector<HTMLElement>('[data-first-run-stepper-skip]'), 'skip').click();
+    expect(skipped).toEqual(['x']);
+    await open.unmount();
+    const done = await mount(
+      <StepperView onDismiss={() => undefined} onSkip={() => undefined} steps={deriveSteps(ALL)} />,
+    );
+    expect(done.container.querySelector('[data-first-run-stepper-skip]')).toBeNull();
+    await done.unmount();
+  });
+
+  it('while a step is open the rail holds the page; skipping puts it away, and it stays away after a reload', async () => {
+    const harness = StepperHarness.answering({ setup: false });
+    const view = await mount(<harness.WithSkip />);
+    await harness.settle();
+    expect(view.container.querySelector('[data-holding]')?.getAttribute('data-holding')).toBe('true');
+    expect(view.container.querySelector('[data-first-run-stepper="open"]')).not.toBeNull();
+    await act(async () => view.container.querySelector<HTMLElement>('[data-first-run-stepper-skip]')?.click());
+    await harness.settle();
+    expect(view.container.querySelector('[data-holding]')?.getAttribute('data-holding')).toBe('false');
+    expect(view.container.querySelector('[data-first-run-stepper]')).toBeNull();
+    await view.unmount();
+
+    // A reload: the step is still open on the machine, but the person skipped it, so the page is theirs.
+    const reloaded = StepperHarness.answering({ setup: false }, harness.storage);
+    const again = await mount(<reloaded.WithSkip />);
+    await reloaded.settle();
+    expect(again.container.querySelector('[data-first-run-stepper]')).toBeNull();
+    expect(again.container.querySelector('[data-holding]')?.getAttribute('data-holding')).toBe('false');
+    await again.unmount();
+  });
+
+  it('a machine that is already set up holds nothing', async () => {
+    const harness = StepperHarness.answering({});
+    const view = await mount(<harness.WithSkip />);
+    await harness.settle();
+    expect(view.container.querySelector('[data-holding]')?.getAttribute('data-holding')).toBe('false');
+    await view.unmount();
   });
 });
 
