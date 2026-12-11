@@ -23,10 +23,12 @@ set -euo pipefail
 # A named app signs with its OWN key: `packages/app/release-signing-key.preview.pub` for the preview,
 # `packages/app/release-signing-key.try.pub` for every try app, each committed on the branch that deploys it.
 #
-# THE TRY SWITCH. A build is a TRY build (`__FY_TRY_INSTANCE__=true`: one-hour pairing codes, a red banner, a daemon that boots
-# only inside a fy-try container) only when BOTH `FY_TRY_INSTANCE=1` is set AND the origin is a try origin. Only `fy-try`'s in-container
-# compile (`scripts/local/try/lib.ts`) and `pwa-pages-try.yaml`'s build job set `FY_TRY_INSTANCE`; `scripts/validate/try-instance.sh`
-# fails when anything else can. Unset, or any other value, is an ordinary build and NO define is passed.
+# THE TEST SWITCH. A build is a TEST build (`__FY_TRY_INSTANCE__=true`: two-hour pairing codes, no passkey, a red banner, a daemon that
+# boots only where a test build may) only when BOTH `FY_TRY_INSTANCE=1` is set AND the origin is one of the two test origins: a try origin
+# (`https://try-pr-<n>.ferretry-try.pages.dev`) or exactly the 5.0 preview (`https://ferretry-v5.pages.dev`). Only `fy-try`'s in-container
+# compile (`scripts/local/try/lib.ts`), `pwa-pages-try.yaml`, `pwa-pages-v5.yaml` and the preview's own daemon compile set
+# `FY_TRY_INSTANCE`; `scripts/validate/try-instance.sh` fails when anything else can. Unset, or any other value, is an ordinary
+# build and NO define is passed. The same two shapes live in TypeScript as `testInstanceKind` (packages/core/kernel/contract/try-instance.ts).
 
 # Path/origin queries need only shell tools (the Pages sign job uses them).
 # --defines also uses Bun, already required by every daemon build, to validate keys.
@@ -75,11 +77,11 @@ key_file() {
   fi
 }
 
-# A TRY build: the opt-in AND a try origin, both. An opt-in on any other origin is refused, never ignored.
+# A TEST build: the opt-in AND a test origin (a try origin or the preview), both. An opt-in on any other origin is refused, never ignored.
 try_instance=false
 if [[ ${FY_TRY_INSTANCE:-} == 1 && ${1:-} != --default ]]; then
-  [[ $origin =~ $try_origin_re ]] ||
-    fail "FY_TRY_INSTANCE=1 needs a try origin (https://try-pr-<n>.ferretry-try.pages.dev), not '${origin}'"
+  [[ $origin =~ $try_origin_re || $origin == "${preview_origin}" ]] ||
+    fail "FY_TRY_INSTANCE=1 needs a test origin (https://try-pr-<n>.ferretry-try.pages.dev or ${preview_origin}), not '${origin}'"
   try_instance=true
 fi
 

@@ -112,3 +112,44 @@ export const replyResponse = (text: string): AgendaResponse | undefined => {
   const answer = text.trim();
   return answer === '' ? undefined : { kind: 'open-question', answer };
 };
+
+/** What an ask IS, in plain words, from the control its kind calls for. The one place a kind becomes a header. */
+export const headlineOf = (control: AskControl): string => {
+  switch (control.kind) {
+    case 'choice':
+      return 'Question for you';
+    case 'permission':
+      return 'Needs your OK';
+    case 'reply':
+      return 'Waiting for your answer';
+    case 'cancel':
+      return 'Needs you to close it';
+    case 'answered':
+      return 'You answered this';
+    case 'elsewhere':
+      return 'Answer it another way';
+  }
+};
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+const clockOf = (at: Date): string => {
+  const hour = at.getHours() % 12 === 0 ? 12 : at.getHours() % 12;
+  return `${hour}:${String(at.getMinutes()).padStart(2, '0')} ${at.getHours() < 12 ? 'am' : 'pm'}`;
+};
+
+const dayNumber = (at: Date): number => Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / 86_400_000;
+
+/**
+ * When an ask began waiting, short: today "7:39 pm", yesterday "Yesterday, 7:39 pm", this year "10 Dec, 7:39 pm",
+ * another year "10 Dec 2025". Days are the reader's own calendar days. An unreadable instant gives "".
+ */
+export const sinceLabel = (instant: string, now: Date): string => {
+  const at = new Date(instant);
+  if (Number.isNaN(at.getTime())) return '';
+  const daysAgo = dayNumber(now) - dayNumber(at);
+  if (daysAgo === 0) return clockOf(at);
+  if (daysAgo === 1) return `Yesterday, ${clockOf(at)}`;
+  const date = `${at.getDate()} ${MONTHS[at.getMonth()]}`;
+  return at.getFullYear() === now.getFullYear() ? `${date}, ${clockOf(at)}` : `${date} ${at.getFullYear()}`;
+};

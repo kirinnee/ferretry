@@ -235,6 +235,9 @@ let
       # origin and the release key must come out, or the build stops (a missing key file only warns).
       definesStep = lib.optionalString preview ''
         export FY_HOSTED_APP_ORIGIN=${lib.escapeShellArg hostedAppOrigin}
+        # The preview is a TEST build (no passkey, two-hour codes): the one switch is honoured only for the preview origin,
+        # and this block exists only in the `-preview` derivations. scripts/validate/try-instance.sh holds both facts.
+        export FY_TRY_INSTANCE=1
         hosted_app_defines=()
         hosted_app_output="$(bash ./scripts/ci/hosted-app-origin.sh --defines)"
         while IFS= read -r define; do
@@ -358,7 +361,9 @@ in
 // lib.optionalAttrs (previewOrigin != null) {
   # The same build for the 5.0 preview's own hosted app (nix profile install <flake>#preview). A separate
   # output, never a switch on `default`: this branch lands on main, and main's default must keep linking
-  # to the production app.
+  # to the production app. It is a TEST build (no passkey, two-hour codes): its daemon boots only on port 7457 with FY_PREVIEW_INSTANCE=1.
+  # The fy5 unit needs a systemd drop-in with Environment=FY_PREVIEW_INSTANCE=1 (and the daemon on port 7457); without it this
+  # test build refuses to boot (exit 78) and says why.
   fy-preview = preview.fy;
   fyd-preview = preview.fyd;
   preview = preview.bundle;
