@@ -102,34 +102,62 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     );
   }
 
-  function VoiceSettingsBody() {
+  /** Settings › Audio › Dictation: the microphone and engine, what it learns, the log it keeps. */
+  function DictationSettingsBody({ part }: { readonly part: 'input' | 'reply' }) {
     const stt = useSttSettingsStore();
     if (stt === null) return null;
-    return <VoiceSettingsSections store={stt} />;
+    return <DictationSettingsSections store={stt} part={part} />;
   }
 
-  function VoiceSettingsSections({
+  function DictationSettingsSections({
     store: sttStore,
+    part,
   }: {
     readonly store: NonNullable<ReturnType<typeof useSttSettingsStore>>;
+    readonly part: 'input' | 'reply';
   }) {
     const dictation = useSttSettings(sttStore);
     return (
       <div className="fy-vs">
-        <DictationSettings {...dictation} daemon={THIS_DAEMON} />
-        <VoiceModeSettings connection={THIS_DAEMON} />
-        <SpeedupKeysSettings />
-        <SettingGroup label="Privacy and debugging">
-          <TranscriptionLogSettings />
-          <DictationDebugSettings />
-        </SettingGroup>
+        <DictationSettings {...dictation} daemon={THIS_DAEMON} part={part} />
+        {part === 'reply' ? null : (
+          <SettingGroup label="Privacy and debugging">
+            <TranscriptionLogSettings />
+            <DictationDebugSettings />
+          </SettingGroup>
+        )}
       </div>
     );
   }
 
   const VoiceTab = () => (
     <Boundary>
-      <VoiceSettingsBody />
+      <DictationSettingsBody part="input" />
+    </Boundary>
+  );
+
+  /** Settings › Audio › Read aloud: whether and how replies are spoken. */
+  const VoiceReplyTab = () => (
+    <Boundary>
+      <DictationSettingsBody part="reply" />
+    </Boundary>
+  );
+
+  /** Settings › Audio › Voice mode: the speech engine this machine runs, the reply voice and the phone option. */
+  const VoiceModeTab = () => (
+    <Boundary>
+      <div className="fy-vs">
+        <VoiceModeSettings connection={THIS_DAEMON} />
+      </div>
+    </Boundary>
+  );
+
+  /** Settings › Speed-up keys › This browser: the Groq and Cerebras keys this browser holds. */
+  const SpeedupKeysTab = () => (
+    <Boundary>
+      <div className="fy-vs">
+        <SpeedupKeysSettings />
+      </div>
     </Boundary>
   );
 
@@ -325,6 +353,9 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
 
   return {
     VoiceTab,
+    VoiceReplyTab,
+    VoiceModeTab,
+    SpeedupKeysTab,
     VoiceCleanupTab,
     SpeedupsTab,
     DictationPanel,

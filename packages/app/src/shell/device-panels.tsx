@@ -31,11 +31,35 @@ export function useNavForm(): NavForm {
   return useContext(NavFormContext);
 }
 
-/** The panels the layout places in a device-level slot, in the layout's order, each in its own box. */
-export function DevicePanels({ slot, form = 'column' }: { readonly slot: DevicePanelSlot; readonly form?: NavForm }) {
+/**
+ * The `device.settings` panels that are about how things are DRAWN, so they sit on the Appearance page and not under
+ * "This device" (`<plugin>.<panel>`). One list, so the two pages can never both draw, or both skip, a panel.
+ */
+export const APPEARANCE_PANELS: ReadonlySet<string> = new Set([
+  'conversation.chat-width',
+  'conversation.message-marks',
+]);
+
+/**
+ * The panels the layout places in a device-level slot, in the layout's order, each in its own box. `only` / `except` keep
+ * (or leave out) the named `<plugin>.<panel>` ones: how a slot is shared between two Settings pages.
+ */
+export function DevicePanels({
+  slot,
+  form = 'column',
+  only,
+  except,
+}: {
+  readonly slot: DevicePanelSlot;
+  readonly form?: NavForm;
+  readonly only?: ReadonlySet<string>;
+  readonly except?: ReadonlySet<string>;
+}) {
   const { runtime, plan } = useShell();
   useRuntimeVersion(runtime);
   const drawn = plan.panels(slot).flatMap(panel => {
+    const name = `${panel.plugin}.${panel.id}`;
+    if ((only !== undefined && !only.has(name)) || except?.has(name) === true) return [];
     const entry = runtime.devicePanel(slot, panel.plugin, panel.id);
     return entry === undefined ? [] : [entry];
   });

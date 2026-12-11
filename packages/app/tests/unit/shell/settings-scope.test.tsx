@@ -58,7 +58,7 @@ describe('the Settings list is split by where a setting is kept', () => {
     }));
     expect(blocks).toHaveLength(2);
     expect(blocks[0]?.heading).toBe(DEVICE_BLOCK_HEADING);
-    expect(blocks[0]?.links).toEqual(['This device', 'Mine only', 'Own switch']);
+    expect(blocks[0]?.links).toEqual(['Look and feel', 'Mine only', 'Own switch', 'This device']);
     expect(blocks[1]?.heading).toMatch(/ · every device$/);
     expect(blocks[1]?.links).toEqual(['Tab one', 'Tab two']);
   });

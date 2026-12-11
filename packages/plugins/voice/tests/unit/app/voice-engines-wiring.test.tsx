@@ -67,11 +67,13 @@ describe('Settings › Voice with the build’s speech assets', () => {
     expect(await drawVoiceTab()).toContain(BUILT_WITHOUT);
   });
 
-  test('"Read replies aloud" is drawn once', async () => {
-    const { VoiceTab } = voiceSurfaces(client, { speechAssets: assets });
+  test('"Read replies aloud" is drawn once, on its own tab and not on Dictation', async () => {
+    const { VoiceTab, VoiceReplyTab } = voiceSurfaces(client, { speechAssets: assets });
+    mounted = await mount(<VoiceReplyTab />);
+    expect(mounted.container.querySelectorAll('[data-auto-read-settings]').length).toBe(1);
+    await mounted.unmount();
     mounted = await mount(<VoiceTab />);
-    const sections = mounted.container.querySelectorAll('[data-auto-read-settings]');
-    expect(sections.length).toBe(1);
+    expect(mounted.container.querySelectorAll('[data-auto-read-settings]').length).toBe(0);
   });
 });
 

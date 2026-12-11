@@ -100,10 +100,10 @@ const shotOf = async (tab: Page, variant: (typeof VARIANTS)[number], name: strin
   if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-${name}.png`) });
 };
 
-describe('Settings › This device', () => {
+describe('Settings › Look and feel', () => {
   for (const variant of VARIANTS) {
     it(`${variant.name}: words for Mode and Text size, a palette chip row with live swatches, and a Motion control`, async () => {
-      const { tab, close } = await open(variant, '/settings', '[data-palette-chips]');
+      const { tab, close } = await open(variant, '/d/ws/settings/appearance', '[data-palette-chips]');
       try {
         const labels = async (group: string) =>
           await tab.locator(`[role="radiogroup"][aria-label="${group}"] label`).allTextContents();
@@ -148,7 +148,7 @@ describe('Settings › This device', () => {
 describe('the command bar', () => {
   for (const variant of VARIANTS) {
     it(`${variant.name}: opens on a short list of places, not a blank panel`, async () => {
-      const { tab, close } = await open(variant, '/settings', '[data-palette-chips]');
+      const { tab, close } = await open(variant, '/d/ws/settings/appearance', '[data-palette-chips]');
       try {
         await tab.keyboard.press('Control+K');
         await tab.waitForSelector('[role="dialog"][aria-label="Command bar"]');

@@ -31,17 +31,40 @@ export default fragment({
       panel('settings', { id: 'speedup-key', order: 80 }),
     ],
     settings: [
-      // Split by where it is kept (r10 S5): Voice holds what THIS BROWSER does (dictation, engine, shortcut, auto-read, device keys);
-      // Voice clean-up is the machine's own `voice.yaml` prompts, shared by every device paired to it.
-      settingsTab('voice', { icon: 'mic', group: 'behaviour', label: 'Voice', order: 60, scope: 'device' }),
+      // Audio: one page per job, split by where it is kept (r10 S5). Dictation (microphone, engine, models, vocabulary), Read aloud
+      // and Voice mode are what THIS BROWSER does; Voice mode also names the machine that runs the speech. Voice clean-up is the
+      // machine's own `voice.yaml` prompts, shared by every device paired to it.
+      settingsTab('voice', { icon: 'mic', group: 'audio', label: 'Dictation', order: 60, scope: 'device' }),
+      settingsTab('voice-mode', {
+        icon: 'audio-lines',
+        group: 'audio',
+        label: 'Voice mode',
+        order: 61,
+        scope: 'device',
+      }),
+      settingsTab('voice-reply', { icon: 'volume-2', group: 'audio', label: 'Read aloud', order: 62, scope: 'device' }),
       settingsTab('voice-cleanup', {
         icon: 'sparkles',
-        group: 'behaviour',
+        group: 'audio',
         label: 'Voice clean-up',
-        order: 61,
+        order: 63,
         scope: 'machine',
       }),
-      settingsTab('speedups', { icon: 'zap', group: 'advanced', label: 'Speed-ups', order: 70 }),
+      // Speed-up keys: optional provider keys that make voice faster, kept apart from the voice settings themselves.
+      settingsTab('speedup-keys', {
+        icon: 'key-round',
+        group: 'speedups',
+        label: 'Keys in this browser',
+        order: 70,
+        scope: 'device',
+      }),
+      settingsTab('speedups', {
+        icon: 'zap',
+        group: 'speedups',
+        label: 'Keys on this machine',
+        order: 71,
+        scope: 'machine',
+      }),
     ],
   },
 });

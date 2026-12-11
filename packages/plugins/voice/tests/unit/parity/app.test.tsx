@@ -102,15 +102,25 @@ const trace: CleanupTrace = {
 const noop = (): void => undefined;
 
 describe('the Voice app half', () => {
-  test('S-0473 S-0330 S-0429 settings Voice, Voice clean-up and Speed-ups are the half’s three settings tabs, split by where each is kept, and its two panels plus the two first-run steps', () => {
+  test('S-0473 S-0330 S-0429 Audio is four tabs and the speed-up keys two, each split by where it is kept, plus its panels and the two first-run steps', () => {
     expect(manifest.ui.settings).toEqual([
-      // r10 S5: what THIS BROWSER does is the device tab; the machine's voice.yaml prompts are their own machine tab.
-      expect.objectContaining({ id: 'voice', label: 'Voice', scope: 'device' }),
-      expect.objectContaining({ id: 'voice-cleanup', label: 'Voice clean-up', scope: 'machine' }),
-      expect.objectContaining({ id: 'speedups', label: 'Speed-ups' }),
+      // r10 S5: what THIS BROWSER does is a device tab; the machine's voice.yaml prompts are their own machine tab.
+      expect.objectContaining({ id: 'voice', label: 'Dictation', group: 'audio', scope: 'device' }),
+      expect.objectContaining({ id: 'voice-mode', label: 'Voice mode', group: 'audio', scope: 'device' }),
+      expect.objectContaining({ id: 'voice-reply', label: 'Read aloud', group: 'audio', scope: 'device' }),
+      expect.objectContaining({ id: 'voice-cleanup', label: 'Voice clean-up', group: 'audio', scope: 'machine' }),
+      expect.objectContaining({ id: 'speedup-keys', group: 'speedups', scope: 'device' }),
+      expect.objectContaining({ id: 'speedups', group: 'speedups', scope: 'machine' }),
     ]);
     const half = halfOver();
-    expect(Object.keys(half.settings)).toEqual(['voice', 'voice-cleanup', 'speedups']);
+    expect(Object.keys(half.settings)).toEqual([
+      'voice',
+      'voice-reply',
+      'voice-mode',
+      'voice-cleanup',
+      'speedup-keys',
+      'speedups',
+    ]);
     expect(Object.keys(half.panels)).toEqual([
       'dictation',
       'read-aloud',
@@ -123,16 +133,31 @@ describe('the Voice app half', () => {
     ]);
   });
 
-  test('S-0096 S-0472 S-0558 S-0572 the Voice tab mounts dictation, speed-up keys, transcription log and debug', async () => {
-    const Tab = must(halfOver().settings.voice, 'the Voice tab');
+  test('S-0096 S-0472 S-0558 S-0572 the Dictation tab mounts dictation, the transcription log and debug, and nothing of the keys or the replies', async () => {
+    const Tab = must(halfOver().settings.voice, 'the Dictation tab');
     const container = await show(<Tab />);
     await waitFor(container, 'Dictation debug');
     // Today's Settings search entries are the rows' setting ids; each row keeps its name.
-    for (const id of ['speedup-keys', 'transcription-log', 'dictation-debug'])
+    for (const id of ['transcription-log', 'dictation-debug'])
       expect(container.querySelector(`[data-setting-id="${id}"]`)).not.toBeNull();
-    for (const name of ['Speed-up key', 'Transcription log', 'Dictation debug'])
-      expect(text(container)).toContain(name);
+    for (const name of ['Transcription log', 'Dictation debug']) expect(text(container)).toContain(name);
     expect(container.querySelector('[data-engine-section]')).not.toBeNull();
+    expect(container.querySelector('[data-setting-id="speedup-keys"]')).toBeNull();
+    expect(container.querySelector('[data-auto-read-settings]')).toBeNull();
+  });
+
+  test('the Speed-up keys tab holds the keys this browser keeps, and the Read aloud tab only the replies', async () => {
+    const Keys = must(halfOver().settings['speedup-keys'], 'the keys tab');
+    const keys = await show(<Keys />);
+    await waitFor(keys, 'Speed-up key');
+    expect(keys.querySelector('[data-setting-id="speedup-keys"]')).not.toBeNull();
+    expect(keys.querySelector('[data-engine-section]')).toBeNull();
+    const Reply = must(halfOver().settings['voice-reply'], 'the Read aloud tab');
+    const reply = await show(<Reply />);
+    await waitFor(reply, 'Read replies aloud');
+    expect(reply.querySelector('[data-auto-read-settings]')).not.toBeNull();
+    expect(reply.querySelector('[data-engine-section]')).toBeNull();
+    expect(reply.querySelector('[data-setting-id="transcription-log"]')).toBeNull();
   });
 
   test('S-0559 S-0258 the Speed-ups tab is the SpeedupsSurface, reading this machine’s keys', async () => {

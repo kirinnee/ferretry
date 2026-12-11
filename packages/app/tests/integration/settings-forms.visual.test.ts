@@ -395,12 +395,12 @@ describe('Settings forms: one save model, said out loud', () => {
     try {
       await page.locator('[data-security-input="deviceKeyRotationDays"]').fill('14');
       const dialog = page.getByRole('dialog', { name: 'Discard unsaved changes?' });
-      await page.locator('a.fy-settings-device').click();
+      await page.locator('a[href$="/settings/device"]').click();
       await dialog.waitFor({ timeout: 3_000 });
       await shot(page, '1280-guard-access-security');
       await dialog.getByRole('button', { name: 'Keep editing' }).click();
       expect(new URL(page.url()).pathname, 'Keep editing stays').toBe('/d/ws/settings/access/security');
-      await page.locator('a.fy-settings-device').click();
+      await page.locator('a[href$="/settings/device"]').click();
       await dialog.getByRole('button', { name: 'Discard' }).click();
       await page.waitForFunction(() => location.pathname !== '/d/ws/settings/access/security', null, {
         timeout: 5_000,

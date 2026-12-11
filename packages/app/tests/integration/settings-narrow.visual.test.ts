@@ -136,7 +136,9 @@ const filterThenPick = async (tab: Page, root: string, page: NavPage, how: 'clic
     failures.push(
       `${page.label}: typing it left ${stillThere.length} unrelated rows (${after.length} of ${before.length}): ${stillThere.join(' | ')}`,
     );
-  const match = tab.locator(`${root} [role="option"]`, { hasText: page.label }).first();
+  // The row that STARTS with the page's name: "Browser" must not pick "Keys in this browser", which merely contains it.
+  const escaped = page.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = tab.locator(`${root} [role="option"]`, { hasText: new RegExp(`^\\s*${escaped}`) }).first();
   await (how === 'tap' ? match.tap() : match.click());
   return failures;
 };
@@ -148,13 +150,13 @@ describe('Settings at a mid-width window', () => {
       try {
         // r11 S3a: the picker is the app's own SelectBox, never the browser's select.
         expect(await tab.locator('.fy-settings-nav select').count()).toBe(0);
-        // "This device" is the shell's own page, so the open list has one row more than the daemon's tabs.
+        // The shell's own pages (Look and feel, This device) are rows of the list like any tab.
         const pages = await navPages(tab);
         expect(pages.length).toBeGreaterThan(10);
         const picker = tab.locator('.fy-settings-picker__select');
         await picker.click();
-        // Every page is a row of the open list (plus "This device"), grouped under titled headings.
-        expect(await tab.locator('[data-select-popover] [role="option"]').count()).toBe(pages.length + 1);
+        // Every page is a row of the open list, grouped under titled headings.
+        expect(await tab.locator('[data-select-popover] [role="option"]').count()).toBe(pages.length);
         expect(await tab.locator('[data-select-popover] [role="group"]').count()).toBeGreaterThan(3);
         await tab.keyboard.press('Escape');
         const failures: string[] = [];
@@ -221,7 +223,7 @@ describe('Settings at a mid-width window', () => {
         expect(layout.scrollers, 'nothing in the list scrolls inside itself').toEqual([]);
         // Keyboard: Tab from the top lands on the picker (the list's links are not drawn, so not in the order twice).
         await tab
-          .locator('.fy-settings-device')
+          .locator('a[href$="/settings/device"]')
           .focus({ timeout: 500 })
           .catch(() => undefined);
         await tab.locator('.fy-settings-picker__select').focus();

@@ -8,7 +8,7 @@
  * A step the machine did not need (Shells when nix is present) is not listed; a step whose default could not be applied says
  * it was left for later and links to the same page as "Set up".
  */
-import { daemonSettingsHref, deviceSettingsHref } from '@ferretry/app';
+import { daemonSettingsHref } from '@ferretry/app';
 import { Check, Minus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { RouterLink, type SummaryStep } from '../../views/steps-screen.tsx';
@@ -53,7 +53,7 @@ const WORDS: Readonly<Record<string, Words>> = {
   'onboarding.appearance': {
     name: 'Look',
     words: "Follows your device's light or dark, with the default style and text size.",
-    href: deviceSettingsHref,
+    href: daemon => daemonSettingsHref(daemon, 'appearance'),
   },
   'layouts.layout': {
     name: 'Layout',

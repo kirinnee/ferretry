@@ -127,8 +127,14 @@ describe('Settings shell', () => {
         const machineHeadings = await tab
           .locator('nav[aria-label="Plugin settings"] section[aria-labelledby="fy-settings-block-machine"] summary')
           .allInnerTexts();
-        expect(machineHeadings.slice(0, 3)).toEqual(['Behaviour · machine', 'Agents and logins', 'Supervision']);
-        expect(machineHeadings).toContain('Devices & access');
+        // Six groups in all (owner, 2026-12-10: not too many); one that also has device tabs says "· machine".
+        expect(machineHeadings).toEqual([
+          'Appearance · machine',
+          'Audio · machine',
+          'Speed-up keys · machine',
+          'Agents and tools · machine',
+          'This machine',
+        ]);
 
         // L274: a heading is never repeated across the two blocks (the machine's copy says so).
         const everyHeading = await tab.locator('nav[aria-label="Plugin settings"] summary').allInnerTexts();
