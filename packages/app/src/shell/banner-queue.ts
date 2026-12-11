@@ -1,0 +1,204 @@
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
+import { localKey } from '../storage/names.ts';
+
+/**
+ * THE ONE ARBITER FOR BANNERS, and for first-run setup holding the page.
+ *
+ * A machine can have several things to say at once: it is locked, this device has no passkey, a new device was paired,
+ * notifications are off, the machine has no name, the daemon is behind. Said together they bury the page (the owner:
+ * "this is just WAY too much"). So every banner asks THIS queue for its turn and draws only when it has it: at most ONE
+ * banner shows per machine, the most important first, and the rest wait and take their turn when the one in front is
+ * handled or dismissed. No banner knows about another; each says only what it wants and how important it is.
+ *
+ * THE ORDER IS ONE FACT, written once here ({@link BANNER_ORDER}): what stops the machine working, then who may reach it
+ * (security), then comforts. A new banner takes its place in this list, never a rank of its own.
+ *
+ * SETUP HOLDS THE PAGE. While first-run setup is open on a machine, the setup rail claims a hold (`useSetupHold`): the
+ * machine's home then draws only the panel that holds it, and every banner waits. The hold is the rail's own mount, so it
+ * lasts exactly as long as the rail is on screen and nothing has to be un-held by hand.
+ */
+
+/** What a banner is, most important first. */
+export const BANNER_ORDER = [
+  /** This machine is locked until the person confirms it is them: nothing else on it works. */
+  'unlock',
+  /** This device holds no passkey for this machine. */
+  'passkey',
+  /** A device was paired that this one has not seen. */
+  'new-device',
+  /** No device is signed up to be notified. */
+  'notifications',
+  /** The machine still goes by its host name. */
+  'name',
+  /** The daemon is behind the newest release. */
+  'update',
+] as const;
+
+export type BannerId = (typeof BANNER_ORDER)[number];
+
+interface Claim {
+  readonly daemon: string;
+  readonly id: BannerId;
+}
+
+interface Hold {
+  readonly daemon: string;
+  /** `<plugin>.<panel>` of the panel that holds the page. */
+  readonly panel: string;
+}
+
+/** What a dismissal is remembered in; storage that throws means nothing is remembered. */
+export interface BannerStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+const browserBannerStorage = (): BannerStorage | undefined => {
+  try {
+    const candidate = (globalThis as { localStorage?: BannerStorage }).localStorage;
+    return candidate !== undefined && typeof candidate.getItem === 'function' ? candidate : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const dismissalKey = (daemon: string): string => localKey('app', 'banners-dismissed', daemon);
+
+/** The queue as plain state, so a test can hold its own. */
+export class BannerQueue {
+  private readonly claims = new Map<symbol, Claim>();
+  private readonly holds = new Map<symbol, Hold>();
+  private readonly listeners = new Set<() => void>();
+  /** Dismissed in this page's life, so a banner goes even where nothing can be stored. */
+  private readonly dismissedNow = new Set<string>();
+  private revision = 0;
+
+  constructor(private readonly storage: () => BannerStorage | undefined = browserBannerStorage) {}
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  version = (): number => this.revision;
+
+  private changed(): void {
+    this.revision += 1;
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  /** Says a banner wants to be drawn; answers how to take the want back. */
+  claim(daemon: string, id: BannerId): () => void {
+    const token = Symbol(id);
+    this.claims.set(token, { daemon, id });
+    this.changed();
+    return () => {
+      if (this.claims.delete(token)) this.changed();
+    };
+  }
+
+  /** Says a panel holds the page for setup; answers how to let go. */
+  hold(daemon: string, panel: string): () => void {
+    const token = Symbol(panel);
+    this.holds.set(token, { daemon, panel });
+    this.changed();
+    return () => {
+      if (this.holds.delete(token)) this.changed();
+    };
+  }
+
+  /** The panel (`<plugin>.<panel>`) holding this machine's page for setup, if any. */
+  holder(daemon: string | undefined): string | undefined {
+    for (const hold of this.holds.values()) if (hold.daemon === daemon) return hold.panel;
+    return undefined;
+  }
+
+  /** The banner whose turn it is on this machine: none while setup holds the page, else the first in {@link BANNER_ORDER}. */
+  current(daemon: string | undefined, asking?: BannerId): BannerId | undefined {
+    if (daemon === undefined || this.holder(daemon) !== undefined) return undefined;
+    // `asking` is a banner on its first draw, whose claim is made by its effect, after this answer is used.
+    let best: BannerId | undefined = asking;
+    for (const claim of this.claims.values()) {
+      if (claim.daemon !== daemon) continue;
+      if (best === undefined || BANNER_ORDER.indexOf(claim.id) < BANNER_ORDER.indexOf(best)) best = claim.id;
+    }
+    return best;
+  }
+
+  private remembered(daemon: string, id: BannerId): boolean {
+    try {
+      const raw = this.storage()?.getItem(dismissalKey(daemon));
+      const parsed: unknown = raw === null || raw === undefined ? [] : JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.includes(id);
+    } catch {
+      return false;
+    }
+  }
+
+  dismiss(daemon: string, id: BannerId): void {
+    try {
+      const raw = this.storage()?.getItem(dismissalKey(daemon));
+      const parsed: unknown = raw === null || raw === undefined ? [] : JSON.parse(raw);
+      const known = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+      this.storage()?.setItem(dismissalKey(daemon), JSON.stringify([...new Set([...known, id])]));
+    } catch {
+      /* a refused store: the dismissal lasts until the page is left */
+    }
+    this.dismissedNow.add(`${daemon}\u0000${id}`);
+    this.changed();
+  }
+
+  isDismissed(daemon: string, id: BannerId): boolean {
+    return this.dismissedNow.has(`${daemon}\u0000${id}`) || this.remembered(daemon, id);
+  }
+}
+
+const shared = new BannerQueue();
+const BannerQueueContext = createContext<BannerQueue>(shared);
+
+/** Gives a subtree its own queue (a test, or a second app in one page). */
+export const BannerQueueProvider = BannerQueueContext.Provider;
+
+/**
+ * A banner's turn. Say whether it WANTS to be drawn (it has something to say, and was not dismissed); it is drawn only when
+ * `turn` is true. `dismiss` forgets it on this device, so the next banner takes its place.
+ *
+ * Call it before any early return, and draw nothing when `turn` is false.
+ */
+export function useBanner(
+  daemon: string | undefined,
+  id: BannerId,
+  wanted: boolean,
+): { readonly turn: boolean; readonly dismiss: () => void } {
+  const queue = useContext(BannerQueueContext);
+  useSyncExternalStore(queue.subscribe, queue.version, queue.version);
+  const dismissed = daemon !== undefined && queue.isDismissed(daemon, id);
+  const wants = wanted && daemon !== undefined && !dismissed;
+  useEffect(() => {
+    if (!wants || daemon === undefined) return undefined;
+    return queue.claim(daemon, id);
+  }, [queue, daemon, id, wants]);
+  const dismiss = useCallback(() => {
+    if (daemon !== undefined) queue.dismiss(daemon, id);
+  }, [queue, daemon, id]);
+  return { turn: wants && queue.current(daemon, id) === id, dismiss };
+}
+
+/** The panel (`<plugin>.<panel>`) holding this machine's page for setup, if any; the machine's home draws only that one. */
+export function useSetupHolder(daemon: string | undefined): string | undefined {
+  const queue = useContext(BannerQueueContext);
+  useSyncExternalStore(queue.subscribe, queue.version, queue.version);
+  return queue.holder(daemon);
+}
+
+/**
+ * The setup rail's claim: while `active`, this machine's page shows only the rail (`panel` is its `<plugin>.<panel>`).
+ * Claimed before the first paint (a layout effect), so a page that remembers it is mid-setup never flashes the rest.
+ */
+export function useSetupHold(daemon: string | undefined, panel: string, active: boolean): void {
+  const queue = useContext(BannerQueueContext);
+  useLayoutEffect(() => {
+    if (!active || daemon === undefined) return undefined;
+    return queue.hold(daemon, panel);
+  }, [queue, daemon, panel, active]);
+}
