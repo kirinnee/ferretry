@@ -160,12 +160,12 @@ jobs:
       contents: read
     runs-on: ubuntu-latest
     env:
-      # The one switch that names the app: its origin, its release key (the TRY key) and its defines
-      # (scripts/ci/hosted-app-origin.sh). Derived from the validated PR number by `resolve`, never by this job.
-      FY_HOSTED_APP_ORIGIN: ${{ needs.resolve.outputs.origin }}
       # THE TRY SWITCH (scripts/ci/hosted-app-origin.sh --try-instance): this app shows the red test-instance banner. Only this job
       # and `fy-try`'s in-container compile set it; scripts/validate/try-instance.sh fails if any other route can.
       FY_TRY_INSTANCE: '1'
+      # The one switch that names the app: its origin, its release key (the TRY key) and its defines
+      # (scripts/ci/hosted-app-origin.sh). Derived from the validated PR number by `resolve`, never by this job.
+      FY_HOSTED_APP_ORIGIN: ${{ needs.resolve.outputs.origin }}
     steps:
       # Before any PR code arrives: the number and the address it makes must be the ones `resolve` proved.
       - name: Require the resolved pull request
