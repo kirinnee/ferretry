@@ -22,6 +22,14 @@ args=("$@")
 for ((i = 0; i < \${#args[@]}; i++)); do [[ \${args[i]} == --jq ]] && jq_expr=\${args[i + 1]}; done
 case "$1 $2" in
 api\\ *)
+  url=""
+  for a in "\${args[@]:1}"; do [[ $a == --* ]] && continue; url=$a; break; done
+  case "$url" in
+  */actions/jobs/*/logs) job=\${url%/logs}; cat "$FAKE_DIR/log-\${job##*/}.txt" ;exit ;;
+  */commits/*/pulls*) jq -r "$jq_expr" "$FAKE_DIR/pulls.json" ;exit ;;
+  */commits/*/check-runs*) jq -r "$jq_expr" "$FAKE_DIR/checks.json" ;exit ;;
+  */commits/*) jq -r "$jq_expr" "$FAKE_DIR/commit.json" ;exit ;;
+  esac
   if [[ $2 == */jobs ]]; then
     fixture=jobs.json
     # jobs.seq: one answer per read (a conclusion, "active" for a job still going, "error" for a failed read); the last
@@ -169,10 +177,65 @@ test('integration.sh writes every shard list BEFORE the first test starts, so a 
   expect(script.indexOf('./scripts/ci/test.sh int')).toBeGreaterThan(listed);
 });
 
-test('a skipped integration job is no night: exit 0, no issue opened, commented on or closed', () => {
+test('a skipped integration job on a push is RED: the verdict fails, no issue is touched', () => {
   const t = setup();
   writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
-  const result = t.run(['verdict', t.parts, 'skipped']);
+  const result = t.run(['verdict', t.parts, 'skipped'], { GITHUB_EVENT_NAME: 'push' });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('no covering run');
+  expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
+});
+
+// A newer push replaces the WAITING run of the shard concurrency group: its shards end `cancelled` before any file started.
+// With a newer run on the branch that is "superseded" (neutral); with none, or once a file started, it stays red.
+const supersededWith = (newerRunIds: number[], env: Record<string, string> = {}, log = '') => {
+  const t = setup();
+  writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
+  writeFileSync(
+    join(t.dir, 'runs.json'),
+    JSON.stringify({ workflow_runs: [{ id: 100 }, { id: 99 }, ...newerRunIds.map(id => ({ id }))] }),
+  );
+  if (log) writeFileSync(join(t.parts, 'shard-1.log'), log);
+  const result = t.run(['verdict', t.parts, 'cancelled', 'cancelled'], {
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF_NAME: 'rebuild/5.0-after',
+    ...env,
+  });
+  return { result, t, summary: readFileSync(join(t.dir, 'summary'), 'utf8') };
+};
+
+test('a push superseded by a newer run is neutral: "superseded by run N", exit 0, no issue touched', () => {
+  const { result, t, summary } = supersededWith([101, 103]);
+  expect(result.status).toBe(0);
+  expect(result.stderr).not.toContain('❌');
+  expect(summary).toContain('superseded by run 103');
+  expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
+  // the run list is asked for THIS branch and THIS workflow
+  expect(t.calls().some(call => call.includes('workflows/int-after.yaml/runs?branch=rebuild/5.0-after'))).toBe(true);
+});
+
+test('a cancel with NO newer run stays red and files the issue', () => {
+  const { result, t } = supersededWith([]);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('RED');
+  expect(t.calls().some(call => call.startsWith('issue comment 7 '))).toBe(true);
+});
+
+test('a cancel after a file started (a timeout reads cancelled) stays red even with a newer run', () => {
+  const { result, t } = supersededWith([101], {}, group('a/tests/integration/x', '(pass) one').slice(0, 2).join('\n'));
+  expect(result.status).toBe(1);
+  expect(t.calls().some(call => call.startsWith('issue comment 7 '))).toBe(true);
+});
+
+test('a cancel that cannot ask GitHub about newer runs stays red, and a non-push cancel is never superseded', () => {
+  expect(supersededWith([101], { FAKE_GH_FAIL: '1' }).result.status).toBe(1);
+  expect(supersededWith([101], { GITHUB_EVENT_NAME: 'workflow_dispatch' }).result.status).toBe(1);
+});
+
+test('a skipped integration job on a gated dispatch is no night: exit 0, no issue opened, commented on or closed', () => {
+  const t = setup();
+  writeFileSync(join(t.dir, 'issues.json'), '[{"number":7,"title":"Nightly full CI red"}]');
+  const result = t.run(['verdict', t.parts, 'skipped'], { GITHUB_EVENT_NAME: 'workflow_dispatch' });
   expect(result.status).toBe(0);
   expect(result.stderr).not.toContain('❌');
   expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
@@ -278,26 +341,156 @@ const gateWith = (
       ],
     }),
   );
-  const result = t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after', ...env });
+  const result = t.run(['gate'], {
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    FY_NIGHTLY_GATE_INPUT: 'true',
+    GITHUB_REF_NAME: 'rebuild/5.0-after',
+    ...env,
+  });
   return { result, run: /run=(true|false)/.exec(t.output())?.[1] };
 };
 
-test('gate: a push is skipped when a run has a green or still-going full set from the last 22 hours, and names it', () => {
+// THE 2 HOUR WINDOW. A push (and a dispatch with gate: true) is skipped when another run of the workflow on the branch STARTED its
+// integration part in the last 2 hours and that part is green or still going; the skip names the run and when it started.
+const pushGate = (
+  t: ReturnType<typeof setup>,
+  startedHoursAgo: number,
+  job: string | null,
+  env: Record<string, string> = {},
+) => gateWith(t, startedHoursAgo, job, { GITHUB_EVENT_NAME: 'push', FY_NIGHTLY_GATE_INPUT: 'false', ...env });
+
+test('gate: a push inside the 2 h window of a green or running run is skipped, and names that run and its start', () => {
   for (const job of ['success', 'active']) {
-    const g = gateWith(setup(), 3, job);
+    const t = setup();
+    const g = pushGate(t, 1.5, job);
     expect(g.run).toBe('false');
+    expect(t.output()).toContain('covered_by=5');
+    expect(t.output()).toMatch(/covered_at=\d{4}-\d\d-\d\dT/u);
+    const summary = readFileSync(join(t.dir, 'summary'), 'utf8');
+    expect(summary).toMatch(/covered by run 5 \(started \d{4}-\d\d-\d\dT/u);
   }
+});
+
+test('gate: a push outside the 2 h window runs, whatever the older run was', () => {
+  for (const job of ['success', 'active', 'failure', null]) expect(pushGate(setup(), 2.5, job).run).toBe('true');
+  expect(pushGate(setup(), 20, 'success').run).toBe('true');
+});
+
+test('gate: a red, timed-out, cancelled or skipped run inside the window never takes the slot: the push runs', () => {
+  for (const job of ['failure', 'cancelled', 'timed_out', 'skipped', null]) {
+    const t = setup();
+    expect(pushGate(t, 0.5, job).run).toBe('true');
+    expect(t.output()).not.toContain('covered_by');
+  }
+});
+
+test('gate: the window is 2 h by default and FY_NIGHTLY_GATE_HOURS changes it', () => {
+  expect(pushGate(setup(), 4, 'success').run).toBe('true');
+  expect(pushGate(setup(), 4, 'success', { FY_NIGHTLY_GATE_HOURS: '6' }).run).toBe('false');
+  expect(pushGate(setup(), 1, 'success', { FY_NIGHTLY_GATE_HOURS: '0' }).run).toBe('true');
+});
+
+test('gate: a later red run does not hide an earlier green one inside the window', () => {
   const t = setup();
-  gateWith(t, 3, 'success');
+  writeFileSync(
+    join(t.dir, 'runs.json'),
+    JSON.stringify({
+      workflow_runs: [
+        { id: 7, run_started_at: hoursAgo(0.2) },
+        { id: 5, run_started_at: hoursAgo(1) },
+      ],
+    }),
+  );
+  // the fake gh answers one jobs fixture for every run: seven red, then five green
+  writeFileSync(join(t.dir, 'jobs.seq'), 'failure\nsuccess\n');
+  t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after' });
+  expect(t.output()).toContain('run=false');
   expect(t.output()).toContain('covered_by=5');
 });
 
-test('gate: a push runs when the last run is older than 22 hours, its job was skipped, or it was red', () => {
-  expect(gateWith(setup(), 30, 'success').run).toBe('true');
-  expect(gateWith(setup(), 3, 'skipped').run).toBe('true');
-  expect(gateWith(setup(), 3, null).run).toBe('true');
-  // A failed, timed-out or cancelled run does not take the day: the next push proves the fix.
-  for (const job of ['failure', 'cancelled', 'timed_out']) expect(gateWith(setup(), 3, job).run).toBe('true');
+test('gate: a push that cannot ask GitHub for the runs or their jobs RUNS the set (a broken gate never skips)', () => {
+  const t = setup();
+  const result = t.run(['gate'], {
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF_NAME: 'rebuild/5.0-after',
+    FAKE_GH_FAIL: '1',
+  });
+  expect(result.status).toBe(0);
+  expect(t.output()).toContain('run=true');
+  expect(t.output()).not.toContain('run=false');
+  // the run list answers, the jobs of a run inside the window do not
+  const u = setup();
+  writeFileSync(join(u.dir, 'runs.json'), JSON.stringify({ workflow_runs: [{ id: 5, run_started_at: hoursAgo(1) }] }));
+  writeFileSync(join(u.dir, 'jobs.seq'), 'error\n');
+  u.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after' });
+  expect(u.output()).toContain('run=true');
+});
+
+test('verdict and guard: a push skipped under a covering run says "covered by run N (started T)", exit 0, no issue; the Guard holds it to that run', () => {
+  const t = setup();
+  const verdict = t.run(['verdict', t.parts, 'skipped', 'skipped', '5', '2026-12-11T13:00:00Z'], {
+    GITHUB_EVENT_NAME: 'push',
+  });
+  expect(verdict.status).toBe(0);
+  expect(readFileSync(join(t.dir, 'summary'), 'utf8')).toContain('covered by run 5 (started 2026-12-11T13:00:00Z)');
+  expect(t.calls().some(call => call.startsWith('issue'))).toBe(false);
+  // the verdict only names the run: it never reads it, the Guard does
+  expect(t.calls().filter(call => call.includes('/jobs'))).toHaveLength(0);
+  // a skipped push that names no covering run is red
+  expect(setup().run(['verdict', t.parts, 'skipped', 'skipped', '', ''], { GITHUB_EVENT_NAME: 'push' }).status).toBe(1);
+  // the Guard passes only when that run ENDED green, and says which run and when it started
+  const green = setup();
+  writeFileSync(
+    join(green.dir, 'jobs.json'),
+    JSON.stringify({ jobs: [{ name: 'Integration Tests', conclusion: 'success' }] }),
+  );
+  const ok = green.run(['guard', 'success', 'skipped', 'false', '5', '2026-12-11T13:00:00Z'], {
+    GITHUB_EVENT_NAME: 'push',
+  });
+  expect(ok.status).toBe(0);
+  expect(readFileSync(join(green.dir, 'summary'), 'utf8')).toContain('covered by run 5 (started 2026-12-11T13:00:00Z)');
+  expect(green.calls().filter(call => call.includes('/runs/5/jobs'))).toHaveLength(1);
+  const red = setup();
+  writeFileSync(
+    join(red.dir, 'jobs.json'),
+    JSON.stringify({ jobs: [{ name: 'Integration Tests', conclusion: 'cancelled' }] }),
+  );
+  expect(
+    red.run(['guard', 'success', 'skipped', 'false', '5', '2026-12-11T13:00:00Z'], { GITHUB_EVENT_NAME: 'push' })
+      .status,
+  ).toBe(1);
+});
+
+test('the workflow has no Full-CI cover left: the gate sets the 2 h window and reads no checks or pull requests', () => {
+  const workflow = readFileSync(join(import.meta.dir, '..', '..', '.github', 'workflows', 'int-after.yaml'), 'utf8');
+  expect(workflow).toContain('FY_NIGHTLY_GATE_HOURS: 2');
+  expect(workflow).not.toContain('covered_kind');
+  expect(workflow).not.toMatch(/checks: read|pull-requests: read/u);
+  expect(readFileSync(SCRIPT, 'utf8')).not.toMatch(/full_ci_cover|covered_kind|check-runs/u);
+});
+
+test('int-after.yaml has no schedule: GitHub fires it only from the default branch, so the lane lead dispatches the morning run', () => {
+  const root = join(import.meta.dir, '..', '..', '.github', 'workflows');
+  expect(/\n {2}schedule:/u.test(readFileSync(join(root, 'int-after.yaml'), 'utf8'))).toBe(false);
+});
+
+test('gate: a gated dispatch is skipped when a run has a green or still-going full set from the last 2 hours, and names it', () => {
+  for (const job of ['success', 'active']) {
+    const g = gateWith(setup(), 1, job);
+    expect(g.run).toBe('false');
+  }
+  const t = setup();
+  gateWith(t, 1, 'success');
+  expect(t.output()).toContain('covered_by=5');
+  expect(t.output()).toContain('covered_at=');
+});
+
+test('gate: a gated dispatch runs when the last run is older than 2 hours, its job was skipped, or it was red', () => {
+  expect(gateWith(setup(), 3, 'success').run).toBe('true');
+  expect(gateWith(setup(), 1, 'skipped').run).toBe('true');
+  expect(gateWith(setup(), 1, null).run).toBe('true');
+  // A failed, timed-out or cancelled run does not take the slot: the next push proves the fix.
+  for (const job of ['failure', 'cancelled', 'timed_out']) expect(gateWith(setup(), 1, job).run).toBe('true');
 });
 
 const guardWith = (job: string | null, args: [string, string, string, string]) => {
@@ -400,14 +593,18 @@ test('gate: the current run never counts, and a schedule or a plain dispatch alw
     join(t.dir, 'jobs.json'),
     JSON.stringify({ jobs: [{ name: 'Integration Tests', conclusion: 'success' }] }),
   );
-  t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after' });
+  t.run(['gate'], {
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    FY_NIGHTLY_GATE_INPUT: 'true',
+    GITHUB_REF_NAME: 'rebuild/5.0-after',
+  });
   expect(t.output()).toContain('run=true');
-  expect(gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'schedule' }).run).toBe('true');
+  expect(gateWith(setup(), 1, 'success', { GITHUB_EVENT_NAME: 'schedule' }).run).toBe('true');
   expect(
-    gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'workflow_dispatch', FY_NIGHTLY_GATE_INPUT: 'false' }).run,
+    gateWith(setup(), 1, 'success', { GITHUB_EVENT_NAME: 'workflow_dispatch', FY_NIGHTLY_GATE_INPUT: 'false' }).run,
   ).toBe('true');
   expect(
-    gateWith(setup(), 3, 'success', { GITHUB_EVENT_NAME: 'workflow_dispatch', FY_NIGHTLY_GATE_INPUT: 'true' }).run,
+    gateWith(setup(), 1, 'success', { GITHUB_EVENT_NAME: 'workflow_dispatch', FY_NIGHTLY_GATE_INPUT: 'true' }).run,
   ).toBe('false');
 });
 
@@ -438,7 +635,11 @@ const gateOverParts = (shards: (string | null)[], judge: string | null | undefin
       ],
     }),
   );
-  t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after' });
+  t.run(['gate'], {
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    FY_NIGHTLY_GATE_INPUT: 'true',
+    GITHUB_REF_NAME: 'rebuild/5.0-after',
+  });
   return t.output().includes('run=false') ? 'covered' : 'runs';
 };
 
