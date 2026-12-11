@@ -49,6 +49,7 @@ import { type LoginChanges, useLoginChanges } from '../lib/login-changes.ts';
 import { LocalModelsPanel } from './local-models-panel.tsx';
 import { environmentChip, LoginEnvironmentSection } from './login-environment.tsx';
 import { LoginSignIn } from './login-sign-in.tsx';
+import { UsedByLine } from './used-by-line.tsx';
 import { useLocalModels } from './use-local-models.ts';
 
 /** A name that may wrap AFTER an "@" or a "." (and nowhere inside a word) when the card is narrow. */
@@ -339,7 +340,7 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
           data-login-used-by=""
           {...(login.usedBy.length === 0 ? {} : { title: login.usedBy.join(', ') })}
         >
-          {login.usedBy.length === 0 ? 'No runtime uses this login yet.' : loginUse(login)}
+          {login.usedBy.length === 0 ? 'No runtime uses this login yet.' : <UsedByLine login={login} daemon={daemon} />}
         </p>
         {login.usedBy.length === 0 && login.cliMissing === true ? (
           <p className="mb-0 mt-1 text-cell text-muted" data-login-no-cli="">

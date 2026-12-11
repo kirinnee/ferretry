@@ -232,6 +232,14 @@ describe('a login’s page', () => {
     await view.unmount();
   });
 
+  it('a login with a runtime made automatically says so, and still counts it', async () => {
+    const auto = login({ id: 'claude-glm', email: undefined, usedBy: ['claude-glm'], usedByDerived: ['claude-glm'] });
+    const view = await open([auto]);
+    await click(view.container.querySelector('[data-login-row="claude-glm"]'), 'the row');
+    expect(text(view.container, '[data-login-used-by]')).toBe('Used by 1 runtime (made automatically): claude-glm');
+    await view.unmount();
+  });
+
   it('a login nothing uses says so, and a copied empty slot says it needs a sign-in rather than offering a check', async () => {
     const slot = login({
       id: 'claude-slot',

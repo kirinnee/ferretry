@@ -515,6 +515,13 @@ describe('the runtimes on a login, as Logins asks for them', () => {
     should(await users.of('unused')).deepEqual([]);
   });
 
+  it('should say which shown runtimes no file holds: the ones derived from a ready login', () => {
+    const users = loginUsers(() => new Map(runtimes));
+
+    should(users.derivedAmong?.(['alpha', 'work-auto', 'zeta'])).deepEqual(['work-auto']);
+    should(users.derivedAmong?.([])).deepEqual([]);
+  });
+
   it('should read the runtimes as they are when asked, not as they were', async () => {
     let current = new Map(runtimes);
     const users = loginUsers(() => current);

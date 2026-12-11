@@ -31,6 +31,7 @@ export function loginUsers(
             );
           },
         }),
+    derivedAmong: names => names.filter(name => !runtimes().has(name)),
     of: loginId =>
       [...runtimes()]
         .filter(([, file]) => file.login === loginId)
