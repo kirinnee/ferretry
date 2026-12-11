@@ -14,7 +14,7 @@ setDefaultTimeout(240_000);
  *   1. list the runtimes: 200, none.            2. onboard: scan, then import this machine's Claude setup (one runtime).
  *   3. add one more runtime on the same login.   4. launch a ferret on it and see it reach ready (`idle`: the prompt is up).
  *
- * Ports 7480-7499 only, loopback only, synthetic sign-in, ferret limits switched off through the daemon's own
+ * Ports the system picks only, loopback only, synthetic sign-in, ferret limits switched off through the daemon's own
  * config path (a held loosening, confirmed as the owner at the machine) so no systemd scope is ever asked for.
  */
 let daemon: FreshDaemon;

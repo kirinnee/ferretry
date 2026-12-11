@@ -129,18 +129,10 @@ beforeAll(async () => {
   await writeFile(`${home}/state/ferrets/sessions/f3/report.txt`, 'FAKE-PF2-OUTSIDE');
   await writeFile(`${home}/state/ferrets/sessions/f2/media/control.txt`, 'FAKE-public-control');
   await writeFile(`${box}/work/control.txt`, 'FAKE-work-control');
-  let port: number | undefined;
-  for (let candidate = 7480; candidate <= 7499; candidate++) {
-    try {
-      const probe = Bun.serve({ hostname: '127.0.0.1', port: candidate, fetch: () => new Response('') });
-      await probe.stop(true);
-      port = candidate;
-      break;
-    } catch {
-      /* another synthetic daemon owns this port */
-    }
-  }
-  if (port === undefined) throw new Error('no loopback test port in 7480-7499');
+  // Port 0: the system picks a free port, which is released at once for the daemon to bind.
+  const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
+  const port = probe.port;
+  await probe.stop(true);
   url = `http://127.0.0.1:${port}`;
   env = {
     PATH: process.env.PATH ?? '',

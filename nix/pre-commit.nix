@@ -298,6 +298,18 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # Integration and SIT tests never name a fixed port: five parallel streams per CI job collided on 7489, and a literal
+    # 7431/7457/7458/7461/7616/7617 can name a real daemon on a dev box. They serve on port 0 and read the port back; see
+    # scripts/validate/integration-fixed-ports.sh and its allow list.
+    a-integration-fixed-ports = {
+      enable = true;
+      name = "No fixed ports in integration and SIT tests";
+      entry = validator "scripts/validate/integration-fixed-ports.sh";
+      files = "(^|/)tests/(integration|sit)/|^scripts/validate/integration-fixed-ports\\.(sh|allow)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
     # The browser's own `<select>` stays out of the app: every list choice is a SelectBox (drawn by the app, searchable, a
     # centred dialog on a phone). Reports while the r11 S3a-S3f adoption PRs land, then fails; see
     # scripts/validate/no-native-select.sh.

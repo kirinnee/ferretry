@@ -47,16 +47,7 @@ describe('the argv allowlist, through the runner', () => {
   });
 });
 
-const bindInTestRange = () => {
-  for (let port = 7480; port <= 7499; port += 1) {
-    try {
-      return Bun.listen({ hostname: '127.0.0.1', port, socket: { data() {} } });
-    } catch {
-      // taken: try the next
-    }
-  }
-  throw new Error('no free port in 7480-7499');
-};
+const bindOnSystemPort = () => Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
 
 /** The inodes of every TCP socket in LISTEN state on this host (`/proc/net/tcp` and `tcp6`, state `0A`). */
 const listeningInodes = (): ReadonlySet<string> =>
@@ -86,8 +77,8 @@ const socketsOf = (pid: number): readonly string[] =>
 describe('no listening socket', () => {
   test.skipIf(process.platform !== 'linux')('the detector sees a listener when there is one (control)', () => {
     const before = new Set(socketsOf(process.pid).filter(inode => listeningInodes().has(inode)));
-    // Only a port of the test range (7480-7499) is ever bound.
-    const server = bindInTestRange();
+    // Port 0: the system picks it.
+    const server = bindOnSystemPort();
     try {
       const listening = listeningInodes();
       expect(socketsOf(process.pid).filter(inode => listening.has(inode) && !before.has(inode)).length).toBe(1);
