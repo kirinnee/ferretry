@@ -47,6 +47,8 @@ const FERRETS = [
   ferret('kai', 'Release train for the 5.0 preview', 'idle', 25, '/work/release'),
   ferret('hadi', 'Docs sweep: rewrite the pairing guide', 'idle', 190, '/work/docs'),
   ferret('piper', 'Ledger rewrite', 'stopped', 1_900, '/work/ledger', { mode: 'auto' }),
+  // A stopped ferret with a long task title: its header's name must give way to Resume, not the other way round.
+  ferret('quill', 'Ferretry session turn-001: rebuild the ledger export', 'stopped', 2_000, '/work/ledger'),
 ];
 const summaryOf = (id: string) => ({
   ...(FERRETS.find(entry => entry.id === id) ?? FERRETS[0]),
