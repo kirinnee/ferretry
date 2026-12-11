@@ -7,3 +7,4 @@ composition	scripts/ci/size-churn.ts	-	-	the size/churn check: the limits and th
 oversize	scripts/gen/registries.ts	1010	2026-11-30	the registry generator; expected churn, every registry kind edits it
 oversize	scripts/rebuild/parity.ts	2025	2026-12-16	grew on base before O18; split by section is an end-list unit
 oversize	scripts/validate/context-imports.ts	330	2026-12-16	each E-276 lane adds one narrow test-import exemption (churn, not size); move the exemptions into a table file at the PR 17 close-out
+oversize	scripts/local/try/fy-try.ts	1450	2026-12-25	the fy-try driver; every try-link fix edits it (churn, not size); split by command (up/down/pair/login) when the try work settles
