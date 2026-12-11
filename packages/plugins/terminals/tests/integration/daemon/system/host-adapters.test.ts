@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readlink, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { SpawnPort, SpawnResult } from '@ferretry/kernel/contract';
@@ -12,6 +12,7 @@ import {
 } from '../../../../daemon/adapters/session/processes/output-file.ts';
 import { processIncarnationFor } from '../../../../daemon/adapters/session/processes/process-incarnation.ts';
 import { ExecutableCodePrograms } from '../../../../daemon/adapters/system/executable-code-programs.ts';
+import { waitFor } from '../support/wait-for.ts';
 
 const folders: string[] = [];
 const fresh = async (): Promise<string> => {
@@ -288,7 +289,7 @@ describe('whether a process runs a code program from a folder this account canno
    * back to it; the first such candidate runs. With none (a machine with no such program) the test says so and ends.
    */
   const realRootProgram = async (): Promise<
-    { readonly path: string; readonly args: string[]; readonly name: string } | undefined
+    { readonly path: string; readonly args: string[]; readonly name: string; readonly real: string } | undefined
   > => {
     const candidates: [string, string[]][] = [
       ['/usr/bin/tail', ['-f', '/dev/null']],
@@ -301,7 +302,7 @@ describe('whether a process runs a code program from a folder this account canno
       const real = await realpath(path).catch(() => undefined);
       if (real === undefined) continue;
       const name = basename(real);
-      if ((await realpath(`/usr/bin/${name}`).catch(() => undefined)) === real) return { path, args, name };
+      if ((await realpath(`/usr/bin/${name}`).catch(() => undefined)) === real) return { path, args, name, real };
     }
     return undefined;
   };
@@ -322,12 +323,28 @@ describe('whether a process runs a code program from a folder this account canno
         stderr: 'ignore',
       });
       try {
+        // Bun.spawn uses vfork on Linux; the kernel wakes the parent in exec_mm_release before switching
+        // current->mm to the new binary, so under load /proc/<pid>/exe can briefly still point at bun.
+        await waitFor(
+          async () => {
+            if (child.exitCode !== null || child.signalCode !== null)
+              throw new Error(
+                `spawned ${program.real} exited early (code=${String(child.exitCode)}, signal=${String(child.signalCode)})`,
+              );
+            const exe = await readlink(`/proc/${String(child.pid)}/exe`).catch(() => undefined);
+            if (exe === undefined) return false;
+            return exe === program.real || (await realpath(exe).catch(() => undefined)) === program.real;
+          },
+          `/proc/${String(child.pid)}/exe to resolve to ${program.real}`,
+          { within: 2_000, every: 10 },
+        );
         const linux = ExecutableCodePrograms.forPlatform('linux', process.getuid?.());
 
         expect(await linux.provenRootProgram(child.pid, new Set([program.name]))).toBe(program.name);
         expect(await linux.provenRootProgram(child.pid, new Set(['ssh']))).toBeUndefined();
       } finally {
         child.kill();
+        await child.exited;
       }
     },
   );
