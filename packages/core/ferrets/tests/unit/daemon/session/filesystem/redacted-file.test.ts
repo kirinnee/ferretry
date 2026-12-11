@@ -332,4 +332,23 @@ describe('ordinary import paths are shown, secret-shaped values are not', () => 
       should(text.text.includes(TOKEN)).be.false();
     });
   });
+
+  const HEX64 = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  const HEX32 = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  const B36 = 'k3j9x2m7q1w5e8r4t6y0u2i5o9';
+  for (const [name, line, secret] of [
+    ['a webhook path', `https://api.example.com/webhook/${HEX64}`, HEX64],
+    ['a PagerDuty integration path', `https://events.pagerduty.com/integration/${HEX32}/enqueue`, HEX32],
+    ['a Mattermost hook path', `https://mm.example.com/hooks/${B36}`, B36],
+    ['a token path', `https://git.example.com/api/v4/tokens/${HEX64}`, HEX64],
+    ['KEY=hex/hex', `export KEY=${HEX32.slice(0, 16)}/${HEX64.slice(0, 48)}`, HEX64.slice(0, 48)],
+    ['an AKIA id in a path', '"com/org/repo/keys/AKIAIOSFODNN7EXAMPLE"', 'AKIAIOSFODNN7EXAMPLE'],
+  ] as const)
+    it(`still masks a real token shape in ${name}`, async () => {
+      await new FakeRedaction(new Map()).read(async scope => {
+        const text = await redactedFile(line, scope);
+        should(text.covered).be.true();
+        should(text.text.includes(secret)).be.false();
+      });
+    });
 });

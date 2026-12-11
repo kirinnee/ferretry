@@ -20,6 +20,9 @@ export function unnamedSecretRanges(text: string): readonly { readonly start: nu
 /** One path segment written as words: lowercase (or Capitalised, or ALLCAPS) letters, digits, `-` and `_`. Never mixed-case noise. */
 const WORDLIKE_SEGMENT = /^(?:[A-Z]?[a-z0-9_-]+|[A-Z0-9_-]+)$/u;
 
+/** A piece that is a key, not a word: hex of 8+ mixing digits and letters, or 17+ letters with digits (base32/36 ids, AKIA…). */
+const NOISY_PIECE = /^(?=\D*\d)(?=.*[a-f])[0-9a-f]{8,}$|^(?=\D*\d)(?=.*[a-z])[a-z0-9]{17,}$/iu;
+
 /**
  * A run that is a `/`-separated path of word-like segments (`com/aws/aws-sdk-go-v2/service/s3`, `@scope/pkg/sub` after its
  * `@`): the `/` is in the run's alphabet because base64 uses it, but a key's segments are random mixed-case noise and a path's
@@ -28,5 +31,10 @@ const WORDLIKE_SEGMENT = /^(?:[A-Z]?[a-z0-9_-]+|[A-Z0-9_-]+)$/u;
 function isPathLike(run: string): boolean {
   if (!run.includes('/')) return false;
   const segments = run.split('/').filter(segment => segment !== '');
-  return segments.length >= 2 && segments.every(segment => WORDLIKE_SEGMENT.test(segment));
+  return (
+    segments.length >= 2 &&
+    segments.every(
+      segment => WORDLIKE_SEGMENT.test(segment) && !segment.split(/[-_]/u).some(piece => NOISY_PIECE.test(piece)),
+    )
+  );
 }
