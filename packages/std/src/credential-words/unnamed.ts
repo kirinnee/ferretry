@@ -9,9 +9,24 @@ import { shannonEntropy } from './write-rule.ts';
 export function unnamedSecretRanges(text: string): readonly { readonly start: number; readonly end: number }[] {
   const ranges: { start: number; end: number }[] = [];
   for (const match of text.matchAll(/[A-Za-z0-9+/_-]{32,}={0,2}/gu))
-    if (shannonEntropy(match[0]) >= 3.5) ranges.push({ start: match.index, end: match.index + match[0].length });
+    if (!isPathLike(match[0]) && shannonEntropy(match[0]) >= 3.5)
+      ranges.push({ start: match.index, end: match.index + match[0].length });
   // A match leaves its whole input in `RegExp.input` (and `leftContext`) until another regex replaces it, and this text is
   // not masked yet (a file body next to the value it holds): a match of nothing against nothing resets those.
   /(?:)/u.exec('');
   return ranges;
+}
+
+/** One path segment written as words: lowercase (or Capitalised, or ALLCAPS) letters, digits, `-` and `_`. Never mixed-case noise. */
+const WORDLIKE_SEGMENT = /^(?:[A-Z]?[a-z0-9_-]+|[A-Z0-9_-]+)$/u;
+
+/**
+ * A run that is a `/`-separated path of word-like segments (`com/aws/aws-sdk-go-v2/service/s3`, `@scope/pkg/sub` after its
+ * `@`): the `/` is in the run's alphabet because base64 uses it, but a key's segments are random mixed-case noise and a path's
+ * are words. A run with one noisy segment, a `+` or `=` padding is not a path and is still masked, so a token glued to a path is.
+ */
+function isPathLike(run: string): boolean {
+  if (!run.includes('/')) return false;
+  const segments = run.split('/').filter(segment => segment !== '');
+  return segments.length >= 2 && segments.every(segment => WORDLIKE_SEGMENT.test(segment));
 }

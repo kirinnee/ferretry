@@ -275,3 +275,61 @@ describe('the outbound file projection, base64 (R-0151)', () => {
     should(Buffer.from(file.base64, 'base64').includes('bob')).be.false();
   });
 });
+
+describe('ordinary import paths are shown, secret-shaped values are not', () => {
+  const GO = [
+    'import (',
+    '\t"github.com/spf13/cobra"',
+    '\t"golang.org/x/sync/errgroup"',
+    '\t"github.com/kirinnee/ferretry/internal/platform/daemon/session"',
+    '\t"github.com/aws/aws-sdk-go-v2/service/s3/types"',
+    ')',
+  ].join('\n');
+  const TS = [
+    'import x from "@scope/pkg/sub";',
+    'import { serve } from "https://deno.land/x/std/http/server_with_a_long_name/mod.ts";',
+    'import y from "../../../shared/components/very-long-directory-name/index.ts";',
+  ].join('\n');
+  const GO_MOD = [
+    'module github.com/kirinnee/ferretry',
+    '',
+    'require (',
+    '\tgithub.com/aws/aws-sdk-go-v2/service/s3 v1.40.0',
+    '\tgithub.com/kirinnee/ferretry/internal/platform/daemon v0.0.0',
+    '\tgolang.org/x/sync v0.3.0',
+    ')',
+  ].join('\n');
+  const TOKEN = 'Zk3pQ9xW2mV7bN4cL8dF1gH6jR5tY0sA';
+
+  for (const [name, source] of [
+    ['a Go import block', GO],
+    ['TS imports', TS],
+    ['a go.mod require block', GO_MOD],
+  ] as const)
+    it(`leaves ${name} readable`, async () => {
+      await new FakeRedaction(new Map()).read(async scope => {
+        const text = await redactedFile(source, scope);
+        should(text.covered).be.false();
+        should(text.text === source).be.true();
+      });
+    });
+
+  it('still masks a token written next to a path, and only the token', async () => {
+    await new FakeRedaction(new Map()).read(async scope => {
+      const line = `import "github.com/kirinnee/ferretry/internal/platform/daemon" // key ${TOKEN}`;
+      const text = await redactedFile(line, scope);
+      should(text.covered).be.true();
+      should(text.text.includes(TOKEN)).be.false();
+      should(text.text.startsWith('import "github.com/kirinnee/ferretry/internal/platform/daemon" // key ')).be.true();
+    });
+  });
+
+  it('still masks a token glued onto a path', async () => {
+    await new FakeRedaction(new Map()).read(async scope => {
+      const glued = `com/kirinnee/ferretry/internal/${TOKEN}`;
+      const text = await redactedFile(`url: github.${glued}`, scope);
+      should(text.covered).be.true();
+      should(text.text.includes(TOKEN)).be.false();
+    });
+  });
+});
