@@ -714,7 +714,7 @@ describe('the setup flow', () => {
     await next(); // finish
     await settle();
     const hrefOf = (selector: string) => view?.container.querySelector(selector)?.getAttribute('href');
-    expect(hrefOf('[data-onboarding-later-link="onboarding"]')).toBe('/d/fy_daemon_a/settings/device');
+    expect(hrefOf('[data-onboarding-later-link="onboarding"]')).toBe('/d/fy_daemon_a/settings/appearance');
     expect(hrefOf('[data-onboarding-open-settings]')).toBe('/d/fy_daemon_a/settings/device');
   });
 });
@@ -2263,6 +2263,17 @@ describe('steps the setup never asks (asked: false)', () => {
     expect(change('onboarding.permissions')).toBe(`/d/${A}/settings/runtimes/agents`);
     expect(change('warden.warden')).toBe(`/d/${A}/settings/warden`);
     expect(view?.container.querySelector('[data-defaults-pending]')).toBeNull();
+  });
+
+  it('sends the Look row to the Look and feel page, which holds the look now, not to This device', async () => {
+    reset();
+    const base = machine();
+    const look = unasked('onboarding', 'appearance', 'Appearance', 7, 'client');
+    const run = setup({ machines: [{ ...base, steps: [...base.steps, look] }] });
+    await reachEnd(run);
+    const href = view?.container.querySelector('[data-defaults-change="onboarding.appearance"]')?.getAttribute('href');
+    expect(href).toBe(`/d/${A}/settings/appearance`);
+    expect(href).not.toContain('/settings/device');
   });
 
   it('offers GitHub on the closing page and never answers it for the person', async () => {
