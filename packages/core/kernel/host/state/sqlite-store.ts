@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { SqliteHandle, StateDamage, StateFileDef } from '../../contract/index.ts';
+import { stepOf } from '../../contract/index.ts';
 import { StoreDamagedError } from './errors.ts';
 import { damageOf, describeFault } from './format.ts';
 
@@ -55,9 +56,21 @@ function inspect(path: string, readonly: boolean): Opened {
 function formatDamage(def: StateFileDef, label: string, version: number, empty: boolean): StateDamage | undefined {
   if (version === def.format) return undefined;
   if (version === 0) return empty ? undefined : damageOf(label, 'no_format');
+  if (version < def.format && stepOf(def) !== undefined) return sqliteStepRefusal(def, label, version);
   return version < def.format
     ? damageOf(label, 'lower_format', `format ${version}; this release reads ${def.format}`)
     : damageOf(label, 'higher_format', String(version));
+}
+
+/**
+ * A worker-db file with an upgrade step is refused by this one sentence until the step is built (CORE-76b deletes this
+ * function and its call): the database is left untouched, never read as the new format and never wiped.
+ */
+function sqliteStepRefusal(def: StateFileDef, label: string, version: number): StateDamage {
+  const from = stepOf(def)?.from ?? def.format - 1;
+  return version < from
+    ? damageOf(label, 'too_old', `format ${version}; this release upgrades from ${from} and reads ${def.format}`)
+    : damageOf(label, 'upgrade_failed', 'upgrading a saved database is not built into this version yet');
 }
 
 /** Boot's look at one SQLite state file: its damage, or undefined. A cache never damages (it is rebuilt on open). */
