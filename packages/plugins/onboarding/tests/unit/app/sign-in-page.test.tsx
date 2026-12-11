@@ -242,9 +242,9 @@ describe('Next', () => {
 
   it('the page draws no button of its own that answers it: the only buttons are the two ways', async () => {
     await mountPage();
-    const labels = [...(view?.container.querySelectorAll('button:not([role="radio"])') ?? [])].map(
-      button => button.textContent,
-    );
+    const labels = [
+      ...(view?.container.querySelectorAll('button:not([role="radio"]):not([data-pool-help-button])') ?? []),
+    ].map(button => button.textContent);
     expect(labels).toEqual(['Sign in', 'Use an API key']);
   });
 });
@@ -292,6 +292,22 @@ const checked = (loginId: string): string[] =>
   );
 
 describe('Personal / Work on a login', () => {
+  it('says what the choice changes in one line, and a "?" opens the fuller words', async () => {
+    await mountPage({ logins: () => loginList(ready('claude-code')) });
+    const row = must(view?.container.querySelector('[data-pool-row="claude-code-main"]'), 'row');
+    expect(row.querySelector('[data-pool-short]')?.textContent).toContain('where Ferretry may move a ferret');
+    expect(row.querySelector('[data-pool-help]')).toBeNull();
+    const help = must(row.querySelector<HTMLElement>('[data-pool-help-button]'), 'help');
+    expect(help.getAttribute('aria-expanded')).toBe('false');
+    await interact(() => help.click());
+    expect(help.getAttribute('aria-expanded')).toBe('true');
+    const text = row.querySelector('[data-pool-help]')?.textContent ?? '';
+    expect(text).toContain('personal to personal, work to work');
+    expect(text).toContain('never touches a login you leave unmarked');
+    await interact(() => help.click());
+    expect(row.querySelector('[data-pool-help]')).toBeNull();
+  });
+
   it('draws ONE two-way choice for each login that exists, nothing chosen, and writes nothing on its own', async () => {
     await mountPage({ logins: () => loginList(ready('claude-code')) });
     expect(view?.container.querySelectorAll('[data-pool-choice]').length).toBe(1);
@@ -365,7 +381,9 @@ describe('Personal / Work on a login', () => {
 
   it('is no second primary: the choice is radios, and the page still draws only the two ways as buttons', async () => {
     await mountPage({ logins: () => loginList(ready('claude-code')) });
-    const buttons = [...(view?.container.querySelectorAll('button:not([role="radio"])') ?? [])];
+    const buttons = [
+      ...(view?.container.querySelectorAll('button:not([role="radio"]):not([data-pool-help-button])') ?? []),
+    ];
     expect(buttons.map(button => button.textContent)).toEqual(['Sign in', 'Use an API key']);
   });
 });
