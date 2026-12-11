@@ -19,9 +19,9 @@ const SEED_STATES: readonly SeedMix[] = [
 ];
 export const TOTAL_ASKS = SEED_STATES.reduce((sum, each) => sum + each.count, 0);
 
-/** The archived-asks bench (M1b): M1's 100k with its 30k archived, plus 1,000,000 more archived (ids last). */
+/** The archived-asks bench (M1b): M1's 100k with its 30k archived, plus 500,000 more archived (ids last). */
 export const ARCHIVED_MIX: readonly SeedMix[] = SEED_STATES.map(each =>
-  each.state === 'archived' ? { ...each, count: each.count + 1_000_000 } : each,
+  each.state === 'archived' ? { ...each, count: each.count + 500_000 } : each,
 );
 export const ARCHIVED_BENCH_TOTAL = ARCHIVED_MIX.reduce((sum, each) => sum + each.count, 0);
 

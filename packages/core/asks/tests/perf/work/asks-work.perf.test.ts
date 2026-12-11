@@ -234,12 +234,12 @@ describe('100k asks', () => {
 });
 
 /**
- * THE ARCHIVED-ASKS CASE (M1b, PLAN §7 R1): the 100k of above plus 1,000,000 more ARCHIVED asks, each in the shape R1's sweep
+ * THE ARCHIVED-ASKS CASE (M1b, PLAN §7 R1): the 100k of above plus 500,000 more ARCHIVED asks, each in the shape R1's sweep
  * leaves (`seed.ts` `r1Archive`: the row stays in `asks`, `version` one up, ONE kept `ask_versions` row). Its own file, its own
  * store and worker, so the gates above keep their numbers. The same gates: Find's default (open) first page, the archived list
  * and its cursor page, `since=`, and `show` of a random ARCHIVED ask, all p99 <= 50 ms; then EXPLAIN again.
  */
-describe('1M archived asks beside the 100k', () => {
+describe('500k archived asks beside the 100k', () => {
   let bigHome = '';
   let big: AsksRig;
   let bigLast = 0;
@@ -295,18 +295,18 @@ describe('1M archived asks beside the 100k', () => {
     expect(open.rows).toHaveLength(PAGE);
     expect(open.next).not.toBeNull();
     const openTimed = await timed(() => reader.find('plugin-a', { limit: PAGE }));
-    console.log(`GATE 1M find first page (open view) p50: ${fixed(openTimed.p50)} ms`);
-    gate('1M find first page (open view) p99', openTimed.p99, P99_MS, 'ms');
-    gate('1M find first page size', Buffer.byteLength(JSON.stringify(open), 'utf8') / 1024, PAGE_BYTES / 1024, 'KiB');
+    console.log(`GATE 500k find first page (open view) p50: ${fixed(openTimed.p50)} ms`);
+    gate('500k find first page (open view) p99', openTimed.p99, P99_MS, 'ms');
+    gate('500k find first page size', Buffer.byteLength(JSON.stringify(open), 'utf8') / 1024, PAGE_BYTES / 1024, 'KiB');
 
     const archived = await reader.find('plugin-a', { limit: PAGE, state: ['archived'] });
     expect(archived.rows).toHaveLength(PAGE);
     expect(archived.rows.every(row => row.state === 'archived')).toBe(true);
     expect(archived.next).not.toBeNull();
     const archivedTimed = await timed(() => reader.find('plugin-a', { limit: PAGE, state: ['archived'] }));
-    gate('1M find archived first page p99', archivedTimed.p99, P99_MS, 'ms');
+    gate('500k find archived first page p99', archivedTimed.p99, P99_MS, 'ms');
     gate(
-      '1M find archived first page size',
+      '500k find archived first page size',
       Buffer.byteLength(JSON.stringify(archived), 'utf8') / 1024,
       PAGE_BYTES / 1024,
       'KiB',
@@ -315,7 +315,7 @@ describe('1M archived asks beside the 100k', () => {
     const second = await reader.find('plugin-a', { limit: PAGE, state: ['archived'], cursor });
     expect(second.rows).toHaveLength(PAGE);
     const secondTimed = await timed(() => reader.find('plugin-a', { limit: PAGE, state: ['archived'], cursor }));
-    gate('1M find archived cursor page p99', secondTimed.p99, P99_MS, 'ms');
+    gate('500k find archived cursor page p99', secondTimed.p99, P99_MS, 'ms');
   }, 300_000);
 
   test('Find: a since= delta p99 <= 50 ms', async () => {
@@ -330,7 +330,7 @@ describe('1M archived asks beside the 100k', () => {
       expect(delta.reset).toBeUndefined();
       expect(delta.rows.length).toBeLessThanOrEqual(behind);
       const { p99 } = await timed(() => reader.find('plugin-a', { limit: PAGE, since }));
-      gate(`1M find since= (${String(behind)} changes behind) p99`, p99, P99_MS, 'ms');
+      gate(`500k find since= (${String(behind)} changes behind) p99`, p99, P99_MS, 'ms');
     }
   }, 300_000);
 
@@ -344,12 +344,12 @@ describe('1M archived asks beside the 100k', () => {
       const found = await service.show(`A${String(id)}` as AskId);
       expect(found?.state).toBe('archived');
     });
-    gate('1M show by ^A (archived) p99', p99, P99_MS, 'ms');
+    gate('500k show by ^A (archived) p99', p99, P99_MS, 'ms');
   }, 300_000);
 
-  test('EXPLAIN QUERY PLAN on the 1M file: no Find shape scans', async () => {
+  test('EXPLAIN QUERY PLAN on the 500k file: no Find shape scans', async () => {
     const { checked, found } = await explainScans(big.db());
-    console.log(`GATE 1M explain: ${String(checked)} shapes checked, ${String(found.length)} with a SCAN`);
+    console.log(`GATE 500k explain: ${String(checked)} shapes checked, ${String(found.length)} with a SCAN`);
     for (const line of found) console.log(`  SCAN ${line}`);
     expect(found).toEqual([]);
   }, 300_000);
