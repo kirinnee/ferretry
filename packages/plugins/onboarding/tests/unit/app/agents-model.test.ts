@@ -368,19 +368,32 @@ describe('what each row says: one fact, never a package manager', () => {
     stage,
     install: install as never,
   });
+  test('every tool row says in one plain line how it gets its login: an account, a key, or on this machine', () => {
+    const found = { found: true as const, version: '1.0.0' };
+    const way = (tool: Harness) => rowFacts({ ...tool, install: found }, undefined, false).value;
+    expect(way({ key: 'claude-code', label: 'Claude Code', accepts: ['anthropic', 'api-key'] })).toBe(
+      'Installed 1.0.0 · Signs in with your Claude account, or uses an API key',
+    );
+    expect(way({ key: 'copilot', label: 'GitHub Copilot', accepts: ['api-key'] })).toBe(
+      'Installed 1.0.0 · Uses an API key you add',
+    );
+    expect(way({ key: 'antigravity', label: 'Antigravity', accepts: [], signIn: 'machine' })).toBe(
+      'Installed 1.0.0 · Signs in on this machine, with its own program',
+    );
+  });
   test('no fact yet reads "Checking…" and carries no pill', () => {
     expect(rowFacts({ key: 'x', label: 'X' }, undefined, false)).toEqual({ value: 'Checking…', disabled: false });
   });
   test('an installed tool names its version, and says signed in when the scan knows', () => {
     const tool: Harness = { key: 'x', label: 'X', install: { found: true, version: '3.2.1' } };
-    expect(rowFacts(tool, undefined, false).value).toBe('Installed 3.2.1');
+    expect(rowFacts(tool, undefined, false).value).toBe('Installed 3.2.1 · Uses a login you add');
     expect(rowFacts(tool, host('ready'), false)).toMatchObject({
       status: 'ready',
       value: 'Installed 3.2.1 · signed in',
     });
     expect(rowFacts({ ...tool, accepts: ['openai', 'api-key'] }, host('needs-sign-in'), false)).toMatchObject({
       status: 'needs-sign-in',
-      value: 'Installed 3.2.1 · needs an OpenAI sign-in or an API key',
+      value: 'Installed 3.2.1 · Signs in with your ChatGPT account, or uses an API key',
     });
   });
   test('a tool Ferretry installs says "we install it", and "(pinned)" only from the plan\'s pinned fact; npm is never said', () => {
@@ -391,13 +404,13 @@ describe('what each row says: one fact, never a package manager', () => {
       install: { found: false, reason: 'npm i -g x' },
     };
     const manager = rowFacts(tool, host('not-installed', { kind: 'runnable', command: 'npm install -g x' }), false);
-    expect(manager.value).toBe('Installs with npm install -g x · needs an API key');
+    expect(manager.value).toBe('Installs with npm install -g x · Uses an API key you add');
     const pinned = rowFacts(
       tool,
       host('not-installed', { kind: 'runnable', command: 'npm download x', pinned: true }),
       false,
     );
-    expect(pinned.value).toBe('Downloads the official release, checked first · needs an API key');
+    expect(pinned.value).toBe('Downloads the official release, checked first · Uses an API key you add');
     // A pinned plan's text describes Ferretry's own download and is never shown as the row's words.
     expect(pinned.value.toLowerCase()).not.toContain('npm');
     expect(pinned.plan).toEqual({ command: 'npm download x', pinned: true });

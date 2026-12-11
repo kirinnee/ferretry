@@ -130,7 +130,7 @@ describe('the AI tools panel over the shared scan', () => {
     await settle();
     expect(rowText('claude-code')).toContain('Installs with ');
     // A harness beyond the first two takes its plan from the same scan; a pinned one says it downloads the official release, and its plan's own text is never shown.
-    expect(rowText('opencode')).toContain('Downloads the official release, checked first · needs an API key');
+    expect(rowText('opencode')).toContain('Downloads the official release, checked first · Uses an API key you add');
     expect(rowText('opencode').toLowerCase()).not.toContain('npm');
     // Codex has no plan in the scan: the registry's own sentence, and it cannot be ticked.
     expect(rowText('codex')).toContain('not here');

@@ -156,7 +156,7 @@ describe('Ready rows', () => {
   });
 });
 
-describe('Sign in and Use an API key', () => {
+describe('Sign in and Add key', () => {
   it("opens THAT tool's own flow, and only on the press (nothing starts on its own)", async () => {
     await mountPage({ logins: () => loginList(ready('claude-code')) });
     expect(opened).toEqual([]);
@@ -165,7 +165,7 @@ describe('Sign in and Use an API key', () => {
     expect(view?.container.querySelector('[data-fake-flow="codex:sign-in"]')).not.toBeNull();
   });
 
-  it("Use an API key opens that tool's keys, not its sign-in", async () => {
+  it("Add key opens that tool's keys, not its sign-in", async () => {
     await mountPage();
     await press('key');
     expect(opened.at(-1)).toEqual({ row: 'claude-code', way: 'key' });
@@ -239,7 +239,7 @@ describe('Next', () => {
     const labels = [...(view?.container.querySelectorAll('button:not([role="radio"])') ?? [])].map(
       button => button.textContent,
     );
-    expect(labels).toEqual(['Sign in', 'Use an API key']);
+    expect(labels).toEqual(['Sign in', 'Add key']);
   });
 });
 
