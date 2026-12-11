@@ -14,7 +14,7 @@
  * on a try port with a try origin, or the preview on its own origin, port and marker) and `scripts/validate/try-instance.sh` (no release route can set the define).
  */
 
-/** The build define; absent in every build but a try build. */
+/** The build define; absent in every build but a test build (try or preview). */
 declare const __FY_TRY_INSTANCE__: boolean | undefined;
 
 /** Whether the compiled define is exactly `true`. Anything else (absent, a string, `1`) is not a try build. */

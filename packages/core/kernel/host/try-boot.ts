@@ -2,7 +2,7 @@ import { HOSTED_APP_ORIGIN } from '../contract/hosted-app.ts';
 import { PREVIEW_MARKER_NAME, TRY_INSTANCE, tryBootRefusal } from '../contract/try-instance.ts';
 
 /**
- * Whether this daemon may start where it is: always, unless it is a TRY build, which starts only in a `fy-try` container.
+ * Whether this daemon may start where it is: always, unless it is a TEST build (try or preview), which starts only in a `fy-try` container or as the preview (origin, port 7457 and FY_PREVIEW_INSTANCE=1).
  * The answer is a sentence (the boot is refused with exit 78) or `undefined`. A normal build never looks at its
  * environment here: `TRY_INSTANCE` is a compile-time `false` there.
  */
