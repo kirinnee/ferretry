@@ -18,7 +18,7 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
   },
   side: { show: 'wide-only', holds: 'ferrets', at: 'left' },
   top: ['daemon-picker', 'search'],
-  'composer.tools': ['attachments', 'dictation', 'runtime-picker', 'composer-quota'],
+  'composer.tools': ['attachments', 'dictation', 'voice-mode-button', 'runtime-picker', 'composer-quota'],
   // Every panel a plugin declares for the ferret's side pane: a slot a layout lists draws exactly what it lists, so an
   // omitted panel is never drawn (`default-side-panels.test.ts` reads the real manifests and fails on a missing one).
   panels: {
@@ -53,7 +53,7 @@ export const COMPACT_LAYOUT = LayoutSchema.parse({
   },
   side: { show: 'never', holds: 'panels' },
   top: ['daemon-picker', 'search'],
-  'composer.tools': ['attachments', 'dictation', 'runtime-picker', 'composer-quota'],
+  'composer.tools': ['attachments', 'dictation', 'voice-mode-button', 'runtime-picker', 'composer-quota'],
   panels: { 'ferret.side': ['queue'] },
   density: 'compact',
 });
