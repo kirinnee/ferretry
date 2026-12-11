@@ -10,6 +10,7 @@
  */
 import type { StepHost } from '@ferretry/kernel/contract';
 import { ChoiceList, type ChoiceListGroup, type ChoiceListOption } from '@ferretry/app';
+import type { ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   BUILTIN_ROW,
@@ -36,6 +37,10 @@ import {
   withProvider,
   withTickedRows,
 } from './agents-model.ts';
+import { InstallProgressList, shownItems } from './install-progress.tsx';
+
+/** How often the page asks what a running install is doing. */
+const PROGRESS_MS = 700;
 
 /** How long after the first answer the page asks the registry once more for the tools it was still checking. */
 const RECHECK_MS = 1500;
@@ -235,8 +240,10 @@ export function AgentsPage({
   readHarnesses,
   readProviders,
   install,
+  readProgress,
   hosts = NO_HOSTS,
   recheckMs = RECHECK_MS,
+  progressMs = PROGRESS_MS,
 }: {
   readonly step: StepHost | undefined;
   /** The harnesses the daemon's registry lists, each with its install fact (absent while it is still being checked). */
@@ -244,9 +251,12 @@ export function AgentsPage({
   readonly readProviders: (installed: readonly Harness[]) => Promise<readonly Provider[]>;
   /** Installs the tools Next was pressed with (only ticked, not installed, runnable ones); a rejection keeps the page with its sentence. */
   readonly install?: (targets: readonly InstallTarget[]) => Promise<void>;
+  /** What the install now running is doing, per tool (the daemon's own steps). Absent: the rows say only "Installing…". */
+  readonly readProgress?: () => Promise<ToolInstallProgress>;
   /** What the machine scan says about each tool (its plan and sign-in); empty while the scan has not answered. */
   readonly hosts?: Readonly<Record<string, HostTool>>;
   readonly recheckMs?: number;
+  readonly progressMs?: number;
 }): ReactNode {
   const [harnessRead, setHarnessRead] = useState<Read<readonly Harness[]>>({ kind: 'reading' });
   const installed = harnessRead.kind === 'ready' ? harnessRead.value : NO_HARNESSES;
@@ -254,6 +264,7 @@ export function AgentsPage({
   const pick = resolvedPick(chosen ?? pickFromMemory(step?.segment ?? {}, installed), installed);
   const [read, setRead] = useState<ProviderRead>({ kind: 'reading' });
   const [installing, setInstalling] = useState<ReadonlySet<string>>(new Set());
+  const [progress, setProgress] = useState<ToolInstallProgress | null>(null);
   const host = useRef(step);
   host.current = step;
   const providers = read.kind === 'ready' ? read.value : NO_PROVIDERS;
@@ -263,6 +274,28 @@ export function AgentsPage({
   look.current = readProviders;
   const doInstall = useRef(install);
   doInstall.current = install;
+  const reading = useRef(readProgress);
+  reading.current = readProgress;
+  const working = installing.size > 0;
+  // While an install runs, ask the daemon what it is doing (its own steps, never a timer of ours); the last answer stays so a failure is still readable.
+  useEffect(() => {
+    if (!working || reading.current === undefined) return;
+    let stopped = false;
+    const tick = (): void => {
+      reading.current?.().then(
+        next => {
+          if (!stopped) setProgress(next);
+        },
+        () => undefined,
+      );
+    };
+    tick();
+    const timer = setInterval(tick, progressMs);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [working, progressMs]);
   /** The one re-read is spent once it has been asked (Try again gives it back). */
   const rechecked = useRef(false);
   const load = useCallback((): void => {
@@ -338,12 +371,29 @@ export function AgentsPage({
               await doInstall.current?.(run);
             } finally {
               setInstalling(new Set());
+              // One last look, so how it ended (a failure's sentence) is on the page and not only in the thrown error.
+              void reading.current?.().then(setProgress, () => undefined);
             }
           };
     if (save === null && !holding.current) return;
     holding.current = save !== null;
     host.current?.commit(save);
   }, [harnessRead.kind, empty, emptyWords, targetKey]);
+  /** Retry one tool that failed: the same install, for that tool only, then the registry is read again so the row follows. */
+  const retry = (key: string): void => {
+    const target = wanted.current.find(candidate => candidate.harness.key === key);
+    if (target === undefined || doInstall.current === undefined) return;
+    setInstalling(new Set([key]));
+    const finish = (): void => {
+      setInstalling(new Set());
+      void reading.current?.().then(setProgress, () => undefined);
+      listHarnesses.current().then(
+        list => setHarnessRead({ kind: 'ready', value: list }),
+        () => undefined,
+      );
+    };
+    doInstall.current([target]).then(finish, finish);
+  };
   if (harnessRead.kind !== 'ready')
     return harnessRead.kind === 'reading' ? (
       <p className="m-0 text-cell text-muted" role="status" data-agent-harnesses-reading="">
@@ -359,6 +409,15 @@ export function AgentsPage({
     );
   return (
     <>
+      {/* Above the list, so a phone sees what is happening without scrolling to it. */}
+      <InstallProgressList
+        items={shownItems(progress, working).filter(
+          item => !installed.some(tool => tool.key === item.harness && isInstalled(tool)),
+        )}
+        labelOf={key => harnessLabel(installed, key)}
+        busy={working}
+        onRetry={retry}
+      />
       <AgentsChoices
         installed={installed}
         hosts={hosts}
