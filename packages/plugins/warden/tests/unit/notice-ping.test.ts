@@ -83,13 +83,13 @@ describe('a Warden notice buzzes only when it says ping', () => {
     should(rows.find(row => row.title === 'quiet')?.urgency).be.below(NOTICE_BUZZ_URGENCY);
   });
 
-  it('should keep the orphans list quiet: it names no ping', async () => {
+  it('should buzz for the orphans list: only the owner can act on those cards', async () => {
     const { asks } = wardenAsks();
     await new AsksWardenAgenda(asks, new NoticeEntries()).standingOrphans(
       { subject: 'A task has nobody working on it', why: 'w', howToResolve: 'h', context: 'c' },
       true,
     );
-    should((await open(asks))[0]?.urgency).be.below(NOTICE_BUZZ_URGENCY);
+    should((await open(asks))[0]?.urgency).equal(NOTICE_BUZZ_URGENCY);
   });
 
   it('should re-word a standing pinged notice in the SAME ask, so the phone is buzzed once', async () => {

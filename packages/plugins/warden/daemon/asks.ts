@@ -268,15 +268,15 @@ export class AsksWardenAgenda implements WardenAgendaPort {
 
   /**
    * The ONE item on the machine board that lists every orphaned card nobody can be messaged about (a standing raise
-   * keyed `warden.orphans`): the same item while the list changes, nothing written when it is the same. `undefined`
-   * closes it. An item that is not open (the owner tapped "Got it") is raised again only for `announce`: a card joined
+   * keyed `warden.orphans`): the same item while the list changes, nothing written when it is the same. It pings, because
+   * only the owner can act on those cards. `undefined` closes it. An item that is not open (the owner tapped "Got it") is raised again only for `announce`: a card joined
    * the list. A refusal throws: the sweep says why and tries again next time.
    */
   async standingOrphans(item: OrphanItem | undefined, announce: boolean): Promise<void> {
     const key = RaiseKeySchema.parse(ORPHANS_ENTRY);
     if (item === undefined) return await this.close(await this.openByKey(key));
     if (!announce && (await this.openByKey(key)).length === 0) return;
-    await this.raiseStanding(key, this.noticeInput({ kind: 'machine' }, { ...item }, false));
+    await this.raiseStanding(key, this.noticeInput({ kind: 'machine' }, { ...item }, true));
   }
 
   /**

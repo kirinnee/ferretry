@@ -760,7 +760,7 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
 - **Visible to search.** Machine items are indexed for `/v1/search` and the `search_work` tool like a session's
   agenda items, so any caller who may search work can read their text. That is the same exposure session items
   already have; it is not an extra privilege, and the owner-only `GET` stays the only route that lists the board.
-- **Ping decides the buzz.** A Warden notice buzzes the phone exactly when its request says `ping` (urgency `NOTICE_BUZZ_URGENCY`, which Access buzzes from, once per ask, so an in-place re-word never buzzes again); without `ping` it is quiet. The orphans list is quiet.
+- **Ping decides the buzz.** A Warden notice buzzes the phone exactly when its request says `ping` (urgency `NOTICE_BUZZ_URGENCY`, which Access buzzes from, once per ask, so an in-place re-word never buzzes again); without `ping` it is quiet. The orphans list always pings (only the owner can act on those tasks); it is raised again only when a task joins it.
 - **One item per cause.** The same `sourceRef` refreshes in place:
   - `warden:auto-move-failed` — "N ferrets could not be moved", listing each (up to 12, then "…and N more."). A
     ferret that stops, is gone, or moved to another login drops off; the item resolves when the list is empty. A
