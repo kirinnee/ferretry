@@ -95,6 +95,8 @@ authenticated request session — on either carrier — and opens a separate str
 stream when it wants events or a terminal. Pairing is one exchange, and everything after it is the
 product's normal traffic over whichever carrier the walk won.
 
+**The browser is asked to keep what pairing stored.** At start with a machine stored, and right after each pairing, the app calls `navigator.storage.persist()` (`packages/app/src/storage/keep-storage.ts`) so the machine list and device keys are not evicted under storage pressure; it is a request with no prompt of ours. Only when storage is truly unavailable (no `localStorage` or IndexedDB, or a write throws, so the app runs memory-only) the paired screen says once, without blocking, "This browser will not remember this connection: its site data is turned off here."; what `persist()` answers, `false` or a rejection included, is never shown.
+
 ### What a redemption hands back
 
 The `paired` outcome carries `carriers`: **every way this daemon can be reached**, not merely the address
@@ -371,6 +373,38 @@ not who will **redeem**; the normal phone journey is minted locally and redeemed
   mint button beside a live code;
 - the comparison is constant-time and runs even when there is no active code, so timing says nothing
   about whether one exists.
+
+### Try builds only: a code that lives two hours
+
+A **try build** is the daemon that `scripts/local/try/` compiles in a throwaway Docker container (and the hosted try app) to test one
+pull request. It is the only build in which a pairing code lives **two hours** instead of two minutes, so the owner can be handed one
+connect link on his agenda and use it when he gets to it (`fy-try link`, [scripts/local/try/README.md](../scripts/local/try/README.md)).
+
+- **What changes:** the code's lifetime (`pairingCodeTtlSeconds()`, 7 200 s), the daemon says `tryInstance: <pr>` on
+  `GET /v1/health`, and the app shows a red "TEST INSTANCE · PR n" banner. Nothing else about pairing moves.
+- **What does not change:** a code still works **once**; the next mint still replaces it; the budget is still **five
+  guesses per code** (and the separate five on the relay path) — a **count**, not a rate, so two hours give an attacker no more guesses
+  than two minutes did; a daemon still grants at most 10 redemptions an hour and holds at most 32 devices. A device that pairs
+  holds what any new device holds (the grants of [What a new device may do](#what-a-new-device-may-do)); the instance is
+  seeded with no passkey, so on it that is a full device grant until revoked or one day idle.
+- **How it stays off a real install:** it is a **compile-time define** (`__FY_TRY_INSTANCE__`), not a setting. No file,
+  environment variable or route turns it on. Only `fy-try`'s in-container compile (**every** fy-try instance, real logins or not) and
+  `pwa-pages-try.yaml`'s build job set it (through `scripts/ci/hosted-app-origin.sh`, which requires a try origin too), and
+  `scripts/validate/try-instance.sh` fails if any release, nix-release or other CI route can. A daemon built with it **refuses to
+  boot** (exit 78, one sentence) unless its hosted-app origin is `https://try-pr-<n>.ferretry-try.pages.dev`, its port is 7600–7602
+  and `FY_TRY_SLOT` is 0, 1 or 2 — `fy-try` sets that variable on its containers. (The design first said "`FY_HOME` under
+  `~/.fy-try`"; inside Docker `FY_HOME` is the ordinary `~/.ferretry`, so the slot is the fact.)
+- **The 5.0 preview is a test build too (owner order, 2026-12-11).** The owner's `fy5` test install (`https://ferretry-v5.pages.dev`, port 7457,
+  `~/.ferretry5`) carries the same define: codes live two hours, no passkey is asked, and the app says "TEST INSTANCE · PREVIEW · no passkey".
+  The define is set by `pwa-pages-v5.yaml`'s build step (the app) and by the preview's daemon compile (`FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev
+FY_TRY_INSTANCE=1 ./scripts/release/compile.sh`, or the nix `#preview` package); `hosted-app-origin.sh` honours it on exactly that origin or a
+  try origin. Its boot guard admits exactly: the preview origin, port **7457** and `FY_PREVIEW_INSTANCE=1` (set in the `fy5.service` unit through a systemd drop-in with `Environment=FY_PREVIEW_INSTANCE=1`, the daemon on port 7457; without it the preview refuses to boot with exit 78 and a sentence naming the missing field); any other
+  field refuses with a sentence naming it. A release build never sets the define, and the daemon says no `tryInstance` on `/v1/health` (there is no pull request).
+- **Real logins are a try build too (owner order, 2026-12-11).** Every `fy-try` build, including `up --real-logins`, is compiled with the define, so its devices
+  ask no passkey and its codes last two hours. `--owner-asked` is still accepted and does nothing. The only thing that keeps the define off a real install is
+  the boot refusal above and `scripts/validate/try-instance.sh` (no release route can set it).
+- **The link may be copied onto the owner's agenda item.** That is an owner-accepted residual for try instances only: the copy is a
+  live credential until its code is paired or expires (two hours at most).
 
 ### What bounds how many devices
 

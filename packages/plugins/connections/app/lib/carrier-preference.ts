@@ -1,6 +1,6 @@
 /**
- * This browser’s per-machine carrier preference. Absent means the DEFAULT: Relay, which — because nobody chose it —
- * falls back to the direct address the device paired over when the relay cannot be reached (§15). A saved `relay` is
+ * This browser’s per-machine carrier preference. Absent means the DEFAULT: the tunnel when the machine published one,
+ * then the relay, then — because nobody chose it — the direct address the device paired over (§15). A saved `relay` is
  * "Relay only", a choice, and stays strict.
  */
 
@@ -30,8 +30,8 @@ export const CARRIER_PREFERENCE_LABEL: Readonly<Record<CarrierPreference, string
 
 /**
  * What a selector offers: the four preferences a person can choose, and the DEFAULT — nothing chosen. The default walks
- * Relay and, when the relay cannot be reached, uses the direct address the device paired over; "Relay only" is a
- * choice and never does.
+ * the tunnel (when the machine published one), then the relay, and last uses the direct address the device paired
+ * over; "Relay only" is a choice and never tries the tunnel or the paired address.
  */
 export type CarrierSetting = CarrierPreference | 'default';
 
@@ -39,7 +39,7 @@ export type CarrierSetting = CarrierPreference | 'default';
 export const CARRIER_SETTINGS: readonly CarrierSetting[] = ['default', ...CARRIER_PREFERENCES];
 
 /** How the default is named wherever a person reads it. */
-export const DEFAULT_SETTING_LABEL = 'Relay (default)';
+export const DEFAULT_SETTING_LABEL = 'Default (tunnel, then relay)';
 
 /** A machine's setting: what was chosen, or the default when nothing was. */
 export const settingOf = (chosen: CarrierPreference | undefined): CarrierSetting => chosen ?? 'default';
@@ -55,6 +55,12 @@ const AUTO_ORDER: readonly CarrierKind[] = ['direct', 'webrtc', 'tunnel', 'relay
  */
 export const carrierOrder = (preference: CarrierPreference): readonly CarrierKind[] =>
   preference === 'auto' ? AUTO_ORDER : [preference];
+
+/**
+ * The unchosen default's walk (§15): the tunnel, tried only when the machine published one (it is never asked for), then
+ * the relay. The address the device paired over comes after both, and is the walk's own last leg, not a kind here.
+ */
+export const DEFAULT_ORDER: readonly CarrierKind[] = ['tunnel', 'relay'];
 
 /** One of the four known words, or nothing: anything else is no choice at all (so it reads as the unchosen default). */
 export const parseCarrierPreference = (raw: unknown): CarrierPreference | undefined =>
@@ -119,10 +125,10 @@ export class CarrierPreferenceStore {
     return this.#preferences;
   };
 
-  /** One machine's preference: what the walk follows. An unchosen machine reads as the default, Relay. */
+  /** One machine's preference: what the walk follows. An unchosen machine reads as the default: Relay, or the tunnel raced against it where one is published. */
   preference = (daemonId: DaemonId): CarrierPreference => this.snapshot()[daemonId] ?? DEFAULT_CARRIER_PREFERENCE;
 
-  /** Whether the person chose this machine's preference. Unchosen Relay may fall back to the paired direct address. */
+  /** Whether the person chose this machine's preference. Unchosen, the walk is tunnel, relay, then the paired direct address. */
   chosen = (daemonId: DaemonId): boolean => this.snapshot()[daemonId] !== undefined;
 
   /** Told which machine changed, so a router can forget only that machine's winner. */
@@ -140,7 +146,7 @@ export class CarrierPreferenceStore {
     this.#commit(daemonId, next);
   }
 
-  /** Forgets the choice: the machine is back on the default, Relay, which may fall back to the paired direct address. */
+  /** Forgets the choice: the machine is back on the default: tunnel when published, then relay, then the paired direct address. */
   reset(daemonId: DaemonId): void {
     if (this.snapshot()[daemonId] === undefined) return;
     const next: Record<string, CarrierPreference> = { ...this.snapshot() };

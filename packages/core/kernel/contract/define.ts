@@ -230,6 +230,98 @@ export interface StateFileDef<Name extends string = string, Shape = unknown> {
    * host's default (4 MiB) applies once CORE-1b enforces it. A read+parse over 20 ms is logged as a slice.
    */
   readonly maxBytes?: number;
+  /**
+   * How a file written in the PREVIOUS format (`format - 1`) becomes this one (CORE-76), or why it never does. One step
+   * per file, forward only: the next `format` bump REPLACES it, and a file two formats behind is damaged `too_old`,
+   * never wiped. Absent on a def whose `format` is 1, and on a store that cannot have one.
+   */
+  readonly upgrade?: StateUpgrade;
+}
+
+/**
+ * The step of a `json` or `jsonl` file: PURE (no IO, no clock), run once per document (per line for `jsonl`) on the old
+ * body with `format` already taken off, and answering the new body (the host stamps `format`, then checks the schema).
+ * `old` is `unknown`: no schema of the old shape is kept in the product, so the step checks what it reads and throws.
+ */
+export interface DocumentStep {
+  readonly from: number;
+  readonly run: (old: unknown) => unknown;
+}
+
+/**
+ * The step of a worker-db `sqlite` file: `add` is `ALTER TABLE … ADD COLUMN` statements only, run in one transaction on
+ * open; `backfill` is one `UPDATE … WHERE rowid > ? … LIMIT ?` run in batches of `batch` rows, each committing with its
+ * cursor. Nothing else: no DROP, no RENAME, no other ALTER.
+ */
+export interface SqliteStep {
+  readonly from: number;
+  readonly add: readonly string[];
+  readonly backfill?: { readonly sql: string; readonly batch: number };
+}
+
+export type StateStep = DocumentStep | SqliteStep;
+
+/** A file whose data is NOT upgraded when its format changes (holds evidence): the reason is the review's to read. */
+export interface NoStateStep {
+  readonly none: string;
+}
+
+export type StateUpgrade = StateStep | NoStateStep;
+
+/** The step a def carries, or `undefined` (no `upgrade`, or `none`). */
+export const stepOf = (def: Pick<StateFileDef, 'upgrade'>): StateStep | undefined =>
+  def.upgrade !== undefined && !('none' in def.upgrade) ? def.upgrade : undefined;
+
+const ADD_COLUMN = /^\s*alter\s+table\s+\S+\s+add\s+column\s/iu;
+const STEP_STARTS_WITH_COLUMN =
+  'a sqlite step starts with at least one ALTER TABLE … ADD COLUMN; a new table alone is an append, not a format';
+const CREATE = /^\s*create\s+(?:unique\s+)?(?:table|index|view|trigger)\s/iu;
+
+function checkUpgrade(spec: {
+  readonly name: string;
+  readonly store: StateStore;
+  readonly format: number;
+  readonly upgrade: StateUpgrade;
+}): void {
+  const { name, store, format, upgrade } = spec;
+  if ('none' in upgrade) {
+    if (typeof upgrade.none !== 'string' || upgrade.none.trim() === '')
+      throw new TypeError(`state ${name}: upgrade 'none' names its reason`);
+    if (store !== 'json' && store !== 'jsonl' && store !== 'sqlite')
+      throw new TypeError(`state ${name}: a ${store} file has no format to upgrade, so it takes no upgrade`);
+    return;
+  }
+  if (store === 'sqlite-cache' || store === 'secret' || store === 'opaque')
+    throw new TypeError(`state ${name}: a ${store} file cannot have an upgrade step`);
+  if (upgrade.from !== format - 1)
+    throw new TypeError(`state ${name}: an upgrade step is from format ${format - 1} only (it says ${upgrade.from})`);
+  if (format < 2) throw new TypeError(`state ${name}: format 1 has nothing to upgrade from`);
+  if (store === 'sqlite') {
+    if (!('add' in upgrade) || !Array.isArray(upgrade.add) || upgrade.add.length === 0)
+      throw new TypeError(`state ${name}: a sqlite upgrade is { from, add: [ALTER TABLE … ADD COLUMN …], backfill? }`);
+    if (typeof upgrade.add[0] !== 'string' || !ADD_COLUMN.test(upgrade.add[0]))
+      throw new TypeError(`state ${name}: ${STEP_STARTS_WITH_COLUMN}`);
+    let created = false; // CREATEs may follow the ADD COLUMNs: tables appended while the step is live (docs/upgrade-step.md)
+    const refused = upgrade.add.find(statement => {
+      if (typeof statement !== 'string') return true;
+      if (CREATE.test(statement)) created = true;
+      else if (created || !ADD_COLUMN.test(statement)) return true;
+      return false;
+    });
+    if (refused !== undefined)
+      throw new TypeError(
+        `state ${name}: a sqlite upgrade may only ALTER TABLE … ADD COLUMN, then CREATE TABLE/INDEX/VIEW/TRIGGER: ${String(refused)}`,
+      );
+    const { backfill } = upgrade;
+    if (
+      backfill !== undefined &&
+      (!Number.isInteger(backfill.batch) || backfill.batch < 1 || backfill.sql.trim() === '')
+    )
+      throw new TypeError(`state ${name}: a sqlite backfill is { sql, batch } with a whole batch size of at least 1`);
+    return;
+  }
+  if (!('run' in upgrade) || typeof upgrade.run !== 'function')
+    throw new TypeError(`state ${name}: a ${store} upgrade is { from, run }`);
 }
 
 export function defineState<const Name extends string, Shape = unknown>(spec: {
@@ -242,8 +334,10 @@ export function defineState<const Name extends string, Shape = unknown>(spec: {
   readonly required?: true;
   readonly mode?: number;
   readonly maxBytes?: number;
+  readonly upgrade?: StateUpgrade;
 }): StateFileDef<Name, Shape> {
   if (!Number.isInteger(spec.format) || spec.format < 1) throw new TypeError(`state ${spec.name}: format starts at 1`);
+  if (spec.upgrade !== undefined) checkUpgrade({ ...spec, upgrade: spec.upgrade });
   return Object.freeze({ kind: 'state', ...spec, onDamaged: spec.onDamaged ?? 'subsystem' });
 }
 

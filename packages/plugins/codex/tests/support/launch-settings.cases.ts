@@ -138,9 +138,6 @@ export function launchSettingsCases(): void {
       pluginId: 'codex',
       files: [CODEX_ROLLOUTS, CODEX_LAUNCH_SETTINGS],
       fs,
-      clock: { now: () => 0 as never },
-      kind: 'plugin',
-      liveTargets: true,
     });
     const changed: unknown[] = [];
     const port = kernelState.createStatePort({
@@ -240,9 +237,6 @@ export function launchSettingsCases(): void {
         pluginId: 'codex',
         files: [CODEX_ROLLOUTS, CODEX_LAUNCH_SETTINGS],
         fs: memory,
-        clock: { now: () => 0 as never },
-        kind: 'plugin',
-        liveTargets: true,
       });
       expect(reopened.damaged).toEqual([]);
       expect(reopened.narrowed).toEqual([]);
@@ -280,7 +274,7 @@ export function launchSettingsCases(): void {
           fs,
           clock: { now: () => 0 as never },
         };
-        const opening = await kernelState.openPluginState({ ...options, kind: 'plugin', liveTargets: true });
+        const opening = await kernelState.openPluginState(options);
         const changed: unknown[] = [];
         const port = kernelState.createStatePort({
           ...options,

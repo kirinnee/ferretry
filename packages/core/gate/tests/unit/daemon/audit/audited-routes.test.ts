@@ -168,3 +168,57 @@ describe('DELETE /v1/config/file is told like PUT', () => {
     expect(rule?.detail).toEqual({ action: 'config-remove' });
   });
 });
+
+describe('every route that changes the secret store is audited (a delete once left no record)', () => {
+  const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+  /** Every mutating route under `/v1/secrets`, read from the manifests' route table — never a hand list. */
+  async function secretWrites(): Promise<readonly { method: string; path: string }[]> {
+    const declared = await declaredRoutes();
+    return [...declared.keys()]
+      .map(key => ({ method: key.split(' ')[0] as string, path: key.split(' ')[1] as string }))
+      .filter(
+        route => MUTATING.has(route.method) && (route.path === '/v1/secrets' || route.path.startsWith('/v1/secrets/')),
+      );
+  }
+
+  test('the table is not empty: put, delete and the import and export routes are all found', async () => {
+    const found = (await secretWrites()).map(route => `${route.method} ${route.path}`);
+    expect(found).toContain('POST /v1/secrets');
+    expect(found).toContain('DELETE /v1/secrets/:name');
+    expect(found.length).toBeGreaterThanOrEqual(5);
+  });
+
+  test('each declares audit.record, has a rule in the audited-route table, and that rule writes a record without a value', async () => {
+    const declared = await declaredRoutes();
+    for (const { method, path } of await secretWrites()) {
+      const key = `${method} ${path}`;
+      expect(declared.get(key)?.records, `${key} declares no audit.record`).toBe(true);
+      const rule = AUDITED_ROUTES.find(entry => entry.method === method && entry.path === path);
+      expect(rule, `${key} has no rule in AUDITED_ROUTES`).toBeDefined();
+      expect(['secrets.changed', 'secrets.used'], `${key} is recorded as the wrong kind`).toContain(rule?.event ?? '');
+      const params = Object.fromEntries([...path.matchAll(/:(\w+)/gu)].map(match => [match[1] as string, 'X1']));
+      const told_ = told(method, path, params);
+      const draft = recordedCallDraft({
+        ...told_,
+        response: {
+          status: 200,
+          headers: new Map(),
+          body: JSON.stringify({ name: 'N', removed: true, value: 'hunter2' }),
+        },
+      } as RecordedCall);
+      expect(draft, `${key} writes no record`).toBeDefined();
+      expect(draft?.outcome).toBe('succeeded');
+      expect(JSON.stringify(draft)).not.toContain('hunter2');
+    }
+  });
+
+  test('a delete names the secret and what was done, and nothing else', () => {
+    const draft = recordedCallDraft({
+      ...told('DELETE', '/v1/secrets/:name', { name: 'PROXY_PASSWORD_2' }),
+      response: { status: 200, headers: new Map(), body: JSON.stringify({ name: 'PROXY_PASSWORD_2', removed: true }) },
+    } as RecordedCall);
+    expect(draft?.event).toBe(auditKind('secrets.changed'));
+    expect(draft?.subject).toBe('PROXY_PASSWORD_2');
+    expect(draft?.detail).toEqual({ action: 'delete', name: 'PROXY_PASSWORD_2', status: 200 });
+  });
+});

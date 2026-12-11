@@ -48,8 +48,8 @@ describe('the engine measures', () => {
     }
   });
 
-  it('keeps every one-line description to a single short line', () => {
-    for (const line of Object.values(ENGINE_LINES)) expect(line.length).toBeLessThanOrEqual(44);
+  it('keeps every tile line to one short line (model · engine · where)', () => {
+    for (const line of Object.values(ENGINE_LINES)) expect(line.length).toBeLessThanOrEqual(64);
   });
 });
 

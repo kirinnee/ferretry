@@ -32,6 +32,7 @@ import {
   type DaemonTransport,
   DAEMON_REPLACED_CODE,
   DAEMON_REPLACED_SENTENCE,
+  DEVICE_REFUSED_CLOSE_CODE,
   DEVICE_REFUSED_CODE,
   carrierFateOf,
   isCarrierGone,
@@ -67,6 +68,7 @@ const HealthEnvelopeSchema = z.object({
   protocol: z.number().int(),
   version: z.string().max(64),
   build: z.number().int().nonnegative().optional(),
+  tryInstance: z.number().int().positive().optional(),
 });
 
 export const INVENTORY_ROUTE = 'GET /v1/plugins';
@@ -119,6 +121,15 @@ export interface DaemonClientOptions {
    * to 30 s. An empty list reads once.
    */
   readonly rereadAfterMs?: readonly number[];
+  /**
+   * The waits (ms) before the live event feed is dialled again after it closed or did not open in time, one per failed
+   * dial in a row (the last repeats), each a jittered part of its step. The feed is the machine's "Online": it must come
+   * back by itself, not wait for a request that happens to open a new session. Default: 1 s doubling to 15 s. An empty
+   * list never redials by itself.
+   */
+  readonly feedRedialMs?: readonly number[];
+  /** How long (ms) a feed dial may take to open before it is given up and dialled again. Default: the link class's deadline. */
+  readonly feedOpenDeadlineMs?: number;
   /**
    * How long (ms) each bootstrap read (the plugin list, then the health read) may wait for its answer. A carrier that is
    * healthy but never answers one would otherwise leave every call and socket waiting on the list for ever. On timeout the
@@ -232,6 +243,16 @@ function refusal(answer: TransportAnswer): DaemonCallError {
 /** 1 s doubling to 30 s: a read that failed is asked again until it answers. */
 const DEFAULT_REREAD_AFTER_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 
+/**
+ * 1 s doubling to 15 s: a feed that closed or never opened is dialled again until it opens. The cap is what a machine
+ * that is truly down costs (one dial per ~8 s on average, full jitter); a link that came back is not waited for, because
+ * the browser's own `online` signal asks at once (`retryNow`).
+ */
+const DEFAULT_FEED_REDIAL_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000];
+
+/** A link signal replaces a dial in flight only when that dial is at least this old. */
+const FEED_SIGNAL_SPACING_MS = 1_000;
+
 /** `work`, or a rejection once `ms` has passed without it: the bootstrap reads never wait for ever. */
 async function within<T>(work: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
   const controller = new AbortController();
@@ -270,6 +291,7 @@ export class DaemonClient {
   #standings: ReadonlyMap<string, Standing>;
   #daemonVersion: string | undefined;
   #daemonBuild: number | undefined;
+  #daemonTryInstance: number | undefined;
   /** Which read is the latest, so a health answer that arrives after a newer read began is dropped. */
   #readCount = 0;
   #ready: Promise<void>;
@@ -286,6 +308,18 @@ export class DaemonClient {
   readonly #refusedListeners = new Set<(why: RefusedWhy) => void>();
   #refused = false;
   readonly #rereadAfterMs: readonly number[];
+  readonly #feedRedialMs: readonly number[];
+  readonly #feedOpenDeadlineMs: number | undefined;
+  /** Feed dials that failed in a row (a close, or no open in time); reset when the feed opens. */
+  #feedFailures = 0;
+  /** Which dial is current: a stream this client cancelled can still report its close, and must not touch the dial that replaced it. */
+  #feedDial = 0;
+  /** When the feed was last dialled (`options.now`): a burst of link signals is one redial, not one per signal. */
+  #feedDialledAt = Number.NEGATIVE_INFINITY;
+  readonly #clock: () => number;
+  /** The pending redial, and the deadline of the dial in flight. */
+  #feedTimer: ReturnType<typeof setTimeout> | undefined;
+  #feedDeadline: ReturnType<typeof setTimeout> | undefined;
   readonly #bootstrapDeadlineMs: number | undefined;
   readonly #linkClass: () => LinkClass;
   readonly #random: () => number;
@@ -316,6 +350,9 @@ export class DaemonClient {
     this.#surfaces = options.surfaces;
     this.#rereadAfterMs = options.rereadAfterMs ?? DEFAULT_REREAD_AFTER_MS;
     this.#bootstrapDeadlineMs = options.bootstrapDeadlineMs;
+    this.#feedRedialMs = options.feedRedialMs ?? DEFAULT_FEED_REDIAL_MS;
+    this.#feedOpenDeadlineMs = options.feedOpenDeadlineMs;
+    this.#clock = options.now ?? Date.now;
     this.#linkClass = options.linkClass ?? currentLinkClass;
     this.#random = options.random ?? Math.random;
     this.#passkey = options.passkey;
@@ -361,6 +398,7 @@ export class DaemonClient {
     this.#waitingSockets.clear();
     this.#stopEvents?.();
     this.#stopEvents = undefined;
+    this.#clearFeedTimers();
     this.#setFeedLive(false);
     this.#stopReconnect?.();
     if (this.#rereadTimer !== undefined) clearTimeout(this.#rereadTimer);
@@ -415,10 +453,14 @@ export class DaemonClient {
    *   still unreadable. A signal while a retry is in flight is that retry's own news and is dropped;
    * - a read that answers clears the pending retry (`#planReread`) and the latch (the list is no longer unreadable).
    *
+   * The same signal also dials the LIVE FEED now when it is not live ({@link #redialFeed}), and replaces a dial that may be
+   * half-open on the old link; two signals within a second are one dial.
+   *
    * A readable list and a stopped or refused client are left alone.
    */
   retryNow(): void {
     if (this.#stopped || this.#refused) return;
+    this.#redialFeed();
     if (this.#reading !== undefined) {
       if (!this.#recovering) this.#latched = true;
       return;
@@ -441,6 +483,11 @@ export class DaemonClient {
   /** The commit time the daemon says it was built from; `undefined` when it says none. */
   get daemonBuild(): number | undefined {
     return this.#daemonBuild;
+  }
+
+  /** The pull request the daemon says it is a TRY build for (`GET /v1/health`); `undefined` for every other daemon. */
+  get daemonTryInstance(): number | undefined {
+    return this.#daemonTryInstance;
   }
 
   standing(id: string): Standing {
@@ -610,6 +657,7 @@ export class DaemonClient {
   async #readHealth(read: number): Promise<void> {
     let version: string | undefined;
     let build: number | undefined;
+    let tryInstance: number | undefined;
     try {
       const health = await within(
         signal => this.#transport.request({ method: 'GET', path: parseRouteKey(HEALTH_ROUTE).path, signal }),
@@ -618,14 +666,17 @@ export class DaemonClient {
       const parsed = HealthEnvelopeSchema.safeParse(health.body);
       version = parsed.success ? parsed.data.version : undefined;
       build = parsed.success ? parsed.data.build : undefined;
+      tryInstance = parsed.success ? parsed.data.tryInstance : undefined;
     } catch {
       // no version is told: the sentence for which side is newer simply is not said
     }
     // A later read owns the answer; an earlier one that arrives late never replaces it.
     if (this.#stopped || read !== this.#readCount) return;
-    if (version === this.#daemonVersion && build === this.#daemonBuild) return;
+    if (version === this.#daemonVersion && build === this.#daemonBuild && tryInstance === this.#daemonTryInstance)
+      return;
     this.#daemonVersion = version;
     this.#daemonBuild = build;
+    this.#daemonTryInstance = tryInstance;
     for (const listener of [...this.#versionListeners]) listener();
   }
 
@@ -995,6 +1046,11 @@ export class DaemonClient {
   #ensureEvents(): void {
     if (this.#stopEvents !== undefined || this.#inventory === undefined || this.#provisional || this.#stopped) return;
     if (this.#subscriptions.size === 0) return;
+    this.#clearFeedTimers();
+    const dial = ++this.#feedDial;
+    this.#feedDialledAt = this.#clock();
+    const current = (): boolean => dial === this.#feedDial;
+    const deadline = this.#feedOpenDeadlineMs ?? this.#bootstrapDeadline();
     this.#stopEvents = this.#transport.events(
       raw => {
         const owner = eventOwner(raw.name);
@@ -1006,12 +1062,74 @@ export class DaemonClient {
         if (!parsed.success) return;
         for (const listener of subscription.listeners) listener(parsed.data);
       },
-      () => {
+      (_reason, code) => {
+        if (!current()) return;
         this.#stopEvents = undefined;
+        this.#clearFeedTimers();
         this.#setFeedLive(false);
+        // The daemon ends the live feed with `4403` the moment it removes this device. A page that only LISTENS (the setup
+        // rail holding the machine's page) sends no request that would meet the refusal, so the feed's own close says it.
+        if (code === DEVICE_REFUSED_CLOSE_CODE) this.#refuse();
+        else this.#planFeedRedial();
       },
-      () => this.#setFeedLive(true),
+      () => {
+        if (!current()) return;
+        this.#feedFailures = 0;
+        this.#clearFeedTimers();
+        this.#setFeedLive(true);
+      },
     );
+    // A dial that neither opens nor closes (a socket left half-open on a throttled link) is a failed dial, not a wait.
+    this.#feedDeadline = setTimeout(() => {
+      this.#feedDeadline = undefined;
+      if (!current() || this.#feedLive) return;
+      this.#feedDial += 1;
+      this.#stopEvents?.();
+      this.#stopEvents = undefined;
+      this.#planFeedRedial();
+    }, deadline);
+  }
+
+  #clearFeedTimers(): void {
+    if (this.#feedTimer !== undefined) clearTimeout(this.#feedTimer);
+    if (this.#feedDeadline !== undefined) clearTimeout(this.#feedDeadline);
+    this.#feedTimer = undefined;
+    this.#feedDeadline = undefined;
+  }
+
+  /**
+   * The feed is not live and nothing dials it: dial it again after this step's jittered wait. A refused device (`4403`)
+   * and a stopped client are never redialled; the steps grow with each failure in a row and start over once it opens.
+   */
+  #planFeedRedial(): void {
+    if (this.#feedTimer !== undefined) clearTimeout(this.#feedTimer);
+    this.#feedTimer = undefined;
+    const steps = this.#feedRedialMs;
+    if (this.#stopped || this.#refused || steps.length === 0 || this.#subscriptions.size === 0) return;
+    // A machine that wants its unlock refuses the feed until it is given: dialling it again would only be refused again,
+    // and `noteConfirmed` opens the feed the moment the unlock is confirmed.
+    if (this.#unasked?.kind === 'unlock') return;
+    const wait = fullJitter(steps[Math.min(this.#feedFailures, steps.length - 1)] as number, this.#random);
+    this.#feedFailures += 1;
+    this.#feedTimer = setTimeout(() => {
+      this.#feedTimer = undefined;
+      this.#ensureEvents();
+    }, wait);
+  }
+
+  /**
+   * The device says its link may have changed (`online`, `retryNow`): a feed that is not live is dialled NOW, and one
+   * still dialling (possibly half-open on the old link) is replaced. A live feed is left alone.
+   */
+  #redialFeed(): void {
+    if (this.#stopped || this.#refused || this.#feedLive) return;
+    // The same news from several signals at once (`online`, then the page coming back) is ONE dial.
+    if (this.#stopEvents !== undefined && this.#clock() - this.#feedDialledAt < FEED_SIGNAL_SPACING_MS) return;
+    this.#feedDial += 1;
+    this.#stopEvents?.();
+    this.#stopEvents = undefined;
+    this.#clearFeedTimers();
+    this.#ensureEvents();
   }
 
   #socket(

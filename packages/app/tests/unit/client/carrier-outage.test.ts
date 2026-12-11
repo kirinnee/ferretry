@@ -301,6 +301,28 @@ describe('S12 a daemon that refuses this device', () => {
     expect(told).toEqual(['refused']);
   });
 
+  test('the live feed ended with 4403 tells the shell once, with no request sent (a page that only listens)', async () => {
+    const { client, transport } = dying(() => new Error('no read is expected'));
+    await client.start();
+    expect(transport.eventStreams).toBe(1);
+    const told: string[] = [];
+    client.onRefused(why => told.push(why));
+    const dialled = transport.requests.length;
+    transport.dropFeed(DEVICE_REFUSED_CLOSE_CODE);
+    expect(told).toEqual(['refused']);
+    expect(client.feedLive).toBe(false);
+    expect(transport.requests.length).toBe(dialled);
+  });
+
+  test('a feed dropped with any other code (or none) is no refusal', async () => {
+    const { client, transport } = dying(() => new Error('no read is expected'));
+    await client.start();
+    let told = 0;
+    client.onRefused(() => (told += 1));
+    transport.dropFeed(1006);
+    expect(told).toBe(0);
+  });
+
   test('a stopped client says nothing', async () => {
     const { client } = dying(() => new RelaySessionError('no', RELAY_CLOSE_CODES.authRejected));
     await client.start();

@@ -226,7 +226,7 @@ const edges = async (tab: Page) =>
       nav: edge('.fy-nav--bottom'),
       drawer: edge('.fy-drawer:not(.fy-drawer--overlay)'),
       main: edge('.fy-main'),
-      side: edge('.fy-ferret-side:not([style*="display"]), [data-side-rail]'),
+      side: edge('.fy-ferret-side:not([style*="display"])'),
       composer: edge('[data-composer]'),
     };
   });
@@ -317,21 +317,12 @@ describe('the wide layout with an inset (a tablet) lets every column reach the e
             expect(seen.frame?.paddingBottom, 'the shell pays nothing').toBe(0);
             expect(seen.main?.bottom, 'the chat column reaches the screen edge').toBeCloseTo(seen.window, 0);
             expect(seen.main?.paddingBottom, 'the chat page column pays nothing itself: what it holds pays').toBe(0);
-            if (seen.side === null) throw new Error('the side pane is not on screen');
-            expect(seen.side.bottom, 'the slim side rail reaches the screen edge').toBeCloseTo(seen.window, 0);
-            expect(seen.side.paddingBottom, 'the slim rail pays max(its own 8px, the inset) once').toBe(
-              Math.max(8, inset),
-            );
-            if (viewport.width === 1_440) {
-              // Beside each other: the composer's surface runs to the edge and it pays max(own 8px, inset).
-              expect(seen.composer.bottom, 'the composer surface reaches the screen edge').toBeCloseTo(seen.window, 0);
-              expect(seen.composer.paddingBottom, 'the composer pays the inset once').toBe(Math.max(8, inset));
-            } else {
-              // Stacked (the pane under the chat): the pane is the last row and pays it, so the composer pays only its own padding.
-              expect(seen.composer.paddingBottom, 'the composer above the pane pays only its own padding').toBe(8);
-            }
+            // Closed, the side pane draws NOTHING (its toggle is in the top bar): the composer alone ends the page.
+            expect(seen.side, 'a closed side pane draws nothing: no rail, no row').toBeNull();
+            expect(seen.composer.bottom, 'the composer surface reaches the screen edge').toBeCloseTo(seen.window, 0);
+            expect(seen.composer.paddingBottom, 'the composer pays the inset once').toBe(Math.max(8, inset));
             await shot(tab, `F2-${viewport.name}-${mode}-inset-${inset}-chat`);
-            // Open, the pane is the column that meets the edge: it pays the inset once, the rail is gone.
+            // Open, the pane is the column that meets the edge: it pays the inset once.
             await tab.click('[data-side-toggle]');
             await tab.waitForSelector('[data-ferret-side] [data-side-panel]', { state: 'attached' });
             const open = await edges(tab);

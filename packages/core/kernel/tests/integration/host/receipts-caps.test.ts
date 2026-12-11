@@ -64,8 +64,12 @@ describe('per-caller caps on a real worker thread', () => {
     console.log(
       `10k-caller cap test: ${slices.length} main-thread slices, p50 ${quantile(slices, 0.5).toFixed(4)} p99 ${quantile(slices, 0.99).toFixed(4)} p99.9 ${quantile(slices, 0.999).toFixed(4)} max ${Math.max(...slices).toFixed(2)} ms`,
     );
-    // The same gate as the 10k-write burst test (G budget: a post or a decode is a µs-scale slice).
-    expect(quantile(slices, 0.999)).toBeLessThanOrEqual(1);
+    // WHY 5 ms (G): this proves "the main thread never waits on the worker". A main thread that blocked on the worker
+    // would show slices of a worker round trip (tens of ms and up, bounded only by the 2,000 ms deadline), which the
+    // 50 ms max below still catches. A post or a decode is a µs-scale slice, but a shared CI runner can steal the core
+    // for a millisecond at a time (p99.9 read 1.0158 ms on a GitHub runner, run 48555533769), so a 1 ms real-time bound
+    // was a flake by design. 5 ms keeps the p99.9 a small multiple of a post and far below a blocked wait.
+    expect(quantile(slices, 0.999)).toBeLessThanOrEqual(5);
     expect(Math.max(...slices)).toBeLessThanOrEqual(50);
   }, 120_000);
 });

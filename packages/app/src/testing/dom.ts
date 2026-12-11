@@ -109,6 +109,19 @@ export function ensureDom(): void {
   }
 }
 
+/**
+ * Takes the DOM `ensureDom` registered down again (with none registered it does nothing); the next `mount` builds a new one.
+ * An integration file that mounts calls it in its `afterAll`: the tier runs a group of files in ONE process, and a DOM left
+ * registered hands its `AbortSignal` and friends to the next file's real `fetch`.
+ */
+export async function unregisterDom(): Promise<void> {
+  if (!registered.__ferretryDomRegistered) return;
+  await GlobalRegistrator.unregister();
+  registered.__ferretryDomRegistered = false;
+  registered.__ferretryMutationObserverPatched = false;
+  registered.__ferretryNodeInspectPatched = false;
+}
+
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 export interface Mounted {

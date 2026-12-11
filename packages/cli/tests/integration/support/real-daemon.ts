@@ -48,6 +48,8 @@ export interface RealDaemon {
     body?: unknown,
     headers?: Readonly<Record<string, string>>,
   ): Promise<{ status: number; text: string }>;
+  /** The bearer a seeded ferret presents, for a raw request the CLI would refuse before sending (a fake value, this home only). */
+  tokenOf(ferret: string): string;
   /** Runs `fy <args>` as a ferret (`actor` is its id) or as the owner (`'owner'`). */
   fy(actor: string, args: readonly string[]): Promise<RanFy>;
 }
@@ -56,12 +58,15 @@ export interface RealDaemon {
  * @param seed files (path under FY_HOME → text) written before the first boot: the state a ferret with no live agent cannot
  *   be made to produce (a message the owner sent it, which a daemon without a pane refuses to take).
  * @param options.workOn start with Board and Agenda on (`config/plugins.yaml` `work: on`, which is off by default).
+ * @param options.restartable run the daemon as a detached process of its own (not a child of this test), the way a
+ *   service manager runs it, and let `fy daemon restart` start it again from `FY_DAEMON_BIN`: what a verb that restarts
+ *   the daemon needs. `fy` then finds the daemon by its run record, so a restart on another port is followed.
  * @param options.preload a module the daemon process loads first (`bun --preload`): a test's seam at the process boundary.
  */
 export async function bootRealDaemon(
   ferrets: readonly SeededFerret[],
   seed: Readonly<Record<string, string>> = {},
-  options: { readonly preload?: string; readonly workOn?: boolean } = {},
+  options: { readonly preload?: string; readonly workOn?: boolean; readonly restartable?: boolean } = {},
 ): Promise<RealDaemon> {
   const root = await mkdtemp(join(tmpdir(), 'fy-cli-real-'));
   const home = join(root, 'fy-home');
@@ -76,6 +81,7 @@ export async function bootRealDaemon(
     await mkdir(join(home, path, '..'), { recursive: true });
     await writeFile(join(home, path), text);
   }
+
   const tokens: Record<string, string> = {};
   for (const ferret of ferrets) {
     await mkdir(join(home, 'state/ferrets', ferret.id), { recursive: true });
@@ -126,10 +132,17 @@ export async function bootRealDaemon(
     FY_UPDATE_CHECK: 'off',
     FYD_BACKGROUND_DELAY_SECONDS: '3600',
   };
+  // A restart is the CLI's, so the daemon it starts is its own process: one `fyd` wrapper it can launch by path.
+  const wrapper = join(root, 'fyd-wrapper.sh');
+  const fyd = [process.execPath, ...(options.preload === undefined ? [] : ['--preload', options.preload]), FYD];
+  if (options.restartable === true) {
+    await writeFile(wrapper, `#!/bin/sh\nexec ${fyd.map(word => `'${word}'`).join(' ')} "$@"\n`, { mode: 0o755 });
+  }
   /** Starts `fyd` on this home and waits until it is ready: its process, and where and as whom to reach it. */
   const start = async (): Promise<{ child: ReturnType<typeof Bun.spawn>; url: string; admin: string }> => {
     const child = Bun.spawn({
-      cmd: [process.execPath, ...(options.preload === undefined ? [] : ['--preload', options.preload]), FYD],
+      // Restartable: a background job of a shell that exits, so the daemon is reparented and reaped by init, not by us.
+      cmd: options.restartable === true ? ['sh', '-c', '"$0" &', wrapper] : fyd,
       cwd: ROOT,
       env: { ...base, FY_PORT: '0' },
       stdin: 'ignore',
@@ -150,7 +163,7 @@ export async function bootRealDaemon(
     void pump(child.stdout as ReadableStream<Uint8Array>);
     const until = Date.now() + READY_MS;
     while (!ready && Date.now() < until) {
-      if (child.exitCode !== null)
+      if (child.exitCode !== null && (options.restartable !== true || child.exitCode !== 0))
         throw new Error(`fyd exited ${String(child.exitCode)}: ${log.join('').slice(-1500)}`);
       await Bun.sleep(200);
     }
@@ -158,11 +171,40 @@ export async function bootRealDaemon(
       await stop(child);
       throw new Error(`fyd was not ready in ${String(READY_MS)} ms: ${log.join('').slice(-1500)}`);
     }
-    const run = JSON.parse(await readFile(join(home, 'run/daemon.json'), 'utf8')) as { port: number };
+    const { url } = await runRecord();
     const admin = (await readFile(join(home, 'state/gate/admin-token'), 'utf8')).trim();
-    return { child, url: `http://127.0.0.1:${String(run.port)}`, admin };
+    return { child, url, admin };
+  };
+  /** Where the daemon recorded it is serving now, and as which process: a restart moves both. */
+  const runRecord = async (): Promise<{ url: string; pid: number }> => {
+    const run = JSON.parse(await readFile(join(home, 'run/daemon.json'), 'utf8')) as { port: number; pid: number };
+    return { url: `http://127.0.0.1:${String(run.port)}`, pid: run.pid };
   };
   const stop = async (child: ReturnType<typeof Bun.spawn>): Promise<void> => {
+    if (options.restartable === true) {
+      // The daemon now serving (maybe one `fy daemon restart` started) is whatever the run record names.
+      const pid = await runRecord().then(
+        record => record.pid,
+        () => undefined,
+      );
+      if (pid === undefined) return;
+      for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+        try {
+          process.kill(pid, signal);
+        } catch {
+          return;
+        }
+        for (let waited = 0; waited < 10_000; waited += 200) {
+          await Bun.sleep(200);
+          try {
+            process.kill(pid, 0);
+          } catch {
+            return;
+          }
+        }
+      }
+      return;
+    }
     child.kill('SIGTERM');
     await Promise.race([child.exited, Bun.sleep(10_000)]);
     child.kill('SIGKILL');
@@ -172,6 +214,19 @@ export async function bootRealDaemon(
     await stop(child);
     await rm(root, { recursive: true, force: true });
   };
+  if (options.restartable === true) {
+    // Written through the config route, not onto the disk: the daemon then keeps its record of what it put into effect,
+    // which is where `fy` finds the port to look at once the stopped daemon has taken its run record with it.
+    const put = await fetch(`${url}/v1/config/file`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${admin}`, 'x-ferretry-client': 'cli', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        path: 'connections.yaml',
+        text: `direct:\n  host: 127.0.0.1\n  port: 0\n`,
+      }),
+    });
+    if (!put.ok) throw new Error(`naming the port failed (${String(put.status)}): ${await put.text()}`);
+  }
   if (options.workOn === true) {
     // Turning `work` on is a loosening, held for a person; the host's admin token is that person at the machine, so it
     // applies at once, and the plugins it starts are chosen at boot, so the daemon restarts on it.
@@ -188,6 +243,7 @@ export async function bootRealDaemon(
     home,
     dispose,
     async call(method, path, body, headers = {}) {
+      if (options.restartable === true) url = (await runRecord()).url;
       const response = await fetch(`${url}${path}`, {
         method,
         headers: {
@@ -201,13 +257,15 @@ export async function bootRealDaemon(
       });
       return { status: response.status, text: await response.text() };
     },
+    tokenOf: ferret => tokens[ferret] ?? '',
     async fy(actor, args) {
       const proc = Bun.spawn({
         cmd: [process.execPath, FY, ...args],
         cwd: ROOT,
         env: {
           ...base,
-          FY_URL: url,
+          // Restartable: no pinned address; `fy` follows the run record to wherever a restart put the daemon.
+          ...(options.restartable === true ? { FY_DAEMON_BIN: wrapper } : { FY_URL: url }),
           ...(actor === 'owner' ? {} : { FY_SESSION_ID: actor, FY_SESSION_TOKEN: tokens[actor] ?? '' }),
         },
         stdin: 'ignore',

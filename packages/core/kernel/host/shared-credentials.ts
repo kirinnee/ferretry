@@ -14,12 +14,12 @@
  * The rules here are pure and shared by the real roots port (`./roots.ts`) and the testing host (`../testing/host.ts`).
  */
 import { posix } from 'node:path';
-import type { RootName, SharedCredential } from '../contract/ports.ts';
+import type { RootName, SharedCredential, SharedCredentialSource } from '../contract/ports.ts';
 import { isPlainFileName } from './root-rules.ts';
 import { refuseShared } from './shared-trees.ts';
 
 /** One plain folder segment under the `credentials` root: the login's own folder (never `.`/`..`, a path or empty). */
-export function isCredentialFolder(folder: unknown): folder is string {
+function isCredentialFolder(folder: unknown): folder is string {
   return typeof folder === 'string' && isPlainFileName(folder);
 }
 
@@ -29,7 +29,7 @@ export function credentialFileListed(listed: readonly string[] | undefined, file
 }
 
 /** Whether `receiver` is a plugin id: the same plain-segment shape a folder has. */
-export function isCredentialReceiver(receiver: unknown): receiver is string {
+function isCredentialReceiver(receiver: unknown): receiver is string {
   return typeof receiver === 'string' && isPlainFileName(receiver);
 }
 
@@ -39,6 +39,35 @@ export function isCredentialReceiver(receiver: unknown): receiver is string {
  */
 export function credentialPlacement(scopedBase: string, file: string, to: string): boolean {
   return posix.join(scopedBase, file) === to;
+}
+
+/**
+ * The person's OWN Codex home, as the kernel names it (never a path a plugin, a config file or a login supplies): `CODEX_HOME`
+ * when it is an absolute path, else `<owner's home>/.codex`. A RELATIVE `CODEX_HOME` names nothing (Codex would read it against
+ * a directory the daemon cannot know), so no host sign-in can be shared then. Total: no throw.
+ */
+export function hostCodexHomeOf(codexHomeVariable: string | undefined, ownerHome: string): string | undefined {
+  const named = codexHomeVariable?.trim() ?? '';
+  if (named.length === 0) return posix.join(ownerHome, '.codex');
+  return posix.isAbsolute(named) ? posix.normalize(named).replace(/(.)\/+$/u, '$1') : undefined;
+}
+
+/** The only receiver a HOST sign-in is ever shared with, and the only file of it (`{ host: 'codex' }` in `SharedCredentialSource`). */
+const HOST_CREDENTIAL_RECEIVER = 'codex';
+const HOST_CREDENTIAL_FILE = 'auth.json';
+
+/**
+ * `not_own` when a source is not the shape a mint takes: an owned one is a plain login folder and a plain receiver id; a HOST
+ * one (`host` is only ever `codex`) is `auth.json` for the `codex` receiver and nothing else. One rule for both hosts.
+ */
+export function credentialSourceRefusal(source: SharedCredentialSource): 'not_own' | undefined {
+  if (!('host' in source))
+    return isCredentialFolder(source.folder) && isCredentialReceiver(source.receiver) ? undefined : 'not_own';
+  const own =
+    (source.host as string) === 'codex' &&
+    source.file === HOST_CREDENTIAL_FILE &&
+    source.receiver === HOST_CREDENTIAL_RECEIVER;
+  return own ? undefined : 'not_own';
 }
 
 /** What a host knows of the sign-in file: its kind, its names, and the device and inode that name it whatever path reached it. */

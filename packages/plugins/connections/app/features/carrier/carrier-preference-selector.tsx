@@ -40,8 +40,8 @@ import { Button } from '../../shell/primitives.tsx';
 /** What each preference does, in one line. WebRTC's says the relay only introduces — §15's own words. */
 const CARRIER_PREFERENCE_DESCRIPTION: Readonly<Record<CarrierSetting, string>> = {
   default:
-    'Through a relay. If the relay can’t be reached, this device uses the direct connection it was paired over, and says so.',
-  auto: 'Direct first, then WebRTC, then a Cloudflare tunnel, then a relay — whichever answers.',
+    'Through the Cloudflare tunnel when this machine has one; if the tunnel is slow to answer, a relay is tried alongside it and the first to answer carries. If neither can be reached, this device uses the direct connection it was paired over, and says so.',
+  auto: 'Direct first, then WebRTC, then a Cloudflare tunnel raced against a relay — whichever answers.',
   webrtc: 'Peer to peer. The relay is used only to introduce the two ends.',
   tunnel: 'Through this machine’s Cloudflare tunnel, and nothing else.',
   relay:

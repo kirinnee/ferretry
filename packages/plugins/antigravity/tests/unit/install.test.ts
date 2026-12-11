@@ -254,7 +254,15 @@ describe('the pinned release table and the manifest', () => {
     expect(manifest.permissions.roots).toEqual(['agent-homes', 'downloads']);
     // A declared name matches the program or its basename: the pinned program's own basename (`antigravity`) is what the
     // candidate check runs, so it must be named beside the `agy` a person's copy is called.
-    expect([...manifest.permissions.spawn].sort()).toEqual(['agy', 'antigravity', 'env', 'printenv', 'tar', 'uname']);
+    expect([...manifest.permissions.spawn].sort()).toEqual([
+      'agy',
+      'antigravity',
+      'env',
+      'printenv',
+      'script',
+      'tar',
+      'uname',
+    ]);
     expect(manifest.permissions.which).toBe(true);
   });
 });

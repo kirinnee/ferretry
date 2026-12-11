@@ -396,33 +396,20 @@ The owner and a device keep today's semantics byte for byte, an unreadable repor
 investigator's reason, context and remedy on the board it was raised on, and the per-ferret board reads
 (`GET /v1/ferrets/:ferretId/agenda`, `…/agenda/:id`, `…/versions`, `…/versions/:version`, `…/conversation`, and the board a
 write answers with) are `caller: any`. **Who may read a board in general is unchanged** (v4 parity; that is Asks'
-authorization, not this rule). For a FERRET caller only, every Warden-sourced item is read through one projection
-(`asks/daemon/lib/routes/ferret-reads.ts`, used by every one of those routes): an item about the caller's own lineage reads
-as the fixed subject, why and how-to-resolve sentences, with its identity, class and times and **no** source reference,
-context, recommendation, note, answer or conversation; an item about **another** lineage is not there at all — the board
-lists the rest in their order with the count of what the ferret can see, and the item, its versions, one version and its
-conversation answer **exactly as an id that was never raised** does: the same status, the same body (the id echoed back
-aside) and the same headers, on every one of those routes, so a ferret cannot tell an omitted Warden item from a number
-nobody used. The conversation is covered live, by explicit version and for an item that has left the board (read from its
-newest kept version). An item is the Warden's by its **shape** (`SOURCE_SHAPES` in `ferret-reads.ts`: one table, a test per
-row): the Asks port under source `daemon` (`ask:daemon:…`, `standing:daemon:…`), the raw grammar a **migrated v4 home**
-keeps byte for byte (`warden:…`, `warden-…`, `warden.…`, the hashed entry), or because a session the Warden started raised
-it. **A daemon-raised item whose shape the table does not list is the Warden's too** (fail closed), so a producer added
-later, or a v4 grammar nobody classified, is withheld until somebody decides otherwise. The daemon-raised shapes that are
-**not** the Warden's, and read as they always did, are another plugin's Asks source (`ask:<source>:…`, `standing:<source>:…`),
-a gate item and its follow-up (`gate:`, `gate-followup:`), a task's agenda (`card-agenda:`), and v4's `lanes:`,
-`handover:`, `budget:`, `prompt:` and `question:`. **Warden provenance is sticky**: an item counts as the Warden's when
-any item merged into it, or the item it was split from (to the end of the chain), is; a relative the store cannot produce
-counts as the Warden's. Its target is the ferret its entry names, else the board it stands on. A lineage that cannot be read
-is no lineage (the item is omitted). An item the Warden did not raise is unchanged for everyone, and the owner and a device
-read every item whole. A ferret's board `updatedAt` is the newest instant on the items it can read (an omitted item never
-moves it), or what an empty board answers when it can read none.
-**Declared residual:** ids are sequential and are not renumbered (references to them would break), so a ferret reading
-another lineage's board can see that an item number is missing (A1, A3) where a foreign Warden item was omitted; it can
-never see that item's source, target, words, cost or time.
-Declared limit: an item a session in the Warden's _descendants_ (not the investigator itself) raised is not recognised as
-the Warden's; the sentences are Asks' own copy of the Warden's no-class wording (a core package cannot import the
-plugin), held equal to it by a committed test.
+authorization, not this rule). For a FERRET caller only, every Warden ask is read through one projection
+(`asks/daemon/lib/routes/visibility.ts`, used by every one of those routes), over the rows of `asks.sqlite`. An ask is on a
+ferret's board when it was raised by that ferret or is `about` it; anything else is **not there** for a ferret caller. An ask
+is the Warden's when its raiser is `warden` or it was raised by a ferret the Warden started. For a ferret in the target's
+lineage (`reach.mayTouch`) such an ask reads as three fixed sentences (subject, why, how to resolve — `FERRET_NOTICE_SENTENCES`),
+with its identity, kind and times, and **no** source reference, context, recommendation, note, answer or conversation; for every
+other ferret the ask, its versions, one version and its conversation answer **exactly as an id that was never raised** does:
+the same status, the same body (the id echoed back aside) and the same headers, so a ferret cannot tell an omitted Warden ask
+from a number nobody used. An ask the Warden did not raise is unchanged for everyone, and the owner and a device read every ask
+whole. A ferret's board `updatedAt` is the store's version of its board.
+**Declared residual:** ids are machine-wide and sequential, so a ferret reading its board can see that an ask number is missing
+(A1, A3) where another ferret's ask is not on it; it can never see that ask's source, target, words, cost or time.
+Declared limit: the sentences are Asks' own copy of the Warden's no-class wording (a core package cannot import the plugin),
+held equal to it by a committed test.
 
 **Updating the daemon is `fleet`.** Reading `GET /v1/daemon/update` is `use`; starting an update and
 changing automatic install are `configure`, and a governed device also gives a passkey step-up for that
@@ -1083,6 +1070,28 @@ request schemas are empty objects. That is a real weakening and it is stated rat
 - The remote risk in a sign-in is still **account substitution**, not disclosure: a caller who can start one
   and forward its code can bind this fleet to a provider account THEY control. That is a change to how the
   host behaves, so it sits on `fleet.configure` and the step-up is what stands in front of it.
+
+## Test builds ask no passkey
+
+A **test build** is one of exactly two things: a **try instance** (`scripts/local/try/`, one per pull request) or the
+owner's **5.0 preview** (`https://ferretry-v5.pages.dev`, the `fy5` test install on port 7457; owner order 2026-12-11, because
+the passkey was blocking testing). Both are compiled with a build-time fact,
+`TRY_INSTANCE` (`packages/core/kernel/contract/try-instance.ts`), and nothing else can turn it on: no file,
+variable or route. The preview is told apart from a try instance by its origin alone (one check, `testInstanceKind`); it also
+needs `FY_PREVIEW_INSTANCE=1` in its unit and exactly port 7457 to boot, and its app shows "TEST INSTANCE · PREVIEW · no passkey".
+A **release build can never carry it**: `scripts/validate/try-instance.sh` fails when any release, nix-release, Homebrew,
+deb/rpm or goreleaser route could set it, and the build script refuses it on any origin but the two test ones. In such a build a paired device counts as **unlocked and stepped up for every use and configure
+act**, so no passkey ceremony is ever asked (the test machine has none to give). Gate's step-up witness
+(`FailClosedStepUps.skipsPasskey`) is the one place it lives; the app's passkey prompt, its "Add a passkey / Not now" screen after
+pairing, the onboarding Passkey step and the "no passkey yet" line are all quiet under the same fact.
+
+What does **not** change: grants still narrow exactly as before (a `--limited` device stays limited, a daemon-wide grant that is off
+still refuses), and revoked devices and `arrivedOnHost` are unchanged. **Fresh proofs are skipped too** (owner decision, 2026-12-11): the same one witness
+predicate satisfies every fresh claim, every stored-proof claim and its verification, so add-login, runtime import and clone, adding or widening
+a device, loosening config or security, cloning secrets, catalog install, connector approval and resume cut-off all succeed with no
+ceremony; the app starts none. Every act that would have asked a passkey and was admitted without one leaves a
+`step-up.skipped` record in the audit log ("passkey skipped: test build"), naming the device, the demand and the route. In every other
+build the fact is `false`, the branches it guards are dead code, and a configure act still asks its step-up.
 
 ## Who may change the security settings
 

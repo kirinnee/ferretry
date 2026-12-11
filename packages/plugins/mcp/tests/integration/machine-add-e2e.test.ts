@@ -1,6 +1,6 @@
 /**
  * ADD ONCE, EVERY FERRET, ONE SIGN-IN (docs/mcp-scopes.md › Add for every ferret), against the real `fyd` on a temp home and
- * a FAKE OAuth provider on loopback (ports 7480–7499):
+ * a FAKE OAuth provider on loopback (a port the system picks):
  *
  * - `POST /v1/mcp/servers` writes ONE item (`everywhere: true`, `auth: oauth` because the address answered 401) and no
  *   profile, no project file, no token anywhere in what it wrote;
@@ -27,13 +27,7 @@ let daemon: RealDaemon;
 let variable: string;
 
 function listen(fetch: (request: Request) => Promise<Response>): ReturnType<typeof Bun.serve> {
-  for (let port = 7480; port <= 7499; port += 1)
-    try {
-      return Bun.serve({ hostname: '127.0.0.1', port, fetch });
-    } catch {
-      // taken by another test daemon: try the next
-    }
-  throw new Error('no free port in 7480-7499');
+  return Bun.serve({ hostname: '127.0.0.1', port: 0, fetch });
 }
 
 beforeAll(async () => {

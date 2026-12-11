@@ -252,17 +252,19 @@ test('S175 owned store metadata reaches the actual daemon list: status, email, p
     expect(x?.email).toBe('codex@example.test');
     expect(x?.status).toMatchObject({ word: 'ready', reason: 'access_current', planType: 'plus' });
     expect(list.logins.find(login => login.id === 'host')?.signIn.available).toBe(false);
-    // A Claude login in the terminal's own folder launches, so it is not reported as unreachable or "not in 5.0 yet".
+    // A login in the terminal's own folder launches, so it is not reported as unreachable.
     expect(list.logins.find(login => login.id === 'host')?.status).toMatchObject({
       word: 'ready',
       reason: 'host_terminal',
     });
-    // Only a Codex host login carries the 5.0 sentence; Claude's says the terminal's sign-in is used as it is.
-    const acts = (id: string) => JSON.stringify(list.logins.find(l => l.id === id));
-    const claudeHost = list.logins.find(l => l.id === 'host');
-    expect(JSON.stringify([claudeHost?.signIn, claudeHost?.checkNow])).not.toContain('not in 5.0 yet');
-    expect(JSON.stringify([claudeHost?.signIn, claudeHost?.checkNow])).toContain('your terminal');
-    expect(acts('codex-host')).toContain('not in 5.0 yet');
+    // Both harnesses' host logins say the terminal's sign-in is used as it is, and neither says "not in 5.0 yet".
+    for (const id of ['host', 'codex-host']) {
+      const entry = list.logins.find(l => l.id === id);
+      expect(entry?.status).toMatchObject({ word: 'ready', reason: 'host_terminal' });
+      expect(JSON.stringify([entry?.signIn, entry?.checkNow])).not.toContain('not in 5.0 yet');
+      expect(JSON.stringify([entry?.signIn, entry?.checkNow])).toContain('your terminal');
+    }
+    expect(JSON.stringify(list.logins.find(l => l.id === 'codex-host')?.signIn)).toContain('sign in or out with codex');
     const wire = JSON.stringify({ list, logs: host.logs, events: host.published });
     expect(wire.includes(TOKEN) || wire.includes(REFRESH)).toBe(false);
     expect(wire).not.toMatch(/fingerprint|access_token|refresh_token|accessToken|refreshToken/u);

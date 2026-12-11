@@ -6,17 +6,42 @@ set -euo pipefail
 # a stock GitHub runner with no Nix.
 #
 #   nightly-int-verdict.sh gate
-#       Decide whether the full set runs. A PUSH (and a dispatch that asks for it with `gate: true`) runs it only when
-#       no run of this workflow on this branch STARTED its integration job in the last FY_NIGHTLY_GATE_HOURS (22) hours.
-#       Every other event (schedule, plain dispatch) always runs. Writes `run=true|false` to $GITHUB_OUTPUT.
-#       A gate that cannot ask GitHub says so and RUNS: a broken gate must never skip a night.
+#       Decide whether the full set runs: ONE rule, a 2-HOUR WINDOW (FY_NIGHTLY_GATE_HOURS, default 2), applied to a push to
+#       the base branch and to a dispatch that asks for it with `gate: true`. Decided 2026-12-11 by the lead after a skipped
+#       push hid a base break (#3183); a run per push would be ~45 runner-hours a day and starve the pull requests' full-ci.
+#       The set runs unless some OTHER run of this workflow on this branch STARTED its integration part in the last 2 hours
+#       and that part is GREEN or STILL GOING. A red, timed-out or cancelled part never takes the slot, and neither does a
+#       run that skipped it or never reached it: the next push proves the fix. A push inside the window is skipped and says
+#       "covered by run <id> (started <time>)"; the Guard then waits for that run's end. A plain dispatch (and any other
+#       event) always runs. Writes `run=true|false` and, when it skips, `covered_by` and `covered_at` to $GITHUB_OUTPUT.
+#       A gate that cannot ask GitHub says so and RUNS: a broken gate must never skip a push.
 #
-#   nightly-int-verdict.sh verdict <parts-dir> <int-job-result>
-#       Judge the night from the logs of the `integration-parts` artifact. RED when the job did not succeed, a shard
+#   nightly-int-verdict.sh guard <gate-result> <int-result> <gate-run> <covered-by> [<covered-at>]
+#       The push is RED when the integration job was skipped without a reason: the gate itself did not succeed, the
+#       gate said `run=true` and the job was skipped anyway, or the gate skipped it and cites no covering run. The cited
+#       run must have its integration part ENDED `success` (read from GitHub). A covering run that is still RUNNING is WAITED
+#       for (poll every FY_GUARD_POLL_SECONDS, 60; at most FY_GUARD_WAIT_SECONDS, 3300 s = 55 min, inside the Guard job's own
+#       60-minute timeout) and the push takes whatever it ends as: a covering run that is then cancelled, failed or timed
+#       out leaves the push RED, never green-but-untested (push 217c8d1762 was skipped under a running dispatch that was
+#       then cancelled, and nothing covered it). A job that ran is the verdict job's to judge, so the guard passes it.
+#       No loop: nothing here starts a run; the next push's gate sees the red covering run and runs the set.
+#
+#   nightly-int-verdict.sh verdict <parts-dir> <int-job-result> [<shards-result> [<covered-by> [<covered-at>]]]
+#       A push whose integration job was skipped under a covering run (<covered-by>, named by the gate) says "covered by
+#       run <id> (started <time>)", exits 0 and touches no issue: the Guard job is what holds it to that run's end. Any other
+#       skipped push is red.
+#       Judge the night from the logs and the per-shard `<shard>.expected` file lists (integration.sh writes them) of the
+#       `integration-parts` artifact. RED when the job did not succeed, a shard
 #       exited non-zero or left no exit file, a test file failed, or any file never started or never finished: a
 #       timeout or a cancel is red, never "cancelled", and it says "files never started: N" per shard.
 #       Writes <parts-dir>/<shard>.files.tsv (file, state) and <parts-dir>/report.md, then opens or comments on
 #       ONE issue titled "Nightly full CI red" (label nightly-red) on red, and closes it on green.
+#       EXCEPTION, a SUPERSEDED push: the shard concurrency group holds one running and one waiting run, so a newer push
+#       replaces the WAITING run and its shards end `cancelled` before a single file started. When a PUSH's shards
+#       (<shards-result>, default <int-job-result>) were cancelled, no shard log shows a file started, and a NEWER run of this
+#       workflow exists on this branch, the verdict says "superseded by run N", exits 0 and touches no issue (at ~140
+#       pushes a day a red-and-issue per replaced run would flap all day). A cancel with no newer run, or after a file
+#       started (a timeout reads `cancelled` too), stays red.
 #
 # How a file is found in a log: bun (under GITHUB_ACTIONS) opens every test file with a `::group::<path>:` line and
 # closes it with `::endgroup::`; a `(fail)` line between them is that file's. The summary bun prints at the very end
@@ -37,10 +62,39 @@ emit_output() {
   return 0
 }
 
+# What a run's integration part is, from GitHub: the integration set is a matrix of `Integration Shards (<part>)` jobs and one judge
+# job named `${job_name}` that needs them. Prints `success` when the judge ended green, `active` while any of it is not over (a shard
+# going, the judge not listed or not started yet), the conclusion of the first part or judge that ended NOT green (a shard that failed
+# or timed out is red at once, even while the judge still runs), and `none` when the run has none of these jobs (never reached them,
+# or the gate skipped them: a skipped judge also prints `skipped`).
+int_state() {
+  gh api "repos/${GITHUB_REPOSITORY:-}/actions/runs/$1/jobs" --jq "
+    ([.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first) as \$judge
+    | [.jobs[] | select(.name | startswith(\"Integration Shards\")) | (.conclusion // \"active\")] as \$shards
+    | ([\$shards[] | select(. != \"active\" and . != \"success\")] | first) as \$bad
+    | if \$bad != null then \$bad
+      elif \$judge != null and \$judge != \"active\" then \$judge
+      elif \$judge == null and (\$shards | length) == 0 then \"none\"
+      else \"active\" end"
+}
+
+# The id of a NEWER run of this workflow on this branch than the current one (run ids grow with creation), or nothing. Fails
+# (so the caller stays red) when GitHub cannot be asked.
+newer_run() {
+  gh api "repos/${GITHUB_REPOSITORY:-}/actions/workflows/${workflow}/runs?branch=${GITHUB_REF_NAME:-}&per_page=50" \
+    --jq "[.workflow_runs[] | select(.id > ${GITHUB_RUN_ID:-0}) | .id] | max // empty"
+}
+
+# A job conclusion that holds the window's slot: green, or not over yet.
+covers_the_window() {
+  [[ $1 == "success" || $1 == "active" ]]
+}
+
 gate() {
-  local event="${GITHUB_EVENT_NAME:-}" hours="${FY_NIGHTLY_GATE_HOURS:-22}" branch="${GITHUB_REF_NAME:-}"
+  local event="${GITHUB_EVENT_NAME:-}" hours="${FY_NIGHTLY_GATE_HOURS:-2}" branch="${GITHUB_REF_NAME:-}"
   local repo="${GITHUB_REPOSITORY:-}" current="${GITHUB_RUN_ID:-0}"
-  if [[ ${event} != "push" && ! (${event} == "workflow_dispatch" && ${FY_NIGHTLY_GATE_INPUT:-false} == "true") ]]; then
+  # A push and a dispatch that asks for the window are gated; a plain dispatch (and any other event) always runs.
+  if [[ ! (${event} == "push" || (${event} == "workflow_dispatch" && ${FY_NIGHTLY_GATE_INPUT:-false} == "true")) ]]; then
     echo "📝 gate: ${event} always runs the full set" | tee -a "${summary}"
     emit_output "run=true"
     return 0
@@ -48,29 +102,87 @@ gate() {
   local cutoff runs
   cutoff="$(date -u -d "${hours} hours ago" +%Y-%m-%dT%H:%M:%SZ)"
   if ! runs="$(gh api "repos/${repo}/actions/workflows/${workflow}/runs?branch=${branch}&per_page=50" \
-    --jq "[.workflow_runs[] | select(.id != ${current}) | select(.run_started_at >= \"${cutoff}\") | .id] | .[]")"; then
-    echo "⚠️ gate: could not list the runs of ${workflow}; running the full set rather than skipping a night" | tee -a "${summary}"
+    --jq "[.workflow_runs[] | select(.id != ${current}) | select(.run_started_at >= \"${cutoff}\") | \"\(.id) \(.run_started_at)\"] | .[]")"; then
+    echo "⚠️ gate: could not list the runs of ${workflow}; running the full set rather than skipping a push" | tee -a "${summary}"
     emit_output "run=true"
     return 0
   fi
-  local id state
-  for id in ${runs}; do
-    if ! state="$(gh api "repos/${repo}/actions/runs/${id}/jobs" \
-      --jq "[.jobs[] | select(.name == \"${job_name}\") | (.conclusion // \"active\")] | first // \"none\"")"; then
+  local id started state
+  while read -r id started; do
+    [[ -n ${id} ]] || continue
+    if ! state="$(int_state "${id}")"; then
       echo "⚠️ gate: could not read the jobs of run ${id}; running the full set" | tee -a "${summary}"
       emit_output "run=true"
       return 0
     fi
-    # `skipped` (a gated run) and `none` (a run that never reached the job) do not count: only a run whose integration
-    # job started, finished or is still going has "taken the day".
-    if [[ ${state} != "skipped" && ${state} != "none" ]]; then
-      echo "📝 gate: run ${id} on ${branch} started the full set in the last ${hours} h (${state}); this run is skipped" | tee -a "${summary}"
+    # Only a part that PASSED or is still going has taken the slot. `skipped` (a gated run), `none` (a run that never
+    # reached the part) and a part that failed, timed out or was cancelled do not: a red run is not a verdict on the
+    # window, and a fix pushed after it must be proven by the next push, not hidden behind it.
+    if covers_the_window "${state}"; then
+      echo "📝 gate: covered by run ${id} (started ${started}): it started the full set on ${branch} in the last ${hours} h (${state}); this run is skipped" | tee -a "${summary}"
       emit_output "run=false"
+      emit_output "covered_by=${id}"
+      emit_output "covered_at=${started}"
       return 0
     fi
-  done
-  echo "📝 gate: no run of ${workflow} on ${branch} started the full set in the last ${hours} h; running it" | tee -a "${summary}"
+  done <<<"${runs}"
+  echo "📝 gate: no run of ${workflow} on ${branch} started the full set in the last ${hours} h (green or still going); running it" | tee -a "${summary}"
   emit_output "run=true"
+}
+
+guard() {
+  local gate_result=${1:-} int_result=${2:-} gate_run=${3:-} covered_by=${4:-} covered_at=${5:-}
+  local repo="${GITHUB_REPOSITORY:-}"
+  if [[ ${int_result} != "skipped" ]]; then
+    echo "✅ guard: the integration job ran (${int_result}); the verdict job judges it" | tee -a "${summary}"
+    return 0
+  fi
+  if [[ ${gate_result} != "success" ]]; then
+    echo "❌ guard: the integration job was skipped because the gate did not succeed (${gate_result:-unknown}): the full set did not run for ${GITHUB_SHA:-this commit}" | tee -a "${summary}" >&2
+    return 1
+  fi
+  if [[ ${gate_run} != "false" ]]; then
+    echo "❌ guard: the gate said run=${gate_run:-<nothing>} and the integration job was skipped anyway" | tee -a "${summary}" >&2
+    return 1
+  fi
+  if [[ -z ${covered_by} ]]; then
+    echo "❌ guard: the gate skipped the integration job and names no covering run" | tee -a "${summary}" >&2
+    return 1
+  fi
+  local poll="${FY_GUARD_POLL_SECONDS:-60}" budget="${FY_GUARD_WAIT_SECONDS:-3300}"
+  local waited=0 state="" failed_reads=0 announced=0
+  while :; do
+    if state="$(int_state "${covered_by}")"; then
+      failed_reads=0
+    else
+      # The first read failing is red at once (a skip nobody can vouch for). Once the run was seen going, one flaky read in
+      # a long wait must not turn the push red: three in a row do.
+      failed_reads=$((failed_reads + 1))
+      if [[ ${announced} -eq 0 || ${failed_reads} -ge 3 ]]; then
+        echo "❌ guard: could not read the covering run ${covered_by}; a skip nobody can vouch for is red" | tee -a "${summary}" >&2
+        return 1
+      fi
+      state="active"
+    fi
+    if [[ ${state} == "success" ]]; then
+      echo "✅ guard: covered by run ${covered_by}${covered_at:+ (started ${covered_at})}: its full set ended green" | tee -a "${summary}"
+      return 0
+    fi
+    if [[ ${state} != "active" ]]; then
+      echo "❌ guard: the integration job was skipped and the covering run ${covered_by} did not end green (${state}): nothing tested ${GITHUB_SHA:-this commit}" | tee -a "${summary}" >&2
+      return 1
+    fi
+    if [[ ${waited} -ge ${budget} ]]; then
+      echo "❌ guard: the covering run ${covered_by} did not finish in ${budget} s; nothing vouches for ${GITHUB_SHA:-this commit}" | tee -a "${summary}" >&2
+      return 1
+    fi
+    if [[ ${announced} -eq 0 ]]; then
+      announced=1
+      echo "📝 guard: covered by run ${covered_by}${covered_at:+ (started ${covered_at})}, which is still running; waiting for it (up to ${budget} s)" | tee -a "${summary}"
+    fi
+    sleep "${poll}"
+    waited=$((waited + (poll > 0 ? poll : 1)))
+  done
 }
 
 # Files named by a log: STARTED, FINISHED and FAILING, one path per line each, in the order bun printed them.
@@ -91,12 +203,32 @@ bullets() {
 }
 
 verdict() {
-  local dir=${1:?usage: $0 verdict <parts-dir> <int-job-result>} int_result=${2:?usage: $0 verdict <parts-dir> <int-job-result>}
+  local dir=${1:?usage: $0 verdict <parts-dir> <int-job-result> [<shards-result> [<covered-by> [<covered-at>]]]} int_result=${2:?usage: $0 verdict <parts-dir> <int-job-result> [<shards-result>]}
+  local shards_result=${3:-${int_result}} covered_by=${4:-} covered_at=${5:-}
   local groups="config/test-groups.json" red=0 report="${dir}/report.md"
+  # A PUSH skips the integration job only under a covering run the gate named; the Guard job holds the push to that run's end.
+  if [[ ${int_result} == "skipped" && ${GITHUB_EVENT_NAME:-} == "push" && -n ${covered_by} ]]; then
+    echo "✅ covered by run ${covered_by}${covered_at:+ (started ${covered_at})}: it started the full set inside the 2 h window and the Guard waits for its end; nothing to judge here, no issue opened or closed" | tee -a "${summary}"
+    return 0
+  fi
+  # Any other skipped push is red (no issue: nothing ran to report on).
+  if [[ ${int_result} == "skipped" && ${GITHUB_EVENT_NAME:-} == "push" ]]; then
+    echo "❌ the integration job was skipped on a push with no covering run: the full set must run" | tee -a "${summary}" >&2
+    return 1
+  fi
   # A skipped integration job is not a night: nothing ran, so there is nothing to judge, no issue to open or close.
   if [[ ${int_result} == "skipped" ]]; then
-    echo "📝 the integration job was skipped (the once-a-day gate); nothing to judge, no issue opened or closed" | tee -a "${summary}"
+    echo "📝 the integration job was skipped (the 2 h gate); nothing to judge, no issue opened or closed" | tee -a "${summary}"
     return 0
+  fi
+  # A SUPERSEDED push is not a night: its waiting run was replaced by a newer push before any shard started.
+  if [[ ${GITHUB_EVENT_NAME:-} == "push" && (${shards_result} == "cancelled" || ${int_result} == "cancelled") ]] &&
+    ! grep -qs '^::group::' "${dir}"/*.log; then
+    local newer
+    if newer="$(newer_run)" && [[ -n ${newer} ]]; then
+      echo "📝 superseded by run ${newer}: this push's integration run was cancelled before any file started, replaced by a newer run on ${GITHUB_REF_NAME:-this branch}; nothing to judge, no issue opened or closed" | tee -a "${summary}"
+      return 0
+    fi
   fi
   # Global on purpose: the EXIT trap runs after this function's locals are gone.
   work="$(mktemp -d)"
@@ -116,8 +248,12 @@ verdict() {
   local shard
   while IFS= read -r shard; do
     local files="${work}/${shard}" exit_code
-    if ! ./scripts/ci/group-files.sh int "${shard}" 2>/dev/null | sed 's|^\./||' >"${files}.expected" || [[ ! -s ${files}.expected ]]; then
-      echo "❌ ${shard}: group-files.sh could not list the files of the group" >&2
+    # The files the shard ran come from the integration job (integration.sh writes <shard>.expected): this job has no Bun,
+    # so it cannot ask group-files.sh. A missing or empty list is red and loud, never an empty list that blinds the check.
+    if [[ -s ${dir}/${shard}.expected ]]; then
+      sed 's|^\./||' "${dir}/${shard}.expected" >"${files}.expected"
+    else
+      echo "❌ ${shard}: no list of the files of the group (${dir}/${shard}.expected is missing or empty)" >&2
       : >"${files}.expected"
       red=1
     fi
@@ -177,13 +313,15 @@ verdict() {
     cat "${detail}"
     # integration.sh's memory log (a sample every 15 s): its low point and its last sample, so a job the kernel killed for
     # memory reads as that, not as six shards that "never finished" a file.
-    if [[ -s ${dir}/memory.log ]]; then
-      echo "## Memory (integration.sh samples every 15 s: memory.log in the integration-parts artifact)"
+    local memory
+    for memory in "${dir}"/memory*.log; do
+      [[ -s ${memory} ]] || continue
+      echo "## Memory (integration.sh samples every 15 s: ${memory##*/} in the integration-parts artifacts)"
       echo
-      echo "- lowest available: \`$(sort -t$'\t' -k2.10n "${dir}/memory.log" | head -1)\`"
-      echo "- last sample: \`$(tail -1 "${dir}/memory.log")\`"
+      echo "- lowest available: \`$(sort -t$'\t' -k2.10n "${memory}" | head -1)\`"
+      echo "- last sample: \`$(tail -1 "${memory}")\`"
       echo
-    fi
+    done
   } >>"${report}"
   cat "${report}" >>"${summary}"
 
@@ -228,5 +366,6 @@ settle_issue() {
 case "${1:-}" in
 gate) gate ;;
 verdict) shift && verdict "$@" ;;
-*) echo "usage: $0 gate | verdict <parts-dir> <int-job-result>" >&2 && exit 2 ;;
+guard) shift && guard "$@" ;;
+*) echo "usage: $0 gate | verdict <parts-dir> <int-job-result> [<shards-result> [<covered-by> [<covered-at>]]] | guard <gate-result> <int-result> <gate-run> <covered-by> [<covered-at>]" >&2 && exit 2 ;;
 esac

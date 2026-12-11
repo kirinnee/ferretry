@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { BannerQueue, BannerQueueProvider } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactTestRenderer } from 'react-test-renderer';
 import {
@@ -68,6 +69,51 @@ describe('Access draws every machine’s Web Push', () => {
       'the banner',
     );
     expect(asked).toEqual([]);
+    run(() => banner.unmount());
+  });
+
+  it('waits behind a more important banner, and shows once that one is handled (one banner at a time)', async () => {
+    const queue = new BannerQueue(() => undefined);
+    const release = queue.claim('daemon-a', 'passkey');
+    const { client } = machine();
+    const { host } = browser('default');
+    const banner = render(
+      <BannerQueueProvider value={queue}>
+        <NotificationsOffPanel client={client} host={host} />
+      </BannerQueueProvider>,
+    );
+    await runUntil(
+      () => undefined,
+      () => queue.current('daemon-a', 'notifications') !== 'notifications',
+      'the passkey banner to hold the turn',
+    );
+    expect(text(banner)).toBe('null');
+    run(release);
+    await runUntil(
+      () => undefined,
+      () => text(banner).includes(BANNER),
+      'the banner to take its turn',
+    );
+    run(() => banner.unmount());
+  });
+
+  it('can be put away with its X, and the next banner then has the turn', async () => {
+    const queue = new BannerQueue(() => undefined);
+    const { client } = machine();
+    const { host } = browser('default');
+    const banner = render(
+      <BannerQueueProvider value={queue}>
+        <NotificationsOffPanel client={client} host={host} />
+      </BannerQueueProvider>,
+    );
+    await runUntil(
+      () => undefined,
+      () => marked(banner, 'data-notifications-off-dismiss').length > 0,
+      'the X',
+    );
+    run(() => marked(banner, 'data-notifications-off-dismiss')[0]?.props.onClick());
+    expect(text(banner)).toBe('null');
+    expect(queue.isDismissed('daemon-a', 'notifications')).toBe(true);
     run(() => banner.unmount());
   });
 

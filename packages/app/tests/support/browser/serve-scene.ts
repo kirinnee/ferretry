@@ -70,6 +70,39 @@ const server = await createServer({
   ],
 });
 await server.listen();
+
+/**
+ * The origin is printed only once the scene's whole module graph is compiled: its static imports, which the page's `load` event
+ * waits for, and its dynamic ones (the app loads every plugin view with `import()`), which the first view on screen waits for. Left
+ * to the first page, that cold compile (seconds of Vite transforms, more on a loaded runner) ran inside the first test's own
+ * `goto` / `waitForSelector` budget, so the FIRST case of a file failed now and then while every later one passed. Compiled here,
+ * it is counted against the caller's start-up wait, and every test's page reads modules Vite already holds.
+ */
+const client = server.environments.client;
+const compiled = new Set<string>();
+let wave = [`/@fs${entry}`];
+const started = performance.now();
+while (wave.length > 0) {
+  const next: string[] = [];
+  await Promise.all(
+    wave.map(async url => {
+      // A module that does not compile here fails the same way in the page, where the test reports it.
+      if ((await client.transformRequest(url).catch(() => null)) === null) return;
+      // What the module imports, statically or with `import()`, as the import analysis recorded it.
+      const node = await client.moduleGraph.getModuleByUrl(url);
+      for (const imported of node?.importedModules ?? [])
+        if (!compiled.has(imported.url)) {
+          compiled.add(imported.url);
+          next.push(imported.url);
+        }
+    }),
+  );
+  wave = next;
+}
+if (process.env.FY_SCENE_WARM_LOG === '1')
+  console.error(
+    `scene server compiled ${String(compiled.size)} modules in ${(performance.now() - started).toFixed(0)} ms`,
+  );
 const address = server.httpServer?.address();
 if (address === null || address === undefined || typeof address === 'string')
   throw new Error('❌ the scene server did not listen');

@@ -15,7 +15,7 @@
  * There is no answer verb: a task never asks (#1552), so there is no route to answer one.
  */
 
-import { type AskListSnapshot, AskListSnapshotSchema } from '@ferretry/core-asks/contract';
+import { type AskListSnapshot, AskListSnapshotSchema } from '@ferretry/core-asks/contract/v2';
 import type { ReadPress } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { heldRead, peekHeld, type HeldReadClient } from '@ferretry/kernel/manifest';

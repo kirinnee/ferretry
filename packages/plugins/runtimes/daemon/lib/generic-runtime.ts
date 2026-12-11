@@ -44,6 +44,8 @@ import { freeName } from './account/import.ts';
 import { isRuntimeName } from './account/schema.ts';
 import { supportedKindOfKey, supportedKinds } from './harness-kind.ts';
 import type { createRuntimesApi } from './service/runtimes-api.ts';
+import { InstallProgress } from './install-progress.ts';
+import { scrubInstallOutput } from './service/install-output.ts';
 import { FleetProposalStore, type FleetProposalRecord } from './service/proposals.ts';
 import { assertRequestLive } from './service/apply-bracket.ts';
 
@@ -80,6 +82,44 @@ const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
 const runtimesConfig = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
+/** A path on this machine inside a sentence: a downloads folder or a temp path is never shown to a browser. */
+const PLACE_ON_DISK = /(^|[\s"'(=])~?\/[\w.@+-]*(?:\/[\w.@+-]*)+/gu;
+
+/**
+ * The sentence a harness's own installer gave for a failure. The plugins spell it `sentence` or `reason` (the declared answer names
+ * neither), so it is read as data: only a non-empty string is taken, and nothing else about the answer is trusted.
+ */
+function sayingOf(done: object): string | undefined {
+  for (const key of ['reason', 'sentence'] as const) {
+    const said: unknown = Reflect.get(done, key);
+    if (typeof said !== 'string') continue;
+    // The plugin's sentence reaches a browser: a credential-shaped word is hidden, and a place on this machine (a downloads
+    // folder, a temp path) is never named.
+    const clean = scrubInstallOutput([said])
+      .join(' ')
+      .replaceAll(PLACE_ON_DISK, '$1(a folder on this machine)')
+      .slice(0, 300);
+    if (clean !== '') return clean;
+  }
+  return undefined;
+}
+
+/** How one install ended: whether it left a tool, and the installer's own sentence when it did not. */
+interface InstallRun {
+  readonly ok: boolean;
+  readonly reason?: string;
+}
+
+/**
+ * The one plain line of how a tool gets here, from what the installer really does: a pinned copy says its own sentence (what is
+ * downloaded, from where, what is checked), a manager run says the command it will run.
+ */
+function installHow(choice: { readonly command: string; readonly pinned?: true }): string {
+  if (choice.pinned !== true) return `Runs ${choice.command}.`;
+  const said = choice.command.trim();
+  return `${said.charAt(0).toUpperCase()}${said.slice(1)}.`;
+}
+
 function overlay<T extends object>(base: T, overrides: Partial<T>): T {
   return new Proxy(base, {
     get(target, property) {
@@ -93,6 +133,8 @@ function overlay<T extends object>(base: T, overrides: Partial<T>): T {
 /** One opt-in path for every registered harness outside the legacy account model. */
 export class GenericRuntimes {
   readonly #changes: FleetProposalStore<Staged, NativeChange>;
+  /** What the install now running is doing, for `GET …/tools/install/progress`. */
+  readonly #progress = new InstallProgress();
   constructor(
     private readonly deps: {
       readonly kernel: KernelPorts;
@@ -655,6 +697,7 @@ export class GenericRuntimes {
   assembly(base: RuntimesAssembly): RuntimesAssembly {
     return {
       ...base,
+      installProgress: () => this.#progress.view(),
       catalog: overlay(base.catalog, {
         machine: async governance => {
           const old = await base.catalog.machine(governance);
@@ -837,32 +880,61 @@ export class GenericRuntimes {
               return refused('The install command changed; check the tool again');
           }
           const outcomes: ToolInstallOutcome[] = [];
-          for (const plan of plans) {
-            const { item } = plan;
-            if (plan.installed) {
-              outcomes.push({ harness: item.key, outcome: 'already-installed' });
-              continue;
+          // The page reads these steps while this runs: waiting, installing, checking, then how it ended.
+          this.#progress.begin(
+            plans.flatMap(plan => (plan.installed ? [] : [{ harness: plan.item.key, how: installHow(plan.choice) }])),
+          );
+          try {
+            for (const plan of plans) {
+              const { item } = plan;
+              if (plan.installed) {
+                outcomes.push({ harness: item.key, outcome: 'already-installed' });
+                continue;
+              }
+              const { choice } = plan;
+              this.#progress.stage(item.key, 'installing');
+              let done: InstallRun = { ok: false };
+              try {
+                done = await choice.run();
+              } catch {
+                /* The fixed refusal below never quotes package-manager output. */
+              }
+              if (done.ok) this.#progress.stage(item.key, 'checking');
+              const found = done.ok && (await this.detect(item)).found;
+              // The installer's own sentence says why (a download that did not match, a program that does not run here); a
+              // manager's raw output is never quoted, so a manager run says only that it did not leave a tool to find.
+              // An installer whose own sentence already says it could not install (Codex's does) is not wrapped a second time.
+              const reason =
+                done.reason === undefined
+                  ? `${item.label} could not be installed`
+                  : /could not be installed/i.test(done.reason)
+                    ? done.reason
+                    : `${item.label} could not be installed: ${done.reason}`;
+              // Installed but not found is a different ending from a failed install, and the footer must say so.
+              const notFound = done.ok && !found;
+              const notFoundSentence = `${item.label} was installed, but this machine still cannot find it.`;
+              this.#progress.stage(
+                item.key,
+                found ? 'done' : 'failed',
+                found ? undefined : notFound ? notFoundSentence : reason,
+              );
+              outcomes.push(
+                found
+                  ? { harness: item.key, outcome: 'installed', command: choice.command, output: [] }
+                  : {
+                      harness: item.key,
+                      outcome: 'failed',
+                      cause: notFound ? 'not-found-after-install' : 'failed',
+                      reason: notFound
+                        ? `${notFoundSentence} Press Retry; if it still cannot find it, put the tool's folder on this machine's PATH.`
+                        : reason,
+                      manualCommand: choice.command,
+                      output: [],
+                    },
+              );
             }
-            const { choice } = plan;
-            let success = false;
-            try {
-              success = await choice.run();
-            } catch {
-              /* The fixed refusal below never quotes package-manager output. */
-            }
-            const found = success && (await this.detect(item)).found;
-            outcomes.push(
-              found
-                ? { harness: item.key, outcome: 'installed', command: choice.command, output: [] }
-                : {
-                    harness: item.key,
-                    outcome: 'failed',
-                    cause: 'failed',
-                    reason: `${item.label} could not be installed`,
-                    manualCommand: choice.command,
-                    output: [],
-                  },
-            );
+          } finally {
+            this.#progress.end();
           }
           const accountHarnesses = request.harnesses.filter(key => supportedKindOfKey(key) !== undefined);
           if (accountHarnesses.length > 0)
@@ -876,7 +948,9 @@ export class GenericRuntimes {
   }
   private async installChoice(
     item: Registered,
-  ): Promise<{ readonly command: string; readonly pinned?: true; readonly run: () => Promise<boolean> } | undefined> {
+  ): Promise<
+    { readonly command: string; readonly pinned?: true; readonly run: () => Promise<InstallRun> } | undefined
+  > {
     for (const [manager, args] of Object.entries(item.runtime.install ?? {})) {
       const program = manager;
       if (args === undefined) continue;
@@ -884,19 +958,29 @@ export class GenericRuntimes {
       if (path !== undefined)
         return {
           command: [program, ...args].join(' '),
-          run: async () =>
-            (
-              await this.deps.kernel.spawn.run(path, args, {
-                sealed: true,
-                timeout: minutes(15),
-                maxBytes: 16 * 1024 * 1024,
-              })
-            ).exitCode === 0,
+          run: async () => ({
+            ok:
+              (
+                await this.deps.kernel.spawn.run(path, args, {
+                  sealed: true,
+                  timeout: minutes(15),
+                  maxBytes: 16 * 1024 * 1024,
+                })
+              ).exitCode === 0,
+          }),
         };
     }
     const installer = item.runtime.installer;
     return installer === undefined
       ? undefined
-      : { command: installer.command, pinned: true, run: async () => (await installer.run()).installed };
+      : {
+          command: installer.command,
+          pinned: true,
+          run: async () => {
+            const done = await installer.run();
+            const reason = sayingOf(done);
+            return { ok: done.installed, ...(reason === undefined || done.installed ? {} : { reason }) };
+          },
+        };
   }
 }

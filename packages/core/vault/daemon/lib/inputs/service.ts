@@ -1466,6 +1466,7 @@ export class InputRequestService {
           blocking: true,
           expiresAt,
           ...(request.chain === undefined ? {} : { chain: request.chain }),
+          generation: held.formerCards.length + 1,
         })
         .finally(() => this.raising.delete(request.id));
       if (!card.ok) return await tell(cannot);

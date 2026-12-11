@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { instantFromEpochMs } from '@ferretry/std';
 import { defineState } from '../../../contract/index.ts';
 import { StoreDamagedError } from '../../../host/state/errors.ts';
 import { openPluginState } from '../../../host/state/open-plugin-state.ts';
@@ -20,7 +19,6 @@ const softJournal = defineState({
   onDamaged: { narrower: 'reads as empty' },
 });
 const files = [requiredFile, counterFile, taskFile, journal, softJournal, blobFile] as const;
-const clock = { now: () => instantFromEpochMs(Date.UTC(2026, 11, 9, 9, 5)) };
 const GOOD = '{"format":1,"count":1}\n';
 const BAD_LINE = '{"format":1,"count":1}\nnot json\n{"format":1,"count":2}\n';
 
@@ -35,9 +33,6 @@ const open = (fs: ReturnType<typeof memoryStore>['fs'], members?: 'all' | 'top-l
     pluginId: 'demo',
     files,
     fs,
-    clock,
-    kind: 'core',
-    liveTargets: false,
     ...(members === undefined ? {} : { members }),
   });
 

@@ -60,6 +60,6 @@ test('a device view under WithoutShell offers the escape for a machine in an out
     </Harness>,
   );
   const button = view.container.querySelector('[data-carrier-escape-action]');
-  expect(button?.textContent).toBe('Use the default (Relay)');
+  expect(button?.textContent).toBe('Use the default');
   expect(view.container.textContent).toContain('over “Tunnel only”');
 });

@@ -99,7 +99,6 @@ const STARTERS: Readonly<Record<string, readonly string[]>> = {
   'packages/plugins/lessons/daemon/adapters/miner.ts': ['POST /v1/lessons/run', 'POST /v1/lessons/scan'],
   'packages/plugins/packs/daemon/adapters/ferrets.ts': ['POST /v1/pack/routing/clean-up'],
   'packages/plugins/relocate/daemon/lib/import.ts': ['POST /v1/relocate/offers/:offerId/import'],
-  'packages/plugins/warden/daemon/remedies.ts': ['POST /v1/warden/run'],
   'packages/plugins/warden/daemon/spawner.ts': ['POST /v1/warden/investigate'],
   'packages/plugins/warden/daemon/subsystem.ts': ['POST /v1/warden/run'],
 };
@@ -115,6 +114,7 @@ const UNGOVERNED: Readonly<Record<string, string>> = {
   'PATCH /v1/ferrets/:ferretId/agenda-mode': AGENDA,
   'POST /v1/ferrets/:ferretId/agenda': AGENDA,
   'POST /v1/ferrets/:ferretId/agenda/replies': AGENDA,
+  'PUT /v1/ferrets/:ferretId/agenda/:id': AGENDA,
   'PUT /v1/ferrets/:ferretId/agenda/:id/seen': AGENDA,
   'PATCH /v1/ferrets/:ferretId/compact-at': GAP('fleet.use'),
   'PATCH /v1/ferrets/:ferretId/hypermedia': GAP('fleet.use'),

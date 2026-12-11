@@ -221,6 +221,8 @@ the machine, or [run your own relay](cloudflare-relay-self-hosting.md).
 
 Said plainly, because "zero trust" sounds like more than it is:
 
+- **A test build asks no passkey (try instances and the owner's 5.0 preview).** Compiled in, never switched on: a release build can
+  never carry it, and a test build refuses to boot off its own origin, port and marker ([grants](grants.md#test-builds-ask-no-passkey)).
 - **Anything inside an unlock.** While a machine is unlocked for a device, that device — and any code
   running in the app on it — has full access there, with no more prompts, until the unlock ends. Closing
   the page does **not** end it. Only adding a device still asks. This is the price of "unlock once".

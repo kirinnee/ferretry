@@ -93,7 +93,7 @@ export type RetentionYaml = z.infer<typeof RetentionYamlSchema>;
 export const RETENTION_DEFAULTS: Readonly<Record<string, { archiveAfter: RetentionAge; deleteAfter: RetentionAge }>> = {
   ferret: { archiveAfter: '72h', deleteAfter: 'off' },
   task: { archiveAfter: '7d', deleteAfter: 'off' },
-  ask: { archiveAfter: 'off', deleteAfter: 'off' },
+  ask: { archiveAfter: '7d', deleteAfter: 'off' },
 };
 
 /** A kind nobody listed in {@link RETENTION_DEFAULTS} is never touched until the owner names it. */

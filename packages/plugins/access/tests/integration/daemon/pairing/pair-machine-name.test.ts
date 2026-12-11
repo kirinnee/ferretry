@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { AsksPort } from '@ferretry/core-asks/contract';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { AdmissionPort } from '@ferretry/core-gate/contract';
 import { deviceStanding, FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { GatePort } from '@ferretry/core-gate/contract';
@@ -52,7 +52,7 @@ const asks = definePlugin({
   api: 5,
   core: true,
   kinds: [],
-  provides: { asks: AsksPort },
+  provides: { asks: AsksPortV2 },
 });
 
 const homes: string[] = [];
@@ -78,7 +78,7 @@ async function boot(): Promise<{ readonly host: RunningHost; readonly home: stri
     version: '5.0.0',
     implementations: [
       implementDaemon(gate, { build: () => ({ provides: { admission, gate: new FakeGate() } }) }),
-      implementDaemon(asks, { build: () => ({ provides: { asks: new FakeAsks() } }) }),
+      implementDaemon(asks, { build: () => ({ provides: { asks: new StubAsksV2() } }) }),
       access,
     ],
     adapters: { ...realAdapters(home, () => {}, { binary: 'fy' }), hostname: () => HOSTNAME },
@@ -150,8 +150,13 @@ async function pairThenOptions(host: RunningHost, machineName: string | undefine
   const pulling = (async () => {
     while (live) {
       for (let next = link.outbound.next(); next !== undefined; next = link.outbound.next()) {
-        if (isSessionEnd(next)) live = false;
-        else session?.receiveBinary(next.bytes);
+        // After the end every pull answers the same end (`SealedOutbound`), so stop pulling: carrying on spins this
+        // loop forever without yielding, and no test timeout can fire.
+        if (isSessionEnd(next)) {
+          live = false;
+          break;
+        }
+        session?.receiveBinary(next.bytes);
       }
       await new Promise(resolve => setTimeout(resolve, 3));
     }

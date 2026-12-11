@@ -19,7 +19,9 @@ set -euo pipefail
 #      constant instead of spelling it.
 #   4. The script itself behaves: the production app by default with no define, a named app with its own origin,
 #      key file and defines, and a refusal of anything but a plain https origin.
-#   5. Only the preview's workflow sets `FY_HOSTED_APP_ORIGIN`; production's must not. The preview's sets it exactly once,
+#   5. Only the preview's workflow and the try workflow set `FY_HOSTED_APP_ORIGIN`; production's must not. The try workflow sets
+#      it only in the env of its build, sign and verify jobs, from the resolve job's output (`check_try_workflow`).
+#      The preview's sets it exactly once,
 #      under the workflow-level `env:` block (`--workflow-origin <file>` prints it or fails): the same line under
 #      another top-level key leaves `env.FY_HOSTED_APP_ORIGIN` null while nix would still build the preview.
 #   6. The nix build (nix/ferretry.nix) follows the same switch: `default` compiles with no define (byte for byte what
@@ -151,31 +153,65 @@ check_routes() {
     fail "${script} must print the production origin when no switch is set" || status=1
   [[ -z "$(env -u FY_HOSTED_APP_ORIGIN "${script}" --defines 2>/dev/null)" ]] ||
     fail "${script} must print no define for the production app" || status=1
-  [[ "$(FY_HOSTED_APP_ORIGIN=https://preview.example "${script}")" == 'https://preview.example' ]] ||
+  [[ "$(FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev "${script}")" == 'https://ferretry-v5.pages.dev' ]] ||
     fail "${script} must print the named origin" || status=1
   # Capture first, then match: `producer | rg -q` under pipefail fails with SIGPIPE when rg exits on its first match
   # while the producer is still writing (the --defines output grows a line once the preview key is committed).
   local named_key_file named_defines
-  named_key_file="$(FY_HOSTED_APP_ORIGIN=https://preview.example "${script}" --key-file)" || named_key_file=''
+  named_key_file="$(FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev "${script}" --key-file)" || named_key_file=''
   rg -q 'release-signing-key\.preview\.pub$' <<<"${named_key_file}" ||
-    fail "${script} must name the preview key file for a named app" || status=1
-  named_defines="$(FY_HOSTED_APP_ORIGIN=https://preview.example "${script}" --defines 2>/dev/null)" || named_defines=''
-  rg -q '^__FY_HOSTED_APP_ORIGIN__="https://preview\.example"$' <<<"${named_defines}" ||
+    fail "${script} must name the preview key file for the preview app" || status=1
+  named_defines="$(FY_HOSTED_APP_ORIGIN=https://ferretry-v5.pages.dev "${script}" --defines 2>/dev/null)" || named_defines=''
+  rg -q '^__FY_HOSTED_APP_ORIGIN__="https://ferretry-v5\.pages\.dev"$' <<<"${named_defines}" ||
     fail "${script} must define the origin for a named app" || status=1
-  if FY_HOSTED_APP_ORIGIN='https://preview.example/path' "${script}" >/dev/null 2>&1; then
+  if FY_HOSTED_APP_ORIGIN='https://ferretry-v5.pages.dev/path' "${script}" >/dev/null 2>&1; then
     fail "${script} must refuse an origin with a path" || status=1
   fi
+  # THE KEY ALLOWLIST (review M1): a try app has the try key, and an origin that is not on the list FAILS (it used to fall
+  # back to the preview key, silently).
+  local try_origin='https://try-pr-123.ferretry-try.pages.dev' bad_origin
+  named_key_file="$(FY_HOSTED_APP_ORIGIN="${try_origin}" "${script}" --key-file)" || named_key_file=''
+  rg -q 'release-signing-key\.try\.pub$' <<<"${named_key_file}" ||
+    fail "${script} must name the try key file for ${try_origin}" || status=1
+  named_key_file="$(FY_HOSTED_APP_ORIGIN="${try_origin}" "${script}" --next-key-file)" || named_key_file=''
+  rg -q 'release-signing-key\.try\.next\.pub$' <<<"${named_key_file}" ||
+    fail "${script} must name the try next-key file for ${try_origin}" || status=1
+  for bad_origin in https://preview.example https://try-pr-0.ferretry-try.pages.dev https://try-pr-01.ferretry-try.pages.dev \
+    https://try-pr-12345678.ferretry-try.pages.dev https://try-pr-1.ferretry-try.pages.dev.example.com https://xtry-pr-1.ferretry-try.pages.dev \
+    https://try-pr-1.other.pages.dev https://ferretry-try.pages.dev; do
+    for mode in '' --key-file --next-key-file --defines; do
+      if FY_HOSTED_APP_ORIGIN="${bad_origin}" "${script}" ${mode:+"${mode}"} >/dev/null 2>&1; then
+        fail "${script} ${mode} must refuse the origin ${bad_origin}, which is on no allowlist" || status=1
+      fi
+    done
+  done
 
-  # Only the preview workflow names another app.
+  # Only the preview workflow and the try workflow name another app.
   local workflow
   for workflow in .github/workflows/*.yaml; do
     if [[ ${workflow} == .github/workflows/pwa-pages-v5.yaml ]]; then
       [[ "$(workflow_origin "${workflow}")" == 'https://ferretry-v5.pages.dev' ]] ||
         fail "${workflow} must set FY_HOSTED_APP_ORIGIN to the preview origin at workflow level" || status=1
+    elif [[ ${workflow} == .github/workflows/pwa-pages-try.yaml ]]; then
+      check_try_workflow "${workflow}" || status=1
     elif rg -q 'FY_HOSTED_APP_ORIGIN' "${workflow}"; then
-      fail "${workflow} must not set FY_HOSTED_APP_ORIGIN; only the preview workflow builds for another app" || status=1
+      fail "${workflow} must not set FY_HOSTED_APP_ORIGIN; only the preview and the try app workflows build for another app" || status=1
     fi
   done
+  return "${status}"
+}
+
+# The try workflow names a DIFFERENT app per run, so it sets no literal and no workflow-level value: each of its three
+# jobs that build, sign or verify takes FY_HOSTED_APP_ORIGIN from the `resolve` job's output (which derives
+# https://try-pr-<n>.ferretry-try.pages.dev from a validated number), and nothing else in the file may set it, least of
+# all the `build` job from its own checkout. The nix build does not read this workflow (a try app has no nix output).
+check_try_workflow() {
+  local file="$1" status=0 lines
+  lines="$(rg -n 'FY_HOSTED_APP_ORIGIN' "${file}" | rg -v '^[0-9]+:[[:space:]]*#' || true)"
+  [[ $(printf '%s\n' "${lines}" | rg -c '^[0-9]+:      FY_HOSTED_APP_ORIGIN: \$\{\{ needs\.resolve\.outputs\.origin \}\}$' || true) -eq 3 ]] ||
+    fail "${file} must set FY_HOSTED_APP_ORIGIN exactly three times (the build, sign and verify jobs' env), each from needs.resolve.outputs.origin" || status=1
+  [[ $(printf '%s\n' "${lines}" | rg -c 'FY_HOSTED_APP_ORIGIN' || true) -eq 3 ]] ||
+    fail "${file} names FY_HOSTED_APP_ORIGIN somewhere other than those three job env lines (a workflow-level or step-level value, a literal origin)" || status=1
   return "${status}"
 }
 

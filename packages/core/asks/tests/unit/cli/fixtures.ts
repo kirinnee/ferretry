@@ -7,9 +7,11 @@ import type {
   AgendaReadItem,
   AgendaResponse,
   AgendaSnapshot,
+  AskDocument,
+  AskDocumentRead,
   ResolvedAgendaItem,
 } from '@ferretry/core-asks/contract';
-import type { IAgendaGateway, IAgendaOutput } from '../../../cli/lib/ports.ts';
+import type { DocumentPutResult, IAgendaGateway, IAgendaOutput } from '../../../cli/lib/ports.ts';
 
 export const SESSION = 'ms8kkfyd-95b7037e';
 
@@ -119,7 +121,6 @@ export function snapshot(
 export class RecordingAgendaGateway implements IAgendaGateway {
   readonly read: string[] = [];
   readonly applied: Array<{ sessionId: string; request: AgendaActionRequest }> = [];
-  readonly flushed: string[] = [];
 
   constructor(
     private readonly board: AgendaSnapshot,
@@ -136,15 +137,18 @@ export class RecordingAgendaGateway implements IAgendaGateway {
     return Promise.resolve(this.result);
   }
 
-  sendReplies(sessionId: string): Promise<AgendaSnapshot> {
-    this.flushed.push(sessionId);
-    return Promise.resolve(this.result);
-  }
-
   readItem(sessionId: string, id: string): Promise<AgendaReadItem> {
     this.read.push(sessionId);
     const found = [...this.board.items, ...this.board.resolved].find(item => item.id === id);
     return found === undefined ? Promise.reject(new Error('no such item')) : Promise.resolve(found as AgendaReadItem);
+  }
+
+  readDocument(_sessionId: string, _id: string): Promise<AskDocumentRead> {
+    return Promise.reject(new Error('no document in this fixture'));
+  }
+
+  putDocument(_sessionId: string, _id: string, _document: AskDocument): Promise<DocumentPutResult> {
+    return Promise.reject(new Error('no document in this fixture'));
   }
 }
 

@@ -1,10 +1,10 @@
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import type { AskFull, AskId, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { Admission, ApiRequest } from '@ferretry/kernel/contract';
 import { testHost } from '@ferretry/kernel/testing';
 import daemon from '../../../daemon/index.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
-import type { AskAnswer } from '@ferretry/core-asks/contract';
 
 /**
  * Board's daemon half over the test host, with the Asks and Ferrets fakes. The host's stand-in admission refuses a
@@ -51,11 +51,15 @@ export const boot = async (
   options: {
     uses?: Record<string, unknown>;
     spawn?: Parameters<typeof testHost>[0]['spawn'];
-    /** An Asks the test counts through (a wrapper over a `FakeAsks`); the plain fake when omitted. */
-    asks?: FakeAsks;
+    /** The machine's asks (one store shared by every view); a fresh in-memory one when omitted. */
+    store?: StubAsksV2Store;
+    /** Wraps the board's own view of Asks (to count or fail calls); the plain view when omitted. */
+    through?: (view: AsksApiV2) => AsksApiV2;
   } = {},
 ) => {
-  const asks = options.asks ?? new FakeAsks();
+  const asks = options.store ?? new StubAsksV2Store();
+  /** The board's own view of Asks, the caller id its `apply` hook is registered under. */
+  const boardView = options.through?.(asks.view('board')) ?? asks.view('board');
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f1') });
   // The half is captured as it is built, so a test can call the `apply` the task source hands Asks.
@@ -63,7 +67,56 @@ export const boot = async (
   // The jobs the half registers, so a test can run one with a signal of its own.
   const jobs = new Map<string, TakenJob>();
   // The cards are in a sqlite file on a worker thread, which the test host does not start: give it real ones.
-  const { workers, store, db } = boardTestDb();
+  const { workers: realWorkers, store, db } = boardTestDb();
+  // A test can make the card database refuse a write (the disk is full): the worker answers a typed failure, as a real one would.
+  let refuse: ((mutation: string) => boolean) | null = null;
+  // A test can make the card database go away right AFTER a write committed: the write is stored, what follows it fails.
+  const outage = { armed: false, down: false };
+  const workers: typeof realWorkers = {
+    start: (url, startOptions) => {
+      const handle = realWorkers.start(url, startOptions);
+      const listeners = new Set<(message: unknown) => void>();
+      return {
+        ...handle,
+        onMessage: listener => {
+          listeners.add(listener);
+          const cancel = handle.onMessage(listener);
+          return () => {
+            listeners.delete(listener);
+            cancel();
+          };
+        },
+        post: (message, transfer) => {
+          const request = message as { op?: string; id?: number; mutation?: unknown };
+          if (request.op === 'mutate' && refuse?.(JSON.stringify(request.mutation)) === true) {
+            for (const listener of listeners)
+              listener({
+                kind: 'answer',
+                id: request.id,
+                ok: false,
+                failure: { kind: 'failed', message: 'the disk is full' },
+              });
+            return;
+          }
+          if (outage.down && request.op === 'read') {
+            for (const listener of listeners)
+              listener({
+                kind: 'answer',
+                id: request.id,
+                ok: false,
+                failure: { kind: 'failed', message: 'the disk went away' },
+              });
+            return;
+          }
+          handle.post(message, transfer);
+          if (outage.armed && request.op === 'mutate') {
+            outage.armed = false;
+            outage.down = true;
+          }
+        },
+      };
+    },
+  };
   const capturing = {
     ...daemon,
     build: (ctx: never) => {
@@ -91,22 +144,68 @@ export const boot = async (
   } as typeof daemon;
   const host = await testHost({
     plugins: [capturing],
-    fakes: { asks, ferrets },
+    fakes: { asks: boardView, ferrets },
     gate,
     ...(options.uses === undefined ? {} : { uses: options.uses }),
     ...(options.spawn === undefined ? {} : { spawn: options.spawn }),
   });
-  const apply = async (answer: AskAnswer) =>
-    await (
-      taken.half?.hooks['ask.sources:card'] as { apply?: (answer: AskAnswer) => Promise<unknown> } | undefined
-    )?.apply?.(answer);
+  /** The Agenda's view: the transport that speaks for the owner (`by: 'host'`), like the app's answer route. */
+  const agenda = asks.view('agenda');
+  let requests = 0;
+  /** The owner answers an ask with a choice (and words). Resolves once the board's `apply` ran; throws the refusal otherwise. */
+  const ownerAnswer = async (
+    ask: string,
+    choice: string,
+    text?: string,
+    by = 'host',
+    /** The app's own key for the click: sent again on a retry, so the answer keeps its id. */
+    requestId?: string,
+  ): Promise<void> => {
+    requests += 1;
+    await agenda.answer(
+      ask as AskId,
+      { effect: 'choose', choice, ...(text === undefined ? {} : { text }) },
+      { requestId: requestId ?? `owner-${String(requests)}`, by },
+    );
+  };
+  /** Makes the card database refuse every write whose statements the predicate accepts (all of them with no predicate); `null` ends it. */
+  const refuseWrites = (when: ((mutation: string) => boolean) | null = () => true): void => {
+    refuse = when;
+  };
+  /** The card database commits the NEXT write and then refuses every read until `restoreReads()`: the outcome of that write is unknown to its caller. */
+  const failReadsAfterNextCommit = (): void => {
+    outage.armed = true;
+  };
+  const restoreReads = (): void => {
+    outage.armed = false;
+    outage.down = false;
+  };
+  /** Every ask in the store (open or not), in raise order. */
+  const everyAsk = (): readonly AskFull[] => [...asks.asks.values()].map(held => held.full);
+  /** The open asks the board raised for gates and lane proposals. */
+  const openAsks = (): readonly AskFull[] => everyAsk().filter(ask => ask.state === 'open');
   /** Calls one of the half's observe hooks as the kernel would (`turn.ended`, `ferret.started`). */
   const observe = async (hook: string, payload: unknown) =>
     await (taken.half?.hooks[hook] as ((payload: unknown) => Promise<void>) | undefined)?.(payload);
   /** What one of the half's contribute hooks answers (`search.sources`, `sitrep.lines`). */
   const contribution = (hook: string): unknown => (taken.half?.hooks[hook] as (() => unknown) | undefined)?.();
   // `store` reads and writes the same file the daemon half's own store does: a test seeds cards through it.
-  return { asks, ferrets, host, apply, observe, contribution, jobs, store, db };
+  return {
+    asks,
+    ferrets,
+    host,
+    ownerAnswer,
+    everyAsk,
+    openAsks,
+    observe,
+    contribution,
+    jobs,
+    store,
+    db,
+    refuseWrites,
+    failReadsAfterNextCommit,
+    restoreReads,
+  };
 };
 
 /** Makes a task as the owner; a refusal fails the test with the daemon's own words. */

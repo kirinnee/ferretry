@@ -5,7 +5,7 @@ import { INPUT_MAX_FIELDS, InputFieldIdSchema, InputTargetSchema } from './targe
 
 /**
  * Input requests (today's `protocol/src/lib/input-request.ts`): a card asking the owner to type a value into a target.
- * The card is an ask of source `input` (Vault takes `ask.sources:input`); the value goes straight to the target through
+ * The card is an ask of kind `input` (raise key `vault.input:<request>`); the value goes straight to the target through
  * the `input.targets` adapter and is never stored, logged or returned. The limits are today's.
  */
 
@@ -143,10 +143,6 @@ export const InputRaiseSchema = z
   });
 export type InputRaise = z.infer<typeof InputRaiseSchema>;
 
-/** The `ask.sources:input` ref: which request an ask is the card of. Validated by Asks with this schema. */
-export const InputAskRefSchema = z.strictObject({ request: InputRequestIdSchema });
-export type InputAskRef = z.infer<typeof InputAskRefSchema>;
-
 /** One line of `state/vault/holds.jsonl`: evidence of a hold, never a value (today's quarantine events). */
 export const HoldEvidenceSchema = z.strictObject({
   format: z.literal(1),
@@ -171,6 +167,8 @@ export const HoldsFile = defineState({
   format: 1,
   schema: HoldEvidenceSchema,
   mode: 0o600,
+  // Evidence is never rewritten (§9.3): a format change here waits for a major release, not for an upgrade step.
+  upgrade: { none: 'hold evidence is never rewritten; its format changes only in a major release' },
 });
 
 /** `state/vault/input-requests/<id>.json`: the request without any value (values are RAM only). */
@@ -216,4 +214,19 @@ export const ScriptRecordFile = defineState({
   // A file that cannot be read is read as "a script ran everywhere just now": no standing rule fills until it is repaired.
   onDamaged: { narrower: 'reads as a page script on every place just now, so no standing sign-in rule fills' },
   mode: 0o600,
+});
+
+/**
+ * Where Vault has read the owner's answers to its own input cards (the cursor of `asks.answers`): ONE record for the
+ * machine. Without it an owner's dismissal that landed while Vault was off would be lost; with it each answer is read once,
+ * by its `answerId`, across restarts. Holds a position only: never a value, never an answer's words.
+ */
+export const InputAnswersCursorSchema = z.strictObject({ format: z.literal(1), cursor: z.string().min(1) });
+
+export const InputAnswersCursorFile = defineState({
+  name: 'input-answers-cursor',
+  path: 'input-answers-cursor.json',
+  store: 'json',
+  format: 1,
+  schema: InputAnswersCursorSchema,
 });

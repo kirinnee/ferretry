@@ -63,18 +63,25 @@ describe('the Voice mode button', () => {
     expect(button.disabled).toBe(true);
   });
 
-  test('speech not installed: nothing starts, and the sentence says where to install it', async () => {
+  test('the button says Talk, next to its icon, and keeps its name and a 44 px target', async () => {
+    const { button } = await press(async () => view({ state: 'not_installed', doneBytes: 0 }));
+    expect(button.querySelector('.fy-voice-talk-word')?.textContent).toBe('Talk');
+    expect(button.getAttribute('aria-label')).toBe('Start voice mode');
+    expect(button.className).toContain('min-h-[44px]');
+    expect(button.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  test('speech not installed: nothing starts, and the notice offers to install it on that machine', async () => {
     const { store, button } = await press(async () => view({ state: 'not_installed', doneBytes: 0 }));
     expect(store.get('ferret-1').active).toBe(false);
-    expect(store.get('ferret-1').notice).toBe(
-      'Voice mode needs its speech installed on desk: Settings › Voice › Voice mode.',
-    );
+    expect(store.get('ferret-1').notice).toBe('Voice mode needs speech installed on desk.');
+    expect(store.get('ferret-1').offer).toEqual({ machine: 'desk', sizeBytes: 698_905_830, installing: false });
     expect(button.disabled).toBe(false);
   });
 
-  test('speech still installing says so', async () => {
+  test('speech still installing: the notice follows the install that is already going', async () => {
     const { store } = await press(async () => view({ state: 'installing', doneBytes: 1 }));
-    expect(store.get('ferret-1').notice).toContain('still installing on desk');
+    expect(store.get('ferret-1').offer).toEqual({ machine: 'desk', sizeBytes: 698_905_830, installing: true });
   });
 
   test('a machine that cannot be reached starts voice mode on the phone, with a banner that says why', async () => {
@@ -174,5 +181,44 @@ describe('the Voice mode button', () => {
       forgetVoiceOutput();
       document.querySelector('audio')?.remove();
     }
+  });
+});
+
+describe('the first-time hint over the icon', () => {
+  const KEY = 'fy:voice:voice-mode-hint';
+  afterEach(() => localStorage.removeItem(KEY));
+
+  test('shown on a fresh device, aria-hidden, and gone for good after the first tap', async () => {
+    localStorage.removeItem(KEY);
+    const { button } = await press(async () => view({ state: 'not_installed', doneBytes: 0 }));
+    // the press ran inside `press`; the hint is already dismissed and remembered
+    expect(button.querySelector('[data-voice-hint]')).toBeNull();
+    expect(localStorage.getItem(KEY)).toBe('1');
+    await mounted?.unmount();
+    mounted = await mount(
+      <VoiceModeButton
+        client={{ call: async () => view(), socket: undefined } as never}
+        ferretId="ferret-1"
+        store={createVoiceModeStore()}
+      />,
+    );
+    expect(mounted.container.querySelector('[data-voice-hint]')).toBeNull();
+  });
+
+  test('before any tap the bubble is drawn, hidden from screen readers, and the accessible name is unchanged', async () => {
+    localStorage.removeItem(KEY);
+    mounted = await mount(
+      <VoiceModeButton
+        client={{ call: async () => view(), socket: undefined } as never}
+        ferretId="ferret-1"
+        store={createVoiceModeStore()}
+      />,
+    );
+    const hint = mounted.container.querySelector('[data-voice-hint]');
+    expect(hint?.textContent?.trim()).toBe('Talk to this ferret');
+    expect(hint?.getAttribute('aria-hidden')).toBe('true');
+    expect(mounted.container.querySelector('[data-voice-mode-start]')?.getAttribute('aria-label')).toBe(
+      'Start voice mode',
+    );
   });
 });

@@ -4,7 +4,8 @@
  *
  *  1. RIGHT AFTER "Passkey added" NO SECOND MODAL POPS UP. The unlock is the next step on the same card ("Touch it once more to
  *     unlock this device." and its own button); pressing it unlocks, and the card says so. No `[role=dialog]` is ever drawn.
- *  2. The unlock prompt (a request nobody pressed for, once the card lets go) is content-sized at 390, never the sheet's full width (C-6).
+ *  2. The unlock prompt (a request nobody pressed for, once the card lets go) is the sheet's full width at 390 (the owner's
+ *     rule of 10 Dec 2026, which replaced ruling C-6: stacked answers are the container's full width).
  *
  * (The pair confirm page's own geometry is proved in `connect-confirm.visual.test.ts`.)
  *
@@ -105,11 +106,13 @@ describe('after "Passkey added" the unlock is the next step on the same card (S-
         expect(await tab.locator('[data-step-up-dialog]').count(), 'no second modal after Passkey added').toBe(0);
         expect(await tab.locator('[role="dialog"]').count()).toBe(0);
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-added-unlock-next.png`) });
-        // The next step\'s button is content-sized (C-6), a 44 px target.
+        // The next step\'s button is the column's full width at 390 (10 Dec 2026, replaces C-6), a 44 px target.
         const unlock = (await tab.locator('[data-passkey-unlock]').boundingBox()) ?? { width: 0, height: 0 };
         const column = (await tab.locator('[data-passkey-unlock-next]').boundingBox()) ?? { width: 0 };
         expect(unlock.height).toBeGreaterThanOrEqual(43);
-        if (variant.phone) expect(unlock.width, 'not the full width at 390').toBeLessThan(column.width - 40);
+        if (variant.phone) {
+          expect(Math.abs(unlock.width - column.width), 'the full width at 390').toBeLessThanOrEqual(1);
+        }
         // One primary on the card: Unlock is the way on, "Continue" stands back until it is done.
         // The frame's own buttons (O4): the primary slot is empty while Unlock is next, and Continue stands back as the quiet one.
         expect(await tab.locator('[data-step-next]').count(), 'no second primary while Unlock is next').toBe(0);
@@ -143,9 +146,9 @@ describe('after "Passkey added" the unlock is the next step on the same card (S-
     });
 });
 
-describe('the unlock prompt, when it does show, is not full width at 390 (S-68, C-6)', () => {
+describe('the unlock prompt, when it does show, is full width at 390 (S-68; C-6 replaced on 10 Dec 2026)', () => {
   for (const variant of VARIANTS)
-    it(`${variant.name}: Unlock and Cancel are content-sized and start-aligned`, async () => {
+    it(`${variant.name}: Unlock and Cancel are stacked full width and start-aligned`, async () => {
       // No card offers a passkey here (no `offer=open`), so the waiting request raises the prompt as it does anywhere else.
       const { context, tab } = await open(variant, 'unlock=1');
       try {
@@ -159,7 +162,10 @@ describe('the unlock prompt, when it does show, is not full width at 390 (S-68, 
         };
         expect(confirm.height).toBeGreaterThanOrEqual(43);
         if (variant.phone) {
-          expect(confirm.width, "Unlock is not the sheet's full width").toBeLessThan(dialog.width - 80);
+          // The answers' own row (inside the sheet's padding): Unlock fills it, the way on above the way out.
+          const row = (await tab.locator('[data-step-up-confirm]').locator('xpath=..').boundingBox()) ?? { width: 0 };
+          expect(Math.abs(confirm.width - row.width), "Unlock is its row's full width").toBeLessThanOrEqual(1);
+          expect(confirm.width, 'Unlock is wider than its words, nearly the sheet').toBeGreaterThan(dialog.width - 80);
           expect(Math.abs(cancel.x - confirm.x), 'Cancel starts where Unlock starts').toBeLessThanOrEqual(1);
         }
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-unlock-prompt.png`) });

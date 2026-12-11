@@ -29,7 +29,9 @@ const counts = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
 const built: string[] = [];
 /** How the provider misbehaves, when a test says so. */
-const misbehave = { countThrows: false, subscribeThrows: false };
+const misbehave = { countThrows: false, subscribeThrows: false, partialThrows: false };
+/** The machines whose count is only a floor (a partial read: more may be waiting). */
+const partials = new Set<string>();
 const setCount = (daemon: string, n: number): void => {
   counts.set(daemon, n);
   for (const listener of listeners.get(daemon) ?? []) listener();
@@ -130,6 +132,10 @@ const inbox = entryOf(
               if (misbehave.countThrows) throw new Error('count failed');
               return counts.get(daemon) ?? 0;
             },
+            partial: () => {
+              if (misbehave.partialThrows) throw new Error('partial failed');
+              return partials.has(daemon);
+            },
             subscribe: changed => {
               if (misbehave.subscribeThrows) throw new Error('subscribe failed');
               const set = listeners.get(daemon) ?? new Set();
@@ -206,6 +212,8 @@ afterEach(async () => {
   placesSeen.length = 0;
   misbehave.countThrows = false;
   misbehave.subscribeThrows = false;
+  misbehave.partialThrows = false;
+  partials.clear();
 });
 
 const text = (): string => view?.container.textContent ?? '';
@@ -257,6 +265,26 @@ describe('the nav count', () => {
     });
     view = app.view;
     expect(app.view.container.querySelector('.fy-nav__badge .sr-only')?.textContent).toBe('1 open Inbox item');
+  });
+
+  test('shell S4: a count that is only a floor says so: 5+, in the pill and to a screen reader', async () => {
+    counts.set('d1', 2);
+    counts.set('d2', 3);
+    partials.add('d2');
+    const app = await bootApp({
+      surfaces: [inbox],
+      machines: ['d1', 'd2'],
+      path: '/d/d1/inbox',
+      storage: deviceLayout(LIST),
+    });
+    view = app.view;
+    const badge = app.view.container.querySelector('.fy-nav__badge');
+    expect(badge?.querySelector('[aria-hidden="true"]')?.textContent).toBe('5+');
+    expect(badge?.querySelector('.sr-only')?.textContent).toBe('5 or more open Inbox items');
+    // A provider that throws when asked is not partial: the exact sum stands.
+    misbehave.partialThrows = true;
+    await interact(() => setCount('d1', 2));
+    expect(app.view.container.querySelector('.fy-nav__badge [aria-hidden="true"]')?.textContent).toBe('5');
   });
 
   test('shell S4: a sum of 0 draws no badge, and 100+ is capped at 99+', async () => {

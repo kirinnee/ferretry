@@ -1,4 +1,4 @@
-import { ASK_REFERENCE_SIGIL, buzzBody, buzzTitle } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL, AskIdSchema, buzzBody, buzzTitle } from '@ferretry/core-asks/contract/v2';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
@@ -7,12 +7,13 @@ import {
   AgendaBuzzed,
   type AgendaApi,
   AgendaModeChanged,
+  DAEMON_AGENDA_ID,
   type AgendaConfig,
   type BuzzKind,
-  DAEMON_AGENDA_ID,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { StateBuzzLedger } from './adapters/state-buzz-ledger.ts';
+import { StateForgetter } from './adapters/state-forget.ts';
 import { StateModeStore, StateNudgeStore, StateRestNudgeStore, StateSeenStore } from './adapters/state-stores.ts';
 import { AgendaModeService, adoptAgendaDefault } from './lib/agenda-mode.ts';
 import { agendaArchiveKeeps } from './lib/archive-keeps.ts';
@@ -25,7 +26,9 @@ import { AgendaReferenceMenu } from './lib/reference-menu.ts';
 import { AGENDA_REST_NUDGE_ID_PREFIX, AgendaRestNudger, REST_NUDGE_SWEEP_MS } from './lib/rest-nudge.ts';
 import { AGENDA_NUDGE_ID_PREFIX, AgendaTurnNudge, NudgeSendFailure } from './lib/turn-nudge.ts';
 import { AgendaRollup } from './lib/rollup.ts';
-import { markSeen } from './lib/seen.ts';
+import { AskReads } from './lib/ask-reads.ts';
+import { readRows } from './lib/find-pages.ts';
+import { markSeenOnce } from './lib/seen.ts';
 import { agendaRoutes } from './routes.ts';
 
 const REFERENCE_MENU_HOOK = `reference.catalog:${ASK_REFERENCE_SIGIL}` as const;
@@ -62,6 +65,8 @@ export default implementDaemon(manifest, {
     const seen = new StateSeenStore(state);
     const modeStore = new StateModeStore(state);
     const nudgeStore = new StateNudgeStore(state);
+    // PLAN §13c: what the four files hold about an archived ask or an archived ferret is dropped with it.
+    const forget = new StateForgetter(state);
     const warn = (message: string): void => log.warn(message);
 
     const buzzes = new BuzzService({
@@ -73,6 +78,7 @@ export default implementDaemon(manifest, {
     });
 
     const rollup = new AgendaRollup(asks);
+    const reads = new AskReads(asks);
     const clearer = new AgendaAgentClearer(
       {
         // v4's rule (`config.mode === 'auto'`, the set the app's Agents filter lists): a ferret that is not interactive.
@@ -81,7 +87,7 @@ export default implementDaemon(manifest, {
       },
       asks,
     );
-    const machine = new MachineAgendaView(asks, DAEMON_AGENDA_ID as FerretId);
+    const machine = new MachineAgendaView(asks, () => String(clock.now()));
     const modes = new AgendaModeService({
       facts: async ferret => {
         const summary = await ferrets.get(ferret as FerretId);
@@ -103,7 +109,7 @@ export default implementDaemon(manifest, {
 
     /** A ferret went idle with asks waiting: ONE buzz for the stop, named by the instant it began. */
     const buzzStop = async (ferret: FerretId): Promise<void> => {
-      const waiting = waitingOnOwner(await asks.open({ ferret, state: 'open' }));
+      const waiting = waitingOnOwner((await readRows(asks, { in: `ferret:${ferret}`, state: ['open'] }, 1)).rows);
       const [first, ...rest] = waiting;
       if (first === undefined) return;
       const name = (await ferrets.get(ferret))?.name ?? ferret;
@@ -188,7 +194,7 @@ export default implementDaemon(manifest, {
         // Every ferret Ferrets still lists (stopped ones too: they can resume); a removed or archived one is not.
         roster: async () => (await ferrets.list()).map(ferret => ferret.id as string),
         enabled: () => config().agendaNudge,
-        boards: async () => await asks.snapshots(),
+        rows: async () => await readRows(asks, { in: 'machine', state: ['open'] }),
         // Nothing is counted while Conversation is off: a count spent on a nudge that cannot be typed would be lost.
         running: async ferret => {
           if (uses.conversation.current() === undefined) return false;
@@ -243,6 +249,7 @@ export default implementDaemon(manifest, {
     return {
       routes: agendaRoutes({
         rollup,
+        reads,
         clearer,
         modes,
         machine,
@@ -257,13 +264,27 @@ export default implementDaemon(manifest, {
       }),
       provides: { agenda: api },
       subscribers: {
+        // An ask was archived (retention): its seen mark and rest-nudge counters can never matter again. A machine ask has no
+        // ferret and is marked seen under the machine board's own id, so it is forgotten there. At most once, so a lost
+        // wake-up leaves the row until its ferret is archived (declared gap; a machine row has no such later drop).
+        'asks.v2.archived': async ({ ask, ferret }) => {
+          await forget
+            .ask(ferret ?? DAEMON_AGENDA_ID, ask)
+            .catch(error => warn(`agenda could not forget the archived ask ${ask}: ${String(error)}`));
+        },
         // The owner answered it, so they have seen it.
-        'asks.answered': async ({ ferret, askId }) => {
-          await markSeen(seen, ferret, askId, clock.now()).catch(error => warn(`seen mark failed: ${String(error)}`));
+        // Delivered at least once, applied once: an ask already marked seen is left as it is (the wake-up is never the truth).
+        'asks.v2.answered': async ({ ask }) => {
+          const id = AskIdSchema.safeParse(ask);
+          const shown = id.success ? await asks.show(id.data).catch(() => undefined) : undefined;
+          if (shown?.from === undefined) return;
+          await markSeenOnce(seen, shown.from, shown.id, clock.now()).catch(error =>
+            warn(`seen mark failed: ${String(error)}`),
+          );
         },
       },
       hooks: {
-        // The composer's `!` menu (reference.catalog): the ferret's open asks. Asked only while Conversation is on.
+        // The composer's `^` menu (reference.catalog): the ferret's open asks. Asked only while Conversation is on.
         [REFERENCE_MENU_HOOK]: new AgendaReferenceMenu(asks),
         // The session archive (Ferrets): whether a ferret's own board holds an open item. Off until the owner names an
         // age; a board that cannot be read keeps that ferret live.
@@ -283,6 +304,13 @@ export default implementDaemon(manifest, {
             .catch(error => warn(`agenda could not check the end of a turn of ${ferret}: ${String(error)}`));
         },
         'ferret.changed': ({ ferret, state: now, previous, change }) => {
+          // An archived (or removed) ferret keeps no row in the agenda's files; a revived one starts from the machine default.
+          if (change === 'archived' || change === 'removed') {
+            void forget
+              .ferret(ferret)
+              .catch(error => warn(`agenda could not forget the ferret ${ferret}: ${String(error)}`));
+            return;
+          }
           const work =
             change === 'started'
               ? adoptAgendaDefault(

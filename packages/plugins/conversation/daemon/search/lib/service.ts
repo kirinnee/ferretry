@@ -103,6 +103,7 @@ export class WorkSearchService {
   // read-scoped: none — the scope is opened inside: every hit is re-judged in one redaction read, on text scrubbed now
   async search(query: WorkSearchQuery): Promise<WorkSearchResponse> {
     await this.current();
+    await this.adoptNamed(query.q);
     const nowMs = this.ports.now();
     const keys = this.index.matchingKeys(query);
     // The read opens for every query, matched or not, so a redaction that fails refuses them all the same way.
@@ -157,6 +158,38 @@ export class WorkSearchService {
       if (raw !== undefined) documents.set(key, await scrubbedWorkDocument(raw, scrub));
     }
     return documents;
+  }
+
+  /**
+   * A query that names a piece of work by id finds it at any age: a source that lists only a bounded window (the asks)
+   * is asked for that one piece directly, and what it returns joins the index (the next listing keeps or drops it).
+   */
+  private async adoptNamed(text: string): Promise<void> {
+    for (const source of this.sources()) {
+      if (source.lookup === undefined) continue;
+      let named: readonly RawWork[];
+      try {
+        named = await source.lookup(text);
+      } catch (error) {
+        this.ports.warn(`work search could not look up ${text} in ${source.id}: ${message(error)}`);
+        continue;
+      }
+      await this.serial(async () => {
+        const before = this.seen.get(source.id) ?? new Map<string, RawWork>();
+        this.seen.set(source.id, before);
+        const fresh = named.filter(work => before.get(work.key) !== work);
+        if (fresh.length === 0) return;
+        const documents = await this.ports.redaction.batch(async scrub => {
+          const made: Array<{ work: RawWork; document: WorkDocument }> = [];
+          for (const work of fresh) made.push({ work, document: await scrubbedWorkDocument(work, scrub) });
+          return made;
+        });
+        for (const { work, document } of documents) {
+          before.set(work.key, work);
+          this.index.put(document);
+        }
+      });
+    }
   }
 
   /** A piece of work as its source last handed it over. */

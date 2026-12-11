@@ -109,7 +109,7 @@ describe('fy agenda item verbs', () => {
     });
   });
 
-  it('agenda dismiss, snooze, unsnooze, surface, rest, step and send-now each reach their route', async () => {
+  it('agenda dismiss, snooze, unsnooze and answer each reach their route', async () => {
     const run = async (words: string[]) => {
       const w = world();
       const code = await runFy(words, w.world);
@@ -126,34 +126,28 @@ describe('fy agenda item verbs', () => {
       id: 'A3',
     });
     should((await run(['agenda', 'unsnooze', 'A3'])).posted()[0]).containEql({ action: 'unsnooze', id: 'A3' });
-    should((await run(['agenda', 'surface', 'A3', '--why', 'still open'])).posted()[0]).containEql({
-      action: 'surface',
-      id: 'A3',
-      why: 'still open',
-    });
-    should((await run(['agenda', 'rest', 'A3', '--why', 'reading the logs'])).posted()[0]).containEql({
-      action: 'rest',
-      id: 'A3',
-      why: 'reading the logs',
-    });
-    should((await run(['agenda', 'step', 'A3', '2'])).posted()[0]).containEql({
-      action: 'progress',
-      id: 'A3',
-      step: 1,
-      done: true,
-    });
-    should((await run(['agenda', 'needs-info', 'A3', '--note', 'which file?'])).posted()[0]).containEql({
-      action: 'needs-info',
-      id: 'A3',
-    });
     should((await run(['agenda', 'answer', 'A3', 'It is the second one'])).posted()[0]).containEql({
       action: 'edit',
       id: 'A3',
     });
-    // Send now is the owner's: from their own shell, naming the ferret.
-    const owner = world({});
-    should(await runFy(['agenda', 'send-now', '--session', 'f1'], owner.world)).equal(0);
-    should(owner.transport.sent.map(request => request.path)).containEql('/v1/ferrets/f1/agenda/replies');
+    // The v4 verbs that 5.0 removed are no sub-verb at all: the shell refuses them (exit 2) and sends nothing.
+    for (const gone of [
+      'edit',
+      'rest',
+      'log',
+      'merge',
+      'split',
+      'step',
+      'needs-info',
+      'discuss',
+      'surface',
+      'send-now',
+    ]) {
+      const refused = world();
+      should(await runFy(['agenda', gone, 'A3'], refused.world)).equal(2);
+      should(refused.io.stderr()).containEql(`"${gone}" is not a sub-verb of agenda`);
+      should(refused.transport.sent).deepEqual([]);
+    }
   });
 
   it('agenda ls and history read this ferret’s board, not the owner’s roll-up', async () => {

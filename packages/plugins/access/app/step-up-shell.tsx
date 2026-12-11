@@ -43,6 +43,7 @@ import { ACCESS_ROUTE_KEYS } from './daemon-scope.tsx';
 import { routeRequestClient } from './lib/route-request.ts';
 import { PairPhoneHost } from './pair-phone-host.tsx';
 import { holdPasskeyReach } from './pair-passkey.ts';
+import { passkeysSkipped } from './lib/passkey-skipped.ts';
 import { inlinePasskeyOffered, onInlinePasskeyOffer, provideInlineUnlock } from './lib/inline-passkey-offer.ts';
 import {
   fetchSecuritySettings,
@@ -85,7 +86,9 @@ const codeOf = (body: unknown): unknown =>
  * a step-up that still asks and says "this change". `not-granted`, `undetermined` and every other refusal are not a
  * passkey need and raise nothing (G108).
  */
-export function passkeyNeed(refusal: PasskeyRefusal): PasskeyNeed | undefined {
+export function passkeyNeed(refusal: PasskeyRefusal, skipped: boolean = passkeysSkipped()): PasskeyNeed | undefined {
+  // A TEST BUILD HAS NO PASSKEY: no refusal raises the prompt, so the person reads the refusal's own sentence instead.
+  if (skipped) return undefined;
   if (refusal.status === 401) return codeOf(refusal.body) === UNLOCK_REQUIRED_CODE ? { kind: 'unlock' } : undefined;
   if (refusal.status !== 403) return undefined;
   const named = StepUpRequiredBodySchema.safeParse(refusal.body);
@@ -194,6 +197,9 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
       );
     },
     ask: async (daemon: PairedDaemon, request: PasskeyAsk) => {
+      // A test build has no passkey: the confirmation is answered yes without a ceremony, and the daemon
+      // (which skips every fresh and stored proof too) accepts the act directly.
+      if (passkeysSkipped()) return true;
       // A bound ask the gate cannot stamp is refused here, never asked unbound: the save would refuse it anyway.
       const actId = request.actId === undefined ? undefined : StepUpActSchema.safeParse(request.actId);
       if (actId?.success === false || (actId === undefined && request.subject !== undefined)) return false;

@@ -4,10 +4,9 @@
  * from the task and its lanes alone, whether a task is at a gate now, which entry put it there, what a new task agenda
  * says, and where the owner's answer sends the task. `GateItems` (`gate-items.ts`) does the reading and writing.
  */
-import type { AskDraft, EntryId, SourceKey } from '@ferretry/core-asks/contract';
+import type { RaiseInput } from '@ferretry/core-asks/contract/v2';
 import {
   type Task,
-  type TaskAskRef,
   type TaskGate,
   type TaskGateOption,
   type TaskRef,
@@ -116,14 +115,25 @@ export interface GateTask {
 export const gateOf = (boardTask: GateTask, lanes: GateLanes): TaskGate | undefined => {
   const { task, laneSet } = boardTask;
   if (boardTask.audience !== 'external' || task.dropped !== null || laneSet === null) return undefined;
-  const lane = laneOf(laneSet, task.laneId);
+  const entry = gateEntry(task);
+  if (entry === undefined) return undefined;
+  return gateAt(boardTask, lanes, task.laneId, entry);
+};
+
+/**
+ * The gate of lane `laneId` entered at `entry`, as the board's lanes declare it, whatever lane the task is in now: an
+ * answer retried after the task moved on reads its first answer against the gate it was given at. `undefined` when that
+ * lane is no gate (any more) or the task may not ask there.
+ */
+export const gateAt = (boardTask: GateTask, lanes: GateLanes, laneId: string, entry: number): TaskGate | undefined => {
+  const { task, laneSet } = boardTask;
+  if (boardTask.audience !== 'external' || task.dropped !== null || laneSet === null) return undefined;
+  const lane = laneOf(laneSet, laneId);
   if (!lane.ok) return undefined;
   // The owner tests the parent: a sub-card never asks them to try it.
   if (isSubTask(task) && lane.value.category === 'verify') return undefined;
   const options = lanes.options(lane.value);
   if (options.length === 0) return undefined;
-  const entry = gateEntry(task);
-  if (entry === undefined) return undefined;
   return {
     cardId: task.id,
     laneId: lane.value.id,
@@ -164,33 +174,40 @@ const howToTestOf = (
 const pointerTo = (task: Pick<Task, 'id'>) => (length: number) =>
   `How to test is ${length.toLocaleString('en-US')} characters, too long to show here (the most is ${MAX_ASK_BODY_LENGTH.toLocaleString('en-US')}). Open the task (${formatTaskRef(task)}) for the full steps.`;
 
+/** A gate's ask as the adapter raises it: its entry (the raise key) and the v2 input. */
+export interface GateAskDraft {
+  /** `gate:<card>:<lane>:<entry>`: the raise key, so raising it again is the same ask. */
+  readonly entry: string;
+  readonly input: RaiseInput;
+}
+
 /**
- * The ask the daemon raises through Asks when a task enters a gate (source `task`, #1552): ONE obligation per entry into
- * the gate, named `gate:<card>:<lane>:<entry>`, so raising it again is the same ask. It carries the task's How to test as
- * its context and the gate's options in swipe order; answering it moves the task first, then marks the ask answered.
+ * The ask the daemon raises through Asks when a task enters a gate (#1552): ONE ask per entry into the gate, whose raise
+ * key is `gate:<card>:<lane>:<entry>`, so raising it again is the same ask. It is ABOUT the task, carries the task's How
+ * to test as its context and the gate's options in swipe order; answering it moves the task first, then marks the ask
+ * answered.
  */
 export const taskAskDraft = (
   gate: TaskGate,
   task: Pick<Task, 'id' | 'title' | 'summary' | 'howToTest' | 'links'>,
   ferret: string,
   product?: GuideProduct,
-): AskDraft => {
+): GateAskDraft => {
   const where = gate.projectName === undefined ? gate.laneName : `${gate.laneName} on ${gate.projectName}`;
   const howToTest = howToTestOf(task, gate, product);
-  const ref: TaskAskRef = { card: task.id, lane: gate.laneId, entry: String(gate.entry) };
   return {
-    source: 'card' as SourceKey,
-    ref,
-    entry: gateReference({ cardId: gate.cardId, laneId: gate.laneId, entry: gate.entry }) as EntryId,
-    kind: 'choice',
-    subject: gateSubject(gate, task),
-    why: `${formatTaskRef(task)} reached ${where}.`,
-    howToResolve: TASK_ASK_HOW_TO_RESOLVE,
-    ...(howToTest === undefined ? {} : { context: howToTest }),
-    options: gateAskLabels(gate).map(label => ({ label })),
-    raisedBy: { kind: 'daemon' },
-    ferret,
-    blocking: true,
+    entry: gateReference({ cardId: gate.cardId, laneId: gate.laneId, entry: gate.entry }),
+    input: {
+      kind: 'choice',
+      title: gateSubject(gate, task),
+      why: `${formatTaskRef(task)} reached ${where}.`,
+      howToResolve: TASK_ASK_HOW_TO_RESOLVE,
+      ...(howToTest === undefined ? {} : { context: howToTest }),
+      options: gateAskLabels(gate).map(label => ({ label })),
+      about: { kind: 'task', ref: task.id },
+      from: ferret,
+      raisedBy: 'daemon',
+    },
   };
 };
 

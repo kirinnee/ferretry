@@ -25,14 +25,13 @@ import { sentDraftClearer } from '../drafts/lib/mounts/shared-drafts.ts';
 import { StateQueueStore } from '../queue/adapters/index.ts';
 import { tryParseSessionId } from '../seams/ferret-id.ts';
 import { OwnerWordsReader } from '../turns/lib/index.ts';
-import { SessionOwnerChat } from '../turns/lib/owner-chat.ts';
 import { parseSessionId } from '../seams/ferret-id.ts';
 import { built, type ConversationFeature } from './types.ts';
 
 /**
  * What the owner says to a ferret and what happens to it: the queue (the Mailbox owns it, so every read and change goes
  * through its port), the send ledger and the Claude channel's files, the port's send, queue and composer members, the
- * owner's words as `fy agenda log` copies them, the sitrep lines, and the slot the Mailbox keeps its files through
+ * owner's words (a ferret puts them on an agenda item itself, in a `Conversation` tab, through `fy agenda patch`), the sitrep lines, and the slot the Mailbox keeps its files through
  * (`mailbox.host`: the queue log and send ledger stay in this plugin's folder).
  */
 export default {
@@ -196,8 +195,6 @@ export default {
         };
         return {
           'ask.delivery:ferret': askDeliveryOf(api),
-          // The owner's messages to a ferret as `fy agenda log` copies them: the queue and the send ledger, by message id.
-          'ask.owner-chat:conversation': new SessionOwnerChat(queue, ledger),
           // Where the Mailbox keeps a ferret's queue and send ledger: the files stay in this plugin's folder.
           'mailbox.host:ferret': mailboxHost,
           'sitrep.lines': () => [{ id: 'conversation', item: sitrep }],

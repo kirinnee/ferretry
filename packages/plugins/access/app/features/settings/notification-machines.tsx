@@ -9,7 +9,7 @@
  * panel is drawn with no shell to read another plugin's app hook from. Agenda draws it as its own Settings › This
  * device panel, one Mute per machine, next to this one (`agenda/app/views/notification-mute-panel.tsx`).
  */
-import { BellOff } from 'lucide-react';
+import { BellOff, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button, cn } from '../../shell-grants.ts';
 import {
@@ -176,10 +176,12 @@ export interface NotificationsOffBannerProps {
   readonly canEnrol: boolean;
   readonly busy: ReadonlySet<string>;
   readonly onEnable: (daemonId: string) => void;
+  /** Puts the banner away on this device (the machine's own banner, in the queue); absent where it is a settings page's. */
+  readonly onDismiss?: () => void;
 }
 
 /** One line per machine that has no enrolled device anywhere, each with a one-tap enable. Nothing when none. */
-export function NotificationsOffBanner({ rows, canEnrol, busy, onEnable }: NotificationsOffBannerProps) {
+export function NotificationsOffBanner({ rows, canEnrol, busy, onEnable, onDismiss }: NotificationsOffBannerProps) {
   const off = machinesOffEverywhere(rows);
   if (off.length === 0) return null;
   return (
@@ -201,6 +203,17 @@ export function NotificationsOffBanner({ rows, canEnrol, busy, onEnable }: Notif
           >
             Turn on
           </Button>
+          {onDismiss === undefined ? null : (
+            <button
+              type="button"
+              aria-label="Dismiss this reminder"
+              data-notifications-off-dismiss=""
+              onClick={onDismiss}
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface hover:text-fg"
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          )}
         </li>
       ))}
     </ul>

@@ -1,8 +1,9 @@
 /**
- * The item verbs: `fy agenda add|edit|answer|…`, v4's word for word and Asks'. Each speaks the per-ferret item routes
- * (`/v1/ferrets/:ferretId/agenda…`: raise, patch, reply, versions, conversation, seen), which are Asks' own: answering is a
- * security act (§2.2). Asks is core, so a ferret can raise, follow and answer its owner with the Agenda plugin off; the Agenda
- * plugin adds only its own views (`fy agenda`, `open`, `mode`, `clear`).
+ * The item verbs: `fy agenda add|answer|show|patch|ls|history|snooze|unsnooze|done|dismiss`, and Asks'. Each speaks the per-ferret item
+ * routes (`/v1/ferrets/:ferretId/agenda…`), which are Asks' own: answering is a security act (§2.2). Asks is core, so a ferret can
+ * raise, follow and answer its owner with the Agenda plugin off; the Agenda plugin adds only its own views (`fy agenda`, `open`,
+ * `mode`, `clear`). The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone in 5.0
+ * (`cli/index.ts` answers an old spelling "removed in 5.0").
  */
 import { manifestFragment, verb } from '@ferretry/kernel/manifest';
 import type { VerbArgDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
@@ -62,36 +63,8 @@ const ADD_OPTIONS: readonly VerbOptionDecl[] = [
   { flag: '--by <time>', help: 'when it is needed: ISO, "in 3h" or a clock time like 17:00' },
   { flag: '--task <task>', help: 'the board task this item belongs to (F18 or &F18)' },
   { flag: '--offer-close', help: 'give the owner a "Done · closes <task>" button' },
-  { flag: '--related <id>', help: 'a task (F12) links the item there; an agenda item (A3) is edited, not duplicated' },
-  { flag: '--new <why>', help: 'open a new agenda although open ones are listed: say why none fits' },
-  { flag: '--confirms <file>', help: 'a config file with a change held for the owner: their Allow applies it' },
   { flag: '--stage <stage>', help: 'what it needs from the owner now: explainer, question, plan, tracker or test' },
   { flag: '--json-file <path>', help: 'read these fields as JSON from a file, or - for stdin' },
-];
-
-const EDIT_OPTIONS: readonly VerbOptionDecl[] = [
-  { flag: '-t, --title <text>', help: 'the new title' },
-  { flag: '--summary <line>', help: 'the new one-line ask' },
-  {
-    flag: '--premise | -c, --context | --decided | --still-open <point>',
-    help: 'replace that part; repeat for more points',
-  },
-  {
-    flag: '-k, --kind <kind>',
-    help: 'REPLACE the ask with a new one of this kind (--option and --question name its options and questions)',
-  },
-  {
-    flag: '--body-file | --where-file <path>',
-    help: 'rewrite "The full picture" or the main tab from a Markdown file, or - for stdin',
-  },
-  {
-    flag: '--tab-file <name=file>',
-    help: 'make or rewrite a tab of your own; --rename-tab, --move-tab and --remove-tab change the set',
-  },
-  { flag: '--question-answer <markdown>', help: 'the same as agenda answer: your answer to the owner' },
-  { flag: '--blocking | --not-blocking', help: 'you are stopped, or no longer stopped' },
-  { flag: '--by <time> | --clear-by', help: 'when it is needed, or drop it' },
-  { flag: '--now', help: 'it is urgent: wake the item even though the owner snoozed it (at most once an hour)' },
 ];
 
 export default manifestFragment({
@@ -101,60 +74,10 @@ export default manifestFragment({
       args: [{ name: 'ask', help: 'the ask, in words (or give it with --ask)', optional: true, variadic: true }],
       options: [...SESSION, ...ADD_OPTIONS],
     }),
-    verb('agenda edit <id>', {
-      summary: 'rewrite an open item you raised: its writing, its stage, or (--kind) a new ask',
-      args: [ITEM_ID],
-      options: [...SESSION, ...EDIT_OPTIONS],
-    }),
     verb('agenda answer <id> <text...>', {
       summary: 'answer the owner on an item you raised: shown above its ask',
       args: [ITEM_ID, { name: 'text', help: 'your answer to the owner, in words', variadic: true }],
       options: SESSION,
-    }),
-    verb('agenda rest <id>', {
-      summary:
-        'take an item on without asking anything yet: it rests as working, quiet, until you answer or mark it done',
-      args: [ITEM_ID],
-      options: [...SESSION, { flag: '-w, --why <line>', help: 'REQUIRED: what you are doing about it, in a line' }],
-    }),
-    verb('agenda log <id>', {
-      summary:
-        'keep what the owner said in chat on the item, word for word; you give your words, the daemon copies theirs',
-      args: [ITEM_ID],
-      options: [
-        ...SESSION,
-        { flag: '--reply <text>', help: 'your answer to what they said; the item goes back to their list' },
-        { flag: '--rest <text>', help: 'what you are doing about it; the item rests as working' },
-        { flag: '--message <id>', help: 'log this chat message of theirs instead of the latest' },
-      ],
-    }),
-    verb('agenda merge <into> <from>', {
-      summary:
-        'merge a duplicate into an item: both conversations, every task and link are kept; the duplicate closes as merged',
-      args: [
-        { name: 'into', help: 'the agenda item to keep, like A3' },
-        { name: 'from', help: 'the duplicate, which closes as merged' },
-      ],
-      options: SESSION,
-    }),
-    verb('agenda split <id> <ask...>', {
-      summary: 'split a new item off one that grew two asks, linked both ways',
-      args: [ITEM_ID, { name: 'ask', help: 'the ask of the new item, in words', variadic: true }],
-      options: [
-        ...SESSION,
-        { flag: '-t, --title <text>', help: 'REQUIRED: what the new item is about' },
-        { flag: '--move-tasks <tasks>', help: 'tasks of the item that go to the new one, like F12,F13' },
-        { flag: '--premise <point>', help: 'the situation (repeat)' },
-        { flag: '-c, --context <point>', help: 'the facts around it (repeat)' },
-        { flag: '-k, --kind <kind>', help: 'what the owner does' },
-        { flag: '--body-file <path>', help: 'a Markdown file for the new item, or - for stdin' },
-        { flag: '--json-file <path>', help: 'read these fields as JSON from a file, or - for stdin' },
-      ],
-    }),
-    verb('agenda step <id> <n>', {
-      summary: 'tick a step of an open item, counted from 1 as ls prints them',
-      args: [ITEM_ID, { name: 'n', help: 'the step, counted from 1 as ls prints them' }],
-      options: [...SESSION, { flag: '--undo', help: 'untick the step instead' }],
     }),
     verb('agenda show <id>', {
       summary: 'print one item in full: read-only',
@@ -162,44 +85,25 @@ export default manifestFragment({
       options: [
         ...SESSION,
         { flag: '--tab <name>', help: 'print only this tab, exactly as written: main, body, or a tab of your own' },
-        { flag: '--yaml', help: 'print the editable document agenda patch takes back' },
+        {
+          flag: '--yaml',
+          help: 'print the whole item as one YAML file to edit, then write it back with `agenda patch`',
+        },
       ],
     }),
     verb('agenda patch <id>', {
-      summary:
-        'change an open item you raised as ONE YAML or JSON document, in one atomic edit (read it with agenda show <id> --yaml)',
+      summary: 'replace an open item with the edited file `agenda show <id> --yaml` printed (words, options, tabs)',
       args: [ITEM_ID],
       options: [
         ...SESSION,
-        { flag: '-f, --file <path>', help: 'the YAML or JSON document; - (the default) reads standard input' },
-        { flag: '--now', help: 'it is urgent: an item the owner snoozed wakes too (at most once an hour)' },
+        {
+          flag: '-f, --file <path>',
+          help: 'the edited item file, or - for stdin; refused if the item changed since you read it',
+        },
       ],
     }),
     verb('agenda ls', { summary: 'list open items, oldest first', args: [], options: SESSION }),
     verb('agenda history', { summary: 'show the resolution audit, newest first', args: [], options: SESSION }),
-    verb('agenda needs-info <id>', {
-      summary: 'ask the ferret that raised an item for more information; the item stays open',
-      args: [ITEM_ID],
-      options: [...SESSION, { flag: '-n, --note <text>', help: 'what is missing, told to the ferret' }],
-    }),
-    verb('agenda discuss <id>', {
-      summary: 'ask the ferret that raised an item to talk it through before you answer; the item stays open',
-      args: [ITEM_ID],
-      options: [...SESSION, { flag: '-n, --note <text>', help: 'what is unclear or wrong, told to the ferret' }],
-    }),
-    verb('agenda surface <id>', {
-      summary:
-        'hand an item back to the owner, or bring back one their reply parked: it is their turn again (never pings)',
-      args: [ITEM_ID],
-      options: [
-        ...SESSION,
-        { flag: '-w, --why <line>', help: 'one line on why the owner must look now' },
-        {
-          flag: '--now',
-          help: 'it is urgent: wake the item even though the owner snoozed it (at most once an hour)',
-        },
-      ],
-    }),
     verb('agenda snooze <id>', {
       summary: 'put an item away until later (owner): it leaves the list and comes back as new',
       args: [ITEM_ID],
@@ -212,11 +116,6 @@ export default manifestFragment({
     verb('agenda unsnooze <id>', {
       summary: 'bring a snoozed or replied-to item back to the list now (owner)',
       args: [ITEM_ID],
-      options: SESSION,
-    }),
-    verb('agenda send-now', {
-      args: [],
-      summary: 'deliver the answers held for the ferret now, instead of after the quiet window',
       options: SESSION,
     }),
     verb('agenda done <id>', {

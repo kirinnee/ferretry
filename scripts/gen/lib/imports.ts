@@ -109,6 +109,9 @@ function areaOfSubpath(pkg: WorkspacePackage, subpath: string): Area {
   const areas: Record<string, Area> = {
     contract: 'contract',
     'contract/testing': 'contract-testing',
+    // A second contract version beside the first (core/asks while `train/asks-v2` runs): the same areas as v1's.
+    'contract/v2': 'contract',
+    'contract/v2/testing': 'contract-testing',
     manifest: 'manifest',
     daemon: 'daemon',
     app: 'app',

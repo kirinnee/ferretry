@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { milliseconds } from '@ferretry/std';
-import type { AsksApi } from '@ferretry/core-asks/contract';
+import { type AsksApiV2, isOwner } from '@ferretry/core-asks/contract/v2';
 import { type FerretId, type FerretsApi, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
@@ -11,6 +11,7 @@ import type { TerminalsApi } from '@ferretry/plugin-terminals/contract';
 import type { LoginFactsApi, OwnerHoldApi, UsageHeadroomApi } from '../contract/others.ts';
 import { WARDEN_CONFIG, WardenActed, WardenConfigChanged, WardenFlagged } from '../contract/index.ts';
 import { AsksWardenAgenda, NoticeEntries } from './asks.ts';
+import { proposalOfKey, proposalWords } from './lib/move-proposal.ts';
 import { boardReader } from './board.ts';
 import {
   ConfigWardenConfigStore,
@@ -101,7 +102,7 @@ export interface WardenHost {
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
-  readonly asks: AsksApi;
+  readonly asks: AsksApiV2;
   readonly usage: () => UsageHeadroomApi | undefined;
   /** Logins, when it is on: each login's sign-in word, quota and budget, for the auto-move's facts. Off: nothing is moved. */
   readonly logins?: () => LoginFactsApi | undefined;
@@ -366,6 +367,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const autoMove = new WardenAutoMoveService({
     failed: async (sessionId, detail, quiet) => await autoMoveFailures.note(sessionId, detail, quiet),
     settled: async () => await autoMoveFailures.reconcile(),
+    proposed: async sessionId => await autoMoveFailures.forget(sessionId),
     facts: async () => await facts.facts(),
     // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
     // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to move.
@@ -403,7 +405,6 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     // ferret with jobs is refused by the move's own check and the owner is told, as a failed move. The ask-to-stop and
     // force-stop paths need a Ferrets read of the jobs that 5.0 does not publish yet (GAP).
     blockingJobs: async () => [],
-    askToStopJobs: async () => undefined,
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async (sessionId, request) => {
       if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
@@ -424,6 +425,15 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
     },
     ledger: moveLedger,
+    propose: async (proposal, because) => {
+      try {
+        const ferret = await ferrets.get(proposal.sessionId as FerretId).catch(() => undefined);
+        await agenda.proposeMove(proposal, proposalWords(proposal, ferret?.name ?? proposal.sessionId, because));
+        return 'raised';
+      } catch (error) {
+        return { refused: error instanceof Error ? error.message : String(error) };
+      }
+    },
     notifyOwner: async notice => {
       await agenda.notice(notice.sessionId, {
         sourceRef: 'warden-auto-move',
@@ -431,8 +441,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         why: notice.why,
         context:
           notice.trigger === 'login_ended'
-            ? 'The Warden moves a personal-pool ferret whose login ended to another personal login, or leaves it until that login is signed in again.'
-            : 'The Warden moves a ferret whose login hit a limit to another login.',
+            ? 'A ferret whose login ended waits until that login is signed in again, or until you approve moving it to another login.'
+            : 'A ferret whose login hit a limit waits, or you approve moving it to another login. The Warden never moves it to another login by itself.',
         howToResolve: 'Nothing to answer. Move the ferret yourself if you want it on another login now.',
       });
     },
@@ -440,12 +450,25 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
   });
   autoMoveService = autoMove;
+  // The owner's answer to a proposed move ("Move X to Y?") makes the move, here, before the ask counts as answered: a move that
+  // cannot be made is the sentence they read, and the approval stays open. Any other ask of the Warden's has nothing to apply.
+  asks.registerSource({
+    apply: async answer => {
+      const proposal = proposalOfKey(answer.raiseKey);
+      if (proposal === undefined) return 'applied';
+      if (!isOwner(answer.by)) return { refused: 'Only you can approve moving a ferret to another login.' };
+      if (answer.answer.effect !== 'approve') return 'applied';
+      const config = parseStoredWardenConfig(await configStore.read()).config;
+      const moved = await autoMove.approve(proposal, config, nowMs());
+      return moved === 'moved' ? 'applied' : moved;
+    },
+  });
 
   const service = new WardenSweepService(
     {
       orphans: {
         // Every orphaned card nobody can be messaged about is a row of ONE item on the machine board, as v4 listed
-        // them (`AsksApi.standing`): the same item while the list changes, nothing written when it is the same,
+        // them (a standing raise): the same item while the list changes, nothing written when it is the same,
         // closed when it is empty, and raised again after the owner closed it only when a card joins. An Agenda that
         // refuses it makes the sweep journal `fleet.warden_orphan_failed` once per reason and try again next sweep:
         // one attempt of one item.

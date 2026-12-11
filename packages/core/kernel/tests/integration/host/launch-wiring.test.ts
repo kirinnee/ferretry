@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { FerretConfigFile, LaunchParts, Logins, Runners, type RunSpec } from '../../../../ferrets/contract/index.ts';
 import { FakeLoginKind, FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
@@ -211,7 +211,7 @@ async function boot(runner: RecordingRunner, fixed: string | null = STALE_FIXED)
     fakes: {
       gate: new FakeGate(),
       vault,
-      asks: new FakeAsks(),
+      asks: new StubAsksV2(),
       // The runtime `work` below runs on this signed-in login: a start by runtime resolves it (v5), and the launch spends it.
       logins: fakeLogins([sampleLogin(RUNTIME)]),
       loginChanges: fakeLoginChanges(),

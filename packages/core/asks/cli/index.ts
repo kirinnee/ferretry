@@ -10,8 +10,9 @@ const text = (value: string | boolean | readonly string[] | undefined): string |
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 
 /**
- * Asks' CLI half: every `fy agenda` item verb (`add`, `edit`, `answer`, `rest`, `log`, `merge`, `split`, `step`, `show`, `patch`, `ls`,
- * `history`, `needs-info`, `discuss`, `surface`, `snooze`, `unsnooze`, `send-now`, `done`, `dismiss`) and `fy notify`, v4's words.
+ * Asks' CLI half: every `fy agenda` item verb (`add`, `answer`, `show`, `patch`, `ls`, `history`, `snooze`, `unsnooze`, `done`, `dismiss`) and
+ * `fy notify`. The v4 verbs `edit rest log merge split step needs-info discuss surface send-now` are gone in 5.0: the shell
+ * refuses them as it refuses any word that is no verb (exit 2), and the routes answer their requests 410 "removed in 5.0".
  * They speak Asks' own board routes, so a ferret can raise, follow and answer its owner with the Agenda plugin off; the
  * Agenda plugin adds only its own views (`fy agenda`, `open`, `mode`, `clear`). `fy ask` is the shell's own list-and-answer.
  */
@@ -22,35 +23,16 @@ export default implementCli(manifest, {
     return {
       verbs: {
         'agenda add [ask...]': item('add', async (c, args, f) => void (await c.add(args, f))),
-        'agenda edit <id>': item('edit', async (c, [id], f) => void (await c.edit(id as string, f))),
         'agenda answer <id> <text...>': item(
           'answer',
           async (c, [id, ...words], f) => void (await c.answer(id as string, words, f)),
-        ),
-        'agenda rest <id>': item('rest', async (c, [id], f) => void (await c.rest(id as string, f))),
-        'agenda log <id>': item('log', async (c, [id], f) => void (await c.log(id as string, f))),
-        'agenda merge <into> <from>': item(
-          'merge',
-          async (c, [into, from], f) => void (await c.merge(into as string, from as string, f)),
-        ),
-        'agenda split <id> <ask...>': item(
-          'split',
-          async (c, [id, ...words], f) => void (await c.split(id as string, words, f)),
-        ),
-        'agenda step <id> <n>': item(
-          'step',
-          async (c, [id, n], f) => void (await c.step(id as string, n as string, f)),
         ),
         'agenda show <id>': item('show', async (c, [id], f) => void (await c.show(id as string, f))),
         'agenda patch <id>': item('patch', async (c, [id], f) => void (await c.patch(id as string, f))),
         'agenda ls': item('ls', async (c, _args, f) => void (await c.list(f))),
         'agenda history': item('history', async (c, _args, f) => void (await c.history(f))),
-        'agenda needs-info <id>': item('needs-info', async (c, [id], f) => void (await c.needsInfo(id as string, f))),
-        'agenda discuss <id>': item('discuss', async (c, [id], f) => void (await c.discuss(id as string, f))),
-        'agenda surface <id>': item('surface', async (c, [id], f) => void (await c.surface(id as string, f))),
         'agenda snooze <id>': item('snooze', async (c, [id], f) => void (await c.snooze(id as string, f))),
         'agenda unsnooze <id>': item('unsnooze', async (c, [id], f) => void (await c.unsnooze(id as string, f))),
-        'agenda send-now': item('send-now', async (c, _args, f) => void (await c.sendNow(f))),
         'agenda done <id>': item('done', async (c, [id], f) => void (await c.resolve(id as string, f))),
         'agenda dismiss <id>': item('dismiss', async (c, [id], f) => void (await c.dismiss(id as string, f))),
         notify: async invocation => {

@@ -1,4 +1,4 @@
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, StandInAdmission, ferretStanding, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { FakeRedaction, FakeVault } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
@@ -90,7 +90,7 @@ export async function subtreeHost(redaction?: Redaction) {
       return id ? ferretStanding(ferretId(id)) : ownerStanding();
     }),
     plugins: [ferrets, source, runnerPlugin, harnessPlugin],
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     redaction: masker,
   });
   for (const r of [

@@ -35,8 +35,7 @@ import {
   credentialFileListed,
   credentialFileRefusal,
   credentialPlacement,
-  isCredentialFolder,
-  isCredentialReceiver,
+  credentialSourceRefusal,
   credentialHomeLinkVerdict,
   isMintedInode,
   PlacedCredentialLinks,
@@ -316,6 +315,11 @@ export interface TestHostOptions {
    * the real root rules over real files. Default: the flat world, as every other root.
    */
   readonly harnessHomeFolders?: (folder: string) => RootHandle;
+  /**
+   * The person's own Codex home, as the kernel names it (`hostCodexHomeOf`), for a host sign-in (`{ host: 'codex' }`): its
+   * `auth.json` is the world file at `<this>/auth.json`. Default: none named, so every host mint is `absent`.
+   */
+  readonly hostCodexHome?: string;
   /**
    * The state home `kernel.paths.stateHomeHolding` judges against, a folder on the REAL disk: the production fence
    * (name, link hops, real path, identity) runs over it, so a test plants real folders and links. Default: none
@@ -1648,11 +1652,13 @@ async function start(world: World): Promise<TestHost> {
           return refuseShared('not_permitted');
         if (!mayHoldRoot(manifest.id, 'credentials') || !(manifest.permissions?.roots ?? []).includes('credentials'))
           return refuseShared('not_permitted');
-        if (!isCredentialFolder(source.folder) || !isCredentialReceiver(source.receiver))
-          return refuseShared('not_own');
-        const key = `/credentials/${source.folder}/${source.file}`;
+        const host = 'host' in source;
+        if (credentialSourceRefusal(source) !== undefined) return refuseShared('not_own');
+        if (host && options.hostCodexHome === undefined) return refuseShared('absent');
+        const folder = host ? (options.hostCodexHome as string) : `/credentials/${source.folder}`;
+        const key = `${folder}/${source.file}`;
         const reach = (): { readonly key: string; readonly inode: bigint } => {
-          if (testLinks.has(key) || testLinks.has(`/credentials/${source.folder}`)) return refuseShared('not_own');
+          if (testLinks.has(key) || testLinks.has(folder)) return refuseShared('not_own');
           if (!world.roots.has(key)) return refuseShared('absent');
           const found = { kind: 'file', links: testHardLinks.has(key) ? 2 : 1 };
           if (credentialFileRefusal(found) !== undefined) return refuseShared('not_own');

@@ -3,9 +3,40 @@ set -euo pipefail
 
 root_dir="$(git rev-parse --show-toplevel)"
 cd "${root_dir}"
+# THE INTEGRATION SET IS A MATRIX OF JOBS (config/test-groups.json: every int group names its `job`). Each job runs
+#   integration.sh shards <job>    its groups, at once, on its own 8x16 runner (uploads coverage/int and coverage/ci/int)
+# and one last job, "Integration Tests", merges what they uploaded and judges the whole set:
+#   integration.sh ledger          the 100% ledger, the guarantee proof and the parity ticks over EVERY group
+# With no argument it does both over every group, as one local run (FY_INT_MAX_STREAMS then bounds the pool).
+mode="${1:-all}"
+job="${2:-}"
+case "${mode}" in
+all | ledger) [[ -z ${job} ]] || { echo "usage: $0 [shards <job> | ledger]" >&2 && exit 2; } ;;
+shards) [[ ${job} =~ ^[a-z]$ ]] || { echo "usage: $0 shards <job letter>" >&2 && exit 2; } ;;
+*) echo "usage: $0 [shards <job> | ledger]" >&2 && exit 2 ;;
+esac
 ./scripts/ci/setup.sh
 export FY_CI_SETUP_DONE=1
-mapfile -t groups < <(jq -r '.int[].name' config/test-groups.json)
+status=0
+# THE JUDGEMENT over every group's reports (coverage/int): the 100% ledger, then the guarantee proof (redesign §10.5), integration
+# half: the rows with a test in tests/integration/ passed in the JUnit reports the shards just wrote (the unit rows are proven by
+# quick.sh from the unit reports). Only the `guarantees` check runs here: `guarantee-owner` reads source alone and quick.sh already
+# judges it. STRICT MODE is required here too (see quick.sh): the rows of still-pending packages count.
+judge() {
+  ./scripts/ci/coverage-ledger.sh int --groups coverage/int/groups || status=1
+  bun scripts/validate/guarantees.ts --strict --tier int --results coverage/int || status=1
+  bun scripts/validate/parity-ticks.ts --tier int --results coverage/int || status=1
+}
+if [[ ${mode} == "ledger" ]]; then
+  judge
+  exit "${status}"
+fi
+if [[ ${mode} == "shards" ]]; then
+  mapfile -t groups < <(jq -r --arg job "${job}" '.int[] | select(.job == $job) | .name' config/test-groups.json)
+  [[ ${#groups[@]} -gt 0 ]] || { echo "❌ config/test-groups.json names no int group for job ${job}" >&2 && exit 1; }
+else
+  mapfile -t groups < <(jq -r '.int[].name' config/test-groups.json)
+fi
 # A tier with no group holds no test file: scripts/validate/test-tiers.sh refuses an integration test that
 # no group would run. So an empty list is the honest "nothing to run yet", never a skipped suite.
 if [[ ${#groups[@]} -eq 0 ]]; then
@@ -16,11 +47,17 @@ fi
 ./scripts/ci/warm-chrome.sh
 export FY_CI_CHROME_WARM=1
 rm -rf coverage/int/groups
-status=0
+# THE EXPECTED FILES. nightly-int-verdict.sh judges the night on a stock runner with no Bun, so it cannot ask group-files.sh
+# which files a shard owns (every shard read "could not list the files", run 48555533769 job 149252460341, and the
+# never-started check went blind). The list the shard really runs is written here, next to its log, and uploaded with it.
+mkdir -p coverage/ci/int
+for group in "${groups[@]}"; do
+  ./scripts/ci/group-files.sh int "${group}" | sed 's|^\./||' >"coverage/ci/int/${group}.expected"
+done
 # THE MEMORY LOG. Run 47508378700 had Chromium renderers crash ("Target crashed") and then the whole step SIGKILLed (exit
 # 137) at 33 min, all six shards at once: nothing below could say why, because the shells that would have said it died too.
 # Every 15 s: available memory, the job cgroup's OOM-kill count, and the six biggest commands by summed RSS, appended line by
-# line to coverage/ci/int/memory.log (uploaded with the shard logs; nightly-int-verdict.sh reports its low point).
+# line to coverage/ci/int/memory-<job>.log (uploaded with the shard logs; nightly-int-verdict.sh reports its low point).
 mkdir -p coverage/ci/int
 sample_memory() {
   set +eo pipefail # a sample that cannot read something writes '?' or less; it never ends the loop
@@ -52,7 +89,7 @@ sample_memory() {
     sleep 15
   done
 }
-sample_memory >>coverage/ci/int/memory.log 2>/dev/null &
+sample_memory >>"coverage/ci/int/memory-${job:-all}.log" 2>/dev/null &
 sampler=$!
 # test.sh writes each group's own LCOV/config. Its swept.sh makes a unique /tmp/fyt.* root,
 # sealed HOME, Chrome profiles and tmux sockets; ports are OS-assigned (test-tiers contract).
@@ -66,11 +103,12 @@ for group in "${groups[@]}"; do
 done
 bun scripts/ci/int-progress.ts coverage/ci/int "${FY_INT_HEARTBEAT_SECONDS:-300}" "${groups[@]}" &
 progress=$!
-# EVERY group at once, but never more than FY_INT_MAX_STREAMS (6) of them. One stream is a bun process plus its Chrome renderers
-# (~2-4 GB), and the 8x16 holds six: run 48268618789 ran SEVEN shards, fell to 233 MB of free memory ~50 minutes in, and the cgroup
+# EVERY group of this job at once, but never more than FY_INT_MAX_STREAMS (6) of them. One stream is a bun process plus its Chrome renderers
+# (~2-4 GB), and the 8x16 holds six (a job names five, ~2.1 GB each at the 12.5 GB peak of six, run 48607820690): run 48268618789 ran SEVEN shards, fell to 233 MB of free memory ~50 minutes in, and the cgroup
 # OOM-killed shard-5 (exit 137); at six, free memory stayed above ~7.7 GB with oom_kill 0 (runs 2927, 48253609164). A pool smaller than the
 # group count would start the extra group when another ends and double the wall time, so scripts/validate/test-tiers.sh refuses a config with
-# more groups than FY_INT_MAX_STREAMS instead: raising it needs a bigger runner and a memory measurement, not a guess.
+# more groups in one job than FY_INT_MAX_STREAMS instead: raising it needs a bigger runner and a memory measurement, not a guess; a
+# seventh group is another job.
 streams="${FY_INT_MAX_STREAMS:-6}"
 pool="${#groups[@]}"
 if [[ ${pool} -gt ${streams} ]]; then pool="${streams}"; fi
@@ -83,11 +121,6 @@ done
 kill "${progress}" 2>/dev/null || true
 wait "${progress}" 2>/dev/null || true
 kill "${sampler}" 2>/dev/null || true
-./scripts/ci/coverage-ledger.sh int --groups coverage/int/groups || status=1
-# THE GUARANTEE PROOF (redesign §10.5), integration half: the rows with a test in tests/integration/ passed in the
-# JUnit reports this job just wrote (the unit rows are proven by quick.sh from the unit reports). Only the `guarantees` check
-# runs here: `guarantee-owner` reads source alone and quick.sh already judges it.
-# STRICT MODE is required here too (see quick.sh): the rows of still-pending packages count.
-bun scripts/validate/guarantees.ts --strict --tier int --results coverage/int || status=1
-bun scripts/validate/parity-ticks.ts --tier int --results coverage/int || status=1
+if [[ ${mode} == "shards" ]]; then exit "${status}"; fi
+judge
 exit "${status}"

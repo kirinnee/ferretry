@@ -35,8 +35,10 @@
  * reply back as the person's own words. Muted is zero samples on the wire (the stream's contract), not a flag the machine
  * is trusted to honour.
  */
+import { refusalSentence } from '../lib/stream/end-sentence.ts';
 import { Mic, MicOff, Square } from 'lucide-react';
 import './voice-mode.css';
+import { SpeechInstallNotice } from './speech-install-offer.tsx';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
@@ -107,16 +109,6 @@ const OUTCOME_SENTENCE: Record<string, string> = {
   cancelled: 'The machine did not hear back from this device, so nothing was sent.',
 };
 
-/** A close the machine gave without a sentence of its own (the upgrade was refused, or the stream dropped). */
-function refusalSentence(code: number, machine: string): string {
-  if (code === 4408) return `${machine} stopped hearing this device, so voice mode ended.`;
-  if (code === 4429) return `${machine} is already serving voice chats.`;
-  if (code === 4450) return `${machine} could not keep up, so voice mode ended.`;
-  if (code === 4401) return 'This device may no longer use voice on this machine.';
-  if (code === 4403) return 'Voice mode also needs permission to talk to ferrets on this machine.';
-  return `Lost ${machine} (closed ${code}). Voice mode ended.`;
-}
-
 interface Heard {
   readonly text: string;
   readonly final: boolean;
@@ -125,7 +117,8 @@ interface Heard {
 export interface VoiceModeSlotProps {
   readonly ferretId: string;
   readonly store: VoiceModeStore;
-  readonly client: Pick<VoicePluginClient, 'socket'>;
+  /** The stream's socket; with `call` as well, a notice can offer to install the machine's speech. */
+  readonly client: Pick<VoicePluginClient, 'socket'> & Partial<Pick<VoicePluginClient, 'call'>>;
   readonly turn: Turn | undefined;
   /** The composer, already drawn by the chat. */
   readonly fallback: ReactNode;
@@ -200,7 +193,14 @@ export function VoiceModeSlot({
   }, [awayForLink, classSwitch, store, ferretId]);
   return (
     <>
-      {state.notice === null ? null : (
+      {state.notice !== null && state.offer !== undefined && client.call !== undefined ? (
+        <SpeechInstallNotice
+          client={{ call: client.call, socket: client.socket }}
+          offer={state.offer}
+          onDismiss={() => store.dismiss(ferretId)}
+          sentence={state.notice}
+        />
+      ) : state.notice === null ? null : (
         <p className="fy-voice-mode-notice" data-voice-mode-notice="" role="alert">
           <span>{state.notice}</span>
           <button className="kt-btn kt-btn--sm" onClick={() => store.dismiss(ferretId)} type="button">
@@ -517,7 +517,7 @@ function VoiceModeSession({
             store.fallBack(ferretId, withRestartNote(lostBanner(machine, ended.code, ended.sentence), lost));
           else if (ended.sentence !== undefined) store.end(ferretId, ended.sentence);
           else if (ended.code !== 1000 && ended.code !== undefined)
-            store.end(ferretId, withRestartNote(refusalSentence(ended.code, machine), lost));
+            store.end(ferretId, withRestartNote(refusalSentence(ended.code, machine, 'voice mode'), lost));
           else store.end(ferretId, lost ? RESTART_SENTENCE : undefined);
         },
         onMicState: next => {

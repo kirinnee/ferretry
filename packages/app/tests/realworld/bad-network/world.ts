@@ -6,7 +6,9 @@
  * 127.0.0.1 on an ephemeral port; the site and both shapers listen on 127.0.0.1 ephemeral ports; the relay directory is OFF in
  * the build. Nothing here reaches outside this machine.
  */
-import { rm } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { type RouteEntry, type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
@@ -18,7 +20,9 @@ import {
   startShaper,
 } from '../../../../../scripts/test/shaper/index.ts';
 import { sharedChromium } from '../../support/browser/index.ts';
+import { type LocalRelay, startLocalRelay } from '../../../../../scripts/test/local-relay/index.ts';
 import { type BuiltSite, buildSite, serveSite } from './site.ts';
+import { startCompiledDaemon } from './compiled-daemon.ts';
 import {
   ANSWER_FERRET,
   LEAD_FERRET,
@@ -45,12 +49,14 @@ interface ShaperBytes {
 }
 
 export interface World {
-  readonly daemon: StartedDaemon;
+  readonly daemon: Pick<StartedDaemon, 'home' | 'url' | 'adminToken' | 'stop' | 'routeMeter'>;
   readonly built: BuiltSite;
   readonly siteShaper: Shaper;
   readonly daemonShaper: Shaper;
   readonly siteOrigin: string;
   readonly daemonOrigin: string;
+  /** The loopback rendezvous the daemon dials and the app is built to discover (only when asked for). */
+  readonly relay: LocalRelay | undefined;
   readonly daemonId: string;
   readonly boardItems: number;
   /** The talking ferret (started only when the world was asked for it): its id and the transcript the rig writes its replies to. */
@@ -96,15 +102,43 @@ const PHONE = {
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
 } as const;
 
-export const startWorld = async (options: { readonly seed: number; readonly talk?: boolean }): Promise<World> => {
-  const built = await buildSite();
+export const startWorld = async (options: {
+  readonly seed: number;
+  readonly talk?: boolean;
+  /** `false` skips the lead-sized board: a measurement that never reads it need not pay for raising it. */
+  readonly board?: boolean;
+  readonly voiceModels?: string;
+  /** Starts a rendezvous on loopback: the daemon dials it and the app discovers it, so a session can cross a relay. */
+  readonly relay?: boolean;
+  /** A compiled `fyd` to run as a process instead of the in-process daemon (the speech host needs one). */
+  readonly daemonBinary?: string;
+}): Promise<World> => {
+  const relay = options.relay === true ? startLocalRelay() : undefined;
+  const built = await buildSite(relay?.origin);
   // Whatever startup has made so far is released, newest first, if a later step of startup fails.
-  const release: (() => unknown)[] = [() => rm(built.work, { recursive: true, force: true })];
+  const release: (() => unknown)[] = [() => rm(built.work, { recursive: true, force: true }), () => relay?.stop()];
   const harness: FakeHarness | undefined = options.talk === true ? await fakeHarness() : undefined;
   if (harness !== undefined) release.push(() => harness.remove());
   try {
     const site = serveSite(built.files);
     release.push(() => site.stop());
+    const seedHome = async (home: string): Promise<void> => {
+      if (relay !== undefined) {
+        await mkdir(join(home, 'config'), { recursive: true });
+        await writeFile(
+          join(home, 'config', 'connections.yaml'),
+          `relay:\n  - url: ${relay.url}\n    enabled: true\n    reconnectSeconds: 2\n`,
+        );
+      }
+      await plantFerrets(home);
+      if (harness !== undefined) await plantTalk(home);
+      // Speech already installed elsewhere: its model files are COPIED (the source is only read) into this home.
+      if (options.voiceModels !== undefined)
+        await cp(options.voiceModels, join(home, 'state', 'voice', 'models'), {
+          recursive: true,
+          mode: constants.COPYFILE_FICLONE,
+        });
+    };
     const generated = (await import('../../../src/generated/surfaces.ts')) as unknown as {
       generated: { appVersion: string };
     };
@@ -114,14 +148,20 @@ export const startWorld = async (options: { readonly seed: number; readonly talk
         version: generated.generated.appVersion,
         workOn: true,
         meterRoutes: true,
-        seed: async home => {
-          await plantFerrets(home);
-          if (harness !== undefined) await plantTalk(home);
-        },
+        seed: seedHome,
       });
     // The talking ferret's pane runs a stand-in `claude`: the daemon is built (and later asked to start the ferret) with ONLY
     // the fake harness folder on its PATH, which its own test-mode guard requires.
-    const daemon = harness === undefined ? await boot() : await harness.withPath(boot);
+    const daemon =
+      options.daemonBinary !== undefined
+        ? await startCompiledDaemon({
+            binary: options.daemonBinary,
+            seed: seedHome,
+            path: harness?.dir ?? process.env.PATH ?? '/usr/bin:/bin',
+          })
+        : harness === undefined
+          ? await boot()
+          : await harness.withPath(boot);
     release.push(() => daemon.stop());
     if (harness !== undefined) release.push(() => endPrivateTmux(harness.tmux, daemon.home));
     const token = await daemon.adminToken();
@@ -143,7 +183,24 @@ export const startWorld = async (options: { readonly seed: number; readonly talk
     // A CI run has no hands for a passkey: the owner at the machine turns the unlock off (what `fy daemon security set unlockOnOpen false` does).
     const unlock = await adminCall('PATCH', '/v1/security', { unlockOnOpen: false });
     if (unlock.status !== 200) throw new Error(`turning the unlock off answered ${unlock.status}`);
-    const boardItems = await raiseLeadBoard((method, path, body) => adminCall(method, path, body, LEAD_FERRET));
+    if (relay !== undefined) {
+      // The seeded file points the daemon at a different rendezvous, which widens how it is reached: the owner confirms it.
+      const file = JSON.parse((await adminCall('GET', '/v1/config/file?path=connections.yaml')).text) as {
+        etag: string;
+        state: string;
+      };
+      if (file.state === 'pending') {
+        const confirmed = await adminCall('POST', '/v1/config/confirm', { path: 'connections.yaml', etag: file.etag });
+        if (confirmed.status !== 200) throw new Error(`confirming the relay answered ${confirmed.status}`);
+      }
+      for (let wait = 0; wait < 100 && relay.open().daemon === 0; wait += 1)
+        await new Promise(done => setTimeout(done, 200));
+      if (relay.open().daemon === 0) throw new Error('the daemon never dialled the local relay');
+    }
+    const boardItems =
+      options.board === false
+        ? 0
+        : await raiseLeadBoard((method, path, body) => adminCall(method, path, body, LEAD_FERRET));
     const daemonAddress = new URL(daemon.url);
     const siteShaper = startShaper({
       label: 'site',
@@ -173,6 +230,7 @@ export const startWorld = async (options: { readonly seed: number; readonly talk
       daemonShaper,
       siteOrigin,
       daemonOrigin,
+      relay,
       daemonId: identity.daemonId,
       boardItems,
       talk,
@@ -239,6 +297,7 @@ export const startWorld = async (options: { readonly seed: number; readonly talk
         for (const context of contexts) await context.close().catch(() => undefined);
         siteShaper.stop();
         daemonShaper.stop();
+        relay?.stop();
         await site.stop();
         if (harness !== undefined) await endPrivateTmux(harness.tmux, daemon.home);
         await daemon.stop();

@@ -12,49 +12,24 @@
  */
 
 export {
-  BottomSheet,
-  Button,
-  type ClipboardWriter,
-  browserClipboardWriter,
-  ConcurrencyLimit,
-  ContextFilterChips,
-  CopyButton,
   cn,
-  escapeCloses,
-  type Marquee,
-  marqueeOf,
-  nextDetailsTab,
-  type PopoverPlace,
-  placePopover,
   RouteLink,
-  Spinner,
   useDialogFocus,
-  useLayoutMode,
-  usePrefersReducedMotion,
-  wordCut,
 } from '@ferretry/app/ui';
 export {
   browserListRefreshEnvironment,
-  clockOfInstant,
-  composerQuoteTarget,
   databaseName,
   daemonOfClient,
-  daemonSettingsHref,
   ListRefresh,
   type ListRefreshEnvironment,
-  MachineDeadlineError,
-  Markdown,
   PanelSlot,
   ProseView,
   type ReferenceSurface,
   ReferenceSurfaceProvider,
   RECORD_FORMAT,
   RendererView,
-  TABLE_VIEW_KEY,
   useAppHook,
   useFerretWorkspace,
-  useOptionalRouter,
-  useQuoteMenu,
   useSlotHasUsablePanels,
   useReferenceSurface,
   useRouter,
@@ -62,29 +37,22 @@ export {
 } from '@ferretry/app';
 
 export {
-  type DaemonConnection,
   type DaemonId,
   type DaemonSessionScope,
   daemonConnection,
   daemonId,
   daemonSessionKey,
   daemonSessionScope,
-  ferretScopeOf,
 } from './lib/machine.ts';
-export { DaemonResponseError, FyHttpError } from './lib/agenda-call.ts';
 export {
   type FerretConfig as SessionConfig,
-  type FerretState as SessionState,
   type FerretStatus as SessionStatus,
-  type FerretView as SessionView,
-  rootViews,
 } from './lib/ferret-view.ts';
 
 // ─── small pure helpers, this half's own ─────────────────────────────────────────────────────────────────────────
 
-import { type AgendaId, AgendaIdSchema } from '@ferretry/core-asks/contract';
+import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import type { DaemonId } from './lib/machine.ts';
-import { DaemonResponseError } from './lib/agenda-call.ts';
 
 const DAEMON_ID_PATTERN = /^fy_daemon_[A-Za-z0-9_-]{43}$/u;
 
@@ -94,7 +62,7 @@ const DAEMON_ID_PATTERN = /^fy_daemon_[A-Za-z0-9_-]{43}$/u;
  */
 export const agendaDeepLinkFromFragment = (
   fragment: string,
-): { readonly id: AgendaId; readonly sessionId?: string; readonly machine?: DaemonId } | null => {
+): { readonly id: string; readonly sessionId?: string; readonly machine?: DaemonId } | null => {
   const match = /^#?agenda\/([^?]+)(?:\?(.*))?$/u.exec(fragment);
   if (match === null) return null;
   let raw: string;
@@ -103,7 +71,7 @@ export const agendaDeepLinkFromFragment = (
   } catch {
     return null;
   }
-  const id = AgendaIdSchema.safeParse(raw);
+  const id = AskIdSchema.safeParse(raw);
   if (!id.success) return null;
   const query = new URLSearchParams(match[2] ?? '');
   const session = query.get('session');
@@ -114,20 +82,6 @@ export const agendaDeepLinkFromFragment = (
     ...(session === null || session.trim() === '' ? {} : { sessionId: session }),
     ...(named === null ? {} : { machine: named as DaemonId }),
   };
-};
-
-/** A release or transcript replacement invalidated the caller's message evidence. */
-const staleMessageEvidence = (reason: unknown, code: 'message_cursor_stale' | 'selection_stale'): boolean =>
-  reason instanceof DaemonResponseError && reason.status === 409 && reason.code === code;
-
-/** Restart a whole paged read once, with fresh accumulators and no cursor from the failed attempt. */
-export const withFreshMessageCursor = async <T>(read: () => Promise<T>): Promise<T> => {
-  try {
-    return await read();
-  } catch (reason) {
-    if (!staleMessageEvidence(reason, 'message_cursor_stale')) throw reason;
-    return await read();
-  }
 };
 
 const BRACKET_PREFIX = /^\[([^[\]]+)\]\s*(.*)$/s;

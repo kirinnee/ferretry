@@ -309,6 +309,7 @@ describe('<VoiceTest> the browser’s own voice', () => {
     await interact(() => action(view.container, 'record')?.click());
     expect(started.create).toBe(0);
     expect(view.container.textContent).toContain('pick an on-device voice to test the mic here');
+    expect(view.container.textContent).toContain("Your browser's speech may send your audio");
     await view.unmount();
   });
 

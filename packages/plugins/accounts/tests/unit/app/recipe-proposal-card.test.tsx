@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from 'bun:test';
+import { signInApprovalKey } from '../../../contract/index.ts';
 import { AccountListSchema } from '../../../contract/routes/index.ts';
 import { signInApprovalCard } from '../../../app/surfaces.tsx';
 import { RECIPE_CARD_WORDS } from '../../../app/lib/recipe-proposal-card.ts';
@@ -65,7 +66,7 @@ const listing = (over: { recipe?: string; base?: string; pin?: string | null; pr
   });
 
 const ask = {
-  ref: { kind: 'recipe-proposal', signIn: SI, proposal: RP },
+  raiseKey: signInApprovalKey({ kind: 'recipe-proposal', signIn: SI, proposal: RP }),
   ferret: 'sess-1',
   ferretName: 'judson',
   subject: 'Recipe change on github.com',

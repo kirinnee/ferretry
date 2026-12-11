@@ -248,6 +248,8 @@ function fixture(
     /** How long one idle day is, when a case drives the period in seconds. */
     readonly idleDayMs?: number;
     /** The observer told once a grant is persisted, when a case is about what it is handed or what it may do. */
+    /** How long a code lives, when a case proves the try-build lifetime (the production wiring never names one). */
+    readonly codeTtlSeconds?: 120 | 7_200;
     readonly onGranted?: PairingGrantObserver;
   } = {},
 ) {
@@ -280,6 +282,7 @@ function fixture(
     ...(options.idleExpiryDays === undefined ? {} : { idleExpiryDays: options.idleExpiryDays }),
     ...(options.idleDayMs === undefined ? {} : { idleDayMs: options.idleDayMs }),
     ...(options.audit === undefined ? {} : { audit: options.audit }),
+    ...(options.codeTtlSeconds === undefined ? {} : { codeTtlSeconds: options.codeTtlSeconds }),
     ...(options.onGranted === undefined ? {} : { onGranted: options.onGranted }),
   });
   const mint = () => service.mint();
@@ -2287,5 +2290,76 @@ describe('PairingService live window', () => {
     should(service.liveWindow.live()).be.true();
     should(JSON.stringify(service.liveWindow)).not.containEql(CODE);
     should(JSON.stringify(service.liveWindow)).not.containEql(PAIRING_ID);
+  });
+});
+
+describe('PairingService code lifetime (a try build lives two hours, every other build two minutes)', () => {
+  const MINUTE = 60_000;
+
+  it('should mint a two-minute code in a normal build, and refuse it one second late', async () => {
+    const { service, clock, mint } = fixture();
+    const minted = mint();
+    should(minted.ttlSeconds).equal(120);
+    should(minted.expiresAt).equal('2026-08-03T12:02:00.000Z');
+    clock.nowMs += 2 * MINUTE;
+    should((await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('refused');
+  });
+
+  it('should mint a two-hour code in a try build, redeemable at 119 minutes and refused at 120', async () => {
+    const { service, clock, mint } = fixture({ codeTtlSeconds: 7_200 });
+    const minted = mint();
+    should(minted.ttlSeconds).equal(7_200);
+    should(minted.expiresAt).equal('2026-08-03T14:00:00.000Z');
+    clock.nowMs += 119 * MINUTE;
+    should(service.status(PAIRING_ID)?.status).equal('pending');
+    should((await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('paired');
+
+    const late = fixture({ codeTtlSeconds: 7_200 });
+    late.mint();
+    late.clock.nowMs += 120 * MINUTE;
+    should((await redeemDirect(late.service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('refused');
+  });
+
+  it('should keep a two-hour code single use', async () => {
+    const { service, mint } = fixture({ codeTtlSeconds: 7_200 });
+    mint();
+    should((await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('paired');
+    should(
+      (await redeemDirect(service, { code: CODE, deviceName: 'again' }, 'lan-peer', { deviceKey: SECOND_DEVICE_KEY }))
+        .kind,
+    ).equal('refused');
+  });
+
+  it('should still replace a two-hour code with the next mint', async () => {
+    const { service, cryptography, mint } = fixture({ codeTtlSeconds: 7_200 });
+    mint();
+    cryptography.pairingCode = () => SECOND_CODE;
+    mint();
+    should((await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('refused');
+  });
+
+  it('should give a two-hour code the same five guesses a two-minute code has: the budget is a count, not a rate', async () => {
+    const { service, mint } = fixture({ codeTtlSeconds: 7_200 });
+    mint();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await redeemRelayed(service, { code: SECOND_CODE, deviceName: 'phone' });
+    }
+    // Five wrong relayed guesses close the relay path for the whole hour, however slowly they came.
+    should(await redeemRelayed(service, { code: CODE, deviceName: 'phone' })).deepEqual({ kind: 'refused' });
+    // …and the five DIRECT guesses end the code outright, the same as at two minutes.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await redeemDirect(service, { code: SECOND_CODE, deviceName: 'phone' }, 'lan-peer');
+    }
+    should(service.status(PAIRING_ID)?.status).equal('expired');
+  });
+
+  it('should spread guesses over the hour without earning more of them', async () => {
+    const { service, clock, mint } = fixture({ codeTtlSeconds: 7_200 });
+    mint();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      clock.nowMs += 10 * MINUTE;
+      await redeemDirect(service, { code: SECOND_CODE, deviceName: 'phone' }, 'lan-peer');
+    }
+    should((await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('refused');
   });
 });

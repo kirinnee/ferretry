@@ -321,18 +321,18 @@ describe('Voice settings in the real Settings shell', () => {
         }
       });
 
-  it('the Voice nav lists the device tab under This device and the clean-up tab under the machine', async () => {
+  it('the Audio nav lists the device tabs in this browser’s block and the clean-up tab under the machine', async () => {
     const { page, close } = await open(VIEWPORTS[1], 'light', 'voice');
     try {
       const nav = page.locator('nav[aria-label="Plugin settings"]');
       const text = (await nav.innerText()).replace(/\s+/g, ' ');
-      // Two headed blocks: the browser's own, then the machine's (r10 S1), and Voice sits in the first.
-      expect(text).toMatch(/JUST THIS DEVICE.*Voice.*WORKSHOP-HOST · EVERY DEVICE/i);
+      // Two headed blocks: the browser's own, then the machine's (r10 S1), and Audio's device tabs sit in the first.
+      expect(text).toMatch(/JUST THIS DEVICE.*Audio.*Dictation.*Voice mode.*Read aloud.*WORKSHOP-HOST · EVERY DEVICE/i);
       await page.evaluate(() => {
         for (const each of document.querySelectorAll<HTMLDetailsElement>('nav details')) each.open = true;
       });
       expect(await nav.locator('a', { hasText: 'Voice clean-up' }).count()).toBe(1);
-      expect(await nav.locator('a', { hasText: /^Voice$/ }).count()).toBe(1);
+      expect(await nav.locator('a', { hasText: /^Dictation$/ }).count()).toBe(1);
     } finally {
       await close();
     }
@@ -370,7 +370,7 @@ describe('Voice settings in the real Settings shell', () => {
       }
       for (const [pick, label] of [
         ['parakeet-tdt-110m', 'Parakeet 110M'],
-        ['google-audio-transcriber', 'Google live words'],
+        ['google-audio-transcriber', 'Parakeet 0.6B · live'],
       ] as const) {
         const stored = await open(viewport, 'light', 'voice', `&engine=${pick}&device=${device}`);
         try {
@@ -591,7 +591,7 @@ describe('the Google live-words engine card in Settings › Voice', () => {
           expect((await card.boundingBox())?.height, 'the same fixed height as every other card').toBe(
             (await parakeet.boundingBox())?.height,
           );
-          expect(await card.locator('.fy-engine-name').innerText()).toBe('Google live words');
+          expect(await card.locator('.fy-engine-name').innerText()).toBe('Parakeet 0.6B · live');
           expect(await card.locator('.fy-engine-chip').allInnerTexts()).toEqual(['Live words', 'On device']);
           // Speed and Size are measured; Accuracy was not run on the 33 key terms, so it is not drawn.
           const bars = await card.locator('.fy-engine-bars').innerText();
@@ -604,7 +604,7 @@ describe('the Google live-words engine card in Settings › Voice', () => {
           expect((await install.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
           if (shotsDir !== '')
             await card.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-google-card.png`) });
-          await card.getByRole('button', { name: 'About Google live words' }).click();
+          await card.getByRole('button', { name: 'About Parakeet 0.6B · live' }).click();
           const details = await card.locator('.fy-engine-details').innerText();
           expect(details).toContain('CC-BY-4.0');
           expect(details).toContain('Google AudioTranscriber (NVIDIA Parakeet) · CC-BY-4.0 · 25 languages');

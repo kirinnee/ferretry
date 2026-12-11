@@ -281,6 +281,11 @@ export interface ConnectionProbe {
    * read "Cloudflare tunnel was not reachable" while the tunnel carried every frame it was given.
    */
   readonly connected?: true;
+  /**
+   * The carrier was DIALLED in a race and another answered first (§15, "the race"). It did not fail: it is neither an
+   * outage nor a drop, only slower, and is said so.
+   */
+  readonly outraced?: true;
 }
 
 export interface ConnectionSkip {
@@ -290,6 +295,8 @@ export interface ConnectionSkip {
   readonly untried?: true;
   /** See {@link ConnectionProbe.connected}. */
   readonly connected?: true;
+  /** See {@link ConnectionProbe.outraced}. */
+  readonly outraced?: true;
 }
 
 export type ConnectionChoice =
@@ -450,6 +457,7 @@ export function chooseConnection(probes: readonly ConnectionProbe[]): Connection
         detail: probe.detail ?? 'unreachable, with no reason reported',
         ...(probe.untried === true ? { untried: true as const } : {}),
         ...(probe.connected === true ? { connected: true as const } : {}),
+        ...(probe.outraced === true ? { outraced: true as const } : {}),
       });
       continue;
     }
@@ -475,6 +483,7 @@ export function chooseConnection(probes: readonly ConnectionProbe[]): Connection
  */
 function describeSkip(skip: ConnectionSkip): string {
   const noun = describeConnectionMethod(skip.method).noun;
+  if (skip.outraced === true) return `${noun} was slower (${skip.detail})`;
   if (skip.untried === true) return `${noun} was not tried (${skip.detail})`;
   if (skip.connected === true) return `${noun} connected, but the session on it failed (${skip.detail})`;
   return `${noun} was not reachable (${skip.detail})`;

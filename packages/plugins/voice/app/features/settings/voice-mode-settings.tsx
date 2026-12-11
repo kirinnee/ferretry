@@ -98,6 +98,17 @@ function KeepOnPhoneRow() {
   );
 }
 
+/** The one pointer to where voice mode starts: the Talk button under any chat's message box. */
+function TalkPointer() {
+  return (
+    <li className="fy-vs-body">
+      <p className="fy-vs-note text-fg" data-voice-talk-pointer="">
+        Start voice mode with the Talk button under any chat's message box.
+      </p>
+    </li>
+  );
+}
+
 function VoiceModePanel({
   view,
   talk,
@@ -115,6 +126,7 @@ function VoiceModePanel({
   const percent = view.sizeBytes === 0 ? 0 : Math.min(100, Math.round((view.doneBytes / view.sizeBytes) * 100));
   return (
     <SettingGroup label="Voice mode">
+      <TalkPointer />
       <SettingRow
         name="Speech on this machine"
         hint={<StateChip view={view} />}
@@ -331,6 +343,7 @@ export function VoiceModeSettings({
   if (view === null)
     return error === null ? null : (
       <SettingGroup label="Voice mode">
+        <TalkPointer />
         <li className="fy-vs-body">
           <p role="alert" className="fy-vs-note" data-tone="warn">
             {error}

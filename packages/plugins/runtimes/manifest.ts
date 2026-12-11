@@ -172,6 +172,14 @@ export default definePlugin({
         audit: audit(RUNTIMES_AUDIT.installTool),
         guard: { none: 'an install outcome and the command to run by hand; no pane text' },
       }),
+      route('GET /v1/runtimes/machine/tools/install/progress', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: { skip: 'a read; tool names, steps and the installer’s own sentence, never a path or output' },
+        guard: { none: 'tool names, the step each is on and a plain sentence; no pane text' },
+      }),
       route('GET /v1/runtimes/export', {
         minimum: 'operator',
         caller: 'any',

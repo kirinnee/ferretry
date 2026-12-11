@@ -10,7 +10,7 @@ format: 1
 kinds:
   ferret: { archiveAfter: 72h, deleteAfter: off } # the default
   task: { archiveAfter: 7d, deleteAfter: off } # the board lane's default
-  ask: { archiveAfter: off, deleteAfter: off }
+  ask: { archiveAfter: 7d, deleteAfter: off } # Asks: answered and dismissed asks (an open ask is never archived)
 ```
 
 | Key            | Meaning                                                                                                                                                             |

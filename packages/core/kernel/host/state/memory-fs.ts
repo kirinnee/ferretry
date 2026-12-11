@@ -124,6 +124,11 @@ export function createMemoryHostFs(clock: () => number = () => 0): MemoryHostFs 
       put(path, `${current}${prefix}${line}\n`, existing === undefined ? mode : existing.mode & mode);
       return { offset: encoder.encode(current).byteLength + prefix.length, length: encoder.encode(line).byteLength };
     },
+    async appendText(path, text, mode) {
+      const existing = files.get(path);
+      const current = existing === undefined ? '' : decoder.decode(existing.bytes);
+      put(path, `${current}${text}`, existing === undefined ? mode : existing.mode);
+    },
     async ensureDirectory(path, mode) {
       if (!directories.has(path)) directories.set(path, mode);
     },

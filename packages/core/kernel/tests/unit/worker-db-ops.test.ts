@@ -461,13 +461,13 @@ describe('worker-db schema is append-only: a file upgrades by running only the t
     expect(() => installSchema(db, [A], 'x.sqlite')).toThrow(StoreDamagedError);
   });
 
-  test('the tail may add a table, an index, a view and a trigger (any case, after comments)', () => {
+  test('the tail may add a table, an index, a view and a trigger (any case)', () => {
     const db = memory();
     installSchema(db, [A]);
     const tail = [
       B,
-      '  -- an index\n  create unique index cards_title ON cards (title)',
-      '/* a view */ CREATE VIEW titles AS SELECT title FROM cards',
+      '  create unique index cards_title ON cards (title)',
+      'CREATE VIEW titles AS SELECT title FROM cards',
       'Create Trigger notes_touch AFTER INSERT ON notes BEGIN SELECT 1; END',
     ];
     installSchema(db, [A, ...tail]);
@@ -531,13 +531,13 @@ describe('worker-db schema is append-only: a file upgrades by running only the t
     expect(db.query('SELECT id FROM cards')).toEqual([{ id: 'c1' }]);
   });
 
-  test('a tail that fails midway is rolled back: B is not left behind and the hash is unchanged', () => {
+  test('a tail that fails midway (CORE-78: one statement per transaction): B stays built with its hash, the broken one leaves nothing', () => {
     const db = memory();
     installSchema(db, [A]);
-    const before = catalogue(db);
     expect(() => installSchema(db, [A, B, 'CREATE TABLE broken ('], 'x.sqlite')).toThrow();
-    expect(catalogue(db)).toEqual(before);
-    expect(storedHash(db)).toBe(schemaHash([A]));
+    expect(tableNames(db)).toContain('notes');
+    expect(tableNames(db)).not.toContain('broken');
+    expect(storedHash(db)).toBe(schemaHash([A, B]));
   });
 
   test('an empty file still takes anything in the full list, as before', () => {

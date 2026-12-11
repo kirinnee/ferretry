@@ -370,7 +370,7 @@ export const FileBody = ({ file, path, raw = false, selection, targetLineRef, pr
   const refusal = fileRefusal(file);
   const content = file.content ?? '';
   const lang = langFromPath(path);
-  const renderedMarkdown = isMarkdownPath(path) && selection === undefined;
+  const renderedMarkdown = isMarkdownPath(path) && selection === undefined && !file.redacted;
   const richKind = richFileKind(path);
   // `file.binary || content` is what stops a rich preview from swallowing the
   // empty-file answer: a PDF legitimately arrives with no text, an actually

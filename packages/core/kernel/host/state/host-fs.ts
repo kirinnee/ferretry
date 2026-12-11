@@ -82,6 +82,11 @@ export interface HostFs {
    * crash) is cut off first. Answers where the line began and how many bytes it holds (its newline excluded).
    */
   appendLine(path: string, line: string, mode: number): Promise<{ readonly offset: number; readonly length: number }>;
+  /**
+   * Appends `text` as it is, with no newline added or repaired, and flushes it: the upgrade of a journal builds its new
+   * file this way, a slice at a time (CORE-76). Creates the file with `mode`; a link is refused.
+   */
+  appendText(path: string, text: string, mode: number): Promise<void>;
   ensureDirectory(path: string, mode: number): Promise<void>;
   createPrivateDirectory(path: string): Promise<void>;
   removeEmptyDirectory(path: string): Promise<void>;
@@ -291,6 +296,20 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
         await handle.appendFile(`${prefix}${line}\n`, 'utf8');
         await handle.sync();
         return { offset: start + prefix.length, length: Buffer.byteLength(line, 'utf8') };
+      } finally {
+        await handle.close();
+      }
+    },
+    async appendText(path, text, mode) {
+      await files.ensureDirectory(path.slice(0, path.lastIndexOf('/')), 0o700);
+      const handle = await open(
+        path,
+        constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
+        mode,
+      );
+      try {
+        await handle.appendFile(text, 'utf8');
+        await handle.sync();
       } finally {
         await handle.close();
       }

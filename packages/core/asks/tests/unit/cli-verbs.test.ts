@@ -53,8 +53,22 @@ function run(options: { readonly env?: Record<string, string>; readonly tty?: bo
 describe('the raise verbs, with the Agenda plugin off', () => {
   test('Asks declares every item verb and notify, and the half implements exactly those', () => {
     const declared = (manifest.actions?.cli ?? []).map(entry => entry.verb).sort();
-    expect(declared).toHaveLength(21);
+    // The v4 verbs edit, rest, log, merge, split, step, needs-info, discuss, surface and send-now are gone in 5.0.
+    expect(declared).toHaveLength(11);
     expect(declared).toContain('notify');
+    for (const gone of [
+      'edit',
+      'rest',
+      'log',
+      'merge',
+      'split',
+      'step',
+      'needs-info',
+      'discuss',
+      'surface',
+      'send-now',
+    ])
+      expect(declared.filter(verb => verb.startsWith(`agenda ${gone}`))).toEqual([]);
     expect(declared).not.toContain('agenda open');
     expect(declared).not.toContain('agenda mode');
     expect(Object.keys(run().half.verbs).sort()).toEqual(declared);
@@ -66,7 +80,6 @@ describe('the raise verbs, with the Agenda plugin off', () => {
       title: 'Region',
       premise: ['The relay ships Friday'],
       context: ['Two regions are near'],
-      new: 'none of the open ones fits',
     });
     expect(code).toBe(0);
     expect(t.calls.find(call => call.route === ACT)?.init?.params).toEqual({ ferretId: 'f1' });

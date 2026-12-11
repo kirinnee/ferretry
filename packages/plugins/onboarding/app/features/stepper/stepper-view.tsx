@@ -23,6 +23,8 @@ export interface StepperViewProps {
   /** The action for the current step; absent means the step has no place to go from here. */
   readonly action?: StepperAction | undefined;
   readonly onDismiss: () => void;
+  /** "Skip for now": puts the rail away so the rest of the machine's page shows; absent draws no such button. */
+  readonly onSkip?: (() => void) | undefined;
 }
 
 const STATE_WORD: Readonly<Record<StepperState, string>> = {
@@ -49,7 +51,7 @@ function Mark({ state, index }: { readonly state: StepperState; readonly index: 
   );
 }
 
-export function StepperView({ steps, action, onDismiss }: StepperViewProps): ReactNode {
+export function StepperView({ steps, action, onDismiss, onSkip }: StepperViewProps): ReactNode {
   const finished = allDone(steps);
   const current = steps.find(step => step.state === 'current');
   /** A step with a second way through, or words to read first, is drawn as a block under the list rather than squeezed into its row. */
@@ -69,7 +71,11 @@ export function StepperView({ steps, action, onDismiss }: StepperViewProps): Rea
           <Button size="sm" onClick={onDismiss} data-first-run-stepper-dismiss="">
             Dismiss
           </Button>
-        ) : null}
+        ) : onSkip === undefined ? null : (
+          <Button size="sm" onClick={onSkip} data-first-run-stepper-skip="">
+            Skip for now
+          </Button>
+        )}
       </div>
       <ol className="m-0 mt-2 flex list-none flex-col gap-2 p-0 sm:flex-row sm:flex-wrap sm:gap-x-4">
         {steps.map((step, index) => (

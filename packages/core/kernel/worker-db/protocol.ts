@@ -11,8 +11,10 @@ import type { LedgerReceipt } from '../contract/http.ts';
 export const DB_LIMITS = {
   /** A call that is not answered by then answers `timeout` (the worker is NOT freed: bun:sqlite is synchronous). */
   deadlineMs: 2_000,
-  /** Opening a file (format check, WAL) may take longer than a call. */
+  /** Opening a file (format check, WAL) may take longer than a call. A schema tail is NOT built inside it (CORE-78). */
   openDeadlineMs: 10_000,
+  /** One appended schema statement (a `CREATE INDEX` over a big table) may build this long; past it the worker is treated as stuck and restarted. A native sqlite call cannot be stopped, so the old thread may keep building and hold the file: the next worker may find it busy (declared GAP, docs/upgrade-step.md). */
+  tailDeadlineMs: 30 * 60 * 1000,
   /** A point read's answer, in JSON bytes. */
   pointCapBytes: 1024 * 1024,
   /** A page read's answer, in JSON bytes. */
@@ -54,6 +56,12 @@ export type DbFailure =
   | { readonly kind: 'lease-lost'; readonly effectId: string }
   /** The file is in another format or unreadable: the kernel's damage path, never a silent wipe. */
   | { readonly kind: 'damaged'; readonly damage: StateDamage }
+  /**
+   * The file is being upgraded to its new format (CORE-76b): nothing ran and nothing was stored, so a retry with the
+   * same request id is safe once it is done. `percent` is how far the backfill has got (0-99); it is ABSENT while an
+   * appended schema statement builds (CORE-78: a `CREATE INDEX` has no cheap progress).
+   */
+  | { readonly kind: 'upgrading'; readonly percent?: number }
   | { readonly kind: 'failed'; readonly message: string };
 
 export type DbResult<T> = Result<T, DbFailure>;
@@ -157,6 +165,21 @@ export interface ChangesAnswer {
   readonly version: number;
 }
 
+/** One backfill batch: `done` when the last transaction (format, hash, cursor row gone) has committed. */
+export interface UpgradeAnswer {
+  readonly done: boolean;
+  /** Rows this batch updated. */
+  readonly rows: number;
+  readonly percent: number;
+}
+
+/** One appended schema statement built (CORE-78): `done` when none is left. */
+export interface TailAnswer {
+  readonly done: boolean;
+  /** Statements still to build. */
+  readonly remaining: number;
+}
+
 export interface SweepAnswer {
   readonly deleted: number;
   /** A full chunk went: call again. */
@@ -190,7 +213,11 @@ export type DbRequest =
       readonly only?: string;
       readonly result: string | null;
     }
-  | { readonly op: 'sweep' };
+  | { readonly op: 'sweep' }
+  /** One batch of the format step's backfill, each committing with its cursor (CORE-76b). */
+  | { readonly op: 'upgrade' }
+  /** One appended schema statement (CORE-78), built after `ready`, outside the open deadline; the client sends it until `done`. */
+  | { readonly op: 'tail' };
 
 /**
  * Every request carries `at` (the caller's clock: the worker keeps none of its own, and it is what rows are stamped
@@ -206,7 +233,17 @@ export type WireRequest = {
 } & DbRequest;
 
 export type WireReply =
-  | { readonly kind: 'ready'; readonly failure?: DbFailure }
+  /**
+   * `upgrading`: the file opened at its old format and a backfill is still to run (the client drives it). `tail`: appended
+   * schema statements are still to be built (CORE-78); the client sends `tail` calls first, and nothing else is served.
+   */
+  | {
+      readonly kind: 'ready';
+      readonly failure?: DbFailure;
+      readonly upgrading?: true;
+      readonly percent?: number;
+      readonly tail?: true;
+    }
   | { readonly kind: 'answer'; readonly id: number; readonly ok: true; readonly value: unknown }
   | { readonly kind: 'answer'; readonly id: number; readonly ok: false; readonly failure: DbFailure };
 
@@ -218,6 +255,10 @@ export interface WorkerHealth {
   readonly lastError?: string;
   /** Outbox effects out of tries, as of the last claim or release. */
   readonly deadEffects: number;
+  /** The file's format step still has a backfill to run, or appended schema statements are still building: every other call answers `upgrading` until it is done. */
+  readonly upgrading?: true;
+  /** How far that backfill has got, 0-99 (the last batch's answer), for doctor and status: "upgrading its saved data (42%)". Absent while schema statements build. */
+  readonly upgradePercent?: number;
 }
 
 /**

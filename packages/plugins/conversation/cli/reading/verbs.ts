@@ -1,4 +1,4 @@
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import type { CliContext, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import type {
   KeepResult,
@@ -67,7 +67,7 @@ function renderHits(hits: readonly WorkHit[], own: string | undefined): string[]
     return [
       `${ref.padEnd(refWidth)}  ${hit.kind.padEnd(kindWidth)}  ${hit.standing.padEnd(standingWidth)}  ${flat(hit.title)}`,
       match === '' ? '' : ` — ${match}`,
-      mine ? `  (yours — ${BIN} agenda edit ${hit.id})` : '',
+      mine ? `  (yours — ${BIN} agenda show ${hit.id})` : '',
     ].join('');
   });
 }

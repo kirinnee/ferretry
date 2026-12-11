@@ -4,18 +4,20 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { SecretsSurface } from '../../../app/features/secrets/secrets-surface.tsx';
-import { click, settle, typeInto } from '../../support/app/dom-form.ts';
+import { click, press, settle, typeInto } from '../../support/app/dom-form.ts';
 import { interact, mount, must } from '../../support/app/dom.ts';
 import { FAKE_VALUE, recordingClient } from '../../support/app/input-fixtures.ts';
 
 const CREATED = '2026-08-01T10:00:00.000Z';
 const CHANGED = '2026-08-05T10:00:00.000Z';
 
+const REFERENCE = { name: 'ANTHROPIC_KEY', origin: 'config/daemon.json → agentEnvironment.API_KEY', resolved: true };
+
 const list = (secrets: readonly { name: string; createdAt: string; updatedAt: string }[]) => ({
   v: 1,
   health: 'ready',
   secrets,
-  references: [],
+  references: [REFERENCE],
 });
 
 /** A daemon with one secret in it, that files a put and forgets a delete. */
@@ -50,6 +52,10 @@ const button = (root: ParentNode, label: string) =>
     [...root.querySelectorAll('button')].find(each => each.getAttribute('aria-label') === label),
     label,
   );
+
+const dialog = () => q<HTMLElement>(document.body, '[role="dialog"]');
+const removals = (calls: readonly { route: string }[]) =>
+  calls.filter(each => each.route === 'DELETE /v1/secrets/:name');
 
 describe('the Secrets page', () => {
   it('S4 lists a secret by its name, a mask and when it changed, and never a value', async () => {
@@ -204,20 +210,61 @@ describe('the Secrets page', () => {
     }
   });
 
-  it('S4 deletes a secret by its name and the list no longer shows it', async () => {
+  it('S4 one click on Delete asks first, names the secret and what uses it, and deletes nothing', async () => {
     const { client, calls } = daemon();
     const mounted = await mount(<SecretsSurface client={client} />);
     await settle();
     try {
       await click(button(mounted.container, 'Delete ANTHROPIC_KEY'));
       await settle();
-      const removal = must(
-        calls.find(each => each.route === 'DELETE /v1/secrets/:name'),
-        'a delete',
-      );
-      expect(removal.init?.params).toEqual({ name: 'ANTHROPIC_KEY' });
+      expect(removals(calls)).toHaveLength(0);
+      expect(q(mounted.container, '[data-secret="ANTHROPIC_KEY"]')).toBeDefined();
+      const words = dialog().textContent ?? '';
+      expect(words).toContain('Delete ANTHROPIC_KEY?');
+      expect(words).toContain('${secret:ANTHROPIC_KEY}');
+      expect(words).toContain('stops working');
+      expect(words).toContain('agentEnvironment.API_KEY');
+      expect(words).not.toContain(FAKE_VALUE);
+      // Cancel is where focus rests, so a stray Enter keeps the secret.
+      expect(document.activeElement).toBe(q(document.body, '[data-secret-delete-cancel]'));
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('S4 confirming the delete removes the secret by its name and the list no longer shows it', async () => {
+    const { client, calls } = daemon();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(button(mounted.container, 'Delete ANTHROPIC_KEY'));
+      await click(q(document.body, '[data-secret-delete-confirm]'));
+      await settle();
+      expect(removals(calls)).toHaveLength(1);
+      expect(removals(calls)[0]).toMatchObject({ init: { params: { name: 'ANTHROPIC_KEY' } } });
       expect(mounted.container.querySelector('[data-secret]')).toBeNull();
       expect(q(mounted.container, '[data-testid="secrets-empty"]').textContent).toContain('No secrets');
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('S4 Cancel and Escape both keep the secret', async () => {
+    const { client, calls } = daemon();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(button(mounted.container, 'Delete ANTHROPIC_KEY'));
+      await click(q(document.body, '[data-secret-delete-cancel]'));
+      await settle();
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+      await click(button(mounted.container, 'Delete ANTHROPIC_KEY'));
+      await press(document.body, 'Escape');
+      await settle();
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+      expect(removals(calls)).toHaveLength(0);
+      expect(q(mounted.container, '[data-secret="ANTHROPIC_KEY"]')).toBeDefined();
     } finally {
       await mounted.unmount();
     }

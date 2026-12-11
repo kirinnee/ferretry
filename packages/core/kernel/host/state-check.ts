@@ -25,7 +25,7 @@ export interface StateCheckProgress {
  * The check boot no longer makes (CORE-70): every member of every collection of every plugin, a page at a time, started
  * after the daemon listens and paced as a background job. Each `step` is one slice (one page of one plugin); the
  * caller runs `step` again while it answers `more`. A page that leaves its plugin's cursor where it was ends that
- * plugin's walk (a cursor that does not advance never spins), and a plugin that throws is skipped, said once.
+ * plugin's walk (a cursor that does not advance never spins; a page that WAITS for a journal's upgrade is retried instead), and a plugin that throws is skipped, said once.
  */
 export class StateCheck {
   private at = 0;
@@ -55,10 +55,12 @@ export class StateCheck {
       return false;
     }
     let next: StateCheckCursor | undefined;
+    let waiting = false;
     try {
       const result = await target.checkPage(this.cursor, this.page);
       this.checked += result.checked;
       next = result.next;
+      waiting = result.waiting === true;
     } catch (error) {
       this.failed.push(target.plugin);
       this.log.warn('the background state check of a plugin stopped', {
@@ -66,7 +68,10 @@ export class StateCheck {
         error: error instanceof Error ? error.message.slice(0, 200) : 'failed',
       });
     }
-    if (next !== undefined && checkCursorAdvanced(this.cursor, next)) this.cursor = next;
+    // A page that waits for another journal's upgrade is "retry later", not "no progress": the cursor and the plugin
+    // stay, and the next run (spaced by the Pacer; a waiting page does no I/O, its names are in the cursor) tries again.
+    if (waiting && next !== undefined) this.cursor = next;
+    else if (next !== undefined && checkCursorAdvanced(this.cursor, next)) this.cursor = next;
     else {
       this.at += 1;
       this.cursor = undefined;

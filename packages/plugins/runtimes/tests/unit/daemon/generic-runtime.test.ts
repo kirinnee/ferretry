@@ -74,6 +74,10 @@ async function fixture(
     profile?: readonly string[];
     noInstall?: boolean;
     installer?: boolean;
+    /** The pinned installer answers a failure with this sentence (the plugins spell it `sentence`). */
+    installerFails?: string;
+    /** The installer says it installed, but nothing is found afterwards (a wrong CPU, a broken archive). */
+    installerLies?: true;
     optIn?: boolean;
     binary?: string;
     noManagers?: boolean;
@@ -112,6 +116,9 @@ async function fixture(
             command: 'download Fourth 1.0.0 from its official release',
             run: async () => {
               installerRuns += 1;
+              if (options.installerFails !== undefined)
+                return { installed: false, sentence: options.installerFails } as { installed: boolean };
+              if (options.installerLies === true) return { installed: true };
               installed = true;
               if (copySource !== undefined) copySource = 'pinned';
               return { installed: true };
@@ -687,6 +694,113 @@ test('a harness with no package manager is installed by its own pinned installer
   expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'installed' }] });
   expect(f.installerRuns()).toBe(1);
   expect(f.spawns).toEqual([]);
+});
+
+test('an installer that says it installed, with nothing found afterwards, says so in one sentence and fails', async () => {
+  const f = await fixture({ noInstall: true, installer: true, installerLies: true });
+  f.installed(false);
+  const answered = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  // The footer's sentence agrees with the card: installed but not found, said once, never "could not be installed".
+  const outcome = answered.json<{ outcomes: { cause: string; reason: string }[] }>().outcomes[0];
+  expect(outcome?.cause).toBe('not-found-after-install');
+  expect(outcome?.reason).toContain('Fourth was installed, but this machine still cannot find it.');
+  expect(outcome?.reason).not.toContain('could not be installed');
+  expect(outcome?.reason.split('Fourth').length).toBe(2);
+  // The page is told the truer thing: the installer said it worked, and nothing was found afterwards.
+  expect((await f.host.request('GET', '/v1/runtimes/machine/tools/install/progress')).json()).toMatchObject({
+    running: false,
+    items: [
+      { harness: 'fourth', stage: 'failed', sentence: 'Fourth was installed, but this machine still cannot find it.' },
+    ],
+  });
+});
+
+test('a failed pinned install says the installer’s own sentence and the progress route keeps how it went', async () => {
+  const f = await fixture({
+    noInstall: true,
+    installer: true,
+    installerFails: 'The Fourth download is not the release this version expects, so it was thrown away.',
+  });
+  f.installed(false);
+  const path = '/v1/runtimes/machine/tools/install/progress';
+  expect((await f.host.request('GET', path)).json()).toEqual({ running: false, items: [] });
+  const answered = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  expect(answered.json()).toMatchObject({
+    outcomes: [
+      {
+        harness: 'fourth',
+        outcome: 'failed',
+        reason:
+          'Fourth could not be installed: The Fourth download is not the release this version expects, so it was thrown away.',
+      },
+    ],
+  });
+  expect((await f.host.request('GET', path)).json()).toEqual({
+    running: false,
+    items: [
+      {
+        harness: 'fourth',
+        how: 'Download Fourth 1.0.0 from its official release.',
+        stage: 'failed',
+        sentence:
+          'Fourth could not be installed: The Fourth download is not the release this version expects, so it was thrown away.',
+      },
+    ],
+  });
+});
+
+test('a failed pinned install never shows a path on this machine or a credential-shaped word', async () => {
+  const f = await fixture({
+    noInstall: true,
+    installer: true,
+    installerFails:
+      'Could not unpack /home/me/.ferretry/state/fourth/downloads/fourth/1.0.0/candidate with token=sk-ant-abcdefghijklmnopqrstuvwxyz123456.',
+  });
+  f.installed(false);
+  const answered = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  const reason = answered.json<{ outcomes: { reason: string }[] }>().outcomes[0]?.reason ?? '';
+  expect(reason).toContain('Fourth could not be installed: Could not unpack (a folder on this machine)');
+  expect(reason.split('could not be installed').length).toBe(2);
+  expect(reason).not.toContain('/home/me');
+  expect(reason).not.toContain('sk-ant-');
+});
+
+test('an installer whose own sentence already says it could not install is not wrapped a second time', async () => {
+  const f = await fixture({
+    noInstall: true,
+    installer: true,
+    installerFails: 'Codex could not be installed because the download did not match.',
+  });
+  f.installed(false);
+  const answered = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  const outcome = answered.json<{ outcomes: { cause: string; reason: string }[] }>().outcomes[0];
+  // The installer's sentence is the whole reason: no "Fourth could not be installed: " in front of it.
+  expect(outcome?.cause).toBe('failed');
+  expect(outcome?.reason).toBe('Codex could not be installed because the download did not match.');
+  expect(outcome?.reason).not.toContain('Fourth');
+  const progress = (await f.host.request('GET', '/v1/runtimes/machine/tools/install/progress')).json<{
+    items: { sentence: string }[];
+  }>();
+  expect(progress.items[0]?.sentence).toBe('Codex could not be installed because the download did not match.');
+});
+
+test('a pinned install that works ends done, with how it gets here, and a retry starts the tool over', async () => {
+  const f = await fixture({ noInstall: true, installer: true });
+  f.installed(false);
+  await f.host.request('POST', '/v1/runtimes/machine/tools/install', { body: { harnesses: ['fourth'] } });
+  const progress = await f.host.request('GET', '/v1/runtimes/machine/tools/install/progress');
+  expect(progress.json()).toEqual({
+    running: false,
+    items: [{ harness: 'fourth', how: 'Download Fourth 1.0.0 from its official release.', stage: 'done' }],
+  });
 });
 
 test('the scan labels a configured or PATH copy as the person’s own, and says nothing of the pinned one', async () => {

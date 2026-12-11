@@ -17,6 +17,8 @@ export interface AgendaLinks {
   readonly chat: (daemonId: string, ferret: string) => string;
   /** The Agenda page of a machine. */
   readonly agenda: (daemonId: string) => string;
+  /** One ask's page. */
+  readonly ask: (daemonId: string, ferret: string, ask: string) => string;
   /** A card's page, when Board is installed. */
   readonly card: (daemonId: string, id: string) => string | undefined;
 }
@@ -31,6 +33,9 @@ const agendaLinks = (href: ReturnType<typeof useScreenHref>): AgendaLinks => {
   return {
     chat: (daemonId, ferret) => href(daemonId, 'conversation', 'chat', { ferret }) ?? agendaPagePath(daemonId),
     agenda: daemonId => href(daemonId, 'agenda', 'agenda') ?? agendaPagePath(daemonId),
+    ask: (daemonId, ferret, ask) =>
+      href(daemonId, 'agenda', 'agenda-ask', { ferret, ask }) ??
+      `${agendaPagePath(daemonId)}/${encodeURIComponent(ferret)}/${encodeURIComponent(ask)}`,
     card: (daemonId, id) => href(daemonId, 'board', 'card', { id }),
   };
 };

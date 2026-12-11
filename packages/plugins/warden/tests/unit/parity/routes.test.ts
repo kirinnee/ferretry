@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { entryId, sourceKey } from '@ferretry/core-asks/contract/testing';
 import { ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
 import { ferret, owner } from '@ferretry/kernel/testing';
 import { WARDEN_CONFIG } from '../../../contract/index.ts';
@@ -317,18 +316,14 @@ describe('route parity', () => {
   });
 
   test('R-0407 a flagged ferret can be left alone and the blessing shows on status', async () => {
-    const { host, ferrets, asks, clock } = await wardenHost();
+    const { host, ferrets, store, clock } = await wardenHost();
     ferrets.add({ id: ferretId('f1'), parent: ferretId('lead'), mode: 'auto', state: 'idle', stateAt: T0 });
-    await asks.raise({
-      source: sourceKey('ferret'),
-      entry: entryId('f1-q'),
-      ref: {},
-      kind: 'yesno',
-      subject: 'Ship it?',
-      why: 'a decision',
-      raisedBy: { kind: 'ferret', ferret: 'f1' },
-      ferret: 'f1',
-    });
+    await store
+      .view('f1')
+      .raise(
+        { kind: 'yesno', title: 'Ship it?', why: 'a decision', raisedBy: 'agent', from: 'f1' },
+        { requestId: 'f1-q' },
+      );
     await clock.advance(3 * 60 * 60 * 1000);
     await host.request('POST', '/v1/warden/run', { as: owner(), headers: { 'x-fy-request-id': crypto.randomUUID() } });
 

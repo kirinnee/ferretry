@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { device, ferret, owner, testHost } from '@ferretry/kernel/testing';
 import daemon from '../../../daemon/index.ts';
 import { GrantAuditFile } from '../../../contract/index.ts';
 test('E-24 the mounted failure route accepts only fixed classifications from a proved device and grants no unlock', async () => {
-  const host = await testHost({ plugins: [daemon], fakes: { gate: new FakeGate(), asks: new FakeAsks() } });
+  const host = await testHost({ plugins: [daemon], fakes: { gate: new FakeGate(), asks: new StubAsksV2() } });
   const id = `fy_device_id_${'a'.repeat(22)}`;
   try {
     const report = { ceremony: 'unlock', reason: 'cancelled' };

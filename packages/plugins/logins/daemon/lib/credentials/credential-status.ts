@@ -538,8 +538,9 @@ export function decideStorelessStatus(
   resolution: CredentialStoreResolution,
   held?: ReadonlySet<string>,
 ): CredentialStatus {
-  // A Claude login kept in the terminal's own folder launches without being read (as in v4), so it is not "unreachable".
-  if (resolution.store === 'host' && isKind(resolution.harness, 'claude')) return status('ready', 'host_terminal', {});
+  // A login kept in the terminal's own folder launches without being read (as in v4), so it is not "unreachable". (A Codex
+  // one whose file is missing or irregular is refused at the start, where the kernel looks; this status never opens it.)
+  if (resolution.store === 'host') return status('ready', 'host_terminal', {});
   if (resolution.store !== 'environment') return status('needs_sign_in', 'store_unreachable', {});
   if (held !== undefined) {
     const named = new Set(Object.values(resolution.env).flatMap(value => secretReferencesIn(value)));

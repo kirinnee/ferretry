@@ -4,6 +4,7 @@
  */
 import { ONCE_CODES, outcomeUnknown, requestIdReused } from '../contract/once.ts';
 import { type ApiResponse, errorResponse } from '../contract/http.ts';
+import { KERNEL_REFUSALS } from '../contract/refusals.ts';
 import { type DbFailure, isCounterDamaged } from './protocol.ts';
 
 /** The sentence for a caller over its cap, naming what it holds. */
@@ -49,5 +50,11 @@ export function dbFailureResponse(failure: DbFailure, reconcile: string): ApiRes
       return nothing(503, 'this store could not apply the change; nothing changed', ONCE_CODES.unavailable);
     case 'lease-lost':
       return nothing(503, 'this store could not apply the change; nothing changed', ONCE_CODES.unavailable);
+    case 'upgrading':
+      return nothing(
+        503,
+        `this store's saved data is being upgraded${failure.percent === undefined ? '' : ` (${failure.percent}%)`}; nothing ran, try again shortly`,
+        KERNEL_REFUSALS.storeUpgrading.code,
+      );
   }
 }

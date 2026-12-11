@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { AgendaWorld } from './support.ts';
 import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { CallStanding } from '@ferretry/kernel/contract';
@@ -111,7 +111,7 @@ class FakeProviders {
 
 interface World {
   readonly fake: FakeProviders;
-  readonly asks: FakeAsks;
+  readonly asks: AgendaWorld;
   readonly delivered: { ferret: string; name: string; bytes: number }[];
   readonly host: Awaited<ReturnType<typeof testHost>>;
   readonly standing: { current: CallStanding };
@@ -128,7 +128,7 @@ async function world(
 ): Promise<World> {
   const standing: { current: CallStanding } = { current: ferretStanding(ferretId('test-ferret')) };
   const fake = new FakeProviders();
-  const asks = new FakeAsks();
+  const asks = new AgendaWorld();
   const delivered: World['delivered'] = [];
   const ferrets = {
     harness: async (ferret: string) =>
@@ -150,7 +150,7 @@ async function world(
   const host = await testHost({
     plugins: [daemon],
     gate: new StandInAdmission(() => standing.current),
-    fakes: { asks, ferrets },
+    fakes: { asks: asks.port, ferrets },
     fetch: fake.fetch,
     vault: { FAL_KEY, ELEVENLABS_API_KEY: XI_KEY },
     config: { 'create.yaml': config },
@@ -507,17 +507,6 @@ describe('generate_music: fal’s ElevenLabs music, billed by the whole minute',
   });
 });
 
-/** What the owner reads under an ask: the draft Create raised, caught on its way to Asks. */
-function watchRaised(w: World): { context?: string }[] {
-  const raised: { context?: string }[] = [];
-  const raise = w.asks.raise.bind(w.asks);
-  w.asks.raise = async draft => {
-    raised.push(draft);
-    return await raise(draft);
-  };
-  return raised;
-}
-
 describe('one ledger, one cap, one queue for every tool', () => {
   test('a sound call that would pass $5 with a picture already bought is refused, and nothing is sent', async () => {
     const w = await world({ ledger: [planted(4_900_000)] });
@@ -538,18 +527,18 @@ describe('one ledger, one cap, one queue for every tool', () => {
 
   test('a call over the one-call limit asks, sends nothing, and an approval is spent by the one call it approved', async () => {
     const w = await world({ limits: { askAboveUsd: 0.5 } });
-    const raised = watchRaised(w);
+    const raised = w.asks.raised;
     const waiting = await music(w);
     expect(waiting.isError).toBeUndefined();
     expect(waiting.text).toContain('Not sent yet');
     expect(waiting.text).toContain('call generate_music again');
     expect(w.fake.seen.filter(request => request.host === 'fal.run')).toHaveLength(0);
-    const [open] = await w.asks.open({});
-    expect(open).toMatchObject({ source: 'create-spend', kind: 'permission', blocking: true, ferret: 'test-ferret' });
-    expect(open!.subject).toContain('a short piece of music');
+    const [open] = await w.asks.open();
+    expect(open).toMatchObject({ type: 'permission', from: 'test-ferret', raisedBy: 'daemon' });
+    expect(open!.title).toContain('a short piece of music');
     expect(raised[0]?.context).toBe('Prompt:\na calm piano jingle');
 
-    w.asks.answerAs({ ferret: 'test-ferret', id: open!.id }, 'approve');
+    await w.asks.answerAs(open!.id, 'approve');
     // the same request goes through once; a different tool's request is a different question
     expect((await music(w)).text).toContain('Made 30 s of music');
     expect((await music(w)).text).toContain('Not sent yet');
@@ -558,13 +547,13 @@ describe('one ledger, one cap, one queue for every tool', () => {
 
   test('a dear voiceover asks with its text, and a rejection refuses with what to do instead', async () => {
     const w = await world({ limits: { askAboveUsd: 0.01 } });
-    const raised = watchRaised(w);
+    const raised = w.asks.raised;
     const input = { text: 'y'.repeat(300), model: 'multilingual' }; // $0.03
     await speak(w, input);
-    const [open] = await w.asks.open({});
-    expect(open!.subject).toContain('a voiceover');
+    const [open] = await w.asks.open();
+    expect(open!.title).toContain('a voiceover');
     expect(raised[0]?.context).toBe(`Text:\n${'y'.repeat(300)}`);
-    w.asks.answerAs({ ferret: 'test-ferret', id: open!.id }, 'reject');
+    await w.asks.answerAs(open!.id, 'reject');
     const answer = await speak(w, input);
     expect(answer.isError).toBe(true);
     expect(answer.text).toContain('declined');

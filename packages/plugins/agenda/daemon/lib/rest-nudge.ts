@@ -1,13 +1,5 @@
-import {
-  agendaState,
-  agendaTitle,
-  type AskBoardSnapshot,
-  parseTaskAgendaReference,
-  parseGateFollowupReference,
-} from '@ferretry/core-asks/contract';
+import { type AskRow, ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import { AGENDA_NUDGE_MARK, nothingTyped } from './turn-nudge.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
-
 /**
  * THE SILENCE NUDGE (docs/agenda.md § States), as v4's `rest-nudge.ts` did it. An item the owner replied to or answered
  * RESTS, waiting on its ferret. A ferret that stays silent on one for {@link AGENDA_REST_NUDGE_MS} is nudged, then again
@@ -48,7 +40,8 @@ export const AGENDA_REST_NUDGE_ID_PREFIX = 'agenda-rest-nudge-';
 /** What `failed` is told when the prune, not any one ferret's nudge, is what failed. */
 export const PRUNE_SUBJECT = 'the rest-nudge counters';
 
-export type RestItem = AskBoardSnapshot['items'][number];
+/** One ask resting on its ferret, as the nudge needs it (a v2 row: `waiting: 'ferret'`; its clock is the store's `since`, see {@link SEEN_SEND_ID}). */
+export type RestItem = Pick<AskRow, 'id' | 'title' | 'type' | 'raisedBy' | 'about' | 'waiting' | 'at'>;
 
 /** What was recorded of one item's nudges: the rest it was for, how many went, when the last did, and its send. */
 export interface RestNudgeRecord {
@@ -103,21 +96,26 @@ export function pruneRecords(
   return dropped ? kept : all;
 }
 
-/** The record that belongs to the rest the item is in now; one from an earlier rest counts for nothing. */
+/** The send id of a record that only says "this daemon first saw the item resting then": no nudge went. */
+const SEEN_SEND_ID = 'seen';
+
+/**
+ * The record that belongs to the rest the item is in now, or none when it is not resting or this daemon has not seen it
+ * resting yet. G: a v2 row has no resting clock (`at` is when the ask was raised), so the rest began when this daemon FIRST SAW
+ * the row `waiting: 'ferret'`: that record is kept ({@link SEEN_SEND_ID}, 0 nudges) and dropped with the ask or when it stops resting.
+ */
 const recordOf = (
   item: RestItem,
   records: Readonly<Record<string, RestNudgeRecord>>,
-): { readonly since: string; readonly record: RestNudgeRecord | undefined } | undefined => {
-  const view = agendaState(item);
-  if (view.state !== 'resting' || view.sub !== 'waiting-on-ferret') return undefined;
+): { readonly since: string; readonly record: RestNudgeRecord } | undefined => {
   const held = records[item.id];
-  return { since: view.since, record: held?.since === view.since ? held : undefined };
+  return item.waiting === 'ferret' && held !== undefined ? { since: held.since, record: held } : undefined;
 };
 
-/** How many nudges the item's current rest has had: this daemon's record, or what the board itself carries. */
+/** How many nudges the item's current rest has had: this daemon's record. */
 export function restNudgeCount(item: RestItem, records: Readonly<Record<string, RestNudgeRecord>>): number {
   const rest = recordOf(item, records);
-  return rest === undefined ? 0 : Math.max(rest.record?.nudges ?? 0, item.resting?.nudges ?? 0);
+  return rest?.record.nudges ?? 0;
 }
 
 /**
@@ -132,21 +130,17 @@ export function restNudgeDueAt(item: RestItem, records: Readonly<Record<string, 
   const nudges = restNudgeCount(item, records);
   if (nudges >= AGENDA_REST_NUDGE_LIMIT) return undefined;
   const last = Math.max(
-    ...[rest.since, rest.record?.at, item.resting?.nudgedAt].flatMap(at => (at === undefined ? [] : [Date.parse(at)])),
+    ...[rest.since, rest.record.nudges === 0 ? undefined : rest.record.at].flatMap(at =>
+      at === undefined ? [] : [Date.parse(at)],
+    ),
   );
   return Number.isFinite(last)
     ? last + Math.min(AGENDA_REST_NUDGE_MS * 2 ** nudges, AGENDA_REST_NUDGE_MAX_MS)
     : undefined;
 }
 
-/** An item the ferret speaks for: its own, and a gate follow-up or task agenda the daemon raised on its behalf. */
-const spokenFor = (item: RestItem): boolean =>
-  item.notice !== true &&
-  (item.raisedBy === 'agent' ||
-    (item.raisedBy === 'daemon' &&
-      item.source === 'task' &&
-      (parseGateFollowupReference(item.sourceRef) !== undefined ||
-        parseTaskAgendaReference(item.sourceRef) !== undefined)));
+/** An item the ferret speaks for: its own raise. (G: v2 cannot tell a gate follow-up from the gate ask itself, so the daemon's raises are not spoken for.) */
+const spokenFor = (item: RestItem): boolean => item.type !== 'notice' && item.raisedBy === 'agent';
 
 /** The items on a ferret's board whose nudge is due at `now`, oldest due first. */
 export function restNudgesDue(
@@ -166,10 +160,10 @@ export function restNudgesDue(
 
 /** The one message a ferret is nudged with, naming every item due. Short on purpose: it starts a turn. */
 export function restNudgeMessage(items: readonly RestItem[], binary: string): string {
-  const named = items.map(item => `${ASK_REFERENCE_SIGIL}${item.id} «${agendaTitle(item)}»`).join(', ');
+  const named = items.map(item => `${ASK_REFERENCE_SIGIL}${item.id} «${item.title}»`).join(', ');
   const first = items[0]?.id ?? 'A1';
   const them = items.length === 1 ? 'it' : 'each';
-  return `${AGENDA_NUDGE_MARK} The owner replied on ${named} and is waiting on you. Answer ${them}: \`${binary} agenda answer ${first} "<text>"\` (back to their list), \`${binary} agenda rest ${first} --why "<what you are doing>"\` while you work on it, or \`${binary} agenda done ${first}\` when nothing more is expected.`;
+  return `${AGENDA_NUDGE_MARK} The owner replied on ${named} and is waiting on you. Answer ${them}: \`${binary} agenda answer ${first} "<text>"\` (back to their list), or \`${binary} agenda done ${first}\` when nothing more is expected.`;
 }
 
 /**
@@ -185,12 +179,19 @@ export function restNudgeSendId(
   return `${AGENDA_REST_NUDGE_ID_PREFIX}${ferret}-${first.id}.${Date.parse(since)}.${restNudgeCount(first, records) + 1}`;
 }
 
+/** The open asks by the ferret that raised them (an ask with no ferret rests on nobody). */
+const boardsOf = (rows: readonly AskRow[]): ReadonlyMap<string, readonly RestItem[]> => {
+  const boards = new Map<string, RestItem[]>();
+  for (const row of rows) if (row.from !== undefined) boards.set(row.from, [...(boards.get(row.from) ?? []), row]);
+  return boards;
+};
+
 /** What the nudge reads and how it sends. */
 export interface AgendaRestNudgePorts extends RestNudgeStore {
   /** The machine's switch (`agenda.yaml` `agendaNudge`), read per sweep so turning it off is immediate. */
   readonly enabled: () => boolean;
-  /** Every board that may hold a resting item. */
-  readonly boards: () => Promise<readonly AskBoardSnapshot[]>;
+  /** Every open ask that may rest on its ferret, one bounded read; `truncated` when more was left behind. */
+  readonly rows: () => Promise<{ readonly rows: readonly AskRow[]; readonly truncated: boolean }>;
   /** Every ferret that still exists (live or stopped, not removed or archived): the rest are forgotten by the prune. */
   readonly roster: () => Promise<readonly string[]>;
   /** Whether the ferret can be nudged now: running (a stopped or gone one never is) and Conversation there to type it. */
@@ -218,15 +219,16 @@ export class AgendaRestNudger {
   async sweep(): Promise<number> {
     if (!this.ports.enabled()) return 0;
     let nudged = 0;
-    const boards = await this.ports.boards();
-    for (const board of boards) {
+    const read = await this.ports.rows();
+    const boards = boardsOf(read.rows);
+    for (const [ferret, items] of boards) {
       try {
-        if (await this.nudge(board)) nudged += 1;
+        if (await this.nudge(ferret, items, read.truncated)) nudged += 1;
       } catch (error) {
-        this.ports.failed(board.sessionId, error);
+        this.ports.failed(ferret, error);
       }
     }
-    await this.prune(boards);
+    await this.prune(boards, read.truncated);
     return nudged;
   }
 
@@ -235,24 +237,40 @@ export class AgendaRestNudger {
    * archived ferret's. Only a board READ this sweep speaks for its items; a ferret whose board is not among `boards`
    * keeps its budget. A failure here costs nothing but a later prune, so it is reported and never fails the sweep.
    */
-  private async prune(boards: readonly AskBoardSnapshot[]): Promise<void> {
+  private async prune(boards: ReadonlyMap<string, readonly RestItem[]>, truncated: boolean): Promise<void> {
     try {
-      const resting = Object.fromEntries(
-        boards.map(board => [
-          board.sessionId,
-          board.items.filter(item => recordOf(item, {}) !== undefined).map(item => item.id),
-        ]),
-      );
-      await this.ports.prune(await this.ports.roster(), resting);
+      const roster = await this.ports.roster();
+      // A TRUNCATED read speaks for no ferret (the oldest asks were left unread): only a removed ferret's records go.
+      // Otherwise a ferret still on the roster with no open ask was READ as empty: its counters can no longer count.
+      const resting: Record<string, readonly string[]> = truncated
+        ? {}
+        : Object.fromEntries(roster.map(ferret => [ferret, []]));
+      if (!truncated)
+        for (const [ferret, items] of boards)
+          resting[ferret] = items.filter(item => item.waiting === 'ferret').map(item => item.id);
+      await this.ports.prune(roster, resting);
     } catch (error) {
       this.ports.failed(PRUNE_SUBJECT, error);
     }
   }
 
-  private async nudge(board: AskBoardSnapshot): Promise<boolean> {
-    const ferret = board.sessionId;
-    const records = await this.ports.records(ferret);
-    const due = restNudgesDue(board.items, records, Date.parse(this.ports.now()));
+  private async nudge(ferret: string, items: readonly RestItem[], truncated: boolean): Promise<boolean> {
+    const held = await this.ports.records(ferret);
+    // An item first seen resting starts its clock now (recorded before anything else, so a restart keeps it).
+    const unseen = items.filter(item => spokenFor(item) && item.waiting === 'ferret' && held[item.id] === undefined);
+    const seenAt = this.ports.now();
+    const seen = Object.fromEntries(
+      unseen.map(item => [item.id, { since: seenAt, nudges: 0, at: seenAt, sendId: SEEN_SEND_ID }]),
+    );
+    // Live = what rests on its ferret in view. A truncated read left older asks unread: their records are not "gone", so they stay;
+    // but an item IN VIEW that is not resting any more (the owner replied again later) loses its record even then, so its next rest starts fresh.
+    const inView = new Set(items.map(item => item.id as string));
+    const restingInView = items.filter(item => item.waiting === 'ferret').map(item => item.id as string);
+    const live = truncated ? [...restingInView, ...Object.keys(held).filter(id => !inView.has(id))] : restingInView;
+    const stale = Object.keys(held).some(id => inView.has(id) && !restingInView.includes(id));
+    if (unseen.length > 0 || stale) await this.ports.reserve(ferret, seen, live);
+    const records = { ...held, ...seen };
+    const due = restNudgesDue(items, records, Date.parse(this.ports.now()));
     const [first] = due;
     if (first === undefined || !(await this.ports.running(ferret))) return false;
     const sendId = restNudgeSendId(ferret, first, records);
@@ -260,15 +278,11 @@ export class AgendaRestNudger {
     const taken = Object.fromEntries(
       due.map(item => [
         item.id,
-        { since: recordOf(item, records)?.since ?? '', nudges: restNudgeCount(item, records) + 1, at, sendId },
+        { since: recordOf(item, records)?.since ?? seenAt, nudges: restNudgeCount(item, records) + 1, at, sendId },
       ]),
     );
     const prior = Object.fromEntries(due.map(item => [item.id, records[item.id]]));
-    await this.ports.reserve(
-      ferret,
-      taken,
-      board.items.map(item => item.id),
-    );
+    await this.ports.reserve(ferret, taken, live);
     try {
       await this.ports.send(ferret, sendId, restNudgeMessage(due, this.binary));
     } catch (error) {

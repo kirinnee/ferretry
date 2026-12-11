@@ -166,6 +166,17 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # The try-build switch (one-hour pairing codes, a red banner) is set by the try build and by nothing
+    # else: no release, preview, nix or CI route may be able to set it.
+    a-try-instance = {
+      enable = true;
+      name = "Try-build switch";
+      entry = validator "scripts/validate/try-instance.sh";
+      files = "^(packages/.*|scripts/(ci/.*|release/.*|validate/try-instance)\\.(sh|ts)|nix/.*|migration/.*|\\.releaserc\\.ya?ml|\\.github/workflows/.*\\.ya?ml)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
     # Only main can tag, publish a release, touch Casks/ or run semantic-release; the 5.0 preview deploys from
     # rebuild/preview alone. A tag is not a branch, so every link of the release chain is held to the ref.
     a-release-guards = {
@@ -283,6 +294,18 @@ pre-commit-lib.run {
       name = "No pattern kills in test code";
       entry = validator "scripts/validate/no-pattern-kill.sh";
       files = "(^|/)(tests|scripts/test)/";
+      pass_filenames = false;
+      language = "system";
+    };
+
+    # Integration and SIT tests never name a fixed port: five parallel streams per CI job collided on 7489, and a literal
+    # 7431/7457/7458/7461/7616/7617 can name a real daemon on a dev box. They serve on port 0 and read the port back; see
+    # scripts/validate/integration-fixed-ports.sh and its allow list.
+    a-integration-fixed-ports = {
+      enable = true;
+      name = "No fixed ports in integration and SIT tests";
+      entry = validator "scripts/validate/integration-fixed-ports.sh";
+      files = "(^|/)tests/(integration|sit)/|^scripts/validate/integration-fixed-ports\\.(sh|allow)$";
       pass_filenames = false;
       language = "system";
     };

@@ -1,0 +1,107 @@
+/** A real `asks.sqlite` on a real worker thread, wired the way the daemon wires it: the state grant, then the worker. */
+import { milliseconds } from '@ferretry/std';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { bunWorkers, state, systemClock, workersFor } from '@ferretry/kernel/host';
+import type { WorkerHandle, WorkersPort } from '@ferretry/kernel/contract';
+import { type WorkerDb, openWorkerDb } from '@ferretry/kernel/worker-db';
+import { AsksDbFile } from '../../../contract/v2/state.ts';
+import type { AskLineage } from '../../../contract/v2/index.ts';
+import { AsksService } from '../../../daemon/lib/service.ts';
+import { AsksStore } from '../../../daemon/adapters/store/asks-store.ts';
+import { vaultLikeRedaction } from './vault-like-scope.ts';
+
+const ASKS_WORKER_URL = new URL('../../../daemon/workers/asks.worker.ts', import.meta.url);
+
+export interface AsksRig {
+  readonly home: string;
+  readonly path: string;
+  /** Every worker thread started, oldest first. */
+  readonly handles: WorkerHandle[];
+  readonly published: { answered: { ask: string; answerId: string; raiser: string }[]; changed: { ask: string }[] };
+  readonly leads: Map<string, string>;
+  db(): WorkerDb;
+  store(): AsksStore;
+  service(): AsksService;
+  /** Closes the database (its worker thread ends) and opens the same file again: a restart. */
+  restart(): Promise<void>;
+  dispose(): Promise<void>;
+}
+
+export interface RigOptions {
+  readonly home?: string;
+  readonly now?: () => string;
+  readonly tellers?: ReadonlySet<string>;
+  /** How long a raiser's `apply` may take before the answer is refused `source_timeout`. */
+  readonly applyDeadlineMs?: number;
+  /** Where the service's one-line warnings go. */
+  readonly warn?: (message: string) => void;
+  /** Milliseconds the database's clock runs ahead of the real one: a lease taken by a killed process has run out by then. */
+  readonly clockSkewMs?: number;
+}
+
+export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
+  const home = options.home ?? (await mkdtemp(`${tmpdir()}/fy-asks-db-`));
+  const port = state.createStatePort({ home, pluginId: 'asks', fs: state.createMemoryHostFs(), files: [AsksDbFile] });
+  const handles: WorkerHandle[] = [];
+  const recording: WorkersPort = {
+    start: (url, startOptions) => {
+      const handle = bunWorkers().start(url, startOptions);
+      handles.push(handle);
+      return handle;
+    },
+  };
+  const workers = workersFor(recording, () => (def, name) => port.sqliteGrant(def, name));
+  const real = systemClock();
+  const clock = { ...real, nowMs: () => real.nowMs() + (options.clockSkewMs ?? 0) };
+  let tick = 0;
+  // Each reading is one second later than the last, so `at` orders asks as a real clock would (and never ties).
+  const next = (): string => {
+    tick += 1;
+    return new Date(Date.parse('2026-12-08T12:00:00.000Z') + tick * 1_000).toISOString();
+  };
+  const now = options.now ?? next;
+  const published: AsksRig['published'] = { answered: [], changed: [] };
+  const leads = new Map<string, string>();
+  const lineage: AskLineage = { isLeadOf: async (lead, ferret) => leads.get(ferret) === lead };
+  let db: WorkerDb | undefined;
+  let store: AsksStore | undefined;
+  let service: AsksService | undefined;
+  const open = async (): Promise<void> => {
+    db = await openWorkerDb({ workers, url: ASKS_WORKER_URL, def: AsksDbFile, clock });
+    store = new AsksStore(db);
+    service = new AsksService({
+      store,
+      // No secrets in the rig: nothing is masked, but the scope keeps the real Vault's 64 KiB rule on a synchronous text.
+      redaction: vaultLikeRedaction(),
+      lineage,
+      clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
+      publish: {
+        answered: payload => void published.answered.push(payload),
+        changed: payload => void published.changed.push(payload),
+      },
+      tellers: options.tellers ?? new Set(['vault', 'accounts']),
+      ...(options.applyDeadlineMs === undefined ? {} : { applyDeadlineMs: options.applyDeadlineMs }),
+      ...(options.warn === undefined ? {} : { warn: options.warn }),
+    });
+  };
+  await open();
+  return {
+    home,
+    path: port.sqliteGrant(AsksDbFile).path,
+    handles,
+    published,
+    leads,
+    db: () => db as WorkerDb,
+    store: () => store as AsksStore,
+    service: () => service as AsksService,
+    restart: async () => {
+      await db?.close();
+      await open();
+    },
+    dispose: async () => {
+      await db?.close();
+      if (options.home === undefined) await rm(home, { recursive: true, force: true });
+    },
+  };
+}

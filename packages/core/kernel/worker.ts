@@ -77,7 +77,7 @@ export function workerState(data: unknown = workerData): WorkerStatePort {
       );
       if (grant === undefined)
         throw new TypeError(`state ${def.name}${name === undefined ? '' : ` ${name}`}: not granted to this worker`);
-      return openSqlite(def, grant.path, grant.label, nodeSqliteFiles);
+      return openSqlite(def, grant.path, grant.label, nodeSqliteFiles, 'worker');
     },
   };
 }

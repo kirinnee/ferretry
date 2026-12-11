@@ -18,8 +18,14 @@
   "dependencies": {
     "@ferretry/kernel": "workspace:*",
     "@ferretry/core-ferrets": "workspace:*",
+    "@ferretry/core-gate": "workspace:*",
     "@ferretry/std": "workspace:*",
-    "zod": "4.4.3"
+    "react": "^19.0.0",
+    "zod": "4.4.3",
+    "@ferretry/app": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0"
   },
   "sideEffects": false
 }

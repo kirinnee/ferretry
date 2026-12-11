@@ -5,9 +5,10 @@
  */
 import { createHash } from 'node:crypto';
 import type { LedgerReceipt } from '../contract/http.ts';
-import type { SqliteHandle } from '../contract/index.ts';
+import type { SqliteHandle, SqliteStep } from '../contract/index.ts';
 import { capsOf } from '../contract/once.ts';
 import { StoreDamagedError } from '../host/state/errors.ts';
+import { describeFault } from '../host/state/format.ts';
 import { STANDARD_SCHEMA } from './schema.ts';
 import {
   type ChangesAnswer,
@@ -22,6 +23,8 @@ import {
   SELF_CALLER,
   type StatementAnswer,
   type SweepAnswer,
+  type TailAnswer,
+  type UpgradeAnswer,
 } from './protocol.ts';
 
 const tablesIn = (db: SqliteHandle): number =>
@@ -58,34 +61,196 @@ function storedSchemaHash(db: SqliteHandle): string | undefined {
   }
 }
 
+/** Quoted text (a literal, a quoted name), read left to right as SQLite reads it, so what is inside one is not syntax. */
+const QUOTED = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[[^\]]*\]/gu;
+const TRIGGER_HEAD = /^create\s+(?:temp\s+|temporary\s+)?trigger\b/iu;
+
+/**
+ * ONE text check for every statement a schema tail, a format step's `add` and its backfill may carry: a single
+ * statement with no comment. bun runs every statement of a string it is handed, so a `;` (but one trailing) would run
+ * a second one, and a comment is where a shape check goes to be fooled. A trigger's body is the one place a `;` is
+ * part of ONE statement: its first `; END` must be the very end, so nothing can follow it.
+ */
+function unsafeText(statement: string): string | undefined {
+  const text = statement.replace(QUOTED, "''").trim();
+  if (/--|\/\*/u.test(text)) return 'it holds a comment (-- or a slash-star), which is not allowed';
+  const body = text.replace(/;$/u, '');
+  if (!body.includes(';')) return undefined;
+  const end = /;\s*end\s*$/iu.exec(body);
+  if (TRIGGER_HEAD.test(body) && end !== null && body.search(/;\s*end\b/iu) === end.index) return undefined;
+  return 'it holds more than one statement (a ; before the end)';
+}
+
 /** What a tail statement may be: CREATE TABLE / INDEX / VIEW / TRIGGER (never ALTER, DROP or a write), read off its head. */
 const CREATE_HEAD = /^create\s+(?:unique\s+)?(?:table|index|view|trigger)\b/iu;
-const LEADING_NOISE = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)+/u;
-const isCreate = (statement: string): boolean => CREATE_HEAD.test(statement.replace(LEADING_NOISE, ''));
+const isCreate = (statement: string): boolean =>
+  unsafeText(statement) === undefined && CREATE_HEAD.test(statement.trimStart());
+
+/** What a format step's added column may be: ADD COLUMN only (the type already says so), and nothing that makes SQLite scan the table. */
+const ADD_COLUMN = /^alter\s+table\s+("[^"]+"|\w+)\s+add\s+column\s+("[^"]+"|\w+)/iu;
+const SCANS_TABLE = /\b(?:check|generated|references)\b|\bas\s*\(/iu;
+const NOT_NULL = /\bnot\s+null\b/iu;
+const HAS_DEFAULT = /\bdefault\b/iu;
+
+const bare = (name: string): string => name.replace(/^"|"$/gu, '').toLowerCase();
+
+/** The (table, column) pairs a step's `add` creates, lower-cased. */
+const addedColumns = (add: readonly string[]): ReadonlySet<string> =>
+  new Set(
+    add.flatMap(statement => {
+      const match = ADD_COLUMN.exec(statement.trimStart());
+      return match === null ? [] : [`${bare(match[1] as string)}.${bare(match[2] as string)}`];
+    }),
+  );
+
+/** One `add` statement: ADD COLUMN (all of those first), or a CREATE (all of those last). */
+function addRefusal(statement: string, afterCreate: boolean): string | undefined {
+  const unsafe = unsafeText(statement);
+  if (unsafe !== undefined) return unsafe;
+  const text = statement.trimStart();
+  if (CREATE_HEAD.test(text)) return undefined;
+  if (!ADD_COLUMN.test(text))
+    return 'only ALTER TABLE … ADD COLUMN, then CREATE TABLE / INDEX / VIEW / TRIGGER, may be a format step statement';
+  if (afterCreate) return 'an ADD COLUMN must come before the CREATE statements of `add`';
+  if (SCANS_TABLE.test(text))
+    return 'CHECK, GENERATED and REFERENCES make SQLite scan the whole table, which could outlast opening the file';
+  if (NOT_NULL.test(text) && !HAS_DEFAULT.test(text)) return 'a NOT NULL column needs a DEFAULT';
+  return undefined;
+}
+
+/** The ONE documented backfill, anchored at both ends; group 1 the table, 2 the SET list, 3 the guard column. */
+const BACKFILL_SHAPE =
+  /^update\s+("[^"]+"|\w+)\s+set\s+([\s\S]+?)\s+where\s+rowid\s+in\s*\(\s*select\s+rowid\s+from\s+\1\s+where\s+rowid\s*>\s*\?\s+and\s+("[^"]+"|\w+)\s+is\s+null\s+order\s+by\s+rowid\s+limit\s+\?\s*\)\s+returning\s+rowid$/iu;
+
+/** The SET list may hold no `?` and no WHERE outside parentheses (a second WHERE there would reshape the statement). */
+function setListRefusal(setList: string): string | undefined {
+  const masked = setList.replace(/'(?:[^']|'')*'/gu, "''");
+  if (masked.includes('?')) return 'its SET list takes no parameter (only the cursor and the batch size are ?)';
+  let depth = 0;
+  let outside = '';
+  for (const char of masked) {
+    if (char === '(') depth += 1;
+    else if (char === ')') depth -= 1;
+    if (depth < 0) return 'its SET list has an unbalanced )';
+    if (depth === 0) outside += char;
+  }
+  if (depth !== 0) return 'its SET list has an unbalanced (';
+  if (/\bwhere\b/iu.test(outside)) return 'its SET list holds a WHERE of its own';
+  return undefined;
+}
+
+/** The shape a backfill must have so a batch is bounded and resumable; read off the text, before anything runs. */
+function backfillRefusal(sql: string, added: ReadonlySet<string>): string | undefined {
+  const unsafe = unsafeText(sql);
+  if (unsafe !== undefined) return unsafe;
+  const match = BACKFILL_SHAPE.exec(sql.trim().replace(/;$/u, '').trim());
+  if (match === null)
+    return 'it must be exactly UPDATE <table> SET … WHERE rowid IN (SELECT rowid FROM <table> WHERE rowid > ? AND <column> IS NULL ORDER BY rowid LIMIT ?) RETURNING rowid';
+  const refused = setListRefusal(match[2] as string);
+  if (refused !== undefined) return refused;
+  const guard = `${bare(match[1] as string)}.${bare(match[3] as string)}`;
+  if (!added.has(guard))
+    return `its guard column ${bare(match[3] as string)} must be one that \`add\` creates in ${bare(match[1] as string)}, so a row is never updated twice`;
+  return undefined;
+}
+
+const tableOf = (sql: string): string => BACKFILL_SHAPE.exec(sql.trim().replace(/;$/u, '').trim())?.[1] ?? '';
+
+function checkStep(step: SqliteStep, file: string): void {
+  const first = step.add[0];
+  if (first === undefined || !ADD_COLUMN.test(first.trimStart()))
+    throw new Error(
+      `${file}: the format step is refused, nothing was run: a sqlite step starts with at least one ALTER TABLE … ADD COLUMN; a new table alone is an append, not a format`,
+    );
+  let afterCreate = false;
+  for (const statement of step.add) {
+    const refused = addRefusal(statement, afterCreate);
+    if (refused !== undefined)
+      throw new Error(`${file}: the format step is refused, nothing was run: ${refused}: ${statement.trim()}`);
+    afterCreate = afterCreate || CREATE_HEAD.test(statement.trimStart());
+  }
+  const refused = step.backfill === undefined ? undefined : backfillRefusal(step.backfill.sql, addedColumns(step.add));
+  if (refused !== undefined)
+    throw new Error(`${file}: the format step's backfill is refused, nothing was run: ${refused}`);
+}
+
+const CURSOR_KEY = 'upgrade_cursor';
+
+function cursorOf(db: SqliteHandle): number | undefined {
+  try {
+    const value = db.query<{ value: unknown }>('SELECT value FROM meta WHERE key = ? LIMIT 1', [CURSOR_KEY])[0]?.value;
+    return typeof value === 'number' ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const versionOf = (db: SqliteHandle): number =>
+  db.query<{ user_version: number }>('PRAGMA user_version')[0]?.user_version ?? 0;
+/** A backfill that is still to run: the step, the format and hash it ends on, and whether it has finished or failed. */
+export interface UpgradeRun {
+  readonly step: SqliteStep & { readonly backfill: { readonly sql: string; readonly batch: number } };
+  readonly format: number;
+  /** The file's label, so a failure names it. */
+  readonly file: string;
+  active: boolean;
+  /** Set when a batch threw: every call then answers `damaged upgrade_failed`; the cursor row stays, so a fixed release resumes. */
+  failed?: string;
+}
+
+/** How far the backfill has got, 0-99 (writes are held, so the largest rowid is fixed while it runs). */
+export function upgradeProgress(db: SqliteHandle, run: UpgradeRun, at = cursorOf(db) ?? 0): number {
+  const top = db.query<{ top: number | null }>(`SELECT max(rowid) AS top FROM ${tableOf(run.step.backfill.sql)}`)[0]
+    ?.top;
+  return top === null || top === undefined || top <= 0 ? 0 : Math.min(99, Math.floor((100 * at) / top));
+}
 
 /**
  * The plugin's schema is an APPEND-ONLY list: add a table or an index by appending its CREATE; never edit or reorder a
  * statement. The standard tables and the plugin's own are built in a file that holds no table at all, with the hash of
  * the full list (that list may hold anything). A file that holds tables must carry the hash of the plugin list or of a
  * PREFIX of it: the longest matching prefix is what the file already has, and only the tail after it is run, in ONE
- * transaction, ending with the new hash. A tail statement must be a CREATE TABLE / INDEX / VIEW / TRIGGER; anything else
- * is refused by sentence before anything runs. A hash that matches no prefix (an edit, a reorder, a removal, a file this
- * store did not build) is `damaged`, never wiped, never migrated.
+ * statement, each in its OWN transaction with the hash that holds once it has run (CORE-78: the stored hash is the
+ * cursor, so a crash keeps a statement and its hash together or neither, and the next open derives exactly what is
+ * left). A tail statement must be ONE statement with no comment, and a CREATE TABLE / INDEX / VIEW / TRIGGER; anything
+ * else is refused by sentence before anything runs. A hash that matches no prefix (an edit, a reorder, a removal, a file
+ * this store did not build) is `damaged`, never wiped, never migrated.
  *
- * It runs in the database worker (`serveWorkerDb` calls it on open), so a tail `CREATE INDEX` over a large table is the
- * worker's time and never holds the daemon's main thread.
+ * OPEN IS BOUNDED (CORE-78). `openSchema` runs only the HEAD of a tail: the format step's ADD COLUMNs (metadata only) and
+ * what goes with them. The appended CREATEs (a `CREATE INDEX` over a 5 GB table takes ~100 s, ten times the open
+ * deadline) are returned as a {@link TailRun} that the worker builds AFTER it has said `ready`, one `tail` call per
+ * statement; until it is done every call answers `upgrading` (no percent: a build has none). A fresh, empty file still
+ * builds its whole schema at open in one transaction (empty tables are instant).
+ *
+ * The FORMAT STEP (CORE-76b, `step`): the list is the plugin's statements and then the step's `add` ones, in that order,
+ * so a fresh file and an upgraded one end with the same columns and the same hash. A file at the step's `from` runs the
+ * HEAD of the tail, whose `add` part is ALTER TABLE … ADD COLUMN statements, in one transaction; with no backfill that
+ * transaction also writes the new format. With a backfill it writes a cursor row (`meta.upgrade_cursor = 0`) and keeps
+ * the old format: the answer is the run the worker drives with `upgradeBatch`. A file that has the cursor row is
+ * resumed, not damaged: any CREATE appended to the END of `add` since is built first (the {@link TailRun}), then the run
+ * goes on. While a step is live, a new table or index goes at the end of `add` (never in the plugin list, which would
+ * move the `add` statements a file at N was hashed with; a plugin-list CREATE that lands before an ADD COLUMN runs in
+ * the head, inside the open deadline); at the next bump the whole `add` moves verbatim to the plugin list.
+ *
+ * It runs in the database worker (`serveWorkerDb` calls it on open), so nothing here holds the daemon's main thread.
  */
-export function installSchema(db: SqliteHandle, plugin: readonly string[], file = 'worker-db'): void {
-  const hashes = prefixHashes(plugin);
-  const expected = hashes[plugin.length] as string;
+export function openSchema(
+  db: SqliteHandle,
+  plugin: readonly string[],
+  file = 'worker-db',
+  step?: SqliteStep,
+): { readonly run: UpgradeRun | undefined; readonly tail: TailRun } {
+  if (step !== undefined) checkStep(step, file);
+  const list = [...plugin, ...(step?.add ?? [])];
+  const hashes = prefixHashes(list);
+  const expected = hashes[list.length] as string;
   if (tablesIn(db) === 0)
     db.transaction(() => {
       if (tablesIn(db) > 0) return;
-      for (const statement of [...STANDARD_SCHEMA, ...plugin]) db.run(statement);
+      for (const statement of [...STANDARD_SCHEMA, ...list]) db.run(statement);
       db.run("INSERT INTO meta (key, value) VALUES ('schema_hash', ?)", [expected]);
     });
   const stored = storedSchemaHash(db);
-  if (stored === expected) return;
   const have = stored === undefined ? -1 : hashes.lastIndexOf(stored);
   if (have < 0)
     throw new StoreDamagedError({
@@ -93,15 +258,142 @@ export function installSchema(db: SqliteHandle, plugin: readonly string[], file 
       reason: 'schema',
       sentence: `${file} was not built from this schema (its stored schema hash differs); it is left untouched`,
     });
-  const tail = plugin.slice(have);
-  const refused = tail.find(statement => !isCreate(statement));
+  const backfill = step?.backfill;
+  const resumed =
+    step !== undefined && backfill !== undefined && versionOf(db) === step.from && cursorOf(db) !== undefined;
+  const run = (): UpgradeRun | undefined =>
+    step === undefined || backfill === undefined
+      ? undefined
+      : { step: { ...step, backfill }, format: step.from + 1, file, active: true };
+  const tail = list.slice(have).map((statement, at) => ({ statement, add: have + at >= plugin.length }));
+  const refused = tail.find(entry => !entry.add && !isCreate(entry.statement));
   if (refused !== undefined)
     throw new Error(
-      `${file}: a schema statement added to an existing file must be CREATE TABLE, INDEX, VIEW or TRIGGER; refused, nothing was run: ${refused.trim()}`,
+      `${file}: a schema statement added to an existing file must be ONE CREATE TABLE, INDEX, VIEW or TRIGGER (no ; and no comment); refused, nothing was run: ${refused.statement.trim()}`,
     );
-  db.transaction(() => {
-    for (const statement of tail) db.run(statement);
-    db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [expected]);
+  const columns = tail.some(entry => entry.add && !isCreate(entry.statement));
+  if (columns && (step === undefined || resumed || versionOf(db) !== step.from))
+    throw new Error(
+      `${file}: the format step adds columns to a file at format ${step?.from} that is not mid-upgrade, and this one is ${resumed ? 'already upgrading' : `at format ${versionOf(db)}`}; refused, nothing was run`,
+    );
+  const pending = columns && backfill !== undefined;
+  // The head ends at the last ADD COLUMN: the columns are metadata-only, so they fit the open deadline. Every CREATE after
+  // it is the TAIL, built after `ready`. A CREATE BEFORE the last ADD COLUMN (a plugin-list CREATE a file skipped the
+  // release of) runs in the head as it did before CORE-78: refusing it would leave that file never opening.
+  const headLength = tail.reduce((last, entry, at) => (entry.add && !isCreate(entry.statement) ? at + 1 : last), 0);
+  const head = tail.slice(0, headLength);
+  if (head.length > 0)
+    db.transaction(() => {
+      for (const entry of head) db.run(entry.statement);
+      if (pending) {
+        db.run(`EXPLAIN ${backfill.sql}`, [0, 0]); // compiles the statement and runs nothing: a wrong one rolls the open back
+        db.run('INSERT INTO meta (key, value) VALUES (?, 0)', [CURSOR_KEY]);
+      } else db.run(`PRAGMA user_version = ${(step as SqliteStep).from + 1}`);
+      db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [hashes[have + head.length]]);
+    });
+  const steps = tail.slice(headLength).map((entry, at) => ({
+    sql: entry.statement,
+    hash: hashes[have + headLength + at + 1] as string,
+  }));
+  return { run: pending || resumed ? run() : undefined, tail: { steps, done: 0, file } };
+}
+
+/** One deferred schema statement and the schema hash that holds once it has run. */
+interface TailStep {
+  readonly sql: string;
+  readonly hash: string;
+}
+
+/** The appended CREATEs still to build after open (CORE-78): `done` of `steps` have run; `failed` is the sentence of the one that threw. */
+export interface TailRun {
+  readonly steps: readonly TailStep[];
+  done: number;
+  /** The file's label, so a failure names it. */
+  readonly file: string;
+  failed?: string;
+}
+
+/** Whether a statement of the tail is still to be built (every call but `tail` answers `upgrading` until none is). */
+export const tailPending = (tail: TailRun | undefined): boolean => tail !== undefined && tail.done < tail.steps.length;
+
+/**
+ * Builds the NEXT deferred statement in ONE transaction together with the hash that holds after it: a crash keeps both
+ * or neither, so a reopened file derives exactly the statements still to run (no `IF NOT EXISTS`, no marker row). One
+ * statement per call keeps the worker answerable between statements. A statement that throws marks the run failed (every
+ * call then answers `damaged upgrade_failed`); the statements before it stay built and stay recorded.
+ */
+export function runTailStep(db: SqliteHandle, tail: TailRun | undefined): TailAnswer {
+  if (tail === undefined || !tailPending(tail)) return { done: true, remaining: 0 };
+  const next = tail.steps[tail.done] as TailStep;
+  try {
+    db.transaction(() => {
+      db.run(next.sql);
+      db.run("UPDATE meta SET value = ? WHERE key = 'schema_hash'", [next.hash]);
+    });
+  } catch (error) {
+    tail.failed = describeFault(error);
+    throw error;
+  }
+  tail.done += 1;
+  return { done: !tailPending(tail), remaining: tail.steps.length - tail.done };
+}
+
+/** {@link openSchema} and then every deferred statement now: for a caller with no open deadline to keep (a test, a tool). */
+export function installSchema(
+  db: SqliteHandle,
+  plugin: readonly string[],
+  file = 'worker-db',
+  step?: SqliteStep,
+): UpgradeRun | undefined {
+  const opened = openSchema(db, plugin, file, step);
+  while (tailPending(opened.tail)) runTailStep(db, opened.tail);
+  return opened.run;
+}
+
+/**
+ * One backfill batch: the step's UPDATE for the next `batch` rows after the cursor, and the cursor row moved to the
+ * last of them, in ONE transaction (a crash keeps both or neither, so a row is never updated twice; the statement's own
+ * `IS NULL` guard is the second wall). A batch that changes nothing is the end: ONE transaction writes the format and
+ * deletes the cursor (the full schema hash landed with the last tail step; the format number is written last). A batch that
+ * throws marks the run failed (every call then says so) and leaves the cursor row where it was.
+ */
+export function upgradeBatch(db: SqliteHandle, run: UpgradeRun | undefined): UpgradeAnswer {
+  if (run === undefined || !run.active) return { done: true, rows: 0, percent: 100 };
+  let answer: UpgradeAnswer;
+  try {
+    answer = upgradeTransaction(db, run);
+  } catch (error) {
+    run.failed =
+      error instanceof OpFailure
+        ? error.failure.kind === 'failed'
+          ? error.failure.message
+          : error.failure.kind
+        : describeFault(error);
+    throw error;
+  }
+  if (answer.done) run.active = false;
+  return answer;
+}
+
+function upgradeTransaction(db: SqliteHandle, run: UpgradeRun): UpgradeAnswer {
+  return db.transaction((): UpgradeAnswer => {
+    const at = cursorOf(db);
+    if (at === undefined) return { done: true, rows: 0, percent: 100 };
+    const rows = db.query<Record<string, unknown>>(run.step.backfill.sql, [at, run.step.backfill.batch]);
+    if (rows.length === 0) {
+      db.run(`PRAGMA user_version = ${run.format}`);
+      db.run('DELETE FROM meta WHERE key = ?', [CURSOR_KEY]);
+      return { done: true, rows: 0, percent: 100 };
+    }
+    let next = at;
+    for (const row of rows) {
+      const rowid = Object.values(row)[0];
+      if (typeof rowid === 'number' && rowid > next) next = rowid;
+    }
+    if (next === at)
+      throw new OpFailure({ kind: 'failed', message: 'the backfill did not move its cursor (RETURNING rowid)' });
+    db.run('UPDATE meta SET value = ? WHERE key = ?', [next, CURSOR_KEY]);
+    return { done: false, rows: rows.length, percent: upgradeProgress(db, run, next) };
   });
 }
 

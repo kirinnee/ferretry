@@ -27,7 +27,7 @@ import { join } from 'node:path';
 import { LiveWindowLedger } from '@ferretry/std/live-window';
 import should from 'should';
 import type { BrowsersApi } from '../../../../../plugins/browsers/contract/index.ts';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
 import {
   ChildEnvironmentPort,
@@ -368,7 +368,7 @@ beforeAll(async () => {
       request.arrival.kind === 'local' && request.arrival.privileged ? ferretStanding(calling) : ownerStanding(),
     ),
     uses: { ferrets, agentControl: { allows: async () => true }, ...quietPairing },
-    fakes: { gate, asks: new FakeAsks(), ferrets },
+    fakes: { gate, asks: new StubAsksV2(), ferrets },
     redaction: { read: async fn => await (redact as Redaction).read(fn) },
   });
   opener = host.provided(ChildEnvironmentPort);

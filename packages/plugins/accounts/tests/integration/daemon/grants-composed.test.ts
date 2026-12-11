@@ -5,7 +5,7 @@
  * composition hands the Vault ONE source whose rules and plan lines are Accounts' own, and that it hears of every script.
  */
 import { afterEach, describe, it } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
 import { InputSavedLogins, type SavedLoginsProvider } from '@ferretry/core-vault/contract';
@@ -45,7 +45,12 @@ const reader = implementDaemon(
 async function booted() {
   const host = await testHost({
     plugins: [accounts, reader],
-    fakes: { vault: new FakeVault(), asks: new FakeAsks(), gate: new FakeGate(), sealed: new FakeSealedDocuments() },
+    fakes: {
+      vault: new FakeVault(),
+      asks: new StubAsksV2Store().view('accounts'),
+      gate: new FakeGate(),
+      sealed: new FakeSealedDocuments(),
+    },
   });
   hosts.push(host);
   return host;

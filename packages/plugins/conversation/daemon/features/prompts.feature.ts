@@ -1,4 +1,3 @@
-import { PromptAskRefSchema } from '../../contract/index.ts';
 import { PromptAsks, type PromptRoster } from '../prompts/adapters/prompt-asks.ts';
 import { StatePromptRecords } from '../prompts/adapters/state-prompt-records.ts';
 import type { PromptRead } from '../prompts/lib/prompt-wait.ts';
@@ -6,7 +5,7 @@ import { parseSessionId } from '../seams/ferret-id.ts';
 import type { ConversationFeature } from './types.ts';
 
 /**
- * The Agenda's card for a ferret parked on a permission prompt or a dialog (Asks' source `prompt`). The questions
+ * The Agenda's card for a ferret parked on a permission prompt or a dialog (a task raised under `prompt:<entry>`). The questions
  * feature's 2 s watch calls `f.late.prompts.sweep` once per tick, between the Agenda's reconcile and the
  * question look, so the one cadence keeps its order.
  */
@@ -51,9 +50,7 @@ export default {
         );
       },
     };
-    return {
-      // A ferret parked on a permission prompt or a dialog is a card the owner cannot answer here: the console does.
-      hooks: () => ({ 'ask.sources:prompt': { schema: PromptAskRefSchema, title: 'Prompt', form: false } }),
-    };
+    // A ferret parked on a permission prompt or a dialog is a card the owner cannot answer here: the console does.
+    return {};
   },
 } satisfies ConversationFeature;

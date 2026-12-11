@@ -1,7 +1,7 @@
 import { AGENT_ORIGIN, PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { entryId, FakeAsks, sourceKey } from '@ferretry/core-asks/contract/testing';
+import { askQuestion, wardenAsks } from '../support/asks.ts';
 import type {
   FerretId,
   FerretsApi,
@@ -61,7 +61,7 @@ class AdditiveFerrets extends FakeFerrets {
 
 function subject() {
   const ferrets = new AdditiveFerrets();
-  const asks = new FakeAsks();
+  const { asks, store } = wardenAsks();
   const conversation = fakeConversation();
   const acted: string[] = [];
   const undelivered: string[] = [];
@@ -72,26 +72,13 @@ function subject() {
     acted: (ferret, action, outcome) => acted.push(`${ferret} ${action} ${outcome}`),
     noticeUndelivered: (ferret, reason) => undelivered.push(`${ferret}: ${reason}`),
   });
-  return { ferrets, asks, acted, undelivered, conversation, ...made };
+  return { ferrets, asks, store, acted, undelivered, conversation, ...made };
 }
 
 /** Conversation as 5.0 has it: every send refuses until its terminal seam lands. */
 const refuseSends = (conversation: ConversationApi): void => {
   (conversation as { send: ConversationApi['send'] }).send = async () =>
     err({ code: 'unavailable', message: 'This needs the ferret’s terminal' } as never);
-};
-
-const askQuestion = async (asks: FakeAsks, ferret: string): Promise<void> => {
-  await asks.raise({
-    source: sourceKey('ferret'),
-    entry: entryId(`${ferret}-q`),
-    ref: {},
-    kind: 'yesno',
-    subject: 'Ship it?',
-    why: 'a decision',
-    raisedBy: { kind: 'ferret', ferret },
-    ferret,
-  });
 };
 
 describe('the Warden stops a ferret', () => {
@@ -158,9 +145,9 @@ describe('the Warden restarts a ferret (today’s authorizeResume under the auto
 
   it('should refuse a live ferret holding an unanswered question of its own, and stop nothing', async () => {
     // Arrange
-    const { ferrets, asks, remedies, acted } = subject();
+    const { ferrets, store, remedies, acted } = subject();
     ferrets.add({ id: ferretId('f1'), state: 'idle' });
-    await askQuestion(asks, 'f1');
+    await askQuestion(store, 'f1');
 
     // Act
     const refused = await remedies.restart('f1', undefined, AGENT_ORIGIN).catch((error: Error) => error);
@@ -223,9 +210,9 @@ describe('the auto-revive resume', () => {
 
   it('should resume a stopped ferret with its turn even when it has a question open (its pane is gone)', async () => {
     // Arrange
-    const { ferrets, asks, resume } = subject();
+    const { ferrets, store, resume } = subject();
     ferrets.add({ id: ferretId('f1'), state: 'stopped' });
-    await askQuestion(asks, 'f1');
+    await askQuestion(store, 'f1');
 
     // Act
     const revived = await resume('f1', 'carry on', AGENT_ORIGIN);
@@ -496,37 +483,6 @@ describe('the Warden’s resumes are automatic and its own (ResumeOptions.automa
     // Assert
     should(ferrets.resumeOptions.map(options => options.origin)).eql([PERSON_ORIGIN, PERSON_ORIGIN, AGENT_ORIGIN]);
     should(WARDEN_SWEEP_ORIGIN).eql({ kind: 'agent' });
-  });
-});
-
-describe('the Warden moves a ferret to another login (a failover, through Ferrets’ move)', () => {
-  it('should move the same ferret onto the named runtime moved by the Warden (today’s movedBy only), and report it done', async () => {
-    // Arrange
-    const { ferrets, remedies, acted } = subject();
-    ferrets.add({ id: ferretId('f1'), state: 'working', runtime: 'claude-a' as never });
-
-    // Act
-    await remedies.failover('f1', 'claude-b');
-
-    // Assert
-    should(ferrets.moves).eql([
-      { ferret: 'f1', runtime: 'claude-b', options: { movedBy: 'warden', origin: AGENT_ORIGIN } },
-    ]);
-    should(acted).eql(['f1 failover done']);
-  });
-
-  it('should throw Ferrets’ own reason when the move is refused, and report it failed', async () => {
-    // Arrange
-    const { ferrets, remedies, acted } = subject();
-    ferrets.add({ id: ferretId('f1'), state: 'working' });
-    ferrets.refuseMove = { code: 'move_refused', reason: 'a tool is running' };
-
-    // Act
-    const refused = await remedies.failover('f1', 'claude-b').catch((error: Error) => error);
-
-    // Assert
-    should((refused as Error).message).equal('the move was refused: a tool is running');
-    should(acted).eql(['f1 failover failed']);
   });
 });
 

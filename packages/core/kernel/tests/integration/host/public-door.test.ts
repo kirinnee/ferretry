@@ -67,16 +67,8 @@ test('a real kernel public listener is remote, isolated, live and closed with it
   let handle: PublicDoorHandle | undefined;
   try {
     if (kernel === undefined) throw new Error('connector was not built');
-    // Every bound test port is in the assigned range. An occupied fixture port is never disturbed.
-    for (let port = 7480; port <= 7499; port++) {
-      try {
-        handle = await kernel.publicDoor.open({ port, peer: headers => headers.get('cf-connecting-ip') ?? 'shared' });
-        break;
-      } catch (error) {
-        if ((error as { code?: string }).code !== 'EADDRINUSE') throw error;
-      }
-    }
-    if (handle === undefined) throw new Error('no test port free in 7480-7499');
+    // Port 0: the system picks a free port, so no other test file can be holding it.
+    handle = await kernel.publicDoor.open({ port: 0, peer: headers => headers.get('cf-connecting-ip') ?? 'shared' });
     const base = `http://127.0.0.1:${String(handle.port)}`;
     const headers = {
       authorization: 'Bearer fixture-admin',

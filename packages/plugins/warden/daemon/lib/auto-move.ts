@@ -17,11 +17,10 @@
  * - Never onto the login that ran out — a second runtime on the same login shares its quota and its budget.
  * - Never to another provider unless the owner named that login: "any ready login" stays within the provider
  *   ({@link providerOf}, which reads the login's DECLARED provider first).
- * - Never across pools, for EVERY trigger and even for a login the owner named: a login with no `pool` is never a target and
- *   its ferrets are never moved (fail closed), and `personal` never meets `work` ({@link poolRefusal}, the first check in
- *   `moveRefusal`).
- * - `login_ended` moves only ferrets of the `personal` pool; they are SPREAD over the personal logins ({@link pickSpread}) and
- *   never onto a login that has ended itself or is about to ({@link LOGIN_END_SKIP_MS}).
+ * - A move to a DIFFERENT login is never made by the Warden alone: it is PROPOSED to the owner as an approval
+ *   ({@link crossesLogin}; `auto-move-service.ts`), and made only once they approve.
+ * - `login_ended` ferrets are SPREAD over the logins that can take them ({@link pickSpread}), never onto a login that has
+ *   ended itself or is about to ({@link LOGIN_END_SKIP_MS}).
  * - At most `maxMovesPerHour` moves of one ferret an hour ({@link movesInLastHour}).
  *
  * A verdict the LLM Warden wrote that NAMES a login is held to the same rules ({@link chooseFailoverTarget}): a named
@@ -119,7 +118,7 @@ export function loginEndedSubjects(
     if (isTerminalStatus(view.state.status) || isWardenWork(view)) return [];
     const subject = subjectOf(view, 'login_ended');
     if (subject === undefined) return [];
-    const own = facts.runtimes.find(runtime => named(runtime, subject.agent));
+    const own = facts.runtimes.find(runtime => runtimeNamed(runtime, subject.agent));
     const ended = own === undefined ? undefined : credentialOf(own, facts)?.ended;
     if (own === undefined || ended === undefined) return [];
     return [{ ...subject, loginId: own.credential.id, signIn: ended.signIn }];
@@ -176,7 +175,8 @@ export interface MoveTargets {
   readonly tried: readonly MoveTargetTried[];
 }
 
-const named = (runtime: FleetRuntimeView, name: string): boolean => runtime.name === name || runtime.wrapper === name;
+export const runtimeNamed = (runtime: FleetRuntimeView, name: string): boolean =>
+  runtime.name === name || runtime.wrapper === name;
 
 /**
  * The login a ferret moves to, or none and why. An owner's list is tried in its order; "any login" takes the
@@ -194,7 +194,7 @@ export function chooseMoveTarget(input: MoveTargetInput): MoveTargetChoice {
 /** Every login the ferret may move to, in the order {@link chooseMoveTarget} takes them. */
 export function rankMoveTargets(input: MoveTargetInput): MoveTargets {
   const { source, facts, targets, minHeadroomPercent } = input;
-  const own = facts.runtimes.find(runtime => named(runtime, source.agent));
+  const own = facts.runtimes.find(runtime => runtimeNamed(runtime, source.agent));
   const explicit = targets.length > 0;
   // Not a runtime here: neither its provider nor its login can be told, so not even a named target is safe — it
   // might share the very login that ran out.
@@ -205,13 +205,10 @@ export function rankMoveTargets(input: MoveTargetInput): MoveTargets {
         { runtime: source.agent, why: 'it is not a runtime on this machine, so its login and provider are unknown' },
       ],
     };
-  // The ferret's own login may not be moved off at all: no pool, or (for a login that ended) not a personal one.
-  const sourceWhy = sourceRefusal(own, input.trigger, facts);
-  if (sourceWhy !== undefined) return { ready: [], tried: [{ runtime: source.agent, why: sourceWhy }] };
   const tried: MoveTargetTried[] = [];
   const ready: FleetRuntimeView[] = [];
   const candidates: readonly (FleetRuntimeView | string)[] = explicit
-    ? targets.map(name => facts.runtimes.find(runtime => named(runtime, name)) ?? name)
+    ? targets.map(name => facts.runtimes.find(runtime => runtimeNamed(runtime, name)) ?? name)
     : facts.runtimes.filter(runtime => runtime !== own && runtime.harness === source.harness);
   for (const candidate of candidates) {
     if (typeof candidate === 'string') {
@@ -246,13 +243,10 @@ export type FailoverChoice =
 export function chooseFailoverTarget(input: MoveTargetInput & { readonly named: string }): FailoverChoice {
   const { named: name, ...rest } = input;
   const fallback = chooseMoveTarget(rest);
-  const own = rest.facts.runtimes.find(runtime => named(runtime, rest.source.agent));
+  const own = rest.facts.runtimes.find(runtime => runtimeNamed(runtime, rest.source.agent));
   if (own === undefined) return fallback;
-  // A ferret whose own login names no pool is not moved by anything, a verdict included.
-  const sourceWhy = sourceRefusal(own, undefined, rest.facts);
-  if (sourceWhy !== undefined) return { kind: 'none', tried: [{ runtime: rest.source.agent, why: sourceWhy }] };
-  const runtime = rest.facts.runtimes.find(candidate => named(candidate, name));
-  const listed = runtime !== undefined && rest.targets.some(target => named(runtime, target));
+  const runtime = rest.facts.runtimes.find(candidate => runtimeNamed(candidate, name));
+  const listed = runtime !== undefined && rest.targets.some(target => runtimeNamed(runtime, target));
   const why =
     runtime === undefined
       ? 'there is no runtime by that name on this machine'
@@ -285,9 +279,6 @@ function moveRefusal(
   },
 ): string | undefined {
   const { own, harness, explicit, facts, minHeadroomPercent, trigger } = context;
-  // FIRST, before anything the owner's own naming could short-circuit, and for every trigger and every caller.
-  const pool = poolRefusal(own, runtime, facts);
-  if (pool !== undefined) return pool;
   if (runtime === own) return 'it is the login the ferret is on';
   if (runtime.harness !== harness) return `it runs ${runtime.harness}, not ${harness}`;
   if (runtime.credential.id === own.credential.id)
@@ -304,38 +295,6 @@ function moveRefusal(
 /** The login row a runtime runs on, when Logins listed it. */
 const credentialOf = (runtime: FleetRuntimeView, facts: PackFleetFacts): FleetCredentialView | undefined =>
   facts.credentials.find(credential => credential.id === runtime.credential.id);
-
-/**
- * THE POOL GUARD. Both ends must name a pool and it must be the same one: a login with no `pool` is never a target and
- * its ferrets are never moved (fail closed), and `personal` and `work` never meet. It speaks for a login the owner named
- * too — naming is not naming a pool.
- */
-function poolRefusal(own: FleetRuntimeView, target: FleetRuntimeView, facts: PackFleetFacts): string | undefined {
-  const from = credentialOf(own, facts)?.pool;
-  const to = credentialOf(target, facts)?.pool;
-  if (to === undefined) return `its login (${target.credential.id}) names no pool (personal or work)`;
-  // A source with no pool never matches a target's pool, so it fails closed here too (callers refuse it earlier, with its own sentence).
-  if (from !== to)
-    return `it is in the ${to} pool and the ferret's login is in the ${from ?? 'no'} pool; pools never mix`;
-  return undefined;
-}
-
-/**
- * Why a ferret on THIS login is not moved at all, or `undefined`. A login with no pool moves nobody; a login that ended
- * moves only a ferret of the `personal` pool (a work ferret's owner is told, and it waits for the sign-in).
- */
-function sourceRefusal(
-  own: FleetRuntimeView,
-  trigger: WardenAutoMoveTrigger | undefined,
-  facts: PackFleetFacts,
-): string | undefined {
-  const pool = credentialOf(own, facts)?.pool;
-  if (pool === undefined)
-    return `its login (${own.credential.id}) names no pool (personal or work), so the Warden moves nothing off it`;
-  if (trigger === 'login_ended' && pool !== 'personal')
-    return `its login (${own.credential.id}) is in the ${pool} pool, whose ferrets are never moved automatically when a login ends`;
-  return undefined;
-}
 
 /** A target whose sign-in ends this soon is skipped when ferrets are spread (3 days). */
 const LOGIN_END_SKIP_MS = 3 * 24 * HOUR_MS;
@@ -440,7 +399,7 @@ export interface AutoMoveSessionMemory {
  * One ferret's login ending, keyed `ferret|login|signIn` ({@link endKey}). TWO-PHASE: `intent` is written BEFORE the move
  * and `done` after it, so a daemon that dies between the two is found out on the next sweep (a ferret still on the dead
  * login is moved again, to the recorded target; one that already left is closed). `parked` is a ferret left where it is
- * (a work-pool ferret, or no login to take it): it resumes on its own login once that is signed in again.
+ * (no login to take it, or the owner has not approved the move yet): it resumes on its own login once that is signed in again.
  */
 export interface LoginEndRecord {
   readonly ferret: string;
@@ -534,15 +493,6 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
 /** Why a ferret was held, as a key: the same trigger, login and reason is one episode, told once. */
 export function autoMoveHoldKey(subject: Pick<AutoMoveSubject, 'trigger' | 'agent'>, reason: string): string {
   return `${subject.trigger}|${subject.agent}|${reason}`;
-}
-
-/** Whether the ferret's ask to stop its jobs has had its time. */
-export function askExpired(
-  asked: NonNullable<AutoMoveSessionMemory['asked']>,
-  waitMinutes: number,
-  nowMs: number,
-): boolean {
-  return nowMs - (instantMs(asked.at) ?? 0) >= waitMinutes * 60_000;
 }
 
 const Instant = z.string().min(1);

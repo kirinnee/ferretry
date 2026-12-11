@@ -333,23 +333,20 @@ describe('FleetCredentialsService — listing', () => {
     should(row('glm')?.signInCounter).be.undefined();
   });
 
-  it('should show a login file’s pool and provider on its row, and neither when the file names none', async () => {
+  it('should show a login file’s provider on its row, and none when the file names none', async () => {
     const { service } = serviceOf(
       {},
       {},
       files({
-        tagged: { harness: 'claude-code', store: 'environment', env: { A: '1' }, pool: 'work', provider: 'anthropic' },
+        tagged: { harness: 'claude-code', store: 'environment', env: { A: '1' }, provider: 'anthropic' },
         plain: { harness: 'claude-code' },
-        half: { harness: 'codex', pool: 'personal' },
+        half: { harness: 'codex' },
       }),
     );
     const list = await service.list();
     const row = (id: string) => list.logins.find(login => login.id === id);
-    should(row('tagged')?.pool).equal('work');
     should(row('tagged')?.provider).equal('anthropic');
-    should(row('plain')).not.have.property('pool');
     should(row('plain')).not.have.property('provider');
-    should(row('half')?.pool).equal('personal');
     should(row('half')).not.have.property('provider');
   });
 
@@ -765,6 +762,22 @@ describe('FleetCredentialsService — an environment login in the list, and the 
     await service.list();
     should(seen.length).equal(asked);
     now += 500;
+    await service.list();
+    should(seen.length).be.above(asked);
+  });
+
+  it('should make the list again at once when the vault’s secret names changed, so a stored secret is never answered as missing', async () => {
+    // The relocate two-daemons SIT: a secret deleted then stored again inside the keep was still "needs sign-in".
+    let held = new Set<string>();
+    const { service, seen } = serviceOf({
+      environment: { ...environment, secretNames: async () => held },
+      listCache: { now: () => 1_000, freshMs: 100_000 },
+    });
+    await service.list();
+    const asked = seen.length;
+    await service.list();
+    should(seen.length).equal(asked);
+    held = new Set(['ZAI_API_KEY']);
     await service.list();
     should(seen.length).be.above(asked);
   });

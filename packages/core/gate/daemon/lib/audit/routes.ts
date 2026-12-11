@@ -284,6 +284,8 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     path: '/v1/secrets/:name',
     event: 'secrets.changed',
     subject: 'name',
+    // The Security log shows a record's detail, not its subject: the name is also here, as a put's is.
+    responseNames: 'name',
     detail: { action: 'delete' },
   },
   // Accounts and sign-ins (docs/secrets.md) are the same store: every change is kept, by handle or sign-in id only.
@@ -422,6 +424,14 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
   },
   // Copying secrets to another machine: both ends name the SAME import id as the subject, so the source's
   // record and the target's can be matched up by eye. Names only — the bundle is never read here.
+  // Opening an import is a change too (a one-time key now waits for a bundle): the import id, never a key or a value.
+  {
+    method: 'POST',
+    path: '/v1/secrets/imports',
+    event: 'secrets.changed',
+    detail: { action: 'import-open' },
+    responseFields: { import: ['importId'] },
+  },
   {
     method: 'POST',
     path: '/v1/secrets/exports/:importId',

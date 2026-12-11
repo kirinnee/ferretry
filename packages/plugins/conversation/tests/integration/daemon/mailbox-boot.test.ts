@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { QueueChanged } from '@ferretry/core-mailbox/contract';
 import mailboxDaemon from '@ferretry/core-mailbox/daemon';
@@ -32,7 +32,7 @@ test('an edit through the port and a PATCH through the route each publish one qu
   } as typeof daemon;
   const host = await testHost({
     plugins: [mailboxDaemon, conversation],
-    fakes: { ferrets, asks: new FakeAsks() },
+    fakes: { ferrets, asks: new StubAsksV2() },
     clock: fixedClock('2026-11-08T09:00:00Z'),
   });
   // The Mailbox looks at every ferret once at boot: let that look finish on the empty queue before messages are seeded.

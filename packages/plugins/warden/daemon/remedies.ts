@@ -1,21 +1,16 @@
-import type { AsksApi } from '@ferretry/core-asks/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretId, FerretsApi, LaunchOrigin } from '@ferretry/core-ferrets/contract';
 import type { BrowsersApi, LeftoverBrowsersClosed } from '@ferretry/plugin-browsers/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { hasOpenQuestion } from './fleet.ts';
-import {
-  leftAloneUnproved,
-  WARDEN_SWEEP_ORIGIN,
-  type WardenRemedyPort,
-  type WardenResumeOutcome,
-} from './lib/index.ts';
+import { leftAloneUnproved, type WardenRemedyPort, type WardenResumeOutcome } from './lib/index.ts';
 import { authorizeWardenResume, WardenResumeRefused } from './resume-guard.ts';
 
 /** What the remedies act through: Ferrets and Conversation, never around them; Asks to know a pending question. */
 export interface WardenRemedyHost {
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
-  readonly asks: AsksApi;
+  readonly asks: AsksApiV2;
   /**
    * Told after every remedy, whether it was done or failed (the `WardenActed` event), with the browsers a leftover
    * close left alone (each pid and why), so the owner is told what was not closed.
@@ -155,16 +150,6 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
       }),
     stop: async (ferret, reason) =>
       await act(ferret, 'stop', async () => await ferrets.stop(ferret as FerretId, 'polite', reason)),
-    // Today's failover: the same ferret relaunched on another login with its conversation, through Ferrets' move (the
-    // moves module's flow and its refusals). Today's failover moved with `movedBy: 'warden'` only; `actor: 'warden'`
-    // is only on the auto-move path (`auto-move-service.ts`, wired in `subsystem.ts`), which chooses its own login. A
-    // move Ferrets refuses throws with its reason, which the sweep records as a failed act.
-    failover: async (ferret, agent) =>
-      await act(ferret, 'failover', async () => {
-        if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
-        const moved = await ferrets.move(ferret as FerretId, agent, { movedBy: 'warden', origin: WARDEN_SWEEP_ORIGIN });
-        if (!moved.ok) throw new Error(`the move was refused: ${moved.error.reason}`);
-      }),
     // Today's remedy, through Browsers: the pane's tree is read again at this moment (through Terminals), nothing is
     // closed while a tool command runs, and only a top-level browser under THAT pane that Terminals re-proves just
     // before its signal is closed — never the ferret; every other one is left alone and reported.

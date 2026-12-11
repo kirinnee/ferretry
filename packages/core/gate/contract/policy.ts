@@ -134,6 +134,7 @@ export const AUDIT_KIND_NAMES = [
   'session.opened',
   'step-up.succeeded',
   'step-up.failed',
+  'step-up.skipped', // a TEST build asked no passkey for this act (docs/grants.md, "Test builds")
   'passkey.registered',
   'terminal.opened',
   'terminal.closed',

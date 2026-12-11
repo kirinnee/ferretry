@@ -1,4 +1,4 @@
-import { SETTINGS_GROUPS, type SettingsTabDecl } from '@ferretry/kernel/manifest';
+import { SETTINGS_GROUPS, settingsGroupOf, type SettingsTabDecl } from '@ferretry/kernel/manifest';
 
 /**
  * WHICH SETTINGS TAB AN ADDRESS NAMES. `/d/<daemon>/settings/<plugin>` is that plugin's first tab,
@@ -52,7 +52,6 @@ const OTHER_GROUP = { id: 'more', label: 'More' } as const;
  * are not listed. The shell names no plugin: a group is whatever tab declared it.
  */
 export function groupSettingsTabs<T extends GroupableTab>(tabs: readonly T[]): readonly SettingsTabGroup<T>[] {
-  const known = new Set<string>(SETTINGS_GROUPS.map(group => group.id));
   const byOrder = (a: T, b: T): number => a.order - b.order || a.plugin.localeCompare(b.plugin);
   const grouped = [...SETTINGS_GROUPS, OTHER_GROUP].map(group => ({
     id: group.id,
@@ -60,8 +59,8 @@ export function groupSettingsTabs<T extends GroupableTab>(tabs: readonly T[]): r
     tabs: tabs
       .filter(candidate =>
         group.id === OTHER_GROUP.id
-          ? candidate.group === undefined || !known.has(candidate.group)
-          : candidate.group === group.id,
+          ? settingsGroupOf(candidate.group) === undefined
+          : settingsGroupOf(candidate.group) === group.id,
       )
       .sort(byOrder),
   }));
@@ -91,6 +90,19 @@ export function splitTabsByScope<T extends { readonly scope?: SettingsScope }>(
     machine: tabs.filter(tab => scopeOf(tab) === 'machine'),
   };
 }
+
+/**
+ * The address name of the shell's APPEARANCE page: `/d/<daemon>/settings/appearance`. Look, text size, motion and chat width
+ * are about how this browser draws things, so they sit in the Appearance group, not under "This device". The shell owns it.
+ */
+export const APPEARANCE_TAB = 'appearance';
+
+/** The shell's own pages, drawn in the settings list beside the plugins' tabs: the group each is listed under. */
+export const SHELL_PAGES = [
+  { page: APPEARANCE_TAB, label: 'Look and feel', icon: 'palette', group: 'appearance', order: 0 },
+  { page: 'device', label: 'This device', icon: 'monitor', group: 'device', order: 0 },
+] as const;
+export type ShellPage = (typeof SHELL_PAGES)[number]['page'];
 
 /** The address name of THIS DEVICE's own section inside a machine's Settings: `/d/<daemon>/settings/device`. The shell owns it; no plugin's tab answers to it. */
 export const DEVICE_TAB = 'device';

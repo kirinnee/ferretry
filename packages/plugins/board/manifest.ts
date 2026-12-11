@@ -11,14 +11,7 @@ import {
   tool,
   verb,
 } from '@ferretry/kernel/manifest';
-import {
-  AgendaContext,
-  AskAnswered,
-  AsksChanged,
-  AsksPort,
-  askReference,
-  AskSources,
-} from '@ferretry/core-asks/contract';
+import { AgendaContext, AskAnsweredV2, AsksChangedV2, AsksPortV2, askReference } from '@ferretry/core-asks/contract/v2';
 import {
   ArchiveKeeps,
   FerretChanged,
@@ -40,7 +33,6 @@ import {
   TASK_ACTED_AUDIT,
   TASK_CREATED_AUDIT,
   TASK_STARTED_AUDIT,
-  CardAskRefSchema,
   CardProgressToolInputSchema,
   TaskProgressToolInputSchema,
   CardMoved,
@@ -49,6 +41,7 @@ import {
   formerPath,
   GithubFileSchema,
   LANES_CHANGED_AUDIT,
+  AnswersFileSchema,
   SweepFileSchema,
 } from './contract/index.ts';
 
@@ -64,6 +57,14 @@ const BOARDS = defineState({
   schema: BoardFileSchema,
 });
 const SWEEP = defineState({ name: 'sweep', path: 'sweep.json', store: 'json', format: 1, schema: SweepFileSchema });
+/** How far the board has read Asks' answers, and the gate entries already answered (an answer committed while the board was off is owed). */
+const ANSWERS = defineState({
+  name: 'answers',
+  path: 'answers.json',
+  store: 'json',
+  format: 1,
+  schema: AnswersFileSchema,
+});
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
 
 const BOARD_CONFIG = defineConfig({
@@ -115,7 +116,7 @@ export default definePlugin({
     },
   ],
 
-  needs: { asks: AsksPort, ferrets: FerretsPort },
+  needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional, D2 #12): reopen and done delivery, nudges, alerts and the transcript tail. Off: held with a warning.
   uses: { projects: ProjectsPort, conversation: ConversationPort },
   provides: { board: BoardPort },
@@ -819,17 +820,15 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, GITHUB],
+    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB],
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
-    subscribes: [AskAnswered, AsksChanged],
+    subscribes: [AskAnsweredV2, AsksChangedV2],
   },
 
   hooks: {
     takes: [
-      // The `task` ask source: a task's gate entry is an obligation `{ source: 'card', ref, entry }` Asks holds.
-      { hook: AskSources, key: 'card', schema: CardAskRefSchema },
       { hook: StartDecide, priority: 60 },
       { hook: SitrepLines, priority: 50 },
       // The turn-end checks (D2 #12) and a started ferret's task (Ferrets' additive `ferret.started`).

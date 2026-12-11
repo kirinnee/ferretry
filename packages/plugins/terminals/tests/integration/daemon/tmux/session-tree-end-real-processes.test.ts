@@ -15,9 +15,12 @@ afterEach(() => {
   for (const child of children.splice(0)) child.kill('SIGKILL');
 });
 
-/** A process that ignores SIGTERM, so only SIGKILL ends it. */
+/**
+ * A process that ignores SIGTERM, so only SIGKILL ends it. The shell `exec`s the sleep (an ignored signal stays ignored
+ * across exec), so the tree is exactly this one pid: a looping shell forks a new `sleep` child every second.
+ */
 function stubborn(): ReturnType<typeof Bun.spawn> {
-  const child = Bun.spawn(['sh', '-c', 'trap "" TERM; while :; do sleep 1; done'], {
+  const child = Bun.spawn(['sh', '-c', 'trap "" TERM; exec sleep 1000000'], {
     stdout: 'ignore',
     stderr: 'ignore',
   });
@@ -56,7 +59,7 @@ describe('endDoomed on real processes', () => {
     const child = stubborn();
     const host = bareHost();
     const named = await nameDoomed(host, [child.pid]);
-    expect(named.map(process => process.pid)).toContain(child.pid);
+    expect(named.map(process => process.pid)).toEqual([child.pid]);
 
     await endDoomed(host, named, 'fy-real', sleep, quick);
 

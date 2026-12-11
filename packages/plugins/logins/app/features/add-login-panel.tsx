@@ -280,7 +280,7 @@ function SignInForm({ client, onAdded }: { readonly client: LoginsClient; readon
             className="kt-input"
             autoComplete="off"
             value={label}
-            placeholder="e.g. personal or work"
+            placeholder="e.g. studio laptop"
             onChange={event => setLabel(event.target.value)}
           />
           <span className="fy-lg-field__hint text-meta leading-base text-muted">
@@ -341,7 +341,7 @@ function LockedAddLogin({
                 className="kt-input"
                 autoComplete="off"
                 value={label}
-                placeholder="e.g. personal or work"
+                placeholder="e.g. studio laptop"
                 onChange={event => setLabel(event.target.value)}
               />
             </label>
@@ -490,6 +490,12 @@ function AddAnyLogin({
           Added {added}.
         </p>
       )}
+      {lock === undefined ? (
+        <p className="m-0 text-cell leading-base text-muted" data-add-login-explainer="">
+          A login is how a tool proves who is paying: an account sign-in or an API key. A tool (Claude Code, Codex,
+          OpenCode…) is the program that uses it.
+        </p>
+      ) : null}
       {lock === undefined ? <SignInForm client={client} onAdded={done} /> : null}
       {lock === undefined && catalog !== null && only === null ? (
         <OtherTools

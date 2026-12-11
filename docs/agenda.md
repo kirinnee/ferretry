@@ -40,7 +40,8 @@ they would want to hear about in the same place, against the same background, an
   speeds.
 - **Search, check, then open.** A ferret opens a new agenda only when something needs the owner, or soon will, and
   no open one passes the test. Otherwise it adds to the closest; if unsure, it adds to the closest.
-- **Split** a part that stops passing the test as the agenda evolves.
+- **Close a part that stops passing the test, and raise it on its own.** `fy agenda done <id> --reason "<why>"` on the
+  old item, then `fy agenda add` the new one with the old id in its context.
 - **No main type: the tabs hold any kind of content** — status, to-dos, steps, instructions, explainers, results —
   one tab per kind (the owner, 2026-11-04: _"now agenda doesn't have a "main" type any more"_). **Steps and explainers
   live in the tabs and stay there** (_"make sure that steps and explainers go the body tabs and kept there!"_), after
@@ -57,73 +58,32 @@ they would want to hear about in the same place, against the same background, an
   with the other asks. A new item is opened only for a clearly separate topic. The daemon already keeps the other asks
   open when the owner answers ONE ask of a multi-ask item (an open task ask keeps the item in Needs you), so the ferret
   does not re-ask by hand.
-- **Always current: read, then patch.** Every update reads the item whole first (`fy agenda show <id> --yaml`, with
-  its revision), rewrites every part that is out of date — premise, context, the ask (what the owner is asked for),
-  its options and how to reply, still-open and each tab — and writes it back as one patch
-  ([Patch](#patch-the-item-as-one-document)), refused if the item moved on since the read (_"updating agenda should be read => edit, not just patch"_, _"make sure
-  the chat ALWAYS update their asks, their body? they should ALWAYS check such that the asks, follow up, and all the
-  different documents are updated."_); the chat only points at it.
+- **Always current.** Every update rewrites the WHOLE item: the ferret reads it as one document (`fy agenda show <id> --yaml > f`),
+  edits every part (the ask, `context`, its options and each tab; `context` holds what `add` took as premise, context, decided and still-open) and writes it back (`fy agenda patch <id> --file f`),
+  so none is left stale (_"make sure the chat ALWAYS update their asks, their body? they should
+  ALWAYS check such that the asks, follow up, and all the different documents are updated."_); the chat only points at it
+  ([Patch](#patch-the-item-as-one-document)).
 - **Explainers are ADHD-friendly**, walked through with hypermedia the reader drives, with an example for each point
   ([hypermedia.md](hypermedia.md#the-injected-instruction)).
 - **Its states, as the ferret is taught them:** Needs you buzzes the owner; Resting is quiet. The owner's reply rests
-  an item, the ferret's answer on it brings it back, and only the ferret marks it Done, when nothing more is
-  expected. `agenda answer` (or `edit --question-answer`) brings it back; `agenda rest --why` takes it on quietly:
-  [States](#states).
-- **Chat discussion lands in the agenda.** When the owner discusses an agenda in the main chat, the ferret puts the
-  exchange into it — the owner's words verbatim, then its reply — and links the agenda from its chat reply. Unsure
-  which agenda: the closest, and it says so.
+  an item, the ferret's answer on it brings it back (`fy agenda answer <id> "<text>"`), and only the ferret marks it Done,
+  when nothing more is expected: [States](#states).
+- **Chat discussion lands in the agenda.** When the owner discusses an agenda in the main chat, the ferret links the
+  agenda from its chat reply and puts the owner's words, verbatim, on the item in a tab named `Conversation` through
+  `patch` (the owner's rule, ^A304; 5.0 has no `log` verb to copy them). Unsure which agenda: the closest, and say so.
 - **Two standing rules, in the prompt word for word.** "Bug batch: ONE agenda, line each + where tracked." and "Owner
   Q: answer ON it, options stay; no item: ONE `-k info`." (an owner's question about an item is answered on that
   item and its options stay; with no item to answer on, one `info` agenda carries the answer).
 
-**`fy agenda add` runs the check.** Before it opens anything it lists the open agendas on the caller's own agenda
-(its lineage: a sub-ferret has none of its own), closest first, each with its reference, its state (`needs you`,
-`resting` or `snoozed`), its title and its task:
+**Look first, then add.** `fy agenda ls` lists the open agendas; `fy agenda add` opens a new one and does not search
+for you. A ferret reads the list, and opens a new agenda only when none passes the test above. If one does, it puts
+the new ask there.
 
-```text
-Search, check, then open: these agendas are open, closest first.
-  ^A7  needs you  Ship the cache  &F9  ← carries &F9, which &F12 depends on
-  ^A2  resting    Relay choice
-
-Should this join ^A7? It does when all three hold: same place, same context, same pace;
-dependent things always share one. If unsure, join the closest. Add it there instead (nothing is opened):
-  fy agenda edit A7 --still-open 'Pick the relay region' --premise '…' --context '…'
-
-Open a new agenda only when none passes the test:
-  fy agenda add … --new "<why none fits>"
-```
-
-- **What a join carries.** `fy agenda edit` rewords an open agenda: it adds lines to what is still open, the premise,
-  the context and what is decided, but it cannot give the agenda a new question, options, a body, blocking, an
-  urgency or a deadline (the agenda edit verbs that can arrive later). So a **plain-words ask** (a line with its
-  premise and context) joins by the one printed `edit`, which keeps every line both agendas say: the old still-open
-  lines stay, the new ask is added to them, and the premise and context are the union of both. An item the owner
-  replied to is brought back by the same edit with `--question-answer '<the new ask>' --summary '<the new ask>'`, the old subject kept as a
-  still-open line. A **structured ask** (options, an approval, a form, questions, steps, a body, `--blocking`,
-  `--will-block`, `--by`, links, terms, an answer of its own such as `--up`, its own `--why` or `--resolve`, a different task, `--offer-close` onto an agenda that does not already offer the Done button) is never squeezed in:
-  the listing says what would be lost and the safe way out, `--new "<why none fits; closest is ^A7>"`.
-- **`--new` bypasses the refusal, not the listing.** With `--new "<why>"` the same search runs and the same list is
-  printed (to stderr, so `--json` still prints the raised item on stdout), ending "Opening a new agenda anyway: <why>";
-  then the agenda opens. `--new` always takes its reason; a bare or blank one is refused.
-- **At a terminal** the question is asked ("Should this join ^A7? [y/N]"). Only `y` joins (the edit is printed and
-  nothing is opened). Enter, `n` or anything else opens nothing either: the two ways out are printed, and a new
-  agenda needs `--new "<why>"`.
-
-- **The order.** An agenda carrying the task `--task` names, or a task that one depends on or blocks, comes first
-  (dependent things share one agenda); then the daemon's strong and weak related matches
-  ([work-search.md](work-search.md#the-related-check)); then the words they share; then the oldest.
-- **The candidates** are the items a ferret raised and can add to. The owner's own items, notices, held configuration
-  changes, gate items and the daemon's inputs are never listed.
-- **A ferret** (nobody at a terminal) is refused with the list and the two ways out; `--json` prints
-  `{candidates, related}` and refuses the same way. **A person at a terminal** is asked "Should this join ^A7?": yes
-  prints the edit and opens nothing, anything else opens nothing and prints the two ways out.
-- **With no candidate**, the add opens, unless the daemon's related check finds a STRONG match in someone else's work,
-  which refuses as before (`--related A3`, `--related F12`, `fy send`).
 - **Two decisions.** The add warns, and still opens, when the ask looks like two decisions: the one-line ask asks two
   questions or more, or its `-q` questions are wanted at different paces (one "now", one "next week"). The warning
   says both rules: independent decisions belong in two agendas, dependent ones share one. The heuristic is
-  `twoDecisionSignals` in `packages/cli/src/lib/agenda/two-decisions.ts`.
-- **A held configuration change** (`--confirms`) is its own item and skips the check.
+  `twoDecisionSignals` in `packages/core/asks/cli/lib/two-decisions.ts`.
+- **A held configuration change** (`--confirms`) is its own item.
 
 **What the daemon raises on a ferret's behalf.** An input request (`terminal_request_input`,
 `browser_request_input`) raises its own form item, because the form is what the owner answers. When the agent's
@@ -288,7 +248,7 @@ The owner is asked about one thing **once**:
   opening another (above), and a second open copy of the same ask is withdrawn.
 - **A second add is refused.** `fy agenda add --task <task>` by an agent, for a task whose ask is open, answers
   `invalid`, pointing to the agenda that carries the task: on the agent's own agenda `&F12 already asks the owner on ^A3,
-which carries the task; put yours on it: fy agenda edit A3 --where "<each existing point>" --where "<what you need>" (--where replaces them all, so repeat the ones already there)`, else naming that agenda and
+which carries the task: say yours there (fy agenda answer A3 "<what you need>")`, else naming that agenda and
   `fy task note F12 "<text>"`. An add with no `--task` that would take the focus task while that task is asking is
   raised **without** the task link, and the response carries `notes` (the CLI prints each as `Note: …`). If the task's
   ask cannot be read, the add is raised without the task, with a note saying so. Notices are never refused.
@@ -323,20 +283,14 @@ fields every item already carries, so an item from any daemon reads as exactly o
   (`[re ^A5 …]`), an answer to its ask (a choice, Approve, a typed answer, a form) and a request for more
   information all do. **An answer never closes an item**: it is kept on the open item (`ownerAnswer`) and
   delivered to the ferret as `[answer to ^A5 …]`, and the item leaves the owner's queue.
-- **The ferret's answer brings it back to Needs you, in its OLD place.** `fy agenda answer A5 "<text>"` (the same
-  request as `fy agenda edit A5 --question-answer "<text>"`) shows the answer above the item's ask and puts it back
+- **The ferret's answer brings it back to Needs you, in its OLD place.** `fy agenda answer A5 "<text>"` shows the answer above the item's ask and puts it back
   where it stood in the queue: the item's `waitingSince`, which is when it last STARTED needing the owner
   (`agendaNeedsYouSince`), is left as it was.
-- **A genuinely new ask re-enters fresh** (`waitingSince` is now): a replaced ask ([Editable asks](#editable-asks)),
-  or the ferret's answer after it took the item on as `working`.
-- **`fy agenda rest A5 --why "<what I'm doing>"`** takes an item on without asking anything yet: Resting, sub-state
-  **working**, quiet, never nudged. Refused on an item the owner snoozed.
+- **A genuinely new ask re-enters fresh** (`waitingSince` is now): the item the ferret raises in place of one it closed
+  (`done`, then `add`).
 - **Only the ferret marks it Done** (`fy agenda done`), once nothing more is expected; the owner's own done or
   dismiss closes it too. `fy agenda ls` shows each Resting item's age, so a finished one gets closed. A ferret's
   `done` on an item the owner answered needs no `--reason`: the question was answered.
-- **A blocker wakes a snooze.** A ferret's edit that newly sets `--blocking` on a snoozed item wakes it, fresh, as
-  `--now` does — but it is its own reason, outside the once-an-hour limit that `--now` keeps, so an item that woke as
-  urgent a moment ago still wakes for a new blocker.
 - **The silence nudge.** An item waiting on its ferret that the ferret leaves silent for **30 minutes**
   (`AGENDA_REST_NUDGE_MS`) gets the Warden's nudge (`rest-nudge.ts`): ONE message per ferret naming every item due,
   `[attention check] The owner replied on ^A5 «…» and is waiting on you…`, then again on a doubling backoff (1 h,
@@ -380,7 +334,7 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
 
 - **`stage`** is what the item needs from the owner right now — `explainer`, `question`, `plan`, `tracker`, `test`,
   then `done` — separate from its state (a question can rest; a tracker can need the owner). A ferret sets it with
-  `--stage` on `add` and `edit`; without one it is read from the kind (`agendaStageOfKind`: info is an explainer, a
+  `--stage` on `add`; without one it is read from the kind (`agendaStageOfKind`: info is an explainer, a
   permission or review a plan, a to-do a test, the rest a question).
   Every stage the item entered is kept, oldest first, in `stages` (at most 64); closing it adds `done`.
 - **THE TABS ARE THE ITEM'S LIVE DOCUMENT (&F923).** The owner: _"allow agenda's body to have TABS so they can
@@ -397,9 +351,7 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
      It is unchanged: the gate's How to test, a notice's task and older apps all keep reading `body`. A notice draws
      it in its ask and a task gate's body is its How to test, so for those it is not a tab.
   3. **The ferret's own tabs** — `tabs: [{ id, name, body }]`, at most 6 (8 tabs in all): one per KIND of content
-     (the rule below). `--tab-file "Name=file"` makes or rewrites one; `--rename-tab "Old=New"`,
-     `--move-tab "Name=1"` (1 = first of the ferret's own) and `--remove-tab Name`. All of them, in one `edit`, are
-     **one edit: one version, one revision** (`tabEdits`, at most 16, applied in order). A tab's `id` is its name's
+     (the rule below). `--tab-file "Name=file"` makes one on `add`. A tab's `id` is its name's
      slug at creation and stays through renames. A name is 1–32 characters on one line, with no `=`, unique ignoring
      case, never a fixed tab's (nor `main` or `body`), and never another tab's id, so a name or an id always means one
      tab: a reference is read as a name first (ignoring case), then as an id. Their words share 200,000
@@ -409,8 +361,8 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
     by content type, unless there's no serial dependency. for example, a long continuous report should STILL be 1 tab.
     but steps, tracking, status etc or different type of results or wtv etc can be different tabs"_. So: - **Where we are now stays the main tab.** - **Each kind of content is a tab of the ferret's own, named for what it holds**: the work's Steps, Status,
     Tracking, Results, Decisions, Risks, a second kind of result. - **Serial content is never split**: a long continuous report, explainer or argument, where each part builds on
-    the last, stays ONE tab, "The full picture". Only parts with no serial dependency on each other are split. - **One kind of content is one tab**: a ferret never invents tabs to fill the row. - **With everything in tabs of its own, the body may stay empty** (an empty tab is not drawn). - **The daemon hints, never refuses**: `add` and `edit` print "the body has N sections in M characters: if they
-    are different kinds (steps, status, results…), give each its own tab with `agenda edit <id> --tab-file
+    the last, stays ONE tab, "The full picture". Only parts with no serial dependency on each other are split. - **One kind of content is one tab**: a ferret never invents tabs to fill the row. - **With everything in tabs of its own, the body may stay empty** (an empty tab is not drawn). - **The daemon hints, never refuses**: `add` prints "the body has N sections in M characters: if they
+    are different kinds (steps, status, results…), give each its own tab with `agenda add --tab-file
 "Name=file"`; keep a continuous report, where each part builds on the last, as one tab" when the body is over
     4,000 characters with 3 or more top-level (`#` or `##`) headings outside fenced code
     (`AGENDA_MIXED_BODY_LENGTH`, `AGENDA_MIXED_BODY_SECTIONS`). Only the ferret knows whether its sections build on
@@ -419,11 +371,9 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
   - **The brief previews the main tab**: the detail panel and the board's brief draw decided so far, still open, then
     **Where we are now** (`whereWeAre`), and one line **Also in the item: Decisions, Risks** naming the ferret's own
     tabs, so the brief never hides that the item holds more.
-  - `fy agenda show <id> --tab <main|body|name>` prints one tab exactly as written, so a ferret can change it and write
-    it back whole; `show` lists the tabs, `show --json` gives `whereWeAre`, `body` and `tabs` as stored.
+  - `fy agenda show <id> --tab <main|body|name>` prints one tab exactly as written, so a ferret can read one; `show` lists the tabs, `show --json` gives `whereWeAre`, `body` and `tabs` as stored.
   - The owner's model: _"the chat is the stream of log, the body is the DB, like an event store."_ So:
-  - **The ferret rewrites a tab whole whenever it changes**, so the tabs always hold the whole current state; they
-    are what the item's versions keep and what the Changes diff compares first.
+  - **The ferret writes every tab whole**, so the tabs always hold the whole current state of the item it raises.
   - **The conversation is only the log.** The ferret answers there briefly and points at the tabs; it never retypes
     a tab into the conversation.
   - **Explainer mode by default, in hypermedia — the parts the agenda draws.** The agenda reads a tab as Durian
@@ -438,7 +388,7 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
     code in a tab, so use Durian's accordion part where Durian reads the tab.
     **GAP:** a fold written as a plain Markdown block (for example a fenced or directive fold block) is not built; it would
     take a remark plugin that turns that block into a `<details>` the agenda segment renders, with its own tests.
-  - `fy agenda --help`, `add --help` and `edit --help` say this whole (`AGENDA_BODY_RULE`); the Agenda-mode prompt
+  - `fy agenda --help` and `add --help` say this whole (`AGENDA_BODY_RULE`); the Agenda-mode prompt
     says it in short.
 - **`detail`** (`--detail`) is the context explained from zero, for a reader new to the topic; the app draws it
   folded away.
@@ -446,140 +396,6 @@ first**, then those it is **working** on, each oldest rest first, then the snooz
 The app draws them in the item view ([The item view](#the-item-view)): the stage on the head's chip, the tabs under
 what the item needs from the owner (the main tab open), the detail folded, and every earlier stage in the folded
 activity log.
-
-### Editable asks
-
-**A ferret's edit may REPLACE the ask**: its `ask`, `kind`, `answers` and `questions` (their options too). On the
-command line `fy agenda edit A5 --kind <kind> --option … --question …` composes the new ask as `add` does.
-
-- **What is a replacement.** An edit that names a `kind` (even the one the item already has: `--kind reply
---summary "…"` is the ferret saying "this is a different question"), or that changes the options (`ask`,
-  `answers`, `questions` with other options or another shape, or a form's `fields` added, removed, retyped or given
-  other options), replaces the ask. Rewording alone — the summary, body, context, `questions` text over the same
-  options, a field's label, `--blocking` — is an ordinary edit: the ask, its version and the item's place in the
-  queue stay.
-- **A replaced ask is a new ask.** The item re-enters the queue as its one entry, fresh; `askVersion` moves on (1
-  when absent); the edit is recorded as a revision (and a stage change when the kind moves). The owner's answer to
-  the old ask (`ownerAnswer`) goes, and so does the ferret's old answer to their question unless the edit gives a
-  new one. An answer that failed to deliver (`undelivered`, which the app offers as Retry) goes too: its payload
-  answers the old ask and must never be blessed with the new version. A new kind with no ask of its own drops the
-  old one (an explainer has no options).
-- **A replacement drops the shape of the ask it replaces.** A kind change drops the old `ask`, `answers`,
-  `questions`, `optionDetails`, `fields` and `steps` (a question becomes an info item, a todo a reply, a form
-  anything else). A new ask of the same kind (an explicit `--kind`, or a new `ask` or `answers`) drops the old
-  `questions` and `optionDetails`, which described the ask it replaces and would otherwise sit beside the new one
-  or name an option it no longer offers. The replacement is validated as the composed item, and the revision records
-  what was removed. The edit may give the new ask its own.
-- **An answer to the old ask is refused `409 ask_changed`**, never applied to the new options: an answer request
-  names the `askVersion` it was given to, and one that names an older version is refused (a stale tab, the undo
-  window, a held send). **The app always names it**: it stamps the version of the ask on screen when the answer
-  action is created, keeps it through the undo window and the outbox, and sends it with the dispatch.
-  The CLI names none, so its answers are checked only as below.
-  An answer that names none is checked only where it cannot be stale: a **human's** answer with no version is
-  refused `409 ask_changed` once the ask has been replaced, so an older app is locked out of a replaced ask
-  until it reloads; the answer of a ferret's own `done --choice`, and any answer to an ask never replaced, are
-  taken as before.
-- **A Done or a Skip given from the ask is checked the same way.** A to-do's Mark as done, and any answer that closes
-  the item, is an answer to the ask on screen: the app names its `askVersion` on the `resolve` or `dismiss`
-  request, so a Done held in the undo window never closes the question that replaced the to-do (`409
-ask_changed`, the new question stays open). A close that names no version — the owner's own explicit closing of
-  the item as it stands, an older app, the ferret's `done` — closes whatever the item asks now.
-- **A stale "Answer to your question" clears**: `fy agenda edit A5 --clear-question-answer`.
-- A configuration change's ask is fixed (Allow, Deny, Discard change), and a notice or input has none: those
-  are refused.
-
-### Patch: the item as one document
-
-The owner: _"can you make it such that they modify agendas and tasks as YAML or JSON as patched?"_ (&F957),
-_"make sure the WHOLE agenda … body, premise, context, current state, all tabs (todo, reports, explainers etc) and
-what I need from you, the options and how to reply are ALL updated correctly"_, and _"updating agenda should be read
-=> edit, not just patch. we need to read to know what needs to be updated, else there might be many segments that
-might be outdated!"_. So an update is **read the whole item, update every part that is out of date, write it back as
-one patch** — and the read is enforced, not only taught.
-
-```sh
-fy agenda show A5 --yaml > a5.yaml   # the whole editable document, with the item's revision
-$EDITOR a5.yaml                      # update every part that is out of date
-fy agenda patch A5 --file a5.yaml    # one atomic edit; --file - reads stdin; JSON works too
-```
-
-- **READ BEFORE WRITE: the revision is required.** `show --yaml` prints `revision:` first: a fingerprint of what
-  the item says now (`agendaItemRevision`, owned by the protocol so the CLI and the daemon compute it alike). It
-  covers every field the document holds, the ask's version (`askVersion`), the stage and the owner's latest answer
-  (`ownerAnswer`), so the owner answering, the ask being replaced, or anybody rewriting any part moves it on. A patch
-  without it is refused before anything is sent; a patch whose revision is not the item's is refused `stale` (409) —
-  by the CLI against the item it just read, and by the daemon against the item as stored at the moment of the
-  write, so a change that lands in between is never overwritten unseen. The answer is always the same: read it
-  again, update what is out of date, patch it back. The revision is a concurrency check, not a credential: it is
-  derived from words the reader already holds and proves nothing about who may write.
-  **GAP:** the owner's chat in the conversation that has not become an answer (`ownerAnswer`) does not move the
-  revision; and `fy agenda edit`'s single-field flags still write without one (they change one named field on
-  purpose) — the teaching points every whole-item update at `show --yaml` → `patch`.
-- **Semantics: JSON Merge Patch (RFC 7386), one level deep.** A key that is present replaces that field; a key
-  that is absent leaves it alone; `null` removes it. `tabs` is the one map that merges by key: each **tab is
-  addressed by its name** (or id, as `--tab-file` reads it): a name with Markdown makes or rewrites that tab, a name
-  with `null` removes it. Every other value — a list (`decided`, `links`, `steps`, `questions`…) or an object
-  (`recommendation`, `ask`) — is **replaced whole**, never merged: each is one small value a ferret rewrites as a
-  unit, and merging inside a list has no stable key. A point list (`premise`, `context`, `decided`, `stillOpen`,
-  `impact`) may be a list of plain lines or one Markdown string, as `--premise` and `--json-file` take it.
-  New tabs go after the existing ones, in the patch's order; a rename or a move is `edit --rename-tab` /
-  `--move-tab`, because a patch's key IS the name.
-- **One patch is one edit.** The CLI parses the document (zod, `AgendaPatchSchema` in the protocol), compares it with
-  the item as it stands, and sends ONE `edit` request carrying only what differs and the revision — the same action,
-  route, validation, read-cold lint, governance (an agent edits only an item it raised; a sub-ferret raises and edits
-  nothing) and hand-back rules as `edit`. So it is all or nothing: one version, one revision, or a refusal and no
-  change. There is deliberately **no second write route**: a second path would be a second set of rules to keep
-  equal.
-- **Unchanged values are not sent.** A document written back as it was read changes nothing and sends nothing
-  (`nothing changed`). This matters for the ask: `kind`, `ask`, `answers`, `fields` and the options of
-  `questions` replace the ask only when they **differ** from the item's ([Editable asks](#editable-asks)), so a
-  round-trip never re-asks the owner by accident. When the ask does change, the values it depends on
-  (`questions`, `optionDetails`, `fields`, `steps`) that the document still gives are re-sent too, because the
-  daemon drops whatever a replacing edit does not give again.
-- **What the document holds — every part the owner reads that a ferret writes.** `revision`, `title`, `summary` (the
-  one-line ask), **`why`** (the line saying why it is asked) and **`howToResolve`** (how the owner resolves it) — both
-  editable since `agenda.patch.1`, so a line written for the item's first ask can follow the ask it carries now —
-  `stage`, `premise`, `context`, `decided`, `stillOpen`, `terms`, `questions`, `recommendation`, `optionDetails`,
-  `impact`, `urgency`, `blockingNow`, `willBlock`, `neededBy` (ISO, `in 3h` or `17:00`, as `--by`), `links`, `steps`,
-  `questionAnswer`, `whereWeAre` (the main tab), `body` (the full picture), `tabs` (name → Markdown), `detail`, and
-  the ask itself (`kind`, `ask`, `answers`, `fields`). `show --yaml` prints every one the item has, multi-line Markdown
-  as YAML block text.
-- **What stays fixed, and why.** The conversation and history (the log of what was said: only `answer`, `log` and the
-  owner add to it), the owner's answer, the state, stage history, versions, the task asks an item carries (the item's,
-  not the ferret's), who raised it and when, the source and the item it belongs to. They are records of what
-  happened or belong to someone else, so no patch rewrites them; `show` prints them.
-- **Unknown and read-only keys are refused**, each by name, with the keys a patch takes: a typo never silently does
-  nothing. Every problem is said per field (`tabs.Status: a tab's words are 1 to 200,000 characters`), all at once.
-- **What `null` may remove**: `decided`, `stillOpen`, `terms`, `recommendation`, `optionDetails`, `impact`,
-  `urgency`, `blockingNow` (or `false`), `willBlock`, `neededBy`, `links`, `questionAnswer`, `whereWeAre`, `body`,
-  `detail`, and any tab. It never removes `title`, `summary`, `why`, `howToResolve`, `premise` or `context` — a cold
-  reader starts from them, so they are rewritten, never dropped — nor the ask's shape (`kind`, `ask`, `answers`,
-  `questions`, `fields`, `steps`): a new ask replaces it.
-- **It needs a daemon that reports `agenda.patch.1`**, which takes the edit's `revision`, `why` and `howToResolve` and
-  widens its `clear` list; an older daemon is named before anything is sent (`fy daemon update`).
-- **Never a secret.** The document has no token, digest or credential field and refuses unknown keys, so a patch
-  cannot carry one; the read-cold lint still flags what a cold reader cannot follow.
-- `--now` is a flag, as on `edit`: it wakes an item the owner snoozed.
-
-An example — rewrite the main tab and the Status tab, drop the Risks tab, record a decision, and ask anew:
-
-```yaml
-revision: 1x9k2m3q0a7b
-summary: Ship the patch command this week?
-why: The command is built and reviewed; shipping it needs your yes.
-whereWeAre: |
-  ## Where we are now
-  The patch command is built and reviewed; CI is green.
-decided:
-  - JSON Merge Patch, tabs by name
-stillOpen: null
-tabs:
-  Status: |
-    - Now: waiting for the merge
-    - Next: teach it in the prompt
-  Risks: null
-kind: yesno
-```
 
 ### No size limit
 
@@ -684,16 +500,10 @@ fields. **A chat reply is not a turn at all: it rests the item** (stored as `par
 
 ## Handing it back
 
-On the ferret's turn there are a few ways out. An item RESTING on the owner's reply or answer (see [States](#states))
-is off their list: a plain `edit` updates the item and leaves it resting, `fy agenda answer` brings it back to its old
-place, and a bare `surface` is refused there. **None of them pings the owner.**
+On the ferret's turn there are two ways out. An item RESTING on the owner's reply or answer (see [States](#states))
+is off their list: `fy agenda answer` brings it back to its old place. **Neither way pings the owner.**
 
 - `fy agenda answer <id> "<text>"` — answer the owner on it: it is theirs again, in its old place.
-- `fy agenda edit <id> …` — change the item (settled answers, what is still open, its stage). Any edit by the raising agent on its own turn for more information hands the item back to the owner,
-  even one that changes nothing. (Not an item resting on a reply: that edit keeps it resting, unless it answers on
-  it.)
-- `fy agenda rest <id> --why "…"` — take it on, quiet, while working.
-- `fy agenda surface <id> [--why "…"]` — hand a discussed item back as it stands.
 - `fy agenda done <id>` / `dismiss <id>` — close it, once nothing more is expected.
 
 A human's edit never changes whose turn it is.
@@ -710,8 +520,7 @@ The ferret receives the message as
 **A reply is not an answer, and it is not "still open" either.** Each referenced item RESTS at once, waiting on
 the ferret (next section). The message itself is the delivery: the ferret reads `[re ^A5 …]` in its chat,
 and the daemon sends nothing else (a `replied` change that no observer reacts to). A notice is never
-referenced. If the ferret finishes a turn without touching a referenced item (an `answer`, `rest`, `edit`, `done`,
-`dismiss` or `surface` naming it), the daemon nudges it once (nudge-once keys on the `[re ^A…` opener); after that
+referenced. If the ferret finishes a turn without touching a referenced item (an `answer`, `done` or `dismiss` naming it), the daemon nudges it once (nudge-once keys on the `[re ^A…` opener); after that
 only the 30-minute silence nudge ([States](#states)) speaks. The turn-end nudge says: "Owner replied about ^A5; it
 rests, waiting on you. Answer on it: `fy agenda answer A5 "<text>"` (back on their list), or `fy agenda done A5`
 when nothing more is expected." It never says it is the ferret's turn to hand the item back.
@@ -720,7 +529,7 @@ Picking an option on the item (`respond`) answers the item and rests it, waiting
 it no longer closes it. `--other "<words>"` remains on the CLI and in the app for "none of the options"; chat no
 longer guesses it.
 
-## The conversation, versions, merge and split
+## The conversation and versions
 
 ### The conversation
 
@@ -731,9 +540,7 @@ This avoids a separate sidecar commit that could keep the words but lose the sta
 is that a write rewrites the full ledger; there is no cap and no truncation of the durable thread.
 
 Each entry is `{ at, by: owner | ferret | daemon, text, via, fromChat?: { messageId, at } }`. Insertion is chronological;
-timestamp ties keep insertion order. Chat text keeps its exact indentation and trailing whitespace. A backdated log
-inserts at its source time. A merge interleaves both full threads, keeping the survivor's entries first on ties.
-
+timestamp ties keep insertion order. Chat text keeps its exact indentation and trailing whitespace.
 The optional item fields `conversationCount` and `conversationLastAt` describe the full thread. `conversation` is only
 a recent tail of complete entries, at most 8,192 JSON characters; an entry larger than that remains available through
 the conversation route. These fields do not count toward the bounded own-content budget. Items and version snapshots
@@ -743,13 +550,13 @@ stay schema-valid under the item transport bound regardless of how much conversa
 The response has `total`, `index`, `offset`, an optional `entry`, and an optional `next: { index, offset }`. Each fragment
 holds at most 16,384 UTF-16 code units of one entry's text; concatenate fragments of the same index verbatim. Follow
 `next` until absent. An empty thread has no entry. Cursors describe the current chronological thread: restart at zero
-if the item changes while paging, because a backdated entry or merge can change indices. Add `version=<n>` to page
-a frozen historical thread instead; its order and text remain fixed even after a later merge or backdated log. The route requires
+if the item changes while paging, because the thread can change between reads. Add `version=<n>` to page
+a frozen historical thread instead; its order and text remain fixed. The route requires
 `operator`, serves `any` caller allowed to read the session, and never treats relayed loopback as host arrival.
 
 Every path that carries words writes the conversation in the same transaction as its state change: a chat
 `[re ^A5 …]` reply, the Inbox composer, textual owner answers (including free text without a note), optional notes,
-`fy agenda answer`, `needs-info`, `discuss`, `rest --why`, `surface`, gate notes and closing notes.
+`fy agenda answer`, gate notes and closing notes.
 
 **Migration.** Earlier ledgers read as version 4. A stored embedded conversation is moved intact into the full-thread
 map; otherwise the migration seeds both archived owner-history records and live history notes and textual responses,
@@ -762,19 +569,6 @@ by an earlier daemon cannot be recovered. The existing PWA `item-conversation.ts
 the item view draws the stored thread (see [The item view](#the-item-view)).
 `agenda.conversation.1` stays the health flag the CLI checks, and the new fields are optional.
 
-### `fy agenda log`
-
-`fy agenda log A5 --reply "<text>" | --rest "<what I'm doing>" [--message <id>]`
-
-The ferret never retypes the owner's words. The daemon copies them **verbatim** from the session's own message store
-(its queue and send ledger): the owner's latest message, or `--message <id>`, tagged `fromChat` with the message id
-and time. The owner's words rest the item. `--reply` then answers them: the item goes back to the owner's list in its
-old place, as `answer` does. `--rest` says what the ferret is doing, and the item stays Resting, working.
-
-Refused: a message that is not the owner's (`forbidden`), a message that is not in this session (`not-found`; no other
-session's messages are visible), a message id already logged on the item (the log is idempotent per message id), and an
-item the caller may not edit (the sub-ferret rules below apply).
-
 ### Versions
 
 Every change that writes an item keeps the **whole item** as it was left, numbered from 1, in a sidecar beside the
@@ -784,8 +578,7 @@ order, including backdated insertions and merges, without copying the same long 
 on its own (the app puts any two side by side) and a diff chain is only as good as its oldest link — one lost line
 would corrupt every version after it. The board file holds the item as it is now, within the bounds an older app reads
 (20 history entries, 10 revisions); the sidecar holds how it got there, uncapped. An item from before versions is kept
-as it stood first (change `carried`) when it is next changed. A merge or a split makes a version of each item it
-touched. Before writing versions, the repository syncs the exact mutation drafts and next ledger to
+as it stood first (change `carried`) when it is next changed. Before writing versions, the repository syncs the exact mutation drafts and next ledger to
 `agenda-versions.pending.json`, with `base` (a digest of the `agenda.json` it was prepared from, taken from the read
 the change already made), `ledger` (the exact text of the `agenda.json` it commits, with the history records to append
 and the cursor they append from) and `result` (the digest of that text). An archive failure rejects the request and leaves that intent for
@@ -809,7 +602,7 @@ store holds, its version is taken off the end of the item's versions, by the dra
 latest version, never shows in its history, and the number is reused by the next change. A version that a later change
 recorded after it is left alone, and the conversation words the voided version referenced stay in the content-addressed
 words table (harmless: the table is keyed by content and nothing refers to them). A retry after an uncertain acknowledgement uses the same per-item transaction identities,
-so partial merge/split batches and commits whose replies were lost never duplicate or omit a version. The intent is
+so partial batches and commits whose replies were lost never duplicate or omit a version. The intent is
 removed only after the hot ledger commit and an idempotent copy of its original change event to
 `agenda-changes.pending.json`. That event keeps the actor, origin (`board` or `conversation`), affected items and
 snapshot. The service drains these events through its ordinary raised/change observers after a read or mutation,
@@ -821,8 +614,7 @@ Delivery is attempted at most five times, with delays of 1, 2, 4 and 8 seconds b
 retries before the deadline do not attempt it again. Those delays are earliest times: the periodic drain (the `changes`
 job, every 5 seconds, visiting only sessions that still hold an event) is the next look after the deadline unless a
 read or mutation of that session comes sooner, so the 1 and 2 second delays are in effect up to 5 seconds. A pending, backing-off or parked event is a FIFO barrier for
-its item: later events for that item wait until it is durably accepted. Merged items share that barrier with their
-survivor, including through successive merges; a split child is an independent item. Unrelated eligible events
+its item: later events for that item wait until it is durably accepted. Unrelated eligible events
 continue past a failing event. Every
 failure is logged. After the fifth failure the event stays parked in `agenda-changes.pending.json`, with a warning
 naming the session, event and file; it is never silently dropped. After repairing delivery, an operator can remove
@@ -856,7 +648,7 @@ removing its `conversations` and `carriedEntries` keys from the hot ledger. Prev
 path on the next change. Preserved unreadable entries are live: their conversation and carried-snapshot keys stay
 in the hot ledger until the entry is actually pruned, even when it has no archive yet. Active threads remain uncapped. The unchanged conversation route reads a pruned item
 from its latest archive version, and historical version reads remain available. A crash between archive and hot
-commit replays the durable intent without losing words. Merge and split still require open items.
+commit replays the durable intent without losing words.
 
 The `agenda-versions` worker owns SQLite opens, initialization, legacy JSONL parsing, reads and commits. The session
 transaction queue awaits each archive request before committing the ledger; no version writes run behind that queue.
@@ -871,72 +663,6 @@ has seen a later version keeps it), and refused for a version the item does not 
 
 Declared GAPs: rolling a daemon back leaves the sidecar in place, and an older daemon does not write to it, so versions
 made meanwhile are missing; a snapshot is the item, so an item at the 1 MB transport bound writes a snapshot that size.
-
-### Merge
-
-`fy agenda merge A2 A5` merges A5 **into** A2 (`POST …/agenda` with `{ action: 'merge', id, from }`). The two
-conversations are interleaved by time, and all tasks, task asks and links of both are kept (a merge that would pass a
-bound is refused, never trimmed). A2 keeps its state and its ask. A5 closes as `merged into ^A2`, and the two point at
-each other (`mergedFrom` on A2, `mergedInto` on A5), A5's versions kept.
-
-[Task asks](#task-asks) move to A2, and A5 closes carrying none:
-
-- **One ask per task and entry.** When both carry the ask of the same task's same entry into its lane, A2 keeps one:
-  the one the owner got further with (an answer, then a Not yet), else A2's own. Every receipt is kept.
-- **Still asking.** An ask still waiting on the owner does to A2 what putting it there does: a resting or snoozed A2
-  wakes into Needs you, at stage `test` or `plan`.
-- **Refused.** More asks than one agenda carries (16 in all, answered or not: no answer or receipt is dropped to fit), or an A2 that cannot carry a task's ask (an input, a
-  confirmation, a task plan, …).
-- **Answering.** The owner answers the ask on A2 as before: owner only, the task moves first, the same receipt and
-  replay. An answer that names its ask (`cardAsk`) but reaches A5, from a screen that still shows it, is answered on
-  A2. An answer from an app that names no ask finds nothing on A5 and is refused.
-
-Who may: the owner, or a lead over its own items and its sub-ferrets'. A merge is within one board, so across sessions
-only items in the same agenda home (one lineage) can be merged. Refused: an item with itself, into or from a done item,
-a gate item from before task asks, a notice or a task the daemon acts on, and a caller the item is not theirs to
-address.
-
-In the app, an open plain conversation offers **Merge with…** in the item's ⋯ menu; it opens the picker under the head, by the lineage lines. The picker asks "Merge this item with
-which open agenda?" and lists the other open plain conversations on the same board by id and title, each title once.
-A confirm step says what will happen before anything is sent, and repeats no title (the picker just showed it): the
-heading "Merge ^A2 into this item?" (the `^A2` is a reference, opened as in a message), one line, "^A2 closes; this item
-keeps its ask. Both conversations and all tasks are kept.", and the checkbox "Keep ^A2 instead". The viewed item
-survives by default, and the checkbox flips it ("Merge this item into ^A2?", "This item closes; ^A2 keeps its ask. …").
-The choices sit in the fixed order: Cancel on the left, **Merge** on the right; Cancel leaves the panel, and the
-picker is reopened from ⋯ with **Merge with…**. There is no grant to gate on: the daemon decides by who acts, so the app offers the button
-only when the host can send a merge and the item is an open plain
-conversation, and a refusal from the daemon is shown in the panel in the daemon's own words. A merged item shows
-**Merged into ^A2 (its title)** as a link, and the survivor shows **Merged in from ^A5 (its title)**. A merged-away agenda is closed, so
-its title is read from the board's resolved records as well as its open items. An Inbox item that says it merged
-another in, whose conversation board this device does not yet hold (only the machine's roll-up, which lists open items
-alone), reads that one board once, so the title appears; until it lands, or if that read fails (it is tried again), the
-line names the bare id. A machine with no merge never shows the
-button, and the machine's own agenda (`machine-agenda`) offers none.
-
-### Split
-
-`fy agenda split A5 --title … --premise … --context … "<ask>" [--move-tasks F12,…] [--stage …]` raises a new item for
-the part of A5 that stopped passing the one-agenda test. The new item is the same ferret's, with its own ask and its own
-place in the owner's queue (one Needs-you entry per item); it and A5 point at each other (`splitFrom`, `splitInto`),
-and the tasks named in `--move-tasks` go along. A5 keeps its state, ask and conversation. Refused: a task A5 does not
-hold, a gate, a notice or a task the daemon acts on, and a request an open item of the ferret already makes.
-
-A task A5 carries only through its [task ask](#task-asks) can be moved too. A moved task's asks go with it:
-
-- **The new item carries them,** answered or not, at stage `test` or `plan` when one still waits on the owner.
-- **A5 keeps the rest.** When A5 asked the owner nothing but the asks that moved, it does not sit in Needs you with
-  nothing to answer: a ferret's thread goes back to the turn the first of them woke it out of, and the task's own
-  agenda rests on its ferret.
-- **Refused:** a new item that cannot carry a task's ask. A split off the task's own agenda is the daemon's item, not
-  the task's agenda, so moving its task is refused; merge the two instead.
-- **Answering.** The owner answers on the new item as before. An answer that names its ask but reaches A5 is answered
-  on the new item.
-
-The app shows both links as references through the one reference renderer: **Split from ^A3 (its title)** on the new
-item and **Split into ^A7 (its title), ^A8 (its title)** on the original, each `^A…` opening as it does in a message.
-Each target carries its title when the board holds it, so a link never points outside the agenda without saying what it
-points at; a target the board does not hold is the bare id. The app has no split button: a
-split is a ferret's act, and a plain "Split off…" can follow once the owner may split by route.
 
 ## Parked items
 
@@ -953,23 +679,14 @@ waits on the ferret ([States](#states)). Otherwise an item a ferret never touche
 ever, and closing it would lose it when the ferret still needs something.
 
 - **The words are kept.** The reply text, or an answer's note, is a `replied` entry in the item's history, whole up
-  to the reply bound. A reply with no words (a bare chip) records the entry without a note. Any wait (more
-  information, a discussion) ends: the reply answered it.
-- **It stays off the list until the ferret answers on it.** A plain `fy agenda edit <id> …` by the ferret updates the
-  item (the living summary) and **leaves it resting**: no `waitingSince` bump, nothing unread, no badge.
-  `fy agenda answer <id> "<text>"` brings it back to the owner **in its old place** (`waitingSince` unchanged); a
-  replaced ask (`edit --kind …`) brings it back fresh. `fy agenda done <id>` / `dismiss <id>` closes it **without
+  to the reply bound. A reply with no words (a bare chip) records the entry without a note.
+- **It stays off the list until the ferret answers on it.** `fy agenda answer <id> "<text>"` brings it back to the owner
+  **in its old place** (`waitingSince` unchanged). `fy agenda done <id>` / `dismiss <id>` closes it **without
   telling the owner** (no push, no buzz, no badge change): the CLI prints "A5 closed; the owner is not notified
   (they had already replied)", and the item shows under Resolved as usual.
-- **The daemon still takes `--back`** from an older CLI: a `--back` with the whole item refreshed (`--summary`, `--premise`, `--context`)
-  brings the item back fresh, and one that leaves one out is refused (`invalid`, naming the missing flags); so is a
-  bare `fy agenda surface <id>` of a resting item.
 - The app lists it under **Replied (n)**; the owner can bring it back themselves ("Back to my list"). The Inbox does not wait for the next board read: a reply sent from an open Inbox item is shown as replied at once, with an Undo (see "In the Inbox").
 - **Warden items follow the same rule.** A daemon-raised item the owner replied to parks like any other; it is
   not raised again for the same anomaly while the Warden's "already told" record holds.
-- **Discuss is separate.** The owner's explicit Discuss (and a request for more information) still puts the item
-  on the ferret's turn and counts as a request; it rests too, waiting on the ferret, and any edit of the ferret's
-  hands it back.
 
 ### Snoozed
 
@@ -985,11 +702,8 @@ list, `snoozePicks`, for both; Custom… asks for the time on a sheet); on the c
 - **It comes back fresh** (`waitingSince` is the wake), unread, on the owner's turn. The phone buzzes only when
   it blocks the ferret or has a deadline, once per wake (see [notifications.md](notifications.md)).
 - **The ferret is told without text tags**: the state is the item's own field, and `fy agenda ls` says
-  "snoozed by the owner until …". A ferret's `edit` or `surface` leaves a snoozed item asleep (an edit still
-  changes its words). Only `--now` — it is urgent — wakes it, and a ferret may do that **once an hour per item**
-  (`urgentAt`; a second try inside the hour is refused as `rate-limited`). A **newly blocking** edit (`--blocking`)
-  wakes it on its own, outside that throttle: an item that woke as urgent half an hour ago still wakes for a new
-  blocker.
+  "snoozed by the owner until …". A ferret cannot wake a snoozed item;
+  it waits for the owner or the timer.
 - Only the owner snoozes and unsnoozes; only the daemon's own timer wakes. A notice is read, not snoozed.
 - **The app always offers it**: snooze and unsnooze go to the daemon like any other action, and whatever the
   daemon answers is shown as it said it — the app adds no "needs an update" wording of its own for a snooze.
@@ -998,7 +712,7 @@ list, `snoozePicks`, for both; Custom… asks for the time on a sheet); on the c
 ferret's turn. When a board is read, an item still waiting on the ferret only because of an owner reply is
 parked as `replied` at the reply, and an item closed as `replied` is open again, parked as `replied` at its
 close — newest first, and only while the board has room (the per-session cap, and the agent cap for a ferret's
-item); the rest stay closed, and `surface` or `edit` still reopens one. It is pure and idempotent
+item); the rest stay closed. It is pure and idempotent
 (`parkOwnerReplies`), and the next write persists it. Every item it parks then rests, as the [ledger version 2 migration](#the-migration-ledger-version-2) says.
 
 ## What an item blocks
@@ -1014,10 +728,7 @@ Three optional fields say how much the owner's answer matters:
 `--by` takes an ISO time (`2026-10-29T17:00:00Z`, local when it names no offset), a wait (`in 3h`, `in 90m`,
 `in 1d`, `in 1h 30m`) or a clock time (`17:00`, its next occurrence). Anything else is refused with these forms.
 
-On `edit`, each field is set again or taken off by name: `--not-blocking`, `--clear-will-block`, `--clear-by`.
-These send `clear: ['blockingNow' | 'willBlock' | 'neededBy', …]`, because the fields have no empty value; a
-request that sets and clears the same field is refused. Edits are kept in the item's revisions like any
-other field. `fy agenda ls` prints them as `blocking now`, `will block` and `needed by`, under the turn.
+`fy agenda ls` prints them as `blocking now`, `will block` and `needed by`, under the turn.
 
 The daemon does not decide when to push for these: stopped and deadline pings are
 covered by the notification policy ([notifications.md](notifications.md)).
@@ -1049,6 +760,7 @@ hit on one, open the **Inbox** item, never a `/session/<id>` page.
 - **Visible to search.** Machine items are indexed for `/v1/search` and the `search_work` tool like a session's
   agenda items, so any caller who may search work can read their text. That is the same exposure session items
   already have; it is not an extra privilege, and the owner-only `GET` stays the only route that lists the board.
+- **Ping decides the buzz.** A Warden notice buzzes the phone exactly when its request says `ping` (urgency `NOTICE_BUZZ_URGENCY`, which Access buzzes from, once per ask, so an in-place re-word never buzzes again); without `ping` it is quiet. The orphans list always pings (only the owner can act on those tasks); it is raised again only when a task joins it.
 - **One item per cause.** The same `sourceRef` refreshes in place:
   - `warden:auto-move-failed` — "N ferrets could not be moved", listing each (up to 12, then "…and N more."). A
     ferret that stops, is gone, or moved to another login drops off; the item resolves when the list is empty. A
@@ -1209,35 +921,50 @@ not take ferret credentials; `fy --as-owner`; `FY_TOKEN` set in a pane; and any 
 
 ## Verbs
 
-`fy agenda add | edit | patch | answer | rest | log | merge | split | step | show | ls | history | surface | snooze | unsnooze | done | dismiss | needs-info | discuss | send-now`
+`fy agenda add | answer | show | patch | ls | history | snooze | unsnooze | done | dismiss`, and `fy agenda` (`open`), `fy agenda mode`, `fy agenda clear`
 
-| Verb                                | Does                                                                                                                                       |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `add`                               | Open an item with `--title` and its ask; `--stage`, `--where`, `--detail`. Lists open candidates; `--new "<why none fits>"` opens another. |
-| `add --offer-close`                 | With `--task`: the owner may close the task with the same tap that resolves it.                                                            |
-| `add --task <task>`                 | Refused for an agent when the task is already asking the owner ([One ask per thing](#one-ask-per-thing)).                                  |
-| `edit <id>`                         | Rewrite the item, its stage, `--where`, `--detail`; on the ferret's turn hands it back. A resting one stays.                               |
-| `edit <id> --kind <kind>`           | Replace the ask (with `--option` / `--question`): it asks again, fresh ([Editable asks](#editable-asks)).                                  |
-| `patch <id> --file <f\|->`          | Change the item as ONE YAML or JSON document (merge patch; tabs by name): one atomic edit ([Patch](#patch-the-item-as-one-document)).      |
-| `edit <id> --clear-question-answer` | Take a stale answer to the owner's question off the item.                                                                                  |
-| `answer <id> "<text>"`              | Answer the owner on it; a resting item goes back to their list in its old place.                                                           |
-| `rest <id> --why "<what>"`          | Take it on without asking anything: Resting, working, quiet, never nudged.                                                                 |
-| `log <id> --reply\|--rest`          | Copy the owner's chat words onto the item verbatim, then answer or rest ([`fy agenda log`](#fy-agenda-log)).                               |
-| `merge <into> <from>`               | Merge `<from>` into `<into>`: one conversation, every task kept ([Merge](#merge)).                                                         |
-| `split <id> …`                      | Split a new item off `<id>`, linked both ways ([Split](#split)).                                                                           |
-| `surface <id>`                      | Hand it back to the owner, unchanged (silent). Refused for a resting item.                                                                 |
-| `snooze <id>`                       | The owner's: put it away `--for 4h` or `--until 17:00`; it comes back fresh.                                                               |
-| `unsnooze <id>`                     | The owner's: bring a snoozed or resting item back to the list now.                                                                         |
-| `done <id>`                         | Close it, optionally answering its ask (`--choice`, `--yes`, `--other`…). Quiet on a resting item.                                         |
-| `dismiss <id>`                      | Close without answering; agents only their own. Quiet on a resting item.                                                                   |
-| `ls` / `show`                       | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full.                                       |
-| `show <id> --yaml`                  | The editable document `patch` takes back: every field a ferret may change, tabs as name → Markdown.                                        |
-| `needs-info`, `discuss`             | The owner's side, kept for old clients. They make it the ferret's turn.                                                                    |
+| Verb                                       | Does                                                                                                                                                        |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `add`                                      | Open an item with `--title` and its ask; `--stage`, `--where`, `--detail`. Warns when the ask looks like two decisions.                                     |
+| `add --offer-close`                        | With `--task`: the owner may close the task with the same tap that resolves it.                                                                             |
+| `add --task <task>`                        | Refused for an agent when the task is already asking the owner ([One ask per thing](#one-ask-per-thing)).                                                   |
+| `answer <id> "<text>"`                     | Answer the owner on it; a resting item goes back to their list in its old place.                                                                            |
+| `show <id> --yaml` / `patch <id> --file f` | The item as one document to edit, and the edited document written back ([Patch](#patch-the-item-as-one-document)).                                          |
+| `snooze <id>`                              | The owner's: put it away `--for 4h` or `--until 17:00`; it comes back fresh.                                                                                |
+| `unsnooze <id>`                            | The owner's: bring a snoozed or resting item back to the list now.                                                                                          |
+| `done <id>`                                | Close it, optionally answering its ask (`--choice`, `--yes`, `--other`, `--reason`…). Quiet on a resting item.                                              |
+| `dismiss <id>`                             | Close without answering; agents only their own. Quiet on a resting item.                                                                                    |
+| `ls` / `show <id>` / `history`             | Open items with their stage, turn, how long each has rested, and blocking fields / one item in full (`show --tab <name>` prints one tab) / the closed ones. |
+| `open`, `mode`, `clear`                    | What waits on the owner; the agenda-mode switch of a ferret; the agent ferrets' backlog ([Clearing](#clearing-the-agent-ferrets-backlog)).                  |
 
-`edit` and `surface` take `--now` when it is urgent: it wakes an item the owner snoozed, once an hour per item.
+### Patch: the item as one document
 
-**Sub-ferrets raise nothing.** A session another ferret started (`config.parent`) is refused `add`, `edit`,
-`surface`, `done` and `dismiss` (and `fy notify`, the same owner-facing channel) with `forbidden`: `You are a sub-ferret, so you can't
+To change an item, a ferret rewrites the whole of it: `fy agenda show <id> --yaml > f`, edit `f`, `fy agenda patch <id> --file f`
+(`--file -` reads standard input). This is the only update verb; the owner's rule is that every update rewrites every part
+(_"make sure the chat ALWAYS update their asks, their body"_), and a document makes that one step.
+
+- **The document** holds what a person writes and nothing derived: `etag`, `kind`, `title`, `why` (the ask),
+  `recommendation`, `howToResolve`, `context` (what `add` took as `--premise`, `--context`, decided and still-open, premise first), `options` or `fields`, and `tabs` (each a `name` and a `body`, in order). No
+  state, history or raiser; the item's urgency is its own and a patch keeps it. Its file is at most `MAX_DOCUMENT_FILE_BYTES`
+  (`packages/core/asks/contract/v2/document.ts`), derived from the limits of `add`.
+- **The etag is the read-before-write token** (`A<id>.v<version>`; the version moves on every change). A patch against an item
+  that moved since you read it is refused as _stale_, nothing is written: show it again, edit again, patch again.
+- **A no-op is not a version.** A file that says what the item already says writes nothing, adds no history row and prints
+  `no change`. A real change adds one version row, read back by `history` and the app like any other change.
+- **Refused, nothing changed:** an unknown key (named, so a typo never silently does nothing), a different `kind` (an item cannot
+  change what it is), a closed item, anything over `add`'s limits (more than 6 tabs, a tab or the tabs together over their
+  size, a title over 240 characters), and a caller who is neither the raiser nor the owner. A file that does not parse or is not
+  an item document is refused by the CLI before it is sent. The writing checks `add` has (an ask over about 80 characters, a heading,
+  a single long paragraph) warn on a patch the same way; they never block it.
+- **Tabs are edited in the document:** add, remove, reorder or rename one by editing the `tabs` list; the list written is the list kept.
+- **Retry is safe:** a patch is applied once per request id.
+- **Merge** is two steps, no verb: `fy agenda done <from> --reason "merged into ^A<to>"` closes the duplicate (the reason shows in its
+  history and it reads as withdrawn), then `patch` the target with what the duplicate held.
+- **Splitting** a topic is `add` for the new item and `patch` for the old one.
+- **The owner's chat words** go on the item verbatim in a tab named `Conversation` the same way.
+
+**Sub-ferrets raise nothing.** A session another ferret started (`config.parent`) is refused `add`,
+`done` and `dismiss` (and `fy notify`, the same owner-facing channel) with `forbidden`: `You are a sub-ferret, so you can't
 raise agenda items or notify the owner. You may read the agenda and report to your lead. For anything else ask your lead: fy send <lead-callsign> "…"`. They report to the lead with
 `fy send` (labelled `--kind blocker|action|fyi`, [message-delivery.md](message-delivery.md#labels-and-combined-delivery)); the lead decides what the owner must see. `AgendaService.apply` is the one choke point; reads stay open.
 Their prompt carries no Agenda mode section even when the switch is on
@@ -1289,7 +1016,7 @@ the daemon's, which the owner could not discuss); the ferret closes its own with
 after a move is logged with the session and the item and holds the marker back; an item the home refuses for good
 (`forbidden`, `invalid`, `too-long`) is logged, stays, and does not. The boot log says how many moved.
 
-**A lead clears its sub-ferrets' agenda.** The lead (and any ancestor) may `edit`, `surface`, `done` and `dismiss`
+**A lead clears its sub-ferrets' agenda.** The lead (and any ancestor) may `done` and `dismiss`
 items on the board of a session it started (never an open [task ask](#task-asks)): `fy agenda done ^A1 -s <sub-session>`. `AgendaService.apply` proves the
 lineage from `config.parent` and marks the actor for the state machine (`overSubFerret`; a request cannot set it);
 anyone else keeps `forbidden: an agent may change the agenda only in its own session`. The change is recorded as the
@@ -1297,9 +1024,6 @@ lead's. Warden escalations are not the lead's to close.
 
 `fy attention …` runs the same handlers and prints one line to stderr first
 (its text says `fy attention` is now `fy agenda`). It is hidden from help and will be removed.
-
-`add` no longer takes `--surface`: the daemon still accepts `surface` on a raise (older CLIs send it) and
-ignores it.
 
 ## Rules the writing keeps
 
@@ -1312,7 +1036,7 @@ whose blocker has cleared is a bug.
 **Every link says what it is.** A link is a label, a target and a plain `meaning` (`AgendaLink`, at most
 `MAX_AGENDA_TERM_MEANING_LENGTH` characters, the bound a term's meaning has), because the item is
 self-contained: its terms-and-references table lists every term and every PR, task or link with a plain meaning,
-and an address explains nothing. `fy agenda add|edit --link "label=target=meaning"` gives one; `label=target` (new
+and an address explains nothing. `fy agenda add --link "label=target=meaning"` gives one; `label=target` (new
 with meanings) and a bare target (the only form before) are read too, and the `--json-file` form takes
 `{"label", "target", "meaning"}`. The label is read only when it looks like one: a word or two without `/`, `?`, `&`
 or `\`, so a bare target with an `=` of its own (`https://host/page?a=b`) stays a target. A target may hold an `=`
@@ -1336,15 +1060,15 @@ its own.
 answer, body, option details, ask, revision notes and terms all read as the same Markdown on the item: bullets
 (`-` or `•`), numbered lists, **bold**, `code`, references, and a single line break kept as a line
 (`segmentMarkdown` in the app owns that, so no segment flattens its lines, and a label line directly above a list that starts at 4 still reads as a label and a list). Writing follows: answer first, one
-idea per line. `fy agenda add` and `agenda edit` warn, never block, when a segment is a single paragraph over
+idea per line. `fy agenda add` warns, never blocks, when a segment is a single paragraph over
 280 characters (`AGENDA_SEGMENT_PARAGRAPH_LENGTH` in `@ferretry/protocol`), saying to split it into short points
 or bold the answer first. Lists, tables, headings and fenced code are not counted as paragraphs.
 
-**No Markdown headings in the ask or a segment.** A `#` heading draws as a huge title inside an item (the "What I need from you" item read as one wall of H1s), so the ask and every segment — premise, context, decided, still-open, question answer, impact, recommendation and option details — are short points or a bold lead, never `# …` to `###### …`. `fy agenda add` and `agenda edit` warn, never block, when the ask is over about 80 characters (saying to move the detail to `--body` or `--context`) and when the ask or any of those segments holds a heading line (outside fenced code; `#812` is a reference, not a heading). `--body` is left alone: it is where longer instructions go.
+**No Markdown headings in the ask or a segment.** A `#` heading draws as a huge title inside an item (the "What I need from you" item read as one wall of H1s), so the ask and every segment — premise, context, decided, still-open, question answer, impact, recommendation and option details — are short points or a bold lead, never `# …` to `###### …`. `fy agenda add` warns, never blocks, when the ask is over about 80 characters (saying to move the detail to `--body-file` or `--context`) and when the ask or any of those segments holds a heading line (outside fenced code; `#812` is a reference, not a heading). `--body-file` is left alone: it is where longer instructions go.
 
 **A bunch of bugs or asks heard at once is not a pile of new items.** When the owner reports several bugs, or asks several things in one message, an interactive (Agenda-mode) ferret adds each to the agenda it belongs with, by the three-part test ([One channel per topic](#one-channel-per-topic)), and opens a new one only for what fits none. The prompt says it in one line — "Bug batch: ONE agenda, line each + where tracked." — a line per bug and where each is tracked. Sub-ferrets do not (Agenda mode is left out of their prompt) and report to their lead instead. The rule follows from the test the Agenda-mode instruction teaches (`AGENDA_INSTRUCTION`).
 
-**A body over 200,000 characters is refused, never trimmed.** `body`, `questionAnswer` (`--question-answer`), `whereWeAre` and `detail` take at most `MAX_AGENDA_BODY_LENGTH`, `MAX_AGENDA_WHERE_LENGTH` and `MAX_AGENDA_FOLDED_DETAIL_LENGTH` (200,000 each), and a step at most `MAX_AGENDA_STEP_LENGTH` (16,000); the ferret's own tabs (&F923) at most `MAX_AGENDA_TABS_LENGTH` (200,000) together, refused "the tabs together" the same way. One schema (`longProse`, `packages/protocol/src/lib/agenda.ts`) enforces it for every path that takes one — `agenda add`, `agenda edit`, `--body-file`, `--json-file` and the daemon's own check — so the CLI refuses before it sends and the daemon refuses with the same words: _the body is 200,001 characters; the most is 200,000. Do not trim it: put the full report in a file or artifact, add it with --link, and keep the body to the current state and the choice._ Nothing is ever cut to fit: a trimmed report loses its sections. The body is the live document of the current state, not an archive: what no longer bears on the item moves behind a link. The same holds for a gate item's body (the item's _How to test_): over the cap, the body says how long it is and points at the item instead of showing a cut-off copy. The Agenda-mode instruction carries the one-line version.
+**A body over 200,000 characters is refused, never trimmed.** `body`, `questionAnswer`, `whereWeAre` and `detail` take at most `MAX_AGENDA_BODY_LENGTH`, `MAX_AGENDA_WHERE_LENGTH` and `MAX_AGENDA_FOLDED_DETAIL_LENGTH` (200,000 each), and a step at most `MAX_AGENDA_STEP_LENGTH` (16,000); the ferret's own tabs (&F923) at most `MAX_AGENDA_TABS_LENGTH` (200,000) together, refused "the tabs together" the same way. One schema (`longProse`, `packages/protocol/src/lib/agenda.ts`) enforces it for every path that takes one — `agenda add`, `agenda patch`, `--body-file`, `--json-file` and the daemon's own check — so the CLI refuses before it sends and the daemon refuses with the same words: _the body is 200,001 characters; the most is 200,000. Do not trim it: put the full report in a file or artifact, add it with --link, and keep the body to the current state and the choice._ Nothing is ever cut to fit: a trimmed report loses its sections. The body is the live document of the current state, not an archive: what no longer bears on the item moves behind a link. The same holds for a gate item's body (the item's _How to test_): over the cap, the body says how long it is and points at the item instead of showing a cut-off copy. The Agenda-mode instruction carries the one-line version.
 
 **A segment never draws a heading.** A Markdown heading (`#` … `######`) a ferret writes inside any segment is drawn
 as bold text at the segment's own size, never an h1–h6: the item's own labels (Premise, Context, **What I need from
@@ -1371,7 +1095,7 @@ the facts around it — so every NEW item a ferret raises must carry both:
   owner raises in the app, which is only warned about. A confirmation (`--confirms`) needs only
   `--context`: its premise is the held change, in the daemon's words.
 - **Only new items.** It is checked when an item is raised, never when one is read or edited: an item already
-  on a board keeps working without them, and `agenda edit` may still reword either.
+  on a board keeps working without them.
 
 ## The kind chip
 
@@ -1427,7 +1151,7 @@ and a part the item does not carry is not drawn:
 - **One menu for the quiet controls.** The head is ONE row: the title, how urgent it is, ‹ n/N ›, **⋯** and ✕. Everything
   the owner reaches for only now and then is behind ⋯ (`agenda-item-menu.tsx`), so on a 390px phone the premise starts
   in the top quarter of the screen: the version picker and **Changes**, **Snooze** (1 hour · 4 hours · Tomorrow 9:00 ·
-  Custom…), **Merge with…**, **Not needed** (or the host's own quiet tools — the Inbox's Skip and Not needed — said
+  Custom…), **Not needed** (or the host's own quiet tools — the Inbox's Skip and Not needed — said
   once), and a gate item's or task notice's summary under "About this item". On a phone (under 768px) the menu is the
   app's bottom sheet; wider, it is a popover under ⋯. Esc, a tap outside and the sheet's swipe close it; every choice
   that does something closes it, and Esc never closes the item under it. Only what the item has is offered, and an item
@@ -1461,11 +1185,9 @@ and a part the item does not carry is not drawn:
   entry read through `GET …/conversation`, in stored order. The item carries a bounded tail, so only the
   entries BEFORE the tail are read, once each, and the tail is drawn at once under one line, "Loading N earlier
   entries…". A reply that arrives reads only the entries the app does not hold yet, never the thread from the start.
-  A merge interleaves the absorbed thread into this one by time, so the entries read before it are no longer a prefix:
-  when the item's `mergedFrom` changes, what was read is dropped and the thread is read again from the first entry.
   A read that fails says "N earlier entries could not be read" and tries again whenever the stored count of the thread changes (a short reply that fits in the tail counts); a thread
   longer than one read takes says "N earlier entries are not shown: this conversation is longer than one read takes".
-  A partial thread is never drawn as a whole one, and the rebuilt thread is never swapped in for it. An owner entry is the owner's bubble (an `answer`, `needs-info` or `discuss` keeps its form), a ferret
+  A partial thread is never drawn as a whole one, and the rebuilt thread is never swapped in for it. An owner entry is the owner's bubble (an `answer` keeps its form), a ferret
   entry is the ferret's, a daemon entry is drawn under "Ferretry", and an entry the ferret copied from the owner's chat
   (`fromChat`) carries a **from chat** tag.
 - **The conversation looks like the chat (&F921).** It is drawn with the chat's own rows, never bespoke ones: the
@@ -1473,7 +1195,7 @@ and a part the item does not carry is not drawn:
   ferret's are the chat's agent text (`TranscriptTextRow`), its name small above and its time below. The time is the
   chat's clock (`14:02`, the full date and time on a tap), not an age. The ticks are the chat's marks and claim only
   what is known (`itemWordsReceipt`): a send the chat's ledger recorded is drawn exactly as the chat draws it; words
-  that are a row of the ferret's transcript, or that the ferret itself logged from the chat (`fy agenda log`), are **read** (four ticks); words
+  that are a row of the ferret's transcript, are **read** (four ticks); words
   stored on the item are **answered** (three accent ticks) once the ferret spoke after them, and **on the machine**
   (two ticks) until then. A chat reply the daemon stored on the item is stored once the queue accepts it, still
   queued, so its `fromChat` mark is no proof of reading. A stored entry records no delivery, so the item never claims
@@ -1582,7 +1304,7 @@ and the item stays the item:
 - **It is enforced where an item is raised.** `fy agenda add` refuses a raise that mixes shapes before anything is
   sent, and the daemon refuses the same raise from a ferret (`invalid`), each naming the shape to write instead —
   "several questions → write them as a numbered list for the owner to answer in the reply: one --question each,
-  --kind reply; no --option". `fy agenda edit` may not give steps to anything but a to-do. The daemon's and the
+  --kind reply; no --option". Only a to-do takes steps. The daemon's and the
   Warden's own raises keep their fixed shapes, and a notice and a confirmation have theirs.
 - **An item already on the board reads in its shape too**, from its stored fields (`agendaShape`): an old item with
   several questions loses its per-question pickers (any options it had are said in words), an old to-do keeps only
@@ -1607,8 +1329,7 @@ Write a field as `--field "id|type|Question|option|option…"`, one flag per fie
 stays in Europe|*US: cheapest"` is a pick-one with two options. A leading `*` on an option (or `*Yes` / `*No` on a yes/no) marks the
 recommended value; a trailing `optional` segment is still accepted (every field may stay empty); `Name~Question` sets the short word the numbered
 answer uses (`Region~Which region?` → "1. Region: EU"). The same list can be the `fields` of a `--json-file`. Ids are short and
-unique (`1`, `region`); a pick-one or pick-many needs 2–12 options, a text field none. `fy agenda edit <id> --field …` replaces
-the whole list.
+unique (`1`, `region`); a pick-one or pick-many needs 2–12 options, a text field none.
 
 - **One Send.** The item's fields and the reply box are one answer. Send combines them — "1. Region: EU · 2. Alerts: Page, Mail · 3. Restart: Yes · 4. <typed text>" — and delivers that to the ferret as the answer to the item. A form that has no `text`
   field sends the typed words as a note instead.
@@ -1849,7 +1570,7 @@ only declares which of its routes are exactly-once and which read tells you what
 **The header.** Every call to `POST /v1/ferrets/:ferretId/agenda`, `POST /v1/machine/agenda` and
 `POST /v1/ferrets/:ferretId/agenda/replies` (Send now) carries `x-fy-request-id`: one id per logical call, the same id on every
 resend of it (1 to 128 letters, digits and `_ . : -`). It is required of **every caller and every action** — a person's
-`resolve`, a ferret's `log`, the owner's `snooze` — because an optional id is a silent hole. There is no fallback for a client that
+`resolve`, a ferret's `answer`, the owner's `snooze` — because an optional id is a silent hole. There is no fallback for a client that
 does not send it: the call is `400` `missing_request_id`, a refusal that applied nothing and keeps no receipt.
 
 | Request                                                            | Answer                                                                                             |
@@ -1927,7 +1648,7 @@ A bare **Got it** (or Done with no words) on an `info` item is never delivered: 
    restarts the countdown, and the first one never waits more than **2 minutes**. The agenda says so:
    `replies: {pending, dueAt, heldForTurn?}` on every `GET` and `POST` of the agenda route
    (`/v1/ferrets/:ferretId/agenda`). "Send now"
-   (`POST /v1/ferrets/:ferretId/agenda/replies`, `fy agenda send-now`) skips the countdown, never the empty-composer rule (step 3): with text in the composer nothing is typed and the answers stay held.
+   (`POST /v1/ferrets/:ferretId/agenda/replies`) skips the countdown, never the empty-composer rule (step 3): with text in the composer nothing is typed and the answers stay held.
 2. **Waiting for the turn.** A due batch waits while the ferret's `turnState` is `working`, and later
    answers join it. It is looked at again every 5 seconds and goes once the turn ends. Past 15 minutes it
    goes through the ordinary send path anyway, which queues natively. A state that cannot be read
@@ -1984,42 +1705,32 @@ max wait is **refused** by the config check, not clamped. All four are read at s
 
 ## Definition of done
 
-The agenda-first redesign is done when these sixteen things are true. Each is proved by a test named
-`DoD <n>: …` in [`agenda-dod.sit.test.ts`](../packages/cli/tests/sit/agenda-dod.sit.test.ts), on a temp `FY_HOME` with
-no network and the daemon's real `AgendaService` over its real ledger, version and seen files. **Items 1, 2, 7, 8 (the
-report), 10, 14, 15 and 16 are driven through the real `fy` command** over HTTP into the daemon's real agenda routes.
-The rest are service-level checks, because the owner's side (a reply, a snooze, the clock, the push) has no `fy`
-command: item 3's push runs the real `NotificationService` with a recording sender, and item 4's nudge runs the real
-`AgendaRestNudger`. The items the app shows are proved by the page's own tests; the SIT checks that each file still
-exists and still says the behaviour it proves. A page's pointer waits only while the PR that adds the page is open (its
-source module does not exist yet), and fails the checklist once it does.
+The agenda-first redesign is done when these thirteen things are true. Each names the test that proves it; a **GAP**
+names one that has no test in this tree. The items the app shows are proved by the pages' own tests.
 
-| #   | The claim (the spec's words)                                                                                                                                                                                                                                                                                       | Proved by                                                                                                                                                                                                                                                     |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | A ferret only opens an agenda when no open one passes the 3-part test. Otherwise it adds to the closest.                                                                                                                                                                                                           | `DoD 1` (`fy agenda add` refuses without `--new` and prints the `fy agenda edit` join; the join and the `--new` path both run)                                                                                                                                |
-| 2   | Things that depend on each other are always in one agenda.                                                                                                                                                                                                                                                         | `DoD 2` (`fy agenda add --task` lists the agenda carrying a task the new one depends on, or blocks, first: "carries &F1, which &F2 depends on"); a task that already asks points the second ask at its agenda                                                 |
-| 3   | A Needs you item notifies you and opens straight at its ask. A Resting item never buzzes you.                                                                                                                                                                                                                      | `DoD 3` (the real notification service: one push, blockers first, opening at the ask; none for Resting or snoozed); the opening: `packages/pwa/tests/unit/features/agenda-inbox-notification-open.test.tsx` (PR 7)                                            |
-| 4   | Any reply or answer from you moves the item to Resting ("waiting on <ferret>") and out of Needs you. The ferret's answer on it brings it back to Needs you automatically, in its old spot. About 30 minutes of ferret silence gets a Warden nudge. Needs you never lists an agenda twice, and puts blockers first. | `DoD 4` (reply and owner answer rest it; the ferret's answer returns it ahead of a newer item; one nudge at 31 minutes, none at 29); `DoD 3` (unique queue, blockers first)                                                                                   |
-| 5   | Snooze keeps an item Resting until the time you picked, unless a blocker wakes it.                                                                                                                                                                                                                                 | `DoD 5`                                                                                                                                                                                                                                                       |
-| 6   | A task that's ready shows its test steps and Done / Not good inside its agenda, never as a separate item.                                                                                                                                                                                                          | `DoD 6`, and the board's gate path in `packages/daemon/tests/unit/board/task-asks.test.ts` (the ask rides the open agenda, or opens ONE named after the task); the page: `features/agenda-item-parts.test.tsx` (PR 7)                                         |
-| 7   | An explainer or report you ask for appears in that agenda's tabs, the main tab ("Where we are now") first and "The full picture" beside it (&F923). (It was "where we are now" until the owner made the body the live document, !A332.)                                                                            | `DoD 7` (`fy agenda edit --where` and `--body-file`, a second `--body-file` replacing the body whole); the page: `features/agenda-item-parts.test.tsx` (PR 7)                                                                                                 |
-| 8   | A long report fits with no cut-off. Every reply shows in the conversation, in order.                                                                                                                                                                                                                               | `DoD 8`: a 200k report through `fy agenda edit --body-file` read back whole; replies and the ferret's answers in their full interleaved order; the page: `agenda-conversation.test.ts` (PR 8); a long report is the body (see below)                          |
-| 9   | The activity log is folded. Diff mode shows what changed between any two versions you pick.                                                                                                                                                                                                                        | `DoD 9` (the versions list and any two can be fetched); the folds: `agenda-item-sections.test.ts` and `features/agenda-item-parts.test.tsx` (PR 7); the diff: `features/agenda-version-diff.test.tsx` (PR 8)                                                  |
-| 10  | Merging two agendas keeps both conversations and all their tasks.                                                                                                                                                                                                                                                  | `DoD 10` (`fy agenda merge`); the button: `features/agenda-merge-control.test.tsx` (PR 8)                                                                                                                                                                     |
-| 11  | A sub-ferret can't create a task or agenda without permission.                                                                                                                                                                                                                                                     | `DoD 11` (a sub-ferret is refused a task and an agenda; its lead is not)                                                                                                                                                                                      |
-| 12  | A ferret can show a live task or mini board inline, and it updates when the task moves.                                                                                                                                                                                                                            | `packages/pwa/tests/unit/fy-render-task-embed.test.tsx` (`DoD 12`, by pointer)                                                                                                                                                                                |
-| 13  | The board shows public tasks by default, each linked to its PRs and approvals.                                                                                                                                                                                                                                     | `DoD 13`; `features/board-page.test.tsx`, `board-private-preference.test.ts`, `card-visibility.sit.test.ts`. **GAP:** each linked to its PRs and approvals has no test here                                                                                   |
-| 14  | One agenda can go from explainer to question to plan to tracker to test, with its type showing the current stage, and the history keeps each stage.                                                                                                                                                                | `DoD 14` (`fy agenda edit --stage` through every stage, then `fy agenda done`); the head: `features/agenda-item-parts.test.tsx` (PR 7)                                                                                                                        |
-| 15  | When part of an agenda no longer passes the test, the ferret splits it into a new linked agenda.                                                                                                                                                                                                                   | `DoD 15` (`fy agenda split --move-tasks`); the page: `features/agenda-merge-control.test.tsx` (PR 8)                                                                                                                                                          |
-| 16  | A main-chat exchange about an agenda shows in that agenda's conversation, with your words verbatim and tagged "from chat", plus the ferret's reply. The chat reply links to the agenda, and the exchange moves the state as a reply would (it rests, and comes back on the ferret's answer).                       | `DoD 16` (`fy agenda log --reply` and `--rest`: verbatim, tagged, the same message never logged twice, the item rests and comes back ahead of a newer one). **GAP:** the chat reply links to the agenda — taught only (`link` in the Agenda-mode instruction) |
+| #   | The claim (the spec's words)                                                                                                                                                                                                                                                                                       | Proved by                                                                                                                                                                                                                                                 |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | A ferret only opens an agenda when no open one passes the 3-part test. Otherwise it adds to the closest.                                                                                                                                                                                                           | The prompt teaches it (`packages/plugins/runtimes/tests/unit/lib/account-fixed-layer.test.ts`); the two-decisions warning: `packages/core/asks/tests/unit/cli/two-decisions.test.ts`. **GAP:** the search-first choice is taught, not enforced.           |
+| 2   | Things that depend on each other are always in one agenda.                                                                                                                                                                                                                                                         | `packages/core/asks/tests/unit/daemon/protocol/agenda-task-asks.test.ts` (a task that already asks points the second ask at its agenda); `packages/plugins/board/tests/unit/board/gate-edges.test.ts`                                                     |
+| 3   | A Needs you item notifies you and opens straight at its ask. A Resting item never buzzes you.                                                                                                                                                                                                                      | `packages/plugins/agenda/tests/unit/daemon/buzz.test.ts` (one push, blockers first; none for Resting or snoozed); the queue: `packages/core/asks/tests/unit/daemon/protocol/agenda-state.test.ts`                                                         |
+| 4   | Any reply or answer from you moves the item to Resting ("waiting on <ferret>") and out of Needs you. The ferret's answer on it brings it back to Needs you automatically, in its old spot. About 30 minutes of ferret silence gets a Warden nudge. Needs you never lists an agenda twice, and puts blockers first. | `packages/core/asks/tests/unit/daemon/protocol/agenda-state.test.ts` (reply and owner answer rest it; the ferret's answer returns it); `packages/plugins/agenda/tests/unit/daemon/rest-nudge.test.ts` (the 30-minute nudge)                               |
+| 5   | Snooze keeps an item Resting until the time you picked, unless a blocker wakes it.                                                                                                                                                                                                                                 | `packages/core/asks/tests/unit/daemon/protocol/agenda-state.test.ts`; `packages/plugins/agenda/tests/unit/daemon/wire-routes.test.ts`                                                                                                                     |
+| 6   | A task that's ready shows its test steps and Done / Not good inside its agenda, never as a separate item.                                                                                                                                                                                                          | `packages/core/asks/tests/unit/daemon/protocol/agenda-task-asks.test.ts` (the ask rides the open agenda); `packages/plugins/board/tests/unit/board/gate-edges.test.ts`                                                                                    |
+| 7   | An explainer or report you ask for appears in that agenda's tabs, the main tab ("Where we are now") first and "The full picture" beside it (&F923). (It was "where we are now" until the owner made the body the live document, !A332.)                                                                            | `packages/core/asks/tests/unit/daemon/protocol/agenda-tabs.test.ts`; `packages/core/asks/tests/unit/cli/tab-flags.test.ts`                                                                                                                                |
+| 8   | A long report fits with no cut-off. Every reply shows in the conversation, in order.                                                                                                                                                                                                                               | `packages/core/asks/tests/unit/daemon/routes/body.test.ts` (a long body is kept whole); a long report is the body (see below)                                                                                                                             |
+| 9   | The activity log is folded. Diff mode shows what changed between any two versions you pick.                                                                                                                                                                                                                        | **GAP:** no test of the folded activity log or the version diff here.                                                                                                                                                                                     |
+| 10  | A sub-ferret can't create a task or agenda without permission.                                                                                                                                                                                                                                                     | `packages/core/asks/tests/unit/daemon/sub-ferret/lineage.test.ts` (a sub-ferret is refused a task and an agenda; its lead is not)                                                                                                                         |
+| 11  | A ferret can show a live task or mini board inline, and it updates when the task moves.                                                                                                                                                                                                                            | **GAP:** no test of the inline task embed in this tree.                                                                                                                                                                                                   |
+| 12  | The board shows public tasks by default, each linked to its PRs and approvals.                                                                                                                                                                                                                                     | **GAP:** each linked to its PRs and approvals has no test here; the board: `packages/plugins/board/tests/unit/app/board-human.test.ts`                                                                                                                    |
+| 13  | One agenda can go from explainer to question to plan to tracker to test, with its type showing the current stage, and the history keeps each stage.                                                                                                                                                                | **GAP:** a patch keeps the kind, so the stage shown does not move; each patch is a version row, `packages/core/asks/tests/unit/daemon/routes/agenda-patch.test.ts`. The stage chain: `packages/core/asks/tests/unit/daemon/protocol/agenda-state.test.ts` |
 
-**A long report reaches the item through `edit`.** The main tab, "Where we are now", is written whole from a file
-(`fy agenda edit --where-file`, up to 200,000 characters), the report is "The full picture" (`--body-file`, item 8),
+**A long report reaches the item through `add`.** The main tab, "Where we are now", is written whole from a file
+(`fy agenda add --where-file`, up to 200,000 characters), the report is "The full picture" (`--body-file`, item 8),
 and a part that changes on its own is a tab of the ferret's own (`--tab-file "Name=file"`); every one is read back
-whole with `fy agenda show <id> --tab <name>`, and one edit of any of them is one version (&F923).
+whole with `fy agenda show <id> --tab <name>`. (&F923)
 
-The teaching that makes a ferret follow these rules is held to the spec by
-`packages/cli/tests/unit/agenda/teaching-spec.test.ts`.
+The teaching that makes a ferret follow these rules is pinned by
+`packages/plugins/runtimes/tests/unit/lib/account-fixed-layer.test.ts`.
 
 ## Compatibility
 
@@ -2031,17 +1742,14 @@ request an older daemon would refuse.
 ### The channel (`agenda.channel.1`)
 
 A daemon that rests items on an answer and takes the channel's requests reports `agenda.channel.1` on
-`GET /v1/health`; one that also takes [editable asks](#editable-asks) reports `agenda.asks.1`. Every new item field
+`GET /v1/health`; one that also versions the ask reports `agenda.asks.1`. Every new item field
 (`resting`, `stage`, `stages`, `ownerAnswer`, `askVersion`, `whereWeAre`, `detail`) is optional, so an app or CLI from
 before reads every item. The request fields are refused as malformed by a daemon without their feature, so the CLI
-checks it first and says the daemon needs an update: `stage`, `whereWeAre`, `detail` and the `rest` action need
-`agenda.channel.1`; an edit's `ask`/`kind`/`answers`, `clear: ['questionAnswer']` and an answer's `askVersion` need
-`agenda.asks.1`; so does a Done or Skip's `askVersion`; a link's `meaning` needs `agenda.link-meaning.1`; an item's
-`tabs` and an edit's `tabEdits` need `agenda.tabs.1` (`--where-file` only writes `whereWeAre`, so it needs nothing more
-than the channel). An older app that sends no `askVersion` is refused only for an
-answer to a replaced ask (see
-[Editable asks](#editable-asks)). `fy agenda answer` sends the edit every daemon takes (`questionAnswer`): an older one brings the
-item back fresh instead of in its old place.
+checks it first and says the daemon needs an update: `stage`, `whereWeAre` and `detail` need
+`agenda.channel.1`; an answer's `askVersion`, and a Done or Skip's, need
+`agenda.asks.1`; a link's `meaning` needs `agenda.link-meaning.1`; an item's
+`tabs` need `agenda.tabs.1` (`--where-file` only writes `whereWeAre`, so it needs nothing more
+than the channel).
 
 ### The channel header
 
@@ -2058,8 +1766,8 @@ its CORS preflight. The daemon reads it for one thing only, the shape of a **lis
 
 ### Tabs (`agenda.tabs.1`)
 
-A daemon that stores an item's own tabs and applies an edit's tab operations reports `agenda.tabs.1`; the CLI checks
-it before sending `tabs` or `tabEdits` and says the daemon needs an update. An item without `tabs` has the fixed tabs
+A daemon that stores an item's own tabs and reports `agenda.tabs.1`; the CLI checks
+it before sending `tabs` and says the daemon needs an update. An item without `tabs` has the fixed tabs
 only, so the ledger is unchanged (no migration).
 
 - **GAP (downgrade):** a daemon rolled back to before the tabs drops `tabs` on its next write of that item; the
@@ -2067,23 +1775,10 @@ only, so the ledger is unchanged (no migration).
 - **GAP (cached app):** an app cached from before the tabs parses a revision that changed `tabs` with its strict
   revision schema and cannot read it until it reloads.
 
-### Patch (`agenda.patch.1`)
-
-A daemon that takes an edit's `revision` (refusing `stale`, 409, when the item has moved on), `why` and
-`howToResolve`, and the wider `clear` list ([Patch](#patch-the-item-as-one-document)) reports `agenda.patch.1`;
-`fy agenda patch` checks it before sending anything. Every new field is optional on an existing request, so there is
-no migration.
-
-- **GAP (older daemon):** a daemon before it refuses those fields as malformed, so `fy agenda patch` stops with
-  `update the daemon first`; `fy agenda edit`'s flags still work there.
-- **GAP (cached app):** an app cached from before it does not know the `stale` error code and reads it as a generic
-  refusal; the app never sends a revision, so nothing it does is refused this way.
-
 ### The conversation (`agenda.conversation.1`)
 
-A daemon that stores the conversation, takes `log`, `merge` and `split`, and keeps versions reports
-`agenda.conversation.1` on `GET /v1/health`. Every new item field (`conversation`, `mergedFrom`, `mergedInto`,
-`splitFrom`, `splitInto`, `relatedTasks`) is optional, and the version routes are new, so an app or CLI from before
+A daemon that stores the conversation and keeps versions reports
+`agenda.conversation.1` on `GET /v1/health`. Every new item field (`conversation`, `relatedTasks`) is optional, and the version routes are new, so an app or CLI from before
 reads every item; the CLI checks the feature first and says the daemon needs an update.
 
 ### Lists and complete items
@@ -2140,12 +1835,12 @@ old one, and always writes the new one**, so a daemon upgraded or downgraded in 
 - **Downgrading** goes to the previous release (the rollback target, "2a"). It reads a version-4 file as version 2
   and keeps the `version` and the `archive` cursor, but drops everything it does not know on its next write: the
   `conversations` map, `carriedEntries`, each item's `conversation`, `conversationCount` and `conversationLastAt`,
-  `relatedTasks`, and the merge and split links (`mergedFrom`, `mergedInto`, `splitFrom`, `splitInto`). It also
+  and `relatedTasks`. It also
   ignores `agenda-versions/` and `agenda-versions.pending.json`. What it keeps writing — owner replies in each
   item's history, owner-history lines in the sidecar under its cursor — is read back on the way up.
 - **Coming back up** loses no owner word and repeats none (the declared limits below say where this stops). Each item resumes from its **latest recorded version**
   in the version store, which holds the whole tagged thread (verbatim, in order, chat tags included, and chat text
-  over the history bound too) and the links 2a stripped, so merges, splits and related tasks return. Only what the
+  over the history bound too) and the links 2a stripped, so related tasks return. Only what the
   item's history says was said after that version is added, once, after the thread; a word already in the thread
   (same chat message, or same time, speaker and text) is never added again, and a second read finds nothing new.
   The ferret's answer to the owner's question has no time of its own: it is dated by the latest edit that changed it

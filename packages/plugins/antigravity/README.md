@@ -38,8 +38,36 @@ _unproven_ waits for that first real run.
 | resume         | `--conversation <id>` when an id was recorded                                                                                                                                                                                                                                                                                                                                                                  |
 | picker         | the registry lists the harness; onboarding's Google "Coming" row hides itself once `antigravity` is installed                                                                                                                                                                                                                                                                                                  |
 
+## Signing in from the app (F9002)
+
+agy has no `login` command: its sign-in is its first-run screen and needs a terminal. The daemon drives it
+(`daemon/lib/sign-in.ts`, `/v1/antigravity/sign-in`, `fleet.configure` + step-up like Claude's and Codex's): it runs the
+PINNED agy under a pseudo-terminal (`script`, 1000 columns so the link is one line), presses the menu's first choice, publishes
+Google's sign-in link, relays ONE pasted code to agy's input and lets agy write its own credential. No token passes through the
+daemon, the output is read only as a bounded tail that is dropped when the flow ends, and nothing is logged.
+
+**Measured** (agy 1.5.26, sealed HOME, nothing completed; the raw bytes are `tests/fixtures/agy-1.5.26-signin.raw`): menu
+`1. Google OAuth` / `2. Use a Google Cloud project`; Enter prints the link as an OSC-8 hyperlink and `paste the authorization
+code below:`; `redirect_uri` is the hosted `antigravity.google/oauth-callback` page, which shows a code. The screen reader is keyed
+to 1.5.26 ONLY: any other version, or a menu that is not the one read, fails closed with "This Antigravity version changed its
+sign-in screen; sign in at a terminal: agy". The success and refused-code screens are NOT captured (no real account was used): success
+is agy's idle prompt (`Describe your next engineering task here…`), a code agy never confirms ends after 90 s, and a refused code
+shows as "did not confirm" (the `rejected` state exists on the wire but nothing sets it yet).
+
+**Where the sign-in lands.** agy keeps its tokens in the OS keyring and falls back to a FILE under `$HOME` when there is none
+(measured: `org.freedesktop.secrets was not provided by any .service files` on a headless box). The flow runs agy with
+`HOME=<agent-homes>/antigravity-sign-in`, ONE machine-level home. **A ferret runs agy with its own private HOME, so a sign-in made
+here is not yet usable by a ferret** (gap 1 below): the app says so ("Signed in on this machine. Ferrets can’t use it yet") and never
+claims ready. The token file's name and whether a refresh rewrites it in place are unproven until a real sign-in: run
+`bun scripts/local/agy-sign-in-files.ts <FY_HOME>` after one (names only, never contents), then `--again` after a refresh.
+
 ## Known gaps
 
+- **Signing in from the app is Linux-only for now.** It runs agy under util-linux `script -c`; BSD `script` on macOS has no `-c`, and the platform is not available to this plugin without a wider permission, so on a Mac the flow ends with "Signing in from the app is not ready on macOS yet" and the terminal fallback (`agy`).
+
+0. **A ferret cannot use the app's sign-in yet** (see above). The link from the machine home into each ferret's private home needs the
+   token file's name and whether a refresh replaces it (a replace breaks a file link; then the `.config/antigravity` directory has
+   to be linked instead, which the kernel's credential link does not do today).
 1. **Private HOME is unproven.** Whether agy honours `$HOME` for `~/.gemini`, and whether the keyring still resolves with a
    changed `HOME` (a keyring that falls back to a file under HOME would look signed out), needs one real run after the owner
    signs in. If it fails the fix is to stop moving HOME and keep one shared agy state for the machine.

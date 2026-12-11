@@ -6,8 +6,8 @@ import {
   type AgendaBrief,
   type AgendaTaskAnswer,
   type AgendaKind,
-} from '../protocol/agenda.ts';
-import { agendaTaskAnswers, agendaTaskKind } from '../protocol/agenda-task.ts';
+} from '../../../contract/snapshot/agenda.ts';
+import { agendaTaskAnswers, agendaTaskKind } from '../../../contract/snapshot/agenda-task.ts';
 
 /** What an item says, as the lint reads it: its title, its ask, the context, its answers and the brief. */
 export interface AgendaWriting extends AgendaBrief {
@@ -221,7 +221,7 @@ function isCoveredByTerm(word: string, defined: ReadonlySet<string>): boolean {
 
 /**
  * Advice on how an item is written, never a refusal: the item is already on the board and the owner
- * has been told. Each line names what to change, so the ferret can fix the item with `agenda edit`.
+ * has been told. Each line names what to change, so the ferret can fix it with `agenda show <id> --yaml` then `agenda patch <id> --file`.
  *
  * The owner reads cold — often on a phone, days later — so THE RULE IS ISOLATION: could the owner answer
  * with nothing else open? Everything needed to decide is on the task. (Premise, the situation, and context,
@@ -240,7 +240,7 @@ export function lintAgendaWriting(item: AgendaWriting): string[] {
 
   if (title === '') {
     warnings.push(
-      `no title: add one with \`agenda edit <id> --title "<what this is about>"\` — a few plain words, under ${AGENDA_PUSH_TITLE_LENGTH} characters; it is the notification heading`,
+      `no title: fix it with \`show <id> --yaml\` → \`patch <id> --file\`, setting \`title\` ("<what this is about>") — a few plain words, under ${AGENDA_PUSH_TITLE_LENGTH} characters; it is the notification heading`,
     );
   } else if (title.length > AGENDA_PUSH_TITLE_LENGTH) {
     warnings.push(
@@ -256,7 +256,7 @@ export function lintAgendaWriting(item: AgendaWriting): string[] {
 
   if (isDecision(item) && isBlank(item.premise) && isBlank(item.context)) {
     warnings.push(
-      'a reader opening this cold cannot tell what is going on — add --premise points (the situation, one bullet each) with `agenda edit <id> --premise "<what is going on>"`, and --context for the facts around it',
+      'a reader opening this cold cannot tell what is going on — add premise points (the situation, one bullet each) at the top of `context`, then the facts around it: fix it with `show <id> --yaml` → `patch <id> --file`',
     );
   }
 
@@ -353,7 +353,7 @@ export function lintAgendaWriting(item: AgendaWriting): string[] {
   const sections = sectionCount(body);
   if (body.length > AGENDA_MIXED_BODY_LENGTH && sections >= AGENDA_MIXED_BODY_SECTIONS) {
     warnings.push(
-      `the body has ${String(sections)} sections in ${String(body.length)} characters: if they are different kinds (steps, status, results…), give each its own tab with \`agenda edit <id> --tab-file "Name=file"\`; keep a continuous report, where each part builds on the last, as one tab`,
+      `the body has ${String(sections)} sections in ${String(body.length)} characters: if they are different kinds (steps, status, results…), give each its own entry under \`tabs\` (fix it with \`show <id> --yaml\` → \`patch <id> --file\`); keep a continuous report, where each part builds on the last, as one tab`,
     );
   }
   return warnings;

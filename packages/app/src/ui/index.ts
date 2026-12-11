@@ -47,7 +47,6 @@ export * from './hooks/use-pull-to-palette.ts';
 export * from './hooks/use-pull-to-search.ts';
 export * from './hooks/use-scrim-dismiss.ts';
 export * from './lib/class-names.ts';
-export * from './lib/concurrency-limit.ts';
 export * from './lib/context-menu-policy.ts';
 export * from './lib/context-menu-scroll.ts';
 export * from './lib/escape-closes.ts';

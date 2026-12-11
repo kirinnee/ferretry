@@ -6,7 +6,7 @@ import {
   AgendaConfirmsSchema,
   AgendaItemSchema,
   agendaConfirmsProblems,
-} from '../../../../daemon/lib/protocol/agenda.ts';
+} from '../../../../contract/snapshot/agenda.ts';
 
 const ADD = {
   action: 'add',

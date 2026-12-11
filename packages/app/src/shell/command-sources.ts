@@ -103,11 +103,16 @@ export function placeSource(input: PlaceSourceInput): CommandBarSource {
         keywords: [...OPEN_SETTINGS.entry.keywords, 'plugins'],
         order: SHELL_ORDER,
       });
-      go('device-settings', 'This device’s settings', deviceSettingsHref(input.daemon), {
-        description: 'Appearance, density and what this device remembers',
-        keywords: ['theme', 'appearance', 'density', 'settings', 'preferences'],
-        resting: true,
+      go('appearance-settings', 'Look and feel', daemonSettingsHref(input.daemon, 'appearance'), {
+        description: 'Theme, palette, colour mode, text size and motion',
+        keywords: ['theme', 'appearance', 'palette', 'dark', 'density', 'text size', 'motion', 'settings'],
         order: SHELL_ORDER + 1,
+      });
+      go('device-settings', 'This device’s settings', deviceSettingsHref(input.daemon), {
+        description: 'Notifications, links, connection and what this device remembers',
+        keywords: ['device', 'notifications', 'storage', 'install', 'settings', 'preferences'],
+        resting: true,
+        order: SHELL_ORDER + 3,
       });
     } else {
       go('device-settings', OPEN_SETTINGS.label, DEVICE_SETTINGS_HREF, {

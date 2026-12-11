@@ -157,8 +157,8 @@ describe('S-0075 the Instructions panel', () => {
       ).click(),
     );
     await settle();
-    // Files drew the file the row named, in its own tab.
-    expect(mounted.container.textContent).toContain('# AGENTS.md');
+    // Files drew the file the row named, in its own tab, as rendered Markdown.
+    expect(mounted.container.querySelector('.kt-fs-md h1')?.textContent).toBe('AGENTS.md');
   });
 });
 

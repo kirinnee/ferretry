@@ -1,4 +1,4 @@
-import { AskSources, AsksChanged, AsksPort } from '@ferretry/core-asks/contract';
+import { AskAnsweredV2, AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import { CAPABILITIES, GatePort } from '@ferretry/core-gate/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
@@ -8,7 +8,7 @@ import {
   ChildEnvironmentPort,
   HoldsChanged,
   HoldsFile,
-  InputAskRefSchema,
+  InputAnswersCursorFile,
   InputHoldsPort,
   InputPhoneApprovals,
   InputSavedLogins,
@@ -73,7 +73,7 @@ export default definePlugin({
    * admits it from a core piece alone: `effectivePermissions` drops it from any other manifest at run time.
    */
   permissions: { spawn: ['*'], network: ['*'] },
-  needs: { gate: GatePort, asks: AsksPort },
+  needs: { gate: GatePort, asks: AsksPortV2 },
   actions: {
     routes: [
       route('GET /v1/input-requests', { ...INPUT_PERSON, capability: INPUT_USE_TERMINAL, audit: INPUT_READ }),
@@ -157,7 +157,7 @@ export default definePlugin({
         caller: 'person',
         capability: cap('secrets', 'configure'),
         noStore: true,
-        audit: { skip: 'opening an import files nothing; the import it opens is recorded when it is completed' },
+        audit: audit('secrets.changed'),
         guard: { none: 'a signed offer of public keys, an id and an expiry' },
       }),
       route('POST /v1/secrets/imports/:importId', {
@@ -258,9 +258,9 @@ export default definePlugin({
   data: {
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast Gate, Asks and Ferrets use for a typed config def
     config: [VaultConfigFile as ConfigDef<any>],
-    state: [VaultFile, VaultKeyFile, MintsFile, HoldsFile, InputRequestFiles, ScriptRecordFile],
+    state: [VaultFile, VaultKeyFile, MintsFile, HoldsFile, InputRequestFiles, InputAnswersCursorFile, ScriptRecordFile],
     publishes: [SecretsChanged, HoldsChanged],
-    subscribes: [AsksChanged, FerretsChanged],
+    subscribes: [AsksChangedV2, AskAnsweredV2, FerretsChanged],
   },
   hooks: {
     offers: [
@@ -271,6 +271,5 @@ export default definePlugin({
       { hook: RedactionSources },
       { hook: ProfileSecrets },
     ],
-    takes: [{ hook: AskSources, key: 'input', schema: InputAskRefSchema }],
   },
 });

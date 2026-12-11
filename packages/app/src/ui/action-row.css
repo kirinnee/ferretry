@@ -1,7 +1,9 @@
 /* THE ANSWER ROW (`action-row.tsx`): layout only, no colour, so every style family keeps its own buttons.
-   Q6 (owner ruling C-6, "dont make the button take the full width"): an answer is CONTENT-SIZED with a sensible minimum
-   (12rem), on a phone too, never stretched to the container; a long label grows its button, and the label stays on one line.
-   Phone: stacked, the way on first, each answer at its own width at the start edge. The component puts the answers in the DOM in the
+   ONE RULE: answers that are STACKED (a phone, or a container too narrow for two side by side) are the container's full width, so a
+   narrow column holds balanced bars, never a small button floating in empty space (owner, 10 Dec 2026: "shouldn't buttons be
+   balanced when it's small, full width"; this replaces the earlier ruling C-6, which kept them content-sized). Answers that sit
+   SIDE BY SIDE stay content-sized with a sensible minimum (12rem); a long label grows its button, and the label stays on one line.
+   Phone: stacked, the way on first, each answer the full width. The component puts the answers in the DOM in the
    order they are drawn (phone: primary, secondary; desktop: secondary, primary), so Tab and a screen reader follow the
    picture: nothing here reverses a direction. Desktop: one row, the answers side by side at the container's right edge. */
 .fy-action-row {
@@ -15,7 +17,7 @@
 .fy-action-row > .kt-btn {
   box-sizing: border-box;
   flex: 0 0 auto;
-  inline-size: auto;
+  inline-size: 100%;
   /* Never wider than the column, never narrower than 12rem (or the column when that is narrower still). */
   max-inline-size: 100%;
   min-inline-size: min(12rem, 100%);
@@ -42,11 +44,15 @@
        they read as one question with its two answers. A lone answer (primary or secondary) is the same group of one. */
     justify-content: flex-end;
   }
-  /* A container too narrow for the group: the row wraps, each answer on its own line at the phone's start edge (an auto end
-     margin pushes it left; the row itself cannot be queried, only what is inside it). */
+  /* Side by side, an answer is the width of its words (the floor above); stacked again below, it is the full width. */
+  .fy-action-row > .kt-btn {
+    inline-size: auto;
+  }
+  /* A container too narrow for the group: the row wraps, each answer on its own line and the container's full width (the row
+     itself cannot be queried, only what is inside it). */
   @container (max-width: 24.74rem) {
     .fy-action-row > .kt-btn {
-      margin-inline-end: auto;
+      inline-size: 100%;
     }
   }
 }

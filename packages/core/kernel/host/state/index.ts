@@ -1,5 +1,5 @@
 export { AtomicFileWriter } from './atomic-file.ts';
-export { StoreDamagedError, UndeclaredStateFileError } from './errors.ts';
+export { StoreDamagedError, StoreUpgradingError, UndeclaredStateFileError } from './errors.ts';
 export type { FileOperations, TempNameSource } from './file-operations.ts';
 export { NodeFileOperations, RandomTempNameSource } from './file-operations.ts';
 export type { HostDirEntry, HostFileInfo, HostFs, NodeHostFsOptions } from './host-fs.ts';
@@ -14,8 +14,8 @@ export {
 } from './jsonl-scan.ts';
 export type { MemoryHostFs } from './memory-fs.ts';
 export { createMemoryHostFs } from './memory-fs.ts';
-export type { MoveAside, OpenPluginStateOptions, PluginStateOpening } from './open-plugin-state.ts';
-export { moveStateAside, openPluginState } from './open-plugin-state.ts';
+export type { OpenPluginStateOptions, PluginStateOpening } from './open-plugin-state.ts';
+export { openPluginState } from './open-plugin-state.ts';
 export type { SerialExecutor } from './serial-executor.ts';
 export { KeyedSerialExecutor } from './serial-executor.ts';
 export type { SqliteFiles } from './sqlite-store.ts';

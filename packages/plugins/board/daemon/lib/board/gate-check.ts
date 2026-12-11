@@ -2,7 +2,7 @@ import { type TaskId, type TaskRef, type TaskResponse, type Lane, laneStage } fr
 import type { TranscriptEvent } from './transcript-events.ts';
 import { BoardError } from './errors.ts';
 import { BOARD_CHECK_TAIL, lastTurn } from './turn-check.ts';
-import { ASK_REFERENCE_SIGIL, ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL, ASK_REFERENCE_SIGIL_CLASS } from '@ferretry/core-asks/contract/v2';
 
 /**
  * THE BACKSTOP UNDER "ONE ASK PER THING" (docs/board.md § Tasks show progress; docs/agenda.md § Task asks).
@@ -93,7 +93,7 @@ export const gateCheckMessage = (duplicates: readonly DuplicateGateItem[], binar
   duplicates
     .map(
       ({ card: task, gateItem, item }) =>
-        `&${task} already asks the owner on ${ASK_REFERENCE_SIGIL}${gateItem}, which carries the task: put yours on it (${binary} ask edit ${gateItem} --where "<each existing point>" --where "<what you need>"; --where replaces them all, so repeat the ones already there), then drop ${ASK_REFERENCE_SIGIL}${item}: ${binary} ask dismiss ${item}`,
+        `&${task} already asks the owner on ${ASK_REFERENCE_SIGIL}${gateItem}, which carries the task: say yours there (${binary} agenda answer ${gateItem} "<what you need>"), then drop ${ASK_REFERENCE_SIGIL}${item}: ${binary} agenda dismiss ${item}`,
     )
     .join('\n');
 

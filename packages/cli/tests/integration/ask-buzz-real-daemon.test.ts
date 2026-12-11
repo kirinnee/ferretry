@@ -19,7 +19,8 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 setDefaultTimeout(180_000);
 
 const PRELOAD = join(import.meta.dir, 'support/push-capture-preload.ts');
-const AT = '2026-11-10T09:00:00.000Z';
+// Now, not a fixed day: the daemon removes a paired device idle for 30 days, so a planted date aged out of the test on 2026-12-10.
+const AT = new Date().toISOString();
 const DEVICE = `fy_device_id_${'p'.repeat(22)}`;
 
 /** One enrolled phone, planted as state for a daemon whose identity is planted too (a device grant belongs to ONE daemon id). */
@@ -99,7 +100,10 @@ describe.each([
     const before = await pushes(daemon);
     const ran = await daemon.fy('f1', ['notify', 'Relay is down', '--buzz', '--ferret', 'f1']);
     expect(ran.code).toBe(0);
-    await Bun.sleep(1_500);
+    // The push is sent after the answer, off the request: waited for (a loaded runner sent it later than a fixed 1.5 s),
+    // then a settle, so a second send of the same buzz would show.
+    for (let waited = 0; waited < 20_000 && (await pushes(daemon)) < before + 1; waited += 250) await Bun.sleep(250);
+    await Bun.sleep(500);
     expect(await pushes(daemon)).toBe(before + 1);
     const again = await daemon.fy('f1', ['agenda', 'ls', '--ferret', 'f1']);
     expect(again.code).toBe(0);
@@ -122,8 +126,6 @@ describe.each([
       'A relay ships Friday',
       '--context',
       'Two regions are near',
-      '--new',
-      'An independent decision',
       '--json',
     ]);
     expect(added.err).toBe('');

@@ -13,6 +13,7 @@ import {
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * A ferret on a login whose sign-in is a FILE (Codex's `auth.json`) is refused, before any token or pane, when Logins says
@@ -65,7 +66,7 @@ function fixture(options: {
     changed: () => {},
     ...(options.loginCredential === undefined ? {} : { loginCredential: options.loginCredential }),
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return {
     harness,

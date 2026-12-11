@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { Task } from '../../../contract/index.ts';
 import manifest from '../../../manifest.ts';
 import { as, boot, makeTask, TEST_IDENTITY } from '../../integration/daemon/harness.ts';
@@ -33,27 +33,27 @@ const driven = async (host: { readonly clock: { advance(by: number): Promise<voi
 const FERRETS = 20;
 
 /**
- * An Asks that counts every call made through it, by method (the real fake does the work). `onCall` runs on each call
- * with its method and its running count, before the call is made.
+ * The board's view of Asks, counting every call made through it by method (the stub store does the work). `onCall` runs
+ * on each call with its method and its running count, before the call is made.
  */
 const counting = (
   onCall: (method: string, count: number) => void = () => undefined,
-): { readonly asks: FakeAsks; readonly calls: Map<string, number> } => {
-  const target = new FakeAsks();
+): { readonly through: (view: AsksApiV2) => AsksApiV2; readonly calls: Map<string, number> } => {
   const calls = new Map<string, number>();
-  const asks = new Proxy(target, {
-    get: (self, key) => {
-      const value = Reflect.get(self, key, self) as unknown;
-      if (typeof value !== 'function') return value;
-      return (...args: unknown[]) => {
-        const count = (calls.get(String(key)) ?? 0) + 1;
-        calls.set(String(key), count);
-        onCall(String(key), count);
-        return (value as (...all: unknown[]) => unknown).apply(self, args);
-      };
-    },
-  });
-  return { asks, calls };
+  const through = (target: AsksApiV2): AsksApiV2 =>
+    new Proxy(target, {
+      get: (self, key) => {
+        const value = Reflect.get(self, key, self) as unknown;
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          const count = (calls.get(String(key)) ?? 0) + 1;
+          calls.set(String(key), count);
+          onCall(String(key), count);
+          return (value as (...all: unknown[]) => unknown).apply(self, args);
+        };
+      },
+    });
+  return { through, calls };
 };
 
 /**
@@ -92,8 +92,8 @@ const seed = async (
 describe('the board gate list through the real wiring (G1)', () => {
   it('should read every ledger once for 3000 cards, not once per card', async () => {
     // Arrange: the daemon's own Board half over a counting Asks, with 3000 tasks on disk, 5 of them at a gate
-    const { asks, calls } = counting();
-    const world = await boot({ asks });
+    const { through, calls } = counting();
+    const world = await boot({ through });
     const tasks = await seed(world.store, FERRETS, 5);
     const job = world.jobs.get('board-gates');
     if (job === undefined) throw new Error('Board registers no board-gates job');
@@ -102,15 +102,16 @@ describe('the board gate list through the real wiring (G1)', () => {
     // Act: the gate reconcile, whose task list is `gateBoard.cards()`
     await driven(world.host, job.run(new AbortController().signal));
 
-    // Assert: one sweep reads the open task asks once (not once per ferret's ledger), plus the reconcile's own single
-    // read of every open task ask (`openAll`) and one of the answered ones. A raise the pass has already checked reads
-    // no ledger again (it was one more scan of each per raise). A per-card derivation reads 3000 times that.
-    should(calls.get('open')).equal(1 + 1);
-    should(calls.get('answers')).equal(1);
+    // Assert: a constant number of whole-board reads (three of the open asks: the pass's own `openAll`, and the two a
+    // derivation and the stray sweep make; the answered ones come from the answers feed, not a scan), then each of the 5
+    // raises looks only at its OWN gate key (one indexed Find). A per-card derivation reads 3000 times that.
+    should(calls.get('find')).equal(3 + 5);
     // And the tasks at a gate came out of that one list with their content: each asks the owner about its own task
-    const raised = await asks.open({});
-    should(raised.map(each => each.entry).sort()).eql([1, 2, 3, 4, 5].map(n => `gate:F${String(n)}:to-test:1`).sort());
-    should(raised.map(each => each.subject).sort()).eql(
+    const raised = world.openAsks();
+    should(raised.map(each => each.raiseKey).sort()).eql(
+      [1, 2, 3, 4, 5].map(n => `board.gate:F${String(n)}:to-test:1`).sort(),
+    );
+    should(raised.map(each => each.title).sort()).eql(
       [1, 2, 3, 4, 5].map(n => `Try it: Gate card ${String(n)}`).sort(),
     );
   }, 120_000);
@@ -121,18 +122,18 @@ describe('the board sweep reads the board afresh on every pass (G3)', () => {
     // Arrange: a task in Todo and a first pass over it. Asks refuses a raise while `refusing`, so the write that moves
     // the task to its gate (which tells the gates, and is swallowed when they cannot ask) leaves it at the gate unasked.
     let refusing = false;
-    const target = new FakeAsks();
-    const asks = new Proxy(target, {
-      get: (self, key) => {
-        const value = Reflect.get(self, key, self) as unknown;
-        if (typeof value !== 'function') return value;
-        return (...args: unknown[]) =>
-          key === 'raise' && refusing
-            ? Promise.reject(new Error('Asks is down'))
-            : (value as (...all: unknown[]) => unknown).apply(self, args);
-      },
-    });
-    const world = await boot({ asks });
+    const through = (target: AsksApiV2): AsksApiV2 =>
+      new Proxy(target, {
+        get: (self, key) => {
+          const value = Reflect.get(self, key, self) as unknown;
+          if (typeof value !== 'function') return value;
+          return (...args: unknown[]) =>
+            key === 'raise' && refusing
+              ? Promise.reject(new Error('Asks is down'))
+              : (value as (...all: unknown[]) => unknown).apply(self, args);
+        },
+      });
+    const world = await boot({ through });
     const job = world.jobs.get('board-sweep');
     if (job === undefined) throw new Error('Board registers no board-sweep job');
     const made = await makeTask(world.host, { howToTest: 'Open the badge and look at its colour.' });
@@ -142,7 +143,7 @@ describe('the board sweep reads the board afresh on every pass (G3)', () => {
         headers: as('owner'),
       });
     await driven(world.host, job.run(new AbortController().signal));
-    should(await target.open({})).have.length(0);
+    should(world.openAsks()).have.length(0);
 
     // Act: the task moves to the gate while Asks refuses, then pass two runs with Asks back
     refusing = true;
@@ -150,31 +151,31 @@ describe('the board sweep reads the board afresh on every pass (G3)', () => {
     should((await move('to-test')).status).equal(200);
     await world.host.settle();
     refusing = false;
-    should(await target.open({})).have.length(0);
+    should(world.openAsks()).have.length(0);
     await driven(world.host, job.run(new AbortController().signal));
 
     // Assert: pass two read the task where it is now, so its ask is raised (a task list kept from pass one would
     // judge it by Todo and raise nothing)
-    const open = await target.open({});
+    const open = world.openAsks();
     should(open).have.length(1);
-    should(open[0]?.entry.startsWith(`gate:${made.id}:to-test:`)).be.true();
+    should(open[0]?.raiseKey?.startsWith(`board.gate:${made.id}:to-test:`)).be.true();
   }, 120_000);
 });
 
 /** Asks that stops the sweep the moment its first ledger is read, the way the daemon's stop does mid-pass. */
 const stoppedAtFirstRead = () => {
   const stop = new AbortController();
-  const { asks, calls } = counting(method => {
-    if (method === 'open') stop.abort();
+  const { through, calls } = counting(method => {
+    if (method === 'find') stop.abort();
   });
-  return { stop, asks, calls };
+  return { stop, through, calls };
 };
 
 describe('the board sweep stops with the daemon (G2)', () => {
   it('should make the one card-ask read and no more once stopped at that read', async () => {
     // Arrange: 3000 tasks over 100 ferrets; the stop comes with the first (and only) Asks read
-    const { stop, asks, calls } = stoppedAtFirstRead();
-    const world = await boot({ asks });
+    const { stop, through, calls } = stoppedAtFirstRead();
+    const world = await boot({ through });
     await seed(world.store, 100);
     const job = world.jobs.get('board-sweep');
     if (job === undefined) throw new Error('Board registers no board-sweep job');
@@ -187,13 +188,14 @@ describe('the board sweep stops with the daemon (G2)', () => {
 
     // Assert: the sweep ended with the stop's own reason, at the one Asks read; nothing was read after it
     should(outcome).equal(stop.signal.reason);
-    should(calls.get('open')).equal(1);
+    // the one whole-board read of the open asks, and the one of the answered ones the same pass makes before it looks at the stop
+    should(calls.get('find')).equal(2);
   }, 120_000);
 
   it('should plan, nudge and remember nothing once the stop came before the plan', async () => {
     // Arrange: the stop lands in the only Asks read; the sweep must end the tick before it plans or writes its memory
-    const { stop, asks } = stoppedAtFirstRead();
-    const world = await boot({ asks });
+    const { stop, through } = stoppedAtFirstRead();
+    const world = await boot({ through });
     await seed(world.store, 10);
     const job = world.jobs.get('board-sweep');
     const memory = manifest.data.state.find(file => file.name === 'sweep');

@@ -1,0 +1,871 @@
+import { createHash } from 'node:crypto';
+import type { Instant } from '@ferretry/std';
+import type { Redaction } from '@ferretry/kernel/contract';
+import type { ChangeMark, MutationAnswer, Statement } from '@ferretry/kernel/worker-db';
+import {
+  actorOf,
+  type AnswerId,
+  type AnswerInput,
+  AnswerInputSchema,
+  type AnswersScope,
+  AnswersScopeSchema,
+  type ApplyingAnswer,
+  type AskAnswerV2,
+  type AskChild,
+  type AskChildQuery,
+  AskConflictError,
+  type AskDocument,
+  type AskDocumentRead,
+  etagOf,
+  type AskFindQuery,
+  AskForbiddenError,
+  type AskFull,
+  type AskId,
+  AskIdSchema,
+  type AskLineage,
+  type AskMessage,
+  AskNotFoundError,
+  AskQueryError,
+  type AskRef,
+  AskRefusedError,
+  type AskRow,
+  type AskSourceV2,
+  type AskTab,
+  type AskTarget,
+  type AskVersion,
+  type AsksApiV2,
+  type CloseInput,
+  CloseInputSchema,
+  type NoticeInput,
+  type OwnerAction,
+  OwnerActionSchema,
+  type Page,
+  type RaiseInput,
+  type RaiseMeta,
+  RaiseInputSchema,
+  RaiseMetaSchema,
+  type RaiseParsed,
+  type RequestMeta,
+  RequestMetaSchema,
+  type SnoozeInput,
+  SnoozeInputSchema,
+  FIND_DEFAULT_LIMIT,
+  FIND_MAX_LIMIT,
+  InMemoryReceipts,
+  answerCursor,
+  checkRaiseAuthority,
+  digestOf,
+  isOwnerOrLead,
+  parseAnswerCursor,
+  requireOwner,
+  requireOwnerOrLead,
+  requireOwnerOrRaiser,
+  WARDEN_RAISER,
+} from '../../contract/v2/index.ts';
+import { FindReader } from '../find/index.ts';
+import { patchedWords, readDocument } from './document.ts';
+import { type AsksStorePort, unwrap } from './store/ports.ts';
+import { type FeedScope, planBoard, planCloseNotes, planDismissers, planFeed, planVersion } from './store/queries.ts';
+import { type AskDb, idNumber, idText, toFull } from './store/rows.ts';
+import {
+  type NewAct,
+  insertAct,
+  insertAsk,
+  insertKey,
+  insertMessage,
+  insertTabs,
+  insertVersion,
+  moveAsk,
+  repointKey,
+  replaceWording,
+  deleteTabs,
+  wordingOf,
+} from './store/statements.ts';
+import { deliveryText } from './delivery-text.ts';
+
+/** What the service needs from the daemon: a clock, the wake-ups it publishes, and who may `tell`. */
+export interface AsksServiceDeps {
+  readonly store: AsksStorePort;
+  /** The vault's read-scoped redaction: every title, summary and child text a Find read serves leaves it masked. */
+  readonly redaction: Pick<Redaction, 'read'>;
+  readonly lineage: AskLineage;
+  /** `after` is the kernel clock's timer (a cancel is returned): the apply deadline never reads a global timer. */
+  readonly clock: { now(): string; nowMs(): number; after(delayMs: number, fn: () => void): () => void };
+  readonly publish: {
+    answered(payload: { readonly ask: AskId; readonly answerId: AnswerId; readonly raiser: string }): void;
+    changed(payload: { readonly ask: AskId }): void;
+  };
+  /** The plugins whose view has `tell` (the Vault, Accounts). */
+  readonly tellers: ReadonlySet<string>;
+  /** How long a raiser's `apply` may take before the answer is refused `source_timeout` (M6); default {@link APPLY_DEADLINE_MS}. */
+  readonly applyDeadlineMs?: number;
+  /** One-line warnings for the daemon's log; default none. */
+  readonly warn?: (message: string) => void;
+}
+
+/** A raiser that has not answered `apply` by then is stuck: the ask is freed, the answer stays owed (M6). */
+const APPLY_DEADLINE_MS = 30_000;
+
+/** What a decision wants committed: the statements, the marks and effects that ride in the same transaction, and what to publish afterwards. */
+interface Decision {
+  readonly statements: readonly Statement[];
+  readonly changes?: readonly ChangeMark[];
+  readonly outbox?: readonly { readonly effectId: string; readonly kind: string; readonly payload: string }[];
+  readonly result?: unknown;
+  readonly answered?: { readonly answerId: AnswerId; readonly raiser: string };
+}
+
+/** How many times a decision is remade when another writer moved the ask between the read and the guarded write. */
+const ATTEMPTS = 5;
+const MAX_MESSAGE = 2_048;
+
+const targetOf = (row: AskDb): AskTarget => ({
+  ferret: row.from_ferret ?? undefined,
+  ownerOnly: row.raiser === WARDEN_RAISER,
+});
+
+const answerIdOf = (by: string, requestId: string): AnswerId =>
+  `an_${createHash('sha256').update(`${by}\u0000${requestId}`).digest('hex').slice(0, 24)}` as AnswerId;
+
+const askNumber = (ref: string): number => {
+  const parsed = AskIdSchema.safeParse(ref);
+  if (!parsed.success) throw new AskNotFoundError(ref);
+  return idNumber(parsed.data);
+};
+
+const mark = (id: number): ChangeMark => ({ entity: 'ask', id: idText(id), tombstone: false });
+
+/**
+ * AsksApiV2 over `asks.sqlite` (PLAN §2.1, §4). One service per machine; {@link AsksService.view} is one caller's AsksApiV2.
+ *
+ * Exactly once: every write is ONE worker transaction that also stamps `requests(caller, request id, digest)`; a retry
+ * reads the stamp first and answers the first result, another payload under the same id is `AskConflictError`. The
+ * in-memory receipts in front only keep two concurrent copies of one request from both reaching `apply`.
+ * Side effects (typing an answer into a ferret) are outbox rows in the same transaction, drained once under a lease.
+ */
+export class AsksService {
+  readonly #deps: AsksServiceDeps;
+  readonly #receipts = new InMemoryReceipts<unknown>();
+  readonly #sources = new Map<string, AskSourceV2>();
+  /** The tail of each ask's queue of acts in this process (see {@link AsksService.#single}). */
+  readonly #flights = new Map<number, Promise<unknown>>();
+  /** The answers already warned about (M6); an entry goes when its apply settles, so the set holds only what is stuck now. */
+  readonly #warned = new Set<string>();
+  /**
+   * M3: the raiser's `apply` that outlived its deadline, per ask. The ask's queue is free after the deadline, but a DIFFERENT
+   * answer must not reach the raiser while this one may still land in its world. It is refused `source_busy` (and stays owed:
+   * nothing was written) until the stuck one settles; the SAME answer asked again may repeat (its id makes `apply` safe to repeat).
+   */
+  readonly #late = new Map<number, { readonly answerId: string; readonly running: Promise<unknown> }>();
+
+  readonly #reader: FindReader;
+
+  constructor(deps: AsksServiceDeps) {
+    this.#deps = deps;
+    this.#reader = new FindReader({ store: deps.store, clock: deps.clock, redaction: deps.redaction });
+  }
+
+  /** One caller's view of the machine: the id of the plugin (or transport) the kernel handed the port to. */
+  view(caller: string): AsksApiV2 {
+    const api: AsksApiV2 = {
+      raise: (input, meta) => this.raise(caller, input, meta),
+      notify: (input, meta) => this.notify(caller, input, meta),
+      answers: (scope, after) => this.answers(caller, scope, after),
+      registerSource: source => void this.#sources.set(caller, source),
+      ownerAnswerBarrier: () => this.#deps.store.barrier(),
+      ownerAction: (action, meta) => this.ownerAction(caller, action, meta),
+      answer: (ref, answer, meta) => this.answer(caller, ref, answer, meta),
+      close: (ref, input, meta) => this.close(caller, ref, input, meta),
+      snooze: (ref, input, meta) => this.snooze(caller, ref, input, meta),
+      find: query => this.find(caller, query),
+      show: ref => this.show(ref),
+      child: ((ref: AskRef, which: AskChild, query?: AskChildQuery) =>
+        this.child(ref, which, query)) as AsksApiV2['child'],
+    };
+    return this.#deps.tellers.has(caller)
+      ? { ...api, tell: (ferret, text, sendId) => this.tell(caller, ferret, text, sendId) }
+      : api;
+  }
+
+  // ─── writes ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+  async raise(caller: string, input: RaiseInput, meta: RaiseMeta): Promise<AskRef> {
+    const parsed = RaiseInputSchema.parse(input);
+    const { requestId, raiseKey, mode } = RaiseMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'raise');
+    checkRaiseAuthority(parsed, by, caller);
+    if (mode === 'standing' && parsed.kind !== 'notice' && parsed.kind !== 'task')
+      throw new AskRefusedError('a standing ask is a notice or a task', 'invalid');
+    const digest = digestOf('raise', [parsed, raiseKey ?? null, mode ?? null]);
+    return (await this.#once(by, requestId, digest, () =>
+      this.#raise(by, requestId, digest, parsed, raiseKey, mode),
+    )) as AskRef;
+  }
+
+  notify(caller: string, input: NoticeInput, meta: RaiseMeta): Promise<AskRef> {
+    return this.raise(caller, { ...input, kind: 'notice' } as RaiseInput, meta);
+  }
+
+  async #raise(
+    by: string,
+    requestId: string,
+    digest: string,
+    parsed: RaiseParsed,
+    raiseKey: string | undefined,
+    mode: 'standing' | undefined,
+  ): Promise<AskRef> {
+    const { store, clock } = this.#deps;
+    const replay = await this.#replayed(by, requestId, digest);
+    if (replay !== undefined) return (replay as { ask: AskRef }).ask;
+    const stamp = (ask: AskRef) => ({ caller: by, requestId, digest, result: JSON.stringify({ ask }) });
+    for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+      const known = raiseKey === undefined ? undefined : await store.keyed(by, raiseKey);
+      const at = clock.now();
+      // A plain key names its ask for life; a standing key keeps ONE ask current while it is open.
+      if (known !== undefined && (mode !== 'standing' || known.state === 'open')) {
+        const ref = idText(known.id);
+        const same = mode !== 'standing' || known.wording === wordingOf(parsed);
+        const statements = same
+          ? []
+          : [
+              replaceWording(known.id, known.version, parsed),
+              deleteTabs(known.id),
+              ...insertTabs(known.id, parsed),
+              ...insertVersion(known.id, known.version + 1, at, parsed),
+            ];
+        // M5: the same single-flight as an answer, so a re-word never bumps the version under an `apply` in flight.
+        const done = await this.#single(
+          known.id,
+          async () =>
+            await store.commit({
+              request: stamp(ref),
+              statements,
+              ...(same ? {} : { changes: [mark(known.id)] }),
+            }),
+        );
+        if (!done.ok && done.error.kind === 'stale') continue;
+        const answer = unwrap(done);
+        if (!answer.replayed && !same) this.#deps.publish.changed({ ask: ref });
+        return ref;
+      }
+      const id = await store.nextId();
+      const ref = idText(id);
+      const statements: Statement[] = [
+        insertAsk({ id, input: parsed, raiser: by, raiseKey: raiseKey ?? null, at }),
+        ...(raiseKey === undefined
+          ? []
+          : [known === undefined ? insertKey(by, raiseKey, id) : repointKey(by, raiseKey, known.id, id)]),
+        ...insertTabs(id, parsed),
+        ...insertVersion(id, 1, at, parsed),
+      ];
+      const done = await store.commit({ request: stamp(ref), statements, changes: [mark(id)] });
+      if (!done.ok && done.error.kind === 'stale') {
+        // Statement 0 is the insert (a ferret already holding 20 open asks); any other is the key (somebody raised it first): read again.
+        if (done.error.statement === 0)
+          throw new AskRefusedError(
+            `${parsed.from ?? 'that ferret'} already has the most open asks it may (20): answer or close one first`,
+            'full',
+          );
+        continue;
+      }
+      const answer = unwrap(done);
+      if (!answer.replayed) this.#deps.publish.changed({ ask: ref });
+      return (JSON.parse(answer.result) as { ask: AskRef }).ask;
+    }
+    throw new AskRefusedError('the ask kept changing while it was raised; try again', 'busy');
+  }
+
+  async answer(caller: string, ref: AskRef, input: AnswerInput, meta: RequestMeta): Promise<void> {
+    const answer = AnswerInputSchema.parse(input);
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'answer');
+    await this.#act(by, requestId, 'answer', ref, answer, {
+      authorize: async row => await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'answering'),
+      decide: async row => await this.#decideAnswer(by, requestId, row, answer),
+    });
+  }
+
+  async close(caller: string, ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void> {
+    const closing = CloseInputSchema.parse(input);
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'close');
+    await this.#act(by, requestId, 'close', ref, closing, {
+      authorize: async row => {
+        // A lead may also dismiss its sub-ferret's ask; every other reason is the owner's or the raiser's.
+        if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) return;
+        requireOwnerOrRaiser(by, row.raiser);
+      },
+      decide: async row => {
+        if (row.state !== 'open') return { statements: [] };
+        const at = this.#deps.clock.now();
+        const statements: Statement[] = [
+          moveAsk(row.id, row.version, {
+            state: 'dismissed',
+            closedAt: at,
+            closeReason: closing.reason,
+          }),
+          // The reason the closer gave is a message stamped with the close, last in it: history reads it back (`planCloseNotes`).
+          // Never on an input card: what a person types beside it may be the secret (I109).
+          ...(closing.note === undefined || closing.note.trim() === '' || row.kind === 'input'
+            ? []
+            : [insertMessage(row.id, by, closing.note.trim().slice(0, MAX_MESSAGE), at)]),
+        ];
+        const outbox: NonNullable<Decision['outbox']>[number][] = [];
+        // The owner's (or lead's) own clear is an act in the feed with its effect, never an answer.
+        if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) {
+          const answer: AnswerInput = { effect: 'dismiss' };
+          const act = this.#act0(by, requestId, row, answer, at);
+          statements.push(...insertAct(act));
+          outbox.push(...this.#deliver(row, by, act.answerId, answer));
+        }
+        return { statements, changes: [mark(row.id)], outbox };
+      },
+    });
+  }
+
+  async snooze(caller: string, ref: AskRef, input: SnoozeInput, meta: RequestMeta): Promise<void> {
+    const snoozing = SnoozeInputSchema.parse(input);
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'snooze');
+    await this.#act(by, requestId, 'snooze', ref, snoozing, {
+      authorize: async row => await requireOwnerOrLead(by, targetOf(row), this.#deps.lineage, 'snoozing'),
+      decide: row => this.#decideSnooze(row, snoozing.until),
+    });
+  }
+
+  /**
+   * The ask as the one document its raiser or the owner edits (`fy agenda show --yaml`). Raw words, so only those two read it
+   * (`requireOwnerOrRaiser`): a Vault value in a tab is the raiser's own and is never masked into a file that is written back.
+   */
+  async document(by: string, ref: AskRef): Promise<AskDocumentRead | undefined> {
+    const row = await this.row(ref);
+    if (row === undefined) return undefined;
+    requireOwnerOrRaiser(by, row.raiser);
+    return await readDocument(this.#deps.store, row);
+  }
+
+  /**
+   * Replaces the open ask's words with the document, once per request id. A document that says what the ask already says is
+   * a no-op (no version, whatever its etag); otherwise its etag must be the ask's current one (`stale`), and the words, the
+   * tabs and a new version row go in ONE transaction (the standing re-raise's own statements).
+   */
+  async patch(
+    caller: string,
+    ref: AskRef,
+    document: AskDocument,
+    meta: RequestMeta,
+  ): Promise<{ readonly etag: string; readonly changed: boolean }> {
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = actorOf(caller, meta.by, 'patch');
+    let changed = false;
+    await this.#act(by, requestId, 'patch', ref, document, {
+      authorize: row => requireOwnerOrRaiser(by, row.raiser),
+      decide: row => {
+        if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+        const words = patchedWords(row, document);
+        if (wordingOf(words) === row.wording) return { statements: [] };
+        if (document.etag !== etagOf(idText(row.id), row.version))
+          throw new AskRefusedError('the item changed since you read it: show it again, then patch', 'stale');
+        changed = true;
+        const at = this.#deps.clock.now();
+        return {
+          statements: [
+            replaceWording(row.id, row.version, words),
+            deleteTabs(row.id),
+            ...insertTabs(row.id, words),
+            ...insertVersion(row.id, row.version + 1, at, words),
+          ],
+          changes: [mark(row.id)],
+        };
+      },
+    });
+    const after = await this.row(ref);
+    if (after === undefined) throw new AskNotFoundError(ref);
+    return { etag: etagOf(idText(after.id), after.version), changed };
+  }
+
+  async ownerAction(caller: string, action: OwnerAction, meta: RequestMeta): Promise<AskFull> {
+    const parsed = OwnerActionSchema.parse(action);
+    const { requestId } = RequestMetaSchema.parse(meta);
+    // `by` is believed only from a transport for THIS verb; the gate is the owner, never "is a transport".
+    const by = actorOf(caller, meta.by, 'ownerAction');
+    await this.#act(by, requestId, `owner-${parsed.action}`, parsed.ask, parsed, {
+      authorize: row => {
+        requireOwner(by, 'an owner action');
+        if (row.about_kind !== 'machine') throw new AskForbiddenError('these actions belong to the machine agenda');
+      },
+      decide: async row => {
+        if (parsed.action === 'snooze') return this.#decideSnooze(row, parsed.until);
+        if (parsed.action === 'unsnooze') return this.#decideSnooze(row, null);
+        if (row.state !== 'open') return { statements: [] };
+        const at = this.#deps.clock.now();
+        // By design: these are the MACHINE agenda's own asks (checked above), so there is no raiser world to move: `apply` is not
+        // run and no `AskAnsweredV2` wake-up is published for `done`; a raiser that wants to know reads the feed (the act is in it).
+        const answer: AnswerInput = { effect: parsed.action === 'dismiss' ? 'dismiss' : 'done' };
+        const act = this.#act0(by, requestId, row, answer, at);
+        const statements: Statement[] = [
+          parsed.action === 'dismiss'
+            ? moveAsk(row.id, row.version, {
+                state: 'dismissed',
+                closedAt: at,
+                closeReason: 'dismissed',
+              })
+            : moveAsk(row.id, row.version, {
+                state: 'answered',
+                waiting: 'ferret',
+                answer,
+                answeredBy: by,
+                closedAt: at,
+              }),
+          ...insertAct(act),
+        ];
+        if (parsed.note !== undefined)
+          statements.push(insertMessage(row.id, by, parsed.note.slice(0, MAX_MESSAGE), at));
+        return { statements, changes: [mark(row.id)] };
+      },
+    });
+    return (await this.show(parsed.ask)) as AskFull;
+  }
+
+  /**
+   * The raising ferret's own words on its open ask: one message the owner reads in the conversation. Nothing about the ask moves
+   * (not its version, so an answer the owner is composing is never refused `ask_changed` for a ferret's remark). Not part of
+   * AsksApiV2: only Asks' own routes hold the service, and only the ferret that raised the ask may speak on it.
+   */
+  async say(ref: AskRef, text: string, meta: RequestMeta & { readonly by: string }): Promise<void> {
+    const { requestId } = RequestMetaSchema.parse(meta);
+    const by = meta.by;
+    await this.#act(by, requestId, 'say', ref, text, {
+      authorize: row => {
+        if (row.raised_by !== 'agent' || row.from_ferret !== by)
+          throw new AskForbiddenError(`only the ferret that raised an ask speaks on it; "${by}" did not`);
+      },
+      decide: row => {
+        if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+        return {
+          statements: [insertMessage(row.id, by, text.slice(0, MAX_MESSAGE), this.#deps.clock.now())],
+          changes: [mark(row.id)],
+        };
+      },
+    });
+  }
+
+  async tell(caller: string, ferret: string, text: string, sendId: string): Promise<'queued' | 'known'> {
+    const digest = digestOf('tell', [ferret, text]);
+    const done = unwrap(
+      await this.#deps.store.commit({
+        request: { caller, requestId: `tell:${sendId}`, digest, result: '"queued"' },
+        statements: [],
+        outbox: [{ effectId: `tell:${caller}:${sendId}`, kind: 'deliver', payload: JSON.stringify({ ferret, text }) }],
+      }),
+    );
+    return done.replayed ? 'known' : 'queued';
+  }
+
+  /**
+   * Brings back the asks whose snooze has run out: the column is cleared and the version moves, so a view refreshes and a
+   * `since=` read hears of it (a past `snoozed_until` already READS as the owner's turn; this is the write that says so).
+   * One chunk (500) per call, in one transaction; the number woken.
+   */
+  async wake(): Promise<number> {
+    const { store, clock } = this.#deps;
+    const now = clock.now();
+    const due = await store.rows<{ id: number }>({
+      sql: "SELECT id FROM asks WHERE state = 'open' AND snoozed_until IS NOT NULL AND snoozed_until <= ? ORDER BY id LIMIT 500",
+      params: [now],
+    });
+    let woken = 0;
+    for (const row of due) {
+      // M5: each ask is woken in ITS queue, after any answer already running on it; the write is guarded, so an ask that was
+      // answered, snoozed again or woken meanwhile is left alone.
+      const done = await this.#single(row.id, async () =>
+        unwrap(
+          await store.commit({
+            request: {
+              caller: 'self',
+              requestId: `wake:${crypto.randomUUID()}`,
+              digest: digestOf('wake', row.id),
+              result: '{}',
+            },
+            statements: [
+              {
+                sql: "UPDATE asks SET snoozed_until = NULL, waiting = 'owner', version = version + 1 WHERE id = ? AND state = 'open' AND snoozed_until IS NOT NULL AND snoozed_until <= ?",
+                params: [row.id, now],
+              },
+            ],
+            changes: [mark(row.id)],
+          }),
+        ),
+      );
+      if ((done.statements[0]?.changes ?? 0) > 0) {
+        woken += 1;
+        this.#deps.publish.changed({ ask: idText(row.id) });
+      }
+    }
+    return woken;
+  }
+
+  // ─── the act machinery ────────────────────────────────────────────────────────────────────────────────────────
+
+  /** Runs `act` once per `(actor, requestId)`: concurrent copies share one run, a different payload is a conflict. */
+  async #once(by: string, requestId: string, digest: string, act: () => Promise<unknown>): Promise<unknown> {
+    return await this.#receipts.once(by, requestId, digest, act);
+  }
+
+  /** What `(by, requestId)` already did: its stored result, `undefined` when nothing, or the conflict when the payload differs. */
+  async #replayed(by: string, requestId: string, digest: string): Promise<unknown | undefined> {
+    const seen = await this.#deps.store.seen(by, requestId);
+    if (seen === undefined) return undefined;
+    if (seen.digest !== digest) throw new AskConflictError(requestId);
+    return JSON.parse(seen.result) as unknown;
+  }
+
+  async #act(
+    by: string,
+    requestId: string,
+    verb: string,
+    ref: string,
+    payload: unknown,
+    step: {
+      readonly authorize: (row: AskDb) => void | Promise<void>;
+      readonly decide: (row: AskDb) => Promise<Decision> | Decision;
+    },
+  ): Promise<void> {
+    const digest = digestOf(verb, [ref, payload]);
+    await this.#once(by, requestId, digest, async () => {
+      const { store } = this.#deps;
+      if ((await this.#replayed(by, requestId, digest)) !== undefined) return undefined;
+      const id = askNumber(ref);
+      // One act at a time per ask: the second act reads the ask AFTER the first has committed, so a loser is refused before `apply`.
+      return await this.#single(id, async () => {
+        // A copy of this very request may have finished while this one waited its turn.
+        if ((await this.#replayed(by, requestId, digest)) !== undefined) return undefined;
+        for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+          const row = await store.ask(id);
+          if (row === undefined) throw new AskNotFoundError(ref);
+          await step.authorize(row);
+          const decision = await step.decide(row);
+          const done = await store.commit({
+            request: { caller: by, requestId, digest, result: JSON.stringify(decision.result ?? {}) },
+            statements: decision.statements,
+            ...(decision.changes === undefined ? {} : { changes: decision.changes }),
+            ...(decision.outbox === undefined ? {} : { outbox: decision.outbox }),
+          });
+          if (!done.ok && done.error.kind === 'stale') continue;
+          const answer: MutationAnswer = unwrap(done);
+          if (!answer.replayed && decision.statements.length > 0) {
+            this.#deps.publish.changed({ ask: idText(id) });
+            if (decision.answered !== undefined) this.#deps.publish.answered({ ask: idText(id), ...decision.answered });
+          }
+          return undefined;
+        }
+        throw new AskRefusedError('the ask kept changing while you acted on it; read it again', 'busy');
+      });
+    });
+  }
+
+  /**
+   * Runs `run` after every act already queued on ask `id` has settled (a refusal or a failure frees the next one). Asks.sqlite has
+   * ONE writer daemon, so a queue per ask in this process is the whole of "one act at a time": `#decideAnswer` reads the row,
+   * calls the raiser's `apply` and only then commits, and without the queue two different answers would both reach `apply`
+   * while one of them loses the commit (a lead's refused approve landing after the owner's reject).
+   */
+  async #single<T>(id: number, run: () => Promise<T>): Promise<T> {
+    const queued = this.#flights.get(id) ?? Promise.resolve();
+    const turn = queued.then(run, run);
+    const tail = turn.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#flights.set(id, tail);
+    try {
+      return await turn;
+    } finally {
+      if (this.#flights.get(id) === tail) this.#flights.delete(id);
+    }
+  }
+
+  #act0(
+    by: string,
+    requestId: string,
+    row: AskDb,
+    answer: AnswerInput,
+    at: string,
+  ): NewAct & { readonly answerId: AnswerId } {
+    return {
+      answerId: answerIdOf(by, requestId),
+      askId: row.id,
+      raiser: row.raiser,
+      raiseKey: row.raise_key,
+      by,
+      answer,
+      at,
+    };
+  }
+
+  /** An answer reaches its ferret ONCE: one outbox effect, its id the downstream send id. Only a ferret's own ask has a terminal to type into. */
+  #deliver(row: AskDb, by: string, answerId: AnswerId, answer: AnswerInput): NonNullable<Decision['outbox']>[number][] {
+    if (row.raised_by !== 'agent' || row.from_ferret === null) return [];
+    return [
+      {
+        effectId: `deliver:${answerId}`,
+        kind: 'deliver',
+        payload: JSON.stringify({
+          ferret: row.from_ferret,
+          text: deliveryText(`^${idText(row.id)}`, row.title, answer, by),
+        }),
+      },
+    ];
+  }
+
+  async #decideAnswer(by: string, requestId: string, row: AskDb, answer: AnswerInput): Promise<Decision> {
+    if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+    if (answer.version !== undefined && answer.version !== row.version)
+      throw new AskRefusedError('the ask changed since you read it', 'ask_changed');
+    const at = this.#deps.clock.now();
+    const act = this.#act0(by, requestId, row, answer, at);
+    const message = answer.text ?? answer.choice;
+    const talk = message === undefined ? [] : [insertMessage(row.id, by, message, at)];
+    if (answer.effect === 'dismiss')
+      // The owner's own clear: a feed entry with its effect, never an answer, and the raiser's `apply` never runs.
+      return {
+        statements: [
+          moveAsk(row.id, row.version, {
+            state: 'dismissed',
+            closedAt: at,
+            closeReason: 'dismissed',
+            answer,
+          }),
+          ...insertAct(act),
+          ...talk,
+        ],
+        changes: [mark(row.id)],
+        outbox: this.#deliver(row, by, act.answerId, answer),
+      };
+    if (answer.effect === 'needs-info')
+      return {
+        statements: [moveAsk(row.id, row.version, { waiting: 'ferret' }), ...insertAct(act), ...talk],
+        changes: [mark(row.id)],
+        outbox: this.#deliver(row, by, act.answerId, answer),
+      };
+    const applying: ApplyingAnswer = {
+      answerId: act.answerId,
+      ask: idText(row.id),
+      by,
+      answer,
+      at: at as Instant,
+      ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+    };
+    // The raiser's world moves first (#1552); a refusal leaves the ask open with the sentence. `apply` may run twice for one
+    // request (a crash between it and the commit): the answer id is the same both times, which is what makes it safe to repeat.
+    const stuck = this.#late.get(row.id);
+    if (stuck !== undefined && stuck.answerId !== act.answerId)
+      throw new AskRefusedError(
+        `${row.raiser} is still working on an earlier answer to this ask: your answer is not lost, try again in a moment`,
+        'source_busy',
+      );
+    const applied = await this.#withDeadline(
+      row.raiser,
+      row.id,
+      act.answerId,
+      this.#sources.get(row.raiser)?.apply?.(applying),
+    );
+    this.#warned.delete(act.answerId);
+    if (applied !== undefined && applied !== 'applied') throw new AskRefusedError(applied.refused, 'source_refused');
+    return {
+      statements: [
+        moveAsk(row.id, row.version, { state: 'answered', waiting: 'ferret', answer, answeredBy: by, closedAt: at }),
+        ...insertAct(act),
+        ...talk,
+      ],
+      changes: [mark(row.id)],
+      outbox: this.#deliver(row, by, act.answerId, answer),
+      answered: { answerId: act.answerId, raiser: row.raiser },
+    };
+  }
+
+  /**
+   * M6: a raiser's `apply` that does not answer in time is given up on: the ask stays open (nothing was written), the next act on
+   * it is not blocked, and the OWNER'S answer is not lost: asking again (same or new request id) applies it once the raiser is back.
+   * One warning per answer id, however often the owner retries into the same stuck raiser.
+   */
+  async #withDeadline<T>(
+    raiser: string,
+    askId: number,
+    answerId: string,
+    running: Promise<T> | undefined,
+  ): Promise<T | undefined> {
+    if (running === undefined) return undefined;
+    const deadline = this.#deps.applyDeadlineMs ?? APPLY_DEADLINE_MS;
+    let cancel: (() => void) | undefined;
+    const late = new Promise<'late'>(resolve => {
+      cancel = this.#deps.clock.after(deadline, () => resolve('late'));
+    });
+    try {
+      const outcome = await Promise.race([running, late]);
+      if (outcome !== 'late') return outcome as T;
+    } finally {
+      cancel?.();
+    }
+    // The raiser may still finish (or fail) later: nothing here waits for it, and a failure there must not be unhandled. Until it
+    // settles it is the ask's one late `apply` (M3); when it settles the ask is free again.
+    const entry = { answerId, running };
+    this.#late.set(askId, entry);
+    const settled = (): void => {
+      if (this.#late.get(askId) === entry) this.#late.delete(askId);
+      this.#warned.delete(answerId);
+    };
+    running.then(settled, settled);
+    if (!this.#warned.has(answerId)) {
+      this.#warned.add(answerId);
+      this.#deps.warn?.(`asks: ${raiser} did not answer within ${deadline} ms: the answer is still owed`);
+    }
+    throw new AskRefusedError(
+      `${raiser} did not answer in time: your answer is not lost, try again in a moment`,
+      'source_timeout',
+    );
+  }
+
+  #decideSnooze(row: AskDb, until: string | null): Decision {
+    if (row.state !== 'open') return { statements: [] };
+    return {
+      statements: [
+        moveAsk(
+          row.id,
+          row.version,
+          until === null ? { snoozedUntil: null, waiting: 'owner' } : { snoozedUntil: until },
+        ),
+      ],
+      changes: [mark(row.id)],
+    };
+  }
+
+  // ─── reads ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  async answers(caller: string, scope: AnswersScope, after?: string): Promise<Page<AskAnswerV2>> {
+    const parsed = AnswersScopeSchema.parse(scope);
+    const position = after === undefined ? undefined : parseAnswerCursor(after);
+    if (after !== undefined && position === undefined) throw new AskQueryError('that cursor is not from answers');
+    const feedScope: FeedScope = {
+      ...(parsed.ask === undefined ? {} : { ask: askNumber(parsed.ask) }),
+      ...(parsed.raiseKey === undefined ? {} : { raiseKey: parsed.raiseKey }),
+      ...(parsed.about === undefined
+        ? {}
+        : { about: { kind: parsed.about.kind, ref: parsed.about.kind === 'machine' ? null : parsed.about.ref } }),
+    };
+    const limit = FIND_DEFAULT_LIMIT;
+    const { store, clock } = this.#deps;
+    const [rows, version] = await Promise.all([
+      store.rows<{
+        answer_id: string;
+        seq: number;
+        ask_id: number;
+        by: string;
+        answer_json: string;
+        at: string;
+        raise_key: string | null;
+      }>(planFeed(caller, position?.sequence ?? 0, feedScope, limit + 1)),
+      store.version(),
+    ]);
+    const page = rows.slice(0, limit).map(
+      (row): AskAnswerV2 => ({
+        answerId: row.answer_id as AnswerId,
+        ask: idText(row.ask_id),
+        by: row.by,
+        sequence: row.seq,
+        answer: JSON.parse(row.answer_json) as AnswerInput,
+        at: row.at as AskAnswerV2['at'],
+        ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+      }),
+    );
+    const last = page.at(-1);
+    return {
+      v: 1,
+      entity: 'ask.answers',
+      rows: page,
+      next: last !== undefined && rows.length > limit ? answerCursor(last) : null,
+      version,
+      indexedAt: clock.now(),
+    };
+  }
+
+  /** Ask Find (A2): the reader's page, masked by the vault and bounded by bytes (`daemon/find`). */
+  find(caller: string, input: AskFindQuery): Promise<Page<AskRow>> {
+    return this.#reader.find(caller, input);
+  }
+
+  async show(ref: AskRef): Promise<AskFull | undefined> {
+    const parsed = AskIdSchema.safeParse(ref);
+    if (!parsed.success) return undefined;
+    const row = await this.#deps.store.ask(idNumber(parsed.data));
+    return row === undefined ? undefined : toFull(row, this.#deps.clock.now());
+  }
+
+  /**
+   * The whole row of an ask, for the per-ferret agenda routes' projection (the words, the fields and the raise key a summary
+   * never carries). Not part of AsksApiV2: only the daemon's own routes hold the service itself.
+   */
+  async row(ref: string): Promise<AskDb | undefined> {
+    const parsed = AskIdSchema.safeParse(ref);
+    return parsed.success ? await this.#deps.store.ask(idNumber(parsed.data)) : undefined;
+  }
+
+  /** One ferret's board, whole rows: what is open (at most 20 per ferret exist), and the newest closed ones, answered then dismissed. */
+  async board(ferret: string, closedLimit: number): Promise<{ open: readonly AskDb[]; closed: readonly AskDb[] }> {
+    const { store } = this.#deps;
+    const [open, answered, dismissed] = await Promise.all([
+      store.rows<AskDb>(planBoard(ferret, 'open', FIND_MAX_LIMIT)),
+      store.rows<AskDb>(planBoard(ferret, 'answered', closedLimit)),
+      store.rows<AskDb>(planBoard(ferret, 'dismissed', closedLimit)),
+    ]);
+    const closed = [...answered, ...dismissed]
+      .sort((a, b) =>
+        (a.closed_at ?? a.raised_at) < (b.closed_at ?? b.raised_at)
+          ? 1
+          : (a.closed_at ?? a.raised_at) > (b.closed_at ?? b.raised_at)
+            ? -1
+            : b.id - a.id,
+      )
+      .slice(0, closedLimit);
+    // The board reads in the order things were raised (v4's order); what was closed is newest first.
+    return { open: [...open].reverse(), closed };
+  }
+
+  /**
+   * Who dismissed each of these asks (the `by` of its `dismiss` act): what a board needs to say whether the OWNER cleared an ask
+   * or a lead did. An ask with no entry was closed by its raiser, with no act. At most one chunk of 200 per call.
+   */
+  async dismissers(ids: readonly number[]): Promise<ReadonlyMap<number, string>> {
+    const wanted = ids.slice(0, FIND_MAX_LIMIT);
+    if (wanted.length === 0) return new Map();
+    const rows = await this.#deps.store.rows<{ ask_id: number; by: string }>(planDismissers(wanted));
+    return new Map(rows.map(row => [row.ask_id, row.by]));
+  }
+
+  /** The reason each of these closed asks was closed with (see `planCloseNotes`): what history shows beside "withdrawn". At most one chunk of 200 per call. */
+  async closeNotes(ids: readonly number[]): Promise<ReadonlyMap<number, string>> {
+    const wanted = ids.slice(0, FIND_MAX_LIMIT);
+    if (wanted.length === 0) return new Map();
+    const rows = await this.#deps.store.rows<{ ask_id: number; text: string }>(planCloseNotes(wanted));
+    return new Map(rows.map(row => [row.ask_id, row.text]));
+  }
+
+  /** What one version of an ask said (title, why, …), or `undefined` when it was never kept (or pruned past the last 20). */
+  async versionContent(
+    ref: string,
+    version: number,
+  ): Promise<{ readonly at: string; readonly content: Record<string, unknown> } | undefined> {
+    const parsed = AskIdSchema.safeParse(ref);
+    if (!parsed.success) return undefined;
+    const found = await this.#deps.store.one<{ at: string; content_json: string }>(
+      planVersion(idNumber(parsed.data), version),
+    );
+    return found === undefined
+      ? undefined
+      : { at: found.at, content: JSON.parse(found.content_json) as Record<string, unknown> };
+  }
+
+  child(ref: AskRef, which: AskChild, query: AskChildQuery = {}): Promise<Page<AskTab | AskMessage | AskVersion>> {
+    return this.#reader.child(ref, which, query);
+  }
+}

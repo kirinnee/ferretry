@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import { ReferenceCatalogEntrySchema, type ReferenceCatalogProvider } from '@ferretry/plugin-conversation/contract';
@@ -28,7 +28,11 @@ const boot = async (uses: Record<string, unknown> = {}) => {
       return half;
     },
   } as typeof daemon;
-  const host = await testHost({ plugins: [capturing], fakes: { asks: new FakeAsks(), ferrets }, uses });
+  const host = await testHost({
+    plugins: [capturing],
+    fakes: { asks: new StubAsksV2Store().view('board'), ferrets },
+    uses,
+  });
   return { host, taken };
 };
 
