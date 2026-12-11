@@ -8,6 +8,7 @@ import should from 'should';
 import {
   CARRIER_PREFERENCE_DESCRIPTION,
   CarrierPreferenceSelector,
+  noteFor,
   TUNNEL_OFF_NOTE,
   TUNNEL_OFFER_QUESTION,
   type TunnelSwitchOffer,
@@ -119,9 +120,9 @@ describe('the tunnel offer (tunnels are opt-in, §15)', () => {
     const notes = selector('tunnel', offer()).root.findAllByProps({ 'data-carrier-preference-note': '' });
     should(notes.map(note => note.children.join(''))).eql([TUNNEL_OFF_NOTE]);
     // The default always carries via the relay, so it has no note of its own.
-    should(selector('tunnel-relay', offer()).root.findAllByProps({ 'data-carrier-preference-note': '' })).have.length(
-      0,
-    );
+    should(
+      noteFor('tunnel-relay', { webrtc: true, tunnelNote: 'This machine has no tunnel yet.', tunnel: offer() }),
+    ).be.undefined();
     should(CARRIER_PREFERENCE_DESCRIPTION['tunnel-relay']).containEql('The default.');
     should(CARRIER_PREFERENCE_DESCRIPTION.relay).not.containEql('The default.');
   });
