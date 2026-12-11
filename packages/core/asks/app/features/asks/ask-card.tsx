@@ -10,7 +10,15 @@ import { type ReactNode, useId, useState } from 'react';
 import type { AgendaResponse } from '../../../contract/index.ts';
 import { agendaTitle, hasOpenTaskAsk } from '../../../contract/index.ts';
 import { reasonOf } from './asks-api.ts';
-import { type WaitingAsk, choiceResponse, controlOf, permissionResponse, replyResponse } from './asks-model.ts';
+import {
+  type WaitingAsk,
+  choiceResponse,
+  controlOf,
+  headlineOf,
+  permissionResponse,
+  replyResponse,
+  sinceLabel,
+} from './asks-model.ts';
 
 export interface AskCardProps {
   readonly ask: WaitingAsk;
@@ -22,9 +30,10 @@ export interface AskCardProps {
 /** Whether a line only repeats words already on the card. */
 const sameWords = (line: string, shown: readonly string[]): boolean => shown.some(each => each.trim() === line.trim());
 
-const sinceOf = (instant: string): string => {
+/** The full date, for hover. */
+const fullDateOf = (instant: string): string => {
   const at = new Date(instant);
-  return Number.isNaN(at.getTime()) ? '' : at.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  return Number.isNaN(at.getTime()) ? '' : at.toLocaleString([], { dateStyle: 'full', timeStyle: 'short' });
 };
 
 export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
@@ -35,6 +44,7 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
   const [text, setText] = useState('');
   const headingId = useId();
   const title = agendaTitle(item);
+  const since = sinceLabel(item.waitingSince, new Date());
 
   const send = (key: string, response: AgendaResponse | undefined): void => {
     setBusy(key);
@@ -56,10 +66,19 @@ export function AskCard({ ask, answer, ferretLink }: AskCardProps) {
       data-ask={`${ask.ferret.id}/${item.id}`}
       data-ask-kind={control.kind}
     >
-      <header className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-cell text-muted">
+      <header className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-cell text-muted">
         {ferretLink}
-        <span>{item.id}</span>
-        <time dateTime={item.waitingSince}>{sinceOf(item.waitingSince)}</time>
+        <span className="min-w-0">
+          <span className="font-semibold text-fg-soft">{headlineOf(control)}</span>
+          {since === '' ? null : (
+            <>
+              <span aria-hidden="true"> · </span>
+              <time dateTime={item.waitingSince} title={fullDateOf(item.waitingSince)}>
+                {since}
+              </time>
+            </>
+          )}
+        </span>
       </header>
       <h3 className="m-0 min-w-0 break-words text-base font-semibold leading-base text-fg" id={headingId}>
         {title}

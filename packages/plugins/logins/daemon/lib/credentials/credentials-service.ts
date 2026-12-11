@@ -609,18 +609,22 @@ export class FleetCredentialsService {
    * SHARED. Many readers ask for this — the usage feed, the runtime catalogue, a start's readiness check,
    * the logins page — and making it asks every login's status, which for a Codex login reads the session
    * roster. So callers asking for the same view while one is being made share it (single flight), and a
-   * made list answers again for {@link CredentialListCache.freshMs} while the catalogue it was made from
-   * and every environment login's quota reading are unchanged. A Check now, a sign-out and each usage pass
-   * drop it, so nothing a person did is answered from before they did it.
+   * made list answers again for {@link CredentialListCache.freshMs} while the catalogue it was made from,
+   * every environment login's quota reading and the secret names the vault holds are unchanged. A Check now,
+   * a sign-out and each usage pass drop it, so nothing a person did is answered from before they did it: a
+   * secret stored a moment after a list was made makes its environment login Ready at the next list.
    */
   async list(options: CredentialViewOptions = {}): Promise<LoginList> {
     const catalog = await this.deps.catalog.entries();
     const view = JSON.stringify(options);
+    // Only the NAMES (never a value), read once and handed to the rows, so the key and the list agree.
+    const held = await this.#heldNames(catalog.entries);
     const key = JSON.stringify([
       catalog,
       catalog.entries.map(entry =>
         entry.credential.store === 'environment' ? (this.deps.providerQuota?.peek(entry.id) ?? null) : null,
       ),
+      held === undefined ? null : [...held].sort(),
     ]);
     const kept = this.#lists.get(view);
     const cache = this.deps.listCache;
@@ -630,7 +634,7 @@ export class FleetCredentialsService {
       (kept.at === undefined || (cache !== undefined && cache.now() - kept.at < cache.freshMs))
     )
       return await kept.list;
-    const made: KeptList = { key, list: this.#list(catalog, options) };
+    const made: KeptList = { key, list: this.#list(catalog, options, held) };
     this.#lists.set(view, made);
     try {
       const list = await made.list;
@@ -660,9 +664,10 @@ export class FleetCredentialsService {
   async #list(
     { format, entries }: Awaited<ReturnType<FleetCredentialCatalog['entries']>>,
     options: CredentialViewOptions,
+    held: ReadonlySet<string> | undefined,
   ): Promise<LoginList> {
     const emails = await this.#emails(entries);
-    const environment = await this.#environmentFacts(entries);
+    const environment = await this.#environmentFacts(entries, held);
     const views = new Map<string, CredentialStatusView>();
     for (const entry of entries) views.set(entry.id, await this.deps.status.view(subjectOf(entry), options));
     const rowsOf = (shown: readonly CredentialEntry[]): LoginView[] =>
@@ -875,11 +880,21 @@ export class FleetCredentialsService {
     return (await this.deps.environment?.catalog()) ?? { presets: [] };
   }
 
-  /** The presets and secret names every environment row needs, read once per list. */
-  async #environmentFacts(entries: readonly CredentialEntry[]): Promise<EnvironmentFacts | undefined> {
+  /** The secret names the vault holds, read only when an environment login could need them. */
+  async #heldNames(entries: readonly CredentialEntry[]): Promise<ReadonlySet<string> | undefined> {
     const environment = this.deps.environment;
     if (environment === undefined || !entries.some(entry => entry.credential.store === 'environment')) return undefined;
-    return { presets: await environment.presets(), held: await environment.secretNames() };
+    return await environment.secretNames();
+  }
+
+  /** The presets every environment row needs, and the names {@link list} read, once per list. */
+  async #environmentFacts(
+    entries: readonly CredentialEntry[],
+    held: ReadonlySet<string> | undefined,
+  ): Promise<EnvironmentFacts | undefined> {
+    const environment = this.deps.environment;
+    if (environment === undefined || !entries.some(entry => entry.credential.store === 'environment')) return undefined;
+    return { presets: await environment.presets(), held };
   }
 
   async #emails(entries: readonly CredentialEntry[]): Promise<ReadonlyMap<string, string>> {

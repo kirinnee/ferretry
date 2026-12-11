@@ -12,11 +12,15 @@ afterEach(() => {
 const guard = join(import.meta.dir, 'try-instance.sh');
 const name = 'FY_TRY_INSTANCE';
 
-/** A throwaway tree whose try workflow sets the switch, plus any extra files. */
+/** A throwaway tree whose try and preview workflows set the switch, plus any extra files. */
 function tree(extra: Readonly<Record<string, string>> = {}, tryWorkflow = `env:\n  ${name}: "1"\n`): string {
   const root = mkdtempSync(join(tmpdir(), 'fy-try-instance-'));
   temporary.push(root);
-  const files: Record<string, string> = { '.github/workflows/pwa-pages-try.yaml': tryWorkflow, ...extra };
+  const files: Record<string, string> = {
+    '.github/workflows/pwa-pages-try.yaml': tryWorkflow,
+    '.github/workflows/pwa-pages-v5.yaml': `env:\n  ${name}: "1"\n`,
+    ...extra,
+  };
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
@@ -45,8 +49,14 @@ test.each([
   '.github/workflows/cd.yaml',
   '.github/workflows/ci.yaml',
   '.github/workflows/pwa-pages.yaml',
-  '.github/workflows/pwa-pages-v5.yaml',
-  'nix/ferretry.nix',
+  '.github/workflows/release-preview.yaml',
+  'nix/modules/ferretry.nix',
+  'nix/packages.nix',
+  '.goreleaser.yaml',
+  'Taskfile.yaml',
+  'flake.nix',
+  'package.json',
+  'Casks/ferretry.rb',
   'scripts/release/compile.sh',
   'scripts/ci/sign-pwa-release.sh',
   'packages/core/kernel/host/fyd.ts',
@@ -60,6 +70,22 @@ test.each([
 test('the define itself is no more allowed than the environment name', () => {
   const result = run(tree({ 'scripts/release/compile.sh': '--define __FY_TRY_INSTANCE__=true\n' }));
   expect(result.code).toBe(1);
+});
+
+test('the nix preview block may set the switch; a release derivation or anything else in nix/ferretry.nix may not', () => {
+  const block = `  definesStep = lib.optionalString preview ''\n    export ${name}=1\n      '';\n`;
+  expect(run(tree({ 'nix/ferretry.nix': block })).code).toBe(0);
+  const outside = run(tree({ 'nix/ferretry.nix': `${block}  release = ''\n    export ${name}=1\n  '';\n` }));
+  expect(outside.code).toBe(1);
+  expect(outside.err).toContain('nix/ferretry.nix');
+  expect(run(tree({ 'nix/ferretry.nix': `export ${name}=1\n` })).code).toBe(1);
+});
+
+test('the preview workflow may set the switch, and must: its app would have no banner and still ask a passkey', () => {
+  expect(run(tree({ '.github/workflows/pwa-pages-v5.yaml': `env:\n  ${name}: "1"\n` })).code).toBe(0);
+  const result = run(tree({ '.github/workflows/pwa-pages-v5.yaml': 'env:\n  OTHER: 1\n' }));
+  expect(result.code).toBe(1);
+  expect(result.err).toContain('pwa-pages-v5.yaml');
 });
 
 test('a try workflow that does not set the switch fails: the try app would have no banner', () => {
