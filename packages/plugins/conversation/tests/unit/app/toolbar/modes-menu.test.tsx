@@ -133,13 +133,14 @@ describe('a note that arrives after the menu was put away', () => {
 });
 
 describe('where the modes are contributed', () => {
-  it('Agenda mode, Hypermedia, Passive lessons and Compact memory at are Modes panels, not header chips', () => {
+  it('Agenda mode, Hypermedia, Pack mode, Passive lessons and Compact memory at are Modes panels, not header chips', () => {
     expect(contributedSlots('conversation.')).toContain(CONVERSATION_MODES_SLOT);
     expect([...panelsInSlot(CONVERSATION_MODES_SLOT)].sort()).toEqual([
       'agenda.ferret-agenda-mode',
       'conversation.compact-at',
       'conversation.hypermedia',
       'lessons.ferret-lessons',
+      'packs.pack-mode',
     ]);
     // The main line is the name and the status (and whose turn it is): no mode, no Info, no Actions.
     expect([...panelsInSlot('ferret.toolbar')].sort()).toEqual(['conversation.turn', 'ferrets.name', 'ferrets.status']);

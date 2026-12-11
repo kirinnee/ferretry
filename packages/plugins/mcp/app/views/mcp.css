@@ -26,3 +26,21 @@
   color: var(--accent);
   cursor: pointer;
 }
+
+/* ADD MCP SERVER: every field is ONE even width. The scope cards and the Type options used to stop short of the inputs under
+   them (the shared choice card is capped at 320px and the Type options were as wide as their words), so the form's right
+   edge was ragged (owner, 10 Dec 2026: "the MCP adding is uneven"). Scoped to this form, so other forms keep their cards. */
+:is([data-add-mcp], [data-add-mcp-added]) .fy-choice-cards {
+  grid-template-columns: minmax(0, 1fr);
+}
+:is([data-add-mcp], [data-add-mcp-added]) .fy-choice-card {
+  flex: 1 1 auto;
+  max-width: none;
+}
+[data-add-mcp] .fy-segmented {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+[data-add-mcp] .fy-segmented__option {
+  min-width: 0;
+}

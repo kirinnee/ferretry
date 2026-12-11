@@ -117,9 +117,8 @@ describe('C59 the shared answer row', () => {
         expect(Math.abs(secondary.h - primary.h), 'one height').toBeLessThanOrEqual(1);
         expect(primary.h, 'a 44 px target').toBeGreaterThanOrEqual(43.5);
         if (variant.phone) {
-          // Q6 (ruling C-6): content-sized with a minimum, NEVER the container's full width, 44 px tall, the way on above.
-          expect(primary.w, 'phone: narrower than the column').toBeLessThan(container.w - 40);
-          expect(Math.abs(primary.w - 192), 'phone: the 12rem minimum').toBeLessThanOrEqual(1);
+          // Owner 10 Dec 2026 (replaces ruling C-6): stacked answers are the container's full width, 44 px tall, the way on above.
+          expect(Math.abs(primary.w - container.w), 'phone: the full width of the column').toBeLessThanOrEqual(1);
           expect(primary.x - container.x, 'phone: at the start edge').toBeLessThanOrEqual(1);
           expect(primary.y, 'phone: the way on is above').toBeLessThan(secondary.y);
         } else {
@@ -138,10 +137,14 @@ describe('C59 the shared answer row', () => {
         if (lonePrimary === undefined || loneContainer === undefined || loneSecondary === undefined)
           throw new Error('lone rows');
         if (variant.phone) {
-          expect(lonePrimary.w, 'phone: a lone primary is narrower than the column').toBeLessThan(loneContainer.w - 40);
-          expect(loneSecondary.w, 'phone: a lone secondary is narrower than the column').toBeLessThan(
-            loneContainer.w - 40,
-          );
+          expect(
+            Math.abs(lonePrimary.w - loneContainer.w),
+            'phone: a lone primary is the full width',
+          ).toBeLessThanOrEqual(1);
+          expect(
+            Math.abs(loneSecondary.w - loneContainer.w),
+            'phone: a lone secondary is the full width',
+          ).toBeLessThanOrEqual(1);
         } else {
           expect(
             Math.abs(lonePrimary.right - loneContainer.right),
@@ -183,16 +186,9 @@ describe('C59 the shared answer row', () => {
             expect(Math.abs(primary.x - (secondary.right + 12)), `${named}: one group`).toBeLessThanOrEqual(1);
             expect(Math.abs(primary.w - 192), `${named}: 12rem`).toBeLessThanOrEqual(1);
           } else {
-            // Too narrow for the group (or a phone): one per line, each at its own width (12rem, or the container when that is narrower).
-            const own = Math.min(192, room);
-            expect(
-              Math.abs(primary.w - own),
-              `${named}: the way on is content-sized, not full width`,
-            ).toBeLessThanOrEqual(1);
-            expect(
-              Math.abs(secondary.w - own),
-              `${named}: the way out is content-sized, not full width`,
-            ).toBeLessThanOrEqual(1);
+            // Too narrow for the group (or a phone): one per line, each the container's full width (the owner's rule of 10 Dec 2026).
+            expect(Math.abs(primary.w - room), `${named}: the way on is the full width`).toBeLessThanOrEqual(1);
+            expect(Math.abs(secondary.w - room), `${named}: the way out is the full width`).toBeLessThanOrEqual(1);
             expect(Math.abs(primary.y - secondary.y), `${named}: stacked`).toBeGreaterThan(20);
             // Tab follows the picture: the DOM order is the drawn order, so the first in the DOM is the upper one.
             const order = await tab.evaluate(
@@ -212,7 +208,7 @@ describe('C59 the shared answer row', () => {
       }
     });
 
-    it(`${variant.name}: Q6 answers with an icon or a long label are content-sized, one line, never full width on a phone`, async () => {
+    it(`${variant.name}: answers with an icon or a long label stay on one line, the full width on a phone and content-sized side by side`, async () => {
       const { tab, close } = await open(variant, 'row');
       try {
         if (shotsDir !== '') {
@@ -241,7 +237,12 @@ describe('C59 the shared answer row', () => {
         for (const button of found) {
           expect(button.lines, `${button.label} is one line`).toBe(1);
           expect(button.h, `${button.label} is a 44 px target`).toBeGreaterThanOrEqual(43.5);
-          expect(button.w, `${button.label} is narrower than the column`).toBeLessThan(container.w - 40);
+          if (variant.phone)
+            expect(
+              Math.abs(button.w - container.w),
+              `${button.label} is the full width of the column`,
+            ).toBeLessThanOrEqual(1);
+          else expect(button.w, `${button.label} is narrower than the column`).toBeLessThan(container.w - 40);
         }
       } finally {
         await close();

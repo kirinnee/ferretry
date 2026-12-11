@@ -99,7 +99,6 @@ const STARTERS: Readonly<Record<string, readonly string[]>> = {
   'packages/plugins/lessons/daemon/adapters/miner.ts': ['POST /v1/lessons/run', 'POST /v1/lessons/scan'],
   'packages/plugins/packs/daemon/adapters/ferrets.ts': ['POST /v1/pack/routing/clean-up'],
   'packages/plugins/relocate/daemon/lib/import.ts': ['POST /v1/relocate/offers/:offerId/import'],
-  'packages/plugins/warden/daemon/remedies.ts': ['POST /v1/warden/run'],
   'packages/plugins/warden/daemon/spawner.ts': ['POST /v1/warden/investigate'],
   'packages/plugins/warden/daemon/subsystem.ts': ['POST /v1/warden/run'],
 };

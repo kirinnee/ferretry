@@ -4,6 +4,7 @@ import {
   addressNamesFile,
   CHAT_TAB,
   fitTabs,
+  groupTabs,
   newTabChoices,
   nextTab,
   panelKey,
@@ -164,12 +165,13 @@ describe('addressNamesFile', () => {
 });
 
 describe('the wide side column’s tabs', () => {
-  test('are the phone’s chips without Chat, Console first, so it is the tab the column opens on', () => {
+  test('are the phone’s chips without Chat, in their groups’ order, Console first, so it is the tab the column opens on', () => {
     const tabs = sideTabs(DEFAULT);
-    expect(tabs.map(tab => tab.label)).toEqual(
+    expect(tabs.map(tab => tab.label).sort()).toEqual(
       phoneTabs(DEFAULT)
         .map(tab => tab.label)
-        .slice(1),
+        .slice(1)
+        .sort(),
     );
     expect(tabs.some(tab => tab.key === CHAT_TAB)).toBe(false);
     expect(tabs[0]?.label).toBe('Console');
@@ -182,6 +184,35 @@ describe('the wide side column’s tabs', () => {
     expect(sideTabOrFirst(tabs, second)).toBe(second);
     expect(sideTabOrFirst(tabs, 'gone.panel')).toBe(tabs[0]?.key ?? '');
     expect(sideTabOrFirst([], 'x')).toBe('');
+  });
+});
+
+describe('the side column files its tabs under named groups', () => {
+  const labelsOf = (groups: ReturnType<typeof groupTabs>) =>
+    groups.map(group => [group.label, group.tabs.map(tab => tab.label)]);
+
+  test('the default layout’s tabs are Live, Work, Setup and Stats, each tab under what it is for', () => {
+    expect(labelsOf(groupTabs(sideTabs(DEFAULT)))).toEqual([
+      ['Live', ['Console', 'Processes', 'Terminals', 'Browser', 'Files']],
+      ['Work', ['Agenda', 'Tasks', 'Queue', 'Helpers']],
+      ['Setup', ['Warden', 'MCP', 'Skills', 'Instructions']],
+      ['Stats', ['Usage', 'Insights']],
+    ]);
+  });
+
+  test('every tab is in exactly one group, and sideTabs is the groups flattened', () => {
+    const tabs = sideTabs(DEFAULT);
+    expect(groupTabs(tabs).flatMap(group => group.tabs)).toEqual([...tabs]);
+    expect(tabs).toHaveLength(DEFAULT.length);
+  });
+
+  test('a panel nobody filed goes last, under Other, and an empty group is left out', () => {
+    const tabs = sideTabs(placed(['usage', 'my-panel', 'console']));
+    expect(labelsOf(groupTabs(tabs))).toEqual([
+      ['Live', ['Console']],
+      ['Stats', ['Usage']],
+      ['Other', ['My panel']],
+    ]);
   });
 });
 
