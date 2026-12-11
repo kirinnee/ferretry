@@ -229,8 +229,8 @@ export function upgradeProgress(db: SqliteHandle, run: UpgradeRun, at = cursorOf
  * the old format: the answer is the run the worker drives with `upgradeBatch`. A file that has the cursor row is
  * resumed, not damaged: any CREATE appended to the END of `add` since is built first (the {@link TailRun}), then the run
  * goes on. While a step is live, a new table or index goes at the end of `add` (never in the plugin list, which would
- * move the `add` statements a file at N was hashed with, and which is REFUSED here when it lands before an ADD COLUMN:
- * the head must stay metadata-only); at the next bump the whole `add` moves verbatim to the plugin list.
+ * move the `add` statements a file at N was hashed with; a plugin-list CREATE that lands before an ADD COLUMN runs in
+ * the head, inside the open deadline); at the next bump the whole `add` moves verbatim to the plugin list.
  *
  * It runs in the database worker (`serveWorkerDb` calls it on open), so nothing here holds the daemon's main thread.
  */
