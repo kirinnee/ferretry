@@ -91,7 +91,7 @@ describe('the layout lists', () => {
       const problems: string[] = [];
       tab.on('pageerror', error => problems.push(error.message));
       try {
-        await tab.goto(`${origin}/?theme=studio-${variant.scheme}`);
+        await tab.goto(`${origin}/?theme=studio-${variant.scheme}&live=1`);
         const list = tab.locator('[data-layout-list="nav.items"]');
         await list.waitFor();
         expect(await tab.locator('input[type="text"]').count(), 'only the layout name is typed').toBe(1);
@@ -130,10 +130,9 @@ describe('the layout lists', () => {
         await tab.setViewportSize({ width: variant.width, height: 6_000 });
         await tab.evaluate(() => window.scrollTo(0, 0));
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-page.png`), fullPage: true });
-        // The one switch: "Just this device" draws the same rows, now saved on this device alone.
-        await tab.locator('label', { hasText: 'Just this device' }).click();
+        // Device first: the rows above are this device's own; "Use on all my devices" is an explicit button under them.
         await tab.locator('[data-layout-scope="device"]').waitFor();
-        // The pill's selected state eases in; the frame is taken once it has settled.
+        await tab.getByRole('button', { name: 'Use on all my devices' }).waitFor();
         await tab.waitForTimeout(350);
         expect(await tab.locator('[role="radiogroup"][aria-label="Navigation"]').count(), 'one set of rows').toBe(1);
         if (shotsDir !== '')

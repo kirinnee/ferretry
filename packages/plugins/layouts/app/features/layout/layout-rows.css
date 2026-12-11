@@ -110,23 +110,6 @@
   }
 }
 
-.fy-lr-scope {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 34rem;
-}
-.fy-lr-scope-head {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.fy-lr-scope-title {
-  color: var(--fg);
-  font-size: var(--text-cell, 0.8125rem);
-  font-weight: 600;
-}
 /* The page already puts 32px between its groups (`gap` above). The shell's `.fy-page [data-setting-group]` adds its own
    32px under every group, which stacked into a 64px empty band between "In use" and "Navigation"; this page owns its spacing. */
 .fy-lr-page > .fy-lr-group[data-setting-group] {

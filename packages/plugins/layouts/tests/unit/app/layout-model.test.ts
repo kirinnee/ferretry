@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { COMPACT_LAYOUT, DEFAULT_LAYOUT, LayoutSchema } from '../../../contract/index.ts';
 import {
   changesFor,
+  changesFromOverrides,
   choiceOf,
   LAYOUT_ID,
   LAYOUT_SETTINGS,
@@ -140,5 +141,26 @@ describe('the layout settings', () => {
       'there is already a layout called mine',
     );
     expect(refusalSentence('boom')).toBe('The change did not go through.');
+  });
+
+  test('a device’s own changes become the keys `fy layout set` takes, lists joined, and only what it changed', () => {
+    expect(changesFromOverrides({})).toEqual([]);
+    expect(
+      changesFromOverrides({
+        nav: { side: 'bottom', items: ['agenda', 'board'] },
+        density: 'compact',
+        phone: { nav: { side: 'bottom' }, top: ['search'] },
+        'composer.tools': ['mic'],
+        panels: { 'ferret.side': ['a', 'b'] },
+      }),
+    ).toEqual([
+      { path: 'nav.side', value: 'bottom' },
+      { path: 'nav.items', value: 'agenda,board' },
+      { path: 'density', value: 'compact' },
+      { path: 'phone.nav.side', value: 'bottom' },
+      { path: 'phone.top', value: 'search' },
+      { path: 'composer.tools', value: 'mic' },
+      { path: 'panels.ferret.side', value: 'a,b' },
+    ]);
   });
 });

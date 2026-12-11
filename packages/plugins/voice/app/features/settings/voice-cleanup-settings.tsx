@@ -255,6 +255,10 @@ function VoiceCleanupView({ state }: { readonly state: MachineVoiceCleanup }) {
   };
   return (
     <div data-voice-cleanup="">
+      {/* Filed in Audio · machine: where it is kept is said once, in one plain line, at the top. */}
+      <p className="fy-vs-note" data-voice-cleanup-shared="">
+        Shared by every device.
+      </p>
       <SettingGroup
         label="Clean-up style"
         saves="on-save"

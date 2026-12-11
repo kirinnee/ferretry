@@ -349,3 +349,10 @@ describe('<VoiceCleanupSettings>', () => {
     expect(shown).not.toBeNull();
   });
 });
+
+describe('Voice clean-up is filed in Audio · machine and says so in one plain line', () => {
+  it('opens with "Shared by every device."', async () => {
+    const container = await show(fakeState(DEFAULT_VOICE_CLEANUP).state);
+    expect(container.querySelector('[data-voice-cleanup-shared]')?.textContent).toBe('Shared by every device.');
+  });
+});
