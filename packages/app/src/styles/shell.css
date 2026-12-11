@@ -323,9 +323,11 @@
     flex: 0 0 auto;
     white-space: nowrap;
   }
+  /* The NAME is the one thing that gives way: it shrinks (and ellipsizes) so the status beside it, which carries a stopped
+     ferret's Resume, is never pushed under the Modes button or off the line, whatever the title and the window (320-430px). */
   .fy-slot[data-slot='ferret.toolbar'] > .fy-panel[data-panel$='.name'] {
     order: -4;
-    max-width: 45vw;
+    flex: 0 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
   }
