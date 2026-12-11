@@ -903,15 +903,20 @@ export class GenericRuntimes {
               const found = done.ok && (await this.detect(item)).found;
               // The installer's own sentence says why (a download that did not match, a program that does not run here); a
               // manager's raw output is never quoted, so a manager run says only that it did not leave a tool to find.
-              const reason = `${item.label} could not be installed${done.reason === undefined ? '' : `: ${done.reason}`}`;
+              // An installer whose own sentence already says it could not install (Codex's does) is not wrapped a second time.
+              const reason =
+                done.reason === undefined
+                  ? `${item.label} could not be installed`
+                  : /could not be installed/i.test(done.reason)
+                    ? done.reason
+                    : `${item.label} could not be installed: ${done.reason}`;
+              // Installed but not found is a different ending from a failed install, and the footer must say so.
+              const notFound = done.ok && !found;
+              const notFoundSentence = `${item.label} was installed, but this machine still cannot find it.`;
               this.#progress.stage(
                 item.key,
                 found ? 'done' : 'failed',
-                found
-                  ? undefined
-                  : done.ok
-                    ? `${item.label} was installed, but this machine still cannot find it.`
-                    : reason,
+                found ? undefined : notFound ? notFoundSentence : reason,
               );
               outcomes.push(
                 found
@@ -919,8 +924,10 @@ export class GenericRuntimes {
                   : {
                       harness: item.key,
                       outcome: 'failed',
-                      cause: 'failed',
-                      reason,
+                      cause: notFound ? 'not-found-after-install' : 'failed',
+                      reason: notFound
+                        ? `${notFoundSentence} Press Retry; if it still cannot find it, put the tool's folder on this machine's PATH.`
+                        : reason,
                       manualCommand: choice.command,
                       output: [],
                     },

@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { HarnessViewSchema } from '../../../contract/index.ts';
 import { type Harness, type Provider, PresetCatalogSchema, hostToolsOf, providersOf } from './agents-model.ts';
 import { AgentsPage, type InstallTarget } from './agents-page.tsx';
+import { installFailureSentence } from './install-failure.ts';
 
 /** The providers this machine's catalog offers (`GET /v1/logins/presets`), read quietly: a page, not a person, asked. */
 const readProviders =
@@ -41,9 +42,7 @@ const installTools =
       if (outcome.outcome !== 'failed') return [];
       const target = targets.find(candidate => candidate.harness.key === outcome.harness);
       const label = target?.harness.label ?? outcome.harness;
-      // A pinned plan's text describes Ferretry's own download (it names npm and is not runnable): no "run:" clause for it.
-      const byHand = target?.pinned === true ? '' : ` To do it yourself, run: ${outcome.manualCommand}`;
-      return [`${label} could not be installed: ${outcome.reason}${byHand}`];
+      return [installFailureSentence(label, outcome, target?.pinned === true)];
     });
     // The machine's own scan is read again for the pages that follow (their "is it installed?" must see what was just installed).
     readSetupScanAhead(client);
