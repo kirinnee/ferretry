@@ -5,6 +5,7 @@ import type { Manifest, PluginClient } from '@ferretry/kernel/manifest';
 import { optionOn } from '../argv.ts';
 import type { DaemonController } from '../daemon/controller.ts';
 import { ClientResetInventory } from '../daemon/reset-inventory.ts';
+import { WORK_PLUGINS } from '@ferretry/kernel/contract';
 import { EXIT } from '../errors.ts';
 import { judgePlugin } from '../guard.ts';
 import { downLines, readSupervisor, readTunnel, supervisorJson, supervisorLines } from './daemon-supervisor.ts';
@@ -74,8 +75,14 @@ export const daemonStatus: ShellVerb = async ctx => {
       const verdict = judgePlugin(inventory, ctx.surfaces.compiled, entry.id);
       return !verdict.ok && verdict.reason !== 'off';
     });
+    const workOff = WORK_PLUGINS.filter(id => off.includes(id));
     lines.push(
       `plugins  ${String(inventory.plugins.length)} plugins, ${String(off.length)} off${off.length > 0 ? ` (${off.join(', ')})` : ''}`,
+      ...(workOff.length === 0
+        ? []
+        : [
+            `work     ${workOff.map(id => ctx.surfaces.titles[id] ?? id).join(' and ')} off until you turn Work on: \`${identity.binary} plugin on ${workOff[0] ?? ''}\``,
+          ]),
       apart.length === 0
         ? `contract every plugin of this ${identity.binary} agrees with the daemon`
         : `contract ${apart.map(entry => entry.id).join(', ')} differ or are missing: restart the daemon with \`${identity.binary} daemon restart\``,

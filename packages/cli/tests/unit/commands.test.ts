@@ -75,15 +75,6 @@ describe('fy plugin', () => {
     should(io.stderr()).containEql('--with-dependents');
   });
 
-  it('should, once confirmed, say the write is not built yet instead of pretending', async () => {
-    const { world, io } = fakeWorld({
-      registry: dependency(),
-      inventory: inventoryOf({ id: 'base', contract: 'b' }, { id: 'top', contract: 't' }),
-    });
-    should(await runFy(['plugin', 'off', 'base', '--with-dependents'], world)).equal(69);
-    should(io.stderr()).containEql('not built yet');
-  });
-
   it('should refuse to turn a plugin on while what it needs is off, and a core piece either way', async () => {
     const { world, io } = fakeWorld({
       registry: dependency(),

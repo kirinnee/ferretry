@@ -62,9 +62,9 @@ export function pausedSentence(
     case 'missing':
       return `This daemon does not have ${title}: update the daemon, then try again (\`${binary} daemon restart\`).`;
     case 'off':
-      // Board and Agenda come on together with the one `work` switch; `plugin on` is not wired yet, so it leads only for the rest.
+      // Board and Agenda come on together with the one `work` switch, which `plugin on` turns on.
       return WORK_PLUGINS.includes(id)
-        ? `${title} is turned off: set \`work: on\` in config/plugins.yaml (Board and Agenda come on together).`
+        ? `${title} is off until you turn Work on: \`${binary} plugin on ${id}\` (Board and Agenda come on together).`
         : `${title} is turned off: turn it on with \`${binary} plugin on ${id}\`.`;
     case 'different':
       return `${title} differs between ${binary} and the daemon: restart the daemon with \`${binary} daemon restart\`.`;

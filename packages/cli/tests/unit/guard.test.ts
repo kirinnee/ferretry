@@ -55,11 +55,10 @@ describe('judgePlugin (the client guard, §9.6)', () => {
 
   it('should name the command that fixes each block', () => {
     should(pausedSentence({ ok: false, reason: 'off' }, 'Mail', 'mail', 'fy')).containEql('`fy plugin on mail`');
-    // The work surfaces ride one switch (`plugin on` is unwired), so an off one says that and nothing else; no other plugin does.
+    // The work surfaces ride one switch: an off one says so and names the verb that turns it on; no other plugin says Work.
     const work = pausedSentence({ ok: false, reason: 'off' }, 'Board', 'board', 'fy');
-    should(work).startWith('Board is turned off: set `work: on`');
-    should(work).not.containEql('plugin on');
-    should(pausedSentence({ ok: false, reason: 'off' }, 'Mail', 'mail', 'fy')).not.containEql('work: on');
+    should(work).startWith('Board is off until you turn Work on: `fy plugin on board`');
+    should(pausedSentence({ ok: false, reason: 'off' }, 'Mail', 'mail', 'fy')).not.containEql('Work');
     should(pausedSentence({ ok: false, reason: 'different' }, 'Board', 'board', 'fy')).containEql(
       '`fy daemon restart`',
     );
