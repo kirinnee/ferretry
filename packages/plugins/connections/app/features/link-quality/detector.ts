@@ -18,7 +18,7 @@
  */
 
 /** Median round trip at or above this is a slow link. */
-const SLOW_RTT_MS = 600;
+export const SLOW_RTT_MS = 600;
 /** The median must hold slow this long before the mode turns on. */
 export const SLOW_FOR_MS = 30_000;
 /** Median round trip below this counts toward turning the mode off. */
