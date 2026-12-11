@@ -1,59 +1,69 @@
 /**
  * THE SLOW-CONNECTION BANNER: one quiet line, drawn once at the frame root (a device view) while the link mode is
- * `saver`. It says what it does, WHY it is there (the real trigger, or that the person turned it on), links to the switch
- * and can be dismissed.
+ * `saver`. It says what it does and WHY it is there — only what was measured — and can be dismissed.
  *
  * It takes its turn through the shell's banner arbiter like every banner (one at a time, `@ferretry/app` banner queue),
- * as a banner of the DEVICE, not of one machine. A dismissal is remembered on this device until the link is no longer slow;
- * the next time it turns slow the banner is back, because that is a new thing to say.
- *
- * Change opens exactly the Slow connection switch: it goes to the device settings route, which needs no machine (it opens
- * the selected machine's section when that machine is usable, and is itself the recovery page when it is not), and asks the
- * switch to bring itself into view. It is a status, not an error: the connection works, it is only slow, so it takes no
- * warning tone.
+ * as a banner of the DEVICE, not of one machine. A dismissal lasts for THIS VISIT: a reload shows the banner again while
+ * the link is still slow. Within the visit it also comes back once the link was fine and then slow again, because that is
+ * a new thing to say. The mode is always automatic, so there is no switch to link to. It is a status, not an error: the
+ * connection works, it is only slow, so it takes no warning tone.
  */
 
-import { DEVICE_BANNER_SCOPE, DEVICE_SETTINGS_HREF, useBanner } from '@ferretry/app';
+import { DEVICE_BANNER_SCOPE, useBanner } from '@ferretry/app';
 import { X } from 'lucide-react';
 import { createElement, useEffect, useSyncExternalStore } from 'react';
 import type { LinkModePort } from '../../../contract/index.ts';
-import { SLOW_RTT_MS } from './detector.ts';
-import type { LinkModeSetting } from './link-mode-store.ts';
-import { askToRevealSlowConnection } from './reveal.ts';
+import { DROPS_WINDOW_MS, type LinkReason } from './detector.ts';
 
 /** The words on the banner. */
 export const LINK_BANNER_TEXT = 'Slow connection: saving data. Text first, voice on this phone.';
-const LINK_BANNER_LINK = 'Change';
 const LINK_BANNER_DISMISS = 'Hide this message';
 
-const seconds = (ms: number): string => String(ms / 1000);
+const seconds = (ms: number): string => (ms / 1000).toFixed(1);
 
-/** WHEN it comes up, from the detector's own numbers so the words cannot drift from the rule. */
-export const LINK_BANNER_WHY_AUTO = `Shown because this connection looks slow: replies take ${seconds(SLOW_RTT_MS)} s or more, or it keeps dropping.`;
-export const LINK_BANNER_WHY_ON = 'Shown because you set Slow connection to Always on.';
+/** What the detector measured when it turned on, as words that follow "because". */
+export const linkReasonWords = (reason: LinkReason | undefined): string => {
+  if (reason?.kind === 'slow') return `replies take about ${seconds(reason.medianMs)} s`;
+  if (reason?.kind === 'drops')
+    return `the connection dropped ${String(reason.outages)} times in ${String(DROPS_WINDOW_MS / 60_000)} minutes`;
+  return 'this device says its network is slow, or saving data is on';
+};
+
+/** The one line that says why the banner is up. */
+export const linkBannerWhy = (reason: LinkReason | undefined): string => `Shown because ${linkReasonWords(reason)}.`;
 
 interface LinkBannerSource extends LinkModePort {
-  /** What the person chose: follow the measurement, or force the mode. */
-  setting(): LinkModeSetting;
-  /** Calls `listener` when the mode or the switch changes (the switch can change with the mode staying the same). */
-  subscribeView(listener: () => void): () => void;
+  /** Why the mode is on; `undefined` while it is off. */
+  reason(): LinkReason | undefined;
 }
 
 export interface LinkBannerPorts {
   readonly mode: LinkBannerSource;
 }
 
-function LinkBanner({ held, navigate }: { readonly held: LinkBannerPorts; readonly navigate: (to: string) => void }) {
-  const mode = useSyncExternalStore(held.mode.subscribeView, held.mode.linkMode, () => 'normal' as const);
-  const setting = useSyncExternalStore(held.mode.subscribeView, held.mode.setting, () => 'auto' as const);
+/** Whether this document has already taken back a dismissal an earlier visit left behind. */
+let visitStarted = false;
+
+/** Test-only: start a new visit, as a reload does. */
+export const newVisitForTest = (): void => {
+  visitStarted = false;
+};
+
+function LinkBanner({ held }: { readonly held: LinkBannerPorts }) {
+  const mode = useSyncExternalStore(held.mode.subscribe, held.mode.linkMode, () => 'normal' as const);
   const saver = mode === 'saver';
   const { turn, dismiss, restore } = useBanner(DEVICE_BANNER_SCOPE, 'slow-link', saver);
+  // A dismissal is for this visit: the first draw of a document takes back one an earlier visit left behind.
+  useEffect(() => {
+    if (visitStarted) return;
+    visitStarted = true;
+    restore();
+  }, [restore]);
   // The link is fine again: what the person dismissed is over, so the next slow spell is told afresh.
   useEffect(() => {
     if (!saver) restore();
   }, [saver, restore]);
   if (!saver || !turn) return null;
-  const href = DEVICE_SETTINGS_HREF;
   return createElement(
     'div',
     {
@@ -65,30 +75,11 @@ function LinkBanner({ held, navigate }: { readonly held: LinkBannerPorts; readon
     createElement(
       'div',
       { className: 'flex min-w-0 flex-1 flex-col' },
-      createElement(
-        'p',
-        { className: 'm-0 flex min-w-0 flex-wrap items-center gap-x-2' },
-        createElement('span', { className: 'min-w-0' }, LINK_BANNER_TEXT),
-        createElement(
-          'a',
-          {
-            href,
-            'data-link-banner-link': '',
-            className: 'inline-flex min-h-[44px] items-center text-accent underline',
-            onClick: (event: { preventDefault: () => void; metaKey?: boolean; ctrlKey?: boolean }) => {
-              if (event.metaKey === true || event.ctrlKey === true) return;
-              event.preventDefault();
-              navigate(href);
-              askToRevealSlowConnection();
-            },
-          },
-          LINK_BANNER_LINK,
-        ),
-      ),
+      createElement('p', { className: 'm-0 min-w-0' }, LINK_BANNER_TEXT),
       createElement(
         'p',
         { className: 'm-0 text-muted', 'data-link-banner-why': '' },
-        setting === 'on' ? LINK_BANNER_WHY_ON : LINK_BANNER_WHY_AUTO,
+        linkBannerWhy(held.mode.reason()),
       ),
     ),
     createElement(
@@ -108,8 +99,8 @@ function LinkBanner({ held, navigate }: { readonly held: LinkBannerPorts; readon
 
 /** The device view the frame mounts once. `ports` is read when drawn: `undefined` until the document's connect parts exist. */
 export function linkBannerView(ports: () => LinkBannerPorts | undefined) {
-  return function LinkBannerView({ navigate }: { readonly navigate: (to: string) => void }) {
+  return function LinkBannerView(_props: { readonly navigate: (to: string) => void }) {
     const held = ports();
-    return held === undefined ? null : createElement(LinkBanner, { held, navigate });
+    return held === undefined ? null : createElement(LinkBanner, { held });
   };
 }

@@ -1,7 +1,7 @@
 /**
- * THE SLOW-CONNECTION BANNER AND ITS SWITCH IN A REAL BROWSER over fake data (`fixtures/link-mode-scene.tsx`): a run of slow
- * round trips turns the mode on by itself and the banner appears with its link; the switch turns it off; nothing scrolls
- * sideways at phone width, and the link is a real touch target.
+ * THE SLOW-CONNECTION BANNER AND ITS STATUS LINE IN A REAL BROWSER over fake data (`fixtures/link-mode-scene.tsx`): a run of
+ * slow round trips turns the mode on by itself and the banner appears saying why; fast ones turn it off again. There is no
+ * switch. Nothing scrolls sideways at phone width, and the dismiss X is a real touch target.
  *
  * Set `FY_LINK_MODE_SHOTS_DIR` to keep the pictures (1280 and 390, light and dark).
  */
@@ -63,10 +63,10 @@ const VIEWPORTS = [
 ] as const;
 const THEMES = ['studio-light', 'studio-dark'] as const;
 
-describe('the slow-connection banner and its switch', () => {
+describe('the slow-connection banner and its status line', () => {
   for (const viewport of VIEWPORTS)
     for (const theme of THEMES)
-      it(`turns on from slow round trips, links to the switch, and turns off (${viewport.name}, ${theme})`, async () => {
+      it(`turns on from slow round trips, says why, and turns off from fast ones (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -80,7 +80,7 @@ describe('the slow-connection banner and its switch', () => {
         const tab = await context.newPage();
         try {
           await tab.goto(`${origin}/?theme=${theme}`);
-          await tab.locator('[data-link-mode-toggle]').waitFor({ state: 'visible' });
+          await tab.locator('[data-link-mode-status]').waitFor({ state: 'visible' });
           expect(await tab.locator('[data-link-banner]').count()).toBe(0);
           expect(await tab.locator('[data-link-mode-status]').innerText()).toContain('Not saving data now');
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `normal-${viewport.name}-${theme}.png`) });
@@ -92,27 +92,23 @@ describe('the slow-connection banner and its switch', () => {
           const banner = tab.locator('[data-link-banner]');
           await banner.waitFor({ state: 'visible' });
           expect(await banner.innerText()).toContain('Slow connection: saving data. Text first, voice on this phone.');
-          expect(await tab.locator('[data-link-mode-status]').innerText()).toContain('this link looks slow');
+          expect(await tab.locator('[data-link-banner-why]').innerText()).toBe(
+            'Shown because replies take about 1.5 s.',
+          );
+          expect(await tab.locator('[data-link-mode-status]').innerText()).toContain('Saving data now');
+          expect(await tab.locator('[data-link-banner-link]').count()).toBe(0);
+          expect(await tab.locator('[data-link-mode-option]').count()).toBe(0);
           expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          const link = tab.locator('[data-link-banner-link]');
-          expect((await link.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+          const dismiss = tab.locator('[data-link-banner-dismiss]');
+          expect((await dismiss.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `saver-${viewport.name}-${theme}.png`) });
 
-          await link.click();
-          expect(await tab.evaluate(() => (window as unknown as { __navigated: string[] }).__navigated)).toEqual([
-            '/settings',
-          ]);
-
-          // The person turns it off: the banner goes though the detector still says slow.
-          await tab.locator('[data-link-mode-option="off"]').click();
+          // Two and a half minutes of fast round trips: the mode turns itself off.
+          await tab.evaluate(() => {
+            for (let i = 0; i < 31; i += 1) (window as unknown as { __feed: (ms: number) => void }).__feed(50);
+          });
           await tab.locator('[data-link-banner]').waitFor({ state: 'detached' });
-          expect(await tab.locator('[data-link-mode-status]').innerText()).toContain('you turned it off');
-          await tab.locator('[data-link-mode-option="on"]').click();
-          await tab.locator('[data-link-banner]').waitFor({ state: 'visible' });
-          expect(await tab.locator('[data-link-mode-option="on"] input').isChecked()).toBe(true);
-          // Let the card's colour transition finish before the picture is taken.
-          await tab.waitForTimeout(500);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `forced-${viewport.name}-${theme}.png`) });
+          expect(await tab.locator('[data-link-mode-status]').innerText()).toContain('Not saving data now');
         } finally {
           await context.close();
         }
