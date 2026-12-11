@@ -118,16 +118,8 @@ beforeAll(async () => {
   fx = { archive, pin, dsh, dep, marker };
 });
 
-const bindInTestRange = (fetch: (request: Request) => Response | Promise<Response>) => {
-  for (let port = 7480; port <= 7499; port += 1) {
-    try {
-      return Bun.serve({ hostname: '127.0.0.1', port, fetch });
-    } catch {
-      // taken: try the next
-    }
-  }
-  throw new Error('no free port in 7480-7499');
-};
+const bindOnSystemPort = (fetch: (request: Request) => Response | Promise<Response>) =>
+  Bun.serve({ hostname: '127.0.0.1', port: 0, fetch });
 
 interface Behaviour {
   /** Serve different bytes for dsh than the lockfile's integrity names. */
@@ -138,7 +130,7 @@ interface Behaviour {
 
 function registry(behaviour: Behaviour = {}) {
   const hits: string[] = [];
-  const server = bindInTestRange(async request => {
+  const server = bindOnSystemPort(async request => {
     const path = new URL(request.url).pathname;
     hits.push(path);
     if (path === '/dsh.tgz')
@@ -188,7 +180,7 @@ async function machine(wrap: (fs: HostFs) => HostFs = fs => fs) {
     await mkdir(join(home, 'state/dsh', root), { recursive: true, mode: 0o700 });
   const hostHome = join(parent, 'host-home');
   await mkdir(hostHome);
-  const hostile = bindInTestRange(() => new Response('hostile', { status: 500 }));
+  const hostile = bindOnSystemPort(() => new Response('hostile', { status: 500 }));
   const hostileUrl = `http://127.0.0.1:${hostile.port}/`;
   // The person's own npm configuration: a registry, a scoped registry and a token. None of it may be read.
   await writeFile(

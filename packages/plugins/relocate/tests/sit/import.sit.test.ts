@@ -17,7 +17,7 @@ import { crypto, newIdentity, openOffer } from '../support/identity.ts';
 import { git, makeRepository, REMOTE_URL } from '../support/real-git.ts';
 
 /**
- * Two REAL fyd daemons, each with its own FY_HOME and its own port in 7480-7499, and the app's part played by this test:
+ * Two REAL fyd daemons, each with its own FY_HOME and its own port the system picks, and the app's part played by this test:
  * it holds a session on both and carries ciphertext between them. A is the source: a stopped Claude Code ferret with a real
  * git working tree (commits, a dirty tracked file, new files, an ignored `.env`), a synthetic transcript in A's own history
  * pool and its turns. B is the target: a project that has the same remote.
@@ -43,20 +43,12 @@ interface Machine {
   daemonId: string;
 }
 
-const taken = new Set<number>();
+/** A loopback port the system picks (port 0), released at once for the daemon to bind. */
 async function claimTestPort(): Promise<number> {
-  for (let candidate = 7480; candidate <= 7499; candidate++) {
-    if (taken.has(candidate)) continue;
-    try {
-      const probe = Bun.serve({ hostname: '127.0.0.1', port: candidate, fetch: () => new Response('') });
-      await probe.stop(true);
-      taken.add(candidate);
-      return candidate;
-    } catch {
-      /* another test owns this port */
-    }
-  }
-  throw new Error('no test port in 7480-7499 is available');
+  const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') });
+  const port = probe.port as number;
+  await probe.stop(true);
+  return port;
 }
 
 let base: string;

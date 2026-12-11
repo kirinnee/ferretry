@@ -27,7 +27,7 @@ const hasPasskey = state === 'passkey';
 
 const machine = daemonConnection({
   daemonId: 'fake-daemon',
-  baseUrl: 'http://127.0.0.1:7617',
+  baseUrl: 'http://127.0.0.1:1',
   deviceId: 'fake-device',
 });
 

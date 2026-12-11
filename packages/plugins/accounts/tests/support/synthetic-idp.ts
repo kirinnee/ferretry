@@ -51,7 +51,7 @@ const redirect = (to: string, setCookie?: string): Response =>
 const form = async (request: Request): Promise<URLSearchParams> => new URLSearchParams(await request.text());
 
 /**
- * Starts both apps. `bind` hands out the ports (a test passes one that stays inside 7480-7499), so this file never
+ * Starts both apps. `bind` hands out the ports (a test passes `start => start(0)`: the system picks), so this file never
  * chooses a port of its own.
  */
 export async function startSyntheticIdp(bind: <T>(start: (port: number) => T) => Promise<T>): Promise<SyntheticIdp> {

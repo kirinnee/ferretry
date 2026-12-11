@@ -180,17 +180,9 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-/** The first free port of the test range (7480-7499). */
+/** Serves on a port the system picks (port 0). */
 function serve(options: Omit<Parameters<typeof Bun.serve>[0], 'port' | 'hostname'>): ReturnType<typeof Bun.serve> {
-  let last: unknown;
-  for (let port = 7_480; port <= 7_499; port += 1) {
-    try {
-      return Bun.serve({ ...options, hostname: '127.0.0.1', port } as never);
-    } catch (failure) {
-      last = failure;
-    }
-  }
-  throw new Error(`no free port in 7480-7499: ${String(last)}`);
+  return Bun.serve({ ...options, hostname: '127.0.0.1', port: 0 } as never);
 }
 
 /** Where the person's ears were, in whole words, if `samples` of a line's sound played (pieces are exact, inside one is a share). */

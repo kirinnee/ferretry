@@ -85,30 +85,13 @@ async function listen(kind: 'own' | 'tunnel') {
     },
   );
   const deps = { dispatcher: () => dispatcher, onStop: () => {}, stopping: () => false };
-  // The carrier port normally asks for :0. Keep every fixture bind within its assigned test range.
-  const serve = Bun.serve;
-  (Bun as { serve: unknown }).serve = (options: Record<string, unknown>) => {
-    for (let port = 7480; port <= 7499; port++) {
-      try {
-        return serve({ ...options, port } as never);
-      } catch (error) {
-        if ((error as { code?: string }).code !== 'EADDRINUSE') throw error;
-      }
-    }
-    throw new Error('no fixture port available');
-  };
-  let handle: PublicDoorHandle | CarrierListenerHandle;
-  try {
-    handle =
-      kind === 'own'
-        ? await publicDoorPort({ ...deps, manifest: connector }).open({ port: 7480 })
-        : await carrierListenerPort({ ...deps, manifest: carrier, daemonId: 'fixture' }).open({
-            carrier: 'tunnel' as never,
-            surface: { socket: session.key, doors: true },
-          });
-  } finally {
-    (Bun as { serve: unknown }).serve = serve;
-  }
+  const handle: PublicDoorHandle | CarrierListenerHandle =
+    kind === 'own'
+      ? await publicDoorPort({ ...deps, manifest: connector }).open({ port: 0 })
+      : await carrierListenerPort({ ...deps, manifest: carrier, daemonId: 'fixture' }).open({
+          carrier: 'tunnel' as never,
+          surface: { socket: session.key, doors: true },
+        });
   return {
     handle,
     off: () => {

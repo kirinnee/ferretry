@@ -25,8 +25,13 @@ import { waitFor } from '../support/wait-for.ts';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
 
 const ROOT = join(import.meta.dir, '../../../../../..');
-const DAEMON_PORT = 7496;
-const RELAY_PORT = 7497;
+/** Two loopback ports the system picks (port 0); both are held while they are read so they differ, then released for the daemon and the relay. */
+const [DAEMON_PORT, RELAY_PORT] = await (async (): Promise<[number, number]> => {
+  const held = [0, 1].map(() => Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') }));
+  const ports = held.map(server => server.port) as [number, number];
+  await Promise.all(held.map(async server => await server.stop(true)));
+  return ports;
+})();
 const control = (message: unknown, sessionId = RENDEZVOUS_SESSION_ID) =>
   encodeFrame({ kind: FRAME_KINDS.control, sessionId, sequence: 0, payload: utf8Bytes(JSON.stringify(message)) });
 

@@ -19,7 +19,7 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const NOW = Date.parse('2026-11-17T10:00:00.000Z');
 const connection = daemonConnection({
   daemonId: 'fy_daemon_fake',
-  baseUrl: 'http://127.0.0.1:7617',
+  baseUrl: 'http://127.0.0.1:1',
   deviceId: 'fy_device_fake',
 });
 const bytes = (...values: number[]) => Uint8Array.from(values).buffer as ArrayBuffer;
