@@ -61,6 +61,7 @@ import { ConversationMessages } from './adapters/messages.ts';
 import { ConversationOwnerWords } from './adapters/owner-words.ts';
 import { BoardWorkSource } from './adapters/work-source.ts';
 import { SqliteFerretFocus } from './adapters/store/focus-store.ts';
+import { SqliteRequestReceipts } from './adapters/store/request-receipts.ts';
 import { SqliteRetentionStore } from './adapters/store/retention-db.ts';
 import { archiveStepsOnFerretArchive, boardTaskArchivable } from './lib/retention/index.ts';
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
@@ -222,6 +223,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   kernel.lifecycle.onStop(async () => await cardsDb.close());
   const focus = new SqliteFerretFocus(cardsDb, ferrets, serial, diagnostics);
   const retention = new SqliteRetentionStore(cardsDb);
+  const receipts = new SqliteRequestReceipts(cardsDb);
   const sweepMemory = new KernelSweepMemory(kernel.state, defs.sweep, diagnostics);
 
   // ── ferrets ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -396,7 +398,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     act: async (id, request, caller, expect, requestId) => {
       await service.act(id, request, caller, expect, requestId);
     },
-    answered: async (caller, requestId) => await store.requested(writeStamp(caller, requestId, null).caller, requestId),
+    answered: async (caller, requestId) =>
+      await receipts.requested(writeStamp(caller, requestId, null).caller, requestId),
     closeNothingToTry: async (id, expect, reason) => await service.closeWhereNothingToTry(id, expect, reason),
   };
   const gates = new GateItems({

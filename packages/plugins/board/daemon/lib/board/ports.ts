@@ -167,8 +167,6 @@ export interface BoardStore {
   childrenOf(ids: readonly TaskId[]): Promise<readonly Task[]>;
   /** The id a stamp already answered a create or a write with; `undefined` when it never did (nothing is written). */
   answered(stamp: WriteStamp): Promise<TaskId | undefined>;
-  /** Whether this caller's request id already has a stored answer, whatever it asked (a receipt, read without its digest). */
-  requested(caller: string, requestId: string): Promise<boolean>;
   /** The card (with its newest `tail` events, default 5) and the cards its view derives from. */
   neighbourhood(id: TaskId, options?: { readonly tail?: number }): Promise<readonly Task[]>;
   /** A card's history, newest first, `before` a `seq` when given: the child page behind a view's window. */
