@@ -1,7 +1,7 @@
 import { TRY_INSTANCE } from '@ferretry/kernel/contract';
 
 /**
- * WHETHER THIS APP IS A TEST BUILD THAT ASKS NO PASSKEY (docs/grants.md, "Test builds (try + preview)").
+ * WHETHER THIS APP IS A TEST BUILD THAT ASKS NO PASSKEY (docs/grants.md, "Test builds ask no passkey").
  *
  * The compile-time test-build fact (`TRY_INSTANCE`), read once here: in every other build it is `false`, so each prompt, offer
  * and nudge that asks it is exactly what it always was. The daemon never answers a test build's device with

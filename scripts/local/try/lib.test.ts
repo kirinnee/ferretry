@@ -56,6 +56,7 @@ import {
   buildEnv,
   buildMounts,
   buildRunArgs,
+  buildsAsTry,
   chooseSlot,
   claudeAccount,
   codexAccount,
@@ -166,13 +167,14 @@ const realMounts = [
 
 describe('the instance container', () => {
   const args = instanceRunArgs(paths, profile);
-  test('it holds exactly five environment names, none from the caller', () => {
+  test('it holds exactly six environment names, none from the caller', () => {
     const env = instanceEnv(paths, profile);
     expect(Object.keys(env).sort()).toEqual([...INSTANCE_ENV_NAMES].sort());
     expect(env.PATH).toBe('/fy/bin:/nix/store/p-profile/bin:/usr/bin:/bin');
     expect(env.HOME).toBe('/home/u');
     expect(env.FY_HOME).toBe('/home/u/.ferretry');
     expect(env.FY_PORT).toBe('7602');
+    expect(env.FY_TRY_SLOT).toBe('2');
     const passed = args.filter(arg => arg.startsWith('--env=')).map(arg => arg.slice(6).split('=')[0]);
     expect(passed.sort()).toEqual([...INSTANCE_ENV_NAMES].sort());
   });
@@ -264,7 +266,6 @@ describe('the build container', () => {
       LANG: 'C.UTF-8',
       PATH: '/nix/store/a-bun/bin:/nix/store/b-jq/bin:/usr/bin:/bin',
       FY_HOSTED_APP_ORIGIN: 'https://try-pr-3100.ferretry-try.pages.dev',
-      FY_TRY_INSTANCE: '1',
       COMPILE_TARGETS: 'linux-x64-baseline',
       FY_CI_SETUP_DONE: '1',
       FY_BUILD_TIME: '1765000000',
@@ -379,7 +380,7 @@ describe('what docker says about a container', () => {
     expect(problems(inspect({}, {}, rw)).some(text => text.includes('exactly the allowed set'))).toBe(true);
   });
   test('a login variable in the environment is a problem, and so is a missing name', () => {
-    const names = ['HOME', 'LANG', 'PATH', 'FY_HOME', 'FY_PORT'];
+    const names = ['HOME', 'LANG', 'PATH', 'FY_HOME', 'FY_PORT', 'FY_TRY_SLOT'];
     expect(envProblem(names)).toBeUndefined();
     expect(envProblem([...names, 'CLAUDE_CONFIG_DIR'])).toContain('CLAUDE_CONFIG_DIR');
     expect(envProblem([...names, 'FY_SESSION_TOKEN'])).toContain('FY_SESSION_TOKEN');
@@ -1035,5 +1036,20 @@ describe('fy-try up seeds no project', () => {
     const source = readFileSync(new URL('./fy-try.ts', import.meta.url), 'utf8');
     expect(source).toContain('SAMPLE_SCRIPT');
     expect(source).not.toMatch(/'project',\s*'add'/u);
+  });
+});
+
+describe('which instances are built without a passkey (the try switch follows buildsAsTry exactly)', () => {
+  const tools = ['/nix/store/a-bun/bin'];
+  const switchFor = (logins: 'try' | 'real', ownerAsked: boolean): string | undefined =>
+    buildEnv(3100, tools, '1', buildsAsTry(logins, ownerAsked)).FY_TRY_INSTANCE;
+  test('a try-login instance is built with the switch', () => {
+    expect(switchFor('try', false)).toBe('1');
+  });
+  test('a real-login instance is built WITHOUT it, so it keeps its passkey step-up', () => {
+    expect(switchFor('real', false)).toBeUndefined();
+  });
+  test('a real-login instance the owner asked for (--owner-asked) is built with it', () => {
+    expect(switchFor('real', true)).toBe('1');
   });
 });

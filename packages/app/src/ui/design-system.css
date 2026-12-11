@@ -810,7 +810,7 @@ html[data-keyboard='open'] {
      to know about them and desktop (`env()` = 0) is untouched.
      The release notice is pinned above the shell, so its measured height
      (`--release-notice-h`, App.tsx) is room the page starts below, not under. */
-  padding-top: calc(var(--inset-top) + var(--release-notice-h, 0px));
+  padding-top: calc(var(--inset-top) + var(--release-notice-h, 0px) + var(--try-banner-h, 0px));
   padding-bottom: var(--safe-bottom);
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);

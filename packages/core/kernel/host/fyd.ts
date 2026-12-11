@@ -15,6 +15,7 @@ import { runCheck } from './check-run.ts';
 import { bootLog } from './boot-log.ts';
 import { drainOnExit, fileLogWriter } from './log-writer.ts';
 import { bootHost } from './host.ts';
+import { refuseTryBoot } from './try-boot.ts';
 import { listenLocal } from './listener.ts';
 import { operatorLimits } from './operator-limits.ts';
 import { holdUntilStopped, startedByLaunchd } from './refusal-hold.ts';
@@ -61,6 +62,8 @@ async function main(): Promise<number> {
     process.stdout.write(`${renderSettings(resolved.settings).join('\n')}\n`);
     return 0;
   }
+  const tryExit = refuseTryBoot(process.env, resolved.settings.port.value, usage.daemonName);
+  if (tryExit !== undefined) return tryExit;
   const home = resolved.settings.home.value;
   if (answer.kind === 'check') {
     // The registry is read here, and to find which plugin owns the home's port file, so the plugins' preflights, selftests

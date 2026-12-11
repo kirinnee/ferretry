@@ -6,8 +6,10 @@ the owner opens one link.
 ```
 fy-try login claude|codex              sign a try login in (once; personal accounts only)
 fy-try login status                    is each try login signed in and allowed?
-fy-try up <pr> [--no-app] [--slot=0-2] [--real-logins]   build the PR's merge commit, start its container, seed it
+fy-try up <pr> [--no-app] [--slot=0-2] [--real-logins [--owner-asked]]   build the PR's merge commit, start its container, seed it
 fy-try pair <pr>                       show a fresh pairing link until one device pairs
+fy-try link <pr> --out <file>        write ONE connect link into a new private file (an hour on a try-login instance); prints nothing secret
+fy-try link <pr> --forget <file>     delete such a file
 fy-try status                          one line per instance
 fy-try down <pr>                       remove its container and everything of it
 ```
@@ -97,16 +99,72 @@ it can touch only what is mounted into it (below), and a PR's build runs in a th
    and pick it from the list.
 8. Proves the logins are personal, before and after linking (below).
 
+## The connect link (`fy-try link`)
+
+`fy-try link <pr> --out <file>` puts **one** connect link for the instance into a file, so a lead can hand it to the owner on his
+agenda without a terminal step. **Nothing secret is printed**: the only output is `wrote a 60-minute single-use link for PR <n> to
+<file>`. The code is minted with `fy pair --no-wait` inside the container, its screen is held in memory, the one link line is cut
+out of it and the rest is dropped.
+
+```
+fy-try link 3100 --out ~/links/pr-3100.txt             one link, one new file
+fy-try link 3100 --out ~/links/pr-3100.txt --replace   a fresh link over the old file (temp file + rename; a link planted there is replaced, never followed)
+fy-try link 3100 --out ~/links/pr-3100.txt --roll 240  keep a live link in the file for up to 240 minutes (1-720), see below
+fy-try link 3100 --forget ~/links/pr-3100.txt          delete the file (only a plain file of yours; never through a link)
+```
+
+**What the link is.** The ordinary pairing link (`https://try-pr-<n>.ferretry-try.pages.dev/pair#v1;…`), valid **60 minutes** and
+**single use**. The 60 minutes is **the code only**: once a device has paired it keeps its grant until it is revoked or sits unused
+for a day (`idleExpiryDays: 1`). To end it sooner: `fy device revoke` inside the container, or `fy-try down <pr>`, which removes the
+whole instance. The file is a live credential for its hour (and, copied onto the owner's agenda item, so is the copy: an
+owner-accepted residual for try instances only, closed once the code is paired or expired).
+
+**What the holder gets.** A **full device grant on that instance, with no passkey** (the instance is seeded with the unlock and
+per-act step-up off): a terminal as the container user, its files, a browser, ferrets on the logins mounted there, and network out.
+**Not** the host's other files, docker, the other instances, or the owner's Ferretry 4 / `fy5`: those are not mounted. The file is
+`0600`, made `O_CREAT|O_EXCL|O_NOFOLLOW` in an existing folder you own that nobody else can write, and `--out` refuses `/dev`,
+`/proc` and `/sys` (the link must never reach a terminal or a pipe). A second `link` on the same name needs a new name or `--replace`.
+
+**Which instances get an hour.** The hour is a property of the daemon build (`docs/pairing.md`, "Try builds only"); there is no
+shorter option on any daemon.
+
+- A **try-login instance** (the default) is compiled with the try switch. It boots only here: try origin, port 7600-7602 and
+  `FY_TRY_SLOT` 0-2 (`fy-try` sets that variable on every container). No flag is needed.
+- A **real-login instance** (the owner's own accounts mounted) is **not** a try build unless the owner asked for it. By default
+  `up --real-logins` compiles without the switch, so its daemon mints only the ordinary **2-minute** code, whoever asks, and
+  `link` **refuses** ("this instance has the owner's real logins mounted; pass --owner-asked only if the owner asked for an hour
+  link on it").
+- **`--owner-asked` is for the lead (lizzette) alone, and only when the owner asked for an hour link on an instance that holds his
+  real logins, knowing it.** It is passed twice: `fy-try up <pr> --real-logins --owner-asked` builds that instance WITH the switch
+  and records `ownerAsked` in `~/.fy-try/slots.json`; then `fy-try link <pr> --out <file> --owner-asked` is accepted, and prints one
+  line saying the real logins are mounted and the flag was passed. Either half alone refuses with a sentence naming the missing
+  half (the flag without the build says to rebuild; the build without the flag refuses as above) and nothing is minted.
+  `--owner-asked` on `up` without `--real-logins` is an error. A later `up` without the flag clears the record.
+- Nothing a container can write changes any of this: the flag is decided on the host when `up` runs, the compile define is that
+  build's, and `slots.json` lives in `~/.fy-try/`, outside every container mount (only `<slot>/bin` and `<slot>/home` are mounted),
+  and is read without following a link (a link, FIFO or hard link is refused with a sentence).
+- `link` also reads the clock on the code the daemon actually minted: a build without the switch writes its 2-minute link and says
+  to rebuild, and a code that is neither 2 minutes nor an hour is refused and nothing is written.
+
+**`--roll <minutes>`** (1-720) keeps the file holding a live link, and **mints a new code only when it must**, because a newer
+mint kills the live one: when a device has paired since the last mint (the code is spent; it prints `paired; fresh link written`),
+or when the current code is within 5 minutes of expiring, and never earlier. It stops at the end of the time (or on Ctrl-C/TERM, or
+if the container stops) and **deletes the file**. It prints only start, paired, stopped and done lines.
+
+**One minter per instance.** `link` and `pair` both take a lock (`~/.fy-try/<slot>/link.lock`, `O_EXCL`, holds the pid; a dead pid
+is stale and taken over) and refuse while another holds it, because a second mint replaces the code the first is showing.
+`fy-try pair` (the terminal loop) works as before otherwise.
+
 ## The container
 
-| Rule      | Value                                                                                                  |
-| --------- | ------------------------------------------------------------------------------------------------------ |
-| name      | `fy-try-<slot>` (build: `fy-try-build-<slot>`); only these two shapes are ever acted on, by exact name |
-| flags     | `--init --user 1000:1000 --restart no --memory 8g --memory-swap 8g --pids-limit 4096 --cpu-shares 256` |
-| network   | bridge; no `-p`: the daemon only dials out (the hosted relay)                                          |
-| never     | no docker socket, no `--privileged`, no docker-in-docker, no `--network host`, no added capability     |
-| env       | `HOME LANG PATH FY_HOME FY_PORT`, nothing from the caller (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, tokens)  |
-| `FY_HOME` | `/home/kirin/.ferretry` inside (see below); the host side is `~/.fy-try/<slot>/home`                   |
+| Rule      | Value                                                                                                             |
+| --------- | ----------------------------------------------------------------------------------------------------------------- |
+| name      | `fy-try-<slot>` (build: `fy-try-build-<slot>`); only these two shapes are ever acted on, by exact name            |
+| flags     | `--init --user 1000:1000 --restart no --memory 8g --memory-swap 8g --pids-limit 4096 --cpu-shares 256`            |
+| network   | bridge; no `-p`: the daemon only dials out (the hosted relay)                                                     |
+| never     | no docker socket, no `--privileged`, no docker-in-docker, no `--network host`, no added capability                |
+| env       | `HOME LANG PATH FY_HOME FY_PORT FY_TRY_SLOT`, nothing from the caller (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, tokens) |
+| `FY_HOME` | `/home/kirin/.ferretry` inside (see below); the host side is `~/.fy-try/<slot>/home`                              |
 
 Mounts, and nothing else of the home:
 
@@ -204,4 +262,4 @@ Permission denied`), so a container changes nothing here.
 - Not here yet (later pieces): evicting the oldest instance (a fourth request is refused), the hourly `reap`, and the
   `try-<n>` terminal on the owner's v4.
 
-Tests: `bun test scripts/local/try`.
+Tests: `bun test scripts/local/try` (and `scripts/validate/try-instance.test.ts` for the guard that keeps the try switch off every other build).
