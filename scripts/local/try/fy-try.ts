@@ -7,7 +7,7 @@
  *   fy-try login status         whether each try login is signed in and allowed
  *   fy-try up <pr> [--no-app]   build the PR's merge commit, start its container, seed it, prove the logins are personal
  *   fy-try pair <pr>            the loop the owner meets in a terminal: a fresh pairing link until one is redeemed
- *   fy-try link <pr> --out <f>  write ONE connect link (an hour on a try-login instance) into a 0600 file, printing nothing secret
+ *   fy-try link <pr> --out <f>  write ONE connect link (two hours, any fy-try instance) into a 0600 file, printing nothing secret
  *   fy-try status               one line per slot
  *   fy-try down <pr>            remove the container and everything of the instance
  *
@@ -66,7 +66,6 @@ import {
   baseTree,
   slotsUnreadableSentence,
   buildsAsTry,
-  ownerAskedProblem,
   parseLinkArgs,
   buildContainerName,
   buildRunArgs,
@@ -317,7 +316,7 @@ function ensureImage(): string | undefined {
 
 // ─── state ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The slot table, read without following a link: `ownerAsked` in it is what lets a real-login instance get an hour link. */
+/** The slot table, read without following a link: one record per PR. */
 function readSlots(): readonly SlotRecord[] {
   const read = safeReadFile(SLOTS_FILE);
   if (read.kind === 'missing') return [];
@@ -795,13 +794,7 @@ function swapDone(slot: number): void {
 
 // ─── up ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-async function up(
-  pr: number,
-  noApp: boolean,
-  want: number | undefined,
-  logins: LoginMode,
-  ownerAsked = false,
-): Promise<void> {
+async function up(pr: number, noApp: boolean, want: number | undefined, logins: LoginMode): Promise<void> {
   upLogins = logins;
   // Ctrl-C or a kill mid-build must undo the same things a failure does: the build tree, the half-built `bin.new/`, a reserved
   // slot that has no build yet, and the build container. (`fail` runs the hooks once; so does this.)
@@ -858,7 +851,7 @@ async function up(
     (error: unknown) => ({ error: error instanceof Error ? error.message : String(error) }) as const,
   );
   const repoDir = repoRoot();
-  const built = await buildDaemon(pr, slot, mergeCommit, repoDir, buildsAsTry(logins, ownerAsked));
+  const built = await buildDaemon(pr, slot, mergeCommit, repoDir, buildsAsTry());
   const app = await appSettled;
   if ('error' in app) {
     fail(`the app build failed, so nothing was started: ${app.error}`);
@@ -892,7 +885,6 @@ async function up(
         ...(readSlots().find(record => record.slot === slot) ?? { created: new Date().toISOString(), pr, slot }),
         sha: built,
         logins,
-        ownerAsked: ownerAsked ? (true as const) : undefined,
         ...(appRun === undefined ? {} : { appRunId: appRun.id }),
       }),
     ),
@@ -948,13 +940,10 @@ function seed(slot: number): void {
     }
   }
 
-  step('registering the sample project');
+  // The folder is made but NOT registered: the person does the Project step themselves and picks it from the list.
+  step(`making the sample folder ${sampleDir(USER_HOME)} (not registered as a project: pick it in the Project step)`);
   const made = docker(['exec', containerName(slot), 'sh', '-c', SAMPLE_SCRIPT, 'sh', sampleDir(USER_HOME)]);
-  if (made.code !== 0) fail(`could not make the sample project: ${(made.err || made.out).trim()}`);
-  assertInstance(slot);
-  const project = fyCall(slot, ['project', 'add', sampleDir(USER_HOME), '--name', 'sample', '--json']);
-  if (project.code !== 0)
-    console.log(`  (the sample project was not registered: ${project.err.trim().split('\n')[0] ?? 'no answer'})`);
+  if (made.code !== 0) fail(`could not make the sample folder: ${(made.err || made.out).trim()}`);
 }
 
 // ─── login ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1271,13 +1260,13 @@ async function down(pr: number): Promise<void> {
 const usage = `usage:
   fy-try login claude|codex   sign in a try login (once; personal accounts only)
   fy-try login status         is each try login signed in and allowed?
-  fy-try up <pr> [--no-app] [--slot=0-2] [--real-logins [--owner-asked]]
+  fy-try up <pr> [--no-app] [--slot=0-2] [--real-logins]
                               build the PR and start its test instance with the try logins
                               (--real-logins: the owner's REAL logins; only on request, one ready PR at a time)
-                              (--owner-asked: also build the hour-link daemon on it; only when the owner asked for that)
+                              (--owner-asked is accepted and ignored: every build is a try build)
   fy-try pair <pr>            show a fresh pairing link until a device pairs
   fy-try link <pr> --out <file> [--replace] [--roll <minutes>]
-                              write ONE connect link (60 minutes on a try-login instance, 2 on a real-login one)
+                              write ONE connect link (a two-hour link, real logins or not)
                               into a new 0600 file; never prints it. --roll keeps it fresh until a device pairs
   fy-try link <pr> --forget <file>   delete such a file
   fy-try status               every instance
@@ -1322,17 +1311,8 @@ async function main(argv: readonly string[]): Promise<void> {
     if (unknown.length > 0) return fail(`unknown option ${unknown.join(' ')}\n${usage}`);
     const slotFlag = flags.find(flag => flag.startsWith('--slot='));
     const mode: LoginMode = flags.includes('--real-logins') ? 'real' : 'try';
-    const asked = flags.includes('--owner-asked');
-    const askedProblem = verb === 'up' ? ownerAskedProblem(asked, mode) : undefined;
-    if (askedProblem !== undefined) return fail(askedProblem);
     if (verb === 'up')
-      return up(
-        pr,
-        flags.includes('--no-app'),
-        slotFlag === undefined ? undefined : parseSlotFlag(slotFlag),
-        mode,
-        asked,
-      );
+      return up(pr, flags.includes('--no-app'), slotFlag === undefined ? undefined : parseSlotFlag(slotFlag), mode);
     return verb === 'pair' ? pair(pr) : down(pr);
   }
   return fail(usage);

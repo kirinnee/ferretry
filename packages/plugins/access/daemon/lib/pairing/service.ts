@@ -413,10 +413,10 @@ interface PairingServiceOptions {
    */
   readonly liveWindow?: LiveWindowLedger;
   /**
-   * How long a minted code lives. Absent: `pairingCodeTtlSeconds()`, two minutes in every build but a try build (an hour).
+   * How long a minted code lives. Absent: `pairingCodeTtlSeconds()`, two minutes in every build but a try build (two hours).
    * A suite names one to prove each; production wiring never does.
    */
-  readonly codeTtlSeconds?: 120 | 3_600;
+  readonly codeTtlSeconds?: 120 | 7_200;
   /**
    * The machine's idle period in days, read at every check so a shortened one applies at the next
    * (`idleExpiryDays`, `docs/design/zero-trust.md` B6). Absent means {@link DEVICE_IDLE_EXPIRY_DAYS}.

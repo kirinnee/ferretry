@@ -72,8 +72,6 @@ export interface SlotRecord {
   readonly appRunId?: number;
   /** Which logins the container was started with. A record from before this field mounted the owner's real ones. */
   readonly logins?: LoginMode;
-  /** `up <pr> --real-logins --owner-asked`: a real-login instance built WITH the try switch (60-minute codes) because the owner asked. */
-  readonly ownerAsked?: true;
 }
 
 /** `try`: the dedicated try logins (the default). `real`: the owner's own homes (`--real-logins`, per PR, on request only). */
@@ -133,7 +131,7 @@ export function parseSlots(text: string | undefined): readonly SlotRecord[] {
   if (!Array.isArray(slots)) return [];
   const records: SlotRecord[] = [];
   for (const item of slots as Record<string, unknown>[]) {
-    const { pr, slot, sha, created, appRunId, logins, ownerAsked } = item ?? {};
+    const { pr, slot, sha, created, appRunId, logins } = item ?? {};
     if (typeof pr !== 'number' || typeof slot !== 'number' || typeof created !== 'string') continue;
     if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_SLOTS) continue;
     records.push({
@@ -143,7 +141,6 @@ export function parseSlots(text: string | undefined): readonly SlotRecord[] {
       ...(typeof sha === 'string' ? { sha } : {}),
       ...(typeof appRunId === 'number' ? { appRunId } : {}),
       ...(isLoginMode(logins) ? { logins } : {}),
-      ...(ownerAsked === true && logins === 'real' ? { ownerAsked: true as const } : {}),
     });
   }
   return records;
@@ -564,8 +561,8 @@ export function buildEnv(
     PATH: [...toolDirs, '/usr/bin', '/bin'].join(':'),
     FY_HOSTED_APP_ORIGIN: appOrigin(pr),
     // THE TRY SWITCH, set here and in `pwa-pages-try.yaml` and nowhere else (`scripts/validate/try-instance.sh`): a daemon built
-    // with it mints one-hour pairing codes and boots only in a fy-try container. Only a TRY-LOGIN instance is built so: a real-login
-    // instance (the owner's own accounts mounted) is built WITHOUT it, so its daemon can mint nothing but the ordinary two-minute code.
+    // with it mints two-hour pairing codes, asks no passkey and boots only in a fy-try container. EVERY fy-try build is a try build,
+    // real logins or not (owner order, 2026-12-11); a release build can never carry it.
     ...(tryBuild ? { FY_TRY_INSTANCE: '1' } : {}),
     COMPILE_TARGETS: BUILD_TARGET,
     // The tree is an export, not a checkout: `scripts/ci/setup.sh` would ask git for a toplevel. `compile.sh` installs itself.
@@ -1068,44 +1065,24 @@ export const SAMPLE_SCRIPT = [
 // ─── the connect link (`fy-try link`) ────────────────────────────────────────────────────────────────────────────────
 
 /**
- * How long a code lives. A try build's daemon mints an hour, full stop; there is no shorter option on any daemon. Which
- * instances are try builds: every TRY-LOGIN instance, and a REAL-LOGIN instance only when the owner asked
- * (`up --real-logins --owner-asked`, recorded as `ownerAsked`). Any other build mints the ordinary two minutes.
+ * How long a code lives. Every fy-try build (try logins or real) is a try build, so its daemon mints two hours, full stop;
+ * there is no shorter option on any daemon. The daemon's own constant is `TRY_PAIRING_CODE_TTL_SECONDS` (a test pins the two equal).
  */
-export const TRY_LINK_MINUTES = 60;
+export const TRY_LINK_MINUTES = 120;
 export const NORMAL_LINK_MINUTES = 2;
 /** The longest `--roll` may keep a file alive. */
 export const MAX_ROLL_MINUTES = 720;
 /** `--roll` mints again this long before the current code expires (never earlier), or once a device has paired. */
 export const ROLL_REMINT_BEFORE_MS = 5 * 60_000;
 
-/** Whether an `up` compiles the try switch in: a try-login instance always, a real-login one only when the owner asked. */
-export const buildsAsTry = (logins: LoginMode, ownerAsked: boolean): boolean => logins === 'try' || ownerAsked;
-
-/** `up`'s flag rule: `--owner-asked` is for `--real-logins` and nothing else. */
-export const ownerAskedProblem = (ownerAsked: boolean, logins: LoginMode): string | undefined =>
-  ownerAsked && logins !== 'real'
-    ? '--owner-asked only goes with --real-logins (a try-login instance needs no flag)'
-    : undefined;
-
 /**
- * THE ONE BRANCH FOR A REAL-LOGIN INSTANCE (the lead's call; lift it here if it is ever lifted). Its hour link exposes the
- * owner's real logins to whoever holds the link, so `link` refuses unless BOTH the instance was built for it
- * (`up --real-logins --owner-asked`, in the slot record) and this call passes `--owner-asked`.
+ * Whether an `up` compiles the try switch in: EVERY fy-try build does, real logins or not (owner order, 2026-12-11). The switch is
+ * compile-time and only fy-try's in-container compile and the try app's workflow can set it; a release can never carry it.
  */
-export const REAL_LOGIN_REFUSAL =
-  "this instance has the owner's real logins mounted; pass --owner-asked only if the owner asked for an hour link on it";
-export const REAL_LOGIN_NOT_BUILT_SENTENCE = (pr: number): string =>
-  `this instance has the owner's real logins mounted and was built without --owner-asked, so its daemon mints 2-minute codes only; rebuild it: fy-try up ${pr} --real-logins --owner-asked`;
-export const REAL_LOGIN_FLAG_SENTENCE =
-  "this instance has the owner's real logins mounted, and --owner-asked was passed for this hour link";
+export const buildsAsTry = (): true => true;
 
-/** The sentence when `link` must not mint at all on this slot, or `undefined`. A try-login instance never needs the flag. */
-export function linkRefusal(record: SlotRecord, ownerAskedFlag: boolean): string | undefined {
-  if (slotLogins(record.logins) !== 'real') return undefined;
-  if (!ownerAskedFlag) return REAL_LOGIN_REFUSAL;
-  return record.ownerAsked === true ? undefined : REAL_LOGIN_NOT_BUILT_SENTENCE(record.pr);
-}
+/** What `link` says about a real-login instance: a note only. It no longer refuses, and `--owner-asked` is accepted and ignored. */
+export const REAL_LOGIN_NOTE = "this instance has the owner's real logins mounted";
 
 /** What `link` was asked to do, or why it was not understood. */
 export type LinkRequest =
@@ -1115,12 +1092,11 @@ export type LinkRequest =
       readonly out: string;
       readonly replace: boolean;
       readonly rollMinutes: number | undefined;
-      readonly ownerAsked: boolean;
     }
   | { readonly kind: 'forget'; readonly pr: number; readonly file: string }
   | { readonly kind: 'refused'; readonly sentence: string };
 
-export const LINK_USAGE = `usage: fy-try link <pr> --out <file> [--replace] [--roll <minutes 1-${MAX_ROLL_MINUTES}>] [--owner-asked]   |   fy-try link <pr> --forget <file>`;
+export const LINK_USAGE = `usage: fy-try link <pr> --out <file> [--replace] [--roll <minutes 1-${MAX_ROLL_MINUTES}>] [--owner-asked (ignored)]   |   fy-try link <pr> --forget <file>`;
 
 const refusedLink = (sentence: string): LinkRequest => ({ kind: 'refused', sentence });
 
@@ -1133,7 +1109,6 @@ export function parseLinkArgs(args: readonly string[]): LinkRequest {
   let forget: string | undefined;
   let roll: string | undefined;
   let replace = false;
-  let ownerAsked = false;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index] ?? '';
     const [name, inline] =
@@ -1149,11 +1124,12 @@ export function parseLinkArgs(args: readonly string[]): LinkRequest {
     else if (name === '--forget') forget = value();
     else if (name === '--roll') roll = value();
     else if (name === '--replace' && inline === undefined) replace = true;
-    else if (name === '--owner-asked' && inline === undefined) ownerAsked = true;
+    else if (name === '--owner-asked' && inline === undefined)
+      continue; // accepted and ignored: every fy-try build is a try build
     else return refusedLink(`unknown argument ${JSON.stringify(arg.slice(0, 40))}. ${LINK_USAGE}`);
   }
   if (forget !== undefined) {
-    if (out !== undefined || roll !== undefined || replace || ownerAsked) {
+    if (out !== undefined || roll !== undefined || replace) {
       return refusedLink(`--forget stands alone. ${LINK_USAGE}`);
     }
     return forget === '' ? refusedLink(`--forget needs a file. ${LINK_USAGE}`) : { kind: 'forget', pr, file: forget };
@@ -1168,7 +1144,7 @@ export function parseLinkArgs(args: readonly string[]): LinkRequest {
     }
     rollMinutes = Number(roll);
   }
-  return { kind: 'mint', pr, out, replace, rollMinutes, ownerAsked };
+  return { kind: 'mint', pr, out, replace, rollMinutes };
 }
 
 /** The one line of a `fy pair --no-wait` screen that is this PR's link, or `undefined` (none, or more than one different). */
@@ -1198,8 +1174,8 @@ export type LinkVerdict =
 
 /**
  * What the DAEMON actually minted decides what is said, never the mode alone: the screen's own clock is read. About an hour is
- * the hour link (a real-login instance adds the one line saying the flag was passed). About two minutes means that build
- * predates hour links (or was built without the switch): the file is still written, with a sentence, because a two-minute
+ * the two-hour link (a real-login instance adds the one line saying its real logins are mounted). About two minutes means that build
+ * predates long links (or was built without the switch): the file is still written, with a sentence, because a two-minute
  * link is a true link. Anything else is refused.
  */
 export function linkVerdict(logins: LoginMode | undefined, expiresSeconds: number | undefined): LinkVerdict {
@@ -1213,7 +1189,7 @@ export function linkVerdict(logins: LoginMode | undefined, expiresSeconds: numbe
       kind: 'ok',
       minutes: TRY_LINK_MINUTES,
       seconds: expiresSeconds,
-      note: slotLogins(logins) === 'real' ? REAL_LOGIN_FLAG_SENTENCE : undefined,
+      note: slotLogins(logins) === 'real' ? REAL_LOGIN_NOTE : undefined,
     };
   }
   if (short) {
@@ -1221,12 +1197,12 @@ export function linkVerdict(logins: LoginMode | undefined, expiresSeconds: numbe
       kind: 'ok',
       minutes: NORMAL_LINK_MINUTES,
       seconds: expiresSeconds,
-      note: 'this instance was built without one-hour links (or from a PR that lacks them), so its link lasts 2 minutes; rebuild it with fy-try up <pr> for an hour',
+      note: 'this instance was built without long links (or from a PR that lacks them), so its link lasts 2 minutes; rebuild it with fy-try up <pr> for two hours',
     };
   }
   return {
     kind: 'refused',
-    sentence: `the daemon minted a code of ${expiresSeconds} s, which is neither 2 minutes nor an hour; the link was not written`,
+    sentence: `the daemon minted a code of ${expiresSeconds} s, which is neither 2 minutes nor 2 hours; the link was not written`,
   };
 }
 

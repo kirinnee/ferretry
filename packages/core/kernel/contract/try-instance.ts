@@ -7,7 +7,7 @@
  * `pwa-pages-try.yaml`). Nothing defines it in a release, a preview, a Nix build, a source run or a test, so every one of
  * those reads `false`. No file, environment variable or route can turn it on: it is compiled in or it is not.
  *
- * What it changes, and nothing else: a pairing code lives one hour instead of two minutes
+ * What it changes, and nothing else: a pairing code lives two hours instead of two minutes
  * (`pairingCodeTtlSeconds`), the daemon says on `GET /v1/health` that it is a try build, the app shows a red banner.
  * What keeps it off a real install: {@link tryBootRefusal} (the daemon refuses to boot unless it is a fy-try container
  * on a try port with a try origin) and `scripts/validate/try-instance.sh` (no release route can set the define).
@@ -64,10 +64,19 @@ export function tryBootRefusal(facts: TryBootFacts): string | undefined {
   if (facts.slot === undefined || !/^[0-2]$/u.test(facts.slot))
     problems.push('it is not running as a fy-try instance (FY_TRY_SLOT is not 0, 1 or 2)');
   if (problems.length === 0) return undefined;
-  return `this is a TRY build (a test instance whose pairing codes last an hour) and it refuses to start: ${problems.join('; ')}. A try build runs only inside a fy-try container; install a release build to run Ferretry for real.`;
+  return `this is a TRY build (a test instance whose pairing codes last two hours) and it refuses to start: ${problems.join('; ')}. A try build runs only inside a fy-try container; install a release build to run Ferretry for real.`;
 }
 
 /** The pull request a try BUILD belongs to, for the daemon to report; `undefined` for every other build. */
 export function tryInstancePullRequest(tryBuild: boolean, origin: string): number | undefined {
   return tryBuild ? tryPullRequest(origin) : undefined;
 }
+
+/**
+ * NO PASSKEY IN A TRY BUILD (owner decision, 2026-12-11: "a no-passkey mode for testing"). A try instance has no passkey to ask
+ * for, so a paired device is treated as unlocked and stepped up for every use and configure act: Gate's admission asks no
+ * ceremony and the app draws no passkey prompt, offer or setup step. Grants still apply exactly as before. It is the
+ * compile-time fact {@link TRY_INSTANCE} and nothing else, so in every other build it is `false` and the branches it guards are
+ * dead; {@link tryBootRefusal} keeps such a build off a real install. What each skipped act leaves in the audit log is this reason.
+ */
+export const PASSKEY_SKIPPED_REASON = 'passkey skipped: test build';

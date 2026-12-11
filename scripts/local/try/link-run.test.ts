@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type LinkDeps, type LinkRequest, runLink } from './link-run.ts';
-import { REAL_LOGIN_FLAG_SENTENCE, REAL_LOGIN_REFUSAL, type SlotRecord } from './lib.ts';
+import { REAL_LOGIN_NOTE, type SlotRecord } from './lib.ts';
 
 // FIXED FAKES: no test holds a real pairing code or link.
 const FAKE_CODE = '2222-3333';
@@ -10,7 +10,6 @@ const screen = (expires: string): string =>
 
 const tryRecord: SlotRecord = { pr: 3100, slot: 1, created: 'c', logins: 'try' };
 const realRecord: SlotRecord = { pr: 3100, slot: 0, created: 'c', logins: 'real' };
-const askedRecord: SlotRecord = { pr: 3100, slot: 0, created: 'c', logins: 'real', ownerAsked: true };
 const legacyRecord: SlotRecord = { pr: 3100, slot: 0, created: 'c' };
 
 interface World {
@@ -48,7 +47,7 @@ function world(options: {
     running: options.running ?? (() => true),
     mint: () => {
       state.mints.push(state.clock);
-      const expires = typeof options.expires === 'function' ? options.expires() : (options.expires ?? '59:58');
+      const expires = typeof options.expires === 'function' ? options.expires() : (options.expires ?? '119:58');
       return { code: options.mintCode ?? 0, out: options.mintOut ?? screen(expires), err: `stderr holds ${FAKE_CODE}` };
     },
     devices: () => ({ devices: Array.from({ length: state.paired }) }),
@@ -77,19 +76,18 @@ const request = (extra: Partial<LinkRequest> = {}): LinkRequest => ({
   out: '/d/link.txt',
   replace: false,
   rollMinutes: undefined,
-  ownerAsked: false,
   ...extra,
 });
 /** Everything the run said, as one string: the thing that must never hold a link or a code. */
 const spoken = (w: World, outcome?: unknown): string => `${w.said.join('\n')}\n${JSON.stringify(outcome ?? '')}`;
 
 describe('fy-try link: a try-login instance', () => {
-  test('writes ONLY the link to the file and says a 60-minute link was written, printing nothing secret', async () => {
+  test('writes ONLY the link to the file and says a 120-minute link was written, printing nothing secret', async () => {
     const w = world({ record: tryRecord });
     const outcome = await runLink(w.deps, request());
     expect(outcome).toEqual({ ok: true, exitCode: 0 });
     expect(w.writes).toEqual([{ file: '/d/link.txt', line: LINK, replace: false }]);
-    expect(w.said).toEqual(['wrote a 60-minute single-use link for PR 3100 to /d/link.txt']);
+    expect(w.said).toEqual(['wrote a 120-minute single-use link for PR 3100 to /d/link.txt']);
     expect(spoken(w, outcome)).not.toContain(FAKE_CODE);
     expect(spoken(w, outcome)).not.toContain('pair#v1');
     expect(spoken(w, outcome)).not.toContain('https://');
@@ -109,47 +107,25 @@ describe('fy-try link: a try-login instance', () => {
   });
 });
 
-describe('fy-try link: a real-login instance needs the owner’s ask twice', () => {
+describe('fy-try link: a real-login instance is a try build too (owner order: no --owner-asked needed)', () => {
   for (const [name, record] of [
     ['mode real', realRecord],
     ['a legacy record with no field', legacyRecord],
-    ['mode real built with --owner-asked', askedRecord],
   ] as const) {
-    test(`${name}: without --owner-asked on the call it refuses, mints nothing and takes no lock`, async () => {
+    test(`${name}: it mints the two-hour link with no flag and says its real logins are mounted`, async () => {
       const w = world({ record });
       const outcome = await runLink(w.deps, request());
-      expect(outcome).toEqual({ ok: false, sentence: REAL_LOGIN_REFUSAL });
-      expect(w.mints).toEqual([]);
-      expect(w.writes).toEqual([]);
+      expect(outcome).toEqual({ ok: true, exitCode: 0 });
+      expect(w.said).toEqual(['wrote a 120-minute single-use link for PR 3100 to /d/link.txt', REAL_LOGIN_NOTE]);
+      expect(w.writes).toHaveLength(1);
+      expect(spoken(w, outcome)).not.toContain(FAKE_CODE);
     });
   }
 
-  for (const [name, record] of [
-    ['mode real', realRecord],
-    ['a legacy record with no field', legacyRecord],
-  ] as const) {
-    test(`${name}: with the flag but not built for it, it still refuses and says to rebuild`, async () => {
-      const w = world({ record });
-      const outcome = await runLink(w.deps, request({ ownerAsked: true }));
-      expect(outcome.ok).toBe(false);
-      expect(w.mints).toEqual([]);
-      expect(spoken(w, outcome)).toContain('--real-logins --owner-asked');
-    });
-  }
-
-  test('built with --owner-asked AND the flag on the call: the 60-minute code, and one line saying the real logins are mounted', async () => {
-    const w = world({ record: askedRecord });
-    const outcome = await runLink(w.deps, request({ ownerAsked: true }));
-    expect(outcome).toEqual({ ok: true, exitCode: 0 });
-    expect(w.said).toEqual(['wrote a 60-minute single-use link for PR 3100 to /d/link.txt', REAL_LOGIN_FLAG_SENTENCE]);
-    expect(w.writes).toHaveLength(1);
-    expect(spoken(w, outcome)).not.toContain(FAKE_CODE);
-  });
-
-  test('a try-login instance ignores the flag: no refusal, no extra line', async () => {
+  test('a try-login instance has no extra line', async () => {
     const w = world({ record: tryRecord });
-    await runLink(w.deps, request({ ownerAsked: true }));
-    expect(w.said).toEqual(['wrote a 60-minute single-use link for PR 3100 to /d/link.txt']);
+    await runLink(w.deps, request());
+    expect(w.said).toEqual(['wrote a 120-minute single-use link for PR 3100 to /d/link.txt']);
   });
 });
 
@@ -166,7 +142,7 @@ describe('fy-try link: refusals say nothing secret', () => {
   });
 
   test('a failed mint reports only the exit status: the screen and stderr (which may hold a code) are never repeated', async () => {
-    const w = world({ record: tryRecord, mintCode: 1, mintOut: screen('59:58') });
+    const w = world({ record: tryRecord, mintCode: 1, mintOut: screen('119:58') });
     const outcome = await runLink(w.deps, request());
     expect(outcome).toEqual({ ok: false, sentence: 'the instance could not mint a code (fy pair exited 1)' });
     expect(spoken(w, outcome)).not.toContain(FAKE_CODE);
@@ -190,11 +166,11 @@ describe('fy-try link: refusals say nothing secret', () => {
 });
 
 describe('fy-try link --roll', () => {
-  test('mints again ONLY after a pairing or just before expiry: a fresh hour code is left alone for 55 minutes', async () => {
+  test('mints again ONLY after a pairing or just before expiry: a fresh two-hour code is left alone for 115 minutes', async () => {
     const w = world({ record: tryRecord });
     const outcome = await runLink(w.deps, request({ rollMinutes: 50 }));
     expect(outcome).toEqual({ ok: true, exitCode: 0 });
-    // 50 minutes inside a 60-minute code: it is never minted again.
+    // 50 minutes inside a 120-minute code: it is never minted again.
     expect(w.mints).toHaveLength(1);
     expect(w.writes).toHaveLength(1);
     expect(w.forgot).toEqual(['/d/link.txt']);
@@ -224,10 +200,10 @@ describe('fy-try link --roll', () => {
   test('a roll longer than the code mints again within five minutes of expiry, and not before', async () => {
     const w = world({ record: tryRecord });
     const base = w.clock;
-    await runLink(w.deps, request({ rollMinutes: 100 }));
-    // the code (3598 s) is re-minted at about 55 minutes, never earlier, then again about 55 minutes after that
-    expect(w.mints[1]! - base).toBeGreaterThanOrEqual(3598_000 - 300_000);
-    expect(w.mints[1]! - base).toBeLessThan(3598_000);
+    await runLink(w.deps, request({ rollMinutes: 200 }));
+    // the code (7198 s) is re-minted at about 115 minutes, never earlier, then again about 115 minutes after that
+    expect(w.mints[1]! - base).toBeGreaterThanOrEqual(7198_000 - 300_000);
+    expect(w.mints[1]! - base).toBeLessThan(7198_000);
     expect(w.mints).toHaveLength(2);
     expect(w.writes.slice(1).every(write => write.replace)).toBe(true);
   });
@@ -255,7 +231,7 @@ describe('fy-try link --roll', () => {
 
   test('a re-mint that the daemon answers with something odd stops the roll and deletes the file', async () => {
     let n = 0;
-    const w = world({ record: tryRecord, expires: () => ((n += 1) === 1 ? '59:58' : '15:00') });
+    const w = world({ record: tryRecord, expires: () => ((n += 1) === 1 ? '119:58' : '15:00') });
     const base = w.clock;
     const originalSleep = w.deps.sleep;
     (w.deps as { sleep: LinkDeps['sleep'] }).sleep = async ms => {
