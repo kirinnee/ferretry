@@ -59,6 +59,17 @@ export function createSignInPanel(client: PluginClient) {
               />
             </span>
           );
+        // Antigravity's own panel (its plugin fills it): the daemon drives agy's sign-in, so a phone can finish it.
+        if (row.key === 'antigravity')
+          return daemon === undefined ? null : (
+            <span className="contents" data-sign-in-antigravity="">
+              <PanelSlot
+                daemon={daemon}
+                slot="settings"
+                include={ref => ref.plugin === 'antigravity' && ref.id === 'sign-in'}
+              />
+            </span>
+          );
         const opens = OPENS[row.key];
         if (daemon === undefined || opens === undefined) return null;
         return way === 'sign-in' ? (

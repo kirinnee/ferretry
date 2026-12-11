@@ -218,6 +218,7 @@ export function SignInPage({
                       program={programOf(row.key)}
                       command={commands[row.key] ?? undefined}
                       onCheck={check}
+                      driven={flowOf(row, way, onAct) ?? undefined}
                     />
                   )
                 ) : (
