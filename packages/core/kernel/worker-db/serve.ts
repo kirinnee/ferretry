@@ -7,12 +7,13 @@
  * path are the kernel's, never copied), builds the standard and the plugin's tables in an empty file (with a hash of
  * the schema), runs only the appended tail of an append-only schema in a file that has an older prefix of it, then answers
  * one message at a time. A file in another format or built from another schema (an edited or reordered statement) is
- * reported, once, as `damaged`; nothing here wipes or migrates it.
+ * reported, once, as `damaged`; nothing here wipes it. The def's format step (CORE-76b) runs here too: its added columns at
+ * open in one transaction, and its backfill as separate `upgrade` calls the client sends after `ready{upgrading}`.
  */
-import type { SqliteHandle, StateFileDef } from '../contract/index.ts';
+import { type SqliteHandle, type StateFileDef, stepOf } from '../contract/index.ts';
 import { isProbeStart, workerState } from '../worker.ts';
 import { answerRequest, failureOf } from './answer.ts';
-import { installSchema } from './ops.ts';
+import { installSchema, type UpgradeRun, upgradeProgress } from './ops.ts';
 import { type WireReply, type WireRequest, sharedClockMs } from './protocol.ts';
 
 export interface ServeOptions {
@@ -49,16 +50,27 @@ export function serveWorkerDb(options: ServeOptions): void {
     return;
   }
   let db: SqliteHandle;
+  let upgrade: UpgradeRun | undefined;
   try {
     db = workerState().sqlite(options.def, options.name);
     // WAL + NORMAL: a commit is atomic and the file never corrupts; only a power cut may lose the newest commits, and a
     // lost commit loses its request row and its outbox row together, so a retry replays cleanly.
     db.run('PRAGMA synchronous = NORMAL');
-    installSchema(db, options.schema ?? [], options.def.path);
+    const step = stepOf(options.def);
+    upgrade = installSchema(
+      db,
+      options.schema ?? [],
+      options.def.path,
+      step !== undefined && 'add' in step ? step : undefined,
+    );
   } catch (error) {
     self.postMessage({ kind: 'ready', failure: failureOf(error) });
     return;
   }
-  self.onmessage = event => self.postMessage(answerRequest(db, event.data, sharedClockMs()));
-  self.postMessage({ kind: 'ready' });
+  self.onmessage = event => self.postMessage(answerRequest(db, event.data, sharedClockMs(), upgrade));
+  self.postMessage(
+    upgrade?.active === true
+      ? { kind: 'ready', upgrading: true, percent: upgradeProgress(db, upgrade) }
+      : { kind: 'ready' },
+  );
 }

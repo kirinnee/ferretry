@@ -12,6 +12,8 @@
  * 3. A step lives in its own `<name>.upgrade.ts` and `run` is imported from there; that file may import only
  *    `@ferretry/std` and `zod` and may name no clock, no IO and no randomness, so `run` stays pure.
  * 4. The old `one-format` check stays: the READER still accepts exactly one format.
+ * 5. A sqlite `add` step (CORE-76b) is only safe while the plugin's schema list stays where it was: a test in the package
+ *    must call `pinPluginSchema`, which fails with "append new CREATEs to the end of add".
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -73,6 +75,8 @@ export interface StateDefFact {
   readonly upgrade: 'step' | 'none' | 'absent';
   /** Where `run` came from: the module an imported identifier names, or `inline` for a function written in place. */
   readonly runFrom?: string;
+  /** `true` when the step is a sqlite `add` step. */
+  readonly add?: true;
 }
 
 const literal = (node: AstNode | null | undefined): string | number | undefined =>
@@ -130,10 +134,12 @@ export function defsOf(filename: string, source: string): StateDefFact[] {
     const upgrade = props.get('upgrade');
     let kind: StateDefFact['upgrade'] = 'absent';
     let runFrom: string | undefined;
+    let add = false;
     if (upgrade !== undefined && upgrade.type === 'ObjectExpression') {
       const inner = propsOf(upgrade);
       if (inner.has('none')) kind = 'none';
       else if (inner.has('run') || inner.has('add')) kind = 'step';
+      add = inner.has('add');
       const run = inner.get('run');
       // `{ from: 1, run }`: the shorthand property's value is the identifier itself. An identifier that is NOT imported
       // (a local function or constant) is written in place, like an inline function: it cannot be proved pure from here.
@@ -148,6 +154,7 @@ export function defsOf(filename: string, source: string): StateDefFact[] {
       ...(typeof format === 'number' ? { format } : {}),
       upgrade: kind,
       ...(runFrom === undefined ? {} : { runFrom }),
+      ...(add ? { add: true as const } : {}),
     });
   });
   return found;
@@ -218,6 +225,16 @@ export function upgradeFindings(world: UpgradeWorld): Finding[] {
         if (def.runFrom === 'inline' || (def.runFrom !== undefined && !def.runFrom.endsWith('.upgrade.ts')))
           say(here, `${def.name}: the step's run must be imported from its own <name>.upgrade.ts file`);
         if (def.format === undefined || def.store === undefined) continue;
+        if (
+          def.add === true &&
+          !world
+            .list(join(world.root, pkg, 'tests'))
+            .some(path => /\.test\.tsx?$/u.test(path) && (world.read(path) ?? '').includes('pinPluginSchema('))
+        )
+          say(
+            here,
+            `${def.name} has a sqlite \`add\` step but no test in ${pkg} calls pinPluginSchema(\u2026) with its plugin schema list: append new CREATEs to the end of add, never to the plugin list`,
+          );
         const extension = EXTENSION[def.store];
         if (extension === undefined) continue;
         const fixtureName = `${def.name}.v${def.format - 1}.${extension}`;
