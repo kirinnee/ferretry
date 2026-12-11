@@ -18,6 +18,8 @@ import {
   type TimingRow,
   toComposerMs,
 } from '../lib/stt/dictation-timeline.ts';
+import { BROWSER_SPEECH_NAME } from '../lib/stt/engine-names.ts';
+import { ON_DEVICE_MODELS } from '../lib/stt/model-catalog.ts';
 
 /** `1.2 s` from a second up, whole milliseconds below. */
 export const timingDuration = (ms: number): string =>
@@ -36,9 +38,8 @@ const STAGE_FILL: Readonly<Record<BarStage, string>> = {
 };
 
 const ENGINE_LABEL: Readonly<Record<string, string>> = {
-  'parakeet-tdt-110m': 'Parakeet (on this device)',
-  'google-audio-transcriber': 'Google live words (on this device)',
-  'web-speech': 'Browser speech',
+  ...Object.fromEntries(ON_DEVICE_MODELS.map(model => [model.id, `${model.shortName} (on this device)`])),
+  'web-speech': BROWSER_SPEECH_NAME,
 };
 
 const VIA_LABEL: Readonly<Record<string, string>> = {

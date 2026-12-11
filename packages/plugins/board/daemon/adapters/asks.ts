@@ -202,8 +202,15 @@ export class AsksTaskObligations implements TaskObligations {
     }));
   }
 
+  /**
+   * The gate entries of one task the owner has answered: the answers feed (the truth, which outlives the ask: an old
+   * answered ask is archived and leaves the `answered` state) plus the asks still `answered` that the feed has not
+   * recorded yet (an answer applied by the hook, not yet drained).
+   */
   async answered(task: TaskId): Promise<ReadonlySet<string>> {
-    return new Set((await this.gates(['answered'], task)).map(({ entry }) => entry));
+    const fed = (await this.answeredFeed()).get(task) ?? new Set<string>();
+    const asked = (await this.gates(['answered'], task)).map(({ entry }) => entry);
+    return new Set([...fed, ...asked]);
   }
 
   async openAll(): Promise<ReadonlyMap<TaskId, readonly OpenTaskAskEntry[]>> {

@@ -215,7 +215,7 @@ describe('TranscriptionLogSettings', () => {
     expect(first).toContain('Fix the build · Parakeet 110M in-browser · 2.3 s · Polish prompt · Discarded');
     expect(first).toContain('Heard: um hello there');
     expect(first).toContain('Cleaned: Hello there.');
-    expect(second).toContain('Web Speech · Not decided');
+    expect(second).toContain("Your browser's speech · Not decided");
     expect(second).not.toContain('Cleaned:');
     expect(third).toContain('Fix prompt · Inserted');
     expect(third).toContain('You inserted: My edit');

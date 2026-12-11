@@ -17,7 +17,7 @@ describe('retention.yaml', () => {
     const empty = RetentionYamlSchema.parse({});
     expect(ruleOf(empty, 'ferret')).toEqual({ archiveAfter: '72h', deleteAfter: 'off' });
     expect(ruleOf(empty, 'task')).toEqual({ archiveAfter: '7d', deleteAfter: 'off' });
-    expect(ruleOf(empty, 'ask')).toEqual({ archiveAfter: 'off', deleteAfter: 'off' });
+    expect(ruleOf(empty, 'ask')).toEqual({ archiveAfter: '7d', deleteAfter: 'off' });
     for (const kind of Object.keys(RETENTION_DEFAULTS)) expect(ruleOf(empty, kind).deleteAfter).toBe('off');
   });
 

@@ -5,8 +5,9 @@
  */
 
 import { Check } from 'lucide-react';
-import { useId, useSyncExternalStore } from 'react';
+import { useEffect, useId, useRef, useSyncExternalStore } from 'react';
 import { cn } from '../../lib/class-names.ts';
+import { onRevealSlowConnection } from './reveal.ts';
 import { LINK_MODE_SETTING_LABEL, type LinkModeSetting, type LinkModeStore } from './link-mode-store.ts';
 
 /** The three choices, in the order they are drawn. */
@@ -39,8 +40,20 @@ export function LinkModeToggle({ source }: { readonly source: LinkModeToggleSour
     () => 'auto|false',
   );
   const [setting, detected] = view.split('|') as [LinkModeSetting, string];
+  const box = useRef<HTMLFieldSetElement>(null);
+  // The banner's Change asked for this switch: bring it into view and put focus on the choice in force.
+  useEffect(
+    () =>
+      onRevealSlowConnection(() => {
+        const field = box.current;
+        if (field === null) return;
+        field.scrollIntoView?.({ block: 'center' });
+        field.querySelector<HTMLInputElement>('input:checked')?.focus({ preventScroll: true });
+      }),
+    [],
+  );
   return (
-    <fieldset className="m-0 min-w-0 border-0 p-0" data-link-mode-toggle={setting}>
+    <fieldset ref={box} className="m-0 min-w-0 border-0 p-0" data-link-mode-toggle={setting}>
       <legend className="mb-1 text-ui font-semibold text-fg">Slow connection</legend>
       <div className="fy-cp">
         <div className="fy-cp__grid">
