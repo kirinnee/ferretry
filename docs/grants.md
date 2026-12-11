@@ -1081,8 +1081,10 @@ act**, so no passkey ceremony is ever asked (the test machine has none to give).
 pairing, the onboarding Passkey step and the "no passkey yet" line are all quiet under the same fact.
 
 What does **not** change: grants still narrow exactly as before (a `--limited` device stays limited, a daemon-wide grant that is off
-still refuses), and an act that ADDS access (a fresh proof: minting a code from a device, widening a device) is still refused,
-because the unlock never stood in for it. Every act that would have asked a passkey and was admitted without one leaves a
+still refuses), and revoked devices and `arrivedOnHost` are unchanged. **Fresh proofs are skipped too** (owner decision, 2026-12-11): the same one witness
+predicate satisfies every fresh claim, every stored-proof claim and its verification, so add-login, runtime import and clone, adding or widening
+a device, loosening config or security, cloning secrets, catalog install, connector approval and resume cut-off all succeed with no
+ceremony; the app starts none. Every act that would have asked a passkey and was admitted without one leaves a
 `step-up.skipped` record in the audit log ("passkey skipped: test build"), naming the device, the demand and the route. In every other
 build the fact is `false`, the branches it guards are dead code, and a configure act still asks its step-up.
 

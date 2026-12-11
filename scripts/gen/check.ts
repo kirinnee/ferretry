@@ -46,6 +46,7 @@ import { check as screenPaths } from '../validate/screen-paths.ts';
 import { check as shellPluginRatchet } from '../validate/shell-plugin-ratchet.ts';
 import { check as shellProvides } from '../validate/shell-provides.ts';
 import { check as unwiredSeams } from '../validate/unwired-seams.ts';
+import { check as upgradeFixture } from '../validate/upgrade-fixture.ts';
 import { check as vocabulary } from '../validate/vocabulary.ts';
 import { check as words } from '../validate/words.ts';
 import { type Check, type Finding, contextFor, parseArgs, report } from './lib/check.ts';
@@ -76,6 +77,7 @@ export const CHECKS: readonly Check[] = [
   guarantees,
   guaranteeOwner,
   oneFormat,
+  upgradeFixture,
   noCompat,
   noMacros,
   composition,
@@ -101,6 +103,7 @@ const SCOPED = new Set([
   'guarantees',
   'guarantee-owner',
   'one-format',
+  'upgrade-fixture',
   'no-compat',
   'no-macros',
   'glossary',

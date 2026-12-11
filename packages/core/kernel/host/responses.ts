@@ -36,9 +36,15 @@ export function methodNotAllowedResponse(method: string, path: string, allowed: 
 
 /** A refusal a handler named keeps its own status; anything else is a bare 500 that says nothing of the cause. */
 export function failureResponse(error: unknown): PlainApiResponse {
-  return error instanceof ApiError
-    ? errorResponse(error.status, error.message, error.code, error.extra)
-    : errorResponse(500, 'the daemon failed to handle this request', 'internal_error');
+  if (error instanceof ApiError) {
+    const response = errorResponse(error.status, error.message, error.code, error.extra);
+    // `store_upgrading` says when to ask again, in the header a client and a proxy already read (CORE-76).
+    const wait = error.code === KERNEL_REFUSALS.storeUpgrading.code ? error.extra?.retryAfterSeconds : undefined;
+    return typeof wait === 'number'
+      ? { ...response, headers: new Map([...response.headers, ['retry-after', String(wait)]]) }
+      : response;
+  }
+  return errorResponse(500, 'the daemon failed to handle this request', 'internal_error');
 }
 
 /** One handler throw that became a 500, as the dispatcher hands it to the host's log. */

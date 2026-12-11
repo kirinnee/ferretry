@@ -274,7 +274,12 @@ describe('Name this machine', () => {
     });
     await open.typeName('Studio box');
     await open.press('button[type="submit"]');
-    expect(open.step()?.querySelector('[data-name-machine-refused]')?.textContent).toContain(
+    // A refusal is ONE short sentence and the one way on; the daemon's own words wait behind "Why?".
+    expect(open.step()?.querySelector('[data-name-machine-refused]')?.textContent).toBe(
+      'This device may not name this machine.',
+    );
+    expect(open.step()?.querySelectorAll('button')).toHaveLength(1);
+    expect(open.step()?.querySelector('[data-name-machine-why]')?.textContent).toContain(
       'this device may not configure this machine',
     );
     expect(open.list.get('ws')?.machine).toBe(HOST);

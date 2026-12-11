@@ -35,6 +35,7 @@
  * the text this replaces, which claimed a carrier nothing had measured.
  */
 
+import { useId, useState } from 'react';
 import { type ConnectionChoice, type ConnectionMethod, describeConnectionMethod } from '../../lib/connection.ts';
 import type { CarrierSetting } from '../../lib/carrier-preference.ts';
 import type { ConnectionHealthState } from '../../lib/connection-health.ts';
@@ -185,7 +186,11 @@ export function ActiveCarrierCard({
   relayFallback,
   daemon,
 }: ActiveCarrierCardProps) {
-  useConnectionCardOnScreen(daemon);
+  // Collapsed by default: the card is one line until the person asks for the rest.
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  // The card says the relay-fallback line itself only while it is open; collapsed, the frame's own status line says it.
+  useConnectionCardOnScreen(open ? daemon : undefined);
   const method = choice?.ok === true ? choice.method : undefined;
   const disclosure = method === undefined ? undefined : describeConnectionMethod(method);
   const status = connectionStatusKind(method, health);
@@ -215,23 +220,34 @@ export function ActiveCarrierCard({
        */
       data-carrier-kind={method?.kind ?? 'none'}
     >
-      <h3 id="settings-carrier-heading" className="m-0 text-row font-semibold text-fg">
-        Connection
-      </h3>
-      {/* The lead answer. `role="status"` so a reader on assistive tech hears it change. */}
-      <p role="status" className="mb-0 mt-1 text-row font-semibold text-fg" data-connection-status={status}>
-        {status === 'none' && choice?.ok === false ? NOT_CONNECTED_LABEL : CONNECTION_STATUS_LABEL[status]}
-        {detail !== undefined && outage === undefined ? (
-          <span className="font-normal text-muted"> — {detail}</span>
-        ) : null}
-      </p>
+      {/* ONE LINE: the heading, the lead answer (`role="status"` so a reader on assistive tech hears it change) and the
+          tap that opens the rest. The why, the preference, what the parties can see and the runbook all wait behind it. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <h3 id="settings-carrier-heading" className="m-0 text-row font-semibold text-fg">
+          Connection
+        </h3>
+        <p role="status" className="m-0 min-w-0 flex-1 text-row font-semibold text-fg" data-connection-status={status}>
+          {status === 'none' && choice?.ok === false ? NOT_CONNECTED_LABEL : CONNECTION_STATUS_LABEL[status]}
+          {detail !== undefined && outage === undefined ? (
+            <span className="font-normal text-muted"> — {detail}</span>
+          ) : null}
+        </p>
+        <Button
+          type="button"
+          size="sm"
+          className="min-h-[44px] shrink-0"
+          aria-expanded={open}
+          aria-controls={detailsId}
+          data-connection-details-toggle=""
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Hide details' : 'Details'}
+        </Button>
+      </div>
+      {/* An outage keeps its one sentence and the one action that fixes it in view; the advice and the attempts are details. */}
       {outage === undefined ? null : (
         <div className="mt-2" data-connection-outage="">
           <p className="mb-0 text-cell leading-base text-warn">{advice?.heading}.</p>
-          <p className="mb-0 mt-1 text-cell leading-base text-muted">{advice?.advice}</p>
-          <p className="mb-0 mt-1 text-meta leading-base text-muted" data-connection-meta="">
-            {OUTAGE_COPY.lostFor(outageDuration(outage.since, now))} · {OUTAGE_COPY.attempts(outage.attempt)}
-          </p>
           {onRetry === undefined ? null : (
             <div className="mt-2">
               <Button type="button" size="sm" className="min-h-[44px]" onClick={onRetry} data-connection-retry="">
@@ -242,107 +258,118 @@ export function ActiveCarrierCard({
           {onPairAgain === undefined || !pairAgainOffered(outage.since, now) ? null : (
             <PairAgainOffer onPairAgain={onPairAgain} />
           )}
-          {outage.failures.length === 0 ? null : (
+        </div>
+      )}
+      <div id={detailsId} hidden={!open} data-connection-details="">
+        {outage === undefined ? null : (
+          <div className="mt-2">
+            <p className="mb-0 text-cell leading-base text-muted">{advice?.advice}</p>
+            <p className="mb-0 mt-1 text-meta leading-base text-muted" data-connection-meta="">
+              {OUTAGE_COPY.lostFor(outageDuration(outage.since, now))} · {OUTAGE_COPY.attempts(outage.attempt)}
+            </p>
+            {outage.failures.length === 0 ? null : (
+              <ul className="mb-0 mt-2 flex list-disc flex-col gap-1 pl-5 text-meta leading-base text-muted">
+                {carrierLines(outage.failures).map(failure => (
+                  <li key={failure.label}>
+                    {failure.label}: {failure.detail}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {method === undefined ? null : (
+              <h4 className="mb-0 mt-4 text-cell font-semibold text-fg">Last connected over {disclosure?.label}</h4>
+            )}
+          </div>
+        )}
+        {/* The relay could not carry this machine, so the direct address it was paired over does: say that, plainly. */}
+        {/* Drawn only while open: collapsed, the frame's own status line tells it (see `useConnectionCardOnScreen` above). */}
+        {relayFallback === undefined || !open ? null : <RelayFallbackNotice line={relayFallback} />}
+        {/* The measured sentence, or the honest absence of one. Never a default. The fallback's sentence IS the line above. */}
+        {relayFallback !== undefined && choice?.reason === relayFallback ? null : (
+          <p className="mb-0 mt-1 text-cell leading-base text-muted">
+            {choice === undefined ? CARRIER_UNMEASURED : choice.reason}
+          </p>
+        )}
+        {/* A constraint the reader will otherwise discover as a screen that stops
+          updating, or a daemon that stops answering from a café. `text-warn` because
+          it is a limit on what works, not decoration. */}
+        {caveat === undefined ? null : <p className="mb-0 mt-2 text-meta leading-base text-warn">{caveat}</p>}
+        {/* What a carrier measured about itself, when it measures anything (WebRTC does). */}
+        {measured?.rttMs === undefined ? null : (
+          <p className="mb-0 mt-2 text-meta leading-base text-muted" data-carrier-rtt="">
+            Round trip: {Math.round(measured.rttMs)} ms
+          </p>
+        )}
+        {measured?.fallbackReason === undefined ? null : (
+          <p className="mb-0 mt-2 text-meta leading-base text-muted" data-carrier-fallback-reason="">
+            Why not a faster carrier: {measured.fallbackReason}
+          </p>
+        )}
+        {/* The machine's own line about its tunnel — "Tunnel: off (opt-in) — turn on with …" — because a
+          tunnel is opt-in per machine (§15) and "Tunnel only" without one otherwise reads as broken. */}
+        {preference?.availability.tunnel === undefined ? null : (
+          <p className="mb-0 mt-2 text-meta leading-base text-muted" data-tunnel-status="">
+            {preference.availability.tunnel.sentence}
+          </p>
+        )}
+        {preference === undefined ? null : (
+          <div className="mt-4" data-carrier-preference-control="">
+            <CarrierPreferenceSelector
+              legend="How this device connects"
+              value={preference.value}
+              onChange={preference.onChange}
+              availability={preference.availability}
+            />
+          </div>
+        )}
+        {disclosure === undefined ? null : (
+          <>
+            <p className="mb-0 mt-3 text-cell leading-base text-fg">{disclosure.summary}</p>
+            {/* Under a "who can see this" heading an empty list reads as a redaction, so
+              the list is only ever rendered with its heading and never on its own. */}
+            <h4 className="mb-0 mt-4 text-cell font-semibold text-fg">
+              What the parties on this path can and cannot see
+            </h4>
             <ul className="mb-0 mt-2 flex list-disc flex-col gap-1 pl-5 text-meta leading-base text-muted">
-              {carrierLines(outage.failures).map(failure => (
-                <li key={failure.label}>
-                  {failure.label}: {failure.detail}
+              {disclosure.observers.map(observer => (
+                <li key={observer}>{observer}</li>
+              ))}
+            </ul>
+          </>
+        )}
+        {/* Every carrier that was tried and did not work, named. A relay that carried a
+          session because a firewall dropped the direct address is a fact its owner
+          should be able to see, not a silent degradation. */}
+        {choice === undefined || choice.passedOver.length === 0 ? null : (
+          <>
+            <h4 className="mb-0 mt-4 text-cell font-semibold text-fg">Passed over</h4>
+            <ul className="mb-0 mt-2 flex list-disc flex-col gap-1 pl-5 text-meta leading-base text-muted">
+              {choice.passedOver.map(skip => (
+                <li key={`${skip.method.kind}:${skip.detail}`}>
+                  {describeConnectionMethod(skip.method).label}
+                  {skip.untried === true
+                    ? ' (not tried)'
+                    : skip.connected === true
+                      ? ' (connected, then the session failed)'
+                      : ''}
+                  : {skip.detail}
                 </li>
               ))}
             </ul>
-          )}
-          {method === undefined ? null : (
-            <h4 className="mb-0 mt-4 text-cell font-semibold text-fg">Last connected over {disclosure?.label}</h4>
-          )}
-        </div>
-      )}
-      {/* The relay could not carry this machine, so the direct address it was paired over does: say that, plainly. */}
-      {relayFallback === undefined ? null : <RelayFallbackNotice line={relayFallback} />}
-      {/* The measured sentence, or the honest absence of one. Never a default. The fallback's sentence IS the line above. */}
-      {relayFallback !== undefined && choice?.reason === relayFallback ? null : (
-        <p className="mb-0 mt-1 text-cell leading-base text-muted">
-          {choice === undefined ? CARRIER_UNMEASURED : choice.reason}
+          </>
+        )}
+        <p className="mb-0 mt-4 text-meta leading-base text-muted" data-self-hosting-note="">
+          {SELF_HOSTING_NOTE}{' '}
+          <a
+            className="inline-flex min-h-[44px] items-center text-accent underline sm:min-h-0"
+            href={SELF_HOSTING_RUNBOOK_URL}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            Self-hosting runbook
+          </a>
         </p>
-      )}
-      {/* A constraint the reader will otherwise discover as a screen that stops
-          updating, or a daemon that stops answering from a café. `text-warn` because
-          it is a limit on what works, not decoration. */}
-      {caveat === undefined ? null : <p className="mb-0 mt-2 text-meta leading-base text-warn">{caveat}</p>}
-      {/* What a carrier measured about itself, when it measures anything (WebRTC does). */}
-      {measured?.rttMs === undefined ? null : (
-        <p className="mb-0 mt-2 text-meta leading-base text-muted" data-carrier-rtt="">
-          Round trip: {Math.round(measured.rttMs)} ms
-        </p>
-      )}
-      {measured?.fallbackReason === undefined ? null : (
-        <p className="mb-0 mt-2 text-meta leading-base text-muted" data-carrier-fallback-reason="">
-          Why not a faster carrier: {measured.fallbackReason}
-        </p>
-      )}
-      {/* The machine's own line about its tunnel — "Tunnel: off (opt-in) — turn on with …" — because a
-          tunnel is opt-in per machine (§15) and "Tunnel only" without one otherwise reads as broken. */}
-      {preference?.availability.tunnel === undefined ? null : (
-        <p className="mb-0 mt-2 text-meta leading-base text-muted" data-tunnel-status="">
-          {preference.availability.tunnel.sentence}
-        </p>
-      )}
-      {preference === undefined ? null : (
-        <div className="mt-4" data-carrier-preference-control="">
-          <CarrierPreferenceSelector
-            legend="How this device connects"
-            value={preference.value}
-            onChange={preference.onChange}
-            availability={preference.availability}
-          />
-        </div>
-      )}
-      {disclosure === undefined ? null : (
-        <>
-          <p className="mb-0 mt-3 text-cell leading-base text-fg">{disclosure.summary}</p>
-          {/* Under a "who can see this" heading an empty list reads as a redaction, so
-              the list is only ever rendered with its heading and never on its own. */}
-          <h4 className="mb-0 mt-4 text-cell font-semibold text-fg">
-            What the parties on this path can and cannot see
-          </h4>
-          <ul className="mb-0 mt-2 flex list-disc flex-col gap-1 pl-5 text-meta leading-base text-muted">
-            {disclosure.observers.map(observer => (
-              <li key={observer}>{observer}</li>
-            ))}
-          </ul>
-        </>
-      )}
-      {/* Every carrier that was tried and did not work, named. A relay that carried a
-          session because a firewall dropped the direct address is a fact its owner
-          should be able to see, not a silent degradation. */}
-      {choice === undefined || choice.passedOver.length === 0 ? null : (
-        <>
-          <h4 className="mb-0 mt-4 text-cell font-semibold text-fg">Passed over</h4>
-          <ul className="mb-0 mt-2 flex list-disc flex-col gap-1 pl-5 text-meta leading-base text-muted">
-            {choice.passedOver.map(skip => (
-              <li key={`${skip.method.kind}:${skip.detail}`}>
-                {describeConnectionMethod(skip.method).label}
-                {skip.untried === true
-                  ? ' (not tried)'
-                  : skip.connected === true
-                    ? ' (connected, then the session failed)'
-                    : ''}
-                : {skip.detail}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      <p className="mb-0 mt-4 text-meta leading-base text-muted" data-self-hosting-note="">
-        {SELF_HOSTING_NOTE}{' '}
-        <a
-          className="inline-flex min-h-[44px] items-center text-accent underline sm:min-h-0"
-          href={SELF_HOSTING_RUNBOOK_URL}
-          target="_blank"
-          rel="noreferrer noopener"
-        >
-          Self-hosting runbook
-        </a>
-      </p>
+      </div>
     </section>
   );
 }

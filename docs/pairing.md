@@ -95,6 +95,8 @@ authenticated request session — on either carrier — and opens a separate str
 stream when it wants events or a terminal. Pairing is one exchange, and everything after it is the
 product's normal traffic over whichever carrier the walk won.
 
+**The browser is asked to keep what pairing stored.** At start with a machine stored, and right after each pairing, the app calls `navigator.storage.persist()` (`packages/app/src/storage/keep-storage.ts`) so the machine list and device keys are not evicted under storage pressure; it is a request with no prompt of ours. Only when storage is truly unavailable (no `localStorage` or IndexedDB, or a write throws, so the app runs memory-only) the paired screen says once, without blocking, "This browser will not remember this connection: its site data is turned off here."; what `persist()` answers, `false` or a rejection included, is never shown.
+
 ### What a redemption hands back
 
 The `paired` outcome carries `carriers`: **every way this daemon can be reached**, not merely the address

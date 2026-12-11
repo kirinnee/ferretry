@@ -2,6 +2,7 @@ import { MachineNameSchema } from '@ferretry/kernel/contract';
 import { useEffect, useRef, useState } from 'react';
 import { ActionRow } from '../ui/action-row.tsx';
 import { daemonTitle } from '../daemons/daemon-list.ts';
+import { useBanner } from './banner-queue.ts';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { hostFileIsNamed, readHostFile, sentenceOf, writeMachineName } from './machine-name-file.ts';
 
@@ -127,12 +128,17 @@ function NameThisMachineView({
         </form>
       ) : (
         <div className="mt-2 flex flex-col gap-2">
+          {/* ONE short sentence and the one way on; the daemon's own words and the way to fix it wait behind "Why". */}
           <p role="alert" className="m-0 text-cell leading-base text-fg" data-name-machine-refused="">
-            This device cannot name this machine: {refusal}
+            This device may not name this machine.
           </p>
-          <p className="m-0 text-meta leading-base text-faint">
-            It keeps its host name. Name it later in Settings › General › Name, from a device that may.
-          </p>
+          <details className="text-meta leading-base text-faint" data-name-machine-why="">
+            <summary className="min-h-[44px] cursor-pointer text-accent underline">Why?</summary>
+            <p className="m-0">{refusal}</p>
+            <p className="m-0 mt-1">
+              It keeps its host name. Name it later in Settings › General › Name, from a device that may.
+            </p>
+          </details>
           {footerAnswers ? null : (
             <ActionRow
               primary={
@@ -214,11 +220,16 @@ export function NameThisMachine({
   }, [client, daemon, runtime, chosenAtPairing]);
   const shown =
     client !== undefined && paired !== undefined && (chosen === undefined ? ready : chosen.state === 'failed');
+  // On a machine's own screens the offer is a banner and waits its turn in the queue (one banner at a time, and none
+  // while setup holds the page); a host that draws it as a page of a flow has the whole page and waits for no one.
+  const queued = commit === undefined && onDecided === undefined;
+  const { turn } = useBanner(daemon, 'name', queued && shown);
+  const visible = !queued || turn;
   useEffect(() => {
-    if (!shown) return;
+    if (!shown || !visible) return;
     runtime.daemons.nameShown(daemon);
     decided.current?.('asking');
-  }, [shown, runtime, daemon]);
+  }, [shown, visible, runtime, daemon]);
   // The footer's Next saves what is typed: the flow calls the latest save, never one from an earlier render.
   const typed = useRef<string | undefined>(undefined);
   const footerSave = useRef<() => Promise<void>>(async () => undefined);
@@ -243,6 +254,7 @@ export function NameThisMachine({
   }, [shown]);
   if (client === undefined || paired === undefined) return null;
   if (chosen === undefined ? !ready : chosen.state !== 'failed') return null;
+  if (!visible) return null;
   const writeTyped = async (): Promise<void> => {
     if (refusal !== undefined) {
       runtime.daemons.nameSettled(daemon);
@@ -264,7 +276,7 @@ export function NameThisMachine({
       await writeMachineName(client, parsed.data, etag);
     } catch (cause) {
       setRefusal(sentenceOf(cause));
-      throw new Error(`This device cannot name this machine: ${sentenceOf(cause)} Press Next to keep its host name.`);
+      throw new Error('This device may not name this machine. Press Next to keep its host name.');
     }
     runtime.daemons.learnMachine(daemon, parsed.data);
     runtime.daemons.nameSettled(daemon);

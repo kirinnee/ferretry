@@ -5,8 +5,8 @@ import {
   planDelta,
   planMessages,
   planRange,
-  planTab,
-  planTabAfter,
+  planTabChunk,
+  planTabFrom,
   planVersions,
 } from '../../../../daemon/find/plans.ts';
 import { asksRig } from '../../../support/daemon/asks-db-rig.ts';
@@ -65,8 +65,8 @@ test('the delta, the search window, the child reads and the existence check use 
     planDelta([1, 2], parseFindQuery({ in: 'me', search: 'words' }), 'plugin-a'),
     planDelta([1], parseFindQuery({ search: '^A12' }), 'plugin-a'),
     planAskExists(1),
-    planTab(1, -1),
-    planTabAfter(1, 0),
+    planTabFrom(1, -1),
+    planTabChunk(1, 0, 1, 1_000),
     planMessages(1, 0, 101),
     planVersions(1, 0, 101),
   ];

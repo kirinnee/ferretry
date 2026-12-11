@@ -14,7 +14,7 @@ import {
   type StateRead,
   type StateVersion,
 } from '../../contract/index.ts';
-import { StoreDamagedError, UndeclaredStateFileError } from './errors.ts';
+import { StoreDamagedError, StoreUpgradingError, UndeclaredStateFileError } from './errors.ts';
 import { damageOf, describeFault, encodeDocument, openDocument, shapeOf, stateLabel } from './format.ts';
 import type { HostFileInfo, HostFs } from './host-fs.ts';
 import { isInternalRootFolder } from '../../contract/internal-roots.ts';
@@ -31,8 +31,12 @@ import {
 import { KeyedSerialExecutor } from './serial-executor.ts';
 import { streamJsonlLines } from './stream-lines.ts';
 import { checkSqlite, nodeSqliteFiles, openSqlite, type SqliteFiles } from './sqlite-store.ts';
+import { documentStepOf, type UpgradeEvent, type UpgradePacing, Upgrader, UpgradeTracker } from './upgrade.ts';
 
 const PRIVATE_FILE_MODE = 0o600;
+
+/** The most time one background-check slice spends upgrading JSON members before it hands the cursor back (CORE-76). */
+const UPGRADE_PAGE_BUDGET_MS = 20;
 const PRIVATE_DIRECTORY_MODE = 0o700;
 
 /** A name that fills the `*` of a collection path: one path segment, no dots-only, no separators. */
@@ -86,6 +90,17 @@ export interface StatePortOptions {
    * Present: a create of a private place is pinned by identity before the create is reported done (§7.7).
    */
   readonly pin?: PrivatePin;
+  /**
+   * CORE-76: the one forward step of a file (`upgrade` on its def). `tracker` is shared by every port of one plugin
+   * (boot builds two), so an upgrade started by the first is the second's too; `pacing` is the Pacer's turn-taking for a
+   * journal's slices (absent: the loop is handed back between slices and nothing more).
+   */
+  readonly upgrade?: {
+    readonly tracker?: UpgradeTracker;
+    readonly pacing?: UpgradePacing;
+    readonly told?: (event: UpgradeEvent) => void;
+    readonly slice?: (tookMs: number) => void;
+  };
 }
 
 /** What the state port asks of the fence about the private places; paths are `<plugin>/<path>`, below the home's `state`. */
@@ -110,6 +125,16 @@ export interface HostStatePort extends StatePort {
   checkPage(cursor: StateCheckCursor | undefined, limit: number): Promise<StateCheckPage>;
   /** How many members the background check will walk right now (one folder listing per collection). */
   countMembers(): Promise<number>;
+  /**
+   * CORE-76: brings every SINGLE file that has an upgrade step to this release's format, at open. A JSON document is
+   * upgraded here; a journal's upgrade is started (and, with `wait`, finished: a core piece does not serve until it is).
+   * Answers the files that could not be upgraded, each with the def that decides how its damage is held.
+   */
+  upgradeAtOpen(options: {
+    readonly wait: boolean;
+  }): Promise<readonly { readonly def: StateFileDef; readonly damage: StateDamage }[]>;
+  /** The files being upgraded now, and how far each is (`fy doctor`, the status line). */
+  upgrading(): readonly { readonly file: string; readonly percent: number }[];
 }
 
 /** Where the background check stands in one plugin: opaque to the caller, which only hands it back. */
@@ -127,6 +152,12 @@ export interface StateCheckPage {
   readonly next?: StateCheckCursor;
   /** Members looked at by this slice (those a read had already verified are not counted). */
   readonly checked: number;
+  /**
+   * Set when the slice stopped on a journal that waits for another journal's upgrade: `next` is where to try again,
+   * and the walk is NOT over. A walk that reads "same cursor" as "nothing more" would leave every later N-1 journal
+   * unupgraded for the whole release (CORE-76).
+   */
+  readonly waiting?: true;
 }
 
 /** Whether the cursor moved on: the background job stops when a slice leaves it where it was. */
@@ -178,6 +209,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   const root = pluginStateRoot(home, pluginId);
   const sqliteFiles = options.sqliteFiles ?? nodeSqliteFiles;
   const serial = new KeyedSerialExecutor();
+  const monotonic = options.monotonicMs ?? (() => performance.now());
   const meter: JsonReadMeter | undefined =
     options.onSlowJsonRead === undefined
       ? undefined
@@ -202,6 +234,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   const verifying = new Map<string, Promise<StateDamage | undefined>>();
   const damaged = new Map<string, StateDamage>((options.initialDamage ?? []).map(damage => [damage.file, damage]));
   const narrowed = new Map<string, StateDamage>((options.initialNarrowed ?? []).map(damage => [damage.file, damage]));
+  const tracker = options.upgrade?.tracker ?? new UpgradeTracker();
 
   /**
    * A plain name, or, for an opaque NAMED TREE (a def whose path ends `/*`, today's Conversation files under
@@ -250,6 +283,42 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     if (repaired) options.changed?.([...damaged.values()]);
   };
 
+  const fileMode = (def: StateFileDef): number =>
+    def.store === 'secret' ? PRIVATE_FILE_MODE : (def.mode ?? PRIVATE_FILE_MODE);
+
+  /** CORE-76: the one forward step of a file with an `upgrade`; every other file never reaches it. */
+  const upgrader = new Upgrader({
+    fs,
+    serial,
+    tracker,
+    modeOf: fileMode,
+    ...(options.upgrade?.pacing === undefined ? {} : { pacing: options.upgrade.pacing }),
+    ...(options.upgrade?.told === undefined ? {} : { told: options.upgrade.told }),
+    ...(options.upgrade?.slice === undefined ? {} : { slice: options.upgrade.slice }),
+    etagOf: async path => {
+      const info = await fs.info(path);
+      return info === undefined ? undefined : versionOf(info).etag;
+    },
+  });
+
+  // An upgrade ends in whichever port the plugin serves: a journal's runs on in the background, after the port that started
+  // it was replaced (boot builds two), so its end is announced to every port that listens, through the shared tracker.
+  tracker.subscribe({ failed: (def, damage) => note(def, damage), upgraded: label => healthy(label) });
+  // A failure that ended before this port existed is damage it starts with (nothing is announced twice).
+  for (const { def, damage } of tracker.failed.values()) {
+    if (declared.get(def.name)?.path !== def.path) continue;
+    (def.onDamaged === 'subsystem' ? damaged : narrowed).set(damage.file, damage);
+  }
+
+  /**
+   * The file is at this release's format when this answers `undefined`; otherwise the damage that says why it never will
+   * be (already noted). A JSON document is upgraded here, inline; a journal whose upgrade is not finished THROWS
+   * `StoreUpgradingError`, which did nothing and may be retried. Every call that reads or changes a file with a step
+   * asks first, so a reader never sees empty, damaged or two shapes. A file with no step costs one property read.
+   */
+  const current = async (def: StateFileDef, at: Located): Promise<StateDamage | undefined> =>
+    documentStepOf(def) === undefined ? undefined : await upgrader.ensure(def, at);
+
   /**
    * The check boot used to make of every collection member, made at the member's first read instead: a jsonl member is
    * streamed once through the same inspection (format and schema of every line); concurrent first readers share one
@@ -280,7 +349,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   ): Promise<JsonlRecords<Shape>> => {
     const at = locate(def, name);
     if (def.store !== 'jsonl') throw new TypeError(`state ${def.name}: only a jsonl file is read line by line`);
-    const found = await verifyMember(def, at);
+    const found = (await current(def, at)) ?? (await verifyMember(def, at));
     if (found !== undefined) {
       if (def.onDamaged === 'subsystem') throw new StoreDamagedError(found);
       return { records: [], unreadable: 0 };
@@ -354,9 +423,6 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   const pinned = async (at: Located): Promise<void> => {
     await options.pin?.created(`${pluginId}/${at.relative}`);
   };
-
-  const fileMode = (def: StateFileDef): number =>
-    def.store === 'secret' ? PRIVATE_FILE_MODE : (def.mode ?? PRIVATE_FILE_MODE);
 
   const readRaw = async <Shape>(def: StateFileDef<string, Shape>, at: Located): Promise<StateRead<Shape>> => {
     if (def.store === 'json') return await readJson(def, at);
@@ -445,6 +511,8 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     },
     async read<Shape>(def: StateFileDef<string, Shape>, name?: string): Promise<StateRead<Shape>> {
       const at = locate(def, name);
+      const stale = await current(def, at);
+      if (stale !== undefined) return def.onDamaged === 'subsystem' ? err(stale) : ok(undefined);
       const result = await readRaw(def, at);
       if (result.ok) {
         healthy(at.label);
@@ -462,6 +530,8 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       // A jsonl file is replaced WHOLE from its records, atomically and on the same chain as its appends: the one way a
       // log is compacted (a rotation) without a reader ever seeing half of it.
       const records = def.store === 'jsonl' ? jsonlRecords(def, value) : undefined;
+      const stale = await current(def, at);
+      if (stale !== undefined) throw new StoreDamagedError(stale);
       await serial.run(at.path, async () => {
         await guardWrite(def, at);
         if (records !== undefined) await fs.writeAtomic(at.path, records, fileMode(def));
@@ -483,6 +553,8 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
     ): Promise<Result<Shape, StateDamage>> {
       const at = locate(def, name);
       if (def.store !== 'json') throw new TypeError(`state ${def.name}: only a json file is updated in place`);
+      const stale = await current(def, at);
+      if (stale !== undefined) return err(stale);
       return await serial.run(at.path, async () => {
         const current = await readJson(def, at);
         // Damaged is not empty: a read-modify-write never starts from a file it could not read.
@@ -505,6 +577,8 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       if (def.store !== 'jsonl') throw new TypeError(`state ${def.name}: only a jsonl file is appended to`);
       const line = encodeDocument(def, entry, false);
       assertRecordSize(line);
+      const stale = await current(def, at);
+      if (stale !== undefined) throw new StoreDamagedError(stale);
       return await serial.run(at.path, async () => {
         await guardWrite(def, at);
         // An append keeps its file's inode: only the one that makes the file is a new place to pin.
@@ -522,7 +596,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       // (records() counts what was skipped).
       const at = locate(def, name);
       if (def.store !== 'jsonl') throw new TypeError(`state ${def.name}: only a jsonl file is read line by line`);
-      const found = await verifyMember(def, at);
+      const found = (await current(def, at)) ?? (await verifyMember(def, at));
       if (found !== undefined) {
         if (def.onDamaged === 'subsystem') throw new StoreDamagedError(found);
         return;
@@ -549,6 +623,8 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
 
     async version(def: StateFileDef, name?: string): Promise<StateVersion | undefined> {
       const at = locate(def, name);
+      // Mid-upgrade the file's version changes at the rename: the answer waits for it like every other op's.
+      await current(def, at);
       const info = await fs.info(at.path);
       return info === undefined ? undefined : versionOf(info);
     },
@@ -564,7 +640,7 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
         throw new TypeError(`state ${def.name}: range reads 1 to ${MAX_STATE_RANGE_BYTES} bytes`);
       const at = locate(def, options.name);
       if (def.store !== 'jsonl') throw new TypeError(`state ${def.name}: only a jsonl file is read by range`);
-      const found = await verifyMember(def, at);
+      const found = (await current(def, at)) ?? (await verifyMember(def, at));
       if (found !== undefined) {
         if (def.onDamaged === 'subsystem') throw new StoreDamagedError(found);
         return undefined;
@@ -620,6 +696,9 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
 
     async remove(def: StateFileDef, name?: string): Promise<void> {
       const at = locate(def, name);
+      // A file mid-upgrade is not removed under it: the upgrade would write its new file back over the gap.
+      const running = tracker.running.get(at.label);
+      if (running !== undefined) throw new StoreUpgradingError(at.label, running.percent);
       await serial.run(at.path, async () => {
         await fs.remove(at.path);
         if (def.store === 'sqlite' || def.store === 'sqlite-cache') {
@@ -672,6 +751,9 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       let names = cursor?.names;
       let from = cursor?.at ?? 0;
       let checked = 0;
+      // CORE-76: the time one slice may spend upgrading JSON members, so a page of 64 stays one short slice.
+      let upgradeMs = 0;
+      let waiting = false;
       while (file < options.files.length) {
         const def = options.files[file] as StateFileDef;
         if (!walksMembers(def)) {
@@ -681,20 +763,44 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
           continue;
         }
         names ??= await listCollection(fs, root, def);
-        while (from < names.length && checked < limit) {
+        while (from < names.length && checked < limit && upgradeMs < UPGRADE_PAGE_BUDGET_MS) {
           const name = names[from] as string;
           from += 1;
           const relative = def.path.replace('*', name);
           const label = stateLabel(pluginId, relative);
           if (verified.has(label)) continue;
           checked += 1;
+          if (documentStepOf(def) !== undefined) {
+            // One journal at a time: another being rewritten means this one waits for the next page. It is NOT looked at
+            // now (at the previous format it would read as damaged), and `from` stays on it so the next page retries it.
+            if (def.store === 'jsonl' && tracker.running.size > 0 && !tracker.running.has(label)) {
+              from -= 1;
+              checked -= 1;
+              waiting = true;
+              break;
+            }
+            // A member at the previous format is upgraded by the sweep too, so none is left behind for the next bump to make
+            // too old. A JSON document is one short slice (timed); a journal starts in the background, one at a time.
+            const began = monotonic();
+            let stale: StateDamage | undefined;
+            try {
+              stale = await upgrader.ensure(def, { path: `${root}/${relative}`, label });
+            } catch (error) {
+              if (!(error instanceof StoreUpgradingError)) throw error;
+            }
+            upgradeMs += monotonic() - began;
+            // A member that could not be upgraded is damaged already (said once); a journal still being upgraded is not
+            // looked at now: its first read, once it is whole, is its check.
+            if (stale !== undefined || tracker.running.has(label)) continue;
+          }
           const damage =
             def.store === 'jsonl'
               ? await verifyMember(def, { path: `${root}/${relative}`, relative, label })
               : await inspectStateFile(fs, def, `${root}/${relative}`, label, sqliteFiles);
           if (damage !== undefined && def.store !== 'jsonl') note(def, damage);
         }
-        if (from < names.length) return { next: { file, names, at: from }, checked };
+        if (from < names.length)
+          return { next: { file, names, at: from }, checked, ...(waiting ? { waiting: true as const } : {}) };
         file += 1;
         names = undefined;
         from = 0;
@@ -702,6 +808,23 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
       return { checked };
     },
 
+    async upgradeAtOpen(opening) {
+      const failed: { def: StateFileDef; damage: StateDamage }[] = [];
+      for (const def of options.files) {
+        if (documentStepOf(def) === undefined || def.path.includes('*')) continue;
+        const at = locate(def, undefined);
+        let damage: StateDamage | undefined;
+        try {
+          damage = await upgrader.ensure(def, at);
+        } catch (error) {
+          if (!(error instanceof StoreUpgradingError)) throw error;
+          if (opening.wait) damage = await upgrader.settled(at.label);
+        }
+        if (damage !== undefined) failed.push({ def, damage });
+      }
+      return failed;
+    },
+    upgrading: () => tracker.progress(),
     damaged: () => [...damaged.values()],
     narrowed: () => [...narrowed.values()],
   };
@@ -733,5 +856,3 @@ export async function listCollection(fs: HostFs, root: string, def: StateFileDef
   }
   return names.filter(name => COLLECTION_NAME.test(name)).toSorted();
 }
-
-export { PRIVATE_DIRECTORY_MODE };

@@ -50,6 +50,7 @@ export default implementDaemon(manifest, {
     const store = new AsksStore(lazyDb(opening));
     const v2 = new AsksService({
       store,
+      redaction: kernel.redaction,
       lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
       clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
       publish: {

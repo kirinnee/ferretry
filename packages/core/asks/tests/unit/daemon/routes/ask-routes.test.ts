@@ -7,6 +7,7 @@ import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { ZodError } from 'zod';
 import { type AskKind, AskRefusedError, NOTICE_BUZZ_URGENCY } from '../../../../contract/v2/index.ts';
 import { AskUnavailableError } from '../../../../daemon/lib/store/ports.ts';
+import { write } from '../../../support/daemon/find-rig.ts';
 import { agentIn, device, human, jsonBody, NO_CALLER, routeDispatcher, warden } from './support.ts';
 
 const FERRET = 'f-own';
@@ -462,6 +463,62 @@ describe('the conversation of an ask, a page at a time', () => {
     for (const query of [{ index: '3' }, { index: '0', offset: '99999' }, { index: '2', offset: '1' }, { index: '-1' }])
       expect((await page(id, query)).status).toBe(400);
     expect((await get(FERRET, human, '/A9999/conversation')).status).toBe(404);
+  });
+
+  /** Writes `count` messages of `text` straight into a thread, the way a long conversation builds up. */
+  const fill = async (id: string, count: number, text: (n: number) => string) => {
+    for (let from = 1; from <= count; from += 25)
+      await write(
+        rig,
+        Array.from({ length: Math.min(25, count - from + 1) }, (_, i) => ({
+          sql: 'INSERT INTO ask_messages (ask_id, seq, who, text, at) VALUES (?, ?, ?, ?, ?)',
+          params: [Number(id.slice(1)), from + i, 'host', text(from + i), '2026-12-08T00:00:00.000Z'],
+        })),
+      );
+  };
+
+  test('M1: a thread of 101 messages reports its whole length and serves the last one by its index', async () => {
+    const id = idOf(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Long thread' }), 'Long thread');
+    await fill(id, 101, n => `message ${n}`);
+    const first = jsonBody(await page(id, {})) as { total: number; truncated?: true; next: unknown };
+    expect([first.total, first.truncated, first.next]).toEqual([101, undefined, { index: 1, offset: 0 }]);
+    const last = jsonBody(await page(id, { index: '100' })) as {
+      total: number;
+      entry: { text: string };
+      next?: unknown;
+    };
+    expect([last.total, last.entry.text, last.next]).toEqual([101, 'message 101', undefined]);
+    const end = jsonBody(await page(id, { index: '101' })) as { total: number; entry?: unknown };
+    expect([end.total, end.entry]).toEqual([101, undefined]);
+    expect((await page(id, { index: '102' })).status).toBe(400);
+  });
+
+  test('M1: 40 long control-character messages (several child pages) are counted whole and a late index is served', async () => {
+    const id = idOf(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Control thread' }), 'Control thread');
+    await fill(id, 40, n => `a${'\u0001'.repeat(2_000)}${n}`);
+    const first = jsonBody(await page(id, {})) as { total: number; truncated?: true };
+    expect([first.total, first.truncated]).toEqual([40, undefined]);
+    const late = jsonBody(await page(id, { index: '39' })) as { entry: { text: string }; next?: unknown };
+    expect(late.entry.text.endsWith('40')).toBe(true);
+    expect(late.next).toBeUndefined();
+    expect((await page(id, { index: '41' })).status).toBe(400);
+  });
+
+  test('M1: a thread longer than the count walks says so (a floor, truncated) and still serves a late index', async () => {
+    const id = idOf(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Huge thread' }), 'Huge thread');
+    await fill(id, 150, n => `a${'\u0001'.repeat(2_000)}${n}`);
+    const first = jsonBody(await page(id, {})) as { total: number; truncated?: true };
+    expect(first.truncated).toBe(true);
+    expect(first.total).toBeGreaterThanOrEqual(16);
+    expect(first.total).toBeLessThan(150);
+    const late = jsonBody(await page(id, { index: '149' })) as {
+      total: number;
+      truncated?: true;
+      entry: { text: string };
+    };
+    expect([late.entry.text.endsWith('150'), late.total, late.truncated]).toEqual([true, 150, true]);
+    // The end of a thread nobody counted is not guessed: an index with no message is refused.
+    expect((await page(id, { index: '150' })).status).toBe(400);
   });
 
   test('a Warden ask’s conversation is an empty thread to a ferret', async () => {
