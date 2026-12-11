@@ -82,12 +82,13 @@ const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
 const runtimesConfig = RUNTIMES_CONFIG as unknown as ConfigFileDef<RuntimesFile>;
+/** A path on this machine inside a sentence: a downloads folder or a temp path is never shown to a browser. */
+const PLACE_ON_DISK = /(^|[\s"'(=])~?\/[\w.@+-]*(?:\/[\w.@+-]*)+/gu;
+
 /**
  * The sentence a harness's own installer gave for a failure. The plugins spell it `sentence` or `reason` (the declared answer names
  * neither), so it is read as data: only a non-empty string is taken, and nothing else about the answer is trusted.
  */
-const PLACE_ON_DISK = /(^|[\s"'(=])~?\/[\w.@+-]*(?:\/[\w.@+-]*)+/gu;
-
 function sayingOf(done: object): string | undefined {
   for (const key of ['reason', 'sentence'] as const) {
     const said: unknown = Reflect.get(done, key);

@@ -76,6 +76,8 @@ async function fixture(
     installer?: boolean;
     /** The pinned installer answers a failure with this sentence (the plugins spell it `sentence`). */
     installerFails?: string;
+    /** The installer says it installed, but nothing is found afterwards (a wrong CPU, a broken archive). */
+    installerLies?: true;
     optIn?: boolean;
     binary?: string;
     noManagers?: boolean;
@@ -116,6 +118,7 @@ async function fixture(
               installerRuns += 1;
               if (options.installerFails !== undefined)
                 return { installed: false, sentence: options.installerFails } as { installed: boolean };
+              if (options.installerLies === true) return { installed: true };
               installed = true;
               if (copySource !== undefined) copySource = 'pinned';
               return { installed: true };
@@ -691,6 +694,22 @@ test('a harness with no package manager is installed by its own pinned installer
   expect(installed.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'installed' }] });
   expect(f.installerRuns()).toBe(1);
   expect(f.spawns).toEqual([]);
+});
+
+test('an installer that says it installed, with nothing found afterwards, says so in one sentence and fails', async () => {
+  const f = await fixture({ noInstall: true, installer: true, installerLies: true });
+  f.installed(false);
+  const answered = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  expect(answered.json()).toMatchObject({ outcomes: [{ harness: 'fourth', outcome: 'failed' }] });
+  // The page is told the truer thing: the installer said it worked, and nothing was found afterwards.
+  expect((await f.host.request('GET', '/v1/runtimes/machine/tools/install/progress')).json()).toMatchObject({
+    running: false,
+    items: [
+      { harness: 'fourth', stage: 'failed', sentence: 'Fourth was installed, but this machine still cannot find it.' },
+    ],
+  });
 });
 
 test('a failed pinned install says the installer’s own sentence and the progress route keeps how it went', async () => {
