@@ -1,5 +1,6 @@
 export * from './brand.ts';
 export * from './canonical-json.ts';
+export * from './capped-text.ts';
 export * from './json.ts';
 export * from './map-limit.ts';
 export * from './result.ts';

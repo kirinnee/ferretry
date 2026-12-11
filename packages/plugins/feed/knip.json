@@ -1,4 +1,4 @@
 {
-  "entry": ["tests/**/*.test.ts"],
-  "project": ["**/*.ts"]
+  "entry": ["tests/**/*.test.{ts,tsx}", "app/views/*.tsx"],
+  "project": ["**/*.{ts,tsx}"]
 }

@@ -1,0 +1,216 @@
+name: Model feed
+
+# THE HOURLY MODEL FEED (docs/model-catalog.md § The signed model feed; plan: model-feed slice 2). Reads the public model lists, signs one small
+# document and publishes it to its OWN Cloudflare Pages project, `ferretry-feed` (https://ferretry-feed.pages.dev),
+# which every daemon reads hourly (packages/plugins/feed). It never touches the app: another workflow, another signing
+# key, another environment, another Pages project.
+#
+# It runs on the default branch only (a schedule always does) and never on a pull request: there is no `pull_request`
+# trigger, and every job repeats the ref. `workflow_dispatch` is the manual button, and the first publish.
+#
+# THREE JOBS, BECAUSE THE SIGNING KEY MUST NEVER SHARE A RUNNER WITH THE NETWORK, AND THE CLOUDFLARE TOKEN MUST NEVER
+# SHARE ONE WITH CHECKOUT CODE (docs/pwa-release-signing.md is the same custody):
+#
+#   poll    reads models.dev and OpenRouter's public list (both keyless) and writes the UNSIGNED feed as an artifact. It holds
+#           no secret and no provider key. What it writes is untrusted: the next job re-checks everything.
+#   sign    holds the Ed25519 signing key and nothing else, and INSTALLS NOTHING: plain `node`, a script that imports no
+#           package. It re-checks every rule (id grammar, at most 2,000 ids, the schema, a sequence above the live feed's,
+#           an expiry of now + 7 days), signs RFC 8785 canonical JSON, and hands the site on as an artifact only when
+#           the content changed (or the live feed nears its expiry).
+#   deploy  holds the Cloudflare token and has NO checkout, no nix, no bun: it uploads the signed site with an
+#           exactly-pinned wrangler (scripts/validate/release-guards.sh holds that).
+#
+# Owner set-up, once, before the first run: scripts/local/setup-model-feed.sh (environments, key, Cloudflare credentials,
+# the variable that switches the schedule on). Until it ran, the schedule does nothing; a manual run says what is missing.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      first_publish:
+        description: 'The very first publish: allow that no feed is live yet (the project does not exist)'
+        type: boolean
+        default: false
+
+# One run at a time, never cancelled midway: a deploy that is cut off would leave the sequence and the site apart.
+concurrency:
+  group: model-feed
+  cancel-in-progress: false
+
+env:
+  # The ONE wrangler version the token-holding job installs (exact, never a range or a tag).
+  # scripts/validate/release-guards.sh holds that it is exact and equals pwa-pages.yaml's.
+  WRANGLER_VERSION: 4.93.0
+  FEED_ORIGIN: https://ferretry-feed.pages.dev
+
+# Every action in this workflow is pinned to an exact SHA, because two of its jobs hold long-lived secrets
+# (docs/standards/ci-cd/index.md).
+jobs:
+  poll:
+    timeout-minutes: 10
+    name: Read the model lists
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.MODEL_FEED_ENABLED == 'true')
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      # Only for the two scripts; nothing is installed and no token is persisted.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Poll
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/unsigned"
+          node packages/plugins/feed/scripts/poll.ts --out "${RUNNER_TEMP}/unsigned/unsigned-feed.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: model-feed-unsigned-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned/unsigned-feed.json
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    timeout-minutes: 10
+    name: Sign the feed
+    needs: poll
+    if: github.ref == 'refs/heads/main'
+    # The signing key lives ONLY in this protected environment, whose deployment-branch rule allows the default branch and
+    # nothing else (scripts/local/setup-model-feed.sh creates it), so no other workflow or ref can read it.
+    environment: model-feed
+    outputs:
+      deploy: ${{ steps.sign.outputs.deploy }}
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      # Only for packages/plugins/feed/scripts/sign.ts and the two relative files it imports; nothing is installed.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: model-feed-unsigned-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned
+      # The live feed's sequence is what this one must exceed. Anything but a plain 200 or (first publish only) a 404 stops
+      # here: a guess would put the series below what every daemon already holds.
+      - name: Read the live feed
+        env:
+          FIRST_PUBLISH: ${{ inputs.first_publish }}
+        run: |
+          set -euo pipefail
+          status="$(curl --silent --show-error --max-time 30 --retry 2 --output "${RUNNER_TEMP}/live-feed.json" \
+            --write-out '%{http_code}' "${FEED_ORIGIN}/feed.json")" || status="unreachable"
+          if [[ ${status} == 200 ]]; then
+            echo "the live feed answered 200"
+          elif [[ ${FIRST_PUBLISH} == true ]]; then
+            echo "no live feed (${status}); this is the first publish"
+            rm -f "${RUNNER_TEMP}/live-feed.json"
+          else
+            echo "❌ the live feed at ${FEED_ORIGIN} answered ${status}; refusing to guess its sequence." >&2
+            echo "   For the very first publish, run this workflow by hand with first_publish ticked." >&2
+            exit 1
+          fi
+      # The key reaches the signer on STDIN: `printf` is a shell builtin, so no process's arguments carry it, and the
+      # signer itself runs without it in its environment. A missing secret fails here, never an unsigned deploy.
+      - name: Sign
+        id: sign
+        env:
+          MODEL_FEED_SIGNING_KEY: ${{ secrets.MODEL_FEED_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z ${MODEL_FEED_SIGNING_KEY} ]]; then
+            echo "❌ MODEL_FEED_SIGNING_KEY is not set; refusing to publish an unsigned feed" >&2
+            echo "   Run scripts/local/setup-model-feed.sh (docs/model-catalog.md § Set up the key)." >&2
+            exit 1
+          fi
+          published=()
+          if [[ -f "${RUNNER_TEMP}/live-feed.json" ]]; then published=(--published "${RUNNER_TEMP}/live-feed.json"); fi
+          printf '%s\n' "${MODEL_FEED_SIGNING_KEY}" |
+            env -u MODEL_FEED_SIGNING_KEY node packages/plugins/feed/scripts/sign.ts \
+              --unsigned "${RUNNER_TEMP}/unsigned/unsigned-feed.json" "${published[@]}" \
+              --out-dir "${RUNNER_TEMP}/site" | tee -a "${GITHUB_OUTPUT}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.sign.outputs.deploy == 'true'
+        with:
+          name: model-feed-site-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site
+          if-no-files-found: error
+          retention-days: 1
+
+  # THE CLOUDFLARE TOKEN NEVER MEETS CHECKOUT CODE. This job has no `actions/checkout`, no local action, no `nix`, `bun`
+  # or `bunx`, so nothing from the repository runs with the token in its environment. Wrangler is installed from npm at
+  # ONE exact version, in a step that holds no token, and only then run in a step that does. The site it uploads is the
+  # signed artifact: a feed file and a headers file, nothing executable.
+  deploy:
+    timeout-minutes: 10
+    name: Publish the feed
+    needs: sign
+    if: github.ref == 'refs/heads/main' && needs.sign.outputs.deploy == 'true'
+    # The Cloudflare credentials live in this environment, which only the default branch may deploy to. It is not the
+    # signing key's environment, so no job here holds that key. They are named CLOUDFLARE_MODEL_FEED_* and nothing at
+    # repository level has those names, so this job can NEVER fall back to another project's account token.
+    environment: model-feed-deploy
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: model-feed-site-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/site
+      - name: Install the pinned wrangler
+        run: |
+          set -euo pipefail
+          npm install --prefix "${RUNNER_TEMP}/wrangler" --ignore-scripts --no-audit --no-fund --save-exact "wrangler@${WRANGLER_VERSION}"
+          installed="$(node -p "require(process.argv[1]).version" "${RUNNER_TEMP}/wrangler/node_modules/wrangler/package.json")"
+          if [[ ${installed} != "${WRANGLER_VERSION}" ]]; then
+            echo "❌ installed wrangler ${installed}, not the pinned ${WRANGLER_VERSION}" >&2
+            exit 1
+          fi
+      # The hand-off holds exactly the two files the signer writes; anything else is refused before the token is read.
+      - name: Check what is being uploaded
+        run: |
+          set -euo pipefail
+          listing="$(find "${RUNNER_TEMP}/site" -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')"
+          if [[ ${listing} != "_headers feed.json " ]]; then
+            echo "❌ the site holds '${listing}', not exactly _headers and feed.json" >&2
+            exit 1
+          fi
+      - name: Require the feed's own Cloudflare credentials
+        env:
+          CLOUDFLARE_MODEL_FEED_API_TOKEN: ${{ secrets.CLOUDFLARE_MODEL_FEED_API_TOKEN }}
+          CLOUDFLARE_MODEL_FEED_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_MODEL_FEED_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z ${CLOUDFLARE_MODEL_FEED_API_TOKEN} || -z ${CLOUDFLARE_MODEL_FEED_ACCOUNT_ID} ]]; then
+            echo "❌ the Pages-only credentials for ferretry-feed are not set in the 'model-feed-deploy' environment" >&2
+            echo "   Run scripts/local/setup-model-feed.sh. This deploy never falls back to a repository-level token." >&2
+            exit 1
+          fi
+      # The project is created on first run. `project create` fails when the project exists, so the list is checked first
+      # rather than swallowing the error: a create that fails for any OTHER reason must still stop the deploy.
+      - name: Ensure the Pages project exists
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MODEL_FEED_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_MODEL_FEED_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          export PATH="${RUNNER_TEMP}/wrangler/node_modules/.bin:${PATH}"
+          projects="$(wrangler pages project list)"
+          if grep -qE '(^|[[:space:]])ferretry-feed([[:space:]]|$)' <<<"${projects}"; then
+            echo "project ferretry-feed already exists"
+          else
+            wrangler pages project create ferretry-feed --production-branch=main
+          fi
+      # `--branch=main` is the project's production branch, so the upload lands on https://ferretry-feed.pages.dev.
+      # `--commit-hash` records the run's commit on the deployment.
+      - name: Deploy the feed
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_MODEL_FEED_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_MODEL_FEED_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          export PATH="${RUNNER_TEMP}/wrangler/node_modules/.bin:${PATH}"
+          wrangler pages deploy "${RUNNER_TEMP}/site" \
+            --project-name=ferretry-feed --branch=main --commit-hash="${GITHUB_SHA}"

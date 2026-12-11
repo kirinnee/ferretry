@@ -1,9 +1,10 @@
-import { type Instant, milliseconds } from '@ferretry/std';
-import { ModelsChanged } from '../../contract/index.ts';
+import { type Instant, hours, milliseconds } from '@ferretry/std';
+import { MODEL_LIST_ID, MODEL_LIST_MAX_IDS, type ModelListRefreshResult, ModelsChanged } from '../../contract/index.ts';
 import { HostedModelCatalog, StateModelCatalogCache, StateModelListStore } from '../adapters/models/index.ts';
 import { AuthorizedProviderProbe, BoundedTransport } from '../adapters/provider-probe/index.ts';
 import { parseModelCatalog } from '../lib/catalog/catalog.ts';
 import type { ModelCatalog } from '../lib/catalog/schema.ts';
+import { loginModelCatalogId } from '../lib/catalog/catalog.ts';
 import { endpointFiles, modelFiles } from '../lib/config.ts';
 import { suggestedOllamaModel } from '../lib/local-models/ollama.ts';
 import { LocalModelsService } from '../lib/local-models/service.ts';
@@ -29,7 +30,7 @@ import { type LoginsFeature, built } from './types.ts';
 export default {
   id: 'models',
   register: f => {
-    const { kernel, needs, files, late } = f;
+    const { kernel, needs, files, late, uses } = f;
     const { clock, config, events, jobs, log, state } = kernel;
 
     // ── presets and model catalogs: data, with this machine's own files over the built-ins ──────────────────────
@@ -53,10 +54,7 @@ export default {
         }
         return out;
       },
-      published: async () => {
-        published.refreshIfDue();
-        return await published.catalogs();
-      },
+      published: async () => await published.catalogs(),
       presets: () => presetService.presets(),
       ollama: () => localModels.snapshot(),
     });
@@ -133,7 +131,8 @@ export default {
     late.providerProbe = providerProbe;
     late.modelLists = modelLists;
 
-    // The models are read once after start (never on a timer): a published catalog and the local server.
+    // The local server is read once after start (never on a timer), and so is the published catalog. The catalog is then
+    // followed by the hourly job below, which replaces the lazy six-hour check a read of the catalogs used to start.
     jobs.add({
       id: 'logins.models-refresh',
       schedule: { onceAfterStart: true, delay: milliseconds(1_000) },
@@ -146,6 +145,45 @@ export default {
         await localModels.refresh();
       },
     });
+
+    jobs.add({
+      id: 'logins.catalog-check',
+      schedule: { every: hours(1) },
+      run: async () => {
+        await published.refresh(true).catch(error => {
+          log.warn('the published model catalog could not be checked', {
+            reason: error instanceof Error ? error.message : 'unknown',
+          });
+        });
+      },
+    });
+
+    // What the signed model feed (Feed plugin) lists for a login's provider, as a login's list: keyless, so it reaches
+    // every login, and never complete (a provider's catalog says nothing about what THIS key may use). A keyed list the
+    // login holds wins; feed ids are offered as "New, not reviewed" rows and are never a default.
+    const withFeedList = async (id: string, result: ModelListRefreshResult): Promise<ModelListRefreshResult> => {
+      const feed = uses.feed.current();
+      if (feed === undefined || result.list !== undefined) return result;
+      try {
+        const entry = await built(late.catalog, 'logins catalog').entry(id);
+        const catalogId = loginModelCatalogId(
+          entry.credential,
+          entry.credential.harness,
+          await presetService.presets(),
+        );
+        if (catalogId === undefined) return result;
+        const [ids, status] = await Promise.all([feed.models(catalogId), feed.status()]);
+        const usable = ids.filter(candidate => MODEL_LIST_ID.test(candidate)).slice(0, MODEL_LIST_MAX_IDS);
+        if (usable.length === 0 || status.readAt === undefined) return result;
+        return {
+          loginId: result.loginId,
+          outcome: result.outcome === 'unavailable' ? 'current' : result.outcome,
+          list: { fetchedAt: status.readAt, complete: false, ids: usable },
+        };
+      } catch {
+        return result;
+      }
+    };
 
     const publishedState = (held: Awaited<ReturnType<typeof published.status>>): PublishedCatalogState => ({
       origin,
@@ -163,7 +201,7 @@ export default {
         ...modelListRoutes({
           refresh: async (id, options) => {
             await built(late.catalog, 'logins catalog').entry(id); // a login this machine does not have is a 404
-            return await modelLists.refresh(id, options);
+            return await withFeedList(id, await modelLists.refresh(id, options));
           },
         }),
         ...modelRoutes({

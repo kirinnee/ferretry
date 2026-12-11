@@ -21,5 +21,9 @@
     "sign": "895248398ca8b48fa95e72c24477c3d36932e1a23c9792364f59a741c686530b",
     "project": "0172ad55fb5330655c01f7688b9c9450b32e8552dbe069d9ba08b584ca92351a",
     "deploy": "0ad0d0b9d1e22afbd2f78af58a4dec0865783ce6e013b7be387cdd69a4f66851"
+  },
+  ".github/workflows/model-feed.yaml": {
+    "sign": "99d3526b99864c4e7bca66d0d6ac30dfc30ec072ccb028dd35a23574f1adabb9",
+    "deploy": "cba31d0191cc9af99606035bf10d6f439b8f61f05d8d0b069e080e9bcdaa324e"
   }
 }

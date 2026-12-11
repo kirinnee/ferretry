@@ -1,4 +1,4 @@
-import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
   FEED_HELD,
   FeedChanged,
@@ -60,6 +60,11 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
     ],
+  },
+
+  ui: {
+    // Settings › This machine › Updates & models: the last read, its age, the sentence for a refused read, and Refresh.
+    settings: [settingsTab('feed', { icon: 'sparkles', group: 'machine', label: 'Updates & models', order: 61 })],
   },
 
   data: {

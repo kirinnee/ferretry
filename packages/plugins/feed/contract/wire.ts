@@ -3,8 +3,11 @@ import { InstantSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { ModelIdSchema, ProviderKeySchema } from './feed.ts';
 
-/** How one read ended. `unchanged` and `updated` are good; the other two kept the list the machine already held. */
-export const FEED_OUTCOMES = ['updated', 'unchanged', 'refused', 'unreachable'] as const;
+/**
+ * How one read ended. `unchanged` and `updated` are good; `refused` and `unreachable` kept the list the machine already held;
+ * `not-set-up` means this build carries no feed key, so nothing was asked and the curated lists stand.
+ */
+export const FEED_OUTCOMES = ['updated', 'unchanged', 'refused', 'unreachable', 'not-set-up'] as const;
 
 export const FeedReadSchema = z.strictObject({
   at: InstantSchema,
@@ -20,6 +23,8 @@ export const FeedStatusSchema = z.strictObject({
   sequence: z.number().int().positive().optional(),
   issuedAt: InstantSchema.optional(),
   expires: InstantSchema.optional(),
+  /** When this machine last took or confirmed the held feed (a read that found it unchanged counts). */
+  readAt: InstantSchema.optional(),
   /** Model ids held, across every provider. */
   modelCount: NonNegativeIntegerSchema,
   /** The latest read of this process; absent before the first one ends. */

@@ -19,7 +19,7 @@ export default implementCli(manifest, {
           show(view, invocation.options.json === true);
           // A read that kept the old list is a failed refresh to a script, though the daemon did what it was asked.
           const outcome = view.status.last?.outcome;
-          return outcome === 'refused' || outcome === 'unreachable' ? 1 : 0;
+          return outcome === 'refused' || outcome === 'unreachable' || outcome === 'not-set-up' ? 1 : 0;
         },
       },
     };

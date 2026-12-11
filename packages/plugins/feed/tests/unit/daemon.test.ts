@@ -213,18 +213,22 @@ describe('a feed that is refused keeps the last good one, and says so', () => {
 });
 
 describe('with no key compiled in', () => {
-  test('a read fails closed with a sentence, whatever is served', async () => {
+  test('a read says so in a sentence and asks nobody: nothing served could be accepted', async () => {
     const { host, key, served, view } = await feedHost({ keys: ['', ''] });
     served.serve(body(await signed(key)));
     await host.runJob(FEED_READ_JOB);
     expect((await view()).status).toMatchObject({
       state: 'none',
-      last: { outcome: 'refused', sentence: 'model feed unverified: no feed key compiled in; no list held yet' },
+      last: {
+        outcome: 'not-set-up',
+        sentence: 'model feed not set up on this build: no key compiled in; the curated model lists stay in effect',
+      },
     });
+    expect(served.asked).toEqual([]);
     await host.stop();
   });
 
-  test('the product build compiles none in and trusts no origin but its own', async () => {
+  test('the product build compiles none in, so it never even asks its own origin until a key is compiled', async () => {
     const { FEED_KEYS } = await import('../../contract/index.ts');
     expect(FEED_KEYS).toEqual({ current: '', next: '' });
     const asked: string[] = [];
@@ -236,7 +240,7 @@ describe('with no key compiled in', () => {
       },
     });
     await host.runJob(FEED_READ_JOB);
-    expect(asked).toEqual(['https://ferretry-feed.pages.dev/feed.json']);
+    expect(asked).toEqual([]);
     expect(host.jobIds()).toEqual([FEED_READ_JOB]);
     await host.stop();
   });

@@ -10,7 +10,7 @@ import type { Log } from '@ferretry/kernel/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { Feed, FeedRead, FeedStatus, FeedView } from '../../contract/index.ts';
 import type { FeedDocuments, FeedSource } from './ports.ts';
-import { type FeedCrypto, judgeFeed, parseEnvelope, verifyEnvelope } from './verify.ts';
+import { type FeedCrypto, hasFeedKey, judgeFeed, parseEnvelope, verifyEnvelope } from './verify.ts';
 import { agoWords } from './words.ts';
 
 export interface FeedServiceDeps {
@@ -76,6 +76,13 @@ export class FeedService {
     const kept = (): string =>
       this.#held === undefined ? 'no list held yet' : `kept the list from ${agoWords(now - this.#held.readAt)}`;
 
+    // A build with no key compiled in can never accept a feed, so it does not ask the origin at all.
+    if (!(await hasFeedKey(this.deps.crypto, this.deps.keys)))
+      return finish(
+        'not-set-up',
+        'model feed not set up on this build: no key compiled in; the curated model lists stay in effect',
+      );
+
     const body = await this.deps.source.read(signal);
     if (body.kind === 'failed')
       return finish('unreachable', `model feed could not be read (${body.reason}): ${kept()}`);
@@ -88,8 +95,11 @@ export class FeedService {
     const feed = verified.value;
     const judged = judgeFeed(feed, this.#held?.feed.sequence, now);
     if (judged.kind === 'refuse') return refuse(judged.reason);
-    if (judged.kind === 'same')
+    if (judged.kind === 'same') {
+      // Confirmed again: the list is as fresh as this read, though nothing new was written.
+      if (this.#held !== undefined) this.#held = { ...this.#held, readAt: now };
       return finish('unchanged', `model feed is up to date (sequence ${String(feed.sequence)})`);
+    }
 
     this.#held = { feed, readAt: now };
     await this.deps.documents
@@ -135,6 +145,7 @@ export class FeedService {
       sequence: held.feed.sequence,
       issuedAt: held.feed.issuedAt,
       expires: held.feed.expires,
+      readAt: instantFromEpochMs(held.readAt),
       modelCount: idCount(held.feed),
       ...last,
       sentence,

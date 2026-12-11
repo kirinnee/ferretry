@@ -42,6 +42,11 @@ async function trusted(crypto: FeedCrypto, slots: readonly string[]): Promise<Re
   return keys;
 }
 
+/** Whether this build trusts any feed key at all: with none, no read can ever be accepted. */
+export async function hasFeedKey(crypto: FeedCrypto, slots: readonly string[]): Promise<boolean> {
+  return (await trusted(crypto, slots)).size > 0;
+}
+
 /** The feed an envelope carries, once a compiled key has signed exactly that document. */
 export async function verifyEnvelope(
   crypto: FeedCrypto,

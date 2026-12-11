@@ -8,7 +8,7 @@ set -euo pipefail
 # SHA-256 is over jq -cS plus its terminating newline.
 policy="${BASH_SOURCE[0]%/*}/token-jobs.json"
 status=0
-for workflow in .github/workflows/{pwa-pages,pwa-pages-v5,pwa-pages-try,relay-hosted,link-store-hosted}.yaml; do
+for workflow in .github/workflows/{pwa-pages,pwa-pages-v5,pwa-pages-try,relay-hosted,link-store-hosted,model-feed}.yaml; do
   [[ -f ${workflow} ]] || continue
   document="$(yq -o=json '.' "${workflow}")"
   # Any secret, regardless of its name, whitespace or case. GITHUB_TOKEN alone is not a deployment credential.
