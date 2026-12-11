@@ -132,7 +132,7 @@ ferret `{name, ferret}` named by its callsign, daemon). Every v4 history event t
 name, except `migrated` (dropped by v5), which becomes a `note` naming the legacy ref; an unknown type fails the step by
 task and type. Lane sets and the switch become one `boards/<project>.json` each (a gate's `reopen-with-agenda` is
 `reopen-with-ask`), the sweep memory is carried whole, and each session's `focusTask`/`focusAnchor`/`boardSkip`
-becomes `state/board/focus.json`. `legacyRef`, the session an owner or the daemon acted from and the switch's
+becomes a `focus_rows` row in `state/board/board.sqlite`. `legacyRef`, the session an owner or the daemon acted from and the switch's
 `migratedAt` have no v5 field and are listed in `notCarried` (`src/steps/board.ts` has the full mapping).
 
 Conversation (`src/steps/conversation.ts`) copies each ferret's `turns/` byte for byte to

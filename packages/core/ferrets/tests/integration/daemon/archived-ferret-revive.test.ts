@@ -16,6 +16,7 @@ import {
 } from '../../../contract/index.ts';
 import { T0 as CONTRACT_T0 } from '../../../contract/testing/index.ts';
 import { archivedSummaryReader, ferretReviver } from '../../../daemon/lib/registry/ferret-disk.ts';
+import { ferretsAgendaContext } from '../../../daemon/modules/agenda-context.ts';
 import { FerretRegistry } from '../../../daemon/lib/registry/registry.ts';
 import { parseSessionId } from '../../../daemon/lib/session-id.ts';
 import { memoryStorage, sessionConfig, sessionState } from '../../support/daemon/storage.ts';
@@ -157,5 +158,40 @@ describe('a retain that lands in the purge window (CORE-20 R1)', () => {
     await w.storage.retainSession(parseSessionId(LEAD));
     expect(w.storage.listSessions().map(row => String(row.id))).not.toContain(LEAD);
     expect(w.storage.isArchived(parseSessionId(LEAD))).toBe(false);
+  });
+});
+
+describe('an archived ferret in the agenda context (Asks reads who started it from get)', () => {
+  const stamp = (origin: 'warden' | 'human') =>
+    ({
+      v: 1,
+      at: '2026-11-01T00:00:00.000Z',
+      origin,
+      ...(origin === 'warden'
+        ? { warden: 'warden-1', wardenLineage: true, lineageSource: 'self_label' }
+        : { wardenLineage: false, lineageSource: 'none' }),
+    }) as never;
+
+  test('is still found by get with its recorded origin, so a Warden ferret stays the Warden’s and an owner ferret is read plain', async () => {
+    const w = await world();
+    for (const [id, origin] of [
+      [LEAD, 'human'],
+      [KID, 'warden'],
+    ] as const) {
+      const stamped = { ...record(id), provenance: stamp(origin) };
+      await w.files.write(FerretFiles, stamped, id);
+      w.registry.put(stamped);
+    }
+    await archive(w, [KID, LEAD]);
+    expect(w.registry.get(KID)).toBeUndefined();
+
+    const ctx = ferretsAgendaContext(w.registry, async () => undefined, w.read);
+
+    expect((await ctx.get(LEAD))?.origin).toBe('human');
+    expect((await ctx.get(KID))?.origin).toBe('warden');
+    expect(await ctx.has(KID)).toBe(true);
+    // A read does not bring either back.
+    expect(w.registry.get(KID)).toBeUndefined();
+    expect(w.revived).toEqual([]);
   });
 });
