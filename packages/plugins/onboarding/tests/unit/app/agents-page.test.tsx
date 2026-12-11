@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { StepHost } from '@ferretry/kernel/contract';
+import type { ToolInstallProgress } from '@ferretry/plugin-runtimes/contract';
 import { AgentsPage, type InstallTarget } from '../../../app/features/agents/agents-page.tsx';
 import { type Harness, type HostTool, type Provider, hostToolsOf } from '../../../app/features/agents/agents-model.ts';
 
@@ -63,6 +64,7 @@ interface Options {
   readonly hosts?: Readonly<Record<string, HostTool>>;
   readonly install?: (targets: readonly InstallTarget[]) => Promise<void>;
   readonly recheckMs?: number;
+  readonly readProgress?: () => Promise<ToolInstallProgress>;
 }
 
 const mountPage = async (options: Options = {}) => {
@@ -75,6 +77,7 @@ const mountPage = async (options: Options = {}) => {
       hosts={options.hosts ?? HOSTS}
       {...(options.install === undefined ? {} : { install: options.install })}
       {...(options.recheckMs === undefined ? {} : { recheckMs: options.recheckMs })}
+      {...(options.readProgress === undefined ? {} : { readProgress: options.readProgress, progressMs: 20 })}
     />,
   );
   return fake;
@@ -202,7 +205,7 @@ describe('Which AI tools should your ferrets use?', () => {
       } as never),
       list: async () => [CLAUDE, { ...CODEX_MISSING, accepts: ['openai', 'api-key'] }],
     });
-    expect(rowText('codex')).toContain('We install it (pinned)');
+    expect(rowText('codex')).toContain('Downloads the official release, checked first');
     expect(pageText().toLowerCase()).not.toContain('npm');
   });
 
@@ -326,6 +329,77 @@ describe('Next installs what was ticked, and only that', () => {
       await expect(running).rejects.toThrow('could not be installed');
     });
     expect(rowText('codex')).not.toContain('Installing…');
+  });
+
+  it("shows how each tool is installed and the daemon's real step while it installs, and no step before it is asked", async () => {
+    let stage: ToolInstallProgress['items'][number]['stage'] = 'installing';
+    let finish: () => void = () => undefined;
+    await mountPage({
+      install: () => new Promise<void>(resolve => (finish = resolve)),
+      readProgress: async () => ({
+        running: true,
+        items: [{ harness: 'codex', how: 'Download Codex 1.0 from its official release.', stage }],
+      }),
+    });
+    expect(view?.container.querySelector('[data-install-progress]')).toBeNull();
+    await interact(() => box('codex').click());
+    let running: Promise<void> | undefined;
+    await interact(() => {
+      running = held.save?.();
+    });
+    await settle(80);
+    const item = must(view?.container.querySelector('[data-install-item="codex"]'), 'the install item');
+    expect(item.textContent).toContain('Download Codex 1.0 from its official release.');
+    expect(item.querySelector('[data-install-step="installing"]')?.getAttribute('data-step-state')).toBe('now');
+    expect(item.querySelector('[data-install-step="installing"] [data-spinner]')).not.toBeNull();
+    expect(item.querySelector('[data-install-step="waiting"]')?.getAttribute('data-step-state')).toBe('done');
+    expect(item.querySelector('[data-install-step="checking"]')?.getAttribute('data-step-state')).toBe('next');
+    stage = 'checking';
+    await settle(80);
+    expect(view?.container.querySelector('[data-install-step="checking"]')?.getAttribute('data-step-state')).toBe(
+      'now',
+    );
+    await interact(async () => {
+      finish();
+      await running;
+    });
+  });
+
+  it("says why a tool failed in the installer's own sentence, with a Retry that installs that tool again and reads the registry", async () => {
+    const sentence = 'Codex could not be installed: The download is not the release this version expects.';
+    let installs = 0;
+    let installedNow = false;
+    await mountPage({
+      list: async () =>
+        installedNow ? [CLAUDE, { ...CODEX_MISSING, install: { found: true, version: '1.0.0' } }] : INSTALLED,
+      install: async () => {
+        installs += 1;
+        if (installs === 1) throw new Error(sentence);
+        installedNow = true;
+      },
+      readProgress: async () => ({
+        running: false,
+        items: [
+          installedNow
+            ? { harness: 'codex', how: 'Download Codex.', stage: 'done' }
+            : { harness: 'codex', how: 'Download Codex.', stage: 'failed', sentence },
+        ],
+      }),
+    });
+    await interact(() => box('codex').click());
+    await interact(async () => {
+      await expect(held.save?.()).rejects.toThrow('could not be installed');
+    });
+    await settle(60);
+    expect(view?.container.querySelector('[data-install-failed]')?.textContent).toBe(sentence);
+    expect(view?.container.querySelector('[data-install-steps]')).toBeNull();
+    await interact(() =>
+      must(view?.container.querySelector<HTMLElement>('[data-install-retry="codex"]'), 'Retry').click(),
+    );
+    await settle(80);
+    expect(installs).toBe(2);
+    expect(view?.container.querySelector('[data-install-item="codex"]')).toBeNull();
+    expect(rowText('codex')).toContain('Installed 1.0.0');
   });
 
   it('installs nothing when only installed tools are ticked (no commit is held at all)', async () => {

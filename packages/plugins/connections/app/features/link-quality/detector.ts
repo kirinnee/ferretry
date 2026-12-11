@@ -9,6 +9,10 @@
  * OFF only after {@link FAST_FOR_MS} below {@link FAST_RTT_MS} with no drop, so a link that flickers does not flap the
  *     screen. Between the two thresholds nothing changes.
  *
+ * A DROP IS COUNTED ONCE PER OUTAGE: one cut ends every session the page holds at once (several request lanes, more than
+ * one machine), so drops that land within {@link OUTAGE_MS} of the first are the same outage. Which drops count at all is
+ * the caller's (the store keeps only those that say THIS link failed).
+ *
  * A measurement is only as good as it is new. A round trip older than {@link RTT_STALE_MS} is forgotten, and when the
  * newest one is that old the two sustained timers (slow for 30 s, fast for 2 min) start over: a gap in the measurement
  * is not time spent slow or fast. A drop or a browser hint needs no measurement and works either way.
@@ -18,7 +22,7 @@
  */
 
 /** Median round trip at or above this is a slow link. */
-export const SLOW_RTT_MS = 600;
+const SLOW_RTT_MS = 600;
 /** The median must hold slow this long before the mode turns on. */
 export const SLOW_FOR_MS = 30_000;
 /** Median round trip below this counts toward turning the mode off. */
@@ -27,7 +31,9 @@ const FAST_RTT_MS = 300;
 export const FAST_FOR_MS = 120_000;
 /** This many drops inside {@link DROPS_WINDOW_MS} turn the mode on. */
 export const DROPS_TO_TURN_ON = 2;
-const DROPS_WINDOW_MS = 5 * 60_000;
+export const DROPS_WINDOW_MS = 5 * 60_000;
+/** Drops this close to the first of an outage are the same outage: one cut ends every session at once. */
+export const OUTAGE_MS = 15_000;
 /** Drops older than this are forgotten by the detector. */
 const DROPS_KEPT_MS = 10 * 60_000;
 /**
@@ -55,6 +61,12 @@ export interface LinkHints {
   readonly saveData?: boolean;
 }
 
+/** Why the mode turned on: what was measured, so the banner can say it. */
+export type LinkReason =
+  | { readonly kind: 'slow'; readonly medianMs: number }
+  | { readonly kind: 'drops'; readonly outages: number }
+  | { readonly kind: 'browser' };
+
 /** What the detector remembers between readings. A plain value: the store owns where it lives. */
 export interface LinkState {
   /** Newest last, at most {@link RTT_SAMPLES_KEPT}, none older than {@link RTT_STALE_MS} at the last reading. */
@@ -65,6 +77,8 @@ export interface LinkState {
   readonly fastSince: number | undefined;
   /** The decision so far (the hysteresis memory). */
   readonly saver: boolean;
+  /** Why it is on, kept from the reading that turned it on; `undefined` while it is off. */
+  readonly reason: LinkReason | undefined;
 }
 
 export const INITIAL_LINK_STATE: LinkState = Object.freeze({
@@ -72,6 +86,7 @@ export const INITIAL_LINK_STATE: LinkState = Object.freeze({
   slowSince: undefined,
   fastSince: undefined,
   saver: false,
+  reason: undefined,
 });
 
 /** Everything one reading sees. `dropsAt` are the epoch ms of drops that count (the caller leaves out hidden-page ones). */
@@ -89,6 +104,16 @@ export function median(values: readonly number[]): number | undefined {
   const sorted = [...values].sort((left, right) => left - right);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1 ? sorted[mid] : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
+}
+
+/** The start of each outage: the drops, oldest first, with every drop within {@link OUTAGE_MS} of its outage's first folded in. */
+export function outagesOf(dropsAt: readonly number[]): readonly number[] {
+  const starts: number[] = [];
+  for (const at of [...dropsAt].sort((left, right) => left - right)) {
+    const last = starts.at(-1);
+    if (last === undefined || at - last > OUTAGE_MS) starts.push(at);
+  }
+  return starts;
 }
 
 /** Whether the browser itself says the link is poor: 2g, a data saver, or a coarse round trip already slow. */
@@ -111,7 +136,7 @@ export function readLink(state: LinkState, reading: LinkReading): LinkState {
   const middle = median(rtts.map(sample => sample.ms));
   const priorSlowSince = measured ? state.slowSince : undefined;
   const priorFastSince = measured ? state.fastSince : undefined;
-  const recent = reading.dropsAt.filter(at => now - at <= DROPS_KEPT_MS && at <= now);
+  const recent = outagesOf(reading.dropsAt.filter(at => now - at <= DROPS_KEPT_MS && at <= now));
   const inWindow = recent.filter(at => now - at <= DROPS_WINDOW_MS).length;
   const lastDrop = recent.length === 0 ? undefined : Math.max(...recent);
 
@@ -122,8 +147,18 @@ export function readLink(state: LinkState, reading: LinkReading): LinkState {
   const fastSince = quiet ? (priorFastSince ?? now) : undefined;
 
   const slow = slowSince !== undefined && now - slowSince >= SLOW_FOR_MS;
-  const turnOn = slow || inWindow >= DROPS_TO_TURN_ON || hintsSayBad(reading.hints);
+  const dropping = inWindow >= DROPS_TO_TURN_ON;
+  const browser = hintsSayBad(reading.hints);
   const turnOff = fastSince !== undefined && now - fastSince >= FAST_FOR_MS;
-  const saver = turnOn ? true : state.saver && !turnOff;
-  return { rtts, slowSince, fastSince, saver };
+  const saver = slow || dropping || browser ? true : state.saver && !turnOff;
+  const reason: LinkReason | undefined = !saver
+    ? undefined
+    : state.saver && state.reason !== undefined
+      ? state.reason
+      : slow && middle !== undefined
+        ? { kind: 'slow', medianMs: middle }
+        : dropping
+          ? { kind: 'drops', outages: inWindow }
+          : { kind: 'browser' };
+  return { rtts, slowSince, fastSince, saver, reason };
 }

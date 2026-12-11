@@ -388,6 +388,13 @@ export interface ShellProvides {
    */
   readonly device?: Readonly<Record<string, View<DeviceViewProps>>>;
   /**
+   * Any plugin: small status indicators of THIS DEVICE (not of one machine), drawn in the top chrome — the phone's title bar,
+   * and the top row of the side bar (wide, and the phone's menu, so a page with no title bar still reaches them). Each is a
+   * compact control that draws nothing while it has nothing to say; it is drawn with no daemon and no client, like a device
+   * view, and may be drawn in more than one place at once, so it keeps no state of its own in the DOM.
+   */
+  readonly indicators?: Readonly<Record<string, View<Record<string, never>>>>;
+  /**
    * Any plugin: told when the person TAPPED a notification of a machine and the shell routed them there (S6), with that
    * machine's guarded client for this plugin (as a hook's) and the routed address plus the daemon's own tag of the line
    * tapped. It gets the routed URL and the tag — NEVER the push body, which the page never sees. Called only for a machine
@@ -636,6 +643,20 @@ export interface RegisteredDeviceView {
 export function registeredDeviceViews(surfaces: readonly SurfaceEntry[]): readonly RegisteredDeviceView[] {
   return surfaces.flatMap(entry =>
     Object.entries(shellProvidesOf(entry)?.device ?? {}).map(([id, view]) => ({ plugin: entry.id, id, view })),
+  );
+}
+
+/** One plugin's top-chrome indicator, as the shell draws it. */
+export interface RegisteredIndicator {
+  readonly plugin: string;
+  readonly id: string;
+  readonly view: View<Record<string, never>>;
+}
+
+/** Every plugin's top-chrome indicators, in registry order (a skeleton half provides none). */
+export function registeredIndicators(surfaces: readonly SurfaceEntry[]): readonly RegisteredIndicator[] {
+  return surfaces.flatMap(entry =>
+    Object.entries(shellProvidesOf(entry)?.indicators ?? {}).map(([id, view]) => ({ plugin: entry.id, id, view })),
   );
 }
 

@@ -267,8 +267,8 @@ export function registerAgentsStep(options: AgentsStepOptions): void {
       const agy = page.rows.find(row => row.id === 'antigravity');
       if (agy?.disabled !== true || !agy.text.includes('antigravity.google/download'))
         fails.push('Antigravity is not shown as install-it-yourself and not pickable');
-      if (!page.rows.find(row => row.id === 'opencode')?.text.includes('We install it (pinned)'))
-        fails.push('OpenCode does not say "We install it (pinned)"');
+      if (!page.rows.find(row => row.id === 'opencode')?.text.includes('Downloads the official release'))
+        fails.push('OpenCode does not say how it is installed');
       if (page.heads.join('|') !== 'On this computer|More tools|Built in') fails.push(`groups ${page.heads.join('|')}`);
     }
     if (!/selected|Nothing selected/u.test(page.status)) fails.push(`status line: ${page.status}`);
@@ -314,6 +314,51 @@ export function registerAgentsStep(options: AgentsStepOptions): void {
             await context.close();
           }
           expect(failed.join('\n'), 'looks that failed a hard check').toBe('');
+        });
+  });
+
+  describe('F9003: a tool being installed shows how, its real step, and why it failed with a Retry', () => {
+    for (const [width, mode] of options.pairs)
+      for (const install of ['running', 'failed'] as const)
+        it(`${width}-${mode}: install ${install}`, async () => {
+          const { context, tab } = await session(width, mode);
+          try {
+            await tab.goto(
+              `${server?.url.origin ?? ''}/?facts=mixed&install=${install}&style=studio&palette=studio&mode=${mode}&motion=reduced`,
+            );
+            await tab.waitForSelector('[data-choice="opencode"]');
+            await tab.waitForFunction(() => document.querySelector('[data-agent-status]')?.textContent !== '');
+            await tab.locator('[data-choice="opencode"] .fy-cl__title').click();
+            await tab
+              .getByRole('button', { name: /^(Next|Claude Code)/ })
+              .first()
+              .click();
+            await tab.waitForSelector('[data-install-item="opencode"]');
+            await tab.waitForTimeout(900);
+            const seen = await tab.evaluate(() => ({
+              how: document.querySelector('[data-install-how]')?.textContent ?? '',
+              steps: [...document.querySelectorAll('[data-install-step]')].map(step =>
+                step.getAttribute('data-step-state'),
+              ),
+              failed: document.querySelector('[data-install-failed]')?.textContent ?? '',
+              retry: document.querySelector('[data-install-retry]') !== null,
+              overflow: Math.max(
+                document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                document.body.scrollWidth - document.body.clientWidth,
+              ),
+            }));
+            expect(seen.how).toContain('Download OpenCode 1.2.3');
+            expect(seen.overflow).toBe(0);
+            if (install === 'running') expect(seen.steps).toEqual(['done', 'now', 'next']);
+            else {
+              expect(seen.failed).toContain('thrown away');
+              expect(seen.retry).toBe(true);
+            }
+            if (shotsDir !== '')
+              await tab.screenshot({ path: join(shotsDir, `install-${install}-studio-${width}-${mode}.png`) });
+          } finally {
+            await context.close();
+          }
         });
   });
 

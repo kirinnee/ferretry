@@ -6,6 +6,7 @@ import {
   LIVE_VOICE_STORAGE_KEY,
   STT_SETTINGS_STORAGE_KEY,
   VOICE_DATABASE,
+  VOICE_MODE_HINT_STORAGE_KEY,
 } from '../../../app/lib/storage-names.ts';
 
 describe('the browser-side names (§9.4)', () => {
@@ -13,6 +14,7 @@ describe('the browser-side names (§9.4)', () => {
     expect(STT_SETTINGS_STORAGE_KEY).toBe(localKey('voice', 'stt-settings'));
     expect(LIVE_VOICE_STORAGE_KEY).toBe(localKey('voice', 'live-settings'));
     expect(DICTATION_DEBUG_STORAGE_KEY).toBe(localKey('voice', 'dictation-debug'));
+    expect(VOICE_MODE_HINT_STORAGE_KEY).toBe(localKey('voice', 'voice-mode-hint'));
     expect(VOICE_DATABASE).toBe(databaseName('voice'));
   });
 

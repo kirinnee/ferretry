@@ -6,11 +6,19 @@ import { destinationPath, useRouter } from '../router/router.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { firstRunEntry, PAIR_SCREEN } from './first-run.ts';
 import { UnsavedChangesGuard, useAskBeforeLeaving } from '../compose/unsaved-guard.tsx';
-import { DeviceSettingsBody } from './device-settings-page.tsx';
+import { AppearanceSettingsBody, DeviceSettingsBody } from './device-settings-page.tsx';
 import { Link } from './link.tsx';
 import { SettingsNav } from './settings-nav.tsx';
 import { PanelTitleContext } from '../compose/panel-title.ts';
-import { DEVICE_TAB, resolveSettingsTab, SCOPE_WORDS, scopeOf } from './settings-tab.ts';
+import {
+  APPEARANCE_TAB,
+  DEVICE_TAB,
+  resolveSettingsTab,
+  SCOPE_WORDS,
+  SHELL_PAGES,
+  scopeOf,
+  type ShellPage,
+} from './settings-tab.ts';
 import { Loading } from '../ui/loading.tsx';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
 import { PanelSlot, PluginView, ShellLine } from './views.tsx';
@@ -193,20 +201,23 @@ export function DaemonSettingsPage({
   // A phone's bare /settings is the LIST and nothing else: no tab is marked and none is mounted behind it (a wide screen
   // opens the first tab beside the list, so it keeps one).
   const listOnly = viewport === 'phone' && tab === undefined;
-  // This device's own section is the shell's, not a plugin's: it takes the panel when the address names it.
-  const deviceOpen = tab === DEVICE_TAB && tabId === undefined;
-  const active = choice.kind === 'tab' && !listOnly && !deviceOpen ? choice.tab : undefined;
+  // The shell's own pages (Look and feel, This device) are not a plugin's: one takes the panel when the address names it.
+  const shellPage: ShellPage | undefined =
+    tabId !== undefined ? undefined : tab === DEVICE_TAB ? 'device' : tab === APPEARANCE_TAB ? 'appearance' : undefined;
+  const shellEntry = SHELL_PAGES.find(entry => entry.page === shellPage);
+  const active = choice.kind === 'tab' && !listOnly && shellPage === undefined ? choice.tab : undefined;
   // A tab the address NAMES (a click on its link, or a deep link) takes focus (a screen reader says its name) and the
   // page opens at ITS TOP: the panel sits beside the list now, so there is nothing to scroll past. A bare /settings
   // steals no focus, and a Back/Forward/reload whose scroll was saved is the scroll memory's to put back.
   const pageRef = useRef<HTMLDivElement>(null);
-  const named = deviceOpen
-    ? DEVICE_TAB
-    : tab === undefined
-      ? undefined
-      : active === undefined
+  const named =
+    shellPage !== undefined
+      ? shellPage
+      : tab === undefined
         ? undefined
-        : `${active.plugin}/${active.id}`;
+        : active === undefined
+          ? undefined
+          : `${active.plugin}/${active.id}`;
   useEffect(() => {
     const page = pageRef.current;
     if (named === undefined || page === null || scroll.page(entryKey) !== null) return;
@@ -243,14 +254,14 @@ export function DaemonSettingsPage({
             machine={paired === undefined ? 'This machine' : daemonTitle(paired)}
             tabs={tabs}
             active={active}
-            deviceActive={deviceOpen}
+            shellActive={shellPage}
             named={named !== undefined}
           />
           {viewport === 'phone' ? null : <ResizeHandle panel="settings-nav" edge="end" label="settings list" />}
-          {deviceOpen ? (
-            <section ref={pageRef} className="fy-settings-page" aria-label="This device" tabIndex={-1}>
-              <h2 className="fy-settings-title">This device</h2>
-              <DeviceSettingsBody />
+          {shellEntry !== undefined ? (
+            <section ref={pageRef} className="fy-settings-page" aria-label={shellEntry.label} tabIndex={-1}>
+              <h2 className="fy-settings-title">{shellEntry.label}</h2>
+              {shellEntry.page === 'device' ? <DeviceSettingsBody /> : <AppearanceSettingsBody />}
             </section>
           ) : choice.kind === 'none' ? (
             <ShellLine>No plugin on this daemon has settings.</ShellLine>

@@ -321,18 +321,18 @@ describe('Voice settings in the real Settings shell', () => {
         }
       });
 
-  it('the Voice nav lists the device tab under This device and the clean-up tab under the machine', async () => {
+  it('the Audio nav lists the device tabs in this browser’s block and the clean-up tab under the machine', async () => {
     const { page, close } = await open(VIEWPORTS[1], 'light', 'voice');
     try {
       const nav = page.locator('nav[aria-label="Plugin settings"]');
       const text = (await nav.innerText()).replace(/\s+/g, ' ');
-      // Two headed blocks: the browser's own, then the machine's (r10 S1), and Voice sits in the first.
-      expect(text).toMatch(/JUST THIS DEVICE.*Voice.*WORKSHOP-HOST · EVERY DEVICE/i);
+      // Two headed blocks: the browser's own, then the machine's (r10 S1), and Audio's device tabs sit in the first.
+      expect(text).toMatch(/JUST THIS DEVICE.*Audio.*Dictation.*Voice mode.*Read aloud.*WORKSHOP-HOST · EVERY DEVICE/i);
       await page.evaluate(() => {
         for (const each of document.querySelectorAll<HTMLDetailsElement>('nav details')) each.open = true;
       });
       expect(await nav.locator('a', { hasText: 'Voice clean-up' }).count()).toBe(1);
-      expect(await nav.locator('a', { hasText: /^Voice$/ }).count()).toBe(1);
+      expect(await nav.locator('a', { hasText: /^Dictation$/ }).count()).toBe(1);
     } finally {
       await close();
     }

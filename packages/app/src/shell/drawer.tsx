@@ -8,6 +8,7 @@ import { useShell } from './context.tsx';
 import { drawerState, useDrawerCollapsed, useDrawerOpen } from './drawer-state.ts';
 import { DrawerFind } from './drawer-find.tsx';
 import { DrawerDock, DrawerNav, navPlacement } from './drawer-nav.tsx';
+import { ShellIndicators } from './indicators.tsx';
 import { MachineItem } from './machine-switcher.tsx';
 import { useApplyPanelWidths } from './panel-widths.ts';
 import { SideBody, useSideHolds } from './side-column.tsx';
@@ -101,6 +102,9 @@ export function Drawer({
         <MachineItem daemon={daemon} rail={rail} />
         <div className="fy-drawer__bar">
           <DrawerFind findRef={findRef} onOpen={onFind} rail={rail} />
+          {/* This device's status indicators (a slow link): beside Find on a wide screen, and in the phone's menu, which a
+          page with no title bar (a ferret's chat) still opens. */}
+          <ShellIndicators />
           <button
             type="button"
             className="fy-drawer__toggle"

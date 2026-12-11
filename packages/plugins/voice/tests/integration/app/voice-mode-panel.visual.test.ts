@@ -222,13 +222,16 @@ describe('Voice mode panel', () => {
         }
       });
 
-      it(`a machine without speech leaves the composer and says where to install it (${viewport.name}, ${theme})`, async () => {
+      it(`a machine without speech leaves the composer and offers to install it (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open('notinstalled');
         try {
           await tab.locator('[data-voice-mode-start]').click();
           const notice = tab.locator('[data-voice-mode-notice]');
           await notice.waitFor({ state: 'visible' });
-          expect(await notice.innerText()).toContain('Settings › Voice › Voice mode');
+          expect(await notice.innerText()).toContain('Voice mode needs speech installed on Studio Mac');
+          const install = tab.locator('[data-voice-install]');
+          expect(await install.innerText()).toContain('Install speech (699 MB) on Studio Mac');
+          expect((await install.boundingBox())?.height).toBeGreaterThanOrEqual(44);
           expect(await tab.locator('[data-fake-composer]').isVisible()).toBe(true);
           expect((await fakeOf(tab)).starts).toEqual([]);
           expect(await overflow(tab)).toBeLessThanOrEqual(0);

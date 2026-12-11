@@ -46,7 +46,7 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   a windowed-sinc filter, `resample.ts`) and queued; the pieces of one line are packed into consecutive slots so no slot but
   the line's last is part empty. A unit carries one line's sound only. At most 16 lines wait; a 17th is refused for that line
   (`queue_full`), and no more than 30 s of sound waits to be sent before the next line is made.
-- **The device voice is the fallback, never both.** A line the machine could not speak (`reply_voice_absent`,
+- **The device voice is the fallback, never both.** A line the machine could not speak (`reply_voice_absent`, `reply_voice_slow`,
   `reply_voice_failed`, `queue_full`) comes back `failed`, and the browser's `createReplySpeaker` reads it with the device's
   voice **only if no sound of it had begun** (a person would otherwise hear its start twice). Voice mode's panel gets the same
   rule through `createMachineSpeaker` (a whole reading, not one line). `absent` is also what a stream
@@ -58,6 +58,17 @@ Without it voice mode still listens, and the device's own voice reads the reply,
 - **Hear it.** Settings › Voice › Voice mode › Reply voice has **Hear it**: it opens a real stream with `reply: 'machine'`
   and a **silent** microphone (the room's sound never leaves the page), sends one sentence, plays what comes back, and says
   how long the first sound took. It is the whole path, so what a person hears and what it costs are the same test.
+  **It always ends.** Every step has a time limit, a plain sentence and **Try again** (`HEAR_IT_LIMITS`): the machine says
+  whether it has a voice within 15 s, the first sound comes within 8 s of the line, the sentence is whole within 15 s of its
+  first sound, and it is heard to its end within the sound's length plus 3 s; 30 s stops the whole test. A close with no
+  sentence says which (`end-sentence.ts`), and a silent-microphone codec that cannot start says so. Measured (n=6): the
+  voice is ready in 1.7 to 3.0 s cold, first sound 0.4 to 0.6 s after the line, the whole test 2.6 to 5.4 s. Voice mode's
+  machine voice has the same first-sound limit (8 s, then the device's own voice reads the line).
+- **The daemon says what happened.** `ReplyOut.begin` gives the voice **20 s** to load (`WARM_DEADLINE_MS`; cold loads measure
+  1.7 to 3 s). A miss sets the reply `absent`, hands the waiting lines back as `reply_voice_slow`, and lets the load go on.
+  Every outcome is logged, counts and codes only, never words: `voice.reply.warm {stream, ms, outcome: ready|absent|timeout,
+code}`, `voice.stream.speak_failed {stream, line, piece, code}` and `voice.stream.end {stream, purpose, code, ms, unitsIn,
+linesSpoken}`.
 - **Declared gaps.** The reply voice's English front end is sherpa-onnx's lexicon (sherpa-onnx 2.x dropped espeak-ng): a
   word that is not in the lexicon (a product name such as Kubernetes) is skipped, not spelled out; numbers are written out first
   (`spokenNumbers`: "1,204" is "one thousand two hundred four") because the lexicon has no digits. Voices other than `af_heart` and speed are not here. The

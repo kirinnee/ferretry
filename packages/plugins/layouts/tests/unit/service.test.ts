@@ -47,6 +47,28 @@ describe('layouts service', () => {
     expect(overridden.tree.calls).toEqual([]);
   });
 
+  test('a built-in is never written to config/layouts: not on use, set, reset or a fresh machine, so a built-in fix reaches every machine', async () => {
+    // A fresh machine serves the built-in as it is NOW, voice button included.
+    const fresh = make();
+    expect(fresh.service.current().layout['composer.tools']).toContain('voice-mode-button');
+    const { service, tree } = make({ 'layout.yaml': { layout: 'default' } });
+    await service.use('compact');
+    await service.set([{ path: 'density', value: 'compact' }]);
+    await service.reset();
+    const items = tree.calls.filter(call => call.where.startsWith('layouts/'));
+    expect(items).toEqual([]);
+    expect([...tree.documents.keys()].filter(key => key.startsWith('layouts/'))).toEqual([]);
+    // An override that names only other keys leaves composer.tools to the built-in list.
+    const overridden = make({ 'layout.yaml': { layout: 'default', overrides: { density: 'compact' } } });
+    expect(overridden.service.current().layout['composer.tools']).toContain('voice-mode-button');
+  });
+
+  test('only "save" copies a layout into config/layouts, and the copy is the list as it was then (a list means exactly what it names)', async () => {
+    const { service, tree } = make();
+    await service.save('mine');
+    expect(tree.documents.get('layouts/mine')).toMatchObject({ 'composer.tools': DEFAULT_LAYOUT['composer.tools'] });
+  });
+
   test('a refused set writes nothing', async () => {
     const { service, tree } = make();
     const result = await service.set([{ path: 'nav.side', value: 'diagonal' }]);

@@ -87,7 +87,7 @@ const open = async (viewport: (typeof VIEWPORTS)[number]) => {
   tab.setDefaultTimeout(10_000);
   const problems: string[] = [];
   tab.on('pageerror', error => problems.push(error.message));
-  await tab.goto(`${origin}/settings`);
+  await tab.goto(`${origin}/d/ws/settings/appearance`);
   await tab.waitForSelector('[data-specimen]');
   return { tab, problems, close: async () => await context.close() };
 };
@@ -100,7 +100,7 @@ const choose = async (tab: Page, style: string, palette: string, mode: string): 
   await tab.waitForTimeout(1_500);
 };
 
-describe('Settings › This device › Look', () => {
+describe('Settings › Look and feel', () => {
   for (const viewport of VIEWPORTS) {
     it(`${viewport.name}: 5 styles x 2 palettes x light/dark each draw the cards, chips and one specimen without overflow`, async () => {
       const { tab, problems, close } = await open(viewport);

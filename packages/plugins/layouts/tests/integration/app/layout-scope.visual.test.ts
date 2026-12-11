@@ -1,10 +1,10 @@
 /**
- * THE LAYOUT PAGE SAYS WHERE A CHANGE IS SAVED ONCE (S-46), in a real browser over fake data, INSIDE THE REAL SETTINGS SHELL
- * (`fixtures/layout-scope-register.tsx` over the app's `settings-shell-scene.tsx`). The page's switch ("Same on all my devices" /
- * "Just this device") is the one place that says it, so nothing around it may say otherwise: the tab is not filed under the nav's
- * "Just this device" block while the switch opens on "Same on all my devices", and no second chip repeats the switch.
+ * THE LAYOUT PAGE IS DEVICE-FIRST AND SAYS SO ONCE, in a real browser over fake data, INSIDE THE REAL SETTINGS SHELL
+ * (`fixtures/layout-scope-register.tsx` over the app's `settings-shell-scene.tsx`). A layout is a device's look, so the tab is filed
+ * under the nav's "Just this device" block (with Look and feel), the page opens saving on this device, "Use on all my devices" is an
+ * explicit button, and no second chip repeats the page's own words.
  *
- * Set `FY_LAYOUT_SCOPE_SHOTS_DIR` to keep `<viewport>-<case>.png` (1440 and 390, light and dark).
+ * Set `FY_LAYOUT_SCOPE_SHOTS_DIR` to keep `<viewport>-<case>.png` (1280 and 390, light and dark).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -64,15 +64,15 @@ afterAll(async () => {
 });
 
 const VARIANTS = [
-  { name: '1440-light', width: 1_440, height: 900, phone: false, scheme: 'light' },
-  { name: '1440-dark', width: 1_440, height: 900, phone: false, scheme: 'dark' },
+  { name: '1280-light', width: 1_280, height: 900, phone: false, scheme: 'light' },
+  { name: '1280-dark', width: 1_280, height: 900, phone: false, scheme: 'dark' },
   { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
 
 describe('the Layout page says where a change is saved once', () => {
   for (const variant of VARIANTS) {
-    it(`${variant.name}: the nav does not file Layout under "Just this device" and no chip repeats the switch`, async () => {
+    it(`${variant.name}: the nav files Layout with this device's look and the page saves on this device first`, async () => {
       const context = await browser.newContext({
         viewport: { width: variant.width, height: variant.height },
         deviceScaleFactor: variant.phone ? 2 : 1,
@@ -99,11 +99,12 @@ describe('the Layout page says where a change is saved once', () => {
           );
           return link?.closest('section')?.getAttribute('aria-labelledby') ?? 'no-nav-link';
         });
-        expect(blockOfLayout, 'Layout is filed under the machine block, not "Just this device"').toBe(
-          'fy-settings-block-machine',
+        expect(blockOfLayout, 'Layout is filed with this device, not under the machine').toBe(
+          'fy-settings-block-device',
         );
-        expect(await tab.locator('[data-layout-scope-chip]').count(), 'the switch is the only statement').toBe(0);
-        expect(await tab.locator('[data-layout-scope]').getAttribute('data-layout-scope')).toBe('all');
+        expect(await tab.locator('[data-layout-scope-chip]').count(), 'the page is the only statement').toBe(0);
+        expect(await tab.locator('[data-layout-scope]').getAttribute('data-layout-scope')).toBe('device');
+        expect(await tab.getByRole('button', { name: 'Use on all my devices' }).count(), 'an explicit button').toBe(1);
         expect(problems).toEqual([]);
       } finally {
         await context.close();
