@@ -133,6 +133,18 @@ export class RendezvousBridge {
     if (quiet < 10) throw new Error('the bridge never went quiet');
   }
 
+  /**
+   * The machine's own connection to the rendezvous ends (its link blipped, it restarted): the real rendezvous tells every
+   * session it holds that the daemon left, with its own close code (`4404`), and the browser hears that close.
+   */
+  async daemonLeaves(): Promise<void> {
+    const socket = this.#daemonSocket;
+    if (socket === undefined) throw new Error('no daemon is admitted');
+    await this.rendezvous.webSocketClose(socket as RelaySocket);
+    this.#drain();
+    await this.settle();
+  }
+
   /** Cancel every timer the daemon's link armed. */
   dispose(): void {
     for (const handle of this.#timers) clearTimeout(handle);

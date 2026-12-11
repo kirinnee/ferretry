@@ -6,6 +6,7 @@
  * talks to a machine.
  */
 import { createRoot } from 'react-dom/client';
+import type { CarrierDrop } from '../../../../app/lib/carrier-drops.ts';
 import { linkIndicatorView } from '../../../../app/features/link-quality/link-indicator.tsx';
 import { LinkModeStore } from '../../../../app/features/link-quality/link-mode-store.ts';
 import { LinkModeStatus } from '../../../../app/features/link-quality/link-mode-status.tsx';
@@ -14,13 +15,23 @@ const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-dark';
 
 const clock = { at: 0 };
+// A drop log the test adds to (`window.__drop(seconds)`): `seconds` pass, then one counted drop (a cut session) is logged.
+let drops: readonly CarrierDrop[] = [];
+const dropListeners = new Set<() => void>();
 const store = new LinkModeStore({
   now: () => clock.at,
-  drops: { snapshot: () => [], subscribe: () => () => undefined },
+  drops: {
+    snapshot: () => drops,
+    subscribe: listener => {
+      dropListeners.add(listener);
+      return () => void dropListeners.delete(listener);
+    },
+  },
 });
 const w = window as unknown as {
   __store: LinkModeStore;
   __feed: (rttMs: number) => void;
+  __drop: (afterSeconds: number) => void;
   __navigated: string[];
 };
 w.__store = store;
@@ -29,6 +40,26 @@ w.__navigated = [];
 w.__feed = rttMs => {
   clock.at += 5_000;
   store.rtt(rttMs);
+};
+
+w.__drop = afterSeconds => {
+  clock.at += afterSeconds * 1_000;
+  drops = [
+    ...drops,
+    {
+      at: clock.at,
+      daemonId: 'fy_daemon_scene',
+      carrier: 'relay',
+      purpose: 'requests',
+      code: 1006,
+      reason: 'cut',
+      livedMs: 60_000,
+      lastHeardMs: 1_000,
+      hidden: false,
+      online: true,
+    },
+  ];
+  for (const listener of [...dropListeners]) listener();
 };
 
 const Indicator = linkIndicatorView(() => ({ mode: store }));
