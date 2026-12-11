@@ -1,9 +1,11 @@
 /**
  * The Voice mode button in the composer's tools (`composer.tools`): starts hands-free chat with THIS ferret.
  *
+ * It shows the icon AND the word "Talk" at every width: an icon alone was never found, and a phone shows no tooltip.
+ *
  * It asks the machine whether its speech is installed before it hides anything, so a machine without speech installed
- * leaves the composer where it is and says why in one sentence above it. It never installs: that is Settings › Voice ›
- * Voice mode, where the download's size and the memory it uses are shown.
+ * leaves the composer where it is and says why in one sentence above it, with a button that installs it (speech-install-offer.tsx).
+ * It never installs by itself: the person presses that button.
  *
  * THE PHONE'S OWN ENGINE is only ever the fallback: a machine that cannot be reached on press starts voice mode on the
  * phone with a banner that says so, and so does the person's choice to keep audio on this phone (Settings › Voice › Voice
@@ -70,12 +72,11 @@ export function VoiceModeButton({
         store.start(ferretId, view.machine, undefined, player);
         taken = true;
       } else
-        store.end(
-          ferretId,
-          view.state === 'installing'
-            ? `Voice mode is still installing on ${view.machine}. Try again when it is ready (Settings › Voice).`
-            : `Voice mode needs its speech installed on ${view.machine}: Settings › Voice › Voice mode.`,
-        );
+        store.end(ferretId, `Voice mode needs speech installed on ${view.machine}.`, {
+          machine: view.machine,
+          sizeBytes: view.sizeBytes,
+          installing: view.state === 'installing',
+        });
     } catch {
       store.start(ferretId, '', unreachableBanner('Your machine'));
     } finally {
@@ -86,7 +87,7 @@ export function VoiceModeButton({
   return (
     <Button
       aria-label="Start voice mode"
-      className="min-h-[44px] min-w-[44px] select-none px-2"
+      className="min-h-[44px] min-w-[44px] select-none gap-1 px-2"
       data-voice-mode-start=""
       disabled={state.active || checking}
       onClick={() => void press()}
@@ -96,6 +97,7 @@ export function VoiceModeButton({
       variant="ghost"
     >
       <AudioLines aria-hidden="true" size={18} />
+      <span>Talk</span>
     </Button>
   );
 }

@@ -121,3 +121,39 @@
   overflow-wrap: anywhere;
   padding: var(--gap-sm) var(--gap-md);
 }
+/* The notice with a way out (speech-install-offer.tsx): the sentence, a progress bar while installing, and the buttons, stacked so
+   a phone's width never clips the long "Install speech (699 MB) on <machine>" label. */
+.fy-voice-mode-notice--offer {
+  align-items: stretch;
+  flex-direction: column;
+}
+.fy-voice-mode-notice__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+.fy-voice-mode-notice--offer .fy-voice-mode-notice__actions > button {
+  white-space: normal;
+}
+:root .fy-voice-mode-notice--offer .fy-voice-mode-notice__actions > button {
+  min-height: max(var(--target-floor, 0px), 44px);
+}
+.fy-voice-mode-notice__bar {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  height: 8px;
+  overflow: hidden;
+}
+.fy-voice-mode-notice__bar > div {
+  background: var(--accent);
+  height: 100%;
+}
+/* The Talk button is an icon AND a word. Conversation's composer makes every button in its row a 44 px square under a coarse
+   pointer, which squeezed the icon out; this one keeps the 44 px floor (height and min-width) and sizes to its content. */
+@media (pointer: coarse) {
+  .fy-composer .fy-composer-row button[data-voice-mode-start] {
+    padding-inline: 10px;
+    width: auto;
+  }
+}

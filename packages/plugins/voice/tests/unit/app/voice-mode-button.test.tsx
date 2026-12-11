@@ -63,18 +63,25 @@ describe('the Voice mode button', () => {
     expect(button.disabled).toBe(true);
   });
 
-  test('speech not installed: nothing starts, and the sentence says where to install it', async () => {
+  test('the button says Talk, next to its icon, and keeps its name and a 44 px target', async () => {
+    const { button } = await press(async () => view({ state: 'not_installed', doneBytes: 0 }));
+    expect(button.textContent).toBe('Talk');
+    expect(button.getAttribute('aria-label')).toBe('Start voice mode');
+    expect(button.className).toContain('min-h-[44px]');
+    expect(button.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  test('speech not installed: nothing starts, and the notice offers to install it on that machine', async () => {
     const { store, button } = await press(async () => view({ state: 'not_installed', doneBytes: 0 }));
     expect(store.get('ferret-1').active).toBe(false);
-    expect(store.get('ferret-1').notice).toBe(
-      'Voice mode needs its speech installed on desk: Settings › Voice › Voice mode.',
-    );
+    expect(store.get('ferret-1').notice).toBe('Voice mode needs speech installed on desk.');
+    expect(store.get('ferret-1').offer).toEqual({ machine: 'desk', sizeBytes: 698_905_830, installing: false });
     expect(button.disabled).toBe(false);
   });
 
-  test('speech still installing says so', async () => {
+  test('speech still installing: the notice follows the install that is already going', async () => {
     const { store } = await press(async () => view({ state: 'installing', doneBytes: 1 }));
-    expect(store.get('ferret-1').notice).toContain('still installing on desk');
+    expect(store.get('ferret-1').offer).toEqual({ machine: 'desk', sizeBytes: 698_905_830, installing: true });
   });
 
   test('a machine that cannot be reached starts voice mode on the phone, with a banner that says why', async () => {
