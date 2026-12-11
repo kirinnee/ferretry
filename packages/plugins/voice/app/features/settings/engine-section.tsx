@@ -129,7 +129,7 @@ export function EngineSection({
     <SettingGroup label="Engine">
       <SettingRow
         name="How this device hears you"
-        hint="Pick one; install it from its tile"
+        hint="Each choice is a speech model and the engine that runs it."
         explanation={`${ENGINE_LIST_INTRO} ${INSTALL_FOOTNOTE}`}
       >
         <div className="fy-vs-body fy-vs-engines" data-engine-section="">

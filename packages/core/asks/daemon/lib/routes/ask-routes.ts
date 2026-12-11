@@ -166,16 +166,20 @@ async function mayRead(ctx: AskRouteContext, call: Call, board: string): Promise
   return caller === undefined || (await ctx.reach.mayTouch(caller, board).catch(() => false));
 }
 
-/** What a ferret caller reads of an item, resolved once per row. */
+/**
+ * What a ferret caller reads of an item, resolved once per row. An `archived` row (closed and old) is served to a READ
+ * (`reading`: show, versions, conversation) and is "not there" to an act, which closed asks refuse anyway.
+ */
 async function readable(
   ctx: AskRouteContext,
   call: Call,
   board: string,
   row: AskDb | undefined,
+  reading = false,
 ): Promise<{ readonly row: AskDb; readonly cover: Cover } | undefined> {
   // A board the caller may not read answers like an absent id (no existence oracle), before the row is even looked at.
   if (!(await mayRead(ctx, call, board))) return undefined;
-  if (row === undefined || row.state === 'archived' || !onBoard(row, board)) return undefined;
+  if (row === undefined || (row.state === 'archived' && !reading) || !onBoard(row, board)) return undefined;
   const cover = await coverOf(ctx.reach, ferretOf(call), board, row);
   return cover === 'omit' ? undefined : { row, cover };
 }
@@ -344,7 +348,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
 
   const item: RouteHandler = guarded(async call => {
     const ferret = pathFerret(call);
-    const found = await readable(ctx, call, ferret, await service.row(pathAsk(call)));
+    const found = await readable(ctx, call, ferret, await service.row(pathAsk(call)), true);
     if (found === undefined) return notThere();
     return jsonResponse(itemOfRow(shown(found), clock.now(), await service.dismissers([found.row.id])));
   });
@@ -363,7 +367,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
         'invalid',
       );
     const id = pathAsk(call);
-    const found = await readable(ctx, call, ferret, await service.row(id));
+    const found = await readable(ctx, call, ferret, await service.row(id), true);
     if (found === undefined) return notThere();
     // A Warden ask's conversation is not a ferret's to read; the page of an empty thread is what it gets.
     const { index, offset } = query.data;
@@ -407,7 +411,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
   const versions: RouteHandler = guarded(async call => {
     const ferret = pathFerret(call);
     const id = pathAsk(call);
-    const found = await readable(ctx, call, ferret, await service.row(id));
+    const found = await readable(ctx, call, ferret, await service.row(id), true);
     if (found === undefined) return notThere();
     const kept = found.cover === 'project' ? [] : (await asks.child(id as never, 'versions', { limit: 200 })).rows;
     const latest = kept.at(-1)?.v ?? 0;
@@ -433,7 +437,7 @@ export function askRoutes(service: AsksService, ctx: AskRouteContext, clock: { n
     const number = Number(decodeParameter(call.params.get('version') ?? ''));
     if (!Number.isSafeInteger(number) || number < 1)
       throw new NoEffectError(400, 'the version in the path is not a version number', 'invalid');
-    const found = await readable(ctx, call, ferret, await service.row(id));
+    const found = await readable(ctx, call, ferret, await service.row(id), true);
     if (found === undefined) return notThere();
     const kept = (await service.versionContent(id, number)) as
       | { at: string; content: Record<string, unknown> }

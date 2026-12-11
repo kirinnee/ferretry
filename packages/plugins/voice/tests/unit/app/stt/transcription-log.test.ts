@@ -494,7 +494,7 @@ describe('searchTranscriptionLog', () => {
     should(searchTranscriptionLog(entries, 'BOB').map(item => item.id)).deepEqual(['1']);
     should(searchTranscriptionLog(entries, 'quarterly bob').map(item => item.id)).deepEqual(['1']);
     should(searchTranscriptionLog(entries, 'quarterly alice')).have.length(0);
-    should(searchTranscriptionLog(entries, 'web speech').map(item => item.id)).deepEqual(['2']);
+    should(searchTranscriptionLog(entries, "browser's speech").map(item => item.id)).deepEqual(['2']);
     should(searchTranscriptionLog(entries, 'sess-a fix').map(item => item.id)).deepEqual(['1']);
     should(searchTranscriptionLog(entries, 'discarded').map(item => item.id)).deepEqual(['2']);
   });
@@ -502,7 +502,7 @@ describe('searchTranscriptionLog', () => {
 
 describe('TRANSCRIPTION_ENGINE_LABELS', () => {
   it('names browser voice and every catalog model', () => {
-    should(TRANSCRIPTION_ENGINE_LABELS['web-speech']).equal('Web Speech');
+    should(TRANSCRIPTION_ENGINE_LABELS['web-speech']).equal("Your browser's speech");
     for (const model of ON_DEVICE_MODELS)
       should(TRANSCRIPTION_ENGINE_LABELS[model.id]).equal(`${model.shortName} in-browser`);
   });

@@ -30,7 +30,7 @@ import { interact, mount, must } from '../../../../support/app/dom.ts';
 // A real catalog engine (the cards read its measured numbers by id), backed by the fakes below.
 const STREAMING: OnDeviceModel = must(
   ON_DEVICE_MODELS.find(model => model.id === 'google-audio-transcriber') ?? null,
-  'the Google live words model',
+  'the Parakeet 0.6B · live model',
 );
 
 class Store implements ModelInstaller {
@@ -136,10 +136,17 @@ const settle = async (): Promise<void> => {
 };
 
 describe('<EngineSection>', () => {
+  it('says in one line that each choice is a speech model and the engine that runs it', async () => {
+    const view = await mount(<EngineSection {...props()} />);
+    expect(view.container.textContent).toContain('Each choice is a speech model and the engine that runs it.');
+    expect(view.container.textContent).not.toContain('Pick one; install it from its tile');
+    await view.unmount();
+  });
+
   it('draws the cards, the Try it row and the downloaded list, and chooses through the one change port', async () => {
     const chosen: string[] = [];
     const view = await mount(<EngineSection {...props({ onChange: engine => chosen.push(engine) })} />);
-    // Exactly the shipped engines: Parakeet 110M, Google live words, and the browser's own.
+    // Exactly the shipped engines: Parakeet 110M, Parakeet 0.6B · live, and the browser's own.
     expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(3);
     expect(view.container.querySelector('[data-engine="off"]')).toBeNull();
     const radio = must(
@@ -164,7 +171,7 @@ describe('<EngineSection>', () => {
       view.container.querySelector<HTMLElement>('[data-downloaded="google-audio-transcriber"]'),
       'the row',
     );
-    expect(row.textContent).toContain('Google live words');
+    expect(row.textContent).toContain('Parakeet 0.6B · live');
     await interact(() => button(row, 'Remove').click());
     expect(store.removes).toBe(1);
     await settle();
@@ -224,6 +231,7 @@ describe('the engine sentences', () => {
   it('promises the audio stays here only for an on-device engine', () => {
     expect(activeEngineNote(null)).toBe(NO_ENGINE_NOTE);
     expect(activeEngineNote('browser')).toBe(BROWSER_ACTIVE_NOTE);
+    expect(BROWSER_ACTIVE_NOTE).toStartWith("Your browser's speech is active");
     expect(activeEngineNote('parakeet-tdt-110m')).toBe('Parakeet 110M is active: audio never leaves this device.');
     expect(activeEngineNote('unknown' as never)).toBe('This engine is active: audio never leaves this device.');
   });

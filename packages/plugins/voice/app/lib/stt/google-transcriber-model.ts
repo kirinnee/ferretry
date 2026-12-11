@@ -67,7 +67,7 @@ const MODEL_FILES: readonly PinnedFile[] = [
 export const GOOGLE_TRANSCRIBER_MODEL: GoogleCatalogModel = {
   id: 'google-audio-transcriber',
   label: 'Google AudioTranscriber (Parakeet TDT 0.6B v3)',
-  shortName: 'Google live words',
+  shortName: 'Parakeet 0.6B · live',
   family: 'google',
   licence: 'CC-BY-4.0',
   // The model card's 25 European languages, with automatic language detection.

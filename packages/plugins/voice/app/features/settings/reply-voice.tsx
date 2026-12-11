@@ -64,6 +64,9 @@ const browserClock: HearItClock = {
   },
 };
 
+/** The reply voice row names the model and the machine it runs on: "Kokoro 82M, on <machine>". */
+const REPLY_MODEL_NAME = 'Kokoro 82M';
+
 /** The sentence "Hear it" speaks: short, plain, and the kind of line a ferret says first. */
 const SAMPLE_LINE = 'Let me check the failing test.';
 
@@ -418,7 +421,7 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
       }
     >
       <div className="fy-vs-body">
-        <p className="fy-vs-note text-fg">{view.label}</p>
+        <p className="fy-vs-note text-fg">{`${REPLY_MODEL_NAME}, on ${view.machine}`}</p>
         {view.state === 'installing' && (
           <>
             <div
