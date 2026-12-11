@@ -50,6 +50,8 @@ export interface KernelHalfSources {
   readonly version: string;
   /** This build's stamp, said on `GET /v1/health` (`BUILD_TIME`). */
   readonly buildTime: number;
+  /** The pull request a TRY build belongs to (`GET /v1/health` says it); absent in every other build. */
+  readonly tryPullRequest?: number;
   /** What this machine is called now (the owner's name, else its host name), read at every call. */
   daemonName(): string;
   inventory(): readonly InventoryEntry[];
@@ -181,6 +183,7 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
         protocol: PROTOCOL,
         version: sources.version,
         build: sources.buildTime,
+        ...(sources.tryPullRequest === undefined ? {} : { tryInstance: sources.tryPullRequest }),
         features: [SESSION_CREDENTIAL_FEATURE],
       } satisfies Health),
     // A starting daemon answers 503 WITH the body (the step it is on and for how long) and `retry-after`, so a person and

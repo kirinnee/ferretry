@@ -459,10 +459,12 @@ export function buildMounts(tree: string): readonly Mount[] {
 }
 
 /** The names a container's environment holds, and ONLY these (the image adds none of its own beyond PATH, which is replaced). */
-export const INSTANCE_ENV_NAMES = ['HOME', 'LANG', 'PATH', 'FY_HOME', 'FY_PORT'] as const;
+export const INSTANCE_ENV_NAMES = ['HOME', 'LANG', 'PATH', 'FY_HOME', 'FY_PORT', 'FY_TRY_SLOT'] as const;
 
 /**
- * The daemon container's environment: five names, nothing from the caller. `profileBin` is the host's nix profile `bin`
+ * The daemon container's environment: six names, nothing from the caller. `FY_TRY_SLOT` is the one a TRY build of the daemon
+ * requires before it will boot (`tryBootRefusal`): inside the container `FY_HOME` is the ordinary `~/.ferretry`, so the slot is the
+ * fact that says "this is a fy-try instance". `profileBin` is the host's nix profile `bin`
  * resolved on the HOST (`readlink -f ~/.nix-profile`), since the home symlink itself is not mounted.
  */
 export function instanceEnv(
@@ -475,6 +477,7 @@ export function instanceEnv(
     PATH: `${IN_BIN}:${profileBin}:/usr/bin:/bin`,
     FY_HOME: inHome(paths.userHome),
     FY_PORT: String(slotPort(paths.slot)),
+    FY_TRY_SLOT: String(paths.slot),
   };
 }
 
@@ -546,12 +549,21 @@ export function execFyArgs(
 }
 
 /** The compile's environment: PR code runs under it, so it holds the build's own settings and no name of the caller's. */
-export function buildEnv(pr: number, toolDirs: readonly string[], buildTime: string): Readonly<Record<string, string>> {
+export function buildEnv(
+  pr: number,
+  toolDirs: readonly string[],
+  buildTime: string,
+  tryBuild = false,
+): Readonly<Record<string, string>> {
   return {
     HOME: '/tmp/home',
     LANG: 'C.UTF-8',
     PATH: [...toolDirs, '/usr/bin', '/bin'].join(':'),
     FY_HOSTED_APP_ORIGIN: appOrigin(pr),
+    // THE TRY SWITCH, set here and in `pwa-pages-try.yaml` and nowhere else (`scripts/validate/try-instance.sh`): a daemon built
+    // with it mints one-hour pairing codes and boots only in a fy-try container. Only a TRY-LOGIN instance is built so: a real-login
+    // instance (the owner's own accounts mounted) is built WITHOUT it, so its daemon can mint nothing but the ordinary two-minute code.
+    ...(tryBuild ? { FY_TRY_INSTANCE: '1' } : {}),
     COMPILE_TARGETS: BUILD_TARGET,
     // The tree is an export, not a checkout: `scripts/ci/setup.sh` would ask git for a toplevel. `compile.sh` installs itself.
     FY_CI_SETUP_DONE: '1',
@@ -568,13 +580,14 @@ export function buildRunArgs(
   tree: string,
   toolDirs: readonly string[],
   buildTime: string,
+  tryBuild = false,
 ): readonly string[] {
   return [
     ...commonFlags(buildContainerName(slot), 'build'),
     `--workdir=${IN_SRC}`,
     ...buildMounts(tree).map(mount => `--mount=${mountArg(mount)}`),
     `--mount=type=volume,src=${bunCacheVolume(pr)},dst=${IN_CACHE}`,
-    ...envFlags(buildEnv(pr, toolDirs, buildTime)),
+    ...envFlags(buildEnv(pr, toolDirs, buildTime, tryBuild)),
     IMAGE,
     'bash',
     '-c',
@@ -604,7 +617,7 @@ export const FORBIDDEN_ENV_NAMES = [
   'FY_URL',
 ] as const;
 
-/** The sentence when a container's environment is not exactly the five names; `undefined` when it is. */
+/** The sentence when a container's environment is not exactly the six names; `undefined` when it is. */
 export function envProblem(names: readonly string[]): string | undefined {
   const forbidden = names.filter(name => (FORBIDDEN_ENV_NAMES as readonly string[]).includes(name));
   if (forbidden.length > 0) return `the container's environment holds ${forbidden.join(', ')}`;
@@ -726,6 +739,7 @@ export function containerProblems(
   const env = envProblem(envNames(facts.env));
   if (env !== undefined) problems.push(env);
   const expectedPath = instanceEnv(paths, profileBin).PATH;
+  if (!facts.env.includes(`FY_TRY_SLOT=${paths.slot}`)) problems.push('its FY_TRY_SLOT is not its slot');
   if (!facts.env.includes(`PATH=${expectedPath}`)) problems.push('its PATH is not the one it was given');
   return problems;
 }
@@ -1047,3 +1061,154 @@ export const SAMPLE_SCRIPT = [
   '  git -c user.name=fy-try -c user.email=fy-try@localhost commit --quiet -m sample',
   'fi',
 ].join('\n');
+
+// ─── the connect link (`fy-try link`) ────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * How long a code lives on each kind of instance. A TRY-LOGIN instance is built as a try build, whose daemon mints an hour; a
+ * REAL-LOGIN instance is built WITHOUT the try switch (`buildEnv`), so its daemon mints the ordinary two minutes whoever asks.
+ */
+export const TRY_LINK_MINUTES = 60;
+export const NORMAL_LINK_MINUTES = 2;
+
+/**
+ * THE ONE BRANCH FOR A REAL-LOGIN INSTANCE (the lead's call; lift it here if it is ever lifted): its link lasts the normal two
+ * minutes, and `link` says why in this line. The daemon cannot mint longer there because it is not a try build.
+ */
+export const REAL_LOGIN_LINK_SENTENCE =
+  "this instance has the owner's real logins mounted, so its link lasts 2 minutes, not 60";
+
+/** What `link` was asked to do, or why it was not understood. */
+export type LinkRequest =
+  | {
+      readonly kind: 'mint';
+      readonly pr: number;
+      readonly out: string;
+      readonly replace: boolean;
+      readonly rollMinutes: number | undefined;
+    }
+  | { readonly kind: 'forget'; readonly pr: number; readonly file: string }
+  | { readonly kind: 'refused'; readonly sentence: string };
+
+export const LINK_USAGE =
+  'usage: fy-try link <pr> --out <file> [--replace] [--roll <minutes 1-60>]   |   fy-try link <pr> --forget <file>';
+
+const refusedLink = (sentence: string): LinkRequest => ({ kind: 'refused', sentence });
+
+/** `link`'s arguments (after the verb). `--flag value` and `--flag=value` both work; anything else is refused with the usage. */
+export function parseLinkArgs(args: readonly string[]): LinkRequest {
+  const [prText, ...rest] = args;
+  const pr = parsePr(prText);
+  if (pr === undefined) return refusedLink(`link needs a pull request number. ${LINK_USAGE}`);
+  let out: string | undefined;
+  let forget: string | undefined;
+  let roll: string | undefined;
+  let replace = false;
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index] ?? '';
+    const [name, inline] =
+      arg.startsWith('--') && arg.includes('=')
+        ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]
+        : [arg, undefined];
+    const value = (): string | undefined => {
+      if (inline !== undefined) return inline;
+      index += 1;
+      return rest[index];
+    };
+    if (name === '--out') out = value();
+    else if (name === '--forget') forget = value();
+    else if (name === '--roll') roll = value();
+    else if (name === '--replace' && inline === undefined) replace = true;
+    else return refusedLink(`unknown argument ${JSON.stringify(arg.slice(0, 40))}. ${LINK_USAGE}`);
+  }
+  if (forget !== undefined) {
+    if (out !== undefined || roll !== undefined || replace) return refusedLink(`--forget stands alone. ${LINK_USAGE}`);
+    return forget === '' ? refusedLink(`--forget needs a file. ${LINK_USAGE}`) : { kind: 'forget', pr, file: forget };
+  }
+  if (out === undefined || out === '') {
+    return refusedLink(`--out <file> is required: the link is never printed, only written to a file. ${LINK_USAGE}`);
+  }
+  let rollMinutes: number | undefined;
+  if (roll !== undefined) {
+    if (!/^[1-9][0-9]?$/u.test(roll) || Number(roll) > TRY_LINK_MINUTES) {
+      return refusedLink(`--roll takes whole minutes from 1 to ${TRY_LINK_MINUTES}. ${LINK_USAGE}`);
+    }
+    rollMinutes = Number(roll);
+  }
+  return { kind: 'mint', pr, out, replace, rollMinutes };
+}
+
+/** The one line of a `fy pair --no-wait` screen that is this PR's link, or `undefined` (none, or more than one different). */
+export function linkLineOf(screen: string, pr: number): string | undefined {
+  const pattern = new RegExp(
+    `^https://try-pr-${pr}\\.ferretry-try\\.pages\\.dev/pair#v1;[A-Za-z0-9._~%;=&+:,/@!*'()$-]+$`,
+    'u',
+  );
+  const lines = new Set(
+    screen
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => pattern.test(line)),
+  );
+  return lines.size === 1 ? [...lines][0] : undefined;
+}
+
+/** The seconds a `fy pair` screen says the code has left (`Expires in 59:58`), or `undefined`. */
+export function expiresSecondsOf(screen: string): number | undefined {
+  const match = /Expires in (\d{1,3}):(\d{2})/u.exec(screen);
+  return match?.[1] === undefined || match[2] === undefined ? undefined : Number(match[1]) * 60 + Number(match[2]);
+}
+
+export type LinkVerdict =
+  | { readonly kind: 'ok'; readonly minutes: number; readonly note: string | undefined }
+  | { readonly kind: 'refused'; readonly sentence: string };
+
+/**
+ * What the DAEMON actually minted decides what is said, never the mode alone: the screen's own clock is read.
+ * - a real-login instance must mint about two minutes; anything longer is refused and nothing is written (that instance must
+ *   never hold a long-lived code, and a refusal here would mean the build is wrong);
+ * - a try-login instance should mint about an hour; two minutes means that build predates the hour link, and the file is still
+ *   written, with a sentence saying so, because a two-minute link is a true link.
+ */
+export function linkVerdict(logins: LoginMode | undefined, expiresSeconds: number | undefined): LinkVerdict {
+  if (expiresSeconds === undefined) {
+    return { kind: 'refused', sentence: 'the daemon did not say when its code expires, so the link was not written' };
+  }
+  const short = expiresSeconds <= 125;
+  const long = expiresSeconds >= TRY_LINK_MINUTES * 60 - 120 && expiresSeconds <= TRY_LINK_MINUTES * 60 + 5;
+  if (slotLogins(logins) === 'real') {
+    return short
+      ? { kind: 'ok', minutes: NORMAL_LINK_MINUTES, note: REAL_LOGIN_LINK_SENTENCE }
+      : {
+          kind: 'refused',
+          sentence:
+            "this instance has the owner's real logins mounted but its daemon minted a code that lasts longer than 2 minutes; the link was not written. Rebuild it: fy-try up <pr> --real-logins",
+        };
+  }
+  if (long) return { kind: 'ok', minutes: TRY_LINK_MINUTES, note: undefined };
+  if (short) {
+    return {
+      kind: 'ok',
+      minutes: NORMAL_LINK_MINUTES,
+      note: 'this instance was built before one-hour links (or from a PR that lacks them), so its link lasts 2 minutes; rebuild it with fy-try up <pr> for an hour',
+    };
+  }
+  return {
+    kind: 'refused',
+    sentence: `the daemon minted a code of ${expiresSeconds} s, which is neither 2 minutes nor an hour; the link was not written`,
+  };
+}
+
+/** What `link` prints on success: where, how long, and never the link. */
+export const linkWrittenSentence = (pr: number, file: string, minutes: number): string =>
+  `wrote a ${minutes}-minute single-use link for PR ${pr} to ${file}`;
+
+/** How long to wait before minting again while `--roll` keeps a live link in the file: before a short code dies, near the end of a long one. */
+export const rollIntervalMs = (codeMinutes: number): number =>
+  codeMinutes <= 3 ? 100_000 : (codeMinutes * 60 - 300) * 1000;
+
+/** `fy device ls --json` → how many devices are paired (`undefined` when the answer is not that document). */
+export function deviceCount(value: unknown): number | undefined {
+  const devices = (value as { devices?: unknown } | null)?.devices;
+  return Array.isArray(devices) ? devices.length : undefined;
+}

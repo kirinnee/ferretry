@@ -358,6 +358,12 @@ export class ShellRuntime {
     return this.surfaces.filter(entry => ids.some(machine => !off(machine, entry.id)));
   }
 
+  /** The pull request `daemon` says it is a TRY build for (`GET /v1/health`), or `undefined` when it is an ordinary daemon. */
+  tryInstanceOf(daemon: string): number | undefined {
+    const connection = this.#connections.get(daemon);
+    return connection?.kind === 'connected' ? connection.client.daemonTryInstance : undefined;
+  }
+
   remedy(daemon: string): Remedy {
     const connection = this.#connections.get(daemon);
     const client = connection?.kind === 'connected' ? connection.client : undefined;

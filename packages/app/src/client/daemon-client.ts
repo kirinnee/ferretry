@@ -67,6 +67,7 @@ const HealthEnvelopeSchema = z.object({
   protocol: z.number().int(),
   version: z.string().max(64),
   build: z.number().int().nonnegative().optional(),
+  tryInstance: z.number().int().positive().optional(),
 });
 
 export const INVENTORY_ROUTE = 'GET /v1/plugins';
@@ -270,6 +271,7 @@ export class DaemonClient {
   #standings: ReadonlyMap<string, Standing>;
   #daemonVersion: string | undefined;
   #daemonBuild: number | undefined;
+  #daemonTryInstance: number | undefined;
   /** Which read is the latest, so a health answer that arrives after a newer read began is dropped. */
   #readCount = 0;
   #ready: Promise<void>;
@@ -443,6 +445,11 @@ export class DaemonClient {
     return this.#daemonBuild;
   }
 
+  /** The pull request the daemon says it is a TRY build for (`GET /v1/health`); `undefined` for every other daemon. */
+  get daemonTryInstance(): number | undefined {
+    return this.#daemonTryInstance;
+  }
+
   standing(id: string): Standing {
     return this.#standings.get(id) ?? { state: 'blocked', reason: 'missing' };
   }
@@ -610,6 +617,7 @@ export class DaemonClient {
   async #readHealth(read: number): Promise<void> {
     let version: string | undefined;
     let build: number | undefined;
+    let tryInstance: number | undefined;
     try {
       const health = await within(
         signal => this.#transport.request({ method: 'GET', path: parseRouteKey(HEALTH_ROUTE).path, signal }),
@@ -618,14 +626,17 @@ export class DaemonClient {
       const parsed = HealthEnvelopeSchema.safeParse(health.body);
       version = parsed.success ? parsed.data.version : undefined;
       build = parsed.success ? parsed.data.build : undefined;
+      tryInstance = parsed.success ? parsed.data.tryInstance : undefined;
     } catch {
       // no version is told: the sentence for which side is newer simply is not said
     }
     // A later read owns the answer; an earlier one that arrives late never replaces it.
     if (this.#stopped || read !== this.#readCount) return;
-    if (version === this.#daemonVersion && build === this.#daemonBuild) return;
+    if (version === this.#daemonVersion && build === this.#daemonBuild && tryInstance === this.#daemonTryInstance)
+      return;
     this.#daemonVersion = version;
     this.#daemonBuild = build;
+    this.#daemonTryInstance = tryInstance;
     for (const listener of [...this.#versionListeners]) listener();
   }
 

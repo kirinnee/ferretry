@@ -84,6 +84,8 @@ export const HealthSchema = z.strictObject({
    * daemon always says it; only a reader's test double leaves it out, and an app reads a daemon without it as older.
    */
   build: z.number().int().nonnegative().optional(),
+  /** The pull request a TRY build (a fy-try test instance) belongs to; absent from every other build. */
+  tryInstance: z.number().int().positive().optional(),
   features: z.array(z.string()).optional(),
 });
 export type Health = z.infer<typeof HealthSchema>;

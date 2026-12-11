@@ -16,6 +16,7 @@ export * from './find.ts';
 export * from './home.ts';
 export * from './git-read-permissions.ts';
 export * from './hosted-app.ts';
+export * from './try-instance.ts';
 export * from './http.ts';
 export * from './ids.ts';
 export * from './kernel.ts';

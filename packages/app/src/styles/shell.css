@@ -19,7 +19,7 @@
   height: 100dvh;
   height: var(--app-h, 100dvh);
   overflow: hidden;
-  padding-top: calc(var(--inset-top, 0px) + var(--release-notice-h, 0px));
+  padding-top: calc(var(--inset-top, 0px) + var(--release-notice-h, 0px) + var(--try-banner-h, 0px));
   padding-bottom: var(--safe-bottom, 0px);
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);

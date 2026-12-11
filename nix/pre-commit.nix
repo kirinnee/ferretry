@@ -166,6 +166,17 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # The try-build switch (one-hour pairing codes, a red banner) is set by the try build and by nothing
+    # else: no release, preview, nix or CI route may be able to set it.
+    a-try-instance = {
+      enable = true;
+      name = "Try-build switch";
+      entry = validator "scripts/validate/try-instance.sh";
+      files = "^(packages/.*|scripts/(ci/.*|release/.*|validate/try-instance)\\.(sh|ts)|nix/.*|migration/.*|\\.releaserc\\.ya?ml|\\.github/workflows/.*\\.ya?ml)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
     # Only main can tag, publish a release, touch Casks/ or run semantic-release; the 5.0 preview deploys from
     # rebuild/preview alone. A tag is not a branch, so every link of the release chain is held to the ref.
     a-release-guards = {
