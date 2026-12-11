@@ -84,10 +84,10 @@ guide names one below it names what replaced it.
 daemon: the end-to-end session protocol and the
 Cloudflare rendezvous that can carry it. The wire contract is
 [docs/relay-protocol.md](docs/relay-protocol.md) — implement against that document, not the code.
-Carriers are a per-device, per-machine **choice** (owner decision 2026-10-21, protocol §15): **Relay is the
-default** (a later same-day decision: no Auto unless chosen) and asks nothing — and an UNCHOSEN Relay that cannot reach its relay
+Carriers are a per-device, per-machine **choice** (owner decision 2026-10-21, protocol §15): **the default is
+the tunnel when the machine published one, raced against Relay** (a later same-day decision: no Auto unless chosen; tunnel first since 2026-12-11, raced since — the relay is dialled after a head start of 4 round trips, 0.25–2 s, and the first socket to deliver a frame wins) and asks nothing — and an UNCHOSEN default that can reach neither
 uses the direct address the device paired over (only a record carrying the positive `pairedOver: 'direct'` mark has one; older records behave as Relay only did) and says so for as long as any live lane or stream is on it, while a chosen "Relay only" never does; Auto walks direct → WebRTC →
-the hosted Cloudflare tunnel when the daemon published one → relay, and "WebRTC / tunnel / relay only"
+the hosted Cloudflare tunnel when the daemon published one, raced against the relay, and "WebRTC / tunnel / relay only"
 narrow that walk; every surface still names
 the live carrier and why the others were passed over. Pairing ignores the choice (direct, then the
 hosted relay). A tunnel arrival reaches the daemon through `cloudflared` on loopback, so it lands on a
