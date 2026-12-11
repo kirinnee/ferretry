@@ -58,6 +58,7 @@ import { WebCryptoRelayIdentityKeys } from '../../../src/adapters/relay/web-cryp
 import type { ApiResponse } from '../../../src/lib/api/http.ts';
 import type { SocketUpgradeDecision } from '../../../src/lib/api/socket.ts';
 import { LiveDeviceConnections, type PairingRedemption } from '../../../src/lib/pairing/index.ts';
+import { RELAY_CLAIM_PROBE_MS, RELAY_KEEPALIVE_MS } from '../../../src/lib/relay/index.ts';
 import { DaemonRelayConfigSchema } from '../../../src/lib/runtime/config.ts';
 import { waitFor, waitForValue } from '../support/wait-for.ts';
 
@@ -1229,24 +1230,48 @@ describe('a carrier that asks the rendezvous itself whether it still holds the c
     carrier.stop();
   });
 
-  it('should probe on every keepalive once the rendezvous agreed, and keep a socket whose claim is held', async () => {
+  /**
+   * One keepalive round: the tick fires (ping, and a probe if one is due), the edge answers `fy-pong`, and
+   * the rendezvous says `held` when `held` is true or — if `answerProbes` — when this round probed.
+   */
+  const keepaliveRound = async (
+    socket: FakeSocket,
+    clock: { advance(ms: number): void },
+    options: { readonly held?: boolean; readonly answerProbes?: boolean },
+  ): Promise<void> => {
+    const before = probesIn(socket);
+    clock.advance(RELAY_KEEPALIVE_MS);
+    socket.onmessage?.({ data: 'fy-pong' });
+    if (options.held === true || (options.answerProbes === true && probesIn(socket) > before)) {
+      socket.onmessage?.({ data: controlFrame({ t: 'held' }) });
+    }
+    // Binary frames are handled on the carrier's inbox chain; let it run before the deadline is read.
+    await nextTurn();
+  };
+
+  it('should not probe while the rendezvous keeps saying held unasked, and probe once it falls silent', async () => {
+    // A probe is a binary frame and wakes the Durable Object; a ping is answered by the edge. Probing on
+    // every keepalive kept every idle rendezvous awake — and billed — around the clock. A current
+    // rendezvous says `held` on every sweep, so a daemon talking to one never needs to ask.
     const { carrier, clock, socketAt, claimOn } = redialingCarrier();
     carrier.start();
     const socket = socketAt(0);
     socket.onopen?.(undefined);
     await claimOn(socket, PROBING);
 
-    for (let round = 0; round < 3; round += 1) {
-      clock.advance(20_000 - (round === 0 ? 0 : 1_000));
-      socket.onmessage?.({ data: 'fy-pong' });
-      socket.onmessage?.({ data: controlFrame({ t: 'held' }) });
-      // Binary frames are handled on the carrier's inbox chain; let it run before the deadline is read.
-      await nextTurn();
-      clock.advance(1_000);
+    const sweepEvery = 240_000 / RELAY_KEEPALIVE_MS;
+    for (let round = 1; round <= 3 * sweepEvery; round += 1) {
+      await keepaliveRound(socket, clock, { held: round % sweepEvery === 0 });
+    }
+    should(probesIn(socket)).equal(0);
+
+    // The unasked answers stop: within RELAY_CLAIM_PROBE_MS of the last one heard, the daemon asks.
+    for (let round = 0; round < RELAY_CLAIM_PROBE_MS / RELAY_KEEPALIVE_MS + 1; round += 1) {
+      await keepaliveRound(socket, clock, { answerProbes: true });
     }
     clock.advance(10_000);
 
-    should(probesIn(socket)).equal(3);
+    should(probesIn(socket)).equal(1);
     should(socket.closes).be.empty();
     should(carrier.status().phase).equal('carrying');
     carrier.stop();
@@ -1277,8 +1302,8 @@ describe('a carrier that asks the rendezvous itself whether it still holds the c
     await claimOn(socket, PROBING);
     lines.length = 0;
 
-    clock.advance(20_000);
-    socket.onmessage?.({ data: 'fy-pong' });
+    // Pings answered by the edge alone, and no `held` from anywhere, until the probe falls due.
+    while (probesIn(socket) === 0) await keepaliveRound(socket, clock, {});
     clock.advance(10_000);
 
     should(socket.closes).deepEqual([{ code: 4408, reason: 'the rendezvous did not confirm the claim' }]);

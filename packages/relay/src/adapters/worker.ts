@@ -31,7 +31,7 @@ import {
   FRAME_KINDS,
   HEARTBEAT_REQUEST,
   HEARTBEAT_RESPONSE,
-  HEARTBEAT_SECONDS,
+  RENDEZVOUS_SWEEP_SECONDS,
   type HostedRelayDecision,
   initialRendezvousState,
   isClaimProbe,
@@ -201,12 +201,28 @@ export const HOSTED_CONTROL_OUTAGE_GRACE_MS = 120_000;
  *
  * That report is what keeps a reservation leased (§13, "Reservations are leases"): the control object
  * reclaims one nobody renewed for `HOSTED_RELAY_RESERVATION_LEASE_MILLISECONDS`, and reclaims at once
- * any of this daemon's that the report shows no socket holds. The heartbeat sweep runs every
- * `HEARTBEAT_SECONDS`; renewing on every sweep would put a full reservation listing on the one global
- * object twice a minute per rendezvous, so it is spaced out here — ten renewals fit inside one lease.
- * In memory: an evicted object renews on its first sweep, which only makes the lease fresher.
+ * any of this daemon's that the report shows no socket holds. A renewal rides a sweep, and an idle
+ * rendezvous sweeps every `RENDEZVOUS_SWEEP_SECONDS` (four minutes: two and a half renewals inside one
+ * ten-minute lease). This floor only stops a rendezvous whose alarm fires more often — a burst of
+ * unclaimed-socket deadlines, meter flushes — from listing its reservations on the one global object
+ * at every one. In memory: an evicted object renews on its first sweep, which only makes the lease fresher.
  */
 export const HOSTED_RESERVATION_RENEW_MS = 60_000;
+
+/**
+ * The shortest gap between two reports from one rendezvous to the hosted meter.
+ *
+ * EVERY REPORT IS A BILLED REQUEST ON THE ONE GLOBAL CONTROL OBJECT, and a report used to leave as soon
+ * as the previous one came back — one per control round trip, for as long as a rendezvous carried
+ * anything. A page polling the daemon every few seconds, or a terminal redrawing, kept a report in
+ * flight continuously: tens of control requests a second per busy rendezvous, which was most of the
+ * hosted relay's request bill, every one of them a storage transaction. Now a report waits until this
+ * long after the previous one started, carrying everything forwarded meanwhile as one batch; a batch
+ * left waiting when traffic stops is flushed by an alarm at the due time, so an idle rendezvous still
+ * settles its count. The overshoot §13 states grows from one round trip of traffic to at most this long
+ * of it — a cost guard, not a security boundary, and still counted in full.
+ */
+export const HOSTED_METER_INTERVAL_MS = 5_000;
 
 /**
  * Route a socket to its rendezvous, or refuse it cheaply.
@@ -446,6 +462,14 @@ export class RendezvousDurableObject {
   private controlUnreachableSince: number | undefined;
   /** When this rendezvous last reported its live reservations, or nothing since it was loaded. */
   private reservationsRenewedAt: number | undefined;
+  /** When the last meter report left, or nothing since this instance was loaded. */
+  private meterReportedAt: number | undefined;
+  /** When a batch held back by {@link HOSTED_METER_INTERVAL_MS} is due, while one is. */
+  private meterFlushAt: number | undefined;
+  /** The alarm this instance last armed and has not yet seen fire, or nothing when it does not know. */
+  private alarmAt: number | undefined;
+  /** An alarm write a meter flush started, so {@link metered} can wait for it. */
+  private flushArming: Promise<void> | undefined;
 
   constructor(
     private readonly objectState: RelayObjectState,
@@ -505,7 +529,7 @@ export class RendezvousDurableObject {
       }
       // Before the arrival is judged: a phone must never be told `4404` by a document that forgot a
       // daemon whose socket is right here.
-      const state = await this.reconciled(stored);
+      const state = await this.swept(await this.reconciled(stored));
       await this.applyStep(reduceRendezvous(state, event));
     });
     await this.queue;
@@ -542,9 +566,15 @@ export class RendezvousDurableObject {
     await this.queue;
   }
 
-  /** Settles once every frame forwarded so far has been reported to the hosted meter. */
+  /**
+   * Settles once no report to the hosted meter is in flight and any flush alarm is written. A batch held
+   * back by {@link HOSTED_METER_INTERVAL_MS} is still waiting for that alarm when this returns.
+   */
   async metered(): Promise<void> {
-    while (this.metering !== undefined) await this.metering;
+    while (this.metering !== undefined || this.flushArming !== undefined) {
+      await this.metering;
+      await this.flushArming;
+    }
   }
 
   private meter(daemonId: string, bytes: number): void {
@@ -557,58 +587,93 @@ export class RendezvousDurableObject {
   }
 
   /**
-   * One report in flight at most; a batch that arrived as the last one settled starts the next. A report
-   * the meter could not take is NOT restarted from here — that would ask an unreachable object in a
-   * tight loop — but by the next forwarded frame or the next sweep.
+   * One report in flight at most, and no two closer together than {@link HOSTED_METER_INTERVAL_MS}: a
+   * batch that is not yet due arms an alarm for when it is, and a batch that arrived while the last report
+   * travelled starts the next one when it settles (or waits for that alarm). A report the meter could
+   * not take is NOT restarted from here — that would ask an unreachable object in a tight loop — but by
+   * the next forwarded frame or the next sweep.
    */
   private startMeterReport(): void {
     if (this.metering !== undefined || this.unmetered === undefined) return;
+    const now = this.runtime.now();
+    const due = this.meterReportedAt === undefined ? now : this.meterReportedAt + HOSTED_METER_INTERVAL_MS;
+    if (due > now) {
+      this.armMeterFlush(due);
+      return;
+    }
+    this.meterReportedAt = now;
+    this.meterFlushAt = undefined;
     this.metering = this.reportMeter().then(reported => {
       this.metering = undefined;
       if (reported) this.startMeterReport();
     });
   }
 
+  /** Make sure an alarm fires by `due`, so a held-back batch is reported even if no frame follows it. */
+  private armMeterFlush(due: number): void {
+    this.meterFlushAt = due;
+    if (this.alarmAt !== undefined && this.alarmAt <= due) return;
+    this.alarmAt = due;
+    const arming: Promise<void> = this.objectState.storage
+      .setAlarm(due)
+      .catch((error: unknown) => {
+        // The batch is still held, and the next frame or sweep reports it; only the timeliness is lost.
+        this.alarmAt = undefined;
+        console.warn('relay rendezvous could not arm its meter flush', error);
+      })
+      .finally(() => {
+        if (this.flushArming === arming) this.flushArming = undefined;
+      });
+    this.flushArming = arming;
+  }
+
   /**
-   * Report batches until nothing is left unreported. A refusal — a ceiling crossed, the switch off, or a
-   * meter unreachable for longer than {@link HOSTED_CONTROL_OUTAGE_GRACE_MS} — closes every socket this
-   * rendezvous holds, each told why first: a ceiling is per daemon and this object serves exactly one.
-   * A meter that is merely unreachable gets the batch back, folded into whatever arrives next, and is
-   * asked again by the next frame or sweep rather than in a loop. It never throws; a failure here has
-   * no caller left to hear it.
+   * Arm the rendezvous's one alarm for `at`, or for a held-back meter batch's due time if that is sooner:
+   * Cloudflare keeps ONE alarm per object, so a sweep scheduled after a flush would otherwise replace it.
+   */
+  private async armAlarm(at: number): Promise<void> {
+    const target = this.meterFlushAt === undefined ? at : Math.min(at, this.meterFlushAt);
+    this.alarmAt = target;
+    await this.objectState.storage.setAlarm(target);
+  }
+
+  /**
+   * Report one batch. A refusal — a ceiling crossed, the switch off, or a meter unreachable for longer
+   * than {@link HOSTED_CONTROL_OUTAGE_GRACE_MS} — closes every socket this rendezvous holds, each told why
+   * first: a ceiling is per daemon and this object serves exactly one. A meter that is merely
+   * unreachable gets the batch back, folded into whatever arrives next, and is asked again by the next
+   * frame or sweep rather than in a loop. It never throws; a failure here has no caller left to hear it.
    */
   private async reportMeter(): Promise<boolean> {
-    for (let batch = this.unmetered; batch !== undefined; batch = this.unmetered) {
-      this.unmetered = undefined;
-      const decision = await this.hostedVerdict('meter', {
+    const batch = this.unmetered as UnmeteredBatch;
+    this.unmetered = undefined;
+    const decision = await this.hostedVerdict('meter', {
+      daemonId: batch.daemonId,
+      bytes: batch.bytes,
+      ...(batch.events === 1 ? {} : { events: batch.events }),
+    });
+    if (decision === 'tolerated') {
+      const later = this.unmetered as UnmeteredBatch | undefined;
+      this.unmetered = {
         daemonId: batch.daemonId,
-        bytes: batch.bytes,
-        ...(batch.events === 1 ? {} : { events: batch.events }),
-      });
-      if (decision === 'tolerated') {
-        const later = this.unmetered as UnmeteredBatch | undefined;
-        this.unmetered = {
-          daemonId: batch.daemonId,
-          bytes: batch.bytes + (later?.bytes ?? 0),
-          events: batch.events + (later?.events ?? 0),
-        };
-        return false;
-      }
-      if (decision.ok) continue;
-      this.unmetered = undefined;
-      this.enqueue(async () => {
-        for (const socket of this.objectState.getWebSockets()) {
-          // One socket too far gone to close must not shield the rest; its reservation is already back
-          // (`closeSocket` releases in a `finally`), and the failure is still said out loud.
-          await this.refuseSocketClearly(socket, decision.code, decision.reason).catch((error: unknown) => {
-            console.error('relay meter refusal could not close a socket', error);
-          });
-        }
-      });
-      await this.queue.catch(() => undefined);
+        bytes: batch.bytes + (later?.bytes ?? 0),
+        events: batch.events + (later?.events ?? 0),
+      };
       return false;
     }
-    return true;
+    if (decision.ok) return true;
+    this.unmetered = undefined;
+    this.enqueue(async () => {
+      for (const socket of this.objectState.getWebSockets()) {
+        // One socket too far gone to close must not shield the rest; its reservation is already back
+        // (`closeSocket` releases in a `finally`), and the failure is still said out loud.
+        await this.refuseSocketClearly(socket, decision.code, decision.reason).catch((error: unknown) => {
+          console.error('relay meter refusal could not close a socket', error);
+        });
+      }
+    });
+    await this.queue.catch(() => undefined);
+    return false;
   }
 
   async webSocketClose(socket: RelaySocket): Promise<void> {
@@ -620,6 +685,8 @@ export class RendezvousDurableObject {
   }
 
   async alarm(): Promise<void> {
+    // The alarm that was armed has fired; until something arms another, this instance knows of none.
+    this.alarmAt = undefined;
     this.enqueue(async () => {
       const stored = await this.load();
       if (stored === null) return;
@@ -642,22 +709,15 @@ export class RendezvousDurableObject {
         try {
           // A socket the runtime already tore down may reject close. Keep the sweep alive so one
           // such socket cannot shield every idle socket after it from the kill switch forever.
-          await this.objectState.storage.setAlarm(this.runtime.now() + HEARTBEAT_SECONDS * 1_000);
+          await this.armAlarm(this.runtime.now() + RENDEZVOUS_SWEEP_SECONDS * 1_000);
         } catch (error) {
           failures.push(error);
         }
         if (failures.length !== 0) throw failures[0];
         return;
       }
-      const lastSeen: Record<string, number> = {};
-      for (const socket of this.objectState.getWebSockets()) {
-        const attachment = attachmentOf(socket);
-        if (attachment === null) continue;
-        const stamp = this.objectState.getWebSocketAutoResponseTimestamp(socket);
-        if (stamp !== null) lastSeen[attachment.socketId] = stamp.getTime();
-      }
       try {
-        await this.applyStep(reduceRendezvous(state, { kind: 'alarm', at: this.runtime.now(), lastSeen }));
+        await this.applyStep(this.sweep(state));
       } finally {
         // After the sweep, so the sockets it evicted have already given their reservations back, and in a
         // `finally` because a sweep whose peer effect threw still holds whatever sockets it holds.
@@ -668,6 +728,35 @@ export class RendezvousDurableObject {
   }
 
   // ─── plumbing ───────────────────────────────────────────────────────────────────────────────
+
+  /** The sweep, judged against the last `fy-pong` the edge sent on each socket. */
+  private sweep(state: RendezvousState): RendezvousStep {
+    const lastSeen: Record<string, number> = {};
+    for (const socket of this.objectState.getWebSockets()) {
+      const attachment = attachmentOf(socket);
+      if (attachment === null) continue;
+      const stamp = this.objectState.getWebSocketAutoResponseTimestamp(socket);
+      if (stamp !== null) lastSeen[attachment.socketId] = stamp.getTime();
+    }
+    return reduceRendezvous(state, { kind: 'alarm', at: this.runtime.now(), lastSeen });
+  }
+
+  /**
+   * SWEEP BEFORE AN ARRIVAL IS JUDGED, so the slow alarm never locks anybody out.
+   *
+   * The periodic sweep runs every `RENDEZVOUS_SWEEP_SECONDS`, not every heartbeat, so that an idle
+   * rendezvous can hibernate. What the fast sweep used to guarantee — a daemon whose network dropped is
+   * refused `4409` for at most the grace window, and a dead phone does not hold one of the session slots
+   * a live one needs — only ever mattered to somebody arriving. So every arrival evicts whatever is stale
+   * first, exactly as the alarm would, and is then judged against what is really there. Nothing is
+   * written when nothing was stale.
+   */
+  private async swept(state: RendezvousState): Promise<RendezvousState> {
+    const step = this.sweep(state);
+    if (step.state === state) return state;
+    await this.applyStep(step);
+    return step.state;
+  }
 
   private newSessionId() {
     const sessionId = sessionIdFromBytes(this.runtime.crypto.randomBytes(SESSION_ID_BYTES));
@@ -909,7 +998,7 @@ export class RendezvousDurableObject {
             break;
           }
           case 'schedule-alarm':
-            await this.objectState.storage.setAlarm(effect.at);
+            await this.armAlarm(effect.at);
             break;
           case 'verify-claim':
             await this.applyStep(reduceRendezvous(step.state, await this.judgeClaim(step.state, effect)));
