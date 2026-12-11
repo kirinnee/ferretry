@@ -6,7 +6,7 @@ the owner opens one link.
 ```
 fy-try login claude|codex              sign a try login in (once; personal accounts only)
 fy-try login status                    is each try login signed in and allowed?
-fy-try up <pr> [--no-app] [--slot=0-2] [--real-logins]   build the PR's merge commit, start its container, seed it
+fy-try up <pr> [--no-app] [--slot=0-2] [--real-logins [--owner-asked]]   build the PR's merge commit, start its container, seed it
 fy-try pair <pr>                       show a fresh pairing link until one device pairs
 fy-try link <pr> --out <file>        write ONE connect link into a new private file (an hour on a try-login instance); prints nothing secret
 fy-try link <pr> --forget <file>     delete such a file
@@ -108,37 +108,47 @@ out of it and the rest is dropped.
 ```
 fy-try link 3100 --out ~/links/pr-3100.txt             one link, one new file
 fy-try link 3100 --out ~/links/pr-3100.txt --replace   a fresh link over the old file (temp file + rename; a link planted there is replaced, never followed)
-fy-try link 3100 --out ~/links/pr-3100.txt --roll 30   keep the file holding a live link for up to 30 minutes; stops when a device pairs, then deletes the file
+fy-try link 3100 --out ~/links/pr-3100.txt --roll 240  keep a live link in the file for up to 240 minutes (1-720), see below
 fy-try link 3100 --forget ~/links/pr-3100.txt          delete the file (only a plain file of yours; never through a link)
 ```
 
 **What the link is.** The ordinary pairing link (`https://try-pr-<n>.ferretry-try.pages.dev/pair#v1;…`), valid **60 minutes** and
 **single use**. The 60 minutes is **the code only**: once a device has paired it keeps its grant until it is revoked or sits unused
 for a day (`idleExpiryDays: 1`). To end it sooner: `fy device revoke` inside the container, or `fy-try down <pr>`, which removes the
-whole instance.
+whole instance. The file is a live credential for its hour (and, copied onto the owner's agenda item, so is the copy: an
+owner-accepted residual for try instances only, closed once the code is paired or expired).
 
 **What the holder gets.** A **full device grant on that instance, with no passkey** (the instance is seeded with the unlock and
 per-act step-up off): a terminal as the container user, its files, a browser, ferrets on the logins mounted there, and network out.
-**Not** the host's other files, docker, the other instances, or the owner's Ferretry 4 / `fy5`: those are not mounted. Whoever holds
-the link in its hour can pair once, so treat the file like a password: it is `0600`, made `O_CREAT|O_EXCL|O_NOFOLLOW` in an existing
-folder you own that nobody else can write, and `--out` refuses `/dev`, `/proc` and `/sys` (the link must never reach a terminal or a
-pipe). A second `link` on the same name needs a new name or `--replace`.
+**Not** the host's other files, docker, the other instances, or the owner's Ferretry 4 / `fy5`: those are not mounted. The file is
+`0600`, made `O_CREAT|O_EXCL|O_NOFOLLOW` in an existing folder you own that nobody else can write, and `--out` refuses `/dev`,
+`/proc` and `/sys` (the link must never reach a terminal or a pipe). A second `link` on the same name needs a new name or `--replace`.
 
-**Why only some instances get an hour.** The hour is a property of the daemon build (`docs/pairing.md`, "Try builds only"):
+**Which instances get an hour.** The hour is a property of the daemon build (`docs/pairing.md`, "Try builds only"); there is no
+shorter option on any daemon.
 
-- A **try-login instance** (the default) is compiled with the try switch, so its daemon mints an hour. It boots only here: try
-  origin, port 7600–7602 and `FY_TRY_SLOT` 0–2 (`fy-try` sets that variable on every container).
-- A **real-login instance** (`--real-logins`, or a legacy record with no `logins` field such as an old slot 0) is compiled **without**
-  the switch, so its daemon can mint nothing but the normal **2-minute** code, whoever asks. `link` still works and says why:
-  "this instance has the owner's real logins mounted, so its link lasts 2 minutes, not 60". `link` also reads the clock on the code
-  the daemon actually minted: a real-login instance that ever returned a long code is refused and nothing is written, and a try-login
-  instance built before this feature writes its 2-minute link and says to rebuild. (To lift the real-login rule later, change
-  `linkVerdict` and the `tryBuild` argument of `buildDaemon` — it is one branch each.)
+- A **try-login instance** (the default) is compiled with the try switch. It boots only here: try origin, port 7600-7602 and
+  `FY_TRY_SLOT` 0-2 (`fy-try` sets that variable on every container). No flag is needed.
+- A **real-login instance** (the owner's own accounts mounted) is **not** a try build unless the owner asked for it. By default
+  `up --real-logins` compiles without the switch, so its daemon mints only the ordinary **2-minute** code, whoever asks, and
+  `link` **refuses** ("this instance has the owner's real logins mounted; pass --owner-asked only if the owner asked for an hour
+  link on it").
+- **`--owner-asked` is for the lead (lizzette) alone, and only when the owner asked for an hour link on an instance that holds his
+  real logins, knowing it.** It is passed twice: `fy-try up <pr> --real-logins --owner-asked` builds that instance WITH the switch
+  and records `ownerAsked` in `~/.fy-try/slots.json`; then `fy-try link <pr> --out <file> --owner-asked` is accepted, and prints one
+  line saying the real logins are mounted and the flag was passed. Either half alone refuses with a sentence naming the missing
+  half (the flag without the build says to rebuild; the build without the flag refuses as above) and nothing is minted.
+  `--owner-asked` on `up` without `--real-logins` is an error. A later `up` without the flag clears the record.
+- Nothing a container can write changes any of this: the flag is decided on the host when `up` runs, the compile define is that
+  build's, and `slots.json` lives in `~/.fy-try/`, outside every container mount (only `<slot>/bin` and `<slot>/home` are mounted),
+  and is read without following a link (a link, FIFO or hard link is refused with a sentence).
+- `link` also reads the clock on the code the daemon actually minted: a build without the switch writes its 2-minute link and says
+  to rebuild, and a code that is neither 2 minutes nor an hour is refused and nothing is written.
 
-**`--roll <minutes>`** (1–60) keeps the file holding a live link: a 2-minute code is minted again every 100 s (into the file by
-temp + rename), an hour code only near its end (re-minting it would kill the link already copied). It stops when a device pairs
-(`fy device ls` count goes up), when the time ends, or on Ctrl-C/TERM, and then **deletes the file**. It prints only start, paired,
-timed-out or stopped lines.
+**`--roll <minutes>`** (1-720) keeps the file holding a live link, and **mints a new code only when it must**, because a newer
+mint kills the live one: when a device has paired since the last mint (the code is spent; it prints `paired; fresh link written`),
+or when the current code is within 5 minutes of expiring, and never earlier. It stops at the end of the time (or on Ctrl-C/TERM, or
+if the container stops) and **deletes the file**. It prints only start, paired, stopped and done lines.
 
 **One minter per instance.** `link` and `pair` both take a lock (`~/.fy-try/<slot>/link.lock`, `O_EXCL`, holds the pid; a dead pid
 is stale and taken over) and refuse while another holds it, because a second mint replaces the code the first is showing.

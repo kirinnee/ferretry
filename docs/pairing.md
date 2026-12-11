@@ -386,14 +386,17 @@ connect link on his agenda and use it when he gets to it (`fy-try link`, [script
   holds what any new device holds (the grants of [What a new device may do](#what-a-new-device-may-do)); the instance is
   seeded with no passkey, so on it that is a full device grant until revoked or one day idle.
 - **How it stays off a real install:** it is a **compile-time define** (`__FY_TRY_INSTANCE__`), not a setting. No file,
-  environment variable or route turns it on. Only `fy-try`'s in-container compile of a **try-login** instance and
+  environment variable or route turns it on. Only `fy-try`'s in-container compile of a **try-login** instance (or an owner-asked real-login one) and
   `pwa-pages-try.yaml`'s build job set it (through `scripts/ci/hosted-app-origin.sh`, which requires a try origin too), and
   `scripts/validate/try-instance.sh` fails if any release, preview, nix or CI route can. A daemon built with it **refuses to
   boot** (exit 78, one sentence) unless its hosted-app origin is `https://try-pr-<n>.ferretry-try.pages.dev`, its port is 7600–7602
   and `FY_TRY_SLOT` is 0, 1 or 2 — `fy-try` sets that variable on its containers. (The design first said "`FY_HOME` under
   `~/.fy-try`"; inside Docker `FY_HOME` is the ordinary `~/.ferretry`, so the slot is the fact.)
-- **Real logins are never given the hour.** An instance that mounts the owner's real logins is built **without** the define, so its
-  daemon mints two-minute codes whoever asks (`fy-try link` then says so).
+- **Real logins get the hour only when the owner asked.** An instance that mounts the owner's real logins is built **without** the define
+  (so its daemon mints two-minute codes whoever asks) unless the lead passed `--owner-asked` to `fy-try up --real-logins`, and `fy-try link`
+  refuses on it unless that build record AND the flag on the call both say so.
+- **The link may be copied onto the owner's agenda item.** That is an owner-accepted residual for try instances only: the copy is a
+  live credential until its code is paired or expires (an hour at most).
 
 ### What bounds how many devices
 

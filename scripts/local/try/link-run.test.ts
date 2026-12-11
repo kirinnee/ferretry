@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type LinkDeps, type LinkRequest, runLink } from './link-run.ts';
-import { REAL_LOGIN_LINK_SENTENCE, type SlotRecord } from './lib.ts';
+import { REAL_LOGIN_FLAG_SENTENCE, REAL_LOGIN_REFUSAL, type SlotRecord } from './lib.ts';
 
 // FIXED FAKES: no test holds a real pairing code or link.
 const FAKE_CODE = '2222-3333';
@@ -10,6 +10,7 @@ const screen = (expires: string): string =>
 
 const tryRecord: SlotRecord = { pr: 3100, slot: 1, created: 'c', logins: 'try' };
 const realRecord: SlotRecord = { pr: 3100, slot: 0, created: 'c', logins: 'real' };
+const askedRecord: SlotRecord = { pr: 3100, slot: 0, created: 'c', logins: 'real', ownerAsked: true };
 const legacyRecord: SlotRecord = { pr: 3100, slot: 0, created: 'c' };
 
 interface World {
@@ -76,6 +77,7 @@ const request = (extra: Partial<LinkRequest> = {}): LinkRequest => ({
   out: '/d/link.txt',
   replace: false,
   rollMinutes: undefined,
+  ownerAsked: false,
   ...extra,
 });
 /** Everything the run said, as one string: the thing that must never hold a link or a code. */
@@ -99,35 +101,56 @@ describe('fy-try link: a try-login instance', () => {
     expect(w.writes[0]?.replace).toBe(true);
   });
 
-  test('a daemon built before hour links minted 2 minutes: the link is written and the line says so', async () => {
+  test('a daemon built without hour links minted 2 minutes: the link is written and the line says so', async () => {
     const w = world({ record: tryRecord, expires: '1:59' });
     await runLink(w.deps, request());
     expect(w.said[0]).toBe('wrote a 2-minute single-use link for PR 3100 to /d/link.txt');
-    expect(w.said[1]).toContain('rebuild');
+    expect(w.said[1]).toContain('fy-try up');
   });
 });
 
-describe('fy-try link: a real-login instance never gets a long link', () => {
+describe('fy-try link: a real-login instance needs the owner’s ask twice', () => {
+  for (const [name, record] of [
+    ['mode real', realRecord],
+    ['a legacy record with no field', legacyRecord],
+    ['mode real built with --owner-asked', askedRecord],
+  ] as const) {
+    test(`${name}: without --owner-asked on the call it refuses, mints nothing and takes no lock`, async () => {
+      const w = world({ record });
+      const outcome = await runLink(w.deps, request());
+      expect(outcome).toEqual({ ok: false, sentence: REAL_LOGIN_REFUSAL });
+      expect(w.mints).toEqual([]);
+      expect(w.writes).toEqual([]);
+    });
+  }
+
   for (const [name, record] of [
     ['mode real', realRecord],
     ['a legacy record with no field', legacyRecord],
   ] as const) {
-    test(`${name}: the normal 2-minute code, and one plain line why`, async () => {
-      const w = world({ record, expires: '1:59' });
-      const outcome = await runLink(w.deps, request());
-      expect(outcome).toEqual({ ok: true, exitCode: 0 });
-      expect(w.said).toEqual(['wrote a 2-minute single-use link for PR 3100 to /d/link.txt', REAL_LOGIN_LINK_SENTENCE]);
-      expect(w.writes).toHaveLength(1);
-    });
-
-    test(`${name}: if the daemon minted an hour anyway, nothing is written`, async () => {
-      const w = world({ record, expires: '59:58' });
-      const outcome = await runLink(w.deps, request());
+    test(`${name}: with the flag but not built for it, it still refuses and says to rebuild`, async () => {
+      const w = world({ record });
+      const outcome = await runLink(w.deps, request({ ownerAsked: true }));
       expect(outcome.ok).toBe(false);
-      expect(w.writes).toEqual([]);
-      expect(spoken(w, outcome)).not.toContain(FAKE_CODE);
+      expect(w.mints).toEqual([]);
+      expect(spoken(w, outcome)).toContain('--real-logins --owner-asked');
     });
   }
+
+  test('built with --owner-asked AND the flag on the call: the 60-minute code, and one line saying the real logins are mounted', async () => {
+    const w = world({ record: askedRecord });
+    const outcome = await runLink(w.deps, request({ ownerAsked: true }));
+    expect(outcome).toEqual({ ok: true, exitCode: 0 });
+    expect(w.said).toEqual(['wrote a 60-minute single-use link for PR 3100 to /d/link.txt', REAL_LOGIN_FLAG_SENTENCE]);
+    expect(w.writes).toHaveLength(1);
+    expect(spoken(w, outcome)).not.toContain(FAKE_CODE);
+  });
+
+  test('a try-login instance ignores the flag: no refusal, no extra line', async () => {
+    const w = world({ record: tryRecord });
+    await runLink(w.deps, request({ ownerAsked: true }));
+    expect(w.said).toEqual(['wrote a 60-minute single-use link for PR 3100 to /d/link.txt']);
+  });
 });
 
 describe('fy-try link: refusals say nothing secret', () => {
@@ -167,34 +190,46 @@ describe('fy-try link: refusals say nothing secret', () => {
 });
 
 describe('fy-try link --roll', () => {
-  test('keeps a live link in the file by replacing it, stops when a device pairs, then deletes the file', async () => {
-    const w = world({ record: realRecord, expires: '1:59' });
+  test('mints again ONLY after a pairing or just before expiry: a fresh hour code is left alone for 55 minutes', async () => {
+    const w = world({ record: tryRecord });
+    const outcome = await runLink(w.deps, request({ rollMinutes: 50 }));
+    expect(outcome).toEqual({ ok: true, exitCode: 0 });
+    // 50 minutes inside a 60-minute code: it is never minted again.
+    expect(w.mints).toHaveLength(1);
+    expect(w.writes).toHaveLength(1);
+    expect(w.forgot).toEqual(['/d/link.txt']);
+    expect(w.said.at(-1)).toBe('the 50 minutes are up; deleted /d/link.txt');
+  });
+
+  test('a device that pairs gets a fresh link written at once, and the file stays until the end', async () => {
+    const w = world({ record: tryRecord });
     const base = w.clock;
     const originalSleep = w.deps.sleep;
     (w.deps as { sleep: LinkDeps['sleep'] }).sleep = async ms => {
       await originalSleep(ms);
-      if (w.clock - base >= 250_000) w.paired = 1;
+      if (w.clock - base >= 600_000) w.paired = 1;
     };
-    const outcome = await runLink(w.deps, request({ rollMinutes: 10 }));
+    const outcome = await runLink(w.deps, request({ rollMinutes: 30 }));
     expect(outcome).toEqual({ ok: true, exitCode: 0 });
-    // minted at the start, then again every 100 s: three mints before the device pairs after ~250 s
-    expect(w.mints.length).toBe(3);
-    expect(w.writes[0]?.replace).toBe(false);
-    expect(w.writes.slice(1).every(write => write.replace)).toBe(true);
+    expect(w.mints).toHaveLength(2);
+    expect(w.mints[1]! - base).toBeLessThan(700_000);
+    expect(w.writes[1]?.replace).toBe(true);
+    expect(w.said).toContain('paired; fresh link written');
     expect(w.forgot).toEqual(['/d/link.txt']);
-    expect(w.said.at(-1)).toBe('a device paired; deleted /d/link.txt');
+    expect(w.said.at(-1)).toBe('the 30 minutes are up; deleted /d/link.txt');
     expect(spoken(w, outcome)).not.toContain(FAKE_CODE);
     expect(spoken(w, outcome)).not.toContain('pair#v1');
   });
 
-  test('stops at the time limit with no pairing, deletes the file and exits non-zero', async () => {
+  test('a roll longer than the code mints again within five minutes of expiry, and not before', async () => {
     const w = world({ record: tryRecord });
-    const outcome = await runLink(w.deps, request({ rollMinutes: 1 }));
-    expect(outcome).toEqual({ ok: true, exitCode: 1 });
-    expect(w.forgot).toEqual(['/d/link.txt']);
-    expect(w.said.at(-1)).toBe('no device paired in 1 minutes; deleted /d/link.txt');
-    // an hour code is not minted again inside one minute
-    expect(w.mints.length).toBe(1);
+    const base = w.clock;
+    await runLink(w.deps, request({ rollMinutes: 100 }));
+    // the code (3598 s) is re-minted at about 55 minutes, never earlier, then again about 55 minutes after that
+    expect(w.mints[1]! - base).toBeGreaterThanOrEqual(3598_000 - 300_000);
+    expect(w.mints[1]! - base).toBeLessThan(3598_000);
+    expect(w.mints).toHaveLength(2);
+    expect(w.writes.slice(1).every(write => write.replace)).toBe(true);
   });
 
   test('Ctrl-C or SIGTERM deletes the file', async () => {
@@ -218,10 +253,16 @@ describe('fy-try link --roll', () => {
     expect(w.forgot).toEqual(['/d/link.txt']);
   });
 
-  test('a re-mint that comes back long on a real-login instance stops the roll and deletes the file', async () => {
+  test('a re-mint that the daemon answers with something odd stops the roll and deletes the file', async () => {
     let n = 0;
-    const w = world({ record: realRecord, expires: () => ((n += 1) === 1 ? '1:59' : '59:58') });
-    const outcome = await runLink(w.deps, request({ rollMinutes: 10 }));
+    const w = world({ record: tryRecord, expires: () => ((n += 1) === 1 ? '59:58' : '15:00') });
+    const base = w.clock;
+    const originalSleep = w.deps.sleep;
+    (w.deps as { sleep: LinkDeps['sleep'] }).sleep = async ms => {
+      await originalSleep(ms);
+      if (w.clock - base >= 60_000) w.paired = 1;
+    };
+    const outcome = await runLink(w.deps, request({ rollMinutes: 30 }));
     expect(outcome).toEqual({ ok: true, exitCode: 1 });
     expect(w.forgot).toEqual(['/d/link.txt']);
     expect(w.writes).toHaveLength(1);

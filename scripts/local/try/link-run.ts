@@ -12,9 +12,10 @@ import {
   deviceCount,
   expiresSecondsOf,
   linkLineOf,
+  linkRefusal,
   linkVerdict,
   linkWrittenSentence,
-  rollIntervalMs,
+  shouldRemint,
 } from './lib.ts';
 
 export interface LinkRequest {
@@ -22,6 +23,7 @@ export interface LinkRequest {
   readonly out: string;
   readonly replace: boolean;
   readonly rollMinutes: number | undefined;
+  readonly ownerAsked: boolean;
 }
 
 export interface LinkDeps {
@@ -51,7 +53,7 @@ export type LinkOutcome =
   | { readonly ok: false; readonly sentence: string };
 
 const refuse = (sentence: string): LinkOutcome => ({ ok: false, sentence });
-/** How often a roll looks for a device, and (with the interval) when it mints again. */
+/** How often a roll looks at the device count and the clock. */
 export const ROLL_POLL_MS = 5000;
 
 export async function runLink(deps: LinkDeps, request: LinkRequest): Promise<LinkOutcome> {
@@ -59,12 +61,18 @@ export async function runLink(deps: LinkDeps, request: LinkRequest): Promise<Lin
   const record = deps.record(pr);
   if (record === undefined) return refuse(`PR ${pr} has no instance; run: fy-try up ${pr}`);
   const slot = record.slot;
+  // Before anything is minted: a real-login instance needs the owner's ask on the build AND on this call.
+  const refusal = linkRefusal(record, request.ownerAsked);
+  if (refusal !== undefined) return refuse(refusal);
   if (!deps.running(slot)) return refuse(`fy-try-${slot} is not running; run: fy-try up ${pr}`);
   const locked = deps.lock(slot);
   if (locked !== undefined) return refuse(locked);
 
   let first = true;
-  const mintOnce = (): { readonly verdict: Extract<LinkVerdict, { kind: 'ok' }> } | { readonly refusal: string } => {
+  type Minted =
+    | { readonly verdict: Extract<LinkVerdict, { kind: 'ok' }>; readonly at: number }
+    | { readonly refusal: string };
+  const mintOnce = (): Minted => {
     const screen = deps.mint(slot);
     // Only the exit status is reported on a failure, never a line of what the screen held.
     if (screen.code !== 0) return { refusal: `the instance could not mint a code (fy pair exited ${screen.code})` };
@@ -80,19 +88,19 @@ export async function runLink(deps: LinkDeps, request: LinkRequest): Promise<Lin
     const refused = deps.write(out, line, replace || !first);
     if (refused !== undefined) return { refusal: refused };
     first = false;
-    return { verdict };
+    return { verdict, at: deps.now() };
   };
 
-  const minted = mintOnce();
-  if ('refusal' in minted) return refuse(minted.refusal);
-  deps.say(linkWrittenSentence(pr, out, minted.verdict.minutes));
-  if (minted.verdict.note !== undefined) deps.say(minted.verdict.note);
+  let current = mintOnce();
+  if ('refusal' in current) return refuse(current.refusal);
+  deps.say(linkWrittenSentence(pr, out, current.verdict.minutes));
+  if (current.verdict.note !== undefined) deps.say(current.verdict.note);
   if (rollMinutes === undefined) return { ok: true, exitCode: 0 };
 
-  // --roll: keep the file holding a live link until a device pairs, the time ends or this is stopped; then delete the file.
-  const before = deviceCount(deps.devices(slot));
+  // --roll: keep the file holding a live link until the time ends or this is stopped; then delete the file. It mints again ONLY
+  // when a device has paired (that code is spent) or when the code is about to expire, never earlier.
+  let devicesAtMint = deviceCount(deps.devices(slot));
   const until = deps.now() + rollMinutes * 60_000;
-  let nextMint = deps.now() + rollIntervalMs(minted.verdict.minutes);
   const state: { ended?: LinkOutcome } = {};
   const finish = (sentence: string, exitCode: number): void => {
     if (state.ended !== undefined) return;
@@ -101,7 +109,9 @@ export async function runLink(deps: LinkDeps, request: LinkRequest): Promise<Lin
     state.ended = { ok: true, exitCode };
   };
   deps.onStop((signal, exitCode) => finish(`${signal}: stopped`, exitCode));
-  deps.say(`keeping a live link in ${out} for up to ${rollMinutes} minutes; it stops when a device pairs`);
+  deps.say(
+    `keeping a live link in ${out} for up to ${rollMinutes} minutes; a fresh one is written only after a device pairs or just before the code expires`,
+  );
   while (state.ended === undefined && deps.now() < until) {
     await deps.sleep(ROLL_POLL_MS);
     if (state.ended !== undefined) break;
@@ -109,20 +119,26 @@ export async function runLink(deps: LinkDeps, request: LinkRequest): Promise<Lin
       finish(`fy-try-${slot} stopped`, 1);
       break;
     }
-    const now = deviceCount(deps.devices(slot));
-    if (before !== undefined && now !== undefined && now > before) {
-      finish('a device paired', 0);
+    const now = deps.now();
+    if (now >= until) break;
+    const devicesNow = deviceCount(deps.devices(slot));
+    const why = shouldRemint({
+      now,
+      mintedAt: current.at,
+      expiresAt: current.at + current.verdict.seconds * 1000,
+      devicesNow,
+      devicesAtMint,
+    });
+    if (why === undefined) continue;
+    const again = mintOnce();
+    if ('refusal' in again) {
+      finish(`could not keep the link fresh (${again.refusal})`, 1);
       break;
     }
-    if (deps.now() >= nextMint && deps.now() < until) {
-      const again = mintOnce();
-      if ('refusal' in again) {
-        finish(`could not keep the link fresh (${again.refusal})`, 1);
-        break;
-      }
-      nextMint = deps.now() + rollIntervalMs(again.verdict.minutes);
-    }
+    current = again;
+    devicesAtMint = devicesNow ?? devicesAtMint;
+    if (why === 'paired') deps.say('paired; fresh link written');
   }
-  finish(`no device paired in ${rollMinutes} minutes`, 1);
-  return state.ended ?? { ok: true, exitCode: 1 };
+  finish(`the ${rollMinutes} minutes are up`, 0);
+  return state.ended ?? { ok: true, exitCode: 0 };
 }

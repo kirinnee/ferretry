@@ -72,6 +72,8 @@ export interface SlotRecord {
   readonly appRunId?: number;
   /** Which logins the container was started with. A record from before this field mounted the owner's real ones. */
   readonly logins?: LoginMode;
+  /** `up <pr> --real-logins --owner-asked`: a real-login instance built WITH the try switch (60-minute codes) because the owner asked. */
+  readonly ownerAsked?: true;
 }
 
 /** `try`: the dedicated try logins (the default). `real`: the owner's own homes (`--real-logins`, per PR, on request only). */
@@ -131,7 +133,7 @@ export function parseSlots(text: string | undefined): readonly SlotRecord[] {
   if (!Array.isArray(slots)) return [];
   const records: SlotRecord[] = [];
   for (const item of slots as Record<string, unknown>[]) {
-    const { pr, slot, sha, created, appRunId, logins } = item ?? {};
+    const { pr, slot, sha, created, appRunId, logins, ownerAsked } = item ?? {};
     if (typeof pr !== 'number' || typeof slot !== 'number' || typeof created !== 'string') continue;
     if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_SLOTS) continue;
     records.push({
@@ -141,6 +143,7 @@ export function parseSlots(text: string | undefined): readonly SlotRecord[] {
       ...(typeof sha === 'string' ? { sha } : {}),
       ...(typeof appRunId === 'number' ? { appRunId } : {}),
       ...(isLoginMode(logins) ? { logins } : {}),
+      ...(ownerAsked === true && logins === 'real' ? { ownerAsked: true as const } : {}),
     });
   }
   return records;
@@ -1065,18 +1068,44 @@ export const SAMPLE_SCRIPT = [
 // ─── the connect link (`fy-try link`) ────────────────────────────────────────────────────────────────────────────────
 
 /**
- * How long a code lives on each kind of instance. A TRY-LOGIN instance is built as a try build, whose daemon mints an hour; a
- * REAL-LOGIN instance is built WITHOUT the try switch (`buildEnv`), so its daemon mints the ordinary two minutes whoever asks.
+ * How long a code lives. A try build's daemon mints an hour, full stop; there is no shorter option on any daemon. Which
+ * instances are try builds: every TRY-LOGIN instance, and a REAL-LOGIN instance only when the owner asked
+ * (`up --real-logins --owner-asked`, recorded as `ownerAsked`). Any other build mints the ordinary two minutes.
  */
 export const TRY_LINK_MINUTES = 60;
 export const NORMAL_LINK_MINUTES = 2;
+/** The longest `--roll` may keep a file alive. */
+export const MAX_ROLL_MINUTES = 720;
+/** `--roll` mints again this long before the current code expires (never earlier), or once a device has paired. */
+export const ROLL_REMINT_BEFORE_MS = 5 * 60_000;
+
+/** Whether an `up` compiles the try switch in: a try-login instance always, a real-login one only when the owner asked. */
+export const buildsAsTry = (logins: LoginMode, ownerAsked: boolean): boolean => logins === 'try' || ownerAsked;
+
+/** `up`'s flag rule: `--owner-asked` is for `--real-logins` and nothing else. */
+export const ownerAskedProblem = (ownerAsked: boolean, logins: LoginMode): string | undefined =>
+  ownerAsked && logins !== 'real'
+    ? '--owner-asked only goes with --real-logins (a try-login instance needs no flag)'
+    : undefined;
 
 /**
- * THE ONE BRANCH FOR A REAL-LOGIN INSTANCE (the lead's call; lift it here if it is ever lifted): its link lasts the normal two
- * minutes, and `link` says why in this line. The daemon cannot mint longer there because it is not a try build.
+ * THE ONE BRANCH FOR A REAL-LOGIN INSTANCE (the lead's call; lift it here if it is ever lifted). Its hour link exposes the
+ * owner's real logins to whoever holds the link, so `link` refuses unless BOTH the instance was built for it
+ * (`up --real-logins --owner-asked`, in the slot record) and this call passes `--owner-asked`.
  */
-export const REAL_LOGIN_LINK_SENTENCE =
-  "this instance has the owner's real logins mounted, so its link lasts 2 minutes, not 60";
+export const REAL_LOGIN_REFUSAL =
+  "this instance has the owner's real logins mounted; pass --owner-asked only if the owner asked for an hour link on it";
+export const REAL_LOGIN_NOT_BUILT_SENTENCE = (pr: number): string =>
+  `this instance has the owner's real logins mounted and was built without --owner-asked, so its daemon mints 2-minute codes only; rebuild it: fy-try up ${pr} --real-logins --owner-asked`;
+export const REAL_LOGIN_FLAG_SENTENCE =
+  "this instance has the owner's real logins mounted, and --owner-asked was passed for this hour link";
+
+/** The sentence when `link` must not mint at all on this slot, or `undefined`. A try-login instance never needs the flag. */
+export function linkRefusal(record: SlotRecord, ownerAskedFlag: boolean): string | undefined {
+  if (slotLogins(record.logins) !== 'real') return undefined;
+  if (!ownerAskedFlag) return REAL_LOGIN_REFUSAL;
+  return record.ownerAsked === true ? undefined : REAL_LOGIN_NOT_BUILT_SENTENCE(record.pr);
+}
 
 /** What `link` was asked to do, or why it was not understood. */
 export type LinkRequest =
@@ -1086,12 +1115,12 @@ export type LinkRequest =
       readonly out: string;
       readonly replace: boolean;
       readonly rollMinutes: number | undefined;
+      readonly ownerAsked: boolean;
     }
   | { readonly kind: 'forget'; readonly pr: number; readonly file: string }
   | { readonly kind: 'refused'; readonly sentence: string };
 
-export const LINK_USAGE =
-  'usage: fy-try link <pr> --out <file> [--replace] [--roll <minutes 1-60>]   |   fy-try link <pr> --forget <file>';
+export const LINK_USAGE = `usage: fy-try link <pr> --out <file> [--replace] [--roll <minutes 1-${MAX_ROLL_MINUTES}>] [--owner-asked]   |   fy-try link <pr> --forget <file>`;
 
 const refusedLink = (sentence: string): LinkRequest => ({ kind: 'refused', sentence });
 
@@ -1104,6 +1133,7 @@ export function parseLinkArgs(args: readonly string[]): LinkRequest {
   let forget: string | undefined;
   let roll: string | undefined;
   let replace = false;
+  let ownerAsked = false;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index] ?? '';
     const [name, inline] =
@@ -1119,10 +1149,13 @@ export function parseLinkArgs(args: readonly string[]): LinkRequest {
     else if (name === '--forget') forget = value();
     else if (name === '--roll') roll = value();
     else if (name === '--replace' && inline === undefined) replace = true;
+    else if (name === '--owner-asked' && inline === undefined) ownerAsked = true;
     else return refusedLink(`unknown argument ${JSON.stringify(arg.slice(0, 40))}. ${LINK_USAGE}`);
   }
   if (forget !== undefined) {
-    if (out !== undefined || roll !== undefined || replace) return refusedLink(`--forget stands alone. ${LINK_USAGE}`);
+    if (out !== undefined || roll !== undefined || replace || ownerAsked) {
+      return refusedLink(`--forget stands alone. ${LINK_USAGE}`);
+    }
     return forget === '' ? refusedLink(`--forget needs a file. ${LINK_USAGE}`) : { kind: 'forget', pr, file: forget };
   }
   if (out === undefined || out === '') {
@@ -1130,12 +1163,12 @@ export function parseLinkArgs(args: readonly string[]): LinkRequest {
   }
   let rollMinutes: number | undefined;
   if (roll !== undefined) {
-    if (!/^[1-9][0-9]?$/u.test(roll) || Number(roll) > TRY_LINK_MINUTES) {
-      return refusedLink(`--roll takes whole minutes from 1 to ${TRY_LINK_MINUTES}. ${LINK_USAGE}`);
+    if (!/^[1-9][0-9]{0,2}$/u.test(roll) || Number(roll) > MAX_ROLL_MINUTES) {
+      return refusedLink(`--roll takes whole minutes from 1 to ${MAX_ROLL_MINUTES}. ${LINK_USAGE}`);
     }
     rollMinutes = Number(roll);
   }
-  return { kind: 'mint', pr, out, replace, rollMinutes };
+  return { kind: 'mint', pr, out, replace, rollMinutes, ownerAsked };
 }
 
 /** The one line of a `fy pair --no-wait` screen that is this PR's link, or `undefined` (none, or more than one different). */
@@ -1160,15 +1193,14 @@ export function expiresSecondsOf(screen: string): number | undefined {
 }
 
 export type LinkVerdict =
-  | { readonly kind: 'ok'; readonly minutes: number; readonly note: string | undefined }
+  | { readonly kind: 'ok'; readonly minutes: number; readonly seconds: number; readonly note: string | undefined }
   | { readonly kind: 'refused'; readonly sentence: string };
 
 /**
- * What the DAEMON actually minted decides what is said, never the mode alone: the screen's own clock is read.
- * - a real-login instance must mint about two minutes; anything longer is refused and nothing is written (that instance must
- *   never hold a long-lived code, and a refusal here would mean the build is wrong);
- * - a try-login instance should mint about an hour; two minutes means that build predates the hour link, and the file is still
- *   written, with a sentence saying so, because a two-minute link is a true link.
+ * What the DAEMON actually minted decides what is said, never the mode alone: the screen's own clock is read. About an hour is
+ * the hour link (a real-login instance adds the one line saying the flag was passed). About two minutes means that build
+ * predates hour links (or was built without the switch): the file is still written, with a sentence, because a two-minute
+ * link is a true link. Anything else is refused.
  */
 export function linkVerdict(logins: LoginMode | undefined, expiresSeconds: number | undefined): LinkVerdict {
   if (expiresSeconds === undefined) {
@@ -1176,21 +1208,20 @@ export function linkVerdict(logins: LoginMode | undefined, expiresSeconds: numbe
   }
   const short = expiresSeconds <= 125;
   const long = expiresSeconds >= TRY_LINK_MINUTES * 60 - 120 && expiresSeconds <= TRY_LINK_MINUTES * 60 + 5;
-  if (slotLogins(logins) === 'real') {
-    return short
-      ? { kind: 'ok', minutes: NORMAL_LINK_MINUTES, note: REAL_LOGIN_LINK_SENTENCE }
-      : {
-          kind: 'refused',
-          sentence:
-            "this instance has the owner's real logins mounted but its daemon minted a code that lasts longer than 2 minutes; the link was not written. Rebuild it: fy-try up <pr> --real-logins",
-        };
+  if (long) {
+    return {
+      kind: 'ok',
+      minutes: TRY_LINK_MINUTES,
+      seconds: expiresSeconds,
+      note: slotLogins(logins) === 'real' ? REAL_LOGIN_FLAG_SENTENCE : undefined,
+    };
   }
-  if (long) return { kind: 'ok', minutes: TRY_LINK_MINUTES, note: undefined };
   if (short) {
     return {
       kind: 'ok',
       minutes: NORMAL_LINK_MINUTES,
-      note: 'this instance was built before one-hour links (or from a PR that lacks them), so its link lasts 2 minutes; rebuild it with fy-try up <pr> for an hour',
+      seconds: expiresSeconds,
+      note: 'this instance was built without one-hour links (or from a PR that lacks them), so its link lasts 2 minutes; rebuild it with fy-try up <pr> for an hour',
     };
   }
   return {
@@ -1203,12 +1234,34 @@ export function linkVerdict(logins: LoginMode | undefined, expiresSeconds: numbe
 export const linkWrittenSentence = (pr: number, file: string, minutes: number): string =>
   `wrote a ${minutes}-minute single-use link for PR ${pr} to ${file}`;
 
-/** How long to wait before minting again while `--roll` keeps a live link in the file: before a short code dies, near the end of a long one. */
-export const rollIntervalMs = (codeMinutes: number): number =>
-  codeMinutes <= 3 ? 100_000 : (codeMinutes * 60 - 300) * 1000;
+/**
+ * `--roll`: whether to mint again now. ONLY when a device has paired since the last mint (its code is spent) or when the current
+ * code is within `ROLL_REMINT_BEFORE_MS` of expiring (a shorter code, at most twice as long as that, uses a quarter of its life),
+ * NEVER earlier: a newer mint kills the live code, and the owner may be about to use the one in the file.
+ */
+export function shouldRemint(facts: {
+  readonly now: number;
+  readonly expiresAt: number;
+  readonly mintedAt: number;
+  readonly devicesNow: number | undefined;
+  readonly devicesAtMint: number | undefined;
+}): 'paired' | 'expiring' | undefined {
+  if (facts.devicesNow !== undefined && facts.devicesAtMint !== undefined && facts.devicesNow > facts.devicesAtMint) {
+    return 'paired';
+  }
+  const life = facts.expiresAt - facts.mintedAt;
+  const window = Math.min(ROLL_REMINT_BEFORE_MS, life / 4);
+  return facts.now >= facts.expiresAt - window ? 'expiring' : undefined;
+}
 
 /** `fy device ls --json` → how many devices are paired (`undefined` when the answer is not that document). */
 export function deviceCount(value: unknown): number | undefined {
   const devices = (value as { devices?: unknown } | null)?.devices;
   return Array.isArray(devices) ? devices.length : undefined;
 }
+
+/** What `fy-try` says when `slots.json` is not a plain file it can read: it is never read, and nothing is built or minted from it. */
+export const slotsUnreadableSentence = (path: string, kind: 'tampered' | 'tooLarge'): string =>
+  kind === 'tooLarge'
+    ? `${path} is too large; refusing to read it. Delete it only if no instance should be kept.`
+    : `${path} is not a plain file (a link, FIFO or hard link?); refusing to read it. Look at it, then delete it only if no instance should be kept.`;
