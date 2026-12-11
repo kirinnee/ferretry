@@ -4,24 +4,32 @@ name: Integration (5.0-after)
 # `int` job), and `rebuild/5.0-after` gets neither: its pull requests are scoped Quick runs and `main` is not where the
 # rebuild lands. A red integration file could therefore sit unseen on the branch every rebuild PR merges into (E12 swept
 # the branch and found some). This workflow is the guard: the same `integration.sh` as ci.yaml's `int` job (every
-# group, then the 100% ledger and the guarantee proof), ONCE A DAY, not on every push.
+# group, then the 100% ledger and the guarantee proof), on every push that no pull request's Full CI covers, and once a night.
 #
-# WHEN IT RUNS. `schedule` (10:00 UTC, 2am PST), `workflow_dispatch` and EVERY `push` to `rebuild/5.0-after`: a push runs
-# the integration jobs exactly as a dispatch does and is never skipped (a skipped push once left a base break hidden behind
-# a green check). GitHub fires `schedule` only from the DEFAULT branch, and this file is not on `main` yet. A dispatch
-# always runs, unless it sets `gate`, which applies the 22 h rule (a green or running run of the last 22 h covers it).
+# WHEN IT RUNS. A `push` to `rebuild/5.0-after` runs the integration jobs UNLESS a Full CI covers it; `workflow_dispatch`
+# always runs (unless it sets `gate`, the 22 h rule: a green or running run of the last 22 h covers it); and ONE nightly run
+# on the base head is a dispatch sent at 10:00 UTC (2am PST) by `int-after-nightly.yaml`, because GitHub fires `schedule`
+# only from the DEFAULT branch and this file is not on `main`. That file must be on `main` to fire (see its header).
 #
-# WHAT EVERY PUSH COSTS. The full set is ten shards of ~1.8k s in two 8x16 jobs (it was six shards of 2.6-3.1k s in one: 45-52 min wall, 60 min ceiling) and the
-# branch took 140 pushes in the 24 h to 10 Dec 08:00 UTC (measured: gh run list), so a run per push queues
-# 100+ hours of runner time a day: decided 2026-12-11 after a skipped push hid a base break (#3183): a base break hidden for a day costs more. A
-# job's concurrency group holds one running and one waiting run, so a newer push replaces the waiting one (that older
-# push then reads "cancelled", never green, and `verdict` calls it "superseded by run N": neutral, exit 0, no issue, because
-# a newer run of this workflow on the branch exists and no file had started; a cancel with no newer run stays red). The 22 h day-taking rule below is the dispatch `gate: true` option only.
+# COVERED = a push that merges a pull request whose head has a SUCCESSFUL `Full CI` check that tested exactly the base this
+# push sits on (the push commit's first parent; the check's job log says "Merge <head> into <base>"): full-ci already ran the
+# whole integration set against the CURRENT base, so a second run proves nothing new. Everything else RUNS: a Quick, Static
+# or One Folder merge, a test-only fix, a direct push, a Full CI against an older base, and any failure to ask GitHub (a
+# broken check must run, never skip). Decided 2026-12-11 by the lead after a skipped push hid a base break (#3183), and
+# scoped to "not covered" because a run per push is ~45 runner-hours a day and starves the pull requests' full-ci (runners
+# were the bottleneck the night before).
+#
+# WHAT A RUN COSTS. The full set is ten shards of ~1.8k s in two 8x16 jobs (it was six shards of 2.6-3.1k s in one: 45-52 min
+# wall, 60 min ceiling), ~35 min per part, ~1.2 runner-hours a run. A job's concurrency group holds one running and one
+# waiting run, so a newer push replaces the waiting one (that older push then reads "cancelled", never green, and `verdict`
+# calls it "superseded by run N": neutral, exit 0, no issue, because a newer run of this workflow on the branch exists and no
+# file had started; a cancel with no newer run stays red); each part therefore runs at most ~41 times a day (<= ~48
+# runner-hours). The 22 h day-taking rule is the dispatch `gate: true` option only.
 #
 # THE GUARD. A skipped push is not allowed to be silent: `verdict` and `guard` both fail a PUSH whose integration job was
-# skipped. `guard` fails it when the integration job was skipped and
-# the gate did not succeed, or said run=true, or cites no covering run whose integration part (the shard jobs and the
-# judge job `Integration Tests`) ENDED green (scripts/ci/nightly-int-verdict.sh guard). A covering run still going is WAITED for
+# skipped without cause. A push the gate marked covered by a Full CI says "covered by run <id>" and is green. `guard` fails
+# any other skip when the gate did not succeed, or said run=true, or cites no covering run whose integration part (the shard
+# jobs and the judge job `Integration Tests`) ENDED green (scripts/ci/nightly-int-verdict.sh guard). A covering run still going is WAITED for
 # (at most 55 minutes, in this job's 60-minute timeout) and the push takes what it ends as: a cancelled, failed or timed-out
 # covering run leaves the push red. A job that ran is judged by `verdict`.
 #
@@ -35,9 +43,6 @@ name: Integration (5.0-after)
 # workflow. This file has no deploy, no release and no secret: `contents: read`, and `issues: write` (and `actions: read`, to see a newer run) on `verdict` alone, and
 # Release listens to the CI workflow on `main` only. ci.yaml's triggers are unchanged: pull requests stay as they were.
 on:
-  schedule:
-    # Off the hour, on the default branch.
-    - cron: '7 10 * * *'
   push:
     branches: [rebuild/5.0-after]
   workflow_dispatch:
@@ -54,15 +59,19 @@ jobs:
     name: Gate
     timeout-minutes: 5
     runs-on: ubuntu-latest
+    # actions: the covering run's job log; checks and pull-requests: the pull request's Full CI check (a broken read RUNS the set).
     permissions:
       contents: read
       actions: read
+      checks: read
+      pull-requests: read
     concurrency:
       group: ${{ github.workflow }}-gate-${{ github.ref }}
       cancel-in-progress: false
     outputs:
       run: ${{ steps.gate.outputs.run }}
       covered_by: ${{ steps.gate.outputs.covered_by }}
+      covered_kind: ${{ steps.gate.outputs.covered_kind }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -160,8 +169,8 @@ jobs:
 
   # A red night must reach a person: this reads the parts, turns a timeout or a cancel into red, and files the issue.
   # `issues: write` is on THIS job only. It judges a run whose `int` job actually started (success, failure,
-  # cancelled or timed out); a skipped `int` on a dispatch with `gate: true` is not a night and files nothing, but on a
-  # PUSH it is red (the push never skips the set); a broken gate shows as its own red Gate job. One group serialises the
+  # cancelled or timed out); a skipped `int` on a dispatch with `gate: true` is not a night and files nothing, and on a
+  # PUSH it is green only when a Full CI covers it ("covered by run <id>"), red otherwise; a broken gate shows as its own red Gate job. One group serialises the
   # issue find-then-create, so two runs can never both open "Nightly full CI red".
   verdict:
     name: Verdict
@@ -188,7 +197,7 @@ jobs:
           merge-multiple: true
           path: parts
       - name: Judge the night, file or close the issue
-        run: ./scripts/ci/nightly-int-verdict.sh verdict parts "${{ needs.int.result }}" "${{ needs.int-shards.result }}"
+        run: ./scripts/ci/nightly-int-verdict.sh verdict parts "${{ needs.int.result }}" "${{ needs.int-shards.result }}" "${{ needs.gate.outputs.covered_kind }}" "${{ needs.gate.outputs.covered_by }}"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -220,7 +229,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Fail a skipped integration job nobody vouches for
-        run: ./scripts/ci/nightly-int-verdict.sh guard "${{ needs.gate.result }}" "${{ needs.int.result }}" "${{ needs.gate.outputs.run }}" "${{ needs.gate.outputs.covered_by }}"
+        run: ./scripts/ci/nightly-int-verdict.sh guard "${{ needs.gate.result }}" "${{ needs.int.result }}" "${{ needs.gate.outputs.run }}" "${{ needs.gate.outputs.covered_by }}" "${{ needs.gate.outputs.covered_kind }}"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
