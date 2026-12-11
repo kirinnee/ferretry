@@ -25,6 +25,7 @@ import type {
   OnDeviceSessionOptions,
 } from '../../lib/stt/on-device-voice.ts';
 import type { OnDeviceVoice } from '../../lib/stt/on-device-voice.ts';
+import { BROWSER_SPEECH_NAME } from '../../lib/stt/engine-names.ts';
 import type { OnDeviceVoices } from '../../lib/stt/on-device-voices.ts';
 import type { EngineChoice } from '../engine-card/engine-card-grid.tsx';
 import { pageClock, type TrialClock } from '../settings/engine-trial-control.tsx';
@@ -34,8 +35,7 @@ import { browserMic, type MicPort, type MicState } from './mic-permission.ts';
 export const SAMPLE_LINE = 'This is how Ferretry reads a reply out loud.';
 const SAMPLE_KEY = 'voice-step-sample';
 
-const BROWSER_VOICE_BLOCKED =
-  'Browser voice may send your audio to your browser’s maker, so it is not recorded here: pick an on-device voice to test the mic here.';
+const BROWSER_VOICE_BLOCKED = `${BROWSER_SPEECH_NAME} may send your audio to your browser’s maker, so it is not recorded here: pick an on-device voice to test the mic here.`;
 
 const NOTHING_HEARD = 'Nothing was heard. Say a sentence a little closer to the microphone, then try again.';
 
