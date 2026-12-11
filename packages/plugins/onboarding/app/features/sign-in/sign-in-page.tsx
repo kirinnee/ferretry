@@ -14,7 +14,7 @@
  */
 import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import { Button, ChoiceList, type ChoiceListOption } from '@ferretry/app';
-import type { LoginList } from '@ferretry/plugin-logins/contract';
+import { LOGIN_ACTION_LABEL, type LoginList } from '@ferretry/plugin-logins/contract';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { HarnessView } from '../../../contract/index.ts';
 import { BUILTIN_ROW } from '../agents/agents-model.ts';
@@ -244,7 +244,7 @@ export function SignInPage({
                       onClick={() => setOpened({ key: row.key, way: 'key' })}
                       data-sign-in-way="key"
                     >
-                      Use an API key
+                      {LOGIN_ACTION_LABEL['add-key']}
                     </Button>
                   ) : null}
                 </div>

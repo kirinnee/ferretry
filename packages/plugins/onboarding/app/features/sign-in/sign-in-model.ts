@@ -16,7 +16,7 @@
  * Whether the page is needed and whether Next is held both follow from the rows: the page is passed over when nothing is left to
  * sign in, and Next is refused while any ticked tool has no login that works (Later is the shell's and never asks).
  */
-import { HARNESS_SIGN_IN_SLOTS, type LoginList, type LoginView } from '@ferretry/plugin-logins/contract';
+import { HARNESS_SIGN_IN_SLOTS, type LoginList, type LoginView, loginWayOf } from '@ferretry/plugin-logins/contract';
 import type { HarnessView } from '../../../contract/index.ts';
 import { BUILTIN_ROW, BUILTIN_TITLE, isBuiltin, isOffered } from '../agents/agents-model.ts';
 
@@ -82,7 +82,7 @@ const readyWords = (login: LoginView, label: string): string => {
 
 /** One tool's row: the first login that works wins, then one still being checked, then one that can be signed in. */
 export function rowOf(
-  tool: Pick<HarnessView, 'key' | 'label' | 'signIn'>,
+  tool: Pick<HarnessView, 'key' | 'label' | 'signIn' | 'accepts'>,
   list: LoginList,
   keys: readonly string[] = [tool.key],
 ): SignInRow {
@@ -95,6 +95,7 @@ export function rowOf(
         words: `${tool.label} signs in with its own CLI on this machine. Ferretry stores nothing.`,
       },
     };
+  const way = loginWayOf({ accepts: tool.accepts }).words;
   const mine = list.logins.filter(login => drives(login, keys));
   const live = mine.filter(enabled);
   const ready = live.find(works);
@@ -102,11 +103,10 @@ export function rowOf(
     if (ready !== undefined) return { kind: 'ready', words: readyWords(ready, tool.label) };
     if (live.some(login => login.status.word === 'checking')) return { kind: 'checking' };
     const waiting = live.filter(login => login.status.word === 'needs_sign_in');
-    if (waiting.some(login => login.signIn.available))
-      return { kind: 'needs-sign-in', words: `${tool.label} is installed and needs a sign-in` };
+    if (waiting.some(login => login.signIn.available)) return { kind: 'needs-sign-in', words: way };
     const fixed = waiting.find(login => !login.signIn.available);
     if (fixed !== undefined && !fixed.signIn.available) return { kind: 'fixed', words: fixed.signIn.reason };
-    return { kind: 'needs-sign-in', words: `No ${tool.label} sign-in on this machine yet` };
+    return { kind: 'needs-sign-in', words: way };
   })();
   const login = ready ?? live[0];
   const who = login?.email ?? login?.label;
