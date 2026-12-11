@@ -771,6 +771,27 @@ test('a failed pinned install never shows a path on this machine or a credential
   expect(reason).not.toContain('sk-ant-');
 });
 
+test('an installer whose own sentence already says it could not install is not wrapped a second time', async () => {
+  const f = await fixture({
+    noInstall: true,
+    installer: true,
+    installerFails: 'Codex could not be installed because the download did not match.',
+  });
+  f.installed(false);
+  const answered = await f.host.request('POST', '/v1/runtimes/machine/tools/install', {
+    body: { harnesses: ['fourth'] },
+  });
+  const outcome = answered.json<{ outcomes: { cause: string; reason: string }[] }>().outcomes[0];
+  // The installer's sentence is the whole reason: no "Fourth could not be installed: " in front of it.
+  expect(outcome?.cause).toBe('failed');
+  expect(outcome?.reason).toBe('Codex could not be installed because the download did not match.');
+  expect(outcome?.reason).not.toContain('Fourth');
+  const progress = (await f.host.request('GET', '/v1/runtimes/machine/tools/install/progress')).json<{
+    items: { sentence: string }[];
+  }>();
+  expect(progress.items[0]?.sentence).toBe('Codex could not be installed because the download did not match.');
+});
+
 test('a pinned install that works ends done, with how it gets here, and a retry starts the tool over', async () => {
   const f = await fixture({ noInstall: true, installer: true });
   f.installed(false);
