@@ -47,8 +47,8 @@ export const BoardReopenAttachmentsSchema = z.strictObject({
 export type BoardReopenAttachments = z.infer<typeof BoardReopenAttachmentsSchema>;
 
 /**
- * Reads a card reference a person or ferret typed: `&F412` or a bare `F412`, in any case. The CLI's `--task`,
- * `--related` and `--move-cards` read through it. `ok: false` is anything that is not exactly one id.
+ * Reads a card reference a person or ferret typed: `&F412` or a bare `F412`, in any case. The CLI's `--task`
+ * reads through it. `ok: false` is anything that is not exactly one id.
  */
 export const parseTaskRef = (
   input: string,

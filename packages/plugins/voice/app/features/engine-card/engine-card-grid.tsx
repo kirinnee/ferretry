@@ -15,6 +15,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useOnDeviceInstall } from '../../hooks/use-on-device-install.ts';
 import { cn } from '../../shell-voice.ts';
 import type { BrowserRecognitionSupport } from '../../lib/stt/browser-recognition.ts';
+import { BROWSER_SPEECH_NAME } from '../../lib/stt/engine-names.ts';
 import { DEFAULT_ON_DEVICE_ENGINE, type DeviceClass } from '../../lib/stt/engine-defaults.ts';
 import { modelDownloadBytes, ON_DEVICE_MODELS, type OnDeviceModel } from '../../lib/stt/model-catalog.ts';
 import { formatMegabytes } from '../../lib/stt/model-store.ts';
@@ -32,6 +33,9 @@ const FAMILY_LABELS: Readonly<Record<OnDeviceModel['family'], string>> = {
   parakeet: 'NVIDIA Parakeet',
   google: 'Google AudioTranscriber (NVIDIA Parakeet)',
 };
+
+/** The browser tile's quiet line: whose engine it is, and where the audio goes. */
+const BROWSER_SPEECH_LINE = "Your browser's own engine; Chrome sends it to Google";
 
 /** The card's name. */
 const cardName = (model: OnDeviceModel): string => model.shortName;
@@ -264,8 +268,8 @@ export function EngineCardGrid({
       {browser ? (
         <EngineCard
           id="browser"
-          name="Browser voice"
-          line={brief ? '' : "Your browser's own. Words appear live."}
+          name={BROWSER_SPEECH_NAME}
+          line={brief ? '' : BROWSER_SPEECH_LINE}
           bars={null}
           note={brief ? '' : 'Not measured. Nothing to download.'}
           chips={['Live words', 'Not on device']}

@@ -15,7 +15,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { type HookInvoker, type Needer, providedFor } from '@ferretry/kernel/manifest';
 import { bunWorkers, state, workersFor } from '@ferretry/kernel/host';
-import { testArrival, fixedClock, owner, type DrivenClock } from '@ferretry/kernel/testing';
+import { FakeRetention, testArrival, fixedClock, owner, type DrivenClock } from '@ferretry/kernel/testing';
 import type { AgendaFerretsContext } from '../../../contract/index.ts';
 import asksDaemon from '../../../daemon/index.ts';
 import { AsksDbFile } from '../../../contract/v2/state.ts';
@@ -151,6 +151,7 @@ export async function asksHalf(
     jobs: { add: (job: JobSpec) => jobs.push(job) },
     events: { publish: (event: { name: string }, payload: unknown) => events.push({ name: event.name, payload }) },
     lifecycle: { onStop: (stop: () => void | Promise<void>) => stops.push(stop) },
+    retention: new FakeRetention().portFor('asks'),
   } as unknown as KernelPorts;
   const build = asksDaemon.build;
   if (build === undefined) throw new Error('the Asks daemon half has no build');

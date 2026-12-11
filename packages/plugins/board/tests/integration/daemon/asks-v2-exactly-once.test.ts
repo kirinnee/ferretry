@@ -501,6 +501,31 @@ describe('the board on Asks v2 applies an owner answer once', () => {
     expect(await noteCount(world, made.id, words)).toBe(1);
   }, 60000);
 
+  test('R1 H1: a gate answered "Not yet" whose ask was archived is never asked again by a later card write', async () => {
+    const { world, made, ask } = await atPlan();
+    await world.ownerAnswer(ask.id, 'Not yet', 'after lunch');
+    await world.host.settle();
+    expect(world.openAsks().filter(open => String(open.raiseKey).includes(`:${made.id}:`))).toEqual([]);
+
+    // The answers feed has the answer by now (the daemon drains it on `asks.v2.answered`; the sweep does too).
+    await world.jobs.get('board-sweep')?.run(AbortSignal.timeout(5000));
+    await world.host.settle();
+    // R1's retention archives the answered ask (what its UPDATE does): the row stays, its state is `archived`.
+    const held = world.asks.asks.get(ask.id);
+    if (held === undefined) throw new Error('the answered ask is gone');
+    (held.full as { state: string }).state = 'archived';
+
+    // A card write reconciles the gate: the owner already answered it, so nothing is asked again.
+    await world.host.request('POST', `/v1/board/tasks/${made.id}`, {
+      body: { action: 'note', text: 'a later note' },
+      headers: as('owner'),
+    });
+    await world.host.settle();
+
+    expect(world.openAsks().filter(open => String(open.raiseKey).includes(`:${made.id}:`))).toEqual([]);
+    expect(world.everyAsk().some(each => String(each.raiseKey).endsWith(':r2'))).toBe(false);
+  }, 60000);
+
   test('an owner dismissal of a gate is not an answer: it moves no task and does not count the gate as answered', async () => {
     const world = await boot();
     const { made, ask } = await atTryIt(world);
