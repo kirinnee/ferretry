@@ -65,7 +65,7 @@ describe('the shipped catalog', () => {
     should(ON_DEVICE_MODELS.map(entry => entry.id)).eql([...ON_DEVICE_MODEL_IDS]);
   });
 
-  it('ships exactly the two on-device engines: Parakeet 110M and Google live words', () => {
+  it('ships exactly the two on-device engines: Parakeet 110M and Parakeet 0.6B · live', () => {
     should([...ON_DEVICE_MODEL_IDS]).eql(['parakeet-tdt-110m', 'google-audio-transcriber']);
     should(Object.keys(SPEECH_RUNTIMES)).eql(['sherpa-onnx', 'mediapipe-audio']);
   });

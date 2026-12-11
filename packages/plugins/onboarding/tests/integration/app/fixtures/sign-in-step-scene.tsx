@@ -13,7 +13,6 @@
  *         agy-codex   Codex needs a sign-in and Antigravity is beside it
  *         builtin     only the built-in Ferretry agent is ticked and has no key login yet (Use an API key only, and the subscription sentence)
  *         builtin-claude  as `builtin`, beside Claude Code which is Ready
- *   &path=long        Antigravity's pinned command is a very long absolute path (proves the <code> wraps)
  *   &motion=reduced   the app's own Motion = Reduced
  */
 import { LivingBackground } from '@ferretry/app/ui';
@@ -68,11 +67,8 @@ const HARNESSES = [
     ? [{ key: 'antigravity', label: 'Antigravity', signIn: 'machine' as const, install: found('1.5.26') }]
     : []),
 ];
-/** The absolute command the machine resolves for Antigravity: the pinned download, or a very long one under a deep home. */
-const AGY_COMMAND =
-  params.get('path') === 'long'
-    ? '/home/a-very-long-user-name/.local/share/ferretry-studio/machines/studio-workstation-01/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity'
-    : '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
+/** The absolute command the machine resolves for Antigravity: Ferretry's own pinned download (shown only behind "Show full command"). */
+const AGY_COMMAND = '/home/me/.ferretry/state/antigravity/downloads/agy/1.5.26/antigravity';
 const MACHINE = {
   name: 'studio-mac',
   format: 'none',

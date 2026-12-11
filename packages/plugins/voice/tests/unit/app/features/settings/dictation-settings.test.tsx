@@ -131,7 +131,7 @@ describe('<DictationSettings> after dictating', () => {
 describe('<DictationSettings>', () => {
   it('offers every catalog model and browser voice side by side, the browser one labelled with where its audio goes', async () => {
     const view = await mount(<DictationSettings {...settingsProps({ deviceClass: 'computer' })} />);
-    // Exactly three engines: Parakeet 110M, Google live words and the browser's own.
+    // Exactly three engines: Parakeet 110M, Parakeet 0.6B · live and the browser's own.
     expect(view.container.querySelectorAll('.fy-engine-card').length).toBe(ON_DEVICE_MODELS.length + 1);
     const section = engineSection(view.container);
     for (const model of ON_DEVICE_MODELS) {

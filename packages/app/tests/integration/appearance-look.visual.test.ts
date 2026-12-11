@@ -106,7 +106,7 @@ const open = async (viewport: Viewport, options: { seed?: object; scheme?: 'ligh
   const problems: string[] = [];
   tab.on('pageerror', error => problems.push(error.message));
   const seed = options.seed === undefined ? '' : `?seed=${encodeURIComponent(JSON.stringify(options.seed))}`;
-  await tab.goto(`${origin}/settings${seed}`);
+  await tab.goto(`${origin}/d/ws/settings/appearance${seed}`);
   await tab.waitForSelector('[data-specimen]');
   return { tab, problems, close: async () => await context.close() };
 };
