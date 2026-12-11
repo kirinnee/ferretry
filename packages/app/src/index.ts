@@ -430,6 +430,7 @@ export {
   type BannerId,
   BannerQueue,
   BannerQueueProvider,
+  DEVICE_BANNER_SCOPE,
   useBanner,
   useSetupHold,
 } from './shell/banner-queue.ts';
