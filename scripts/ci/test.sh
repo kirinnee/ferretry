@@ -8,6 +8,9 @@ export FY_LOCAL_MODELS="${FY_LOCAL_MODELS:-off}"
 export FY_RELAY_DIRECTORY_ORIGIN="${FY_RELAY_DIRECTORY_ORIGIN:-off}"
 export FY_UPDATE_CHECK="${FY_UPDATE_CHECK:-off}"
 
+# shellcheck source=scripts/ci/blocking-stdout.sh
+source "$(dirname "${BASH_SOURCE[0]}")/blocking-stdout.sh"
+
 mode="${1:-}"
 group="${2:-}"
 [[ ${mode} != "unit" && ${mode} != "int" && ${mode} != "sit" && ${mode} != "realworld" && ${mode} != "perf" ]] && echo "❌ usage: $0 <unit|int|sit|realworld|perf> [group]" >&2 && exit 2
@@ -278,10 +281,13 @@ run_processes() {
     pids+=($!)
   done
   local status=0
+  # The process logs are dumped one after another to stdout. A stdout left O_NONBLOCK by a child must not fail the dump,
+  # and a write error must not decide the exit, which is the processes' own (blocking-stdout.sh).
+  blocking_stdout
   for ((index = 0; index < count; index++)); do
     wait "${pids[index]}" || status=$?
-    echo "──── process ${index} ────"
-    cat "${coverage_dir}/process-${index}/process.log"
+    echo "──── process ${index} ────" || true
+    cat "${coverage_dir}/process-${index}/process.log" || true
   done
   cat "${coverage_dir}"/process-*/lcov.info >"${coverage_file}" 2>/dev/null || true
   return "${status}"
