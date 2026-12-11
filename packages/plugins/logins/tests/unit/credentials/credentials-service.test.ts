@@ -292,6 +292,23 @@ function serviceOf(
 }
 
 describe('FleetCredentialsService — listing', () => {
+  it('should mark the runtime Runtimes made automatically, and never say no runtime uses a login it made one for', async () => {
+    const { service } = serviceOf({
+      shownUsers: async () => ({ 'claude-you': ['claude-you'], 'claude-work': ['main', 'work-auto'] }),
+      derivedUsers: names => names.filter(name => name.endsWith('auto') || name === 'claude-you'),
+    });
+    const list = await service.list();
+    const you = list.logins.find(login => login.id === 'claude-you');
+    const work = list.logins.find(login => login.id === 'claude-work');
+
+    should(you?.usedBy).eql(['claude-you']);
+    should(you?.usedByDerived).eql(['claude-you']);
+    should(you?.signOut.sentence).not.containEql('No runtime uses it');
+    should(work?.usedByDerived).eql(['work-auto']);
+    // Nothing derived: the field is absent, as it is on any login Runtimes made nothing for.
+    should(list.logins.find(login => login.id === 'glm')?.usedByDerived).be.undefined();
+  });
+
   it('should list every login with its status, who uses it and the acts it offers', async () => {
     const { service } = serviceOf({}, { usedBy: id => (id === 'claude-work' ? ['main'] : []) });
     const list = await service.list();

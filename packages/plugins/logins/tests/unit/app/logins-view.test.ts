@@ -6,6 +6,7 @@ import {
   loginGroups,
   loginName,
   loginUse,
+  loginUsedBy,
   signedInSentence,
   signInCoverage,
   slotBadge,
@@ -36,6 +37,23 @@ describe('how a login is worded', () => {
     expect(loginName({ ...withPlan, status: { ...withPlan.status, planType: 'Pro' } })).toBe(
       'Claude · your terminal sign-in — Pro',
     );
+  });
+
+  it('says which runtime was made automatically: none, one made, one by hand, and a mix', () => {
+    expect(loginUse(login({ usedBy: [] }))).toBe('Not used yet');
+    expect(loginUse(login({ usedBy: ['ds-auto'], usedByDerived: ['ds-auto'] }))).toBe(
+      'Used by 1 runtime (made automatically): ds-auto',
+    );
+    // A hand-made runtime is the person's own: a count, no names.
+    expect(loginUse(login({ usedBy: ['ds'] }))).toBe('Used by 1 runtime');
+    expect(loginUsedBy(login({ usedBy: ['ds'] })).names).toEqual([]);
+    expect(loginUse(login({ usedBy: ['ds', 'ds-auto'], usedByDerived: ['ds-auto'] }))).toBe(
+      'Used by 2 runtimes: ds, ds-auto (made automatically)',
+    );
+    expect(loginUsedBy(login({ usedBy: ['ds', 'ds-auto'], usedByDerived: ['ds-auto'] })).names).toEqual([
+      { name: 'ds' },
+      { name: 'ds-auto', note: ' (made automatically)' },
+    ]);
   });
 
   it('says who uses a login and what one sign-in covers', () => {

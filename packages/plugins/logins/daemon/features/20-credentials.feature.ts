@@ -82,6 +82,10 @@ export default {
         if (users === 'unavailable' || users.listed === undefined) throw new Error('nothing lists the runtimes');
         return await users.listed(logins);
       },
+      derivedUsers: names => {
+        const users = hooks.provider(LoginsUsedBy, 'runtimes');
+        return users === 'unavailable' ? [] : (users.derivedAmong?.(names) ?? []);
+      },
       // Usage reads the provider quotas: an environment login's last reading rides on its row (none when it is off).
       providerQuota: {
         peek: id => {

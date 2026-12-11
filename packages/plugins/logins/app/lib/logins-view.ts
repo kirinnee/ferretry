@@ -75,9 +75,35 @@ export const loginName = (login: LoginView): string => {
   return login.label === undefined ? who : `${who} (${login.label})`;
 };
 
-/** "Used by 3 runtimes" or "Not used yet". */
-export const loginUse = (login: LoginView): string =>
-  login.usedBy.length === 0 ? 'Not used yet' : `Used by ${plural(login.usedBy.length, 'runtime')}`;
+/** One runtime a login is used by; `note` is " (made automatically)" on a runtime Runtimes made from the login itself. */
+export interface UsedByName {
+  readonly name: string;
+  readonly note?: string;
+}
+
+/**
+ * The "Used by" line split so a surface can link each name: `lead` is "Used by 1 runtime (made automatically):" or
+ * "Used by 2 runtimes:". `names` is empty when no runtime was made automatically (the line is then only a count, its names
+ * one hover away), since a hand-made runtime is the person's own and needs no explaining.
+ */
+export const loginUsedBy = (login: LoginView): { readonly lead: string; readonly names: readonly UsedByName[] } => {
+  const count = plural(login.usedBy.length, 'runtime');
+  const auto = new Set(login.usedByDerived ?? []);
+  const made = login.usedBy.filter(name => auto.has(name));
+  if (made.length === 0) return { lead: `Used by ${count}`, names: [] };
+  const all = made.length === login.usedBy.length;
+  return {
+    lead: `Used by ${count}${all ? ' (made automatically):' : ':'}`,
+    names: login.usedBy.map(name => ({ name, ...(!all && auto.has(name) ? { note: ' (made automatically)' } : {}) })),
+  };
+};
+
+/** "Used by 3 runtimes", "Used by 1 runtime (made automatically): ds", or "Not used yet". */
+export const loginUse = (login: LoginView): string => {
+  if (login.usedBy.length === 0) return 'Not used yet';
+  const { lead, names } = loginUsedBy(login);
+  return names.length === 0 ? lead : `${lead} ${names.map(entry => `${entry.name}${entry.note ?? ''}`).join(', ')}`;
+};
 
 /** "Shared with claude in your terminal" for a login kept in the person's own store. */
 export const terminalBadge = (login: LoginView): string | null =>

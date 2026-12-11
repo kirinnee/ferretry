@@ -161,6 +161,8 @@ export interface CredentialEntry {
   readonly resolution: CredentialStoreResolution;
   /** The runtimes that use it, by name, sorted. */
   readonly usedBy: readonly string[];
+  /** The ones in `usedBy` that Runtimes made automatically (no file holds them), sorted. Absent: none. */
+  readonly usedByDerived?: readonly string[];
 }
 
 /** The isolated config directory a Claude `store: ferretry` sign-in runs with, inside its store. */
@@ -544,6 +546,8 @@ export interface FleetCredentialsServiceDeps {
    * ready logins). Absent, or throwing: each row keeps the runtimes the files name.
    */
   shownUsers?(logins: readonly LoginView[]): Promise<Readonly<Record<string, readonly string[]>>>;
+  /** Which of the shown runtimes Runtimes made automatically (derived, with no file). Absent: none. */
+  derivedUsers?(names: readonly string[]): readonly string[];
   /**
    * What the login health job last found for a login, as the wire carries it: the sign-in counter and, while it holds,
    * the ended level. A cache read (no store read, no await): absent or throwing, the row carries neither.
@@ -677,7 +681,13 @@ export class FleetCredentialsService {
     // which depend on these very rows. So Runtimes is handed the rows, and the rows are made again with its answer.
     try {
       const users = (await this.deps.shownUsers?.(credentials)) ?? {};
-      credentials = rowsOf(entries.map(entry => ({ ...entry, usedBy: [...(users[entry.id] ?? entry.usedBy)].sort() })));
+      credentials = rowsOf(
+        entries.map(entry => {
+          const usedBy = [...(users[entry.id] ?? entry.usedBy)].sort();
+          const derived = this.deps.derivedUsers?.(usedBy) ?? [];
+          return { ...entry, usedBy, ...(derived.length === 0 ? {} : { usedByDerived: [...derived].sort() }) };
+        }),
+      );
     } catch {
       // Runtimes cannot say: the rows keep what the files name.
     }
@@ -962,6 +972,7 @@ export class FleetCredentialsService {
         entry.credential.store === 'environment' ? this.deps.providerQuota?.peek(entry.id) : undefined,
       ),
       usedBy: entry.usedBy,
+      ...(entry.usedByDerived === undefined ? {} : { usedByDerived: entry.usedByDerived }),
       ...(credentialHarnesses(entry.credential).some(harness => this.deps.locate(harness) !== undefined)
         ? {}
         : { cliMissing: true as const }),
