@@ -15,6 +15,7 @@ import { PERSON_ORIGIN } from '../../../../contract/index.ts';
 import { FerretsService } from '../../../../daemon/lib/ferrets/service.ts';
 import { WorktreesFile } from '../../../../contract/index.ts';
 import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 afterAll(cleanupTempDirectories);
 
@@ -119,7 +120,7 @@ describe('ask-first project worktree move through the daemon handlers and real G
         sitrepSources: () => [],
         instructions: () => [],
         vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-        asks: { open: async () => [] },
+        asks: NO_ASKS,
         session: fleet.files.port,
       });
       const w = await fixture(`project-move-destination-${kind}`, service);
@@ -523,6 +524,16 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     await rm(w.target, { recursive: true });
     expect((await w.offer()).reason).toContain('missing');
     expect((await w.apply(reviewed)).status).toBe(409);
+  });
+
+  test('a checkout whose Git link is gone (Git calls it prunable) is refused at apply, never moved', async () => {
+    const w = await fixture('project-move-unlisted');
+    const reviewed = await w.offer();
+    await rm(path.join(w.target, '.git'));
+    const refused = await w.apply(reviewed);
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.json)).toContain('only an existing linked worktree can move');
+    expect(await Bun.file(path.join(w.target, 'README.md')).text()).toBe('# fixture\n');
   });
 
   test('a replacement folder with identical Git metadata and HEAD cannot use the reviewed offer', async () => {

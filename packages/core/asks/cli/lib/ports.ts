@@ -18,14 +18,6 @@ export interface IAgendaGateway {
   readItem(ferretId: string, id: string): Promise<AgendaReadItem>;
   /** Raise, resolve or dismiss an item and return the board as the daemon left it. */
   apply(ferretId: string, request: AgendaActionRequest): Promise<AgendaListSnapshot>;
-  /** Deliver the answers held for the ferret now, skipping the settle window; the board as it was left. */
-  sendReplies(ferretId: string): Promise<AgendaListSnapshot>;
-}
-
-/** Asking the person at the terminal; `interactive` is false when nobody can answer. */
-export interface IAgendaPrompt {
-  interactive(): boolean;
-  ask(message: string): Promise<string>;
 }
 
 /** Reads the file a flag names (`--json-file`, `--body-file`, `--tab-file`, `patch --file`); `-` is standard input. */

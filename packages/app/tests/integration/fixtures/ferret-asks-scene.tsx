@@ -46,31 +46,23 @@ const summary = {
   title: 'Fixture running',
 };
 
-const item = (n: number) => ({
-  id: `A${n}`,
-  source: 'agent-raised',
-  sourceRef: null,
-  sourceSeq: n,
-  subject: n === 1 ? 'Which fix should I apply?' : `Fake ask number ${n}`,
-  why: 'Two fixes would work; the owner picks.',
-  waitingSince: '2026-11-18T08:30:00.000Z',
-  howToResolve: 'Pick one.',
-  raisedBy: 'agent',
-  raisedBySession: 'zoe',
-  raisedByName: 'zoe',
-  kind: 'choice',
-  ask: { kind: 'multiple-choice', options: [{ label: 'Patch it' }, { label: 'Rewrite it' }] },
-});
+const askTitle = (n: number): string => (n === 1 ? 'Which fix should I apply?' : `Fake ask number ${n}`);
 
-const board = {
-  v: 1,
-  sessionId: 'zoe',
-  items: Array.from({ length: asks }, (_, i) => item(i + 1)),
-  resolved: [],
-  count: asks,
-  parseErrors: 0,
-  updatedAt: AT,
-};
+/** The asks as 5.0 lists them (`GET /v1/agenda/asks`: one row per ask, the ferret's own raise, waiting on the owner). */
+const askRows = Array.from({ length: asks }, (_, i) => ({
+  id: `A${i + 1}`,
+  ref: `^A${i + 1}`,
+  type: 'choice',
+  state: 'open',
+  title: askTitle(i + 1),
+  urgency: 1,
+  waiting: 'owner',
+  about: { kind: 'ferret', ref: 'zoe' },
+  from: 'zoe',
+  raisedBy: 'agent',
+  at: '2026-11-18T08:30:00.000Z',
+}));
+const askPage = { v: 1, entity: 'ask', rows: askRows, next: null, version: 1, indexedAt: AT };
 
 /** What runs under the fake ferret (the Processes panel reads it): made-up commands, one of each look. */
 const secondsAgo = (seconds: number): string => new Date(Date.parse(AT) - seconds * 1000).toISOString();
@@ -142,8 +134,7 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
       restartRequired: false,
       note: 'Agenda mode applies from the ferret’s next launch.',
     });
-  if (path === '/v1/ferrets/zoe/agenda') return json(board);
-  if (path === '/v1/agenda/open') return json({ sessions: [{ sessionId: 'zoe', items: board.items }] });
+  if (path === '/v1/agenda/asks') return json(askPage);
   if (path === '/v1/ferrets/zoe/snapshot') return json(consolePane);
   if (path === '/v1/ferrets/zoe/processes') return json(processes);
   if (path === '/v1/ferrets/zoe/terminals')

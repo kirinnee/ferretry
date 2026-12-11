@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { owner } from '@ferretry/kernel/testing';
 import { WARDEN_STATE } from '../../../contract/index.ts';
 import { createWardenSubsystem } from '../../../daemon/subsystem.ts';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { fakeAsks } from '../../support/asks.ts';
 import { FakeFerrets, T0 } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeKernel } from '../../support/kernel.ts';
@@ -44,8 +44,8 @@ describe('job parity', () => {
     const { host } = await wardenHost();
 
     const [first, second] = await Promise.all([
-      host.request('POST', '/v1/warden/run', { as: owner() }),
-      host.request('POST', '/v1/warden/run', { as: owner() }),
+      host.request('POST', '/v1/warden/run', { as: owner(), headers: { 'x-fy-request-id': crypto.randomUUID() } }),
+      host.request('POST', '/v1/warden/run', { as: owner(), headers: { 'x-fy-request-id': crypto.randomUUID() } }),
     ]);
 
     expect([first.status, second.status]).toEqual([200, 200]);
@@ -65,7 +65,7 @@ describe('job parity', () => {
       kernel: fake.kernel,
       ferrets: new FakeFerrets(),
       conversation: fakeConversation(),
-      asks: new FakeAsks(),
+      asks: fakeAsks(),
       usage: () => undefined,
       board: () => undefined,
     });

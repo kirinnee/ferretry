@@ -13,6 +13,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { FerretFolderGuard } from '../../../../daemon/lib/worktrees/ferret-folders.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 function fleet() {
   const registry = new FerretRegistry([]);
@@ -35,7 +36,7 @@ function fleet() {
     sitrepSources: () => [],
     instructions: () => [],
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { ports, service: new FerretsService(registry, new FerretTokenDirectory(), ports) };
 }

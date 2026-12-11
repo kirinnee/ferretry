@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { Harnesses, Runners } from '../../../../ferrets/contract/index.ts';
 import type {
   HarnessHistoryFiles,
@@ -202,7 +202,7 @@ async function boot(): Promise<World> {
       bearerProbe,
     ],
     gate: new StandInAdmission(() => ownerStanding()),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     everyDirectory: true,
   });
   const started = await h.request('POST', '/v1/ferrets', {
@@ -355,7 +355,7 @@ describe('r11 S11 rounds 6-8: a refresh that runs before Ferrets has a whole ros
   };
   /** An answer that did not come within a second of real time is no answer (so a hang fails instead of timing out the file). */
   const within = async <T>(answer: Promise<T>): Promise<T | 'hung'> =>
-    await Promise.race([answer, Bun.sleep(1_500).then((): 'hung' => 'hung')]);
+    await Promise.race([answer, Bun.sleep(15_000).then((): 'hung' => 'hung')]);
 
   const AGENDA_PREVIEW = ['POST', '/v1/agenda/clear-agents', { body: { dryRun: true } }] as const;
 
@@ -383,7 +383,20 @@ describe('r11 S11 rounds 6-8: a refresh that runs before Ferrets has a whole ros
    */
   const restartHeld = async (w: World): Promise<TestHost> => {
     const restarting = w.h.restart();
-    const winding = drive(w.h, 10_000);
+    // Time is wound until the restart answers (and at least past Ferrets' wait): the wait's timer is set when the boot
+    // reaches it, which on a loaded runner can be after a fixed wind has already ended, and then nothing would ever fire it.
+    let answered = false;
+    void restarting.then(
+      () => (answered = true),
+      () => (answered = true),
+    );
+    const winding = (async () => {
+      const giveUp = Date.now() + 15_000;
+      for (let spent = 0; (spent < 10_000 || !answered) && Date.now() < giveUp; spent += 500) {
+        await w.h.clock.advance(500);
+        await Bun.sleep(5);
+      }
+    })();
     const second = await within(restarting);
     await winding;
     expect(second, 'a held ferrets listing must not keep the daemon from listening').not.toBe('hung');

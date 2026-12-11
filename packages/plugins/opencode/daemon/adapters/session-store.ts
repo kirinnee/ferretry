@@ -1,4 +1,4 @@
-import type { FencedPath, FerretId, KernelPorts } from '@ferretry/kernel/contract';
+import type { FencedPath, FerretId, KernelPorts, RedactionScope } from '@ferretry/kernel/contract';
 import type { BoundTranscriptReader, FoundConversation, TranscriptEntry } from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs, milliseconds, seconds, type Instant, type JsonValue } from '@ferretry/std';
 import { OPENCODE_SESSIONS } from '../../contract/index.ts';
@@ -6,13 +6,26 @@ import { isolatedEnvironment } from '../lib/environment.ts';
 import { exportReader } from '../lib/export-reader.ts';
 import { decodeExport, exportUsage } from '../lib/session-export.ts';
 
-const scrub = (value: JsonValue, mask: (text: string) => string): JsonValue => {
-  if (typeof value === 'string') return mask(value);
-  if (Array.isArray(value)) return value.map(item => scrub(item, mask));
-  if (typeof value === 'object' && value !== null)
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrub(item, mask)]));
+const scrub = async (value: JsonValue, mask: (text: string) => Promise<string>): Promise<JsonValue> => {
+  if (typeof value === 'string') return await mask(value);
+  if (Array.isArray(value)) {
+    const items: JsonValue[] = [];
+    for (const item of value) items.push(await scrub(item, mask));
+    return items;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const fields: Array<[string, JsonValue]> = [];
+    for (const [key, item] of Object.entries(value)) fields.push([key, await scrub(item, mask)]);
+    return Object.fromEntries(fields);
+  }
   return value;
 };
+
+/** The scope's sliced `textAsync` when it has one (the event loop gets a turn between slices), else its `text`. */
+const asyncMask =
+  (scope: RedactionScope) =>
+  async (text: string): Promise<string> =>
+    scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
 
 export function sessionStore(
   kernel: Pick<KernelPorts, 'spawn' | 'state' | 'clock' | 'redaction'>,
@@ -50,11 +63,14 @@ export function sessionStore(
     return decodeExport(raw, id);
   };
   const mask = async (entry: TranscriptEntry): Promise<TranscriptEntry> =>
-    kernel.redaction.read(scope => ({
-      ...entry,
-      ...(entry.text === undefined ? {} : { text: scope.text(entry.text) }),
-      ...(entry.data === undefined ? {} : { data: scrub(entry.data, text => scope.text(text)) }),
-    }));
+    kernel.redaction.read(async scope => {
+      const text = asyncMask(scope);
+      return {
+        ...entry,
+        ...(entry.text === undefined ? {} : { text: await text(entry.text) }),
+        ...(entry.data === undefined ? {} : { data: await scrub(entry.data, text) }),
+      };
+    });
   const reader = (ferret: FerretId): BoundTranscriptReader => {
     let found = readers.get(ferret);
     if (found === undefined) {
@@ -98,12 +114,15 @@ export function sessionStore(
             const { info } = await snapshot(name as FerretId);
             if (folder !== undefined && info.location.directory !== folder) continue;
             found.push(
-              await kernel.redaction.read(scope => ({
-                id: info.id,
-                folder: scope.text(info.location.directory),
-                ...(info.title === undefined ? {} : { title: scope.text(info.title) }),
-                updatedAt: instantFromEpochMs(info.time.updated ?? info.time.created),
-              })),
+              await kernel.redaction.read(async scope => {
+                const text = asyncMask(scope);
+                return {
+                  id: info.id,
+                  folder: await text(info.location.directory),
+                  ...(info.title === undefined ? {} : { title: await text(info.title) }),
+                  updatedAt: instantFromEpochMs(info.time.updated ?? info.time.created),
+                };
+              }),
             );
           } catch {
             /* An unreadable private session is never guessed from recency or from a different home. */

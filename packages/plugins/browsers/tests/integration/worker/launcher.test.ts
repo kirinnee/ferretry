@@ -2,7 +2,7 @@ import { afterEach, describe, it } from 'bun:test';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:net';
+import { type AddressInfo, createServer } from 'node:net';
 import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
 import should from 'should';
 import { BrowserProfileStore } from '../../../daemon/worker/control/adapters/profile-store.ts';
@@ -34,18 +34,16 @@ afterEach(() => {
 });
 const PORTS = launcherPorts({ misbehave: () => misbehave });
 
-let nextTestPort = 0;
+/** A loopback port the system picks (port 0) and releases at once. */
 async function freeRangePort(): Promise<number> {
-  for (let step = 0; step < 20; step += 1) {
-    const port = 7480 + (nextTestPort++ % 20);
-    const free = await new Promise<boolean>(resolve => {
-      const server = createServer();
-      server.once('error', () => resolve(false));
-      server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+  return await new Promise<number>((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as AddressInfo;
+      server.close(() => resolve(port));
     });
-    if (free) return port;
-  }
-  throw new Error('no test port available');
+  });
 }
 
 /** The shipped launcher gives a Chrome that ignores SIGTERM two seconds before SIGKILL; these cases only need the escalation. */

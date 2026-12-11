@@ -1,0 +1,220 @@
+import { createHash } from 'node:crypto';
+import type { Statement } from '@ferretry/kernel/worker-db';
+import type { AnswerInput, RaiseParsed } from '../../../contract/v2/index.ts';
+import { summaryOf } from './rows.ts';
+
+/** At most this many OPEN asks per ferret (v4's `MAX_AGENDA_PER_SESSION`), enforced in the same statement as the insert. */
+const MAX_OPEN_PER_FERRET = 20;
+/** At most this many versions are kept of an open ask (PLAN §2.1). */
+const MAX_VERSIONS = 20;
+
+/** What the ferret's words are: everything a standing re-raise may replace, hashed so an unchanged wording writes nothing. */
+export const wordingOf = (input: RaiseParsed): string =>
+  createHash('sha256')
+    .update(
+      JSON.stringify([
+        input.kind,
+        input.title,
+        input.why,
+        input.recommendation ?? null,
+        input.howToResolve ?? null,
+        input.context ?? null,
+        input.options ?? null,
+        input.fields ?? null,
+        input.urgency,
+        (input.tabs ?? []).map(tab => [tab.name, tab.body]),
+      ]),
+    )
+    .digest('hex');
+
+const json = (value: unknown): string | null => (value === undefined ? null : JSON.stringify(value));
+
+export interface NewAsk {
+  readonly id: number;
+  readonly input: RaiseParsed;
+  readonly raiser: string;
+  readonly raiseKey: string | null;
+  readonly at: string;
+}
+
+const COLUMNS =
+  'id, kind, state, title, why, recommendation, how_to_resolve, context, options_json, fields_json, urgency, waiting, snoozed_until, about_kind, about_ref, from_ferret, raised_by, raiser, raise_key, raised_at, closed_at, close_reason, answer_json, answered_by, version, summary, wording';
+
+/** The one INSERT of an ask; with a `from` it only inserts while that ferret holds fewer than {@link MAX_OPEN_PER_FERRET} open asks. */
+export function insertAsk(ask: NewAsk): Statement {
+  const { input } = ask;
+  const about = input.about;
+  const values: unknown[] = [
+    ask.id,
+    input.kind,
+    'open',
+    input.title,
+    input.why,
+    input.recommendation ?? null,
+    input.howToResolve ?? null,
+    input.context ?? null,
+    json(input.options),
+    json(input.fields),
+    input.urgency,
+    'owner',
+    null,
+    about.kind,
+    about.kind === 'machine' ? null : about.ref,
+    input.from ?? null,
+    input.raisedBy,
+    ask.raiser,
+    ask.raiseKey,
+    ask.at,
+    null,
+    null,
+    null,
+    null,
+    1,
+    summaryOf(input.why),
+    wordingOf(input),
+  ];
+  const marks = values.map(() => '?').join(', ');
+  if (input.from === undefined)
+    return { sql: `INSERT INTO asks (${COLUMNS}) VALUES (${marks})`, params: values, expectChanges: 1 };
+  return {
+    sql: `INSERT INTO asks (${COLUMNS}) SELECT ${marks} WHERE (SELECT count(*) FROM asks WHERE from_ferret = ? AND state = 'open') < ?`,
+    params: [...values, input.from, MAX_OPEN_PER_FERRET],
+    expectChanges: 1,
+  };
+}
+
+export const insertKey = (raiser: string, raiseKey: string, id: number): Statement => ({
+  sql: 'INSERT INTO raise_keys (raiser, raise_key, ask_id) VALUES (?, ?, ?) ON CONFLICT (raiser, raise_key) DO NOTHING',
+  params: [raiser, raiseKey, id],
+  expectChanges: 1,
+});
+
+/** A standing raise after the old ask closed: the key moves to the new ask, only if it still points at the closed one. */
+export const repointKey = (raiser: string, raiseKey: string, from: number, to: number): Statement => ({
+  sql: 'UPDATE raise_keys SET ask_id = ? WHERE raiser = ? AND raise_key = ? AND ask_id = ?',
+  params: [to, raiser, raiseKey, from],
+  expectChanges: 1,
+});
+
+export const insertTabs = (id: number, input: RaiseParsed): Statement[] =>
+  (input.tabs ?? []).map((tab, ord) => ({
+    sql: 'INSERT INTO ask_tabs (ask_id, tab, ord, body) VALUES (?, ?, ?, ?)',
+    params: [id, tab.name, ord, tab.body],
+  }));
+
+export const deleteTabs = (id: number): Statement => ({ sql: 'DELETE FROM ask_tabs WHERE ask_id = ?', params: [id] });
+
+/** One version row (the words as they stood) and the prune that keeps the last {@link MAX_VERSIONS}. */
+export const insertVersion = (id: number, version: number, at: string, input: RaiseParsed): Statement[] => [
+  {
+    sql: 'INSERT INTO ask_versions (ask_id, v, at, summary, content_json) VALUES (?, ?, ?, ?, ?)',
+    params: [
+      id,
+      version,
+      at,
+      summaryOf(input.why),
+      JSON.stringify({
+        title: input.title,
+        why: input.why,
+        recommendation: input.recommendation,
+        howToResolve: input.howToResolve,
+        context: input.context,
+        options: input.options,
+        urgency: input.urgency,
+        tabs: input.tabs,
+      }),
+    ],
+  },
+  { sql: 'DELETE FROM ask_versions WHERE ask_id = ? AND v <= ?', params: [id, version - MAX_VERSIONS] },
+];
+
+/** The ferret re-worded its standing ask: replace the words in place, one version up, only if nobody moved it first. */
+export const replaceWording = (id: number, version: number, input: RaiseParsed): Statement => ({
+  sql: `UPDATE asks SET title = ?, why = ?, recommendation = ?, how_to_resolve = ?, context = ?, options_json = ?, fields_json = ?,
+        urgency = ?, summary = ?, wording = ?, version = version + 1 WHERE id = ? AND version = ? AND state = 'open'`,
+  params: [
+    input.title,
+    input.why,
+    input.recommendation ?? null,
+    input.howToResolve ?? null,
+    input.context ?? null,
+    json(input.options),
+    json(input.fields),
+    input.urgency,
+    summaryOf(input.why),
+    wordingOf(input),
+    id,
+    version,
+  ],
+  expectChanges: 1,
+});
+
+/** A guarded state change: it only happens to the OPEN ask at the version the decision was made on. */
+export const moveAsk = (
+  id: number,
+  version: number,
+  set: {
+    readonly state?: string;
+    readonly waiting?: string;
+    readonly snoozedUntil?: string | null;
+    readonly closedAt?: string;
+    readonly closeReason?: string;
+    readonly answer?: AnswerInput;
+    readonly answeredBy?: string;
+  },
+): Statement => {
+  const columns: string[] = [];
+  const params: unknown[] = [];
+  const add = (column: string, value: unknown): void => {
+    columns.push(`${column} = ?`);
+    params.push(value);
+  };
+  if (set.state !== undefined) add('state', set.state);
+  if (set.waiting !== undefined) add('waiting', set.waiting);
+  if (set.snoozedUntil !== undefined) add('snoozed_until', set.snoozedUntil);
+  if (set.closedAt !== undefined) add('closed_at', set.closedAt);
+  if (set.closeReason !== undefined) add('close_reason', set.closeReason);
+  if (set.answer !== undefined) add('answer_json', JSON.stringify(set.answer));
+  if (set.answeredBy !== undefined) add('answered_by', set.answeredBy);
+  return {
+    sql: `UPDATE asks SET ${columns.join(', ')}, version = version + 1 WHERE id = ? AND state = 'open' AND version = ?`,
+    params: [...params, id, version],
+    expectChanges: 1,
+  };
+};
+
+export interface NewAct {
+  readonly answerId: string;
+  readonly askId: number;
+  readonly raiser: string;
+  readonly raiseKey: string | null;
+  readonly by: string;
+  readonly answer: AnswerInput;
+  readonly at: string;
+}
+
+/** The act joins the feed in the machine-wide owner order, which is read and advanced inside the same transaction. */
+export const insertAct = (act: NewAct): Statement[] => [
+  {
+    sql: `INSERT INTO ask_acts (answer_id, seq, ask_id, raiser, raise_key, by, effect, answer_json, at)
+          VALUES (?, (SELECT value + 1 FROM counters WHERE name = 'owner-seq'), ?, ?, ?, ?, ?, ?, ?)`,
+    params: [
+      act.answerId,
+      act.askId,
+      act.raiser,
+      act.raiseKey,
+      act.by,
+      act.answer.effect,
+      JSON.stringify(act.answer),
+      act.at,
+    ],
+    expectChanges: 1,
+  },
+  { sql: "UPDATE counters SET value = value + 1 WHERE name = 'owner-seq'", params: [], expectChanges: 1 },
+];
+
+export const insertMessage = (askId: number, who: string, text: string, at: string): Statement => ({
+  sql: 'INSERT INTO ask_messages (ask_id, seq, who, text, at) SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ? FROM ask_messages WHERE ask_id = ?',
+  params: [askId, who, text, at, askId],
+  expectChanges: 1,
+});

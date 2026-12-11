@@ -111,7 +111,7 @@ with no stream opened. At 390 and 1440 px, light and dark: no sideways scroll, 4
 ### Hands-free on the phone (V-7)
 
 Voice mode is for a phone that is put down, so the panel does four things around the conversation. All of it is in
-`app/components/voice-mode-phone.tsx` (the pieces `HandsFree` and `KeepOpenBanner`) and `app/lib/voice-mode/wake.ts`; the
+`app/components/voice-mode-phone.tsx` (the piece `HandsFree`) and `app/lib/voice-mode/wake.ts`; the
 machine's panel draws them through its slots (`belowStatus`, `banner`), the phone-engine panel draws them directly. Labels:
 **D** read in code, **M** measured, **G** guess.
 
@@ -130,18 +130,77 @@ machine's panel draws them through its slots (`belowStatus`, `banner`), the phon
   counters are the frames handed to / read from the socket; the shell's own sealing and framing are not in it (so the real radio
   total is a little higher). **Up-bytes are offered, not delivered (D):** the plugin's socket (`PluginSocket`: `send`, `close`) exposes no buffered amount, so on a saturated link
   what is still queued in the socket is counted as sent and the number can run ahead of the radio. (Received bytes are exact.) The phone engine moves text only and shows none.
-- **Keep Ferretry open (G).** Once the page has been hidden since voice mode started, the panel says "Keep Ferretry open while
-  talking" until it is dismissed. iOS Safari stops the microphone when a web app goes to the background (G, the owner's phone
-  is to verify); this declares it, it does not work around it.
+- **Keep Ferretry open: gone (V-11).** The banner that said "Keep Ferretry open while talking" once the page had been hidden is
+  replaced by the real state, see [Voice mode in the background](#voice-mode-in-the-background-v-11).
 
 **Measured here (2026-12-08, real Chrome, fake `navigator.wakeLock`, fake clock).**
 `tests/integration/app/voice-mode-handsfree.visual.test.ts`: at 390 and 1440 px, light and dark, the lock is requested once and
 held while voice mode is on and released after End; "Data used" is never below the bytes of the units the page really sent;
 at 390 px the pocket view appears after 10 s (not at 9 s), is black, shows the state word at ≥ 40 px, one End of ≥ 44 px and
 ≥ 30 % of the height inside the screen, a tap wakes it, End from it ends voice mode and releases the lock; at 1440 px it never
-appears; hiding the page shows the banner with no sideways scroll. Unit tests (`wake.test.ts`, `voice-mode-handsfree.test.tsx`)
+appears; hiding the page keeps voice mode on and shows no banner. Unit tests (`wake.test.ts`, `voice-mode-handsfree.test.tsx`)
 cover the lock being asked for again, no stacked lock, a lock granted after End being released, an unsupported or refusing
 browser, the idle watcher, the byte formatting, and the counter across a reopened stream.
+
+### Voice mode in the background (V-11)
+
+The owner asked (9 Dec): "can the voice mode exist in background (like we switch out)?" V-11 does what a web page can do about it and
+**says plainly what it cannot know**. Labels: **D** read in code, **G** guess, **M** measured (nothing here is M: no real phone yet; T-2).
+
+- **One sound output (D).** `app/lib/stream/media-output.ts`: an AudioContext writes to a `MediaStreamAudioDestinationNode`, and ONE
+  `<audio playsInline>` plays that stream (`srcObject`). The reply voice (`reply-player.ts`) and the earcons share it, so iOS sees media,
+  not "ambient" WebAudio. It is made and started inside the Voice button's tap (`unlockVoiceOutput`), paused when the LAST voice-mode panel ends (`holdVoiceOutput`: two chats in voice mode share the element, and one ending never silences the other). Only voice mode's own player borrows it (`createVoiceModePlayer`); any other player (Settings › Voice › Hear it) keeps a context of its own, so it never writes into a paused element. The player's
+  scheduling, barge-in, hush and "what was heard" are unchanged. **Not known (G):** whether iOS keeps a `srcObject` stream alive in the
+  background; the research note's evidence is for `<audio src>`. T-2 settles it; the fallback (decoder to a blob/MediaSource `<audio>`) is not built.
+  **A refused or OS-paused `play()` is not swallowed:** the sound goes to the real destination so it is never lost (logged as a code, e.g. `NotAllowedError`, never a message), and the element is played again at the start of each reply, when the page is visible again, and on the lock screen's Play.
+- **Audio session (D).** `app/lib/voice-mode/background.ts`: while voice mode is on, `navigator.audioSession.type` is `play-and-record`
+  (iOS 17+ Safari) and what it was is put back on End. A browser without the API gets nothing.
+- **Lock-screen controls (D).** Media Session: title "Voice mode", artist = the ferret's name (the chat's id shown as a callsign), album
+  "Ferretry"; Pause = Mute, Play = Unmute, Stop = End; the playback state follows Mute; all cleared on End. Held for either engine.
+- **Mic paused, not ended (D).** `mic-source.ts` tells the panel when the capture pauses: the track goes `mute` or `ended`, or the page is
+  hidden and no sample has come for 1.5 s. Voice mode does **not** end: the panel mutes the stream **the way Mute does** (zero samples on
+  the wire, the machine told), the reply voice keeps playing, and the status says "Mic paused". When the page is visible again (or the
+  track unmutes) the capture is reopened by itself with no tap and the panel says "Mic back" for 3 s; if the reopen fails the status gives
+  the reason and a **Resume** button reopens it from a tap. A pause on a page that is already visible (another app took the mic, an interruption whose unmute never came) shows **Resume** too, because nothing else would bring it back. No synthetic audio is sent while paused. **The machine still ends a stream that
+  sends no unit at all for 5 s** (`SILENT_PHONE_MS`): a paused capture whose audio callbacks still run keeps it open (the units are the
+  mute's zeros), but a page iOS has truly suspended cannot send anything, and that stream is lost like any other (the phone's own engine
+  takes over, with its banner). The phone-engine panel (its own dictation engine) has no such state: its engines cancel when hidden on
+  purpose and its loop restarts by itself when the page is back.
+
+Not testable without a real phone, and so not claimed (PR section `## Not testable without a real phone`): whether iOS keeps the mic,
+keeps the `<audio>` playing, honours `audioSession`, shows lock-screen controls; whether echo cancellation and latency still hold through a MediaStream `<audio>`; whether Android Chrome 139+ freezes the page after 1 min.
+
+### The machine speaks from the ferret's tail (V-3, daemon half)
+
+A `chat` stream that asked for `reply: 'machine'` can follow its ferret's **Tail records** (`TailFeed`, Ferrets' port) from the
+**end** and speak each `<voice>` line as the ferret finishes it, with no help from the phone: `daemon/lib/stream/tail-speak.ts`,
+one `for await` over `subscribe(ferretId, 'end')`, started once the stream has claimed its ferret and aborted when the stream ends
+(event driven: nothing is paged or drained; the step per record costs the turn so far, bounded at 256 rows of 16 KiB).
+
+- **One reader.** The rules live once, in `contract/voice-reader.ts` (`createTailReader`, over the same `createReader` the phone's
+  fallback uses): at the end of a turn (the tail's `end` label, and only that one) the daemon reads the tagged lines that were not
+  said live. **An untagged reply is not read by the daemon**: reading markdown aloud is the app's rule
+  (`app/lib/voice-chat/speakable.ts`, which a contract cannot import), so until V-3b it is read at the end of the turn by the phone
+  path, and the daemon path leaves it as text. A line is progress only once a tool call follows it; lines that finished while nobody was looking, or that existed at
+  entry, are consumed in silence. A line is `recordId#index` (a record keeps its id as its text grows).
+- **A fresh cursor never replays.** It starts at the end, and a cursor that joins in the middle of a turn (a daemon restart, a new
+  stream) reads the rest of that turn in silence until it witnesses a turn begin (a person's message or a turn-start record): no
+  line is said twice, and what was missed is **shown as text, not sound**. A `reset` (the tail was rebuilt) re-anchors at the end
+  with a fresh reader, after one tick so a feed that keeps resetting cannot spin.
+- **A line that was talked over or failed is shown as text, not read again** on the daemon path: every line handed to the voice
+  counts as said, unlike the phone reader, which reads an `unplayed` or `failed` line again at the end of the turn.
+- **Size.** Only assistant text and tool-call markers reach the reader; a `tool-result` is ignored whole (its body is never read). A
+  record's text over **16 KiB** is cut at a sentence and the rest is shown, not spoken.
+- **Queue policy** (moved from the phone): a newer line takes back an older one that is known to be progress, is not the first of
+  the turn and has not begun to go down (`ReplyOut.say` / `dropLine` / `hasStarted`). A line stays "begun" after it finishes, until a
+  hush or drop, so a line the person fully heard is never taken back and the barge-in note still quotes it.
+- **What is built, and what is not.** `StreamParts.tail` is wired `undefined` today (no port gives plugins a `TailFeed` until core's
+  Wave C), so a machine speaks only what the phone sends as `speak` frames. The daemon path is proved against a fake feed
+  (`tests/unit/daemon/stream-tail-speak.test.ts`); the phone stops sending `speak` in voice mode, `live-lines.ts` goes and a `speak`
+  on a `chat` stream becomes a protocol error in **V-3b**, the PR that wires the real feed. Until then **no line is spoken by both**.
+- **Measured (M, unit level).** Record in, first sound out: the voice is asked about 30 ms after the record (real clock, `tests/perf/daemon/stream-tail-speak.test.ts`: 29.9 ms on this box under load), and
+  the first unit carrying sound leaves within one 200 ms downlink tick, against the 0.8 s bar. Fake voice and codec: this excludes
+  the real Kokoro first-piece time and the network, which the V-8 rig measures on a live feed.
 
 ### Barge-in: talking over a reply
 
@@ -232,7 +291,7 @@ Two short, quiet sounds make voice mode feel instant (V-4). Both are made in Web
 - **Heard** (880 Hz, 120 ms, about -18 dBFS): the first snapshot whose state turns `working` for the turn. The machine sets that at the pause, before it decodes, so the tick arrives about one downlink unit after the pause rather than after the send (D).
 - **Speaking** (1175 Hz): the first sound of the first reply line of the turn.
 
-The sounds come from one audio context made inside the tap that starts voice mode (`unlockEarconContext`, called by the Voice button), because a browser, iOS above all, lets sound start only from a gesture. Settings › Voice › Voice mode › **Sounds** turns both off for this device (on by default; `voiceModeSounds` in the device's live-voice settings). The code is `app/lib/voice-mode/earcon.ts` (the sounds) and `app/features/settings/earcon-row.tsx` (the switch and the listener, registered into V-0's `banner` and settings-row slots). Not yet measured: last word to earcon on the V-8 rig (target: pause + 0.3 s on a clean link).
+The sounds come from one audio context made inside the tap that starts voice mode (`unlockVoiceOutput`, called by the Voice button; V-11 plays it through one `<audio>` element, see [Voice mode in the background](#voice-mode-in-the-background-v-11)), because a browser, iOS above all, lets sound start only from a gesture. Settings › Voice › Voice mode › **Sounds** turns both off for this device (on by default; `voiceModeSounds` in the device's live-voice settings). The code is `app/lib/voice-mode/earcon.ts` (the sounds) and `app/features/settings/earcon-row.tsx` (the switch and the listener, registered into V-0's `banner` and settings-row slots). Not yet measured: last word to earcon on the V-8 rig (target: pause + 0.3 s on a clean link).
 
 ## Pause detection (the end of a spoken turn)
 
@@ -400,7 +459,7 @@ first-run Voice step. What is still open:
 - **Real-device numbers** (the owner's phone and iPad: battery, iOS background behaviour, the microphone with the screen
   off) are not measured; the numbers in these docs are from a desktop browser and the machine.
 - **Declared for the next voice round** (design: the voice plan of 2026-12-08): one voice host process for every engine
-  (the WebAssembly fallbacks still run as threads inside the daemon, see [host.md](host.md)), ~~Opus audio sized by link class~~ (done: V-2, [stream.md](stream.md)), the machine speaking from the transcript itself,
+  (the WebAssembly fallbacks still run as threads inside the daemon, see [host.md](host.md)), ~~Opus audio sized by link class~~ (done: V-2, [stream.md](stream.md)), the machine speaking from the transcript itself (the daemon half is built, V-3; the phone half and the live feed are V-3b),
   and machine dictation for a device whose own engines do not fit.
 - ~~A machine-wide default chosen during onboarding~~ — done: New machine setup's Voice step renders
   `VoiceEngineChoice` and saves the choice as `voice.yaml`'s `defaultEngine`; a device that has not picked an

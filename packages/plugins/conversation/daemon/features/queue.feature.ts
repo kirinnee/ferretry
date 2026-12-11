@@ -25,7 +25,6 @@ import { sentDraftClearer } from '../drafts/lib/mounts/shared-drafts.ts';
 import { StateQueueStore } from '../queue/adapters/index.ts';
 import { tryParseSessionId } from '../seams/ferret-id.ts';
 import { OwnerWordsReader } from '../turns/lib/index.ts';
-import { SessionOwnerChat } from '../turns/lib/owner-chat.ts';
 import { parseSessionId } from '../seams/ferret-id.ts';
 import { built, type ConversationFeature } from './types.ts';
 
@@ -196,8 +195,6 @@ export default {
         };
         return {
           'ask.delivery:ferret': askDeliveryOf(api),
-          // The owner's messages to a ferret as `fy agenda log` copies them: the queue and the send ledger, by message id.
-          'ask.owner-chat:conversation': new SessionOwnerChat(queue, ledger),
           // Where the Mailbox keeps a ferret's queue and send ledger: the files stay in this plugin's folder.
           'mailbox.host:ferret': mailboxHost,
           'sitrep.lines': () => [{ id: 'conversation', item: sitrep }],

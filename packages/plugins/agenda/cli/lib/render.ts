@@ -1,5 +1,5 @@
 import type { AgendaClearAgentsResult, AgendaOpenPage } from '../../contract/index.ts';
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 

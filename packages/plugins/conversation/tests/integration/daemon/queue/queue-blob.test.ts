@@ -275,3 +275,43 @@ describe('a big queued message is a file, not part of the queue', () => {
     should(blobs(fs)).eql([]);
   });
 });
+
+describe('a big queued message that cannot be kept', () => {
+  it('should refuse a text past the most a message may hold, naming both sizes, and keep nothing of it', async () => {
+    const { fs, store } = world();
+
+    const refused = await store.append(F1, enqueued('m1', big('huge', 32 * MIB + 1))).catch((error: unknown) => error);
+
+    should(refused).be.instanceOf(Error);
+    should((refused as Error).message).match(/may hold 33554432 bytes of text, and this one holds 33554433/u);
+    should(blobs(fs)).eql([]);
+    should(await store.messages(F1)).eql([]);
+  });
+
+  it('should raise a file that cannot be written, leave no line of it, and take the same message once the disk can', async () => {
+    const { fs, port } = world();
+    let failing = true;
+    const writing = new Proxy(port, {
+      get(target, key, receiver) {
+        const value = Reflect.get(target, key, receiver) as unknown;
+        if (typeof value !== 'function') return value;
+        if (key === 'write' && failing) return () => Promise.reject(new Error('the disk is full'));
+        return (...args: unknown[]) => (value as (...rest: unknown[]) => unknown).apply(target, args);
+      },
+    });
+    const store = new StateQueueStore(writing);
+    const text = big('paste', 2 * MIB);
+
+    const refused = await store.append(F1, enqueued('m1', text)).catch((error: unknown) => error);
+
+    should((refused as Error).message).equal('the disk is full');
+    should(await store.messages(F1)).eql([]);
+    should(blobs(fs)).eql([]);
+
+    failing = false;
+    await store.append(F1, enqueued('m1', text));
+    const queued = await store.messages(F1);
+    should(queued.map(message => message.id)).eql(['m1']);
+    should(await store.textOf(F1, queued[0] as QueuedMessage)).equal(text);
+  });
+});

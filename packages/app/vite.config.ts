@@ -58,6 +58,19 @@ const hostedAppOrigin = (() => {
 })();
 
 /**
+ * WHETHER THIS BUNDLE IS A TRY APP (one per pull request, `pwa-pages-try.yaml`): the same script answers, from
+ * `FY_TRY_INSTANCE=1` on a try origin. It shows the red test-instance banner and the app asks no passkey (`passkeysSkipped`); nothing else in the app reads it.
+ */
+const tryInstance = (() => {
+  const script = fileURLToPath(new URL('../../scripts/ci/hosted-app-origin.sh', import.meta.url));
+  const result = spawnSync(script, ['--try-instance'], { encoding: 'utf8' });
+  if (result.error !== undefined)
+    throw new Error(`scripts/ci/hosted-app-origin.sh could not run: ${result.error.message}`);
+  if (result.status !== 0) throw new Error(`scripts/ci/hosted-app-origin.sh failed: ${(result.stderr ?? '').trim()}`);
+  return (result.stdout ?? '').trim() === 'true';
+})();
+
+/**
  * THIS BUILD'S STAMP (the commit's unix time), from the one script every build route asks (`scripts/ci/build-time.sh`).
  * The daemon compile sets the same define from the same script, so the app and a daemon built from one commit say one
  * number (`@ferretry/kernel/contract` `BUILD_TIME`).
@@ -87,6 +100,7 @@ export default defineConfig({
     __FY_BUILD_TIME__: JSON.stringify(buildTime),
     __FY_CHANGELOG__: JSON.stringify(recentChangelog),
     __FY_HOSTED_APP_ORIGIN__: JSON.stringify(hostedAppOrigin),
+    __FY_TRY_INSTANCE__: JSON.stringify(tryInstance),
     __FY_RELAY_DIRECTORY__: JSON.stringify(
       overriddenDirectory === '' ? HOSTED_RELAY_DIRECTORY_ORIGIN : overriddenDirectory,
     ),

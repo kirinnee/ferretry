@@ -12,7 +12,7 @@
  * the daemon has let go of.
  *
  * The three shapes a reader needs:
- * - `text`: every known value replaced by `[redacted:NAME]` (S18), longest first.
+ * - `text`: every known value replaced by `[redacted:NAME]` (S18), longest first. At most 64 KiB; `textAsync` takes any size, sliced by work.
  * - `cells`: same-width `*` over exactly the matched cells, the grid's shape untouched; the rows are matched as one
  *   run so a value wrapped across rows is masked in each row. `cellsAsync` is the same for a grid of any size (a
  *   terminal capture), sliced by work.
@@ -25,14 +25,14 @@
 
 import type { CellGrid, Redaction, RedactionScope } from '@ferretry/kernel/contract';
 import { coverageOf, mergeRanges, type TextRange } from './policy.ts';
-import { maskSourcesOf, scrubValues, type MaskInput, type OpenedMasks, type Scrub } from './redaction.ts';
-
-/**
- * The most characters `lines` and `cells` take, joined. They are synchronous and cannot hand the event loop back, and an agent can flood
- * a text with a key's public prefix so that every copy costs an HMAC; 64 KiB of that is a few milliseconds. More than this
- * is a programming error (a caller with a large text uses `linesAsync`, a large grid `cellsAsync`), so it throws instead of passing it on.
- */
-const SYNC_LINES_LIMIT = 64 * 1024;
+import {
+  maskSourcesOf,
+  scrubValues,
+  SYNC_MASK_LIMIT,
+  type MaskInput,
+  type OpenedMasks,
+  type Scrub,
+} from './redaction.ts';
 
 export class VaultRedaction implements Redaction {
   constructor(
@@ -72,14 +72,14 @@ export class VaultRedaction implements Redaction {
         },
         cells: grid =>
           maskGrid(grid, [], text => {
-            if (text.length > SYNC_LINES_LIMIT)
+            if (text.length > SYNC_MASK_LIMIT)
               throw new Error(`${text.length} characters are too large for the synchronous cells; use cellsAsync`);
             return scrub.cover(text);
           }),
         cellsAsync: async grid => await maskGridAsync(grid, text => scrub.coverAsync(text)),
         lines: (lines, minimumValueLength) =>
           maskLines(lines, [], text => {
-            if (text.length > SYNC_LINES_LIMIT)
+            if (text.length > SYNC_MASK_LIMIT)
               throw new Error(`${text.length} characters are too large for the synchronous lines; use linesAsync`);
             return scrub.cover(text, undefined, minimumValueLength);
           }),

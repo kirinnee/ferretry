@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { PUSH_SEEN_MAX_TAGS, type SeenFile } from '../../../contract/index.ts';
 import { InstantSchema } from '@ferretry/std';
-import { emptySeen, markSeen, type SeenStore, tagsToClear } from '../../../daemon/lib/seen.ts';
+import { emptySeen, markSeen, markSeenOnce, type SeenStore, tagsToClear } from '../../../daemon/lib/seen.ts';
 
 describe('tagsToClear', () => {
   it('clears the ask’s own buzz, and the ferret’s stop line once nothing else keeps it true', () => {
@@ -60,5 +60,14 @@ describe('markSeen', () => {
     const once = store.held();
     await markSeen(store, 'f1', 'A1', at('2026-11-07T12:00:00.000Z'));
     expect(store.held()).toEqual(once);
+  });
+});
+
+describe('markSeenOnce', () => {
+  it('records the first sight and leaves a recorded ask alone (a wake-up delivered twice writes once)', async () => {
+    const store = memoryStore();
+    await markSeenOnce(store, 'f1', 'A1', at('2026-11-07T12:00:00.000Z'));
+    await markSeenOnce(store, 'f1', 'A1', at('2026-11-07T13:00:00.000Z'));
+    expect(store.held().seen['f1']?.['A1']).toBe(at('2026-11-07T12:00:00.000Z'));
   });
 });

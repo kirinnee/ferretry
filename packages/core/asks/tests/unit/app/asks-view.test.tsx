@@ -15,7 +15,7 @@ import {
 import { daemonHomeHref } from '@ferretry/app';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
-import { CHOICE, PERMISSION, REPLY, homeWithTaskAsk, world } from './support.ts';
+import { CHOICE, PERMISSION, REPLY, world } from './support.ts';
 
 let mounted: Mounted | undefined;
 afterEach(async () => {
@@ -91,7 +91,7 @@ describe("a ferret's own asks, above its composer", () => {
       id: 'A1',
       response: { kind: 'multiple-choice', choice: 'main' },
     });
-    expect((await w.board('f1')).items[0]?.ownerAnswer?.response).toEqual({ kind: 'multiple-choice', choice: 'main' });
+    expect(await w.answers('f1')).toEqual([{ kind: 'multiple-choice', choice: 'main' }]);
     expect(mounted.container.querySelector('[data-ask]')).toBeNull();
   });
 
@@ -121,7 +121,7 @@ describe("a ferret's own asks, above its composer", () => {
     await press(mounted.container, 'Send answer');
 
     // Assert
-    expect((await w.board('f1')).items[0]?.ownerAnswer?.response).toEqual({ kind: 'open-question', answer: 'Aurora' });
+    expect(await w.answers('f1')).toEqual([{ kind: 'open-question', answer: 'Aurora' }]);
   });
 
   it('sends Approve and Deny as a permission answer', async () => {
@@ -143,7 +143,7 @@ describe("a ferret's own asks, above its composer", () => {
     await press(must(next, 'the second ask'), 'Deny');
 
     // Assert
-    const answers = (await w.board('f1')).items.map(item => item.ownerAnswer?.response);
+    const answers = await w.answers('f1');
     expect(answers).toEqual([
       { kind: 'permission', decision: 'approve' },
       { kind: 'permission', decision: 'reject' },
@@ -226,11 +226,11 @@ describe('Waiting on you', () => {
     // Assert
     const root = mounted.container;
     const order = [...root.querySelectorAll('[data-ask]')].map(card => card.getAttribute('data-ask'));
-    expect(new Set(order)).toEqual(new Set(['f1/A1', 'f2/A1', 'f1/A2']));
+    expect(new Set(order)).toEqual(new Set(['f1/A1', 'f2/A2', 'f1/A3']));
     expect(order).toHaveLength(3);
     const links = [...root.querySelectorAll('a[data-ask-ferret]')].map(link => link.getAttribute('href'));
     expect(links).toContain('/d/alpha/ferrets/f2/chat');
-    expect(root.querySelector('[data-ask="f2/A1"] button')?.textContent).toBe('Approve');
+    expect(root.querySelector('[data-ask="f2/A2"] button')?.textContent).toBe('Approve');
   });
 
   it('answers an ask of any ferret on that ferret’s own route', async () => {
@@ -246,13 +246,13 @@ describe('Waiting on you', () => {
     await settle();
 
     // Act
-    await press(must(mounted.container.querySelector('[data-ask="f2/A1"]'), 'the f2 ask'), 'Approve');
+    await press(must(mounted.container.querySelector('[data-ask="f2/A2"]'), 'the f2 ask'), 'Approve');
 
     // Assert
     const posted = w.calls.filter(call => call.route.startsWith('POST'));
     expect(posted.map(call => call.params)).toEqual([{ ferretId: 'f2' }]);
-    expect((await w.board('f2')).items[0]?.ownerAnswer?.response).toEqual({ kind: 'permission', decision: 'approve' });
-    expect(mounted.container.querySelector('[data-ask="f2/A1"]')).toBeNull();
+    expect(await w.answers('f2')).toEqual([{ kind: 'permission', decision: 'approve' }]);
+    expect(mounted.container.querySelector('[data-ask="f2/A2"]')).toBeNull();
     expect(mounted.container.querySelector('[data-ask="f1/A1"]')).not.toBeNull();
   });
 
@@ -337,73 +337,35 @@ describe('two tabs answering the same ask', () => {
     await press(mounted.container, 'develop');
 
     // Assert — the first answer stands; the loser is told, in the daemon's words
-    const answered = (await w.board('f1')).items.find(item => item.id === 'A1');
-    expect(answered?.ownerAnswer?.response).toEqual({ kind: 'multiple-choice', choice: 'main' });
+    expect(await w.answers('f1')).toEqual([{ kind: 'multiple-choice', choice: 'main' }]);
     expect(must(mounted.container.querySelector('[role="alert"]'), 'the refusal').textContent).toContain(
-      'already answered',
+      'ask is closed',
     );
-    await other.unmount();
-  });
-});
-
-describe('an ask answered while a try-it task ask is still open on the same item', () => {
-  it('takes the first answer, takes the controls away, and tells a second tab it was already answered', async () => {
-    // Arrange — one item carrying its own choice AND an open task ask, read by two tabs
-    const w = await world(await homeWithTaskAsk());
-    const other = await mount(
-      <WithAppHooks provided={{}}>
-        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
-      </WithAppHooks>,
-    );
-    mounted = await mount(
-      <WithAppHooks provided={{}}>
-        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
-      </WithAppHooks>,
-    );
-    await settle();
-    expect(buttons(must(mounted.container.querySelector('[data-ask]'), 'the card'))).toEqual(['main', 'develop']);
-
-    // Act — tab one answers; tab two (still showing the old controls) answers differently
-    await press(other.container, 'main');
-    await press(mounted.container, 'develop');
-
-    // Assert — the first answer stands and the loser is told in the daemon's words
-    const answered = (await w.board('f1')).items.find(item => item.id === 'A1');
-    expect(answered?.ownerAnswer?.response).toEqual({ kind: 'multiple-choice', choice: 'main' });
-    expect(must(mounted.container.querySelector('[role="alert"]'), 'the refusal').textContent).toContain(
-      'already answered',
-    );
-
-    // Assert — once re-read, the answering tab has no answer controls left, and says a try-it still waits (no CLI pointer: none can answer it)
-    const card = must(other.container.querySelector('[data-ask]'), 'the answered card');
-    expect(buttons(card)).toEqual([]);
-    expect(card.getAttribute('data-ask-kind')).toBe('answered');
-    expect(card.textContent).toContain('You answered this');
-    expect(card.textContent).toContain('A try-it on it still waits for you');
-    expect(card.textContent).not.toContain('fy ask answer');
     await other.unmount();
   });
 });
 
 describe('a standing recovery task', () => {
   const RECOVERY = {
-    source: 'daemon' as never,
-    ref: {},
-    entry: 'paid-call-blocked' as never,
     kind: 'task' as const,
-    subject: 'Paid call blocked — mark done to cancel',
+    title: 'Paid call blocked — mark done to cancel',
     why: 'The paid call could not be checked. Nothing was sent or reserved.',
     howToResolve: 'Mark this recovery ask done to cancel this exact paid call. It cannot approve spending.',
-    raisedBy: { kind: 'daemon' as const },
-    ferret: 'f1' as never,
-    blocking: true,
+    about: { kind: 'ferret' as const, ref: 'f1' },
+    raisedBy: 'daemon' as const,
+    urgency: 2,
   };
 
   it('shows exactly one Cancel, and cancelling it closes the task through the core route', async () => {
     // Arrange
     const w = await world();
     await w.raise('f1', CHOICE);
-    const ref = await w.half.asks.standing(RECOVERY);
+    const id = await w.half.asksV2For('budget').raise(RECOVERY, {
+      requestId: 'recovery-1',
+      raiseKey: 'budget.paid-call-blocked:1',
+      mode: 'standing',
+    });
+    const ref = { ferret: 'f1', id };
     mounted = await mount(
       <WithAppHooks provided={{}}>
         <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />

@@ -5,7 +5,7 @@
  * Nothing here reads, keeps or logs a value: a request is facts and prompts only (the value travels only in a deliver
  * body, `input-api.ts`), and a pairing code is not an input request at all, so it can never reach this modal.
  */
-import { AgendaIdSchema } from '@ferretry/core-asks/contract';
+import { AgendaIdSchema } from '@ferretry/core-asks/contract/v2';
 import type { InputRequest } from '../../contract/index.ts';
 import { asksCode } from './input-card.ts';
 

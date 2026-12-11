@@ -35,6 +35,7 @@ import {
   HEARTBEAT_RESPONSE,
   RELAY_CLOSE_CODES,
 } from '@ferretry/app';
+import { RELAY_SESSION_CONCLUDED_CLOSE_CODE } from '@ferretry/kernel/wire';
 import type { RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
 import type { CarrierSessionEnd } from '../lib/carrier-drops.ts';
 import type { ConnectionMethod } from '../lib/connection.ts';
@@ -598,7 +599,14 @@ class WalkingSocket implements ScopedSocket {
    * this side made.
    */
   #closeFromSession(code: number, reason: string): void {
-    if (this.#ended) return;
+    if (this.#ended) {
+      // THE DAEMON'S SEALED VERDICT IS NOT THE CARRIER FAILING: the rendezvous's close can land while the session is still
+      // opening the sealed `session-end` that came before it, so `#carrierEnded` has already booked a drop. The session then
+      // concludes and closes with this code, which says the daemon answered — that answer was the request's, and the
+      // winner it came over is kept. Whichever of the close and the verdict is handled first, the outcome is the same.
+      if (code === RELAY_SESSION_CONCLUDED_CLOSE_CODE) this.#droppedWith = undefined;
+      return;
+    }
     const phase = this.#phase;
     this.#closedHere = true;
     this.#stop();

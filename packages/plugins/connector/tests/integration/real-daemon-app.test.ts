@@ -8,20 +8,21 @@ import {
   switchConnector,
 } from '../../app/lib/client.ts';
 import { bootRealDaemon, type RealDaemon } from '../support/daemon.ts';
+import { systemPickedPort } from '../support/system-picked-port.ts';
 
 /**
  * SETTINGS › CLAUDE CONNECTOR AGAINST A REAL DAEMON: the app half's own client code (`app/lib/client.ts`, the one the
  * tab calls) over a production `fyd` on a temp FY_HOME. Enable, see the address, see a real Claude sign-in WAIT with its
  * match code, approve it, revoke it. The waiting page's link is checked to name the tab the app serves.
  *
- * Own listener on 7482 (7480-7499 are the test range); the address is a fake loopback host. The passkey half of an
+ * Own listener on a port the system picks; the address is a fake loopback host. The passkey half of an
  * approval cannot be shown here: a plain HTTP caller at 127.0.0.1 is the owner at the machine and ungoverned, so no passkey is
  * asked of it; that half is `app-passkey.test.tsx` (the real tab and the real routes, a governed device).
  */
-/** Two ports of its own, picked by process: a fixed 7482 was shared with the other connector files and with every 7480-7499 scanner, and a daemon that could not listen left the connector off (CI). */
-const PORT = 7488 + (process.pid % 2);
+/** The connector's address is written into its config before the daemon boots, so the port is picked first (see `systemPickedPort`). */
+const PORT = await systemPickedPort();
 const ORIGIN = `http://127.0.0.1:${String(PORT)}`;
-const CALLBACK = 'http://127.0.0.1:7483/cb';
+const CALLBACK = 'http://127.0.0.1/cb';
 const VERIFIER = 'app-e2e-verifier-'.padEnd(43, 'x');
 const FILE = (enabled: boolean): string =>
   `enabled: ${String(enabled)}\npublicUrl: ${ORIGIN}\nport: ${String(PORT)}\nextraRedirectUris:\n  - ${CALLBACK}\n`;

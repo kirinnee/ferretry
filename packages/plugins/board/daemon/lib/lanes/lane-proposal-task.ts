@@ -6,7 +6,7 @@
  * The task is keyed by project AND version, so a set proposed again gets a task of its own and an Accept
  * of an older one names a version that has moved on.
  */
-import { MAX_ASK_DETAIL_LENGTH, MAX_ASK_SUBJECT_LENGTH } from '@ferretry/core-asks/contract';
+import { MAX_WHY, MAX_TITLE } from '@ferretry/core-asks/contract/v2';
 import type { BoardProjectId } from '../../../contract/index.ts';
 import {
   LANE_PROPOSAL_ANSWERS,
@@ -51,7 +51,7 @@ export const laneProposalTask = (projectName: string, laneSet: LaneSet): LanePro
   const accept = { label: LANE_PROPOSAL_ANSWERS.accept, description: 'Keep these lanes; the board stays as it is' };
   const path = laneSet.lanes.map(lane => lane.name).join(' → ');
   return {
-    subject: clipAtWord(`Lanes for ${projectName}: ${path}`, MAX_ASK_SUBJECT_LENGTH),
+    subject: clipAtWord(`Lanes for ${projectName}: ${path}`, MAX_TITLE),
     title: clipAtWord(`Lanes for ${projectName}`, 60),
     kind: 'choice',
     ...answered(EDIT, accept),
@@ -87,7 +87,7 @@ export const laneChangeTask = (projectName: string, live: LaneSet, pending: Pend
   const opening = `${proposer} proposes new lanes for ${clipAtWord(projectName, MAX_PROPOSER_NAME)}. The board keeps its lanes until you accept.`;
   const { why, hidden } = bullets(`${opening} Accepting it:`, lines);
   return {
-    subject: clipAtWord(`Lanes for ${projectName}: ${path}`, MAX_ASK_SUBJECT_LENGTH),
+    subject: clipAtWord(`Lanes for ${projectName}: ${path}`, MAX_TITLE),
     title: clipAtWord(`Lanes for ${projectName}`, 60),
     kind: 'choice',
     ...(hidden ? answered(later, EDIT) : answered(EDIT, accept)),
@@ -110,7 +110,7 @@ const bullets = (intro: string, lines: readonly string[]): { readonly why: strin
     return `${intro}\n\n${[...shown, ...more].map(line => `- ${line}`).join('\n')}`;
   };
   let shown = [...lines];
-  while (shown.length > 1 && say(shown).length > MAX_ASK_DETAIL_LENGTH) shown = shown.slice(0, -1);
+  while (shown.length > 1 && say(shown).length > MAX_WHY) shown = shown.slice(0, -1);
   return { why: say(shown), hidden: shown.length < lines.length };
 };
 

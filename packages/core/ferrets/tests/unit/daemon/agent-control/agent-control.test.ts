@@ -33,6 +33,7 @@ import {
 import { instructionsAnswer } from '../../../../daemon/lib/agent-control/instructions.ts';
 import { agentControlReader, SWITCH_OF_KIND } from '../../../../daemon/lib/agent-control/reader.ts';
 import manifest from '../../../../manifest.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 const wren = 'wren' as FerretId;
 
@@ -205,7 +206,7 @@ function launching(
         return ok(emptyChildEnvironment());
       },
     },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
     launchEnvironment: store,
     saveDetails: async () => {
       throw new Error('the switches are not copied into details.json');

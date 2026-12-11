@@ -111,3 +111,38 @@ export function serializeArchiveRegistry(sessions: ReadonlyMap<SessionId, Archiv
   }
   return `${JSON.stringify({ version: 1, sessions: document }, null, 2)}\n`;
 }
+
+/** The archived sessions, oldest archived first, as they were indexed when they left. */
+export function listArchived(sessions: ReadonlyMap<SessionId, ArchivedSession>): readonly (IndexedSession & {
+  readonly archivedAt: string;
+  readonly name?: string;
+  readonly configTimes?: { readonly createdAt: string; readonly updatedAt: string };
+})[] {
+  return [...sessions.values()]
+    .map(entry => ({
+      ...entry.indexed,
+      archivedAt: entry.archivedAt,
+      ...(entry.name === undefined ? {} : { name: entry.name }),
+      ...(entry.configTimes === undefined ? {} : { configTimes: entry.configTimes }),
+    }))
+    .sort((left, right) => left.archivedAt.localeCompare(right.archivedAt) || left.id.localeCompare(right.id));
+}
+
+/** The archived sessions whose id or agent name is `reference`: the ones a name or an id still addresses. In memory. */
+export function archivedAddressedBy(
+  sessions: ReadonlyMap<SessionId, ArchivedSession>,
+  reference: string,
+): readonly { readonly id: SessionId; readonly name: string }[] {
+  const wanted = reference.trim().toLowerCase();
+  const out: { id: SessionId; name: string }[] = [];
+  const exact = tryParseSessionId(reference);
+  if (exact !== undefined) {
+    const entry = sessions.get(exact);
+    if (entry !== undefined) out.push({ id: exact, name: entry.name ?? exact });
+  }
+  if (wanted === '') return out;
+  for (const [id, entry] of sessions)
+    if (id !== exact && entry.name !== undefined && entry.name.toLowerCase() === wanted)
+      out.push({ id, name: entry.name });
+  return out;
+}

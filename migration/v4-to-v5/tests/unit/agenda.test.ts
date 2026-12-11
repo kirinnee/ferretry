@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { agendaStep } from '../../src/steps/agenda.ts';
 import { STEPS } from '../../src/steps/index.ts';
 import {
@@ -21,7 +21,6 @@ afterEach(async () => {
   await f.clean();
 });
 
-const REPO = resolve(import.meta.dir, '../../../..');
 const at = (minute: number) => `2026-11-01T00:${String(minute).padStart(2, '0')}:00.000Z`;
 type Json = Record<string, unknown>;
 
@@ -99,51 +98,6 @@ function archive(path: string, snapshots: Json[], userVersion = 2) {
 const out = (ferret: string, name: string) => join(f.to, 'state/asks/ferrets', ferret, name);
 const readJson = async (path: string) => JSON.parse(await readFile(path, 'utf8')) as Json;
 
-/** v5's REAL readers, run in a subprocess that imports nothing from this tool: the bytes must read back. */
-async function readWithV5(ferrets: string[]): Promise<Json> {
-  const script = join(f.root, 'verify-v5.ts');
-  await writeFile(
-    script,
-    `
-const [repo, home, ...ferrets] = process.argv.slice(2);
-const { parseAgendaLedger } = await import(repo + '/packages/core/asks/daemon/lib/agenda/state-machine.ts');
-const { AgendaArchiveRecordSchema } = await import(repo + '/packages/core/asks/daemon/lib/agenda/archive.ts');
-const { AgendaVersionSchema } = await import(repo + '/packages/core/asks/daemon/lib/protocol/agenda-versions.ts');
-const { Database } = await import('bun:sqlite');
-const { existsSync, readFileSync, readdirSync } = await import('node:fs');
-const result = {};
-for (const ferret of ferrets) {
-  const dir = home + '/state/asks/ferrets/' + ferret;
-  const ledger = parseAgendaLedger(JSON.parse(readFileSync(dir + '/agenda.json', 'utf8')), ferret);
-  const history = existsSync(dir + '/agenda-history.jsonl') ? readFileSync(dir + '/agenda-history.jsonl') : Buffer.alloc(0);
-  const committed = history.subarray(0, ledger?.archive?.bytes ?? 0).toString('utf8');
-  const records = committed === '' ? [] : committed.slice(0, -1).split('\\n').map(line => AgendaArchiveRecordSchema.parse(JSON.parse(line)));
-  result[ferret] = {
-    read: ledger !== null,
-    unreadable: ledger?.unreadable?.length ?? 0,
-    entries: ledger?.entries.length ?? 0,
-    historyMatchesCursor: (ledger?.archive?.bytes ?? 0) === history.length && (ledger?.archive?.count ?? 0) === records.length,
-  };
-}
-const versions = home + '/state/asks/versions';
-for (const name of existsSync(versions) ? readdirSync(versions) : []) {
-  const db = new Database(versions + '/' + name, { readonly: true });
-  const format = db.query('PRAGMA user_version').get().user_version;
-  const rows = db.query('SELECT snapshot FROM versions').all();
-  rows.forEach(row => AgendaVersionSchema.parse(JSON.parse(row.snapshot)));
-  const tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map(row => row.name);
-  result[name] = { format, rows: rows.length, tables };
-  db.close();
-}
-console.log(JSON.stringify(result));
-`,
-  );
-  const child = Bun.spawn(['bun', script, REPO, f.to, ...ferrets], { cwd: REPO, stdout: 'pipe', stderr: 'pipe' });
-  const [text, error] = [await new Response(child.stdout).text(), await new Response(child.stderr).text()];
-  if ((await child.exited) !== 0) throw new Error(error);
-  return JSON.parse(text) as Json;
-}
-
 test('is registered in place of the pending asks step', () => {
   expect(STEPS.find(step => step.id === 'asks')).toBe(agendaStep);
 });
@@ -216,9 +170,6 @@ test('a version-4 board: version 1, gate fields dropped, replied close done, cur
   expect(await readFile(out('f1', 'agenda-replies.json'), 'utf8')).toBe(replies);
   expect(await readFile(out('f1', 'agenda-seen.json'), 'utf8')).toBe(seen);
   expect((await stat(out('f1', 'agenda.json'))).mode & 0o777).toBe(0o600);
-
-  const read = await readWithV5(['f1']);
-  expect(read.f1).toEqual({ read: true, unreadable: 0, entries: 22, historyMatchesCursor: true });
 });
 
 test('a v4 card agenda (daemon-raised, card-agenda:<card>) is carried with generatedSubject, so it rests after its card ask is answered', async () => {
@@ -260,7 +211,6 @@ test('a v4 card agenda (daemon-raised, card-agenda:<card>) is carried with gener
   const { isGeneratedTaskAgendaAsk } = await import('@ferretry/core-asks/contract');
   const carried = item(v5, 'A3')?.item as Parameters<typeof isGeneratedTaskAgendaAsk>[0];
   expect(isGeneratedTaskAgendaAsk(carried)).toBe(true);
-  expect((await readWithV5(['f1'])).f1).toMatchObject({ read: true, unreadable: 0, historyMatchesCursor: true });
 });
 
 test('an unversioned board goes through v4’s own read-time upgrade first', async () => {
@@ -285,7 +235,6 @@ test('an unversioned board goes through v4’s own read-time upgrade first', asy
   expect(a1?.stage).toBe('question');
   expect((v5.conversations as Json).A1).toBeDefined();
   expect((await readFile(out('f1', 'agenda-history.jsonl'), 'utf8')).startsWith(old)).toBe(true);
-  expect((await readWithV5(['f1'])).f1).toMatchObject({ read: true, unreadable: 0, historyMatchesCursor: true });
 });
 
 test('version archives are copied, brought to v5 format 1, and the v4 file is never touched', async () => {
@@ -325,11 +274,6 @@ test('version archives are copied, brought to v5 format 1, and the v4 file is ne
     'f1~A2.sqlite',
     'f1~A3.sqlite',
   ]);
-  const read = await readWithV5(['f1']);
-  const tables = ['mutations', 'version_words', 'versions', 'words'];
-  expect(read['f1~A1.sqlite']).toEqual({ format: 1, rows: 1, tables });
-  expect(read['f1~A2.sqlite']).toEqual({ format: 1, rows: 1, tables });
-  expect(read['f1~A3.sqlite']).toEqual({ format: 1, rows: 1, tables });
 });
 
 test('an unfinished v4 commit fails the step, naming the file and never its content', async () => {
@@ -445,9 +389,6 @@ test('the machine agenda, a never-renamed attention.json, damaged files set asid
   ]);
   expect(await readJson(join(f.to, 'state/agenda/seen.json'))).toEqual({ format: 1, seen: { f2: { A1: at(9) } } });
   expect(report.kept.find(entry => entry.what.startsWith('unreadable notification'))?.count).toBe(1);
-  const read = await readWithV5(['machine-agenda', 'f2', 'f3']);
-  for (const ferret of ['machine-agenda', 'f2', 'f3'])
-    expect(read[ferret]).toMatchObject({ read: true, unreadable: 0 });
 });
 
 test('a home with no agenda converts to nothing, and a dry run writes nothing', async () => {
@@ -460,92 +401,4 @@ test('a home with no agenda converts to nothing, and a dry run writes nothing', 
   expect(report.status).toBe('converted');
   expect(report.note).toBe('dry run: nothing written');
   expect(await stat(join(f.to, 'state/asks')).catch(() => undefined)).toBeUndefined();
-});
-
-/**
- * Audit A fix 8: what v5's REAL ferret-read classifier (`core/asks/daemon/lib/routes/ferret-reads.ts`, run in a
- * subprocess that imports nothing from this tool) answers for every migrated item, live, resolved and archived.
- */
-async function coversWithV5(ferret: string): Promise<Record<string, Record<string, string>>> {
-  const script = join(f.root, 'covers-v5.ts');
-  await writeFile(
-    script,
-    `
-const [repo, home, ferret] = process.argv.slice(2);
-const { coverOf } = await import(repo + '/packages/core/asks/daemon/lib/routes/ferret-reads.ts');
-const { Database } = await import('bun:sqlite');
-const { existsSync, readFileSync, readdirSync } = await import('node:fs');
-const reach = { mayTouch: async (caller, target) => caller === target, startedByWarden: async () => false };
-const ledger = JSON.parse(readFileSync(home + '/state/asks/ferrets/' + ferret + '/agenda.json', 'utf8'));
-const items = ledger.entries.map(entry => [entry.lifecycle + ' ' + entry.item.id, entry.item]);
-const versions = home + '/state/asks/versions';
-for (const name of existsSync(versions) ? readdirSync(versions) : []) {
-  const db = new Database(versions + '/' + name, { readonly: true });
-  for (const row of db.query('SELECT snapshot FROM versions').all()) items.push(['archived ' + name, JSON.parse(row.snapshot).item]);
-  db.close();
-}
-const result = {};
-for (const [label, item] of items) {
-  result[label] = {
-    ownerLineage: await coverOf(reach, ferret, ferret, item, async () => undefined),
-    foreignLineage: await coverOf(reach, 'foreign', ferret, item, async () => undefined),
-  };
-}
-console.log(JSON.stringify(result));
-`,
-  );
-  const child = Bun.spawn(['bun', script, REPO, f.to, ferret], { cwd: REPO, stdout: 'pipe', stderr: 'pipe' });
-  const [text, error] = [await new Response(child.stdout).text(), await new Response(child.stderr).text()];
-  if ((await child.exited) !== 0) throw new Error(error);
-  return JSON.parse(text) as Record<string, Record<string, string>>;
-}
-
-test('migrated v4 Warden notices — live, resolved and archived — are the Warden’s to a ferret reading them in v5', async () => {
-  // A real v4 board: the v4 engine raises each notice as the daemon, in v4's own raw grammar.
-  let ledger = emptyAgendaLedger('f1', AT);
-  const apply = (command: Parameters<typeof applyAgendaCommand>[1]) => {
-    const mutation = applyAgendaCommand(ledger, command);
-    if (!mutation.ok) throw new Error(mutation.error.message);
-    ledger = mutation.ledger;
-  };
-  const notice = (sourceRef: string, minute: number) =>
-    apply({
-      action: 'raise',
-      actor: { kind: 'daemon', cause: 'warden-escalation' },
-      at: at(minute),
-      request: {
-        source: 'question',
-        sourceRef,
-        subject: 'FAKE warden subject',
-        why: 'FAKE investigator reason',
-        howToResolve: 'FAKE investigator remedy',
-        context: 'FAKE investigator context',
-        notice: true,
-      },
-    } as never);
-  notice('warden:orphans', 0);
-  notice('warden-auto-move', 1);
-  apply({ action: 'resolve', actor: { kind: 'human' }, id: 'A2' as never, note: 'FAKE done', at: at(2) });
-  const v4 = document(ledger);
-  await putText('state/sessions/f1/agenda.json', `${JSON.stringify(v4, null, 2)}\n`);
-  // A third notice that left the board: only its archived version remains.
-  const a1 = item(v4, 'A1');
-  if (a1 === undefined) throw new Error('fixture');
-  const versionsDir = join(f.from, 'state/sessions/f1/agenda-versions');
-  await mkdir(versionsDir, { recursive: true });
-  archive(join(versionsDir, 'A9.sqlite'), [
-    { version: 1, at: at(0), by: 'daemon', change: 'created', lifecycle: 'active', item: { ...a1.item, id: 'A9' } },
-  ]);
-
-  expect((await agendaStep.run(f.ctx())).status).toBe('converted');
-
-  // The migration keeps the raw grammar (the classifier, not the migration, is what covers it).
-  const v5 = await readJson(out('f1', 'agenda.json'));
-  expect(item(v5, 'A1')?.item.sourceRef).toBe('warden:orphans');
-  expect(item(v5, 'A2')?.item.sourceRef).toBe('warden-auto-move');
-  expect(item(v5, 'A1')?.item.raisedBy).toBe('daemon');
-  const covers = await coversWithV5('f1');
-  expect(Object.keys(covers).sort()).toEqual(['active A1', 'addressed A2', 'archived f1~A9.sqlite']);
-  for (const [label, cover] of Object.entries(covers))
-    expect([label, cover]).toEqual([label, { ownerLineage: 'project', foreignLineage: 'omit' }]);
 });

@@ -43,7 +43,7 @@ describe('GET /v1/events following an archived ferret', () => {
     expect((await follow(h, 'mi4zzz-00000000')).response?.status).toBe(404);
   });
 
-  test('a stream asked for while the archive is still loading waits for it, then accepts the archived ferret', async () => {
+  test('a boot that is still reading the archive waits for it, then accepts the archived ferret', async () => {
     const first = await host([record('lead')], { harness: new FakeHarness(), runner: new FakeRunner() });
     const folder = first.state('ferrets');
     folder.plant(ArchiveFile, JSON.stringify({ format: 1, sessions: { [ARCHIVED]: entry } }));
@@ -63,16 +63,17 @@ describe('GET /v1/events following an archived ferret', () => {
         }) as typeof port.read,
       };
     };
-    const h = await first.restart();
-    let settled = false;
-    const following = follow(h, ARCHIVED).then(result => {
-      settled = true;
-      return result;
+    // The boot reads the archive registry before it decides which records to read (CORE-21): it waits for it.
+    let booted = false;
+    const restarting = first.restart().then(started => {
+      booted = true;
+      return started;
     });
-    await Bun.sleep(20);
-    expect(settled).toBe(false);
+    await Bun.sleep(50);
+    expect(booted).toBe(false);
     release();
-    const archived = await following;
+    const h = await restarting;
+    const archived = await follow(h, ARCHIVED);
     expect(archived.response).toBeUndefined();
     expect(archived.handler).toBeDefined();
   });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import {
   deviceStanding,
@@ -72,7 +72,7 @@ const boot = async (): Promise<TestHost> =>
       runnerPlugin(Object.assign(new FakeRunner(), { requireFerret: true })),
     ],
     gate: new StandInAdmission(standingFor),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
 
 const started = async (h: TestHost): Promise<string> => {

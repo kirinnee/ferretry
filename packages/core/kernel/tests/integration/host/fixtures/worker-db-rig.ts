@@ -7,7 +7,7 @@ import type { WorkerHandle, WorkersPort } from '../../../../contract/index.ts';
 import { workersFor } from '../../../../host/permissions.ts';
 import { createMemoryHostFs } from '../../../../host/state/memory-fs.ts';
 import { createStatePort } from '../../../../host/state/state-port.ts';
-import { type MainSlice, type WorkerDb, openWorkerDb } from '../../../../worker-db/index.ts';
+import { type MainSlice, type SettlingWorkerDb, openWorkerDb } from '../../../../worker-db/index.ts';
 import { WorkerDbStore } from './worker-db-store.ts';
 
 export const WORKER_URL = new URL('./worker-db.worker.ts', import.meta.url);
@@ -23,7 +23,7 @@ export interface Rig {
     queueMax?: number;
     maxAttempts?: number;
     watchdogDeadlines?: number;
-  }): Promise<WorkerDb>;
+  }): Promise<SettlingWorkerDb>;
   dispose(): Promise<void>;
 }
 
@@ -40,7 +40,7 @@ export async function rig(existingHome?: string): Promise<Rig> {
   };
   const workers = workersFor(recording, () => (def, name) => port.sqliteGrant(def, name));
   const slices: MainSlice[] = [];
-  const opened: WorkerDb[] = [];
+  const opened: SettlingWorkerDb[] = [];
   return {
     home,
     handles,

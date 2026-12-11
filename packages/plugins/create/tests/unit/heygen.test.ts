@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { AgendaWorld } from './support.ts';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { ferretStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import type { CallStanding } from '@ferretry/kernel/contract';
@@ -107,7 +107,7 @@ class FakeHeygen {
 
 interface World {
   readonly fake: FakeHeygen;
-  readonly asks: FakeAsks;
+  readonly asks: AgendaWorld;
   readonly delivered: { ferret: string; name: string; bytes: number }[];
   readonly host: Awaited<ReturnType<typeof testHost>>;
   readonly standing: { current: CallStanding };
@@ -127,7 +127,7 @@ async function world(
 ): Promise<World> {
   const standing: { current: CallStanding } = { current: ferretStanding(ferretId('test-ferret')) };
   const fake = new FakeHeygen();
-  const asks = new FakeAsks();
+  const asks = new AgendaWorld();
   const delivered: World['delivered'] = [];
   const ferrets = {
     harness: async (ferret: string) =>
@@ -144,7 +144,7 @@ async function world(
   const host = await testHost({
     plugins: [daemon],
     gate: new StandInAdmission(() => standing.current),
-    fakes: { asks, ferrets },
+    fakes: { asks: asks.port, ferrets },
     fetch: fake.fetch,
     vault: { HEYGEN_API_KEY: HEYGEN_KEY },
     config: {
@@ -307,11 +307,11 @@ describe('generate_avatar_video: priced before it is sent, reserved at submit, u
     expect(w.fake.seen).toHaveLength(0);
     expect(ledgerLines(w)).toHaveLength(0);
     expect(jobLines(w)).toHaveLength(0);
-    const [open] = await w.asks.open({});
-    expect(open).toMatchObject({ source: 'create-spend', kind: 'permission', blocking: true, ferret: 'test-ferret' });
-    expect(open!.subject).toContain('one avatar video');
+    const [open] = await w.asks.open();
+    expect(open).toMatchObject({ type: 'permission', from: 'test-ferret', raisedBy: 'daemon' });
+    expect(open!.title).toContain('one avatar video');
 
-    w.asks.answerAs({ ferret: 'test-ferret', id: open!.id }, 'approve');
+    await w.asks.answerAs(open!.id, 'approve');
     const approved = await avatar(w, { script: LONG });
     expect(approved.text).toContain('Queued one avatar video');
     expect(net(w)).toBe(LONG_COST);
@@ -321,8 +321,8 @@ describe('generate_avatar_video: priced before it is sent, reserved at submit, u
   test('a declined ask spends nothing and says what to do instead', async () => {
     const w = await world();
     await avatar(w, { script: LONG });
-    const [open] = await w.asks.open({});
-    w.asks.answerAs({ ferret: 'test-ferret', id: open!.id }, 'reject');
+    const [open] = await w.asks.open();
+    await w.asks.answerAs(open!.id, 'reject');
     const declined = await avatar(w, { script: LONG });
     expect(declined.isError).toBe(true);
     expect(declined.text).toContain('declined');
@@ -570,7 +570,7 @@ describe('the reservation is an upper bound, so the spend gates cannot be underc
     expect(answer.text).toContain('Nothing was spent');
     expect(w.fake.seen).toHaveLength(0);
     expect(ledgerLines(w)).toHaveLength(0);
-    expect(await w.asks.open({})).toHaveLength(1);
+    expect(await w.asks.open()).toHaveLength(1);
   });
 
   test('a 930-character script that renders 63 s ($5.0715) hits the $5 daily limit: refused, nothing is sent', async () => {
@@ -593,8 +593,8 @@ describe('the reservation is an upper bound, so the spend gates cannot be underc
   test('a made video is settled to the length HeyGen reports: the difference is given back once, and the answer says so', async () => {
     const w = await world();
     await avatar(w, { script: ONE_THIRTEEN });
-    const [open] = await w.asks.open({});
-    w.asks.answerAs({ ferret: 'test-ferret', id: open!.id }, 'approve');
+    const [open] = await w.asks.open();
+    await w.asks.answerAs(open!.id, 'approve');
     const job = jobOf((await avatar(w, { script: ONE_THIRTEEN })).text);
     expect(net(w)).toBe(21 * PER_SECOND);
 

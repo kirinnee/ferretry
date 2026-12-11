@@ -10,7 +10,7 @@ import {
 import { FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
 import { VaultPort } from '../../../../vault/contract/index.ts';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { definePlugin, implementDaemon } from '../../../manifest/index.ts';
 import { daemonImplementations } from '../../../src/generated/plugins.ts';
 import { testHost } from '../../../testing/index.ts';
@@ -125,7 +125,7 @@ for (const through of ['login', 'runtime', 'inferred-runtime', 'implicit-default
         ),
       ],
       gate: new StandInAdmission(() => ownerStanding()),
-      fakes: { gate: new FakeGate(), asks: new FakeAsks() },
+      fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
       config: {
         'harness-opencode.yaml': { binary: '/fake/opencode' },
         logins: {

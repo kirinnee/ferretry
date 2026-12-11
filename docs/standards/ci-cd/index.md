@@ -30,7 +30,7 @@ sections below still describe the 4.x pipeline in places; on the 5.0 tree the di
   package, run side by side, longest first) with the repository tooling's own tests beside them, and the coverage
   ledger over every `lib/` directory at any depth.
 - **Static Checks** on exactly the same events, BESIDE Quick (`quick.sh --static`): treefmt, every
-  pre-commit hook (typecheck of every workspace package and `scripts/`, the 5.0 checks through
+  pre-commit hook (typecheck of every workspace package, `scripts/` and the v4 to v5 converter `migration/v4-to-v5` (so a contract export a pull request deletes fails THAT pull request, not the later Migration run), the 5.0 checks through
   `scripts/validate/rebuild-checks.sh`), and the build part (Nix `fy` + `fyd`, the Worker rehearsals once
   ported, the app bundle once it has a build script), and the `guards` part: the repository-tooling tests that open
   the real tree's TypeScript program (`config/static-tests.txt`, today `scripts/gen/tests/fleet-link-callers.test.ts`).
@@ -140,6 +140,44 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   gives back its runner heap and its Chromium, and a kill ends one chunk. Each chunk prints `📝 chunk i of n: exit X`. The
   memory log's `groups=<group>:<tree MB>/<runner MB>` column says whether a runner grows from file to file: raise or lower
   the chunk size from that, not by guessing.
+- **Why the integration set is ten shards in two jobs (measured 2026-12-10; `int-after.yaml` and ci.yaml).** Dispatch run 48618228003
+  (50d8e6c6da) hit the 60-minute job cap at 60m13s and was cancelled: four of six shards had ended at 3.35-3.46k s and `shard-1`
+  was still going. The green run 48607820690 (4c60118e87) took 45m04s. Slowest shard in the full runs of that day (`integration-parts`
+  `*.tsv`, seconds): 2,644 (48607820690), 2,613 (48590488826), 3,101 (48579067797), 2,815 (48555533769), 2,847 (48555525819); the job
+  is the slowest shard plus 56-69 s. On the 60 cap that is 14-33 % headroom, so under load the timeout became the flake, on the PR
+  side (full-ci runs of 45-58 min) as on the base. **The ceiling stays 60** (`scripts/validate/job-ceilings.sh` allows no more),
+  so the set is split instead: the per-file test seconds of those five runs sum to 14.1-16.9k s, and ten groups packed first-fit
+  from the per-file maximum of the five runs weigh 1,762-1,764 s each (M; the largest placement unit is `round-safe-`, 1,558 s).
+  A run's wall time is the slowest group, so a group of ~1.8k s (~2.0k s under load) is ~40 % under 3,600 s with the setup paid.
+  Ten streams do not fit one 8x16 (a seventh OOM-killed a shard, run 48268618789; six peaked at 12.5 GB of ~16, ~2.1 GB each, run 48607820690) and a 16x32 is a shape nothing here uses, so the groups run as **two jobs on the 8x16 shape: five streams each**.
+  Every int group names its job in `config/test-groups.json` (`"job": "a"` or `"b"`, each job ~8.8k s of tests;
+  `scripts/validate/test-tiers.sh` refuses a group with no job and a job with more than `FY_INT_MAX_STREAMS` (6) groups); a job runs
+  `integration.sh shards <job>` and uploads `coverage-int-<job>` and `integration-parts-<job>`. One last job, still named
+  **`Integration Tests`** (so the gate, the guard, the verdict and the required status keep their name), downloads both, runs
+  `integration.sh ledger` (the 100 % ledger, the guarantee proof, the parity ticks) over every group and is red when a part was.
+  The gate and the guard read a run's integration part as the shards plus that judge: a shard that ended red makes the run
+  non-covering at once, even while the judge still waits. Placement units are the old prefixes (a plugin stays whole: the
+  ledger needs it) and every folder is now pinned, so the new group count cannot move a plugin by the folder hash; the four
+  lightest groups keep `folderDefault` for a new plugin. The same 1,170 test files run before and after (verified from
+  `group-files.sh`: every file in exactly one group). The shard growth warning fires at 2,100 s of a shard's file seconds
+  (`FY_INT_SHARD_WARN_SECONDS`). **Files that bind the same fixed port stay in one shard.** The first dispatch (48645910011) and the
+  first PR run (48645846899) both ended red on one file: `inbox-second-refusal.visual.test.ts` died with `EADDRINUSE` on 7489 while
+  `move-machine.visual.test.ts`, in another shard of the same job, held it. Four files bind 7488 or 7489 (relocate, access, agenda, one
+  connector file by pid parity) and two more 7490 and 7491 (connections, browsers); the shards of one job run side by side on one
+  runner, so those folders are packed as one unit each and `scripts/ci/test-group-owners.test.ts` fails when they are split.
+  Runner minutes (M for before, G for after): one 8x16 for ~48 min becomes two 8x16 for ~35 min
+  (~70) plus a ~4 min judge on a 4x8 (PR) or `ubuntu-latest`.
+- **Why the Guard waits for a running covering run (`int-after.yaml`, `scripts/ci/nightly-int-verdict.sh guard`).** Push 217c8d1762
+  was skipped by the once-a-day gate because a dispatch (run 48629912947's day) was still running, the Guard saw "going" and passed,
+  and the dispatch was then cancelled: the push was green and nothing had tested it. The Guard now accepts a covering run only when
+  its integration part (the shard jobs plus the judge `Integration Tests`) ENDED `success`. While it is still going the Guard polls
+  every `FY_GUARD_POLL_SECONDS` (60) for at most `FY_GUARD_WAIT_SECONDS` (3,300 s = 55 min) and takes what it ends as: failed,
+  cancelled, timed out or skipped is red; a run that outlasts the bound is red ("did not finish"). The first failed read is red at
+  once; once the run was seen going, three failed reads in a row are red (one flaky read in a long wait is not). The Guard job's
+  `timeout-minutes` is 60, the most `scripts/validate/job-ceilings.sh` allows, so the bound is 55 minutes and not the 100 a
+  covering run could in theory take; a covering run is at most ~35 min of shards plus the judge, and it started before the push
+  that waits. Nothing here starts a run: the next push's gate sees the red covering run and runs the set. Cost (G): one
+  `ubuntu-latest` runner idling at most 55 min on a push that is skipped under a running run, about once a day.
 - **Why the shards were re-balanced on 2026-12-08 (measured twice: nightly 48115115154 on 40bbc60ebb, then the full-ci run 48137989203 of the first re-balance).**
   The night ended at the 60-minute cap: per-file test seconds summed to `shard-1` 2.6k, `shard-2` 2.9k (385 s of them red
   timeouts), `shard-3` 3.1k, `shard-4` 3.1k, `shard-5` 3.5k and `shard-6` 3.6k, while a shard has only ~3.2k s (3,600 minus ~390 s of
@@ -462,16 +500,16 @@ vars.MACOS_SMOKE=skip (owner); darwin binary released unproven`.
 
 ## Workflow split
 
-| Workflow                      | Trigger                                                                                                   | Responsibility                                                                                                                                                          |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CI                            | PR opened/pushed/reopened; `full-ci` labeled; base changed; `main`; dispatch                              | Quick every push; Full on labeled PRs and every non-PR run; exact-head Full CI status                                                                                   |
-| Integration (5.0-after)       | nightly (10:00 UTC), dispatch, and the first push a day to `rebuild/5.0-after` (`int-after.yaml`)         | the full integration set on the rebuild branch, 60 min; red includes a timeout, and a red night opens the `nightly-red` issue "Nightly full CI red" (closed when green) |
-| E2E Slow                      | nightly, dispatch, relevant PRs with `full-ci`                                                            | slow journeys, existing advisory summary                                                                                                                                |
-| Realworld                     | nightly, dispatch (timing tests); `main` and relevant PRs with `full-ci` (macOS and tmux 3.8 proofs only) | machine budgets (nightly), macOS proofs and pinned harness contract; advisory                                                                                           |
-| Harness Contract (latest)     | nightly, dispatch                                                                                         | upstream drift and issue reports                                                                                                                                        |
-| Smoke darwin-arm64 (reusable) | called by CI and CD                                                                                       | existing advisory PR / required release policy                                                                                                                          |
-| Release                       | successful CI on `main`                                                                                   | version, changelog and release tag                                                                                                                                      |
-| CD                            | release tag                                                                                               | compile, required darwin smoke, publish                                                                                                                                 |
+| Workflow                      | Trigger                                                                                                   | Responsibility                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CI                            | PR opened/pushed/reopened; `full-ci` labeled; base changed; `main`; dispatch                              | Quick every push; Full on labeled PRs and every non-PR run; exact-head Full CI status                                                                                                                                                                                                                                                                                         |
+| Integration (5.0-after)       | nightly (10:00 UTC), dispatch, and the first push a day to `rebuild/5.0-after` (`int-after.yaml`)         | the full integration set on the rebuild branch, 60 min; red includes a timeout, and a red night opens the `nightly-red` issue "Nightly full CI red" (closed when green). The once-a-day gate is a green or running run of the last 22 h; a red one does not take the day, and the `Guard` job fails a push whose integration job was skipped with no such run to vouch for it |
+| E2E Slow                      | nightly, dispatch, relevant PRs with `full-ci`                                                            | slow journeys, existing advisory summary                                                                                                                                                                                                                                                                                                                                      |
+| Realworld                     | nightly, dispatch (timing tests); `main` and relevant PRs with `full-ci` (macOS and tmux 3.8 proofs only) | machine budgets (nightly), macOS proofs and pinned harness contract; advisory                                                                                                                                                                                                                                                                                                 |
+| Harness Contract (latest)     | nightly, dispatch                                                                                         | upstream drift and issue reports                                                                                                                                                                                                                                                                                                                                              |
+| Smoke darwin-arm64 (reusable) | called by CI and CD                                                                                       | existing advisory PR / required release policy                                                                                                                                                                                                                                                                                                                                |
+| Release                       | successful CI on `main`                                                                                   | version, changelog and release tag                                                                                                                                                                                                                                                                                                                                            |
+| CD                            | release tag                                                                                               | compile, required darwin smoke, publish                                                                                                                                                                                                                                                                                                                                       |
 
 The fast E2E jobs now live in `ci.yaml`; there is no separate `e2e.yaml`.
 Realworld and Slow remain advisory and outside the Full CI verdict. Release still

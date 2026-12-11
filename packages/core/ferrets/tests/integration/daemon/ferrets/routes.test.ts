@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash, randomUUID } from 'node:crypto';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
@@ -94,7 +94,7 @@ async function host(
     everyDirectory: true,
     plugins,
     gate: new StandInAdmission(standingFor),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     ...(extra.config === undefined ? {} : { config: extra.config }),
   });
   if (records.length === 0) return first;
@@ -127,7 +127,7 @@ describe('the fleet read', () => {
     const h = await host([record('lead')]);
     const first = await h.request('GET', '/v1/ferrets');
     const etag = first.headers.get('etag') as string;
-    h.clock.advance?.(60_000);
+    await h.clock.advance?.(60_000);
     const second = await h.request('GET', '/v1/ferrets', { headers: { 'if-none-match': etag } });
     expect(second.status).toBe(304);
     expect(second.body).toBe('');

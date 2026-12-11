@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
  * composition to the one source.
  */
 test('the sign-in remedy names the binary from the kernel identity, never a literal', () => {
-  const source = readFileSync(new URL('../../daemon/index.ts', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../daemon/features/40-sign-in.feature.ts', import.meta.url), 'utf8');
   expect(source).toContain('clientName: kernel.identity.binaries.client');
   expect(source).not.toMatch(/clientName:\s*['"]/u);
 });

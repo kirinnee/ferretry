@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { z } from 'zod';
-import { StoredAskSchema } from '@ferretry/core-asks/contract';
+import { AskFullSchema } from '@ferretry/core-asks/contract/v2';
 import { AUDIT_KIND_NAMES } from '@ferretry/core-gate/contract';
 import {
   INPUT_ACTOR_OBSERVER_BY,
@@ -746,7 +746,7 @@ describe('the schemas that must never hold a value', () => {
     ['InputAuditDetail', InputAuditDetailSchema],
     ['InputDeliverResult', InputDeliverResultSchema],
     ['InputCancelBody', InputCancelBodySchema],
-    ['Ask', StoredAskSchema],
+    ['Ask', AskFullSchema],
   ];
 
   for (const [name, schema] of WITHOUT_VALUE) {

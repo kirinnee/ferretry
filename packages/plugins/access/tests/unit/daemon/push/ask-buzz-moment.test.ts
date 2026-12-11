@@ -1,0 +1,62 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  askBuzzKey,
+  askBuzzKind,
+  askBuzzWords,
+  type BuzzableAsk,
+} from '../../../../daemon/lib/push/ask-buzz-moment.ts';
+
+const ask = (extra: Partial<BuzzableAsk> = {}): BuzzableAsk => ({
+  id: 'A7' as BuzzableAsk['id'],
+  title: 'Pick a colour',
+  state: 'open',
+  waiting: 'owner',
+  type: 'task',
+  urgency: 1,
+  about: { kind: 'machine' },
+  raisedBy: 'daemon',
+  ...extra,
+});
+
+describe('which asks buzz the phone by themselves', () => {
+  test("a card ask (about a task, not a ferret's own) is a card-ask moment", () => {
+    expect(askBuzzKind(ask({ about: { kind: 'task', ref: 'F3' } }))).toBe('card-ask');
+    expect(askBuzzKind(ask({ about: { kind: 'task', ref: 'F3' }, raisedBy: 'agent', from: 'f1' }))).toBeUndefined();
+  });
+
+  test('a notice buzzes from urgency 2 up, and a quieter one does not', () => {
+    expect(askBuzzKind(ask({ type: 'notice', urgency: 2 }))).toBe('notice');
+    expect(askBuzzKind(ask({ type: 'notice', urgency: 3 }))).toBe('notice');
+    expect(askBuzzKind(ask({ type: 'notice', urgency: 1 }))).toBeUndefined();
+  });
+
+  test('an ordinary ask, a closed one, a snoozed one and one resting on its ferret never do', () => {
+    expect(askBuzzKind(ask())).toBeUndefined();
+    expect(askBuzzKind(ask({ type: 'notice', urgency: 3, state: 'answered' }))).toBeUndefined();
+    expect(askBuzzKind(ask({ type: 'notice', urgency: 3, waiting: 'snoozed' }))).toBeUndefined();
+    expect(askBuzzKind(ask({ type: 'notice', urgency: 3, waiting: 'ferret' }))).toBeUndefined();
+  });
+
+  test('its ledger key is the machine-wide id', () => {
+    expect(askBuzzKey('A7')).toBe('ask:A7');
+  });
+});
+
+describe('what the buzz says and where a tap opens', () => {
+  test("a ferret's ask opens that ferret's chat at the ask", () => {
+    expect(askBuzzWords(ask({ about: { kind: 'ferret', ref: 'f1' } }))).toEqual({
+      tag: 'agenda-f1:A7',
+      title: 'Pick a colour',
+      body: 'Pick a colour',
+      url: '/ferrets/f1/chat?ask=A7',
+    });
+  });
+
+  test("an ask raised by a ferret about something else still opens that ferret's chat", () => {
+    expect(askBuzzWords(ask({ raisedBy: 'agent', from: 'f2' })).url).toBe('/ferrets/f2/chat?ask=A7');
+  });
+
+  test('a machine notice has no chat: it opens the Agenda page at the ask', () => {
+    expect(askBuzzWords(ask({ type: 'notice' })).url).toBe('/agenda?ask=A7');
+  });
+});

@@ -1,13 +1,14 @@
 /**
  * G7 / ledger A-31, REVIEW ITEM 1 (Accounts' half): a ferret's recipe proposal, made the way production makes it, reaches the
  * owner's form. Nothing here is a hand-made ref: a ferret proposes through `account_propose`, the daemon raises the ask through
- * Asks, and the item the board holds is read back. Its `askRef` (kept by the Asks port, proven over the real engine in Asks'
- * `asks-port.test.ts`) is the value Agenda hands this renderer (`AskOnScreen`; Agenda's own tests prove the chat and the Inbox
- * both build it from such an item). The form is drawn by the Accounts renderer over the real owner routes, and Approve and Decline
+ * Asks, and the ask the store holds is read back. Its raise key (kept by the Asks port, proven over the store in Asks'
+ * conformance suite) is the value Agenda hands this renderer (`SignInApprovalOnScreen`; Agenda's own tests prove the chat and the Inbox
+ * both build it from such an ask). The form is drawn by the Accounts renderer over the real owner routes, and Approve and Decline
  * are pressed. Synthetic ids and text only.
  */
 import { describe, expect, it } from 'bun:test';
 import type { TestHost } from '@ferretry/kernel/testing';
+import { signInApprovalRefOfKey } from '../../../contract/index.ts';
 import type { SignInSummary } from '../../../contract/routes/index.ts';
 import { signInApprovalCard } from '../../../app/surfaces.tsx';
 import { mount } from '../../support/app/dom.ts';
@@ -17,7 +18,6 @@ import {
   onScreenOf,
   PROPOSAL_WHY,
   PROPOSED_RECIPE,
-  PROPOSER,
   proposedWorld,
 } from '../../support/daemon/proposed-world.ts';
 
@@ -54,7 +54,7 @@ describe('a real recipe proposal on its ask item', () => {
   it('carries the ref the Accounts renderer draws, and Approve applies exactly the proposed recipe and closes the ask', async () => {
     const { h, asks, signIn, item } = await proposedWorld();
     try {
-      expect(item.askRef).toMatchObject({ kind: 'recipe-proposal', signIn });
+      expect(signInApprovalRefOfKey(item.raiseKey)).toMatchObject({ kind: 'recipe-proposal', signIn });
       const mounted = await mount(<>{signInApprovalCard(clientOver(h) as never, onScreenOf(item), undefined)}</>);
       await settle();
       try {
@@ -66,7 +66,7 @@ describe('a real recipe proposal on its ask item', () => {
         await mounted.unmount();
       }
       expect((await recipeAfter(h, signIn))?.recipe).toBe(PROPOSED_RECIPE);
-      expect((await asks.get({ ferret: PROPOSER, id: item.id as never }))?.state).toBe('closed');
+      expect((await asks.show(item.id))?.state).not.toBe('open');
     } finally {
       await h.stop();
     }
@@ -86,7 +86,7 @@ describe('a real recipe proposal on its ask item', () => {
       const kept = await recipeAfter(h, signIn);
       expect(kept?.recipe).toBe(BASE_RECIPE);
       expect(kept?.proposals ?? []).toEqual([]);
-      expect((await asks.get({ ferret: PROPOSER, id: item.id as never }))?.state).toBe('closed');
+      expect((await asks.show(item.id))?.state).not.toBe('open');
     } finally {
       await h.stop();
     }

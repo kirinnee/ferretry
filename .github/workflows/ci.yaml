@@ -346,22 +346,23 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: ./scripts/ci/full-status.sh pending
 
-  # ONE job on one 8x16 runner, not a matrix of 2x4 runners: `integration.sh` runs every group of
-  # config/test-groups.json side by side (six at a time) and then the 100% ledger. The groups are
-  # balanced by measured test time, so no one group is the long pole; rebalance from per-file times, not
-  # by guessing.
-  int:
-    name: Integration Tests
+  # THE INTEGRATION SET IS A MATRIX OF TWO 8x16 JOBS (`part`: a, b), then one judge. Each `int-shards` job runs the five groups of
+  # config/test-groups.json whose `job` is its part, side by side on its own 8x16 (the shape every job here already uses, five
+  # streams each, so no more memory per runner than the six streams that ran before: ~2.1 GB a stream, 12.5 GB peak of ~16, run
+  # 48607820690). Ten groups of ~1.8k s instead of six of ~2.6-3.1k s took the wall time from 45-58 min (60 cap, 3.1k s slowest shard,
+  # over 3.5k s under load) to ~35 min per job: docs/standards/ci-cd, "Why the integration set is ten shards in two jobs".
+  # The groups are balanced by measured per-file seconds; rebalance from the `integration-parts` artifacts, not by guessing.
+  int-shards:
+    name: Integration Shards (${{ matrix.part }})
     needs: proof
     if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
-    # 40 minutes, up from 20: the six shards hold ~9,400 s of test time (880 files; 208 visual files ~37 s each in Chrome),
-    # so six parallel streams need ~26 min even perfectly balanced. The old single `all` group never got past 31 files in
-    # 20 min (run 45041640864). Shrinking it needs more parallel streams (a bigger runner), not a different split.
-    # 60, up from 40 (as int-after.yaml): run 47517863279 summed ~14,300 s of test time, ~40 min across six slots even
-    # perfectly balanced, plus ~2 min of setup; it was cancelled at 40 with two shards unfinished.
     timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [a, b]
     runs-on:
       [
         nscloud-ubuntu-24.04-amd64-8x16-with-cache,
@@ -374,14 +375,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
-      - name: Run every integration group and its ledger
-        run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh
+      - name: Run this part's integration groups
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
       - name: Upload integration coverage
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: coverage-int
+          name: coverage-int-${{ matrix.part }}
           path: coverage/int/
           if-no-files-found: warn
       - name: Upload integration part results
@@ -389,11 +390,53 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: integration-parts
+          name: integration-parts-${{ matrix.part }}
           path: |
             coverage/ci/int/*.log
             coverage/ci/int/*.tsv
+            coverage/ci/int/*.expected
           if-no-files-found: warn
+
+  # THE JUDGE: the job every other job and the status check call "Integration Tests". It merges the two parts' coverage and
+  # runs the 100% ledger, the guarantee proof and the parity ticks over EVERY group (integration.sh ledger), and it is red
+  # when a part was. It also re-uploads the merged `coverage-int` the Strict Guarantees job reads.
+  int:
+    name: Integration Tests
+    needs: [proof, int-shards]
+    if: ${{ !cancelled() && !(needs.proof.outputs.decided == 'true' && needs.proof.outputs.proved == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    runs-on: >-
+      ${{
+        (github.event_name != 'pull_request' || vars.CI_RUNNER_POOL == 'github')
+        && 'ubuntu-latest'
+        || fromJSON('["nscloud-ubuntu-24.04-amd64-4x8-with-cache","nscloud-cache-tag-ferretry-nix","nscloud-cache-size-10gb","nscloud-cache-allow-commit-from-main"]')
+      }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Download both parts' coverage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-int-*
+          merge-multiple: true
+          path: coverage/int
+      - name: Judge every group (ledger, guarantees, parity ticks)
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh ledger
+      - name: Upload the merged integration coverage
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-int
+          path: coverage/int/
+          if-no-files-found: warn
+      - name: Fail when a part failed
+        if: ${{ always() && needs.int-shards.result != 'success' }}
+        run: echo "❌ an integration part ended ${{ needs.int-shards.result }}; its shards say which file" >&2 && exit 1
 
   # THE STRICT APPENDIX D COUNT (docs/rebuild/merge-bar.md line 1). Quick and Integration each judge their own tier's
   # JUnit report without `--strict`; a row's test may live in either, so only the reports together can say how many kept
@@ -600,6 +643,7 @@ jobs:
         counters,
         perf,
         full-pending,
+        int-shards,
         int,
         strict-guarantees,
         full-gates,

@@ -100,6 +100,8 @@ async function world() {
     user,
     run,
     clones,
+    folders,
+    kernel,
     browser,
     beforeClone: (hook: () => Promise<void>) => {
       beforeClone = hook;
@@ -231,5 +233,79 @@ describe('clone safety before Git writes (PR 2636 MUST 1-4)', () => {
     expect(w.clones[0]?.args.at(-1)).toBe('.');
     expect(w.clones[0]?.cwd).toBeDefined();
     expect(w.clones[0]?.env).toMatchObject({ GIT_ALLOW_PROTOCOL: 'https:ssh' });
+  });
+});
+
+describe('the held clone, asked directly with its own verdict', () => {
+  const clone = (w: Awaited<ReturnType<typeof world>>, verdict: Parameters<typeof w.folders.gitCloneInto>[3]) =>
+    w.folders.gitCloneInto(ADDRESS, w.project, 'source', verdict);
+
+  test('a parent the verdict refuses is never written to', async () => {
+    const w = await world();
+    await expect(clone(w, async () => 'private')).rejects.toMatchObject({ status: 422 });
+    expect(w.clones).toEqual([]);
+    expect(await readdir(w.project)).toEqual([]);
+  });
+
+  test('a parent that is a link is refused though its target is allowed: the saved project is the canonical one', async () => {
+    const w = await world();
+    const link = join(w.user, 'link');
+    await symlink(w.project, link);
+    await expect(w.folders.gitCloneInto(ADDRESS, link, 'source', async () => undefined)).rejects.toMatchObject({
+      status: 422,
+    });
+    expect(w.clones).toEqual([]);
+    expect(await readdir(w.project)).toEqual([]);
+  });
+
+  test('a parent the verdict only refuses once it is held is closed and never written to', async () => {
+    const w = await world();
+    let judged = 0;
+    await expect(clone(w, async () => (++judged === 1 ? undefined : 'outside'))).rejects.toMatchObject({
+      status: 422,
+    });
+    expect(judged).toBe(2);
+    expect(w.clones).toEqual([]);
+    expect(await readdir(w.project)).toEqual([]);
+  });
+
+  test('a repository marker that appeared in the parent is refused before the destination is made', async () => {
+    const w = await world();
+    await mkdir(join(w.project, '.git'));
+    await expect(clone(w, async () => undefined)).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining('itself a repository'),
+    });
+    expect(w.clones).toEqual([]);
+    expect(await readdir(w.project)).toEqual(['.git']);
+  });
+
+  test('a destination replaced by another folder between making it and holding it is refused before Git starts', async () => {
+    const w = await world();
+    const target = join(w.project, 'source');
+    let swapped = false;
+    await expect(
+      clone(w, async path => {
+        if (path === target && !swapped) {
+          swapped = true;
+          await rename(target, `${target}-held`);
+          await mkdir(target);
+        }
+        return undefined;
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(swapped).toBe(true);
+    expect(w.clones).toEqual([]);
+    expect(await readdir(target)).toEqual([]);
+  });
+
+  test('an owner home that cannot be resolved is answered as it was given', async () => {
+    const w = await world();
+    const missing = join(w.parent, 'no-such-home');
+    const folders = kernelFolders({ ...w.kernel, paths: { home: () => missing } } as unknown as Pick<
+      KernelPorts,
+      'roots' | 'spawn' | 'paths'
+    >);
+    expect(await folders.home()).toBe(missing);
   });
 });

@@ -34,7 +34,7 @@ beforeAll(async () => {
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}\nhtml,body{height:auto;min-height:100%;overflow:auto}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
   server = Bun.serve({
     hostname: '127.0.0.1',
-    port: 7489,
+    port: 0,
     fetch: request =>
       new URL(request.url).pathname === '/app.js'
         ? new Response(js, { headers: { 'content-type': 'text/javascript' } })

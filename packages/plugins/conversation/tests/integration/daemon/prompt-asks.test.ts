@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { AskDraft, AskRef, AskSummary } from '@ferretry/core-asks/contract';
+import type { AskId, AskRow } from '@ferretry/core-asks/contract/v2';
 import type { PromptWaitRecord } from '../../../contract/index.ts';
 import {
   PromptAsks,
@@ -17,42 +17,67 @@ const parked = (id = permission.id): PromptRead => ({
 const working: PromptRead = { turnState: 'working' };
 
 /**
- * Asks as far as prompt cards go, with Asks' own rules: `(source, entry)` is kept for life (a closed card's entry
- * returns the same ref and is never reopened), and a task raised for a ferret lands on `homeOf(ferret)`'s board.
+ * Asks v2 as far as prompt cards go, with its rules: a raise key names ONE ask for life (a closed card's key returns the
+ * same id and is never reopened), and ids are machine-wide (`A<n>`), so no board decides where a task lands.
  */
-function board(
-  options: { failRaise?: () => boolean; failClose?: () => boolean; homeOf?: (ferret: string) => string } = {},
-) {
-  const homeOf = options.homeOf ?? ((ferret: string) => ferret);
-  const tasks = new Map<string, { ref: AskRef; open: boolean; draft: AskDraft }>();
-  const raises: AskDraft[] = [];
+function board(options: { failRaise?: () => boolean; failClose?: () => boolean } = {}) {
+  const tasks = new Map<string, { id: AskId; open: boolean; draft: Draft }>();
+  const raises: Draft[] = [];
   const opens: string[] = [];
-  const closes: { ref: AskRef; reason: string; entry: string | undefined }[] = [];
+  const closes: { ref: { ferret: string; id: AskId }; reason: string; entry: string | undefined }[] = [];
   let next = 0;
+  const entryOf = (key: string | undefined): string => (key ?? '').replace(/^conversation\.prompt:/u, '');
   const port: PromptAsksPort = {
-    raise: async draft => {
+    raise: async (input, meta) => {
       if (options.failRaise?.() === true) throw new Error('asks is down');
+      const draft: Draft = {
+        entry: entryOf(meta.raiseKey),
+        kind: input.kind,
+        subject: input.title,
+        context: input.context,
+        ferret: input.from,
+        urgency: input.urgency,
+        raisedBy: input.raisedBy,
+      };
       raises.push(draft);
-      const known = tasks.get(String(draft.entry));
-      if (known !== undefined) return known.ref;
-      const ref = { ferret: homeOf(draft.ferret ?? ''), id: `A${++next}` } as AskRef;
-      tasks.set(String(draft.entry), { ref, open: true, draft });
-      return ref;
+      const known = tasks.get(draft.entry);
+      if (known !== undefined) return known.id;
+      const id = `A${++next}` as AskId;
+      tasks.set(draft.entry, { id, open: true, draft });
+      return id;
     },
-    close: async (ref, reason, entry) => {
+    close: async (ref, input) => {
       if (options.failClose?.() === true) throw new Error('asks is down');
-      closes.push({ ref, reason, entry: entry === undefined ? undefined : String(entry) });
       for (const task of tasks.values())
-        if (task.ref.id === ref.id && task.ref.ferret === ref.ferret) task.open = false;
+        if (task.id === ref) {
+          task.open = false;
+          closes.push({
+            ref: { ferret: task.draft.ferret ?? '', id: ref },
+            reason: input.reason,
+            entry: task.draft.entry,
+          });
+        }
     },
-    open: async filter => {
-      opens.push(String(filter.entry));
-      return [...tasks.values()]
-        .filter(task => task.open && (filter.entry === undefined || String(task.draft.entry) === String(filter.entry)))
-        .map(task => ({ ferret: task.ref.ferret, id: task.ref.id }) as AskSummary);
+    find: async query => {
+      opens.push(entryOf(query.key));
+      const rows = [...tasks.values()]
+        .filter(task => task.open && (query.key === undefined || task.draft.entry === entryOf(query.key)))
+        .map(task => ({ id: task.id }) as AskRow);
+      return { v: 1, entity: 'ask', rows, next: null, version: 0, indexedAt: '2026-12-09T00:00:00.000Z' };
     },
   };
   return { port, raises, closes, opens, open: () => [...tasks.values()].filter(task => task.open) };
+}
+
+/** What a raise carried, as these tests read it. */
+interface Draft {
+  readonly entry: string;
+  readonly kind: string;
+  readonly subject: string;
+  readonly context: string | undefined;
+  readonly ferret: string | undefined;
+  readonly urgency: number | undefined;
+  readonly raisedBy: string;
 }
 
 /** The records in memory, the way the plugin's state dir keeps them: they outlive any one `PromptAsks`. */
@@ -104,14 +129,12 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises).toHaveLength(1);
     expect(asks.open()).toHaveLength(1);
     expect(asks.raises[0]).toMatchObject({
-      source: 'prompt',
       kind: 'task',
       subject: 'f1 needs a permission answer',
       context: 'Permission: Bash ls. Do you want to proceed?',
       ferret: 'f1',
-      blocking: true,
-      raisedBy: { kind: 'daemon' },
-      ref: { kind: 'permission', prompt: permission.id },
+      urgency: 2,
+      raisedBy: 'daemon',
       entry: promptEntry('f1', { kind: 'permission', prompt: permission.id }, 1),
     });
     expect(asks.closes).toEqual([]);
@@ -149,7 +172,7 @@ describe('a ferret parked on a prompt', () => {
 
     expect(asks.open()).toHaveLength(1);
     expect(asks.closes).toHaveLength(1);
-    expect(asks.open()[0]?.draft.ref).toEqual({ kind: 'permission', prompt: 'aaaaaaaaaaaaaaaa' });
+    expect(asks.open()[0]?.draft.entry).toBe(promptEntry('f1', { kind: 'permission', prompt: 'aaaaaaaaaaaaaaaa' }, 2));
   });
 
   test('keeps its card through a transient empty or failed reading, and recovers', async () => {
@@ -224,27 +247,6 @@ describe('a ferret parked on a prompt', () => {
     await make().sweep(idle('f1'));
 
     expect(asks.open()).toHaveLength(0);
-  });
-
-  test('a sub-ferret’s card, which landed on its lead’s board, is closed by the ref it was raised with, when it stops waiting', async () => {
-    const { prompts, asks, state } = harness({ homeOf: ferret => (ferret === 'child' ? 'lead' : ferret) });
-    state.read = ferret => (ferret === 'child' ? parked() : working);
-    const roster: PromptRoster[] = [
-      { id: 'lead', state: 'working' },
-      { id: 'child', state: 'idle' },
-    ];
-
-    await prompts.sweep(roster);
-    await prompts.sweep(roster);
-    expect(asks.open()).toHaveLength(1);
-    expect(asks.open()[0]?.ref.ferret).toBe('lead');
-    expect(asks.closes).toEqual([]);
-
-    state.read = () => working;
-    await prompts.sweep(roster);
-    expect(asks.open()).toHaveLength(0);
-    expect(asks.closes[0]?.ref.ferret).toBe('lead');
-    expect(String(asks.closes[0]?.ref.id)).toBe('A1');
   });
 
   test('has its card closed when the ferret stops or goes away, and a stopped ferret is never read', async () => {
@@ -537,8 +539,8 @@ describe('what a tick reads', () => {
   });
 });
 
-describe('a card whose ref was never saved', () => {
-  /** Asks raised, then the ref could not be saved: the record says waiting, with no task. */
+describe('a card whose id was never saved', () => {
+  /** Asks raised, then the id could not be saved: the record says waiting, with no task. */
   async function unsaved(options: Parameters<typeof board>[0] = {}) {
     const store = records();
     const write = store.write;
@@ -559,15 +561,15 @@ describe('a card whose ref was never saved', () => {
     return made;
   }
 
-  test('is found by its entry and closed where it landed, when the wait ends', async () => {
-    const made = await unsaved({ homeOf: () => 'lead' });
+  test('is found by its raise key and closed, when the wait ends', async () => {
+    const made = await unsaved();
     made.state.read = () => working;
     await made.prompts.sweep(idle('f1'));
 
     expect(made.asks.open()).toHaveLength(0);
     expect(made.asks.opens).toEqual([String(made.asks.raises[0]!.entry)]);
     expect(made.asks.closes.map(close => `${close.ref.ferret} ${close.ref.id} ${close.reason} ${close.entry}`)).toEqual(
-      [`lead A1 withdrawn ${made.asks.raises[0]!.entry}`],
+      [`f1 A1 withdrawn ${made.asks.raises[0]!.entry}`],
     );
     expect(made.store.files.get('f1')).toMatchObject({ waiting: false, occurrence: 1 });
   });
@@ -587,10 +589,10 @@ describe('a card whose ref was never saved', () => {
   test('is found again when a failed lookup is retried', async () => {
     let down = true;
     const made = await unsaved();
-    const open = made.asks.port.open;
-    made.asks.port.open = async filter => {
+    const find = made.asks.port.find;
+    made.asks.port.find = async query => {
       if (down) throw new Error('asks is down');
-      return await open(filter);
+      return await find(query);
     };
     made.state.read = () => working;
     await made.prompts.sweep(idle('f1'));
@@ -621,8 +623,8 @@ describe('a card whose ref was never saved', () => {
   });
 });
 
-describe('a raise that succeeded but whose ref was never saved, on its own board and redirected to a lead', () => {
-  /** Asks raised and kept the task; the process lost the write that would have saved its ref. */
+describe('a raise that succeeded but whose id was never saved', () => {
+  /** Asks raised and kept the task; the process lost the write that would have saved its id. */
   const losingFirstRefSave = (store: ReturnType<typeof records>): ReturnType<typeof records> => {
     const write = store.write;
     let armed = true;
@@ -635,25 +637,9 @@ describe('a raise that succeeded but whose ref was never saved, on its own board
     };
     return store;
   };
-  const homeOf = (ferret: string): string => (ferret === 'child' ? 'lead' : ferret);
-
-  for (const [name, ferret, roster, home] of [
-    ['on its own board', 'f1', idle('f1'), undefined],
-    [
-      'redirected from a child to its lead',
-      'child',
-      [
-        { id: 'lead', state: 'working' },
-        { id: 'child', state: 'idle' },
-      ] satisfies PromptRoster[],
-      homeOf,
-    ],
-  ] as const) {
+  for (const [name, ferret, roster] of [['a ferret on its own', 'f1', idle('f1')]] as const) {
     test(`is closed when the wait ends: zero open, then one open on the next occurrence (${name})`, async () => {
-      const { prompts, asks, state } = harness(
-        home === undefined ? {} : { homeOf: home },
-        losingFirstRefSave(records()),
-      );
+      const { prompts, asks, state } = harness({}, losingFirstRefSave(records()));
       prompts.changed(ferret);
       await prompts.sweep(roster);
       expect(asks.open()).toHaveLength(1);
@@ -669,7 +655,7 @@ describe('a raise that succeeded but whose ref was never saved, on its own board
     });
 
     test(`is closed when the wait ends after a daemon restart (${name})`, async () => {
-      const made = harness(home === undefined ? {} : { homeOf: home }, losingFirstRefSave(records()));
+      const made = harness({}, losingFirstRefSave(records()));
       made.prompts.changed(ferret);
       await made.prompts.sweep(roster);
       expect(made.asks.open()).toHaveLength(1);
@@ -678,7 +664,7 @@ describe('a raise that succeeded but whose ref was never saved, on its own board
       made.state.read = () => working;
       await restarted.sweep(roster);
       expect(made.asks.open()).toHaveLength(0);
-      expect(made.asks.closes.map(close => close.ref.ferret)).toEqual([home?.(ferret) ?? ferret]);
+      expect(made.asks.closes.map(close => close.ref.ferret)).toEqual([ferret]);
     });
   }
 
@@ -701,7 +687,7 @@ describe('a raise that succeeded but whose ref was never saved, on its own board
     state.read = () => parked('aaaaaaaaaaaaaaaa');
     await prompts.sweep(idle('f1'));
     expect(asks.open()).toHaveLength(1);
-    expect(asks.open()[0]?.draft.ref).toEqual({ kind: 'permission', prompt: 'aaaaaaaaaaaaaaaa' });
+    expect(asks.open()[0]?.draft.entry).toBe(promptEntry('f1', { kind: 'permission', prompt: 'aaaaaaaaaaaaaaaa' }, 2));
   });
 });
 
@@ -715,5 +701,26 @@ describe('the ferrets that still owe a card', () => {
 
     await prompts.sweep([{ id: 'f1', state: 'stopped' }, ...idle('f2')]);
     expect(await prompts.owed()).toEqual(['f2']);
+  });
+
+  test('are none while the records cannot be read, said once, and named again when they can', async () => {
+    const store = records();
+    store.files.set('f1', { waiting: true } as PromptWaitRecord);
+    let broken = true;
+    const { prompts, said } = harness(
+      {},
+      {
+        ...store,
+        list: async () => {
+          if (broken) throw new Error('state folder unreadable');
+          return await store.list();
+        },
+      },
+    );
+
+    expect(await prompts.owed()).toEqual([]);
+    expect(said.join('\n')).toContain('state folder unreadable');
+    broken = false;
+    expect(await prompts.owed()).toEqual(['f1']);
   });
 });

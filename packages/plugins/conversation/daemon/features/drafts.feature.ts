@@ -1,4 +1,4 @@
-import { AskIdSchema } from '@ferretry/core-asks/contract';
+import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { err, milliseconds, ok } from '@ferretry/std';
 import { StateDraftRepository } from '../drafts/adapters/index.ts';
 import { SharedDraftPresence, SharedDraftService, sharedDraftOrigin } from '../drafts/lib/index.ts';
@@ -18,8 +18,10 @@ export default {
     const drafts = new SharedDraftService(
       {
         has: async id => (await ferrets.get(parseSessionId(id))) !== undefined,
-        hasOpenItem: async (ferret, item) =>
-          (await asks.get({ ferret, id: AskIdSchema.parse(item) }))?.state === 'open',
+        hasOpenItem: async (ferret, item) => {
+          const ask = await asks.show(AskIdSchema.parse(item));
+          return ask?.state === 'open' && ask.from === ferret;
+        },
       },
       new StateDraftRepository(kernel.state, draftSerial),
       clock,
@@ -55,8 +57,14 @@ export default {
       },
       subscribers: {
         // An ask was answered: the draft of its item goes with it (a chat reply keeps the draft).
-        'asks.answered': async ({ ferret, askId }) => {
-          await drafts.discard(ferret, askId).catch(() => undefined);
+        // The event names the ask by its machine id; the ferret whose item it is is the ask's `from`. An answer also
+        // makes room on the board, so a question card it refused for now is asked for again (the questions feature's).
+        'asks.v2.answered': async ({ ask, raiser }) => {
+          const answered = await asks.show(ask).catch(() => undefined);
+          if (answered?.from !== undefined) await drafts.discard(answered.from, ask).catch(() => undefined);
+          await f.late.questions?.retryWaiting().catch(() => undefined);
+          // An answer to one of Conversation's own asks is also read back from the feed (apply may not have run).
+          if (raiser === 'conversation') await f.late.questions?.answered().catch(() => undefined);
         },
       },
     };

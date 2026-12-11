@@ -18,7 +18,7 @@
  * seed is never written to disk before its commit, and nothing here returns one.
  */
 
-import type { AskId } from '@ferretry/core-asks/contract';
+import type { AskId } from '@ferretry/core-asks/contract/v2';
 import { randomBytes } from 'node:crypto';
 import {
   type AccountId,

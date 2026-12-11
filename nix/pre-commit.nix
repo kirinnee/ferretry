@@ -166,6 +166,17 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # The try-build switch (one-hour pairing codes, a red banner) is set by the try build and by nothing
+    # else: no release, preview, nix or CI route may be able to set it.
+    a-try-instance = {
+      enable = true;
+      name = "Try-build switch";
+      entry = validator "scripts/validate/try-instance.sh";
+      files = "^(packages/.*|scripts/(ci/.*|release/.*|validate/try-instance)\\.(sh|ts)|nix/.*|migration/.*|\\.releaserc\\.ya?ml|\\.github/workflows/.*\\.ya?ml)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
     # Only main can tag, publish a release, touch Casks/ or run semantic-release; the 5.0 preview deploys from
     # rebuild/preview alone. A tag is not a branch, so every link of the release chain is held to the ref.
     a-release-guards = {
@@ -179,7 +190,7 @@ pre-commit-lib.run {
 
     # A change to what `bun install` reads, committed without a recorded dependency hash, otherwise fails
     # only ten minutes into Quick Checks' Nix build. This asks Nix for nix/ferretry.nix's own
-    # `installDigest` and looks it up in nix/bun-deps.hashes. It needs `nix` and `jq` from
+    # `installDigest` and looks it up in nix/bun-deps.hashes.d/. It needs `nix` and `jq` from
     # the devshell PATH (the same Nix that runs the build), which a bun-script entry keeps, and it runs
     # in seconds. The files regex is only a trigger, so it is deliberately broad: any manifest, the
     # lockfile, anything vendored, all of nix/.
@@ -287,6 +298,18 @@ pre-commit-lib.run {
       language = "system";
     };
 
+    # Integration and SIT tests never name a fixed port: five parallel streams per CI job collided on 7489, and a literal
+    # 7431/7457/7458/7461/7616/7617 can name a real daemon on a dev box. They serve on port 0 and read the port back; see
+    # scripts/validate/integration-fixed-ports.sh and its allow list.
+    a-integration-fixed-ports = {
+      enable = true;
+      name = "No fixed ports in integration and SIT tests";
+      entry = validator "scripts/validate/integration-fixed-ports.sh";
+      files = "(^|/)tests/(integration|sit)/|^scripts/validate/integration-fixed-ports\\.(sh|allow)$";
+      pass_filenames = false;
+      language = "system";
+    };
+
     # The browser's own `<select>` stays out of the app: every list choice is a SelectBox (drawn by the app, searchable, a
     # centred dialog on a phone). Reports while the r11 S3a-S3f adoption PRs land, then fails; see
     # scripts/validate/no-native-select.sh.
@@ -372,12 +395,12 @@ pre-commit-lib.run {
     # Daemon code holds exactly the reads that grow with history its ledger declares: a whole-store walk, a whole-file read,
     # a json document with no `maxBytes` and a sqlite query with no LIMIT cost more every day, free on a test home and an
     # outage at 10k ferrets / 8,400 tasks / 66k transcripts. See scripts/validate/no-unbounded.sh and
-    # scripts/validate/unbounded-allowlist.txt; scripts/test/scale-home builds the home the scale acceptances run on.
+    # each package's `unbounded-ledger.txt`; scripts/test/scale-home builds the home the scale acceptances run on.
     a-no-unbounded = {
       enable = true;
       name = "Daemon code declares every unbounded read";
       entry = validator "scripts/validate/no-unbounded.sh";
-      files = "^(packages/.*\\.ts|scripts/validate/(no-unbounded\\.(sh|ts)|unbounded-allowlist\\.txt))$";
+      files = "^(packages/.*(\\.ts|/unbounded-ledger\\.txt)|scripts/validate/no-unbounded\\.(sh|ts))$";
       pass_filenames = false;
       language = "system";
     };
@@ -484,7 +507,10 @@ pre-commit-lib.run {
     a-shellcheck = {
       enable = true;
       name = "Shellcheck";
-      entry = "${packages.shellcheck}/bin/shellcheck";
+      # `-x -P .`: follow a `# shellcheck source=<repo path>` directive from the repository root. Without it a sourced file is
+      # only found when it lands in the SAME batch of files pre-commit hands shellcheck, so adding or removing any .sh file moved
+      # the batch boundary and turned scripts/validate/typecheck.sh red (SC1091) with no change to it.
+      entry = "${packages.shellcheck}/bin/shellcheck -x -P .";
       files = "(.*\\.sh|^scripts/host/ferretry-loopback-firewall)$";
       pass_filenames = true;
       language = "system";

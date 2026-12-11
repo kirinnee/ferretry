@@ -12,7 +12,7 @@ afterAll(() => {
   for (const directory of scratch) rmSync(directory, { recursive: true, force: true });
 });
 
-function tree(options: { readonly previewKey?: string } = {}): string {
+function tree(options: { readonly previewKey?: string; readonly tryKey?: string } = {}): string {
   const directory = mkdtempSync(join(tmpdir(), 'hosted-app-origin-'));
   scratch.push(directory);
   for (const file of ['scripts/ci/hosted-app-origin.sh', 'packages/core/kernel/contract/hosted-app.ts']) {
@@ -27,11 +27,13 @@ function tree(options: { readonly previewKey?: string } = {}): string {
   );
   if (options.previewKey !== undefined)
     writeFileSync(join(directory, 'packages/app/release-signing-key.preview.pub'), options.previewKey);
+  if (options.tryKey !== undefined)
+    writeFileSync(join(directory, 'packages/app/release-signing-key.try.pub'), options.tryKey);
   return directory;
 }
 
-function run(directory: string, args: readonly string[], origin?: string) {
-  const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin' };
+function run(directory: string, args: readonly string[], origin?: string, extra: Record<string, string> = {}) {
+  const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', ...extra };
   if (origin !== undefined) env.FY_HOSTED_APP_ORIGIN = origin;
   const result = Bun.spawnSync(['bash', join(directory, 'scripts/ci/hosted-app-origin.sh'), ...args], { env });
   return { status: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString() };
@@ -44,6 +46,7 @@ describe('scripts/ci/hosted-app-origin.sh', () => {
       'scripts/validate/hosted-app-origin.sh',
       'scripts/validate/release-guards.sh',
       'scripts/local/setup-pwa-release-v5.sh',
+      'scripts/local/setup-pwa-release-try.sh',
       'scripts/release/compile.sh',
     ])
       expect(statSync(join(root, script)).mode & 0o111).not.toBe(0);
@@ -88,7 +91,7 @@ describe('scripts/ci/hosted-app-origin.sh', () => {
     for (const pem of ['dummy malformed PEM', '', rsa.export({ type: 'spki', format: 'pem' }).toString(), privatePem]) {
       const directory = tree({ previewKey: pem });
       writeFileSync(join(directory, 'packages/app/release-signing-key.pub'), pem);
-      for (const origin of [undefined, 'https://preview.example']) {
+      for (const origin of [undefined, 'https://ferretry-v5.pages.dev']) {
         const result = run(directory, ['--defines'], origin);
         expect(result.status).toBe(1);
         expect(result.out).toBe('');
@@ -96,6 +99,56 @@ describe('scripts/ci/hosted-app-origin.sh', () => {
         expect(result.err).not.toContain('dummy malformed PEM');
       }
     }
+  });
+
+  test('a try app (one per pull request) has the try key file, its own next-key file and daemon defines', () => {
+    const pem = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const directory = tree({ tryKey: pem });
+    for (const named of [
+      'https://try-pr-1.ferretry-try.pages.dev',
+      'https://try-pr-3106.ferretry-try.pages.dev',
+      'https://try-pr-9999999.ferretry-try.pages.dev',
+    ]) {
+      expect(run(directory, [], named).out).toBe(`${named}\n`);
+      expect(run(directory, ['--key-file'], named).out).toBe(`${directory}/packages/app/release-signing-key.try.pub\n`);
+      expect(run(directory, ['--next-key-file'], named).out).toBe(
+        `${directory}/packages/app/release-signing-key.try.next.pub\n`,
+      );
+      const defines = run(directory, ['--defines'], named).out.trimEnd().split('\n');
+      expect(defines[0]).toBe(`__FY_HOSTED_APP_ORIGIN__="${named}"`);
+      expect(JSON.parse(defines[1]!.slice('__FY_HOSTED_APP_RELEASE_KEY__='.length))).toBe(pem);
+    }
+  });
+
+  test('the production, preview and try origins map to three different keys (the allowlist is explicit)', () => {
+    const directory = tree({ previewKey: 'p', tryKey: 't' });
+    const keys = ['', 'https://ferretry-v5.pages.dev', 'https://try-pr-7.ferretry-try.pages.dev'].map(
+      origin => run(directory, ['--key-file'], origin).out,
+    );
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  test('any origin that is on no allowlist is refused by every mode (it never falls back to the preview key)', () => {
+    const directory = tree({ previewKey: 'p', tryKey: 't' });
+    for (const bad of [
+      'https://preview.example',
+      'https://ferretry-try.pages.dev',
+      'https://try-pr-0.ferretry-try.pages.dev',
+      'https://try-pr-01.ferretry-try.pages.dev',
+      'https://try-pr-12345678.ferretry-try.pages.dev',
+      'https://try-pr-1.ferretry-try.pages.dev.example.com',
+      'https://xtry-pr-1.ferretry-try.pages.dev',
+      'https://try-pr-1.other.pages.dev',
+      'https://try-pr-a.ferretry-try.pages.dev',
+      'https://try-pr-1.ferretry-try.pages.dev:8443',
+      'https://FERRETRY-V5.pages.dev',
+    ])
+      for (const mode of [[], ['--key-file'], ['--next-key-file'], ['--defines']]) {
+        const result = run(directory, mode, bad);
+        expect(result.status).toBe(1);
+        expect(result.out).toBe('');
+        expect(result.err).toContain('no release signing key is known for the hosted app origin');
+      }
   });
 
   test('a named app with no committed key still sets the origin and says the key is missing', () => {
@@ -128,5 +181,47 @@ describe('scripts/ci/hosted-app-origin.sh', () => {
 
   test('an unknown mode is a usage error', () => {
     expect(run(tree(), ['--nope']).status).toBe(1);
+  });
+
+  describe('the try switch (FY_TRY_INSTANCE)', () => {
+    const pem = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const tryOrigin = 'https://try-pr-3100.ferretry-try.pages.dev';
+    const on = { FY_TRY_INSTANCE: '1' };
+
+    test('a try origin WITH the opt-in is a try build: the define is emitted and --try-instance says true', () => {
+      const directory = tree({ tryKey: pem });
+      expect(run(directory, ['--try-instance'], tryOrigin, on).out).toBe('true\n');
+      const defines = run(directory, ['--defines'], tryOrigin, on).out.trimEnd().split('\n');
+      expect(defines).toContain('__FY_TRY_INSTANCE__=true');
+      expect(defines[0]).toBe(`__FY_HOSTED_APP_ORIGIN__="${tryOrigin}"`);
+    });
+
+    test('a try origin WITHOUT the opt-in is an ordinary build: no try define', () => {
+      const directory = tree({ tryKey: pem });
+      expect(run(directory, ['--try-instance'], tryOrigin).out).toBe('false\n');
+      expect(run(directory, ['--defines'], tryOrigin).out).not.toContain('FY_TRY_INSTANCE');
+      for (const other of ['0', 'true', '', 'yes']) {
+        expect(run(directory, ['--try-instance'], tryOrigin, { FY_TRY_INSTANCE: other }).out).toBe('false\n');
+      }
+    });
+
+    test('the opt-in on any other origin is refused, never ignored: nothing is built as a try build by accident', () => {
+      const directory = tree({ previewKey: pem });
+      for (const origin of [undefined, 'https://ferretry-v5.pages.dev']) {
+        for (const mode of [[], ['--defines'], ['--try-instance'], ['--key-file']]) {
+          const result = run(directory, mode, origin, on);
+          expect(result.status).toBe(1);
+          expect(result.out).toBe('');
+          expect(result.err).toContain('FY_TRY_INSTANCE=1 needs a try origin');
+        }
+      }
+    });
+
+    test('the production and preview builds never define it, and --default ignores the opt-in', () => {
+      const directory = tree({ previewKey: pem });
+      expect(run(directory, ['--try-instance'], undefined).out).toBe('false\n');
+      expect(run(directory, ['--defines'], 'https://ferretry-v5.pages.dev').out).not.toContain('FY_TRY_INSTANCE');
+      expect(run(directory, ['--default'], undefined, on).out).toBe('https://ferretry.pages.dev\n');
+    });
   });
 });

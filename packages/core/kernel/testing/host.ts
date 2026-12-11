@@ -35,8 +35,7 @@ import {
   credentialFileListed,
   credentialFileRefusal,
   credentialPlacement,
-  isCredentialFolder,
-  isCredentialReceiver,
+  credentialSourceRefusal,
   credentialHomeLinkVerdict,
   isMintedInode,
   PlacedCredentialLinks,
@@ -58,8 +57,9 @@ import type { DaemonContext } from '../manifest/implement.ts';
 import { projectFilesScope } from '../manifest/project-files.ts';
 import { PROJECT_SOURCES, projectFileKey, projectFilesHandle } from './project-files.ts';
 import { failureResponse } from '../host/responses.ts';
-import { callerOf, ExactlyOnce } from '../host/receipts/exactly-once.ts';
-import { ReceiptStore } from '../host/receipts/store.ts';
+import { callerOf } from '../contract/once.ts';
+import { ExactlyOnce } from '../host/receipts/exactly-once.ts';
+import { memoryReceiptDb } from './memory-receipts.ts';
 import type {
   ContractSurface,
   FetchPort,
@@ -185,6 +185,7 @@ import { CORE_IDS, type FerretId } from '../contract/ids.ts';
 import { KERNEL_NEEDER, neederOf, ProvidedPerNeeder } from '../host/needer.ts';
 import type { ScratchPort } from '../contract/ports.ts';
 import { testIdentity } from './identity.ts';
+import { FakeRetention } from './retention.ts';
 import type { IdentitySigner } from '../contract/session.ts';
 import type {
   CallContext,
@@ -315,6 +316,11 @@ export interface TestHostOptions {
    */
   readonly harnessHomeFolders?: (folder: string) => RootHandle;
   /**
+   * The person's own Codex home, as the kernel names it (`hostCodexHomeOf`), for a host sign-in (`{ host: 'codex' }`): its
+   * `auth.json` is the world file at `<this>/auth.json`. Default: none named, so every host mint is `absent`.
+   */
+  readonly hostCodexHome?: string;
+  /**
    * The state home `kernel.paths.stateHomeHolding` judges against, a folder on the REAL disk: the production fence
    * (name, link hops, real path, identity) runs over it, so a test plants real folders and links. Default: none
    * (the world has no home, so nothing is held). `stateHomeHolding` below wins when given.
@@ -398,6 +404,8 @@ export interface TestHost {
   readonly clock: DrivenClock;
   /** What `kernel.identity` answers; `kernel.signer` signs with this identity's throwaway key (gated as the real host). */
   readonly identity: IdentityPort;
+  /** What plugins offered to `kernel.retention`, and a way to drive it by kind. */
+  readonly retention: FakeRetention;
   readonly minted: TestMintedIds;
   /** Every `kernel.act` decision, in order. */
   readonly acts: readonly ActRecord[];
@@ -633,6 +641,7 @@ async function start(world: World): Promise<TestHost> {
     },
   };
   const jobs = new Map<string, (signal: AbortSignal) => Promise<void>>();
+  const retention = new FakeRetention();
   const configListeners = new Map<string, Set<() => void>>();
   /** The value of the edit held at each config path (`write` keeps it so the next edit is made to it, as on a disk). */
   const heldValues = new Map<string, { readonly etag: string; readonly value: unknown }>();
@@ -1643,11 +1652,13 @@ async function start(world: World): Promise<TestHost> {
           return refuseShared('not_permitted');
         if (!mayHoldRoot(manifest.id, 'credentials') || !(manifest.permissions?.roots ?? []).includes('credentials'))
           return refuseShared('not_permitted');
-        if (!isCredentialFolder(source.folder) || !isCredentialReceiver(source.receiver))
-          return refuseShared('not_own');
-        const key = `/credentials/${source.folder}/${source.file}`;
+        const host = 'host' in source;
+        if (credentialSourceRefusal(source) !== undefined) return refuseShared('not_own');
+        if (host && options.hostCodexHome === undefined) return refuseShared('absent');
+        const folder = host ? (options.hostCodexHome as string) : `/credentials/${source.folder}`;
+        const key = `${folder}/${source.file}`;
         const reach = (): { readonly key: string; readonly inode: bigint } => {
-          if (testLinks.has(key) || testLinks.has(`/credentials/${source.folder}`)) return refuseShared('not_own');
+          if (testLinks.has(key) || testLinks.has(folder)) return refuseShared('not_own');
           if (!world.roots.has(key)) return refuseShared('absent');
           const found = { kind: 'file', links: testHardLinks.has(key) ? 2 : 1 };
           if (credentialFileRefusal(found) !== undefined) return refuseShared('not_own');
@@ -2543,6 +2554,9 @@ async function start(world: World): Promise<TestHost> {
           deliver(event.name, payload);
         },
       },
+      retention: retention.portFor(manifest.id, fn => {
+        stopHandlers.push(fn);
+      }),
       jobs: {
         add(job) {
           jobs.set(job.id, signal => job.run(signal));
@@ -3050,11 +3064,9 @@ async function start(world: World): Promise<TestHost> {
   };
 
   // The receipts of `idempotent` routes, as the daemon keeps them (CORE-6b), in memory and on the test clock.
+  const receiptDb = memoryReceiptDb(() => clock.nowMs());
   const receipts = new ExactlyOnce({
-    store: (() => {
-      let store: ReceiptStore | undefined;
-      return () => (store ??= new ReceiptStore({ path: ':memory:' }));
-    })(),
+    db: async () => receiptDb,
     nowMs: () => clock.nowMs(),
     after: (ms, fn) => clock.after(milliseconds(ms), fn),
   });
@@ -3122,15 +3134,14 @@ async function start(world: World): Promise<TestHost> {
             () =>
               idempotent === undefined
                 ? handler(call)
-                : receipts.run(
+                : receipts.serve(
                     {
                       request,
                       route: `${route.method} ${route.path}`,
                       caller: callerOf(decision.standing, request),
-                      windowHours: idempotent.windowHours,
-                      reconcile: idempotent.reconcile,
+                      idempotent,
                     },
-                    given => handler({ ...call, request: given }),
+                    (given, once) => handler({ ...call, request: given, ...(once === undefined ? {} : { once }) }),
                   ),
             route.guard,
             route.noStore,
@@ -3316,6 +3327,7 @@ async function start(world: World): Promise<TestHost> {
     setRootFolder(name, relative, facts) {
       testChainFacts.set(rootKey(name, relative), facts);
     },
+    retention,
     async stop() {
       if (stopController.signal.aborted) return;
       stopController.abort();

@@ -3,7 +3,7 @@
  * its token), proved against real processes end to end:
  *
  * - the real `fyd` (every real plugin) on a temp home, with a machine MCP server signed in through the real sign-in
- *   routes against a FAKE OAuth provider on loopback (ports 7480–7499);
+ *   routes against a FAKE OAuth provider on loopback (a port the system picks);
  * - the real `claude` CLI in a SCRUBBED temp HOME (no CLAUDE_CONFIG_DIR, no CODEX_HOME, nothing of the caller's own CLI
  *   configuration is read), whose server entry is the one the launch writes
  *   (`headersHelper: fy mcp token <VARIABLE>`), connecting to that provider's MCP endpoint;
@@ -32,15 +32,9 @@ let scratch: string;
 let variable: string;
 let staleToken: string;
 
-/** The first loopback port of the test range this process can bind. */
+/** A loopback listener on a port the system picks. */
 function listen(fetch: (request: Request) => Promise<Response>): ReturnType<typeof Bun.serve> {
-  for (let port = 7480; port <= 7499; port += 1)
-    try {
-      return Bun.serve({ hostname: '127.0.0.1', port, fetch });
-    } catch {
-      // taken by another test daemon: try the next
-    }
-  throw new Error('no free port in 7480-7499');
+  return Bun.serve({ hostname: '127.0.0.1', port: 0, fetch });
 }
 
 beforeAll(async () => {

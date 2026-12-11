@@ -13,6 +13,7 @@ import type {
   OAuthTokens,
 } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { type RealDaemon, bootRealDaemon } from '../support/daemon.ts';
+import { systemPickedPort } from '../support/system-picked-port.ts';
 import { DEAD_CONNECTION_TEXT } from '../../daemon/lib/oauth/model.ts';
 
 /**
@@ -20,17 +21,16 @@ import { DEAD_CONNECTION_TEXT } from '../../daemon/lib/oauth/model.ts';
  * two seeded ferrets, and the official MCP SDK client at the connector's own address — dynamic client registration, the
  * owner's approval at the machine, the token, `initialize`, every one of the eleven tools through the daemon's REAL routes
  * and Gate as the connector principal, the per-grant budget, then a revoke and the 401 that says how to reconnect.
- * Fake values only, loopback only, a test-range loopback port for its own listener (the first one the daemon binds), and 7483 for the callback address.
+ * Fake values only, loopback only, a loopback port the system picks for its own listener (the first one the daemon binds), and a port-less callback address.
  */
-const CALLBACK = 'http://127.0.0.1:7483/cb';
+const CALLBACK = 'http://127.0.0.1/cb';
 /**
  * The connector's address is written into its config (the issuer names the port) before it listens, so the port cannot be
- * 0 and read back, and a port proved free beforehand can be taken again before the daemon binds. A single port picked by
- * process parity (7486 or 7487) was held by another file's HTML server on a CI shard: the connector never listened and every
- * call read that server's page. So the test walks the test range from a per-process start and keeps the first port the
- * DAEMON itself bound: the connector answers its own 400 there and says it is on. A held port is skipped, never trusted.
+ * 0 and read back, and a port proved free beforehand can be taken again before the daemon binds. So the test asks the system
+ * for a free port, keeps the first one the DAEMON itself bound (the connector answers its own 400 there and says it is on),
+ * and asks again when a port was taken in between. A held port is skipped, never trusted.
  */
-const CANDIDATES = Array.from({ length: 20 }, (_, step) => 7480 + ((process.pid + step) % 20));
+const ATTEMPTS = 8;
 let ORIGIN = '';
 const originOf = (port: number): string => `http://127.0.0.1:${String(port)}`;
 const configFor = (port: number): string =>
@@ -110,7 +110,8 @@ const call = async (name: string, args: Record<string, unknown> = {}): Promise<{
 describe('an MCP client signs in and uses the tools on a real daemon', () => {
   test('the owner confirms the connector at the machine, and it listens at its own address', async () => {
     let listening = false;
-    for (const candidate of CANDIDATES) {
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      const candidate = await systemPickedPort();
       const put = await daemon.call('PUT', '/v1/config/file', { path: 'connector.yaml', text: configFor(candidate) });
       expect(put.status, put.text).toBe(200);
       // A held port never answers the connector's 400, so a skipped candidate costs only these cheap fetches.
@@ -125,7 +126,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
         break;
       }
     }
-    expect(listening, 'the connector listened on none of the test-range ports').toBe(true);
+    expect(listening, 'the connector listened on none of the ports the system offered').toBe(true);
   }, 120_000);
 
   test('DCR → authorize → the match code → the owner approves at the machine → token → initialize', async () => {
@@ -183,6 +184,10 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(out).toEqual({ text: 'session e2e-lead has no transcript this daemon can prove is its own', isError: true });
   });
 
+  // In 5.0 an item is listed by its ask (the words of `fy agenda add`); `--title` does not name the list line.
+  const REGION_ASK = 'Which region should the relay use?';
+  const NOTES_ASK = 'Read the notes';
+
   test('the agenda: a seeded ask is read whole, its secrets masked, then snoozed and answered', async () => {
     // A real vault value, and an ask a real ferret raised that carries it, a session token, a device token and a digest.
     expect((await daemon.call('POST', '/v1/secrets', { name: 'E2E_VAULT_VALUE', value: VAULT_VALUE })).status).toBe(
@@ -214,8 +219,6 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
       '--title',
       'Release notes',
       '--todo',
-      '--new',
-      'a second, unrelated item',
       '--premise',
       'Friday release',
       '--context',
@@ -227,26 +230,27 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
     expect(note.code, note.err).toBe(0);
 
     const list = await call('list_attention');
-    expect(list.text).toContain('Region choice');
-    const idOf = (title: string) => new RegExp(`\\^(A\\d+) — from E2e-lead — ${title}`, 'u').exec(list.text)?.[1] ?? '';
-    const region = idOf('Region choice');
-    const notes = idOf('Release notes');
+    expect(list.text).toContain(REGION_ASK);
+    const idOf = (title: string) =>
+      new RegExp(`\\^(A\\d+) — from E2e-lead — ${title.replaceAll('?', '\\?')}`, 'u').exec(list.text)?.[1] ?? '';
+    const region = idOf(REGION_ASK);
+    const notes = idOf(NOTES_ASK);
     expect(region).not.toBe('');
     const whole = await call('get_attention', { item: region });
     expect(whole.isError, whole.text).toBe(false);
     // The raw board DOES hold them (the owner's own read is the daemon's, unmasked), so the masking below is the connector's work.
-    const raw = (await daemon.call('GET', '/v1/agenda/open')).text;
+    const raw = (await daemon.call('GET', `/v1/ferrets/e2e-lead/agenda/${region}`)).text;
     for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST]) expect(raw).toContain(secret);
     // The e2e that matters: no credential shape, digest or Vault value reaches Claude, whichever door it leaves by.
     for (const secret of [SESSION_TOKEN, DEVICE_TOKEN, DIGEST, VAULT_VALUE]) {
       expect(whole.text, secret.slice(0, 6)).not.toContain(secret);
       expect(list.text).not.toContain(secret);
     }
-    expect(whole.text).toContain('Region choice');
+    expect(whole.text).toContain(REGION_ASK);
 
     const snoozed = await call('snooze_attention', { item: region, duration: '2h' });
     expect(snoozed.isError, snoozed.text).toBe(false);
-    expect((await call('list_attention')).text).not.toContain('Region choice');
+    expect((await call('list_attention')).text).not.toContain(REGION_ASK);
     const open = await daemon.call('GET', '/v1/agenda/open');
     const parked = JSON.parse(open.text) as { sessions: { items: { id: string; parked?: { reason: string } }[] }[] };
     const item = parked.sessions.flatMap(session => session.items).find(entry => entry.id === region);
@@ -254,7 +258,7 @@ describe('an MCP client signs in and uses the tools on a real daemon', () => {
 
     const answered = await call('answer_attention', { item: notes, answer: 'read it' });
     expect(answered.isError, answered.text).toBe(false);
-    expect((await call('list_attention')).text).not.toContain('Release notes');
+    expect((await call('list_attention')).text).not.toContain(NOTES_ASK);
   }, 60_000);
 
   test('send_to_ferret, restart_ferret, stop_ferret and spawn_ferret go through the real routes, and the journal names the connector', async () => {

@@ -14,7 +14,7 @@ import {
 import { FakeFerrets, FakeHarness, FakeRunner, FakeLoginKind } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
-import { FakeAsks } from '../../../../asks/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import {
   fakeLogins,
   fakeLoginChanges,
@@ -238,7 +238,7 @@ test('a fake fourth registered harness can be added and launched through real Ru
       fakes: {
         gate: new FakeGate(),
         vault: new FakeVault(),
-        asks: new FakeAsks(),
+        asks: new StubAsksV2(),
         logins: loginFacts,
         loginChanges: fakeLoginChanges(),
         loginEnvImport: fakeLoginEnvImport(),

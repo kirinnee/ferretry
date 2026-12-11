@@ -26,6 +26,7 @@ import {
   laptop,
   PROJECT,
   workstation,
+  servedBoard,
 } from './board-support.ts';
 
 let view: Mounted | null = null;
@@ -82,11 +83,12 @@ function Filters({ seen }: { readonly seen: Seen }) {
 
 const store = () => {
   const port = fakePort({
-    board: async daemon =>
+    ...servedBoard(async daemon =>
       boardAnswer([boardTask(daemon.daemonId === laptop.daemonId ? 'F1' : 'F2')], {
         projectId: PROJECT,
         laneSet: laneSetFor(),
       }),
+    ),
     card: async () => ({ card: boardTask('F1'), laneSet: laneSetFor() }),
     projects: async () => [{ id: PROJECT, name: 'ferretry', path: null, laneSet: laneSetFor() }],
   });
@@ -106,7 +108,10 @@ describe('the board hooks', () => {
 
   test('useBoard says it is loading before any machine answers, and idle with none paired', async () => {
     const seen: Seen = {};
-    const held = new DaemonBoardStore(fakePort({ board: () => new Promise(() => undefined) }), fakeEnvironment());
+    const held = new DaemonBoardStore(
+      fakePort({ ...servedBoard(() => new Promise(() => undefined)) }),
+      fakeEnvironment(),
+    );
     view = await mount(<Probe seen={seen} store={held} />);
     expect(seen.board?.status).toBe('loading');
     await view.render(<Probe list={[]} seen={seen} store={held} />);
@@ -117,9 +122,12 @@ describe('the board hooks', () => {
     const seen: Seen = {};
     const broken = new DaemonBoardStore(
       fakePort({
-        board: async () => {
+        projects: async () => {
           throw new Error('down');
         },
+        ...servedBoard(async () => {
+          throw new Error('down');
+        }),
       }),
       fakeEnvironment(),
     );

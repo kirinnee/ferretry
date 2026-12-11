@@ -126,8 +126,8 @@ export interface StartDaemonOptions {
    * and a route is invisible from outside.
    */
   readonly meterRoutes?: boolean;
-  /** The loopback port to listen on, for a leg that must own one named range (7480-7499); omitted, the system picks a free one. */
-  readonly port?: number;
+  /** How long after serving the background lane opens (the state check of a collection's members runs in it); omitted, the host's default. */
+  readonly backgroundDelayMs?: number;
 }
 
 /**
@@ -151,6 +151,7 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
       home,
       version: options.version,
       ...(options.buildTime === undefined ? {} : { buildTime: options.buildTime }),
+      ...(options.backgroundDelayMs === undefined ? {} : { backgroundDelayMs: options.backgroundDelayMs }),
       implementations: release.daemon.daemonImplementations,
       // No network: the same adapters as `fyd`, with `fetch` refusing.
       adapters: {
@@ -164,7 +165,7 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
       listen: async host =>
         await listenLocal(host, {
           home,
-          port: options.port ?? 0,
+          port: 0,
           pid: process.pid,
           version: options.version,
           write: (path, text) => writeFile(path, text, { mode: 0o600 }),

@@ -12,6 +12,7 @@ import {
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * A ferret launch carries the environment of its login. The service asks the login-env port for it, merges it into the
@@ -75,7 +76,7 @@ function fixture(options: {
         return unknown.length > 0 ? err({ unknown: [...unknown] }) : ok(emptyChildEnvironment());
       },
     },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   return { asked, harness, runner, ports, service: new FerretsService(registry, tokens, ports) };
 }

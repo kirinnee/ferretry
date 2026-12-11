@@ -30,6 +30,7 @@ const EVENT_WORDS: Readonly<Record<AuditKindName, string>> = {
   'session.opened': 'An agent session was started',
   'step-up.succeeded': 'Passkey confirmation passed',
   'step-up.failed': 'Passkey confirmation failed',
+  'step-up.skipped': 'A test build skipped the passkey',
   'passkey.registered': 'A passkey was added',
   'terminal.opened': 'A terminal was opened',
   'terminal.closed': 'A finished ferret’s terminals were closed',

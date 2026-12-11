@@ -105,6 +105,12 @@ describe('context-imports: the kernel wire and session subpaths', () => {
     expect(refusal(edge('connections', 'contract/home-port.ts', specifier))).toBeUndefined();
   });
 
+  test('the Process bus contract is contract surface by its own subpath, for hosted processes and the plugin SDK', () => {
+    const specifier = '@ferretry/kernel/contract/bus';
+    expect(edge('connections', 'contract/index.ts', specifier).toArea).toBe('kernel-contract');
+    expect(refusal(edge('connections', 'contract/index.ts', specifier))).toBeUndefined();
+  });
+
   test('a plugin contract may import them too (they are pure)', () => {
     expect(refusal(edge('connections', 'contract/index.ts', '@ferretry/kernel/wire'))).toBeUndefined();
   });
@@ -190,52 +196,6 @@ describe('context-imports: the app shell public API', () => {
       expect(refusal(edge('connections', 'tests/unit/app/x.test.ts', specifier))).toContain(
         "not the app shell's public API",
       );
-  });
-});
-
-describe('context-imports: Create’s real paid-approval regressions', () => {
-  test('only the named regression may reach exactly the Asks adapter and its service fixture', () => {
-    for (const target of ['daemon/adapters/asks-port.ts', 'tests/unit/daemon/routes/support.ts']) {
-      const path = '../../../../core/asks/' + target;
-      expect(refusal(edge('create', 'tests/unit/spend-renewal.test.ts', path))).toBeUndefined();
-      expect(refusal(edge('create', 'tests/unit/another.test.ts', path))).toBeDefined();
-      expect(refusal(edge('agenda', 'tests/unit/spend-renewal.test.ts', path))).toBeDefined();
-      expect(
-        refusal(
-          edge('create', 'daemon/lib/tests/unit/spend-renewal.test.ts', join(ws.root, 'packages/core/asks', target)),
-        ),
-      ).toBeDefined();
-    }
-    expect(
-      refusal(edge('create', 'tests/unit/spend-renewal.test.ts', '../../../../core/asks/daemon/index.ts')),
-    ).toBeDefined();
-    expect(
-      refusal(edge('create', 'daemon/lib/spend.ts', '../../../../core/asks/daemon/adapters/asks-port.ts')),
-    ).toBeDefined();
-  });
-
-  test('only the sub-ferret regression can wire the real lineage service', () => {
-    for (const target of [
-      'daemon/adapters/asks-port.ts',
-      'daemon/lib/agenda/index.ts',
-      'tests/unit/daemon/routes/support.ts',
-    ]) {
-      const path = '../../../../core/asks/' + target;
-      expect(refusal(edge('create', 'tests/unit/spend-subferret.test.ts', path))).toBeUndefined();
-      expect(refusal(edge('create', 'tests/unit/another.test.ts', path))).toBeDefined();
-      expect(refusal(edge('agenda', 'tests/unit/spend-subferret.test.ts', path))).toBeDefined();
-      expect(
-        refusal(
-          edge('create', 'daemon/lib/tests/unit/spend-subferret.test.ts', join(ws.root, 'packages/core/asks', target)),
-        ),
-      ).toBeDefined();
-    }
-    expect(
-      refusal(edge('create', 'tests/unit/spend-subferret.test.ts', '../../../../core/asks/daemon/index.ts')),
-    ).toBeDefined();
-    expect(
-      refusal(edge('create', 'tests/unit/spend-renewal.test.ts', '../../../../core/asks/daemon/lib/agenda/index.ts')),
-    ).toBeDefined();
   });
 });
 

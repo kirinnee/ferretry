@@ -280,8 +280,10 @@ run_processes() {
   local status=0
   for ((index = 0; index < count; index++)); do
     wait "${pids[index]}" || status=$?
-    echo "──── process ${index} ────"
-    cat "${coverage_dir}/process-${index}/process.log"
+    # Under parallel.sh this stdout is a part's log FILE (no EAGAIN there); a write error must still never decide the
+    # exit, which is the processes' own.
+    echo "──── process ${index} ────" || true
+    cat "${coverage_dir}/process-${index}/process.log" || true
   done
   cat "${coverage_dir}"/process-*/lcov.info >"${coverage_file}" 2>/dev/null || true
   return "${status}"

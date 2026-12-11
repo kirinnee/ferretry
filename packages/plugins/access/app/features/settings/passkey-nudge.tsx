@@ -19,6 +19,7 @@ import {
   passkeyNudgeDismissed,
   registrationMinutesLeft,
 } from '../../lib/passkey-panel.ts';
+import { passkeysSkipped } from '../../lib/passkey-skipped.ts';
 import { fetchPasskeys } from '../../lib/step-up-client.ts';
 import { type DaemonConnection, useDaemonClient } from '../../shell-grants.ts';
 import type { PasskeyClientFactory } from './security-settings.tsx';
@@ -28,12 +29,19 @@ export interface PasskeyNudgeProps {
   /** Opens Settings › this machine › Devices & access › Security. */
   readonly onOpenSecurity: () => void;
   readonly createClient?: PasskeyClientFactory;
+  /** Test seam: whether this is a test build that asks no passkey (the compiled fact otherwise). Then the line is never drawn. */
+  readonly passkeysSkipped?: boolean;
   readonly storage?: () => NudgeStorage | undefined;
   /** Test seam: the clock the minutes left are counted against. */
   readonly now?: () => number;
 }
 
-export function PasskeyNudge({
+export function PasskeyNudge(props: PasskeyNudgeProps) {
+  // A TEST BUILD HAS NO PASSKEY to nudge toward, and reads nothing from the machine to find out.
+  return (props.passkeysSkipped ?? passkeysSkipped()) ? null : <PasskeyNudgeLine {...props} />;
+}
+
+function PasskeyNudgeLine({
   connection,
   onOpenSecurity,
   createClient: injectedClient,

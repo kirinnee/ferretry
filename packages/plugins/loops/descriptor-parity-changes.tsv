@@ -1,0 +1,6 @@
+# Descriptor-parity changes for packages/plugins/loops. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/loop-settings/:scope	added	new in 5.0 (L1, loops): a project's (or the machine's) loop limits in effect and their defaults; reads only
+route	PATCH /v1/loop-settings/:scope	added	new in 5.0 (L1, loops): owner only (person): project or machine loop limits; a raise is held by the config writer; fleet configure
+route	POST /v1/loop-halt	added	new in 5.0 (L1, loops): owner only (person): the brake, one row read before any config; fleet configure

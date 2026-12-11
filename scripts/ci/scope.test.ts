@@ -731,7 +731,6 @@ test.each([
   'packages/plugins/conversation/tests/unit/app/chat/chat-log-cell.test.ts',
   'packages/plugins/conversation/tests/unit/app/chat/chat-stylesheet.test.ts',
   'packages/plugins/terminals/tests/unit/app/terminal-font.test.ts',
-  'packages/plugins/agenda/tests/unit/app/agenda-deck-fullscreen-css.test.ts',
 ])('the real workspace: %s reads the source tree and is detected as a reader', async file => {
   expect((await realGraphReaders).has(file)).toBe(true);
 });

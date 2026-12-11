@@ -1,6 +1,6 @@
 import { SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
-import { AsksChanged, AsksPort } from '@ferretry/core-asks/contract';
+import { AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { Credentials, GatePort, StepUp } from '@ferretry/core-gate/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import {
@@ -43,7 +43,7 @@ export default definePlugin({
   words: ACCESS_WORDS,
 
   // Asks: the ask buzz (a card's ask, a buzzed notice) is Access's, so the owner's phone hears it with Agenda off.
-  needs: { gate: GatePort, asks: AsksPort },
+  needs: { gate: GatePort, asks: AsksPortV2 },
   uses: { connections: ConnectionsPort },
   provides: { access: AccessPort, pairingWindow: PairingWindowPort },
 
@@ -309,7 +309,7 @@ export default definePlugin({
     ],
     readModels: ['devices'],
     publishes: [DevicesChanged],
-    subscribes: [AsksChanged],
+    subscribes: [AsksChangedV2],
   },
 
   hooks: {

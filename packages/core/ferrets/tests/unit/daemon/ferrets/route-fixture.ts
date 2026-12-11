@@ -1,4 +1,4 @@
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 
 import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
@@ -190,6 +190,8 @@ export async function host(
     readonly stateHome?: string;
     /** Text the stand-in redaction masks (same-width `*`). */
     readonly secrets?: readonly string[];
+    /** A whole redaction in place of the stand-in (a test of what door a caller asks of the scope). */
+    readonly redaction?: Parameters<typeof testHost>[0]['redaction'];
   } = {},
 ): Promise<TestHost> {
   const plugins = [
@@ -202,7 +204,7 @@ export async function host(
     everyDirectory: true,
     plugins,
     gate: new StandInAdmission(extra.standing ?? standingFor),
-    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new FakeAsks() },
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
     ...(extra.config === undefined ? {} : { config: extra.config }),
     ...(extra.pinner === undefined ? {} : { pinner: extra.pinner }),
     ...(extra.spawn === undefined ? {} : { spawn: extra.spawn }),
@@ -211,6 +213,7 @@ export async function host(
     ...(extra.stateHomeHolding === undefined ? {} : { stateHomeHolding: extra.stateHomeHolding }),
     ...(extra.stateHome === undefined ? {} : { stateHome: extra.stateHome }),
     ...(extra.secrets === undefined ? {} : { secrets: extra.secrets }),
+    ...(extra.redaction === undefined ? {} : { redaction: extra.redaction }),
   });
   if (records.length === 0) return first;
   for (const each of records) first.state('ferrets').plant(FerretFiles, JSON.stringify(each), each.id);

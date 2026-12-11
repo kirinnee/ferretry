@@ -21,6 +21,7 @@ import {
   withFormerPaths,
 } from '../../contract/index.ts';
 import type { BoardCaller } from '../lib/board/index.ts';
+import { heldAnswer } from './find.ts';
 import { answer, boardCaller, FY_REQUEST_ID_HEADER, parseBody, pathParameter } from './http.ts';
 
 /** The project boards' HTTP surface: the board query, one task, a new task, every action on a task, a ferret's skip. */
@@ -118,8 +119,9 @@ export function boardRoutes(board: BoardSubsystem): BoardRoutes {
         taskWire.card(await board.create(request, caller, requestId === '' ? undefined : requestId)),
       );
     },
+    // HELD on the device (`keep: true`): the answer carries an etag, and a repeat that names it is a `304`.
     'GET /v1/board/tasks/:taskId': async (call: Parameters<RouteHandler>[0]) =>
-      await answer(async () => taskWire.card(await board.card(pathTaskId(call)))),
+      heldAnswer(call, await answer(async () => taskWire.card(await board.card(pathTaskId(call))))),
     'POST /v1/board/tasks/:taskId': async (call: Parameters<RouteHandler>[0]) => {
       const caller = boardCaller(call);
       const id = pathTaskId(call);

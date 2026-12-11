@@ -23,6 +23,7 @@
  * - **Ids are never reused**: the counter lives in the same file and moves in a guarded mutation.
  */
 import {
+  type BoardProjectId,
   type LaneCategory,
   type BoardQuarantinedTask,
   CardEventSchema,
@@ -39,6 +40,7 @@ import {
 import { type DbFailure, type DbResult, requestDigest, SELF_CALLER } from '@ferretry/kernel/worker-db';
 import type { BoardDb } from './lazy-db.ts';
 import {
+  type BoardChanges,
   type BoardCreated,
   type BoardDiagnostics,
   type BoardEffect,
@@ -50,7 +52,10 @@ import {
   type BoardWrite,
   BoardError,
   type ClosedCountScope,
+  type LanePageCursor,
+  type LaneRef,
   type LeasedBoardEffect,
+  type TaskPage,
   type WriteStamp,
 } from '../../lib/board/index.ts';
 import type { SerialRun } from '../../lib/lanes/serial.ts';
@@ -66,6 +71,7 @@ import {
   linkRows,
   type Locality,
 } from './card-rows.ts';
+import { COLUMN_LIST, INSERT_COUNTER_SQL, INSERT_EVENT_SQL, INSERT_LINK_SQL, INSERT_TASK_SQL } from './board-db-sql.ts';
 
 /** A stored card that does not parse: refused a write, and said so on a read (never served, never replaced). */
 class CardQuarantinedError extends BoardUnavailableError {}
@@ -101,21 +107,40 @@ interface StoredCard extends CardRow {
   readonly version: number;
 }
 
-const COLUMN_LIST = CARD_COLUMNS.join(', ');
 const SELECT_CARD = `SELECT ${COLUMN_LIST}, version FROM tasks`;
-const PLACEHOLDERS = CARD_COLUMNS.map(() => '?').join(', ');
 const UPDATE_COLUMNS = CARD_COLUMNS.filter(column => column !== 'id')
   .map(column => `${column} = ?`)
   .join(', ');
 const OPEN_WHERE = "archived_at IS NULL AND dropped = 0 AND (category IS NULL OR category <> 'closed')";
 
 /** A lane page's statement: the lane index in order, then the keyset step past the last row of the page before. */
-export const lanePageSql = (keyed: boolean, limit: number): string =>
-  `${SELECT_CARD} WHERE project = ? AND category = ? AND lane = ? AND visibility = 'public' AND archived_at IS NULL${
+export const lanePageSql = (keyed: boolean, limit: number, visibility: 'public' | 'private' = 'public'): string =>
+  `${SELECT_CARD} WHERE project = ? AND category = ? AND lane = ? AND visibility = '${visibility}' AND archived_at IS NULL${
     keyed
       ? ' AND (ord_key > ? OR (ord_key = ? AND updated_at < ?) OR (ord_key = ? AND updated_at = ? AND idk > ?))'
       : ''
   } ORDER BY ord_key, updated_at DESC, idk LIMIT ${limit}`;
+
+/** A parent's live children by id: `tasks_parent` (parent, id) in order, then the keyset step past the last id. */
+export const childPageSql = (keyed: boolean, limit: number): string =>
+  `${SELECT_CARD} WHERE parent = ? AND dropped = 0 AND archived_at IS NULL${keyed ? ' AND id > ?' : ''} ORDER BY id LIMIT ${limit}`;
+
+/**
+ * The cards these ferrets own or hold, by id: the ids from `tasks_owner` and `tasks_assignee` (each a range per ferret),
+ * united and ordered, then the rows by primary key. `count` ferrets, so the statement names that many marks twice.
+ */
+export const ferretPageSql = (count: number, keyed: boolean, limit: number): string => {
+  const list = Array.from({ length: count }, () => '?').join(', ');
+  const step = keyed ? ' AND id > ?' : '';
+  return `${SELECT_CARD} WHERE id IN (SELECT id FROM tasks WHERE owner IN (${list}) AND archived_at IS NULL${step} UNION SELECT id FROM tasks WHERE assignee IN (${list}) AND archived_at IS NULL${step}) ORDER BY id LIMIT ${limit}`;
+};
+
+/** A lane's count: the project's range of `tasks_lane` (public, unarchived); dropped cards are not in a lane's number. */
+export const LANE_COUNTS_SQL =
+  "SELECT lane, count(*) AS n FROM tasks WHERE project = ? AND visibility = 'public' AND archived_at IS NULL AND dropped = 0 GROUP BY lane LIMIT 500";
+
+/** The window a page's cards carry: the structural events and the newest `tail` (default 5). */
+const windowOf = (tail: number | undefined): Window => ({ structural: 60, tail: tail ?? DEFAULT_TAIL });
 
 /**
  * A whole-board scan's statement: paged on an index (`tasks_open` for the open set, `tasks_idk` for the rest). `'all'` is
@@ -126,6 +151,13 @@ export const scanSql = (scope: BoardScope, limit: number): string =>
   `${SELECT_CARD} INDEXED BY ${scope === 'open' ? 'tasks_open' : 'tasks_idk'} WHERE ${scope === 'open' ? OPEN_WHERE : 'archived_at IS NULL'} AND idk > ? ORDER BY idk LIMIT ${limit}`;
 
 const marks = (count: number): string => Array.from({ length: count }, () => '?').join(', ');
+
+/** The cards by id, as `many()` reads them: a primary-key lookup per id. */
+export const cardsByIdSql = (count: number): string => `${SELECT_CARD} WHERE id IN (${marks(count)})`;
+
+/** Which of `count` cards are archived: a primary-key lookup per id. */
+export const archivedAmongSql = (count: number): string =>
+  `SELECT id FROM tasks WHERE id IN (${marks(count)}) AND archived_at IS NOT NULL`;
 
 /**
  * The events of these cards that a window takes, in one statement: per card, its newest `structural` structural events
@@ -156,6 +188,8 @@ export interface SqliteTaskStoreOptions {
   readonly categoryOf: (task: Task) => Promise<LaneCategory | undefined>;
   /** This daemon's id: a ref to another machine's card is not a row this store can look up. */
   readonly machineId: () => string | undefined;
+  /** The time a restarted archive is stamped with (the kernel clock). */
+  readonly now: () => string;
 }
 
 interface Loaded {
@@ -299,14 +333,14 @@ export class SqliteTaskStore implements BoardStore {
       const chunk = ids.slice(at, at + 100);
       let after = '';
       for (;;) {
-        const rows = await this.rowsPage(
+        const { rows, size } = await this.rowsPage(
           `${SELECT_CARD} WHERE parent IN (${marks(chunk.length)}) AND dropped = 0 AND idk > ? ORDER BY idk LIMIT`,
           [...chunk, after],
         );
         if (rows.length === 0) break;
         found.push(...(await this.joinRows(rows, ALL_WINDOW)).tasks);
         after = rows[rows.length - 1]?.idk ?? after;
-        if (rows.length < SCAN_PAGE) break;
+        if (rows.length < size) break;
       }
     }
     return found;
@@ -434,26 +468,30 @@ export class SqliteTaskStore implements BoardStore {
 
   /**
    * One page of a lane's public, unarchived cards in board order (manual `order` first, unordered last, then the most
-   * recently changed, then the id), from the lane index. `after` is the opaque cursor of the page before.
+   * recently changed, then the id), from the lane index. `after` is the opaque cursor of the page before. Each card
+   * carries its structural events and the newest `tail` (default 5): the rest is the child page.
    */
   async lanePage(
-    lane: { readonly project: string; readonly category: LaneCategory; readonly lane: string },
-    page: { readonly limit: number; readonly after?: LanePageCursor },
-  ): Promise<{ readonly cards: readonly Task[]; readonly next: LanePageCursor | null }> {
+    lane: LaneRef,
+    page: { readonly limit: number; readonly after?: LanePageCursor; readonly tail?: number },
+  ): Promise<TaskPage<LanePageCursor>> {
     const limit = Math.max(1, Math.min(page.limit, 50));
     const after = page.after;
     const rows = this.unwrap(
-      await this.db.read<StoredCard & { ord_key: number }>(lanePageSql(after !== undefined, limit + 1), [
-        lane.project,
-        lane.category,
-        lane.lane,
-        ...(after === undefined
-          ? []
-          : [after.ordKey, after.ordKey, after.updatedAt, after.ordKey, after.updatedAt, after.idk]),
-      ]),
+      await this.db.read<StoredCard & { ord_key: number }>(
+        lanePageSql(after !== undefined, limit + 1, lane.visibility),
+        [
+          lane.project,
+          lane.category,
+          lane.lane,
+          ...(after === undefined
+            ? []
+            : [after.ordKey, after.ordKey, after.updatedAt, after.ordKey, after.updatedAt, after.idk]),
+        ],
+      ),
     );
     const shown = rows.slice(0, limit);
-    const { tasks } = await this.joinRows(shown, ALL_WINDOW);
+    const { tasks } = await this.joinRows(shown, windowOf(page.tail));
     const last = shown.at(-1);
     return {
       cards: tasks,
@@ -462,6 +500,92 @@ export class SqliteTaskStore implements BoardStore {
           ? { ordKey: last.ord_key, updatedAt: last.updated_at, idk: last.idk }
           : null,
     };
+  }
+
+  /** A parent's live children by id (`tasks_parent`), any visibility: the Steps child page and a task's embed. */
+  async childPage(
+    parent: TaskId,
+    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
+  ): Promise<TaskPage<TaskId>> {
+    const limit = Math.max(1, Math.min(page.limit, 50));
+    const rows = this.unwrap(
+      await this.db.read<StoredCard>(childPageSql(page.after !== undefined, limit + 1), [
+        parent,
+        ...(page.after === undefined ? [] : [page.after]),
+      ]),
+    );
+    return await this.idPage(rows, limit, page.tail);
+  }
+
+  /**
+   * The cards these ferrets own or are assigned, by id, any visibility. The two indexes (`tasks_owner`, `tasks_assignee`)
+   * each give the ids; the union is bounded by what those ferrets hold (a few dozen live cards), so its one small
+   * temporary sort is the named exception of the EXPLAIN test.
+   */
+  async ferretPage(
+    ferrets: readonly string[],
+    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
+  ): Promise<TaskPage<TaskId>> {
+    const limit = Math.max(1, Math.min(page.limit, 50));
+    const names = [...new Set(ferrets)].slice(0, 32);
+    const rows = this.unwrap(
+      await this.db.read<StoredCard>(ferretPageSql(names.length, page.after !== undefined, limit + 1), [
+        ...names,
+        ...(page.after === undefined ? [] : [page.after]),
+        ...names,
+        ...(page.after === undefined ? [] : [page.after]),
+      ]),
+    );
+    return await this.idPage(rows, limit, page.tail);
+  }
+
+  private async idPage(
+    rows: readonly StoredCard[],
+    limit: number,
+    tail: number | undefined,
+  ): Promise<TaskPage<TaskId>> {
+    const shown = rows.slice(0, limit);
+    const { tasks } = await this.joinRows(shown, windowOf(tail));
+    const last = shown.at(-1);
+    return { cards: tasks, next: rows.length > limit && last !== undefined ? (last.id as TaskId) : null };
+  }
+
+  /** Each lane's count for a project: one range of `tasks_lane` (public, unarchived), dropped cards left out. */
+  async laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>> {
+    const rows = this.unwrap(await this.db.page<{ lane: string; n: number }>(LANE_COUNTS_SQL, [project]));
+    return Object.fromEntries(rows.map(row => [row.lane, row.n]));
+  }
+
+  async version(): Promise<number> {
+    // A cursor no change can be newer than: the answer holds no rows, only the counter.
+    return this.unwrap(await this.db.changesSince(Number.MAX_SAFE_INTEGER, 1)).version;
+  }
+
+  async changesSince(since: number, limit: number): Promise<BoardChanges> {
+    const answer = this.unwrap(await this.db.changesSince(since, limit + 1));
+    const newest = new Map<string, boolean>();
+    for (const row of answer.rows.slice(0, limit)) if (row.entity === 'card') newest.set(row.id, row.tombstone);
+    const ids = [...newest.keys()] as TaskId[];
+    // A write to a card that stays archived is a change mark but not a live card: it is `gone`, never served as live.
+    const archived = await this.archivedAmong(ids.filter(id => newest.get(id) !== true));
+    return {
+      changed: ids.filter(id => newest.get(id) !== true && !archived.has(id)),
+      gone: ids.filter(id => newest.get(id) === true || archived.has(id)),
+      reset: answer.reset,
+      version: answer.version,
+      more: answer.rows.length > limit,
+    };
+  }
+
+  /** Which of these cards are archived: one primary-key read per chunk. */
+  private async archivedAmong(ids: readonly TaskId[]): Promise<ReadonlySet<TaskId>> {
+    const found = new Set<TaskId>();
+    for (let at = 0; at < ids.length; at += IN_CHUNK) {
+      const chunk = ids.slice(at, at + IN_CHUNK);
+      const rows = this.unwrap(await this.db.read<{ id: string }>(archivedAmongSql(chunk.length), chunk));
+      for (const row of rows) found.add(row.id as TaskId);
+    }
+    return found;
   }
 
   /** A card's history, newest first: the `limit` events before `before` (a `seq`), or its last `limit`. 256 KiB a page at most. */
@@ -545,13 +669,24 @@ export class SqliteTaskStore implements BoardStore {
     return [
       loaded === undefined
         ? {
-            sql: `INSERT INTO tasks (${COLUMN_LIST}, version) VALUES (${PLACEHOLDERS}, 1)`,
+            sql: INSERT_TASK_SQL,
             params: cardParams(row),
             expectChanges: 1,
           }
         : {
-            sql: `UPDATE tasks SET ${UPDATE_COLUMNS}, version = version + 1 WHERE id = ? AND version = ?`,
-            params: [...cardParams(row).slice(1), task.id, loaded.version],
+            // A write that leaves the card OPEN brings it back from the archive (H1, as a session's archive does); a write
+            // to a card that stays closed and archived restarts the purge clock (N1): it stays archived, from now.
+            sql: `UPDATE tasks SET ${UPDATE_COLUMNS}${
+              row.closed_at === null
+                ? ', archived_at = NULL'
+                : ', archived_at = CASE WHEN archived_at IS NULL THEN NULL ELSE ? END'
+            }, version = version + 1 WHERE id = ? AND version = ?`,
+            params: [
+              ...cardParams(row).slice(1),
+              ...(row.closed_at === null ? [] : [this.options.now()]),
+              task.id,
+              loaded.version,
+            ],
             expectChanges: 1,
           },
     ];
@@ -570,8 +705,11 @@ export class SqliteTaskStore implements BoardStore {
     return { task, version: row.version, closedAt: row.closed_at };
   }
 
-  /** A page of rows (the statement ends in `LIMIT`; the page size is appended); a read that answers `too-large` is halved. */
-  private async rowsPage(sqlWithoutLimit: string, params: readonly unknown[]): Promise<readonly StoredCard[]> {
+  /** A page of rows (the statement ends in `LIMIT`; the page size is appended); a read that answers `too-large` is halved, and the size finally used comes back: only a page shorter than THAT is the last. */
+  private async rowsPage(
+    sqlWithoutLimit: string,
+    params: readonly unknown[],
+  ): Promise<{ readonly rows: readonly StoredCard[]; readonly size: number }> {
     let size = SCAN_PAGE;
     for (;;) {
       const rows = await this.db.read<StoredCard>(`${sqlWithoutLimit} ${size}`, params);
@@ -579,14 +717,14 @@ export class SqliteTaskStore implements BoardStore {
         size = Math.max(1, Math.floor(size / 2));
         continue;
       }
-      return this.unwrap(rows);
+      return { rows: this.unwrap(rows), size };
     }
   }
 
   /** These cards' rows, `IN_CHUNK` at a time; a read that answers `too-large` is split. */
   private async rowsOf(ids: readonly string[]): Promise<readonly StoredCard[]> {
     if (ids.length === 0) return [];
-    const rows = await this.db.read<StoredCard>(`${SELECT_CARD} WHERE id IN (${marks(ids.length)})`, ids);
+    const rows = await this.db.read<StoredCard>(cardsByIdSql(ids.length), ids);
     if (!rows.ok && rows.error.kind === 'too-large' && ids.length > 1) {
       const half = Math.ceil(ids.length / 2);
       return [...(await this.rowsOf(ids.slice(0, half))), ...(await this.rowsOf(ids.slice(half)))];
@@ -689,13 +827,6 @@ export class SqliteTaskStore implements BoardStore {
   }
 }
 
-/** Where the next lane page starts: the last row's sort key. Opaque to callers. */
-export interface LanePageCursor {
-  readonly ordKey: number;
-  readonly updatedAt: string;
-  readonly idk: string;
-}
-
 const parseEvent = (data: string): TaskEvent | undefined => {
   try {
     const parsed = CardEventSchema.safeParse(JSON.parse(data));
@@ -737,7 +868,7 @@ const outboxOf = (effects: readonly BoardEffect[] | undefined) =>
 /** Takes the counter's next number: the row is created at 2 for the first id, else moved on from the number just read. */
 const counterStatement = (prefix: string, next: number) =>
   next === 1
-    ? { sql: 'INSERT INTO counters (prefix, next) VALUES (?, 2)', params: [prefix], expectChanges: 1 }
+    ? { sql: INSERT_COUNTER_SQL, params: [prefix, 2], expectChanges: 1 }
     : {
         sql: 'UPDATE counters SET next = next + 1 WHERE prefix = ? AND next = ?',
         params: [prefix, next],
@@ -745,7 +876,7 @@ const counterStatement = (prefix: string, next: number) =>
       };
 
 const eventStatement = (id: string) => (event: TaskEvent) => ({
-  sql: 'INSERT INTO card_events (card_id, seq, at, who, kind, bulk, text, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  sql: INSERT_EVENT_SQL,
   params: eventParams(id, event),
   expectChanges: 1,
 });
@@ -753,17 +884,19 @@ const eventStatement = (id: string) => (event: TaskEvent) => ({
 const linkStatements = (id: string, rows: readonly LinkRow[]) => [
   { sql: 'DELETE FROM card_links WHERE card_id = ?', params: [id] },
   ...rows.map(row => ({
-    sql: 'INSERT OR IGNORE INTO card_links (card_id, kind, ref, state, state_at) VALUES (?, ?, ?, ?, ?)',
+    sql: INSERT_LINK_SQL,
     params: row,
   })),
 ];
 
-function refusalOf(failure: DbFailure): Error {
+export function refusalOf(failure: DbFailure): Error {
   switch (failure.kind) {
     case 'stale':
       return staleError();
     case 'conflict':
       return new BoardError('invalid', `request ${failure.requestId} was already used for another request`);
+    case 'caller-full':
+      return new BoardUnavailableError(`${failure.caller} already holds as many request ids as one caller may`);
     case 'busy':
       return new BoardUnavailableError('the board database is busy');
     case 'timeout':

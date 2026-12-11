@@ -17,6 +17,7 @@ import {
   flush,
   laneSetFor,
   PROJECT,
+  servedBoard,
 } from './board-support.ts';
 
 /**
@@ -42,12 +43,13 @@ const serving = (
 ) => {
   const environment = fakeEnvironment();
   const port = fakePort({
+    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/x', laneSet: lanes }] as never,
     card: async (_daemon, id) => {
       if (fail.has(id)) throw new Error('unreadable');
       const found = tasks.get(id);
       return found === undefined ? null : { card: found, laneSet: lanes };
     },
-    board: async () => boardAnswer([...tasks.values()], { projectId: PROJECT, laneSet: lanes, ...extra }),
+    ...servedBoard(async () => boardAnswer([...tasks.values()], { projectId: PROJECT, laneSet: lanes, ...extra })),
   });
   return { store: new DaemonBoardStore(port, environment), port, environment };
 };
@@ -231,9 +233,9 @@ describe('CardEmbed: the children of a card', () => {
     await view?.unmount();
     const port = fakePort({
       card: async () => ({ card: boardTask('F10'), laneSet: lanes }),
-      board: async () => {
+      ...servedBoard(async () => {
         throw new Error('down');
-      },
+      }),
     });
     const broken = await show(new DaemonBoardStore(port, fakeEnvironment()), { kind: 'children', parent: 'F10' });
     expect(broken.querySelector('[data-embed-note="F10"]')?.textContent).toContain('could not be read');
@@ -266,7 +268,7 @@ describe('CardEmbed: the children of a card', () => {
     const heldBoard = deferred<ReturnType<typeof boardAnswer>>();
     const port = fakePort({
       card: async () => ({ card: boardTask('F10'), laneSet: lanes }),
-      board: async () => await heldBoard.promise,
+      ...servedBoard(async () => await heldBoard.promise),
     });
     view = await mount(
       <TaskEmbed

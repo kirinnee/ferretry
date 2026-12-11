@@ -75,7 +75,7 @@ beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'ferretry-pairing-screen-'));
   await mkdir(join(root, 'work', '.fy'), { recursive: true });
   site = Bun.serve({
-    port: 7487,
+    port: 0,
     hostname: '127.0.0.1',
     fetch: request => {
       const url = new URL(request.url);
@@ -91,8 +91,8 @@ beforeAll(async () => {
       if (url.pathname === '/cross-linked')
         return html(
           '',
-          `<p>outer</p><iframe id="linked" src="http://localhost:7487/linked#v1;code=${FAKE_CODE}"></iframe>
-          <button id="replace" onclick="document.getElementById('linked').src='http://localhost:7487/plain'">Replace frame</button>`,
+          `<p>outer</p><iframe id="linked" src="http://localhost:${String(site.port)}/linked#v1;code=${FAKE_CODE}"></iframe>
+          <button id="replace" onclick="document.getElementById('linked').src='http://localhost:${String(site.port)}/plain'">Replace frame</button>`,
         );
       if (url.pathname === '/linked')
         return html(
@@ -245,7 +245,9 @@ describe('the agent browser, in a real Chrome, on a page showing a live pairing 
       type: string;
       url: string;
     }[];
-    should(targets.some(target => target.type === 'iframe' && target.url === 'http://localhost:7487/linked')).be.true();
+    should(
+      targets.some(target => target.type === 'iframe' && target.url === `http://localhost:${String(site.port)}/linked`),
+    ).be.true();
     // The person's display stays outside the agent guard, even while the linked document is live.
     const person = await browser.act('s1', { action: 'screenshot' });
     should('result' in person && 'screenshotBase64' in person.result).be.true();

@@ -7,7 +7,6 @@
  * | ---------------------------------------------------- | ----------------------------------------------------------------- |
  * | `daemon.json` `grants`                               | `gate.yaml` `grants`: all eight capabilities, both axes, EXPLICIT |
  * | `state/security.json` `settings`                     | `gate.yaml` `security`, explicit (v4's default or strictest)      |
- * | `daemon.json` `agenda` (else `attention`) resurface  | `asks.yaml` `resurfaceAfterMinutes`                                |
  * | `daemon.json` `secretEnvironment`                    | `vault.yaml` `secretEnvironment` (key for key)                     |
  * | `daemon.json` `catalogs`                             | `catalogs.yaml` `linkStore`, `memberUnlockDays` (also in `gate.yaml`) |
  * | `daemon.json` `carriers` bind, else `host` + `port`  | `connections.yaml` `direct`                                       |
@@ -77,7 +76,6 @@ const {
   GATE: GATE_CONFIG,
   CATALOGS: CATALOGS_CONFIG,
   VAULT: VAULT_CONFIG,
-  ASKS: ASKS_CONFIG,
 } = CONFIG_TARGETS;
 
 /** `daemon.json` keys v5 declares no field for, and why (listed only when the document wrote them). */
@@ -274,11 +272,11 @@ function planAgenda(plan: Plan, document: V4DaemonDocument): void {
     add(plan, AGENDA_CONFIG, 'deadlineWarnHours', window.deadlineWarnHours, `${V4_DAEMON_JSON} ${spelled}`);
     count(plan, 'agenda settings');
   }
-  // Asks' one setting (`asks.yaml`): absent stays absent (off), as in v4.
-  if (window.resurfaceAfterMinutes !== undefined) {
-    add(plan, ASKS_CONFIG, 'resurfaceAfterMinutes', window.resurfaceAfterMinutes, `${V4_DAEMON_JSON} ${spelled}`);
-    count(plan, 'agenda settings');
-  }
+  if (window.resurfaceAfterMinutes !== undefined)
+    plan.dropped.push({
+      what: `${V4_DAEMON_JSON} ${spelled}.resurfaceAfterMinutes`,
+      why: 'v5 has no resurface timer (asks.yaml is gone with the v4 ask engine)',
+    });
   const windows = (
     ['replySettleSeconds', 'replyMaxWaitSeconds', 'replyComposerWaitSeconds', 'replyReceiptSeconds'] as const
   ).filter(key => window[key] !== undefined);

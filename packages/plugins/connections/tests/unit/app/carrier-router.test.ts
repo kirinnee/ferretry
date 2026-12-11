@@ -507,6 +507,46 @@ const recording =
     return socket;
   };
 
+/**
+ * Holds back everything the carrier delivers on `socket` (its frames and its close) until `release`, then hands over
+ * the frames and the close in one turn. `arrived` settles once the socket has closed, the last thing a daemon does.
+ */
+const holdingDelivery = (socket: BrowserSocket) => {
+  const frames: { data: ArrayBuffer }[] = [];
+  let closeEvent: { code: number; reason: string } | undefined;
+  let notify: () => void = () => undefined;
+  const closed = new Promise<void>(resolve => {
+    notify = resolve;
+  });
+  let forwardMessage = socket.onmessage;
+  let forwardClose = socket.onclose;
+  let holding = true;
+  Object.defineProperty(socket, 'onmessage', {
+    get: () => (event: { data: ArrayBuffer }) => (holding ? void frames.push(event) : forwardMessage?.(event)),
+    set: handler => {
+      forwardMessage = handler;
+    },
+  });
+  Object.defineProperty(socket, 'onclose', {
+    get: () => (event: { code: number; reason: string }) => {
+      if (!holding) return forwardClose?.(event);
+      closeEvent = event;
+      notify();
+    },
+    set: handler => {
+      forwardClose = handler;
+    },
+  });
+  return {
+    arrived: () => closed,
+    release: () => {
+      holding = false;
+      for (const frame of frames) forwardMessage?.(frame);
+      if (closeEvent !== undefined) forwardClose?.(closeEvent);
+    },
+  };
+};
+
 describe('a republish fences by entry and keeps only still-published sessions (connections-app R2 finding 1)', () => {
   test('a walk whose entry a carrier refresh replaced is refused, while the refreshed one answers (today relay-carrier.test.ts:1291)', async () => {
     // Arrange — only the relay reaches the daemon; the daemon then republishes a second relay.
@@ -716,6 +756,29 @@ describe('a request lost under a session forgets the winner only when the carrie
 
     // Assert — the read failed, and the winner was not forgotten for a refusal the carrier did not cause.
     expect(failure).toBeInstanceOf(Error);
+    expect(r.router.choice(r.fx.daemonId)).toMatchObject({ ok: true, method: { kind: 'relay' } });
+    r.fx.layer.close();
+  });
+
+  test('the rendezvous close landing while the daemon’s sealed refusal is still being opened keeps the choice', async () => {
+    // Arrange — the relay's socket holds back what the daemon sends, so the order the carrier delivers it in is the test's.
+    const { r, transport, sockets } = await relayWinner();
+    const relay = sockets.get(RELAY_HOST);
+    if (relay === undefined) throw new Error('no relay socket');
+    const held = holdingDelivery(relay);
+    const read = transport.request({ method: 'GET', path: '/v1/slow' }).catch((error: unknown) => error);
+    await pause();
+
+    // Act — the daemon seals its refusal and hangs up; then the verdict and the hang-up reach the browser in the same
+    // turn, so the close arrives before the browser has finished opening the verdict.
+    r.fx.layer.endMode('device');
+    await held.arrived();
+    held.release();
+    const failure = await read;
+    await pause();
+
+    // Assert — the read failed with the daemon's own answer, and the winner it came over is kept.
+    expect((failure as Error).message).toContain('unknown device credential');
     expect(r.router.choice(r.fx.daemonId)).toMatchObject({ ok: true, method: { kind: 'relay' } });
     r.fx.layer.close();
   });

@@ -8,7 +8,6 @@ import { join } from 'node:path';
 // whether the night is red (`verdict`). Both run in a throwaway git repository with two shards and a fake `gh` that
 // applies the script's own `--jq` filter to a fixture, so the real filters are what is under test.
 const SCRIPT = join(import.meta.dir, 'nightly-int-verdict.sh');
-const GROUP_FILES = join(import.meta.dir, 'group-files.sh');
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -23,7 +22,18 @@ args=("$@")
 for ((i = 0; i < \${#args[@]}; i++)); do [[ \${args[i]} == --jq ]] && jq_expr=\${args[i + 1]}; done
 case "$1 $2" in
 api\\ *)
-  if [[ $2 == */jobs ]]; then fixture=jobs.json; else fixture=runs.json; fi
+  if [[ $2 == */jobs ]]; then
+    fixture=jobs.json
+    # jobs.seq: one answer per read (a conclusion, "active" for a job still going, "error" for a failed read); the last
+    # answer repeats once the list is spent. Lets a test play a covering run that is running, then ends.
+    if [[ -s $FAKE_DIR/jobs.seq ]]; then
+      first=$(head -1 "$FAKE_DIR/jobs.seq")
+      if [[ $(wc -l <"$FAKE_DIR/jobs.seq") -gt 1 ]]; then tail -n +2 "$FAKE_DIR/jobs.seq" >"$FAKE_DIR/jobs.seq.next" && mv "$FAKE_DIR/jobs.seq.next" "$FAKE_DIR/jobs.seq"; fi
+      [[ $first == error ]] && exit 1
+      conclusion="\\"$first\\""; [[ $first == active ]] && conclusion=null
+      echo "{\\"jobs\\":[{\\"name\\":\\"Integration Tests\\",\\"conclusion\\":$conclusion}]}" >"$FAKE_DIR/jobs.json"
+    fi
+  else fixture=runs.json; fi
   jq -r "$jq_expr" "$FAKE_DIR/$fixture" ;;
 issue\\ list) jq -r "$jq_expr" "$FAKE_DIR/issues.json" ;;
 *) exit 0 ;;
@@ -38,17 +48,14 @@ const setup = () => {
   const parts = join(dir, 'parts');
   for (const path of [join(repo, 'scripts/ci'), join(repo, 'config'), bin, parts]) mkdirSync(path, { recursive: true });
   copyFileSync(SCRIPT, join(repo, 'scripts/ci/nightly-int-verdict.sh'));
-  copyFileSync(GROUP_FILES, join(repo, 'scripts/ci/group-files.sh'));
-  copyFileSync(join(import.meta.dir, 'test-group-owners.ts'), join(repo, 'scripts/ci/test-group-owners.ts'));
-  for (const file of [
-    'a/tests/integration/x',
-    'a/tests/integration/y',
-    'a/tests/integration/z',
-    'b/tests/integration/w',
-  ]) {
-    mkdirSync(join(repo, 'packages/plugins', file, '..'), { recursive: true });
-    writeFileSync(join(repo, 'packages/plugins', `${file}.test.ts`), '');
-  }
+  // The verdict job has NO Bun and no group-files.sh: the integration job uploads each shard's file list
+  // (integration.sh writes <shard>.expected), and that list is all the verdict reads. The repo here holds none of the
+  // scripts that list files, so a verdict that tried to run them would fail the same way the real job did.
+  writeFileSync(
+    join(parts, 'shard-1.expected'),
+    ['x', 'y', 'z'].map(f => `./packages/plugins/a/tests/integration/${f}.test.ts\n`).join(''),
+  );
+  writeFileSync(join(parts, 'shard-2.expected'), './packages/plugins/b/tests/integration/w.test.ts\n');
   writeFileSync(
     join(repo, 'config/test-groups.json'),
     JSON.stringify({
@@ -123,9 +130,43 @@ test('a green night closes the open issue and opens nothing', () => {
   );
   const result = t.run(['verdict', t.parts, 'success']);
   expect(result.stderr).not.toContain('❌');
+  expect(result.stderr).toContain('shard-1: exit 0, all 3 files started and finished');
+  expect(readFileSync(join(t.parts, 'shard-1.files.tsv'), 'utf8').trim().split('\n')).toHaveLength(3);
   expect(result.status).toBe(0);
   expect(t.calls().some(call => call.startsWith('issue close 7 '))).toBe(true);
   expect(t.calls().some(call => call.startsWith('issue create') || call.startsWith('issue comment'))).toBe(false);
+});
+
+test('a shard with no file list is red and loud, never an empty list that blinds the never-started check', () => {
+  const t = setup();
+  rmSync(join(t.parts, 'shard-1.expected'));
+  writeFileSync(join(t.parts, 'shard-1.log'), finishedShard1.join('\n'));
+  writeFileSync(join(t.parts, 'shard-2.log'), finishedShard2.join('\n'));
+  for (const shard of ['shard-1', 'shard-2']) writeFileSync(join(t.parts, `${shard}.tsv`), `${shard}\t0\t10\n`);
+  const result = t.run(['verdict', t.parts, 'success']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('❌ shard-1: no list of the files of the group');
+  expect(result.stderr).not.toContain('❌ shard-2');
+});
+
+test('an EMPTY file list is red too: a shard that crashed before listing never looks green', () => {
+  const t = setup();
+  writeFileSync(join(t.parts, 'shard-1.expected'), '');
+  writeFileSync(join(t.parts, 'shard-1.log'), finishedShard1.join('\n'));
+  writeFileSync(join(t.parts, 'shard-2.log'), finishedShard2.join('\n'));
+  for (const shard of ['shard-1', 'shard-2']) writeFileSync(join(t.parts, `${shard}.tsv`), `${shard}\t0\t10\n`);
+  const result = t.run(['verdict', t.parts, 'success']);
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('❌ shard-1: no list of the files of the group');
+});
+
+test('integration.sh writes every shard list BEFORE the first test starts, so a shard that dies mid-run still has one', () => {
+  const script = readFileSync(join(import.meta.dir, 'integration.sh'), 'utf8');
+  const listed = script.indexOf('group-files.sh int');
+  const started = script.indexOf('./scripts/ci/parallel.sh');
+  expect(listed).toBeGreaterThan(-1);
+  expect(started).toBeGreaterThan(listed);
+  expect(script.indexOf('./scripts/ci/test.sh int')).toBeGreaterThan(listed);
 });
 
 test('a skipped integration job is no night: exit 0, no issue opened, commented on or closed', () => {
@@ -241,14 +282,112 @@ const gateWith = (
   return { result, run: /run=(true|false)/.exec(t.output())?.[1] };
 };
 
-test('gate: a push is skipped when a run started the full set in the last 22 hours, finished or still going', () => {
-  for (const job of ['success', 'failure', 'cancelled', 'active']) expect(gateWith(setup(), 3, job).run).toBe('false');
+test('gate: a push is skipped when a run has a green or still-going full set from the last 22 hours, and names it', () => {
+  for (const job of ['success', 'active']) {
+    const g = gateWith(setup(), 3, job);
+    expect(g.run).toBe('false');
+  }
+  const t = setup();
+  gateWith(t, 3, 'success');
+  expect(t.output()).toContain('covered_by=5');
 });
 
-test('gate: a push runs when the last run is older than 22 hours, or its job was itself skipped', () => {
+test('gate: a push runs when the last run is older than 22 hours, its job was skipped, or it was red', () => {
   expect(gateWith(setup(), 30, 'success').run).toBe('true');
   expect(gateWith(setup(), 3, 'skipped').run).toBe('true');
   expect(gateWith(setup(), 3, null).run).toBe('true');
+  // A failed, timed-out or cancelled run does not take the day: the next push proves the fix.
+  for (const job of ['failure', 'cancelled', 'timed_out']) expect(gateWith(setup(), 3, job).run).toBe('true');
+});
+
+const guardWith = (job: string | null, args: [string, string, string, string]) => {
+  const t = setup();
+  writeFileSync(
+    join(t.dir, 'jobs.json'),
+    JSON.stringify({
+      jobs: job === null ? [] : [{ name: 'Integration Tests', conclusion: job === 'active' ? null : job }],
+    }),
+  );
+  return t.run(['guard', ...args], { GITHUB_EVENT_NAME: 'push' });
+};
+
+test('guard: a job that ran passes (the verdict job judges it), whatever it concluded', () => {
+  for (const ran of ['success', 'failure', 'cancelled'])
+    expect(guardWith(null, ['success', ran, 'true', '']).status).toBe(0);
+});
+
+// The covering run is still RUNNING: the guard WAITS for it and judges what it ends as. A push whose covering run was
+// then cancelled (push 217c8d1762, run 48629912947) was green and covered by nothing.
+const GUARD_FAST = { FY_GUARD_POLL_SECONDS: '0', FY_GUARD_WAIT_SECONDS: '30' };
+const guardWaiting = (seq: string[], env: Record<string, string> = {}) => {
+  const t = setup();
+  writeFileSync(join(t.dir, 'jobs.seq'), seq.join('\n') + '\n');
+  const result = t.run(['guard', 'success', 'skipped', 'false', '5'], {
+    GITHUB_EVENT_NAME: 'push',
+    ...GUARD_FAST,
+    ...env,
+  });
+  return {
+    result,
+    reads: t.calls().filter(call => call.startsWith('api repos/o/r/actions/runs/5/jobs')).length,
+    summary: readFileSync(join(t.dir, 'summary'), 'utf8'),
+  };
+};
+
+test('guard: a skip vouched for by a green covering run passes, without waiting', () => {
+  const { result, reads } = guardWaiting(['success']);
+  expect(result.status).toBe(0);
+  expect(reads).toBe(1);
+});
+
+test('guard: a covering run still running is waited for, and a green end passes the push', () => {
+  const { result, reads, summary } = guardWaiting(['active', 'active', 'active', 'success']);
+  expect(result.status).toBe(0);
+  expect(reads).toBe(4);
+  expect(summary).toContain('waiting for it');
+});
+
+test('guard: a covering run that ends failed, cancelled, timed out or skipped turns the push red', () => {
+  for (const end of ['failure', 'cancelled', 'timed_out', 'skipped']) {
+    const { result, reads, summary } = guardWaiting(['active', 'active', end]);
+    expect(result.status).toBe(1);
+    expect(reads).toBe(3);
+    expect(summary).toContain(end);
+  }
+});
+
+test('guard: a covering run that never ends within the bound is red, and the bound fits the Guard job timeout', () => {
+  const { result, summary } = guardWaiting(['active'], { FY_GUARD_POLL_SECONDS: '1', FY_GUARD_WAIT_SECONDS: '2' });
+  expect(result.status).toBe(1);
+  expect(summary).toContain('did not finish');
+  // 55 minutes of waiting inside the Guard job's 60-minute timeout (the job-ceiling contract allows no more).
+  expect(readFileSync(SCRIPT, 'utf8')).toContain('FY_GUARD_WAIT_SECONDS:-3300');
+  const workflow = readFileSync(join(import.meta.dir, '..', '..', '.github', 'workflows', 'int-after.yaml'), 'utf8');
+  expect(/\n  guard:\n(?:.*\n)*?    timeout-minutes: 60\n/u.test(workflow)).toBe(true);
+});
+
+test('guard: one failed read while waiting is tolerated, three in a row are red', () => {
+  expect(guardWaiting(['active', 'error', 'active', 'success']).result.status).toBe(0);
+  expect(guardWaiting(['active', 'error', 'error', 'error', 'success']).result.status).toBe(1);
+  // the very first read failing is red at once: a skip nobody can vouch for
+  expect(guardWaiting(['error', 'success']).result.status).toBe(1);
+});
+
+test('guard: a skip nobody can vouch for fails the push', () => {
+  // the gate itself failed or was cancelled
+  for (const gate of ['failure', 'cancelled']) expect(guardWith(null, [gate, 'skipped', '', '']).status).toBe(1);
+  // the gate said run, the job was skipped anyway
+  expect(guardWith(null, ['success', 'skipped', 'true', '']).status).toBe(1);
+  // the gate skipped and cites nothing
+  expect(guardWith(null, ['success', 'skipped', 'false', '']).status).toBe(1);
+  // the cited run is red, or has no integration job at all
+  for (const job of ['failure', 'cancelled', 'skipped', null])
+    expect(guardWith(job, ['success', 'skipped', 'false', '5']).status).toBe(1);
+});
+
+test('guard: a covering run GitHub cannot be asked about is red, not assumed green', () => {
+  const t = setup();
+  expect(t.run(['guard', 'success', 'skipped', 'false', '5'], { FAKE_GH_FAIL: '1' }).status).toBe(1);
 });
 
 test('gate: the current run never counts, and a schedule or a plain dispatch always runs', () => {
@@ -281,4 +420,41 @@ test('gate: a gate that cannot ask GitHub runs the set rather than skip a night'
   });
   expect(result.status).toBe(0);
   expect(t.output()).toContain('run=true');
+});
+
+// THE MATRIX. The integration set is two `Integration Shards (<part>)` jobs and one judge job named `Integration Tests`
+// that needs them; a run that is mid-way has the shards going and the judge not started (GitHub may not list it yet).
+const gateOverParts = (shards: (string | null)[], judge: string | null | undefined) => {
+  const t = setup();
+  writeFileSync(join(t.dir, 'runs.json'), JSON.stringify({ workflow_runs: [{ id: 5, run_started_at: hoursAgo(1) }] }));
+  const listed = (conclusion: string | null) => (conclusion === null ? null : conclusion);
+  writeFileSync(
+    join(t.dir, 'jobs.json'),
+    JSON.stringify({
+      jobs: [
+        { name: 'Gate', conclusion: 'success' },
+        ...shards.map((c, i) => ({ name: `Integration Shards (${'ab'[i]})`, conclusion: listed(c) })),
+        ...(judge === undefined ? [] : [{ name: 'Integration Tests', conclusion: listed(judge) }]),
+      ],
+    }),
+  );
+  t.run(['gate'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'rebuild/5.0-after' });
+  return t.output().includes('run=false') ? 'covered' : 'runs';
+};
+
+test('gate: a run whose shards are going or green, judge not listed or going, covers the day', () => {
+  expect(gateOverParts([null, null], undefined)).toBe('covered');
+  expect(gateOverParts(['success', null], undefined)).toBe('covered');
+  expect(gateOverParts(['success', 'success'], undefined)).toBe('covered'); // the judge has not started: not over yet
+  expect(gateOverParts(['success', 'success'], null)).toBe('covered');
+  expect(gateOverParts(['success', 'success'], 'success')).toBe('covered');
+});
+
+test('gate: a shard that ended red, or a red judge, does not cover the day, even while the rest still runs', () => {
+  for (const bad of ['failure', 'cancelled', 'timed_out']) {
+    expect(gateOverParts([bad, null], null)).toBe('runs');
+    expect(gateOverParts(['success', 'success'], bad)).toBe('runs');
+  }
+  // a judge skipped by the workflow is not green either
+  expect(gateOverParts(['success', 'success'], 'skipped')).toBe('runs');
 });

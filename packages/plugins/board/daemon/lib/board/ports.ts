@@ -5,7 +5,7 @@
  * - Ferrets (`FerretsApi`): lineage (`FerretParents`), a ferret's liveness (`FerretLivenessSource`), the task a ferret
  *   is on (`FerretFocus`), the board a ferret works on (`LaneSetSource.projectOf`), telling a ferret (`ReopenNotifier`,
  *   `DoneNotifier`, `BoardNudgeSender`).
- * - Asks (`AsksApi`): the `task` source's obligations (`TaskObligations`, in `gate-items.ts`), the open asks that name a
+ * - Asks (`AsksApiV2`): the gates' asks (`TaskObligations`, in `gate-items.ts`), the open asks that name a
  *   task (`TaskAskLinkSource`), a yes/no the owner answered (`BoardOptIn.answered`), the threads a task may carry out
  *   (`BoardThreads`).
  * - Projects (`ProjectsApi`, optional `uses`): a project's name and folder; absent, only the Unfiled board exists.
@@ -26,6 +26,7 @@ import type {
   TaskId,
   TaskKind,
   TaskRef,
+  LaneCategory,
   LaneSet,
 } from '../../../contract/index.ts';
 import type { BoardIndex, LaneSets } from './graph.ts';
@@ -99,6 +100,40 @@ export interface BoardEventsPage {
   readonly before: number | null;
 }
 
+/** Where the next lane page starts: the last row's sort key. Opaque to callers. */
+export interface LanePageCursor {
+  readonly ordKey: number;
+  readonly updatedAt: string;
+  readonly idk: string;
+}
+
+/** One lane column of one project: the lane index's key (`category` leads it). */
+export interface LaneRef {
+  readonly project: BoardProjectId;
+  readonly category: LaneCategory;
+  readonly lane: string;
+  /** Which of the lane's tasks: the public ones (default) or the private ones a person asked to see. */
+  readonly visibility?: 'public' | 'private';
+}
+
+/** A page of tasks and where the next one starts (`null` on the last page). */
+export interface TaskPage<Cursor> {
+  readonly cards: readonly Task[];
+  readonly next: Cursor | null;
+}
+
+/** What the change feed says: the cards written after `since`, newest write per card, and whether the cursor is too old. */
+export interface BoardChanges {
+  readonly changed: readonly TaskId[];
+  /** Cards that left the board (archived): the client drops them. */
+  readonly gone: readonly TaskId[];
+  readonly reset: boolean;
+  /** The counter now. */
+  readonly version: number;
+  /** More changes than `limit` were waiting: the caller treats it as a reset. */
+  readonly more: boolean;
+}
+
 /** What `closedCount` counts: closed cards (not dropped, not archived) the board query scopes. */
 export interface ClosedCountScope {
   readonly project?: BoardProjectId;
@@ -138,6 +173,30 @@ export interface BoardStore {
   cardEvents(id: TaskId, page: { readonly before?: number; readonly limit: number }): Promise<BoardEventsPage>;
   /** How many closed cards the scope holds: the header's "closed hidden", without reading them. */
   closedCount(scope: ClosedCountScope): Promise<number>;
+  /**
+   * One page of a lane's public, unarchived cards in board order, from the lane index; each card carries the window of
+   * `tail` newest events (default 5). `after` is the cursor of the page before.
+   */
+  lanePage(
+    lane: LaneRef,
+    page: { readonly limit: number; readonly after?: LanePageCursor; readonly tail?: number },
+  ): Promise<TaskPage<LanePageCursor>>;
+  /** A parent's live children (any visibility) by id, from the parent index; `after` is the last id of the page before. */
+  childPage(
+    parent: TaskId,
+    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
+  ): Promise<TaskPage<TaskId>>;
+  /** The cards these ferrets own or hold (any visibility) by id; `after` is the last id of the page before. */
+  ferretPage(
+    ferrets: readonly string[],
+    page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
+  ): Promise<TaskPage<TaskId>>;
+  /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
+  laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
+  /** The change counter now: a Find reads it before its rows, so a delta from it cannot miss a write. */
+  version(): Promise<number>;
+  /** The cards written (or archived) after `since`; at most `limit` of them, `more` when there were others. */
+  changesSince(since: number, limit: number): Promise<BoardChanges>;
   /** The next id for a kind from the machine-wide counter. Never reused. */
   allocateId(kind: TaskKind): Promise<TaskId>;
   /**
@@ -346,7 +405,7 @@ export interface BoardClock {
 
 /**
  * An ask the owner answered, as the opt-in rule reads it (`opt-in.ts`): who raised it, what it asked, and how it was
- * answered. The adapter builds it from `AsksApi.get` and `AsksApi.answers` on the ferret's own ledger.
+ * answered. The adapter builds it from `AsksApiV2.show` (machine-wide `A12`).
  */
 export interface AnsweredAsk {
   readonly raisedBy: 'ferret' | 'daemon' | 'owner';

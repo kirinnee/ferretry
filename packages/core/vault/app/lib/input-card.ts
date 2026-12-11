@@ -8,7 +8,7 @@
  * NO FUNCTION HERE STORES A VALUE. The typed value comes in as an argument, goes out inside one
  * {@link InputDeliverBody} (padded) and is never kept.
  */
-import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract';
+import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import {
   type InputCodeKey,
   type InputDeliverBody,

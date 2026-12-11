@@ -14,7 +14,7 @@
  * so a link to a filtered board is the board.
  */
 
-import type { TaskId } from '../../contract/index.ts';
+import type { BoardProjectId, TaskId } from '../../contract/index.ts';
 import { readPress, useNow } from '@ferretry/app/ui';
 import { useCallback, useEffect, useMemo, useReducer, useSyncExternalStore } from 'react';
 import { type BoardActions, createBoardActions } from '../lib/board-actions.ts';
@@ -61,8 +61,12 @@ export interface BoardView {
   /** `loading` until the first machine answers; `error` only when every machine failed with nothing to show. */
   readonly status: BoardLoadStatus;
   readonly machines: readonly BoardMachineStatus[];
-  /** Reads every machine's whole board now, ahead of the 30-second beat. */
+  /** Re-reads the pages every machine has open now, ahead of the 30-second beat. */
   readonly refresh: () => void;
+  /** Reads the next page of one lane of one project on one machine ("Show more"). */
+  readonly loadMore: (daemonId: DaemonId, projectId: BoardProjectId, laneId: string) => void;
+  /** Reads the next page of every lane that has one (a list, an embed). */
+  readonly loadMoreAll: () => void;
 }
 
 const machineKey = (machines: readonly BoardMachine[]): string => pairingKey(machines.map(m => m.connection));
@@ -75,19 +79,44 @@ const summarise = (statuses: readonly BoardMachineStatus[], anyTasks: boolean): 
   return 'loading';
 };
 
-/** The board across every machine in `machines`, narrowed by `filters`. */
+/** What a view reads beside its filters: which lanes, a task's children or some ferrets' tasks, and the page size. */
+export interface BoardScope {
+  /** The lanes read, by lane id; absent reads every lane the state shows. A phone names the lane under its strip. */
+  readonly laneIds?: readonly string[];
+  /** The live children of this task, steps included, instead of lanes. */
+  readonly parent?: string;
+  /** The tasks these ferrets own or hold, instead of lanes. */
+  readonly ferrets?: readonly string[];
+  /** With `ferrets`: a task read by id so it is on the board whatever the pages hold. */
+  readonly focus?: string;
+  /** The tasks one page holds: 25 on a phone, 50 on a desktop. */
+  readonly limit?: number;
+}
+
+/** The board across every machine in `machines`, narrowed by `filters` and read as `options.scope` says. */
 export const useBoard = (
   store: DaemonBoardStore,
   machines: readonly BoardMachine[],
   filters: BoardFilters,
-  options: { readonly beat?: boolean } = {},
+  options: { readonly beat?: boolean; readonly scope?: BoardScope } = {},
 ): BoardView => {
   const connections = useMemo(() => machines.map(machine => machine.connection), [machines]);
-  const query = useMemo(() => toServerQuery(filters), [filters]);
+  const { scope } = options;
+  const query = useMemo(
+    () => ({
+      ...toServerQuery(filters),
+      ...(scope?.laneIds === undefined ? {} : { laneIds: scope.laneIds }),
+      ...(scope?.parent === undefined ? {} : { parent: scope.parent }),
+      ...(scope?.ferrets === undefined ? {} : { ferrets: scope.ferrets }),
+      ...(scope?.focus === undefined ? {} : { focus: scope.focus }),
+      ...(scope?.limit === undefined ? {} : { limit: scope.limit }),
+    }),
+    [filters, scope?.laneIds, scope?.parent, scope?.ferrets, scope?.focus, scope?.limit],
+  );
   const key = boardViewKey(query, connections);
   const now = useNow();
   // biome-ignore lint/correctness/useExhaustiveDependencies: the view key is the deliberate dependency
-  useEffect(() => store.watch(query, connections, options).release, [store, key]);
+  useEffect(() => store.watch(query, connections, { beat: options.beat }).release, [store, key]);
   const view = useSyncExternalStore(
     store.subscribe,
     () => store.view(key),
@@ -116,6 +145,8 @@ export const useBoard = (
         laneSets: slice.laneSets,
         counts: slice.counts,
         quarantined: slice.quarantined,
+        laneCounts: slice.laneCounts,
+        moreLanes: slice.moreLanes,
       });
     }
     const model = mergeBoard(data, filters, now);
@@ -126,6 +157,10 @@ export const useBoard = (
       refresh: () => {
         // Every caller is a person's press (Try again): the read asks for the passkey itself, even after a Cancel.
         for (const { connection } of machines) void store.refresh(key, connection.daemonId, readPress(true));
+      },
+      loadMore: (daemonId, projectId, laneId) => void store.loadMore(key, daemonId, projectId, laneId),
+      loadMoreAll: () => {
+        for (const { connection } of machines) void store.loadMoreAll(key, connection.daemonId);
       },
     };
   }, [view, filters, names, key, store]);

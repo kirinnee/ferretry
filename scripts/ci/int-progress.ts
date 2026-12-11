@@ -87,8 +87,8 @@ export const endFile = (state: PartState, nowMs: number, timedOut = false): stri
 };
 
 /**
- * THE GROWTH WARNING: once a shard's summed file seconds pass its budget (FY_INT_SHARD_WARN_SECONDS, default 2800 s,
- * ~47 min of the job's 60-minute cap once setup is paid), one GitHub `::warning::` naming its five slowest files. It
+ * THE GROWTH WARNING: once a shard's summed file seconds pass its budget (FY_INT_SHARD_WARN_SECONDS, default 2100 s,
+ * 35 min: 40 % headroom under the job's 60-minute cap, setup paid), one GitHub `::warning::` naming its five slowest files. It
  * never fails the job; it is said the moment the budget is crossed, so a job later cancelled at the cap still says it.
  * agents-step.visual grew from 677 to 1180 s between two runs on 2026-12-08 with nothing saying so.
  */
@@ -101,7 +101,7 @@ export const overBudget = (state: PartState): string[] => {
     .map(t => `${t.file} ${seconds(t.ms)}`)
     .join(', ');
   return [
-    `::warning title=Integration shard over its time budget::${state.part} has run ${seconds(state.totalMs)} of test files, past the ${String(state.budgetSeconds)} s budget (the job cap is 60 min): rebalance config/test-groups.json or speed these up. Slowest files: ${top}`,
+    `::warning title=Integration shard over its time budget::${state.part} has run ${seconds(state.totalMs)} of test files, past the ${String(state.budgetSeconds)} s budget (the job cap is 60 min, so a shard past ~35 min has under 40 % headroom): rebalance config/test-groups.json or speed these up. Slowest files: ${top}`,
   ];
 };
 
@@ -147,7 +147,7 @@ const main = async (): Promise<void> => {
     console.error('usage: int-progress.ts <dir> <heartbeat-seconds> <part>...');
     process.exit(2);
   }
-  const budget = Number(process.env.FY_INT_SHARD_WARN_SECONDS ?? '2800');
+  const budget = Number(process.env.FY_INT_SHARD_WARN_SECONDS ?? '2100');
   if (!Number.isFinite(budget) || budget < 0) {
     console.error('FY_INT_SHARD_WARN_SECONDS must be a number of seconds (0 turns the warning off)');
     process.exit(2);

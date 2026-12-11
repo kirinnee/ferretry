@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { FakeAsks } from '@ferretry/core-asks/contract/testing';
+import type { AskId, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { FakeFerrets, ferretId, T0 } from '@ferretry/core-ferrets/contract/testing';
 import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import { err } from '@ferretry/std';
@@ -8,19 +8,27 @@ import { fakeBoard } from '@ferretry/plugin-board/contract/testing';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import daemon from '../../../daemon/index.ts';
+import { wardenAsks } from '../../support/asks.ts';
 import { lanes, PROJECT } from '../../support/board.ts';
+import { findAll } from '../../../daemon/ask-reads.ts';
 import { taskView } from '../board-fixtures.ts';
 
 /** `F1`, owned by a ferret no longer on this machine, its assignee `worker` stopped: Board calls it orphaned. */
 const orphaned: TaskView = taskView({ owner: 'gone', assignee: 'worker' }, { activity: 'orphaned' });
 
-/** An Asks that refuses the standing notice, remembering the entries it was asked to keep. */
-class RefusingAsks extends FakeAsks {
-  readonly attempts: string[] = [];
-  override async standing(...[notice]: Parameters<FakeAsks['standing']>): ReturnType<FakeAsks['standing']> {
-    this.attempts.push(String(notice.entry));
-    throw new Error('Asks is off');
-  }
+/** An Asks that refuses every raise, remembering the raise keys it was asked to keep. */
+function refusing(real: AsksApiV2, attempts: string[]): AsksApiV2 {
+  return new Proxy(real, {
+    get: (target, property) => {
+      if (property === 'raise')
+        return async (_input: unknown, meta: { readonly raiseKey?: string }) => {
+          attempts.push(String(meta.raiseKey));
+          throw new Error('Asks is off');
+        };
+      const value = Reflect.get(target, property) as unknown;
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    },
+  });
 }
 
 /** The same task, owned by `lead`, a live auto ferret that the Warden may type to. */
@@ -78,7 +86,9 @@ async function wardenWith(board: BoardApi | undefined, options: WardenOptions = 
       return await base.send(ferret, caller, request);
     },
   };
-  const fake = options.agendaOff === true ? new RefusingAsks() : new FakeAsks();
+  const { store, asks: real } = wardenAsks();
+  const attempts: string[] = [];
+  const fake = options.agendaOff === true ? refusing(real, attempts) : real;
   const host = await testHost({
     plugins: [daemon],
     fakes: { ferrets, asks: fake, conversation },
@@ -88,23 +98,34 @@ async function wardenWith(board: BoardApi | undefined, options: WardenOptions = 
   ferrets.add({ id: ferretId('worker'), mode: 'auto', state: 'stopped', stateAt: T0 });
   if (options.liveOwner === true) ferrets.add({ id: ferretId('lead'), mode: 'auto', state: 'idle', stateAt: T0 });
   if (options.stoppedLead === true) ferrets.add({ id: ferretId('lead'), mode: 'auto', state: 'stopped', stateAt: T0 });
-  const run = async () => await host.request('POST', '/v1/warden/run', { body: { spawn: false }, as: owner() });
+  const run = async () =>
+    await host.request('POST', '/v1/warden/run', {
+      body: { spawn: false },
+      as: owner(),
+      headers: { 'x-fy-request-id': crypto.randomUUID() },
+    });
   /** The notices standing on a ferret's board, as `source`/`entry` pairs. */
+  const keyOf = async (id: string) => String((await fake.show(id as AskId))?.raiseKey);
   const notices = async (ferret: string) =>
-    (await fake.open({ ferret: ferretId(ferret), state: 'open' })).map(ask => String(ask.entry));
-  /** The ONE item of orphaned tasks on the machine board: its entries (an ask each), and what its newest wording says. */
+    await Promise.all(
+      (await findAll(fake, { in: `ferret:${ferret}`, state: ['open'] })).map(async ask => await keyOf(ask.id)),
+    );
+  const onMachine = async () =>
+    (await findAll(fake, { in: 'machine', state: ['open'] })).filter(ask => ask.about.kind === 'machine');
+  /** The ONE item of orphaned tasks on the machine board: its keys (an ask each), and what its newest wording says. */
   const machineItem = async () => {
-    const open = await fake.open({ ferret: ferretId('machine-agenda'), state: 'open' });
-    const subjects = (await fake.snapshots({ ferret: 'machine-agenda' }))[0]?.items.map(item => item.subject) ?? [];
-    return { entries: open.map(ask => String(ask.entry)), subjects };
+    const open = await onMachine();
+    return {
+      entries: await Promise.all(open.map(async ask => await keyOf(ask.id))),
+      subjects: open.map(ask => ask.title),
+    };
   };
   /** The ids of the open items on the machine board: a recreated item is a new id. */
-  const machineIds = async () =>
-    (await fake.open({ ferret: ferretId('machine-agenda'), state: 'open' })).map(ask => String(ask.id));
+  const machineIds = async () => (await onMachine()).map(ask => String(ask.id));
   /** The owner taps "Got it" on the machine item. */
   const closeItem = async () => {
-    for (const ask of await fake.open({ ferret: ferretId('machine-agenda'), state: 'open' }))
-      await fake.close({ ferret: ask.ferret ?? 'machine-agenda', id: ask.id }, 'dismissed');
+    for (const ask of await onMachine())
+      await store.view('agenda').close(ask.id, { reason: 'dismissed' }, { requestId: `owner-${ask.id}`, by: 'host' });
   };
   const later = async (minutes: number) => await host.clock.advance(minutes * 60_000);
   return {
@@ -114,9 +135,9 @@ async function wardenWith(board: BoardApi | undefined, options: WardenOptions = 
     notices,
     machineItem,
     machineIds,
-    boardWrites: () => fake.boardWrites,
+    boardWrites: () => store.version,
     closeItem,
-    attempts: fake instanceof RefusingAsks ? fake.attempts : [],
+    attempts,
   };
 }
 

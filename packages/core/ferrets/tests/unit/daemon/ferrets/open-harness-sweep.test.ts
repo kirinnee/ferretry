@@ -28,6 +28,7 @@ import {
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
+import { NO_ASKS } from '../../../support/no-asks.ts';
 
 /**
  * The closed-harness sweep of Ferrets (runtimes plan U4b): a harness the contract never named (`fake-third`) is started
@@ -60,7 +61,7 @@ const startThird = async () => {
     folder: path => ok(fenced(path)),
     changed: () => {},
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
-    asks: { open: async () => [] },
+    asks: NO_ASKS,
   };
   const service = new FerretsService(registry, new FerretTokenDirectory(), ports);
   const started = await service.start({ folder: '/work', by: 'owner', harness: THIRD_HARNESS_KEY }, PERSON_ORIGIN);

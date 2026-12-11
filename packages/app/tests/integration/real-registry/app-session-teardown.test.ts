@@ -10,12 +10,8 @@ import { type AppSession, openApp, turnUnlockOffAtTheMachine } from '../two-rele
 /**
  * THE TEST FIXTURE'S OWN TEARDOWN, WITNESSED (`two-release/session.ts`): a session the app reopens AFTER `endAppSessions`
  * (a read through the same transport) is still one the final `close` must end, or the daemon's stop waits on a live socket for
- * ever. The real daemon, the real direct carrier, a loopback port in this unit's range (7480-7499).
+ * ever. The real daemon, the real direct carrier, a loopback port the system picks.
  */
-
-const PORTS = { from: 7480, to: 7499 } as const;
-/** This file's own port in the range, derived from the process id so two runs on one box rarely meet. */
-const PORT = PORTS.from + (process.pid % (PORTS.to - PORTS.from + 1));
 
 let daemonRegistry: DaemonRegistry;
 let surfaces: readonly SurfaceEntry[];
@@ -29,7 +25,7 @@ beforeAll(async () => {
   };
   surfaces = generated.generated.surfaces;
   appVersion = generated.generated.appVersion;
-  daemon = await startDaemon({ name: 'A', daemon: daemonRegistry } as never, { version: appVersion, port: PORT });
+  daemon = await startDaemon({ name: 'A', daemon: daemonRegistry } as never, { version: appVersion });
   await turnUnlockOffAtTheMachine(daemon);
 }, 90_000);
 
@@ -42,7 +38,10 @@ describe('the app session fixture', () => {
     if (daemon === undefined) throw new Error('the daemon did not start');
     const session: AppSession = await openApp(daemon, { surfaces, appVersion }, { grants: 'full' });
     try {
-      await session.ready();
+      // The daemon's version too, not only its plugin list: the app's own `GET /v1/health` is started beside the list
+      // and `ready()` does not wait for it. Still in flight at `endAppSessions`, the read below is the SAME read, so it
+      // joins that flight (identical reads are sent once) and fails with it: "the browser closed this session".
+      await session.ready({ daemonVersion: true });
       expect(session.openSockets()).toBeGreaterThan(0);
       session.endAppSessions();
       // The transport the app holds reopens its session for the next read: a live socket again.

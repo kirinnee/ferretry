@@ -1,7 +1,11 @@
 /**
- * THE BOARD'S WIRE, through the one generated client this half is given (§9.6): `GET /v1/board`,
- * `GET|POST /v1/board/cards/:cardId` and `GET /v1/board/projects`, each answer parsed with the board's own schema
- * (parse, don't validate).
+ * THE BOARD'S WIRE, through the one generated client this half is given (§9.6): `GET /v1/board/find` (a page of one lane,
+ * of a task's children or of some ferrets' tasks; with `since`, what changed), `GET /v1/board/counts`,
+ * `GET|POST /v1/board/tasks/:taskId` and `GET /v1/board/projects`, each answer parsed with the board's own schema
+ * (parse, don't validate). THE APP NEVER READS THE BOARD WHOLE: there is no route here that answers every task.
+ *
+ * A page and the counts are HELD reads (`keep: true`): the client sends the tag of the body it holds, a `304` is that body,
+ * and `peek` answers the held body with no request so a screen can paint before the daemon says anything.
  *
  * A task id is unique on its machine only, so the store above this keys everything `(daemonId, id)`. The client is
  * already bound to one daemon and its credential; the machine argument names the slice the answer belongs to.
@@ -11,10 +15,11 @@
  * There is no answer verb: a task never asks (#1552), so there is no route to answer one.
  */
 
-import { type AskListSnapshot, AskListSnapshotSchema } from '@ferretry/core-asks/contract';
+import { type AskListSnapshot, AskListSnapshotSchema } from '@ferretry/core-asks/contract/v2';
 import type { ReadPress } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { type BoardServerQuery, boardQueryParams } from './board-model.ts';
+import { heldRead, peekHeld, type HeldReadClient } from '@ferretry/kernel/manifest';
+import { type BoardServerQuery, type BoardUnit, changesParams, countsParams, findParams } from './board-model.ts';
 import type { DaemonConnection } from './machine.ts';
 import {
   type BoardErrorCode,
@@ -23,10 +28,17 @@ import {
   type BoardProject,
   type BoardProjectId,
   BoardProjectsResponseSchema,
-  type BoardResponse,
+  type BoardCountsResponse,
+  BoardCountsResponseSchema,
   type BoardResult,
   boardErr,
   boardOk,
+  type FindDelta,
+  FindDeltaSchema,
+  type FindPage,
+  FindPageSchema,
+  type HistoryPage,
+  HistoryPageSchema,
   type TaskActionRequestInput,
   CardActionRequestSchema,
   type TaskCreateRequestInput,
@@ -38,16 +50,10 @@ import {
   LaneSetActionRequestSchema,
   type LaneSetChangeResponse,
   LaneSetChangeResponseSchema,
-  readBoard,
   readTask,
   safeReadTask,
   safeReadTaskStart,
 } from '../../contract/index.ts';
-
-/** The most tasks one page asks for; a board larger than a few pages is shown as partial, not paged on. */
-const BOARD_PAGE_SIZE = 500;
-/** How many pages one read follows before it reports the board as partial. */
-export const BOARD_MAX_PAGES = 4;
 
 /** The header that makes a retry of one click safe: the daemon answers a repeat of it with the first answer. */
 export const REQUEST_ID_HEADER = 'x-fy-request-id';
@@ -62,13 +68,6 @@ export class BoardReadError extends Error {
     super(message);
     this.name = 'BoardReadError';
   }
-}
-
-/** One board read, every page followed: the tasks and the numbers of the first page. */
-export interface BoardRead {
-  readonly response: BoardResponse;
-  /** The board has more tasks than the pages read; the counts still cover all of it. */
-  readonly truncated: boolean;
 }
 
 /** Why a board write was not applied. */
@@ -90,14 +89,29 @@ export interface LaneWriteError {
 
 /** The daemon reads and writes the board needs, injected rather than imported. */
 export interface BoardPort {
-  /** One page of a board; `cursor` continues the one before, `limit` shrinks the page. */
-  board(
+  /** One page of `unit` (a lane, a task's children, some ferrets' tasks); `cursor` continues the one before. A held read. */
+  find(
     daemon: DaemonConnection,
     query: BoardServerQuery,
+    unit: BoardUnit,
     cursor?: string,
-    limit?: number,
     press?: ReadPress,
-  ): Promise<BoardResponse>;
+  ): Promise<FindPage>;
+  /** The page this device holds for the read, with no request; `undefined` when it holds none. */
+  peekFind(
+    daemon: DaemonConnection,
+    query: BoardServerQuery,
+    unit: BoardUnit,
+    cursor?: string,
+  ): Promise<FindPage | undefined>;
+  /** What changed after change `since` in the view's scope: the tasks as they are now, and the ids that are gone. */
+  changes(daemon: DaemonConnection, query: BoardServerQuery, since: number): Promise<FindDelta>;
+  /** The header's counts and each lane's count. A held read. */
+  counts(daemon: DaemonConnection, query: BoardServerQuery, press?: ReadPress): Promise<BoardCountsResponse>;
+  /** The counts this device holds, with no request. */
+  peekCounts(daemon: DaemonConnection, query: BoardServerQuery): Promise<BoardCountsResponse | undefined>;
+  /** A task's history behind its window, newest first; `before` is the cursor a page named. */
+  history(daemon: DaemonConnection, id: TaskId, before?: number): Promise<HistoryPage>;
   /** One task in full, or `null` when the daemon has no such task. */
   card(daemon: DaemonConnection, id: TaskId): Promise<TaskResponse | null>;
   /** One ferret's agenda (`GET /v1/ferrets/:ferretId/agenda`), or `null` when the daemon will not say: the task reads its asks from it. */
@@ -182,16 +196,63 @@ const write = async <Answer, Error>(
 const queryRecord = (params: URLSearchParams): Readonly<Record<string, string>> => Object.fromEntries(params);
 
 /** The port over the generated client. The machine argument is the identity of the slice; the client is the wire. */
-export const clientBoardPort = (client: Pick<PluginClient, 'call'>): BoardPort => ({
-  board: async (_daemon, query, cursor, limit = BOARD_PAGE_SIZE, press = {}) => {
-    const answer = await read<unknown>(
-      client,
-      'GET /v1/board',
-      { query: queryRecord(boardQueryParams(query, cursor, limit)), ...press },
-      false,
-    );
-    return readBoard(answer);
+/** The slice of the client the board reads through: a call, and the held reads' tag and store. */
+export type BoardClient = Pick<PluginClient, 'call'> &
+  Partial<Pick<PluginClient, 'conditional' | 'heldStore' | 'keeps'>>;
+
+/**
+ * A held read: the daemon's answer, a `304` served from what the device holds, refusals as {@link BoardReadError}. A
+ * person's press (`quiet: false`, Try again) is read live instead: the press asks for the passkey itself, and a held
+ * read has no way to say so.
+ */
+const held = async <Answer>(
+  client: BoardClient,
+  route: string,
+  query: Record<string, string>,
+  press: ReadPress = {},
+): Promise<Answer> => {
+  if (press.quiet === false) return (await read<Answer>(client, route, { query, ...press }, false)) as Answer;
+  try {
+    return (await heldRead(client as HeldReadClient, route, { query })).body as Answer;
+  } catch (reason) {
+    const refusal = refusalOf(reason);
+    throw new BoardReadError(refusal.status, refusal.message, refusal.code);
+  }
+};
+
+const FIND = 'GET /v1/board/find';
+const COUNTS = 'GET /v1/board/counts';
+
+export const clientBoardPort = (client: BoardClient): BoardPort => ({
+  find: async (_daemon, query, unit, cursor, press) =>
+    FindPageSchema.parse(await held<unknown>(client, FIND, queryRecord(findParams(query, unit, cursor)), press)),
+  peekFind: async (_daemon, query, unit, cursor) => {
+    const body = (
+      await peekHeld(client as HeldReadClient, FIND, { query: queryRecord(findParams(query, unit, cursor)) })
+    )?.body;
+    const parsed = body === undefined ? undefined : FindPageSchema.safeParse(body);
+    return parsed?.success === true ? parsed.data : undefined;
   },
+  changes: async (_daemon, query, since) =>
+    FindDeltaSchema.parse(
+      await read<unknown>(client, FIND, { query: queryRecord(changesParams(query, since)) }, false),
+    ),
+  counts: async (_daemon, query, press) =>
+    BoardCountsResponseSchema.parse(await held<unknown>(client, COUNTS, queryRecord(countsParams(query)), press)),
+  peekCounts: async (_daemon, query) => {
+    const body = (await peekHeld(client as HeldReadClient, COUNTS, { query: queryRecord(countsParams(query)) }))?.body;
+    const parsed = body === undefined ? undefined : BoardCountsResponseSchema.safeParse(body);
+    return parsed?.success === true ? parsed.data : undefined;
+  },
+  history: async (_daemon, id, before) =>
+    HistoryPageSchema.parse(
+      await read<unknown>(
+        client,
+        'GET /v1/board/tasks/:taskId/history',
+        { params: { taskId: id }, ...(before === undefined ? {} : { query: { before: String(before) } }) },
+        false,
+      ),
+    ),
   card: async (_daemon, id) => {
     const answer = await read<unknown>(client, 'GET /v1/board/tasks/:taskId', { params: { taskId: id } }, true);
     return answer === null ? null : readTask(answer);
@@ -274,28 +335,3 @@ export const clientBoardPort = (client: Pick<PluginClient, 'call'>): BoardPort =
     );
   },
 });
-
-/**
- * A whole board: the first page, then each `nextCursor` up to {@link BOARD_MAX_PAGES}. The numbers
- * (`counts`, `quarantined`, the lane set) are the first page's, which the daemon computes over the whole
- * board. A board that runs past the last page is reported `truncated`, never silently cut.
- */
-export const readWholeBoard = async (
-  port: Pick<BoardPort, 'board'>,
-  daemon: DaemonConnection,
-  query: BoardServerQuery,
-  press: ReadPress = {},
-): Promise<BoardRead> => {
-  // Only the first page is a person's press: once it is answered, the rest follow on the same confirmation.
-  const first = await port.board(daemon, query, undefined, undefined, press);
-  let tasks = first.cards;
-  let cursor = first.nextCursor;
-  let pages = 1;
-  while (cursor !== null && pages < BOARD_MAX_PAGES) {
-    const next = await port.board(daemon, query, cursor);
-    tasks = [...tasks, ...next.cards];
-    cursor = next.nextCursor;
-    pages += 1;
-  }
-  return { response: { ...first, cards: tasks, nextCursor: cursor }, truncated: cursor !== null };
-};

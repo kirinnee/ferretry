@@ -4,13 +4,8 @@
  *
  * A refusal is read structurally (the shell's `DaemonCallError` carries `status` and `code`) and re-thrown as this
  * half's {@link DaemonResponseError}, so every reader keeps today's one error shape.
- *
- * THE AGENDA CHANNEL. Every agenda read sends `x-fy-agenda-channel: 2` ({@link AGENDA_READ_HEADERS}), so the daemon
- * answers resolved records as headers (`projection: 'header'`) instead of whole. The shell's client carries it
- * because it is on its closed list of headers (`PluginCallHeaders`).
  */
 
-import { AGENDA_CHANNEL_HEADER, AGENDA_CHANNEL_VERSION } from '@ferretry/core-asks/contract';
 import { heldRead, type HeldReadInit, type PluginCallHeaders, type PluginClient } from '@ferretry/kernel/manifest';
 
 /**
@@ -34,12 +29,6 @@ export class DaemonResponseError extends Error {
   }
 }
 
-/** Today's name for the same refusal, read by the paged readers. */
-export { DaemonResponseError as FyHttpError };
-
-/** The headers an agenda read sends: the channel that asks for resolved records as headers. */
-export const AGENDA_READ_HEADERS: PluginCallHeaders = { [AGENDA_CHANNEL_HEADER]: AGENDA_CHANNEL_VERSION };
-
 /**
  * The idempotency id of one write. A write that is only ever sent once (a seen mark, a clear) takes a fresh one. An ANSWER
  * is minted its id once, when the outbox keeps it (`features/outbox`), and every resend passes that same id: the daemon
@@ -54,7 +43,7 @@ interface CallFailure {
 }
 
 /** Any failure of a call, as this half's refusal. */
-export const responseError = (failure: unknown): DaemonResponseError => {
+const responseError = (failure: unknown): DaemonResponseError => {
   if (failure instanceof DaemonResponseError) return failure;
   const fields = typeof failure === 'object' && failure !== null ? (failure as CallFailure) : {};
   const status = typeof fields.status === 'number' ? fields.status : 0;

@@ -1,4 +1,4 @@
-import { type AskDelivery, AskNotTypedError, type AskReceipt } from '@ferretry/core-asks/contract';
+import { type AskDelivery, AskNotTypedError, type AskReceipt } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '../../../contract/port.ts';
 
 /** The refusals that mean "nothing was typed; try again": a draft is in the way, or the ferret is still starting. */

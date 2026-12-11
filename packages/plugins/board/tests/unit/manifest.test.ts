@@ -24,7 +24,7 @@ describe('board manifest', () => {
       manifest.actions.routes.map(route => [route.key, route as unknown as Record<string, unknown>] as const),
     );
     const taskKeys = [...byKey.keys()].filter(key => key.includes('/v1/board/tasks'));
-    expect(taskKeys).toHaveLength(5);
+    expect(taskKeys).toHaveLength(6);
     for (const key of taskKeys) {
       const former = key.replace('/v1/board/tasks', '/v1/board/cards').replace(':taskId', ':cardId');
       const { key: _was, path: _wasPath, ...current } = byKey.get(key) ?? {};
@@ -68,29 +68,28 @@ describe('board manifest', () => {
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });
-  test('it takes the card ask source, start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ session.archive-keeps, Asks’ agenda.context (board), Ferrets’ launch.parts (the compaction lines), uses Conversation, and offers card.moving', () => {
+  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board), Ferrets’ launch.parts (the compaction lines), uses Conversation, and offers card.moving', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
-      'ask.sources',
       'start.decide',
       'sitrep.lines',
       'turn.ended',
       'ferret.started',
+      'ferret.changed',
       'search.sources',
       'reference.catalog',
       'session.archive-keeps',
       'agenda.context',
       'launch.parts',
     ]);
-    expect(manifest.hooks.takes[0]?.key).toBe('card');
     expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual(['task.moving']);
     expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation']);
   });
-  test('state files are the cards database, the boards, the sweep, the ferret focus and the watch, all format 1', () => {
+  test('state files are the cards database, the boards, the sweep, the answers cursor and the watch, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
       ['board.sqlite', 1],
       ['boards/*.json', 1],
       ['sweep.json', 1],
-      ['focus.json', 1],
+      ['answers.json', 1],
       ['github.json', 1],
     ]);
   });

@@ -1,22 +1,17 @@
-import type { AskAnswer } from '@ferretry/core-asks/contract';
+import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
+import { identityRelinkKey, identityRelinkOfKey } from '../../contract/index.ts';
 import { type ForgottenEdge, IDENTITY_KEY_PATTERN, SignInIdSchema } from '../../contract/routes/index.ts';
 import type { SignInApprovalAsks } from './sign-in-approval/asks.ts';
 
-const PREFIX = 'identity-relink:';
-
-/** One forgetting is one ask: the entry names the pair and WHEN it was forgotten, so a later forget asks again. */
-const relinkEntry = (held: ForgottenEdge): string => `${PREFIX}${held.signIn}:${held.identity}:${held.forgottenAt}`;
-
-/** The pair and forgetting an entry names; undefined for anything this source did not write. */
+/** The pair and forgetting a key names, when it is a whole one; undefined for anything this plugin did not raise. */
 function relinkOf(
-  entry: string,
+  key: string | undefined,
 ): { readonly signIn: ForgottenEdge['signIn']; readonly identity: string; readonly forgottenAt: string } | undefined {
-  if (!entry.startsWith(PREFIX)) return undefined;
-  const [signIn, identity, ...rest] = entry.slice(PREFIX.length).split(':');
-  const signInId = SignInIdSchema.safeParse(signIn);
-  if (!signInId.success || identity === undefined || !IDENTITY_KEY_PATTERN.test(identity) || rest.length === 0)
-    return undefined;
-  return { signIn: signInId.data, identity, forgottenAt: rest.join(':') };
+  const named = identityRelinkOfKey(key);
+  if (named === undefined) return undefined;
+  const signIn = SignInIdSchema.safeParse(named.signIn);
+  if (!signIn.success || !IDENTITY_KEY_PATTERN.test(named.identity)) return undefined;
+  return { signIn: signIn.data, identity: named.identity, forgottenAt: named.forgottenAt };
 }
 
 export interface IdentityRelinkDeps {
@@ -45,8 +40,7 @@ export class IdentityRelink {
       const where = hostsOf(each.signIn)[0] ?? 'a site';
       const subjectHost = where.length > 120 ? `${where.slice(0, 119)}…` : where;
       await this.deps.asks.raise(board, {
-        ref: { kind: 'identity-relink', signIn: each.signIn, identity: each.identity },
-        entry: relinkEntry(each),
+        key: identityRelinkKey(each),
         kind: 'permission',
         subject: `Link ${subjectHost} to browser identity '${each.identity}' again?`,
         context: `You told Ferretry to forget that a saved sign-in for ${where} lives in browser identity '${each.identity}'. A saved login was just filled there. It stays forgotten until you choose Link again in Accounts.`,
@@ -56,10 +50,15 @@ export class IdentityRelink {
     }
   }
 
-  /** Generic ask answers have no secrets grant. They may acknowledge, but NEVER write an Accounts edge. */
-  readonly apply = async (answer: AskAnswer): Promise<'applied' | { readonly refused: string }> => {
-    const named = relinkOf(answer.entry);
-    if (named === undefined || answer.effect !== 'approve') return 'applied';
+  /**
+   * The store runs this BEFORE an answer to one of this plugin's asks counts (registered once, at build). Only the owner
+   * answers a sign-in ask: a lead's answer never counts, whatever it says. Generic ask answers have no secrets grant:
+   * they may acknowledge, but NEVER write an Accounts edge, so applying the same answer twice changes nothing.
+   */
+  readonly apply = async (answer: ApplyingAnswer): Promise<'applied' | { readonly refused: string }> => {
+    if (!isOwner(answer.by)) return { refused: 'Only the owner answers a sign-in approval.' };
+    const named = relinkOf(answer.raiseKey);
+    if (named === undefined || answer.answer.effect !== 'approve') return 'applied';
     try {
       const held = await this.deps.links.forgotten();
       if (
