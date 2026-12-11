@@ -256,7 +256,12 @@ export class ShellRuntime {
     this.#routes = new Map(
       options.surfaces.flatMap(entry => entry.manifest.actions?.routes ?? []).map(route => [route.key, route]),
     );
-    options.onVisible?.(() => this.#grants.refreshAll());
+    // A page that comes back to the screen re-reads its grants, and may have slept through the link coming back (a hidden
+    // tab's timers are slowed to a minute): every machine whose feed is not live is dialled now (`retryReads`).
+    options.onVisible?.(() => {
+      this.#grants.refreshAll();
+      this.retryReads();
+    });
     const forgets = registeredForgets(options.surfaces);
     // S12: once per unpair, after the device key and the paired record are gone; one plugin's failure costs only itself.
     this.daemons.onUnpaired(daemon => {

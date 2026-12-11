@@ -42,17 +42,17 @@ export interface BuiltSite {
 }
 
 /** `vite build` of the app into `<work>/dist` (or the folder `FY_BAD_NETWORK_DIST` names), signed as release 1. */
-export const buildSite = async (): Promise<BuiltSite> => {
+export const buildSite = async (relayDirectory = 'off'): Promise<BuiltSite> => {
   const work = await mkdtemp(join(tmpdir(), 'fy-bad-network-'));
   let dist = process.env.FY_BAD_NETWORK_DIST ?? '';
   if (dist === '') {
     dist = join(work, 'dist');
     run(['bun', 'run', 'build:fy-render-shell']);
-    // The relay directory is OFF, as in CI: the page must never look for a hosted relay.
+    // The relay directory is OFF, as in CI: the page must never look for a hosted relay (unless a test serves its own).
     const build = Bun.spawnSync(['bunx', 'vite', 'build', '--outDir', dist, '--emptyOutDir'], {
       cwd: packageRoot,
       // NODE_ENV=production: the shipped build, whatever shell it runs from (a development bundle never registers the worker).
-      env: { ...process.env, NODE_ENV: 'production', FY_RELAY_DIRECTORY_ORIGIN: 'off' },
+      env: { ...process.env, NODE_ENV: 'production', FY_RELAY_DIRECTORY_ORIGIN: relayDirectory },
       stdout: 'pipe',
       stderr: 'pipe',
     });
