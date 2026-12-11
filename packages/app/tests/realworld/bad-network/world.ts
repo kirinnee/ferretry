@@ -6,7 +6,9 @@
  * 127.0.0.1 on an ephemeral port; the site and both shapers listen on 127.0.0.1 ephemeral ports; the relay directory is OFF in
  * the build. Nothing here reaches outside this machine.
  */
-import { rm } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { cp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { type RouteEntry, type StartedDaemon, startDaemon } from '../../../../../scripts/test/two-release/daemon.ts';
 import { realDaemonRegistry } from '../../../../../scripts/test/two-release/real-release.ts';
@@ -19,6 +21,7 @@ import {
 } from '../../../../../scripts/test/shaper/index.ts';
 import { sharedChromium } from '../../support/browser/index.ts';
 import { type BuiltSite, buildSite, serveSite } from './site.ts';
+import { startCompiledDaemon } from './compiled-daemon.ts';
 import {
   ANSWER_FERRET,
   LEAD_FERRET,
@@ -45,7 +48,7 @@ interface ShaperBytes {
 }
 
 export interface World {
-  readonly daemon: StartedDaemon;
+  readonly daemon: Pick<StartedDaemon, 'home' | 'url' | 'adminToken' | 'stop' | 'routeMeter'>;
   readonly built: BuiltSite;
   readonly siteShaper: Shaper;
   readonly daemonShaper: Shaper;
@@ -96,7 +99,14 @@ const PHONE = {
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
 } as const;
 
-export const startWorld = async (options: { readonly seed: number; readonly talk?: boolean }): Promise<World> => {
+export const startWorld = async (options: {
+  readonly seed: number;
+  readonly talk?: boolean;
+  readonly board?: boolean;
+  readonly voiceModels?: string;
+  /** A compiled `fyd` to run as a process instead of the in-process daemon (the speech host needs one). */
+  readonly daemonBinary?: string;
+}): Promise<World> => {
   const built = await buildSite();
   // Whatever startup has made so far is released, newest first, if a later step of startup fails.
   const release: (() => unknown)[] = [() => rm(built.work, { recursive: true, force: true })];
@@ -105,6 +115,16 @@ export const startWorld = async (options: { readonly seed: number; readonly talk
   try {
     const site = serveSite(built.files);
     release.push(() => site.stop());
+    const seedHome = async (home: string): Promise<void> => {
+      await plantFerrets(home);
+      if (harness !== undefined) await plantTalk(home);
+      // Speech already installed elsewhere: its model files are COPIED (the source is only read) into this home.
+      if (options.voiceModels !== undefined)
+        await cp(options.voiceModels, join(home, 'state', 'voice', 'models'), {
+          recursive: true,
+          mode: constants.COPYFILE_FICLONE,
+        });
+    };
     const generated = (await import('../../../src/generated/surfaces.ts')) as unknown as {
       generated: { appVersion: string };
     };
@@ -114,14 +134,20 @@ export const startWorld = async (options: { readonly seed: number; readonly talk
         version: generated.generated.appVersion,
         workOn: true,
         meterRoutes: true,
-        seed: async home => {
-          await plantFerrets(home);
-          if (harness !== undefined) await plantTalk(home);
-        },
+        seed: seedHome,
       });
     // The talking ferret's pane runs a stand-in `claude`: the daemon is built (and later asked to start the ferret) with ONLY
     // the fake harness folder on its PATH, which its own test-mode guard requires.
-    const daemon = harness === undefined ? await boot() : await harness.withPath(boot);
+    const daemon =
+      options.daemonBinary !== undefined
+        ? await startCompiledDaemon({
+            binary: options.daemonBinary,
+            seed: seedHome,
+            path: harness?.dir ?? process.env.PATH ?? '/usr/bin:/bin',
+          })
+        : harness === undefined
+          ? await boot()
+          : await harness.withPath(boot);
     release.push(() => daemon.stop());
     if (harness !== undefined) release.push(() => endPrivateTmux(harness.tmux, daemon.home));
     const token = await daemon.adminToken();
@@ -143,7 +169,10 @@ export const startWorld = async (options: { readonly seed: number; readonly talk
     // A CI run has no hands for a passkey: the owner at the machine turns the unlock off (what `fy daemon security set unlockOnOpen false` does).
     const unlock = await adminCall('PATCH', '/v1/security', { unlockOnOpen: false });
     if (unlock.status !== 200) throw new Error(`turning the unlock off answered ${unlock.status}`);
-    const boardItems = await raiseLeadBoard((method, path, body) => adminCall(method, path, body, LEAD_FERRET));
+    const boardItems =
+      options.board === false
+        ? 0
+        : await raiseLeadBoard((method, path, body) => adminCall(method, path, body, LEAD_FERRET));
     const daemonAddress = new URL(daemon.url);
     const siteShaper = startShaper({
       label: 'site',
