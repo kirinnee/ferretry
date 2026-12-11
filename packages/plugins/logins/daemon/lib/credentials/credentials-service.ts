@@ -967,7 +967,6 @@ export class FleetCredentialsService {
         : { cliMissing: true as const }),
       ...this.#healthFields(entry.id),
       // The login file's own words, as written: absent stays absent (no default), so Warden and onboarding read what the person said.
-      ...(entry.credential.pool === undefined ? {} : { pool: entry.credential.pool }),
       ...(entry.credential.provider === undefined ? {} : { provider: entry.credential.provider }),
       signIn: signInAct(this.deps.catalog.signInTarget(entry)),
       checkNow: checkAct(entry),

@@ -13,7 +13,6 @@ import type { ReactNode } from 'react';
 import type { HarnessView } from '../../../contract/index.ts';
 import { copyTextOf } from '../../../app/features/sign-in/machine-sign-in.tsx';
 import { type FlowOf, SignInPage } from '../../../app/features/sign-in/sign-in-page.tsx';
-import type { PoolFiles } from '../../../app/features/sign-in/pool-files.ts';
 import type { BuiltinRuntimesAnswer } from '../../../app/features/sign-in/builtin-runtimes.ts';
 
 ensureDom();
@@ -67,8 +66,6 @@ const fakeStep = (memory: Record<string, unknown>) => {
 };
 
 interface Options {
-  /** What each login's file names (`null`: no file of its own); a login not listed names none. */
-  readonly pools?: Readonly<Record<string, 'personal' | 'work' | null>>;
   readonly commandOf?: (key: string) => Promise<string | undefined>;
   readonly readCount?: { tools: number };
   readonly tools?: readonly HarnessView[];
@@ -85,17 +82,8 @@ const flowOf: FlowOf = (row, way): ReactNode => {
 
 const subscribers = new Set<() => void>();
 
-const written: { loginId: string; pool: string }[] = [];
 const mountPage = async (options: Options = {}) => {
   opened.length = 0;
-  written.length = 0;
-  const files: PoolFiles = {
-    read: async id => (options.pools?.[id] === undefined ? undefined : options.pools[id]),
-    set: async (loginId, pool) => {
-      written.push({ loginId, pool });
-      return 'applied';
-    },
-  };
   subscribers.clear();
   const fake = fakeStep(options.memory ?? { agentsOn: 'claude-code,codex' });
   const current = { read: options.logins ?? (() => loginList()) };
@@ -112,7 +100,6 @@ const mountPage = async (options: Options = {}) => {
         return () => subscribers.delete(onChange);
       }}
       flowOf={flowOf}
-      pools={files}
       {...(options.commandOf === undefined ? {} : { commandOf: options.commandOf })}
       {...(options.makeRuntimes === undefined ? {} : { makeRuntimes: options.makeRuntimes })}
     />,
@@ -272,102 +259,12 @@ describe('a read that fails', () => {
         }}
         subscribe={() => () => undefined}
         flowOf={flowOf}
-        pools={{ read: async () => undefined, set: async () => 'applied' }}
       />,
     );
     await settle();
     expect(view.container.textContent).toContain('not allowed');
     expect(fake.calls).toEqual(['ready']);
     expect(fake.held.save).toBeNull();
-  });
-});
-
-const segment = (loginId: string, pool: 'personal' | 'work'): HTMLElement =>
-  must(
-    view?.container.querySelector<HTMLElement>(`[data-pool-choice="${loginId}"] [data-segment="${pool}"]`),
-    `${loginId} ${pool}`,
-  );
-const checked = (loginId: string): string[] =>
-  [...(view?.container.querySelectorAll(`[data-pool-choice="${loginId}"] [aria-checked="true"]`) ?? [])].map(
-    node => node.getAttribute('data-segment') ?? '',
-  );
-
-describe('Personal / Work on a login', () => {
-  it('draws ONE two-way choice for each login that exists, nothing chosen, and writes nothing on its own', async () => {
-    await mountPage({ logins: () => loginList(ready('claude-code')) });
-    expect(view?.container.querySelectorAll('[data-pool-choice]').length).toBe(1);
-    const group = must(view?.container.querySelector('[data-pool-choice="claude-code-main"]'), 'group');
-    expect([...group.querySelectorAll('[role="radio"]')].map(node => node.textContent)).toEqual(['Personal', 'Work']);
-    expect(checked('claude-code-main')).toEqual([]);
-    expect(written).toEqual([]);
-  });
-
-  it('draws none for a tool that has no login yet (the row says Sign in)', async () => {
-    await mountPage({ memory: { agentsOn: 'codex' } });
-    expect(view?.container.querySelector('[data-pool-choice]')).toBeNull();
-  });
-
-  it('shows the pool the login file already names', async () => {
-    await mountPage({ logins: () => loginList(ready('claude-code')), pools: { 'claude-code-main': 'work' } });
-    expect(checked('claude-code-main')).toEqual(['work']);
-  });
-
-  it('draws none for a login with no file of its own', async () => {
-    await mountPage({ logins: () => loginList(ready('claude-code')), pools: { 'claude-code-main': null } });
-    expect(view?.container.querySelector('[data-pool-choice]')).toBeNull();
-  });
-
-  it("a press writes that login's pool, once, and shows it chosen", async () => {
-    await mountPage({ logins: () => loginList(ready('claude-code')) });
-    await interact(() => segment('claude-code-main', 'personal').click());
-    await settle();
-    expect(written).toEqual([{ loginId: 'claude-code-main', pool: 'personal' }]);
-    expect(checked('claude-code-main')).toEqual(['personal']);
-  });
-
-  it('changing it writes the new pool', async () => {
-    await mountPage({ logins: () => loginList(ready('claude-code')), pools: { 'claude-code-main': 'personal' } });
-    await interact(() => segment('claude-code-main', 'work').click());
-    await settle();
-    expect(written).toEqual([{ loginId: 'claude-code-main', pool: 'work' }]);
-  });
-
-  it('a refused write says why, writes nothing more and leaves the choice as it was', async () => {
-    const fake = fakeStep({ agentsOn: 'claude-code,codex' });
-    view = await mount(
-      <SignInPage
-        step={fake.step}
-        readTools={async () => [CLAUDE, CODEX]}
-        readLogins={async () => loginList(ready('claude-code'))}
-        subscribe={() => () => undefined}
-        flowOf={flowOf}
-        pools={{
-          read: async () => undefined,
-          set: async () => {
-            throw new Error('the file changed');
-          },
-        }}
-      />,
-    );
-    await settle();
-    await interact(() => segment('claude-code-main', 'work').click());
-    await settle();
-    expect(view.container.querySelector('[data-pool-note]')?.textContent).toContain('the file changed');
-    expect(checked('claude-code-main')).toEqual([]);
-  });
-
-  it('never blocks Next: choosing nothing, or choosing, leaves the hold exactly what the sign-ins say', async () => {
-    const { held } = await mountPage({ logins: () => loginList(ready('claude-code')) });
-    await expect(held.save?.()).rejects.toThrow('Sign in to Codex, or press Later.');
-    await interact(() => segment('claude-code-main', 'work').click());
-    await settle();
-    await expect(held.save?.()).rejects.toThrow('Sign in to Codex, or press Later.');
-  });
-
-  it('is no second primary: the choice is radios, and the page still draws only the two ways as buttons', async () => {
-    await mountPage({ logins: () => loginList(ready('claude-code')) });
-    const buttons = [...(view?.container.querySelectorAll('button:not([role="radio"])') ?? [])];
-    expect(buttons.map(button => button.textContent)).toEqual(['Sign in', 'Use an API key']);
   });
 });
 
@@ -387,15 +284,6 @@ describe('a tool that signs in through its own CLI on this machine', () => {
     expect(view?.container.querySelector('[data-sign-in-way="key"]')).toBeNull();
     expect(view?.container.querySelector('[data-sign-in-command]')).toBeNull();
     expect(opened).toEqual([]);
-  });
-
-  it('gets no Personal / Work choice: it holds no login of ours, so there is no file to mark', async () => {
-    await mountPage({ tools: [AGY], memory: { agentsOn: 'antigravity' } });
-    await press('sign-in');
-    await settle();
-    expect(view?.container.querySelector('[data-pool-choice]')).toBeNull();
-    expect(view?.container.querySelector('[data-sign-in-pools]')).toBeNull();
-    expect(written).toEqual([]);
   });
 
   it('on the press shows the short name with a Copy button, the steps and the phone note; no flow is opened', async () => {
@@ -497,20 +385,6 @@ describe('the built-in Ferretry row', () => {
   it("shows the harness contract's subscription sentence, word for word", async () => {
     await mountPage({ tools: [FREE, STRICT], memory });
     expect(view?.container.querySelector('[data-sign-in-refusal]')?.textContent).toBe(SUBSCRIPTION_REFUSAL);
-  });
-
-  it('keeps the Personal / Work choice for a key login that drives it', async () => {
-    const keyLogin = sampleLogin('ferretry-key', {
-      harness: 'codex',
-      harnesses: ['ferretry-free', 'ferretry-strict'] as never,
-      status: status('needs_sign_in'),
-    });
-    await mountPage({
-      tools: [FREE, STRICT],
-      memory,
-      logins: () => loginList(keyLogin),
-    });
-    expect(view?.container.querySelector('[data-sign-in-pools]')).not.toBeNull();
   });
 
   describe('Next makes its runtimes', () => {

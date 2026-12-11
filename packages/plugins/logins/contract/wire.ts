@@ -92,13 +92,6 @@ export type LoginStatusReason = z.infer<typeof LoginStatusReasonSchema>;
 export const LoginStoreSchema = z.enum(['host', 'ferretry', 'environment']);
 export type LoginStore = z.infer<typeof LoginStoreSchema>;
 
-/**
- * Which pool a login belongs to. A login with no pool is never an automatic move's target and is never moved by one
- * (fail closed): the owner says `personal` or `work` before Ferretry may shift ferrets on or off it.
- */
-export const LoginPoolSchema = z.enum(['personal', 'work']);
-export type LoginPool = z.infer<typeof LoginPoolSchema>;
-
 /** The provider a login really is, for a `store: environment` login whose harness does not say (a Claude 1-year token). */
 export const LoginProviderSchema = z.enum(['anthropic', 'openai']);
 export type LoginProvider = z.infer<typeof LoginProviderSchema>;
@@ -476,8 +469,6 @@ export const LoginViewSchema = z.strictObject({
   signOut: LoginSignOutSchema,
   /** `store: environment` only: its variables, its preset, what it still needs and its Test. */
   environment: LoginEnvironmentSchema.optional(),
-  /** The pool the login file names. Absent: never an automatic move's target and never moved by one (fail closed). */
-  pool: LoginPoolSchema.optional(),
   /** The provider the login really is (a `store: environment` Claude token login says `anthropic`). */
   provider: LoginProviderSchema.optional(),
   /**
@@ -1291,11 +1282,15 @@ export const LoginTokenReferenceSchema = z.string().refine(
 export const LoginFileSchema = z.strictObject({
   harness: HarnessKindSchema,
   store: LoginStoreFileSchema.default('ferretry'),
-  pool: LoginPoolSchema.optional(),
   provider: LoginProviderSchema.optional(),
   token: LoginTokenReferenceSchema.optional(),
   tokenIssuedAt: InstantSchema.optional(),
   label: z.string().min(1).optional(),
+  // pool was removed (F9010); an old file may still carry it, and it is ignored.
+  pool: z
+    .unknown()
+    .transform((): undefined => undefined)
+    .optional(),
   clonedFrom: z.string().min(1).optional(),
   clonedFromDaemon: z.string().min(1).optional(),
   clonedFromKey: z.string().min(1).optional(),
