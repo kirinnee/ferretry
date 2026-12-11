@@ -4,7 +4,7 @@
  *
  * The shell owns the sealed session and the generated client; this owns which carrier each session's socket crosses:
  *
- * - **The walk** is the preference's order (`carrierOrder`): the daemon's own addresses of each kind in the daemon's
+ * - **The walk** is the preference's order (`carrierOrder`; the unchosen default's is `DEFAULT_ORDER`, tunnel then relay): the daemon's own addresses of each kind in the daemon's
  *   order, WebRTC through its dialer, a published tunnel, and the hosted relay last — reached only by exhaustion, and
  *   only when the daemon authored no rendezvous, so the directory never delays a direct-first attempt.
  * - **The winner is remembered** per daemon once the daemon ACCEPTS a session over it, and tried first; when it stops
@@ -47,6 +47,7 @@ import {
   type CarrierPreference,
   CARRIER_PREFERENCE_LABEL,
   carrierOrder,
+  DEFAULT_ORDER,
   DEFAULT_CARRIER_PREFERENCE,
 } from '../lib/carrier-preference.ts';
 import type { CarrierOutage } from '../lib/connection-health.ts';
@@ -707,7 +708,7 @@ export class CarrierRouter {
     const winner = entry.choice?.ok === true && !entry.fellBack ? entry.choice.method : undefined;
     if (winner !== undefined) yield this.#leg(daemon, winner);
     const authored = daemonCarriers(daemon);
-    for (const kind of carrierOrder(plan.preference)) {
+    for (const kind of plan.fallsBackToPairedDirect ? DEFAULT_ORDER : carrierOrder(plan.preference)) {
       if (kind === 'webrtc') {
         if (this.deps.webrtc === undefined) plan.why = WEBRTC_UNAVAILABLE;
         if (winner === undefined || !sameCarrier(WEBRTC, winner)) yield this.#leg(daemon, WEBRTC);

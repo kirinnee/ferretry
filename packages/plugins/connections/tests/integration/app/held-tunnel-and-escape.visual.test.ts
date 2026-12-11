@@ -4,7 +4,7 @@
  * 1. Turning a machine's tunnel on, when the daemon HOLDS the switch (`202 { held, view }`), says "Waiting for your OK" and
  *    no error — through the real introducer, tunnel store and selector (`fixtures/tunnel-held-wire-scene.tsx`).
  * 2. "Tunnel only" cannot be SAVED while the machine publishes no tunnel (greyed, with the reason), and a device already
- *    stuck on a carrier it cannot reach over sees "Use the default (Relay)", which clears the choice
+ *    stuck on a carrier it cannot reach over sees "Use the default", which clears the choice
  *    (`fixtures/carrier-escape-scene.tsx`).
  *
  * Set `FY_P0_TUNNEL_SHOTS_DIR` to keep the pictures (1280 and 390, light and dark).
@@ -159,12 +159,12 @@ describe('"Tunnel only" while the machine publishes no tunnel', () => {
 describe('a device stuck on a carrier it cannot reach over', () => {
   for (const viewport of VIEWPORTS)
     for (const theme of THEMES)
-      it(`is offered "Use the default (Relay)", which clears the choice (${viewport.name}, ${theme})`, async () => {
+      it(`is offered "Use the default", which clears the choice (${viewport.name}, ${theme})`, async () => {
         await open('escape', `scene=stuck&theme=${theme}`, viewport, async tab => {
           const line = tab.locator('[data-carrier-escape="d1"]');
           await line.waitFor({ state: 'visible' });
           expect(await line.innerText()).toContain('This device can’t reach Studio laptop over “Tunnel only”.');
-          const action = tab.getByRole('button', { name: 'Use the default (Relay)' });
+          const action = tab.getByRole('button', { name: 'Use the default' });
           expect((await action.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
           expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `escape-${viewport.name}-${theme}.png`) });

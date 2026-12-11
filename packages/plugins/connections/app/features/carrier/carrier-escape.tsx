@@ -5,7 +5,7 @@
  * nowhere to go: every screen of the machine is replaced by "this device cannot reach this daemon", and the preference
  * that caused it lives on a screen of the very machine it hides. The preference is this browser's own, so clearing it
  * needs no machine. This view is mounted once at the frame root (a device view), whatever screen is open, and says so
- * for each machine that is in an outage on a carrier its person narrowed to: one button, "Use the default (Relay)",
+ * for each machine that is in an outage on a carrier its person narrowed to: one button, "Use the default",
  * which forgets the choice and sends nothing to the machine.
  */
 
@@ -26,7 +26,7 @@ export interface CarrierEscapePorts {
 }
 
 /** Said when the escape is offered. */
-const CARRIER_ESCAPE_ACTION = 'Use the default (Relay)';
+const CARRIER_ESCAPE_ACTION = 'Use the default';
 
 /**
  * The choice that is to blame, if any: a preference that narrows the walk (anything but Auto) for a machine that is in

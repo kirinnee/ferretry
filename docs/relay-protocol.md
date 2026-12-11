@@ -38,7 +38,9 @@ among them. Which carriers a daemon holds is the daemon's answer rather than the
 that a person may choose a carrier per device and machine — Auto, WebRTC only, tunnel only or relay
 only (§15) — and a later decision the same day made **Relay the default**, with no Auto mode unless it
 is chosen: a device and machine nobody chose for goes through the relay (each rendezvous the daemon
-published, in its own order, then the hosted fallback). Auto stays an explicit option — direct first,
+published, in its own order, then the hosted fallback). **Later, on 2026-12-11, the unchosen default became "the
+tunnel when this machine published one, then the relay, then the address paired over"** (§15): nothing else about the
+default changed, and a chosen "Relay only" still walks the relay alone. Auto stays an explicit option — direct first,
 because direct has fewer hops and fewer observers; then WebRTC; then a tunnel when the daemon published
 one; then the relays. This retires the earlier rule that a conforming product has no carrier
 chooser. What it does not retire: nothing has to be chosen to work, a carrier is still chosen by
@@ -3165,17 +3167,17 @@ and §7's records, and nothing a carrier operator holds can read, alter or inser
 
 **A connection preference is per device and per machine**, chosen in the PWA's Settings › This
 device and in the Connection status popover, and stored in that browser keyed by the daemon's
-fingerprint. **Relay is the default**: a machine with no stored choice is walked as Relay, and Auto is a value a person has to pick. **"Relay only" is a choice, and is stored** — a saved `relay` is told apart from no saved value, because only the unchosen default may fall back (below). A device that held the earlier Auto-by-absence default moves to Relay on its first read of the current storage key; a deliberate WebRTC-only or Tunnel-only choice is carried forward as it was. It is never sent to the daemon and the daemon never reads one: the daemon still
+fingerprint. **The default is tunnel, then relay**: a machine with no stored choice is walked tunnel first (when this machine's daemon published one), then relay, then the address paired over, and Auto is a value a person has to pick. **"Relay only" is a choice, and is stored** — a saved `relay` is told apart from no saved value, because only the unchosen default may fall back (below). A device that held the earlier Auto-by-absence default moves to Relay on its first read of the current storage key; a deliberate WebRTC-only or Tunnel-only choice is carried forward as it was. It is never sent to the daemon and the daemon never reads one: the daemon still
 publishes the carriers it holds (§13), and the preference decides only which of them this browser
 walks, and in what order.
 
-| Preference      | Walk                                        | Notes                                                                                                                                                                                                                                                                                  |
-| --------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Auto**        | direct → WebRTC → tunnel → relay            | Chosen, never the default. Direct stays first because it has the fewest parties; WebRTC is the first remote carrier. A tunnel is tried only when the daemon published one. A WebRTC attempt costs about 0.4 s when it works and is bounded by its ICE deadline when it does not (§16). |
-| **WebRTC only** | WebRTC                                      | The relay (or direct) session is still used to **introduce** the two ends — signalling only, never the session's bytes.                                                                                                                                                                |
-| **Tunnel only** | tunnel                                      | Dials the tunnel this device kept; when there is none, or it does not carry, asks the daemon where it is (below). Says "not set up by the operator" when the hosted service advertises `available: false`, and "this machine has no tunnel yet" when the daemon still names none.      |
-| **Relay only**  | relay (published, then the hosted fallback) | Chosen, and strict: never anything else, even when the relay cannot be reached.                                                                                                                                                                                                        |
-| **Default**     | relay, then the address paired over         | What a machine that nobody chose for is on. It walks the relay first, every session; when the relay carries nothing, the **direct address this device paired over** does (below).                                                                                                      |
+| Preference      | Walk                                        | Notes                                                                                                                                                                                                                                                                                                                                                           |
+| --------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Auto**        | direct → WebRTC → tunnel → relay            | Chosen, never the default. Direct stays first because it has the fewest parties; WebRTC is the first remote carrier. A tunnel is tried only when the daemon published one. A WebRTC attempt costs about 0.4 s when it works and is bounded by its ICE deadline when it does not (§16).                                                                          |
+| **WebRTC only** | WebRTC                                      | The relay (or direct) session is still used to **introduce** the two ends — signalling only, never the session's bytes.                                                                                                                                                                                                                                         |
+| **Tunnel only** | tunnel                                      | Dials the tunnel this device kept; when there is none, or it does not carry, asks the daemon where it is (below). Says "not set up by the operator" when the hosted service advertises `available: false`, and "this machine has no tunnel yet" when the daemon still names none.                                                                               |
+| **Relay only**  | relay (published, then the hosted fallback) | Chosen, and strict: never anything else, even when the relay cannot be reached.                                                                                                                                                                                                                                                                                 |
+| **Default**     | tunnel, relay, then the address paired over | What a machine that nobody chose for is on. It tries the tunnel first, only when the daemon published one (it is never asked for one); then the relay; when neither carries, the **direct address this device paired over** does (below). Why tunnel first: the tunnel was as fast as the relay when measured (PR body of the change that made it the default). |
 
 The walk's rules from §13 are unchanged inside each preference: the carrier is chosen by **trying**
 it, only a transport failure from a replay-safe request advances, a winner is remembered for the
@@ -3183,17 +3185,17 @@ life of the connection, and a surface always names the live carrier and why the 
 over. A preference that leaves nothing to try is a stated failure — "Tunnel only — this machine has no
 tunnel yet" — never a silent fall back to a carrier the person excluded.
 
-**The default falls back to the address this device paired over.** Relay is the owner's default and
-asks nothing, but a device that paired over a direct address and then cannot reach a relay — none
-discovered, or one that does not answer — would otherwise be blocked for good, with the machine's own
-Connection setting hidden behind the block. So an **unchosen** Relay tries the relay first and, when it
-carries nothing, dials the address recorded at pairing (the link's address; nothing discovered, published
+**The default falls back to the address this device paired over.** The default (tunnel, then relay) is the owner's
+choice and asks nothing, but a device that paired over a direct address and then can reach neither a tunnel nor a
+relay — none published or discovered, or none that answers — would otherwise be blocked for good, with the machine's own
+Connection setting hidden behind the block. So an **unchosen** default tries the tunnel (when published), then the relay, and, when
+they carry nothing, dials the address recorded at pairing (the link's address; nothing discovered, published
 later or guessed). Only a record carrying the **positive mark** that this device paired over that address
 (`pairedOver: 'direct'`, written by the pairing that actually crossed it) has one. A record without the mark —
 every record made before it existed (relayed or not) and a pairing that crossed a relay — holds the link's
 address but no proof this device ever reached it, so it gets no fallback: it behaves as Relay only always did, with
 the relay Why line and the Connection link, and gains the mark only by pairing again. The stored preference has one
-reading — an absent entry is the default, Relay, unchosen — with no old-format branch. The session is the ordinary authenticated one — same proof, same
+reading — an absent entry is the default, tunnel then relay, unchosen — with no old-format branch. The session is the ordinary authenticated one — same proof, same
 device key, governed exactly as a relayed arrival. Every surface that names the live carrier says it
 is direct **because the relay failed** ("Couldn’t reach it through the relay, using the direct
 connection."), and says it for as long as **any** live session of that machine — a request lane, the bulk
