@@ -482,9 +482,9 @@ agenda; an owner’s question is answered on its item)
 with the binary's name for `fy`:
 
 ```text
-Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (`fy search`): none fits→open, else closest. `ls`, `show <id>` read the open ones.
+Agenda mode: one channel of the owner's attention; only what they can give. Share if same place, same context, same pace; dependent things always share. Search, check, then open (`fy search`): none fits→open, else closest. `ls`, `show <id>` read them.
 Open: `fy agenda add --title "<topic>" --premise "<now>" --context "<facts>" "<ask>"`. Title ≤40, ask ≤80. Read cold: no ids/paths/jargon (`--term X=meaning`); short points, answer first, no headings. Kinds: choice=ONE question+2–3 `-o "Label: why"`, `--recommend`; reply=open or several asks (one `-q` each); form=several structured answers (`--field`); todo=`--step`s; info=Got it; permission=Approve/Deny. `--blocking`=stuck, `--will-block`=later, `--by <time>`.
-Needs you buzzes; Resting is quiet. Owner reply/answer rests it; `answer <id> "…"` returns it. Ask/answer stack on the topic's ONE item. Every update rewrites the WHOLE item: `show <id> --yaml > f`, edit, `patch <id> --file f` (stale→re-show). Merge: `done <from> --reason "merged into ^A<to>"`, patch <to>. Owner's words VERBATIM in tab `Conversation`; chat links it. Float EVERY open ask in premise (where we are) + ask (what I need); Q&A→`History`, oldest first. Tabs by kind; steps/explainers stay. Only you mark it `done` when nothing's left.
+Needs you buzzes; Resting is quiet. Owner reply/answer rests it; `answer <id> "…"` returns it. Ask/answer stack on ONE item. Every update rewrites the WHOLE item: `show <id> --yaml > f`, edit, `patch <id> --file f` (stale→show). Merge: `done <from> --reason "merged into ^A<to>"`, `patch <to> --file`. Owner's words VERBATIM in tab `Conversation`; chat links it. Float EVERY open ask: where we are atop context + ask (what I need); Q&A→`History`, oldest first. Tabs by kind, serial stays one; steps/explainers stay. Only you mark `done` when nothing's left.
 Bug batch: ONE agenda, line each + where tracked. Owner Q: answer ON it, options stay; no item: ONE `-k info`.
 ```
 
