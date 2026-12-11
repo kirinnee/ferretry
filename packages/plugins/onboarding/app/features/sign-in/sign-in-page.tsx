@@ -21,7 +21,7 @@ import { BUILTIN_ROW } from '../agents/agents-model.ts';
 import type { BuiltinRuntimesAnswer } from './builtin-runtimes.ts';
 import { PoolChoice } from './pool-choice.tsx';
 import type { PoolFiles } from './pool-files.ts';
-import { MachineSignIn } from './machine-sign-in.tsx';
+import { MachineSignIn, programOf } from './machine-sign-in.tsx';
 import {
   type SignInRow,
   type Way,
@@ -222,7 +222,12 @@ export function SignInPage({
                 )}
                 {way === undefined ? null : state.kind === 'machine' ? (
                   commands[row.key] === undefined ? null : (
-                    <MachineSignIn label={row.label} command={commands[row.key] ?? undefined} onCheck={check} />
+                    <MachineSignIn
+                      label={row.label}
+                      program={programOf(row.key)}
+                      command={commands[row.key] ?? undefined}
+                      onCheck={check}
+                    />
                   )
                 ) : (
                   flowOf(row, way, onAct)
