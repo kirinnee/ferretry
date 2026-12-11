@@ -3,7 +3,7 @@ id: compact
 nav: { side: left, style: rail, items: [ferrets, agenda, asks, board, projects, insights, settings] }
 side: { show: never, holds: panels }
 top: [daemon-picker, search]
-composer.tools: [attachments, dictation, runtime-picker, composer-quota]
+composer.tools: [attachments, dictation, voice-mode-button, runtime-picker, composer-quota]
 panels:
   ferret.side: [queue]
 density: compact

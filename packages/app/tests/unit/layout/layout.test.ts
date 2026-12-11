@@ -67,7 +67,12 @@ const surfaces = [
   plugin('skills', { panels: [{ id: 'skills', slot: 'ferret.side', order: 50 }] }),
   plugin('ferrets-instructions', { panels: [{ id: 'instructions', slot: 'ferret.side', order: 41 }] }),
   // The ids and orders the real manifests declare for `composer.tools` (voice, conversation, runtimes, usage).
-  plugin('voice', { panels: [{ id: 'dictation', slot: 'composer.tools', order: 20 }] }),
+  plugin('voice', {
+    panels: [
+      { id: 'dictation', slot: 'composer.tools', order: 20 },
+      { id: 'voice-mode-button', slot: 'composer.tools', order: 25 },
+    ],
+  }),
   plugin('conversation-files', { panels: [{ id: 'attachments', slot: 'composer.tools', order: 10 }] }),
   plugin('runtimes', { panels: [{ id: 'runtime-picker', slot: 'composer.tools', order: 10 }] }),
   plugin('quota', { panels: [{ id: 'composer-quota', slot: 'composer.tools', order: 90 }] }),
@@ -240,13 +245,13 @@ describe('the owner layout and this device (§5.3)', () => {
 });
 
 describe('the frame plan', () => {
-  test('every built-in layout draws the four composer.tools panels, in the order the composer always drew them', () => {
+  test('every built-in layout draws the five composer.tools panels, in the order the composer always drew them', () => {
     for (const layout of [DEFAULT_LAYOUT, COMPACT_LAYOUT]) {
       for (const viewport of ['wide', 'phone'] as const) {
         const ids = planFrame(resolveLayout(layout, viewport), views)
           .panels('composer.tools')
           .map(panel => panel.id);
-        expect(ids).toEqual(['attachments', 'dictation', 'runtime-picker', 'composer-quota']);
+        expect(ids).toEqual(['attachments', 'dictation', 'voice-mode-button', 'runtime-picker', 'composer-quota']);
       }
     }
   });
@@ -290,6 +295,7 @@ describe('the frame plan', () => {
     expect(plan.panels('composer.tools').map(p => p.id)).toEqual([
       'attachments',
       'dictation',
+      'voice-mode-button',
       'runtime-picker',
       'composer-quota',
     ]);

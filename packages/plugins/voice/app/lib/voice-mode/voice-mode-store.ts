@@ -17,6 +17,13 @@ import { useSyncExternalStore } from 'react';
 import type { ReplyPlayer } from '../stream/voice-stream.ts';
 import type { LiveSink } from './live-lines.ts';
 
+/** What the notice offers when the machine has no speech: its name, the download's size, and whether an install is already going. */
+export interface SpeechOffer {
+  readonly machine: string;
+  readonly sizeBytes: number;
+  readonly installing: boolean;
+}
+
 type VoiceModeEngine = 'machine' | 'phone';
 
 export interface VoiceModeState {
@@ -29,6 +36,8 @@ export interface VoiceModeState {
   readonly banner: string | null;
   /** Why voice mode is not running, when it stopped by itself or could not start. Cleared by Dismiss or the next start. */
   readonly notice: string | null;
+  /** With `notice`: the machine has no speech, and the notice carries the button that installs it. */
+  readonly offer?: SpeechOffer;
   /** The sound output created inside the tap that started voice mode; the panel plays the machine's voice through it. */
   readonly player?: ReplyPlayer;
   /**
@@ -69,7 +78,7 @@ export interface VoiceModeStore {
   /** The person's Mute / Unmute. Kept across a handoff between engines; a new voice mode starts unmuted. */
   setMuted(ferretId: string, muted: boolean): void;
   /** Ends voice mode for the ferret. `notice` is shown above the composer until it is dismissed. */
-  end(ferretId: string, notice?: string): void;
+  end(ferretId: string, notice?: string, offer?: SpeechOffer): void;
   dismiss(ferretId: string): void;
   /** The panel's machine voice for live lines (`null` when it goes). Not part of what is drawn, so it never re-renders anything. */
   attachLive(ferretId: string, sink: LiveSink | null): void;
@@ -119,7 +128,7 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       if (current === undefined || !current.active || current.muted === muted) return;
       set(ferretId, { ...current, muted });
     },
-    end: (ferretId, notice) => {
+    end: (ferretId, notice, offer) => {
       const current = states.get(ferretId);
       if (current === undefined && notice === undefined) return;
       if (current !== undefined && !current.active && notice === undefined) return;
@@ -135,6 +144,7 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
               notice,
               session: '',
               muted: false,
+              ...(offer === undefined ? {} : { offer }),
             },
       );
     },
