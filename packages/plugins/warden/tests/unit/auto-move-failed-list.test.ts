@@ -4,6 +4,7 @@ import { AUTO_MOVE_FAILED_REF, AutoMoveFailures, WardenAutoMoveService } from '.
 import type { MachineAgendaPort, MachineMembersStore, MachineRaise } from '../../daemon/lib/machine-notices.ts';
 import { DEFAULT_WARDEN_CONFIG } from '../../daemon/lib/protocol.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
+import type { MoveProposal } from '../../daemon/lib/move-proposal.ts';
 import { enabled, NOW, session } from './sweep-harness.ts';
 
 /** A ferret on `claude-a-wrapper` sitting on a limit that has not reset. */
@@ -33,6 +34,7 @@ function wired(options: { moveFails: boolean }) {
     resolve: async ref => void resolved.push(ref),
   };
   const where = new Map<string, string>([['s1', 'claude-a-wrapper']]);
+  const asked: MoveProposal[] = [];
   const failures = new AutoMoveFailures(
     new Members(),
     machine,
@@ -58,6 +60,10 @@ function wired(options: { moveFails: boolean }) {
       if (options.moveFails) throw new Error('Ferrets refused: a job is running');
       where.set(sessionId, request.agent);
     },
+    propose: async proposal => {
+      asked.push(proposal);
+      return 'raised';
+    },
     resume: async () => undefined,
     agentOf: async sessionId => where.get(sessionId),
     ledger: {
@@ -72,18 +78,26 @@ function wired(options: { moveFails: boolean }) {
     failed: async (sessionId, detail, quiet) => await failures.note(sessionId, detail, quiet),
     settled: async () => await failures.reconcile(),
   });
-  return { service, where, raised, resolved };
+  /** The owner approves what the Warden asked last: the move is made now, and a move that does not take is what gets listed. */
+  const approve = async (mover: WardenAutoMoveService = service) => {
+    const proposal = asked.at(-1);
+    if (proposal === undefined) throw new Error('nothing was proposed');
+    return await mover.approve(proposal, config, NOW);
+  };
+  return { service, where, raised, resolved, approve };
 }
 
 describe('the ferrets the Warden could not move, from the auto-move service', () => {
-  it('should list a ferret whose move did not take, on the one machine item', async () => {
+  it('should list a ferret whose approved move did not take, on the one machine item', async () => {
     // Arrange
-    const { service, raised } = wired({ moveFails: true });
-
-    // Act
+    const { service, raised, approve } = wired({ moveFails: true });
     await service.run({ fleet: [limited()], config, nowMs: NOW });
 
+    // Act
+    const outcome = await approve();
+
     // Assert
+    should(outcome).have.property('refused');
     const last = raised.at(-1)!;
     should(last.ref).equal(AUTO_MOVE_FAILED_REF);
     should(last.members).eql(['s1']);
@@ -92,8 +106,10 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
 
   it('should drop it once the ferret was moved by someone else', async () => {
     // Arrange
-    const { service, where, resolved } = wired({ moveFails: true });
+    const { service, where, resolved, approve } = wired({ moveFails: true });
     await service.run({ fleet: [limited()], config, nowMs: NOW });
+    await approve();
+    resolved.length = 0;
 
     // Act: a person moved it; the limit is gone, so the next run finds nothing to move
     where.set('s1', 'claude-b-wrapper');
@@ -105,8 +121,10 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
 
   it('should drop it once the ferret was stopped', async () => {
     // Arrange
-    const { service, where, resolved } = wired({ moveFails: true });
+    const { service, where, resolved, approve } = wired({ moveFails: true });
     await service.run({ fleet: [limited()], config, nowMs: NOW });
+    await approve();
+    resolved.length = 0;
 
     // Act
     where.delete('s1');
@@ -118,7 +136,49 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
 
   it('should list nothing when the move took', async () => {
     // Arrange
-    const { service, raised } = wired({ moveFails: false });
+    const { service, raised, approve } = wired({ moveFails: false });
+    await service.run({ fleet: [limited()], config, nowMs: NOW });
+
+    // Act
+    const outcome = await approve();
+
+    // Assert
+    should(outcome).equal('moved');
+    should(raised).eql([]);
+  });
+
+  it('should drop a ferret from the list once the owner is asked to approve its move, and close the item when it was the last', async () => {
+    // Arrange
+    const closed: string[] = [];
+    const machine: MachineAgendaPort = {
+      raiseOrUpdate: async () => undefined,
+      resolve: async ref => void closed.push(ref),
+    };
+    const members = new Members();
+    const list = new AutoMoveFailures(
+      members,
+      machine,
+      { current: async () => ({ agent: 'claude-a-wrapper' }), candidate: async () => undefined },
+      () => '2026-11-06T09:00:00.000Z',
+    );
+    await list.note('s1', 'Not moved: the logins could not be read.');
+    await list.note('s2', 'Not moved: the logins could not be read.');
+
+    // Act
+    await list.forget('s1');
+    const afterFirst = Object.keys(members.value);
+    await list.forget('s2');
+    await list.forget('never-listed');
+
+    // Assert
+    should(afterFirst).eql(['s2']);
+    should(members.value).eql({});
+    should(closed).eql([AUTO_MOVE_FAILED_REF]);
+  });
+
+  it('should list nothing while a move is only proposed: nothing was tried', async () => {
+    // Arrange
+    const { service, raised } = wired({ moveFails: true });
 
     // Act
     await service.run({ fleet: [limited()], config, nowMs: NOW });
@@ -127,9 +187,9 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
     should(raised).eql([]);
   });
 
-  it('should keep working when the list itself fails: the sweep never throws over it', async () => {
+  it('should keep working when the list itself fails: an approval never throws over it', async () => {
     // Arrange
-    const { service } = wired({ moveFails: true });
+    const { service, approve } = wired({ moveFails: true });
     const broken = new WardenAutoMoveService({
       ...(service as unknown as { ports: ConstructorParameters<typeof WardenAutoMoveService>[0] }).ports,
       failed: async () => {
@@ -139,9 +199,10 @@ describe('the ferrets the Warden could not move, from the auto-move service', ()
         throw new Error('agenda down');
       },
     });
+    await service.run({ fleet: [limited()], config, nowMs: NOW });
 
     // Act
-    const run = broken.run({ fleet: [limited()], config, nowMs: NOW });
+    const run = approve(broken);
 
     // Assert
     await should(run).be.fulfilled();

@@ -1,5 +1,5 @@
 /**
- * The contracts the self-renewing-logins work builds on (P0): a login file's `pool`, `provider`, `token` and
+ * The contracts the self-renewing-logins work builds on (P0): a login file's `provider`, `token` and
  * `tokenIssuedAt`, a view's `ended` level and sign-in counter, and the request and answer shapes of the 1-year token
  * login. Nothing here has a behaviour yet; these pin what parses and what is refused.
  */
@@ -18,10 +18,9 @@ import {
 const BASE = { harness: 'claude-code', store: 'environment' } as const;
 const INSTANT = '2026-12-08T17:14:00.000Z';
 
-describe('LoginFileSchema: pool, provider, token, tokenIssuedAt', () => {
+describe('LoginFileSchema: provider, token, tokenIssuedAt', () => {
   it('parses a file with none of them (all are optional)', () => {
     const parsed = LoginFileSchema.parse(BASE);
-    should(parsed.pool).be.undefined();
     should(parsed.provider).be.undefined();
     should(parsed.token).be.undefined();
     should(parsed.tokenIssuedAt).be.undefined();
@@ -30,19 +29,19 @@ describe('LoginFileSchema: pool, provider, token, tokenIssuedAt', () => {
   it('parses a file with all of them', () => {
     const parsed = LoginFileSchema.parse({
       ...BASE,
-      pool: 'personal',
       provider: 'anthropic',
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference is the literal text `${secret:NAME}`
       token: '${secret:CLAUDE_TOKEN_WORK}',
       tokenIssuedAt: INSTANT,
     });
-    should(parsed.pool).equal('personal');
     should(parsed.provider).equal('anthropic');
     should(parsed.token).equal('${secret:CLAUDE_TOKEN_WORK}');
   });
 
-  it('refuses a pool that is not personal or work', () => {
-    should(LoginFileSchema.safeParse({ ...BASE, pool: 'other' }).success).be.false();
+  // The personal / work label is gone from logins: a file that still names one is refused like any other unknown key.
+  it('refuses an old `pool` key, like any key it does not know', () => {
+    should(LoginFileSchema.safeParse({ ...BASE, pool: 'personal' }).success).be.false();
+    should(LoginFileSchema.safeParse({ ...BASE, colour: 'red' }).success).be.false();
   });
 
   it('refuses a provider that is not anthropic or openai', () => {
@@ -81,14 +80,13 @@ describe('LoginEndedSchema', () => {
     should(LoginEndedSchema.safeParse({ ...ended, token: 'x' }).success).be.false();
   });
 
-  it('is carried by a login view next to pool, provider and the sign-in counter, all optional', () => {
+  it('is carried by a login view next to provider and the sign-in counter, all optional', () => {
     const shape = LoginViewSchema.shape;
-    for (const key of ['ended', 'pool', 'provider', 'signInCounter'] as const) {
+    for (const key of ['ended', 'provider', 'signInCounter'] as const) {
       should(shape[key].safeParse(undefined).success).be.true();
     }
     should(shape.signInCounter.safeParse(2).success).be.true();
     should(shape.signInCounter.safeParse(-1).success).be.false();
-    should(shape.pool.safeParse('work').success).be.true();
     should(shape.provider.safeParse('openai').success).be.true();
   });
 });

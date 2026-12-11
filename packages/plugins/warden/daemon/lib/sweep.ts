@@ -96,6 +96,7 @@ import type { JevJudgement, TriageGuardPort } from './jev.ts';
 import { sumActionTallies, sumReviveResults } from './action-tally.ts';
 import { type AgendaBoardInput, buildWardenAgendaView } from './agenda.ts';
 import { moveTriggers, subjectOf } from './auto-move.ts';
+import { proposedFailover } from './move-proposal.ts';
 import type { WardenAutoMoveService } from './auto-move-service.ts';
 import {
   BACKOFF_CEILING_MS,
@@ -2618,7 +2619,7 @@ export class WardenSweepService {
     // front of these remedies, so a ferret gone or finished since is never restarted, resumed or stopped.
     const target = (await this.ports.fleet.fleet()).find(session => session.config.id === targetId);
     if (target === undefined || isTerminalStatus(target.state.status)) return { state, done: false };
-    let routed: { readonly agent: string; readonly note?: string } | undefined;
+    let routed: { readonly agent: string; readonly note?: string; readonly proposed?: true } | undefined;
     try {
       if (act.action === 'failover') {
         routed = await this.routeFailover(target, act.agent, async chosen => {
@@ -2673,15 +2674,15 @@ export class WardenSweepService {
     const detail =
       moved === undefined
         ? words.detail('done')
-        : `${wardenActDetail(moved, 'done')}${routed?.note === undefined ? '' : ` ${routed.note}`}`;
+        : `${routed?.proposed === true ? proposedFailover(moved.agent) : wardenActDetail(moved, 'done')}${routed?.note === undefined ? '' : ` ${routed.note}`}`;
     return {
       state: this.recordAction(state, {
         ...base,
         ...(moved === undefined ? {} : { agent: moved.agent }),
-        outcome: 'done',
+        outcome: routed?.proposed === true ? 'held' : 'done',
         detail,
       }),
-      done: true,
+      done: routed?.proposed !== true,
     };
   }
 
@@ -2695,7 +2696,7 @@ export class WardenSweepService {
     target: WardenFleetSession,
     named: string,
     move: (chosen: { readonly agent: string; readonly note?: string }) => Promise<void>,
-  ): Promise<{ readonly agent: string; readonly note?: string }> {
+  ): Promise<{ readonly agent: string; readonly note?: string; readonly proposed?: true }> {
     const service = this.ports.autoMove;
     if (service === undefined) throw new Error(`nothing can check that ${named} is ready, so it was not moved`);
     const { agent, harness } = target.config;
