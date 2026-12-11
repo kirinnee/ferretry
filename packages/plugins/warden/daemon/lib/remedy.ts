@@ -58,7 +58,6 @@ export interface WardenRemedyPort {
   /** Relaunch a dead or frozen process with its conversation intact, even over a pane that looks alive. */
   restart(sessionId: string, message: string | undefined, origin: LaunchOrigin): Promise<void>;
   stop(sessionId: string, reason: string): Promise<void>;
-  failover(sessionId: string, agent: string): Promise<void>;
   /**
    * Close the browsers a ferret launched that still run under its pane — the ferret itself untouched.
    * The process tree is read again at the moment of closing, and each browser re-proved just before its signal;

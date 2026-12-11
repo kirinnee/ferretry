@@ -159,6 +159,11 @@ const clippedText = async (tab: Page, scope: string): Promise<string[]> =>
     return cut;
   }, scope);
 
+/** Shows a tab by its label: every tab is in the one row, which scrolls sideways, so a press brings it into view. */
+const pickTab = async (tab: Page, label: string): Promise<void> => {
+  await tab.locator(TABS, { hasText: label }).first().click();
+};
+
 const openColumn = async (tab: Page): Promise<void> => {
   await tab.locator(TOGGLE_SHOWN).click();
   await tab.waitForSelector(`${ASIDE} [role="tab"]`);
@@ -199,10 +204,32 @@ describe('the ferret page’s side panel at a desk', () => {
         await openColumn(tab);
         const labels = await tab.locator(TABS).allInnerTexts();
         expect(labels[0], 'the Console is the first tab, so it is easy to find').toBe('Console');
-        expect(labels).toEqual(expect.arrayContaining(['Processes', 'Terminals', 'Browser', 'Files']));
+        // ONE row, never wrapped, filed under named groups, and no tab hides behind a menu.
+        const rowHeight = await tab.evaluate(
+          aside => (document.querySelector(`${aside} [role="tablist"]`) as HTMLElement).getBoundingClientRect().height,
+          ASIDE,
+        );
+        expect(rowHeight, 'the tab row is one line').toBeLessThanOrEqual(40);
+        expect(await tab.locator(`${ASIDE} [data-phone-more]`).count(), 'no More menu').toBe(0);
+        expect(await tab.locator(`${ASIDE} [data-tab-group-label]`).allTextContents()).toEqual([
+          'Live',
+          'Work',
+          'Setup',
+          'Stats',
+        ]);
+        expect(labels).toEqual(
+          expect.arrayContaining(['Processes', 'Terminals', 'Browser', 'Files', 'Usage', 'Insights']),
+        );
+        expect(
+          await tab.evaluate(aside => {
+            const row = document.querySelector(`${aside} [role="tablist"]`) as HTMLElement;
+            return row.scrollWidth > row.clientWidth && row.hasAttribute('data-edge-end');
+          }, ASIDE),
+          'the row scrolls sideways and fades its far edge',
+        ).toBe(true);
         expect(await shownPanels(tab)).toEqual(['terminals.console']);
-        expect(await tab.locator(TOGGLE_SHOWN).count(), 'one toggle, in the tab row').toBe(1);
-        expect(await tab.locator(`${ASIDE} ${TOGGLE_SHOWN}`).count()).toBe(1);
+        expect(await tab.locator(TOGGLE_SHOWN).count(), 'one toggle, in the top bar').toBe(1);
+        expect(await tab.locator(`${ASIDE} ${TOGGLE_SHOWN}`).count(), 'and not in the tab row').toBe(0);
         await shot(tab, DESK, mode, 'open-console');
         await tab.locator(TOGGLE_SHOWN).click();
         expect(await tab.locator(ASIDE).isVisible(), 'pressed again it hides').toBe(false);
@@ -217,12 +244,12 @@ describe('the ferret page’s side panel at a desk', () => {
       const { tab, close } = await open(DESK, mode);
       try {
         await openColumn(tab);
-        await tab.locator(TABS, { hasText: 'Terminals' }).click();
+        await pickTab(tab, 'Terminals');
         await calm(tab);
         expect(await shownPanels(tab)).toEqual(['terminals.terminals']);
         expect(await clippedText(tab, ASIDE), 'the Terminal tab clips no text').toEqual([]);
         await shot(tab, DESK, mode, 'open-terminal');
-        await tab.locator(TABS, { hasText: 'Browser' }).click();
+        await pickTab(tab, 'Browser');
         await calm(tab);
         expect(await shownPanels(tab)).toEqual(['browsers.browser']);
         expect(await clippedText(tab, ASIDE), 'the Browser tab clips no text').toEqual([]);
@@ -300,7 +327,7 @@ describe('the ferret page’s side panel at a desk', () => {
         }, TABS);
         expect(cut, 'every tab shows its whole label (the row scrolls instead)').toEqual([]);
         expect(await clippedText(tab, ASIDE)).toEqual([]);
-        await tab.locator(TABS, { hasText: 'Terminals' }).click();
+        await pickTab(tab, 'Terminals');
         await shot(tab, DESK, mode, 'narrowest-terminal');
         await drag(tab, -2_000);
         expect(await chatWidth(tab), 'the chat keeps at least 320px').toBeGreaterThanOrEqual(320);

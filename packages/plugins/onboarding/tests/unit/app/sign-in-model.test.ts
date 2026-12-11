@@ -260,7 +260,7 @@ describe('the built-in Ferretry row', () => {
     expect(row?.state.kind).toBe('ready');
   });
 
-  it('carries the login the Personal / Work choice is written to', () => {
+  it('carries the login the row stands for', () => {
     const [row] = rowsOf(BOTH, { agentsOn: 'ferretry-free,ferretry-strict' }, list(key('k')));
     expect(row?.loginId).toBe('k');
   });

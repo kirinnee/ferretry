@@ -98,24 +98,16 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
- * A login row with the facts the self-renewing logins add read at the boundary: `pool`, `provider`, `ended`,
+ * A login row with the facts the self-renewing logins add read at the boundary: `provider`, `ended`,
  * `signInCounter`, `expectedEndAt`. Each is kept only when it is well formed; anything else is ABSENT, and absent
- * fails closed (no pool: never a target, never moved; no `ended`: alive). A row is never rejected for them.
+ * fails closed (no `ended`: alive). A row is never rejected for them.
  */
 function withLoginFacts(row: FleetCredentialView): FleetCredentialView {
   const raw = row as unknown as Readonly<Record<string, unknown>>;
-  const {
-    pool: _pool,
-    provider: _provider,
-    ended: _ended,
-    signInCounter: _counter,
-    expectedEndAt: _end,
-    ...rest
-  } = row;
+  const { provider: _provider, ended: _ended, signInCounter: _counter, expectedEndAt: _end, ...rest } = row;
   const ended = raw.ended;
   return {
     ...rest,
-    ...(raw.pool === 'personal' || raw.pool === 'work' ? { pool: raw.pool } : {}),
     ...(raw.provider === 'anthropic' || raw.provider === 'openai' ? { provider: raw.provider } : {}),
     ...(isRecord(ended) &&
     typeof ended.signIn === 'number' &&

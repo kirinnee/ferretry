@@ -33,6 +33,7 @@ import { wasStopped } from '../native/stopped.ts';
 import { Deliverer, type SendMessage, type SendResult } from './deliver.ts';
 import { dictationDone, isDictation } from './dictate.ts';
 import { type KeptEntry, KeptOffer } from './kept.ts';
+import { logStreamEnd } from './end-log.ts';
 import { ReplyOut } from './reply-out.ts';
 import { startTailSpeak } from './tail-speak.ts';
 import type { CodecPort, StreamCodec } from './opus.ts';
@@ -227,8 +228,9 @@ export class VoiceStream implements SocketHandler {
     }
   }
 
-  close(_ended?: SocketEnded): void {
-    this.finish();
+  close(ended?: SocketEnded): void {
+    // 1005 is "no status was given": the peer went without saying why.
+    this.finish(ended?.code ?? 1005);
   }
 
   grantsChanged(): void {
@@ -671,13 +673,15 @@ export class VoiceStream implements SocketHandler {
 
   private endWith(close: { readonly code: number; readonly reason: string }): void {
     if (this.ended) return;
-    this.finish();
+    this.finish(close.code);
     this.parts.downstream.close(close.code, close.reason);
   }
 
-  private finish(): void {
+  private finish(code: number): void {
     if (this.ended) return;
     this.ended = true;
+    const end = { purpose: this.start?.purpose, code, openedAt: this.openedAt };
+    logStreamEnd(this.parts, { ...end, unitsIn: this.uplink.unitsIn, linesSpoken: this.replyOut.linesSpoken });
     this.dropStream();
     for (const cancel of this.cancels.splice(0)) cancel();
     this.nonces.release();

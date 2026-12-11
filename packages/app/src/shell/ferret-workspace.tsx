@@ -2,7 +2,7 @@
  * THE FERRET PAGE'S BODY: the chat, and the `ferret.side` panels the layout places beside it.
  *
  * Wide, the page is the chat and the composer, as v4's was: the side column (agenda, queue, tasks, terminals, files…) is
- * CLOSED until the reader opens it from the small toggle on the page's right edge, and what they chose lasts for the visit
+ * CLOSED until the reader opens it from the small toggle in the chat's header bar (`side-pane-toggle.tsx`, so a closed column takes no room at all), and what they chose lasts for the visit
  * (`side-pane-open.ts`). Open, it sits beside the chat (its own scrolling column, `shell.css`). A PHONE has no room beside a chat,
  * and the one host the panels have is the page, so below 768px the page is v4's PhoneWorkspace again: one thing at a time,
  * full width, behind a row of chips (Chat, Console, Processes, Terminals, Browser, Files…) and a "+" that opens New terminal /
@@ -12,12 +12,10 @@
  */
 
 import type { PanelIntent } from '@ferretry/kernel/manifest';
-import { PanelRight, PanelRightClose } from 'lucide-react';
 import type { PanelRef } from '../layout/engine.ts';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
 import { useLayoutMode } from '../ui/hooks/use-layout-mode.ts';
-import { useAppHook } from './app-hooks.ts';
 import { FerretWorkspaceActionsProvider } from './ferret-workspace-actions.tsx';
 import {
   addressNamesFile,
@@ -35,50 +33,13 @@ import {
   tabOrChat,
 } from './ferret-workspace-model.ts';
 import { phoneChipId, PhoneTabRow } from './phone-tab-row.tsx';
+import { SideTabRow } from './side-tab-row.tsx';
 import { usePanelReveal } from './panel-reveal.ts';
 import { sidePaneOpen } from './side-pane-open.ts';
+import { sideColumnId } from './side-pane-toggle.tsx';
 import { PanelSlot, useSlotPanels } from './views.tsx';
 
 const SIDE = 'ferret.side';
-
-/**
- * `ferrets.needs-you`: the hook Ferrets OFFERS and the plugin holding the asks provides (`core/ferrets/contract/app-hooks/
- * needs-you.app-hook.ts` owns the name and the shape; the app does not depend on that package, so it narrows the value
- * itself, as every taker of an app hook does). `needing()` maps a ferret id to its entry; Agenda's entries also say how many
- * items are on the OWNER's turn (`waitingOnOwner`, the number the agenda line's pill shows) and whether this ferret's chat
- * draws that line (`lineShown`, agenda mode on).
- */
-const NEEDS_YOU_HOOK = 'ferrets.needs-you';
-interface NeedsYouHook {
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly watch: () => () => void;
-  readonly needing: () => ReadonlyMap<string, { readonly waitingOnOwner?: number; readonly lineShown?: boolean }>;
-}
-const isNeedsYouHook = (value: unknown): value is NeedsYouHook =>
-  typeof value === 'object' &&
-  value !== null &&
-  typeof (value as NeedsYouHook).subscribe === 'function' &&
-  typeof (value as NeedsYouHook).watch === 'function' &&
-  typeof (value as NeedsYouHook).needing === 'function';
-const noSubscription = (): (() => void) => () => undefined;
-const nothing = (): number => 0;
-
-/**
- * HOW MANY ASKS WAIT ON THE OWNER IN THIS FERRET: what the closed side column hides. With Agenda mode off the chat draws no
- * agenda line above the composer, so the asks live only in the side tab; the toggle carries the count instead. With the line
- * drawn the toggle says nothing (the same asks would show twice). Only items on the owner's turn count: the pill's number.
- * 0 with no provider (Agenda off or not installed on that machine).
- */
-function useWaitingAsks(daemon: string, subject: string): number {
-  const hook = useAppHook(daemon, NEEDS_YOU_HOOK);
-  const needsYou = isNeedsYouHook(hook) ? hook : undefined;
-  useEffect(() => needsYou?.watch(), [needsYou]);
-  const read = useCallback(() => {
-    const entry = needsYou?.needing().get(subject);
-    return entry === undefined || entry.lineShown !== false ? 0 : (entry.waitingOnOwner ?? 0);
-  }, [needsYou, subject]);
-  return useSyncExternalStore(needsYou?.subscribe ?? noSubscription, read, nothing);
-}
 
 /**
  * WHAT "+" ASKS OF A PANEL, shared by the phone's chip row and the wide column's tab row: choosing a choice shows the panel that
@@ -150,7 +111,7 @@ export function FerretWorkspace({
     [panels],
   );
   const phone = useLayoutMode() === 'drawer';
-  const sideId = useId();
+  const sideId = sideColumnId(subject);
   const open = useSyncExternalStore(sidePaneOpen.subscribe, sidePaneOpen.get, sidePaneOpen.get);
   // Panels mount the first time the column opens and then stay mounted (a terminal keeps its stream behind a closed column).
   const [mounted, setMounted] = useState(open);
@@ -227,7 +188,7 @@ export function FerretWorkspace({
                 id={sideId}
                 style={open ? undefined : { display: 'none' }}
               >
-                <PhoneTabRow
+                <SideTabRow
                   active={activeTab}
                   choices={newTabChoices(panels)}
                   label="Side panel tabs"
@@ -235,7 +196,6 @@ export function FerretWorkspace({
                   onSelect={setChosenTab}
                   rowId={rowId}
                   tabs={tabs}
-                  trailing={<SideToggle controls={sideId} daemon={daemon} open={true} subject={subject} />}
                 />
                 <PanelSlot
                   daemon={daemon}
@@ -247,9 +207,6 @@ export function FerretWorkspace({
                 />
               </aside>
             ) : null}
-            {panels.length === 0 || open ? null : (
-              <SideToggle controls={sideId} daemon={daemon} open={false} subject={subject} />
-            )}
           </div>
         </div>
       </FerretWorkspaceActionsProvider>
@@ -263,58 +220,6 @@ export function FerretWorkspace({
       subject={subject}
       {...(agentProcess === undefined ? {} : { agentProcess })}
     />
-  );
-}
-
-/** The page's one way to the side column: a slim rail on the right edge holding a single toggle, so a closed column costs 40px. */
-function SideToggle({
-  open,
-  controls,
-  daemon,
-  subject,
-}: {
-  readonly open: boolean;
-  readonly controls: string;
-  readonly daemon: string;
-  readonly subject: string;
-}) {
-  const Icon = open ? PanelRightClose : PanelRight;
-  // Only a CLOSED column hides the asks: open, the agenda tab is on screen and says them itself.
-  const waiting = useWaitingAsks(daemon, subject);
-  const count = open ? 0 : waiting;
-  const button = (
-    <button
-      aria-controls={controls}
-      aria-expanded={open}
-      aria-label={
-        open
-          ? 'Hide side panels'
-          : count === 0
-            ? 'Show side panels'
-            : `Show side panels, ${count} ${count === 1 ? 'ask waits' : 'asks wait'} on you`
-      }
-      className="relative flex h-8 w-8 items-center justify-center rounded-control text-muted transition-colors hover:bg-surface-2 hover:text-fg"
-      data-waiting={count === 0 ? undefined : count}
-      data-side-toggle=""
-      onClick={() => sidePaneOpen.set(!open)}
-      title={open ? 'Hide side panels' : 'Console, agenda, queue, tasks, terminals, files…'}
-      type="button"
-    >
-      <Icon aria-hidden="true" size={16} />
-      {count === 0 ? null : (
-        <span aria-hidden="true" className="fy-side-toggle__count" data-side-toggle-count="">
-          {count > 99 ? '99+' : count}
-        </span>
-      )}
-    </button>
-  );
-  // Open, the button sits at the end of the tab row; closed, it is the one thing on a slim rail at the page's edge.
-  return open ? (
-    button
-  ) : (
-    <div className="flex w-10 shrink-0 flex-col items-center border-l border-border-soft py-2" data-side-rail="">
-      {button}
-    </div>
   );
 }
 

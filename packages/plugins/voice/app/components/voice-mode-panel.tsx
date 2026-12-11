@@ -35,6 +35,7 @@
  * reply back as the person's own words. Muted is zero samples on the wire (the stream's contract), not a flag the machine
  * is trusted to honour.
  */
+import { refusalSentence } from '../lib/stream/end-sentence.ts';
 import { Mic, MicOff, Square } from 'lucide-react';
 import './voice-mode.css';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -106,16 +107,6 @@ const OUTCOME_SENTENCE: Record<string, string> = {
   failed: 'The machine could not turn that into words. Try again.',
   cancelled: 'The machine did not hear back from this device, so nothing was sent.',
 };
-
-/** A close the machine gave without a sentence of its own (the upgrade was refused, or the stream dropped). */
-function refusalSentence(code: number, machine: string): string {
-  if (code === 4408) return `${machine} stopped hearing this device, so voice mode ended.`;
-  if (code === 4429) return `${machine} is already serving voice chats.`;
-  if (code === 4450) return `${machine} could not keep up, so voice mode ended.`;
-  if (code === 4401) return 'This device may no longer use voice on this machine.';
-  if (code === 4403) return 'Voice mode also needs permission to talk to ferrets on this machine.';
-  return `Lost ${machine} (closed ${code}). Voice mode ended.`;
-}
 
 interface Heard {
   readonly text: string;
@@ -517,7 +508,7 @@ function VoiceModeSession({
             store.fallBack(ferretId, withRestartNote(lostBanner(machine, ended.code, ended.sentence), lost));
           else if (ended.sentence !== undefined) store.end(ferretId, ended.sentence);
           else if (ended.code !== 1000 && ended.code !== undefined)
-            store.end(ferretId, withRestartNote(refusalSentence(ended.code, machine), lost));
+            store.end(ferretId, withRestartNote(refusalSentence(ended.code, machine, 'voice mode'), lost));
           else store.end(ferretId, lost ? RESTART_SENTENCE : undefined);
         },
         onMicState: next => {

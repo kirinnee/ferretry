@@ -713,8 +713,12 @@ export class GateAdmission implements Admission {
       spendFreshStepUp: () => {
         if (subject !== undefined) this.deps.stepUps.spendFresh(subject);
       },
-      claimFreshStepUp: this.#claimFresh(subject, now, spentStepUp, request.signal),
-      claimStoredProof: this.#claimStored(subject),
+      claimFreshStepUp: this.#claimFresh(subject, now, spentStepUp, request.signal, act =>
+        this.#proofSkipped(authentication, act, `${request.method} ${request.path}`),
+      ),
+      claimStoredProof: this.#claimStored(subject, act =>
+        this.#proofSkipped(authentication, act, `${request.method} ${request.path}`),
+      ),
     };
     if (authentication.tokenClass === 'device' && governance !== undefined) {
       // A long-lived caller may lose grants, never acquire any beyond this admission's snapshot.
@@ -767,11 +771,17 @@ export class GateAdmission implements Admission {
     admittedAt: Instant,
     spentAtAdmission: boolean,
     requestEnded?: AbortSignal,
+    skipped: (act: string | undefined) => void = () => undefined,
   ): ClaimFreshStepUp {
     const registry = this.deps.stepUps;
     const notAfterMs = epochMs(admittedAt);
     return ((act?: StepUpAct, bound?: string): boolean => {
       if (subject === undefined) return false;
+      // A TEST BUILD asks no fresh proof either: the one witness predicate answers yes; the skip is named, once per claim.
+      if (registry.skipsPasskey) {
+        skipped(act as string | undefined);
+        return true;
+      }
       if (act !== undefined && !stepUpSkippableAtMachine(act))
         return (
           bound !== undefined &&
@@ -790,12 +800,13 @@ export class GateAdmission implements Admission {
   }
 
   /** A route's claim on the caller's KEPT proof: only a stored-proof act, with its own kind of stage. */
-  #claimStored(subject: StepUpSubject | undefined): ClaimStoredProof {
+  #claimStored(subject: StepUpSubject | undefined, skipped: (act: string) => void = () => undefined): ClaimStoredProof {
     const registry = this.deps.stepUps;
     return ((act: StoredProofStepUpAct, stage: string, expectedChallenge: Uint8Array) => {
       if (subject === undefined || !stepUpKeepsProof(act)) return undefined;
       const parsed = STEP_UP_SUBJECTS[act as string as 'approve-sign-in-rule'].safeParse(stage);
       if (!parsed.success || !(expectedChallenge instanceof Uint8Array)) return undefined;
+      if (registry.skipsPasskey) skipped(act as string);
       return registry.claimStoredProof(
         subject,
         act,
@@ -812,6 +823,21 @@ export class GateAdmission implements Admission {
         event: AUDIT_KINDS['step-up.skipped'],
         actor: auditActorOf(authentication),
         subject: `${demand.capability}.${demand.axis}`.slice(0, 160),
+        outcome: 'succeeded',
+        detail: { reason: PASSKEY_SKIPPED_REASON, route: route.slice(0, 160) },
+      });
+    } catch {
+      // The audit log reports its own failures; the act is admitted either way.
+    }
+  }
+
+  /** `step-up.skipped` for a FRESH or stored proof a test build took without a ceremony: names the act and the route only. */
+  #proofSkipped(authentication: AuthenticatedCredential, act: string | undefined, route: string): void {
+    try {
+      this.deps.recorded?.({
+        event: AUDIT_KINDS['step-up.skipped'],
+        actor: auditActorOf(authentication),
+        subject: (act ?? 'fresh-proof').slice(0, 160),
         outcome: 'succeeded',
         detail: { reason: PASSKEY_SKIPPED_REASON, route: route.slice(0, 160) },
       });

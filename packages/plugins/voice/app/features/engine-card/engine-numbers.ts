@@ -42,10 +42,10 @@ export const ENGINE_MEASURES: Readonly<Record<OnDeviceModelId, EngineMeasure>> =
   'google-audio-transcriber': { stopToTextSeconds: 8.2 },
 };
 
-/** The one sentence under each engine's name: what it is for, in plain words. */
+/** The one quiet line under each engine's name: who made the model, which engine runs it, and where. */
 export const ENGINE_LINES: Readonly<Record<OnDeviceModelId, string>> = {
-  'parakeet-tdt-110m': 'Accurate and light. The phone default.',
-  'google-audio-transcriber': 'Live words and punctuation. A laptop.',
+  'parakeet-tdt-110m': 'NVIDIA model, sherpa-onnx engine, on this device',
+  'google-audio-transcriber': 'NVIDIA model, Google MediaPipe engine, on this device',
 };
 
 /**

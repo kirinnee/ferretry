@@ -53,10 +53,8 @@ export interface SignInRow {
   readonly key: string;
   readonly label: string;
   readonly state: RowState;
-  /** The login the row stands for (the one that works, else the first one switched on): what a Personal / Work mark is written to. Absent: no login yet. */
+  /** The login the row stands for (the one that works, else the first one switched on): the one Next makes the built-in agent's runtimes for. Absent: no login yet. */
   readonly loginId?: string;
-  /** Who it is, for the mark's name: its email or its own label. */
-  readonly who?: string;
   /** The sentence the built-in agent refuses a subscription sign-in with, as its harness gave it (shown word for word). */
   readonly refusal?: string;
   /** The tool takes only a key, proxy or endpoint (the built-in Ferretry agent): the row never offers a subscription **Sign in**. */
@@ -109,13 +107,11 @@ export function rowOf(
     return { kind: 'needs-sign-in', words: way };
   })();
   const login = ready ?? live[0];
-  const who = login?.email ?? login?.label;
   return {
     key: tool.key,
     label: tool.label,
     state,
     ...(login === undefined ? {} : { loginId: login.id }),
-    ...(who === undefined ? {} : { who }),
   };
 }
 
