@@ -650,9 +650,6 @@
   font-weight: 600;
   text-decoration: none;
 }
-.fy-settings-nav .fy-settings-device {
-  font-weight: 600;
-}
 /* The two blocks (this browser / the machine) are headed and stand a step apart. */
 .fy-settings-block + .fy-settings-block {
   margin-top: 20px;
@@ -691,12 +688,8 @@
     display: flex;
     align-items: center;
   }
-  .fy-tab-group,
-  .fy-settings-nav .fy-settings-device {
+  .fy-tab-group {
     border-bottom: var(--border-width, 1px) solid var(--border);
-  }
-  .fy-settings-nav .fy-settings-device {
-    border-radius: 0;
   }
   /* A phone shows the list OR the panel, never the list above the panel. */
   .fy-settings[data-settings-open='list'] .fy-settings-page {
@@ -740,7 +733,6 @@
 }
 /* The two ways between a daemon's settings and this device's are text links in a line of text: on a touch screen each is a 44px row. */
 @media (pointer: coarse) {
-  .fy-settings-device a,
   .fy-settings-daemons a {
     align-items: center;
     display: inline-flex;

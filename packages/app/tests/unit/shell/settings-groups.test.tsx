@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { SETTINGS_GROUPS } from '@ferretry/kernel/manifest';
+import { SETTINGS_GROUPS, settingsGroupOf } from '@ferretry/kernel/manifest';
 import { generated } from '../../../src/generated/surfaces.ts';
 import { groupSettingsTabs } from '../../../src/shell/settings-tab.ts';
 import { interact, type Mounted } from '../../support/dom.ts';
@@ -29,10 +29,36 @@ describe('groupSettingsTabs', () => {
       tab('d', 'runtimes', 'agents', 10),
     ] as never);
     expect(groups.map(group => [group.label, group.tabs.map(entry => entry.id)])).toEqual([
-      ['Agents and logins', ['runtimes', 'logins']],
-      ['Supervision', ['warden']],
-      ['Advanced', ['files']],
+      ['Agents and tools', ['runtimes', 'logins', 'warden']],
+      ['This machine', ['files']],
     ]);
+  });
+
+  test('there are six groups in all, and every older id a tab may still name files under one of them', () => {
+    expect(SETTINGS_GROUPS.map(group => group.label)).toEqual([
+      'Appearance',
+      'Audio',
+      'Speed-up keys',
+      'This device',
+      'Agents and tools',
+      'This machine',
+    ]);
+    for (const old of [
+      'general',
+      'behaviour',
+      'supervision',
+      'agent-settings',
+      'tools',
+      'sites',
+      'devices-access',
+      'health',
+      'advanced',
+      'about',
+    ]) {
+      expect(settingsGroupOf(old), old).toBeDefined();
+    }
+    expect(settingsGroupOf('nonesuch')).toBeUndefined();
+    expect(settingsGroupOf(undefined)).toBeUndefined();
   });
 
   test('a tab that names no group (or one the shell does not know) is listed last, under More, never dropped', () => {
@@ -42,7 +68,7 @@ describe('groupSettingsTabs', () => {
       tab('c', 'warden', 'supervision'),
     ] as never);
     expect(groups.map(group => [group.label, group.tabs.map(entry => entry.id)])).toEqual([
-      ['Supervision', ['warden']],
+      ['Agents and tools', ['warden']],
       ['More', ['lonely', 'odd']],
     ]);
   });
@@ -50,10 +76,9 @@ describe('groupSettingsTabs', () => {
 
 describe('every settings tab a shipped plugin declares belongs to a group', () => {
   test('names a group the shell knows', () => {
-    const known = new Set<string>(SETTINGS_GROUPS.map(group => group.id));
     const loose = generated.surfaces.flatMap(entry =>
       (entry.manifest.ui?.settings ?? [])
-        .filter(setting => setting.group === undefined || !known.has(setting.group))
+        .filter(setting => settingsGroupOf(setting.group) === undefined)
         .map(setting => `${entry.id}/${setting.id}`),
     );
     expect(loose).toEqual([]);
@@ -84,15 +109,49 @@ describe('the daemon Settings page', () => {
     const app = await bootApp({ surfaces: [demoEntry], machines: ['d1'], path: '/d/d1/settings' });
     view = app.view;
     await settle();
-    const nav = view.container.querySelector('nav[aria-label="Plugin settings"]') as HTMLElement;
+    const nav = view.container.querySelector('#fy-settings-block-machine')?.parentElement as HTMLElement;
     const groups = [...nav.querySelectorAll('.fy-tab-group')].map(group => ({
       heading: group.querySelector('summary')?.textContent,
       links: [...group.querySelectorAll('a')].map(link => link.textContent),
     }));
     expect(groups).toEqual([
-      { heading: 'Supervision', links: ['Tab one'] },
-      { heading: 'Health', links: ['Tab two'] },
+      { heading: 'Agents and tools', links: ['Tab one'] },
+      { heading: 'This machine', links: ['Tab two'] },
     ]);
+  });
+
+  test('this browser’s block lists Look and feel under Appearance and This device under This device, not one lump', async () => {
+    const app = await bootApp({ surfaces: [demoEntry], machines: ['d1'], path: '/d/d1/settings' });
+    view = app.view;
+    await settle();
+    const block = view.container.querySelector('#fy-settings-block-device')?.parentElement as HTMLElement;
+    const groups = [...block.querySelectorAll('.fy-tab-group')].map(group => ({
+      heading: group.querySelector('summary')?.textContent,
+      links: [...group.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href')]),
+    }));
+    expect(groups).toEqual([
+      { heading: 'Appearance', links: [['Look and feel', '/d/d1/settings/appearance']] },
+      { heading: 'This device', links: [['This device', '/d/d1/settings/device']] },
+    ]);
+  });
+
+  test('Look and feel opens INSIDE Settings and holds the look; This device no longer does', async () => {
+    const app = await bootApp({ surfaces: [demoEntry], machines: ['d1'], path: '/d/d1/settings/appearance' });
+    view = app.view;
+    await settle();
+    expect(view.container.querySelector('.fy-settings-title')?.textContent).toBe('Look and feel');
+    expect(view.container.querySelector('.fy-settings-page')?.textContent).toContain('Text size');
+    expect(view.container.querySelector('.fy-settings-nav [aria-current="page"]')?.textContent).toBe('Look and feel');
+    await view.unmount();
+
+    const device = await bootApp({ surfaces: [demoEntry], machines: ['d1'], path: '/d/d1/settings/device' });
+    view = device.view;
+    await settle();
+    expect(view.container.querySelector('.fy-settings-title')?.textContent).toBe('This device');
+    const text = view.container.querySelector('.fy-settings-page')?.textContent ?? '';
+    expect(text).not.toContain('Text size');
+    expect(text).not.toContain('Palette');
+    expect(view.container.querySelector('.fy-settings-page [data-layout-in-use]')).not.toBeNull();
   });
 
   test('reaches This device from Settings, at an address INSIDE the machine’s Settings', async () => {
@@ -143,13 +202,14 @@ describe('the Settings frame is v4’s: a machine header, the list beside the pa
     const app = await bootApp({ surfaces: [demoEntry], machines: ['d1'], path: '/d/d1/settings/demo/two' });
     view = app.view;
     await settle();
-    const open = [...view.container.querySelectorAll('.fy-tab-group')].map(group => [
+    const machineBlock = view.container.querySelector('#fy-settings-block-machine')?.parentElement as HTMLElement;
+    const open = [...machineBlock.querySelectorAll('.fy-tab-group')].map(group => [
       group.querySelector('summary')?.textContent,
       (group as HTMLDetailsElement).open,
     ]);
     expect(open).toEqual([
-      ['Supervision', false],
-      ['Health', true],
+      ['Agents and tools', false],
+      ['This machine', true],
     ]);
   });
 

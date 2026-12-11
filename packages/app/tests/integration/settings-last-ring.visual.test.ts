@@ -88,7 +88,7 @@ const TABS = [
   },
   {
     name: 'voice',
-    path: '/d/ws/settings/voice/voice',
+    path: '/d/ws/settings/voice/voice-reply',
     ready: 'input.fy-ar-range',
     affected: /fy-ar-range/,
     shot: 'input.fy-ar-range',
