@@ -29,7 +29,7 @@ beforeAll(async () => {
     logLevel: 'error',
     server: {
       host: '127.0.0.1',
-      port: 7489,
+      port: 0,
       strictPort: true,
       hmr: false,
       headers: { 'Content-Security-Policy': policy },
@@ -70,7 +70,10 @@ beforeAll(async () => {
     ],
   });
   await server.listen();
-  origin = 'http://127.0.0.1:7489';
+  const address = server.httpServer?.address();
+  if (address === null || address === undefined || typeof address === 'string')
+    throw new Error('the dev server did not report a port');
+  origin = `http://127.0.0.1:${String(address.port)}`;
 }, 120_000);
 
 afterAll(async () => {

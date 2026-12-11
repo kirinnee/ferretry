@@ -18,19 +18,11 @@ import { type AppSession, openApp, turnUnlockOffAtTheMachine } from '../two-rele
  * browser's page leaves the shell for ONE full-page screen.
  *
  * Nothing on the response side is written by hand. The daemon is the real kernel host over the real generated registry, in a
- * temp home, on a loopback port in this unit's own range (7480-7499); the device is paired over the real direct carrier with a
+ * temp home, on a loopback port the system picks; the device is paired over the real direct carrier with a
  * real code (never printed); the page is the real `App` over the real generated surfaces, in happy-dom. The device is then
  * REVOKED through the daemon's own door (`DELETE /v1/pair/devices/:deviceId`, the admin token over loopback: what
  * `fy device revoke` does), and the app's live session is the one the machine then refuses with `4403`.
  */
-
-const PORTS = { from: 7480, to: 7499 } as const;
-
-/**
- * This file's own port in the range: derived from the process id, so two runs on one box rarely meet, with nothing probed and
- * closed first (a probe races the daemon's bind). A run that does meet another fails loudly at the daemon's boot.
- */
-const PORT = PORTS.from + (process.pid % (PORTS.to - PORTS.from + 1));
 
 let dom: typeof import('../../support/dom.ts');
 let daemonRegistry: DaemonRegistry;
@@ -53,7 +45,6 @@ beforeAll(async () => {
   appVersion = generated.generated.appVersion;
   daemon = await startDaemon({ name: 'A', daemon: daemonRegistry } as never, {
     version: appVersion,
-    port: PORT,
   });
   // The passkey unlock is the device's step-up, not what this file tests: the owner turns it off at the machine.
   await turnUnlockOffAtTheMachine(daemon);

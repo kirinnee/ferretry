@@ -17,7 +17,7 @@ setDefaultTimeout(240_000);
  *      a weak model makes "Ferretry Strict" only; a strong model makes "Ferretry Free" then "Ferretry Strict"
  *   4. the runtime can launch (that is what the first-ferret page's Start needs), and a ferret started on it reaches ready.
  *
- * Ports 7480-7499 only, loopback only, no relay. `fy` is a script that runs the repository's own `acp` entry, so the ferret is the real agent.
+ * Ports the system picks only, loopback only, no relay. `fy` is a script that runs the repository's own `acp` entry, so the ferret is the real agent.
  */
 let daemon: FreshDaemon;
 let provider: ReturnType<typeof Bun.serve>;

@@ -37,7 +37,7 @@ import {
 } from '../../support/synthetic-idp.ts';
 
 /**
- * THE JOURNEY OF W-124 U6, AGAINST A REAL CHROME AND A SYNTHETIC IDENTITY PROVIDER (loopback only, ports 7480-7499).
+ * THE JOURNEY OF W-124 U6, AGAINST A REAL CHROME AND A SYNTHETIC IDENTITY PROVIDER (loopback only, ports the system picks).
  *
  * Alice signs into the IdP in the browser identity `work` with a saved password and a one-time code; then the site is
  * signed into THROUGH the IdP in the same identity. Everything on the Browsers side is production: the real launcher, a real
@@ -52,17 +52,16 @@ const WORKERS = REAL_WORKER();
 const SESSION = 's1';
 const PAGE = 'p';
 
-let nextPort = Math.floor(Math.random() * 20);
-async function inRange<T>(bind: (port: number) => T): Promise<T> {
-  for (let step = 0; step < 20; step += 1) {
-    try {
-      return bind(7480 + (nextPort++ % 20));
-    } catch (error) {
-      if ((error as { code?: string }).code !== 'EADDRINUSE') throw error;
-    }
-  }
-  throw new Error('no free port in 7480-7499');
-}
+/** Binds on a port the system picks (port 0), so no other test can be holding it. */
+const onSystemPort = async <T>(bind: (port: number) => T): Promise<T> => bind(0);
+
+/** A loopback port the system picks and releases at once, for a launch that must be told its port. */
+const systemPickedPort = (): number => {
+  const probe = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+  const { port } = probe;
+  probe.stop(true);
+  return port;
+};
 
 let root = '';
 let fixture: SyntheticIdp;
@@ -148,7 +147,7 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
   beforeAll(async () => {
     if (chrome === null) throw new Error('this test needs a real Chrome on PATH (the dev shell has it)');
     root = await mkdtemp(join(tmpdir(), 'ferretry-identity-edges-'));
-    fixture = await startSyntheticIdp(inRange);
+    fixture = await startSyntheticIdp(onSystemPort);
 
     // Accounts: the real store over memory, alice at the IdP (password + a one-time-code key) and the site that goes through her.
     const index = new MemoryLoginIndex();
@@ -225,13 +224,13 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
         stageDirectory: join(root, 'stage'),
         listenerProver: unprovenListenerProver(),
         mode: async () => 'headless',
-        cdpPort: async () => await inRange(port => port),
+        cdpPort: async () => systemPickedPort(),
         ports: async () => ({
           kind: 'fixed',
           ports: {
-            cdp: await inRange(port => port),
-            relay: await inRange(port => port),
-            vnc: await inRange(port => port),
+            cdp: systemPickedPort(),
+            relay: systemPickedPort(),
+            vnc: systemPickedPort(),
           },
         }),
         proxy: async () => undefined,

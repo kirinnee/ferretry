@@ -39,7 +39,7 @@ if (params.has('style')) {
 if (params.get('motion') === 'reduced') document.documentElement.dataset.motion = 'reduced';
 
 const SEED = {
-  daemonUrl: params.get('daemon') ?? 'http://127.0.0.1:7617',
+  daemonUrl: params.get('daemon') ?? 'http://127.0.0.1:1',
   daemonId: 'fy_daemon_9k3q2m7x4n8v1b6c5z0wd2f8',
   code: 'FAKE-0000',
 };
