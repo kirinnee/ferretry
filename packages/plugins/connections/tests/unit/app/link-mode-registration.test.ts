@@ -7,13 +7,19 @@ import type { ConnectPorts } from '@ferretry/app';
 import { type LinkMode, type LinkModePort, linkModePort, publishLinkMode } from '../../../contract/index.ts';
 import { buildConnect, connectFor, releaseConnect } from '../../../app/index.ts';
 
+/** The clock every registration reads; `slowLink` moves it through 45 s of slow round trips. */
+const clock = { at: 0 };
+const slowLink = (connect: { readonly linkMode: { rtt(ms: number): void } }) => {
+  for (const end = clock.at + 45_000; clock.at <= end; clock.at += 5_000) connect.linkMode.rtt(1_500);
+};
+
 const portsOf = () =>
   ({
     openSocket: () => {
       throw new Error('nothing dials here');
     },
     after: () => undefined,
-    now: () => 0,
+    now: () => clock.at,
     daemons: { registerCache: () => () => undefined, get: () => undefined, setCarriers: () => undefined },
   }) as unknown as ConnectPorts;
 
@@ -31,7 +37,7 @@ test('registering the connect parts publishes the store: a reader that subscribe
   const stop = linkModePort().subscribe(() => heard.push(linkModePort().linkMode()));
   const connect = register(portsOf());
   expect(linkModePort().linkMode()).toBe('normal');
-  connect.linkMode.setSetting('on');
+  slowLink(connect);
   expect(linkModePort().linkMode()).toBe('saver');
   expect(heard).toEqual(['saver']);
   stop();
@@ -40,7 +46,7 @@ test('registering the connect parts publishes the store: a reader that subscribe
 test('tearing the connect parts down puts readers back to normal', () => {
   const ports = portsOf();
   const connect = register(ports);
-  connect.linkMode.setSetting('on');
+  slowLink(connect);
   const heard: LinkMode[] = [];
   const stop = linkModePort().subscribe(() => heard.push(linkModePort().linkMode()));
   releaseConnect(ports);

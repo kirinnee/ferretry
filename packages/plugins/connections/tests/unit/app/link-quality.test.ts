@@ -1,9 +1,8 @@
 /**
- * THE LINK-QUALITY SIGNAL: the pure detector at each threshold, and the store's switch over it. A hand-moved clock and
+ * THE LINK-QUALITY SIGNAL: the pure detector at each threshold, and the store that is always automatic. A hand-moved clock and
  * scripted readings; no browser, no wait.
  */
 import { describe, expect, test } from 'bun:test';
-import { memoryStore } from '@ferretry/app';
 import {
   DROPS_TO_TURN_ON,
   FAST_FOR_MS,
@@ -12,11 +11,13 @@ import {
   type LinkHints,
   type LinkState,
   median,
+  OUTAGE_MS,
+  outagesOf,
   readLink,
   RTT_STALE_MS,
   SLOW_FOR_MS,
 } from '../../../app/features/link-quality/detector.ts';
-import { LINK_MODE_SETTING_KEY, LinkModeStore } from '../../../app/features/link-quality/link-mode-store.ts';
+import { countedDrops, LinkModeStore } from '../../../app/features/link-quality/link-mode-store.ts';
 import type { CarrierDrop } from '../../../app/lib/carrier-drops.ts';
 
 const S = 1_000;
@@ -59,6 +60,28 @@ describe('the detector', () => {
     expect(DROPS_TO_TURN_ON).toBe(2);
     const two = readLink(INITIAL_LINK_STATE, { now: 100 * S, dropsAt: [10 * S, 90 * S], hints: {} });
     expect(two.saver).toBe(true);
+  });
+
+  test('drops of one outage count once: two sessions cut in the same second do not turn it on', () => {
+    // One daemon restart ends every session the page holds at once (several request lanes): that is ONE outage.
+    const once = readLink(INITIAL_LINK_STATE, { now: 100 * S, dropsAt: [90 * S, 90 * S + 200, 91 * S], hints: {} });
+    expect(once.saver).toBe(false);
+    expect(outagesOf([90 * S, 90 * S + 200, 91 * S, 90 * S + OUTAGE_MS + 1])).toEqual([90 * S, 90 * S + OUTAGE_MS + 1]);
+    // Two separate outages still do.
+    const twice = readLink(INITIAL_LINK_STATE, { now: 200 * S, dropsAt: [90 * S, 91 * S, 150 * S], hints: {} });
+    expect(twice.saver).toBe(true);
+    expect(twice.reason).toEqual({ kind: 'drops', outages: 2 });
+  });
+
+  test('it says why it turned on, and keeps that reason while on', () => {
+    const slow = feed(INITIAL_LINK_STATE, 1_200, 0, SLOW_FOR_MS);
+    expect(slow.reason).toEqual({ kind: 'slow', medianMs: 1_200 });
+    expect(feed(slow, 900, SLOW_FOR_MS + 5 * S, 20 * S).reason).toEqual({ kind: 'slow', medianMs: 1_200 });
+    expect(readLink(INITIAL_LINK_STATE, { now: 0, dropsAt: [], hints: { effectiveType: '2g' } }).reason).toEqual({
+      kind: 'browser',
+    });
+    expect(INITIAL_LINK_STATE.reason).toBeUndefined();
+    expect(feed(slow, 100, SLOW_FOR_MS + 5 * S, FAST_FOR_MS + 30 * S).reason).toBeUndefined();
   });
 
   test('two drops more than 5 min apart do not', () => {
@@ -147,30 +170,28 @@ describe('a measurement goes stale', () => {
   });
 });
 
-const drop = (at: number, hidden = false): CarrierDrop => ({
+const drop = (at: number, options: { readonly hidden?: boolean; readonly code?: number } = {}): CarrierDrop => ({
   at,
   daemonId: 'd1',
   carrier: 'relay',
   purpose: 'requests',
-  code: 4408,
+  code: options.code ?? 4408,
   reason: '',
   livedMs: 1,
   lastHeardMs: 1,
-  hidden,
+  hidden: options.hidden ?? false,
   online: true,
 });
 
-function storeWith(options: { stored?: string; drops?: CarrierDrop[]; hints?: LinkHints } = {}) {
+function storeWith(options: { drops?: CarrierDrop[]; hints?: LinkHints } = {}) {
   const clock = { at: 0 };
   const log = { drops: options.drops ?? [], listeners: new Set<() => void>() };
-  const storage = memoryStore(options.stored === undefined ? {} : { [LINK_MODE_SETTING_KEY]: options.stored });
   const store = new LinkModeStore({
     now: () => clock.at,
     drops: {
       snapshot: () => log.drops,
       subscribe: listener => (log.listeners.add(listener), () => log.listeners.delete(listener)),
     },
-    storage,
     hints: () => options.hints ?? {},
   });
   const heard: string[] = [];
@@ -179,19 +200,26 @@ function storeWith(options: { stored?: string; drops?: CarrierDrop[]; hints?: Li
     log.drops = [...log.drops, entry];
     for (const listener of log.listeners) listener();
   };
-  return { store, clock, heard, storage, addDrop };
+  return { store, clock, heard, addDrop };
 }
 
-describe('the store and its switch', () => {
-  test('Auto follows the detector, and subscribers hear only a change of mode', () => {
+describe('the store: always automatic', () => {
+  test('it follows the detector, and subscribers hear only a change of mode', () => {
     const { store, clock, heard } = storeWith();
-    expect(store.setting()).toBe('auto');
     for (let at = 0; at <= SLOW_FOR_MS; at += 5 * S) {
       clock.at = at;
       store.rtt(1_500);
     }
     expect(store.linkMode()).toBe('saver');
+    expect(store.reason()).toEqual({ kind: 'slow', medianMs: 1_500 });
     expect(heard).toEqual(['saver']);
+  });
+
+  test('there is no switch: nothing can force the mode either way', () => {
+    const { store } = storeWith();
+    expect('setSetting' in store).toBe(false);
+    expect('setting' in store).toBe(false);
+    expect(store.linkMode()).toBe('normal');
   });
 
   test('the median round trip is the fresh ones only, and none once they are all stale', () => {
@@ -210,47 +238,38 @@ describe('the store and its switch', () => {
     expect(store.medianRttMs()).toBeUndefined();
   });
 
-  test('the manual switch overrides Auto both ways, and is stored', () => {
-    const { store, clock, storage } = storeWith();
-    store.setSetting('on');
-    expect(store.linkMode()).toBe('saver');
-    expect(JSON.parse(storage.getItem(LINK_MODE_SETTING_KEY) ?? 'null')).toEqual({ format: 1, value: 'on' });
-    for (let at = 0; at <= SLOW_FOR_MS; at += 5 * S) {
-      clock.at = at;
-      store.rtt(1_500);
-    }
-    store.setSetting('off');
-    expect(store.detected()).toBe(true);
-    expect(store.linkMode()).toBe('normal');
-    store.setSetting('auto');
-    expect(store.linkMode()).toBe('saver');
-  });
-
-  test('a stored setting is read back', () => {
-    const stored = JSON.stringify({ format: 1, value: 'on' });
-    expect(storeWith({ stored }).store.linkMode()).toBe('saver');
-  });
-
-  test('a corrupt or foreign stored record falls back to Auto', () => {
-    for (const stored of ['not json', '{"format":2,"value":"on"}', '{"format":1,"value":"sometimes"}', '[]', 'null']) {
-      const { store } = storeWith({ stored });
-      expect(store.setting()).toBe('auto');
-      expect(store.linkMode()).toBe('normal');
-    }
-  });
-
-  test('two drops in the log turn it on with no ping; a hidden-page drop does not count', () => {
+  test('two outages in the log turn it on with no ping; a hidden-page drop does not count', () => {
     const { store, clock, addDrop } = storeWith();
     clock.at = 100 * S;
     addDrop(drop(60 * S));
     expect(store.linkMode()).toBe('normal');
-    addDrop(drop(70 * S, true));
+    addDrop(drop(80 * S, { hidden: true }));
     expect(store.linkMode()).toBe('normal');
     addDrop(drop(90 * S));
     expect(store.linkMode()).toBe('saver');
   });
 
+  test('a daemon restart that cuts every session at once is one outage, not a slow link', () => {
+    const { store, clock, addDrop } = storeWith();
+    clock.at = 100 * S;
+    for (const at of [90 * S, 90 * S + 50, 90 * S + 120, 91 * S]) addDrop(drop(at, { code: 1006 }));
+    expect(store.linkMode()).toBe('normal');
+  });
+
+  test('only a link failure counts: the far side leaving, restarting or closing says nothing about this link', () => {
+    const far = [4404, 1001, 1012, 1000, 1011, 4429].map((code, n) => drop(n * 60 * S, { code }));
+    expect(countedDrops(far)).toEqual([]);
+    expect(countedDrops([drop(1, { code: 1006 }), drop(2, { code: 4408 })])).toEqual([1, 2]);
+    // The relay tells every session 4404 when the machine's own link to it blips: never a slow link here.
+    const { store, clock, addDrop } = storeWith();
+    clock.at = 400 * S;
+    for (const at of [60, 120, 180, 240, 300]) addDrop(drop(at * S, { code: 4404 }));
+    expect(store.linkMode()).toBe('normal');
+  });
+
   test('a browser hint turns it on at once', () => {
-    expect(storeWith({ hints: { effectiveType: '2g' } }).store.linkMode()).toBe('saver');
+    const { store } = storeWith({ hints: { effectiveType: '2g' } });
+    expect(store.linkMode()).toBe('saver');
+    expect(store.reason()).toEqual({ kind: 'browser' });
   });
 });
