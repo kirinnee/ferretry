@@ -31,6 +31,10 @@ export interface StepperReading {
   /** Whether the stepper should be on screen at all. */
   readonly visible: boolean;
   readonly dismiss: () => void;
+  /** Whether setup is still to do and on screen: the machine's page then shows only the rail (the setup hold). */
+  readonly open: boolean;
+  /** "Skip for now": puts the rail away on this device, and lets the rest of the machine's page show. */
+  readonly skip: () => void;
 }
 
 export function useStepper(
@@ -43,6 +47,7 @@ export function useStepper(
   const [facts, setFacts] = useState<StepperFacts | undefined>(remembered?.facts);
   const [dismissed, setDismissed] = useState(remembered?.dismissed ?? false);
   const [seenOpen, setSeenOpen] = useState(remembered?.seenOpen ?? false);
+  const [skipped, setSkipped] = useState(remembered?.skipped ?? false);
 
   useEffect(() => {
     let batch: AbortController | undefined;
@@ -78,10 +83,16 @@ export function useStepper(
     const effective = open ? false : dismissed;
     if (open && dismissed) setDismissed(false);
     if (knownOpen && !seenOpen) setSeenOpen(true);
-    writeStepperMemory(storage(), daemon, { facts, dismissed: effective, seenOpen: seenOpen || knownOpen });
-  }, [facts, dismissed, open, knownOpen, seenOpen, storage, daemon]);
+    writeStepperMemory(storage(), daemon, {
+      facts,
+      dismissed: effective,
+      seenOpen: seenOpen || knownOpen,
+      ...(skipped ? { skipped: true } : {}),
+    });
+  }, [facts, dismissed, open, knownOpen, seenOpen, skipped, storage, daemon]);
 
   const dismiss = useCallback(() => setDismissed(true), []);
-  const visible = steps !== undefined && (open || (allDone(steps) && seenOpen && !dismissed));
-  return { steps, visible, dismiss };
+  const skip = useCallback(() => setSkipped(true), []);
+  const visible = !skipped && steps !== undefined && (open || (allDone(steps) && seenOpen && !dismissed));
+  return { steps, visible, dismiss, open: visible && open, skip };
 }
