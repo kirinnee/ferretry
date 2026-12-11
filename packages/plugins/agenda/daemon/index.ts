@@ -12,6 +12,7 @@ import {
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { StateBuzzLedger } from './adapters/state-buzz-ledger.ts';
+import { StateForgetter } from './adapters/state-forget.ts';
 import { StateModeStore, StateNudgeStore, StateRestNudgeStore, StateSeenStore } from './adapters/state-stores.ts';
 import { AgendaModeService, adoptAgendaDefault } from './lib/agenda-mode.ts';
 import { agendaArchiveKeeps } from './lib/archive-keeps.ts';
@@ -63,6 +64,8 @@ export default implementDaemon(manifest, {
     const seen = new StateSeenStore(state);
     const modeStore = new StateModeStore(state);
     const nudgeStore = new StateNudgeStore(state);
+    // PLAN §13c: what the four files hold about an archived ask or an archived ferret is dropped with it.
+    const forget = new StateForgetter(state);
     const warn = (message: string): void => log.warn(message);
 
     const buzzes = new BuzzService({
@@ -260,6 +263,14 @@ export default implementDaemon(manifest, {
       }),
       provides: { agenda: api },
       subscribers: {
+        // An ask was archived (retention): its seen mark and rest-nudge counters can never matter again. At most once, so a
+        // lost wake-up leaves the row until its ferret is archived (declared gap).
+        'asks.v2.archived': async ({ ask, ferret }) => {
+          if (ferret === undefined) return;
+          await forget
+            .ask(ferret, ask)
+            .catch(error => warn(`agenda could not forget the archived ask ${ask}: ${String(error)}`));
+        },
         // The owner answered it, so they have seen it.
         // Delivered at least once, applied once: an ask already marked seen is left as it is (the wake-up is never the truth).
         'asks.v2.answered': async ({ ask }) => {
@@ -292,6 +303,13 @@ export default implementDaemon(manifest, {
             .catch(error => warn(`agenda could not check the end of a turn of ${ferret}: ${String(error)}`));
         },
         'ferret.changed': ({ ferret, state: now, previous, change }) => {
+          // An archived (or removed) ferret keeps no row in the agenda's files; a revived one starts from the machine default.
+          if (change === 'archived' || change === 'removed') {
+            void forget
+              .ferret(ferret)
+              .catch(error => warn(`agenda could not forget the ferret ${ferret}: ${String(error)}`));
+            return;
+          }
           const work =
             change === 'started'
               ? adoptAgendaDefault(
