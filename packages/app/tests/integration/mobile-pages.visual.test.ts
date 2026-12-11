@@ -67,7 +67,8 @@ const PAGES = [
   { name: 'projects', path: '/d/ws/projects', ready: '.fy-main' },
   { name: 'insights', path: '/d/ws/insights', ready: '.fy-main' },
   { name: 'settings', path: '/d/ws/settings', ready: '.fy-page' },
-  { name: 'this-device', path: '/settings', ready: '[data-palette-chips]' },
+  { name: 'look-and-feel', path: '/d/ws/settings/appearance', ready: '[data-palette-chips]' },
+  { name: 'this-device', path: '/d/ws/settings/device', ready: '[data-setting-row="Cached data"]' },
   { name: 'pair', path: '/pair', ready: '.fy-main' },
 ] as const;
 
