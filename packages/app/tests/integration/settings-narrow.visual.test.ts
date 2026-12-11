@@ -136,7 +136,9 @@ const filterThenPick = async (tab: Page, root: string, page: NavPage, how: 'clic
     failures.push(
       `${page.label}: typing it left ${stillThere.length} unrelated rows (${after.length} of ${before.length}): ${stillThere.join(' | ')}`,
     );
-  const match = tab.locator(`${root} [role="option"]`, { hasText: page.label }).first();
+  // The row that STARTS with the page's name: "Browser" must not pick "Keys in this browser", which merely contains it.
+  const escaped = page.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = tab.locator(`${root} [role="option"]`, { hasText: new RegExp(`^\\s*${escaped}`) }).first();
   await (how === 'tap' ? match.tap() : match.click());
   return failures;
 };

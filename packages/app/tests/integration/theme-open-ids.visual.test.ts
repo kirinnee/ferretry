@@ -220,7 +220,7 @@ const hydrated = async (value: Record<string, unknown> | null, mode: Mode, width
   try {
     const tab = await context.newPage();
     const seed = value === null ? '' : `?seed=${encodeURIComponent(JSON.stringify(value))}`;
-    await tab.goto(`${origin()}/settings${seed}`);
+    await tab.goto(`${origin()}/d/ws/settings/appearance${seed}`);
     await tab.waitForSelector('[data-specimen]');
     return (await tab.evaluate(`(() => { ${READ} return read(); })()`)) as Painted;
   } finally {
@@ -259,7 +259,7 @@ for (const mode of ['light', 'dark'] as const) {
       const context = await browser.newContext({ viewport: { width: 1_280, height: 3_200 } });
       try {
         const tab = await context.newPage();
-        await tab.goto(`${origin()}/settings`);
+        await tab.goto(`${origin()}/d/ws/settings/appearance`);
         await tab.waitForSelector('[data-specimen]');
         expect(await tab.locator(`[data-choice="${SCRATCH_STYLE}"]`).count()).toBe(1);
         expect(await tab.locator(`[data-palette-chip="${SCRATCH_PALETTE}"]`).count()).toBe(1);
