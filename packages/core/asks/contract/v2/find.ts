@@ -142,9 +142,15 @@ export interface AskChildQuery {
   readonly limit?: number;
   readonly cursor?: string;
 }
+/**
+ * One tab of an ask, or one PART of a tab: a body too long for one page is served as consecutive rows of the same `tab`, each
+ * at most one page of bytes, in order. `offset` is where the part starts in the tab's masked body (UTF-16 units); it is absent
+ * on a whole tab and on the first part, so a reader joins the bodies of the rows that follow in the order they come.
+ */
 export interface AskTab {
   readonly tab: string;
   readonly body: string;
+  readonly offset?: number;
 }
 export interface AskMessage {
   readonly seq: number;

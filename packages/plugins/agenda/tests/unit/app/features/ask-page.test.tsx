@@ -4,7 +4,8 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, mount } from '@ferretry/app/testing';
+import { ensureDom, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
+import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
@@ -20,6 +21,39 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
 });
+
+/**
+ * A shell in which Vault owns the renderer key `ask:input` and draws a probe: what `RendererView` finds when Vault is installed.
+ * `drawn` collects the value each draw was handed.
+ */
+const shellWithInputOwner = (drawn: Record<string, unknown>[]) =>
+  ({
+    runtime: {
+      surfaces: [{ id: 'vault', manifest: { ui: { renderers: [{ key: 'ask:input' }] } } }],
+      appHook: (): unknown => undefined,
+      subscribe: () => () => undefined,
+      version: () => 0,
+      titleOf: (plugin: string) => plugin,
+      blockedLine: () => undefined,
+      waiting: () => false,
+      connection: () => ({ kind: 'connected' }),
+      reach: () => ({}),
+      place: () => null,
+      half: () => ({
+        kind: 'ready',
+        renderers: {
+          'ask:input': (props: Record<string, unknown>): ReactNode => {
+            const value = props.value as Record<string, unknown>;
+            drawn.push(value);
+            return <div data-probe-input-form="" data-ferret={String(value.ferret)} />;
+          },
+        },
+      }),
+    },
+    views: { screens: new Map() },
+    routes: { href: () => undefined },
+    plan: { panels: () => [] },
+  }) as never;
 
 const posts = (table: ReturnType<typeof tableOf>) =>
   table.world.daemon.asked.filter(each => each.route.startsWith('POST '));
@@ -280,6 +314,32 @@ describe('an input ask', () => {
     expect([...root.querySelectorAll('button')].some(b => b.textContent === 'Send')).toBe(false);
     expect(root.querySelector('.fy-ask-page__tools')?.textContent).toContain('Skip');
     expect(await table.backend.all()).toEqual([]);
+  });
+
+  it('with Vault present, the PAGE mounts Vault’s input form for the ferret the ask is ABOUT (a real Vault ask has no `from`)', async () => {
+    const world = askWorld();
+    world.daemon.asks.A1 = full(1, VAULT_ASK as never);
+    const table = tableOf(world);
+    const drawn: Record<string, unknown>[] = [];
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithInputOwner(drawn)}>
+        <RouterProvider>
+          <AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+    const form = mounted.container.querySelector('[data-probe-input-form]');
+    expect(form?.getAttribute('data-ferret')).toBe('f1');
+    expect(drawn.at(-1)).toMatchObject({
+      ask: 'A1',
+      ferret: 'f1',
+      raiseKey: `vault.input:${'a'.repeat(32)}`,
+      ref: { kind: 'input', request: 'a'.repeat(32) },
+    });
+    // The form is the answer: still no text box and no Send on the Agenda's own part.
+    expect(mounted.container.querySelector('textarea')).toBeNull();
+    expect(labels(mounted.container)).toEqual([]);
   });
 
   it('never puts words into an input ask’s answer, even asked to: nothing is sent or stored', async () => {

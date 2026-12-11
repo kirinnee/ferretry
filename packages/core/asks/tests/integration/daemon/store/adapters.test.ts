@@ -41,7 +41,6 @@ describe('the asks store over a real worker', () => {
     expect(await store.keyed('plugin-b', 'k1')).toBeUndefined();
     expect(await store.rows({ sql: 'SELECT id FROM asks LIMIT ?', params: [5] })).toHaveLength(1);
     expect(await store.one({ sql: 'SELECT id FROM asks WHERE id = ?', params: [Number(ref.slice(1))] })).toBeDefined();
-    expect(await store.child('tabs', Number(ref.slice(1)), 10, 0)).toEqual([{ tab: 'T', body: 'b' }]);
     expect(await store.version()).toBeGreaterThan(0);
   });
 

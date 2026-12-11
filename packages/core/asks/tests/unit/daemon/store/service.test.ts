@@ -240,6 +240,7 @@ describe('a store that keeps changing under the service, or is gone', () => {
       };
     return new AsksService({
       store,
+      redaction: { read: async fn => await fn({ text: (s: string) => s } as never) },
       lineage: { isLeadOf: async () => false },
       clock: { now: () => '2026-12-09T00:00:00.000Z', nowMs: () => 0, after: () => () => undefined },
       publish: { answered: () => undefined, changed: () => undefined },

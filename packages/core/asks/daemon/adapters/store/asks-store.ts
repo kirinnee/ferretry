@@ -6,7 +6,7 @@ import {
   type WorkerDb,
   requestDigest,
 } from '@ferretry/kernel/worker-db';
-import { type Plan, CHILD_SQL } from '../../lib/store/queries.ts';
+import type { Plan } from '../../lib/store/queries.ts';
 import { type AsksStorePort, type RequestSeen, unwrap } from '../../lib/store/ports.ts';
 import type { AskDb } from '../../lib/store/rows.ts';
 
@@ -91,10 +91,6 @@ export class AsksStore implements AsksStorePort {
 
   async one<Row>(plan: Plan): Promise<Row | undefined> {
     return unwrap(await this.db.read<Row>(plan.sql, plan.params))[0];
-  }
-
-  async child<Row>(which: keyof typeof CHILD_SQL, id: number, limit: number, offset: number): Promise<readonly Row[]> {
-    return unwrap(await this.db.page<Row>(CHILD_SQL[which], [id, limit, offset]));
   }
 
   /** One transaction. The caller handles `stale` (a guard that missed); every other failure is `unwrap`'s. */

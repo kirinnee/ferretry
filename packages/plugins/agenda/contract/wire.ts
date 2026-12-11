@@ -292,7 +292,11 @@ const PageShape = {
 export const AskRowsPageSchema = z.strictObject({ ...PageShape, rows: z.array(AskRowSchema) });
 export type AskRowsPage = z.infer<typeof AskRowsPageSchema>;
 
-const AskTabSchema = z.strictObject({ tab: z.string(), body: z.string() });
+const AskTabSchema = z.strictObject({
+  tab: z.string(),
+  body: z.string(),
+  offset: z.number().int().nonnegative().optional(),
+});
 const AskMessageSchema = z.strictObject({
   seq: z.number().int(),
   who: z.string(),

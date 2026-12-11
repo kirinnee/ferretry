@@ -1,19 +1,15 @@
 /** Helpers for the Find reader's tests: a reader over a real `asks.sqlite`, a fake vault, and direct writes that move the change log as a real write does. */
 import { SELF_CALLER, requestDigest, type Statement } from '@ferretry/kernel/worker-db';
-import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
+import type { Redaction } from '@ferretry/kernel/contract';
 import type { AskState, RaiseInput } from '../../../contract/v2/index.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
 import type { AsksRig } from './asks-db-rig.ts';
+import { vaultLikeRedaction } from './vault-like-scope.ts';
 
 export const SECRET = 'sk-live-0123456789abcdef';
 
-/** A vault that knows `secrets`: its scope replaces each with a marker. Only `text` is ever called by the reader. */
-const fakeRedaction = (secrets: readonly string[] = [SECRET]): Pick<Redaction, 'read'> => ({
-  read: async fn =>
-    await fn({
-      text: (s: string) => secrets.reduce((text, secret) => text.split(secret).join('[masked]'), s),
-    } as RedactionScope),
-});
+/** A vault that knows `secrets`: its scope replaces each with a marker and, like the real one, refuses a synchronous `text` above 64 KiB. */
+const fakeRedaction = (secrets: readonly string[] = [SECRET]): Pick<Redaction, 'read'> => vaultLikeRedaction(secrets);
 
 export const readerOf = (
   rig: AsksRig,
