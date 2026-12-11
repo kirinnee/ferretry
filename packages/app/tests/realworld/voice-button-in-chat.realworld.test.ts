@@ -71,6 +71,9 @@ describe('the voice-mode button in a fresh ferret chat', () => {
       await button.waitFor({ state: 'visible', timeout: 30_000 });
       expect(await button.count()).toBe(1);
       expect(await button.getAttribute('aria-label')).toBe('Start voice mode');
+      // The icon AND the word, at every width (a phone shows no tooltip).
+      expect((await button.innerText()).trim()).toBe('Talk');
+      expect((await button.locator('svg').boundingBox())?.width ?? 0).toBeGreaterThan(8);
       const box = await button.boundingBox();
       expect(box?.height).toBeGreaterThanOrEqual(44);
       expect(box?.width).toBeGreaterThanOrEqual(44);
@@ -83,6 +86,10 @@ describe('the voice-mode button in a fresh ferret chat', () => {
       const notice = page.locator('[data-voice-mode-notice]');
       await notice.waitFor({ state: 'visible', timeout: 30_000 });
       expect((await notice.innerText()).toLowerCase()).toContain('speech');
+      // And the way out: one button that installs the speech on that machine.
+      const install = page.locator('[data-voice-install]');
+      await install.waitFor({ state: 'visible' });
+      expect((await install.boundingBox())?.height).toBeGreaterThanOrEqual(44);
       if (shots !== '') await page.screenshot({ path: `${shots}/pressed-${size.name}.png` });
     });
   }

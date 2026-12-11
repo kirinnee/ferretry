@@ -87,7 +87,7 @@ export function VoiceModeButton({
   return (
     <Button
       aria-label="Start voice mode"
-      className="min-h-[44px] min-w-[44px] select-none gap-1 px-2"
+      className="min-h-[44px] min-w-[44px] shrink-0 select-none gap-1 whitespace-nowrap px-2"
       data-voice-mode-start=""
       disabled={state.active || checking}
       onClick={() => void press()}
@@ -96,7 +96,7 @@ export function VoiceModeButton({
       type="button"
       variant="ghost"
     >
-      <AudioLines aria-hidden="true" size={18} />
+      <AudioLines aria-hidden="true" className="shrink-0" size={18} />
       <span>Talk</span>
     </Button>
   );
