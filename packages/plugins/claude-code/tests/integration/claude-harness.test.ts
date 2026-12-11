@@ -2050,9 +2050,6 @@ async function realPortWithBadRecord(shape: keyof typeof damagedShapes, healthy:
     pluginId: 'claude-code',
     files: [CLAUDE_CODE_LAUNCH_SETTINGS],
     fs,
-    clock: { now: () => 0 as never },
-    kind: 'plugin',
-    liveTargets: true,
   });
   const changed: unknown[] = [];
   const port = kernelState.createStatePort({
@@ -2121,7 +2118,7 @@ describe('F-0422 one bad launch-settings record is that ferret’s nothing-to-sa
       fs,
       clock: { now: () => 0 as never },
     };
-    const opening = await kernelState.openPluginState({ ...options, kind: 'plugin', liveTargets: true });
+    const opening = await kernelState.openPluginState(options);
     const changed: unknown[] = [];
     const port = kernelState.createStatePort({
       ...options,

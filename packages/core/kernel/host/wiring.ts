@@ -24,34 +24,50 @@ import {
   createStatePort,
   acquireHomeLock,
   type HostFs as StateFs,
-  moveStateAside,
   openPluginState,
 } from './state/index.ts';
+import { UpgradeTracker } from './state/upgrade.ts';
 import type { SlowJsonRead } from './state/readers.ts';
 import type { PrivatePin } from './state/state-port.ts';
 import type { Clock, Log, StateDamage } from '../contract/ports.ts';
+import type { StateUpgradeRuntime, UpgradeEvent } from './state/upgrade.ts';
 import type { ConfigDef } from '../contract/define.ts';
 
 const random = (): string => crypto.randomUUID();
 
-/** A plugin whose state may describe live terminals, pages or ferrets: a lower format waits, never resets (§9.3). */
-const mayHaveLiveTargets = (manifest: Manifest): boolean =>
-  manifest.kinds.includes('runner') || manifest.kinds.includes('tool');
-
 /**
- * §7.6 step 3 for one plugin: check every declared single file's format (a collection's members wait for their first read
- * and the background `state-check` job); when the ONLY problems are lower formats in a
- * plugin with no live targets, move `state/<id>` aside (fenced, `0700`) and start empty; otherwise the plugin is
- * damaged and answers `store_damaged` naming each file.
+ * §7.6 step 3 for one plugin: bring every single file that has an upgrade step to this release's format (CORE-76: a
+ * JSON document inline, a journal in the background between the Pacer's turns, a core piece waits for it), then check
+ * every declared single file's format (a collection's members wait for their first read and the background
+ * `state-check` job). A file that cannot be used makes the plugin damaged: it answers `store_damaged` naming each
+ * file. Nothing is ever moved aside; `fy plugin reset` is the owner's act.
  */
 export function stateOpener(
   home: string,
   fs: StateFs,
   clock: Clock,
   log: Log,
-): (manifest: Manifest, pin?: PrivatePin) => PluginStateHandle {
-  return (manifest, pin) => {
+): (manifest: Manifest, pin?: PrivatePin, upgrade?: StateUpgradeRuntime) => PluginStateHandle {
+  return (manifest, pin, runtime) => {
     const files = manifest.data?.state ?? [];
+    // One tracker for both ports this handle holds: an upgrade the first one starts is the second one's too.
+    const tracker = new UpgradeTracker();
+    const upgrade = {
+      tracker,
+      ...(runtime === undefined ? {} : { pacing: runtime.pacing }),
+      told: (event: UpgradeEvent): void => {
+        if (event.phase === 'started')
+          log.info('saved data is being upgraded', { plugin: manifest.id, file: event.file });
+        else if (event.phase === 'finished')
+          log.info('saved data was upgraded', { plugin: manifest.id, file: event.file, slices: event.slices });
+        else
+          log.warn('saved data could not be upgraded', {
+            plugin: manifest.id,
+            file: event.file,
+            reason: event.damage.reason,
+          });
+      },
+    };
     const listeners = new Set<(damage: readonly StateDamage[]) => void>();
     const changed = (damage: readonly StateDamage[]): void => {
       for (const listener of listeners) listener(damage);
@@ -66,6 +82,7 @@ export function stateOpener(
       fs,
       clock,
       onSlowJsonRead,
+      upgrade,
       ...(pin === undefined ? {} : { pin }),
     });
     return {
@@ -73,33 +90,19 @@ export function stateOpener(
         return port;
       },
       open: async () => {
-        const kind = manifest.core ? 'core' : 'plugin';
-        let opening = await openPluginState({
+        // A core piece does not serve until its saved data is at this release's format (Gate and Vault fail closed
+        // meanwhile); a plugin answers from the first second, and only the journal being upgraded answers `upgrading`.
+        const failed = await port.upgradeAtOpen({ wait: manifest.core === true });
+        const opening = await openPluginState({
           home,
           pluginId: manifest.id,
           files,
           fs,
-          clock,
-          kind,
-          liveTargets: mayHaveLiveTargets(manifest),
           // Boot looks at the single files only; a collection's members are checked at their first read and by the
           // background `state-check` job (CORE-70), so a boot over 10,000 ferrets answers at once.
           members: 'top-level',
+          upgrade: { running: new Set(tracker.running.keys()), failed },
         });
-        if (opening.moveAside !== undefined) {
-          await moveStateAside(fs, opening.moveAside);
-          log.warn('a plugin folder in an older format was moved aside', { plugin: manifest.id });
-          opening = await openPluginState({
-            home,
-            pluginId: manifest.id,
-            files,
-            fs,
-            clock,
-            kind,
-            liveTargets: true,
-            members: 'top-level',
-          });
-        }
         for (const damage of opening.narrowed)
           log.warn('a state file uses its narrower refusal', {
             plugin: manifest.id,
@@ -113,6 +116,7 @@ export function stateOpener(
           fs,
           clock,
           onSlowJsonRead,
+          upgrade,
           initialDamage: opening.damaged,
           initialNarrowed: opening.narrowed,
           ...(pin === undefined ? {} : { pin }),
@@ -125,7 +129,8 @@ export function stateOpener(
               policy,
             }),
         });
-        return opening.damaged;
+        // The served port's view: it holds `initialDamage` plus a background upgrade that failed while the top-level files were being read.
+        return port.damaged();
       },
       checkPage: (cursor, limit) => port.checkPage(cursor, limit),
       countMembers: () => port.countMembers(),

@@ -61,6 +61,7 @@ import { ConversationMessages } from './adapters/messages.ts';
 import { ConversationOwnerWords } from './adapters/owner-words.ts';
 import { BoardWorkSource } from './adapters/work-source.ts';
 import { SqliteFerretFocus } from './adapters/store/focus-store.ts';
+import { SqliteRequestReceipts } from './adapters/store/request-receipts.ts';
 import { SqliteRetentionStore } from './adapters/store/retention-db.ts';
 import { archiveStepsOnFerretArchive, boardTaskArchivable } from './lib/retention/index.ts';
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
@@ -102,6 +103,7 @@ import {
   type TranscriptEvent,
 } from './lib/board/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
+import { writeStamp } from './lib/board/working-index.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -221,6 +223,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   kernel.lifecycle.onStop(async () => await cardsDb.close());
   const focus = new SqliteFerretFocus(cardsDb, ferrets, serial, diagnostics);
   const retention = new SqliteRetentionStore(cardsDb);
+  const receipts = new SqliteRequestReceipts(cardsDb);
   const sweepMemory = new KernelSweepMemory(kernel.state, defs.sweep, diagnostics);
 
   // ── ferrets ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -392,9 +395,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
         blockedByOf: async task => (await service.card(task.id)).card.blockedBy,
       });
     },
-    act: async (id, request, caller, expect) => {
-      await service.act(id, request, caller, expect);
+    act: async (id, request, caller, expect, requestId) => {
+      await service.act(id, request, caller, expect, requestId);
     },
+    answered: async (caller, requestId) =>
+      await receipts.requested(writeStamp(caller, requestId, null).caller, requestId),
     closeNothingToTry: async (id, expect, reason) => await service.closeWhereNothingToTry(id, expect, reason),
   };
   const gates = new GateItems({
@@ -712,7 +717,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   /** The answers feed: the answer is already committed, so what happens next is about the CURSOR, not the ask. */
   const applyFromFeed = async (answer: ApplyingAnswer): Promise<FeedOutcome> => {
-    const outcome = await applyDetailed(answer);
+    // A throw is an unknown outcome (the write may have committed): the feed counts it and tries the answer again, which finds
+    // its first write by the answer id.
+    const outcome = await applyDetailed(answer).catch(
+      (error: unknown): Applied => refusal(`the board could not tell whether it wrote: ${String(error)}`, 'transient'),
+    );
     if (outcome === 'applied') return 'applied';
     if (outcome.kind === 'gone') return 'gone';
     return { refused: outcome.refused, retry: outcome.kind === 'transient' };

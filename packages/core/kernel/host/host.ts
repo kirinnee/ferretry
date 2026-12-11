@@ -168,6 +168,7 @@ import {
   workersFor,
 } from './permissions.ts';
 import type { HostStatePort, PrivatePin } from './state/state-port.ts';
+import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
 import { type StateCheckTarget, wireStateCheck } from './state-check.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
@@ -267,7 +268,7 @@ export interface HostAdapters {
   readonly fs: HostFs;
   readonly random: () => string;
   /** `pin`: how a create of a private place is pinned by identity before it returns (§7.7); absent, none is. */
-  readonly state: (manifest: Manifest, pin?: PrivatePin) => PluginStateHandle;
+  readonly state: (manifest: Manifest, pin?: PrivatePin, upgrade?: StateUpgradeRuntime) => PluginStateHandle;
   /** The config service over every started plugin's declared files (§7.2); reloaded once before build. */
   readonly config: (
     declarations: readonly { readonly plugin: string; readonly def: ConfigDef }[],
@@ -834,7 +835,7 @@ async function bootLocked(
     const record = records.get(manifest.id) as PluginRecord;
     if (manifest.id === 'kernel') continue;
     phases.mark(`state:${manifest.id}`);
-    const state = adapters.state(manifest, privatePin);
+    const state = adapters.state(manifest, privatePin, pacedUpgrade(pacer, clock, monoMs));
     record.state = state;
     own(() => state.close());
     record.damage = await state.open();

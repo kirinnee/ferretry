@@ -146,6 +146,8 @@ const DAMAGE_SENTENCE: Readonly<Record<Exclude<InvalidStateDocumentError['damage
   schema: 'it does not match the state document it should be',
   missing: 'it is missing',
   io: 'it could not be read',
+  upgrade_failed: 'it could not be upgraded to the current format',
+  too_old: 'it is in a format too old to upgrade',
 };
 
 /**

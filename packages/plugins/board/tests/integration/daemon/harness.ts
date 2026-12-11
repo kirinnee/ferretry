@@ -70,6 +70,8 @@ export const boot = async (
   const { workers: realWorkers, store, db } = boardTestDb();
   // A test can make the card database refuse a write (the disk is full): the worker answers a typed failure, as a real one would.
   let refuse: ((mutation: string) => boolean) | null = null;
+  // A test can make the card database go away right AFTER a write committed: the write is stored, what follows it fails.
+  const outage = { armed: false, down: false };
   const workers: typeof realWorkers = {
     start: (url, startOptions) => {
       const handle = realWorkers.start(url, startOptions);
@@ -96,7 +98,21 @@ export const boot = async (
               });
             return;
           }
+          if (outage.down && request.op === 'read') {
+            for (const listener of listeners)
+              listener({
+                kind: 'answer',
+                id: request.id,
+                ok: false,
+                failure: { kind: 'failed', message: 'the disk went away' },
+              });
+            return;
+          }
           handle.post(message, transfer);
+          if (outage.armed && request.op === 'mutate') {
+            outage.armed = false;
+            outage.down = true;
+          }
         },
       };
     },
@@ -137,17 +153,32 @@ export const boot = async (
   const agenda = asks.view('agenda');
   let requests = 0;
   /** The owner answers an ask with a choice (and words). Resolves once the board's `apply` ran; throws the refusal otherwise. */
-  const ownerAnswer = async (ask: string, choice: string, text?: string, by = 'host'): Promise<void> => {
+  const ownerAnswer = async (
+    ask: string,
+    choice: string,
+    text?: string,
+    by = 'host',
+    /** The app's own key for the click: sent again on a retry, so the answer keeps its id. */
+    requestId?: string,
+  ): Promise<void> => {
     requests += 1;
     await agenda.answer(
       ask as AskId,
       { effect: 'choose', choice, ...(text === undefined ? {} : { text }) },
-      { requestId: `owner-${String(requests)}`, by },
+      { requestId: requestId ?? `owner-${String(requests)}`, by },
     );
   };
   /** Makes the card database refuse every write whose statements the predicate accepts (all of them with no predicate); `null` ends it. */
   const refuseWrites = (when: ((mutation: string) => boolean) | null = () => true): void => {
     refuse = when;
+  };
+  /** The card database commits the NEXT write and then refuses every read until `restoreReads()`: the outcome of that write is unknown to its caller. */
+  const failReadsAfterNextCommit = (): void => {
+    outage.armed = true;
+  };
+  const restoreReads = (): void => {
+    outage.armed = false;
+    outage.down = false;
   };
   /** Every ask in the store (open or not), in raise order. */
   const everyAsk = (): readonly AskFull[] => [...asks.asks.values()].map(held => held.full);
@@ -159,7 +190,22 @@ export const boot = async (
   /** What one of the half's contribute hooks answers (`search.sources`, `sitrep.lines`). */
   const contribution = (hook: string): unknown => (taken.half?.hooks[hook] as (() => unknown) | undefined)?.();
   // `store` reads and writes the same file the daemon half's own store does: a test seeds cards through it.
-  return { asks, ferrets, host, ownerAnswer, everyAsk, openAsks, observe, contribution, jobs, store, db, refuseWrites };
+  return {
+    asks,
+    ferrets,
+    host,
+    ownerAnswer,
+    everyAsk,
+    openAsks,
+    observe,
+    contribution,
+    jobs,
+    store,
+    db,
+    refuseWrites,
+    failReadsAfterNextCommit,
+    restoreReads,
+  };
 };
 
 /** Makes a task as the owner; a refusal fails the test with the daemon's own words. */
