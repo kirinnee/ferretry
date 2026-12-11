@@ -23,6 +23,7 @@ import {
   parseFindQuery,
   queryHash,
 } from '../../contract/v2/index.ts';
+import { readTabs } from './tabs.ts';
 import { AskUnavailableError, type AsksStorePort, unwrap } from '../lib/store/ports.ts';
 import { isWordSearch, SEARCH_WINDOW } from '../lib/store/queries.ts';
 import { type AskListDb, summaryOf, toRow } from '../lib/store/rows.ts';
@@ -36,14 +37,12 @@ import {
   planDelta,
   planMessages,
   planRange,
-  planTab,
-  planTabAfter,
   planVersions,
   positionOf,
   STATE_ORDER,
 } from './plans.ts';
 
-/** A child page (tabs, messages, versions) stops before the row that would take it past this many bytes of masked JSON (a tab is at most 64 KiB, six are 384 KiB). */
+/** A child page (tabs, messages, versions) stops before the row that would take it past this many bytes of masked JSON; a tab longer than that is served in parts (`tabs.ts`). */
 const TAB_PAGE_BYTES = 192 * 1024;
 /** The most messages a child page lists (read in statements of `MESSAGES_PER_READ`). */
 const MESSAGE_PAGE_MAX = 100;
@@ -240,13 +239,18 @@ export class FindReader {
       which === 'messages' ? MESSAGE_PAGE_MAX : which === 'versions' ? VERSION_PAGE_MAX : FIND_MAX_LIMIT,
     );
     if (!Number.isInteger(limit) || limit < 1) throw new AskQueryError('limit is 1 to 200');
-    const after = query.cursor === undefined ? undefined : offsetOf(query.cursor);
+    const after = which === 'tabs' || query.cursor === undefined ? undefined : offsetOf(query.cursor);
     return await this.#masked(async scope => {
       const { store, clock } = this.deps;
       if ((await store.one(planAskExists(id))) === undefined) throw new AskNotFoundError(ref);
       const read =
         which === 'tabs'
-          ? await this.#tabs(id, limit, after ?? -1, scope)
+          ? await readTabs(
+              { store: this.deps.store, scope, pageBytes: this.deps.pageBytes ?? TAB_PAGE_BYTES },
+              id,
+              limit,
+              query.cursor,
+            )
           : which === 'messages'
             ? await this.#keyed(
                 (from, size) => planMessages(id, from, size),
@@ -283,36 +287,6 @@ export class FindReader {
         indexedAt: clock.now(),
       };
     });
-  }
-
-  /** Tabs a row at a time, in their order, until the page holds its limit or its byte budget. */
-  async #tabs(
-    id: number,
-    limit: number,
-    afterOrd: number,
-    scope: RedactionScope,
-  ): Promise<{ rows: AskTab[]; next: string | null }> {
-    const { store, pageBytes = TAB_PAGE_BYTES } = this.deps;
-    const rows: AskTab[] = [];
-    let last = afterOrd;
-    let bytes = 0;
-    let exhausted = false;
-    while (rows.length < limit) {
-      const tab = await store.one<{ tab: string; ord: number; body: string }>(planTab(id, last));
-      if (tab === undefined) {
-        exhausted = true;
-        break;
-      }
-      const masked = { tab: scope.text(tab.tab), body: scope.text(tab.body) };
-      // The budget counts what is SENT (masked, JSON-escaped) and stops BEFORE the tab that would cross it; the first tab is always served.
-      const size = Buffer.byteLength(JSON.stringify(masked));
-      if (rows.length > 0 && bytes + size > pageBytes) break;
-      rows.push(masked);
-      bytes += size;
-      last = tab.ord;
-    }
-    const more = !exhausted && (await store.one(planTabAfter(id, last))) !== undefined;
-    return { rows, next: more ? encodeOffset(last) : null };
   }
 
   /**

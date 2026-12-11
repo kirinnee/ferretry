@@ -1,3 +1,4 @@
+import { render, run } from '@ferretry/app/testing';
 import { expect, test } from 'bun:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -97,9 +98,10 @@ test('R15 the card links the self-hosting runbook and offers no relay setting of
   expect(html).toContain('Running your own relay is an expert option set on the daemon, not in this app.');
   expect(html).toContain('href="https://github.com/kirinnee/ferretry/blob/main/docs/cloudflare-relay-self-hosting.md"');
   expect(html).toContain('rel="noreferrer noopener"');
-  // Nothing on the card can be typed into or pressed: the runbook link is the only way to the topic.
+  // Nothing on the card can be typed into; the one button only opens its details, and the runbook link is the only way to the topic.
   expect(html).not.toContain('<input');
-  expect(html).not.toContain('<button');
+  expect(html.match(/<button/gu)).toHaveLength(1);
+  expect(html).toContain('data-connection-details-toggle');
   expect(html.match(/<a /gu)).toHaveLength(1);
 });
 
@@ -141,4 +143,70 @@ test('C-80b a relay-only outage offers Pair again at ten minutes and not at nine
   expect(ten.toLowerCase()).not.toContain('removed');
   // A card handed no way to pair (a direct or tunnel pairing) never shows it, however old the outage.
   expect(drawn(TEN + 3_600_000)).not.toContain('data-pair-again');
+});
+
+// ── C58: the card is ONE line until the person asks for the rest ─────────────────────────────────────────────────────
+// Everything it said before is still there (the why, the preference, who can see what, the runbook); it moved behind
+// one tap, it was not deleted.
+const preferenceProps = {
+  value: 'default' as const,
+  onChange: () => undefined,
+  availability: { webrtc: true },
+};
+
+test('C58 the card draws ONE line (name, live carrier, one button) and keeps every explanation behind it', () => {
+  const choice = chooseConnection([{ method: relay, reachable: true }]);
+  const card = render(createElement(ActiveCarrierCard, { choice, relayAdvertised: true, preference: preferenceProps }));
+  const toggle = card.root.findByProps({ 'data-connection-details-toggle': '' });
+  expect(toggle.props['aria-expanded']).toBe(false);
+  const details = card.root.findByProps({ 'data-connection-details': '' });
+  // Collapsed: the details are in a hidden region, and they hold the whole explanation.
+  expect(details.props.hidden).toBe(true);
+  const everything = JSON.stringify(card.toJSON());
+  for (const fact of [
+    'What the parties on this path can and cannot see',
+    'data-self-hosting-note',
+    'Self-hosting runbook',
+    'data-carrier-preference-control',
+    choice.reason,
+  ])
+    expect(everything).toContain(fact);
+  // Outside the details there is nothing but the heading, the live carrier and the toggle.
+  const outside = JSON.stringify(card.toJSON()).split('"data-connection-details"')[0] ?? '';
+  expect(outside).toContain('Connection');
+  expect(outside).toContain('data-connection-status');
+  expect(outside).not.toContain('can and cannot see');
+  expect(outside).not.toContain('Self-hosting runbook');
+  expect(outside).not.toContain('data-carrier-preference-control');
+  // One tap opens it, the carrier choice among it.
+  run(() => toggle.props.onClick());
+  expect(card.root.findByProps({ 'data-connection-details': '' }).props.hidden).toBe(false);
+  expect(card.root.findByProps({ 'data-connection-details-toggle': '' }).props['aria-expanded']).toBe(true);
+  run(() => card.unmount());
+});
+
+test('C58 an outage keeps ONE sentence and the ONE action that fixes it in view; the advice and the attempts wait behind the tap', () => {
+  const outage = {
+    kind: 'reconnecting',
+    since: 1_000,
+    attempt: 3,
+    nextAttemptAt: null,
+    failures: [],
+    cause: 'daemon-unreachable',
+    stalled: false,
+  } as const;
+  const card = render(
+    createElement(ActiveCarrierCard, {
+      choice: undefined,
+      relayAdvertised: true,
+      health: outage,
+      now: 5_000,
+      onRetry: () => undefined,
+    }),
+  );
+  const visible = JSON.stringify(card.toJSON()).split('"data-connection-details"')[0] ?? '';
+  expect(visible).toContain('data-connection-retry');
+  expect(visible).not.toContain('data-connection-meta');
+  expect(JSON.stringify(card.toJSON())).toContain('data-connection-meta');
+  run(() => card.unmount());
 });

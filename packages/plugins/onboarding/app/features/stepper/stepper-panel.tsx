@@ -3,13 +3,23 @@
  * button goes to the place that already does that job (a Settings tab, the new-ferret page, the unlock); this panel
  * owns no form of its own.
  */
-import { daemonOfClient, daemonSettingsHref, useEveryDaemon, useOptionalRouter, useScreenHref } from '@ferretry/app';
+import {
+  daemonOfClient,
+  daemonSettingsHref,
+  useEveryDaemon,
+  useOptionalRouter,
+  useScreenHref,
+  useSetupHold,
+} from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { type ReactNode, useMemo } from 'react';
 import { stepsHref } from '../../views/steps-screen.tsx';
 import { addProjectHref, continueConversationHref, projectAction } from './project-action.ts';
 import { StepperView, type StepperAction } from './stepper-view.tsx';
 import { useStepper } from './use-stepper.ts';
+
+/** This panel as the layout names it (`<plugin>.<panel>`), which is how the machine's page knows who holds it. */
+const STEPPER_PANEL = 'onboarding.first-run-stepper';
 
 export function createStepperPanel(client: PluginClient) {
   return function StepperPanel(): ReactNode {
@@ -53,7 +63,9 @@ export function createStepperPanel(client: PluginClient) {
           return undefined;
       }
     }, [daemon, current, row, router, screenHref]);
+    // While setup is open this rail HOLDS the machine's page: it is all the page draws, and no banner shows (`@ferretry/app`).
+    useSetupHold(daemon, STEPPER_PANEL, reading.open);
     if (daemon === undefined || !reading.visible || reading.steps === undefined) return null;
-    return <StepperView action={action} onDismiss={reading.dismiss} steps={reading.steps} />;
+    return <StepperView action={action} onDismiss={reading.dismiss} onSkip={reading.skip} steps={reading.steps} />;
   };
 }

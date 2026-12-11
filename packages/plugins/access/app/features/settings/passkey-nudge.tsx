@@ -9,6 +9,7 @@
  * storage that is allowed to throw.
  */
 
+import { useBanner } from '@ferretry/app';
 import { Fingerprint, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -76,7 +77,9 @@ function PasskeyNudgeLine({
     };
   }, [connection, createClient, storage]);
 
-  if (!wanted || dismissed) return null;
+  // One banner at a time (`@ferretry/app` banner queue): the nudge waits while a more important one is up.
+  const { turn } = useBanner(String(connection.daemonId), 'passkey', wanted && !dismissed);
+  if (!wanted || dismissed || !turn) return null;
   const left = registrationMinutesLeft(closesAt, now());
   return (
     <div
@@ -93,7 +96,7 @@ function PasskeyNudgeLine({
           onClick={onOpenSecurity}
           className="min-h-[44px] bg-transparent p-0 text-left font-semibold text-accent underline"
         >
-          Settings → this machine → Devices &amp; access → Security → Add a passkey
+          Add a passkey
         </button>
       </p>
       <button

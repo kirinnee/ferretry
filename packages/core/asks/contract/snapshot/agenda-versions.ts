@@ -61,6 +61,8 @@ export const AgendaConversationPageSchema = z.strictObject({
     })
     .optional(),
   next: z.strictObject({ index: z.number().int().nonnegative(), offset: z.number().int().nonnegative() }).optional(),
+  /** Present when the thread is longer than a count is willing to walk: `total` is then a floor, not the length. */
+  truncated: z.literal(true).optional(),
 });
 export type AgendaConversationPage = z.infer<typeof AgendaConversationPageSchema>;
 
