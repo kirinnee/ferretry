@@ -115,14 +115,25 @@ export interface GateTask {
 export const gateOf = (boardTask: GateTask, lanes: GateLanes): TaskGate | undefined => {
   const { task, laneSet } = boardTask;
   if (boardTask.audience !== 'external' || task.dropped !== null || laneSet === null) return undefined;
-  const lane = laneOf(laneSet, task.laneId);
+  const entry = gateEntry(task);
+  if (entry === undefined) return undefined;
+  return gateAt(boardTask, lanes, task.laneId, entry);
+};
+
+/**
+ * The gate of lane `laneId` entered at `entry`, as the board's lanes declare it, whatever lane the task is in now: an
+ * answer retried after the task moved on reads its first answer against the gate it was given at. `undefined` when that
+ * lane is no gate (any more) or the task may not ask there.
+ */
+export const gateAt = (boardTask: GateTask, lanes: GateLanes, laneId: string, entry: number): TaskGate | undefined => {
+  const { task, laneSet } = boardTask;
+  if (boardTask.audience !== 'external' || task.dropped !== null || laneSet === null) return undefined;
+  const lane = laneOf(laneSet, laneId);
   if (!lane.ok) return undefined;
   // The owner tests the parent: a sub-card never asks them to try it.
   if (isSubTask(task) && lane.value.category === 'verify') return undefined;
   const options = lanes.options(lane.value);
   if (options.length === 0) return undefined;
-  const entry = gateEntry(task);
-  if (entry === undefined) return undefined;
   return {
     cardId: task.id,
     laneId: lane.value.id,

@@ -23,6 +23,7 @@
  */
 import {
   type BoardReopenAttachments,
+  type GateReference,
   type Task,
   type TaskActionRequest,
   type TaskGate,
@@ -44,6 +45,7 @@ import {
   taskAskDraft,
   type GateTask,
   type GateLanes,
+  gateAt,
   gateMoveReason,
   gateOf,
   nothingToTryReason,
@@ -113,6 +115,8 @@ export interface GateBoard {
     expect?: GateExpectation,
     requestId?: string,
   ): Promise<void>;
+  /** Whether a write was already made for this caller's request id (its receipt is stored): the answer was applied before. */
+  answered(caller: BoardCaller, requestId: string): Promise<boolean>;
   /**
    * The daemon's own move of a task out of a try-it lane into the closed lane, reason beside it: the one pass of a gate
    * that is not the owner's. Written only while the task still sits at `expect`; `false` when it did not close.
@@ -225,7 +229,7 @@ const serially = async <T>(queues: Map<TaskId, Promise<unknown>>, key: TaskId, w
  */
 export const PASS_CHUNK = 50;
 
-/** The request id of a board write made for an owner's answer: the answer's id, so each answer writes once. */
+/** The request id of a board write made for an owner's answer: the answer's id (`an_` + a digest, so an owner's own `x-fy-request-id` cannot collide with it), so each answer writes once. */
 const GATE_ANSWER_REQUEST = 'gate-answer:';
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -342,10 +346,11 @@ export class GateItems implements TaskWriteObserver {
     if (reference === undefined) return { handled: false };
     if (this.applied.has(answer.answerId)) return { handled: true, applied: true };
     // Answers to one task take turns: the second reads the board the first one left.
-    return await serially(this.answers, reference.cardId, async () => await this.answerAlone(answer, reference.cardId));
+    return await serially(this.answers, reference.cardId, async () => await this.answerAlone(answer, reference));
   }
 
-  private async answerAlone(answer: GateAnswer, taskId: TaskId): Promise<GateAnswerOutcome> {
+  private async answerAlone(answer: GateAnswer, reference: GateReference): Promise<GateAnswerOutcome> {
+    const taskId = reference.cardId;
     if (this.applied.has(answer.answerId)) return { handled: true, applied: true };
     if (!answer.human) {
       return refused(
@@ -356,6 +361,13 @@ export class GateItems implements TaskWriteObserver {
     const task = await this.ports.board.card(taskId);
     const here = task === undefined ? undefined : gateOf(task, this.ports.lanes);
     if (task === undefined || here === undefined || gateReference(here) !== answer.entry) {
+      // A task that is not at the gate may have been moved by THIS answer (its first try committed, then failed): a retry finds
+      // that write by the answer's id and is answered as applied, never refused as "nothing was moved".
+      if (await this.ports.board.answered(answer.caller, `${GATE_ANSWER_REQUEST}${answer.answerId}`)) {
+        this.applied.add(answer.answerId);
+        if (task !== undefined) await this.tellEarlier(task, reference, answer);
+        return { handled: true, applied: true };
+      }
       // The ask is still open (the refusal leaves it so) and Asks is inside its turn: it is taken back once that ends.
       this.afterward(`the ask ${answer.entry}`, async () => {
         await this.ports.obligations.withdraw(answer.entry, 'withdrawn');
@@ -386,6 +398,15 @@ export class GateItems implements TaskWriteObserver {
       if (!applied)
         this.afterward(`the ask of ${formatTaskRef(task.task)}`, async () => await this.written(task.task.id));
     }
+  }
+
+  /** The ferret of a task whose answer was applied by an earlier try is told what that try did not get to tell. */
+  private async tellEarlier(task: GateTask, reference: GateReference, answer: GateAnswer): Promise<void> {
+    const gate = gateAt(task, this.ports.lanes, reference.laneId, reference.entry);
+    if (gate === undefined) return;
+    const decision = decide(gate, answer);
+    if ('code' in decision || decision.kind !== 'option') return;
+    await this.tellAnswered(task.task, gate, decision, answer);
   }
 
   /**
@@ -641,9 +662,10 @@ export class GateItems implements TaskWriteObserver {
   /** "Not yet" with words: kept on the task as the owner's, and told to its ferret. The task stays where it is. */
   private async notYet(task: Task, words: string, answer: GateAnswer): Promise<void> {
     const source = `owner (ask ${ASK_REFERENCE_SIGIL}${answer.ask.id})`;
-    // The write is keyed by the answer's id in the card database, so a replay (a process that died after the write and
-    // before the feed's cursor) keeps these words once.
-    const refusal = await this.act(task.id, { action: 'clarify', text: words, source }, answer);
+    // Kept once two ways: the write is keyed by the answer's id in the card database (a replay of THIS answer finds its first
+    // write), and the same words from this ask are not added again under another id (a second tap, `fy agenda answer`).
+    const kept = task.clarifications.some(note => note.source === source && note.text === words);
+    const refusal = kept ? undefined : await this.act(task.id, { action: 'clarify', text: words, source }, answer);
     if (refusal !== undefined)
       this.ports.diagnostics.warn(`the owner's words on ${formatTaskRef(task)} were not kept: ${refusal.message}`);
     await this.ports.words

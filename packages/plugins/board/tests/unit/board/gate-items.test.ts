@@ -16,6 +16,7 @@ import {
   type OpenTaskAskEntry,
   stageGateLanes,
 } from '../../../daemon/lib/board/index.ts';
+import { writeStamp } from '../../../daemon/lib/board/working-index.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from './support.ts';
 
 /**
@@ -174,6 +175,8 @@ const fixture = (
     readonly actFails?: (request: TaskActionRequest) => boolean;
     /** What a failing `act` throws (the board's own verdict, a lost race, or a failure of the store); the board's own verdict when omitted. */
     readonly actError?: Error;
+    /** The board COMMITS the act and then throws (the store went away right after): the caller cannot tell whether it wrote. */
+    readonly throwsAfterCommit?: (request: TaskActionRequest) => boolean;
     readonly yieldToLoop?: () => Promise<void>;
   } = {},
 ) => {
@@ -218,7 +221,9 @@ const fixture = (
         throw options.actError ?? new BoardError('invalid', 'the board refused');
       acts.push({ request, requestId });
       await service.act(id, request, caller, expect, requestId);
+      if (options.throwsAfterCommit?.(request) === true) throw new BoardUnavailableError('the store went away');
     },
+    answered: async (caller, requestId) => await store.requested(writeStamp(caller, requestId, null).caller, requestId),
     closeNothingToTry: async (id, expect, reason) => await service.closeWhereNothingToTry(id, expect, reason),
   };
   gates = new GateItems({
@@ -516,6 +521,25 @@ describe('answering a card ask', () => {
     await w.answer(open?.entry ?? '', { answerId: 'ans-first', choice: 'Not yet', text: 'after lunch' });
 
     should(w.acts.map(each => [each.request.action, each.requestId])).eql([['clarify', 'gate-answer:ans-first']]);
+  });
+
+  it('should keep the owner’s Not yet words once when the same words come again under ANOTHER answer id (the first committed, then threw)', async () => {
+    const w = fixture([external({ laneId: 'todo' })], { throwsAfterCommit: request => request.action === 'clarify' });
+    await w.service.act('F1', { action: 'move', to: 'plan', reason: 'plan first' }, OWNER);
+    const [open] = await w.obligations.open('F1');
+
+    const first = await w
+      .answer(open?.entry ?? '', { answerId: 'click-1', choice: 'Not yet', text: 'after lunch' })
+      .then(
+        () => undefined,
+        (thrown: unknown) => thrown,
+      );
+    const second = await w.answer(open?.entry ?? '', { answerId: 'click-2', choice: 'Not yet', text: 'after lunch' });
+
+    should(first).be.instanceOf(BoardUnavailableError);
+    should(second).eql({ handled: true, applied: true });
+    should(w.stored().clarifications.filter(note => note.text === 'after lunch')).have.length(1);
+    should(w.acts).have.length(1);
   });
 
   it('should refuse files with anything but a Not good, and where this daemon carries none', async () => {
@@ -841,6 +865,46 @@ describe('an answer the board or the ferret does not take', () => {
 
       should(outcome).equal(error);
     }
+  });
+
+  it('should answer the retry of a move that committed and then threw as APPLIED (not "nothing was moved"), and tell the ferret once', async () => {
+    const w = fixture([external()], { throwsAfterCommit: request => request.action === 'move' });
+    await w.service.trigger('F1', 'release.running');
+    const [open] = await w.obligations.open('F1');
+
+    const first = await w.answer(open?.entry ?? '', { answerId: 'click-1', choice: 'Done' }).then(
+      () => undefined,
+      (thrown: unknown) => thrown,
+    );
+    // The task DID move, and nobody was told yet: the first try never got that far.
+    should(first).be.instanceOf(BoardUnavailableError);
+    should(w.stored().laneId).equal('closed');
+    should(w.told).have.length(0);
+
+    const retry = await w.answer(open?.entry ?? '', { answerId: 'click-1', choice: 'Done' });
+
+    should(retry).eql({ handled: true, applied: true });
+    should(w.acts.filter(each => each.request.action === 'move')).have.length(1);
+    should(w.told.map(each => each.message)).have.length(1);
+    should(w.told[0]?.message).containEql('the owner said Done');
+    // Once it is applied, the same answer again is a no-op that tells nobody.
+    should(await w.answer(open?.entry ?? '', { answerId: 'click-1', choice: 'Done' })).eql({
+      handled: true,
+      applied: true,
+    });
+    should(w.told).have.length(1);
+  });
+
+  it('should still refuse an answer to a gate the task left WITHOUT this answer (no receipt): nothing was moved', async () => {
+    const w = fixture([external()]);
+    await w.service.trigger('F1', 'release.running');
+    const [open] = await w.obligations.open('F1');
+    await w.service.act('F1', { action: 'move', to: 'closed', reason: 'done elsewhere' }, OWNER);
+
+    const outcome = await w.answer(open?.entry ?? '', { answerId: 'late', choice: 'Done' });
+
+    should(outcome).have.property('refused');
+    should((outcome as { refused: { code: string } }).refused.code).equal('moved-on');
   });
 
   it('should warn that the ferret was not told of a Done, and still apply it', async () => {

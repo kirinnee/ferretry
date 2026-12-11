@@ -414,7 +414,9 @@ describe('the board on Asks v2 applies an owner answer once', () => {
       .catch(() => undefined);
     files.set = set;
     expect(await noteCount(restarted, made.id, words)).toBe(1);
-    // The write is keyed by the answer's id in the card database itself (a receipt row), not by what the process remembers.
+    // WHAT THIS PROVES: the replay's write is keyed by the answer's id in the card database itself (a receipt row), not by what
+    // the process remembers. The note counts here also pass on the old code, whose content guard still sees the note; the
+    // receipt row is the check that only the id-keyed write satisfies. The behavioural REDs are (b), (c) and (d) below.
     const answerId = world.asks.answers[0]?.answerId ?? '';
     const receipts = await world.db.read<{ n: number }>('SELECT count(*) AS n FROM requests WHERE request_id LIKE ?', [
       `%${answerId}%`,
@@ -456,6 +458,45 @@ describe('the board on Asks v2 applies an owner answer once', () => {
 
     // The app sends the same click again (same key, same answer id): applied, and still ONE note.
     await world.ownerAnswer(ask.id, 'Not yet', words, 'host', 'click-1');
+    await world.host.settle();
+    expect(await noteCount(world, made.id, words)).toBe(1);
+  }, 60000);
+
+  test('C1c (c): a MOVE that committed and then threw is not "nothing was moved" on the retry: the same click answers applied, the ask closes, the task moved once', async () => {
+    const world = await boot();
+    const { made, ask } = await atTryIt(world);
+    const before = movesOf(world, made.id);
+
+    world.failReadsAfterNextCommit();
+    const first = await world.ownerAnswer(ask.id, 'Done', undefined, 'host', 'click-1').then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    world.restoreReads();
+
+    // The card DID move, and the answer is owed (not refused): the ask is still open.
+    expect(first).toBeDefined();
+    expect(String((first as { code?: unknown }).code)).not.toBe('source_refused');
+    expect(await laneOf(world, made.id)).toBe('closed');
+    expect(world.openAsks().some(open => open.id === ask.id)).toBe(true);
+
+    // The app sends the same click again: success (not a 4xx), the ask is closed as answered, and nothing moved twice.
+    await world.ownerAnswer(ask.id, 'Done', undefined, 'host', 'click-1');
+    await world.host.settle();
+    expect(world.openAsks().some(open => open.id === ask.id)).toBe(false);
+    expect(movesOf(world, made.id) - before).toBe(1);
+  }, 60000);
+
+  test('C1c (d): the same Not yet words under a NEW answer id after a write that committed and threw add no second note', async () => {
+    const { world, made, ask } = await atPlan();
+    const words = 'after lunch';
+
+    world.failReadsAfterNextCommit();
+    await world.ownerAnswer(ask.id, 'Not yet', words, 'host', 'click-1').catch(() => undefined);
+    world.restoreReads();
+    expect(await noteCount(world, made.id, words)).toBe(1);
+
+    await world.ownerAnswer(ask.id, 'Not yet', words, 'host', 'click-2');
     await world.host.settle();
     expect(await noteCount(world, made.id, words)).toBe(1);
   }, 60000);

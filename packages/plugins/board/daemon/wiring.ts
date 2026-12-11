@@ -102,6 +102,7 @@ import {
   type TranscriptEvent,
 } from './lib/board/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
+import { writeStamp } from './lib/board/working-index.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -395,6 +396,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     act: async (id, request, caller, expect, requestId) => {
       await service.act(id, request, caller, expect, requestId);
     },
+    answered: async (caller, requestId) => await store.requested(writeStamp(caller, requestId, null).caller, requestId),
     closeNothingToTry: async (id, expect, reason) => await service.closeWhereNothingToTry(id, expect, reason),
   };
   const gates = new GateItems({

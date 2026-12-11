@@ -351,6 +351,16 @@ export class SqliteTaskStore implements BoardStore {
     return seen === undefined || seen.id === '' ? undefined : (seen.id as TaskId);
   }
 
+  async requested(caller: string, requestId: string): Promise<boolean> {
+    const rows = this.unwrap(
+      await this.db.read<{ one: number }>('SELECT 1 AS one FROM requests WHERE caller = ? AND request_id = ? LIMIT 1', [
+        caller,
+        requestId,
+      ]),
+    );
+    return rows.length > 0;
+  }
+
   async read(scope: BoardScope = 'all'): Promise<BoardSnapshot> {
     const window = scope === 'open' ? OPEN_WINDOW : ALL_WINDOW;
     const cards: Task[] = [];
