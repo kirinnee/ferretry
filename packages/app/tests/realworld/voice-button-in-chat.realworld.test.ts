@@ -71,8 +71,10 @@ describe('the voice-mode button in a fresh ferret chat', () => {
       await button.waitFor({ state: 'visible', timeout: 30_000 });
       expect(await button.count()).toBe(1);
       expect(await button.getAttribute('aria-label')).toBe('Start voice mode');
-      // The icon AND the word, at every width (a phone shows no tooltip).
-      expect((await button.innerText()).trim()).toBe('Talk');
+      // The icon always; the word only on a roomy row (a phone's row, <= 420px, hides it: it cut off the reply placeholder).
+      const wordWidth = (await button.locator('.fy-voice-talk-word').boundingBox())?.width ?? 0;
+      if (size.touch) expect(wordWidth).toBeLessThanOrEqual(2);
+      else expect(wordWidth).toBeGreaterThan(10);
       expect((await button.locator('svg').boundingBox())?.width ?? 0).toBeGreaterThan(8);
       const box = await button.boundingBox();
       expect(box?.height).toBeGreaterThanOrEqual(44);

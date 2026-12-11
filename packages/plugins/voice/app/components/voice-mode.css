@@ -157,3 +157,60 @@
     width: auto;
   }
 }
+/* A NARROW PHONE ROW HIDES THE WORD, KEEPS THE ICON. The row is idle: attach, the mic and Talk leave the reply field 139px
+   against the 156px "Message this ferret" needs (agenda-deck-reply.visual.test.ts); busy: chat.css steps the five controls to
+   36px in this same `fy-composer-row` container query and the word would give that room back. So when the ROW is <= 420px
+   (its own width, never the screen's) the word leaves the picture, idle and busy; the icon stays, the button keeps its own
+   accessible name (aria-label), and a wider row keeps the word. */
+@container fy-composer-row (max-width: 420px) {
+  .fy-composer[data-composer-layout='phone'] .fy-composer-row button[data-voice-mode-start] {
+    gap: 0;
+    padding-inline: 0;
+  }
+  .fy-composer[data-composer-layout='phone'] .fy-composer-row button[data-voice-mode-start] .fy-voice-talk-word {
+    border: 0;
+    clip-path: inset(50%);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+  }
+}
+/* THE FIRST-TIME HINT over the Voice mode icon: a small bubble, only in the narrow phone row where the word is hidden (the
+   same container query as above). It is out of the row's flow (absolute, above the icon), so it takes no room from the reply
+   field. Everywhere else the word itself is the cue and the bubble is not drawn. */
+.fy-voice-hint {
+  display: none;
+}
+@container fy-composer-row (max-width: 420px) {
+  .fy-composer[data-composer-layout='phone'] .fy-composer-row button[data-voice-mode-start] .fy-voice-hint {
+    background: var(--accent);
+    border-radius: var(--radius-control);
+    bottom: calc(100% + 8px);
+    box-shadow: 0 2px 8px color-mix(in srgb, black 25%, transparent);
+    color: var(--accent-fg, #fff);
+    display: block;
+    font-size: 13px;
+    font-weight: 500;
+    left: 0;
+    line-height: 1.2;
+    padding: 6px 10px;
+    pointer-events: none;
+    position: absolute;
+    white-space: nowrap;
+    z-index: 5;
+  }
+  .fy-composer[data-composer-layout='phone'] .fy-composer-row button[data-voice-mode-start] .fy-voice-hint::after {
+    background: inherit;
+    bottom: -4px;
+    content: '';
+    height: 8px;
+    left: 14px;
+    position: absolute;
+    transform: rotate(45deg);
+    width: 8px;
+  }
+}
