@@ -90,6 +90,7 @@ export function createWorld(inputs: WorldInputs): CliWorld {
     statusline: createStatuslinePorts(home),
     promptHidden: terminalHiddenPrompt,
     runningUnit: createRunningUnitReader({
+      home,
       runPath: daemonRunPath(home),
       run: serviceManager.run.bind(serviceManager),
     }),

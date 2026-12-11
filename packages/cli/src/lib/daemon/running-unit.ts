@@ -3,29 +3,37 @@
  *
  * `fy daemon restart` drives the unit it installed; a daemon started under another, hand-written unit refuses
  * (`DaemonOwnershipError`) and the person needs the restart for the unit that really holds it. The answer comes from
- * the pid in the run record and that pid's cgroup: nothing is started, stopped or written, and every miss is
- * `undefined` so the caller falls back to the generic words.
+ * the pid in the run record, that pid's cgroup and ONE `systemctl --user show` of that unit: nothing is started,
+ * stopped or written, and every miss is `undefined` so the caller falls back to the generic words.
+ *
+ * Sitting in a unit's cgroup is not enough to be that unit's daemon (unscoped processes live in `fyd.service` too), so
+ * the unit is named only when its MainPID is the run record's pid and, when it pins an `FY_HOME`, that home is this one.
  */
+import { resolve } from 'node:path';
 import { parseDaemonRun } from '../address.ts';
 
-/** The three reads this takes; each says `undefined` when it cannot answer. */
+/** The reads this takes; each says `undefined` when it cannot answer. */
 export interface RunningUnitReads {
   /** The text of the daemon's run record. */
   runRecord(): Promise<string | undefined>;
   /** `/proc/<pid>/cgroup`. */
   cgroup(pid: number): Promise<string | undefined>;
-  /** `systemctl --user show -p KillMode <unit>`'s output. */
-  killMode(unit: string): Promise<string | undefined>;
+  /** `systemctl --user show -p MainPID -p KillMode -p Environment -- <unit>`'s output. */
+  show(unit: string): Promise<string | undefined>;
 }
+
+/** What restarting the unit does to running ferrets: `process` keeps them; `unknown` is a KillMode that could not be read. */
+type UnitKillMode = 'process' | 'other' | 'unknown';
 
 export interface RunningUnit {
   /** The unit's name: `fy5.service`. */
   readonly unit: string;
-  /** Whether restarting it leaves the ferrets alone: `KillMode=process`. */
-  readonly keepsFerrets: boolean;
+  readonly killMode: UnitKillMode;
 }
 
 const USER_MANAGER = /\/user@\d+\.service\//u;
+/** A service name safe to hand `systemctl` and to print: no leading `-`, only the characters a unit name has. */
+const UNIT_NAME = /^[A-Za-z0-9:_.\\@][A-Za-z0-9:_.\\@-]*\.service$/u;
 
 /**
  * The user unit a cgroup file puts its process in: the last path segment of the unified entry, when it is a service
@@ -36,17 +44,29 @@ export function unitOfCgroup(text: string): string | undefined {
   const path = line?.slice(3).trim();
   if (path === undefined || !USER_MANAGER.test(path)) return undefined;
   const unit = path.slice(path.lastIndexOf('/') + 1);
-  return unit.endsWith('.service') && !/^user@\d+\.service$/u.test(unit) ? unit : undefined;
+  return UNIT_NAME.test(unit) && !/^user@\d+\.service$/u.test(unit) ? unit : undefined;
 }
 
-/** `KillMode=` out of `systemctl show` output. */
-const killModeOf = (output: string): string | undefined => /^KillMode=(.*)$/mu.exec(output)?.[1]?.trim();
+/** A `Key=value` line out of `systemctl show` output. */
+const propertyOf = (output: string, key: string): string | undefined =>
+  new RegExp(`^${key}=(.*)$`, 'mu').exec(output)?.[1]?.trim();
 
-export async function findRunningUnit(reads: RunningUnitReads): Promise<RunningUnit | undefined> {
+/** The `FY_HOME` a unit's `Environment=` line pins (a value with spaces is quoted whole), if any. */
+const pinnedHome = (environment: string): string | undefined =>
+  /(?:^|\s)"FY_HOME=([^"]*)"/u.exec(environment)?.[1] ?? /(?:^|\s)FY_HOME=(\S*)/u.exec(environment)?.[1];
+
+const killModeOf = (value: string | undefined): UnitKillMode =>
+  value === undefined || value === '' ? 'unknown' : value === 'process' ? 'process' : 'other';
+
+export async function findRunningUnit(reads: RunningUnitReads, home: string): Promise<RunningUnit | undefined> {
   const run = parseDaemonRun(await reads.runRecord());
   if (run === undefined) return undefined;
   const cgroup = await reads.cgroup(run.pid);
   const unit = cgroup === undefined ? undefined : unitOfCgroup(cgroup);
   if (unit === undefined) return undefined;
-  return { unit, keepsFerrets: killModeOf((await reads.killMode(unit)) ?? '') === 'process' };
+  const shown = (await reads.show(unit)) ?? '';
+  if (propertyOf(shown, 'MainPID') !== String(run.pid)) return undefined;
+  const pinned = pinnedHome(propertyOf(shown, 'Environment') ?? '');
+  if (pinned !== undefined && resolve(pinned) !== resolve(home)) return undefined;
+  return { unit, killMode: killModeOf(propertyOf(shown, 'KillMode')) };
 }

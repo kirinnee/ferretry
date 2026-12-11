@@ -4,6 +4,8 @@ import { findRunningUnit, type RunningUnit } from '../../lib/daemon/running-unit
 
 /** What the reader is built from; tests point `procDirectory`, `platform` and `run` elsewhere. */
 export interface RunningUnitInputs {
+  /** The state home this reader answers for: a unit that pins another `FY_HOME` is not this home's daemon. */
+  readonly home: string;
   /** The daemon's run record (`<home>/run/daemon.json`). */
   readonly runPath: string;
   readonly run: (argv: readonly string[]) => Promise<CommandOutcome>;
@@ -25,11 +27,30 @@ export function createRunningUnitReader(inputs: RunningUnitInputs): () => Promis
   if ((inputs.platform ?? process.platform) !== 'linux') return async () => undefined;
   return async () => {
     try {
-      return await findRunningUnit({
-        runRecord: () => textOrUndefined(inputs.runPath),
-        cgroup: pid => textOrUndefined(`${proc}/${String(pid)}/cgroup`),
-        killMode: async unit => (await inputs.run(['systemctl', '--user', 'show', '-p', 'KillMode', unit])).stdout,
-      });
+      return await findRunningUnit(
+        {
+          runRecord: () => textOrUndefined(inputs.runPath),
+          cgroup: pid => textOrUndefined(`${proc}/${String(pid)}/cgroup`),
+          show: async unit => {
+            // `--` so a unit name can never be read as an option.
+            const shown = await inputs.run([
+              'systemctl',
+              '--user',
+              'show',
+              '-p',
+              'MainPID',
+              '-p',
+              'KillMode',
+              '-p',
+              'Environment',
+              '--',
+              unit,
+            ]);
+            return shown.code === 0 ? shown.stdout : undefined;
+          },
+        },
+        inputs.home,
+      );
     } catch {
       return undefined;
     }

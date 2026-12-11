@@ -156,6 +156,16 @@ const acts = (to: 'on' | 'off', count: number): string => `${to === 'on' ? 'star
 const oneLine = (message: string): string =>
   (message.split('Run this again with')[0] ?? message).trim().split('\n')[0] ?? '';
 
+/** What to say about the ferrets when the unit is restarted, by what its KillMode is known to be. */
+const KILL_MODE_WARNING = {
+  process: '',
+  other: 'This unit has no KillMode=process, so restarting it stops running ferrets too.\n',
+  unknown: 'Could not check its KillMode, so restarting it may stop running ferrets too.\n',
+} as const;
+
+/** A restart that began and then timed out waiting for the daemon (the controller's own words). */
+const NOT_READY = /did not become ready/u;
+
 /**
  * How to restart a daemon `fy daemon restart` could not: the exact command for the unit the RUNNING daemon is in (read-only,
  * from its pid), with a warning when that unit would take the ferrets down with it; the generic words when no unit is found.
@@ -164,7 +174,7 @@ const oneLine = (message: string): string =>
 async function restartAdvice(ctx: ShellContext): Promise<string> {
   const found = await ctx.world.runningUnit?.();
   if (found === undefined) return 'Restart it the way it was installed.\n';
-  return `Restart it with \`systemctl --user restart ${found.unit}\`.\n${found.keepsFerrets ? '' : 'This unit has no KillMode=process, so restarting it stops running ferrets too.\n'}`;
+  return `Restart it with \`systemctl --user restart ${found.unit}\`.\n${KILL_MODE_WARNING[found.killMode]}`;
 }
 
 /**
@@ -208,8 +218,11 @@ async function restartOrSay(
       : `Restarting the daemon so ${titleList(ctx, shown)} ${acts(to, shown.length)}.\n`,
   );
   const written = `config/${PLUGINS_FILE} is written (${titleList(ctx, shown)} ${to})`;
-  const notRestarted = async (reason?: string): Promise<string> =>
-    `${written}; the daemon did not restart, so ${titleList(ctx, shown)} ${acts(to, shown.length)} on its next restart.\n${reason === undefined ? '' : `${reason}\n`}${await restartAdvice(ctx)}`;
+  const notRestarted = async (reason?: string): Promise<string> => {
+    // A timeout comes AFTER the restart was issued, so "did not restart" would be untrue.
+    const state = reason !== undefined && NOT_READY.test(reason) ? 'did not come back ready' : 'did not restart';
+    return `${written}; the daemon ${state}, so ${titleList(ctx, shown)} ${acts(to, shown.length)} on its next restart.\n${reason === undefined ? '' : `${reason}\n`}${await restartAdvice(ctx)}`;
+  };
   let code: number;
   try {
     code = await ctx.runVerb(['daemon', 'restart']);

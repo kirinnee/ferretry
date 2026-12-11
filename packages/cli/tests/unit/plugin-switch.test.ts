@@ -222,11 +222,11 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     should(refused.io.stderr()).not.containEql('FY_HOME=').and.not.containEql('systemctl --user restart');
     should(refused.io.stdout()).not.containEql('is now on');
     const timeout = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['voice'], {
-      throws: new Error('the daemon did not answer within 30s\nsecond line'),
+      throws: new Error('fyd did not become ready within 30s; inspect /h/log\nsecond line'),
     });
     should(await runFy(['plugin', 'on', 'voice'], timeout.world)).equal(1);
     should(timeout.io.stderr()).equal(
-      'config/plugins.yaml is written (Voice on); the daemon did not restart, so Voice starts on its next restart.\nthe daemon did not answer within 30s\nRestart it the way it was installed.\n',
+      'config/plugins.yaml is written (Voice on); the daemon did not come back ready, so Voice starts on its next restart.\nfyd did not become ready within 30s; inspect /h/log\nRestart it the way it was installed.\n',
     );
     const behind = world({ 'GET /v1/config/file': [FILE('work: on\n')] }, ['agenda', 'board'], {
       throws: new Error('no fyd found'),
@@ -239,7 +239,7 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     const refusal = new Error('fyd.service supervises the fyd for /home/x/.ferretry; nothing was changed.');
     const unsafe = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['agenda', 'board'], {
       throws: refusal,
-      unit: { unit: 'fy5.service', keepsFerrets: false },
+      unit: { unit: 'fy5.service', killMode: 'other' },
     });
     should(await runFy(['plugin', 'on', 'agenda'], unsafe.world)).equal(1);
     should(unsafe.io.stderr()).equal(
@@ -247,11 +247,19 @@ describe('fy plugin on|off writes plugins.yaml and restarts the daemon', () => {
     );
     const safe = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['voice'], {
       code: 3,
-      unit: { unit: 'fyd.service', keepsFerrets: true },
+      unit: { unit: 'fyd.service', killMode: 'process' },
     });
     should(await runFy(['plugin', 'on', 'voice'], safe.world)).equal(3);
     should(safe.io.stderr()).equal(
       'config/plugins.yaml is written (Voice on); the daemon did not restart, so Voice starts on its next restart.\nRestart it with `systemctl --user restart fyd.service`.\n',
+    );
+    const unknown = world({ 'GET /v1/config/file': [FILE('')], 'PUT /v1/config/file': [APPLIED] }, ['voice'], {
+      code: 3,
+      unit: { unit: 'fyd.service', killMode: 'unknown' },
+    });
+    should(await runFy(['plugin', 'on', 'voice'], unknown.world)).equal(3);
+    should(unknown.io.stderr()).equal(
+      'config/plugins.yaml is written (Voice on); the daemon did not restart, so Voice starts on its next restart.\nRestart it with `systemctl --user restart fyd.service`.\nCould not check its KillMode, so restarting it may stop running ferrets too.\n',
     );
   });
 
