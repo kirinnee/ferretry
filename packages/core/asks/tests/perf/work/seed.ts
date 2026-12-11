@@ -88,6 +88,7 @@ export function seedAsks(
     const insertVersion = r1Archive
       ? db.prepare('INSERT INTO ask_versions (ask_id, v, at, summary, content_json) VALUES (?, ?, ?, ?, ?)')
       : undefined;
+    // ONE transaction: the WAL may peak near the file size before the checkpoint below (~7 GB at 500k archived asks); mind the disk if you raise the count.
     db.run('BEGIN');
     let id = 0;
     for (const { state, count } of mix) {

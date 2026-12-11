@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -244,6 +245,13 @@ describe('500k archived asks beside the 100k', () => {
   let big: AsksRig;
   let bigLast = 0;
   let firstArchived = 0;
+  /** The seed's shape, counted by a direct read-only handle BEFORE the rig reopens the file: the product worker answers in order within a 2 s deadline, so a 600k-row count there would starve the gates behind it on a cold runner. */
+  let seedShape: {
+    byState: Record<string, number>;
+    versions: number;
+    oneEach: number;
+    v3: number;
+  } = { byState: {}, versions: 0, oneEach: 0, v3: 0 };
 
   beforeAll(async () => {
     bigHome = await mkdtemp(join(tmpdir(), 'fy-asks-work-archived-'));
@@ -259,7 +267,26 @@ describe('500k archived asks beside the 100k', () => {
     console.log(
       `SEED ${String(bigLast)} asks (${String(bigLast - firstArchived + 1)} archived, R1 shape) in ${(seedMs / 1000).toFixed(1)} s; file ${(size / 1024 ** 3).toFixed(2)} GiB`,
     );
+    const direct = new Database(path, { readonly: true });
+    try {
+      const states = direct.query('SELECT state, count(*) AS n FROM asks GROUP BY state').all() as {
+        state: string;
+        n: number;
+      }[];
+      const shape = direct
+        .query(
+          `SELECT (SELECT count(*) FROM ask_versions) AS versions,
+                  (SELECT count(*) FROM (SELECT ask_id FROM ask_versions GROUP BY ask_id HAVING count(*) = 1)) AS oneEach,
+                  (SELECT count(*) FROM asks WHERE state = 'archived' AND version = 3) AS v3`,
+        )
+        .get() as { versions: number; oneEach: number; v3: number };
+      seedShape = { byState: Object.fromEntries(states.map(row => [row.state, row.n])), ...shape };
+    } finally {
+      direct.close();
+    }
     big = await asksRig({ home: bigHome });
+    // One untimed read: the cold page cache of a fresh runner is not charged to the first gate.
+    await readerOf(big).find('plugin-a', { limit: PAGE });
   }, 900_000);
 
   afterAll(async () => {
@@ -269,25 +296,14 @@ describe('500k archived asks beside the 100k', () => {
 
   test('the seed is R1 shaped: archived rows keep their words, version 3, and exactly one version row each', async () => {
     expect(bigLast).toBe(ARCHIVED_BENCH_TOTAL);
-    const counts = await big
-      .db()
-      .read<{ state: string; n: number }>('SELECT state, count(*) AS n FROM asks GROUP BY state');
-    if (!counts.ok) throw new Error('count failed');
-    expect(Object.fromEntries(counts.value.map(row => [row.state, row.n]))).toEqual({
-      open: 5_000,
-      answered: 40_000,
-      dismissed: 25_000,
-      archived: bigLast - 70_000,
-    });
-    const shape = await big.db().read<{ versions: number; one_each: number; v3: number }>(
-      `SELECT (SELECT count(*) FROM ask_versions) AS versions,
-                (SELECT count(*) FROM (SELECT ask_id FROM ask_versions GROUP BY ask_id HAVING count(*) = 1)) AS one_each,
-                (SELECT count(*) FROM asks WHERE state = 'archived' AND version = 3) AS v3`,
-    );
-    if (!shape.ok) throw new Error('shape failed');
     const archived = bigLast - 70_000;
-    expect(shape.value[0]).toEqual({ versions: archived, one_each: archived, v3: archived });
-  }, 300_000);
+    expect(seedShape.byState).toEqual({ open: 5_000, answered: 40_000, dismissed: 25_000, archived });
+    expect({ versions: seedShape.versions, oneEach: seedShape.oneEach, v3: seedShape.v3 }).toEqual({
+      versions: archived,
+      oneEach: archived,
+      v3: archived,
+    });
+  });
 
   test('Find: the default first page and the archived list, first and cursor page, p99 <= 50 ms and <= 16 KiB', async () => {
     const reader = readerOf(big);

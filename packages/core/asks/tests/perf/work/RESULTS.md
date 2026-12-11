@@ -5,7 +5,7 @@ No product code changed. Gates are in `asks-work.perf.test.ts`; every gate print
 
 - **Run:** `nice -n 10 bun test --config=bunfig.perf.toml --timeout 900000 packages/core/asks/tests/perf/work/asks-work.perf.test.ts`
 - **Machine:** this Linux box (x86_64, 32 cores, 247 GB, shared and busy), `nice -n 10`, one bun process.
-- **Date:** 2026-12-11 02:55 PST. Base `rebuild/5.0-after` @ `e8b3774127`. Wall time of the file: 41 s (seed 4 s).
+- **Date:** 2026-12-11 02:55 PST. Base `rebuild/5.0-after` @ `e8b3774127`. Wall time of the whole file: about 100 s (100k seed 4 s; the 500k section below is most of it, 103 s on a `nice -n 19`, 4-core run).
 - **Data:** open 5,000 / answered 40,000 / dismissed 25,000 / archived 30,000; 2,000 ferrets; titles 120-240 chars; `why` 400-2,000 chars.
   Seeded in ONE transaction with the store closed, then the real store reopened on the file. 30 real raises afterwards give `since=` a log head.
 - **Method:** 30 unmeasured calls, then 200 timed calls from the caller's side (worker round trip included); p99 = the 198th of 200.
@@ -43,7 +43,7 @@ ask_versions` of every version but the last. So each seeded archived ask has `ve
   too close on that box.
 - **Run:** the same command as above. **Date:** 2026-12-10 22:19 PST. Base `rebuild/5.0-after` @ `73b4f5a9f7`. Same machine and method.
 - **Cost:** seed of the 600k file **52.8 s** (one transaction), file **3.48 GiB**. Whole bench file (both stores, 12 tests incl. the
-  30 s idle window): **95 s**. Both files are deleted in `afterAll`.
+  30 s idle window): **95 s** (103 s with `nice -n 19 taskset -c 0-3`). Both files are deleted in `afterAll`.
 
 | Gate (600k asks, 530k archived)                          | Measured              | Limit  |
 | -------------------------------------------------------- | --------------------- | ------ |
