@@ -493,14 +493,8 @@ test('verdict and guard: a push covered by a Full CI is green, says "covered by 
   ).toBe(1);
 });
 
-test('the nightly dispatcher: a main workflow that dispatches int-after.yaml on the rebuild branch', () => {
+test('int-after.yaml has no schedule: GitHub fires it only from the default branch, so the lane lead dispatches the morning run', () => {
   const root = join(import.meta.dir, '..', '..', '.github', 'workflows');
-  const nightly = readFileSync(join(root, 'int-after-nightly.yaml'), 'utf8');
-  expect(nightly).toContain("cron: '7 10 * * *'");
-  expect(nightly).toContain('gh workflow run int-after.yaml');
-  expect(nightly).toContain('--ref rebuild/5.0-after');
-  expect(nightly).toContain('actions: write');
-  // int-after.yaml itself has no schedule: it never fires from a non-default branch
   expect(/\n {2}schedule:/u.test(readFileSync(join(root, 'int-after.yaml'), 'utf8'))).toBe(false);
 });
 

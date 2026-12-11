@@ -7,9 +7,9 @@ name: Integration (5.0-after)
 # group, then the 100% ledger and the guarantee proof), on every push that no pull request's Full CI covers, and once a night.
 #
 # WHEN IT RUNS. A `push` to `rebuild/5.0-after` runs the integration jobs UNLESS a Full CI covers it; `workflow_dispatch`
-# always runs (unless it sets `gate`, the 22 h rule: a green or running run of the last 22 h covers it); and ONE nightly run
-# on the base head is a dispatch sent at 10:00 UTC (2am PST) by `int-after-nightly.yaml`, because GitHub fires `schedule`
-# only from the DEFAULT branch and this file is not on `main`. That file must be on `main` to fire (see its header).
+# always runs (unless it sets `gate`, the 22 h rule: a green or running run of the last 22 h covers it). There is NO
+# `schedule`: GitHub fires it only from the DEFAULT branch and this file is not on `main` (and nothing on `main` changes
+# for it), so the lane lead dispatches ONE full run on the base head each morning instead.
 #
 # COVERED = a push that merges a pull request whose head has a SUCCESSFUL `Full CI` check that tested exactly the base this
 # push sits on (the push commit's first parent; the check's job log says "Merge <head> into <base>"): full-ci already ran the
