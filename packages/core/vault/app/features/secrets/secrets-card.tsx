@@ -17,6 +17,7 @@
  * deliberately trying to leak one.
  */
 import './vault.css';
+import { Button, Dialog } from '@ferretry/app/ui';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { MIN_SECRET_VALUE_LENGTH, type SecretList, SecretNameSchema } from '../../../contract/index.ts';
 import { AlertTriangle, KeyRound, Plus, RefreshCw, Trash2 } from '../../shell.tsx';
@@ -67,6 +68,15 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
     SecretNameSchema.safeParse(name.trim()).success &&
     busy === null;
   const unresolved = list.references.filter(reference => !reference.resolved);
+  // Delete asks first: this is the name being asked about, never its value (there is no value here to show).
+  const [asking, setAsking] = useState<string | null>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const usesWords = `\${secret:${asking ?? ''}}`;
+  const usedBy = asking === null ? [] : list.references.filter(reference => reference.name === asking);
+  // The dialog lands on its own panel; the safe answer is the one under the cursor.
+  useEffect(() => {
+    if (asking !== null) keepButton.current?.focus();
+  }, [asking]);
 
   /** Empties the field itself and what is known about it. */
   const clearValue = (): void => {
@@ -160,7 +170,7 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
                   className="kt-btn min-h-[44px]"
                   data-variant="danger"
                   disabled={busy !== null}
-                  onClick={() => void onRemove(secret.name)}
+                  onClick={() => setAsking(secret.name)}
                   aria-label={`Delete ${secret.name}`}
                 >
                   <Trash2 size={14} aria-hidden="true" /> Delete
@@ -186,6 +196,59 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
           </p>
         </div>
       )}
+
+      <Dialog
+        open={asking !== null}
+        onClose={() => setAsking(null)}
+        title={`Delete ${asking ?? ''}?`}
+        width="28rem"
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="primary"
+              className="min-h-[44px]"
+              ref={keepButton}
+              data-secret-delete-cancel=""
+              onClick={() => setAsking(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              className="min-h-[44px]"
+              data-secret-delete-confirm=""
+              onClick={() => {
+                const name = asking;
+                setAsking(null);
+                if (name !== null) void onRemove(name);
+              }}
+            >
+              Delete
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-2" data-secret-delete-words="">
+          <p className="m-0 text-ui text-fg">
+            Anything that uses <span className="mono font-medium">{usesWords}</span> stops working. This cannot be
+            undone.
+          </p>
+          {usedBy.length > 0 && (
+            <>
+              <p className="m-0 text-cell text-muted">Configuration that names it:</p>
+              <ul className="m-0 flex list-none flex-col gap-1 p-0" data-secret-delete-used-by="">
+                {usedBy.map(reference => (
+                  <li key={reference.origin} className="text-meta text-muted">
+                    {reference.origin}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      </Dialog>
 
       <WriteFailure error={error} />
 
