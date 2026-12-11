@@ -5,15 +5,10 @@ import { join } from 'node:path';
 import { safeReadFile } from './login-files.ts';
 import {
   NORMAL_LINK_MINUTES,
-  REAL_LOGIN_FLAG_SENTENCE,
-  REAL_LOGIN_REFUSAL,
+  REAL_LOGIN_NOTE,
   buildsAsTry,
-  linkRefusal,
-  ownerAskedProblem,
   parseSlots,
-  serializeSlots,
   shouldRemint,
-  type SlotRecord,
   TRY_LINK_MINUTES,
   buildEnv,
   buildMounts,
@@ -49,9 +44,9 @@ const screen = (expires: string, link = FAKE_LINK) =>
     `Expires in ${expires}; the code works once.`,
   ].join('\n');
 
-describe('the try build switch reaches only a try-login build', () => {
+describe('the try build switch reaches every fy-try build', () => {
   const tools = ['/nix/store/a-bun/bin'];
-  test('a try-login build sets FY_TRY_INSTANCE=1 for the compile; the default and a real-login build do not', () => {
+  test('a build asked for as a try build sets FY_TRY_INSTANCE=1; the lower-level default does not', () => {
     expect(buildEnv(3100, tools, '1', true).FY_TRY_INSTANCE).toBe('1');
     expect(buildEnv(3100, tools, '1').FY_TRY_INSTANCE).toBeUndefined();
     expect(buildEnv(3100, tools, '1', false).FY_TRY_INSTANCE).toBeUndefined();
@@ -91,53 +86,15 @@ describe('the try build switch reaches only a try-login build', () => {
 });
 
 describe('which builds carry the try switch', () => {
-  test('a try-login instance always; a real-login one only when the owner asked', () => {
-    expect(buildsAsTry('try', false)).toBe(true);
-    expect(buildsAsTry('real', false)).toBe(false);
-    expect(buildsAsTry('real', true)).toBe(true);
+  test('EVERY fy-try build is a try build: real logins or not, owner-asked or not', () => {
+    expect(buildsAsTry()).toBe(true);
   });
-  test('--owner-asked without --real-logins is an error; with it, fine', () => {
-    expect(ownerAskedProblem(true, 'try')).toContain('--real-logins');
-    expect(ownerAskedProblem(true, 'real')).toBeUndefined();
-    expect(ownerAskedProblem(false, 'try')).toBeUndefined();
-    expect(ownerAskedProblem(false, 'real')).toBeUndefined();
-  });
-  test('the slot record keeps ownerAsked only on a real-login slot, and a record without it reads as not asked', () => {
+  test('the slot record carries no ownerAsked any more: an old record that has one is read without it', () => {
     const text = JSON.stringify({
-      slots: [
-        { pr: 1, slot: 0, created: 'c', logins: 'real', ownerAsked: true },
-        { pr: 2, slot: 1, created: 'c', logins: 'try', ownerAsked: true },
-        { pr: 3, slot: 2, created: 'c', logins: 'real' },
-      ],
+      slots: [{ pr: 1, slot: 0, created: 'c', logins: 'real', ownerAsked: true }],
     });
-    const [real, tried, plain] = parseSlots(text);
-    expect(real?.ownerAsked).toBe(true);
-    expect(tried?.ownerAsked).toBeUndefined();
-    expect(plain?.ownerAsked).toBeUndefined();
-    expect(
-      parseSlots(serializeSlots([{ pr: 1, slot: 0, created: 'c', logins: 'real', ownerAsked: true }]))[0]?.ownerAsked,
-    ).toBe(true);
-  });
-});
-
-describe('a real-login instance and the hour link', () => {
-  const asked: SlotRecord = { pr: 3100, slot: 0, created: 'c', logins: 'real', ownerAsked: true };
-  const notAsked: SlotRecord = { pr: 3100, slot: 0, created: 'c', logins: 'real' };
-  const legacy: SlotRecord = { pr: 3100, slot: 0, created: 'c' };
-  test('refused without --owner-asked, whatever the build', () => {
-    for (const record of [asked, notAsked, legacy]) expect(linkRefusal(record, false)).toBe(REAL_LOGIN_REFUSAL);
-    expect(REAL_LOGIN_REFUSAL).toBe(
-      "this instance has the owner's real logins mounted; pass --owner-asked only if the owner asked for an hour link on it",
-    );
-  });
-  test('with the flag it still needs the build the owner asked for', () => {
-    expect(linkRefusal(asked, true)).toBeUndefined();
-    expect(linkRefusal(notAsked, true)).toContain('fy-try up 3100 --real-logins --owner-asked');
-    expect(linkRefusal(legacy, true)).toContain('rebuild it');
-  });
-  test('a try-login instance never needs the flag', () => {
-    expect(linkRefusal({ pr: 1, slot: 1, created: 'c', logins: 'try' }, false)).toBeUndefined();
-    expect(linkRefusal({ pr: 1, slot: 1, created: 'c', logins: 'try' }, true)).toBeUndefined();
+    const [real] = parseSlots(text);
+    expect(real).toEqual({ pr: 1, slot: 0, created: 'c', logins: 'real' });
   });
 });
 
@@ -148,14 +105,13 @@ describe('link arguments', () => {
     expect(parseLinkArgs(['x', '--out', 'f'])).toMatchObject({ kind: 'refused' });
     expect(parseLinkArgs(['3100', '--out'])).toMatchObject({ kind: 'refused' });
   });
-  test('a plain mint, with --replace, --roll and --owner-asked, in either flag spelling', () => {
+  test('a plain mint, with --replace, --roll and the ignored --owner-asked, in either flag spelling', () => {
     expect(parseLinkArgs(['3100', '--out', '/d/l'])).toEqual({
       kind: 'mint',
       pr: 3100,
       out: '/d/l',
       replace: false,
       rollMinutes: undefined,
-      ownerAsked: false,
     });
     expect(parseLinkArgs(['3100', '--out=/d/l', '--replace', '--roll=15', '--owner-asked'])).toEqual({
       kind: 'mint',
@@ -163,7 +119,6 @@ describe('link arguments', () => {
       out: '/d/l',
       replace: true,
       rollMinutes: 15,
-      ownerAsked: true,
     });
   });
   test('--roll takes whole minutes 1 to 720', () => {
@@ -176,7 +131,7 @@ describe('link arguments', () => {
   test('--forget stands alone', () => {
     expect(parseLinkArgs(['3100', '--forget', 'f'])).toEqual({ kind: 'forget', pr: 3100, file: 'f' });
     expect(parseLinkArgs(['3100', '--forget', 'f', '--out', 'g'])).toMatchObject({ kind: 'refused' });
-    expect(parseLinkArgs(['3100', '--forget', 'f', '--owner-asked'])).toMatchObject({ kind: 'refused' });
+    expect(parseLinkArgs(['3100', '--forget', 'f', '--owner-asked'])).toEqual({ kind: 'forget', pr: 3100, file: 'f' });
     expect(parseLinkArgs(['3100', '--forget'])).toMatchObject({ kind: 'refused' });
   });
   test('there is no flag that prints the link or shortens a code, and anything unknown is refused', () => {
@@ -188,46 +143,45 @@ describe('link arguments', () => {
 
 describe('reading what `fy pair --no-wait` printed', () => {
   test('the link is the one line that is this PR’s pair link', () => {
-    expect(linkLineOf(screen('59:58'), 3100)).toBe(FAKE_LINK);
+    expect(linkLineOf(screen('119:58'), 3100)).toBe(FAKE_LINK);
   });
   test('another PR’s link, a lookalike origin, or two different links is none', () => {
-    expect(linkLineOf(screen('59:58'), 3101)).toBeUndefined();
+    expect(linkLineOf(screen('119:58'), 3101)).toBeUndefined();
     expect(
       linkLineOf(
         screen(
-          '59:58',
+          '119:58',
           FAKE_LINK.replace('try-pr-3100.ferretry-try.pages.dev', 'try-pr-3100.ferretry-try.pages.dev.evil.test'),
         ),
         3100,
       ),
     ).toBeUndefined();
-    expect(linkLineOf(`${screen('59:58')}\n${FAKE_LINK.replace('2222', '4444')}`, 3100)).toBeUndefined();
+    expect(linkLineOf(`${screen('119:58')}\n${FAKE_LINK.replace('2222', '4444')}`, 3100)).toBeUndefined();
     expect(linkLineOf('nothing here', 3100)).toBeUndefined();
   });
-  test('the clock is read in seconds, one-hour codes included', () => {
+  test('the clock is read in seconds, two-hour codes included', () => {
     expect(expiresSecondsOf(screen('1:59'))).toBe(119);
-    expect(expiresSecondsOf(screen('59:58'))).toBe(3598);
-    expect(expiresSecondsOf(screen('60:00'))).toBe(3600);
+    expect(expiresSecondsOf(screen('119:58'))).toBe(7198);
+    expect(expiresSecondsOf(screen('120:00'))).toBe(7200);
     expect(expiresSecondsOf('no clock')).toBeUndefined();
   });
 });
 
 describe('what the daemon actually minted decides what is said', () => {
-  test('an hour on a try-login instance: a 60-minute link, no extra line', () => {
-    expect(linkVerdict('try', 3598)).toEqual({ kind: 'ok', minutes: TRY_LINK_MINUTES, seconds: 3598, note: undefined });
+  test('two hours on a try-login instance: a 120-minute link, no extra line', () => {
+    expect(linkVerdict('try', 7198)).toEqual({ kind: 'ok', minutes: TRY_LINK_MINUTES, seconds: 7198, note: undefined });
     expect(linkWrittenSentence(3100, '/d/l', TRY_LINK_MINUTES)).toBe(
-      'wrote a 60-minute single-use link for PR 3100 to /d/l',
+      'wrote a 120-minute single-use link for PR 3100 to /d/l',
     );
   });
-  test('an hour on a real-login instance adds the one line saying the real logins are mounted and the flag was passed', () => {
-    expect(linkVerdict('real', 3598)).toEqual({
+  test('two hours on a real-login instance adds the one line saying the real logins are mounted', () => {
+    expect(linkVerdict('real', 7198)).toEqual({
       kind: 'ok',
-      minutes: 60,
-      seconds: 3598,
-      note: REAL_LOGIN_FLAG_SENTENCE,
+      minutes: 120,
+      seconds: 7198,
+      note: REAL_LOGIN_NOTE,
     });
-    expect(REAL_LOGIN_FLAG_SENTENCE).toContain('real logins mounted');
-    expect(REAL_LOGIN_FLAG_SENTENCE).toContain('--owner-asked was passed');
+    expect(REAL_LOGIN_NOTE).toContain('real logins mounted');
   });
   test('a daemon built without the hour switch minted 2 minutes: the link is written and the line says to rebuild', () => {
     for (const mode of ['try', 'real', undefined] as const) {
@@ -241,21 +195,21 @@ describe('what the daemon actually minted decides what is said', () => {
   });
   test('a code of any other length, or no clock, is refused', () => {
     expect(linkVerdict('try', 900)).toMatchObject({ kind: 'refused' });
-    expect(linkVerdict('try', 7200)).toMatchObject({ kind: 'refused' });
+    expect(linkVerdict('try', 3600)).toMatchObject({ kind: 'refused' });
     expect(linkVerdict('try', undefined)).toMatchObject({ kind: 'refused' });
   });
 });
 
 describe('--roll mints again only after a pairing or just before expiry', () => {
-  const base = { mintedAt: 0, expiresAt: 3_600_000, devicesAtMint: 0, devicesNow: 0 };
-  test('never earlier: a fresh hour code is left alone for 55 minutes', () => {
-    for (const now of [5_000, 60_000, 1_800_000, 3_299_000]) {
+  const base = { mintedAt: 0, expiresAt: 7_200_000, devicesAtMint: 0, devicesNow: 0 };
+  test('never earlier: a fresh two-hour code is left alone for 115 minutes', () => {
+    for (const now of [5_000, 60_000, 3_600_000, 6_899_000]) {
       expect(shouldRemint({ ...base, now })).toBeUndefined();
     }
   });
   test('within 5 minutes of expiry it mints again', () => {
-    expect(shouldRemint({ ...base, now: 3_300_000 })).toBe('expiring');
-    expect(shouldRemint({ ...base, now: 3_599_000 })).toBe('expiring');
+    expect(shouldRemint({ ...base, now: 6_900_000 })).toBe('expiring');
+    expect(shouldRemint({ ...base, now: 7_199_000 })).toBe('expiring');
   });
   test('a device that paired since the mint (the count grew) mints again at once', () => {
     expect(shouldRemint({ ...base, now: 60_000, devicesNow: 1 })).toBe('paired');
@@ -278,7 +232,7 @@ describe('--roll mints again only after a pairing or just before expiry', () => 
   });
 });
 
-describe('who can say a real-login instance was owner-asked', () => {
+describe('where the slot table lives', () => {
   const root = '/home/u/.fy-try';
   const slotsFile = `${root}/slots.json`;
   test('slots.json lives in ~/.fy-try and no container mount is it, holds it, or is the folder above it', () => {
@@ -323,12 +277,8 @@ describe('who can say a real-login instance was owner-asked', () => {
     }
   });
 
-  test('a real-login build WITHOUT --owner-asked has no try switch and an owner-asked one has it', () => {
+  test('every build, real logins or not, carries the try switch', () => {
     const tools = ['/nix/store/a-bun/bin'];
-    const argvFor = (logins: 'try' | 'real', asked: boolean) =>
-      buildRunArgs(0, 3100, '/t', tools, '1', buildsAsTry(logins, asked)).join(' ');
-    expect(argvFor('real', false)).not.toContain('FY_TRY_INSTANCE');
-    expect(argvFor('real', true)).toContain('FY_TRY_INSTANCE=1');
-    expect(argvFor('try', false)).toContain('FY_TRY_INSTANCE=1');
+    expect(buildRunArgs(0, 3100, '/t', tools, '1', buildsAsTry()).join(' ')).toContain('FY_TRY_INSTANCE=1');
   });
 });

@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copyBuiltFile } from './safe-copy.ts';
+import { TRY_PAIRING_CODE_TTL_SECONDS } from '../../../packages/plugins/access/contract/pairing.ts';
 import { localOnlyNotice } from '../../../packages/plugins/access/cli/shell.ts';
 import {
   FORBIDDEN_DOCKER_FLAGS,
@@ -57,6 +58,7 @@ import {
   buildMounts,
   buildRunArgs,
   buildsAsTry,
+  TRY_LINK_MINUTES,
   chooseSlot,
   claudeAccount,
   codexAccount,
@@ -1039,17 +1041,13 @@ describe('fy-try up seeds no project', () => {
   });
 });
 
-describe('which instances are built without a passkey (the try switch follows buildsAsTry exactly)', () => {
+describe('every fy-try build carries the try switch (no passkey), real logins or not', () => {
   const tools = ['/nix/store/a-bun/bin'];
-  const switchFor = (logins: 'try' | 'real', ownerAsked: boolean): string | undefined =>
-    buildEnv(3100, tools, '1', buildsAsTry(logins, ownerAsked)).FY_TRY_INSTANCE;
-  test('a try-login instance is built with the switch', () => {
-    expect(switchFor('try', false)).toBe('1');
+  const switchFor = (): string | undefined => buildEnv(3100, tools, '1', buildsAsTry()).FY_TRY_INSTANCE;
+  test('a try-login, a real-login and an old --owner-asked build all set it', () => {
+    expect(switchFor()).toBe('1');
   });
-  test('a real-login instance is built WITHOUT it, so it keeps its passkey step-up', () => {
-    expect(switchFor('real', false)).toBeUndefined();
-  });
-  test('a real-login instance the owner asked for (--owner-asked) is built with it', () => {
-    expect(switchFor('real', true)).toBe('1');
+  test("the link lifetime here is the daemon's own constant", () => {
+    expect(TRY_LINK_MINUTES * 60).toBe(TRY_PAIRING_CODE_TTL_SECONDS);
   });
 });
