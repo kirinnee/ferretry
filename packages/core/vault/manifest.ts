@@ -157,7 +157,7 @@ export default definePlugin({
         caller: 'person',
         capability: cap('secrets', 'configure'),
         noStore: true,
-        audit: { skip: 'opening an import files nothing; the import it opens is recorded when it is completed' },
+        audit: audit('secrets.changed'),
         guard: { none: 'a signed offer of public keys, an id and an expiry' },
       }),
       route('POST /v1/secrets/imports/:importId', {
