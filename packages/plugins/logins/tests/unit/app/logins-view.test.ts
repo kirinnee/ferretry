@@ -40,6 +40,7 @@ describe('how a login is worded', () => {
 
   it('says who uses a login and what one sign-in covers', () => {
     expect(loginUse(login({ usedBy: [] }))).toBe('Not used yet');
+    expect(loginUse(login({ usedBy: ['a'] }))).toBe('Used by 1 runtime');
     expect(loginUse(login({ usedBy: ['a', 'b'] }))).toBe('Used by 2 runtimes');
     expect(signInCoverage(login({ usedBy: [] }), 'studio')).toBe('The login is kept on studio. Nothing uses it yet.');
     expect(signInCoverage(login({ usedBy: ['a', 'b'] }), 'studio')).toContain('(2 runtimes)');

@@ -540,11 +540,6 @@ export interface FleetCredentialsServiceDeps {
    */
   readonly listCache?: CredentialListCache;
   /**
-   * The runtimes to show per login, once the list's rows exist (`LoginUsers.listed`: files plus the runtimes derived from
-   * ready logins). Absent, or throwing: each row keeps the runtimes the files name.
-   */
-  shownUsers?(logins: readonly LoginView[]): Promise<Readonly<Record<string, readonly string[]>>>;
-  /**
    * What the login health job last found for a login, as the wire carries it: the sign-in counter and, while it holds,
    * the ended level. A cache read (no store read, no await): absent or throwing, the row carries neither.
    */
@@ -672,15 +667,8 @@ export class FleetCredentialsService {
     for (const entry of entries) views.set(entry.id, await this.deps.status.view(subjectOf(entry), options));
     const rowsOf = (shown: readonly CredentialEntry[]): LoginView[] =>
       shown.map(entry => this.#row(entry, views.get(entry.id) as CredentialStatusView, emails, shown, environment));
-    let credentials = rowsOf(entries);
-    // Which runtimes use a login is what `runtime ls` shows: the files' runtimes plus the ones derived from ready logins,
-    // which depend on these very rows. So Runtimes is handed the rows, and the rows are made again with its answer.
-    try {
-      const users = (await this.deps.shownUsers?.(credentials)) ?? {};
-      credentials = rowsOf(entries.map(entry => ({ ...entry, usedBy: [...(users[entry.id] ?? entry.usedBy)].sort() })));
-    } catch {
-      // Runtimes cannot say: the rows keep what the files name.
-    }
+    // "Used by" is the runtimes whose files name the login (`deps.usedBy`); a runtime derived from a ready login is not one.
+    const credentials = rowsOf(entries);
     return LoginListSchema.parse({ format, machine: this.deps.machineName(), logins: credentials });
   }
 

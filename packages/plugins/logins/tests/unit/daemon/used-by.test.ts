@@ -123,19 +123,23 @@ describe('the logins list names the runtimes that use each login', () => {
     expect(logins.find(login => login.id === 'work')?.usedBy).toEqual(['claude-a']);
   });
 
-  test('a login only a derived runtime launches on lists it, while a removal still asks only the files', async () => {
-    // Runtimes derives a runtime for every ready login with no file of its own: `listed` is what `runtime ls` shows.
+  test('counts only runtimes that name the login: 0, 1 and 2, and a runtime on another login never counts', async () => {
+    const byLogin: Record<string, readonly string[]> = { work: [], other: ['claude-x'] };
+    const count = async (names: readonly string[]) =>
+      (await listed({ of: id => (id === 'work' ? names : (byLogin[id] ?? [])) })).find(login => login.id === 'work')
+        ?.usedBy;
+    expect(await count([])).toEqual([]);
+    expect(await count(['claude-a'])).toEqual(['claude-a']);
+    expect(await count(['claude-b', 'claude-a'])).toEqual(['claude-a', 'claude-b']);
+  });
+
+  test('a runtime derived from a ready login is not counted, and a removal still asks only the files', async () => {
+    // Runtimes may derive a runtime for a ready login with no file of its own (`listed`); no file names the login.
     const users: LoginUsers = {
       of: () => [],
-      listed: async handed => Object.fromEntries(handed.map(login => [login.id, login.id === 'work' ? ['work'] : []])),
+      listed: async handed => Object.fromEntries(handed.map(login => [login.id, [login.id]])),
     };
-    const logins = await listed(users);
-    expect(logins.find(login => login.id === 'work')?.usedBy).toEqual(['work']);
-    // A login nothing derives a runtime for still says so.
-    expect((await listed({ ...users, listed: async () => ({}) })).find(login => login.id === 'work')?.usedBy).toEqual(
-      [],
-    );
-    // The derived runtime is not a file: it never blocks the login's removal.
+    expect((await listed(users)).find(login => login.id === 'work')?.usedBy).toEqual([]);
     const { host, staged } = await removal(users);
     try {
       expect(staged.status).toBe(200);
