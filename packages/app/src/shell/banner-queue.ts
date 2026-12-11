@@ -26,6 +26,8 @@ export const BANNER_ORDER = [
   'passkey',
   /** A device was paired that this one has not seen. */
   'new-device',
+  /** This device's link is slow, so the app is saving data (a fact of the device, not of one machine). */
+  'slow-link',
   /** No device is signed up to be notified. */
   'notifications',
   /** The machine still goes by its host name. */
@@ -35,6 +37,12 @@ export const BANNER_ORDER = [
 ] as const;
 
 export type BannerId = (typeof BANNER_ORDER)[number];
+
+/**
+ * THE SCOPE OF A BANNER THAT IS ABOUT THIS DEVICE, not one machine (the slow link). It takes its turn against every
+ * machine's banners: it is in the way of whichever machine's page is open, and while one waits the other ones do too.
+ */
+export const DEVICE_BANNER_SCOPE = 'this-device';
 
 interface Claim {
   readonly daemon: string;
@@ -109,7 +117,8 @@ export class BannerQueue {
 
   /** The panel (`<plugin>.<panel>`) holding this machine's page for setup, if any. */
   holder(daemon: string | undefined): string | undefined {
-    for (const hold of this.holds.values()) if (hold.daemon === daemon) return hold.panel;
+    for (const hold of this.holds.values())
+      if (hold.daemon === daemon || daemon === DEVICE_BANNER_SCOPE) return hold.panel;
     return undefined;
   }
 
@@ -119,7 +128,8 @@ export class BannerQueue {
     // `asking` is a banner on its first draw, whose claim is made by its effect, after this answer is used.
     let best: BannerId | undefined = asking;
     for (const claim of this.claims.values()) {
-      if (claim.daemon !== daemon) continue;
+      // A device banner is in front of every machine's page, and asks against all of them.
+      if (claim.daemon !== daemon && claim.daemon !== DEVICE_BANNER_SCOPE && daemon !== DEVICE_BANNER_SCOPE) continue;
       if (best === undefined || BANNER_ORDER.indexOf(claim.id) < BANNER_ORDER.indexOf(best)) best = claim.id;
     }
     return best;
@@ -148,6 +158,24 @@ export class BannerQueue {
     this.changed();
   }
 
+  /**
+   * Forgets a dismissal: what it was about is over, so the next time it comes back it is a new thing to say.
+   * (The slow link: dismissed while slow, it stays gone until the link has been fine and slow again.)
+   */
+  restore(daemon: string, id: BannerId): void {
+    if (!this.isDismissed(daemon, id)) return;
+    try {
+      const raw = this.storage()?.getItem(dismissalKey(daemon));
+      const parsed: unknown = raw === null || raw === undefined ? [] : JSON.parse(raw);
+      const known = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : [];
+      this.storage()?.setItem(dismissalKey(daemon), JSON.stringify(known.filter(item => item !== id)));
+    } catch {
+      /* a refused store: only this page's own memory is cleared */
+    }
+    this.dismissedNow.delete(`${daemon}\u0000${id}`);
+    this.changed();
+  }
+
   isDismissed(daemon: string, id: BannerId): boolean {
     return this.dismissedNow.has(`${daemon}\u0000${id}`) || this.remembered(daemon, id);
   }
@@ -161,7 +189,8 @@ export const BannerQueueProvider = BannerQueueContext.Provider;
 
 /**
  * A banner's turn. Say whether it WANTS to be drawn (it has something to say, and was not dismissed); it is drawn only when
- * `turn` is true. `dismiss` forgets it on this device, so the next banner takes its place.
+ * `turn` is true. `dismiss` forgets it on this device, so the next banner takes its place; `restore` takes the dismissal back
+ * (for a banner whose reason has ended, so a new reason shows it again).
  *
  * Call it before any early return, and draw nothing when `turn` is false.
  */
@@ -169,7 +198,7 @@ export function useBanner(
   daemon: string | undefined,
   id: BannerId,
   wanted: boolean,
-): { readonly turn: boolean; readonly dismiss: () => void } {
+): { readonly turn: boolean; readonly dismiss: () => void; readonly restore: () => void } {
   const queue = useContext(BannerQueueContext);
   useSyncExternalStore(queue.subscribe, queue.version, queue.version);
   const dismissed = daemon !== undefined && queue.isDismissed(daemon, id);
@@ -181,7 +210,10 @@ export function useBanner(
   const dismiss = useCallback(() => {
     if (daemon !== undefined) queue.dismiss(daemon, id);
   }, [queue, daemon, id]);
-  return { turn: wants && queue.current(daemon, id) === id, dismiss };
+  const restore = useCallback(() => {
+    if (daemon !== undefined) queue.restore(daemon, id);
+  }, [queue, daemon, id]);
+  return { turn: wants && queue.current(daemon, id) === id, dismiss, restore };
 }
 
 /** The panel (`<plugin>.<panel>`) holding this machine's page for setup, if any; the machine's home draws only that one. */

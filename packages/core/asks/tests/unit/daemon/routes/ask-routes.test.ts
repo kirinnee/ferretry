@@ -7,6 +7,7 @@ import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
 import { ZodError } from 'zod';
 import { type AskKind, AskRefusedError, NOTICE_BUZZ_URGENCY } from '../../../../contract/v2/index.ts';
 import { AskUnavailableError } from '../../../../daemon/lib/store/ports.ts';
+import { AsksRetentionDb } from '../../../../daemon/adapters/store/retention-db.ts';
 import { write } from '../../../support/daemon/find-rig.ts';
 import { agentIn, device, human, jsonBody, NO_CALLER, routeDispatcher, warden } from './support.ts';
 
@@ -910,5 +911,82 @@ describe('a notice that asks for the phone (`fy notify --buzz`)', () => {
     const silent = await read(quiet, 'Do not buzz me');
     expect([buzzing?.type, buzzing?.urgency]).toEqual(['notice', NOTICE_BUZZ_URGENCY]);
     expect([silent?.type, silent?.urgency]).toEqual(['notice', 1]);
+  });
+});
+
+describe('R1 M1: an archived ask (closed, then old) is still read by the per-ferret routes, and still refuses acts', () => {
+  test('show, versions and conversation serve it read-only; an answer to it is "not there" as before', async () => {
+    const added = AgendaSnapshotSchema.parse(
+      jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Archive me' })),
+    );
+    const id = added.items.find(item => item.subject === 'Archive me')?.id as string;
+    const answered = await send(FERRET, human, {
+      action: 'resolve',
+      id,
+      response: { kind: 'multiple-choice', choice: 'Yes' },
+    });
+    expect(answered.status).toBe(200);
+    expect(await new AsksRetentionDb(rig.store()).archive({ id })).toMatchObject({ result: 'archived' });
+    expect(
+      (
+        await rig
+          .service()
+          .view('asks')
+          .show(id as never)
+      )?.state,
+    ).toBe('archived');
+
+    const shown = await get(FERRET, human, `/${id}`);
+    expect(shown.status).toBe(200);
+    expect(jsonBody(shown)).toMatchObject({
+      id,
+      subject: 'Archive me',
+      disposition: 'done',
+      response: { choice: 'Yes' },
+      resolvedBy: 'human',
+    });
+    // A stranger ferret still reads an archived ask as an absent one (L7).
+    const hidden = await get(OTHER, agentIn(OTHER), `/${id}`);
+    const absent = await get(OTHER, agentIn(OTHER), '/A9999');
+    expect([hidden.status, hidden.body.replaceAll(id, '<ID>')]).toEqual([
+      absent.status,
+      absent.body.replaceAll('A9999', '<ID>'),
+    ]);
+    expect(hidden.status).toBe(404);
+    expect((await get(FERRET, human, `/${id}/versions`)).status).toBe(200);
+    expect((await get(FERRET, human, `/${id}/conversation`)).status).toBe(200);
+
+    // Acts keep refusing: a closed ask takes no answer, said as today.
+    const again = await send(FERRET, human, {
+      action: 'resolve',
+      id,
+      response: { kind: 'multiple-choice', choice: 'No' },
+    });
+    expect(again.status).toBe(404);
+    expect(
+      (
+        (await rig
+          .service()
+          .view('asks')
+          .show(id as never)) as { answer?: { choice?: string } }
+      ).answer?.choice,
+    ).toBe('Yes');
+  });
+});
+
+describe('R1 M4: an archived ask keeps how it closed', () => {
+  test('a dismissed ask that is then archived still reads as dismissed, with no answer', async () => {
+    const added = AgendaSnapshotSchema.parse(
+      jsonBody(await send(FERRET, agentIn(FERRET), { ...ADD, subject: 'Dismiss then archive me' })),
+    );
+    const id = added.items.find(item => item.subject === 'Dismiss then archive me')?.id as string;
+    expect((await send(FERRET, human, { action: 'dismiss', id })).status).toBe(200);
+    expect(await new AsksRetentionDb(rig.store()).archive({ id })).toMatchObject({ result: 'archived' });
+
+    const shown = await get(FERRET, human, `/${id}`);
+    expect(shown.status).toBe(200);
+    const body = jsonBody(shown) as Record<string, unknown>;
+    expect(body).toMatchObject({ id, disposition: 'dismissed', resolvedBy: 'human' });
+    expect(body.response).toBeUndefined();
   });
 });

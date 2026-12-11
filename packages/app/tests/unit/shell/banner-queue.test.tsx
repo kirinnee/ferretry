@@ -10,6 +10,7 @@ import {
   type BannerId,
   BannerQueue,
   BannerQueueProvider,
+  DEVICE_BANNER_SCOPE,
   useBanner,
   useSetupHold,
 } from '../../../src/shell/banner-queue.ts';
@@ -39,8 +40,24 @@ const storage = () => {
 };
 
 describe('the queue: one banner at a time, in one written order', () => {
-  test('the order is security before comforts: locked, passkey, new device, notifications, name, update', () => {
-    expect(BANNER_ORDER).toEqual(['unlock', 'passkey', 'new-device', 'notifications', 'name', 'update']);
+  test('the order is security before comforts: locked, passkey, new device, slow link, notifications, name, update', () => {
+    expect(BANNER_ORDER).toEqual(['unlock', 'passkey', 'new-device', 'slow-link', 'notifications', 'name', 'update']);
+  });
+
+  test('a device banner takes its turn against every machine, and a dismissal can be taken back', () => {
+    const queue = new BannerQueue(storage);
+    queue.claim('d1', 'notifications');
+    queue.claim(DEVICE_BANNER_SCOPE, 'slow-link');
+    // In front of the machine's own comfort banner, whichever machine is open; and it waits behind a lock.
+    expect(queue.current('d1')).toBe('slow-link');
+    expect(queue.current('d2')).toBe('slow-link');
+    queue.claim('d1', 'unlock');
+    expect(queue.current('d1')).toBe('unlock');
+    expect(queue.current(DEVICE_BANNER_SCOPE)).toBe('unlock');
+    queue.dismiss(DEVICE_BANNER_SCOPE, 'slow-link');
+    expect(queue.isDismissed(DEVICE_BANNER_SCOPE, 'slow-link')).toBe(true);
+    queue.restore(DEVICE_BANNER_SCOPE, 'slow-link');
+    expect(queue.isDismissed(DEVICE_BANNER_SCOPE, 'slow-link')).toBe(false);
   });
 
   test('the most important banner has the turn, whatever order they asked in', () => {
