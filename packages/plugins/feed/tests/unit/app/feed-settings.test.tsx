@@ -117,3 +117,30 @@ describe('Refresh', () => {
     expect(owner.view.status.modelCount).toBe(412);
   });
 });
+
+describe('Refresh, when a read beside the feed fails', () => {
+  const failing = (broken: string) => ({
+    call: async (route: string) => {
+      if (route === broken) throw new Error(`${route} down`);
+      if (route === 'POST /v1/feed/refresh') return fresh();
+      if (route === 'GET /v1/logins') return { logins: [{ id: 'claude' }] };
+      return {};
+    },
+  });
+
+  test('the published-catalog check failing leaves the feed answer whole', async () => {
+    const done = await refreshAll(failing('POST /v1/models/refresh') as never, true);
+    expect(done.view.status.modelCount).toBe(412);
+    expect(done.keyedRead).toBe(1);
+  });
+
+  test('an unreadable logins list means nothing keyed to read, not a failed Refresh', async () => {
+    const done = await refreshAll(failing('GET /v1/logins') as never, true);
+    expect(done.keyedRead).toBe(0);
+    expect(done.view.status.modelCount).toBe(412);
+  });
+
+  test('a feed that cannot be refreshed is the Refresh failing', async () => {
+    await expect(refreshAll(failing('POST /v1/feed/refresh') as never, true)).rejects.toThrow('down');
+  });
+});
