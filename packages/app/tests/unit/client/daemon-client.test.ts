@@ -373,3 +373,32 @@ describe("the shell's grants read and the generation (shell contract S1)", () =>
     expect(confirms).toEqual(['unlock/unasked']);
   });
 });
+
+describe('a daemon that says it is a try build', () => {
+  const answering = (health: unknown) => {
+    const transport = new FakeTransport((request: TransportRequest) => {
+      if (request.path === '/v1/plugins') return json(inventoryOf(compiled));
+      if (request.path === '/v1/health') return json(health);
+      return json({ error: 'No such thing.', code: 'not_found' }, 404);
+    });
+    return new DaemonClient({ transport, surfaces: compiled });
+  };
+
+  test('its health names the pull request, and the client keeps it for the banner', async () => {
+    const client = answering({ protocol: 1, version: '5.0.0', tryInstance: 3100 });
+    await client.start();
+    expect(client.daemonTryInstance).toBe(3100);
+  });
+
+  test('an ordinary daemon says nothing, so there is no pull request', async () => {
+    const client = answering({ protocol: 1, version: '5.0.0' });
+    await client.start();
+    expect(client.daemonTryInstance).toBeUndefined();
+  });
+
+  test('a field that is not a positive whole number is dropped with the rest of that health', async () => {
+    const client = answering({ protocol: 1, version: '5.0.0', tryInstance: 'PR 5' });
+    await client.start();
+    expect(client.daemonTryInstance).toBeUndefined();
+  });
+});

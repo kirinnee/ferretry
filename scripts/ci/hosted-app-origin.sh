@@ -8,6 +8,7 @@ set -euo pipefail
 #   hosted-app-origin.sh --default       the production origin, read from the source module
 #   hosted-app-origin.sh --key-file      the release public key file this build signs and verifies against
 #   hosted-app-origin.sh --next-key-file the next-key file that goes with it
+#   hosted-app-origin.sh --try-instance  `true` for a TRY build (see below), else `false`
 #   hosted-app-origin.sh --defines       the daemon's `KEY=VALUE` build defines, one per line; NOTHING for the default
 #
 # THE SOURCE. The production origin is the one `export const DEFAULT_HOSTED_APP_ORIGIN` in
@@ -22,6 +23,11 @@ set -euo pipefail
 # A named app signs with its OWN key: `packages/app/release-signing-key.preview.pub` for the preview,
 # `packages/app/release-signing-key.try.pub` for every try app, each committed on the branch that deploys it.
 #
+# THE TRY SWITCH. A build is a TRY build (`__FY_TRY_INSTANCE__=true`: one-hour pairing codes, a red banner, a daemon that boots
+# only inside a fy-try container) only when BOTH `FY_TRY_INSTANCE=1` is set AND the origin is a try origin. Only `fy-try`'s in-container
+# compile (`scripts/local/try/lib.ts`) and `pwa-pages-try.yaml`'s build job set `FY_TRY_INSTANCE`; `scripts/validate/try-instance.sh`
+# fails when anything else can. Unset, or any other value, is an ordinary build and NO define is passed.
+
 # Path/origin queries need only shell tools (the Pages sign job uses them).
 # --defines also uses Bun, already required by every daemon build, to validate keys.
 
@@ -69,12 +75,21 @@ key_file() {
   fi
 }
 
+# A TRY build: the opt-in AND a try origin, both. An opt-in on any other origin is refused, never ignored.
+try_instance=false
+if [[ ${FY_TRY_INSTANCE:-} == 1 && ${1:-} != --default ]]; then
+  [[ $origin =~ $try_origin_re ]] ||
+    fail "FY_TRY_INSTANCE=1 needs a try origin (https://try-pr-<n>.ferretry-try.pages.dev), not '${origin}'"
+  try_instance=true
+fi
+
 # Every mode but --default (which ignores the switch) refuses an origin that has no key, before it prints or defines anything.
 [[ ${1:-} == --default ]] || key_file >/dev/null
 
 case "${1:-}" in
 '') printf '%s\n' "${origin}" ;;
 --default) printf '%s\n' "${default_origin}" ;;
+--try-instance) printf '%s\n' "${try_instance}" ;;
 --key-file) key_file ;;
 --next-key-file)
   next_key="$(key_file)"
@@ -102,6 +117,7 @@ case "${1:-}" in
       echo "⚠️  ${key} is not committed yet: this daemon will not trust the catalog ${origin} serves (run scripts/local/setup-pwa-release-v5.sh, commit the key)" >&2
     fi
   fi
+  if [[ $try_instance == true ]]; then printf '__FY_TRY_INSTANCE__=true\n'; fi
   ;;
-*) fail "usage: hosted-app-origin.sh [--default | --key-file | --next-key-file | --defines]" ;;
+*) fail "usage: hosted-app-origin.sh [--default | --key-file | --next-key-file | --try-instance | --defines]" ;;
 esac
