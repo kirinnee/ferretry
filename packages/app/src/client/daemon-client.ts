@@ -32,6 +32,7 @@ import {
   type DaemonTransport,
   DAEMON_REPLACED_CODE,
   DAEMON_REPLACED_SENTENCE,
+  DEVICE_REFUSED_CLOSE_CODE,
   DEVICE_REFUSED_CODE,
   carrierFateOf,
   isCarrierGone,
@@ -1017,9 +1018,12 @@ export class DaemonClient {
         if (!parsed.success) return;
         for (const listener of subscription.listeners) listener(parsed.data);
       },
-      () => {
+      (_reason, code) => {
         this.#stopEvents = undefined;
         this.#setFeedLive(false);
+        // The daemon ends the live feed with `4403` the moment it removes this device. A page that only LISTENS (the setup
+        // rail holding the machine's page) sends no request that would meet the refusal, so the feed's own close says it.
+        if (code === DEVICE_REFUSED_CLOSE_CODE) this.#refuse();
       },
       () => this.#setFeedLive(true),
     );
