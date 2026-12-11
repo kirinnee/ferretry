@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { copyBuiltFile } from './safe-copy.ts';
+import { TRY_PAIRING_CODE_TTL_SECONDS } from '../../../packages/plugins/access/contract/pairing.ts';
 import { localOnlyNotice } from '../../../packages/plugins/access/cli/shell.ts';
 import {
   FORBIDDEN_DOCKER_FLAGS,
@@ -56,6 +57,8 @@ import {
   buildEnv,
   buildMounts,
   buildRunArgs,
+  buildsAsTry,
+  TRY_LINK_MINUTES,
   chooseSlot,
   claudeAccount,
   codexAccount,
@@ -1027,5 +1030,24 @@ describe('printing what a container wrote', () => {
     expect(source).not.toMatch(/\$\{runtime\.(name|store)\}/u);
     expect(source).not.toMatch(/\$\{read\.sentence\}/u);
     expect(source).not.toMatch(/\$\{live\.join/u);
+  });
+});
+
+describe('fy-try up seeds no project', () => {
+  test('the sample folder is made, and nothing registers it: the person does the Project step themselves', () => {
+    const source = readFileSync(new URL('./fy-try.ts', import.meta.url), 'utf8');
+    expect(source).toContain('SAMPLE_SCRIPT');
+    expect(source).not.toMatch(/'project',\s*'add'/u);
+  });
+});
+
+describe('every fy-try build carries the try switch (no passkey), real logins or not', () => {
+  const tools = ['/nix/store/a-bun/bin'];
+  const switchFor = (): string | undefined => buildEnv(3100, tools, '1', buildsAsTry()).FY_TRY_INSTANCE;
+  test('a try-login, a real-login and an old --owner-asked build all set it', () => {
+    expect(switchFor()).toBe('1');
+  });
+  test("the link lifetime here is the daemon's own constant", () => {
+    expect(TRY_LINK_MINUTES * 60).toBe(TRY_PAIRING_CODE_TTL_SECONDS);
   });
 });

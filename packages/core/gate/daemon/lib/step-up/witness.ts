@@ -12,9 +12,18 @@ import type {
  * build, damaged) or one that throws, nobody holds a step-up or a fresh proof, every claim is answered `false` or
  * nothing, nothing is spent, and every device must unlock before it is served. Today's boundary asked the step-up
  * service these same questions (`StepUpWitness`); the answers are Access's, the decision what to ask is Gate's.
+ *
+ * A TEST BUILD ASKS NO PASSKEY (`skipsPasskey`, docs/grants.md "Test builds"). Gate's one place that fact lives: with it,
+ * every device counts as unlocked and stepped up, so nothing asks a ceremony for a use or configure act, and a spend is
+ * a no-op (there is nothing to spend). It is the compile-time `TRY_INSTANCE`, passed in by the composition;
+ * in every other build it is `false` and each branch below is the fail-closed one it always was. A FRESH proof (an act that
+ * ADDS access, or every-caller act) is never skipped: `freshlyHeld` and the claims below are untouched.
  */
 export class FailClosedStepUps implements StepUpWitness {
-  constructor(private readonly provider: () => StepUpWitness | undefined) {}
+  constructor(
+    private readonly provider: () => StepUpWitness | undefined,
+    readonly skipsPasskey: boolean = false,
+  ) {}
 
   #ask<T>(question: (witness: StepUpWitness) => T, closed: T): T {
     let witness: StepUpWitness | undefined;
@@ -27,6 +36,7 @@ export class FailClosedStepUps implements StepUpWitness {
   }
 
   held(subject: StepUpSubject): boolean {
+    if (this.skipsPasskey) return true;
     return this.#ask(witness => witness.held(subject) === true, false);
   }
 
@@ -35,6 +45,7 @@ export class FailClosedStepUps implements StepUpWitness {
   }
 
   unlockRequired(subject: StepUpSubject): boolean {
+    if (this.skipsPasskey) return false;
     return this.#ask(witness => witness.unlockRequired(subject) !== false, true);
   }
 
@@ -82,6 +93,7 @@ export class FailClosedStepUps implements StepUpWitness {
   }
 
   spend(subject: StepUpSubject): void {
+    if (this.skipsPasskey) return;
     this.#ask(witness => witness.spend(subject), undefined);
   }
 

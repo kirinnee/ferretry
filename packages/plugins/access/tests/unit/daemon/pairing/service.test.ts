@@ -249,7 +249,7 @@ function fixture(
     readonly idleDayMs?: number;
     /** The observer told once a grant is persisted, when a case is about what it is handed or what it may do. */
     /** How long a code lives, when a case proves the try-build lifetime (the production wiring never names one). */
-    readonly codeTtlSeconds?: 120 | 3_600;
+    readonly codeTtlSeconds?: 120 | 7_200;
     readonly onGranted?: PairingGrantObserver;
   } = {},
 ) {
@@ -2293,7 +2293,7 @@ describe('PairingService live window', () => {
   });
 });
 
-describe('PairingService code lifetime (a try build lives an hour, every other build two minutes)', () => {
+describe('PairingService code lifetime (a try build lives two hours, every other build two minutes)', () => {
   const MINUTE = 60_000;
 
   it('should mint a two-minute code in a normal build, and refuse it one second late', async () => {
@@ -2305,23 +2305,23 @@ describe('PairingService code lifetime (a try build lives an hour, every other b
     should((await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('refused');
   });
 
-  it('should mint a one-hour code in a try build, redeemable at 59 minutes and refused at 60', async () => {
-    const { service, clock, mint } = fixture({ codeTtlSeconds: 3_600 });
+  it('should mint a two-hour code in a try build, redeemable at 119 minutes and refused at 120', async () => {
+    const { service, clock, mint } = fixture({ codeTtlSeconds: 7_200 });
     const minted = mint();
-    should(minted.ttlSeconds).equal(3_600);
-    should(minted.expiresAt).equal('2026-08-03T13:00:00.000Z');
-    clock.nowMs += 59 * MINUTE;
+    should(minted.ttlSeconds).equal(7_200);
+    should(minted.expiresAt).equal('2026-08-03T14:00:00.000Z');
+    clock.nowMs += 119 * MINUTE;
     should(service.status(PAIRING_ID)?.status).equal('pending');
     should((await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('paired');
 
-    const late = fixture({ codeTtlSeconds: 3_600 });
+    const late = fixture({ codeTtlSeconds: 7_200 });
     late.mint();
-    late.clock.nowMs += 60 * MINUTE;
+    late.clock.nowMs += 120 * MINUTE;
     should((await redeemDirect(late.service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('refused');
   });
 
-  it('should keep a one-hour code single use', async () => {
-    const { service, mint } = fixture({ codeTtlSeconds: 3_600 });
+  it('should keep a two-hour code single use', async () => {
+    const { service, mint } = fixture({ codeTtlSeconds: 7_200 });
     mint();
     should((await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('paired');
     should(
@@ -2330,16 +2330,16 @@ describe('PairingService code lifetime (a try build lives an hour, every other b
     ).equal('refused');
   });
 
-  it('should still replace a one-hour code with the next mint', async () => {
-    const { service, cryptography, mint } = fixture({ codeTtlSeconds: 3_600 });
+  it('should still replace a two-hour code with the next mint', async () => {
+    const { service, cryptography, mint } = fixture({ codeTtlSeconds: 7_200 });
     mint();
     cryptography.pairingCode = () => SECOND_CODE;
     mint();
     should((await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('refused');
   });
 
-  it('should give a one-hour code the same five guesses a two-minute code has: the budget is a count, not a rate', async () => {
-    const { service, mint } = fixture({ codeTtlSeconds: 3_600 });
+  it('should give a two-hour code the same five guesses a two-minute code has: the budget is a count, not a rate', async () => {
+    const { service, mint } = fixture({ codeTtlSeconds: 7_200 });
     mint();
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await redeemRelayed(service, { code: SECOND_CODE, deviceName: 'phone' });
@@ -2354,7 +2354,7 @@ describe('PairingService code lifetime (a try build lives an hour, every other b
   });
 
   it('should spread guesses over the hour without earning more of them', async () => {
-    const { service, clock, mint } = fixture({ codeTtlSeconds: 3_600 });
+    const { service, clock, mint } = fixture({ codeTtlSeconds: 7_200 });
     mint();
     for (let attempt = 0; attempt < 5; attempt += 1) {
       clock.nowMs += 10 * MINUTE;

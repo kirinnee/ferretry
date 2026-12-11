@@ -140,7 +140,9 @@ export interface World {
   enrol(id: string, grants?: CapabilityGrants, unlocked?: boolean): void;
 }
 
-export function world(initial: Partial<Pick<World, 'policy'>> = {}): World {
+export function world(
+  initial: Partial<Pick<World, 'policy'>> & { readonly skipsPasskey?: boolean; readonly auditFails?: boolean } = {},
+): World {
   const devices = new FakeDeviceProvider();
   const members = new FakeDeviceProvider();
   const ferrets = new FakeFerretBearers();
@@ -186,10 +188,13 @@ export function world(initial: Partial<Pick<World, 'policy'>> = {}): World {
     stepUps: new FailClosedStepUps(() => {
       if (state.stepUpsOff === 'throwing') throw new Error('the step-up provider failed');
       return state.stepUpsOff ? undefined : stepUps;
-    }),
+    }, initial.skipsPasskey === true),
     now: () => state.now,
     refused: draft => audits.push(draft),
-    recorded: draft => recorded.push(draft),
+    recorded: draft => {
+      if (initial.auditFails === true) throw new Error('the audit log could not be written');
+      recorded.push(draft);
+    },
     clientName: 'fy',
   });
   Object.assign(state, { gate, stepUps });

@@ -1,4 +1,10 @@
-import { ApiError, type ApiResponse, type CallContext, type ConfigFileDef } from '@ferretry/kernel/contract';
+import {
+  ApiError,
+  type ApiResponse,
+  type CallContext,
+  type ConfigFileDef,
+  TRY_INSTANCE,
+} from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import {
@@ -134,7 +140,8 @@ export default implementDaemon(manifest, {
     const ferrets = (): FerretBearerDirectory | undefined => provided(hooks.provider(Bearers, 'ferret'));
 
     // `step-up:device` (Access alone): read live, so a provider that goes away is no step-up at once (fail closed).
-    const stepUps = new FailClosedStepUps(() => provided(hooks.provider(StepUp, 'device')));
+    // A TEST BUILD asks no passkey (a compile-time fact, `false` in every other build): the witness says so for every device.
+    const stepUps = new FailClosedStepUps(() => provided(hooks.provider(StepUp, 'device')), TRY_INSTANCE);
     /** The kind of a config file, for an audit record: the plugin that declares it, never the path or a name in it. */
     const configKind = (path: string): string | undefined =>
       configFiles

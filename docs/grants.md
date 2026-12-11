@@ -1071,6 +1071,26 @@ request schemas are empty objects. That is a real weakening and it is stated rat
   and forward its code can bind this fleet to a provider account THEY control. That is a change to how the
   host behaves, so it sits on `fleet.configure` and the step-up is what stands in front of it.
 
+## Test builds ask no passkey
+
+A **test build** is one of exactly two things: a **try instance** (`scripts/local/try/`, one per pull request) or the
+owner's **5.0 preview** (`https://ferretry-v5.pages.dev`, the `fy5` test install on port 7457; owner order 2026-12-11, because
+the passkey was blocking testing). Both are compiled with a build-time fact,
+`TRY_INSTANCE` (`packages/core/kernel/contract/try-instance.ts`), and nothing else can turn it on: no file,
+variable or route. The preview is told apart from a try instance by its origin alone (one check, `testInstanceKind`); it also
+needs `FY_PREVIEW_INSTANCE=1` in its unit and exactly port 7457 to boot, and its app shows "TEST INSTANCE · PREVIEW · no passkey".
+A **release build can never carry it**: `scripts/validate/try-instance.sh` fails when any release, nix-release, Homebrew,
+deb/rpm or goreleaser route could set it, and the build script refuses it on any origin but the two test ones. In such a build a paired device counts as **unlocked and stepped up for every use and configure
+act**, so no passkey ceremony is ever asked (the test machine has none to give). Gate's step-up witness
+(`FailClosedStepUps.skipsPasskey`) is the one place it lives; the app's passkey prompt, its "Add a passkey / Not now" screen after
+pairing, the onboarding Passkey step and the "no passkey yet" line are all quiet under the same fact.
+
+What does **not** change: grants still narrow exactly as before (a `--limited` device stays limited, a daemon-wide grant that is off
+still refuses), and an act that ADDS access (a fresh proof: minting a code from a device, widening a device) is still refused,
+because the unlock never stood in for it. Every act that would have asked a passkey and was admitted without one leaves a
+`step-up.skipped` record in the audit log ("passkey skipped: test build"), naming the device, the demand and the route. In every other
+build the fact is `false`, the branches it guards are dead code, and a configure act still asks its step-up.
+
 ## Who may change the security settings
 
 The per-machine security settings ([design/zero-trust.md](design/zero-trust.md) B6 — the unlock and its period,

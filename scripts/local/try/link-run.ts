@@ -12,7 +12,6 @@ import {
   deviceCount,
   expiresSecondsOf,
   linkLineOf,
-  linkRefusal,
   linkVerdict,
   linkWrittenSentence,
   shouldRemint,
@@ -23,7 +22,6 @@ export interface LinkRequest {
   readonly out: string;
   readonly replace: boolean;
   readonly rollMinutes: number | undefined;
-  readonly ownerAsked: boolean;
 }
 
 export interface LinkDeps {
@@ -61,9 +59,6 @@ export async function runLink(deps: LinkDeps, request: LinkRequest): Promise<Lin
   const record = deps.record(pr);
   if (record === undefined) return refuse(`PR ${pr} has no instance; run: fy-try up ${pr}`);
   const slot = record.slot;
-  // Before anything is minted: a real-login instance needs the owner's ask on the build AND on this call.
-  const refusal = linkRefusal(record, request.ownerAsked);
-  if (refusal !== undefined) return refuse(refusal);
   if (!deps.running(slot)) return refuse(`fy-try-${slot} is not running; run: fy-try up ${pr}`);
   const locked = deps.lock(slot);
   if (locked !== undefined) return refuse(locked);

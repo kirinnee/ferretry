@@ -9,6 +9,7 @@ import {
   arrivedOnHost,
   arrivedPrivileged,
   type CallStanding,
+  type CapabilityDemand,
   type ConfigAccessJudgement,
   type ConfigAccessVerdict,
   type ConfigWriteJudgement,
@@ -22,6 +23,7 @@ import {
   jsonResponse,
   type MemberStanding,
   type PluginInventory,
+  PASSKEY_SKIPPED_REASON,
   PROTOCOL,
   type RecordedCall,
   type RouteParameters,
@@ -35,6 +37,7 @@ import {
   type ApiActor,
   type AuditDraft,
   AUDIT_KINDS,
+  type AuthenticatedCredential,
   type CallerGovernance,
   type CapabilityPresentation,
   type ClaimFreshStepUp,
@@ -42,6 +45,7 @@ import {
   type CredentialProvider,
   callerIsAgent,
   cap,
+  demandNeedsStepUp,
   type DeviceHolderStanding,
   type EveryCallerStepUpAct,
   type FerretBearerDirectory,
@@ -69,6 +73,7 @@ import {
   type WardenRemedyDecision,
   type WardenRemedyGrant,
 } from '../../../contract/index.ts';
+import { auditActorOf } from '../audit/policy.ts';
 import { recordedCallDraft, secretSentDraft } from '../audit/recorder.ts';
 import { judgeLooseningWrite } from '../policy/config-judge.ts';
 import { judgeConfigAccess } from '../policy/config-access.ts';
@@ -320,7 +325,9 @@ export class GateAdmission implements Admission {
       appSession: principal.appSession ?? principal.session,
     };
     const policy = this.deps.policy();
-    const unlocked = answer.standing.unlockedUntil !== undefined && answer.standing.unlockedUntil > this.deps.now();
+    const unlocked =
+      this.deps.stepUps.skipsPasskey ||
+      (answer.standing.unlockedUntil !== undefined && answer.standing.unlockedUntil > this.deps.now());
     if (
       ((policy === undefined || policy.security.unlockOnOpen) && !unlocked) ||
       this.deps.stepUps.unlockRequired(subject)
@@ -584,7 +591,9 @@ export class GateAdmission implements Admission {
           }
         : undefined;
     const now = this.deps.now();
-    const unlocked = device?.unlockedUntil !== undefined && device.unlockedUntil > now;
+    // A test build has no passkey, so a paired device counts as unlocked (`FailClosedStepUps.skipsPasskey`).
+    const unlocked =
+      this.deps.stepUps.skipsPasskey || (device?.unlockedUntil !== undefined && device.unlockedUntil > now);
 
     // A MACHINE THAT WANTS A PERSON ON OPENING serves a device nothing until one has confirmed (G74, R253).
     // An undetermined policy asks the stricter way.
@@ -658,6 +667,15 @@ export class GateAdmission implements Admission {
             : errorResponse(403, message, grantRefusalCode(decision.refusal)),
         );
       }
+      // A TEST BUILD asked no passkey for an act that would have: say so in the audit log, by name, once per act.
+      if (
+        this.deps.stepUps.skipsPasskey &&
+        subject !== undefined &&
+        demandNeedsStepUp(demand) &&
+        request.method !== 'GET' &&
+        request.method !== 'HEAD'
+      )
+        this.#passkeySkipped(authentication, demand, `${request.method} ${request.path}`);
       // A step-up the machine wants asked every time is good for this one act (G97): spent at the decision.
       if (decision.steppedUp === true && subject !== undefined) {
         this.deps.stepUps.spend(subject);
@@ -785,6 +803,21 @@ export class GateAdmission implements Admission {
         expectedChallenge,
       );
     }) as ClaimStoredProof;
+  }
+
+  /** `step-up.skipped`: names the act, the route and the reason (`PASSKEY_SKIPPED_REASON`), never a credential. */
+  #passkeySkipped(authentication: AuthenticatedCredential, demand: CapabilityDemand, route: string): void {
+    try {
+      this.deps.recorded?.({
+        event: AUDIT_KINDS['step-up.skipped'],
+        actor: auditActorOf(authentication),
+        subject: `${demand.capability}.${demand.axis}`.slice(0, 160),
+        outcome: 'succeeded',
+        detail: { reason: PASSKEY_SKIPPED_REASON, route: route.slice(0, 160) },
+      });
+    } catch {
+      // The audit log reports its own failures; the act is admitted either way.
+    }
   }
 
   #refusedFerret(refusal: FerretTokenRefusal): void {

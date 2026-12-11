@@ -54,6 +54,11 @@ interface PairedAs {
   readonly via?: 'direct' | 'relay';
   /** The machine just paired with, so the passkey offer can reach it while its window is open. */
   readonly connection?: DaemonConnection;
+  /**
+   * Whether this browser cannot keep the pairing at all (its storage is unavailable): resolves `true` to warn. The screen
+   * never waits on it, and a rejection says nothing.
+   */
+  readonly storageWarning?: Promise<boolean>;
 }
 
 /** Exchanges the code; `deviceName` is what the person called this device on the confirm page. */
@@ -164,6 +169,9 @@ const failureCause = (reason: unknown): PairingFailureCause => {
 
 const BROWSE: Stage = { kind: 'browse' };
 
+/** Said once on the paired screen when this browser may not keep the pairing; never blocks, never asks for anything. */
+const STORAGE_NOTE = 'This browser will not remember this connection: its site data is turned off here.';
+
 /** The stage a fresh mount starts in, decided entirely by how the tab was opened. */
 const initialStage = (arrival: PairingArrival): Stage => {
   if (arrival.kind === 'seed') return { kind: 'confirm', seed: arrival.seed };
@@ -194,6 +202,8 @@ export function PairingScreen({
   onClose,
 }: PairingScreenProps) {
   const [stage, setStage] = useState<Stage>(() => initialStage(arrival));
+  // Text arrives after the paired screen (and its status region) is on screen, so a screen reader reads it once.
+  const [storageNote, setStorageNote] = useState(false);
   const statedFailure = stage.kind === 'failed' && stage.cause === 'stated';
   useEffect(() => {
     onStatedFailure?.(statedFailure);
@@ -255,6 +265,7 @@ export function PairingScreen({
 
   const pair = async (seed: PairingSeed, name: string): Promise<void> => {
     setStage({ kind: 'pairing', seed });
+    setStorageNote(false);
     try {
       const as = await onPair(seed, name);
       const path = describeDaemonPath({ address: seed.daemonUrl, name: as?.machine, via: as?.via, sameMachine });
@@ -265,6 +276,11 @@ export function PairingScreen({
         path,
         ...(as?.connection === undefined ? {} : { connection: as.connection }),
       });
+      // Told once, after the fact: the page is already showing and nothing waits for the browser's answer.
+      void as?.storageWarning?.then(
+        warn => setStorageNote(warn),
+        () => {},
+      );
     } catch (reason) {
       setStage({
         kind: 'failed',
@@ -289,6 +305,13 @@ export function PairingScreen({
   if (stage.kind === 'paired') {
     return (
       <PairingMain stage="paired" announce={`Connected to ${stage.path.title}.`}>
+        <p
+          role="status"
+          className={storageNote ? 'm-0 mb-3 text-ui leading-base text-fg' : 'sr-only'}
+          data-storage-note=""
+        >
+          {storageNote ? STORAGE_NOTE : ''}
+        </p>
         <PairedNext
           connection={stage.connection}
           createClient={passkeyClient}

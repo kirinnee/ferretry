@@ -20,6 +20,7 @@ import {
   type DaemonlessScreenProps,
   daemonHomeHref,
   distinctDaemonName,
+  storageWarningAfterPairing,
   useFragment,
 } from '@ferretry/app';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -64,6 +65,11 @@ export interface PairPageEnvironment {
    * hands another.
    */
   readonly openDocument?: (href: string) => void;
+  /**
+   * Asks the browser to keep what a pairing stored and resolves `true` when this browser cannot keep it at all; the
+   * page's own check of this browser (`storageWarningAfterPairing`) unless a suite hands another.
+   */
+  readonly storageWarning?: () => Promise<boolean>;
 }
 
 /** The camera, or `null` where this browser has no QR decoder of its own to offer (the paste path stays). */
@@ -109,6 +115,7 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
   const store = environment.store ?? accessKeyStore(ports);
   const claims = accessClaims(ports, { store });
   const passkeyClient = environment.passkeyClient ?? pairedPasskeyClient();
+  const storageWarningOf = environment.storageWarning ?? (() => storageWarningAfterPairing(globalThis.navigator));
   const openDocument = environment.openDocument ?? ((href: string) => window.location.assign(href));
   return function PairPage({ navigate, location }: DaemonlessScreenProps) {
     // The code is taken once per arrival, never re-read from an address the shell already emptied, so a plain render
@@ -180,7 +187,10 @@ export function pairPage(ports: DaemonlessPorts, environment: PairPageEnvironmen
             // make): never away from a button the person could still press. The machine's own home is where it lands, and
             // Onboarding's steps opener takes a machine with setup left into the setup flow from there.
             landing.current = daemonHomeHref(paired.daemon);
+            // Ask the browser to keep what was just stored; the screen says so if it may not. Never awaited here.
+            const storageWarning = storageWarningOf();
             return {
+              storageWarning,
               machine: paired.machine,
               via: paired.pairedOver === 'direct' ? 'direct' : 'relay',
               connection: daemonConnection({

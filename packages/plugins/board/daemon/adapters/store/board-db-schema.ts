@@ -61,4 +61,10 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   // B3 (appended): a ferret's cards by who owns them and who holds them (the chat panel's and a ferret's page).
   'CREATE INDEX tasks_owner ON tasks (owner, id) WHERE archived_at IS NULL',
   'CREATE INDEX tasks_assignee ON tasks (assignee, id) WHERE assignee IS NOT NULL AND archived_at IS NULL',
+  // B6 (appended): the lane headers' counts read this index alone, in lane order. Its partial filter is LANE_COUNTS_SQL's own
+  // (public, unarchived, not dropped), so a project's count costs its live cards' index entries, never a row or the archive.
+  // The three filtered columns are trailing keys on purpose: SQLite calls an index covering only when every column the query
+  // names is in it, even one the partial filter already settles (measured: without them it fetched every row, 160 ms @100k).
+  `CREATE INDEX tasks_lane_count ON tasks (project, lane, visibility, dropped, archived_at)
+     WHERE visibility = 'public' AND archived_at IS NULL AND dropped = 0`,
 ];
