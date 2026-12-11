@@ -768,6 +768,22 @@ describe('FleetCredentialsService — an environment login in the list, and the 
     await service.list();
     should(seen.length).be.above(asked);
   });
+
+  it('should make the list again at once when the vault’s secret names changed, so a stored secret is never answered as missing', async () => {
+    // The relocate two-daemons SIT: a secret deleted then stored again inside the keep was still "needs sign-in".
+    let held = new Set<string>();
+    const { service, seen } = serviceOf({
+      environment: { ...environment, secretNames: async () => held },
+      listCache: { now: () => 1_000, freshMs: 100_000 },
+    });
+    await service.list();
+    const asked = seen.length;
+    await service.list();
+    should(seen.length).equal(asked);
+    held = new Set(['ZAI_API_KEY']);
+    await service.list();
+    should(seen.length).be.above(asked);
+  });
 });
 
 describe('FleetCredentialsService — the kept list after the health job moved a counter', () => {
