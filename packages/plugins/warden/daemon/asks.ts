@@ -20,6 +20,7 @@ import type {
 import type { AgendaSource } from './lib/protocol.ts';
 import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from './lib/machine-notices.ts';
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
+import { type MoveProposal, type MoveProposalWords, proposalKey } from './lib/move-proposal.ts';
 
 const ONE_LINE = /[\r\n]+/gu;
 
@@ -205,6 +206,29 @@ export class AsksWardenAgenda implements WardenAgendaPort {
     } catch {
       return 'rejected';
     }
+  }
+
+  /**
+   * The one approval for moving a ferret to another login ("Move X to Y?"), raised once per proposal: the raise key IS the
+   * proposal (`move-proposal.ts`), so the same one asked again is the same ask, and the owner's answer reaches
+   * `approveMove` with everything needed to make the move. Throws, in the Asks port's own words, when it is refused.
+   */
+  async proposeMove(proposal: MoveProposal, words: MoveProposalWords): Promise<void> {
+    const key = proposalKey(proposal);
+    if (key === undefined) throw new Error('its login names cannot be written into an approval');
+    await this.asks.raise(
+      {
+        kind: 'permission',
+        title: oneLine(words.title, 240),
+        why: oneLine(words.why, 2_048),
+        recommendation: oneLine(words.recommendation, 2_048),
+        howToResolve: oneLine(words.howToResolve, 2_048),
+        raisedBy: 'daemon',
+        urgency: 2,
+        about: { kind: 'ferret', ref: proposal.sessionId },
+      },
+      { requestId: requestIdOf('raise', key), raiseKey: RaiseKeySchema.parse(key) },
+    );
   }
 
   /** A plain notice on one ferret's board that no flag stands behind (the auto-revive breaker's). */

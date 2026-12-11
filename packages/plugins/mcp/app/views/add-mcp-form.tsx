@@ -58,6 +58,7 @@ import { type RuntimeNames, useRuntimeNames } from '../lib/runtime-names.ts';
 import { mcpRedirectUri } from '../lib/sign-in-model.ts';
 import { FormFailure, FormField, FormFoot } from './form-parts.tsx';
 import { type McpSignInChannelFactory, McpSignInSheet } from './sign-in-sheet.tsx';
+import './mcp.css';
 
 /** A half talks to ONE daemon and does not know its label. */
 const MACHINE_NAME = 'This machine';

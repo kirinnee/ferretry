@@ -13,7 +13,7 @@
  */
 
 import { Ellipsis, Plus } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ContextMenu, type ContextMenuItem } from '../ui/context-menu.tsx';
 import { useInputModality } from '../ui/hooks/use-input-modality.ts';
 import { cn } from '../ui/lib/class-names.ts';
@@ -22,9 +22,9 @@ import { fitTabs, type NewTabChoice, nextTab, type PhoneTab } from './ferret-wor
 /** The width a phone's icon button has (`w-11`), used for "More tabs" when "+" is not there to be measured. */
 const ICON_BUTTON_PX = 44;
 
-const CHIP_CLASS =
+export const CHIP_CLASS =
   'flex h-7 max-w-[14rem] shrink-0 max-md:h-11 items-center rounded-control px-3 text-cell font-medium leading-none transition-colors';
-const ICON_BUTTON_CLASS =
+export const ICON_BUTTON_CLASS =
   'flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-muted hover:bg-surface-2 hover:text-fg max-md:h-11 max-md:w-11';
 
 interface RowFit {
@@ -54,8 +54,6 @@ export interface PhoneTabRowProps {
   readonly onChoose: (choice: NewTabChoice) => void;
   /** What the row is called for a screen reader (default: the phone's "Ferret tabs"). */
   readonly label?: string;
-  /** Drawn at the row's far end (the wide column's hide button). */
-  readonly trailing?: ReactNode;
 }
 
 export function PhoneTabRow({
@@ -66,7 +64,6 @@ export function PhoneTabRow({
   choices,
   onChoose,
   label = 'Ferret tabs',
-  trailing,
 }: PhoneTabRowProps) {
   const row = useRef<HTMLDivElement | null>(null);
   const chips = useRef(new Map<string, HTMLButtonElement>());
@@ -78,14 +75,13 @@ export function PhoneTabRow({
   const { touchAffected } = useInputModality();
   const [anchor, setAnchor] = useState<{ readonly x: number; readonly y: number } | null>(null);
   const [moreAnchor, setMoreAnchor] = useState<{ readonly x: number; readonly y: number } | null>(null);
-  const phone = trailing === undefined;
   const [measured, setMeasured] = useState<RowFit>(UNMEASURED);
 
   // Measure the row and its hidden twin: the width the chips have to share, and each one's own width.
   useLayoutEffect(() => {
     const element = outer.current;
     const twin = ruler.current;
-    if (!phone || tabs.length === 0 || element === null || twin === null) return;
+    if (tabs.length === 0 || element === null || twin === null) return;
     const read = (): void => {
       const style = getComputedStyle(element);
       const inner = element.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
@@ -108,11 +104,13 @@ export function PhoneTabRow({
     const observer = new ResizeObserver(read);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [phone, tabs.length, choices.length]);
+  }, [tabs.length, choices.length]);
 
-  const { shown, hidden } = phone
-    ? fitTabs(tabs, measured.widths, active, { room: measured.room, gap: measured.gap, more: measured.icon })
-    : { shown: tabs, hidden: [] as readonly PhoneTab[] };
+  const { shown, hidden } = fitTabs(tabs, measured.widths, active, {
+    room: measured.room,
+    gap: measured.gap,
+    more: measured.icon,
+  });
 
   // Keep the active chip in view whenever it changes (centred when the row scrolls).
   useLayoutEffect(() => {
@@ -157,30 +155,22 @@ export function PhoneTabRow({
       data-phone-tab-row=""
       ref={outer}
     >
-      {phone ? (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none invisible absolute left-0 top-0 flex w-max gap-0.5"
-          ref={ruler}
-        >
-          {tabs.map(tab => (
-            <div className={CHIP_CLASS} data-measure={tab.key} key={tab.key}>
-              <span className="truncate">{tab.label}</span>
-            </div>
-          ))}
-        </div>
-      ) : null}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute left-0 top-0 flex w-max gap-0.5"
+        ref={ruler}
+      >
+        {tabs.map(tab => (
+          <div className={CHIP_CLASS} data-measure={tab.key} key={tab.key}>
+            <span className="truncate">{tab.label}</span>
+          </div>
+        ))}
+      </div>
       <div
         aria-label={label}
         aria-orientation="horizontal"
-        className={cn(
-          'flex min-w-0 items-center gap-0.5 rounded-control bg-surface-2',
-          // The phone's row is one line that scrolls sideways. Beside the chat the row is narrow and holds more tabs than
-          // fit: they wrap onto a second line, so none is cut by the edge or hides behind a fade.
-          trailing === undefined
-            ? 'overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
-            : 'flex-wrap px-2 py-0.5',
-        )}
+        // One line, never wrapped: what does not fit whole is behind the "More tabs" button.
+        className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-control bg-surface-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         ref={row}
         role="tablist"
       >
@@ -233,7 +223,7 @@ export function PhoneTabRow({
           aria-expanded={anchor !== null}
           aria-haspopup="menu"
           aria-label="New tab"
-          className={cn(trailing === undefined && hidden.length === 0 ? 'ml-auto' : '', ICON_BUTTON_CLASS)}
+          className={cn(hidden.length === 0 ? 'ml-auto' : '', ICON_BUTTON_CLASS)}
           data-phone-new-tab=""
           onClick={() => {
             const box = plus.current?.getBoundingClientRect();
@@ -245,7 +235,6 @@ export function PhoneTabRow({
           <Plus aria-hidden="true" size={16} />
         </button>
       ) : null}
-      {trailing === undefined ? null : <div className="ml-auto flex shrink-0 items-center">{trailing}</div>}
       <ContextMenu
         anchor={anchor ?? { x: 0, y: 0 }}
         ariaLabel="New tab"

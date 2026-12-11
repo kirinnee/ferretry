@@ -5,6 +5,7 @@ import { type Route } from '../router/routes.ts';
 import { useRouter } from '../router/router.tsx';
 import { NavCount } from './device-panels.tsx';
 import { drawerState } from './drawer-state.ts';
+import { ShellIndicators } from './indicators.tsx';
 import { useShell } from './context.tsx';
 
 /**
@@ -93,6 +94,7 @@ export function PhoneTitleBar() {
         )}
       </Title>
       <span className="fy-phone-title__side fy-phone-title__end">
+        <ShellIndicators />
         <PageThemeSwitch onPhone />
       </span>
     </div>

@@ -1,6 +1,6 @@
 /** The `onboarding.step` panel of the "Which AI tools" page, made for one machine's client (drawn by the setup flow). */
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
-import { ToolInstallResultSchema } from '@ferretry/plugin-runtimes/contract';
+import { ToolInstallProgressSchema, ToolInstallResultSchema } from '@ferretry/plugin-runtimes/contract';
 import { type ReactNode, useCallback, useMemo } from 'react';
 import { useScanAhead, readSetupScanAhead } from '../setup-flow/machine-scan.ts';
 import { z } from 'zod';
@@ -50,7 +50,14 @@ const installTools =
     if (failed.length > 0) throw new Error(failed.join('\n'));
   };
 
+/** What the install now running is doing, per tool, read quietly: a page, not a person, asked. */
+const readProgress = (client: PluginClient) => async () =>
+  ToolInstallProgressSchema.parse(
+    await client.call('GET /v1/runtimes/machine/tools/install/progress', { quiet: true }),
+  );
+
 export function createAgentsPanel(client: PluginClient) {
+  const progress = readProgress(client);
   const read = readProviders(client);
   const readInstalled = readHarnesses(client);
   const installAll = installTools(client);
@@ -62,7 +69,14 @@ export function createAgentsPanel(client: PluginClient) {
     const hosts = useMemo(() => hostToolsOf(models), [models]);
     const install = useCallback((targets: readonly InstallTarget[]) => installAll(targets), []);
     return (
-      <AgentsPage step={step} readHarnesses={readInstalled} readProviders={read} hosts={hosts} install={install} />
+      <AgentsPage
+        step={step}
+        readHarnesses={readInstalled}
+        readProviders={read}
+        hosts={hosts}
+        install={install}
+        readProgress={progress}
+      />
     );
   };
 }

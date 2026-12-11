@@ -286,7 +286,6 @@ export function harness(
       resume: async (sessionId, message) => remedy('resume', sessionId, message ?? ''),
       restart: async (sessionId, message) => remedy('restart', sessionId, message ?? ''),
       stop: async (sessionId, reason) => remedy('stop', sessionId, reason),
-      failover: async (sessionId, agent) => remedy('failover', sessionId, agent),
       closeLeftoverBrowsers: async sessionId => {
         remedy('close_leftover', sessionId, '');
         return await (options.closeLeftoverBrowsers?.(sessionId) ?? Promise.resolve({ closed: 1, leftAlone: [] }));

@@ -26,6 +26,7 @@ import {
   CloneReviewRequestSchema,
   CloneReviewSchema,
   SetupScanSchema,
+  ToolInstallProgressSchema,
   ToolInstallRequestSchema,
   ToolInstallResultSchema,
 } from '../../contract/index.ts';
@@ -61,7 +62,10 @@ async function answer<Schema extends z.ZodType>(schema: Schema, work: () => Prom
  * This subsystem's handlers, keyed by the manifest's route keys. Who may call, and what the audit log records, are
  * the manifest's descriptors now; a handler only does the work.
  */
-export function fleetSetupRoutes(subsystem: FleetSetupSubsystem) {
+export function fleetSetupRoutes(
+  subsystem: FleetSetupSubsystem,
+  installProgress: () => z.infer<typeof ToolInstallProgressSchema> = () => ({ running: false, items: [] }),
+) {
   return {
     // `?fresh=1` is an explicit "Check again": the tools are looked up now, not answered from the last ten seconds.
     'GET /v1/runtimes/setup/scan': async call =>
@@ -70,6 +74,9 @@ export function fleetSetupRoutes(subsystem: FleetSetupSubsystem) {
       const request = await parseBody(call.request, ToolInstallRequestSchema);
       return await answer(ToolInstallResultSchema, () => subsystem.installTools(request, call.governance));
     },
+    // What the install now running is doing, read while it runs: the install route answers only when it has finished.
+    'GET /v1/runtimes/machine/tools/install/progress': async () =>
+      await answer(ToolInstallProgressSchema, async () => installProgress()),
     'GET /v1/runtimes/export': async () => await answer(CloneBundleSchema, () => subsystem.exportBundle()),
     // A review reads this machine's own setup against a bundle and writes nothing; `person` because what it answers is
     // the diff of a configuration the caller is about to change.

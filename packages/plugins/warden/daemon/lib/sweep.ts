@@ -96,6 +96,7 @@ import type { JevJudgement, TriageGuardPort } from './jev.ts';
 import { sumActionTallies, sumReviveResults } from './action-tally.ts';
 import { type AgendaBoardInput, buildWardenAgendaView } from './agenda.ts';
 import { moveTriggers, subjectOf } from './auto-move.ts';
+import { proposedFailover } from './move-proposal.ts';
 import type { WardenAutoMoveService } from './auto-move-service.ts';
 import {
   BACKOFF_CEILING_MS,
@@ -2620,13 +2621,8 @@ export class WardenSweepService {
     if (target === undefined || isTerminalStatus(target.state.status)) return { state, done: false };
     let routed: { readonly agent: string; readonly note?: string } | undefined;
     try {
-      if (act.action === 'failover') {
-        routed = await this.routeFailover(target, act.agent, async chosen => {
-          // Named before the move so a refused move is recorded against the login it was routed TO.
-          routed = chosen;
-          await this.ports.remedies.failover(targetId, chosen.agent);
-        });
-      } else if (act.action === 'nudge') await this.ports.remedies.nudge(targetId, words.nudge);
+      if (act.action === 'failover') routed = await this.routeFailover(target, act.agent);
+      else if (act.action === 'nudge') await this.ports.remedies.nudge(targetId, words.nudge);
       else if (act.action === 'resume' || act.action === 'restart') {
         // The ferret started again carries on with its task (`focus-task.ts`). Only an auto one is handed
         // a turn: an interactive one is somebody's terminal, and keeps the resume domain's own behaviour.
@@ -2646,19 +2642,8 @@ export class WardenSweepService {
         ...(base.confidence === undefined ? {} : { confidence: base.confidence }),
         ...(base.reason === undefined ? {} : { reason: base.reason }),
       });
-      // A failover that was re-routed failed on the login it was routed TO, not the one the verdict named.
-      const rerouted = act.action === 'failover' && routed !== undefined ? { ...act, agent: routed.agent } : undefined;
-      const detail =
-        rerouted === undefined
-          ? words.detail('failed', message)
-          : `${wardenActDetail(rerouted, 'failed', message)}${routed?.note === undefined ? '' : ` ${routed.note}`}`;
       return {
-        state: this.recordAction(state, {
-          ...base,
-          ...(rerouted === undefined ? {} : { agent: rerouted.agent }),
-          outcome: 'failed',
-          detail,
-        }),
+        state: this.recordAction(state, { ...base, outcome: 'failed', detail: words.detail('failed', message) }),
         done: false,
       };
     }
@@ -2670,31 +2655,31 @@ export class WardenSweepService {
       ...(base.reason === undefined ? {} : { reason: base.reason }),
     });
     const moved = act.action === 'failover' && routed !== undefined ? { ...act, agent: routed.agent } : undefined;
+    // A failover is only ever proposed (the owner approves it), so it is held: nothing was moved.
     const detail =
       moved === undefined
         ? words.detail('done')
-        : `${wardenActDetail(moved, 'done')}${routed?.note === undefined ? '' : ` ${routed.note}`}`;
+        : `${proposedFailover(moved.agent)}${routed?.note === undefined ? '' : ` ${routed.note}`}`;
     return {
       state: this.recordAction(state, {
         ...base,
         ...(moved === undefined ? {} : { agent: moved.agent }),
-        outcome: 'done',
+        outcome: moved === undefined ? 'done' : 'held',
         detail,
       }),
-      done: true,
+      done: moved === undefined,
     };
   }
 
   /**
    * The login an investigation's `MOVE (agent)` really goes to: the one it named when it is ready, else the best
    * ready one, else an error naming every login tried (`auto-move.ts`). Without the mover there is no one to say
-   * a login is ready, and the move is refused rather than made blind. The move itself (`move`) runs INSIDE the
-   * mover's guard — its lock, the fail-closed owner-hold read, the hourly cap and its ledger — never beside it.
+   * a login is ready, and the move is refused rather than made blind. The move is only PROPOSED, inside the
+   * mover's guard (its lock, the fail-closed owner-hold read, the hourly cap); the owner's approval makes it.
    */
   private async routeFailover(
     target: WardenFleetSession,
     named: string,
-    move: (chosen: { readonly agent: string; readonly note?: string }) => Promise<void>,
   ): Promise<{ readonly agent: string; readonly note?: string }> {
     const service = this.ports.autoMove;
     if (service === undefined) throw new Error(`nothing can check that ${named} is ready, so it was not moved`);
@@ -2705,7 +2690,6 @@ export class WardenSweepService {
       { sessionId: target.config.id, source: { agent, harness }, named },
       config,
       this.ports.nowMs(),
-      move,
     );
   }
 

@@ -16,8 +16,6 @@ export interface FleetRuntimeModelChoice {
 export function credential(id: string, overrides: Partial<FleetCredentialView> = {}): FleetCredentialView {
   return {
     id,
-    // Every test login is in a pool unless a test says otherwise: a login with none is never moved or moved to (fail closed).
-    pool: 'personal',
     status: { word: 'ready' },
     usage: { fiveHour: {}, weekly: {} },
     ...overrides,

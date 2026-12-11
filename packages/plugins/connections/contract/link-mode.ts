@@ -2,9 +2,8 @@
  * THE LINK MODE: whether this device is on a slow, lossy link and the app should save data (text first, voice on the
  * phone). A plugin that draws something heavy reads it here and nowhere else.
  *
- * READ-ONLY. A reader can ask and can listen; only Connections decides. The decision is the person's own device
- * setting (Auto, Always on, Off) over a signal Connections measures from its own carriers, and it never leaves this
- * browser.
+ * READ-ONLY. A reader can ask and can listen; only Connections decides. The decision is always automatic: a signal
+ * Connections measures from its own carriers (there is no switch to force it), and it never leaves this browser.
  *
  * THE ONE CROSS-PLUGIN READ PATH for this device-level fact. A device has one link, not one per machine, so it is not a
  * per-daemon app hook and not a daemon port; another plugin's app half imports `linkModePort` from this contract and
