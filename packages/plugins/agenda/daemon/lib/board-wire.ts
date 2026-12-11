@@ -79,7 +79,7 @@ export function wireItem(row: AskRow, full?: AskFull): AskItem {
 
 /** A closed ask as the board's `resolved` list carries it. */
 export function wireResolved(row: AskRow, full?: AskFull): AskItem & Record<string, unknown> {
-  const done = row.state === 'answered';
+  const done = row.state === 'answered' || (row.state === 'archived' && full?.answer !== undefined);
   return {
     ...wireItem(row, full),
     resolvedAt: full?.closedAt ?? row.at,

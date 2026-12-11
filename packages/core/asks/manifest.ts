@@ -1,7 +1,7 @@
 import { GatePort } from '@ferretry/core-gate/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
 import { AgendaContext, AskDeliveries } from './contract/index.ts';
-import { AskAnsweredV2, AsksChangedV2, AsksDbFile, AsksPortV2 } from './contract/v2/index.ts';
+import { AskAnsweredV2, AskArchivedV2, AsksChangedV2, AsksDbFile, AsksPortV2 } from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
 
 /**
@@ -38,7 +38,7 @@ export default definePlugin({
   ui,
   data: {
     state: [AsksDbFile],
-    publishes: [AskAnsweredV2, AsksChangedV2],
+    publishes: [AskAnsweredV2, AskArchivedV2, AsksChangedV2],
   },
   hooks: {
     offers: [{ hook: AskDeliveries }, { hook: AgendaContext }],

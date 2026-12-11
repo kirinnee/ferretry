@@ -14,11 +14,13 @@ import { milliseconds } from '@ferretry/std';
 import { AgendaContext, AskDeliveries } from '../contract/index.ts';
 import { agendaContext } from './adapters/agenda-context.ts';
 import manifest from '../manifest.ts';
-import { AskAnsweredV2, AsksChangedV2, AsksDbFile } from '../contract/v2/index.ts';
+import { AskAnsweredV2, AskArchivedV2, AsksChangedV2, AsksDbFile } from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
+import { asksArchivable } from './lib/retention/index.ts';
 import { AsksService } from './lib/service.ts';
 import { AsksStore } from './adapters/store/asks-store.ts';
 import { lazyDb } from './adapters/store/lazy-db.ts';
+import { AsksRetentionDb } from './adapters/store/retention-db.ts';
 import { askRoutes } from './lib/routes/ask-routes.ts';
 import { isAncestorOf } from './lib/sub-ferret/index.ts';
 
@@ -84,6 +86,20 @@ export default implementDaemon(manifest, {
       schedule: { every: milliseconds(DB_SWEEP_MS) },
       run: async () => void (await store.db.sweep()),
     });
+
+    // Retention (CORE-20, R1) takes the ask kind from here: answered and dismissed asks leave every default list after the
+    // kernel's age (7 d), keep their last version and still open by reference. The host withdraws the offer on stop.
+    kernel.lifecycle.onStop(
+      kernel.retention.offer(
+        asksArchivable({
+          store: new AsksRetentionDb(store),
+          publish: {
+            changed: payload => kernel.events.publish(AsksChangedV2, payload),
+            archived: payload => kernel.events.publish(AskArchivedV2, payload),
+          },
+        }),
+      ),
+    );
 
     return {
       routes: {
