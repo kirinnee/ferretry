@@ -9,6 +9,7 @@ import { AsksDbFile } from '../../../contract/v2/state.ts';
 import type { AskLineage } from '../../../contract/v2/index.ts';
 import { AsksService } from '../../../daemon/lib/service.ts';
 import { AsksStore } from '../../../daemon/adapters/store/asks-store.ts';
+import { vaultLikeRedaction } from './vault-like-scope.ts';
 
 const ASKS_WORKER_URL = new URL('../../../daemon/workers/asks.worker.ts', import.meta.url);
 
@@ -71,8 +72,8 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
     store = new AsksStore(db);
     service = new AsksService({
       store,
-      // No vault in the rig: nothing is masked (the Find reader's own tests bring a vault that is).
-      redaction: { read: async fn => await fn({ text: (s: string) => s } as never) },
+      // No secrets in the rig: nothing is masked, but the scope keeps the real Vault's 64 KiB rule on a synchronous text.
+      redaction: vaultLikeRedaction(),
       lineage,
       clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
       publish: {

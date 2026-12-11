@@ -14,6 +14,11 @@ import { planTabChunk, planTabFrom, TAB_CHUNK_CHARS } from './plans.ts';
  * - The body is read in chunks of {@link TAB_CHUNK_CHARS} characters (so a statement never goes over the worker's cap), joined,
  *   MASKED WHOLE, and only then cut: a vault value that crosses a cut is still masked. A vault that changes between two
  *   pages of one tab can move the cut; the part is still masked, it may just start a few characters off.
+ * - Cost: every page of a tab re-reads and re-masks that tab's WHOLE body (the cut is found in the masked text), so a walk of
+ *   a tab of N pages is O(N x body); it is bounded by the 200,000-character cap on a tab.
+ * - The body is masked through the scope's `textAsync`: the real Vault's synchronous `text` THROWS above 64 KiB, and a tab is
+ *   up to 200,000 characters. A scope without `textAsync` has an unbounded `text` (the contract says so), so that is used
+ *   whole. The body is never masked in chunks: a chunk boundary could cut a vault value in two and leak both halves.
  */
 export interface TabReads {
   readonly store: Pick<AsksStorePort, 'one'>;
@@ -73,6 +78,10 @@ const cutAt = (text: string, from: number, room: number): number => {
 /** The JSON bytes of `text` as a string's body (what {@link cutAt} counts). */
 const bodyBytes = (text: string): number => Buffer.byteLength(JSON.stringify(text)) - 2;
 
+/** `text` of any size, masked: the scope's sliced `textAsync` when it has one (the real Vault's `text` refuses above 64 KiB), else its unbounded `text`. */
+const maskLong = async (scope: RedactionScope, text: string): Promise<string> =>
+  scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
+
 /** One tab's whole body, read in chunks that each fit a statement. */
 async function bodyOf(store: TabReads['store'], id: number, ord: number, length: number): Promise<string> {
   let body = '';
@@ -96,7 +105,7 @@ export async function readTabs(
     if (head === undefined) return { rows, next: null };
     const name = scope.text(head.tab);
     const resumed = head.ord === position.ord ? position.at : 0;
-    const body = scope.text(await bodyOf(store, id, head.ord, head.len));
+    const body = await maskLong(scope, await bodyOf(store, id, head.ord, head.len));
     const rest = resumed === 0 ? body : body.slice(resumed);
     // The row's own bytes beyond the text: its keys, the tab's name, the quotes and the offset.
     const frame = Buffer.byteLength(

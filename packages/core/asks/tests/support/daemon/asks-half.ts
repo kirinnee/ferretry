@@ -20,6 +20,7 @@ import type { AgendaFerretsContext } from '../../../contract/index.ts';
 import asksDaemon from '../../../daemon/index.ts';
 import { AsksDbFile } from '../../../contract/v2/state.ts';
 import manifest from '../../../manifest.ts';
+import { vaultLikeRedaction } from './vault-like-scope.ts';
 
 /** Asks' kernel state port over a real home folder, as the daemon opens it (`<home>/state/asks/`): the one database. */
 const asksStateAt = (home: string) =>
@@ -144,8 +145,8 @@ export async function asksHalf(
     clock,
     workers,
     log: silent,
-    // No vault here: nothing is masked (the Find reader's own tests bring one that is).
-    redaction: { read: async (fn: (scope: { text(s: string): string }) => unknown) => await fn({ text: s => s }) },
+    // No secrets here: nothing is masked, but the scope keeps the real Vault's 64 KiB rule on a synchronous text.
+    redaction: vaultLikeRedaction(),
     state: tracked,
     jobs: { add: (job: JobSpec) => jobs.push(job) },
     events: { publish: (event: { name: string }, payload: unknown) => events.push({ name: event.name, payload }) },

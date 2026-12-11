@@ -146,3 +146,19 @@ test('a cursor that is not a tabs cursor is refused as a query error', async () 
     .catch((e: unknown) => e);
   expect(err).toBeInstanceOf(AskQueryError);
 });
+
+test('H1: a 200,000-character tab is read through the scope’s textAsync, and through an unbounded text when a scope has none', async () => {
+  const text = `${'x'.repeat(100_000)}sk-live-0123456789abcdef${'y'.repeat(99_900)}`;
+  const ref = await rig
+    .service()
+    .view('plugin-a')
+    .raise(ask(18, { tabs: [{ name: 'big', body: text }] }), { requestId: 'c-h1' });
+  const masked = text.replace('sk-live-0123456789abcdef', '[masked]');
+  // The Vault-like scope refuses a synchronous text over 64 KiB: only `textAsync` can serve this tab.
+  expect((await readTab(ref, 'big')).body).toBe(masked);
+  // A provider without `textAsync` has an unbounded `text` (the contract says so): it is used whole, never cut into chunks.
+  const bare = readerOf(rig, {
+    read: async fn => await fn({ text: (s: string) => s.split('sk-live-0123456789abcdef').join('[masked]') } as never),
+  });
+  expect((await readTab(ref, 'big', bare)).body).toBe(masked);
+});
