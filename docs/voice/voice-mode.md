@@ -5,14 +5,15 @@
 ### The voice mode panel
 
 Hands-free chat with the ferret whose page you are on. **Voice mode** is a button in the composer's tools
-(`composer.tools`, beside dictation); the panel stands where the composer was, through Conversation's
+(`composer.tools`, beside dictation; **the built-in layouts list `voice-mode-button` by name**, because a layout that lists a slot draws only what it lists); the button is the icon AND the word **Talk** at every width (44 px target, name "Start voice mode"), and Settings › Voice › Voice mode opens with one line that points to it; the panel stands where the composer was, through Conversation's
 **`conversation.composer`** slot (a replace slot, like `conversation.row-body`; the chat offers it only on a ferret's own page, never
 under an agenda item's reply box). Voice's own code is `app/components/voice-mode-panel.tsx`, `voice-mode-button.tsx` and
 `app/lib/voice-mode/voice-mode-store.ts`.
 
 - **Pressing it** first reads `GET /v1/voice/engine`. Speech not installed or still installing leaves the composer where it
-  is and says why in one sentence above it (with where to install: Settings › Voice › Voice mode). It never installs by
-  itself: that download is the person's press, with its size shown. A machine that cannot be reached starts voice mode on the
+  is and says why in one sentence above it, with ONE button: "Install speech (<size>) on <machine>" (`app/components/speech-install-offer.tsx`;
+  the same `POST /v1/voice/engine/install` Settings uses, then the machine's progress, then "Speech is ready … Press Talk to start"). It never
+  installs by itself: that download is the person's press, with its size shown. A machine that cannot be reached starts voice mode on the
   phone's own engine instead ([Phone fallback](#phone-fallback-the-phones-own-engine)).
 - **The composer is hidden, never dropped.** The panel renders the chat's composer in the same place with `display: none`,
   so the draft, caret and attachments are the very ones that come back on **End**. Nothing is sent from the draft.
