@@ -122,6 +122,17 @@ describe('Antigravity sign-in flow (fake agy printing the 1.5.26 screens)', () =
     expect(f.flow.view()).toMatchObject({ state: 'failed', reason: ANTIGRAVITY_SCREEN_CHANGED });
     expect(f.killed).toBe(1);
   });
+  test('agy ending before any screen (BSD script on macOS) says the app cannot yet, and points at the terminal', async () => {
+    const f = fixture();
+    await f.flow.start();
+    f.exit(1);
+    await settle();
+    expect(f.flow.view()).toMatchObject({
+      state: 'failed',
+      reason: expect.stringContaining('not ready on macOS yet'),
+      remedy: expect.stringContaining('agy'),
+    });
+  });
   test('one sign-in at a time: a second start answers the one running and spawns nothing', async () => {
     const f = fixture();
     await f.flow.start();
@@ -134,6 +145,15 @@ describe('Antigravity sign-in flow (fake agy printing the 1.5.26 screens)', () =
     expect(f.flow.submit(CODE)).toMatchObject({ written: false });
     expect(f.written).toEqual([]);
     expect(fixture().flow.submit(CODE)).toMatchObject({ written: false });
+  });
+  test('the flow itself writes nothing that is not a code', async () => {
+    const f = fixture();
+    await f.flow.start();
+    f.print(MENU);
+    f.print(`${LINK}\r\n`);
+    expect(f.flow.submit('4/0Abc1234\rsay hi\r')).toMatchObject({ written: false });
+    expect(f.written).toEqual(['\r']);
+    expect(f.flow.view()).toMatchObject({ state: 'awaiting-code' });
   });
   test('the window running out kills agy and says the link expired', async () => {
     const f = fixture();

@@ -63,6 +63,8 @@ claims ready. The token file's name and whether a refresh rewrites it in place a
 
 ## Known gaps
 
+- **Signing in from the app is Linux-only for now.** It runs agy under util-linux `script -c`; BSD `script` on macOS has no `-c`, and the platform is not available to this plugin without a wider permission, so on a Mac the flow ends with "Signing in from the app is not ready on macOS yet" and the terminal fallback (`agy`).
+
 0. **A ferret cannot use the app's sign-in yet** (see above). The link from the machine home into each ferret's private home needs the
    token file's name and whether a refresh replaces it (a replace breaks a file link; then the `.config/antigravity` directory has
    to be linked instead, which the kernel's credential link does not do today).

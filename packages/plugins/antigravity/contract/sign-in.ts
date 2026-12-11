@@ -43,9 +43,24 @@ export const AntigravitySignInSchema = z.discriminatedUnion('state', [
 ]);
 export type AntigravitySignIn = z.infer<typeof AntigravitySignInSchema>;
 
+/** The shortest code worth sending: a Google authorization code is dozens of characters (`4/0A…`). */
+export const ANTIGRAVITY_CODE_MIN_CHARACTERS = 10;
+
+/** What a person is told when the pasted text is not a code. */
+export const ANTIGRAVITY_CODE_REFUSAL = "That doesn't look like a Google sign-in code. Copy the code again.";
+
+/**
+ * Only characters Google's codes are made of. The code is typed into agy's terminal, so anything else (a carriage
+ * return, an escape, ^C, a space) would type more than a code; it is refused here, at the boundary, never cleaned.
+ */
+const CODE_PATTERN = new RegExp(
+  `^[A-Za-z0-9/._~+=-]{${ANTIGRAVITY_CODE_MIN_CHARACTERS},${ANTIGRAVITY_CODE_MAX_CHARACTERS}}$`,
+  'u',
+);
+
 /** The one value a person brings back. It goes to agy's input and is kept nowhere. */
 export const AntigravityCodeRequestSchema = z.strictObject({
-  code: z.string().trim().min(1).max(ANTIGRAVITY_CODE_MAX_CHARACTERS),
+  code: z.string().trim().regex(CODE_PATTERN, ANTIGRAVITY_CODE_REFUSAL),
 });
 export type AntigravityCodeRequest = z.infer<typeof AntigravityCodeRequestSchema>;
 

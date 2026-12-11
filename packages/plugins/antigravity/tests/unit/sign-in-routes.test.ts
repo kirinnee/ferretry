@@ -62,9 +62,9 @@ describe('the Antigravity sign-in routes', () => {
       state: 'awaiting-code',
       verificationUrl: LINK,
     });
-    const sent = await r.table['POST /v1/antigravity/sign-in/code'](call({ code: ' 4/0ACode ' }));
-    expect(r.written).toEqual(['\r', '4/0ACode\r']);
-    expect(sent.body).not.toContain('4/0ACode');
+    const sent = await r.table['POST /v1/antigravity/sign-in/code'](call({ code: ' 4/0ACode-123 ' }));
+    expect(r.written).toEqual(['\r', '4/0ACode-123\r']);
+    expect(sent.body).not.toContain('4/0ACode-123');
     expect(json(await r.table['DELETE /v1/antigravity/sign-in']())).toEqual({ state: 'idle' });
     expect(r.killed()).toBe(1);
   });
@@ -75,13 +75,52 @@ describe('the Antigravity sign-in routes', () => {
         () => undefined,
         (caught: unknown) => caught as { status?: number; code?: string },
       );
-    expect(await refused(r.table['POST /v1/antigravity/sign-in/code'](call({ code: 'x' })))).toMatchObject({
+    expect(
+      await refused(r.table['POST /v1/antigravity/sign-in/code'](call({ code: '4/0AValidCode-123' }))),
+    ).toMatchObject({
       status: 409,
       code: 'antigravity_sign_in_not_waiting',
     });
     expect(await refused(r.table['POST /v1/antigravity/sign-in/code'](call({ code: '' })))).toBeDefined();
-    expect(await refused(r.table['POST /v1/antigravity/sign-in/code'](call({ code: 'x', extra: 1 })))).toBeDefined();
+    expect(
+      await refused(r.table['POST /v1/antigravity/sign-in/code'](call({ code: '4/0AValidCode-123', extra: 1 }))),
+    ).toBeDefined();
     expect(await refused(r.table['POST /v1/antigravity/sign-in/code'](call({ code: 'x'.repeat(5000) })))).toBeDefined();
+  });
+  describe('a code that could type anything else into agy is refused at the route and written nowhere', () => {
+    const bad: [string, string][] = [
+      ['a carriage return', '4/0Abc1234\rsay hi\r'],
+      ['a newline', '4/0Abc1234\nsay hi'],
+      ['an escape sequence', '4/0Abc1234\u001b[B'],
+      ['a ctrl-c', 'ab\u0003cdefghijk'],
+      ['a space inside', '4/0Abc 1234567'],
+      ['513 characters', 'a'.repeat(513)],
+      ['too few characters', '4/0Abc'],
+    ];
+    for (const [name, code] of bad) {
+      test(name, async () => {
+        const r = routes();
+        await r.table['POST /v1/antigravity/sign-in']();
+        r.print('Select login method:\r\n > 1. Google OAuth\r\n');
+        r.print(`${LINK}\r\n`);
+        const caught = await r.table['POST /v1/antigravity/sign-in/code'](call({ code })).then(
+          () => undefined,
+          (error: unknown) => error as { message?: string },
+        );
+        expect(caught).toBeDefined();
+        expect(caught?.message ?? '').toContain("doesn't look like a Google sign-in code");
+        expect(r.written).toEqual(['\r']);
+        expect(json(await r.table['GET /v1/antigravity/sign-in']())).toMatchObject({ state: 'awaiting-code' });
+      });
+    }
+    test('a valid code is written followed by exactly one carriage return', async () => {
+      const r = routes();
+      await r.table['POST /v1/antigravity/sign-in']();
+      r.print('Select login method:\r\n > 1. Google OAuth\r\n');
+      r.print(`${LINK}\r\n`);
+      await r.table['POST /v1/antigravity/sign-in/code'](call({ code: '4/0AbC_d-E.f~g+h=Ij' }));
+      expect(r.written).toEqual(['\r', '4/0AbC_d-E.f~g+h=Ij\r']);
+    });
   });
   test('every route is fleet.configure, person-only and never stored', () => {
     const declared = manifest.actions?.routes ?? [];

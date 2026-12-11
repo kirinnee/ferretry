@@ -1,5 +1,7 @@
 import { addDuration, instantFromEpochMs, milliseconds, type Instant } from '@ferretry/std';
 import {
+  ANTIGRAVITY_CODE_REFUSAL,
+  AntigravityCodeRequestSchema,
   ANTIGRAVITY_SCREEN_CHANGED,
   ANTIGRAVITY_SIGN_IN_WINDOW_MS,
   type AntigravitySignIn,
@@ -127,8 +129,14 @@ export class AntigravitySignInFlow {
     return this.view();
   }
 
-  /** Writes the one code to agy. Answers whether it was written; the code is not kept. */
-  submit(code: string): { readonly written: boolean; readonly reason?: string } {
+  /**
+   * Writes the one code to agy, then exactly one carriage return. Answers whether it was written; the code is not kept.
+   * The route has already parsed it; this checks again so no caller can type anything but a code into agy's terminal.
+   */
+  submit(raw: string): { readonly written: boolean; readonly reason?: string } {
+    const parsed = AntigravityCodeRequestSchema.safeParse({ code: raw });
+    if (!parsed.success) return { written: false, reason: ANTIGRAVITY_CODE_REFUSAL };
+    const code = parsed.data.code;
     const child = this.#child;
     const stage = this.#stage;
     if (child === undefined || stage.stage !== 'awaiting-code') {
@@ -218,7 +226,12 @@ function endingOf(
       'Start a new sign-in for a fresh link, then paste the whole code the page shows.',
     );
   }
+  // agy ended before it showed any screen. On macOS that is how the Linux-only `script` form fails (BSD `script` has no
+  // `-c`), so the sentence says so rather than blaming agy's screens.
   return stage.stage === 'starting'
-    ? FAILED(ANTIGRAVITY_SCREEN_CHANGED, AT_A_TERMINAL)
+    ? FAILED(
+        'Antigravity ended before it showed its sign-in screen. Signing in from the app is not ready on macOS yet',
+        AT_A_TERMINAL,
+      )
     : FAILED('Antigravity stopped before the sign-in finished', 'Start a new sign-in.');
 }
