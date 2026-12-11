@@ -100,7 +100,7 @@ export function AntigravitySignInPanel({
           </label>
           <SecretInput id="antigravity-code" field={code} className="kt-input w-full font-mono text-meta" required />
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" variant="primary" disabled={!code.filled} data-antigravity-send="">
+            <Button type="submit" variant="secondary" disabled={!code.filled} data-antigravity-send="">
               Finish sign-in
             </Button>
             <Button variant="quiet" onClick={() => run(api.cancel)} data-antigravity-cancel="">

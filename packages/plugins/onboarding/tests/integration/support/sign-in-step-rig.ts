@@ -328,7 +328,7 @@ export function registerSignInStep(options: SignInStepOptions): void {
 
   // ── Antigravity: the row for a tool whose OWN CLI holds the machine's sign-in (install PR4b) ────────────────────────────────────────
 
-  const AGY_SCENES = ['closed', 'pressed', 'codex', 'codex-pressed'] as const;
+  const AGY_SCENES = ['closed', 'pressed', 'codex', 'codex-pressed', 'driven'] as const;
   type AgyScene = (typeof AGY_SCENES)[number];
   const AGY_COMMAND = 'agy';
 
@@ -339,7 +339,7 @@ export function registerSignInStep(options: SignInStepOptions): void {
     palette: string,
     mode: 'light' | 'dark',
   ): Promise<void> => {
-    const state = scene.startsWith('codex') ? 'agy-codex' : 'agy';
+    const state = scene === 'driven' ? 'agy-driven' : scene.startsWith('codex') ? 'agy-codex' : 'agy';
     await tab.goto(
       `${server?.url.origin ?? ''}/?state=${state}&style=${style}&palette=${palette}&mode=${mode}&motion=reduced`,
     );
@@ -347,7 +347,15 @@ export function registerSignInStep(options: SignInStepOptions): void {
     if (scene === 'codex-pressed') await tab.locator('[data-choice="antigravity"]').click();
     if (scene === 'pressed' || scene === 'codex-pressed') {
       await tab.locator('[data-sign-in-detail="antigravity"] [data-sign-in-way="sign-in"]').click();
+      // The daemon drives the sign-in, so the terminal steps are folded beneath it: this scene opens them.
+      await tab.waitForSelector('[data-sign-in-terminal] > summary');
+      await tab.locator('[data-sign-in-terminal] > summary').click();
       await tab.waitForSelector('[data-sign-in-command]');
+    }
+    if (scene === 'driven') {
+      await tab.locator('[data-sign-in-detail="antigravity"] [data-sign-in-way="sign-in"]').click();
+      await tab.locator('[data-antigravity-start]').click();
+      await tab.waitForSelector('[data-antigravity-sign-in="awaiting-code"]');
     }
     await tab.waitForTimeout(300);
   };
@@ -428,10 +436,11 @@ export function registerSignInStep(options: SignInStepOptions): void {
         ),
         // The main text and the short name never carry a host path; only the closed "Show full command" does.
         hostPath: /\/home\/|\.ferretry|downloads/u.test(
-          [...(document.querySelector('[data-sign-in-machine]')?.children ?? [])]
-            .filter(child => !child.hasAttribute('data-sign-in-full'))
-            .map(child => child.textContent ?? '')
-            .join(' '),
+          (() => {
+            const shown = document.querySelector('[data-sign-in-machine]')?.cloneNode(true) as HTMLElement | undefined;
+            for (const full of shown?.querySelectorAll('[data-sign-in-full]') ?? []) full.remove();
+            return shown?.textContent ?? '';
+          })(),
         ),
         fullCommandShown: document.querySelector('[data-sign-in-full] summary')?.textContent === 'Show full command',
       };
@@ -450,13 +459,28 @@ export function registerSignInStep(options: SignInStepOptions): void {
     if (page.pools.join(',') !== (scene.startsWith('codex') ? 'codex-main' : ''))
       fails.push(`Personal / Work choices: ${page.pools.join(',') || 'none'}`);
     const pressed = scene === 'pressed' || scene === 'codex-pressed';
-    if (pressed) {
+    if (scene === 'driven') {
+      // The daemon drives the sign-in: Google's link and a code field come first, the terminal steps are folded beneath, no phone excuse.
+      const driven = await tab.evaluate(() => ({
+        link: document.querySelector<HTMLAnchorElement>('[data-antigravity-link]')?.href ?? null,
+        field: document.querySelector<HTMLInputElement>('#antigravity-code')?.type ?? null,
+        folded: document.querySelector<HTMLDetailsElement>('[data-sign-in-terminal]')?.open === false,
+        phone: document.querySelector('[data-sign-in-phone]') !== null,
+        send: document.querySelector('[data-antigravity-send]') !== null,
+        cancel: document.querySelector('[data-antigravity-cancel]') !== null,
+      }));
+      if (driven.link === null || !driven.link.startsWith('https://accounts.google.com/')) fails.push('no Google link');
+      if (driven.field !== 'password') fails.push('no masked code field');
+      if (!driven.folded) fails.push('the terminal steps are not folded beneath it');
+      if (driven.phone) fails.push('the phone excuse is still shown');
+      if (!driven.send || !driven.cancel) fails.push('Finish sign-in or Cancel is missing');
+    } else if (pressed) {
       const expected = AGY_COMMAND;
       if (page.command !== expected) fails.push(`the command is ${page.command ?? 'missing'}`);
       if (!page.copyShown || !page.copyBeside) fails.push('the Copy button is missing or not beside the command');
       if (!page.check) fails.push('no Check again');
       if (!page.terminalSentence) fails.push('no "open a terminal" sentence');
-      if (!page.phoneNote) fails.push('no "From a phone" note');
+      if (page.phoneNote) fails.push('the "From a phone" excuse is still shown beside a driven sign-in');
       if (page.hostPath) fails.push('a path on the host is shown in the main text');
       if (!page.fullCommandShown) fails.push('no "Show full command" for the pinned copy');
       if (page.commandOverflow > 0) fails.push(`the command overflows its box by ${page.commandOverflow}px`);

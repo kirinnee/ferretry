@@ -48,7 +48,11 @@ const state = params.get('state') ?? 'one';
 const namedPool = params.get('pool');
 
 const found = (version: string) => ({ found: true as const, version });
-const AGY_STATE = state === 'agy' || state === 'agy-codex';
+const AGY_STATE = state === 'agy' || state === 'agy-codex' || state === 'agy-driven';
+/** The daemon-driven Antigravity sign-in (its own routes): the press answers the link, the code answers signed in. */
+let agyFlow: Record<string, unknown> = { state: 'idle' };
+const AGY_LINK =
+  'https://accounts.google.com/o/oauth2/auth?access_type=offline&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback';
 const BUILTIN_STATE = state === 'builtin' || state === 'builtin-claude';
 const BUILTIN_KEYS = ['ferretry-free', 'ferretry-strict'];
 const HARNESSES = [
@@ -160,6 +164,13 @@ const client = {
     if (route === 'GET /v1/runtimes/machine') return MACHINE;
     if (route === 'GET /v1/grants') return OPEN;
     if (route === 'GET /v1/logins/presets') return PROVIDER_PRESETS;
+    if (route.endsWith('/v1/antigravity/sign-in') || route.endsWith('/v1/antigravity/sign-in/code')) {
+      if (route.startsWith('POST') && route.endsWith('/code')) agyFlow = { state: 'signed-in' };
+      else if (route.startsWith('POST'))
+        agyFlow = { state: 'awaiting-code', expiresAt: '2026-12-11T07:00:00.000Z', verificationUrl: AGY_LINK };
+      else if (route.startsWith('DELETE')) agyFlow = { state: 'idle' };
+      return agyFlow;
+    }
     if (route === 'POST /v1/logins/sign-in' || route === 'GET /v1/logins/sign-in/:flowId') return FLOW;
     throw new Error(`unexpected route ${route}`);
   },
@@ -180,7 +191,10 @@ const loginsClient = {
 const slots = {
   'claude-code.sign-in': [registeredPanel('logins', 'claude-code-sign-in', loginsClient)],
   'codex.sign-in': [registeredPanel('logins', 'codex-sign-in', loginsClient)],
-  settings: [registeredPanel('logins', 'add-login', loginsClient)],
+  settings: [
+    registeredPanel('logins', 'add-login', loginsClient),
+    registeredPanel('antigravity', 'sign-in', loginsClient),
+  ],
 };
 
 const STEP: FlowStep = {
@@ -236,7 +250,7 @@ function Page(): ReactNode {
       canBack
       segment={() => ({
         agentsOn:
-          state === 'agy'
+          state === 'agy' || state === 'agy-driven'
             ? 'antigravity'
             : state === 'agy-codex'
               ? 'codex,antigravity'
