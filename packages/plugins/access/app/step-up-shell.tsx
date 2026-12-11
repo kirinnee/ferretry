@@ -197,8 +197,9 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
       );
     },
     ask: async (daemon: PairedDaemon, request: PasskeyAsk) => {
-      // A test build has no passkey to confirm with: an explicit confirmation is declined, never opened.
-      if (passkeysSkipped()) return false;
+      // A test build has no passkey: the confirmation is answered yes without a ceremony, and the daemon
+      // (which skips every fresh and stored proof too) accepts the act directly.
+      if (passkeysSkipped()) return true;
       // A bound ask the gate cannot stamp is refused here, never asked unbound: the save would refuse it anyway.
       const actId = request.actId === undefined ? undefined : StepUpActSchema.safeParse(request.actId);
       if (actId?.success === false || (actId === undefined && request.subject !== undefined)) return false;

@@ -73,10 +73,15 @@ they would want to hear about in the same place, against the same background, an
   Q: answer ON it, options stay; no item: ONE `-k info`." (an owner's question about an item is answered on that
   item and its options stay; with no item to answer on, one `info` agenda carries the answer).
 
-**`fy agenda add` opens an item.** The ferret searches first (`fy search`) and checks the open ones (`fy agenda ls`); `add`
-takes the title, the premise, the context and the ask, and prints the id it raised. Two decisions in one ask warn, and still
-open: the one-line ask asks two questions or more, or its `-q` questions are wanted at different paces. The warning says
-both rules: independent decisions belong in two agendas, dependent ones share one.
+**Look first, then add.** `fy agenda ls` lists the open agendas; `fy agenda add` opens a new one and does not search
+for you. A ferret reads the list, and opens a new agenda only when none passes the test above. If one does, it puts
+the new ask there.
+
+- **Two decisions.** The add warns, and still opens, when the ask looks like two decisions: the one-line ask asks two
+  questions or more, or its `-q` questions are wanted at different paces (one "now", one "next week"). The warning
+  says both rules: independent decisions belong in two agendas, dependent ones share one. The heuristic is
+  `twoDecisionSignals` in `packages/core/asks/cli/lib/two-decisions.ts`.
+- **A held configuration change** (`--confirms`) is its own item.
 
 **What the daemon raises on a ferret's behalf.** An input request (`terminal_request_input`,
 `browser_request_input`) raises its own form item, because the form is what the owner answers. When the agent's
@@ -917,7 +922,7 @@ not take ferret credentials; `fy --as-owner`; `FY_TOKEN` set in a pane; and any 
 
 | Verb                           | Does                                                                                                                                                        |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `add`                          | Open an item with `--title` and its ask; `--stage`, `--where`, `--detail`.                                                                                  |
+| `add`                          | Open an item with `--title` and its ask; `--stage`, `--where`, `--detail`. Warns when the ask looks like two decisions.                                     |
 | `add --offer-close`            | With `--task`: the owner may close the task with the same tap that resolves it.                                                                             |
 | `add --task <task>`            | Refused for an agent when the task is already asking the owner ([One ask per thing](#one-ask-per-thing)).                                                   |
 | `answer <id> "<text>"`         | Answer the owner on it; a resting item goes back to their list in its old place.                                                                            |
