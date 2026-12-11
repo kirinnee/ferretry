@@ -17,8 +17,21 @@ export function unnamedSecretRanges(text: string): readonly { readonly start: nu
   return ranges;
 }
 
-/** One path segment written as words: lowercase (or Capitalised, or ALLCAPS) letters, digits, `-` and `_`. Never mixed-case noise. */
+/** One path segment written as words: lowercase (or Capitalised, or ALLCAPS) letters, digits, `-` and `_`. */
 const WORDLIKE_SEGMENT = /^(?:[A-Z]?[a-z0-9_-]+|[A-Z0-9_-]+)$/u;
+
+/** One camel/Pascal hump: a word of 2+ lowercase letters (or an ALLCAPS acronym of 2+), optional digits after it (`Atomi`, `Cloud`, `AI`, `V2`). */
+const CAMEL_HUMP = /^(?:[A-Z]?[a-z]{2,}|[A-Z]{2,})\d*$/u;
+
+/**
+ * A mixed-case segment written as words (`AtomiCloud`, `OpenTelemetry`, `GoogleCloudPlatform`): split where a lowercase letter or digit is
+ * followed by a capital, and every hump must be a real word. Random mixed-case noise (`aB3dE5gH`) breaks into one- and two-letter humps.
+ */
+function isCamelWords(segment: string): boolean {
+  return segment.split(/(?<=[a-z0-9])(?=[A-Z])/u).every(hump => CAMEL_HUMP.test(hump));
+}
+
+const isWordLike = (segment: string): boolean => WORDLIKE_SEGMENT.test(segment) || isCamelWords(segment);
 
 /** A piece that is a key, not a word: hex of 8+ mixing digits and letters, or 17+ letters with digits (base32/36 ids, AKIA…). */
 const NOISY_PIECE = /^(?=\D*\d)(?=.*[a-f])[0-9a-f]{8,}$|^(?=\D*\d)(?=.*[a-z])[a-z0-9]{17,}$/iu;
@@ -26,15 +39,13 @@ const NOISY_PIECE = /^(?=\D*\d)(?=.*[a-f])[0-9a-f]{8,}$|^(?=\D*\d)(?=.*[a-z])[a-
 /**
  * A run that is a `/`-separated path of word-like segments (`com/aws/aws-sdk-go-v2/service/s3`, `@scope/pkg/sub` after its
  * `@`): the `/` is in the run's alphabet because base64 uses it, but a key's segments are random mixed-case noise and a path's
- * are words. A run with one noisy segment, a `+` or `=` padding is not a path and is still masked, so a token glued to a path is.
+ * are words (including camelCase words, like an organisation named `AtomiCloud`). A run with one noisy segment, a `+` or `=` padding is not a path and is still masked, so a token glued to a path is.
  */
 function isPathLike(run: string): boolean {
   if (!run.includes('/')) return false;
   const segments = run.split('/').filter(segment => segment !== '');
   return (
     segments.length >= 2 &&
-    segments.every(
-      segment => WORDLIKE_SEGMENT.test(segment) && !segment.split(/[-_]/u).some(piece => NOISY_PIECE.test(piece)),
-    )
+    segments.every(segment => isWordLike(segment) && !segment.split(/[-_]/u).some(piece => NOISY_PIECE.test(piece)))
   );
 }
