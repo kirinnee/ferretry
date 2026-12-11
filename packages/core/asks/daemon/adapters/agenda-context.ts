@@ -29,6 +29,8 @@ export interface BoundAgendaContext {
  * - **which ferrets exist**: none does, so a write for an unknown ferret is refused (never "any well-formed id");
  * - **who started whom**: unreadable, said so ({@link SubFerretDirectory.readable}), so a raise is refused rather than
  *   put on the owner's agenda by a ferret that cannot be placed;
+ * - **who the Warden started**: with Ferrets off, or a read that fails or finds nothing, the ferret counts as the Warden's, so its ask is
+ *   read as a Warden ask (projected or omitted) and never plain by another ferret;
  * - **a focus task**: Board being off leaves an ask with the task it was raised with, which cannot widen anything.
  */
 export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
@@ -82,7 +84,18 @@ export function agendaContext(source: AgendaContextSource): BoundAgendaContext {
         }
         return false;
       },
-      startedByWarden: async ferret => (await ferrets()?.get(ferret))?.origin === 'warden',
+      // Ferrets that cannot answer (off, a read that fails, or a ferret it cannot read: `get` says `undefined` for one)
+      // is the Warden's: the unknown takes the SAFE side.
+      startedByWarden: async ferret => {
+        const found = ferrets();
+        if (found === undefined) return true;
+        try {
+          const session = await found.get(ferret);
+          return session === undefined || session.origin === 'warden';
+        } catch {
+          return true;
+        }
+      },
     },
   };
 }
