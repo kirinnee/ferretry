@@ -5,7 +5,7 @@ import type { TerminalIo } from '@ferretry/kernel/manifest';
 import { isLocalDaemonUrl } from '../lib/address.ts';
 import { AS_OWNER_NOTE, credentialPlan, type Environment, ownFerretId } from '../lib/credential.ts';
 import { ShellError } from '../lib/errors.ts';
-import { adminTokenPath, resolveHome } from '../lib/home.ts';
+import { adminTokenPath, daemonRunPath, resolveHome } from '../lib/home.ts';
 import type { CommandRegistry } from '../lib/registry.ts';
 import type { CliWorld, Connection, Identity } from '../lib/world.ts';
 import {
@@ -25,6 +25,8 @@ import { createStatuslinePorts } from './statusline/index.ts';
 import { terminalHiddenPrompt } from './terminal/hidden-prompt.ts';
 import { terminalPrompt } from './terminal/prompt.ts';
 import { buildDaemonController } from './daemon/control.ts';
+import { BunDaemonProcess } from './daemon/process.ts';
+import { createRunningUnitReader } from './daemon/running-unit.ts';
 import { buildUpdateMachine, executable } from './update/machine.ts';
 import { DaemonUpdater } from '../lib/update/updater.ts';
 
@@ -68,6 +70,7 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       nowMs: () => Date.now(),
       environment,
     });
+  const serviceManager = new BunDaemonProcess();
   const restart = restartWaiting(io, identity.binary);
   const ferretId = ownFerretId(environment);
   const clientHeaders = {
@@ -86,6 +89,11 @@ export function createWorld(inputs: WorldInputs): CliWorld {
     prompt: terminalPrompt,
     statusline: createStatuslinePorts(home),
     promptHidden: terminalHiddenPrompt,
+    runningUnit: createRunningUnitReader({
+      home,
+      runPath: daemonRunPath(home),
+      run: serviceManager.run.bind(serviceManager),
+    }),
     readText: path => Bun.file(path).text(),
     readRegularText: async path => {
       try {

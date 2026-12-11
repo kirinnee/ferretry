@@ -20,6 +20,10 @@ const JSON_OPTION = { flag: '--json', help: 'print the answer as JSON' } as cons
 const DRY_RUN = { flag: '--dry-run', help: 'show what would change and change nothing' } as const;
 const YES = { flag: '-y, --yes', help: 'skip the question and go ahead' } as const;
 const PLUGIN_ID: VerbArgDecl = { name: 'id', help: 'the plugin id (see `plugin list`)' };
+const NO_RESTART = {
+  flag: '--no-restart',
+  help: 'only write config/plugins.yaml; the daemon picks it up at its next restart',
+} as const;
 
 /**
  * The words that name an installable tool, read from what this `fy` was built with: Runtimes' own harnesses (by the
@@ -40,13 +44,13 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
     verb: 'plugin on',
     summary: 'turn a plugin on',
     args: [PLUGIN_ID],
-    options: [{ flag: '--with-needs', help: 'also turn on the plugins it needs that are off' }],
+    options: [{ flag: '--with-needs', help: 'also turn on the plugins it needs that are off' }, NO_RESTART],
   },
   {
     verb: 'plugin off',
     summary: 'turn a plugin off (names what depends on it first)',
     args: [PLUGIN_ID],
-    options: [{ flag: '--with-dependents', help: 'also turn off the running plugins that need it' }],
+    options: [{ flag: '--with-dependents', help: 'also turn off the running plugins that need it' }, NO_RESTART],
   },
   {
     verb: 'plugin add',

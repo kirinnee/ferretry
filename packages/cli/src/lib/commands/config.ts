@@ -52,12 +52,18 @@ const FileSchema = z.looseObject({
   issues: z.array(IssueSchema).optional(),
 });
 
-const PutSchema = z.looseObject({
+export const PutSchema = z.looseObject({
   path: NonEmpty,
   etag: NonEmpty,
   outcome: z.enum(['applied', 'pending']),
   pending: PendingSchema.optional(),
 });
+
+/** What a write of `file` came to, in one sentence: in effect, or held for the owner with the command that confirms it. */
+export const writtenSentence = (written: z.infer<typeof PutSchema>, file: string, bin: string): string =>
+  written.outcome === 'applied'
+    ? `Wrote ${file}; it is in effect (etag ${written.etag}).`
+    : `Wrote ${file}; it waits for your confirmation: ${(written.pending?.changes ?? []).join('; ')}.\n  confirm: ${bin} config confirm ${file}`;
 
 const ConfirmSchema = z.looseObject({ path: NonEmpty, confirmed: z.boolean() });
 
@@ -102,12 +108,12 @@ function renderConfigReport(
   ].join('\n');
 }
 
-const KERNEL = 'kernel' as const;
+export const KERNEL = 'kernel' as const;
 
 const readStatus = async (ctx: ShellContext): Promise<Status> =>
   StatusSchema.parse(await ctx.client(KERNEL).call('GET /v1/config/status'));
 
-const readFile = async (ctx: ShellContext, path: string): Promise<z.infer<typeof FileSchema>> =>
+export const readFile = async (ctx: ShellContext, path: string): Promise<z.infer<typeof FileSchema>> =>
   FileSchema.parse(await ctx.client(KERNEL).call('GET /v1/config/file', { query: { path } }));
 
 /**
@@ -275,13 +281,7 @@ export const configWriteVerb: ShellVerb = async ctx => {
         body: { path: file, text: body, ...(ifMatch === undefined ? {} : { etag: ifMatch }) },
       }),
     );
-    ctx.world.io.out(
-      `${
-        written.outcome === 'applied'
-          ? `Wrote ${file}; it is in effect (etag ${written.etag}).`
-          : `Wrote ${file}; it waits for your confirmation: ${(written.pending?.changes ?? []).join('; ')}.\n  confirm: ${binary(ctx)} config confirm ${file}`
-      }\n`,
-    );
+    ctx.world.io.out(`${writtenSentence(written, file, binary(ctx))}\n`);
     return EXIT.ok;
   } catch (error) {
     const invalid = error instanceof DaemonRefusal ? InvalidBodySchema.safeParse(error.body) : undefined;
