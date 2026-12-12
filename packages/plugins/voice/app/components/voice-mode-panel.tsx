@@ -86,6 +86,7 @@ import type { SpeakerPort } from '../lib/voice-chat/ports.ts';
 import { createMachineSpeaker } from '../lib/voice-mode/machine-speaker.ts';
 import './kept-words.tsx'; // fills the `notices` slot (V-5)
 import { SlotOutlet, voiceModeSlots } from '../lib/voice-mode/slots.tsx';
+import { sendFilesAtOnce } from '../lib/voice-mode/send-files-at-once.ts';
 import { shareStream } from '../lib/voice-mode/shared-stream.ts';
 import {
   HANDOFF_WAIT_MS,
@@ -189,6 +190,8 @@ export function VoiceModeSlot({
   useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
   // Leaving the chat (or a question taking the composer's place) ends voice mode: it never resumes by itself on return.
   useEffect(() => () => store.end(ferretId), [store, ferretId]);
+  // No Send is drawn while voice mode is on, so a file attached to the composer is sent at once (`send-files-at-once.ts`).
+  useEffect(() => (state.active ? sendFilesAtOnce() : undefined), [state.active]);
   // A loop that went to the phone because the LINK was bad comes back when the link has been better for 60 s, on the same 10 s
   // timer the class switches on (never when a turn ends, so open and close times say nothing of when anyone stopped talking).
   const awayForLink = state.active && state.engine === 'phone' && state.viaLink === true;
