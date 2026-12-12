@@ -13,10 +13,11 @@
  *    failed to build, a file refused when first read, a folder in an older format MOVED ASIDE so the plugin starts
  *    empty) and any `state/<id>-before-*` folder left behind. Every down plugin fails the run: it is a converter bug.
  * 3. Proves the data is there through v5's own HTTP routes, with the admin token the home carries (read from the file,
- *    sent only to the daemon this script started, never printed): the ferrets, projects, board tasks and agenda items
+ *    sent only to the daemon this script started, never printed): the ferrets, projects and board tasks
  *    `made.json` records, by id, with the names, lanes, dependencies and states it records. While v5's Gate is still a
  *    skeleton, every authenticated route answers `503 admission_unavailable`: the inventory and data checks are then
- *    skipped with a warning, and run by themselves once Gate lands.
+ *    skipped with a warning, and run by themselves once Gate lands. The agenda is the one exception: 5.0 carries none
+ *    of v4's (Asks v2 has no importer), so its route must answer and show none of v4's items (`checkAgenda`).
  * 4. Stops the daemon with SIGTERM and kills the tmux server on the home's own socket.
  *
  * BASELINE. v5 is booted on an EMPTY home first, the same way. A plugin down there too is v5's own bug (a manifest, a
@@ -120,7 +121,7 @@ const Made = z.object({
       }),
     )
     .optional(),
-  agenda: z.array(z.object({ id: z.string(), state: z.enum(['resolved', 'open']) })).optional(),
+  agenda: z.array(z.object({ id: z.string(), title: z.string(), state: z.enum(['resolved', 'open']) })).optional(),
 });
 type Made = z.infer<typeof Made>;
 
@@ -155,11 +156,11 @@ for (const folder of missingFolders)
     `the converted home has no ${folder}/: v5 makes it only for a NEW home${folder === 'logs' ? ', so fyd writes no log at all' : ''}`,
   );
 
-// Board and Agenda are off in 5.0 until `work: on` is in config/plugins.yaml: the cards and agenda items are carried, and
+// Board and Agenda are off in 5.0 until `work: on` is in config/plugins.yaml: the cards are carried, and
 // the owner's own step after the switch (docs/migration/v5-switch-checklist.md) turns them on. Turning work on loosens
 // (it is a held edit until the owner confirms it), so the fixture takes both halves of that step: it writes the file and
-// records it as accepted, exactly what `fy config confirm` leaves. Then the cards and agenda items made.json records can be
-// read back through v5's own routes.
+// records it as accepted, exactly what `fy config confirm` leaves. Then the cards made.json records can be read back
+// through v5's own routes (and the agenda route answers; it carries none of v4's items).
 {
   const path = join(home, 'config/plugins.yaml');
   const existing = existsSync(path)
@@ -504,28 +505,37 @@ async function checkRuntimes(url: string, bearer: string): Promise<void> {
   });
 }
 
+/**
+ * What 5.0 promises about v4's agenda: NOTHING is carried. Asks v2 keeps the machine's one agenda in a new
+ * `asks.sqlite` and has no importer (owner rule "5.0 starts fresh", PR #3120; `ASKS_SCHEMA` in
+ * packages/core/asks/daemon/lib/store/schema.ts). The old per-ferret ledgers the converter still writes under
+ * `state/asks/ferrets/` are left on disk and never read. So the converted home must (1) serve the ferret's agenda route
+ * (200 with the list shape, not an error) and (2) show NONE of v4's items there: an item that did appear would be a
+ * ghost nobody designed. Whoever adds an importer turns this back into a carry-over check (each item by title and
+ * open/resolved state, as `made.agenda` records them).
+ */
 async function checkAgenda(url: string, bearer: string): Promise<void> {
   const items = made.agenda ?? [];
   if (items.length === 0) return;
-  // The fixture raises its asks from the ferret it leaves running; ask ids are per ferret.
+  // The fixture raises its asks from the ferret it leaves running; ask ids were per ferret in v4.
   const owner = made.ferrets.find(ferret => ferret.role === 'running');
   if (owner === undefined) {
     fail('made.json records agenda items but no running ferret to hold them');
     return;
   }
   await checked('asks', 'agenda', async () => {
+    const entry = z.object({ title: z.string().optional(), subject: z.string().optional() });
     const snapshot = z
-      .object({ items: z.array(z.object({ id: z.string() })), resolved: z.array(z.object({ id: z.string() })) })
+      .object({ items: z.array(entry), resolved: z.array(entry) })
       .parse(await get(url, bearer, `/v1/ferrets/${owner.id}/agenda`));
-    for (const item of items) {
-      const open = snapshot.items.some(entry => entry.id === item.id);
-      const resolved = snapshot.resolved.some(entry => entry.id === item.id);
-      if (!open && !resolved) fail(`agenda item ${item.id} of ferret ${owner.id} is not on its v5 agenda`);
-      else if (item.state === 'open' && !open) fail(`agenda item ${item.id} was open in v4; v5 has it resolved`);
-      else if (item.state === 'resolved' && !resolved)
-        fail(`agenda item ${item.id} was resolved in v4; v5 has it open`);
-      else say(`agenda item ${item.id} of ${owner.id}: ${open ? 'open' : 'resolved'}`);
-    }
+    const shown = new Set([...snapshot.items, ...snapshot.resolved].flatMap(each => [each.title, each.subject]));
+    const carried = items.filter(item => shown.has(item.title));
+    for (const item of carried)
+      fail(`agenda item "${item.title}" of ferret ${owner.id} is on its v5 agenda, but 5.0 carries no v4 agenda`);
+    if (carried.length === 0)
+      say(
+        `agenda of ${owner.id}: answers 200 with ${String(snapshot.items.length)} open and ${String(snapshot.resolved.length)} resolved; none of v4's ${String(items.length)} items is carried (5.0 starts fresh)`,
+      );
   });
 }
 
