@@ -26,6 +26,7 @@ import {
   encodeSpeakFrame,
   encodeUplinkUnit,
   fitSpeakText,
+  framesFor,
 } from '../../../contract/index.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 
@@ -271,7 +272,15 @@ export function openVoiceStream(
     socket.send(frame);
   };
 
-  const hear = (audio: NonNullable<StreamSnapshot['audio']>, packets: readonly Uint8Array[]): void => {
+  /** A unit's audio is one line's sound, or the end of one line and the start of the next (`next`): each part is heard on its own. */
+  const hearUnit = (audio: NonNullable<StreamSnapshot['audio']>, packets: readonly Uint8Array[]): void => {
+    const { next, ...first } = audio;
+    const firstFrames = framesFor(first.samples);
+    hear(first, packets.slice(0, firstFrames));
+    if (next !== undefined) hear(next, packets.slice(firstFrames));
+  };
+
+  const hear = (audio: Omit<NonNullable<StreamSnapshot['audio']>, 'next'>, packets: readonly Uint8Array[]): void => {
     if (audio.id < hushedBelow || droppedIds.has(audio.id)) return;
     if (packets.length > 0) {
       options.player?.play(packets, audio.samples, audio.id);
@@ -355,7 +364,7 @@ export function openVoiceStream(
               replyState = snapshot.reply;
               events.onReply?.(snapshot.reply);
             }
-            if (snapshot.audio !== undefined) hear(snapshot.audio, decoded.packets);
+            if (snapshot.audio !== undefined) hearUnit(snapshot.audio, decoded.packets);
             if (snapshot.error !== undefined) sentence = snapshot.error.message;
             if (lastTurnState?.turn !== snapshot.turn || lastTurnState.state !== snapshot.state) {
               lastTurnState = { turn: snapshot.turn, state: snapshot.state };

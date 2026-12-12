@@ -205,7 +205,7 @@ describe('live lines: speaking while the ferret works', () => {
     expect(f.active).toEqual([true, false]);
   });
 
-  test('barge-in hushes the stream once, tells what waited as unplayed and goes quiet', () => {
+  test('barge-in hushes the stream once, drops what waited for good and goes quiet', () => {
     const f = fake();
     const t = track();
     f.lines.say({ id: 'First.', text: 'First.', kind: 'first' }, t.ended('First.'));
@@ -213,7 +213,8 @@ describe('live lines: speaking while the ferret works', () => {
     f.lines.hush();
     expect(f.hushes()).toBe(1);
     expect(f.active).toEqual([true, false]);
-    expect(t.outcomes).toEqual({ 'First.': 'unplayed', 'Step one.': 'unplayed' });
+    // Dropped, not unplayed: the end-of-turn reading never says them (round 9: it does not go on reading the interrupted turn).
+    expect(t.outcomes).toEqual({ 'First.': 'dropped', 'Step one.': 'dropped' });
     // Nothing is left to be outdated by the next line.
     f.lines.say({ id: 'Step two.', text: 'Step two.', kind: 'line' }, noop);
     f.lines.outdate(['Step one.']);
@@ -221,6 +222,18 @@ describe('live lines: speaking while the ferret works', () => {
     f.lines.hush();
     f.lines.hush();
     expect(f.hushes()).toBe(2);
+  });
+
+  test('a cut stops the sound still playing even when every line has been handed over (round 10)', () => {
+    const f = fake();
+    // The lines were all said to the player and their entries are gone, yet 600 ms of the last one is still in the air.
+    f.remaining = 600;
+    f.lines.hush();
+    expect(f.hushes()).toBe(1);
+    // With nothing waiting and no sound left there is nothing to stop.
+    f.remaining = 0;
+    f.lines.hush();
+    expect(f.hushes()).toBe(1);
   });
 
   test('when the panel goes away nothing stays polled, and what had not played is told as unplayed', () => {

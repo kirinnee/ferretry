@@ -23,6 +23,7 @@ export default implementApp(manifest, {
       ReadAloudPanel,
       AutoReadPanel,
       VoiceModeButtonPanel,
+      VoiceMarkersPanel,
       VoiceModePanel,
       VoiceStepPanel,
       MachineVoiceStepPanel,
@@ -44,6 +45,7 @@ export default implementApp(manifest, {
       panels: {
         dictation: DictationPanel,
         'read-aloud': ReadAloudPanel,
+        'voice-markers': VoiceMarkersPanel,
         'auto-read': AutoReadPanel,
         'voice-mode-button': VoiceModeButtonPanel,
         'voice-mode': VoiceModePanel,

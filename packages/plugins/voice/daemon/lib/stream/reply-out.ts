@@ -6,6 +6,7 @@ import {
   TICK_MS,
   UNIT_SAMPLES,
   type ReplyAudio,
+  type ReplyAudioPart,
   type ReplySpeakerApi,
   type ReplyState,
   type SpeechCut,
@@ -94,6 +95,8 @@ export class ReplyOut {
   private readonly dropped = new Set<number>();
   /** The line being made right now. */
   private making: number | undefined;
+  /** Whoever says lines of its own choosing (the ferret's tail) hears the person cut the reply off, so it stops saying that turn. */
+  private readonly cutListeners = new Set<() => void>();
   /** Lets the voice go when the stream ends. */
   private releaseHold: (() => void) | undefined;
   /**
@@ -107,6 +110,12 @@ export class ReplyOut {
   private made = 0;
 
   constructor(private readonly host: ReplyOutHost) {}
+
+  /** Hears the person cutting the reply off (a hush with a cut). Returns how to stop. */
+  onCut(listener: () => void): () => void {
+    this.cutListeners.add(listener);
+    return () => void this.cutListeners.delete(listener);
+  }
 
   get state(): ReplyState | undefined {
     return this.replyState;
@@ -232,7 +241,10 @@ export class ReplyOut {
    */
   private hush(cut?: SpeechCut): void {
     if (cut === undefined) this.said.clear();
-    else if (this.said.cut(cut)) this.host.noteSoon(this.host.pauseMs());
+    else {
+      if (this.said.cut(cut)) this.host.noteSoon(this.host.pauseMs());
+      for (const listener of [...this.cutListeners]) listener();
+    }
     this.hushes += 1;
     this.dropped.clear();
     this.began.clear();
@@ -397,21 +409,40 @@ export class ReplyOut {
     const head = this.outgoing[0];
     if (head === undefined) return undefined;
     const packets: Uint8Array[] = [];
-    const area = this.host.areaBytes();
-    let bytes = 0;
+    const room = { bytes: 0, area: this.host.areaBytes() };
+    const audio = this.takePart(head.id, packets, room);
+    // A line's last unit is rarely full: the rest of its 200 ms carries the start of the NEXT line (already made: synthesis runs
+    // ahead), so two lines of one reply play back to back and the downlink never idles between them. A failure rides alone.
+    const follow = this.outgoing[0];
+    if (
+      audio.last &&
+      audio.failed === undefined &&
+      packets.length < FRAMES_PER_TICK &&
+      follow !== undefined &&
+      follow.failed === undefined &&
+      follow.packets.length > follow.at
+    ) {
+      const next = this.takePart(follow.id, packets, room);
+      if (next.samples > 0) return { audio: { ...audio, next }, packets };
+    }
+    return { audio, packets };
+  }
+
+  /** Takes the packets of one line's next sound into `packets`, as many as the unit has room for. */
+  private takePart(id: number, packets: Uint8Array[], room: { bytes: number; readonly area: number }): ReplyAudioPart {
     let samples = 0;
     let last = false;
     let failed: string | undefined;
-    while (this.outgoing[0]?.id === head.id && packets.length < FRAMES_PER_TICK) {
+    while (this.outgoing[0]?.id === id && packets.length < FRAMES_PER_TICK) {
       const piece = this.outgoing[0];
       if (piece === undefined) break;
       const packet = piece.packets[piece.at];
       if (packet !== undefined) {
         // A packet never makes a unit bigger than its area: it waits for the next unit.
-        if (bytes + packet.length > area) break;
+        if (room.bytes + packet.length > room.area) break;
         packets.push(packet);
-        this.markBegan(head.id);
-        bytes += packet.length;
+        this.markBegan(id);
+        room.bytes += packet.length;
         const take = Math.min(UNIT_SAMPLES, piece.samples - piece.at * UNIT_SAMPLES);
         samples += take;
         this.outgoingSamples -= take;
@@ -425,8 +456,8 @@ export class ReplyOut {
         break;
       }
     }
-    if (last) this.dropped.delete(head.id);
-    return { audio: { id: head.id, samples, last, ...(failed === undefined ? {} : { failed }) }, packets };
+    if (last) this.dropped.delete(id);
+    return { id, samples, last, ...(failed === undefined ? {} : { failed }) };
   }
 }
 

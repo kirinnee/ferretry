@@ -1,0 +1,96 @@
+import { describe, expect, test } from 'bun:test';
+import {
+  formatSpokenTurn,
+  quietVoiceText,
+  readVoiceMessage,
+  VOICE_ENTRY_PREFIX,
+  voiceMarkerLabel,
+} from '../../contract/index.ts';
+
+/** The voice markers (`contract/voice-markers.ts`): the typed parts of a spoken turn, and what every surface shows for them. */
+
+/** The cut note Voice writes (its own test pins that `noteText` writes exactly this shape). */
+const CUT = (heard: string): string => `[cut after: ${heard}]`;
+const ENTRY = `${VOICE_ENTRY_PREFIX} Speak a short reply first. I am not looking at the screen.`;
+
+describe('a spoken turn', () => {
+  test('is the marker and the words, and the agent-bound text keeps both exactly', () => {
+    const text = formatSpokenTurn('check the logs');
+    expect(text).toBe('(voice) check the logs');
+    expect(readVoiceMessage(text)).toEqual({ markers: [{ kind: 'spoken' }], words: 'check the logs' });
+  });
+
+  test('carries where the person cut in, as one more typed part in front of the words', () => {
+    const note = CUT('"I found two files"');
+    const text = formatSpokenTurn('stop, use the other one', note);
+    expect(text).toBe(`${note} (voice) stop, use the other one`);
+    expect(readVoiceMessage(text)).toEqual({
+      markers: [{ kind: 'cut', heard: 'I found two files' }, { kind: 'spoken' }],
+      words: 'stop, use the other one',
+    });
+  });
+
+  test('reads a cut where nothing was heard, and a long heard end that starts with an ellipsis', () => {
+    const none = readVoiceMessage(`${CUT('nothing')} (voice) no`);
+    expect(none?.markers[0]).toEqual({ kind: 'cut', heard: null });
+    const long = readVoiceMessage(`${CUT('"…w14 w15 w16 w17 w18 w19"')} (voice) no`);
+    expect(long?.markers[0]).toEqual({ kind: 'cut', heard: 'w14 w15 w16 w17 w18 w19' });
+  });
+
+  test('keeps the old, longer note as plain text: it is no marker any more', () => {
+    expect(readVoiceMessage('[heard up to: "a"; not heard: "b"] (voice) hi')).toBeNull();
+  });
+});
+
+describe('the entry message', () => {
+  test('is one entry marker with no words of the person', () => {
+    expect(readVoiceMessage(ENTRY)).toEqual({ markers: [{ kind: 'entry' }], words: '' });
+  });
+
+  test('is never read from behind a cut note (that is somebody typing it)', () => {
+    expect(readVoiceMessage(`${CUT('nothing')} ${ENTRY}`)).toBeNull();
+  });
+});
+
+describe('a message with no voice marker', () => {
+  test.each(['hello', '(voice mail is full)', 'I said (voice) once', '[cut after: me] hello', ''])(
+    'is the person’s own text, untouched: %p',
+    text => {
+      expect(readVoiceMessage(text)).toBeNull();
+      expect(quietVoiceText(text)).toBe(text);
+    },
+  );
+});
+
+describe('what a list, preview or search shows', () => {
+  test('is the words alone for a spoken turn, with or without a cut', () => {
+    expect(quietVoiceText('(voice) check the logs')).toBe('check the logs');
+    expect(quietVoiceText(formatSpokenTurn('use the other', CUT('"a"')))).toBe('use the other');
+  });
+
+  test('is one chip label for the entry message, never its rules', () => {
+    expect(quietVoiceText(ENTRY)).toBe('Voice mode on');
+  });
+
+  test('never prints the raw markers', () => {
+    for (const text of [ENTRY, '(voice) hi', formatSpokenTurn('hi', CUT('"a"'))]) {
+      expect(quietVoiceText(text)).not.toContain('(voice');
+      expect(quietVoiceText(text)).not.toContain('[cut after');
+    }
+  });
+});
+
+describe('the chip labels', () => {
+  test('say what happened in a few words', () => {
+    expect(voiceMarkerLabel({ kind: 'entry' })).toBe('Voice mode on');
+    expect(voiceMarkerLabel({ kind: 'spoken' })).toBe('Spoken');
+    expect(voiceMarkerLabel({ kind: 'cut', heard: 'two files' })).toBe("You cut in after: 'two files'");
+    expect(voiceMarkerLabel({ kind: 'cut', heard: null })).toBe('You cut in before it was heard');
+  });
+
+  test('cut a long heard end short', () => {
+    const label = voiceMarkerLabel({ kind: 'cut', heard: 'word '.repeat(40).trim() });
+    expect(label.length).toBeLessThan(90);
+    expect(label.endsWith("…'")).toBe(true);
+  });
+});

@@ -80,6 +80,26 @@ describe('the machine speaks the ferret lines from its tail', () => {
     expect(r.spoken).toEqual([]);
   });
 
+  test('the person cuts the reply off: nothing more of that turn is said, not a later line and not the end of the turn, and the next turn is spoken', async () => {
+    const r = await rig();
+    r.feed.push(user(), said('<voice>One.</voice>'));
+    await r.run(400);
+    r.hush({ id: 0, samples: 800 });
+    await r.run(200);
+    // The ferret goes on writing the interrupted turn: a later line, then the turn's end with a line nobody said.
+    r.feed.push(
+      said('<voice>One.</voice> <voice>Two.</voice>'),
+      said('<voice>One.</voice> <voice>Two.</voice> <voice>Three.</voice>'),
+      turn('end'),
+    );
+    await r.run(1_500);
+    expect(r.spoken).toEqual(['One.']);
+    // The next turn starts clean.
+    r.feed.push(user('u2'), said('<voice>Fresh.</voice>', 'a9'));
+    await r.run(1_000);
+    expect(r.spoken).toEqual(['One.', 'Fresh.']);
+  });
+
   test('the tagged lines not said live are read at the end of the turn', async () => {
     const r = await rig();
     r.feed.push(user(), said('<voice>One.</voice>'));

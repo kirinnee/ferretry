@@ -8,9 +8,11 @@ import { type ReactNode, useEffect, useState } from 'react';
 import type {
   ConversationAboveComposerProps,
   ConversationComposerProps,
+  ConversationRowBodyProps,
   ConversationRowProps,
 } from '@ferretry/plugin-conversation/contract';
 import { AutoReadChip } from './components/auto-read-chip.tsx';
+import { VoiceMarkerBody } from './components/voice-markers.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
 import { registerAck } from './lib/voice-mode/ack-listener.tsx';
@@ -263,6 +265,13 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     );
 
   /**
+   * A person's own message in the chat (`conversation.row-body`): the voice markers in it (`(voice)`, the cut note) are drawn as quiet
+   * chips above the words; any other message is the chat's own words (`fallback`), untouched.
+   */
+  const VoiceMarkersPanel = ({ entry, fallback }: { readonly subject?: string } & Partial<ConversationRowBodyProps>) =>
+    entry === undefined ? null : <VoiceMarkerBody fallback={fallback as ReactNode} text={entry.text} />;
+
+  /**
    * "Read replies aloud" (`conversation.above-composer`): the chat hands the rows, whose turn it is, what the ferret waits
    * on and the send ledger's ids, and the auto-read hook reads a finished reply (or the question a ferret asks) aloud while
    * the device setting is on. It draws the "Reading the reply" chip only while a reading it started is going on.
@@ -282,6 +291,11 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       live: turn.live,
       visible: useDocumentVisible(),
       sink: () => voiceMode.live(subject),
+      onCut: listener => voiceMode.onCut(subject, listener),
+      onNewTurn: () => {
+        voiceMode.live(subject)?.quiet();
+        handle.stop();
+      },
     });
     const handle = useAutoRead({
       scope: subject,
@@ -405,6 +419,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     SpeedupsTab,
     DictationPanel,
     ReadAloudPanel,
+    VoiceMarkersPanel,
     AutoReadPanel,
     VoiceModeButtonPanel,
     VoiceModePanel,
