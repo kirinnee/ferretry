@@ -1,8 +1,10 @@
-import { forSubject } from '@ferretry/app';
+import { forSubject, provideToShell } from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
+import { CONVERSATION_READING_MARK_HOOK } from '@ferretry/plugin-conversation/contract';
 import manifest from '../manifest.ts';
 import { provideOpusWorker } from './lib/stream/opus-env.ts';
 import { voiceSurfaces } from './surfaces.tsx';
+import { readingMark } from './lib/voice-chat/reading-mark.ts';
 import { speedupKeyPanel } from './features/speedups/key-row.tsx';
 
 /**
@@ -10,7 +12,7 @@ import { speedupKeyPanel } from './features/speedups/key-row.tsx';
  * assistant message's footer, "Read replies aloud" above the composer, the machine's own Voice step in New machine setup (speech, reply voice, a test of each), and the first run's two client steps: Voice ("How should this device hear you?", the engine cards) and Speed-ups
  * (the device-held keys, only after a local engine was picked), each drawn only for its own step.
  */
-export default implementApp(manifest, {
+const voiceApp = implementApp(manifest, {
   build: ({ client }) => {
     const {
       VoiceTab,
@@ -56,4 +58,9 @@ export default implementApp(manifest, {
       },
     };
   },
+});
+
+// Conversation's spoken lines draw the words the reply voice has said (`conversation.reading-mark`): the one store the reading feeds.
+export default provideToShell(voiceApp, {
+  hooks: { [CONVERSATION_READING_MARK_HOOK]: () => readingMark },
 });

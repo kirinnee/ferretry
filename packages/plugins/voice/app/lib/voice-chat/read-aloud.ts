@@ -53,6 +53,8 @@ export interface ReadAloudDeps {
   readonly rate?: () => number;
   /** The id of the voice the person picked in the voice picker, if any: the only way a remote voice is used. */
   readonly pickedVoice?: () => string | undefined;
+  /** Told how far the voice is in the caption being read (`text`, `charEnd`), and `null` the moment no reading is going: what marks the words said. */
+  readonly onMark?: (mark: { readonly text: string; readonly charEnd: number } | null) => void;
 }
 
 export interface ReadAloudController {
@@ -109,8 +111,16 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
   let state: ReadAloudState = IDLE;
   let token = 0;
   const listeners = new Set<() => void>();
+  /** Stops listening to the words of the voice that is reading. */
+  let stopWords: (() => void) | null = null;
   const set = (next: ReadAloudState): void => {
     state = next;
+    // Nothing is marked once nothing is being read.
+    if (next.status !== 'reading' && stopWords !== null) {
+      stopWords();
+      stopWords = null;
+      deps.onMark?.(null);
+    }
     for (const listener of [...listeners]) listener();
   };
 
@@ -214,6 +224,13 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
       };
       const begin = (port: SpeakerPort, onEvent: (event: SpeakerEvent) => void): void => {
         voiceOn = port;
+        stopWords?.();
+        stopWords =
+          port.onWord?.(word => {
+            if (!live()) return;
+            const text = segments[word.segment];
+            if (text !== undefined) deps.onMark?.({ text, charEnd: word.charEnd });
+          }) ?? null;
         try {
           port.speak(request, onEvent);
         } catch {

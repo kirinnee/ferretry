@@ -24,9 +24,10 @@
  */
 
 import { speechCutOfWords, type TextCut } from '../../../contract/index.ts';
-import type { SpeakerEvent, SpeakerPort, SpeakerVoice, SpeakRequest, StopReason } from './ports.ts';
+import type { SpeakerEvent, SpeakerPort, SpeakerVoice, SpeakRequest, SpokenWord, StopReason } from './ports.ts';
 import { chunkForSpeech } from './speech-chunks.ts';
 import { chooseVoice, clampSpeechRate } from './voice-choice.ts';
+import { estimateCharEnd, wordEndAt } from './word-clock.ts';
 
 /** The slice of `SpeechSynthesisUtterance` this adapter sets and listens to. */
 export interface UtteranceLike {
@@ -61,7 +62,19 @@ export interface SpeechSynthesisDeps {
   /** Null where the browser has no speech synthesis. */
   readonly synth: SynthLike | null;
   readonly createUtterance: (text: string) => UtteranceLike;
+  /** Runs `tick` every `ms` until the returned function is called (the estimate of a voice that fires no word boundary). A suite supplies its own. */
+  readonly every?: (tick: () => void, ms: number) => () => void;
+  /** Milliseconds now, for the same estimate. */
+  readonly now?: () => number;
 }
+
+/** How often the estimate of where a voice with no word boundary has got to is renewed. */
+const ESTIMATE_EVERY_MS = 120;
+
+const setIntervalClock = (tick: () => void, ms: number): (() => void) => {
+  const timer = setInterval(tick, ms);
+  return () => clearInterval(timer);
+};
 
 const CANCELLED = new Set(['interrupted', 'canceled', 'cancelled']);
 
@@ -95,6 +108,8 @@ const voiceFor = (synth: SynthLike, request: SpeakRequest): BrowserVoiceLike | n
 interface Piece {
   readonly segment: number;
   readonly text: string;
+  /** Where the piece starts in its caption's text (white space folded to one space, as `chunkForSpeech` reads it). */
+  readonly offset: number;
 }
 
 /** How far one reading got: the pieces whose `onend` fired, and, inside the next one, where the engine said it was (if it did). */
@@ -134,7 +149,10 @@ function spokenCut(progress: Progress): TextCut | undefined {
 }
 
 /** The device's own voice: a speaker that also says where it was when the person stopped it ({@link SpeakerPort.onCut}). */
-export type PhoneSpeaker = SpeakerPort & { readonly onCut: NonNullable<SpeakerPort['onCut']> };
+export type PhoneSpeaker = SpeakerPort & {
+  readonly onCut: NonNullable<SpeakerPort['onCut']>;
+  readonly onWord: NonNullable<SpeakerPort['onWord']>;
+};
 
 export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSpeaker {
   const { synth } = deps;
@@ -144,12 +162,25 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
   /** The live reading's progress; null when none. */
   let progress: Progress | null = null;
   const cutListeners = new Set<(cut: TextCut) => void>();
+  const wordListeners = new Set<(word: SpokenWord) => void>();
+  const every = deps.every ?? setIntervalClock;
+  const now = deps.now ?? Date.now;
+  /** Stops the estimate of the piece being said (none when no piece is). */
+  let stopEstimate: (() => void) | null = null;
+  const endEstimate = (): void => {
+    stopEstimate?.();
+    stopEstimate = null;
+  };
+  const tellWord = (word: SpokenWord): void => {
+    for (const heard of [...wordListeners]) heard(word);
+  };
 
   const stopListener = (): void => {
     const heard = listener;
     listener = null;
     progress = null;
     generation += 1;
+    endEstimate();
     heard?.({ type: 'stopped' });
   };
 
@@ -159,6 +190,12 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
       cutListeners.add(heard);
       return () => {
         cutListeners.delete(heard);
+      };
+    },
+    onWord: heard => {
+      wordListeners.add(heard);
+      return () => {
+        wordListeners.delete(heard);
       };
     },
     voices: () => (synth === null ? [] : synth.getVoices().map(asVoice)),
@@ -199,13 +236,19 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
           listener = null;
           progress = null;
           generation += 1;
+          endEstimate();
         }
         heard(event);
       };
 
-      const pieces: Piece[] = request.segments.flatMap((text, segment) =>
-        chunkForSpeech(text).map(piece => ({ segment, text: piece })),
-      );
+      const pieces: Piece[] = request.segments.flatMap((text, segment) => {
+        let offset = 0;
+        return chunkForSpeech(text).map(piece => {
+          const at = offset;
+          offset += piece.length + 1;
+          return { segment, text: piece, offset: at };
+        });
+      });
       if (pieces.length === 0) {
         tell({ type: 'end' });
         return;
@@ -243,23 +286,39 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
           utterance.rate = rate;
           utterance.voice = voice;
           utterance.lang = voice.lang;
+          // The words said so far: the engine's own boundary when it fires one, else an estimate from the piece's start.
+          let boundaryHeard = false;
+          const wordAt = (charEnd: number): void => {
+            if (mine === generation) tellWord({ segment: piece.segment, charEnd: piece.offset + charEnd });
+          };
           utterance.onstart = () => {
             if (mine === generation) {
               reading.ended = at;
               reading.started = true;
               reading.charIndex = undefined;
+              endEstimate();
+              const began = now();
+              wordAt(wordEndAt(piece.text, 0));
+              stopEstimate = every(() => {
+                if (!boundaryHeard) wordAt(estimateCharEnd(piece.text, now() - began, rate));
+              }, ESTIMATE_EVERY_MS);
             }
             announce(piece.segment);
           };
           utterance.onboundary = event => {
-            if (mine === generation && reading.ended === at && (event.name === undefined || event.name === 'word'))
+            if (mine === generation && reading.ended === at && (event.name === undefined || event.name === 'word')) {
               reading.charIndex = event.charIndex;
+              boundaryHeard = true;
+              wordAt(wordEndAt(piece.text, event.charIndex));
+            }
           };
           utterance.onend = () => {
             if (mine === generation) {
               reading.ended = at + 1;
               reading.started = false;
               reading.charIndex = undefined;
+              endEstimate();
+              wordAt(piece.text.length);
             }
             announce(piece.segment);
             say(at + 1);

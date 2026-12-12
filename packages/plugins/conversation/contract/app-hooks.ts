@@ -166,12 +166,40 @@ export const isConversationNameList = (value: unknown): value is ConversationNam
   typeof value.names === 'function';
 
 /**
+ * `conversation.reading-mark`: which words of a spoken line the reply voice has said, READ ONLY. A spoken line (`<voice>` in a
+ * reply, `voice-tag.ts`) draws the words said at full strength and the rest dimmer, so a reader sees where the voice is. The voice
+ * (Voice's half) provides it; with none, or nothing being read, a line is drawn plain.
+ *
+ * Only the words of the caption being read and how far the voice got cross: the caption's own text is how a line knows it is the
+ * one being read (white space folded), so no row id or message crosses and nothing is kept.
+ */
+export const CONVERSATION_READING_MARK_HOOK = 'conversation.reading-mark' as const;
+
+/** The caption being read and the end of the last word said (`charEnd`, an offset into the caption's text, white space folded). */
+export interface ReadingMark {
+  readonly text: string;
+  readonly charEnd: number;
+}
+
+export interface ConversationReadingMark {
+  /** Calls `listener` when the mark changes. Returns how to stop. */
+  readonly subscribe: (listener: () => void) => () => void;
+  /** The mark now, or `null` when nothing is being read; the same object until it changes. */
+  readonly current: () => ReadingMark | null;
+}
+
+/** Whether a provided value has the shape of a {@link ConversationReadingMark}. */
+export const isConversationReadingMark = (value: unknown): value is ConversationReadingMark =>
+  isRecord(value) && typeof value.subscribe === 'function' && typeof value.current === 'function';
+
+/**
  * THE DECLARATION: every app hook Conversation offers, with the narrowing that says a provided value has its shape. The
  * `app-hooks` check pairs it with what the compiled-in halves provide.
  */
 export const CONVERSATION_APP_HOOKS = {
   [CONVERSATION_WORK_PROJECT_NAMES_HOOK]: isConversationNameList,
   [CONVERSATION_ASK_OWNERS_HOOK]: isConversationNameList,
+  [CONVERSATION_READING_MARK_HOOK]: isConversationReadingMark,
 } as const;
 
 /** The hooks Conversation provides, by name, each with the narrowing that says a value has the hook's shape. */
