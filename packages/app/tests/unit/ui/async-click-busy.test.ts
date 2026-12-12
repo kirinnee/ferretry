@@ -17,6 +17,8 @@ const MOVED: readonly string[] = [
   'packages/plugins/access/app/features/pairing/first-passkey-offer.tsx',
   'packages/plugins/access/app/features/pairing/unlock-after-add.tsx',
   'packages/plugins/access/app/features/step-up/step-up-dialog.tsx',
+  'packages/core/vault/app/features/secrets/secrets-card.tsx',
+  'packages/core/vault/app/features/input/input-card.tsx',
   'packages/plugins/claude-code/app/features/onboarding/installed-page.tsx',
   'packages/plugins/codex/app/features/onboarding/installed-page.tsx',
   'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
