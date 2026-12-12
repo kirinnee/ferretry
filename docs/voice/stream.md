@@ -103,9 +103,15 @@ you work, speak the result.`, with the stable id `voice-on:<session>`; every oth
     (the same outbox writer `instant-send.ts` uses; one writer) stores the message on the device first and retries it, under id
     `phone-<loopKey>:<n>` with a random key per loop instance, so a reload resends the same id and a new loop never reuses an old
     one. The phone has no retry of its own. A machine that refuses (no `fleet.use`) is refused as a typed send is.
-- **Words while you speak.** The engine has no streaming decode, so a turn of at most 5 s is re-decoded about every 1.2 s
-  (5 s of speech decodes in about 1.9 s, above); a longer turn keeps its last words until the final decode. Past that the
-  final decode has 5 s plus half the audio's length. **Interim words and the early decode are best-effort**: while one
+- **Words while you speak.** The sherpa engines have no streaming decode, so the turn so far is re-decoded: the **first at 0.6 s
+  of speech, then every 1.2 s** (round 11, slice S2; the first words were at 1.3 s before). **Native** keeps this up for the
+  whole turn (it decodes 14 s in about 1 s; before, the words froze from 5 s to the end of the turn: 10 s on a 13 s clip):
+  past 12 s the words are **cut by time, never matched by text** (`settleWindow`): a word that ended 5.8 s before the end of
+  its decode is settled and never changes again, and each later decode is of about the last 8 s, starting 1 s before where
+  the settled words end (on the decoder's 80 ms frame grid) and keeping only the words the engine's own token times put after
+  that point, so no word is doubled or erased. An engine that reports no word times decodes the whole turn instead. An
+  interim decode that took over 1 s makes the next tick wait. **WebAssembly** (5 s of speech decodes in about 1.9 s, above) keeps the 5 s cap and
+  its last words until the final decode. Past that the final decode has 5 s plus half the audio's length. **Interim words and the early decode are best-effort**: while one
   runs the VAD cannot look, so the audio that arrived meanwhile is scanned in full afterwards (no voice is skipped, the
   pause is still heard) and is not counted as unseen; the engine is then left alone for as long as that decode took (a
   busy engine skips interim words, it never queues them); one that runs over its budget is dropped, not a lost turn.
