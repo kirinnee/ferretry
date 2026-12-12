@@ -239,21 +239,47 @@ describe('scripts/ci/hosted-app-origin.sh', () => {
     const preview = 'https://ferretry-v5.pages.dev';
     const rc = { FY_RELEASE_TAG: 'v5.0.0-rc.1' };
 
-    test('a vX.Y.Z-rc.N tag is the preview TEST build with no other switch set: origin, key and both defines', () => {
+    test('a vX.Y.Z-rc.N tag is a REAL build for the preview app: origin and key, and never the test switch', () => {
       const directory = tree({ previewKey: pem });
       expect(run(directory, [], undefined, rc).out).toBe(`${preview}\n`);
-      expect(run(directory, ['--try-instance'], undefined, rc).out).toBe('true\n');
+      expect(run(directory, ['--try-instance'], undefined, rc).out).toBe('false\n');
       expect(run(directory, ['--key-file'], undefined, rc).out).toBe(
         `${directory}/packages/app/release-signing-key.preview.pub\n`,
       );
       const defines = run(directory, ['--defines'], undefined, rc).out.trimEnd().split('\n');
       expect(defines[0]).toBe(`__FY_HOSTED_APP_ORIGIN__="${preview}"`);
-      expect(defines).toContain('__FY_TRY_INSTANCE__=true');
+      expect(defines).toHaveLength(2);
+      expect(defines.join('\n')).not.toContain('FY_TRY_INSTANCE');
     });
 
-    test('naming the preview origin as well is the same build', () => {
+    test('naming the preview origin as well is the same real build', () => {
       const directory = tree({ previewKey: pem });
-      expect(run(directory, ['--try-instance'], preview, rc).out).toBe('true\n');
+      expect(run(directory, ['--try-instance'], preview, rc).out).toBe('false\n');
+      expect(run(directory, ['--defines'], preview, rc).out).not.toContain('FY_TRY_INSTANCE');
+    });
+
+    test('an rc tag with the test opt-in is refused, never built as a test build', () => {
+      const directory = tree({ previewKey: pem });
+      for (const mode of [[], ['--defines'], ['--try-instance'], ['--key-file']]) {
+        const result = run(directory, mode, undefined, { ...rc, FY_TRY_INSTANCE: '1' });
+        expect(result.status).toBe(1);
+        expect(result.out).toBe('');
+        expect(result.err).toContain('never a test build');
+      }
+    });
+
+    test('a v4 tag never gets the v5 origin, even beside a production origin or the test opt-in', () => {
+      const directory = tree({ previewKey: pem });
+      for (const tag of ['v4.296.2', 'v4.297.0', 'v5.0.0']) {
+        const extra = { FY_RELEASE_TAG: tag };
+        expect(run(directory, [], 'https://ferretry.pages.dev', extra).out).toBe('https://ferretry.pages.dev\n');
+        expect(run(directory, ['--defines'], undefined, extra).out).toBe('');
+        expect(run(directory, ['--key-file'], undefined, extra).out).toBe(
+          `${directory}/packages/app/release-signing-key.pub\n`,
+        );
+        // The opt-in still needs a test origin, so a production tag cannot become a test build either.
+        expect(run(directory, [], undefined, { ...extra, FY_TRY_INSTANCE: '1' }).status).toBe(1);
+      }
     });
 
     test('an rc tag with any other explicit origin is refused, never built for the wrong app', () => {

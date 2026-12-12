@@ -146,8 +146,8 @@ if [[ -f ${cd_workflow} ]]; then
     fail "${cd_workflow}: the sign job must skip a pre-release, whose code comes from an unprotected branch and must never reach the signing key"
   json "${cd_workflow}" | jq -e '[.jobs.compile.if, .jobs["smoke-darwin"].if, .jobs.goreleaser.if] | all(contains("contains(github.ref_name, '"'"'-'"'"')"))' >/dev/null ||
     fail "${cd_workflow}: a pre-release must always run the darwin smoke (compile, smoke-darwin and goreleaser must read the tag, so MACOS_SMOKE=skip never skips an rc)"
-  # A pre-release is the 5.0 TEST build (its app origin, key and test switch come from scripts/ci/hosted-app-origin.sh reading the tag),
-  # so BOTH steps that compile what ships (the `compile` job feeding the darwin smoke, and the publish step GoReleaser archives from)
+  # A pre-release is built for the 5.0 preview's app (its origin and key come from scripts/ci/hosted-app-origin.sh reading the tag; it is
+  # never a test build), so BOTH steps that compile what ships (the `compile` job feeding the darwin smoke, and the publish step GoReleaser archives from)
   # must hand it the tag. Without it an rc would link to the production v4 app, which refuses a 5.0 daemon.
   json "${cd_workflow}" | jq -e '[(.jobs.compile.steps[] | select((.run // "") | contains("compile.sh"))),
       (.jobs.goreleaser.steps[] | select((.run // "") | contains("publish.sh")))]
