@@ -3,6 +3,7 @@
  * runtime, and import. After the import, the answer says each file written or refused (what the owners reported).
  */
 import { ActionRow, Badge, Button } from '../../ui.ts';
+import { ActionButton } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { ImportItemId } from '../../../contract/index.ts';
 import { AddLoginSlot } from '../fleet/runtimes/add-runtime-login-slots.tsx';
@@ -80,21 +81,28 @@ function InstallBlock({ model, wizard }: { readonly model: ToolModel; readonly w
       {/* ONE answer row (C59 audit): Check again at the left end, Install at the right on a desktop; both full width on a phone. */}
       <ActionRow
         secondary={
-          <Button type="button" data-install-recheck={model.harness} onClick={() => void wizard.look()}>
+          <ActionButton
+            type="button"
+            data-install-recheck={model.harness}
+            onAction={wizard.look}
+            busyLabel="Checking…"
+            disabled={busy}
+          >
             Check again
-          </Button>
+          </ActionButton>
         }
         primary={
           model.install?.kind === 'runnable' ? (
-            <Button
+            <ActionButton
               type="button"
               variant="primary"
               disabled={busy}
               data-install-run={model.harness}
-              onClick={() => void wizard.install(model.harness)}
+              busyLabel="Installing…"
+              onAction={() => wizard.install(model.harness)}
             >
-              {busy ? 'Installing…' : `Install ${model.label}`}
-            </Button>
+              {`Install ${model.label}`}
+            </ActionButton>
           ) : undefined
         }
       />

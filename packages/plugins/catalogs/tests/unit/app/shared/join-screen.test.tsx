@@ -113,6 +113,22 @@ describe('a publisher this browser has not met', () => {
     await view.unmount();
   });
 
+  it('the passkey button spins while it waits, asks once, and stops with the reason when it fails', async () => {
+    const gate = deferred<ReturnType<typeof failedAttempt<undefined>>>();
+    const { view, calls } = await open({ ...fresh, ...joined(), addPasskey: async () => await gate.promise });
+    await click(q('[data-join-button]'));
+    await click(q('[data-passkey-step="add"]'));
+    await click(q('[data-passkey-step="add"]'));
+    expect(q('[data-passkey-step="add"]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-passkey-step="add"]')?.textContent).toBe('Working…');
+    expect(calls.filter(call => call === 'addPasskey')).toHaveLength(1);
+    gate.resolve(failedAttempt('unreachable', 'The passkey was not made.'));
+    await settle();
+    expect(q('[data-passkey-step="add"]')?.getAttribute('aria-busy')).toBeNull();
+    expect(text()).toContain('The passkey was not made.');
+    await view.unmount();
+  });
+
   it('says Joining… while it waits, and a refused link in the sentence the publisher owns', async () => {
     const gate = deferred<{ kind: 'refused'; sentence: string }>();
     const { view, calls } = await open({ ...fresh, join: async () => await gate.promise });
