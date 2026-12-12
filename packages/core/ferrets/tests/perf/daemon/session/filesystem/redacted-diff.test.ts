@@ -60,3 +60,15 @@ describe('a diff never holds the main thread for long', () => {
       expect(maxGap).toBeLessThan(60);
     }, 120_000);
 });
+
+describe('a diff holding one hostile line (the credential-key scan is linear)', () => {
+  it('finishes a 1 MiB `password=` line well under a second', async () => {
+    const line = 'password='.repeat(Math.ceil((1024 * 1024) / 9)).slice(0, 1024 * 1024);
+    const raw = `@@ -0,0 +1 @@\n+${line}\n`;
+    const vault = new FakeRedaction(new Map());
+    const started = performance.now();
+    const out = await vault.read(async scope => await redactedDiff(raw, scope));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(out.text.length).toBe(raw.length);
+  }, 60_000);
+});

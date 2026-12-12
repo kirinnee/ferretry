@@ -21,6 +21,8 @@ const MOVED: readonly string[] = [
   'packages/plugins/conversation/app/questions/question-form.tsx',
   'packages/plugins/conversation/app/queue/queue-page.tsx',
   'packages/plugins/conversation/app/toolbar/hypermedia-panel.tsx',
+  'packages/plugins/claude-code/app/features/onboarding/installed-page.tsx',
+  'packages/plugins/codex/app/features/onboarding/installed-page.tsx',
   'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
   'packages/plugins/catalogs/app/features/catalogs/share-sheet.tsx',
   'packages/plugins/git-accounts/app/features/connect/code-card.tsx',
