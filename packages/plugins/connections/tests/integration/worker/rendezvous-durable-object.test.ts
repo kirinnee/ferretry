@@ -3,6 +3,7 @@ import should from 'should';
 import {
   HOSTED_CONTROL_OUTAGE_GRACE_MS,
   HOSTED_METER_INTERVAL_MS,
+  HOSTED_METER_RETRY_MS,
   HOSTED_RESERVATION_RENEW_MS,
   HostedRelayControlDurableObject,
   RendezvousDurableObject,
@@ -343,11 +344,17 @@ describe('rendezvous durable object', () => {
 describe('rendezvous durable object: an idle rendezvous sleeps', () => {
   it('should arm the claim deadline, then only the slow sweep — never a heartbeat-cadence alarm', async () => {
     const harness = makeObject();
+    const armedAt = harness.runtime.clock;
     await claimRendezvous(harness);
-    const [deadline, sweep] = harness.objectState.storage.alarms;
-    should(deadline).equal(harness.runtime.clock + 10_000);
-    should(sweep).equal(harness.runtime.clock + RENDEZVOUS_SWEEP_SECONDS * 1_000);
-    should(harness.objectState.storage.alarms).have.length(2);
+    // The claim's own deadline alarm is never moved later (a pending alarm only ever moves sooner), so it
+    // is the one that fires; the sweep it runs then arms the slow one.
+    should(harness.objectState.storage.alarms).deepEqual([armedAt + 10_000]);
+    harness.runtime.clock = armedAt + 10_000;
+    await harness.object.alarm();
+    should(harness.objectState.storage.alarms).deepEqual([
+      armedAt + 10_000,
+      armedAt + 10_000 + RENDEZVOUS_SWEEP_SECONDS * 1_000,
+    ]);
   });
 
   it('should evict a dead incumbent when a fresh daemon socket arrives, rather than refuse it until a sweep', async () => {
@@ -584,6 +591,56 @@ describe('hosted rendezvous enforcement', () => {
     ]);
     // Nothing is held any more, so the alarm left behind is the slow sweep again.
     should(harness.objectState.storage.alarms.at(-1)).equal(harness.runtime.clock + RENDEZVOUS_SWEEP_SECONDS * 1_000);
+  });
+
+  it('should let an orphaned rendezvous go: no inspection, no re-arm, however often a left-over alarm fires', async () => {
+    // A daemon that connected once and left used to wake its rendezvous for ever: every sweep asked the
+    // control object, was told its reservation was lost, and armed the next one regardless.
+    const hosted = hostedEnvironment();
+    const harness = makeObject({}, hosted.environment);
+    const { daemonSocket } = await claimRendezvous(harness, 'daemon_reservation');
+    await harness.object.webSocketClose(daemonSocket);
+    harness.objectState.sockets.length = 0;
+    await harness.object.metered();
+    hosted.calls.length = 0;
+    const alarmsBefore = harness.objectState.storage.alarms.length;
+
+    for (let wake = 0; wake < 2; wake += 1) {
+      harness.runtime.clock += RENDEZVOUS_SWEEP_SECONDS * 1_000;
+      await harness.object.alarm();
+    }
+
+    should(hosted.calls.filter(call => call.path === '/internal/inspect')).deepEqual([]);
+    should(harness.objectState.storage.alarms).have.length(alarmsBefore);
+  });
+
+  it('should arm a retry alarm for a batch the meter could not take, so hibernation does not lose it', async () => {
+    let reachable = true;
+    const hosted = hostedEnvironment(() => (reachable ? { ok: true } : { invalid: true }));
+    const harness = makeObject({}, hosted.environment);
+    const { identity } = await claimRendezvous(harness, 'daemon_reservation');
+    const { clientSocket, sessionId } = await joinClient(harness, identity.daemonId, 'client_reservation');
+    // The claim's deadline alarm has come and gone; what is pending now is only the slow sweep.
+    harness.runtime.clock += 10_000;
+    await harness.object.alarm();
+    await harness.object.metered();
+    hosted.calls.length = 0;
+    const meterInputs = () => hosted.calls.filter(call => call.path === '/internal/meter').map(call => call.input);
+    const frame = bytesOf({ kind: FRAME_KINDS.data, sessionId, sequence: 1, payload: new Uint8Array(3) });
+
+    // The control object is unreachable: the batch is kept, and traffic stops — nothing else will wake us.
+    reachable = false;
+    harness.runtime.clock += HOSTED_METER_INTERVAL_MS;
+    await harness.object.webSocketMessage(clientSocket, frame);
+    await harness.object.metered();
+    should(harness.objectState.storage.alarms.at(-1)).equal(harness.runtime.clock + HOSTED_METER_RETRY_MS);
+
+    // The object hibernated and was woken by that alarm once the meter was back: the batch is reported.
+    reachable = true;
+    harness.runtime.clock += HOSTED_METER_RETRY_MS;
+    await harness.object.alarm();
+    await harness.object.metered();
+    should(meterInputs().at(-1)).deepEqual({ daemonId: identity.daemonId, bytes: frame.byteLength });
   });
 
   it('should keep a held batch for the next frame when its flush alarm cannot be written', async () => {
@@ -1621,6 +1678,36 @@ describe('hosted reservations a rendezvous lost without a close', () => {
       should(socket.closed).be.null();
     },
   );
+
+  it('should still renew its reservations while a phone arrives more often than the sweep interval', async () => {
+    // Every arrival used to replace the pending alarm with one a whole sweep interval away, so a phone that
+    // arrived every few minutes pushed the sweep — and the renewal that keeps the 10-minute lease — back for
+    // ever. A pending alarm now only ever moves sooner.
+    const hosted = await hostedRelay();
+    const { identity, socket } = await claimThroughWorker(hosted);
+    const renewalsBefore = hosted.reconciles.length;
+    const arrivalEvery = RENDEZVOUS_SWEEP_SECONDS * 1_000 - 90_000;
+    // Stands in for the Workers runtime, which fires the alarm once its time has come.
+    const fireDueAlarm = async () => {
+      const due = hosted.objectState.storage.alarms.at(-1);
+      if (due === undefined || due > hosted.runtime.clock) return;
+      hosted.objectState.lastSeen.set(socket, new Date(hosted.runtime.clock));
+      await hosted.relay.object.alarm();
+    };
+    const start = hosted.runtime.clock;
+
+    while (hosted.runtime.clock - start < 12 * 60_000) {
+      hosted.advance(arrivalEvery);
+      await fireDueAlarm();
+      hosted.objectState.lastSeen.set(socket, new Date(hosted.runtime.clock));
+      const phone = await hosted.dial(identity.daemonId, 'client');
+      if (phone.admitted && phone.socket !== undefined) await hosted.relay.object.webSocketClose(phone.socket);
+    }
+    await fireDueAlarm();
+
+    // 12 minutes against a 10-minute lease: at least two renewals landed, not one per minute.
+    should(hosted.reconciles.length - renewalsBefore).be.aboveOrEqual(2);
+  });
 
   it('should renew at most once a minute and try again on the next sweep when the control object is down', async () => {
     const hosted = await hostedRelay();

@@ -704,6 +704,11 @@ cadence keeps it awake — and billed — around the clock:
   once did. What that slower cadence delays is housekeeping nobody is waiting on: a dead socket that
   blocks nobody, the kill switch for a socket carrying nothing (one carrying traffic meets it at its next
   meter report, §13), and the hosted reservation renewal, which fits two and a half times in its lease.
+  A pending alarm only ever moves **sooner**: an arrival that would push it later leaves it, so a phone
+  arriving more often than the sweep interval cannot starve the renewal past the lease.
+  An **orphan** — no socket and no live state, once the sweep that found it stale has run — does not wake
+  again: its alarm returns before asking the control object and arms nothing, so a daemon that connected once
+  does not cost a wake every sweep for ever.
 - **The daemon's probe.** None while the sweep keeps telling it `held`; at most one every five minutes
   otherwise, never one per keepalive (§8).
 - **Traffic.** Every relayed frame wakes it, which is what it is for. That is why the tunnel carrier (§15)
@@ -1175,7 +1180,7 @@ checked within one meter interval of the bytes that crossed it, never on a frame
 rendezvous forwards a frame first and then counts it; it keeps at most one report to the control
 object in flight, starts no two reports less than **5 seconds** apart (`HOSTED_METER_INTERVAL_MS`), and
 every frame it forwards in between goes into the next one, as one batch of `events` and `bytes`. A
-batch still waiting when traffic stops is flushed by the rendezvous's alarm at its due time. The bytes a report names were relayed, so they are counted even
+batch still waiting when traffic stops is flushed by the rendezvous's alarm at its due time, and a batch the control object could not take is asked for again by an alarm 30 seconds on (`HOSTED_METER_RETRY_MS`), so hibernation does not lose it. The bytes a report names were relayed, so they are counted even
 when they cross a ceiling — the refusal stops what follows, not what already crossed. A refusal sends
 a typed `error` control frame to every socket the rendezvous holds and then closes them with `4432`
 or `4433`, including the reason (and, for bandwidth, a reset timestamp in the control-plane
