@@ -1,6 +1,6 @@
 /**
  * The setup flow's last step, "Your first ferret" (O7): the prompt box with one chip pressed and the first job prefilled, a
- * choose-one list of the scan's folders (the top one chosen, a new empty project when none), a tool segment only when more than
+ * choose-one list of the scan's folders (the top one chosen, a new empty project when none), a tool dropdown only when more than
  * one is ready, and ONE primary (the footer's "Start ferret") that makes the project, starts the ferret in auto mode once, and
  * moves the flow on. A refusal says one sentence and stays.
  */
@@ -137,12 +137,54 @@ describe('the First ferret step', () => {
     expect(mounted.container.querySelectorAll('input[type="radio"]')).toHaveLength(4);
   });
 
-  it('hides the tool segment with one ready tool and shows it with two', async () => {
+  it('hides the tool dropdown with one ready tool and shows it, with each name and its status, with two', async () => {
     const one = await open({});
     expect(one.mounted.container.querySelector('[data-first-ferret-runtime]')).toBeNull();
     const two = await open({ [RUNTIMES]: catalog(CLAUDE, CODEX, runtime('codex-off', 'codex', false)) });
-    const segment = must(two.mounted.container.querySelector('[data-first-ferret-runtime]'), 'the tool segment');
-    expect([...segment.querySelectorAll('[role="radio"]')].map(node => node.textContent)).toEqual(['Claude', 'Codex']);
+    const dropdown = must(two.mounted.container.querySelector('[data-first-ferret-runtime]'), 'the tool dropdown');
+    // ONE control (not a strip of pills): it shows the chosen tool, and a plain sentence says it is ready.
+    expect(dropdown.querySelectorAll('[role="radio"]')).toHaveLength(0);
+    expect(dropdown.querySelector('[role="combobox"]')?.textContent).toBe('Claude');
+    expect(dropdown.querySelector('[data-first-ferret-runtime-status]')?.textContent).toBe('Claude is ready to start.');
+    await press(must(dropdown.querySelector('[role="combobox"]'), 'the dropdown button'));
+    const names = [
+      ...document.querySelectorAll('[data-select-popover] [role="option"], [role="dialog"] [role="option"]'),
+    ];
+    expect(names.map(node => node.textContent)).toEqual([
+      expect.stringContaining('Claude'),
+      expect.stringContaining('Codex'),
+    ]);
+  });
+
+  it('puts the ready-made jobs on ONE row that scrolls sideways, never wrapping to a second', async () => {
+    const { mounted } = await open({});
+    const row = must(mounted.container.querySelector('[data-first-ferret-chips]'), 'the chip row');
+    expect(row.className).toContain('flex-nowrap');
+    expect(row.className).toContain('overflow-x-auto');
+    expect(row.className).not.toContain('flex-wrap ');
+    expect(row.querySelectorAll('[data-first-ferret-chip]')).toHaveLength(4);
+  });
+
+  it('says so, and offers Try again, when the machine cannot say which tools are ready', async () => {
+    let answers = 0;
+    const { recorder, mounted } = await open({
+      [RUNTIMES]: () => {
+        answers += 1;
+        if (answers === 1) throw new Error('This machine did not answer.');
+        return catalog(CLAUDE);
+      },
+    });
+    const failed = must(mounted.container.querySelector('[data-first-ferret-failed]'), 'the failure line');
+    expect(failed.textContent).toContain('Could not check which AI tools are ready.');
+    expect(mounted.container.querySelector('[data-first-ferret-refused]'), 'not a false "no tool ready"').toBeNull();
+    await press(must(failed.querySelector('button'), 'Try again'));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-first-ferret-prompt]') !== null,
+      'the page',
+      interact,
+    );
+    expect(recorder.act?.label).toBe('Start ferret');
+    expect(answers).toBe(2);
   });
 
   it('registers one project and starts one ferret in auto mode, then moves the flow on to its conversation', async () => {

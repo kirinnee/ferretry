@@ -7,7 +7,7 @@
  *      and the page never show together, so nothing pops in;
  *   2. after STEP_SILENCE_MS of silence the cover adds "Skip this step": a page that never answers never blocks;
  *   3. `busy(label)` locks the whole footer (Next, Back, Later) and says what is happening; `done()` is recorded once;
- *   4. (r11 O1) the cover draws NOTHING for its first LOADING_DELAY_MS (300 ms): it keeps the page's height and then shows the
+ *   4. (r11 O1, B5-9) the cover draws NOTHING for its first ONBOARDING_WAIT_MS (120 ms): it keeps the page's height and then shows the
  *      loader, so a page that answers inside that beat never flashes one; once the loader is up it stays for its minimum
  *      (fade + min, r11-1b G6), so an answer a few frames later does not blink it, and the page is drawn after it goes;
  *   5. (r11 O1) a page that registered `commit` is SAVED by Next (contract rule 8): the footer is busy 'Saving…', and a save that
@@ -20,7 +20,7 @@
  * place, with the page's one quiet action beside it. So every page has the same bar and the same footer.
  */
 import { PanelSlot, StepPageFrame, useSlotPanels } from '@ferretry/app';
-import { Badge, Button, LOADING_DELAY_MS, Loading, useHeldLoading, useMotionAllowed } from '@ferretry/app/ui';
+import { Badge, Button, Loading, useHeldLoading, useMotionAllowed } from '@ferretry/app/ui';
 import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ONBOARDING_STEP_SLOT } from '../../../contract/index.ts';
@@ -60,8 +60,12 @@ export interface FlowPageProps {
   readonly render?: (host: StepHost) => ReactNode;
 }
 
-/** The cover is blank this long (owner item 4: a loader needs a 300 ms threshold); the shared delay may only be longer. */
-const COVER_DELAY_MS = Math.max(LOADING_DELAY_MS, 300);
+/**
+ * Every wait in the setup shows its spinner and its words this soon (B5-9: "still no loading indicator", with the 300 ms the app
+ * uses elsewhere). A wait that answers inside it still paints nothing, so a fast page does not flash a loader. Under 150 ms.
+ */
+export const ONBOARDING_WAIT_MS = 120;
+const COVER_DELAY_MS = ONBOARDING_WAIT_MS;
 
 /** The default report: a console warning, development builds only. */
 const devReport = (message: string): void => {

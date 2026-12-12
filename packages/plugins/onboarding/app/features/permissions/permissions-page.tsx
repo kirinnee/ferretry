@@ -11,6 +11,7 @@ import { ChoiceList, type ChoiceListOption, StepDemo } from '@ferretry/app';
 import type { StepHost } from '@ferretry/kernel/contract';
 import { PermissionDemo } from '@ferretry/plugin-runtimes/import-kit';
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { WaitLine } from '../setup-flow/wait-line.tsx';
 import { type Mode, type PermissionHarness, allSetTo, isAutonomous, modeOf, withMode } from './permissions-model.ts';
 
 /** The route pair that reads and writes a config file (the kernel's: no plugin owns it). */
@@ -68,6 +69,8 @@ export function PermissionsPage({
   const [saved, setSaved] = useState<Readonly<Record<string, Saved>> | null>(null);
   const [picked, setPicked] = useState<Readonly<Record<string, Mode>>>({});
   const [open, setOpen] = useState(false);
+  /** Counts the presses of "Try again": each reads the files once more. */
+  const [attempt, setAttempt] = useState(0);
   const host = useRef(step);
   host.current = step;
 
@@ -84,6 +87,7 @@ export function PermissionsPage({
     return Object.fromEntries(entries);
   }, [harnesses, files]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is how Try again asks for the read once more.
   useEffect(() => {
     let current = true;
     void load().then(read => {
@@ -96,7 +100,7 @@ export function PermissionsPage({
     return () => {
       current = false;
     };
-  }, [load]);
+  }, [load, attempt]);
 
   const modeOfHarness = (key: string): Mode | null => {
     const entry = saved?.[key];
@@ -154,11 +158,7 @@ export function PermissionsPage({
 
   const detailsId = useId();
   if (saved === null)
-    return (
-      <p className="m-0 text-cell text-muted" role="status" data-permissions-reading="">
-        Looking at how your AI tools handle permissions…
-      </p>
-    );
+    return <WaitLine mark="data-permissions-reading">Looking at how your AI tools handle permissions…</WaitLine>;
   const first = harnesses.find(harness => shown[harness.key] !== undefined);
   const skipping = harnesses.filter(harness => shown[harness.key] === 'skip');
   return (
@@ -229,6 +229,22 @@ export function PermissionsPage({
                       : `The current mode is unknown: this page cannot read it safely. Change this at the machine: ${
                           entry?.kind === 'unknown' ? entry.where : harness.file
                         }`}
+                    {entry?.kind === 'failed' ? (
+                      <>
+                        {' '}
+                        <button
+                          type="button"
+                          className="fy-inline-action"
+                          data-permissions-retry={harness.key}
+                          onClick={() => {
+                            setSaved(null);
+                            setAttempt(count => count + 1);
+                          }}
+                        >
+                          Try again
+                        </button>
+                      </>
+                    ) : null}
                   </p>
                 )}
               </section>

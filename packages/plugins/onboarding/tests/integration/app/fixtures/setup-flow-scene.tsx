@@ -34,7 +34,7 @@ import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { EndPage } from '../../../../app/features/setup-flow/end-page.tsx';
 import { NextPagePrefetch } from '../../../../app/features/setup-flow/next-page-prefetch.tsx';
-import { FlowPage } from '../../../../app/features/setup-flow/page-frame.tsx';
+import { FlowPage, ONBOARDING_WAIT_MS } from '../../../../app/features/setup-flow/page-frame.tsx';
 import { lazyComponent } from '../../../../app/lazy.ts';
 import type { FlowStep } from '../../../../app/lib/index.ts';
 import type { StepHost } from '@ferretry/kernel/contract';
@@ -296,7 +296,7 @@ function Scene(): ReactNode {
   if (scene === 'discovery')
     return (
       <div className="fy-sf-cover" data-flow-loading="">
-        <Loading kind="page" label="Looking at what this machine can set up…" />
+        <Loading delayMs={ONBOARDING_WAIT_MS} kind="page" label="Looking at what this machine can set up…" />
       </div>
     );
   if (scene === 'prefetch') return <PrefetchWizard />;

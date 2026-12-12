@@ -12,11 +12,11 @@
  *   tries again. The start carries one request id kept in this browser, so a repeat or a reload answers the SAME ferret.
  */
 import { ChoiceList, type ChoiceListOption, daemonOfClient, daemonHomeHref, useScreenHref } from '@ferretry/app';
-import { SegmentedChoice, Textarea } from '@ferretry/app/ui';
+import { SelectBox, Spinner, Textarea } from '@ferretry/app/ui';
 import type { StepAct, StepHost } from '@ferretry/kernel/contract';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import { Check } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { listFolder } from '../features/folder-explorer/folders-api.ts';
 import type { ProjectsClient } from '../lib/client.ts';
@@ -59,6 +59,8 @@ export interface FirstFerretStepProps {
 
 type Read =
   | { readonly kind: 'reading' }
+  /** The machine did not say which AI tools are ready: the page says so and offers Try again (never a silent "none ready"). */
+  | { readonly kind: 'failed' }
   | {
       readonly kind: 'read';
       readonly folders: readonly SuggestedFolder[];
@@ -83,27 +85,39 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
   const [wrapper, setWrapper] = useState<string | undefined>(undefined);
   const [working, setWorking] = useState(false);
   const [refused, setRefused] = useState<string | undefined>(undefined);
+  /** Counts the presses of "Try again": each reads the machine once more. */
+  const [attempt, setAttempt] = useState(0);
   const host = useRef(step);
   host.current = step;
   /** The attempt a press made last: a repeat of the same body is sent with the same request id. */
   const held = useRef<Attempt | undefined>(readAttempt(storage(), daemon));
   const working$ = useRef(false);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is how Try again asks for the read once more.
   useEffect(() => {
     let live = true;
-    // A read nobody asked for is quiet: it never raises a passkey prompt. A read that fails is "nothing found".
+    setRead({ kind: 'reading' });
+    // A read nobody asked for is quiet: it never raises a passkey prompt. A scan that fails is "nothing found" (a new empty
+    // project is still offered); a runtimes read that fails is said, with Try again, because "no tool ready" would be untrue.
     Promise.all([
       client.call<unknown>(SCAN_ROUTE, { quiet: true }).then(readScan, () => undefined),
-      client.call<unknown>(RUNTIMES_ROUTE, { quiet: true }).then(readyRuntimes, () => [] as readonly ReadyRuntime[]),
-    ]).then(([scan, runtimes]) => {
-      if (!live) return;
-      setRead({ kind: 'read', folders: suggestedFolders(scan), runtimes });
-      host.current?.ready();
-    });
+      client.call<unknown>(RUNTIMES_ROUTE, { quiet: true }).then(readyRuntimes),
+    ]).then(
+      ([scan, runtimes]) => {
+        if (!live) return;
+        setRead({ kind: 'read', folders: suggestedFolders(scan), runtimes });
+        host.current?.ready();
+      },
+      () => {
+        if (!live) return;
+        setRead({ kind: 'failed' });
+        host.current?.ready();
+      },
+    );
     return () => {
       live = false;
     };
-  }, [client]);
+  }, [client, attempt]);
 
   const folders = read.kind === 'read' ? read.folders : [];
   const runtimes = read.kind === 'read' ? read.runtimes : [];
@@ -187,7 +201,23 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
     return () => host.current?.act?.(null);
   }, [read.kind, prompt, chosenRuntime, working]);
 
-  if (read.kind === 'reading') return null;
+  // The first read is under the flow's cover (the page is not drawn yet); a Try again read says what it waits on.
+  if (read.kind === 'reading')
+    return (
+      <p className="m-0 flex items-center gap-2 text-cell text-muted" role="status" data-first-ferret-reading="">
+        <Spinner size={14} />
+        Looking at this machine…
+      </p>
+    );
+  if (read.kind === 'failed')
+    return (
+      <p className="m-0 text-cell text-warn" role="alert" data-first-ferret-failed="">
+        Could not check which AI tools are ready.{' '}
+        <button type="button" className="fy-inline-action" onClick={() => setAttempt(count => count + 1)}>
+          Try again
+        </button>
+      </p>
+    );
 
   const pressed = jobOf(prompt)?.id;
   const options: ChoiceListOption[] = [
@@ -212,13 +242,12 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
           onChange={event => setPrompt(event.currentTarget.value)}
           data-first-ferret-prompt=""
         />
-        <fieldset className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0" data-first-ferret-chips="">
-          <legend className="sr-only">Ready-made first jobs</legend>
+        <ChipRow>
           {FIRST_JOBS.map(job => (
             <button
               key={job.id}
               type="button"
-              className="inline-flex min-h-[44px] items-center gap-xs rounded-control border border-border bg-surface px-control-x text-ui text-fg aria-pressed:border-border-strong"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-xs whitespace-nowrap rounded-control border border-border bg-surface px-control-x text-ui text-fg aria-pressed:border-border-strong"
               aria-pressed={pressed === job.id}
               data-first-ferret-chip={job.id}
               onClick={() => setPrompt(job.prompt)}
@@ -227,7 +256,7 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
               {job.label}
             </button>
           ))}
-        </fieldset>
+        </ChipRow>
       </div>
       <ChoiceList
         mode="one"
@@ -238,14 +267,25 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
         disabled={working}
       />
       {runtimes.length > 1 && chosenRuntime !== undefined ? (
-        <SegmentedChoice
-          label="Runs on"
-          layout="fit"
-          options={runtimes.map(runtime => ({ value: runtime.wrapper, label: runtime.label }))}
-          value={chosenRuntime.wrapper}
-          onChange={setWrapper}
-          data-first-ferret-runtime=""
-        />
+        <div className="flex min-w-0 flex-col gap-2" data-first-ferret-runtime="">
+          <label className="kt-label" htmlFor="first-ferret-runtime">
+            Runs on
+          </label>
+          <SelectBox
+            id="first-ferret-runtime"
+            label="Runs on"
+            options={runtimes.map(runtime => ({
+              value: runtime.wrapper,
+              label: runtime.label,
+              hint: 'Ready to start',
+            }))}
+            value={chosenRuntime.wrapper}
+            onChange={setWrapper}
+          />
+          <p className="m-0 text-cell text-muted" data-first-ferret-runtime-status="">
+            {chosenRuntime.label} is ready to start.
+          </p>
+        </div>
       ) : null}
       {words === undefined ? null : (
         <p className="m-0 text-cell text-warn" role="alert" data-first-ferret-refused="">
@@ -253,6 +293,48 @@ export function FirstFerretStep({ step, client, daemon, chatHref = chatPath }: F
         </p>
       )}
     </div>
+  );
+}
+
+/** The widest a fade at a scrolling edge is, in px. */
+const FADE_PX = 24;
+
+/**
+ * THE READY-MADE JOBS, ON ONE ROW (B5-18): they never wrap onto a second line. A row wider than the page scrolls sideways, and
+ * a soft fade on each edge that still has more says "more this way" (a hard cut would read as the end).
+ */
+function ChipRow({ children }: { readonly children: ReactNode }): ReactNode {
+  const row = useRef<HTMLElement | null>(null);
+  const [edges, setEdges] = useState<{ readonly start: boolean; readonly end: boolean }>({ start: false, end: false });
+  const measure = useCallback((): void => {
+    const element = row.current;
+    if (element === null) return;
+    const start = element.scrollLeft > 1;
+    const end = element.scrollLeft + element.clientWidth < element.scrollWidth - 1;
+    setEdges(previous => (previous.start === start && previous.end === end ? previous : { start, end }));
+  }, []);
+  useLayoutEffect(() => {
+    measure();
+    const element = row.current;
+    if (element === null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [measure]);
+  const left = edges.start ? `transparent 0, #000 ${FADE_PX}px` : '#000 0';
+  const right = edges.end ? `#000 calc(100% - ${FADE_PX}px), transparent 100%` : '#000 100%';
+  const mask = edges.start || edges.end ? `linear-gradient(to right, ${left}, ${right})` : undefined;
+  return (
+    <nav
+      aria-label="Ready-made first jobs"
+      className="m-0 flex min-w-0 flex-nowrap gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      data-first-ferret-chips=""
+      onScroll={measure}
+      ref={row}
+      style={mask === undefined ? undefined : { maskImage: mask, WebkitMaskImage: mask }}
+    >
+      {children}
+    </nav>
   );
 }
 

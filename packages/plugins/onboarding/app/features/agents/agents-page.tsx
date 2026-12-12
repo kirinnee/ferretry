@@ -37,6 +37,7 @@ import {
   withProvider,
   withTickedRows,
 } from './agents-model.ts';
+import { WaitLine } from '../setup-flow/wait-line.tsx';
 import { InstallProgressList, shownItems } from './install-progress.tsx';
 
 /** How often the page asks what a running install is doing. */
@@ -176,9 +177,7 @@ function AgentsChoices({
         <div className="flex min-w-0 flex-col gap-2" data-agent-providers="">
           <p className="m-0 text-cell font-semibold text-fg">Other models</p>
           {read.kind === 'reading' ? (
-            <p className="m-0 text-cell text-muted" role="status" data-agent-providers-reading="">
-              Looking at the providers this machine offers…
-            </p>
+            <WaitLine mark="data-agent-providers-reading">Looking at the providers this machine offers…</WaitLine>
           ) : read.kind === 'failed' ? (
             <p className="m-0 text-cell text-warn" role="alert" data-agent-providers-failed="">
               Could not read the provider list.{' '}
@@ -396,9 +395,7 @@ export function AgentsPage({
   };
   if (harnessRead.kind !== 'ready')
     return harnessRead.kind === 'reading' ? (
-      <p className="m-0 text-cell text-muted" role="status" data-agent-harnesses-reading="">
-        Looking at what is installed on this machine…
-      </p>
+      <WaitLine mark="data-agent-harnesses-reading">Looking at what is installed on this machine…</WaitLine>
     ) : (
       <p className="m-0 text-cell text-warn" role="alert" data-agent-harnesses-failed="">
         Could not read what is installed on this machine.{' '}

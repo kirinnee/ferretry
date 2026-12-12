@@ -14,7 +14,7 @@ import { DefaultsHost } from './defaults-host.tsx';
 import { EndPage } from './end-page.tsx';
 import { NextPagePrefetch } from './next-page-prefetch.tsx';
 import { type FlowDeps, useSetupFlow } from './use-setup-flow.ts';
-import { FlowPage } from './page-frame.tsx';
+import { FlowPage, ONBOARDING_WAIT_MS } from './page-frame.tsx';
 import { END, pickedOf } from './flow-model.ts';
 import './flow.css';
 
@@ -71,13 +71,13 @@ export function createSetupFlow(client: PluginClient, deps: FlowDeps = {}) {
       if (flow.loading === 'loading' || flow.target === undefined)
         return (
           <div className="fy-sf-cover" data-flow-loading="">
-            <Loading kind="page" label="Looking at what this machine can set up…" />
+            <Loading delayMs={ONBOARDING_WAIT_MS} kind="page" label="Looking at what this machine can set up…" />
           </div>
         );
       if ((flow.at === END || flow.page === undefined) && goes)
         return (
           <div className="fy-sf-cover" data-flow-opening="">
-            <Loading kind="page" label="Opening your ferret…" />
+            <Loading delayMs={ONBOARDING_WAIT_MS} kind="page" label="Opening your ferret…" />
           </div>
         );
       if (flow.at === END || flow.page === undefined) {
