@@ -144,6 +144,23 @@ export const listTallies = (
   };
 };
 
+/**
+ * The filter the list draws with. A device that CHOSE a kind keeps it. A device that never did opens on Mine, unless Mine
+ * is empty and other ferrets are listed: then it opens on All, so a new phone never greets the owner with "No ferrets of
+ * yours" while the machine is full of agent-born ones. Nothing is written: the first tap on a segment is the choice.
+ */
+export const openingFilter = (
+  chosen: ModeFilter | null | undefined,
+  showStopped: boolean,
+  ferrets: readonly FerretSummary[],
+  keep?: (ferret: FerretSummary) => boolean,
+  needing?: NeedingYou,
+): FerretListFilter => {
+  if (chosen !== null && chosen !== undefined) return { mode: chosen, showStopped };
+  const { counts } = listTallies(ferrets, { ...DEFAULT_LIST_FILTER, showStopped }, keep, needing);
+  return { mode: counts.interactive === 0 && counts.all > 0 ? 'all' : DEFAULT_LIST_FILTER.mode, showStopped };
+};
+
 /** One folder's ferrets. */
 export interface FerretGroup {
   readonly name: string;
@@ -285,6 +302,10 @@ export const MODE_SEGMENTS: readonly { readonly mode: ModeFilter; readonly label
   { mode: 'all', label: 'All', hint: 'Every ferret' },
   { mode: 'auto', label: 'Agents', hint: 'Agents — autonomous ferrets that work unattended' },
 ];
+
+/** How many ferrets the list would draw under All, when a narrower kind is chosen and draws none: the "Show all N" offer. */
+export const showAllOffer = (filter: FerretListFilter, view: ListTallies): number =>
+  filter.mode !== 'all' && view.counts[filter.mode] === 0 ? view.counts.all : 0;
 
 /** What an empty list says: which kind found nothing, and how many stopped ferrets the tick would add. */
 export const emptyMessage = (filter: FerretListFilter, hiddenStopped: number): string => {

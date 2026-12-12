@@ -64,7 +64,7 @@ describe('Accounts: waiting actions show a spinner (B5-24)', () => {
     );
 
     await click(remove);
-    expect(remove.disabled).toBe(true);
+    expect(remove.getAttribute('aria-disabled')).toBe('true');
     expect(spinners(remove)).toBe(0);
     await interact(() => wait(PAST_SPINNER_DELAY_MS));
     expect(spinners(remove)).toBe(1);
@@ -121,7 +121,7 @@ describe('Accounts: waiting actions show a spinner (B5-24)', () => {
     );
 
     await click(refuse);
-    expect(refuse.disabled).toBe(true);
+    expect(refuse.getAttribute('aria-disabled')).toBe('true');
     expect(spinners(refuse)).toBe(1);
     await interact(() => refuse.click());
     expect(sent).toBe(1);

@@ -32,14 +32,14 @@ import { setFerretPinned } from '../header/ferret-operations.ts';
 import { folderBaseName } from '../new-ferret/recent-folders.ts';
 import { useListScope } from './use-list-scope.ts';
 import { useNeedsYou } from './use-needs-you.ts';
-import { daemonOfRoute, ferretOfRoute } from '../header/header-paths.ts';
+import { ferretOfRoute } from '../header/header-paths.ts';
+import { useListDaemon } from './use-list-daemon.ts';
 import { NewFerretButton } from '../new-ferret/new-machine-menu.tsx';
 import { ListOptions } from '../restart-outdated/restart-outdated-menu.tsx';
 import { restartFerrets } from '../restart-outdated/restart-outdated-api.ts';
 import { RestartOutdatedResult, useRestartOutdated } from '../restart-outdated/restart-outdated.tsx';
 import { FerretRow } from './ferret-row.tsx';
 import {
-  DEFAULT_LIST_FILTER,
   emptyMessage,
   type FerretListFilter,
   type FerretNode,
@@ -48,13 +48,14 @@ import {
   type NeedingYou,
   nestRows,
   openByDefault,
+  openingFilter,
   scopeIsStale,
+  showAllOffer,
 } from './list-model.ts';
 import { STALE_LIST, useFerretList } from './use-ferret-list.ts';
 
 export function FerretList({ client }: { readonly client: LiveFerretsClient }): ReactNode {
-  const router = useOptionalRouter();
-  const daemon = router === null ? undefined : daemonOfRoute(router.route);
+  const daemon = useListDaemon();
   const provided = useAppHook(daemon, FERRETS_NEEDS_YOU_HOOK);
   const needing = useNeedsYou(isFerretsNeedsYou(provided) ? provided : undefined);
   const scopeHook = useAppHook(daemon, FERRETS_LIST_SCOPE_HOOK);
@@ -86,7 +87,7 @@ export function FerretListBody({
   readonly scope?: ListScopeRead;
 }): ReactNode {
   const router = useOptionalRouter();
-  const daemon = router === null ? undefined : daemonOfRoute(router.route);
+  const daemon = useListDaemon();
   const openFerret = router === null ? undefined : ferretOfRoute(router.route);
   const { read, retry, press } = useFerretList(client);
   const { device, set } = useDeviceControls();
@@ -97,7 +98,6 @@ export function FerretListBody({
   const restart = useRestartOutdated(client, read.kind === 'ready' ? read.ferrets : null, request =>
     restartFerrets(client, request),
   );
-  const filter: FerretListFilter = { mode: device.sessionsMode ?? DEFAULT_LIST_FILTER.mode, showStopped };
   // A focus on a folder that is gone is dropped once the list is read, so the list never sits empty under a stale scope.
   const stale = read.kind === 'ready' && scope !== undefined && scopeIsStale(read.ferrets, scope.snapshot);
   useEffect(() => {
@@ -118,6 +118,13 @@ export function FerretListBody({
       </div>
     );
 
+  const filter: FerretListFilter = openingFilter(
+    device.sessionsMode,
+    showStopped,
+    read.ferrets,
+    ferret => ferret.id === openFerret,
+    needing,
+  );
   const view = ferretListView(
     read.ferrets,
     filter,
@@ -216,6 +223,16 @@ export function FerretListBody({
         {empty ? (
           <div className="fy-sbar__empty">
             <p className="m-0">{emptyMessage(filter, view.hiddenStopped)}</p>
+            {showAllOffer(filter, view) === 0 ? null : (
+              <button
+                className="kt-btn mt-2"
+                data-sbar-show-all=""
+                onClick={() => set({ sessionsMode: 'all' })}
+                type="button"
+              >
+                {`Show all ${showAllOffer(filter, view)} ferret${showAllOffer(filter, view) === 1 ? '' : 's'}`}
+              </button>
+            )}
           </div>
         ) : (
           <>

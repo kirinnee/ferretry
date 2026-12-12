@@ -182,7 +182,7 @@ describe('the Install app row', () => {
     });
     expect(asked).toBe(1);
     expect(install.getAttribute('aria-busy')).toBe('true');
-    expect(install.hasAttribute('disabled')).toBe(true);
+    expect(install.getAttribute('aria-disabled')).toBe('true');
     await interact(() => new Promise<void>(resolve => setTimeout(resolve, 250)));
     expect(install.textContent).toBe('Installing…');
     expect(install.querySelector('.kt-btn__lead')).not.toBeNull();

@@ -5,7 +5,7 @@
  * marks, machine switcher, finder and foot places (not Ferrets'), and the ⋯ options menu's other rows (Show stopped is the menu's toggle here).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { RouterProvider } from '@ferretry/app/testing';
+import { RouterProvider, WithViewPlace } from '@ferretry/app/testing';
 import { deviceControls, type ModeFilter, type ScreenRef } from '@ferretry/app';
 import { FerretList } from '../../../../app/features/list/ferret-list.tsx';
 import type { FerretSummary } from '../../../../contract/index.ts';
@@ -246,7 +246,9 @@ describe('the ferret list as a column', () => {
     expect(words()).toEqual(['All2', 'Agents1', 'Mine1']);
 
     await mounted?.unmount();
-    const lonely = await draw(listDaemon([FERRETS[0] as FerretSummary]), undefined, null);
+    // A device that never chose a kind, holding only agents: Mine is empty, so the list opens on All (see the next suite).
+    // A device that CHOSE Mine and has none of its own says so, and offers the way out.
+    const lonely = await draw(listDaemon([FERRETS[0] as FerretSummary]), undefined, 'interactive');
     expect(lonely.textContent).toContain('No ferrets of yours.');
     // The door to a new ferret is the list's foot, whatever the list holds (v4's sessions bar ended in "New session").
     expect(lonely.querySelector('[data-ferret-new]')?.getAttribute('href')).toBe('/d/alpha/new');
@@ -424,5 +426,76 @@ describe('sub-ferrets, the pin button and density', () => {
     deviceControls().setDeviceControls({ density: 'compact' });
     const compact = await draw(listDaemon([lead]), '/d/alpha/ferrets', 'keep');
     expect(compact.querySelector('[data-ferret-list]')?.getAttribute('data-sbar-density')).toBe('compact');
+  });
+});
+
+describe('a device that never chose a kind, on a machine of agent-born ferrets', () => {
+  // The owner's phone drawer read "Mine 0 · No ferrets of yours." while Find listed every ferret: `sessionsMode` is per device,
+  // so the desktop's choice never reached the phone, and most of the fleet is agent-born.
+  it('opens on All when Mine is empty, without writing the choice', async () => {
+    const root = await draw(listDaemon(FERRETS), undefined, null);
+    expect(ids(root).sort()).toEqual(['hadi-1', 'maryah-1', 'nameless']);
+    expect(root.querySelector('[data-sbar-filter="all"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(root.textContent).not.toContain('No ferrets of yours.');
+    expect(deviceControls().snapshot().device.sessionsMode ?? null).toBeNull();
+  });
+
+  it('keeps Mine as soon as the device has a ferret of its own', async () => {
+    const person = ferretSummary('pat-1', {
+      name: 'pat',
+      title: 'Pairing',
+      mode: 'interactive',
+      folder: '/work/ferretry',
+    });
+    const root = await draw(listDaemon([...FERRETS, person]), undefined, null);
+    expect(ids(root)).toEqual(['pat-1']);
+    expect(root.querySelector('[data-sbar-filter="interactive"]')?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('a chosen Mine that is empty offers "Show all N ferrets", one tap away', async () => {
+    const root = await draw(listDaemon(FERRETS), undefined, 'interactive');
+    expect(ids(root)).toEqual([]);
+    const button = must(root.querySelector('[data-sbar-show-all]'), 'the Show all button');
+    expect(button.textContent).toBe('Show all 3 ferrets');
+    await click(button, 'Show all');
+    expect(ids(root).sort()).toEqual(['hadi-1', 'maryah-1', 'nameless']);
+    expect(root.querySelector('[data-sbar-show-all]')).toBeNull();
+  });
+
+  it('offers no button when every kind is empty', async () => {
+    const root = await draw(listDaemon([]), undefined, 'interactive');
+    expect(root.querySelector('[data-sbar-show-all]')).toBeNull();
+  });
+});
+
+describe('the ferret list on a page that belongs to no machine', () => {
+  // The phone's drawer draws the list for the selected machine on the Daemons page and on device Settings, which have no
+  // `/d/<daemon>/` in their address. The list belongs to the machine it is drawn FOR, not to the address bar.
+  it('lists the ferrets of the machine it is drawn for, whatever the address says', async () => {
+    deviceControls().setDeviceControls({ sessionsMode: 'all' });
+    window.history.pushState(null, '', '/');
+    mounted = await mount(
+      <RouterProvider screens={SCREENS}>
+        <WithViewPlace place={{ daemon: 'alpha', machine: 'Alpha' } as never}>
+          <FerretList client={listDaemon(FERRETS).client} />
+        </WithViewPlace>
+      </RouterProvider>,
+    );
+    await settle();
+    expect(ids(mounted.container).sort()).toEqual(['hadi-1', 'maryah-1', 'nameless']);
+    // A row opens the ferret on that machine.
+    const link = must(mounted.container.querySelector('[data-sbar-session="hadi-1"]'), 'a row');
+    expect(link.getAttribute('href') ?? link.querySelector('a')?.getAttribute('href')).toContain('/d/alpha/');
+  });
+
+  it('draws nothing when it is drawn for no machine and the address names none', async () => {
+    window.history.pushState(null, '', '/');
+    mounted = await mount(
+      <RouterProvider screens={SCREENS}>
+        <FerretList client={listDaemon(FERRETS).client} />
+      </RouterProvider>,
+    );
+    await settle();
+    expect(mounted.container.querySelector('[data-ferret-list]')).toBeNull();
   });
 });
