@@ -379,13 +379,13 @@ describe('while voice mode is on: the waveform, two mutes and Stop (no words abo
     silent.length = 0;
   });
 
-  test('the controls are a group of a waveform, Mute microphone, Mute reply voice and Stop, each a 44 px target with its own name', async () => {
+  test('the controls are a group of a waveform, Mute mic, Mute reply voice and Stop, each a 44 px target with its own name', async () => {
     const { q } = await mountOn();
     expect(q('[data-voice-mode-controls]').getAttribute('role')).toBe('group');
     expect(q('[data-voice-wave]').tagName).toBe('CANVAS');
     expect(q('[data-voice-wave]').parentElement?.getAttribute('aria-hidden')).toBe('true');
     for (const [selector, name] of [
-      ['[data-voice-mode-mic-mute]', 'Mute microphone'],
+      ['[data-voice-mode-mic-mute]', 'Mute mic'],
       ['[data-voice-mode-reply-mute]', 'Mute reply voice'],
       ['[data-voice-mode-start]', 'Stop voice mode'],
     ] as const) {
@@ -406,7 +406,7 @@ describe('while voice mode is on: the waveform, two mutes and Stop (no words abo
     expect(mounted?.container.querySelector('[data-voice-mode-status]')?.className).toBe('sr-only');
   });
 
-  test('Mute microphone: pressed state, a different icon, and the store (which makes every unit that leaves silence)', async () => {
+  test('Mute mic: pressed state, a different icon, and the store (which makes every unit that leaves silence)', async () => {
     const { store, q } = await mountOn();
     const toggle = q('[data-voice-mode-mic-mute]');
     const before = toggle.querySelector('svg')?.getAttribute('class');

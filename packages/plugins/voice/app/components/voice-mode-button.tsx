@@ -5,12 +5,12 @@
  *
  *   - a small live WAVEFORM that moves with the sound this device picks up, so the person sees their voice is being recorded
  *     (a level bar under reduced motion; flat when the microphone is muted) — and NO words about listening or speaking;
- *   - MUTE MICROPHONE: the stream stays open and every unit that leaves is silence (zero samples, never the room);
+ *   - MUTE MIC: the stream stays open and every unit that leaves is silence (zero samples, never the room);
  *   - MUTE REPLY VOICE: the reply text still arrives, and nothing is spoken (not the machine's voice, not this device's);
  *   - STOP: ends voice mode, listening and speaking both.
  *
  * Each of the three is a 44 px button with its own accessible name; the two toggles say on/off with `aria-pressed` AND a
- * different icon (never colour alone). Off, it is the one Talk icon. It is an ICON ALONE, drawn beside Send at the end of the composer's row (Conversation's `composer-status-panels.ts` places it
+ * different icon (never colour alone). Off, it is the one Talk icon. It is an ICON ALONE, drawn at the end of the composer's row (while the mode is on the group is the WHOLE of that side: no Send, no Interrupt & send, no dictation mic; see voice-mode.css and send-files-at-once.ts) (Conversation's `composer-status-panels.ts` places it
  * there), so the text box keeps its width (owner, batch 5). Its accessible name and tooltip say what it does, and the icon
  * carries ONE more cue: a small bubble "Talk to this ferret" over it, drawn in a narrow phone row (voice-mode.css) ONLY while the
  * person hovers it with a mouse or pen, or reaches it with the keyboard (Tab): never at load, and never from a focus a script gave
@@ -187,14 +187,14 @@ export function VoiceModeButton({
       <div aria-label="Voice mode" className="fy-voice-talk-group" data-voice-mode-controls="" role="group">
         <TalkWaveform ferretId={ferretId} store={store} />
         <Button
-          aria-label="Mute microphone"
+          aria-label="Mute mic"
           aria-pressed={state.muted}
           className="fy-voice-talk min-h-[44px] min-w-[44px] shrink-0 select-none px-2"
           data-voice-mode-mic-mute=""
           data-on={state.muted ? 'true' : 'false'}
           onClick={() => store.setMuted(ferretId, !state.muted)}
           size="sm"
-          title={state.muted ? 'Microphone is off. Tap to turn it on.' : 'Mute microphone'}
+          title={state.muted ? 'Microphone is off. Tap to turn it on.' : 'Mute mic'}
           type="button"
           variant="ghost"
         >

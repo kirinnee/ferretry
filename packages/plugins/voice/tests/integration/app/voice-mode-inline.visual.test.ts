@@ -79,6 +79,7 @@ interface Fake {
   hushes: number;
   cuts: ({ id: number; samples: number } | null)[];
   sent: string[];
+  composed: { words: string; files: string[] }[];
   sounds: number;
   clock: number;
   entries: { ferretId: string; session: string }[];
@@ -104,7 +105,7 @@ const TALLEST_BAR = () => {
 describe('Voice mode inline: no overlay', () => {
   for (const viewport of VIEWPORTS) {
     for (const theme of ['studio-light', 'studio-dark'] as const) {
-      const open = async (talk: string, reducedMotion = false) => {
+      const open = async (talk: string, reducedMotion = false, extra = '') => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           hasTouch: viewport.phone,
@@ -116,7 +117,7 @@ describe('Voice mode inline: no overlay', () => {
           new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
         );
         const tab = await context.newPage();
-        await tab.goto(`${origin}/?theme=${theme}&talk=${talk}&phone=${viewport.phone ? 1 : 0}`);
+        await tab.goto(`${origin}/?theme=${theme}&talk=${talk}&phone=${viewport.phone ? 1 : 0}${extra}`);
         await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
         return { context, tab };
       };
@@ -129,26 +130,57 @@ describe('Voice mode inline: no overlay', () => {
       const overflow = async (tab: Tab) =>
         await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       /**
-       * ON THE PHONE the box is two lines, never four: line 1 is [start buttons][field][Send] with Send to the RIGHT of the field and
-       * level with it, and the voice controls are line 2, under both (review of #3290: a field that took a whole line orphaned Send).
+       * ON THE PHONE the box is two lines, never four: line 1 is [start buttons][field] and the voice controls are line 2, under
+       * both. There is no Send (voice mode draws none), so nothing sits to the right of the field.
        */
       const oneLineThenControls = async (tab: Tab) => {
         const field = await tab.locator('.fy-composer-input-layer').boundingBox();
-        const send = await tab.getByLabel('Send').boundingBox();
         const attach = await tab.getByLabel('Attach').boundingBox();
         const group = await tab.locator('[data-voice-mode-controls]').boundingBox();
         const composer = await tab.locator('[data-fake-composer]').boundingBox();
-        if (!field || !send || !attach || !group || !composer) throw new Error('composer parts are not drawn');
-        // One line: Send overlaps the field's height, and sits to its right; the start buttons sit to its left.
-        expect(send.y).toBeLessThan(field.y + field.height);
-        expect(field.y).toBeLessThan(send.y + send.height);
-        expect(send.x).toBeGreaterThanOrEqual(field.x + field.width - 0.5);
+        if (!field || !attach || !group || !composer) throw new Error('composer parts are not drawn');
         expect(attach.x + attach.width).toBeLessThanOrEqual(field.x + 0.5);
         expect(field.width).toBeGreaterThan(150);
-        // The voice controls are the second line, under the field and Send.
-        expect(group.y).toBeGreaterThanOrEqual(Math.max(field.y + field.height, send.y + send.height) - 0.5);
-        // Two lines, not four: the whole box is shorter than the field, Send and the group stacked with more between.
+        // The voice controls are the second line, under the field.
+        expect(group.y).toBeGreaterThanOrEqual(field.y + field.height - 0.5);
+        // Two lines, not four.
         expect(composer.height).toBeLessThanOrEqual(field.height + group.height + 40);
+      };
+      /** WHILE VOICE MODE IS ON the composer's right side is ONLY waveform, Mute mic, Mute reply voice and Stop: no Send, no Interrupt & send (nor its held place), no dictation mic. */
+      const onlyVoiceControls = async (tab: Tab) => {
+        for (const gone of ['[data-composer-send]', '[data-composer-interrupt]', '.fy-composer-slot']) {
+          for (const hidden of await tab.locator(gone).all()) expect(await hidden.isVisible(), gone).toBe(false);
+        }
+        expect(await tab.getByLabel('Send', { exact: true }).isVisible()).toBe(false);
+        expect(await tab.getByLabel('Interrupt & send').isVisible()).toBe(false);
+        expect(await tab.getByLabel('Dictate').count()).toBe(0);
+        const labels = await tab
+          .locator('[data-voice-mode-controls]')
+          .evaluate(group => [
+            group.querySelector('[data-voice-wave]') === null ? '' : 'waveform',
+            ...Array.from(group.querySelectorAll('button'), button => button.getAttribute('aria-label') ?? ''),
+          ]);
+        expect(labels).toEqual(['waveform', 'Mute mic', 'Mute reply voice', 'Stop voice mode']);
+        // Nothing else draws in the composer's row after the field: the controls are the last thing in it, and none overlaps another.
+        const boxes = await tab
+          .locator('[data-voice-mode-controls] > *')
+          .evaluateAll(nodes =>
+            nodes.map(node => node.getBoundingClientRect()).map(b => ({ x: b.x, y: b.y, w: b.width, h: b.height })),
+          );
+        for (const [index, box] of boxes.entries())
+          for (const other of boxes.slice(index + 1))
+            expect(
+              box.x + box.w <= other.x + 0.5 ||
+                other.x + other.w <= box.x + 0.5 ||
+                box.y + box.h <= other.y + 0.5 ||
+                other.y + other.h <= box.y + 0.5,
+            ).toBe(true);
+        // And the group lies inside the composer's own box.
+        const group = await tab.locator('[data-voice-mode-controls]').boundingBox();
+        const composer = await tab.locator('[data-fake-composer]').boundingBox();
+        expect((group?.x ?? 0) + (group?.width ?? 0)).toBeLessThanOrEqual(
+          (composer?.x ?? 0) + (composer?.width ?? 0) + 0.5,
+        );
       };
       /** The composer row stays inside the screen, and every voice control is a 44 px target. */
       const fits = async (tab: Tab) => {
@@ -156,6 +188,7 @@ describe('Voice mode inline: no overlay', () => {
         const row = await tab.locator('[data-fake-composer]').boundingBox();
         expect((row?.x ?? -1) + (row?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 0.5);
         if (viewport.phone) await oneLineThenControls(tab);
+        await onlyVoiceControls(tab);
         for (const button of await tab.locator('[data-voice-mode-controls] button').all()) {
           const box = await button.boundingBox();
           // The composer's own floor: 44 px under a finger (the phone), 36 px for a mouse (every other control in its row).
@@ -212,11 +245,12 @@ describe('Voice mode inline: no overlay', () => {
             purpose: 'chat',
             ferretId: 'ferret-1',
             session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),
+            style: 'quick',
             reply: 'machine',
           });
           await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.units > 0);
           for (const [selector, name] of [
-            ['[data-voice-mode-mic-mute]', 'Mute microphone'],
+            ['[data-voice-mode-mic-mute]', 'Mute mic'],
             ['[data-voice-mode-reply-mute]', 'Mute reply voice'],
             ['[data-voice-mode-start]', 'Stop voice mode'],
           ] as const)
@@ -394,6 +428,8 @@ describe('Voice mode inline: no overlay', () => {
         const { context, tab } = await open('lost');
         try {
           await tab.locator('[data-voice-mode-start]').click();
+          await tab.locator('[data-voice-mode-line]').waitFor({ state: 'visible' });
+          await tab.locator('[data-voice-mode-line-info]').click();
           const banner = tab.locator('[data-voice-mode-banner]');
           await banner.waitFor({ state: 'visible' });
           expect(await banner.innerText()).toContain('Lost Studio Mac');
@@ -425,6 +461,8 @@ describe('Voice mode inline: no overlay', () => {
         const { context, tab } = await open('unreachable');
         try {
           await tab.locator('[data-voice-mode-start]').click();
+          await tab.locator('[data-voice-mode-line]').waitFor({ state: 'visible' });
+          await tab.locator('[data-voice-mode-line-info]').click();
           await tab.locator('[data-voice-mode-banner]').waitFor({ state: 'visible' });
           expect(await tab.locator('[data-voice-mode-banner]').innerText()).toContain('cannot be reached');
           expect((await fakeOf(tab)).starts).toEqual([]);
@@ -439,6 +477,8 @@ describe('Voice mode inline: no overlay', () => {
         const { context, tab } = await open('slow');
         try {
           await tab.locator('[data-voice-mode-start]').click();
+          await tab.locator('[data-voice-mode-line]').waitFor({ state: 'visible' });
+          await tab.locator('[data-voice-mode-line-info]').click();
           await tab.locator('[data-voice-mode-banner]').waitFor({ state: 'visible' });
           expect(await tab.locator('[data-voice-mode-banner]').innerText()).toContain(
             "Slow connection: using this phone's speech",
@@ -495,6 +535,179 @@ describe('Voice mode inline: no overlay', () => {
           expect(await tab.evaluate(() => document.activeElement?.hasAttribute('data-voice-mode-start'))).toBe(true);
           if (viewport.phone) await hint.waitFor({ state: 'visible' });
           else expect(await hint.count(), 'the bubble is a narrow-row cue: the tooltip is the wide one').toBe(1);
+        } finally {
+          await context.close();
+        }
+      });
+
+      it(`voice mode ON: Enter sends the typed words, there is no Send to press, and Stop ends it and brings the composer back as it was (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('speaking');
+        try {
+          await tab.locator('[data-voice-mode-start]').click();
+          await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible' });
+          await onlyVoiceControls(tab);
+          const box = tab.getByLabel('Message');
+          await box.fill('look at the failing test');
+          await box.press('Enter');
+          await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.composed.length === 1);
+          expect((await fakeOf(tab)).composed).toEqual([{ words: 'look at the failing test', files: [] }]);
+          // Stop ends voice mode (the same act as the Talk button's): the controls go and the composer is whole again.
+          await tab.getByLabel('Stop voice mode').click();
+          await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'detached' });
+          expect(await tab.getByLabel('Send', { exact: true }).isVisible()).toBe(true);
+          expect(await tab.getByLabel('Dictate').isVisible()).toBe(true);
+          expect((await fakeOf(tab)).closed).toEqual([[1000, 'voice stream ended']]);
+        } finally {
+          await context.close();
+        }
+      });
+
+      for (const [when, talk] of [
+        ['with nothing being said', 'speaking'],
+        ['while the person is speaking', 'hearing'],
+      ] as const) {
+        it(`voice mode ON: a picture attached (the attach control, a paste, a drop) is sent at once with no Send press, ${when} (${viewport.name}, ${theme})`, async () => {
+          const { context, tab } = await open(talk);
+          try {
+            await tab.locator('[data-voice-mode-start]').click();
+            await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible' });
+            await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.starts.length > 0);
+            if (talk === 'hearing')
+              await tab.waitForFunction(
+                () =>
+                  document.querySelector('[data-voice-mode-start]')?.getAttribute('title')?.startsWith('Hearing') ===
+                  true,
+              );
+            await tab.getByLabel('Message').fill('');
+            const png = { name: 'screen.png', mimeType: 'image/png', buffer: Buffer.from('not really a picture') };
+            await tab.locator('[data-fake-file-input]').setInputFiles(png);
+            await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.composed.length === 1);
+            await shot(tab, `on-picture-${talk}`);
+            // A paste.
+            await tab.getByLabel('Message').evaluate(field => {
+              const data = new DataTransfer();
+              data.items.add(new File(['x'], 'pasted.png', { type: 'image/png' }));
+              field.dispatchEvent(
+                new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+              );
+            });
+            await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.composed.length === 2);
+            // A drop.
+            await tab.locator('[data-fake-composer]').evaluate(form => {
+              const data = new DataTransfer();
+              data.items.add(new File(['x'], 'dropped.png', { type: 'image/png' }));
+              form.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+            });
+            await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.composed.length === 3);
+            const fake = await fakeOf(tab);
+            expect(fake.composed).toEqual([
+              { words: '', files: ['screen.png'] },
+              { words: '', files: ['pasted.png'] },
+              { words: '', files: ['dropped.png'] },
+            ]);
+            // The tray is empty again and voice mode is still on.
+            expect(await tab.locator('[data-fake-tray]').count()).toBe(0);
+            expect(await tab.locator('[data-voice-mode-controls]').isVisible()).toBe(true);
+            expect(fake.closed).toEqual([]);
+          } finally {
+            await context.close();
+          }
+        });
+      }
+
+      it(`voice mode OFF: the composer is exactly as it was: Send, Interrupt & send while the ferret works, dictation, and a picture waits for Send (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('working');
+        try {
+          await tab.getByLabel('Send', { exact: true }).waitFor({ state: 'visible' });
+          expect(await tab.getByLabel('Interrupt & send').isVisible()).toBe(true);
+          expect(await tab.getByLabel('Dictate').isVisible()).toBe(true);
+          await tab.getByLabel('Message').fill('');
+          await tab
+            .locator('[data-fake-file-input]')
+            .setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: Buffer.from('x') });
+          await tab.locator('[data-fake-tray]').waitFor({ state: 'visible' });
+          await tab.waitForTimeout(900);
+          expect((await fakeOf(tab)).composed).toEqual([]);
+          await tab.getByLabel('Send', { exact: true }).click();
+          await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.composed.length === 1);
+          await shot(tab, 'off');
+        } finally {
+          await context.close();
+        }
+      });
+
+      if (!viewport.phone)
+        it(`in a narrow desktop-layout row the four voice controls take their own line and overlap nothing (${viewport.name}, ${theme})`, async () => {
+          const { context, tab } = await open('speaking', false, '&narrow=1');
+          try {
+            await tab.locator('[data-voice-mode-start]').click();
+            await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible' });
+            await onlyVoiceControls(tab);
+            const field = await tab.locator('.fy-composer-input-layer').boundingBox();
+            const group = await tab.locator('[data-voice-mode-controls]').boundingBox();
+            expect(field?.width ?? 0).toBeGreaterThan(150);
+            // Too narrow for both on one line: the controls are under the field, inside the composer.
+            expect(group?.y ?? 0).toBeGreaterThanOrEqual((field?.y ?? 0) + (field?.height ?? 0) - 0.5);
+            await shot(tab, 'on-narrow');
+          } finally {
+            await context.close();
+          }
+        });
+
+      it(`the two big banners are ONE small dismissible line with an (i): one line clear of the controls; \u00d7 hides it; a reload keeps the disclosure dismissed for the same engine and shows it again for a new one (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('slow');
+        try {
+          await tab.locator('[data-voice-mode-start]').click();
+          const line = tab.locator('[data-voice-mode-line]');
+          await line.waitFor({ state: 'visible' });
+          await shot(tab, 'notice-line');
+          // ONE line of a few words (not two stacked sentences): one 36 px row, the full sentences folded behind the (i).
+          expect(await tab.locator('[data-voice-mode-line]').count()).toBe(1);
+          expect(await tab.locator('[data-voice-mode-note]').isVisible()).toBe(false);
+          expect(await tab.locator('[data-voice-mode-line-label]').innerText()).toBe('Browser speech · slow link');
+          const box = await line.boundingBox();
+          expect(box?.height ?? 99).toBeLessThanOrEqual(40);
+          // No overlap with the composer or its controls, and inside the screen.
+          const composer = await tab.locator('[data-fake-composer]').boundingBox();
+          expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual((composer?.y ?? 0) + 0.5);
+          expect((box?.x ?? -1) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 0.5);
+          expect(await overflow(tab)).toBeLessThanOrEqual(0);
+          // The (i) opens the reason AND the vendor disclosure in full, and closes again.
+          await tab.locator('[data-voice-mode-line-info]').click();
+          const note = tab.locator('[data-voice-mode-note]');
+          await note.waitFor({ state: 'visible' });
+          expect(await note.innerText()).toContain("Slow connection: using this phone's speech");
+          expect(await note.innerText()).toContain('sends what you say to its vendor');
+          await shot(tab, 'notice-open');
+          await tab.locator('[data-voice-mode-line-info]').click();
+          await note.waitFor({ state: 'hidden' });
+          // × hides the line, and the controls and the composer are still there.
+          await tab.locator('[data-voice-mode-line-dismiss]').click();
+          await line.waitFor({ state: 'detached' });
+          expect(await tab.locator('[data-voice-mode-controls]').isVisible()).toBe(true);
+          await shot(tab, 'notice-dismissed');
+          // A reload, same engine: the reason alone (the slow link is for the visit), the disclosure stays dismissed.
+          await tab.reload();
+          await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
+          await tab.locator('[data-voice-mode-start]').click();
+          await line.waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-voice-mode-line-label]').innerText()).toBe('Phone speech · slow link');
+          // The disclosure is still one tap away on the (i).
+          await tab.locator('[data-voice-mode-line-info]').click();
+          expect(await tab.locator('[data-voice-mode-note]').innerText()).toContain('sends what you say to its vendor');
+          // A new engine (an on-device one) says nothing of a vendor, and forgets the dismissal ...
+          await tab.goto(
+            `${new URL(tab.url()).origin}/?theme=${theme}&talk=slow&phone=${viewport.phone ? 1 : 0}&engine=ondevice`,
+          );
+          await tab.locator('[data-voice-mode-start]').click();
+          await line.waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-voice-mode-line-label]').innerText()).toBe('Phone speech · slow link');
+          expect(await tab.locator('[data-voice-mode-browser-note]').count()).toBe(0);
+          // ... so the browser's speech shows the disclosure again when it comes back.
+          await tab.goto(`${new URL(tab.url()).origin}/?theme=${theme}&talk=slow&phone=${viewport.phone ? 1 : 0}`);
+          await tab.locator('[data-voice-mode-start]').click();
+          await line.waitFor({ state: 'visible' });
+          expect(await tab.locator('[data-voice-mode-line-label]').innerText()).toBe('Browser speech · slow link');
         } finally {
           await context.close();
         }
