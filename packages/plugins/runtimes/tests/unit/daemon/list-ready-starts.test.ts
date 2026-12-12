@@ -49,6 +49,7 @@ async function world() {
   const logins = fakeLogins([
     sampleLogin('claude-you', { store: 'ferretry' }),
     sampleLogin('claude-two', { store: 'ferretry' }),
+    sampleLogin('claude-three', { store: 'ferretry' }),
     sampleLogin('codex-main', { harness: 'codex', harnesses: ['codex'], store: 'ferretry' }),
     sampleLogin('zai-glm', { store: 'environment', harnesses: ['claude-code'] }),
     sampleLogin('both-key', { store: 'environment', harnesses: ['claude-code', 'codex'] }),
@@ -85,6 +86,8 @@ async function world() {
         'codex-work': { login: 'codex-main', profile: 'default' },
         // A runtime whose name is not its login's.
         'claude-zai-glm': { login: 'zai-glm', profile: 'default' },
+        // A runtime file that names its harness: a start asks its login whether that harness may spend it.
+        'claude-pinned': { login: 'claude-three', harness: 'claude-code', profile: 'default' },
       },
       profiles: { default: { contents: ['modelSets/heavy'] } },
       'model-sets': { heavy: { models: ['claude-opus-5-5'], default: 'claude-opus-5-5' } },
@@ -169,4 +172,20 @@ test('a runtime whose tool is not installed is neither listed ready nor started,
   expect(row?.launch.available).toBe(false);
   expect(started.ok).toBe(false);
   expect(started.ok ? '' : started.sentence).toContain('Codex is not installed');
+});
+
+test('a runtime file that names its harness is not listed ready when its login refuses that harness, with the start’s reason', async () => {
+  const { host, source, logins } = await world();
+  const refusal = 'Login claude-three cannot be spent by claude-code; pick another login';
+  logins.launchRefusal = async (id, harness) =>
+    id === 'claude-three' && harness === 'claude-code' ? refusal : undefined;
+
+  const row = (await listed(host)).find(entry => entry.name === 'claude-pinned');
+  const started = await source.resolve('claude-pinned');
+
+  expect(row?.launch.available).toBe(false);
+  expect(row?.launch.reason).toBe(refusal);
+  expect(started.ok).toBe(false);
+  expect(started.ok ? '' : started.sentence).toContain(refusal);
+  expect(await refusedReady(host, source)).toEqual([]);
 });
