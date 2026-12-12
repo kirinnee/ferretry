@@ -19,7 +19,7 @@ import {
   useDevicePaired,
   useInstallPrompt,
 } from '@ferretry/app';
-import { useLayoutMode } from '@ferretry/app/ui';
+import { ActionButton, useLayoutMode } from '@ferretry/app/ui';
 import { Share, Smartphone, X } from 'lucide-react';
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 import {
@@ -196,17 +196,19 @@ export function InstallAppRow({ prompt }: { readonly prompt: InstallPrompt }): R
         }
         control={() =>
           state === 'prompt' ? (
-            <Button
+            <ActionButton
               variant="primary"
               size="sm"
               className="min-h-[44px]"
               data-install-accept=""
-              onClick={() => {
-                void prompt.prompt().then(result => setOutcome(result === 'accepted' ? null : result));
+              busyLabel="Installing…"
+              onAction={async () => {
+                const result = await prompt.prompt();
+                setOutcome(result === 'accepted' ? null : result);
               }}
             >
               Install
-            </Button>
+            </ActionButton>
           ) : null
         }
       >

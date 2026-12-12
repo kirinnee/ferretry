@@ -18,6 +18,7 @@
 
 import { Check } from 'lucide-react';
 import './carrier-preference.css';
+import { ActionButton } from '@ferretry/app/ui';
 import { useId, useState } from 'react';
 import {
   CARRIER_PREFERENCE_LABEL,
@@ -206,9 +207,16 @@ function TunnelOffer({ offer }: { readonly offer: TunnelSwitchOffer }) {
           </p>
         ) : null}
         <div className="mt-1 flex flex-wrap gap-2">
-          <Button type="button" variant="primary" size="sm" className="min-h-[44px]" onClick={() => void check()}>
+          <ActionButton
+            type="button"
+            variant="primary"
+            size="sm"
+            className="min-h-[44px]"
+            busyLabel="Checking…"
+            onAction={check}
+          >
             Check again
-          </Button>
+          </ActionButton>
           <Button
             type="button"
             variant="ghost"
@@ -237,16 +245,16 @@ function TunnelOffer({ offer }: { readonly offer: TunnelSwitchOffer }) {
         </p>
       )}
       <div className="mt-1 flex flex-wrap gap-2">
-        <Button
+        <ActionButton
           type="button"
           variant="primary"
           size="sm"
           className="min-h-[44px]"
-          disabled={phase === 'working'}
-          onClick={() => void turnOn()}
+          busyLabel="Turning on…"
+          onAction={turnOn}
         >
-          {phase === 'working' ? 'Turning on…' : 'Turn on'}
-        </Button>
+          Turn on
+        </ActionButton>
         <Button
           type="button"
           variant="ghost"

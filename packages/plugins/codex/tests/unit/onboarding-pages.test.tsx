@@ -206,6 +206,80 @@ describe('installed', () => {
   });
 });
 
+describe('waiting actions (B5-24)', () => {
+  const pending = async (container: HTMLElement, selector: string): Promise<void> => {
+    const button = container.querySelector<HTMLButtonElement>(selector);
+    if (button === null) throw new Error(`missing ${selector}`);
+    await act(async () => {
+      button.click();
+      button.click();
+    });
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 175));
+    });
+    expect(button.querySelector('[data-spinner]') !== null).toBe(true);
+  };
+  for (const fails of [false, true]) {
+    test(`install sends once, shows a spinner and stops on ${fails ? 'failure' : 'success'}`, async () => {
+      const held = Promise.withResolvers<unknown>();
+      let found = false;
+      const harness = stepHarness();
+      const { container, calls } = await mount('installed', harness, route => {
+        if (route === 'GET /v1/codex/update') return found ? FOUND : ABSENT_VIEW;
+        if (route === 'GET /v1/runtimes/setup/scan') return SCAN_MISSING;
+        return held.promise;
+      });
+      await pending(container, '[data-install-run]');
+      expect(calls.filter(call => call.route.startsWith('POST'))).toHaveLength(1);
+      await act(async () => {
+        found = !fails;
+        if (fails) held.reject(new Error('The machine refused the install.'));
+        else
+          held.resolve({
+            outcomes: [{ harness: 'codex', outcome: 'installed', command: 'npm install -g @openai/codex', output: [] }],
+          });
+      });
+      expect(container.querySelector('[data-spinner]') === null).toBe(true);
+      expect(harness.count('done')).toBe(fails ? 0 : 1);
+      expect(container.textContent).toContain(fails ? 'The machine refused the install.' : 'is installed');
+      if (fails) expect(container.querySelector<HTMLButtonElement>('[data-install-run]')?.disabled).toBe(false);
+    });
+
+    test(`check again sends once, shows a spinner and stops on ${fails ? 'failure' : 'success'}`, async () => {
+      const held = Promise.withResolvers<unknown>();
+      let reads = 0;
+      const harness = stepHarness();
+      const manual = {
+        ...SCAN_MISSING,
+        tools: [
+          {
+            harness: 'codex',
+            label: 'Codex',
+            installed: false,
+            install: { kind: 'no-package-manager', reason: 'No package manager.', manualCommand: 'fake-install' },
+          },
+        ],
+      };
+      const { container, calls } = await mount('installed', harness, route => {
+        if (route === 'GET /v1/codex/update') return reads++ === 0 ? ABSENT_VIEW : held.promise;
+        return manual;
+      });
+      await pending(container, '[data-install-recheck]');
+      expect(calls.filter(call => call.route === 'GET /v1/codex/update')).toHaveLength(2);
+      await act(async () => {
+        if (fails) held.reject(new Error('The machine refused the check.'));
+        else held.resolve(FOUND);
+      });
+      expect(container.querySelector('[data-spinner]') === null).toBe(true);
+      expect(harness.count('done')).toBe(fails ? 0 : 1);
+      expect(container.textContent).toContain(fails ? 'The machine refused the check.' : 'is installed');
+      if (fails) expect(container.querySelector<HTMLButtonElement>('[data-install-recheck]')?.disabled).toBe(false);
+    });
+  }
+});
+
 describe('the panel', () => {
   test('every declared step has a page, so none is left to hang the flow', () => {
     const half = app.build?.({ manifest, client: { call: async () => ({}), subscribe: () => () => {} } } as never);

@@ -14,7 +14,7 @@
 
 import { LOGIN_TOTP_WARNING, padInputValue, type TwoFactorStageId } from '../../../contract/routes/index.ts';
 import { type ReactNode, useId, useState } from 'react';
-import { SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
+import { Button, SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
 import { SelectField } from '../accounts/accounts-parts.tsx';
 import {
   accountWords,
@@ -263,16 +263,17 @@ export function AutomaticCodesPanel({
             ) : null}
 
             <div className="flex justify-end">
-              <button
-                className="kt-btn min-h-[44px] justify-center"
+              <Button
+                busy={busy}
+                className="min-h-[44px] justify-center"
                 data-codes-save=""
-                data-variant="primary"
                 disabled={blocked !== undefined}
                 onClick={() => void save()}
                 type="button"
+                variant="primary"
               >
                 {phase.kind === 'staging' ? 'Checking…' : phase.kind === 'saving' ? 'Saving…' : 'Save and use'}
-              </button>
+              </Button>
             </div>
           </>
         )}

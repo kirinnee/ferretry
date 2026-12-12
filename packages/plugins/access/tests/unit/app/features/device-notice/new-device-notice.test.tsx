@@ -65,6 +65,8 @@ const memory = (
 interface Machine {
   view: PairedDevicesView;
   failRevoke?: boolean;
+  /** A removal waits for this before the machine answers. */
+  hold?: Promise<void>;
   readonly revoked: string[];
   readonly reads: { count: number };
 }
@@ -78,6 +80,7 @@ const pool = (machines: Record<string, Machine | 'unreachable'>): NewDeviceNotic
       request: (async (path: string, _schema: unknown, init?: RequestInit) => {
         if (init?.method === 'DELETE') {
           const id = decodeURIComponent(path.split('/').at(-1) ?? '');
+          await machine.hold;
           if (machine.failRevoke) throw new Error('The machine refused.');
           machine.revoked.push(id);
           machine.view = { ...machine.view, devices: machine.view.devices.filter(entry => entry.id !== id) };
@@ -272,6 +275,37 @@ describe('the new-device notice', () => {
       must(shown.container.querySelector<HTMLButtonElement>('[data-new-device-dismiss]'), 'dismiss').click(),
     );
     expect(shown.container.querySelector('[data-new-device-removed]')).toBeNull();
+    await shown.unmount();
+  });
+
+  it('B5-24 “Remove it” shows it is working while the machine answers, and a second press removes once', async () => {
+    let release: () => void = () => {};
+    const hold = new Promise<void>(resolve => (release = resolve));
+    const alphaMachine = { ...machine([device('phone', ago(5 * MINUTE), 'Pixel 8')]), hold };
+    const shown = await mount(
+      <NewDeviceNotices
+        connections={[alpha]}
+        clients={pool({ alpha: alphaMachine })}
+        storage={memory(seenAlpha())}
+        now={now}
+      />,
+    );
+    await until(
+      () => shown.container.querySelector<HTMLButtonElement>('[data-new-device-remove]')?.disabled === false,
+      'the remove control',
+    );
+    const remove = must(shown.container.querySelector<HTMLButtonElement>('[data-new-device-remove]'), 'remove');
+    await interact(() => remove.click());
+    expect(remove.getAttribute('aria-busy')).toBe('true');
+    expect(remove.disabled).toBe(true);
+    expect(remove.textContent).toBe('Removing…');
+    await interact(() => remove.click());
+    await runAsync(async () => {
+      release();
+      await hold;
+    });
+    await until(() => shown.container.querySelector('[data-new-device-removed]') !== null, 'the confirmation');
+    expect(alphaMachine.revoked).toEqual([did('phone')]);
     await shown.unmount();
   });
 

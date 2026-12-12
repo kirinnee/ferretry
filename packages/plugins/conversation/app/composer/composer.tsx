@@ -26,6 +26,7 @@ import {
   useReferenceSurface,
 } from '@ferretry/app';
 import {
+  Button,
   escapeCloses,
   ImageViewer,
   readInputModality,
@@ -1402,6 +1403,7 @@ export function Composer({
 
   return (
     <form
+      aria-busy={sending ? true : undefined}
       className="fy-composer"
       data-composer-dropping={dropping ? '' : undefined}
       data-composer-empty={draft.trim() === '' ? '' : undefined}
@@ -1602,12 +1604,13 @@ export function Composer({
             surface={autocomplete}
           />
         </div>
-        {/* The controls after the field: inline in the row on a desktop (`display: contents`), on a phone
-            Interrupt & send's slot then Send — side by side while empty, stacked with a draft. */}
+        {/* Interrupt & send, then Send: inline on desktop, docked on a phone. */}
         <div className="fy-composer-dock" data-composer-dock="">
           {endTools}
           {busy ? (
-            <button
+            <Button
+              busy={sending}
+              icon={<Zap aria-hidden="true" size={17} strokeWidth={2.25} />}
               aria-label="Interrupt & send"
               className="fy-composer-interrupt"
               data-composer-interrupt=""
@@ -1615,15 +1618,13 @@ export function Composer({
               onClick={() => void submit(true)}
               title={interruptTitle}
               type="button"
-            >
-              <Zap aria-hidden="true" size={17} strokeWidth={2.25} />
-            </button>
+            ></Button>
           ) : compact ? (
-            // Interrupt & send's place, held empty while there is no turn to interrupt, so Send never
-            // moves and the field never resizes as the agent starts and stops.
+            // Hold the interrupt slot while idle so Send stays in place.
             <span aria-hidden="true" className="fy-composer-slot" data-composer-interrupt-slot="" />
           ) : null}
           <button
+            aria-busy={sending ? true : undefined}
             aria-label={sendLabel}
             className="fy-composer-send"
             data-composer-send=""

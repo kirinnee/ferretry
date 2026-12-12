@@ -107,6 +107,54 @@ describe('the move-machine row', () => {
     expect(document.querySelector('[data-moved-to]')?.textContent).toContain('Moved to another machine');
     expect(document.querySelector('[data-moved-to]')?.textContent).not.toContain('fy_daemon_');
   });
+  it('B5-24 Check for an interrupted move shows it is working while the machine answers, and a second press asks once', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const asked: string[] = [];
+    const slow = {
+      call: async (route: string) => {
+        asked.push(route);
+        await gate;
+        return { held: false };
+      },
+    } as unknown as PluginClient;
+    noteClientDaemon(slow, 'alpha');
+    const harness = deviceViewHarness({ plugin: 'relocate', fragments: [] });
+    harness.setRows([{ ...fakeReachRow({ daemon: 'alpha', client: slow, machine: 'alpha-box' }) }]);
+    const offers: (readonly [string, ActionsRowOffer | null])[] = [];
+    const Panel = createMoveMachineRowPanel(slow, createMovedStore(slow)) as unknown as FC<Record<string, unknown>>;
+    await interact(async () => {
+      mounted = await mount(
+        <harness.Harness place="daemon">
+          <Panel
+            ferret="f1"
+            name="Marin"
+            canControl
+            offer={(id: string, row: ActionsRowOffer | null) => offers.push([id, row])}
+          />
+        </harness.Harness>,
+      );
+    });
+    await interact(async () => {
+      await must(offers.at(-1)?.[1], 'recovery row').run();
+    });
+    const check = () =>
+      must(
+        [...document.querySelectorAll('button')].find(node => node.textContent?.startsWith('Check')),
+        'the check button',
+      );
+    await interact(async () => check().click());
+    expect(check().getAttribute('aria-busy')).toBe('true');
+    expect(check().disabled).toBe(true);
+    await interact(async () => check().click());
+    expect(asked.filter(route => route.includes('held'))).toHaveLength(1);
+    await interact(async () => {
+      release();
+      await gate;
+    });
+    expect(check().getAttribute('aria-busy')).toBeNull();
+  });
+
   it('is offered to a controlling caller with a source, including source-only recovery', () => {
     expect(offersMove(true, 2)).toBe(true);
     expect(offersMove(true, 1)).toBe(true);

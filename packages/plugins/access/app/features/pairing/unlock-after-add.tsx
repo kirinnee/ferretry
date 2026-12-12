@@ -100,11 +100,12 @@ export function UnlockAfterAdd({ connection, onNeeded, onUnlocked }: UnlockAfter
             type="button"
             variant="primary"
             data-passkey-unlock=""
-            disabled={phase === 'busy'}
+            busy={phase === 'busy'}
+            busyLabel="Waiting for your passkey…"
+            icon={<Fingerprint size={16} aria-hidden="true" />}
             onClick={() => void unlock()}
           >
-            <Fingerprint size={16} aria-hidden="true" />
-            {phase === 'busy' ? 'Waiting for your passkey…' : 'Unlock this device'}
+            Unlock this device
           </Button>
         }
       />
