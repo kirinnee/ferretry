@@ -155,9 +155,10 @@ jobs:
     if: github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch' && inputs.mode == 'verify'
     # The one secret this workflow reads, from the protected environment that admits `rebuild/5.0-after` and nothing else.
     environment: model-feed
-    # actions: read for the seal run and its artifact; pull-requests and statuses: write for the key pull request's check.
+    # actions: read for the seal run and its artifact; attestations: read for `gh attestation verify` (an explicit permissions block sets every other scope to none); pull-requests and statuses: write for the key pull request's check.
     permissions:
       actions: read
+      attestations: read
       contents: read
       pull-requests: write
       statuses: write
@@ -268,6 +269,12 @@ jobs:
           added="$(jq -r '.files[0].patch' <<<"${compare}" | grep -E '^\+[^+]' || true)"
           [[ ${added} =~ ^\+\ \ (current|next):\ \'${PUBLIC_KEY}\',$ ]] ||
             refuse "the line the pull request adds is not the keygen job's public key"
+          # The line it takes away must be the SAME slot's line (empty or an older key), never some other line of the file.
+          slot="${BASH_REMATCH[1]}"
+          removed="$(jq -r '.files[0].patch' <<<"${compare}" | grep -E '^-[^-]' || true)"
+          removed_re="^-  ${slot}: '[^']*',\$"
+          [[ ${removed} =~ ${removed_re} ]] ||
+            refuse "the line the pull request removes is not the old FEED_KEYS.${slot} line"
           status success "the one changed line is the keygen job's attested public key, and the stored key signs for it"
           gh pr ready "${PR}"
           echo "the key pull request is verified and ready"

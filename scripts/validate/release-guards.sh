@@ -462,9 +462,9 @@ if [[ -f ${feed_key_workflow} ]]; then
     | ((.environment | if type == "object" then .name else . end) == "model-feed")
       and ([tostring | scan("(?i)secrets\\.[A-Za-z0-9_]+")] | unique == ["secrets.MODEL_FEED_SIGNING_KEY"])
       and ((tostring | test("actions/checkout|\\./\\.github/actions|secrets\\[|toJSON|inherit"; "i")) | not)
-      and (.permissions == {"actions": "read", "contents": "read", "pull-requests": "write", "statuses": "write"})
+      and (.permissions == {"actions": "read", "attestations": "read", "contents": "read", "pull-requests": "write", "statuses": "write"})
       and ([.steps[] | select((.env // {} | tostring) | test("secrets\\.MODEL_FEED_SIGNING_KEY")) | (.env | tostring)] | all(test("github\\.token|GH_TOKEN") | not))' >/dev/null ||
-    fail "${feed_key_workflow}: verify must use the model-feed environment, read only secrets.MODEL_FEED_SIGNING_KEY, have no checkout, hold only actions/contents read and pull-requests/statuses write, and its step with the key must hold no GitHub token"
+    fail "${feed_key_workflow}: verify must use the model-feed environment, read only secrets.MODEL_FEED_SIGNING_KEY, have no checkout, hold only actions/attestations/contents read and pull-requests/statuses write, and its step with the key must hold no GitHub token"
   # Nothing in the key job takes a value from an input except the documented ones, and never into a command line unquoted.
   json "${feed_key_workflow}" | jq -e '[.jobs[] | .steps[] | .run // "" | select(test("\\$\\{\\{"))] | length == 0' >/dev/null ||
     fail "${feed_key_workflow}: no run step may interpolate an expression into its script; pass it through env"

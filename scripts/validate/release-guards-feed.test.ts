@@ -271,6 +271,19 @@ describe('the one-time key workflow (model-feed-key.yaml)', () => {
     );
   });
 
+  test('a verify that drops attestations: read (gh attestation verify needs it) is refused', () => {
+    refused(
+      file =>
+        edit(
+          file,
+          '      actions: read\n      attestations: read\n      contents: read\n',
+          '      actions: read\n      contents: read\n',
+        ),
+      'hold only actions/attestations/contents read and pull-requests/statuses write',
+      keyWorkflow,
+    );
+  });
+
   test('an expression interpolated into a script is refused', () => {
     refused(
       file =>

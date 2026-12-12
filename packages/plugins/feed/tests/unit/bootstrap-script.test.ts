@@ -676,7 +676,13 @@ describe('the verify job: the keygen run, then the key pull request', () => {
   const prStep = /^Check the key pull request/u;
   const rules = 'packages/plugins/feed/contract/rules.ts';
 
-  function fixture(overrides: { run?: object; pull?: object; files?: object[]; patch?: string; artifact?: string }) {
+  function fixture(overrides: {
+    run?: object;
+    pull?: object;
+    files?: object[];
+    patch?: string | ((key: string) => string);
+    artifact?: string;
+  }) {
     const dir = scratch('feed-verify-gh-');
     verifyGh(dir);
     const pair = ed25519();
@@ -704,7 +710,10 @@ describe('the verify job: the keygen run, then the key pull request', () => {
             filename: rules,
             additions: 1,
             deletions: 1,
-            patch: overrides.patch ?? `@@ -1 +1 @@\n-  current: '',\n+  current: '${pair.publicKey}',`,
+            patch:
+              typeof overrides.patch === 'function'
+                ? overrides.patch(pair.publicKey)
+                : (overrides.patch ?? `@@ -1 +1 @@\n-  current: '',\n+  current: '${pair.publicKey}',`),
           },
         ],
       }),
@@ -779,10 +788,17 @@ describe('the verify job: the keygen run, then the key pull request', () => {
     cases.push(['not an open one from this repository', closed, closed.pair.publicKey]);
     const sneaky = fixture({ patch: `@@ -1 +1 @@\n-  current: '',\n+  current: 'x',\n+  next: 'y',` });
     cases.push(["the line the pull request adds is not the keygen job's public key", sneaky, sneaky.pair.publicKey]);
+    // The removed line must be the same slot's line: deleting any other line of rules.ts while adding the key is refused.
+    const otherLine = fixture({
+      patch: key => `@@ -1 +1 @@\n-export const FEED_LIFETIME_MS = 1;\n+  current: '${key}',`,
+    });
+    cases.push(['the line the pull request removes', otherLine, otherLine.pair.publicKey]);
+    const otherSlot = fixture({ patch: key => `@@ -1 +1 @@\n-  next: '',\n+  current: '${key}',` });
+    cases.push(['the line the pull request removes', otherSlot, otherSlot.pair.publicKey]);
     for (const [message, f, key] of cases) {
       const run = runStep('verify', prStep, env(f, { PR: '7', PUBLIC_KEY: key }));
       expect(run.status).toBe(1);
-      expect(run.err).toContain(message.startsWith('the line') ? message.slice(0, 20) : message);
+      expect(run.err).toContain(message.startsWith('the line the pull request adds') ? message.slice(0, 20) : message);
       expect(existsSync(join(f.dir, 'ready'))).toBe(false);
     }
     expect(readFileSync(join(wrongKey.dir, 'status.log'), 'utf8')).toContain('state=failure');
@@ -792,6 +808,7 @@ describe('the verify job: the keygen run, then the key pull request', () => {
     const verify = jobs(KEY_WORKFLOW).verify;
     expect(verify?.permissions).toEqual({
       actions: 'read',
+      attestations: 'read',
       contents: 'read',
       'pull-requests': 'write',
       statuses: 'write',
