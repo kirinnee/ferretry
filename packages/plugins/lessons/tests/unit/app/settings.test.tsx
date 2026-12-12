@@ -98,7 +98,7 @@ describe('Settings › Lessons', () => {
     );
     await click(toggle);
     expect(toggle.getAttribute('aria-busy')).toBe('true');
-    expect(toggle.disabled).toBe(true);
+    expect(toggle.getAttribute('aria-disabled')).toBe('true');
     release();
     await waitForText(toggle, 'Off');
     expect(toggle.getAttribute('aria-busy')).toBeNull();
