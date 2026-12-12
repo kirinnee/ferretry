@@ -13,8 +13,20 @@ import { parseSync } from 'oxc-parser';
 const REPO = resolve(import.meta.dir, '../../../../..');
 
 const MOVED: readonly string[] = [
+  'packages/core/vault/app/features/input/input-card.tsx',
+  'packages/core/vault/app/features/secrets/secrets-card.tsx',
   'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
+  'packages/plugins/catalogs/app/features/add-skills/add-skills-page.tsx',
+  'packages/plugins/catalogs/app/features/catalogs/add-to-catalog-sheet.tsx',
+  'packages/plugins/catalogs/app/features/catalogs/catalog-item-row.tsx',
+  'packages/plugins/catalogs/app/features/catalogs/catalogs-surface.tsx',
+  'packages/plugins/catalogs/app/features/catalogs/install-from-file-sheet.tsx',
   'packages/plugins/catalogs/app/features/catalogs/share-sheet.tsx',
+  'packages/plugins/catalogs/app/features/catalogs/versions-sheet.tsx',
+  'packages/plugins/catalogs/app/features/shared/access-refused.tsx',
+  'packages/plugins/catalogs/app/features/shared/join-screen.tsx',
+  'packages/plugins/catalogs/app/features/shared/shared-item-sheet.tsx',
+  'packages/plugins/catalogs/app/features/shared/shared-with-me.tsx',
   'packages/plugins/claude-code/app/features/onboarding/installed-page.tsx',
   'packages/plugins/codex/app/features/onboarding/installed-page.tsx',
   'packages/plugins/conversation/app/chat/ledger-message.tsx',
@@ -27,6 +39,13 @@ const MOVED: readonly string[] = [
   'packages/plugins/conversation/app/toolbar/hypermedia-panel.tsx',
   'packages/plugins/git-accounts/app/features/connect/code-card.tsx',
   'packages/plugins/lessons/app/src/global-lessons.tsx',
+  'packages/plugins/runtimes/app/components/runtime-controls.tsx',
+  'packages/plugins/runtimes/app/features/fleet/runtimes/install-harness.tsx',
+  'packages/plugins/runtimes/app/features/fleet/setup/copy-settings.tsx',
+  'packages/plugins/runtimes/app/features/fleet/shell/disable-switch.tsx',
+  'packages/plugins/runtimes/app/features/import-kit/your-setup-page.tsx',
+  'packages/plugins/runtimes/app/features/import-wizard/import-step.tsx',
+  'packages/plugins/runtimes/app/features/import-wizard/tool-page.tsx',
   'packages/plugins/usage/app/features/settings/pricing-settings.tsx',
 ];
 
