@@ -35,7 +35,8 @@ export interface ButtonProps extends ComponentPropsWithRef<'button'> {
   /**
    * The button is working. The busy mark REPLACES the icon in its own fixed slot and the label is the one that says what
    * it is doing, so the button is exactly as wide and as tall busy as idle (C59 O5: "the loader makes the button too big").
-   * A busy button is also disabled: it cannot be pressed twice.
+   * A busy button cannot be pressed twice: it is `aria-disabled` and ignores clicks, but is NOT `disabled`, because disabling the
+   * focused button drops keyboard focus to the page in some browsers and the person loses their place.
    */
   readonly busy?: boolean;
   /** The icon in front of the label: a 16px mark. While `busy` the spinner takes its place. */
@@ -64,6 +65,7 @@ export function Button({
   reason,
   children,
   disabled,
+  onClick,
   'aria-describedby': describedBy,
   ...rest
 }: ButtonProps) {
@@ -80,14 +82,30 @@ export function Button({
       className={cn('kt-btn', size !== 'md' && `kt-btn--${size}`, className)}
       aria-busy={working ? true : undefined}
       aria-describedby={[describedBy, shown ? reasonId : undefined].filter(Boolean).join(' ') || undefined}
-      disabled={disabled === true || working}
+      disabled={disabled === true}
+      aria-disabled={working ? true : undefined}
+      onClick={
+        working
+          ? event => {
+              // Busy: the press is swallowed (also an Enter or Space on a submit button, which would otherwise send the form).
+              event.preventDefault();
+            }
+          : onClick
+      }
       {...rest}
     >
       {rich ? (
         <>
           {icon === undefined && !working ? null : (
             <span className="kt-btn__lead" aria-hidden="true">
-              {working ? <Spinner size={16} /> : icon}
+              {working ? (
+                <Spinner
+                  size={16}
+                  className={variant === 'primary' || variant === 'destructive' ? 'fy-spinner--on-accent' : undefined}
+                />
+              ) : (
+                icon
+              )}
             </span>
           )}
           {busyLabel === undefined ? (
