@@ -59,7 +59,7 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
           'GET /v1/projects/jobs/:id': jobRoute(jobs),
           'DELETE /v1/projects/:id': removeRoute(registry),
           ...foldersRoutes(kernel, machine),
-          ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id)),
+          ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),
           ...files.routes,
         },
         // No watcher (D5): a ferret that stops working in a project, a project registered again or removed refreshes its index.
