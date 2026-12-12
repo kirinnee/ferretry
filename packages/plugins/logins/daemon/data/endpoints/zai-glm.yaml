@@ -26,7 +26,7 @@ codex:
     name: Z.ai
     baseUrl: https://api.z.ai/api/v1
     keyVariable: ZAI_API_KEY
-    model: glm-5.3
+    model: glm-5.4
   unavailable: Z.ai serves the Responses API, but Codex only runs GLM with a model catalogue file (model_catalog_json) and this preset has no verified Codex model list yet. Use this login with Claude Code instead.
 test:
   kind: request

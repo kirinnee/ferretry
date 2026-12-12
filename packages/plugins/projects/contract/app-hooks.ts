@@ -22,6 +22,11 @@ export interface ProjectsConnectAccountProps {
   readonly connected: number;
   /** Called once with the id of the account GitHub has approved and the daemon now holds. */
   readonly onConnected: (accountId: string) => void;
+  /**
+   * The one GitHub login this step needs (B5-19 S7), when it knows it. The card names it, and approval by anyone else is
+   * refused and not stored. Absent, any account may be connected, as before.
+   */
+  readonly expectedLogin?: string;
 }
 
 /** `projects.connect-account`: the card as a component (`props` in, a React node out; the flow renders it as one). */

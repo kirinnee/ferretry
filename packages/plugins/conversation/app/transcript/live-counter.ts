@@ -90,3 +90,35 @@ export const liveReadout = ({ turnStartedAt, live, pane }: LiveReadoutEvidence):
  */
 export const interruptedSentence = (live: FerretLiveActivity | null): string | null =>
   live?.interrupted === true && live.verb !== undefined && live.verb.trim() !== '' ? live.verb : null;
+
+/** Elapsed whole seconds in plain words, as the live line reads them: `6 s`, `5 min 45 s`, `1 h 2 min`. */
+export const formatElapsedWords = (seconds: number): string => {
+  const whole = Math.max(0, Math.floor(seconds));
+  if (whole < 60) return `${whole} s`;
+  if (whole < 3600) return `${Math.floor(whole / 60)} min ${whole % 60} s`;
+  return `${Math.floor(whole / 3600)} h ${Math.floor((whole % 3600) / 60)} min`;
+};
+
+/** The harness's printed clock (`6m52s`, `42s`) in the same plain words: `6 min 52 s`. A text it cannot read is kept. */
+export const plainPrintedElapsed = (printed: string): string => {
+  const units: readonly [RegExp, string][] = [
+    [/(\d+)\s*h/u, 'h'],
+    [/(\d+)\s*m/u, 'min'],
+    [/(\d+)\s*s/u, 's'],
+  ];
+  const found = units.flatMap(([pattern, unit]) => {
+    const match = pattern.exec(printed);
+    return match === null ? [] : [`${match[1]} ${unit}`];
+  });
+  return found.length === 0 ? printed : found.join(' ');
+};
+
+/** The harness's printed counter (`↓ 3.1k tokens`, `↑ 48k tokens`) in plain words: `3.1k tokens out`, `48k tokens in`. Unreadable: `null`. */
+export const plainPrintedTokens = (printed: string): string | null => {
+  const match = /([\d.,]+\s*[kKmM]?)\s*tokens?/u.exec(printed);
+  if (match === null) return null;
+  return `${(match[1] as string).replaceAll(/\s+/gu, '')} tokens ${printed.includes('↑') ? 'in' : 'out'}`;
+};
+
+/** A verb as plain words: the harness's own trailing ellipsis (`Pontificating…`) is dropped, so the line reads `Pontificating · 6 s`. */
+export const plainVerb = (verb: string): string => verb.replace(/(?:…|\.{3})\s*$/u, '').trim();

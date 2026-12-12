@@ -14,6 +14,7 @@ import {
   GIT_ACCOUNT_TOKENS,
   GIT_ACCOUNTS_WORDS,
   GitAccountsConfigDef,
+  GitOwnersConfigDef,
   GitAccountDisconnected,
   GitAccountsPort,
   GitAccountsState,
@@ -109,6 +110,23 @@ export default definePlugin({
         guard: GIT_ACCOUNT_KEY_GUARD,
         naturallyIdempotent: GONE,
       }),
+      // The owner map (B5-19): who each SSH host signs in as, read with `ssh` in batch mode. Nothing is written.
+      route('POST /v1/git-accounts/owner-map/proposals', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: GIT_ACCOUNT_CAPS.configure,
+        noStore: true,
+        audit: audit(GIT_ACCOUNT_AUDIT.ownerProposal),
+        guard: GIT_ACCOUNT_GUARD,
+      }),
+      route('GET /v1/git-accounts/owner-map/proposals/:id', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: GIT_ACCOUNT_CAPS.list,
+        noStore: true,
+        audit: GIT_ACCOUNT_AUDIT_SKIP.proposalRead,
+        guard: GIT_ACCOUNT_GUARD,
+      }),
       route('POST /v1/git-accounts/gh/run', {
         minimum: 'operator',
         // A ferret calls it on its own credential (that is the point); a paired device needs secrets.use. The route
@@ -162,7 +180,7 @@ export default definePlugin({
   privacy: { private: ['tokens.json', 'keys.json'] },
   data: {
     state: [GitAccountsState, GIT_ACCOUNT_TOKENS.state, GIT_ACCOUNT_KEYS.state],
-    config: [GitAccountsConfigDef],
+    config: [GitAccountsConfigDef, GitOwnersConfigDef],
     readModels: ['list'],
     publishes: [GitAccountDisconnected],
   },
@@ -172,8 +190,9 @@ export default definePlugin({
     roots: ['downloads', 'agent-homes'],
     setMode: true,
     // `gh` runs as an account, with its token in that child's environment alone (`GitAccountsApi.run`).
+    // `ssh` asks a GitHub host who it signs in as (`-T`, batch mode) after `ssh -G` says it is GitHub (the owner map proposal).
     // `ps` lists the processes once at boot, so an agent an earlier unclean run left behind can be ended (`sweep.ts`).
-    spawn: ['gh', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl'],
+    spawn: ['gh', 'jq', 'gojq', 'ssh-agent', 'ssh-add', 'ps', 'gpg', 'curl', 'ssh'],
     // Which `gh` gets a token (B10 SEC): the daemon's PATH minus any folder in the state home, resolved by the kernel, and an answer
     // inside the state home is refused. Nothing is executed to find out, and no PATH value is ever returned to a caller.
     hostFacts: true,

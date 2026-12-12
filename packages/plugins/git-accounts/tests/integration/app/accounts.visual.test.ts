@@ -188,6 +188,37 @@ describe('the GitHub accounts screen', () => {
         await pending.close();
       }
 
+      // The card Projects mounts when a step needs one login (B5-19 S7).
+      const forOne = await open(variant, '&expected=adelphi-liong');
+      try {
+        await forOne.tab.waitForSelector('[data-testid="git-needs-login"]');
+        expect(await forOne.tab.locator('[data-testid="git-needs-login"]').innerText()).toBe(
+          'Sign in to GitHub as @adelphi-liong.',
+        );
+        await shot(forOne.tab, variant, 'one-login');
+        await press(forOne.tab, 'Connect a GitHub account');
+        await press(forOne.tab, 'Continue to GitHub');
+        await forOne.tab.waitForSelector('[data-testid="git-user-code"]');
+        await shot(forOne.tab, variant, 'one-login-waiting');
+        expect(forOne.problems).toEqual([]);
+      } finally {
+        await forOne.close();
+      }
+
+      const wrong = await open(variant, '&expected=adelphi-liong&poll=wrong');
+      try {
+        await press(wrong.tab, 'Connect a GitHub account');
+        await press(wrong.tab, 'Continue to GitHub');
+        await wrong.tab.waitForSelector('[data-testid="git-wrong-login"]');
+        expect(await wrong.tab.locator('[data-testid="git-wrong-login"]').innerText()).toContain(
+          'You signed in as kirinnee; this step needs adelphi-liong.',
+        );
+        await shot(wrong.tab, variant, 'wrong-login');
+        expect(wrong.problems).toEqual([]);
+      } finally {
+        await wrong.close();
+      }
+
       const expired = await open(variant, '&poll=expired');
       try {
         await press(expired.tab, 'Connect a GitHub account');

@@ -35,7 +35,7 @@ import type { DaemonConnection } from '../../lib/machine.ts';
 const PAIRING_TICK_MS = 1_000;
 import { encodeQr, QrEncodeError, type QrMatrix } from '../../lib/qr.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
-import { Button, SelectBox } from '@ferretry/app/ui';
+import { ActionButton, Button, SelectBox } from '@ferretry/app/ui';
 import { CatalogSheet, FailureLine, SharingOffPanel } from './catalog-parts.tsx';
 import { endShare, listMembers, mintShare } from './catalog-shares-api.ts';
 import {
@@ -501,11 +501,23 @@ function ShareResult({
             </p>
           )}
           <div className="flex min-w-0 flex-wrap gap-xs">
-            <Button type="button" variant="primary" onClick={() => void copy()} data-share-copy="">
-              <Copy size={16} aria-hidden="true" />
+            <ActionButton
+              variant="primary"
+              icon={<Copy size={16} aria-hidden="true" />}
+              doneLabel="Copied"
+              onAction={copy}
+              data-share-copy=""
+            >
               Copy link
-            </Button>
-            <Button type="button" variant="danger" disabled={busy} onClick={() => void end()} data-share-end="">
+            </ActionButton>
+            <Button
+              type="button"
+              variant="danger"
+              busy={busy}
+              busyLabel="Ending…"
+              onClick={() => void end()}
+              data-share-end=""
+            >
               End this code now
             </Button>
           </div>

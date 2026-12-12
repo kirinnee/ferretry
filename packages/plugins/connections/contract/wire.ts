@@ -328,7 +328,17 @@ export function connectionsLoosens(before: ConnectionsConfig | undefined, after:
  */
 export const RELAY_KEEPALIVE_INTERVAL_MS = 5_000;
 export const RELAY_KEEPALIVE_DEADLINE_MS = 5_000;
-/** How often the daemon asks the rendezvous itself whether it still holds the claim (wakes the object, so slower). */
-export const RELAY_CLAIM_PROBE_INTERVAL_MS = 20_000;
+/**
+ * How long the daemon goes without hearing `held` before it asks the rendezvous ITSELF whether it still holds the
+ * claim (`probe`, §5).
+ *
+ * NOT ON EVERY KEEPALIVE. A ping is answered by the edge and costs nothing; a `probe` is a binary frame, and every
+ * binary frame wakes the Durable Object — a probe every twenty seconds with the rendezvous's own sweep kept an idle
+ * rendezvous awake, and billed, around the clock. A current rendezvous sends `held` unasked on each sweep (every four
+ * minutes), so against one the daemon never probes; against an older one it probes once per this interval. Five
+ * minutes, because the rendezvous also repairs a lost claim on its own whenever anything arrives (§9): the probe is
+ * only the backstop.
+ */
+export const RELAY_CLAIM_PROBE_INTERVAL_MS = 300_000;
 /** How long the rendezvous gets to answer a claim probe (an object that was asleep must wake first). */
 export const RELAY_CLAIM_PROBE_DEADLINE_MS = 10_000;

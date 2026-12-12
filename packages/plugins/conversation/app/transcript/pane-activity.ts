@@ -81,7 +81,3 @@ export const parsePaneActivity = (frame: string, harness?: string): PaneActivity
   }
   return null;
 };
-
-/** The one-line reading the activity line prints after the verb: `42s · ↓ 3.1k tokens`. */
-export const paneActivityDetail = (activity: PaneActivity): string =>
-  [activity.elapsed, activity.tokens].filter((part): part is string => part !== undefined).join(' · ');

@@ -7,6 +7,7 @@ import {
   RELAY_PROTOCOL_ID,
   RelayLimitsSchema,
   requestedRelayFeatures,
+  requiredDaemonFeatures,
   toBase64Url,
   utf8Bytes,
 } from '../../../worker/src/lib/index.ts';
@@ -99,5 +100,18 @@ describe('relay features', () => {
     should(requestedRelayFeatures(new URLSearchParams('features=time-travel,claim-probe'))).deepEqual(['claim-probe']);
     should(requestedRelayFeatures(new URLSearchParams('features=time-travel'))).deepEqual([]);
     should(requestedRelayFeatures(new URLSearchParams(''))).deepEqual([]);
+    should(requestedRelayFeatures(new URLSearchParams('features=hibernate-v1,claim-probe'))).deepEqual([
+      'claim-probe',
+      'hibernate-v1',
+    ]);
+  });
+
+  it('should read the required features from the operator setting, counting only names this version knows', () => {
+    should(requiredDaemonFeatures(undefined)).deepEqual([]);
+    should(requiredDaemonFeatures('')).deepEqual([]);
+    should(requiredDaemonFeatures('hibernate-v1')).deepEqual(['hibernate-v1']);
+    should(requiredDaemonFeatures(' claim-probe,  hibernate-v1 ')).deepEqual(['claim-probe', 'hibernate-v1']);
+    // A name nobody can announce would refuse every daemon, so it is not a requirement.
+    should(requiredDaemonFeatures('time-travel')).deepEqual([]);
   });
 });

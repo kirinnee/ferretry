@@ -9,6 +9,7 @@ import type { LessonsGlobalDocument } from '../../contract/index.ts';
 import { useEffect, useState } from 'react';
 import { SettingGroup } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
+import { Save } from 'lucide-react';
 import type { LessonsConnection } from './api.ts';
 import { fetchGlobalLessons, lessonsErrorMessage, putGlobalLessons } from './api.ts';
 
@@ -81,10 +82,13 @@ export function GlobalLessonsEditor({ connection }: { readonly connection: Lesso
           <div className="flex items-center gap-2">
             <Button
               type="button"
-              disabled={document === null || saving || draft === document.text}
+              busy={saving}
+              busyLabel="Saving…"
+              icon={<Save size={16} aria-hidden="true" />}
+              disabled={document === null || draft === document.text}
               onClick={() => void save()}
             >
-              {saving ? 'Saving…' : 'Save'}
+              Save
             </Button>
             {saved && (
               <span role="status" className="text-meta text-muted">

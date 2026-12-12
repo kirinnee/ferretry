@@ -3,7 +3,7 @@
  * USER code (the daemon keeps GitHub's device code to itself), good for a few minutes and useless without the person's
  * own GitHub sign-in, so showing it in full is the point.
  */
-import { browserClipboardWriter, ExternalLink } from '@ferretry/app/ui';
+import { ActionButton, browserClipboardWriter, ExternalLink } from '@ferretry/app/ui';
 import { useEffect, useState } from 'react';
 import type { GitDeviceFlow } from '../../../contract/index.ts';
 import { formatRemaining, remainingMs, safeVerificationUri } from '../../lib/connect-state.ts';
@@ -63,19 +63,23 @@ export function CodeCard({ flow, slow, needsStepUp, onConfirmStepUp, onCancel, n
         </span>
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className="kt-btn min-h-[44px] grow justify-center sm:grow-0"
-          data-variant="primary"
-          onClick={() =>
-            void write(flow.userCode).then(
+        <ActionButton
+          variant="primary"
+          className="min-h-[44px] grow justify-center sm:grow-0"
+          doneLabel="Copied"
+          describeError={() => ''}
+          onAction={() =>
+            write(flow.userCode).then(
               () => setCopy('copied'),
-              () => setCopy('failed'),
+              (reason: unknown) => {
+                setCopy('failed');
+                throw reason;
+              },
             )
           }
         >
           Copy code
-        </button>
+        </ActionButton>
         {link === undefined ? (
           <span className="text-cell text-muted">
             Open <span className="mono">github.com/login/device</span> in your browser.

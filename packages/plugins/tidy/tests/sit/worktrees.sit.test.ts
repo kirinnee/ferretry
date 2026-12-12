@@ -9,6 +9,7 @@ import { deviceClient } from './support/device.ts';
 import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import { WebCryptoSessionCrypto, toBase64Url } from '@ferretry/kernel/session';
 import { TidyWorktreesSchema, TidyWorktreeRemoveResultSchema } from '../../contract/index.ts';
+import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 const ROOT = path.resolve(import.meta.dir, '../../../../..');
 const STAMP = '2026-11-16T00:00:00.000Z';
@@ -127,7 +128,8 @@ mock.module(${JSON.stringify(branchModule)}, () => ({
   const port = probe.port;
   await probe.stop(true);
   url = `http://127.0.0.1:${port}`;
-  child = Bun.spawn([process.execPath, '--preload', preload, path.join(ROOT, 'packages/core/kernel/host/fyd.ts')], {
+  const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'), [preload]);
+  child = Bun.spawn([...launch.cmd], {
     cwd: ROOT,
     env: {
       PATH: process.env.PATH ?? '',
@@ -140,6 +142,7 @@ mock.module(${JSON.stringify(branchModule)}, () => ({
       FY_RELAY_DIRECTORY_ORIGIN: 'off',
       FY_UPDATE_CHECK: 'off',
       FYD_BACKGROUND_DELAY_SECONDS: '3600',
+      ...launch.env,
     },
     stdout: 'pipe',
     stderr: 'pipe',
