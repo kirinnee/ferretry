@@ -186,6 +186,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   kernel.lifecycle.onStop(async () => {
     stopping = true;
     stopWaits.abort();
+    announcements.discard();
     await lineageDurable.flush();
     await lineageStore.stop();
   });

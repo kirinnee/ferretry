@@ -116,7 +116,7 @@ const until = async <T>(read: () => T | undefined, ms: number): Promise<T | unde
 };
 
 describe('CORE-70 a boot over the scale home', () => {
-  test(`the Gate answers within ${String(GATE_BUDGET_MS)} ms of the daemon starting, with ${String(FERRETS)} ferrets`, async () => {
+  test(`the Gate answers within its bar (${String(GATE_BUDGET_MS)} ms floor, scaled to this runner, never past ${String(BLIND_MS)} ms) of the daemon starting, with ${String(FERRETS)} ferrets`, async () => {
     const reference = await referenceMs();
     let seededAt = 0;
     daemon = await startDaemon({ name: 'A', daemon: registry } as never, {

@@ -36,14 +36,16 @@ export class BootAnnouncements<Event> {
   /**
    * Sends the backlog `slice` at a time, giving the loop a turn between slices, and then lets later changes go out at once.
    * A failing announcement still releases the hold (the rest go out unpaced): a lost wake-up is worse than a late one.
-   * A STOP (`signal`, checked before every slice) ends the drain at once and DROPS the backlog: the subscribers are shutting
-   * down, and the next boot's hydrate announces every ferret again (the bus contract is "at most once").
+   * An INTERRUPT (`signal`, checked before every slice) ends the drain at once and keeps the backlog, still held: the job is
+   * stopped for a damage pause (`jobs.pause`) as well as for the daemon stopping, and a resumed job drains what is left. Only a
+   * real stop drops the backlog, through {@link discard}.
    */
   async drain(slice: number, yieldToLoop: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+    let interrupted = false;
     try {
       for (;;) {
         if (signal?.aborted === true) {
-          this.#queue.length = 0;
+          interrupted = true;
           return;
         }
         const batch = this.#queue.splice(0, slice);
@@ -59,10 +61,24 @@ export class BootAnnouncements<Event> {
         await yieldToLoop();
       }
     } finally {
-      // Same turn as the last (empty) splice, the throw or the stop: no change can slip between the backlog and the release.
-      const rest = this.#queue.splice(0);
-      this.#held = false;
-      for (const event of rest) this.announce(event);
+      // Same turn as the last (empty) splice or the throw: no change can slip between the backlog and the release.
+      // An interrupt releases nothing: the backlog stays queued, in order, for the job that resumes.
+      if (!interrupted) this.release();
     }
+  }
+
+  /**
+   * The daemon is stopping: the subscribers are shutting down, so the backlog is dropped (the next boot's hydrate announces every
+   * ferret again; the bus contract is "at most once") and a later change is announced at once, not queued behind a hold nobody drains.
+   */
+  discard(): void {
+    this.#queue.length = 0;
+    this.#held = false;
+  }
+
+  private release(): void {
+    const rest = this.#queue.splice(0);
+    this.#held = false;
+    for (const event of rest) this.announce(event);
   }
 }

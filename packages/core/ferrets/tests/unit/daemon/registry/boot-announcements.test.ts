@@ -87,8 +87,8 @@ describe('BootAnnouncements', () => {
   });
 });
 
-describe('BootAnnouncements: stopping the daemon mid-drain (CORE-70b N4)', () => {
-  test('a stop between slices ends the drain at once: nothing more is announced and the backlog is dropped', async () => {
+describe('BootAnnouncements: interrupting and stopping mid-drain (CORE-70b N4, review r2 A)', () => {
+  test('an interrupt between slices ends the drain at once, keeps the backlog and holds it: nothing more is announced', async () => {
     const { sent, announcements } = rig();
     for (let i = 0; i < 1_000; i++) announcements.push(i);
     const stop = new AbortController();
@@ -102,32 +102,83 @@ describe('BootAnnouncements: stopping the daemon mid-drain (CORE-70b N4)', () =>
       },
       stop.signal,
     );
-    // Two slices went out; the third never started and the release did not flush the rest (subscribers are shutting down).
+    // Two slices went out; the third never started and nothing was released.
     expect(sent).toEqual(Array.from({ length: 200 }, (_, i) => i));
-    expect(announcements.waiting).toBe(0);
+    expect(announcements.waiting).toBe(800);
+    announcements.push(5_000);
+    expect(sent.length).toBe(200);
+    expect(announcements.waiting).toBe(801);
   });
 
-  test('a drain that starts already stopped announces nothing', async () => {
+  test('a damage pause mid-drain, then the resume: every boot event is announced exactly once, in order', async () => {
+    const { sent, announcements } = rig();
+    for (let i = 0; i < 1_000; i++) announcements.push(i);
+    const paused = new AbortController();
+    let slices = 0;
+    await announcements.drain(
+      100,
+      async () => {
+        slices++;
+        if (slices === 3) paused.abort();
+        await Promise.resolve();
+      },
+      paused.signal,
+    );
+    expect(sent.length).toBe(300);
+    announcements.push(1_000); // a live change while the job is paused joins the end
+    // The resumed job drains with a fresh signal.
+    await announcements.drain(100, async () => {}, new AbortController().signal);
+    expect(sent).toEqual(Array.from({ length: 1_001 }, (_, i) => i));
+    expect(announcements.waiting).toBe(0);
+    announcements.push(2_000);
+    expect(sent.at(-1)).toBe(2_000);
+  });
+
+  test('a drain that starts interrupted announces nothing and keeps the backlog', async () => {
     const { sent, announcements } = rig();
     for (let i = 0; i < 10; i++) announcements.push(i);
     const stop = new AbortController();
     stop.abort();
     await announcements.drain(5, async () => {}, stop.signal);
     expect(sent).toEqual([]);
-    expect(announcements.waiting).toBe(0);
+    expect(announcements.waiting).toBe(10);
   });
 
-  test('after a stop a later change is announced at once, not queued behind a hold nobody will drain', async () => {
+  test('a stop (discard) drops the backlog at once, and a later change is announced at once, not queued behind a hold nobody drains', async () => {
     const { sent, announcements } = rig();
     for (let i = 0; i < 10; i++) announcements.push(i);
     const stop = new AbortController();
     stop.abort();
     await announcements.drain(5, async () => {}, stop.signal);
+    announcements.discard();
+    expect(sent).toEqual([]);
+    expect(announcements.waiting).toBe(0);
     announcements.push(77);
     expect(sent).toEqual([77]);
   });
 
-  test('a stop does not change a drain that was never stopped (a signal that stays quiet)', async () => {
+  test('a stop mid-drain stops at once: the job ends between slices and the discard leaves nothing to send', async () => {
+    const { sent, announcements } = rig();
+    for (let i = 0; i < 1_000; i++) announcements.push(i);
+    const stop = new AbortController();
+    let slices = 0;
+    await announcements.drain(
+      100,
+      async () => {
+        slices++;
+        if (slices === 2) {
+          stop.abort();
+          announcements.discard();
+        }
+        await Promise.resolve();
+      },
+      stop.signal,
+    );
+    expect(sent).toEqual(Array.from({ length: 200 }, (_, i) => i));
+    expect(announcements.waiting).toBe(0);
+  });
+
+  test('a signal that stays quiet changes nothing', async () => {
     const { sent, announcements } = rig();
     for (let i = 0; i < 250; i++) announcements.push(i);
     await announcements.drain(100, async () => {}, new AbortController().signal);
