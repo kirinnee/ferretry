@@ -16,6 +16,20 @@ const button = (notice: ReactTestRenderer, label: string): ReactTestInstance =>
   notice.root.find(node => node.type === 'button' && textOf(node) === label);
 
 describe('TranscriptUnboundNotice', () => {
+  test('draws its buttons as the shared secondary Button, with no custom class', () => {
+    const notice = render(<TranscriptUnboundNotice onCheckAgain={() => undefined} onRestart={async () => undefined} />);
+    for (const label of ['Check again', 'Restart']) {
+      const { className, 'data-variant': variant } = button(notice, label).props;
+      expect(String(className).split(/\s+/)).toContain('kt-btn');
+      expect(
+        String(className)
+          .split(/\s+/)
+          .filter(name => name !== 'kt-btn' && !name.startsWith('kt-btn--')),
+      ).toEqual([]);
+      expect(variant).toBeUndefined();
+    }
+  });
+
   test('says what is known and offers a fresh look', async () => {
     let looks = 0;
     const notice = render(<TranscriptUnboundNotice onCheckAgain={() => (looks += 1)} />);
