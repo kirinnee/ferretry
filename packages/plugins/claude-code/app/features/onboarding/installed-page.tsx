@@ -6,7 +6,7 @@
  * person presses the button.
  */
 import { Button, StepDemo } from '@ferretry/app';
-import { isStepUpRefusal } from '@ferretry/app/ui';
+import { ActionButton, isStepUpRefusal } from '@ferretry/app/ui';
 import { SetupToolSchema, type ToolInstallPlan, ToolInstallResultSchema } from '@ferretry/plugin-runtimes/contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
@@ -188,7 +188,7 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
       <p className="cc-step__line">Claude Code runs the ferrets that use your Claude account.</p>
       {read.kind === 'confirm' ? (
         <div className="cc-actions">
-          <Button onClick={() => void readPlan(false)}>Show the install command</Button>
+          <ActionButton onAction={() => readPlan(false)}>Show the install command</ActionButton>
         </div>
       ) : null}
       {read.kind === 'failed' ? (
@@ -203,8 +203,14 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
             {read.plan.command}
           </pre>
           <div className="cc-actions cc-actions--stretch">
-            <Button variant="primary" disabled={working} data-install-run="" onClick={() => void install(shownCommand)}>
-              {working ? 'Installing…' : 'Install Claude Code'}
+            <Button
+              variant="primary"
+              busy={working}
+              busyLabel="Installing…"
+              data-install-run=""
+              onClick={() => void install(shownCommand)}
+            >
+              Install Claude Code
             </Button>
           </div>
         </>
@@ -235,8 +241,8 @@ export function InstalledPage({ client, step }: StepPageProps<ClaudeCodeClient>)
       )}
       {canCheckAgain ? (
         <div className="cc-actions">
-          <Button disabled={working} onClick={() => void checkAgain()}>
-            {working ? 'Checking…' : 'Check again'}
+          <Button busy={working} busyLabel="Checking…" onClick={() => void checkAgain()}>
+            Check again
           </Button>
         </div>
       ) : null}
