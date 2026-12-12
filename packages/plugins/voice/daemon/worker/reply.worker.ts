@@ -16,6 +16,7 @@ import { createOfflineTts, type OfflineTts } from 'sherpa-onnx/sherpa-onnx-tts.j
 import { resample24to16 } from '../lib/reply/resample.ts';
 import type { ReplyReply, ReplyRequest } from '../lib/reply/protocol.ts';
 import { readPinned } from './pinned.ts';
+import { lexiconWithExtras } from './reply-lexicon.ts';
 import { collectNative, type Handle, loadAddon, type NativeAddon, track } from './native-addon.ts';
 
 const MEMORY_UNIT = 1_048_576;
@@ -32,6 +33,7 @@ let heapBytes = 0;
 
 async function loadWasm(request: Extract<ReplyRequest, { kind: 'load'; engine: 'wasm' }>): Promise<number> {
   const started = performance.now();
+  const lexicon = await lexiconWithExtras(request.paths.lexicon);
   const module = (await initSherpa({
     wasmBinary: await readPinned(request.runtime),
     // The loader asks where its file is even when it was handed the bytes: any name will do, nothing is opened.
@@ -45,7 +47,7 @@ async function loadWasm(request: Extract<ReplyRequest, { kind: 'load'; engine: '
         model: request.paths.model,
         voices: request.paths.voices,
         tokens: request.paths.tokens,
-        lexicon: request.paths.lexicon,
+        lexicon,
         dataDir: '',
         lang: '',
         lengthScale: 1.0,
@@ -63,8 +65,9 @@ async function loadWasm(request: Extract<ReplyRequest, { kind: 'load'; engine: '
   return performance.now() - started;
 }
 
-function loadNative(request: Extract<ReplyRequest, { kind: 'load'; engine: 'native' }>): number {
+async function loadNative(request: Extract<ReplyRequest, { kind: 'load'; engine: 'native' }>): Promise<number> {
   const started = performance.now();
+  const lexicon = await lexiconWithExtras(request.paths.lexicon);
   const before = process.memoryUsage().rss;
   const addon: NativeAddon = loadAddon(request.addon);
   const tts: Handle = track(
@@ -74,7 +77,7 @@ function loadNative(request: Extract<ReplyRequest, { kind: 'load'; engine: 'nati
           model: request.paths.model,
           voices: request.paths.voices,
           tokens: request.paths.tokens,
-          lexicon: request.paths.lexicon,
+          lexicon,
           dataDir: '',
           lengthScale: 1.0,
         },
@@ -103,7 +106,7 @@ function speak(text: string, speaker: number): { samples: Float32Array; speakMs:
 async function answer(request: ReplyRequest): Promise<{ reply: ReplyReply; transfer: ArrayBuffer[] }> {
   switch (request.kind) {
     case 'load': {
-      const loadMs = request.engine === 'native' ? loadNative(request) : await loadWasm(request);
+      const loadMs = request.engine === 'native' ? await loadNative(request) : await loadWasm(request);
       return {
         reply: { id: request.id, ok: true, kind: 'load', loadMs, memoryMb: Math.round(heapBytes / MEMORY_UNIT) },
         transfer: [],

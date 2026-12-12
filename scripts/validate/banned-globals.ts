@@ -342,6 +342,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'voice',
+      folder: 'daemon/worker/reply-lexicon.ts',
+      reason:
+        'the reply voice worker (a thread of the voice host child) reads the pinned lexicon file it was told the path of (refused above 16 MiB) and writes the small second lexicon beside it, whole and in place, at every load: sherpa-onnx reads lexicons by path only, and the daemon never holds either',
+    },
+    {
+      pkg: 'voice',
       folder: 'daemon/adapters/native-selftest.ts',
       reason:
         'the `voice` line of `fyd --check`: it stats and hashes the saved native engine files under the plugin state folder it is handed as TEXT (no port opens a file by path) and names this binary platform (process.platform), read-only, writing nothing, so that the check proves the engine loads from the COMPILED binary',
