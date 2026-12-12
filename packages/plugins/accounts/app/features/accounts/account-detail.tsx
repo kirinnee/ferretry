@@ -17,8 +17,8 @@ import {
   type TwoFactorKind,
   type TwoFactorStageId,
 } from '../../../contract/routes/index.ts';
-import { ChevronRight, Plus, Trash2 } from '../../shell.tsx';
-import { type FormEvent, type ReactNode, useId, useState } from 'react';
+import { Check, ChevronRight, Plus, Trash2 } from '../../shell.tsx';
+import { type ReactNode, useId, useState } from 'react';
 import {
   accountTitle,
   KEY_KIND_OPTIONS,
@@ -40,9 +40,9 @@ import {
   type SignInDraft,
   signInProblem,
 } from '../../lib/login-form.ts';
-import { SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
+import { ActionButton, Button, SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
 import { AutomaticCodesPanel } from '../two-factor/automatic-codes.tsx';
-import { type AccountOps, INPUT, Refusal, SelectField, Tabs } from './accounts-parts.tsx';
+import { type AccountOps, INPUT, Refusal, SelectField, Tabs, useSubmitAction } from './accounts-parts.tsx';
 import { AccountLivesIn } from './account-lives-in.tsx';
 import { AccountRulesRevoke } from './account-rules.tsx';
 import { MethodFields } from './method-fields.tsx';
@@ -115,8 +115,7 @@ function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, clien
   const problem = passwordLengthProblem(password.length);
   const changed = label.trim() !== account.label || username.trim() !== (account.username ?? '') || password.filled;
 
-  const save = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
+  const save = async (): Promise<void> => {
     if (!changed || problem !== undefined || label.trim() === '' || busy) return;
     const sending = password.read();
     const took = await ops.putAccount(account.id, {
@@ -128,10 +127,11 @@ function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, clien
     });
     if (took) password.clear();
   };
+  const saving = useSubmitAction(save);
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <form className="flex min-w-0 flex-col gap-3" data-accounts-panel="details" onSubmit={event => void save(event)}>
+      <form className="flex min-w-0 flex-col gap-3" data-accounts-panel="details" onSubmit={saving.onSubmit}>
         <label className="flex min-w-0 flex-col gap-1 text-cell font-medium text-fg">
           Name
           <input
@@ -167,27 +167,31 @@ function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, clien
         </label>
         <Refusal error={error} />
         <div className="flex flex-wrap gap-2">
-          <button
-            className="kt-btn min-h-[44px]"
+          <Button
+            busy={saving.spinner}
+            busyLabel="Saving…"
+            className="min-h-[44px]"
             data-accounts-save=""
-            data-variant="primary"
-            disabled={!changed || problem !== undefined || label.trim() === '' || busy}
+            disabled={!changed || problem !== undefined || label.trim() === '' || busy || saving.pending}
+            icon={<Check aria-hidden="true" size={14} />}
             type="submit"
+            variant="primary"
           >
             Save
-          </button>
+          </Button>
           {confirming ? (
             <>
-              <button
-                className="kt-btn min-h-[44px]"
+              <ActionButton
+                busyLabel="Removing…"
+                className="min-h-[44px]"
                 data-accounts-confirm-remove=""
-                data-variant="danger"
                 disabled={busy}
-                onClick={() => void ops.removeAccount(account.id).then(took => took && onClosed())}
-                type="button"
+                icon={<Trash2 aria-hidden="true" size={14} />}
+                onAction={() => ops.removeAccount(account.id).then(took => took && onClosed())}
+                variant="danger"
               >
                 Remove {account.label} and its sign-ins
-              </button>
+              </ActionButton>
               <button className="kt-btn min-h-[44px]" onClick={() => setConfirming(false)} type="button">
                 Keep it
               </button>
@@ -306,17 +310,18 @@ function KeyRow({
       </div>
       {confirming ? (
         <div className="flex flex-wrap gap-2">
-          <button
-            className="kt-btn min-h-[44px]"
+          <ActionButton
+            busyLabel="Removing…"
+            className="min-h-[44px]"
             data-accounts-key-confirm=""
-            data-variant="danger"
             disabled={busy}
-            onClick={() => void ops.removeKey(accountId, keyOf.id).then(() => setConfirming(false))}
-            type="button"
+            icon={<Trash2 aria-hidden="true" size={14} />}
+            onAction={() => ops.removeKey(accountId, keyOf.id).then(() => setConfirming(false))}
+            variant="danger"
           >
             Remove {keyOf.label}
             {keyOf.automatic ? ' and its saved key' : ''}
-          </button>
+          </ActionButton>
           <button className="kt-btn min-h-[44px]" onClick={() => setConfirming(false)} type="button">
             Keep it
           </button>
@@ -353,6 +358,18 @@ function AddKeyForm({
     return { kind, label: name };
   };
 
+  const submit = async (): Promise<void> => {
+    const next = body();
+    if (next === undefined || problem !== undefined || busy) return;
+    if (await ops.addKey(accountId, next)) {
+      setLabel('');
+      setFact('');
+      setApp('');
+      setOpen(false);
+    }
+  };
+  const adding = useSubmitAction(submit);
+
   if (!open)
     return (
       <div>
@@ -367,24 +384,12 @@ function AddKeyForm({
       </div>
     );
 
-  const submit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    const next = body();
-    if (next === undefined || problem !== undefined || busy) return;
-    if (await ops.addKey(accountId, next)) {
-      setLabel('');
-      setFact('');
-      setApp('');
-      setOpen(false);
-    }
-  };
-
   return (
     <form
       aria-label="Add a 2FA key"
       className="flex min-w-0 flex-col gap-3 rounded-panel border border-border p-panel"
       data-accounts-key-form=""
-      onSubmit={event => void submit(event)}
+      onSubmit={adding.onSubmit}
     >
       <p className="m-0 text-cell text-muted">
         This only writes down WHICH way the site asks, so a sign-in item can say so. It holds no code and no key.
@@ -451,15 +456,18 @@ function AddKeyForm({
         </SelectField>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <button
-          className="kt-btn min-h-[44px]"
+        <Button
+          busy={adding.spinner}
+          busyLabel="Adding…"
+          className="min-h-[44px]"
           data-accounts-key-add=""
-          data-variant="primary"
-          disabled={busy || label.trim() === '' || problem !== undefined}
+          disabled={busy || label.trim() === '' || problem !== undefined || adding.pending}
+          icon={<Plus aria-hidden="true" size={14} />}
           type="submit"
+          variant="primary"
         >
           Add 2FA key
-        </button>
+        </Button>
         <button className="kt-btn min-h-[44px]" onClick={() => setOpen(false)} type="button">
           Cancel
         </button>
@@ -524,6 +532,20 @@ function AddSiteForm({
   const problem = signInProblem(draft);
   const ready = domains.length > 0 && problem === undefined;
 
+  const submit = async (): Promise<void> => {
+    if (!ready || busy) return;
+    const method = methodOfDraft(draft);
+    const took = await ops.addSignIn(account.id, {
+      place: { kind: 'site', domains, match: [] },
+      ...(draft.method === 'password' ? {} : { method }),
+    });
+    if (took) {
+      setDraft({ method: 'password', ssoName: '', via: '', domains: '' });
+      setOpen(false);
+    }
+  };
+  const adding = useSubmitAction(submit);
+
   if (!open)
     return (
       <div>
@@ -538,26 +560,12 @@ function AddSiteForm({
       </div>
     );
 
-  const submit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (!ready || busy) return;
-    const method = methodOfDraft(draft);
-    const took = await ops.addSignIn(account.id, {
-      place: { kind: 'site', domains, match: [] },
-      ...(draft.method === 'password' ? {} : { method }),
-    });
-    if (took) {
-      setDraft({ method: 'password', ssoName: '', via: '', domains: '' });
-      setOpen(false);
-    }
-  };
-
   return (
     <form
       aria-label="Add a site"
       className="flex min-w-0 flex-col gap-3 rounded-panel border border-border p-panel"
       data-accounts-site-form=""
-      onSubmit={event => void submit(event)}
+      onSubmit={adding.onSubmit}
     >
       <MethodFields
         disabled={busy}
@@ -572,15 +580,18 @@ function AddSiteForm({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <button
-          className="kt-btn min-h-[44px]"
+        <Button
+          busy={adding.spinner}
+          busyLabel="Adding…"
+          className="min-h-[44px]"
           data-accounts-site-add=""
-          data-variant="primary"
-          disabled={busy || !ready}
+          disabled={busy || !ready || adding.pending}
+          icon={<Plus aria-hidden="true" size={14} />}
           type="submit"
+          variant="primary"
         >
           Add site
-        </button>
+        </Button>
         <button className="kt-btn min-h-[44px]" onClick={() => setOpen(false)} type="button">
           Cancel
         </button>

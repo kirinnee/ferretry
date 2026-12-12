@@ -475,3 +475,39 @@ describe('QueuePageView search announcement (G6 · ARIA22)', () => {
     expect(region()).toHaveLength(0);
   });
 });
+
+for (const fail of [false, true]) {
+  test(`cancel shows a spinner, sends once and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    let calls = 0;
+    mounted = view({
+      handlers: {
+        edit: async () => {},
+        cancel: async () => {
+          calls += 1;
+          await new Promise<void>(resolve => {
+            release = resolve;
+          });
+          if (fail) throw new Error('Cancel refused');
+        },
+      },
+    });
+    const row = () => mounted!.root.findByProps({ 'data-queue-row': 'o1' });
+    const cancel = buttons(row(), 'Cancel message')[0]!;
+    await runAsync(async () => {
+      cancel.props.onClick();
+      cancel.props.onClick();
+    });
+    await runAsync(async () => {
+      await new Promise(resolve => setTimeout(resolve, 170));
+    });
+    expect(calls).toBe(1);
+    const busy = buttons(row(), 'Cancelling…')[0]!;
+    expect(busy.props.disabled).toBe(true);
+    expect(busy.findAllByProps({ 'data-spinner': '' })).toHaveLength(1);
+    await runAsync(async () => release());
+    expect(buttons(row(), 'Cancel message')[0]?.props.disabled).toBe(false);
+    expect(row().findAllByProps({ 'data-spinner': '' })).toHaveLength(0);
+    if (fail) expect(text(row())).toContain('Cancel refused');
+  });
+}

@@ -5,7 +5,7 @@
  * which. Nothing is sent before the person presses Move, and nothing here can read what is sealed.
  */
 import { type DaemonReach, useScreenHref } from '@ferretry/app';
-import { Spinner, useDialogFocus } from '@ferretry/app/ui';
+import { ActionButton, Button, Spinner, useDialogFocus } from '@ferretry/app/ui';
 import { Check, Circle, X } from 'lucide-react';
 import { type ReactNode, useId, useRef, useState } from 'react';
 import {
@@ -66,7 +66,9 @@ export function MoveMachine({
   const ref = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' });
-  const [retrying, setRetrying] = useState(false);
+  // Which side job is running (so only the button pressed shows the spinner, and every control stays off).
+  const [working, setWorking] = useState<'check' | 'retry' | 'release' | null>(null);
+  const retrying = working !== null;
   const [releaseNote, setReleaseNote] = useState('');
   const [released, setReleased] = useState(false);
   const [held, setHeld] = useState(false);
@@ -81,7 +83,7 @@ export function MoveMachine({
   });
 
   const checkHeld = async (): Promise<void> => {
-    setRetrying(true);
+    setWorking('check');
     setCheckNote('');
     setCheckFailed(false);
     try {
@@ -94,7 +96,7 @@ export function MoveMachine({
       setCheckNote(messageOf(error));
       setCheckFailed(true);
     } finally {
-      setRetrying(false);
+      setWorking(null);
     }
   };
 
@@ -201,24 +203,29 @@ export function MoveMachine({
                   <button type="button" className="kt-btn" onClick={onClose}>
                     Cancel
                   </button>
-                  <button
-                    type="button"
-                    className="kt-btn"
-                    data-variant="primary"
+                  <ActionButton
+                    variant="primary"
                     disabled={picked === undefined}
-                    onClick={() => {
+                    onAction={async () => {
                       const to = candidates.find(each => each.daemon === picked);
-                      if (to !== undefined) void look(to, folder);
+                      if (to !== undefined) await look(to, folder);
                     }}
                   >
                     Check what would move
-                  </button>
+                  </ActionButton>
                 </div>
               </>
             )}
-            <button type="button" className="kt-btn self-end" disabled={busy} onClick={() => void checkHeld()}>
+            <Button
+              type="button"
+              className="self-end"
+              busy={working === 'check'}
+              busyLabel="Checking…"
+              disabled={busy}
+              onClick={() => void checkHeld()}
+            >
               Check for an interrupted move
-            </button>
+            </Button>
             {checkNote === '' ? null : (
               <p className="m-0 text-meta" role={checkFailed ? 'alert' : 'status'}>
                 {checkNote}
@@ -341,12 +348,13 @@ export function MoveMachine({
             )}
             <div className="flex flex-wrap justify-end gap-sm">
               {phase.moved.retryComplete === undefined ? null : (
-                <button
+                <Button
                   type="button"
-                  className="kt-btn"
+                  busy={working === 'retry'}
+                  busyLabel="Retrying…"
                   disabled={busy}
                   onClick={async () => {
-                    setRetrying(true);
+                    setWorking('retry');
                     try {
                       const moved = await phase.moved.retryComplete?.();
                       if (moved !== undefined) {
@@ -354,12 +362,12 @@ export function MoveMachine({
                         onMoved();
                       }
                     } finally {
-                      setRetrying(false);
+                      setWorking(null);
                     }
                   }}
                 >
                   Retry completion and start
-                </button>
+                </Button>
               )}
               <button type="button" className="kt-btn" disabled={busy} onClick={onClose}>
                 Close
@@ -410,12 +418,14 @@ export function MoveMachine({
                 {releaseNote}
               </p>
             )}
-            <button
+            <Button
               type="button"
-              className="kt-btn self-end"
-              disabled={released}
+              className="self-end"
+              busy={working === 'release'}
+              busyLabel="Releasing…"
+              disabled={released || busy}
               onClick={async () => {
-                setRetrying(true);
+                setWorking('release');
                 try {
                   await releaseMove(ferret, machineOf(from));
                   setReleased(true);
@@ -436,12 +446,12 @@ export function MoveMachine({
                 } catch (error) {
                   setReleaseNote(messageOf(error));
                 } finally {
-                  setRetrying(false);
+                  setWorking(null);
                 }
               }}
             >
               Release this move on {from.machine}
-            </button>
+            </Button>
           </section>
         ) : null}
       </div>

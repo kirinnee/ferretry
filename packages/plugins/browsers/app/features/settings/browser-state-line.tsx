@@ -1,4 +1,5 @@
 import { Button, Loading, SetupNote, SetupSection } from '@ferretry/app/ui';
+import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { BrowserStateView, LOOPBACK_FIREWALL_STATES } from '../../../contract/index.ts';
 import type { CallClient } from '../../lib/clients.ts';
@@ -86,7 +87,16 @@ export function BrowserStateLine({
         >
           {online && reading.kind === 'reading' ? <Loading kind="bar" label={words} /> : words}
         </p>
-        <Button type="button" size="sm" data-browser-state-refresh="" disabled={!online} onClick={() => void load()}>
+        <Button
+          type="button"
+          size="sm"
+          data-browser-state-refresh=""
+          busy={online && reading.kind === 'reading'}
+          busyLabel="Checking…"
+          icon={<RefreshCw size={16} aria-hidden="true" />}
+          disabled={!online}
+          onClick={() => void load()}
+        >
           Refresh
         </Button>
       </div>

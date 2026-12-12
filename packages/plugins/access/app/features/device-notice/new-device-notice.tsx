@@ -30,6 +30,7 @@
  */
 
 import { useBanner } from '@ferretry/app';
+import { Button } from '@ferretry/app/ui';
 import { Check, CircleAlert, ShieldAlert, Trash2, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { type PairedDevice, type PairedDevicesView, PairedDevicesViewSchema } from '../../../contract/index.ts';
@@ -233,17 +234,19 @@ function MachineNewDevices({
           <Check size={14} aria-hidden="true" />
           That was me
         </button>
-        <button
+        <Button
           type="button"
-          className="kt-btn min-h-[44px] disabled:cursor-not-allowed disabled:opacity-60"
-          data-variant="danger"
+          className="min-h-[44px] disabled:cursor-not-allowed disabled:opacity-60"
+          variant="danger"
           data-new-device-remove=""
-          disabled={busy || client === null}
+          busy={busy}
+          busyLabel="Removing…"
+          icon={<Trash2 size={14} aria-hidden="true" />}
+          disabled={client === null}
           onClick={() => void removeIt(device)}
         >
-          <Trash2 size={14} aria-hidden="true" />
           Remove it
-        </button>
+        </Button>
       </div>
       {failure?.deviceId === device.id ? (
         <p

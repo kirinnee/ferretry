@@ -184,6 +184,38 @@ describe('editing the lanes', () => {
     expect(call.save.layout.lanes.find(lane => lane.id === 'implement')?.name).toBe('Build');
   });
 
+  it('B5-24 shows Save lanes as working while the machine answers, and a second press saves once', async () => {
+    // Arrange
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const actions = recorder();
+    const held: Recorded = {
+      ...actions,
+      saveLanes: async (...args) => {
+        await gate;
+        return actions.saveLanes(...args);
+      },
+    };
+    const view = await show(editor(laneSetFor(), held));
+    await type(byLabel(view, 'Name of lane implement'), 'Build');
+
+    // Act
+    const save = buttonSaying(view, 'Save lanes');
+    await click(save);
+
+    // Assert
+    expect(save.getAttribute('aria-busy')).toBe('true');
+    expect(save.disabled).toBe(true);
+    expect(save.textContent).toBe('Saving…');
+    await click(save);
+    await interact(async () => {
+      release();
+      await gate;
+    });
+    expect(actions.calls).toHaveLength(1);
+    expect(buttonSaying(view, 'Save lanes').getAttribute('aria-busy')).toBeNull();
+  });
+
   it('changes the category, the triggers, the owner gate and the stale time of a lane', async () => {
     // Arrange
     const actions = recorder();

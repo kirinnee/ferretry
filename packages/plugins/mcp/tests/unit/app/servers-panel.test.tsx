@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
-import { type Mounted, must, noteClientDaemon, WithSlotPanels } from '@ferretry/app/testing';
+import { interact, type Mounted, must, noteClientDaemon, WithSlotPanels } from '@ferretry/app/testing';
 import {
   isMcpRowSlotProps,
   MCP_INSTALL_SLOT,
@@ -303,6 +303,7 @@ describe('DOM tests — the mcp-servers panel', () => {
 
     answers[START] = mcpFlow({ component: NOTION_SUBJECT });
     answers[FINISH] = completion();
+    answers['DELETE /v1/mcp/auth/flows/:flowId'] = { flowId: 'mcp-flow-one', cancelled: true };
     const readsBefore = calls.filter(call => call.route === SERVERS).length;
     await click(root, '[data-mcp-sign-in="notion"]');
     expect(root.querySelector('[data-mcp-failure="sign-in"]')).toBeNull();
@@ -496,3 +497,32 @@ describe('DOM tests — which re-reads are a person’s press', () => {
     expect(serverReads(calls)).toEqual([undefined, false, undefined]);
   });
 });
+
+for (const fail of [false, true]) {
+  it(`Check spins, sends once and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    const { root, calls } = await panel({
+      [CHECK]: async () => {
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        if (fail) throw new Error('Check refused');
+        return checked();
+      },
+    });
+    const button = must(root.querySelector<HTMLButtonElement>('[data-mcp-check="notion"]'), 'Check');
+    await interact(() => {
+      button.click();
+      button.click();
+    });
+    expect(calls.filter(call => call.route === CHECK)).toHaveLength(1);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.querySelector('[data-spinner]')).not.toBeNull();
+    await interact(() => release());
+    await settle();
+    expect(button.getAttribute('aria-busy')).toBeNull();
+    expect(button.querySelector('[data-spinner]')).toBeNull();
+    expect(button.disabled).toBe(false);
+    if (fail) expect(root.textContent).toContain('Check refused');
+  });
+}

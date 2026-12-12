@@ -3,7 +3,7 @@
  * it, over a scripted client.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import { type Mounted, must } from '@ferretry/app/testing';
+import { interact, type Mounted, must } from '@ferretry/app/testing';
 import { AddMcpForm } from '../../../app/views/add-mcp-form.tsx';
 import { mcpFlow, scriptedClient, type Call, type Answers } from './mcp-fixtures.ts';
 import { click, mountSettled, settle, text, type } from './mcp-view-support.tsx';
@@ -779,3 +779,66 @@ describe('mcp#2 Add MCP server — Every ferret', () => {
     expect(root.querySelector<HTMLButtonElement>('[data-action-submit]')?.disabled).toBe(false);
   });
 });
+
+for (const fail of [false, true]) {
+  it(`marks Add busy, sends once and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    const { root, calls } = await open({
+      [PREVIEW_PROJECT]: projectPreview(),
+      [ADD_PROJECT]: async () => {
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        if (fail) throw new Error('Add refused');
+        return projectAdded;
+      },
+    });
+    await fillCommand(root);
+    await interact(() => {
+      const form = must(root.querySelector('form[data-add-mcp]'), 'add form');
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(calls.filter(call => call.route === ADD_PROJECT)).toHaveLength(1);
+    expect(root.querySelector('form')?.getAttribute('aria-busy')).toBe('true');
+    expect(root.querySelector('[data-action-submit] [data-spinner]')).not.toBeNull();
+    await interact(() => release());
+    await settle();
+    expect(root.querySelector('form')?.getAttribute('aria-busy')).not.toBe('true');
+    expect(root.querySelector('[data-spinner]')).toBeNull();
+    if (fail) expect(root.querySelector('[role="alert"]')?.textContent).toContain('Add refused');
+    else expect(root.querySelector('[data-add-mcp-added]')).not.toBeNull();
+  });
+
+  it(`spins on Restart now, sends once and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    const { root, calls } = await open({
+      [PREVIEW_PROJECT]: projectPreview(),
+      [ADD_PROJECT]: projectAdded,
+      [RESTART]: async () => {
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        if (fail) throw new Error('Reload refused');
+        return { restarted: [{ id: 'f1' }], queued: [], skipped: [], failed: [] };
+      },
+    });
+    await fillCommand(root);
+    await submit(root);
+    await click(root, '[data-add-mcp-reload]');
+    await interact(() => {
+      const button = must(root.querySelector<HTMLButtonElement>('[data-add-mcp-reload-confirm]'), 'restart');
+      button.click();
+      button.click();
+    });
+    const button = must(root.querySelector<HTMLButtonElement>('[data-add-mcp-reload-confirm]'), 'pending restart');
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.querySelector('[data-spinner]')).not.toBeNull();
+    expect(calls.filter(call => call.route === RESTART)).toHaveLength(1);
+    await interact(() => release());
+    await settle();
+    expect(root.querySelector('[data-spinner]')).toBeNull();
+    if (fail) expect(root.querySelector('[role="alert"]')?.textContent).toContain('Reload refused');
+  });
+}

@@ -10,7 +10,8 @@ import type {
   SignInId,
   TwoFactorId,
 } from '../../../contract/routes/index.ts';
-import { type ReactNode, useId } from 'react';
+import { type FormEvent, type ReactNode, useId } from 'react';
+import { useBusyAction } from '@ferretry/app/ui';
 
 /** A write reports whether the daemon took it, so a form clears only then. */
 type Took = Promise<boolean>;
@@ -96,4 +97,25 @@ export function SelectField({
       {children(id)}
     </div>
   );
+}
+
+/**
+ * A form whose Save waits (B5-24): the submit runs through the shared busy action, so the Save button shows a spinner
+ * while the daemon works and a second press (or Enter) sends once. A write here never rejects (the screen shows the
+ * daemon's refusal in its own line), and a surprise failure still ends the wait.
+ */
+export function useSubmitAction(action: () => unknown): {
+  readonly onSubmit: (event: FormEvent) => void;
+  readonly pending: boolean;
+  readonly spinner: boolean;
+} {
+  const work = useBusyAction(action);
+  return {
+    onSubmit: event => {
+      event.preventDefault();
+      void work.run();
+    },
+    pending: work.pending,
+    spinner: work.spinner,
+  };
 }
