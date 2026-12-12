@@ -30,7 +30,7 @@ import {
   fetchLessonsProposals,
   lessonsErrorMessage,
 } from './api.ts';
-import { Button } from '@ferretry/app/ui';
+import { ActionButton, Button } from '@ferretry/app/ui';
 import {
   emptyTabSentence,
   LESSON_TABS,
@@ -185,19 +185,20 @@ function LessonsHub({
               <Button size="sm" className="min-h-[44px]" onClick={() => setScanScope({ kind: 'not-passive' })}>
                 Details
               </Button>
-              <Button
+              <ActionButton
                 size="sm"
                 variant="danger"
                 className="min-h-[44px]"
-                onClick={() =>
-                  void scanControl.cancel().then(
+                busyLabel="Cancelling…"
+                onAction={() =>
+                  scanControl.cancel().then(
                     () => setNotice('Scan cancelled.'),
                     (reason: unknown) => setNotice(lessonsErrorMessage(reason)),
                   )
                 }
               >
                 Cancel
-              </Button>
+              </ActionButton>
             </div>
             <ScanProgressBar percent={scanPercent(scan)} />
           </section>

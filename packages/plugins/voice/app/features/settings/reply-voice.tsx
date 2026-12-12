@@ -4,7 +4,7 @@
  * read by this device's own voice. "Hear it" speaks one sentence through the real path (stream, machine, sound) and says
  * how long the first sound took, so what the person hears and what it cost are the same test.
  */
-import { AlertTriangle, Check, Download, RotateCcw, Trash2, Volume2, Zap } from 'lucide-react';
+import { AlertTriangle, Check, Download, RotateCcw, Trash2, Volume2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReplyVoiceView } from '../../../contract/index.ts';
 import type { ReplyState } from '../../../contract/index.ts';
@@ -22,9 +22,15 @@ import {
   type VoiceStreamHandle,
 } from '../../lib/stream/voice-stream.ts';
 import { SettingRow, useOptionalVoiceClient, type VoicePluginClient } from '../../shell-voice.ts';
-import { installReplyVoice, readReplyVoice, removeReplyVoice, type VoiceEngineClient } from './voice-engine-api.ts';
+import {
+  cancelReplyVoice,
+  installReplyVoice,
+  readReplyVoice,
+  removeReplyVoice,
+  type VoiceEngineClient,
+} from './voice-engine-api.ts';
+import { useInstallPoll } from './use-install-poll.ts';
 
-const POLL_MS = 1_000;
 const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000).toLocaleString('en-US')} MB`;
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
 const reason = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
@@ -80,6 +86,11 @@ export interface ReplyVoiceState {
   readonly error: string | null;
   readonly install: () => void;
   readonly remove: () => void;
+  /** Stops the install that is running on the machine; the machine answers once it has stopped. */
+  readonly cancel: () => void;
+  /** The machine could not be reached while it was installing: the progress shown would be stale. */
+  readonly lost: boolean;
+  readonly recheck: () => void;
 }
 
 /** Reads the machine's reply voice, and again every second for as long as it is installing. */
@@ -99,28 +110,12 @@ export function useReplyVoice(client: VoiceEngineClient | null): ReplyVoiceState
     };
   }, [client]);
 
-  const installing = view?.state === 'installing';
-  useEffect(() => {
-    if (!installing || client === null) return undefined;
-    let current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = (): void => {
-      timer = setTimeout(() => {
-        void readReplyVoice(client)
-          .then(read => {
-            if (!current) return;
-            setView(read);
-            if (read.state === 'installing') poll();
-          })
-          .catch(cause => current && setError(reason(cause)));
-      }, POLL_MS);
-    };
-    poll();
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [installing, client]);
+  const { lost, recheck } = useInstallPoll({
+    client,
+    installing: view?.state === 'installing',
+    read: readReplyVoice,
+    apply: setView,
+  });
 
   const act = useCallback(
     async (work: (active: VoiceEngineClient) => Promise<ReplyVoiceView>) => {
@@ -144,6 +139,9 @@ export function useReplyVoice(client: VoiceEngineClient | null): ReplyVoiceState
     error,
     install: () => void act(installReplyVoice),
     remove: () => void act(removeReplyVoice),
+    cancel: () => void act(cancelReplyVoice),
+    lost,
+    recheck,
   };
 }
 
@@ -396,7 +394,7 @@ export interface ReplyVoiceRowProps {
 }
 
 export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }: ReplyVoiceRowProps) {
-  const { view, busy, error } = state;
+  const { view, busy, error, lost } = state;
   if (view === null) return null;
   const percent = view.sizeBytes === 0 ? 0 : Math.min(100, Math.round((view.doneBytes / view.sizeBytes) * 100));
   return (
@@ -415,7 +413,13 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
             className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint"
             data-voice-reply-state={view.state}
           >
-            {view.state === 'installing' ? 'Installing' : view.state === 'failed' ? 'Needs attention' : 'Not installed'}
+            {view.state === 'installing'
+              ? 'Installing'
+              : view.state === 'failed'
+                ? view.failure?.code === 'cancelled'
+                  ? 'Cancelled'
+                  : 'Needs attention'
+                : 'Not installed'}
           </span>
         )
       }
@@ -436,7 +440,13 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
     >
       <div className="fy-vs-body">
         <p className="fy-vs-note text-fg">{`${REPLY_MODEL_NAME}, on ${view.machine}`}</p>
-        {view.state === 'installing' && (
+        {view.state === 'installing' && lost && (
+          <p role="alert" className="fy-vs-note" data-tone="warn" data-voice-reply-lost="">
+            <AlertTriangle size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" />
+            Lost touch with {view.machine}. The download may still be going there.
+          </p>
+        )}
+        {view.state === 'installing' && !lost && (
           <>
             <div
               role="progressbar"
@@ -480,6 +490,16 @@ export function ReplyVoiceRow({ state, speechReady, hear, provider = 'kokoro' }:
           </p>
         )}
         <div className="fy-vs-field">
+          {view.state === 'installing' && lost && (
+            <button type="button" className="kt-btn" data-voice-reply-recheck="" onClick={state.recheck}>
+              Check again
+            </button>
+          )}
+          {view.state === 'installing' && (
+            <button type="button" className="kt-btn" data-voice-reply-cancel="" disabled={busy} onClick={state.cancel}>
+              <X size={14} aria-hidden="true" /> {busy ? 'Stopping…' : 'Cancel install'}
+            </button>
+          )}
           {(view.state === 'not_installed' || view.state === 'failed') && (
             <button type="button" className="kt-btn" data-variant="primary" disabled={busy} onClick={state.install}>
               <Download size={14} aria-hidden="true" />{' '}

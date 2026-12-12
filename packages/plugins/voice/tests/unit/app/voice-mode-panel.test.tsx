@@ -3,6 +3,7 @@ import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manif
 import type { ReactElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import type { StreamSnapshot } from '../../../contract/index.ts';
+import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
 import {
@@ -17,9 +18,10 @@ import { IDLE, type ReadAloudController, type ReadAloudState } from '../../../ap
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
 /**
- * Voice mode's panel in front of the composer (`conversation.composer`), against a fake machine: the composer is hidden
- * but never dropped, one chat stream opens for THIS ferret, the machine's words and state are shown, mute is zero samples,
- * a reply being read mutes the microphone, End restores the composer, and a refusal leaves a sentence.
+ * Voice mode's runner beside the composer (`conversation.composer`), against a fake machine: there is NO panel (the composer
+ * is never hidden or replaced), one chat stream opens for THIS ferret, what the machine is doing goes to the store for the
+ * Talk button to show, mute is zero samples, a reply being read mutes the microphone, ending leaves the composer as it was,
+ * and a refusal leaves a sentence.
  */
 
 let mounted: Mounted | null = null;
@@ -72,8 +74,11 @@ const rig = () => {
   };
   let reading: ReadAloudState = IDLE;
   const heard = new Set<() => void>();
+  const silences: boolean[] = [];
   const reader = {
     supported: true,
+    setSilent: (on: boolean) => void silences.push(on),
+    stop: () => undefined,
     getState: () => reading,
     subscribe: (listener: () => void) => {
       heard.add(listener);
@@ -85,6 +90,7 @@ const rig = () => {
   return {
     sent,
     closes,
+    silences,
     store,
     client,
     reader,
@@ -130,6 +136,8 @@ const settle = async (): Promise<void> => {
 };
 const q = (selector: string): Element | null => mounted?.container.querySelector(selector) ?? null;
 const text = (selector: string): string => q(selector)?.textContent ?? '';
+/** What the Talk button is told: the runner's one output while voice mode is on. */
+const said = (r: ReturnType<typeof rig>) => r.store.get('ferret-1').status;
 
 const start = async (r: ReturnType<typeof rig>): Promise<void> => {
   await interact(() => r.store.start('ferret-1', 'desk'));
@@ -142,12 +150,11 @@ describe('voice mode in front of the composer', () => {
     const r = rig();
     mounted = await mount(tree(r));
     expect(q('[data-composer]')).not.toBeNull();
-    expect(q('[data-voice-mode-composer]')?.getAttribute('data-voice-mode-composer')).toBe('shown');
     expect(q('[data-voice-mode]')).toBeNull();
     expect(r.opened()).toBe(0);
   });
 
-  test('on: the composer is hidden but the very same one stays mounted, and one chat stream opens for this ferret', async () => {
+  test('on: no panel opens, the composer stays exactly as it was and shown, and one chat stream opens for this ferret', async () => {
     const r = rig();
     mounted = await mount(tree(r));
     const box = q('[data-composer]') as HTMLTextAreaElement;
@@ -163,36 +170,40 @@ describe('voice mode in front of the composer', () => {
       ferretId: 'ferret-1',
       session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),
     });
-    expect(q('[data-voice-mode]')).not.toBeNull();
+    // The overlay is gone: nothing but the composer is drawn, and it is not hidden.
+    expect(q('[data-voice-mode]')).toBeNull();
+    expect(q('[data-voice-mode-status]')).toBeNull();
+    expect(mounted.container.querySelectorAll('section').length).toBe(0);
     expect(q('[data-composer]')).toBe(box);
-    expect((q('[data-voice-mode-composer]') as HTMLElement).style.display).toBe('none');
+    expect(box.closest('[style*="display: none"]')).toBeNull();
     expect(box.value).toBe('half a thought');
   });
 
-  test('End closes the stream, stops the microphone, tells the machine, and gives the same composer back with its draft', async () => {
+  test("ending (the Talk button's Stop) closes the stream, stops the microphone, tells the machine, and leaves the same composer with its draft", async () => {
     const r = rig();
     mounted = await mount(tree(r));
     const box = q('[data-composer]') as HTMLTextAreaElement;
     box.value = 'keep me';
     await start(r);
-    await interact(() => (q('[data-voice-mode-end]') as HTMLButtonElement).click());
+    await interact(() => r.store.end('ferret-1'));
     expect(r.uplinks().at(-1)?.control).toBe('end');
     expect(r.closes).toEqual([1000]);
     expect(r.micStops()).toBe(1);
     expect(r.store.get('ferret-1').active).toBe(false);
-    expect(q('[data-voice-mode]')).toBeNull();
     expect(q('[data-composer]')).toBe(box);
     expect(box.value).toBe('keep me');
     expect(q('[data-voice-mode-notice]')).toBeNull();
   });
 
-  test("shows the machine's state and the words it hears, and Working while the ferret works", async () => {
+  test("tells the Talk button the machine's state, in words, and Working while the ferret works; draws nothing itself", async () => {
     const r = rig();
     mounted = await mount(tree(r));
     await start(r);
-    expect(text('[data-voice-mode-status]')).toContain('Loading speech on desk');
+    expect(said(r).sentence).toContain('Loading speech on desk');
+    expect(said(r).state).toBe('loading');
     await interact(() => r.listeners().onFrame(unit()));
-    expect(text('[data-voice-mode-status]')).toContain('Listening');
+    expect(said(r).sentence).toContain('Listening');
+    expect(said(r).state).toBe('listening');
     await interact(() =>
       r.listeners().onFrame(
         unit({
@@ -202,30 +213,36 @@ describe('voice mode in front of the composer', () => {
         }),
       ),
     );
-    expect(text('[data-voice-mode-status]')).toContain('Hearing you');
-    expect(text('[data-voice-mode-words]')).toBe('fix tests');
-    expect(q('[data-voice-mode-words]')?.getAttribute('data-final')).toBe('false');
+    expect(said(r).sentence).toContain('Hearing you');
+    // What was heard is the person's message in the chat once it is sent: it is not drawn here as live words.
+    expect(mounted.container.textContent).not.toContain('fix tests');
+    expect(q('[data-voice-mode-words]')).toBeNull();
+    // A turn that went well needs no sentence (the chat shows the message); one that did not says so.
     await interact(() => r.listeners().onFrame(unit({ turn: 1, last: { turn: 1, outcome: 'sent' } })));
-    expect(text('[data-voice-mode-outcome]')).toBe('Sent.');
+    expect(said(r).sentence).not.toContain('Sent.');
+    await interact(() => r.listeners().onFrame(unit({ turn: 2, last: { turn: 2, outcome: 'failed' } })));
+    expect(said(r).sentence).toContain('could not turn that into words');
     await mounted.render(tree(r, { state: 'working', live: true }));
-    expect(text('[data-voice-mode-status]')).toContain('Working');
+    expect(said(r).sentence).toContain('Working');
+    expect(said(r).state).toBe('working');
     // A turn the chat did not read live from the daemon is never claimed as working.
     await mounted.render(tree(r, { state: 'working', live: false }));
-    expect(text('[data-voice-mode-status]')).toContain('Listening');
+    expect(said(r).sentence).toContain('Listening');
   });
 
-  test('Mute uploads zero samples and says so; Unmute brings the audio back', async () => {
+  test('a Mute (from the lock screen: there is no Mute button) uploads zero samples and says so; Unmute brings the audio back', async () => {
     const r = rig();
     mounted = await mount(tree(r));
     await start(r);
-    await interact(() => (q('[data-voice-mode-mute]') as HTMLButtonElement).click());
+    await interact(() => r.store.setMuted('ferret-1', true));
     r.pcm(900);
     r.pcm(900);
     const muted = r.uplinks().slice(-2);
     expect(muted[0]?.control).toBe('muted');
     expect(unitValue(muted[1]?.packet ?? micUnit(1).packet)).toBe(0);
-    expect(text('[data-voice-mode-status]')).toContain('Muted');
-    await interact(() => (q('[data-voice-mode-mute]') as HTMLButtonElement).click());
+    expect(said(r).sentence).toContain('Muted');
+    expect(said(r).state).toBe('muted');
+    await interact(() => r.store.setMuted('ferret-1', false));
     r.pcm(900);
     r.pcm(900);
     const back = r.uplinks().slice(-2);
@@ -242,7 +259,8 @@ describe('voice mode in front of the composer', () => {
     r.pcm(700);
     expect(r.uplinks().slice(-2)[0]?.control).toBe('muted');
     expect(unitValue(r.uplinks().at(-1)?.packet ?? micUnit(1).packet)).toBe(0);
-    expect(text('[data-voice-mode-status]')).toContain('Reading the reply');
+    expect(said(r).sentence).toContain('Reading the reply');
+    expect(said(r).voice).toBe('device');
     await r.setReading(false);
     r.pcm(700);
     expect(r.uplinks().at(-1)?.control).toBe('unmuted');
@@ -260,9 +278,8 @@ describe('voice mode in front of the composer', () => {
     );
     await interact(() => r.listeners().onClose('voice chat needs the fleet permission as well', 4403));
     expect(r.store.get('ferret-1').active).toBe(false);
-    expect(q('[data-voice-mode]')).toBeNull();
     expect(text('[data-voice-mode-notice]')).toContain('Voice chat needs fleet permission.');
-    expect((q('[data-voice-mode-composer]') as HTMLElement).style.display).toBe('contents');
+    expect(q('[data-composer]')).not.toBeNull();
     await interact(() => (q('[data-voice-mode-notice] button') as HTMLButtonElement).click());
     expect(q('[data-voice-mode-notice]')).toBeNull();
   });
@@ -346,8 +363,8 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     mounted = await mount(tree(r));
     await warm(r);
     await r.tellMic({ paused: true });
-    expect(text('[data-voice-mode-status]')).toContain('Mic paused');
-    expect(q('[data-voice-mode]')?.getAttribute('data-state')).toBe('muted');
+    expect(said(r).sentence).toContain('Mic paused');
+    expect(said(r).state).toBe('muted');
     expect(r.micMuted()).toBe(true);
     expect(r.closes).toHaveLength(0);
     expect(r.store.get('ferret-1').active).toBe(true);
@@ -360,8 +377,8 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     mounted = await mount(tree(r));
     await warm(r);
     await r.tellMic({ paused: true });
-    expect(text('[data-voice-mode-status]')).toContain('Mic paused');
-    expect(text('[data-voice-mode-status]')).toContain('Resume');
+    expect(said(r).sentence).toContain('Mic paused');
+    expect(text('[data-voice-mode-resume-notice]')).toContain('Tap Resume');
     const resume = q('[data-voice-mode-resume]') as HTMLButtonElement;
     expect(resume.textContent).toContain('Resume');
     await interact(() => resume.click());
@@ -376,7 +393,7 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     await interact(() => void document.dispatchEvent(new Event('visibilitychange')));
     await r.tellMic({ paused: true });
     expect(q('[data-voice-mode-resume]')).toBeNull();
-    expect(text('[data-voice-mode-status]')).toContain('back when this page is');
+    expect(said(r).sentence).toContain('back when this page is');
     Reflect.deleteProperty(document, 'visibilityState');
     await interact(() => void document.dispatchEvent(new Event('visibilitychange')));
     expect(q('[data-voice-mode-resume]')).not.toBeNull();
@@ -389,10 +406,11 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     await r.tellMic({ paused: true });
     await r.tellMic({ paused: false });
     expect(r.micMuted()).toBe(false);
-    expect(text('[data-voice-mode-mic-note]')).toBe('Mic back');
-    expect(text('[data-voice-mode-status]')).toContain('Listening');
+    expect(q('[data-voice-mode-resume]')).toBeNull();
+    expect(said(r).sentence).toContain('Mic back.');
+    expect(said(r).sentence).toContain('Listening');
     await interact(() => new Promise(resolve => setTimeout(resolve, 3_100)));
-    expect(q('[data-voice-mode-mic-note]')).toBeNull();
+    expect(said(r).sentence).not.toContain('Mic back');
   }, 10_000);
 
   test('a reopen that failed shows why and a Resume button, which asks the microphone to try again', async () => {
@@ -400,7 +418,8 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     mounted = await mount(tree(r));
     await warm(r);
     await r.tellMic({ paused: true, failure: 'The microphone is blocked. Allow it for this site, then tap Resume.' });
-    expect(text('[data-voice-mode-status]')).toContain('blocked');
+    expect(said(r).sentence).toContain('blocked');
+    expect(text('[data-voice-mode-resume-notice]')).toContain('blocked');
     const resume = q('[data-voice-mode-resume]') as HTMLButtonElement;
     expect(resume.textContent).toContain('Resume');
     await interact(() => resume.click());
@@ -415,7 +434,7 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     await r.tellMic({ paused: true });
     await r.tellMic({ paused: false });
     expect(r.micMuted()).toBe(true);
-    expect(text('[data-voice-mode-status]')).toContain('Muted');
+    expect(said(r).sentence).toContain('Muted');
   });
 
   test('the "keep Ferretry open" banner is gone: a hidden page changes nothing the person sees', async () => {
@@ -426,7 +445,7 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     await interact(() => void document.dispatchEvent(new Event('visibilitychange')));
     Reflect.deleteProperty(document, 'visibilityState');
     expect(q('[data-voice-mode-keep-open]')).toBeNull();
-    expect(text('[data-voice-mode-status]')).not.toContain('Keep Ferretry');
+    expect(said(r).sentence).not.toContain('Keep Ferretry');
   });
 
   test('a new stream starts un-paused', async () => {
@@ -436,7 +455,7 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     await r.tellMic({ paused: true });
     await interact(() => r.store.end('ferret-1'));
     await start(r);
-    expect(text('[data-voice-mode-status]')).not.toContain('Mic paused');
+    expect(said(r).sentence).not.toContain('Mic paused');
   });
 
   test('the lock-screen controls name the ferret while voice mode is on', async () => {
@@ -458,6 +477,110 @@ describe('the microphone paused, not ended (V-11, B-3)', () => {
     expect(r.store.get('ferret-1').active).toBe(false);
     Reflect.deleteProperty(navigator, 'mediaSession');
     Reflect.deleteProperty(globalThis, 'MediaMetadata');
+  });
+});
+
+/** The Talk controls and the runner together, on one store, as the page has them. */
+const withControls = (r: ReturnType<typeof rig>): ReactElement => (
+  <ReadAloudProvider controller={r.reader}>
+    <VoiceModeButton
+      client={{ call: async () => ({}), socket: undefined } as never}
+      ferretId="ferret-1"
+      store={r.store}
+    />
+    <VoiceModeSlot
+      client={r.client}
+      createMic={r.createMic}
+      fallback={<textarea data-composer="" />}
+      ferretId="ferret-1"
+      store={r.store}
+      turn={{ state: 'your-turn', live: true }}
+    />
+  </ReadAloudProvider>
+);
+
+describe('the mute buttons, end to end', () => {
+  test('Mute microphone: no audio leaves (every unit after the press is silence), the waveform level reads flat, and Unmute brings it back', async () => {
+    const r = rig();
+    mounted = await mount(withControls(r));
+    await start(r);
+    r.pcm(900);
+    expect(r.store.level('ferret-1')).toBeGreaterThan(0);
+    expect(unitValue(r.uplinks().at(-1)?.packet ?? micUnit(1).packet)).toBe(900);
+
+    await interact(() => (q('[data-voice-mode-mic-mute]') as HTMLButtonElement).click());
+    expect(r.micMuted()).toBe(true);
+    r.pcm(900);
+    r.pcm(900);
+    r.pcm(900);
+    const afterMute = r.uplinks().slice(-3);
+    expect(afterMute.every(entry => unitValue(entry.packet) === 0)).toBe(true);
+    expect(afterMute[0]?.control).toBe('muted');
+    expect(r.store.level('ferret-1')).toBe(0);
+    expect(q('[data-voice-mode-mic-mute]')?.getAttribute('aria-pressed')).toBe('true');
+    // The stream stays open (a mute is not a stop), and the machine was told.
+    expect(r.closes).toHaveLength(0);
+
+    await interact(() => (q('[data-voice-mode-mic-mute]') as HTMLButtonElement).click());
+    r.pcm(900);
+    r.pcm(900);
+    expect(r.uplinks().slice(-2)[0]?.control).toBe('unmuted');
+    expect(unitValue(r.uplinks().at(-1)?.packet ?? new Uint8Array(2))).toBe(900);
+  });
+
+  test('Mute reply voice: the reader is told to say nothing, the microphone is untouched, and Unmute gives speech back; ending always gives it back', async () => {
+    const r = rig();
+    mounted = await mount(withControls(r));
+    await start(r);
+    expect(r.silences).toEqual([]);
+    await interact(() => (q('[data-voice-mode-reply-mute]') as HTMLButtonElement).click());
+    expect(r.silences).toEqual([true]);
+    expect(r.micMuted()).toBe(false);
+    expect(q('[data-voice-mode-reply-mute]')?.getAttribute('aria-pressed')).toBe('true');
+    await interact(() => (q('[data-voice-mode-reply-mute]') as HTMLButtonElement).click());
+    expect(r.silences).toEqual([true, false]);
+    await interact(() => (q('[data-voice-mode-reply-mute]') as HTMLButtonElement).click());
+    await interact(() => (q('[data-voice-mode-start]') as HTMLButtonElement).click());
+    expect(r.silences).toEqual([true, false, true, false]);
+    expect(r.store.get('ferret-1').active).toBe(false);
+  });
+
+  test('Stop (the Talk controls) closes the stream, stops the microphone and tells the machine', async () => {
+    const r = rig();
+    mounted = await mount(withControls(r));
+    await start(r);
+    await interact(() => (q('[data-voice-mode-start]') as HTMLButtonElement).click());
+    expect(r.uplinks().at(-1)?.control).toBe('end');
+    expect(r.closes).toEqual([1000]);
+    expect(r.micStops()).toBe(1);
+  });
+});
+
+describe('the screen is kept awake while voice mode is on', () => {
+  test('a wake lock is held while it runs and let go when it ends', async () => {
+    let held = 0;
+    Object.defineProperty(navigator, 'wakeLock', {
+      configurable: true,
+      value: {
+        request: async () => {
+          held += 1;
+          return {
+            release: async () => {
+              held -= 1;
+            },
+            addEventListener: () => undefined,
+          };
+        },
+      },
+    });
+    const r = rig();
+    mounted = await mount(tree(r));
+    await start(r);
+    expect(held).toBe(1);
+    await interact(() => r.store.end('ferret-1'));
+    await settle();
+    expect(held).toBe(0);
+    Reflect.deleteProperty(navigator, 'wakeLock');
   });
 });
 

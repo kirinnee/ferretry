@@ -6,7 +6,7 @@
  * that list is never drawn (the voice button was). Then the button is pressed: the sandbox machine has no speech installed
  * and cannot download any, so the proof of "it works end to end" here is that the press asks the machine and the page says
  * plainly why voice mode did not start. (Starting, hearing a spoken line and ending are proved against a fake machine in
- * `packages/plugins/voice/tests/integration/app/voice-mode-panel.visual.test.ts`.)
+ * `packages/plugins/voice/tests/integration/app/voice-mode-inline.visual.test.ts`.)
  *
  * Set `FY_VOICE_BUTTON_SHOTS_DIR` to keep the pictures.
  */

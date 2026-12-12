@@ -1,20 +1,25 @@
 /**
  * VOICE MODE: hands-free chat with a ferret, on the person's own machine.
  *
- * This file is the two halves of what stands in front of the composer (Conversation's `conversation.composer` slot):
+ * THERE IS NO PANEL. Voice works INLINE in the ordinary chat: what is heard arrives as the person's own message (the
+ * machine sends it after the pause), the reply is read aloud from the transcript, and the one thing drawn for the mode is the
+ * Talk button's own state (`voice-mode-button.tsx`: listening, speaking, stop). This file is the runner behind it, beside the
+ * composer (Conversation's `conversation.composer` slot):
  *
- *   - {@link VoiceModeSlot} is mounted for the whole chat. Off, it draws the composer exactly as it was. On, it keeps the
- *     composer MOUNTED but hidden — never dropped — so the draft, the caret and any attachments are the very ones that
- *     come back on End; and it draws the panel in the composer's place.
+ *   - {@link VoiceModeSlot} is mounted for the whole chat and draws the composer exactly as it was, always. Beside it, only
+ *     what needs the person's eyes: a notice when voice mode could not start or stopped by itself, and the words the machine
+ *     kept (`kept-words.tsx`).
  *   - {@link VoiceModeSession} exists only while voice mode is on. It opens the voice stream (`purpose: 'chat'`) to the
- *     machine, shows what the machine hears and what it is doing, and lets the person mute or end. It never sends a
- *     message: the MACHINE does, once, right after the pause (the stream's own rules: a fresh nonce echo from this
+ *     machine and tells the store what it is doing (`setStatus`), which the Talk button shows. It draws nothing of its own but a Resume notice
+ *     while the microphone is paused and only a tap brings it back. It never
+ *     sends a message: the MACHINE does, once, right after the pause (the stream's own rules: a fresh nonce echo from this
  *     device first, `docs/voice/stream.md` › The voice stream). A device that stops answering sends nothing.
  *
- * WHAT THE PERSON IS TOLD, IN WORDS. Loading, Listening, Hearing you, Working (the ferret's turn, read from the chat's
- * own live reading of the ferret, never guessed), Muted. A refused permission, a refused microphone or a browser that cannot
- * open a stream ends voice mode, gives the composer back and leaves one sentence above it; a machine that is LOST hands the
- * loop to the phone's own engine (`voice-mode-phone.tsx`, drawn by the page through `renderPhone`) with a banner that says why.
+ * WHAT THE PERSON IS TOLD, IN WORDS (the status sentence: the Talk button's tooltip and announcement). Loading, Listening,
+ * Hearing you, Working (the ferret's turn, read from the chat's own live reading of the ferret, never guessed), Muted. A
+ * refused permission, a refused microphone or a browser that cannot open a stream ends voice mode and leaves one sentence above
+ * the composer; a machine that is LOST hands the loop to the phone's own engine (`voice-mode-phone.tsx`, run by the page
+ * through `renderPhone`) with a line above the composer that says why.
  *
  * THE REPLY IS SPOKEN BY THE MACHINE, ELSE BY THIS DEVICE. While the panel is on, the page's read-aloud controller speaks
  * through the machine's reply voice (Kokoro, over this same stream; {@link createMachineSpeaker}), and falls back to the
@@ -36,11 +41,11 @@
  * is trusted to honour.
  */
 import { refusalSentence } from '../lib/stream/end-sentence.ts';
-import { Mic, MicOff, Square } from 'lucide-react';
+import { Mic } from 'lucide-react';
 import './voice-mode.css';
 import { SpeechInstallNotice } from './speech-install-offer.tsx';
 import { VoiceSettingsJump } from './voice-settings-jump.tsx';
-import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { ReplyState, StreamSnapshot, StreamState, TurnOutcome } from '../../contract/index.ts';
@@ -59,7 +64,7 @@ import {
 } from '../lib/stream/voice-stream.ts';
 import { createBargeInDetector } from '../lib/voice-mode/barge-in.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
-import { usePageVisible } from '../lib/voice-mode/wake.ts';
+import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
 import {
   backlogWatch,
   CLASS_SWITCH_MS,
@@ -70,7 +75,7 @@ import {
 } from '../lib/voice-mode/link-switch.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
 import { createMachineSpeaker } from '../lib/voice-mode/machine-speaker.ts';
-import './kept-words.tsx'; // fills the `belowStatus` slot (V-5)
+import './kept-words.tsx'; // fills the `notices` slot (V-5)
 import { SlotOutlet, voiceModeSlots } from '../lib/voice-mode/slots.tsx';
 import { shareStream } from '../lib/voice-mode/shared-stream.ts';
 import {
@@ -86,6 +91,7 @@ import {
   turnInFlight,
   withRestartNote,
 } from '../lib/voice-mode/phone-loop.ts';
+import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { Button, type VoicePluginClient } from '../shell-voice.ts';
 
@@ -103,18 +109,12 @@ const STATE_SENTENCE: Record<StreamState, (machine: string) => string> = {
   muted: () => 'Muted. Nothing you say leaves this device.',
 };
 
+/** What the machine says about a turn that ended badly. A good turn needs no sentence: the chat shows the message. */
 const OUTCOME_SENTENCE: Record<string, string> = {
-  sent: 'Sent.',
-  heard: 'Heard.',
   dropped: 'No words that time.',
   failed: 'The machine could not turn that into words. Try again.',
   cancelled: 'The machine did not hear back from this device, so nothing was sent.',
 };
-
-interface Heard {
-  readonly text: string;
-  readonly final: boolean;
-}
 
 export interface VoiceModeSlotProps {
   readonly ferretId: string;
@@ -230,13 +230,7 @@ export function VoiceModeSlot({
           turn={turn}
         />
       ) : null}
-      {/* Always the same place in the tree, so the composer is never remounted: only hidden while voice mode is on. */}
-      <div
-        data-voice-mode-composer={state.active ? 'hidden' : 'shown'}
-        style={{ display: state.active ? 'none' : 'contents' }}
-      >
-        {fallback}
-      </div>
+      {fallback}
     </>
   );
 }
@@ -274,10 +268,9 @@ function VoiceModeSession({
   classSwitch,
 }: SessionProps) {
   const [state, setState] = useState<StreamState>('loading');
-  const [heard, setHeard] = useState<Heard | null>(null);
   const [outcome, setOutcome] = useState<string | null>(null);
   // The person's Mute is the shared session's, so the phone's engine keeps it if this panel hands over to it.
-  const userMuted = useVoiceMode(store, ferretId).muted;
+  const { muted: userMuted, replyMuted } = useVoiceMode(store, ferretId);
   /** Whether the machine has a turn in flight (the person talking, or their words being finished), from its last snapshot. */
   const [inFlight, setInFlight] = useState(false);
   /** How many of this stream's uplink units the machine says it has looked at (`scanned`), until it says. */
@@ -290,14 +283,15 @@ function VoiceModeSession({
   /** How many units had gone to the machine when the handoff was first wanted: all of them must be seen before the stream is left. */
   const owed = useRef<number | null>(null);
   const handle = useRef<VoiceStreamHandle | null>(null);
-  /** The microphone of the open stream, for Resume. */
-  const micRef = useRef<MicSource | null>(null);
   /** Whether the microphone is paused (the system took it, or the page was hidden and it went quiet) while the stream stays open. */
   const [micState, setMicState] = useState<MicState>({ paused: false });
   const micPaused = micState.paused;
   /** A pause on a showing page has no "back when this page is" to wait for: it needs the person's Resume. */
   const pageVisible = usePageVisible();
+  /** A pause on a showing page, or one whose reopen failed, needs the person's Resume: the one thing drawn above the composer while it lasts. */
   const needsResume = micState.paused && (micState.failure !== undefined || pageVisible);
+  /** The microphone of the open stream, for Resume. */
+  const micRef = useRef<MicSource | null>(null);
   /** "Mic back", for a moment after a paused microphone was reopened. */
   const [micNote, setMicNote] = useState<string | null>(null);
   /** The class this machine stream is in: from the link when it opens, and changed only on the 10 s boundary (`link-switch.ts`). */
@@ -312,6 +306,15 @@ function VoiceModeSession({
   const applied = useRef(false);
 
   const reader = useReadAloudController();
+  // "Mute reply voice": nothing is spoken by anyone (the reply text still arrives in the chat), and a reading under way stops.
+  const replyMutedNow = useRef(replyMuted);
+  replyMutedNow.current = replyMuted;
+  useEffect(() => {
+    if (!replyMuted) return undefined;
+    reader.setSilent(true);
+    store.live(ferretId)?.quiet();
+    return () => reader.setSilent(false);
+  }, [reader, replyMuted, store, ferretId]);
   const isReading = (): boolean => reader.getState().status === 'reading';
   const reading = useSyncExternalStore(reader.subscribe, isReading, isReading);
   /** The machine's voice is the one reading (not the device's): only then is the microphone left open under it. */
@@ -324,6 +327,8 @@ function VoiceModeSession({
   /** Who is making the machine's voice heard: the reading of a whole reply, and the lines said while the ferret works. */
   const voices = useRef({ reading: false, lines: false });
 
+  // The screen stays awake while voice mode is on (a phone on a desk).
+  useScreenAwake();
   // The sound output: the one made inside the tap, else one now (a browser without audio has none, and the device reads).
   const [player] = useState<ReplyPlayer | undefined>(() => {
     if (given !== undefined) return given;
@@ -462,7 +467,9 @@ function VoiceModeSession({
               if (!disposed) setMachineVoice(voices.current.reading || voices.current.lines);
             },
           });
-    if (lines !== undefined) store.attachLive(ferretId, lines);
+    // A muted reply voice refuses the line at the door: nothing is queued, and the end-of-turn reading (silent too) says it was read.
+    if (lines !== undefined)
+      store.attachLive(ferretId, { ...lines, say: (line, ended) => !replyMutedNow.current && lines.say(line, ended) });
     if (speaker !== undefined) reader.attach(speaker);
     const backlog = backlogWatch();
     classNow.current = { inFlight: false, backlogged: false };
@@ -511,13 +518,12 @@ function VoiceModeSession({
           setLastTurn(snapshot.last);
           if (snapshot.turn !== turnNumber) {
             turnNumber = snapshot.turn;
-            setHeard(null);
+            setOutcome(null);
           }
           if (snapshot.last !== undefined) setOutcome(OUTCOME_SENTENCE[snapshot.last.outcome] ?? null);
         },
-        onWords: words => {
-          if (!disposed) setHeard({ text: words.text, final: words.final });
-        },
+        // What is heard is the person's message in the chat once the machine sends it: no live words are drawn.
+        onWords: () => undefined,
         onEnded: ended => {
           if (disposed) return;
           handle.current = null;
@@ -548,6 +554,8 @@ function VoiceModeSession({
         ...(player === undefined ? {} : { player }),
         // Talking over the machine's voice stops it; the device's own voice is never talked over (the microphone is muted).
         onMicUnit: samples => {
+          // The waveform in the composer: the level of what this unit carries (a muted unit is zeros, so it draws flat).
+          store.setLevel(ferretId, displayLevel(unitRms(samples)));
           // The machine's voice is being heard, whether it reads a whole reply or says a line the ferret just finished.
           if (!detector.push(samples, live.current.machineVoice)) return;
           reader.stop('person');
@@ -591,7 +599,6 @@ function VoiceModeSession({
     handle.current?.setMuted(muted);
   }, [muted]);
 
-  const end = useCallback(() => store.end(ferretId), [store, ferretId]);
   const working = turn?.live === true && turn.state === 'working' && !muted;
   const shown: StreamState = muted ? 'muted' : state;
   const speaking = reading || machineVoice;
@@ -611,67 +618,35 @@ function VoiceModeSession({
           : working && (state === 'listening' || state === 'hearing')
             ? 'Working… you can keep talking.'
             : STATE_SENTENCE[shown](machine);
+  const playerNote =
+    player?.failed?.() === true && !replyOnPhone
+      ? ` This device cannot play ${machine}'s voice, so its own voice reads the replies.`
+      : '';
+  const sentence = `${status}${outcome === null ? '' : ` ${outcome}`}${micNote === null ? '' : ` ${micNote}.`}${playerNote}`;
+  const voice = speaking ? (machineVoice ? 'machine' : 'device') : 'none';
+  const shownState: StreamState = reading && !machineVoice ? 'muted' : working ? 'working' : shown;
 
-  // The pocket view's word follows the panel's own `data-state`: working is shown as working, not as the listening under it.
+  // The Talk button shows this; it is the whole of what voice mode draws.
+  useEffect(() => {
+    store.setStatus(ferretId, { state: shownState, voice, sentence });
+  }, [store, ferretId, shownState, voice, sentence]);
+
+  // The slots are handed the state the Talk button shows, and the call that ends voice mode.
+  const end = () => store.end(ferretId);
   const slotProps = { ferretId, machine, state: working ? ('working' as const) : shown, stream, end };
 
   return (
-    <section
-      aria-label="Voice mode"
-      className="fy-voice-mode"
-      data-engine="machine"
-      data-reply-voice={speaking ? (machineVoice ? 'machine' : 'device') : 'none'}
-      data-state={reading && !machineVoice ? 'muted' : working ? 'working' : shown}
-      data-voice-mode="on"
-    >
-      <SlotOutlet props={slotProps} registry={voiceModeSlots.banner} />
-      <p aria-live="polite" className="fy-voice-mode__status" data-voice-mode-status="" role="status">
-        <span aria-hidden="true" className="fy-voice-mode__dot" />
-        {status}
-      </p>
+    <>
       {needsResume ? (
-        <Button data-voice-mode-resume="" onClick={() => void micRef.current?.resume?.()} type="button">
-          <Mic aria-hidden="true" size={16} /> Resume
-        </Button>
-      ) : null}
-      {player?.failed?.() === true && !replyOnPhone ? (
-        <p className="fy-voice-mode__note" data-voice-mode-player-note="" role="status">
-          This device cannot play {machine}&apos;s voice, so its own voice reads the replies.
+        <p className="fy-voice-mode-notice" data-voice-mode-resume-notice="" role="status">
+          <span>{status}</span>
+          <Button data-voice-mode-resume="" onClick={() => void micRef.current?.resume?.()} type="button">
+            <Mic aria-hidden="true" size={16} /> Resume
+          </Button>
         </p>
       ) : null}
-      {micNote === null ? null : (
-        <p className="fy-voice-mode__note" data-voice-mode-mic-note="" role="status">
-          {micNote}
-        </p>
-      )}
-      <SlotOutlet props={slotProps} registry={voiceModeSlots.belowStatus} />
-      <p
-        aria-live="polite"
-        className="fy-voice-mode__words"
-        data-final={heard === null ? 'none' : String(heard.final)}
-        data-voice-mode-words=""
-      >
-        {heard?.text ?? ''}
-      </p>
-      {outcome === null ? null : (
-        <p className="fy-voice-mode__note" data-voice-mode-outcome="">
-          {outcome}
-        </p>
-      )}
-      <div className="fy-voice-mode__actions">
-        <Button
-          aria-pressed={userMuted}
-          data-voice-mode-mute=""
-          onClick={() => store.setMuted(ferretId, !userMuted)}
-          type="button"
-        >
-          {userMuted ? <MicOff aria-hidden="true" size={16} /> : <Mic aria-hidden="true" size={16} />}
-          {userMuted ? 'Unmute' : 'Mute'}
-        </Button>
-        <Button data-voice-mode-end="" onClick={end} type="button" variant="primary">
-          <Square aria-hidden="true" size={16} /> End voice mode
-        </Button>
-      </div>
-    </section>
+      <SlotOutlet props={slotProps} registry={voiceModeSlots.banner} />
+      <SlotOutlet props={slotProps} registry={voiceModeSlots.notices} />
+    </>
   );
 }

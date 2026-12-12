@@ -16,7 +16,7 @@ import { Check, ChevronRight, FileText, Pencil, RotateCcw, X } from 'lucide-reac
 import { useEffect, useId, useRef, useState } from 'react';
 import { cn } from '@ferretry/app/ui';
 import { isApplyConflict, lessonsErrorMessage } from './api.ts';
-import { Badge, Button, Loading } from '@ferretry/app/ui';
+import { ActionButton, Badge, Button, Loading } from '@ferretry/app/ui';
 import { RouteLink } from '@ferretry/app/ui';
 import { ApplyDiff } from './apply-diff.tsx';
 import {
@@ -290,11 +290,12 @@ export function LessonRow({
                   size="sm"
                   variant="primary"
                   className="min-h-[44px] items-center gap-1.5"
-                  disabled={applyStep.step === 'writing'}
+                  busy={applyStep.step === 'writing'}
+                  busyLabel="Writing…"
+                  icon={<Check size={14} aria-hidden="true" />}
                   onClick={() => void confirmApply(shownPreview)}
                 >
-                  <Check size={14} aria-hidden="true" />
-                  {applyStep.step === 'writing' ? 'Writing…' : `Write to ${basename(shownPreview.path)}`}
+                  {`Write to ${basename(shownPreview.path)}`}
                 </Button>
                 <Button
                   size="sm"
@@ -315,9 +316,9 @@ export function LessonRow({
               <span className="min-w-0 flex-1">
                 {basename(applyStep.path)} changed since this preview, so nothing was written.
               </span>
-              <Button size="sm" className="min-h-[44px]" onClick={() => void startApply()}>
+              <ActionButton size="sm" className="min-h-[44px]" busyLabel="Reading…" onAction={startApply}>
                 Show the new diff
-              </Button>
+              </ActionButton>
             </div>
           )}
           {error !== null && (

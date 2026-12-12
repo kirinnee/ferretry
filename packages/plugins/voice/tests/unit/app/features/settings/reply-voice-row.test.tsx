@@ -23,6 +23,9 @@ const stateOf = (reply: ReplyVoiceView | null): ReplyVoiceState => ({
   error: null,
   install: () => undefined,
   remove: () => undefined,
+  cancel: () => undefined,
+  lost: false,
+  recheck: () => undefined,
 });
 
 describe('<ReplyVoiceRow>', () => {

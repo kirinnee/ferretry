@@ -441,7 +441,7 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
 
       // ── 1. ENTRY ONCE ──────────────────────────────────────────────────────────────────────────────────────────────
       await tab.locator('[data-voice-mode-start]').click();
-      await tab.locator('[data-voice-mode="on"]').waitFor({ state: 'visible' });
+      await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible' });
       await until('the stream opened and the ferret was told', () => starts.length > 0 && sends.length > 0);
       const session = starts[0]?.session as string;
       expect(session).toMatch(/^vm-[0-9a-f-]{36}$/u);
@@ -737,8 +737,8 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       expect(lineFrames.filter(item => item.frame.t === 'hush')).toHaveLength(hushesBefore7 + 1);
       expect(sends.filter(item => item.message.includes('[heard up to'))).toHaveLength(1);
       // ── the whole run: entry exactly once, then only what the person said ──────────────────────────────────────
-      await tab.locator('[data-voice-mode-end]').click();
-      await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
+      await tab.locator('[data-voice-mode-start]').click();
+      await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'detached' });
       await sleep(500);
       expect(sends.filter(item => item.message.startsWith('(voice mode on)'))).toHaveLength(1);
       expect(sends.map(item => item.sendId)).toEqual([
@@ -773,14 +773,14 @@ describe('voice mode end to end, over a fake ferret and a fake voice of known le
       const panel = await pageOf
         ?.evaluate(
           () =>
-            document.querySelector('[data-voice-mode]')?.textContent ??
+            document.querySelector('[data-voice-mode-controls] [data-voice-mode-status]')?.textContent ??
             document.querySelector('[data-voice-mode-notice]')?.textContent ??
-            'no panel and no notice',
+            'no controls and no notice',
           undefined,
         )
         .catch(() => null);
       console.log(
-        'VOICE-E2E failed; panel:',
+        'VOICE-E2E failed; controls:',
         JSON.stringify(panel),
         'sends:',
         JSON.stringify(sends.map(item => item.sendId)),

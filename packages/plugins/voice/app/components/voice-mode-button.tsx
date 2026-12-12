@@ -1,7 +1,16 @@
 /**
- * The Voice mode button in the composer's tools (`composer.tools`): starts hands-free chat with THIS ferret.
+ * The Talk button in the composer's tools (`composer.tools`): starts hands-free chat with THIS ferret, and while it is on it
+ * becomes the whole of voice mode's own drawing (there is no panel: what is heard arrives in the chat as the person's own
+ * message, and the reply is read from the transcript):
  *
- * It is an ICON ALONE, drawn beside Send at the end of the composer's row (Conversation's `composer-status-panels.ts` places it
+ *   - a small live WAVEFORM that moves with the sound this device picks up, so the person sees their voice is being recorded
+ *     (a level bar under reduced motion; flat when the microphone is muted) — and NO words about listening or speaking;
+ *   - MUTE MICROPHONE: the stream stays open and every unit that leaves is silence (zero samples, never the room);
+ *   - MUTE REPLY VOICE: the reply text still arrives, and nothing is spoken (not the machine's voice, not this device's);
+ *   - STOP: ends voice mode, listening and speaking both.
+ *
+ * Each of the three is a 44 px button with its own accessible name; the two toggles say on/off with `aria-pressed` AND a
+ * different icon (never colour alone). Off, it is the one Talk icon. It is an ICON ALONE, drawn beside Send at the end of the composer's row (Conversation's `composer-status-panels.ts` places it
  * there), so the text box keeps its width (owner, batch 5). Its accessible name and tooltip say what it does, and the icon
  * carries ONE more cue: a small bubble "Talk to this ferret" over it the first time, drawn in a narrow phone row (voice-mode.css),
  * gone for good on this device after the first tap (`fy:voice:voice-mode-hint`; a device that refuses storage sees it once per
@@ -20,8 +29,10 @@
  * and the panel that plays the machine's reply voice starts later. It is handed to the panel through the store.
  */
 import { linkModePort } from '@ferretry/plugin-connections/contract';
-import { AudioLines } from 'lucide-react';
+import { AudioLines, Mic, MicOff, Square, Volume2, VolumeX } from 'lucide-react';
 import { useState } from 'react';
+import { useReadAloudController } from '../hooks/use-read-aloud.ts';
+import { TalkWaveform } from './talk-waveform.tsx';
 import { VOICE_MODE_HINT_STORAGE_KEY } from '../lib/storage-names.ts';
 import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
@@ -35,7 +46,7 @@ import {
   slowNothingSentence,
   unreachableNothingSentence,
 } from '../lib/voice-mode/phone-listener.ts';
-import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
+import { useVoiceMode, type VoiceModeStatus, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
 
 export interface VoiceModeButtonProps {
@@ -80,6 +91,23 @@ function tryPlayer(create: () => ReplyPlayer): ReplyPlayer | undefined {
   }
 }
 
+/** What a screen reader is told when the state changes (nothing visible says it: the waveform and the toggles are the picture). */
+export type TalkPhase = 'idle' | 'listening' | 'speaking' | 'muted';
+
+function talkPhaseOf(active: boolean, status: VoiceModeStatus, micMuted: boolean): TalkPhase {
+  if (!active) return 'idle';
+  if (micMuted || status.state === 'muted') return 'muted';
+  return status.voice === 'none' ? 'listening' : 'speaking';
+}
+
+/** The short word a screen reader hears when the state changes (the tooltip carries the whole sentence). */
+const PHASE_WORD: Record<TalkPhase, string> = {
+  idle: '',
+  listening: 'Listening.',
+  speaking: 'Speaking.',
+  muted: 'Microphone is off.',
+};
+
 export function VoiceModeButton({
   ferretId,
   store,
@@ -91,8 +119,16 @@ export function VoiceModeButton({
   const state = useVoiceMode(store, ferretId);
   const [checking, setChecking] = useState(false);
   const [hint, setHint] = useState(() => !hintSeen());
+  const reader = useReadAloudController();
+  const phase = talkPhaseOf(state.active, state.status, state.muted);
   const press = async (): Promise<void> => {
-    if (state.active || checking) return;
+    // STOP: ends the listening AND the speaking, whichever voice is being heard.
+    if (state.active) {
+      reader.stop('person');
+      store.end(ferretId);
+      return;
+    }
+    if (checking) return;
     // The first tap on the icon (or its bubble, which is part of it) is the end of the hint, on this device for good.
     if (hint) {
       setHint(false);
@@ -142,12 +178,65 @@ export function VoiceModeButton({
       setChecking(false);
     }
   };
+  if (state.active) {
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: a fieldset brings a legend and form styling to a row of four buttons; the group role names the row
+      <div aria-label="Voice mode" className="fy-voice-talk-group" data-voice-mode-controls="" role="group">
+        <TalkWaveform ferretId={ferretId} store={store} />
+        <Button
+          aria-label="Mute microphone"
+          aria-pressed={state.muted}
+          className="fy-voice-talk min-h-[44px] min-w-[44px] shrink-0 select-none px-2"
+          data-voice-mode-mic-mute=""
+          data-on={state.muted ? 'true' : 'false'}
+          onClick={() => store.setMuted(ferretId, !state.muted)}
+          size="sm"
+          title={state.muted ? 'Microphone is off. Tap to turn it on.' : 'Mute microphone'}
+          type="button"
+          variant="ghost"
+        >
+          {state.muted ? <MicOff aria-hidden="true" size={18} /> : <Mic aria-hidden="true" size={18} />}
+        </Button>
+        <Button
+          aria-label="Mute reply voice"
+          aria-pressed={state.replyMuted}
+          className="fy-voice-talk min-h-[44px] min-w-[44px] shrink-0 select-none px-2"
+          data-voice-mode-reply-mute=""
+          data-on={state.replyMuted ? 'true' : 'false'}
+          onClick={() => store.setReplyMuted(ferretId, !state.replyMuted)}
+          size="sm"
+          title={state.replyMuted ? 'Reply voice is off. Tap to hear replies.' : 'Mute reply voice'}
+          type="button"
+          variant="ghost"
+        >
+          {state.replyMuted ? <VolumeX aria-hidden="true" size={18} /> : <Volume2 aria-hidden="true" size={18} />}
+        </Button>
+        <Button
+          aria-label="Stop voice mode"
+          className="fy-voice-talk min-h-[44px] min-w-[44px] shrink-0 select-none px-2"
+          data-voice-mode-start=""
+          data-voice-phase={phase}
+          onClick={() => void press()}
+          size="sm"
+          title={`${state.status.sentence} Tap to stop.`}
+          type="button"
+          variant="ghost"
+        >
+          <Square aria-hidden="true" fill="currentColor" size={16} />
+          <span className="sr-only" data-voice-mode-status="" role="status">
+            {PHASE_WORD[phase]}
+          </span>
+        </Button>
+      </div>
+    );
+  }
   return (
     <Button
       aria-label="Start voice mode"
-      className="min-h-[44px] min-w-[44px] relative shrink-0 select-none px-2"
+      className="fy-voice-talk min-h-[44px] min-w-[44px] relative shrink-0 select-none px-2"
       data-voice-mode-start=""
-      disabled={state.active || checking}
+      data-voice-phase="idle"
+      disabled={checking}
       onClick={() => void press()}
       size="sm"
       title="Voice mode: talk hands-free"
@@ -155,7 +244,7 @@ export function VoiceModeButton({
       variant="ghost"
     >
       <AudioLines aria-hidden="true" className="shrink-0" size={18} />
-      {hint && !state.active ? (
+      {hint ? (
         <span aria-hidden="true" className="fy-voice-hint" data-voice-hint="">
           Talk to this ferret
         </span>

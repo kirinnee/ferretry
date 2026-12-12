@@ -355,7 +355,7 @@ describe('BudgetEditor · saving', () => {
       confirm.click();
     });
     expect(confirm.getAttribute('aria-busy')).toBe('true');
-    expect(confirm.disabled).toBe(true);
+    expect(confirm.getAttribute('aria-disabled')).toBe('true');
     expect(confirm.textContent).toBe('Confirming…');
     expect(confirm.querySelector('.kt-btn__lead')).not.toBeNull();
     await interact(async () => release());

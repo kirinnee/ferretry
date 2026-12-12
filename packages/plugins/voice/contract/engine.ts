@@ -21,6 +21,8 @@ export const VoiceEngineFailureCodeSchema = z.enum([
   'no_disk',
   'no_memory',
   'load_failed',
+  // The person stopped the Install themselves: not a fault, and it leaves nothing half-saved.
+  'cancelled',
 ]);
 export type VoiceEngineFailureCode = z.infer<typeof VoiceEngineFailureCodeSchema>;
 
@@ -136,6 +138,11 @@ export interface VoiceEngineApi {
   view(): Promise<VoiceEngineView>;
   /** Starts the download in the background and answers at once; poll {@link view}. Idempotent while installing. */
   install(): Promise<VoiceEngineView>;
+  /**
+   * Stops the running install (the person's Cancel) and answers once it has ended: the file being written is dropped, what the
+   * install saved is deleted, a working engine is kept. Nothing running: nothing changes.
+   */
+  cancelInstall(): Promise<VoiceEngineView>;
   /** Unloads, then deletes the downloaded files. */
   remove(): Promise<VoiceEngineView>;
   /** One whole take of 16 kHz mono samples in [-1, 1]. Loads the models first if they are not in memory. */

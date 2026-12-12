@@ -26,6 +26,15 @@ export default fragment({
       naturallyIdempotent:
         'a repeat joins the install already running and skips files already whole, so it ends in the same installed engine',
     }),
+    route('POST /v1/voice/engine/cancel', {
+      minimum: 'operator',
+      caller: 'person',
+      capability: cap('voice', 'configure'),
+      noStore: true,
+      audit: { skip: 'stops a download this person started and deletes what it saved; carries no secret and no audio' },
+      guard: { none: 'a state, byte counts and one fixed sentence; no audio and no transcript' },
+      naturallyIdempotent: 'a repeat finds no install running and changes nothing',
+    }),
     route('DELETE /v1/voice/engine', {
       minimum: 'operator',
       caller: 'person',

@@ -326,7 +326,7 @@ describe('the Warden step page', () => {
     });
     await settle();
     expect(unlock().getAttribute('aria-busy')).toBe('true');
-    expect(unlock().disabled).toBe(true);
+    expect(unlock().getAttribute('aria-disabled')).toBe('true');
     expect(unlock().textContent).toBe('Saving…');
     release();
     await settle();

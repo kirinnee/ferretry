@@ -30,7 +30,11 @@ export function reasonOf(error: unknown): string {
 /** Turns what a native start threw into {@link NativeUnavailable}, except the refusals that are not about the library. */
 export function asUnavailable(error: unknown): never {
   if (error instanceof NativeUnavailable) throw error;
-  if (error instanceof VoiceEngineError && (error.code === 'no_memory' || error.code === 'not_ready')) throw error;
+  if (
+    error instanceof VoiceEngineError &&
+    (error.code === 'no_memory' || error.code === 'not_ready' || error.code === 'cancelled')
+  )
+    throw error;
   throw new NativeUnavailable(reasonOf(error));
 }
 

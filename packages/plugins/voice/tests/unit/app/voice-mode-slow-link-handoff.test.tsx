@@ -157,8 +157,9 @@ const until = async (condition: () => boolean, what: string): Promise<void> => {
   }
   throw new Error(`timed out waiting for ${what}`);
 };
-const q = (selector: string): Element | null => mounted?.container.querySelector(selector) ?? null;
-const click = (selector: string): Promise<void> => interact(() => (q(selector) as HTMLButtonElement).click());
+const said = (r: {
+  readonly store: { get(id: string): { status: { sentence: string; voice: string; state: string } } };
+}) => r.store.get('ferret-1').status;
 const engine = (r: ReturnType<typeof rig>): string => r.store.get('ferret-1').engine;
 
 /** A machine voice chat that is up: the panel mounted, the stream open, one listening snapshot in. */
@@ -176,19 +177,17 @@ describe('the person’s Mute survives the handoff to the phone', () => {
   test('muted on the machine, then a slow link: the phone opens no microphone and stays muted until Unmute', async () => {
     const r = rig();
     const mode = await begin(r);
-    await click('[data-voice-mode-mute]');
-    expect(q('[data-voice-mode-mute]')?.getAttribute('aria-pressed')).toBe('true');
+    await interact(() => r.store.setMuted('ferret-1', true));
+    expect(r.store.get('ferret-1').muted).toBe(true);
     await mode.set('saver');
-    await until(() => q('[data-engine="phone"]') !== null, 'the phone panel');
+    await until(() => r.store.get('ferret-1').engine === 'phone', 'the phone engine');
     expect(r.closes).toEqual([1000]);
     // The phone's loop would start a take within a quarter of a second; a muted person gets none.
     await wait(600);
     expect(r.provider.created).toBe(0);
-    expect(q('[data-voice-mode-mute]')?.getAttribute('aria-pressed')).toBe('true');
-    expect(q('[data-voice-mode-mute]')?.textContent).toContain('Unmute');
-    expect(q('[data-voice-mode-status]')?.textContent).toContain('Muted');
-    await click('[data-voice-mode-mute]');
-    expect(q('[data-voice-mode-mute]')?.getAttribute('aria-pressed')).toBe('false');
+    expect(r.store.get('ferret-1').muted).toBe(true);
+    expect(said(r).sentence).toContain('Muted');
+    await interact(() => r.store.setMuted('ferret-1', false));
     await until(() => r.provider.created === 1, 'listening after the person pressed Unmute');
   }, 20_000);
 
@@ -197,7 +196,7 @@ describe('the person’s Mute survives the handoff to the phone', () => {
     const mode = await begin(r);
     await mode.set('saver');
     await until(() => r.provider.created === 1, 'the phone to listen');
-    expect(q('[data-voice-mode-mute]')?.getAttribute('aria-pressed')).toBe('false');
+    expect(r.store.get('ferret-1').muted).toBe(false);
   }, 20_000);
 });
 
@@ -216,7 +215,7 @@ describe('a handoff waits for the machine turn in flight to settle', () => {
     await mode.set('saver');
     expect(r.closes).toEqual([]);
     expect(engine(r)).toBe('machine');
-    expect(q('[data-voice-mode-status]')?.textContent).toContain('finishing what you said');
+    expect(said(r).sentence).toContain('finishing what you said');
     // The person stops: the machine turns the pause into words and hands them to the ferret.
     await r.frame({ state: 'working', turn: 1 });
     expect(r.closes).toEqual([]);
@@ -294,7 +293,7 @@ describe('speech already sent is acknowledged before the stream is left', () => 
     // Idle and no turn in flight, but ten units went up and the machine has looked at three: nothing is closed.
     expect(r.closes).toEqual([]);
     expect(engine(r)).toBe('machine');
-    expect(q('[data-voice-mode-status]')?.textContent).toContain('finishing what you said');
+    expect(said(r).sentence).toContain('finishing what you said');
     await r.frame({ state: 'listening', turn: 0, scanned: 9 });
     expect(r.closes).toEqual([]);
     // The machine opens the turn those units held: it is in flight, so the stream still stays, and its outcome settles it.

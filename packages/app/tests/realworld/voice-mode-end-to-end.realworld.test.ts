@@ -6,10 +6,10 @@
  * parakeet-tdt-0.6b-v3>`, so the test never downloads. The daemon is the COMPILED `fyd` (`FY_VOICE_E2E_FYD=<path>`), because voice runs
  * its speech host only as `<daemon> --plugin-child voice-host`. Chrome's fake microphone plays a recorded clip ("please fix the login
  * redirect and run the tests again") into the shipped microphone path. The proof, in order:
- *   1. the Talk button is pressed (a tap) and the panel opens on the machine's engine;
- *   2. live words from the machine's Parakeet appear in the panel;
+ *   1. the Talk button is pressed (a tap) and the controls (waveform, two mutes, Stop) appear in the composer: no overlay;
+ *   2. the machine's Parakeet hears the clip (the status moves on from loading);
  *   3. the ferret receives the line (the talking ferret's transcript holds it);
- *   4. a `<voice>` reply written to the ferret's transcript is spoken by the machine's Kokoro voice: the panel says so.
+ *   4. a `<voice>` reply written to the ferret's transcript is spoken by the machine's Kokoro voice: the Stop button says so.
  * Set `FY_VOICE_E2E_SHOTS_DIR` to keep the pictures. Skipped unless the models dir is given.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
@@ -118,31 +118,31 @@ describe.skipIf(MODELS === '' || DAEMON === '')('voice mode end to end', () => {
     if (shots !== '') await page.screenshot({ path: `${shots}/${name}.png` });
   };
 
-  test('tap Talk: the panel opens, the machine hears the line, the ferret gets it, and a reply is spoken', async () => {
+  test('tap Talk: the controls appear, the machine hears the line, the ferret gets it, and a reply is spoken', async () => {
     await page.goto(chatUrl(world));
     await page.locator('[data-live-editor]').first().waitFor({ timeout: 90_000 });
     const button = page.locator('[data-voice-mode-start]');
     await button.waitFor({ state: 'visible', timeout: 30_000 });
     await button.tap();
-    // 1. the panel is open, on the machine's engine.
-    const panel = page.locator('[data-voice-mode="on"][data-engine="machine"]');
-    await panel.waitFor({ state: 'visible', timeout: 120_000 });
-    await shot('1-panel-open');
-    // 2. live words from the machine's speech engine.
-    const words = page.locator('[data-voice-mode-words]');
+    // 1. the controls are in the composer, and nothing covers it.
+    await page.locator('[data-voice-mode-controls]').waitFor({ state: 'visible', timeout: 120_000 });
+    expect(await page.locator('[data-voice-mode="on"]').count()).toBe(0);
+    await shot('1-controls-open');
+    // 2. the machine's speech engine hears the clip: the status moves on, and the line reaches the ferret (step 3).
     const statuses: string[] = [];
     const watch = setInterval(() => {
       void page
-        .locator('[data-voice-mode-status]')
-        .innerText({ timeout: 1000 })
+        .locator('[data-voice-mode-start]')
+        .getAttribute('title', { timeout: 1000 })
         .then(text => {
+          if (text === null) return;
           if (statuses.at(-1) !== text.trim()) statuses.push(text.trim());
         })
         .catch(() => undefined);
     }, 500);
     try {
       await page.waitForFunction(
-        () => (document.querySelector('[data-voice-mode-words]')?.textContent ?? '').toLowerCase().includes('login'),
+        () => (document.querySelector('[data-voice-mode-start]')?.getAttribute('title') ?? '').includes('Listening'),
         null,
         { timeout: 200_000, polling: 250 },
       );
@@ -158,8 +158,7 @@ describe.skipIf(MODELS === '' || DAEMON === '')('voice mode end to end', () => {
     }
     clearInterval(watch);
     console.log(`statuses: ${JSON.stringify(statuses)}`);
-    console.log(`heard: ${JSON.stringify(await words.innerText())}`);
-    await shot('2-live-words');
+    await shot('2-listening');
     // 3. the line reached the ferret.
     const transcript = world.talk?.transcript;
     expect(transcript).toBeDefined();
@@ -177,7 +176,7 @@ describe.skipIf(MODELS === '' || DAEMON === '')('voice mode end to end', () => {
     const seen: string[] = [];
     const speakDeadline = Date.now() + 120_000;
     while (Date.now() < speakDeadline) {
-      const status = (await page.locator('[data-voice-mode-status]').innerText()).trim();
+      const status = (await page.locator('[data-voice-mode-start]').getAttribute('title'))?.trim() ?? '';
       if (seen.at(-1) !== status) seen.push(status);
       if (/speak|read|answer|repl/iu.test(status)) break;
       await new Promise(resolve => setTimeout(resolve, 250));

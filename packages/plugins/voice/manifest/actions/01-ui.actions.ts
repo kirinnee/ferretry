@@ -24,9 +24,11 @@ export default fragment({
       // Voice mode: its button in the composer's tools, and its panel standing in front of the composer (Conversation's `conversation.composer` slot).
       panel('composer.tools', { id: 'voice-mode-button', order: 25 }),
       panel(CONVERSATION_COMPOSER_SLOT, { id: 'voice-mode', order: 10 }),
-      // First-run steps (Onboarding's steps screen offers this slot): this device's two client steps, Voice then Speed-ups.
+      // First-run steps (Onboarding's steps screen offers this slot): this device's two client steps, Voice then Speed-ups, and (below) the machine's own voice step.
       panel('onboarding.step', { id: 'onboarding-voice', order: 3 }),
       panel('onboarding.step', { id: 'onboarding-speedups', order: 4 }),
+      // New machine setup's voice step (a daemon step: the speech engine and the reply voice live on the machine).
+      panel('onboarding.step', { id: 'onboarding-machine-voice', order: 70 }),
       // One provider's key row (subject = the provider): a page that is not Settings (the Warden's first run) mounts the Jev one.
       panel('settings', { id: 'speedup-key', order: 80 }),
     ],
