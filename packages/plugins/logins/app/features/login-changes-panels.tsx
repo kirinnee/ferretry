@@ -41,7 +41,7 @@ export function LabelEditor({ login, machineName, changes, reload }: PanelProps)
     <div className="flex flex-col gap-3" data-login-label="">
       <div className="fy-lg-field">
         <label htmlFor={`login-label-${login.id}`} className="text-ui font-semibold text-fg">
-          Label
+          Nickname
         </label>
         <input
           id={`login-label-${login.id}`}
@@ -57,7 +57,7 @@ export function LabelEditor({ login, machineName, changes, reload }: PanelProps)
       </div>
       {login.needsLabel ? (
         <span className="text-meta leading-base text-warn" data-login-needs-label="">
-          Another {harnessName(login.harness)} login here has the same email. Give each a different label.
+          Another {harnessName(login.harness)} login here has the same email. Give each a different nickname.
         </span>
       ) : null}
       {unchanged ? null : (
@@ -66,7 +66,7 @@ export function LabelEditor({ login, machineName, changes, reload }: PanelProps)
           authority={changes.authority}
           busy={changes.busy}
           refusal={changes.refusal}
-          submitLabel="Save label"
+          submitLabel="Save nickname"
           onSubmit={() => void save()}
         />
       )}
@@ -80,7 +80,7 @@ const WAITS: readonly {
   readonly short: string;
   readonly ms: number | null;
 }[] = [
-  { id: 'until-on', label: 'Until I switch it back on', short: 'Until on', ms: null },
+  { id: 'until-on', label: 'Until I switch it back on', short: 'No limit', ms: null },
   { id: '1h', label: 'For an hour', short: '1 hour', ms: 3_600_000 },
   { id: '1d', label: 'For a day', short: '1 day', ms: 86_400_000 },
   { id: '1w', label: 'For a week', short: '1 week', ms: 604_800_000 },

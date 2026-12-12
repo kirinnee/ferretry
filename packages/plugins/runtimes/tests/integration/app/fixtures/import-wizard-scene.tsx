@@ -82,7 +82,7 @@ const client = scripted({
           outcome: 'executed',
           executor: 'setup',
           summary:
-            '1 runtime created on Studio: Claude · your terminal sign-in. Saved: your MCP servers, your Claude skills. Not written: your Claude settings (a name it does not accept).',
+            '1 runtime created on Studio: Claude · signed in on this machine. Saved: your MCP servers, your Claude skills. Not written: your Claude settings (a name it does not accept).',
         },
   [`GET /v1/runtimes/proposals/${CHANGE_ID}`]: Object.assign(
     new Error(

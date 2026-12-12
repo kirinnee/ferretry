@@ -68,7 +68,7 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
   return function RuntimePicker({ subject }: PanelProps): ReactNode {
     const [view, setView] = useState<RuntimeSessionView | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
-    // The words for the runtime this ferret runs on ("Claude · your terminal sign-in"); absent until the roster is read, and never guessed.
+    // The words for the runtime this ferret runs on ("Claude · signed in on this machine"); absent until the roster is read, and never guessed.
     const [runsOn, setRunsOn] = useState<string | null>(null);
     // The catalog's labels, read quietly once the ferret is: they name the model on the chip. A catalog that cannot be read
     // is not an error here (the popover says so when it is opened): the chip then draws the id.

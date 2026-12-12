@@ -33,7 +33,6 @@ import {
 import { scripted } from './support/client.ts';
 
 const CONTROLS = {
-  agentPermissions: 'auto' as const,
   defaultRuntime: 'claude-default',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
 };

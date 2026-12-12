@@ -40,7 +40,7 @@ const WRAPPERS = [...CLAUDE, ...CODEX];
 
 /**
  * Nine accounts, one terminal sign-in each, so every runtime of a kind reads alike and the ACCOUNT is the only thing that
- * tells them apart: "Claude · your terminal sign-in — personal@studio.example". The email is what the login view shows.
+ * tells them apart: "Claude · signed in on this machine — personal@studio.example". The email is what the login view shows.
  */
 const LOGINS = WRAPPERS.map(wrapper =>
   loginView(`login-${wrapper}`, 'ready', { email: `${wrapper.replace(/^(claude|codex)-/u, '')}@studio.example` }),

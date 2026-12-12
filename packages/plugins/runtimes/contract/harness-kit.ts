@@ -400,9 +400,9 @@ export interface RuntimesHarnessKit {
   /** Whether the harness offers fast mode on a model, from the id alone. Claude's is a rule on the id; Codex's is the live account's to say. */
   fastSupport?(model: string): boolean;
 
-  // The layer every launched agent gets last.
+  // The layer every launched agent gets last, and the mode it is built for: `permissionMode` in the harness's own file, read live (none: skip).
   fixedLayer?(input: KitFixedLayerInput): KitFixedLayerResult;
-
+  permissionMode?(): KitAgentPermissions;
   // The credential store.
   credentialStore?(input: KitCredentialInput): KitCredentialResolution;
   /** Whether the host home the caller names (`KitCredentialInput.hostHome`) is this harness's own; a kit that finds its home itself leaves it out. */

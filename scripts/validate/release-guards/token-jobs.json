@@ -27,6 +27,6 @@
     "deploy": "e71b38ee8ec4728b93d3fd4de7d7e8f97b93694ac0a2628250d2e57e3044489b"
   },
   ".github/workflows/model-feed-key.yaml": {
-    "verify": "8a6087526b61cc763527492ac19678268b54205d888e976f05a16c75142f6be4"
+    "verify": "29e0e634460b6d46bfab8bad56947b1d0d698ce369f6f0f452dd3e4af4b4bb8c"
   }
 }

@@ -639,7 +639,6 @@ describe('how an apply ends', () => {
     const { service } = world();
     const staged = await service.propose({
       kind: 'machine.settings',
-      agentPermissions: 'skip',
       defaultRuntime: null,
       agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: true, pageScripts: true },
       browserMode: 'headless',

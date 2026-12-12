@@ -268,6 +268,11 @@ export default implementDaemon(manifest, {
             listener => kernel.config.watch(CODEX_SETTINGS, listener),
             {
               ...codexRuntimesKit,
+              // The mode Runtimes' launch facts show: the file a launch reads, live.
+              permissionMode: () =>
+                kernel.config.file(CODEX_CONFIG as ConfigFileDef<HarnessConfig>)?.permissionMode === 'auto'
+                  ? 'auto'
+                  : 'skip',
               // Ticking Codex on a machine that has none installs Ferretry's pinned copy (`lib/pinned.ts`).
               ...installKit,
             },

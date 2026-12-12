@@ -23,9 +23,12 @@ name: Model feed key
 # pwa-pages-try.yaml. There is no `pull_request` trigger: a pull request never runs it.
 #
 # WHY THE GITHUB KEY IS PINNED HERE, IN REVIEWED CODE, ON PURPOSE. If it were an input, whoever dispatches could pass their own
-# key and receive the plaintext private key. It is the repository's Actions secrets public key, and every environment in this
-# repository answers with the same one. If GitHub rotates it, scripts/local/bootstrap-model-feed.sh stops and asks for a
-# one-line pull request that changes the two values below.
+# key and receive the plaintext private key. It is the `model-feed` ENVIRONMENT's own secrets public key: every environment
+# has its own (they share a key_id, not a key), so neither the repository's key nor another environment's will do. It exists
+# only once the environment does, so the first run of scripts/local/bootstrap-model-feed.sh creates the environment and stops
+# at its key check; one small pull request pins the new key and the second run goes through. Check a pin with
+# `gh api repos/<owner>/<repo>/environments/model-feed/secrets/public-key`. If GitHub rotates it, or the environment is
+# recreated, the script stops again and asks for a one-line pull request that changes the two values below.
 on:
   push:
     branches: [rebuild/5.0-after]
@@ -55,7 +58,7 @@ on:
 env:
   # Pinned public values (https://docs.github.com/en/rest/actions/secrets#get-a-repository-public-key). NOT inputs: see above.
   GITHUB_SECRETS_KEY_ID: '3380204578043523366'
-  GITHUB_SECRETS_PUBLIC_KEY: vLskgU7tL3e158+Z3U2RQ1mQNBXXv7BkYV86fQBeJH0=
+  GITHUB_SECRETS_PUBLIC_KEY: 7L2k7xpV0QZWDIIV7pIWSeGrRsigKYeeMfH5trUiTmA=
 
 # Both jobs run the runner's own `openssl`, `php`, `node` and `gh`, and nothing is installed. The only actions are the
 # SHA-pinned upload-artifact and attest-build-provenance, in `seal`, AFTER its key step has shredded the key.

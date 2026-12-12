@@ -18,7 +18,8 @@ set -euo pipefail
 #   1. Makes the two environments the feed owns, `model-feed` and `model-feed-clock`, each admitting `rebuild/5.0-after` and
 #      NOTHING ELSE; the clock one with a 60-minute wait timer. It sets RULES only, never a secret, and it never touches
 #      `pwa-deploy-try` (the Cloudflare Pages token the feed reuses) or any other environment.
-#   2. Checks that GitHub's secrets public key is still the one pinned in model-feed-key.yaml.
+#   2. Checks that the model-feed ENVIRONMENT's own secrets public key is the one pinned in model-feed-key.yaml
+#      (a freshly made environment has a new key: the first run stops here and one reviewed PR pins it).
 #   3. Makes a one-time RSA transport key here and dispatches the `seal` job, which makes the Ed25519 key IN CI, seals it to
 #      GitHub's key, wraps that for the transport certificate, and publishes the PUBLIC key as an ATTESTED artifact.
 #   4. Unwraps the blob (which only GitHub can open) and stores it as MODEL_FEED_SIGNING_KEY through stdin.
@@ -138,7 +139,17 @@ else
   [[ -n ${pin_id} && -n ${pin_key} ]] || die "could not read the pinned GitHub key from ${key_workflow_file}"
   live="$(gh api "repos/${repo}/environments/${signing_env}/secrets/public-key" --jq '[.key_id, .key] | @tsv')"
   if [[ ${live} != "${pin_id}"$'\t'"${pin_key}" ]]; then
-    die "GitHub rotated its secrets key; update the pin in ${key_workflow} in a PR"
+    {
+      echo "❌ the pinned GitHub secrets key does not match the live one. The pin in ${key_workflow} must be the key of the"
+      echo "   ${signing_env} ENVIRONMENT itself (not the repository's, not another environment's). A freshly made environment gets"
+      echo "   a new key of its own, and GitHub rotating it changes it too. The pin must come through a reviewed pull request: this"
+      echo "   script never updates it."
+      echo "   pinned: key_id ${pin_id}  key ${pin_key}"
+      echo "   live:   key_id ${live%%$'\t'*}  key ${live#*$'\t'}"
+      echo "   a reviewer checks the new pin with (a public key, no secret):"
+      echo "     gh api repos/${repo}/environments/${signing_env}/secrets/public-key"
+    } >&2
+    die "the pin in ${key_workflow} is not the ${signing_env} environment's current secrets key; pin it in a reviewed PR"
   fi
   echo "✅ the pinned GitHub key is current"
 fi
