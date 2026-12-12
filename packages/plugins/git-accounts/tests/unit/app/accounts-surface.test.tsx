@@ -81,7 +81,7 @@ describe('the accounts list', () => {
     await settle();
     expect(creates).toBe(1);
     expect(create().getAttribute('aria-busy')).toBe('true');
-    expect(create().disabled).toBe(true);
+    expect(create().getAttribute('aria-disabled')).toBe('true');
     expect(create().querySelector('.kt-btn__lead')).not.toBeNull();
     await interact(() => fail(new Error('GitHub did not take the key.')));
     await settle();

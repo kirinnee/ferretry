@@ -379,7 +379,7 @@ describe('NewFerretPage', () => {
     expect(busy).toHaveLength(1);
     expect(busy[0]?.props.disabled).toBeTrue();
     await runAsync(async () => {
-      busy[0]?.props.onClick?.();
+      busy[0]?.props.onClick?.({ preventDefault() {}, stopPropagation() {} });
       await Promise.resolve();
     });
     expect(harness.calls.filter(call => call.route === 'POST /v1/ferrets')).toHaveLength(1);

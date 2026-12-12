@@ -168,7 +168,7 @@ describe('InfoOverview — About this ferret', () => {
     const button = must(root.querySelector<HTMLButtonElement>('[data-info-restart]'), 'restart');
     await interact(() => button.click());
     expect(button.textContent).toBe('Restarting…');
-    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
     await interact(() => finish());
     expect(button.textContent).toBe('Restart');
   });

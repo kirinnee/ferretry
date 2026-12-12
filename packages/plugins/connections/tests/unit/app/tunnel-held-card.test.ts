@@ -113,7 +113,7 @@ test('"Turn on" spins while the machine works, a second press sends once, and a 
   await click(turnOn);
   expect(calls).toBe(1);
   expect(turnOn.getAttribute('aria-busy')).toBe('true');
-  expect(turnOn.hasAttribute('disabled')).toBe(true);
+  expect(turnOn.getAttribute('aria-disabled')).toBe('true');
   await wait(250);
   expect(turnOn.textContent).toContain('Turning on…');
   expect(turnOn.querySelector('.kt-btn__lead')).not.toBeNull();
