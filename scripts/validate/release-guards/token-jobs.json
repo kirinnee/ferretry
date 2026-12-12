@@ -23,7 +23,10 @@
     "deploy": "0ad0d0b9d1e22afbd2f78af58a4dec0865783ce6e013b7be387cdd69a4f66851"
   },
   ".github/workflows/model-feed.yaml": {
-    "sign": "4eb855a1e36e4cff829b20ac854a4f18ad29d957fb6732dd2ccfb8cd2933ee96",
-    "deploy": "98a9fdf6e88ae14e60642d0988cf284dbdba35c4c3925a5002f6f6fa038cbfdb"
+    "sign": "fc3b94cdfb86fab05a0a6d5874be6fb90d4a28ed363abc325e6ef0adb11f9fdf",
+    "deploy": "e71b38ee8ec4728b93d3fd4de7d7e8f97b93694ac0a2628250d2e57e3044489b"
+  },
+  ".github/workflows/model-feed-key.yaml": {
+    "verify": "ee56bdc9de45cede6694a291d74bcda987aace7c8402cd84b8c7a7155433bcab"
   }
 }

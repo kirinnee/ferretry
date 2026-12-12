@@ -8,7 +8,7 @@ set -euo pipefail
 # SHA-256 is over jq -cS plus its terminating newline.
 policy="${BASH_SOURCE[0]%/*}/token-jobs.json"
 status=0
-for workflow in .github/workflows/{pwa-pages,pwa-pages-v5,pwa-pages-try,relay-hosted,link-store-hosted,model-feed}.yaml; do
+for workflow in .github/workflows/{pwa-pages,pwa-pages-v5,pwa-pages-try,relay-hosted,link-store-hosted,model-feed,model-feed-key}.yaml; do
   [[ -f ${workflow} ]] || continue
   document="$(yq -o=json '.' "${workflow}")"
   # Any secret, regardless of its name, whitespace or case. GITHUB_TOKEN alone is not a deployment credential.
@@ -24,6 +24,8 @@ for workflow in .github/workflows/{pwa-pages,pwa-pages-v5,pwa-pages-try,relay-ho
     [[ ${workflow} != .github/workflows/pwa-pages-try.yaml ]] || ref="github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch'"
     # The model feed runs from rebuild/5.0-after (its own hourly clock; a schedule fires only from the default branch).
     [[ ${workflow} != .github/workflows/model-feed.yaml ]] || ref="github.ref == 'refs/heads/rebuild/5.0-after'"
+    # The model feed's one-time key job runs only from a dispatch on that branch.
+    [[ ${workflow} != .github/workflows/model-feed-key.yaml ]] || ref="github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch'"
     # The opening ref is mandatory; a top-level OR after it would let another branch run a token job.
     if ! jq -e --arg job "${job}" --arg ref "${ref}" '
       .jobs[$job].if // "" | . as $condition

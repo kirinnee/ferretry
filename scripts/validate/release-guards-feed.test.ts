@@ -9,19 +9,20 @@ setDefaultTimeout(120_000);
 
 const repository = join(import.meta.dir, '../..');
 const workflow = '.github/workflows/model-feed.yaml';
+const keyWorkflow = '.github/workflows/model-feed-key.yaml';
 const scratch: string[] = [];
 afterAll(() => {
   for (const directory of scratch) rmSync(directory, { recursive: true, force: true });
 });
 
-function checkout(mutate: (file: string) => void = () => {}): string {
+function checkout(mutate: (file: string) => void = () => {}, target: string = workflow): string {
   const directory = mkdtempSync(join(tmpdir(), 'release-guards-feed-'));
   scratch.push(directory);
   mkdirSync(join(directory, '.github'), { recursive: true });
   cpSync(join(repository, '.github/workflows'), join(directory, '.github/workflows'), { recursive: true });
   cpSync(join(repository, '.releaserc.yaml'), join(directory, '.releaserc.yaml'));
   cpSync(join(repository, '.goreleaser.yaml'), join(directory, '.goreleaser.yaml'));
-  mutate(join(directory, workflow));
+  mutate(join(directory, target));
   return directory;
 }
 
@@ -39,8 +40,8 @@ function gate(directory: string) {
   return { status: result.exitCode, err: result.stderr.toString() };
 }
 
-function refused(mutate: (file: string) => void, message: string): void {
-  const result = gate(checkout(mutate));
+function refused(mutate: (file: string) => void, message: string, target: string = workflow): void {
+  const result = gate(checkout(mutate, target));
   expect(result.status).toBe(1);
   expect(result.err).toContain(message);
 }
@@ -84,7 +85,7 @@ describe('the model feed workflow (model-feed.yaml)', () => {
   test('the clock must wait on its own environment and hold no secret', () => {
     refused(
       file => edit(file, '      name: model-feed-clock\n', '      name: model-feed\n'),
-      'only sign (model-feed), deploy (model-feed-deploy) and clock (model-feed-clock) may use an environment',
+      'only sign (model-feed), deploy (pwa-deploy-try) and clock (model-feed-clock) may use an environment',
     );
     refused(
       file =>
@@ -115,6 +116,171 @@ describe('the model feed workflow (model-feed.yaml)', () => {
           '    permissions:\n      actions: write\n      contents: write\n',
         ),
       'only the clock may write',
+    );
+  });
+});
+
+describe('the model feed deploy job reuses the try environment and nothing wider', () => {
+  test('a deploy that goes back to the old feed environment is refused', () => {
+    refused(
+      file =>
+        edit(
+          file,
+          '      name: pwa-deploy-try\n      deployment: false\n',
+          `      name: ${['model-feed', 'deploy'].join('-')}\n`,
+        ),
+      'only sign (model-feed), deploy (pwa-deploy-try) and clock (model-feed-clock) may use an environment',
+    );
+  });
+
+  test('a deploy that reads the repository-level token, or has a checkout, is refused', () => {
+    refused(
+      file =>
+        edit(
+          file,
+          'CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_TRY_API_TOKEN }}',
+          'CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}',
+        ),
+      'the deploy job may read only secrets.CLOUDFLARE_PAGES_TRY_API_TOKEN and secrets.CLOUDFLARE_PAGES_TRY_ACCOUNT_ID',
+    );
+    refused(
+      file =>
+        edit(
+          file,
+          '    steps:\n      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0\n        with:\n          name: model-feed-site-',
+          '    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0\n        with:\n          name: model-feed-site-',
+        ),
+      'the deploy job holds the Cloudflare token and must have no checkout',
+    );
+  });
+});
+
+describe('the one-time key workflow (model-feed-key.yaml)', () => {
+  test('this checkout passes', () => {
+    expect(gate(checkout(() => {}, keyWorkflow))).toMatchObject({ status: 0 });
+  });
+
+  test('a seal with a checkout is refused', () => {
+    refused(
+      file =>
+        edit(
+          file,
+          '    steps:\n      - name: Seal\n',
+          '    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      - name: Seal\n',
+        ),
+      'seal must have no checkout, no environment and no secret',
+      keyWorkflow,
+    );
+  });
+
+  test('a seal that reads a secret, or uses an environment, is refused', () => {
+    refused(
+      file =>
+        edit(
+          file,
+          '          TRANSPORT_CERT: ${{ inputs.transport_cert }}\n',
+          '          TRANSPORT_CERT: ${{ inputs.transport_cert }}\n          LEAK: ${{ secrets.MODEL_FEED_SIGNING_KEY }}\n',
+        ),
+      'seal must have no checkout, no environment and no secret',
+      keyWorkflow,
+    );
+    refused(
+      file =>
+        edit(
+          file,
+          "inputs.mode == 'seal'\n    # id-token",
+          "inputs.mode == 'seal'\n    environment: model-feed\n    # id-token",
+        ),
+      'seal must have no checkout, no environment and no secret',
+      keyWorkflow,
+    );
+  });
+
+  test("GitHub's public key taken from an input, or overridden inside seal, is refused", () => {
+    refused(
+      file =>
+        edit(
+          file,
+          'GITHUB_SECRETS_PUBLIC_KEY: vLskgU7tL3e158+Z3U2RQ1mQNBXXv7BkYV86fQBeJH0=',
+          'GITHUB_SECRETS_PUBLIC_KEY: ${{ inputs.transport_cert }}',
+        ),
+      'GITHUB_SECRETS_KEY_ID and GITHUB_SECRETS_PUBLIC_KEY must be pinned literals at workflow level',
+      keyWorkflow,
+    );
+    refused(
+      file =>
+        edit(
+          file,
+          '          TRANSPORT_CERT: ${{ inputs.transport_cert }}\n',
+          '          TRANSPORT_CERT: ${{ inputs.transport_cert }}\n          GITHUB_SECRETS_PUBLIC_KEY: ${{ inputs.expected }}\n',
+        ),
+      'never override GITHUB_SECRETS_*',
+      keyWorkflow,
+    );
+  });
+
+  test('a job that does not open with the ref and the dispatch guard, or a pull_request trigger, is refused', () => {
+    refused(
+      file =>
+        edit(
+          file,
+          "if: github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch' && inputs.mode == 'seal'",
+          "if: github.event_name == 'workflow_dispatch' && inputs.mode == 'seal'",
+        ),
+      "must open its if with github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch'",
+      keyWorkflow,
+    );
+    refused(
+      file => edit(file, 'on:\n  push:\n', 'on:\n  pull_request:\n  push:\n'),
+      'must be triggered only by workflow_dispatch and a push to rebuild/5.0-after',
+      keyWorkflow,
+    );
+  });
+
+  test('a verify that reads another secret, has a checkout, or hands the key step a write token is refused', () => {
+    const message = 'verify must use the model-feed environment, read only secrets.MODEL_FEED_SIGNING_KEY';
+    refused(
+      file =>
+        edit(
+          file,
+          '          KEYGEN_PUBLIC_KEY: ${{ steps.keygen.outputs.public }}\n        run: |\n          set -euo pipefail\n          if [[ -z ${MODEL_FEED_SIGNING_KEY}',
+          '          KEYGEN_PUBLIC_KEY: ${{ steps.keygen.outputs.public }}\n          OTHER: ${{ secrets.RELEASE_TOKEN }}\n        run: |\n          set -euo pipefail\n          if [[ -z ${MODEL_FEED_SIGNING_KEY}',
+        ),
+      message,
+      keyWorkflow,
+    );
+    refused(
+      file =>
+        edit(
+          file,
+          '    steps:\n      # The public key is taken ONLY',
+          '    steps:\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0\n      # The public key is taken ONLY',
+        ),
+      message,
+      keyWorkflow,
+    );
+    refused(
+      file =>
+        edit(
+          file,
+          '          KEYGEN_PUBLIC_KEY: ${{ steps.keygen.outputs.public }}\n        run: |\n          set -euo pipefail\n          if [[ -z ${MODEL_FEED_SIGNING_KEY}',
+          '          KEYGEN_PUBLIC_KEY: ${{ steps.keygen.outputs.public }}\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          set -euo pipefail\n          if [[ -z ${MODEL_FEED_SIGNING_KEY}',
+        ),
+      message,
+      keyWorkflow,
+    );
+  });
+
+  test('an expression interpolated into a script is refused', () => {
+    refused(
+      file =>
+        edit(
+          file,
+          '          set -euo pipefail\n          umask 077\n',
+          '          set -euo pipefail\n          echo "${{ inputs.transport_cert }}"\n          umask 077\n',
+        ),
+      'no run step may interpolate an expression into its script',
+      keyWorkflow,
     );
   });
 });

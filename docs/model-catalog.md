@@ -255,12 +255,14 @@ Four jobs, so no secret meets code it should not:
   It re-checks every rule (id grammar, at most 2,000 ids, the schema, a sequence above the live feed's, an expiry of now + 7
   days) and signs RFC 8785 canonical JSON with Ed25519. It passes the site on only when the lists changed, or when the live
   feed has under three days left (an unchanged list is signed again so it never reads as old).
-- `deploy` holds the Cloudflare token in the environment `model-feed-deploy`, has no checkout, and uploads the two files to its
-  own Pages project, `ferretry-feed` (https://ferretry-feed.pages.dev), so a feed deploy cannot touch the app.
+- `deploy` holds the try app's Pages token (the environment `pwa-deploy-try`, which already admits `rebuild/5.0-after` alone), has
+  no checkout, and uploads the two files to its own Pages project, `ferretry-feed` (https://ferretry-feed.pages.dev), so a feed
+  deploy cannot touch the app. Its environment sets `deployment: false`, so the hourly uploads stay out of that environment's
+  deployment list; GitHub documents that such a job keeps full access to environment secrets.
 - `clock` holds no secret. Its token may dispatch and read this repository's workflow runs, nothing else.
 
-All three environments admit `rebuild/5.0-after` and nothing else (`scripts/validate/release-guards.sh` § 4c holds the
-workflow to it). When 5.0 moves to `main`, the workflow, the guard and the script's `feed_branch` move together.
+The three environments (`model-feed`, `model-feed-clock`, `pwa-deploy-try`) admit `rebuild/5.0-after` and nothing else
+(`scripts/validate/release-guards.sh` § 4c holds the workflow to it). When 5.0 moves to `main`, the workflow, the guard and the script's `feed_branch` move together.
 
 **Following.** The Feed plugin's kernel job reads `feed.json` at boot and every hour; Refresh joins the same read.
 A feed is taken only when a compiled public key signed exactly that document, its sequence is not lower than the one held, and
@@ -274,30 +276,36 @@ provider lists nothing), so the picker's existing "New from <provider>, not revi
 feed list is never complete, so it never marks a curated model "not offered to this key"; a keyed list the login holds wins.
 A build without the Feed plugin behaves as it always did.
 
-**A build with no key.** Until the owner has run the script below and the printed public key is compiled in, the daemon says
+**A build with no key.** Until the script below has run and the key pull request is merged, the daemon says
 "model feed not set up on this build: no key compiled in", asks nobody, and keeps the curated lists. It never accepts an unsigned feed.
 
-### Set up the key (owner, once)
+### Set up the key (once, no owner step)
 
-An agent never does this: the private key must never pass through one. Three steps:
+The owner does nothing. **britnee**, or any agent with the owner's `gh` login, runs `scripts/local/bootstrap-model-feed.sh` once,
+after the workflows are merged (`--dry-run` first prints every step and calls nothing). The private key is never held by a
+person or an agent. Five lines:
 
-1. Make a Cloudflare API token with only **Account › Cloudflare Pages › Edit** (dash.cloudflare.com › My Profile › API Tokens).
-2. Run `scripts/local/setup-model-feed.sh` in a terminal and paste that token (`--dry-run` first prints every step and calls nothing).
-3. Merge the pull request it opens.
+1. The script makes the two feed environments (`model-feed`, `model-feed-clock`), each locked to `rebuild/5.0-after`. It sets rules only, never a secret, and never touches `pwa-deploy-try`.
+2. It makes a one-time RSA transport key and dispatches `model-feed-key.yaml` (`mode=seal`). CI makes the Ed25519 key, seals it to GitHub's own secrets key (pinned in that workflow, not an input), wraps the result for the transport certificate and prints it. It also publishes the **public** key as an attested artifact.
+3. The script unwraps the blob, which only GitHub can open, and stores it as `MODEL_FEED_SIGNING_KEY` through stdin.
+4. **The public key comes only from that attested artifact.** The script verifies the attestation and reads the key from the file. Nobody types or pastes it, so nobody can swap in a key made elsewhere.
+5. A `mode=verify` run, in the `model-feed` environment, signs a fixed challenge with the stored key and checks it against the attested public key. Red if it does not verify. The script then opens the key pull request as a **draft**. A second `verify` run checks that the pull request changes exactly one `FEED_KEYS` line, to exactly that key, posts the commit status `model-feed-key/verified`, and only then marks it ready.
 
-The script does the rest. It finds the account id from the token (it asks only if the token reaches several accounts). It
-creates the three environments, each locked to `rebuild/5.0-after`, and gives `model-feed-clock` its 60-minute wait timer. It
-generates the Ed25519 pair in a temporary directory that is shredded on exit and sets the private half straight into
-`MODEL_FEED_SIGNING_KEY`. It sets the Cloudflare token and account id in `model-feed-deploy`. It dispatches the first publish,
-which creates the Pages project and starts the clock. Last, it opens the one-line pull request that puts the **public half**
-in `FEED_KEYS.current`. It needs `gh` signed in (`gh auth login` once, if it says so).
+Last, the script starts the first publish when no feed is live. That publish creates the Pages project and starts the clock.
 
-A build with no compiled key signs with any key, so the first publish does not wait for that pull request; a daemon takes the
-feed once its build carries the key.
+**One conditional owner step, not expected.** The first publish creates the `ferretry-feed` Pages project with the try token. If
+Cloudflare refuses (the job says "the try token may not create Pages projects"), create a Pages project named `ferretry-feed`
+once (dash › Workers & Pages › Create › Pages › Upload assets) and run the first publish again. The try token already deploys
+Pages and Pages Edit covers project creation, so this is a fallback only.
+
+**The key pull request is merged as usual**, once it shows `model-feed-key/verified`. A build with no compiled key signs with any key,
+so the first publish does not wait for it; a daemon takes the feed once its build carries the key.
+
+If the script stops midway, run the job by hand: `gh workflow run model-feed-key.yaml --ref rebuild/5.0-after -f mode=seal -f transport_cert=<base64 PEM>`.
 
 ### Rotating the key
 
-Run the script with `--slot next --force`, put the printed key in `FEED_KEYS.next`, and ship that release. Once the new build is
+Run `scripts/local/bootstrap-model-feed.sh --slot next --force`. Its key pull request puts the new key in `FEED_KEYS.next`; ship that release. Once the new build is
 what daemons run, swap `next` into `current` and run the workflow. Until a daemon holds the new key it refuses a feed signed by it.
 
 ## The newer halves and the published document
@@ -574,9 +582,17 @@ when a stored list differs from the one before it.
 - **The feed is only as good as models.dev and OpenRouter.** A provider whose ids neither lists (a sign-in only provider, Antigravity,
   Kiro) stays curated, and an id a source lists wrongly shows as "New, not reviewed" until it is dropped from the source.
 - **The feed's clock is a chain of runs.** If GitHub cannot take a dispatch three times in a row, the clock stops and that run is
-  red. A cancelled run, or a clock job that dies before it dispatches, stops it with no red run. Either way the next push to `rebuild/5.0-after` (several a day) or a run by hand starts it again. Until then daemons keep the last
+  red. A cancelled run stops the clock silently, and so does a clock job that dies before it dispatches (review note 3 of PR 3215): no run is red. Either way the next push to `rebuild/5.0-after` (several a day) or a run by hand starts it again. Until then daemons keep the last
   feed, which reads as old after 7 days. The cadence drifts by about a minute an hour; it is "hourly", not ":23 past".
 
+- **The sealed hand-off trusts the pinned GitHub key and the runner image's PHP sodium.** The seal job pins GitHub's secrets public
+  key in reviewed code (a rotation stops the script and asks for a one-line pull request) and seals with the PHP sodium that the
+  runner image ships; if it is missing the job fails closed and installs nothing. The unit test of the seal step runs against a
+  stand-in for PHP, and the real sealing is tested only where PHP sodium is installed: the nix shell has none, so that test is
+  skipped there. The attestation check (`gh attestation verify`) is exercised by stubs; its first real run is the first bootstrap.
+- **The key pull request is held back by a draft, not by branch protection.** `rebuild/5.0-after` has no required checks, so
+  nothing in GitHub stops a person marking the draft ready, or merging a pull request pushed to after its check ran. The status
+  `model-feed-key/verified` is per commit, so a changed head shows no status.
 - **The picker's "New from" rows carry no description yet.** The U5 `suggestions` (context, price, reasoning) stay in
   Logins and do not reach the wire, so a new row shows its id and "not reviewed" only; describing it needs Runtimes to carry
   the suggestion rows. The composer's chip and Info › Runtime (a live session's menus) do not draw the live list yet.

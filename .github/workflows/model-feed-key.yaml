@@ -1,0 +1,273 @@
+name: Model feed key
+
+# THE ONE-TIME KEY JOB for the signed model feed (docs/model-catalog.md § Set up the key). It makes the feed's Ed25519
+# signing key IN CI and hands it to GitHub SEALED, so no person and no agent ever holds the private half.
+#
+#   seal    generates the key, seals it to GitHub's own secrets public key (pinned below), wraps that sealed blob for a
+#           one-time transport certificate the caller supplies, and prints three marker lines: the public key, the wrapped
+#           blob and the id of the GitHub key it was sealed to. The caller (scripts/local/bootstrap-model-feed.sh) unwraps it
+#           with the transport private key it made, which gives a blob only GitHub can open, and stores that as the secret
+#           MODEL_FEED_SIGNING_KEY with its ordinary `gh` login. No credential CI holds can write a secret itself.
+#           It also publishes the PUBLIC key as an ATTESTED artifact (`model-feed-key-public`): the only place the key pull
+#           request may take the public key from. Nobody types or pastes it.
+#   verify  a second dispatch that closes SUBSTITUTION (an agent storing a key it made itself and naming that key's public
+#           half in the pull request). Given the seal run's id it (1) checks the run is this workflow's own `seal` dispatch
+#           on `rebuild/5.0-after`, downloads the artifact and verifies its attestation, so the public key is the keygen
+#           job's and nobody else's; (2) signs a FIXED challenge with MODEL_FEED_SIGNING_KEY (the stored key, in the
+#           `model-feed` environment) and verifies it against that public key, RED if it does not verify; (3) given the key
+#           pull request, checks the pull request changes exactly the one FEED_KEYS line to exactly that public key, posts
+#           the commit status `model-feed-key/verified` on its head commit and only then marks the draft pull request ready.
+#
+# It runs from `rebuild/5.0-after` and only by hand. A push to that branch only registers this file with GitHub (a workflow
+# GitHub never ran cannot be dispatched): every job is skipped unless the event is a dispatch, the same pattern as
+# pwa-pages-try.yaml. There is no `pull_request` trigger: a pull request never runs it.
+#
+# WHY THE GITHUB KEY IS PINNED HERE, IN REVIEWED CODE, ON PURPOSE. If it were an input, whoever dispatches could pass their own
+# key and receive the plaintext private key. It is the repository's Actions secrets public key, and every environment in this
+# repository answers with the same one. If GitHub rotates it, scripts/local/bootstrap-model-feed.sh stops and asks for a
+# one-line pull request that changes the two values below.
+on:
+  push:
+    branches: [rebuild/5.0-after]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'seal: make the key and print it wrapped. verify: check the stored key against a public key.'
+        type: choice
+        options: [seal, verify]
+        required: true
+      transport_cert:
+        description: 'seal only: base64 of a PEM X.509 certificate (RSA, at least 3072 bit) the result is wrapped for'
+        type: string
+        required: false
+        default: ''
+      key_run_id:
+        description: 'verify only: the id of the seal run whose attested public key the stored key must match'
+        type: string
+        required: false
+        default: ''
+      pr:
+        description: 'verify only, optional: the key pull request number (checked, given a status, then marked ready)'
+        type: string
+        required: false
+        default: ''
+
+env:
+  # Pinned public values (https://docs.github.com/en/rest/actions/secrets#get-a-repository-public-key). NOT inputs: see above.
+  GITHUB_SECRETS_KEY_ID: '3380204578043523366'
+  GITHUB_SECRETS_PUBLIC_KEY: vLskgU7tL3e158+Z3U2RQ1mQNBXXv7BkYV86fQBeJH0=
+
+# Both jobs run the runner's own `openssl`, `php`, `node` and `gh`, and nothing is installed. The only actions are the
+# SHA-pinned upload-artifact and attest-build-provenance, in `seal`, AFTER its key step has shredded the key.
+jobs:
+  # THE PRIVATE KEY NEVER REACHES `GITHUB_OUTPUT`, AN ARTIFACT, A COMMAND'S ARGUMENTS OR THE ENVIRONMENT. It exists only as a
+  # 0600 file in a 0700 directory under RUNNER_TEMP, is read by `php` through a path (never a value), and is shredded when the
+  # step ends, however it ends. This job has no checkout, no environment and no secret, so it runs no repository code.
+  seal:
+    timeout-minutes: 5
+    name: Make the key and seal it
+    if: github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch' && inputs.mode == 'seal'
+    # id-token and attestations let the attestation step sign the PUBLIC key file; no other write, and no contents.
+    permissions:
+      attestations: write
+      id-token: write
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Seal
+        env:
+          TRANSPORT_CERT: ${{ inputs.transport_cert }}
+        run: |
+          set -euo pipefail
+          umask 077
+          d="$(mktemp -d "${RUNNER_TEMP}/k.XXXX")"
+          trap 'shred -u "${d}"/* 2>/dev/null || true; rm -rf "${d}"' EXIT
+
+          # 1. The transport certificate must be an RSA key of at least 3072 bits. Anything else is refused.
+          if [[ -z ${TRANSPORT_CERT} ]] || ! printf '%s' "${TRANSPORT_CERT}" | openssl base64 -d -A >"${d}/transport.crt" 2>/dev/null; then
+            echo "❌ transport_cert is empty or not base64" >&2
+            exit 1
+          fi
+          if ! openssl x509 -in "${d}/transport.crt" -noout -text >"${d}/cert.txt" 2>/dev/null ||
+            ! grep -q 'Public Key Algorithm: rsaEncryption' "${d}/cert.txt"; then
+            echo "❌ transport_cert is not a PEM X.509 certificate with an RSA key" >&2
+            exit 1
+          fi
+          bits="$(openssl x509 -in "${d}/transport.crt" -noout -pubkey | openssl pkey -pubin -noout -text_pub |
+            sed -n 's/^.*Public-Key: (\([0-9]*\) bit).*$/\1/p' | head -n 1)"
+          if [[ ! ${bits} =~ ^[0-9]+$ ]] || ((bits < 3072)); then
+            echo "❌ the transport certificate's RSA key is ${bits:-of unknown size}; at least 3072 bits are required" >&2
+            exit 1
+          fi
+
+          # 2. The sealing needs PHP's sodium. Fail closed, install nothing.
+          if ! php -r 'exit(extension_loaded("sodium") ? 0 : 1);'; then
+            echo "❌ the runner image has no PHP sodium; nothing was generated" >&2
+            exit 1
+          fi
+
+          # 3. The key: PKCS#8 PEM, which is what packages/plugins/feed/scripts/sign.ts reads on stdin.
+          openssl genpkey -algorithm ed25519 -out "${d}/key.pem"
+
+          # 4. The public half, as the base64url SPKI DER a daemon compiles in.
+          public="$(openssl pkey -in "${d}/key.pem" -pubout -outform DER | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
+
+          # 5. Seal it to GitHub's key. Only the PATH travels in the environment, never the key.
+          KEY_FILE="${d}/key.pem" php -r 'echo base64_encode(sodium_crypto_box_seal(file_get_contents(getenv("KEY_FILE")), base64_decode(getenv("GITHUB_SECRETS_PUBLIC_KEY"), true)));' >"${d}/inner.b64"
+          if [[ ! -s ${d}/inner.b64 ]] || ! grep -Eqx '[A-Za-z0-9+/]+={0,2}' "${d}/inner.b64"; then
+            echo "❌ the sealed key is empty or not base64" >&2
+            exit 1
+          fi
+
+          # 6. Wrap the sealed blob for the transport key.
+          wrapped="$(openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "${d}/inner.b64" "${d}/transport.crt" | openssl base64 -A)"
+          if [[ -z ${wrapped} ]]; then
+            echo "❌ wrapping the sealed key failed" >&2
+            exit 1
+          fi
+
+          # 7. Three marker lines, nothing else of substance.
+          printf 'FEED_KEY_PUBLIC=%s\n' "${public}"
+          printf 'FEED_KEY_WRAPPED=%s\n' "${wrapped}"
+          printf 'FEED_KEY_ID=%s\n' "${GITHUB_SECRETS_KEY_ID}"
+          # shellcheck disable=SC2016 # a markdown backtick, not a command substitution
+          printf 'The feed public key: `%s`\n' "${public}" >>"${GITHUB_STEP_SUMMARY}"
+          # The attested artifact's one file: the public half, written outside the shredded directory.
+          mkdir -p "${RUNNER_TEMP}/feed-key-public"
+          printf '%s\n' "${public}" >"${RUNNER_TEMP}/feed-key-public/public-key.txt"
+
+          # 8. Shred before the step ends (the trap covers a failure).
+          shred -u "${d}/key.pem" "${d}/inner.b64"
+      # These two steps run after the key is gone and see only the public key file.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: model-feed-key-public
+          path: ${{ runner.temp }}/feed-key-public/public-key.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        with:
+          subject-path: ${{ runner.temp }}/feed-key-public/public-key.txt
+          create-storage-record: false
+
+  verify:
+    timeout-minutes: 5
+    name: Check the stored key
+    if: github.ref == 'refs/heads/rebuild/5.0-after' && github.event_name == 'workflow_dispatch' && inputs.mode == 'verify'
+    # The one secret this workflow reads, from the protected environment that admits `rebuild/5.0-after` and nothing else.
+    environment: model-feed
+    # actions: read for the seal run and its artifact; pull-requests and statuses: write for the key pull request's check.
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+      statuses: write
+    runs-on: ubuntu-24.04
+    steps:
+      # The public key is taken ONLY from the keygen job's attested artifact. This step holds no secret.
+      - name: Take the keygen job's public key
+        id: keygen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEY_RUN_ID: ${{ inputs.key_run_id }}
+        run: |
+          set -euo pipefail
+          if [[ ! ${KEY_RUN_ID} =~ ^[1-9][0-9]{0,18}$ ]]; then
+            echo "❌ key_run_id is not a run id" >&2
+            exit 1
+          fi
+          workflow=".github/workflows/model-feed-key.yaml"
+          gh api "repos/${GH_REPO}/actions/runs/${KEY_RUN_ID}" |
+            jq -e --arg path "${workflow}" '.path == $path and .head_branch == "rebuild/5.0-after" and .event == "workflow_dispatch" and .status == "completed" and .conclusion == "success"' >/dev/null || {
+            echo "❌ run ${KEY_RUN_ID} is not a finished, successful dispatch of ${workflow} on rebuild/5.0-after" >&2
+            exit 1
+          }
+          mkdir -p "${RUNNER_TEMP}/keygen"
+          gh run download "${KEY_RUN_ID}" --name model-feed-key-public --dir "${RUNNER_TEMP}/keygen"
+          if [[ "$(find "${RUNNER_TEMP}/keygen" -mindepth 1 | wc -l)" != 1 ]]; then
+            echo "❌ the artifact holds more than public-key.txt" >&2
+            exit 1
+          fi
+          gh attestation verify "${RUNNER_TEMP}/keygen/public-key.txt" --repo "${GH_REPO}" \
+            --signer-workflow "${GH_REPO}/${workflow}" --source-ref refs/heads/rebuild/5.0-after >/dev/null || {
+            echo "❌ the public key file has no attestation from ${workflow} on rebuild/5.0-after" >&2
+            exit 1
+          }
+          public="$(tr -d '\n' <"${RUNNER_TEMP}/keygen/public-key.txt")"
+          if [[ ! ${public} =~ ^[A-Za-z0-9_-]{40,64}$ ]]; then
+            echo "❌ the attested file does not hold a base64url public key" >&2
+            exit 1
+          fi
+          echo "public=${public}" >>"${GITHUB_OUTPUT}"
+      # The stored key signs a FIXED challenge and the keygen job's public key verifies it. The key reaches `node` on STDIN, as
+      # in model-feed.yaml's sign job: `printf` is a shell builtin, so no process's arguments carry it, and `node` runs without
+      # it in its environment. Only yes or no is printed.
+      - name: Sign a fixed challenge with the stored key
+        env:
+          MODEL_FEED_SIGNING_KEY: ${{ secrets.MODEL_FEED_SIGNING_KEY }}
+          KEYGEN_PUBLIC_KEY: ${{ steps.keygen.outputs.public }}
+        run: |
+          set -euo pipefail
+          if [[ -z ${MODEL_FEED_SIGNING_KEY} ]]; then
+            echo "❌ MODEL_FEED_SIGNING_KEY is not set in the model-feed environment; nothing to check" >&2
+            exit 1
+          fi
+          printf '%s\n' "${MODEL_FEED_SIGNING_KEY}" |
+            env -u MODEL_FEED_SIGNING_KEY node -e '
+              const { createPrivateKey, createPublicKey, sign, verify } = require("node:crypto");
+              const challenge = Buffer.from("ferretry model feed key check v1");
+              let pem = "";
+              process.stdin.setEncoding("utf8");
+              process.stdin.on("data", chunk => { pem += chunk; });
+              process.stdin.on("end", () => {
+                let match = false;
+                try {
+                  const signature = sign(null, challenge, createPrivateKey(pem));
+                  const publicKey = createPublicKey({ key: Buffer.from(process.env.KEYGEN_PUBLIC_KEY, "base64url"), format: "der", type: "spki" });
+                  match = verify(null, challenge, publicKey, signature);
+                } catch {
+                  match = false;
+                }
+                console.log("FEED_KEY_MATCH=" + (match ? "yes" : "no"));
+                process.exit(match ? 0 : 1);
+              });
+            '
+      # The key pull request: it may change exactly one FEED_KEYS line, to exactly the keygen job's public key. Only then does
+      # it get its commit status and leave draft. This step holds no secret.
+      - name: Check the key pull request
+        if: inputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ inputs.pr }}
+          PUBLIC_KEY: ${{ steps.keygen.outputs.public }}
+        run: |
+          set -euo pipefail
+          if [[ ! ${PR} =~ ^[1-9][0-9]{0,6}$ ]]; then
+            echo "❌ pr is not a pull request number" >&2
+            exit 1
+          fi
+          rules="packages/plugins/feed/contract/rules.ts"
+          pull="$(gh api "repos/${GH_REPO}/pulls/${PR}")"
+          sha="$(jq -r '.head.sha' <<<"${pull}")"
+          [[ ${sha} =~ ^[0-9a-f]{40}$ ]] || { echo "❌ the pull request has no head commit" >&2 && exit 1; }
+          status() {
+            gh api --method POST "repos/${GH_REPO}/statuses/${sha}" -f state="$1" -f context=model-feed-key/verified \
+              -f description="$2" -f target_url="${GITHUB_SERVER_URL}/${GH_REPO}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+          }
+          refuse() {
+            echo "❌ $1" >&2
+            status failure "$1" || true
+            exit 1
+          }
+          jq -e --arg repo "${GH_REPO}" '.state == "open" and .base.ref == "rebuild/5.0-after" and .head.repo.full_name == $repo' <<<"${pull}" >/dev/null ||
+            refuse "the pull request is not an open one from this repository into rebuild/5.0-after"
+          compare="$(gh api "repos/${GH_REPO}/compare/rebuild/5.0-after...${sha}")"
+          jq -e --arg rules "${rules}" '[.files[] | {filename, additions, deletions}] == [{filename: $rules, additions: 1, deletions: 1}]' <<<"${compare}" >/dev/null ||
+            refuse "the pull request must change exactly one line of ${rules} and nothing else"
+          added="$(jq -r '.files[0].patch' <<<"${compare}" | grep -E '^\+[^+]' || true)"
+          [[ ${added} =~ ^\+\ \ (current|next):\ \'${PUBLIC_KEY}\',$ ]] ||
+            refuse "the line the pull request adds is not the keygen job's public key"
+          status success "the one changed line is the keygen job's attested public key, and the stored key signs for it"
+          gh pr ready "${PR}"
+          echo "the key pull request is verified and ready"
