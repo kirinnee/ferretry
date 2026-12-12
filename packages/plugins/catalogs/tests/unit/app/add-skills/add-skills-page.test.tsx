@@ -143,6 +143,26 @@ describe('S-0010 the Add skills page lists the skills of every subscribed catalo
     await view.unmount();
   });
 
+  it('Refresh spins while it reads, ignores a second press, and stops when the read ends', async () => {
+    const gate = deferred<ReturnType<typeof okAttempt<typeof shared.browse>>>();
+    let browses = 0;
+    const { view } = await open({
+      list: async () => [studio],
+      browse: async () => (browses++ === 0 ? okAttempt(shared.browse) : gate.promise),
+    });
+    expect(q('[data-add-skills-refresh]')?.getAttribute('aria-busy')).toBeNull();
+    await click(q('[data-add-skills-refresh]'));
+    await click(q('[data-add-skills-refresh]'));
+    expect(q('[data-add-skills-refresh]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-add-skills-refresh]')?.textContent).toContain('Refreshing…');
+    expect(browses).toBe(2);
+    gate.resolve(okAttempt(shared.browse));
+    await settle();
+    expect(q('[data-add-skills-refresh]')?.getAttribute('aria-busy')).toBeNull();
+    expect(q('[data-add-skills-refresh]')?.textContent).toContain('Refresh');
+    await view.unmount();
+  });
+
   it('a publisher that did not answer is named in one line, and the list on screen stays', async () => {
     let round = 0;
     const { view } = await open({

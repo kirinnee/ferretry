@@ -1,10 +1,11 @@
 import type { KernelPorts, RouteHandler } from '@ferretry/kernel/contract';
 import type { ProjectId } from '../../../contract/index.ts';
 import type { ProjectFolders } from '../../lib/ports.ts';
+import type { ProjectJobs } from '../jobs/index.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 import { kernelBrowser } from '../folders/adapter.ts';
 import { sshHostOf } from './ssh-alias.ts';
-import { accountsRoute, cloneRoute, reposRoute } from './routes.ts';
+import { accountsRoute, cloneRoute, reposRoute, scanJobRoute } from './routes.ts';
 import type { ScanDeps } from './scan.ts';
 
 /**
@@ -17,12 +18,20 @@ export function reposRoutes(
   registry: ProjectRegistry,
   folders: ProjectFolders,
   scan: ScanDeps = { browser: kernelBrowser(kernel), hostOf: sshHostOf(kernel.spawn) },
-  listChanged?: (id: ProjectId) => void,
+  listChanged: ((id: ProjectId) => void) | undefined,
+  jobs: ProjectJobs,
 ): Readonly<
-  Record<'GET /v1/projects/:id/repos' | 'POST /v1/projects/:id/repos' | 'PUT /v1/projects/:id/accounts', RouteHandler>
+  Record<
+    | 'GET /v1/projects/:id/repos'
+    | 'POST /v1/projects/:id/repos/scan'
+    | 'POST /v1/projects/:id/repos'
+    | 'PUT /v1/projects/:id/accounts',
+    RouteHandler
+  >
 > {
   return {
     'GET /v1/projects/:id/repos': reposRoute(registry, scan, listChanged),
+    'POST /v1/projects/:id/repos/scan': scanJobRoute(registry, scan, jobs, listChanged),
     'POST /v1/projects/:id/repos': cloneRoute(registry, folders, scan, listChanged),
     'PUT /v1/projects/:id/accounts': accountsRoute(registry),
   };

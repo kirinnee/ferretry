@@ -1,0 +1,94 @@
+import { describe, expect, test } from 'bun:test';
+import { owner, testHost } from '@ferretry/kernel/testing';
+import {
+  PROJECT_SETTINGS_CONFIG,
+  PROJECT_SETTINGS_NAME,
+  type ProjectInfo,
+  ProjectSettingsSchema,
+  projectSettingsPath,
+} from '../../../contract/index.ts';
+import { implementProjects } from '../../../daemon/index.ts';
+import { fakeMachine } from '../../unit/daemon/support.ts';
+
+const ALPHA = '11111111-1111-4111-8111-111111111111';
+const BETA = '22222222-2222-4222-8222-222222222222';
+const project = (id: string, path: string): ProjectInfo => ({
+  id: id as ProjectInfo['id'],
+  name: path.slice(1),
+  path,
+  source: 'existing-folder',
+  createdAt: '2026-12-12T09:00:00.000Z' as ProjectInfo['createdAt'],
+});
+
+/** Two registered projects, each with a settings file already on disk (the host's seeded config). */
+const start = async (config: Record<string, unknown>) => {
+  const host = await testHost({
+    plugins: [implementProjects(fakeMachine(['/work/alpha', '/work/beta']))],
+    config: { projects: config },
+  });
+  host
+    .state('projects')
+    .files.set(
+      'projects.json',
+      JSON.stringify({ format: 1, projects: [project(ALPHA, '/work/alpha'), project(BETA, '/work/beta')] }),
+    );
+  return host;
+};
+
+describe('config/projects/<project-id>.yaml', () => {
+  test('is declared as a collection of this plugin, named by project id, and nothing in it is a loosening', () => {
+    expect(PROJECT_SETTINGS_CONFIG).toMatchObject({ shape: 'collection', collection: 'projects', axis: 'configure' });
+    expect(PROJECT_SETTINGS_CONFIG.loosens(undefined, { defaults: { runtime: 'claude-opus' } })).toEqual([]);
+    expect(PROJECT_SETTINGS_CONFIG.loosens({ defaults: { runtime: 'a' } }, {})).toEqual([]);
+    expect(projectSettingsPath('11111111-1111-4111-8111-111111111111')).toBe(
+      'projects/11111111-1111-4111-8111-111111111111.yaml',
+    );
+  });
+  test('removing a project removes its settings file, and only its own', async () => {
+    const host = await start({
+      [ALPHA]: { defaults: { runtime: 'claude-opus' } },
+      [BETA]: { setup: { completedAt: '2026-12-12T09:00:00.000Z' } },
+    });
+
+    const removed = await host.request('DELETE', `/v1/projects/${ALPHA}`, { as: owner() });
+
+    expect(removed.status).toBe(200);
+    const moved = host.configChanges.filter(change => change.plugin === 'projects');
+    expect(moved.map(change => [change.path, change.state])).toContainEqual([projectSettingsPath(ALPHA), 'absent']);
+    expect(moved.some(change => change.path === projectSettingsPath(BETA) && change.state === 'absent')).toBe(false);
+    expect(
+      (await host.request('GET', '/v1/projects', { as: owner() })).json<ProjectInfo[]>().map(each => each.id),
+    ).toEqual([BETA as ProjectInfo['id']]);
+  });
+  test('removing a project that never had a settings file still removes it', async () => {
+    const host = await start({});
+    expect((await host.request('DELETE', `/v1/projects/${ALPHA}`, { as: owner() })).status).toBe(200);
+    expect((await host.request('GET', '/v1/projects', { as: owner() })).json<ProjectInfo[]>()).toHaveLength(1);
+  });
+  test('the schema is closed and its name is a project id', () => {
+    expect(ProjectSettingsSchema.safeParse({}).success).toBe(true);
+    expect(
+      ProjectSettingsSchema.safeParse({
+        defaults: { runtime: 'claude-opus' },
+        setup: { completedAt: '2026-12-12T09:00:00.000Z' },
+      }).success,
+    ).toBe(true);
+    for (const bad of [
+      { defaults: { runtime: '' } },
+      { defaults: { runtime: ' padded ' } },
+      { defaults: { runtime: 'x', extra: 1 } },
+      { setup: { completedAt: 'yesterday' } },
+      { permissions: 'skip' },
+    ])
+      expect(ProjectSettingsSchema.safeParse(bad).success).toBe(false);
+    expect(PROJECT_SETTINGS_NAME.test('11111111-1111-4111-8111-111111111111')).toBe(true);
+    for (const bad of [
+      'unfiled',
+      'alpha',
+      '11111111-1111-4111-8111-11111111111',
+      '../x',
+      '11111111-1111-4111-8111-111111111111.yaml',
+    ])
+      expect(PROJECT_SETTINGS_NAME.test(bad)).toBe(false);
+  });
+});
