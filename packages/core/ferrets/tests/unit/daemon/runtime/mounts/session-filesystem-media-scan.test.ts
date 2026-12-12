@@ -20,7 +20,8 @@ import { FakeRootPinner, FakeSessionGit, treeOf, type FakeNode } from '../../ses
  */
 
 const MEDIA = 'GET /v1/ferrets/:ferretId/fs/media';
-const SECRET = 'sk-live-not-for-chat-0123456789';
+// Not key-shaped on purpose (no `sk-` prefix, under 32 characters): the file body's own net would refuse it without the vault.
+const SECRET = 'media-fixture-held-0123';
 
 const person: FileBrowserDeps['reach'] = async context => ({
   id: context.params.get('ferretId') ?? '',
