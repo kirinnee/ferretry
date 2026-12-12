@@ -68,6 +68,23 @@ export const launchedModel = (config: RuntimeSessionView['config']): string | un
   return flagged ?? present(config.model) ?? present(config.modelHint);
 };
 
+/** A `[1m]`-style selector suffix, which a harness drops from the model it reports. */
+const SELECTOR = /\[[^\]]*\]$/u;
+
+/**
+ * The model the ferret was launched on and the one its provider SERVED, when they are two different models: the
+ * request and the observation, never a guess at either. Absent when either is unknown or they agree (a harness
+ * strips the selector it was asked for, so `model[1m]` and `model` are one model).
+ */
+export const servedMismatch = (
+  view: RuntimeSessionView,
+): { readonly asked: string; readonly served: string } | undefined => {
+  const served = present(view.state.observedModel);
+  const asked = launchedModel(view.config);
+  if (served === undefined || asked === undefined) return undefined;
+  return asked.replace(SELECTOR, '') === served.replace(SELECTOR, '') ? undefined : { asked, served };
+};
+
 /** What a ferret's runtime is, one fact each; a fact it has not got is absent, never guessed. */
 export interface RuntimeParts {
   readonly model?: string;

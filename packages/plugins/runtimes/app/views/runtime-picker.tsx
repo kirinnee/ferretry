@@ -30,7 +30,13 @@ import { readAccountPickerCatalog } from '../lib/account-picker-catalog.ts';
 import type { LiveRuntimesClient } from '../lib/client.ts';
 import { DaemonRuntimeModelCatalogStore, type RuntimeModelCatalog } from '../lib/runtime-models.ts';
 import { readRuntimeSessionView, runtimeControlApi } from '../lib/runtime-switch.ts';
-import { type RuntimeParts, type RuntimeSessionView, runtimeParts, runtimeReadout } from '../lib/session-view.ts';
+import {
+  type RuntimeParts,
+  type RuntimeSessionView,
+  runtimeParts,
+  runtimeReadout,
+  servedMismatch,
+} from '../lib/session-view.ts';
 
 type Section = 'model' | 'effort' | 'speed';
 
@@ -267,6 +273,14 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
         (labels?.choices ?? []).map(choice => ({ id: choice.value, label: choice.label })),
       );
     const label = runtimeReadout(current, modelName);
+    // The chip names what the provider served; when that is not what the ferret asked for, the tooltip says both.
+    const mismatch = parts.model === view.state.observedModel ? servedMismatch(view) : undefined;
+    const modelDetail =
+      mismatch !== undefined
+        ? `asked for ${mismatch.asked} · served ${mismatch.served}`
+        : parts.model === undefined || modelName(parts.model) === parts.model
+          ? undefined
+          : parts.model;
     const fast = parts.fast === true;
     const chips: readonly {
       readonly key: Section;
@@ -280,7 +294,7 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
         key: 'model',
         text: parts.model === undefined ? 'Default' : modelName(parts.model),
         title: 'Change the model',
-        ...(parts.model === undefined || modelName(parts.model) === parts.model ? {} : { detail: parts.model }),
+        ...(modelDetail === undefined ? {} : { detail: modelDetail }),
       },
       {
         key: 'effort',

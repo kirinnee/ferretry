@@ -129,6 +129,30 @@ describe('SessionObservationApplier', () => {
     should((await storage.replay(ID)).events.map(event => event.type)).deepEqual(['turn.state']);
   });
 
+  it('should lay the model the provider served into the document, once, and never clear it', async () => {
+    // Arrange
+    const storage = await openStorage();
+    await storage.writeState(ID, { id: ID, status: 'running', turn: 1 });
+    const subject = new SessionObservationApplier(
+      storage,
+      { all: noReceipts, append: async () => {} },
+      new KeyedSerialExecutor(),
+      SCRIPTED_QUESTIONS,
+    );
+    const served = { kind: 'runtime' as const, observed: { model: 'MiniMax-M3', at: NOW } };
+
+    // Act
+    const first = await subject.apply(ID, served, NOW);
+    const again = await subject.apply(ID, served, NOW);
+    const silent = await subject.apply(ID, { kind: 'runtime', observed: {} }, NOW);
+
+    // Assert
+    should([first, again, silent]).deepEqual([true, false, false]);
+    const state = (await storage.readState(ID)) as Record<string, unknown>;
+    should(state.observedModel).equal('MiniMax-M3');
+    should(state.observedModelAt).equal(NOW);
+  });
+
   it('should append the receipts it settled without rewriting a document that needs no change', async () => {
     // Arrange
     const storage = await openStorage();

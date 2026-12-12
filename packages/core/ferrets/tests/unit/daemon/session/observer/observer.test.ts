@@ -481,3 +481,63 @@ describe('turn facts', () => {
     should(turnLeftToSettle(input as unknown as TurnFacts)).equal(expected);
   });
 });
+
+describe('SessionObserver.step: the model the provider served', () => {
+  const settings = (model: string): TranscriptEvent =>
+    ({ kind: 'settings', harness: 'codex', role: 'system', timestamp: NOW, settings: { model } }) as TranscriptEvent;
+  const synthetic = { ...usage('<synthetic>'), timestamp: '2026-10-22T08:00:05.000Z' } as TranscriptEvent;
+  const look = (events: readonly TranscriptEvent[], facts: TurnFacts = running) => ({
+    kind: 'look' as const,
+    facts,
+    turn: { look: { transcript: events, pane: BUSY } },
+  });
+  const runtimePatches = (patches: readonly { readonly kind: string }[]) =>
+    patches.filter(patch => patch.kind === 'runtime');
+
+  it('should record the model the newest assistant usage says was served, not the one asked for', () => {
+    // Arrange
+    const subject = new SessionObserver(digest, UNWIRED_QUESTIONS);
+
+    // Act
+    const actual = subject.step(INITIAL_OBSERVER_STATE, look([prompted, usage('glm-5.3'), usage('MiniMax-M3')]));
+
+    // Assert
+    should(runtimePatches(actual.patches)).deepEqual([{ kind: 'runtime', observed: { model: 'MiniMax-M3', at: NOW } }]);
+  });
+
+  it('should ignore a <synthetic> record, which no model spoke', () => {
+    // Arrange
+    const subject = new SessionObserver(digest, UNWIRED_QUESTIONS);
+
+    // Act
+    const actual = subject.step(INITIAL_OBSERVER_STATE, look([usage('MiniMax-M3'), synthetic]));
+
+    // Assert
+    should(runtimePatches(actual.patches)).deepEqual([{ kind: 'runtime', observed: { model: 'MiniMax-M3', at: NOW } }]);
+  });
+
+  it('should record the model a Codex settings event applied', () => {
+    // Arrange
+    const subject = new SessionObserver(digest, UNWIRED_QUESTIONS);
+
+    // Act
+    const actual = subject.step(INITIAL_OBSERVER_STATE, look([prompted, settings('gpt-5.6')]));
+
+    // Assert
+    should(runtimePatches(actual.patches)).deepEqual([{ kind: 'runtime', observed: { model: 'gpt-5.6', at: NOW } }]);
+  });
+
+  it('should write nothing when the document already holds what the tail says, or the tail says nothing', () => {
+    // Arrange
+    const subject = new SessionObserver(digest, UNWIRED_QUESTIONS);
+    const known = { ...running, observedModel: 'MiniMax-M3', observedModelAt: NOW };
+
+    // Act
+    const same = subject.step(INITIAL_OBSERVER_STATE, look([usage('MiniMax-M3')], known));
+    const silent = subject.step(INITIAL_OBSERVER_STATE, look([prompted, synthetic], known));
+
+    // Assert
+    should(runtimePatches(same.patches)).deepEqual([]);
+    should(runtimePatches(silent.patches)).deepEqual([]);
+  });
+});

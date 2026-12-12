@@ -130,6 +130,39 @@ describe('the runtime picker in the composer row', () => {
     expect(chips.map(chip => chip.textContent)).toEqual(['Default', 'Default', 'Normal']);
   });
 
+  it('names the model the provider SERVED and says plainly when it is not the one asked for', async () => {
+    const root = await draw(daemon(true, { model: 'glm-5.3', observedModel: 'MiniMax-M3' }).client);
+    const chip = must(root.querySelector<HTMLElement>('[data-runtime-chip="model"]'), 'the model chip');
+    await settleUntil(
+      () => chip.textContent === 'MiniMax-M3',
+      () => `the chip named the served model; drew: ${chip.textContent ?? ''}`,
+      interact,
+    );
+    expect(chip.title).toContain('asked for glm-5.3 · served MiniMax-M3');
+  });
+
+  it('shows the requested model, with no mismatch said, until something is served', async () => {
+    const root = await draw(daemon(true, { model: 'glm-5.3' }).client);
+    const chip = must(root.querySelector<HTMLElement>('[data-runtime-chip="model"]'), 'the model chip');
+    await settleUntil(
+      () => chip.textContent === 'glm-5.3',
+      () => `the chip named the requested model; drew: ${chip.textContent ?? ''}`,
+      interact,
+    );
+    expect(chip.title).not.toContain('served');
+  });
+
+  it('says nothing of a mismatch when the served model is the one asked for, selector aside', async () => {
+    const root = await draw(daemon(true, { model: 'claude-sonnet-5[1m]', observedModel: 'claude-sonnet-5' }).client);
+    const chip = must(root.querySelector<HTMLElement>('[data-runtime-chip="model"]'), 'the model chip');
+    await settleUntil(
+      () => chip.textContent === 'Sonnet 5',
+      () => `the chip named the model; drew: ${chip.textContent ?? ''}`,
+      interact,
+    );
+    expect(chip.title).not.toContain('served');
+  });
+
   it('reads fast mode when the ferret was launched in it', async () => {
     const root = await draw(daemon(true, { fast: true }).client);
     const speed = must(root.querySelector<HTMLElement>('[data-runtime-chip="speed"]'), 'the speed chip');
