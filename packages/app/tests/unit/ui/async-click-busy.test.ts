@@ -17,6 +17,8 @@ const MOVED: readonly string[] = [
   'packages/core/ferrets/app/features/move/change-account.tsx',
   'packages/core/ferrets/app/features/move/convert-harness.tsx',
   'packages/core/ferrets/app/features/new-ferret/new-ferret-page.tsx',
+  'packages/core/vault/app/features/secrets/secrets-card.tsx',
+  'packages/core/vault/app/features/input/input-card.tsx',
   'packages/plugins/claude-code/app/features/onboarding/installed-page.tsx',
   'packages/plugins/codex/app/features/onboarding/installed-page.tsx',
   'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
