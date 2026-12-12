@@ -1,5 +1,6 @@
 import type { RuntimeModelCatalog } from '../../../contract/view/runtime-control.ts';
 import type { SessionConfig, SessionState } from '../protocol/session.ts';
+import { served, type ServedChoice } from './served.ts';
 import { currentLaunchEffort, type LaunchModelSource, movedModel, movedModelSource } from '../session/launch/index.ts';
 
 /**
@@ -23,17 +24,7 @@ import { currentLaunchEffort, type LaunchModelSource, movedModel, movedModelSour
  * Nothing here reads the host, a document or a plugin: the caller hands over the two catalogues.
  */
 
-/** A `[1m]`-style selector, which the harness is handed with a model but a catalogue never lists. */
-const SELECTOR = /\[[^\]]*\]$/u;
-
-type Choice = RuntimeModelCatalog['choices'][number];
-
-/** The catalogue entry a model id names, with or without the selector a ferret records it with. */
-function served(catalog: RuntimeModelCatalog | undefined, model: string | undefined): Choice | undefined {
-  if (catalog === undefined || model === undefined) return undefined;
-  const bare = model.replace(SELECTOR, '');
-  return catalog.choices.find(entry => entry.value === model) ?? catalog.choices.find(entry => entry.value === bare);
-}
+type Choice = ServedChoice;
 
 /** The model a runtime launches with when none is named, when it is servable. */
 const defaultChoice = (catalog: RuntimeModelCatalog | undefined): Choice | undefined =>
