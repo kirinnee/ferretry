@@ -7,7 +7,7 @@ import { type LineageStore, loadLineage } from './lineage-store.ts';
 import type { FerretRegistry } from './registry.ts';
 
 /** How many ferrets' documents are read at once while the registry fills at boot (CORE-70). */
-const HYDRATE_LIMIT = 16;
+const HYDRATE_LIMIT = 64;
 
 export interface RosterLoadPorts {
   readonly state: Pick<StatePort, 'read' | 'list'>;
