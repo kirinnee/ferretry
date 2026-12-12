@@ -74,6 +74,14 @@ export default definePlugin({
         audit: { record: PROJECT_REGISTERED_AUDIT },
         guard: { none: 'answers the registered record; no pane, page or vault text' },
       }),
+      // NEW in B5-19 S3: where a clone started by `POST /v1/projects` stands (phase, git's own percent, the project when done).
+      route('GET /v1/projects/jobs/:id', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read of how far a clone has got' },
+        guard: { none: 'a phase, a percent and the registered record; never an address or a credential' },
+      }),
       // NEW in 5.0 (`fy project remove`, §2.3): a person's act, never a ferret's.
       route('DELETE /v1/projects/:id', {
         minimum: 'operator',
