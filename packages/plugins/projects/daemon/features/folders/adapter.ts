@@ -258,9 +258,16 @@ export function kernelBrowser(kernel: Kernel): FolderBrowser {
       }
       // First, bounded BY CONSTRUCTION: each KNOWN marker is asked for by name (one lstat apiece, a link counts and is not
       // followed), so how many names the folder holds decides nothing. A name the machine will not answer for is not proved free.
-      for (const marker of SIGN_IN_FILES) {
-        if (spent()) return 'partial';
-        if ((await leafAt(path, marker)) !== 'missing') return true;
+      if (budget === undefined) {
+        // No deadline to honour: the nine independent lstats are asked together and cost the longest, not their sum.
+        const found = await Promise.all(SIGN_IN_FILES.map(marker => leafAt(path, marker)));
+        if (found.some(at => at !== 'missing')) return true;
+      } else {
+        // On a deadline each is asked on its own, immediately after the budget is checked: none starts once it is gone.
+        for (const marker of SIGN_IN_FILES) {
+          if (spent()) return 'partial';
+          if ((await leafAt(path, marker)) !== 'missing') return true;
+        }
       }
       if (spent()) return 'partial';
       try {

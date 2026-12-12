@@ -183,3 +183,31 @@ describe('the reading controller passes the cut on', () => {
     expect(() => silent.onCut(() => undefined)()).not.toThrow();
   });
 });
+
+describe('two speakers over the page’s one speechSynthesis', () => {
+  const pair = () => {
+    const synth = new FakeSynth();
+    const make = () => createSpeechSynthesisSpeaker({ synth, createUtterance: text => new FakeUtterance(text) });
+    return { synth, live: make(), reading: make() };
+  };
+
+  test('a reading starting while another speaker’s line is going does not cancel that line: it waits its turn', () => {
+    const { synth, live, reading } = pair();
+    const liveEvents: string[] = [];
+    live.speak({ segments: ['A live line.'], rate: 1 }, event => liveEvents.push(event.type));
+    synth.start();
+    reading.speak({ segments: ['The reading.'], rate: 1 }, () => undefined);
+    expect(synth.cancels).toBe(0);
+    expect(liveEvents).toEqual(['segment']);
+    expect(synth.queue.map(utterance => utterance.text)).toEqual(['A live line.', 'The reading.']);
+  });
+
+  test('the other order is the same, and a speaker still cancels its OWN reading when it replaces it', () => {
+    const { synth, live, reading } = pair();
+    reading.speak({ segments: ['The reading.'], rate: 1 }, () => undefined);
+    live.speak({ segments: ['A live line.'], rate: 1 }, () => undefined);
+    expect(synth.cancels).toBe(0);
+    live.speak({ segments: ['Another live line.'], rate: 1 }, () => undefined);
+    expect(synth.cancels).toBe(1);
+  });
+});

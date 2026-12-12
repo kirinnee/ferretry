@@ -4,7 +4,7 @@
  *
  * The folder is registered when the name step is confirmed; everything after that works on a project that already exists,
  * so leaving at any step leaves a real, usable project and never half of one. There is no Back past the registration.
- * GitHub is one step with two pages (accounts, then push keys); both are skippable.
+ * GitHub is one step (who acts for each owner, from Git accounts' proposal) and is skippable.
  *
  * The registration itself is the page's (`onRegister`, with its status): the page fences a write to the daemon it was
  * issued against, and this flow does not reimplement that. The flow advances when the page reports the project registered.
@@ -13,6 +13,7 @@ import { InstantSchema } from '@ferretry/std';
 import { useCallback, useEffect, useState } from 'react';
 import type {
   ProjectRef,
+  ProjectRepo,
   ProjectRegistration,
   ProjectsConnectAccount,
   RegisterProjectRequest,
@@ -22,7 +23,6 @@ import { saveProjectSettings } from '../../lib/settings-api.ts';
 import type { ProjectRegistrationStatus } from '../../lib/registration-model.ts';
 import type { ScanProgress } from '../project-setup/repos-model.ts';
 import { readRepos } from '../project-setup/read-repos.ts';
-import { AccountsStep } from './accounts-step.tsx';
 import { CreateSheet } from './create-sheet.tsx';
 import {
   CREATE_STEPS,
@@ -36,7 +36,7 @@ import {
 import { DefaultsStep } from './defaults-step.tsx';
 import { DoneStep } from './done-step.tsx';
 import { FolderStep } from './folder-step.tsx';
-import { KeysStep } from './keys-step.tsx';
+import { GithubStep } from './github-step.tsx';
 import { NameStep } from './name-step.tsx';
 import { ReposStep } from './repos-step.tsx';
 import { useGitAccounts } from './use-git-accounts.ts';
@@ -49,6 +49,8 @@ export interface CreateProjectFlowProps {
   /** Sends the registration; `false` is a refusal (the status says why). */
   readonly onRegister: (request: RegisterProjectRequest) => Promise<boolean>;
   readonly onClose: () => void;
+  /** The daemon the project is on: "Start a ferret here" and the machine-settings link need it. */
+  readonly daemon?: string;
   readonly projectHref?: (projectId: string) => string;
   readonly onNavigate?: (to: string) => void;
   /** Which way the first page starts: an existing folder, or a repository to clone. */
@@ -63,18 +65,22 @@ export function CreateProjectFlow({
   status,
   onRegister,
   onClose,
+  daemon,
   projectHref,
   onNavigate,
   initialSource = 'folder',
   existing,
 }: CreateProjectFlowProps) {
   const [step, setStep] = useState<CreateStep>(firstStep(existing !== undefined));
-  // GitHub is one step with two pages: who the project pushes as, then the keys that need.
-  const [github, setGithub] = useState<'accounts' | 'keys'>('accounts');
   const [draft, setDraft] = useState<CreateDraft>({ ...emptyCreateDraft, source: initialSource });
   const [registering, setRegistering] = useState<RegisterProjectRequest | null>(null);
   const [project, setProject] = useState<ProjectRegistration | null>(existing ?? null);
-  const [selected, setSelected] = useState<readonly string[]>([]);
+  // What the Repos step found: the GitHub step proposes its owners from it.
+  const [found, setFound] = useState<readonly ProjectRepo[]>([]);
+  // Defaults: the runtime picked ('' is the machine's), the one the project's file names, and the worktrees adopted.
+  const [runtime, setRuntime] = useState('');
+  const [savedRuntime, setSavedRuntime] = useState('');
+  const [adopted, setAdopted] = useState(0);
   const [linked, setLinked] = useState<readonly string[]>([]);
   const accounts = useGitAccounts(client);
   const progress = createProgress(step, CREATE_STEPS);
@@ -88,7 +94,11 @@ export function CreateProjectFlow({
   }, [registering, status]);
 
   const read = useCallback(
-    (onProgress: (progress: ScanProgress) => void) => readRepos(client, project?.id ?? '', onProgress),
+    (onProgress: (progress: ScanProgress) => void) =>
+      readRepos(client, project?.id ?? '', onProgress).then(answer => {
+        setFound(answer.repos);
+        return answer;
+      }),
     [client, project?.id],
   );
   const openInstead = (other: ProjectRef): void => {
@@ -150,38 +160,43 @@ export function CreateProjectFlow({
             onNext={() => setStep('github')}
           />
         )}
-        {step === 'github' && project !== null && github === 'accounts' && (
-          <AccountsStep
+        {step === 'github' && project !== null && (
+          <GithubStep
             client={client}
             connectAccount={connectAccount}
-            projectId={project.id}
+            project={project}
+            repos={found}
             progress={progress}
             accounts={accounts}
-            selected={selected}
-            onSelectedChange={setSelected}
             onLinked={ids => {
               setLinked(ids);
               accounts.reload();
-              setGithub('keys');
             }}
-            onSkip={() => setStep('defaults')}
-          />
-        )}
-        {step === 'github' && github === 'keys' && (
-          <KeysStep
-            client={client}
-            progress={progress}
-            accounts={accounts}
-            linked={linked}
             onNext={() => setStep('defaults')}
           />
         )}
-        {step === 'defaults' && <DefaultsStep progress={progress} onNext={() => setStep('done')} />}
+        {step === 'defaults' && project !== null && (
+          <DefaultsStep
+            client={client}
+            project={project}
+            {...(daemon === undefined ? {} : { daemon })}
+            progress={progress}
+            runtime={runtime}
+            onRuntimeChange={setRuntime}
+            saved={savedRuntime}
+            onLoaded={setSavedRuntime}
+            onAdopted={setAdopted}
+            onNext={() => setStep('done')}
+          />
+        )}
         {step === 'done' && project !== null && (
           <DoneStep
             project={{ ...project, accounts: linked.length > 0 ? [...linked] : project.accounts }}
             progress={progress}
             accounts={accounts}
+            {...(daemon === undefined ? {} : { daemon })}
+            runtime={runtime}
+            adopted={adopted}
             {...(projectHref === undefined ? {} : { projectHref })}
             {...(onNavigate === undefined ? {} : { onNavigate })}
             onClose={onClose}

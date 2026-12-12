@@ -1,0 +1,325 @@
+import { describe, expect, it } from 'bun:test';
+import { interact, must, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import { useState } from 'react';
+import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
+import { CREATE_STEPS, createProgress } from '../../../app/features/create-project/create-project-model.ts';
+import { DefaultsStep } from '../../../app/features/create-project/defaults-step.tsx';
+import { DoneStep } from '../../../app/features/create-project/done-step.tsx';
+import type { GitAccountsState } from '../../../app/features/create-project/use-git-accounts.ts';
+import { ANSWERED, type Call, clickEvent, refusal, scripted } from './support/client.ts';
+import { ADOPT, LIST, listAnswer, row } from './support/worktree-fixtures.ts';
+
+const PROJECT = { ...ANSWERED, git: { commonDirectory: '/home/k/scratch/.git' } } as typeof ANSWERED;
+const FILE = 'GET /v1/config/file';
+const PUT = 'PUT /v1/config/file';
+const RUNTIMES = 'GET /v1/runtimes';
+const MACHINE = 'GET /v1/runtimes/machine';
+const WORKTREES = 'GET /v1/worktrees';
+
+const runtime = (name: string) => ({
+  id: `rt-${name}`,
+  name,
+  wrapper: name,
+  harness: 'claude-code' as const,
+  credential: { id: `login-${name}`, store: 'host', status: 'ready' },
+  profile: 'Default',
+  stack: {
+    harness: 'claude-code',
+    available: { available: true },
+    applied: [],
+    skipped: [],
+    conflicts: [],
+    partial: [],
+  },
+  modelSet: { source: 'harness-default' },
+  launch: { available: true },
+  sameAs: [],
+});
+const catalog = RuntimeCatalogSchema.parse({
+  format: 'present',
+  runtimes: [runtime('claude-opus'), runtime('codex-default')],
+});
+
+/** The settings file in memory behind `GET`/`PUT /v1/config/file`; a harness file answers its own text. */
+const files = (settings: { text: string; exists: boolean }, calls: Call[]) => {
+  const state = { ...settings };
+  return {
+    state,
+    routes: {
+      [FILE]: (call: Call) =>
+        (call.query?.path ?? '').startsWith('projects/')
+          ? { path: call.query?.path, exists: state.exists, text: state.text, etag: 'e1' }
+          : { path: call.query?.path, exists: false, text: '', etag: 'absent' },
+      [PUT]: (call: Call) => {
+        state.text = (call.body as { text: string }).text;
+        state.exists = true;
+        return { path: (call.body as { path: string }).path, etag: 'e2', outcome: 'applied' };
+      },
+      [RUNTIMES]: catalog,
+      [MACHINE]: { defaultRuntime: 'claude-opus' },
+      [WORKTREES]: { worktrees: [], managedRoot: '/home/k/.ferretry-worktrees' },
+      [LIST]: listAnswer('/home/k/scratch/.git', [row('/home/k/scratch', 'main', { main: true, tracked: 'none' })]),
+    },
+    calls,
+  };
+};
+
+const progress = createProgress('defaults', CREATE_STEPS);
+const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
+const button = (container: HTMLElement, text: string): Element =>
+  must(
+    [...container.querySelectorAll('button')].find(node => (node.textContent ?? '').trim() === text),
+    text,
+  );
+
+/** The step with the page's own state around it (runtime, the one saved, how many adopted). */
+function Harness({
+  client,
+  start,
+  next,
+  adopted,
+}: {
+  client: ReturnType<typeof scripted>;
+  start: string;
+  next: () => void;
+  adopted?: (count: number) => void;
+}) {
+  const [runtime, setRuntime] = useState(start);
+  const [saved, setSaved] = useState('');
+  return (
+    <RouterProvider>
+      <DefaultsStep
+        client={client}
+        project={PROJECT}
+        daemon="workstation"
+        progress={progress}
+        runtime={runtime}
+        onRuntimeChange={setRuntime}
+        saved={saved}
+        onLoaded={setSaved}
+        onAdopted={adopted ?? (() => {})}
+        onNext={next}
+      />
+    </RouterProvider>
+  );
+}
+
+/** Opens the runtime dropdown and presses the row with these words. */
+const pickRuntime = async (container: HTMLElement, words: string): Promise<void> => {
+  await press(must(container.querySelector('[data-defaults-runtime] button'), 'the runtime dropdown'));
+  await press(
+    must(
+      [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').includes(words)),
+      `the "${words}" row`,
+    ),
+  );
+};
+
+const ready = (container: HTMLElement) =>
+  settleUntil(
+    () =>
+      container.querySelector('[data-defaults-runtime] button') !== null &&
+      container.querySelector('[data-defaults-root]') !== null,
+    'the defaults read',
+    interact,
+  );
+
+describe('Defaults step', () => {
+  it('reads the runtimes, the machine’s permission line and where worktrees go', async () => {
+    const calls: Call[] = [];
+    const client = scripted(files({ text: '', exists: false }, calls).routes, calls);
+    const mounted = await mount(<Harness client={client} start="" next={() => {}} />);
+    await ready(mounted.container);
+    expect(mounted.container.querySelector('[data-defaults-root]')?.textContent).toContain(
+      '/home/k/.ferretry-worktrees/scratch-22222222/',
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-defaults-permission]') !== null,
+      'the permission line',
+      interact,
+    );
+    expect(mounted.container.querySelector('[data-defaults-permission]')?.textContent).toContain(
+      'Ferrets act without asking (this machine’s choice).',
+    );
+    expect(mounted.container.querySelector('[data-defaults-permission] a')?.getAttribute('href')).toBe(
+      '/d/workstation/settings/runtimes/agents',
+    );
+    await mounted.unmount();
+  });
+
+  it('writes nothing on Next when the runtime is the one the project already has', async () => {
+    const calls: Call[] = [];
+    let moved = 0;
+    const client = scripted(files({ text: '', exists: false }, calls).routes, calls);
+    const mounted = await mount(
+      <Harness
+        client={client}
+        start=""
+        next={() => {
+          moved += 1;
+        }}
+      />,
+    );
+    await ready(mounted.container);
+    await press(button(mounted.container, 'Next'));
+    expect(moved).toBe(1);
+    expect(calls.filter(call => call.route === PUT)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('saves a changed runtime once, then moves on', async () => {
+    const calls: Call[] = [];
+    const file = files({ text: '', exists: false }, calls);
+    let moved = 0;
+    const client = scripted(file.routes, calls);
+    const mounted = await mount(
+      <Harness
+        client={client}
+        start=""
+        next={() => {
+          moved += 1;
+        }}
+      />,
+    );
+    await ready(mounted.container);
+    await pickRuntime(mounted.container, 'codex-default');
+    await press(button(mounted.container, 'Next'));
+    await settleUntil(() => moved === 1, 'the step moving on', interact);
+    expect(calls.filter(call => call.route === PUT)).toHaveLength(1);
+    expect(file.state.text).toBe('defaults:\n  runtime: "codex-default"\n');
+    await mounted.unmount();
+  });
+
+  it('keeps the page and says why when the save is refused', async () => {
+    const calls: Call[] = [];
+    const file = files({ text: '', exists: false }, calls);
+    const client = scripted({ ...file.routes, [PUT]: refusal(403, 'This device may not change settings.') }, calls);
+    let moved = 0;
+    const mounted = await mount(
+      <Harness
+        client={client}
+        start=""
+        next={() => {
+          moved += 1;
+        }}
+      />,
+    );
+    await ready(mounted.container);
+    await pickRuntime(mounted.container, 'codex-default');
+    await press(button(mounted.container, 'Next'));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-defaults-save-error]') !== null,
+      'the refusal',
+      interact,
+    );
+    expect(mounted.container.querySelector('[data-defaults-save-error]')?.textContent).toBe(
+      'This device may not change settings.',
+    );
+    expect(moved).toBe(0);
+    await mounted.unmount();
+  });
+
+  it('still lets the person on when the runtimes cannot be read', async () => {
+    const calls: Call[] = [];
+    const file = files({ text: '', exists: false }, calls);
+    const client = scripted({ ...file.routes, [RUNTIMES]: refusal(500, 'The runtimes list is unavailable.') }, calls);
+    let moved = 0;
+    const mounted = await mount(
+      <Harness
+        client={client}
+        start=""
+        next={() => {
+          moved += 1;
+        }}
+      />,
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-defaults-runtime-error]') !== null,
+      'the runtimes failure',
+      interact,
+    );
+    expect(mounted.container.querySelector('[data-defaults-runtime-error]')?.textContent).toContain(
+      'The runtimes list is unavailable.',
+    );
+    await press(button(mounted.container, 'Next'));
+    expect(moved).toBe(1);
+    await mounted.unmount();
+  });
+
+  it('adopts the checkouts Ferretry does not track, each row with its own state and reason', async () => {
+    const calls: Call[] = [];
+    const file = files({ text: '', exists: false }, calls);
+    const client = scripted(
+      {
+        ...file.routes,
+        [LIST]: listAnswer('/home/k/scratch/.git', [
+          row('/home/k/scratch', 'main', { main: true, tracked: 'none' }),
+          row('/home/old/a', 'fix/a', { tracked: 'none' }),
+          row('/home/old/b', 'fix/b', { tracked: 'none', live: { detached: true } }),
+        ]),
+        [ADOPT]: (call: Call) => {
+          if ((call.body as { path: string }).path === '/home/old/a') return {};
+          throw refusal(409, 'refused');
+        },
+      },
+      calls,
+    );
+    const counted: number[] = [];
+    const mounted = await mount(
+      <Harness client={client} start="" next={() => {}} adopted={count => counted.push(count)} />,
+    );
+    await settleUntil(
+      () => mounted.container.querySelector('[data-defaults-adopt]') !== null,
+      'the adopt offer',
+      interact,
+    );
+    expect(mounted.container.querySelector('[data-defaults-adopt]')?.textContent).toBe('Adopt 1 worktree');
+    expect(mounted.container.querySelectorAll('[data-stray]').length).toBe(2);
+    expect(mounted.container.textContent).toContain('detached HEAD');
+    await press(must(mounted.container.querySelector('[data-defaults-adopt]'), 'adopt'));
+    await settleUntil(
+      () => mounted.container.querySelector('[data-stray="done"]') !== null,
+      'the adopted row',
+      interact,
+    );
+    expect(calls.filter(call => call.route === ADOPT).map(call => call.body)).toEqual([{ path: '/home/old/a' }]);
+    expect(counted).toEqual([1]);
+    expect(mounted.container.querySelector('[data-defaults-adopt]')).toBeNull();
+    await mounted.unmount();
+  });
+});
+
+describe('Done step', () => {
+  const accounts = { accounts: [], error: null, stepUp: false, confirm: () => {} } as unknown as GitAccountsState;
+  const props = { project: PROJECT, accounts, progress: createProgress('done', CREATE_STEPS), onClose: () => {} };
+
+  it('starts a ferret here with the folder and the runtime filled, and counts what was adopted', async () => {
+    const went: string[] = [];
+    const mounted = await mount(
+      <DoneStep
+        {...props}
+        daemon="workstation"
+        runtime="claude-opus"
+        adopted={3}
+        projectHref={id => `/d/workstation/projects/${id}`}
+        onNavigate={to => void went.push(to)}
+      />,
+    );
+    expect(mounted.container.querySelector('[data-done-runtime]')?.textContent).toContain('claude-opus');
+    expect(mounted.container.querySelector('[data-done-worktrees]')?.textContent).toContain('3 adopted');
+    await press(button(mounted.container, 'Start a ferret here'));
+    expect(went).toEqual(['/d/workstation/new?folder=%2Fhome%2Fk%2Fscratch&agent=claude-opus']);
+    await press(button(mounted.container, 'Open the project'));
+    expect(went[1]).toBe(`/d/workstation/projects/${PROJECT.id}`);
+    await mounted.unmount();
+  });
+
+  it('names the machine default and sends no runtime when none was chosen', async () => {
+    const went: string[] = [];
+    const mounted = await mount(<DoneStep {...props} daemon="workstation" onNavigate={to => void went.push(to)} />);
+    expect(mounted.container.querySelector('[data-done-runtime]')?.textContent).toContain('Machine default');
+    await press(button(mounted.container, 'Start a ferret here'));
+    expect(went).toEqual(['/d/workstation/new?folder=%2Fhome%2Fk%2Fscratch']);
+    await mounted.unmount();
+  });
+});

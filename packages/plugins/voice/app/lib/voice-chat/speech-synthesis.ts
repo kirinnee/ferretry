@@ -178,11 +178,16 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSp
         onEvent({ type: 'error', reason: 'unavailable' });
         return;
       }
-      if (listener !== null) stopListener();
-      try {
-        synth.cancel();
-      } catch {
-        // Nothing was speaking that could be cancelled.
+      // The page has ONE `speechSynthesis` and several speakers over it (the live lines, the end-of-turn reading, the ack): only a
+      // reading of OUR OWN is replaced, and so cancelled. With none going, a cancel would cut another speaker's line, so this one
+      // waits its turn in the engine's own queue.
+      if (listener !== null) {
+        stopListener();
+        try {
+          synth.cancel();
+        } catch {
+          // Nothing was speaking that could be cancelled.
+        }
       }
       generation += 1;
       const mine = generation;

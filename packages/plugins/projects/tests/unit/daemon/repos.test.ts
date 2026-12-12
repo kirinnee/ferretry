@@ -195,6 +195,40 @@ describe('scanning a project folder for repositories', () => {
     expect(capped.repos.length).toBe(MAX_PROJECT_REPOS);
     expect(capped.truncated).toBe(true);
   });
+  test('a folder is looked at for a sign-in file once per scan, however many folders sit below it', async () => {
+    // A wide project folder is an ancestor of every child: the walk must not list it again for each one.
+    const tree: Record<string, readonly string[]> = { [P]: Array.from({ length: 60 }, (_, i) => `d${i}`) };
+    for (let i = 0; i < 60; i++) tree[`${P}/d${i}`] = ['sub'];
+    for (let i = 0; i < 60; i++) tree[`${P}/d${i}/sub`] = [];
+    const { browser, asked, opened } = browserOf(tree, [`${P}/d3`]);
+    const found = await scanRepos(P, { browser });
+    expect(opened.length).toBe(1 + 59 + 59);
+    expect(found.repos.map(repo => repo.path)).toEqual(['d3']);
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(asked.filter(path => path === P).length).toBe(1);
+  });
+  test('a remembered look never turns a refusal into an answer: a sign-in folder below a wide one is still skipped', async () => {
+    const tree: Record<string, readonly string[]> = {
+      [P]: ['a', 'b', 'c'],
+      [`${P}/a`]: ['inner'],
+      [`${P}/a/inner`]: [],
+      [`${P}/b`]: [],
+      [`${P}/c`]: [],
+    };
+    const { browser, opened } = browserOf(tree, [`${P}/c`, `${P}/a/inner`], {}, { signIn: [`${P}/a`, `${P}/b`] });
+    const found = await scanRepos(P, { browser });
+    expect(found.repos.map(repo => repo.path)).toEqual(['c']);
+    expect(opened).toEqual([P]);
+  });
+  test('a spent clock stops the walk where it stands, keeps what it found and says it did not see everything', async () => {
+    const tree: Record<string, readonly string[]> = { [P]: ['a', 'b', 'c', 'd'] };
+    for (const name of ['a', 'b', 'c', 'd']) tree[`${P}/${name}`] = ['x'];
+    let left = 2;
+    const { browser, opened } = browserOf(tree, [`${P}/a`]);
+    const found = await scanRepos(P, { browser, expired: () => left-- <= 0 });
+    expect(opened.length).toBe(2);
+    expect(found).toMatchObject({ repos: [{ path: 'a' }], truncated: true, truncatedBy: 'folders' });
+  });
   test('a project folder that is not there answers nothing, and says the scan did not see everything', async () => {
     const found = await scanRepos('/nowhere', { browser: browserOf({}, []).browser });
     expect(found).toMatchObject({ repos: [], truncated: true });

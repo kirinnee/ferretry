@@ -96,6 +96,20 @@ function rig() {
       return () => void cutListeners.delete(listener);
     },
   };
+  /** This phone's own voice for the live lines (V1): what it was handed, and what stopped it. */
+  const said: string[] = [];
+  const phone = { stops: 0, supported: true };
+  const liveVoice: SpeakerPort = {
+    get supported() {
+      return phone.supported;
+    },
+    voices: () => [],
+    unlock: () => undefined,
+    speak: request => void said.push(request.segments.join(' ')),
+    stop: () => {
+      phone.stops += 1;
+    },
+  };
   return {
     cut: (cut: TextCut) => {
       for (const listener of [...cutListeners]) listener(cut);
@@ -103,6 +117,10 @@ function rig() {
     cutListeners: () => cutListeners.size,
     sent,
     starts,
+    micIsMuted: () => micMuted,
+    said,
+    phone,
+    liveVoice,
     played,
     decoder,
     stops: () => stops,
@@ -130,6 +148,7 @@ const tree = (r: ReturnType<typeof rig>, client = r.client): ReactElement => (
       client={client}
       createMic={() => r.mic}
       createPlayer={() => r.fakePlayer}
+      deviceSpeaker={() => r.liveVoice}
       fallback={<textarea data-composer="" />}
       ferretId="ferret-1"
       store={r.store}
@@ -260,16 +279,21 @@ describe('V4: voice mode speaks while the ferret works', () => {
     expect(r.lineFrames()).toHaveLength(frames);
   });
 
-  test('a machine without the reply voice takes no live line, so the reading at the end of the turn keeps it', async () => {
+  test("a machine without the reply voice is sent no live line: this phone's own voice says it, and with no voice at all the end-of-turn reading keeps it", async () => {
     const r = rig();
     mounted = await mount(tree(r));
     await interact(() => r.store.start('ferret-1', 'desk'));
     await interact(() => r.listeners().onOpen?.());
     await interact(() => r.listeners().onFrame?.(unit({ reply: 'absent' })));
     expect(
+      r.store.live('ferret-1')?.say({ id: 'Said here.', text: 'Said here.', kind: 'first' }, () => undefined),
+    ).toBe(true);
+    expect(r.said).toEqual(['Said here.']);
+    r.phone.supported = false;
+    expect(
       r.store
         .live('ferret-1')
-        ?.say({ id: 'Nobody can say this.', text: 'Nobody can say this.', kind: 'first' }, () => undefined),
+        ?.say({ id: 'Nobody can say this.', text: 'Nobody can say this.', kind: 'line' }, () => undefined),
     ).toBe(false);
     expect(r.lineFrames()).toEqual([]);
   });
@@ -281,11 +305,13 @@ describe('V4: voice mode speaks while the ferret works', () => {
     await interact(() => r.store.start('ferret-1', 'desk'));
     await interact(() => r.listeners().onOpen?.());
     await interact(() => r.listeners().onFrame?.(unit({ reply: 'ready' })));
+    // The device's own voice takes it instead (V1): the machine is sent nothing.
     expect(
       r.store
         .live('ferret-1')
         ?.say({ id: 'Heard on the phone.', text: 'Heard on the phone.', kind: 'first' }, () => undefined),
-    ).toBe(false);
+    ).toBe(true);
+    expect(r.said).toEqual(['Heard on the phone.']);
     expect(r.lineFrames()).toEqual([]);
     expect(said(r).sentence).toContain("This device cannot play desk's voice, so its own voice reads the replies.");
   });
@@ -298,12 +324,13 @@ describe('V4: voice mode speaks while the ferret works', () => {
     await interact(() => r.store.start('ferret-1', 'desk'));
     await interact(() => r.listeners().onOpen?.());
     await interact(() => r.listeners().onFrame?.(unit({ reply: 'ready' })));
-    // The machine's voice is ready, yet the line is the phone's: it is refused so the device's own voice reads it.
+    // The machine's voice is ready, yet the line is the phone's: the device's own voice says it, as it lands, and the machine is sent nothing.
     expect(
       r.store
         .live('ferret-1')
         ?.say({ id: 'Read on the phone.', text: 'Read on the phone.', kind: 'first' }, () => undefined),
-    ).toBe(false);
+    ).toBe(true);
+    expect(r.said).toEqual(['Read on the phone.']);
     expect(r.lineFrames()).toEqual([]);
     expect(said(r).sentence).not.toContain('cannot play');
   });
@@ -318,8 +345,84 @@ describe('V4: voice mode speaks while the ferret works', () => {
     const none = (): void => undefined;
     expect(r.store.live('ferret-1')?.say({ id: 'One.', text: 'One.', kind: 'first' }, none)).toBe(true);
     await interact(() => void settings.update({ replyOnPhone: true }));
-    expect(r.store.live('ferret-1')?.say({ id: 'Two.', text: 'Two.', kind: 'line' }, none)).toBe(false);
+    expect(r.store.live('ferret-1')?.say({ id: 'Two.', text: 'Two.', kind: 'line' }, none)).toBe(true);
+    expect(r.said).toEqual(['Two.']);
+    expect(r.lineFrames().map(frame => frame.t)).toEqual(['speak']);
     expect(r.starts).toHaveLength(1);
+  });
+
+  describe("V1: this phone's own voice says each line as it lands", () => {
+    const onPhone = async (r: ReturnType<typeof rig>): Promise<void> => {
+      const settings = new LiveVoiceSettingsStore(null);
+      settings.update({ replyOnPhone: true });
+      mounted = await mount(<LiveVoiceSettingsProvider store={settings}>{tree(r)}</LiveVoiceSettingsProvider>);
+      await interact(() => r.store.start('ferret-1', 'desk'));
+      await interact(() => r.listeners().onOpen?.());
+      await interact(() => r.listeners().onFrame?.(unit({ reply: 'ready' })));
+    };
+
+    test('a line closed mid-turn (the turn is still working) is spoken at once; the machine is sent nothing', async () => {
+      const r = rig();
+      await onPhone(r);
+      const told: string[] = [];
+      await interact(
+        () =>
+          void r.store
+            .live('ferret-1')
+            ?.say({ id: 'row#0', text: 'Looking at it.', kind: 'first' }, outcome => told.push(outcome)),
+      );
+      expect(r.said).toEqual(['Looking at it.']);
+      expect(told).toEqual([]);
+      expect(r.lineFrames()).toEqual([]);
+      expect(said(r).voice).toBe('device');
+    });
+
+    test('the microphone is muted (zero samples) while the phone voice says a line', async () => {
+      const r = rig();
+      await onPhone(r);
+      await talk(r, QUIET, 3);
+      await interact(
+        () => void r.store.live('ferret-1')?.say({ id: 'row#0', text: 'Working.', kind: 'first' }, () => undefined),
+      );
+      expect(said(r).state).toBe('muted');
+      expect(r.micIsMuted()).toBe(true);
+    });
+
+    test('Mute reply voice stops a phone line that is being said and refuses the next one', async () => {
+      const r = rig();
+      await onPhone(r);
+      const told: string[] = [];
+      await interact(
+        () => void r.store.live('ferret-1')?.say({ id: 'row#0', text: 'Working.', kind: 'first' }, o => told.push(o)),
+      );
+      await interact(() => r.store.setReplyMuted('ferret-1', true));
+      expect(r.phone.stops).toBeGreaterThan(0);
+      expect(told).toEqual(['hushed']);
+      expect(r.store.live('ferret-1')?.say({ id: 'row#1', text: 'More.', kind: 'line' }, () => undefined)).toBe(false);
+      expect(r.said).toEqual(['Working.']);
+    });
+
+    test('a device with no speech at all leaves the line to the end-of-turn reading', async () => {
+      const r = rig();
+      r.phone.supported = false;
+      await onPhone(r);
+      expect(
+        r.store.live('ferret-1')?.say({ id: 'row#0', text: 'Nobody hears.', kind: 'first' }, () => undefined),
+      ).toBe(false);
+    });
+
+    test('leaving voice mode with a phone line waiting stops the voice and tells the reader it was not played', async () => {
+      const r = rig();
+      await onPhone(r);
+      const told: string[] = [];
+      await interact(
+        () => void r.store.live('ferret-1')?.say({ id: 'row#0', text: 'Working.', kind: 'first' }, o => told.push(o)),
+      );
+      await mounted?.unmount();
+      mounted = null;
+      expect(told).toEqual(['unplayed']);
+      expect(r.phone.stops).toBeGreaterThan(0);
+    });
   });
 
   test('a device whose decoder opened shows no such note and gives the machine its lines', async () => {

@@ -72,7 +72,7 @@ describe('TranscriptUnboundNotice', () => {
     expect(busy.props.disabled).toBe(true);
     expect(busy.props['aria-busy']).toBe(true);
     expect(busy.findAllByProps({ 'data-spinner': '' })).toHaveLength(1);
-    await runAsync(async () => busy.props.onClick());
+    await runAsync(async () => busy.props.onClick({ preventDefault() {}, stopPropagation() {} }));
     await runAsync(async () => release());
 
     expect(calls).toBe(1);
