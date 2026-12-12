@@ -100,6 +100,27 @@ describe('the stream seams', () => {
     expect(lines).toEqual([0, 2]);
   });
 
+  test('onLineSent is called for each piece `speak` hands over, before any sound, whether sent or held', () => {
+    const r = rig(true);
+    const sent: number[] = [];
+    r.handle.onLineSent(id => sent.push(id));
+    // Held: the stream has not opened yet.
+    expect(r.handle.speak('First.').map(line => line.id)).toEqual([0]);
+    expect(sent).toEqual([0]);
+    r.open();
+    expect(r.handle.speak('Second.').map(line => line.id)).toEqual([1]);
+    expect(sent).toEqual([0, 1]);
+  });
+
+  test('a stream that asked for no reply voice hands over nothing', () => {
+    const r = rig(false);
+    const sent: number[] = [];
+    r.handle.onLineSent(id => sent.push(id));
+    r.open();
+    expect(r.handle.speak('Hello.')).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
   test('a listener that throws neither ends the stream nor starves the next listener', () => {
     const r = rig(false);
     const heard: number[] = [];

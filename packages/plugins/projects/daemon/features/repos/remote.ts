@@ -60,12 +60,16 @@ export const describeRemote = (
 export const describeRemoteVia = async (
   url: string,
   hostOf: HostOf,
-): Promise<{ remote: string; provider?: GitProvider } | undefined> => {
+): Promise<{ remote: string; provider?: GitProvider; via?: string } | undefined> => {
   const parsed = parseGitRemote(url);
   if (parsed === null) return undefined;
   if (!parsed.ssh || GITHUB_HOSTS.has(parsed.host)) return describeRemote(url);
   const resolved = await hostOf(parsed.host);
-  return describeRemote(url, resolved !== null && GITHUB_HOSTS.has(resolved) ? resolved : undefined);
+  const github = resolved !== null && GITHUB_HOSTS.has(resolved);
+  const described = describeRemote(url, github ? resolved : undefined);
+  // The nickname itself is a public name (a host in the ssh config, never a credential): kept so a wizard can ask
+  // "who does this nickname sign in as?" (B5-19 S9).
+  return described === undefined ? undefined : { ...described, ...(github ? { via: parsed.host } : {}) };
 };
 
 /**
