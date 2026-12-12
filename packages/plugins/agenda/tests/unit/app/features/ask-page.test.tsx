@@ -251,7 +251,8 @@ describe('answering an ask', () => {
     expect(buttons().some(b => b.getAttribute('aria-busy') === 'true')).toBe(false);
     await click(root, { text: 'Done' });
     const busy = buttons().filter(b => b.getAttribute('aria-busy') === 'true');
-    expect(busy.map(b => b.textContent)).toEqual(['Sending…']);
+    // An answer's label is the ferret's own words and may be long: it keeps its words (and its wrapped width) while busy.
+    expect(busy.map(b => b.textContent)).toEqual(['Done']);
     expect(busy[0]?.querySelector('.kt-btn__lead')).not.toBeNull();
     // A second press on the working button, or on a neighbour, sends nothing more.
     await click(root, { text: 'Skip' });

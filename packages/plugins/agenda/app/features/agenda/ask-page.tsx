@@ -167,7 +167,6 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
             {answers.map(answer => (
               <Button
                 busy={spinning(answer.key)}
-                busyLabel="Sending…"
                 data-primary={answer.primary ? '' : undefined}
                 disabled={!sendable || (answer.needsText && text.trim() === '')}
                 key={answer.key}
