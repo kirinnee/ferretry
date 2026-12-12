@@ -60,6 +60,7 @@ const rig = () => {
     supported: true,
     getState: () => IDLE,
     subscribe: () => () => undefined,
+    onCut: () => () => undefined,
   } as unknown as ReadAloudController;
   return { client, mic, reader, store: createVoiceModeStore(), listeners: () => listeners };
 };

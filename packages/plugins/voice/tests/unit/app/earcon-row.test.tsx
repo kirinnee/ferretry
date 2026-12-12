@@ -78,6 +78,7 @@ describe('the panel listener', () => {
       getState: () => IDLE,
       subscribe: () => () => undefined,
       attach: () => undefined,
+      onCut: () => () => undefined,
     } as unknown as ReadAloudController;
     return { client, mic, reader, store: createVoiceModeStore(), listeners: () => listeners };
   };

@@ -261,7 +261,7 @@ const client = {
             const at = performance.now();
             if (line.t === 'speak') frames.push({ at, t: 'speak', id: line.id, text: line.text });
             else if (line.t === 'drop') frames.push({ at, t: 'drop', id: line.id });
-            else frames.push({ at, t: 'hush', cut: line.cut ?? null });
+            else frames.push({ at, t: 'hush', cut: line.cut !== undefined && 'samples' in line.cut ? line.cut : null });
           } else starts.push(JSON.parse(frame));
         }
         ws.send(frame as string | ArrayBuffer);

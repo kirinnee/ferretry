@@ -94,6 +94,7 @@ const reader = {
   supported: true,
   getState: () => IDLE,
   subscribe: () => () => undefined,
+  onCut: () => () => undefined,
 } as unknown as ReadAloudController;
 
 const slot = (

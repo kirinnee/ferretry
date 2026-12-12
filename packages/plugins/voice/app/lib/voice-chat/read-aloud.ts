@@ -10,6 +10,7 @@
  * say ends in the `failed` / no-op state, never an exception.
  */
 
+import type { TextCut } from '../../../contract/index.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakerVoice, SpeakRequest, StopReason } from './ports.ts';
 import { readingCapForSeconds, speakableSegments } from './speakable.ts';
 import { chooseVoice, clampSpeechRate, DEFAULT_SPEECH_RATE, voiceNote } from './voice-choice.ts';
@@ -64,6 +65,12 @@ export interface ReadAloudController {
   read(key: string, markdown: string, options?: ReadOptions): void;
   /** Stop whatever is being read. `reason` is who stopped it (see {@link SpeakerPort.stop}); absent: automatic. */
   stop(reason?: StopReason): void;
+  /**
+   * Told, in words, where the person's ears were when THEY stopped a reading in the device's own voice (see
+   * {@link SpeakerPort.onCut}), so voice mode can tell the ferret. The machine's voice reports through its stream instead.
+   * Returns the way to stop listening.
+   */
+  onCut(listener: (cut: TextCut) => void): () => void;
   /** What to say about the voice a reading would use right now, before anything is read: null for a device voice. */
   previewVoiceNote(voiceId?: string | null): string | null;
   /** Stop and forget the message (and its sentences): the conversation it belonged to has been left. */
@@ -134,6 +141,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
       }
     },
     getState: () => state,
+    onCut: listener => speaker.onCut?.(listener) ?? (() => undefined),
     previewVoiceNote: voiceId => voiceNote(pickVoice(voiceId).voice),
     subscribe: listener => {
       listeners.add(listener);

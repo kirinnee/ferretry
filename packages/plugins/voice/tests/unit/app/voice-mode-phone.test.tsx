@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
 import type { ReactElement } from 'react';
-import type { StreamSnapshot } from '../../../contract/index.ts';
+import type { StreamSnapshot, TextCut } from '../../../contract/index.ts';
 import { COLD_LINK_CLASS, downUnit } from '../../support/app/stream-wire.ts';
 import { PhoneSession } from '../../../app/components/voice-mode-phone.tsx';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
@@ -175,9 +175,14 @@ const phone = () => {
   let reading: ReadAloudState = IDLE;
   const heard = new Set<() => void>();
   const silences: boolean[] = [];
+  const cutListeners = new Set<(cut: TextCut) => void>();
   const reader = {
     supported: true,
     setSilent: (on: boolean) => void silences.push(on),
+    onCut: (listener: (cut: TextCut) => void) => {
+      cutListeners.add(listener);
+      return () => void cutListeners.delete(listener);
+    },
     getState: () => reading,
     subscribe: (listener: () => void) => {
       heard.add(listener);
@@ -194,6 +199,12 @@ const phone = () => {
     silences,
     reader,
     dictation: { recognition: provider, meter: port },
+    /** The person cut a reading in the device's own voice off, here. */
+    cut: async (cut: TextCut) => {
+      await interact(() => {
+        for (const listener of [...cutListeners]) listener(cut);
+      });
+    },
     now: () => clock,
     setLevel: (next: number) => {
       level = next;
@@ -355,6 +366,40 @@ describe('the panel on the phone’s own engine', () => {
     // Voice mode is still on, on the phone, with its banner.
     expect(store.get('ferret-1').active).toBe(true);
     expect(text('[data-voice-mode-banner]')).toBe(keptOnPhoneBanner);
+  }, 20_000);
+
+  test("V4: a reply the person cut off in the device's voice puts the same note in front of their next message, once", async () => {
+    const p = phone();
+    const store = createVoiceModeStore();
+    store.start('ferret-1', 'desk', keptOnPhoneBanner);
+    mounted = await mount(phoneTree(p, store));
+    await p.cut({ heard: 'First sentence.', notHeard: 'Second one goes on.' });
+    await say(p, 'wait stop');
+    await until(() => p.calls.length === 1, 'the utterance to be sent');
+    expect(p.calls[0]?.message).toBe(
+      '[heard up to: "First sentence."; not heard: "Second one goes on."] (voice) wait stop',
+    );
+    // The note is spent: the next message is plain.
+    await say(p, 'and run the tests');
+    await until(() => p.calls.length === 2, 'the second utterance');
+    expect(p.calls[1]?.message).toBe('(voice) and run the tests');
+  }, 20_000);
+
+  test('two cuts before the next message add up; a refused send gives the note back for the next one', async () => {
+    const p = phone();
+    const store = createVoiceModeStore();
+    store.start('ferret-1', 'desk', keptOnPhoneBanner);
+    mounted = await mount(phoneTree(p, store));
+    await p.cut({ heard: 'One two', notHeard: 'three four.' });
+    await p.cut({ heard: '', notHeard: 'Five six.' });
+    p.refusals.count = 1;
+    await say(p, 'first try');
+    await until(() => p.calls.length === 1, 'the refused utterance');
+    const note = '[heard up to: "One two"; not heard: "three four. Five six."]';
+    expect(p.calls[0]?.message).toBe(`${note} (voice) first try`);
+    await say(p, 'second try');
+    await until(() => p.calls.length === 2, 'the next utterance');
+    expect(p.calls[1]?.message).toBe(`${note} (voice) second try`);
   }, 20_000);
 
   test('a refused send says so and keeps listening; the phone has no retry of its own (the outbox is the one that retries)', async () => {

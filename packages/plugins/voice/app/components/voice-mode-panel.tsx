@@ -626,6 +626,7 @@ function VoiceModeSession({
     handle.current = opened;
     setStream(opened);
     // Cancel the phone's voice in the unit that fired; if the person talked, their kept 600 ms then goes upstream, in order.
+    // `reader.stop('person')` is the cut V4 tells the ferret about (`onCut` below), for a tap on Mute reply voice as much as for talking over it.
     cutPhone.current = talked => {
       reader.stop('person');
       // A tap on Mute reply voice quiets the lines itself (told as hushed, never read again): only talking over them hushes here.
@@ -634,7 +635,11 @@ function VoiceModeSession({
       opened.release();
       setInterrupted(true);
     };
+    // The device's own voice made the sound, so only the device knows where the person cut it off: it says, in words, and the
+    // machine tells the ferret as it does for its own voice.
+    const unlistenCut = reader.onCut(cut => opened.interrupt(cut));
     return () => {
+      unlistenCut();
       cutPhone.current = null;
       disposed = true;
       handle.current = null;

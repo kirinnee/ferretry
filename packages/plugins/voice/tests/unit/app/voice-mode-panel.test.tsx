@@ -84,6 +84,7 @@ const rig = () => {
     supported: true,
     setSilent: (on: boolean) => void silences.push(on),
     stop: () => undefined,
+    onCut: () => () => undefined,
     getState: () => reading,
     subscribe: (listener: () => void) => {
       heard.add(listener);

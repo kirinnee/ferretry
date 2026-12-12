@@ -213,7 +213,7 @@ const client = {
           const line = decodeLineFrame(frame);
           if (line.t === 'hush') {
             fake.hushes += 1;
-            fake.cuts.push(line.cut ?? null);
+            fake.cuts.push(line.cut !== undefined && 'samples' in line.cut ? line.cut : null);
             if (tone !== undefined) clearInterval(tone);
             tone = undefined;
             return;

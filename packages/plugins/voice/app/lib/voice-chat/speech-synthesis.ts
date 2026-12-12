@@ -23,7 +23,8 @@
  * real audio. Nothing here logs, stores or sends the text it is handed.
  */
 
-import type { SpeakerEvent, SpeakerPort, SpeakerVoice, SpeakRequest } from './ports.ts';
+import { speechCutOfWords, type TextCut } from '../../../contract/index.ts';
+import type { SpeakerEvent, SpeakerPort, SpeakerVoice, SpeakRequest, StopReason } from './ports.ts';
 import { chunkForSpeech } from './speech-chunks.ts';
 import { chooseVoice, clampSpeechRate } from './voice-choice.ts';
 
@@ -37,6 +38,8 @@ export interface UtteranceLike {
   onstart: (() => void) | null;
   onend: (() => void) | null;
   onerror: ((event: { readonly error?: string }) => void) | null;
+  /** Where the engine is in the text, when it says (word by word on desktop Chrome and Safari; some engines never fire it). */
+  onboundary?: ((event: { readonly charIndex: number; readonly name?: string }) => void) | null;
 }
 
 export interface BrowserVoiceLike {
@@ -94,21 +97,70 @@ interface Piece {
   readonly text: string;
 }
 
-export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): SpeakerPort {
+/** How far one reading got: the pieces whose `onend` fired, and, inside the next one, where the engine said it was (if it did). */
+interface Progress {
+  readonly texts: readonly string[];
+  ended: number;
+  /** Whether piece `ended` has started. */
+  started: boolean;
+  /** The start of the word the engine last said it was on, in piece `ended`; undefined when it says nothing. */
+  charIndex: number | undefined;
+}
+
+const wordsOf = (text: string): string[] => text.split(/\s+/u).filter(word => word.length > 0);
+
+/**
+ * The words said and not said when a reading is cut: every piece before `ended` whole; the piece being said up to the word the
+ * engine last reached (an engine that reports no word position gives SENTENCE-EXACT: the piece in progress counts as not heard,
+ * so the ferret says it again); everything after, not heard. The word the engine was on is not counted as heard.
+ */
+function spokenCut(progress: Progress): TextCut | undefined {
+  const heard: string[] = [];
+  const notHeard: string[] = [];
+  progress.texts.forEach((text, at) => {
+    if (at < progress.ended) heard.push(...wordsOf(text));
+    else if (at === progress.ended && progress.started && progress.charIndex !== undefined) {
+      const head = text.slice(0, progress.charIndex);
+      // An engine that points inside a word means the word before it was not finished.
+      const said =
+        /\s/u.test(text.charAt(progress.charIndex - 1)) || /\s/u.test(text.charAt(progress.charIndex))
+          ? head
+          : head.replace(/\S+$/u, '');
+      heard.push(...wordsOf(said));
+      notHeard.push(...wordsOf(text.slice(said.length)));
+    } else notHeard.push(...wordsOf(text));
+  });
+  return speechCutOfWords(heard, notHeard);
+}
+
+/** The device's own voice: a speaker that also says where it was when the person stopped it ({@link SpeakerPort.onCut}). */
+export type PhoneSpeaker = SpeakerPort & { readonly onCut: NonNullable<SpeakerPort['onCut']> };
+
+export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): PhoneSpeaker {
   const { synth } = deps;
   let generation = 0;
   let listener: ((event: SpeakerEvent) => void) | null = null;
   let unlocked = false;
+  /** The live reading's progress; null when none. */
+  let progress: Progress | null = null;
+  const cutListeners = new Set<(cut: TextCut) => void>();
 
   const stopListener = (): void => {
     const heard = listener;
     listener = null;
+    progress = null;
     generation += 1;
     heard?.({ type: 'stopped' });
   };
 
   return {
     supported: synth !== null,
+    onCut: heard => {
+      cutListeners.add(heard);
+      return () => {
+        cutListeners.delete(heard);
+      };
+    },
     voices: () => (synth === null ? [] : synth.getVoices().map(asVoice)),
     unlock: () => {
       if (synth === null || unlocked) return;
@@ -126,11 +178,16 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): Speaker
         onEvent({ type: 'error', reason: 'unavailable' });
         return;
       }
-      if (listener !== null) stopListener();
-      try {
-        synth.cancel();
-      } catch {
-        // Nothing was speaking that could be cancelled.
+      // The page has ONE `speechSynthesis` and several speakers over it (the live lines, the end-of-turn reading, the ack): only a
+      // reading of OUR OWN is replaced, and so cancelled. With none going, a cancel would cut another speaker's line, so this one
+      // waits its turn in the engine's own queue.
+      if (listener !== null) {
+        stopListener();
+        try {
+          synth.cancel();
+        } catch {
+          // Nothing was speaking that could be cancelled.
+        }
       }
       generation += 1;
       const mine = generation;
@@ -140,6 +197,7 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): Speaker
         const heard = listener;
         if (event.type !== 'segment') {
           listener = null;
+          progress = null;
           generation += 1;
         }
         heard(event);
@@ -158,6 +216,13 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): Speaker
         return;
       }
       const rate = clampSpeechRate(request.rate);
+      const reading: Progress = {
+        texts: pieces.map(piece => piece.text),
+        ended: 0,
+        started: false,
+        charIndex: undefined,
+      };
+      progress = reading;
       let announced = -1;
       const announce = (segment: number): void => {
         if (segment <= announced) return;
@@ -178,8 +243,24 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): Speaker
           utterance.rate = rate;
           utterance.voice = voice;
           utterance.lang = voice.lang;
-          utterance.onstart = () => announce(piece.segment);
+          utterance.onstart = () => {
+            if (mine === generation) {
+              reading.ended = at;
+              reading.started = true;
+              reading.charIndex = undefined;
+            }
+            announce(piece.segment);
+          };
+          utterance.onboundary = event => {
+            if (mine === generation && reading.ended === at && (event.name === undefined || event.name === 'word'))
+              reading.charIndex = event.charIndex;
+          };
           utterance.onend = () => {
+            if (mine === generation) {
+              reading.ended = at + 1;
+              reading.started = false;
+              reading.charIndex = undefined;
+            }
             announce(piece.segment);
             say(at + 1);
           };
@@ -199,14 +280,17 @@ export function createSpeechSynthesisSpeaker(deps: SpeechSynthesisDeps): Speaker
       };
       say(0);
     },
-    stop: () => {
+    stop: (reason?: StopReason) => {
       if (synth === null || listener === null) return;
+      // Only the person's own stop is a cut-off (anything else was no one's choice: nothing is told); where it fell is read BEFORE the reading is forgotten.
+      const cut = reason === 'person' && progress !== null ? spokenCut(progress) : undefined;
       stopListener();
       try {
         synth.cancel();
       } catch {
         // Already quiet.
       }
+      if (cut !== undefined) for (const heard of [...cutListeners]) heard(cut);
     },
   };
 }
