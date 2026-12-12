@@ -5,7 +5,8 @@
       "docs": "https://platform.claude.com/docs/en/about-claude/models/overview",
       "verified": "2026-10-18",
       "unverified": [
-        "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted."
+        "Haiku 5.5 costs five times as much for a request whose prompt is over 100,000 tokens; analytics prices whole sessions, so its price is the lower one and a long-prompt session is under-counted.",
+        "Fable 5.2 prices come from models.dev; it lists no 1-hour cache write, so that is 2x the input price, as for the other Claude models here."
       ],
       "customIds": false,
       "claude": {
@@ -33,6 +34,25 @@
               "cacheWrite1h": 8,
               "source": "https://platform.claude.com/docs/en/about-claude/pricing",
               "verified": "2026-10-20"
+            }
+          },
+          {
+            "id": "claude-fable-5-2",
+            "label": "Fable 5.2",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": ["low", "medium", "high", "xhigh", "max"],
+            "defaultEffort": "medium",
+            "default": false,
+            "price": {
+              "provider": "anthropic",
+              "input": 8,
+              "output": 40,
+              "cacheRead": 0.2,
+              "cacheWrite5m": 10,
+              "cacheWrite1h": 16,
+              "source": "https://models.dev/api.json",
+              "verified": "2026-12-12"
             }
           },
           {
@@ -107,13 +127,31 @@
             }
           },
           {
+            "id": "gpt-6.2-sol",
+            "label": "GPT-6.2 Sol",
+            "tier": "balanced",
+            "context": 1050000,
+            "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+            "defaultEffort": "medium",
+            "default": true,
+            "price": {
+              "provider": "openai",
+              "input": 2,
+              "output": 10,
+              "cacheRead": 0.1,
+              "cacheWrite": 2.5,
+              "source": "https://models.dev/api.json",
+              "verified": "2026-12-12"
+            }
+          },
+          {
             "id": "gpt-6.1-sol",
             "label": "GPT-6.1 Sol",
             "tier": "balanced",
             "context": 1050000,
             "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
             "defaultEffort": "medium",
-            "default": true,
+            "default": false,
             "price": {
               "provider": "openai",
               "input": 2,
@@ -462,17 +500,35 @@
       "docs": "https://docs.z.ai/devpack/tool/claude",
       "verified": "2026-10-18",
       "unverified": [
-        "Z.ai's Claude Code page shows two mappings; this one (GLM-5.3 for opus and sonnet, GLM-5.3-Flash for haiku) is its manual setup.",
+        "Z.ai's Claude Code page shows two mappings; this one (GLM-5.4 for opus and sonnet, GLM-5.3-Flash for haiku) is its manual setup.",
         "Z.ai lists no cache-write price (cached storage is free for now); a written token is charged as input."
       ],
       "customIds": false,
       "claude": {
         "tiers": {
-          "opus": "glm-5.3",
-          "sonnet": "glm-5.3",
+          "opus": "glm-5.4",
+          "sonnet": "glm-5.4",
           "haiku": "glm-5.3-flash"
         },
         "models": [
+          {
+            "id": "glm-5.4",
+            "label": "GLM-5.4",
+            "tier": "best",
+            "context": 1000000,
+            "efforts": ["low", "high", "max"],
+            "defaultEffort": "max",
+            "default": true,
+            "price": {
+              "provider": "zai",
+              "input": 1.4,
+              "output": 4.4,
+              "cacheRead": 0.26,
+              "cacheWrite": 1.4,
+              "source": "https://docs.z.ai/guides/overview/pricing",
+              "verified": "2026-12-12"
+            }
+          },
           {
             "id": "glm-5.3",
             "label": "GLM-5.3",
@@ -480,7 +536,7 @@
             "context": 1000000,
             "efforts": ["low", "high", "max"],
             "defaultEffort": "max",
-            "default": true,
+            "default": false,
             "price": {
               "provider": "zai",
               "input": 1.4,
@@ -2272,7 +2328,7 @@
             "name": "Z.ai",
             "baseUrl": "https://api.z.ai/api/v1",
             "keyVariable": "ZAI_API_KEY",
-            "model": "glm-5.3"
+            "model": "glm-5.4"
           },
           "models": [],
           "unavailable": "Z.ai serves the Responses API, but Codex only runs GLM with a model catalogue file (model_catalog_json) and this preset has no verified Codex model list yet. Use this login with Claude Code instead."
