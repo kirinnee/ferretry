@@ -76,3 +76,14 @@ describe('a file never holds the main thread for long', () => {
     }, 120_000);
   }
 });
+
+describe('a file holding one hostile line (the credential-key scan is linear)', () => {
+  it('finishes a 1 MiB `password=` line well under a second', async () => {
+    const line = 'password='.repeat(Math.ceil((1024 * 1024) / 9)).slice(0, 1024 * 1024);
+    const vault = new FakeRedaction(new Map());
+    const started = performance.now();
+    const out = await vault.read(async scope => await redactedFile(line, scope));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(out.text.length).toBe(line.length);
+  }, 60_000);
+});
