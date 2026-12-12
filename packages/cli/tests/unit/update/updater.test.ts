@@ -709,6 +709,37 @@ describe('DaemonUpdater — standalone', () => {
   });
 });
 
+describe('DaemonUpdater — a standalone test build', () => {
+  const nextRc = new FakeLatest({
+    kind: 'found',
+    release: { version: '5.0.0-rc.2', url: 'https://github.com/kirinnee/ferretry/releases/tag/v5.0.0-rc.2' },
+  });
+
+  it('asks for the release list of its own major, by the version it runs', async () => {
+    const h = harness('standalone', { version: '5.0.0-rc.1', latest: nextRc });
+    await h.run();
+    should(nextRc.currents).deepEqual(['5.0.0-rc.1']);
+  });
+
+  it('refuses an unsigned pre-release before staging anything, naming the pinned installer', async () => {
+    const h = harness('standalone', { version: '5.0.0-rc.1', latest: nextRc });
+    await h.run();
+    should(h.host.trail).deepEqual([]);
+    should(h.report().outcome).equal('failed');
+    should(h.report().message)
+      .match(/not signed/u)
+      .and.match(/VERSION=v5\.0\.0-rc\.2 BIN_DIR='?\/opt\/fy'? bash/u);
+  });
+
+  it('reports the installer as the plan on --check', async () => {
+    const h = harness('standalone', { version: '5.0.0-rc.1', latest: nextRc });
+    await h.run({ check: true });
+    should(h.out.lines.join('\n'))
+      .match(/update available: 5\.0\.0-rc\.1 → 5\.0\.0-rc\.2/u)
+      .and.match(/VERSION=v5\.0\.0-rc\.2 BIN_DIR='?\/opt\/fy'? bash/u);
+  });
+});
+
 describe('DaemonUpdater — an install newer than the release offered', () => {
   const OFFERED = '(newer than the 1.3.0 release you were offered)';
 

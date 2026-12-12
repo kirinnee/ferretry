@@ -64,11 +64,28 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-const PHONE = { name: '390', width: 390, height: 844, phone: true } as const;
-const WIDE = { name: '1280', width: 1_280, height: 800, phone: false } as const;
+type Viewport = { readonly name: string; readonly width: number; readonly height: number; readonly phone: boolean };
+const PHONE: Viewport = { name: '390', width: 390, height: 844, phone: true };
+const WIDE: Viewport = { name: '1280', width: 1_280, height: 800, phone: false };
+// A Galaxy Fold: folded (344 wide), unfolded (673 to 884 wide, either side of the 768 phone/wide line), both ways up.
+const FOLD: readonly Viewport[] = [
+  [344, 882],
+  [882, 344],
+  [673, 841],
+  [841, 673],
+  [768, 1_024],
+  [1_024, 768],
+  [884, 1_104],
+  [1_104, 884],
+].map(([width, height]) => ({
+  name: `${width}x${height}`,
+  width: width as number,
+  height: height as number,
+  phone: (width as number) < 768,
+}));
 
 /** Opens the scene on a machine's page, then moves to `path` the way a tap in the app does (no reload). */
-const open = async (viewport: typeof PHONE | typeof WIDE, path: string, mode: 'light' | 'dark' = 'light') => {
+const open = async (viewport: Viewport, path: string, mode: 'light' | 'dark' = 'light') => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     colorScheme: mode,
@@ -124,12 +141,33 @@ const measure = async (tab: Page) =>
 const ACTIVE = ['zoe-1', 'kai-1', 'hadi-1', 'piper-1'];
 const ENDED = ['ora-1', 'juno-1'];
 
+describe('the drawer lists the ferrets at every Fold width, on every page, the Ferrets page included', () => {
+  // The owner's Fold: "the ferrets still dont appear on the <== bar". The <== bar is the WIDE drawer (an unfolded Fold is 841 to 884
+  // wide), and on the Ferrets page itself it drew no list at all.
+  for (const viewport of FOLD)
+    for (const path of ['/', '/d/ws/board', '/d/ws/ferrets'])
+      it(`${viewport.name}: on ${path} the drawer's list holds every ferret`, async () => {
+        const { tab, close } = await open(viewport, path);
+        try {
+          await tab.waitForSelector('.fy-drawer [data-sbar-session]', { timeout: 3_000 }).catch(() => undefined);
+          const seen = await measure(tab);
+          await shotOf(tab, `fold-${viewport.name}-${path === '/' ? 'daemons' : path.split('/').at(-1)}`);
+          expect(seen.slot, 'the list slot is drawn').toBe(true);
+          expect(seen.rows.map(row => row.id).sort(), 'every ferret is a row').toEqual([...ACTIVE, ...ENDED].sort());
+        } finally {
+          await close();
+        }
+      });
+});
+
 describe('the drawer lists the ferrets', () => {
   const cases = [
     { viewport: PHONE, path: '/', page: 'the Daemons page' },
     { viewport: PHONE, path: '/d/ws/board', page: "a machine's page" },
     { viewport: WIDE, path: '/', page: 'the Daemons page' },
     { viewport: WIDE, path: '/d/ws/board', page: "a machine's page" },
+    { viewport: PHONE, path: '/d/ws/ferrets', page: 'the Ferrets page' },
+    { viewport: WIDE, path: '/d/ws/ferrets', page: 'the Ferrets page' },
   ] as const;
   for (const { viewport, path, page } of cases)
     for (const mode of ['light', 'dark'] as const)
@@ -139,7 +177,10 @@ describe('the drawer lists the ferrets', () => {
           // A drawer with no list never gets a row: wait a moment, shoot what is there, and let the checks below say so.
           await tab.waitForSelector('.fy-drawer [data-sbar-session]', { timeout: 3_000 }).catch(() => undefined);
           const seen = await measure(tab);
-          await shotOf(tab, `phone-drawer-${viewport.name}-${path === '/' ? 'daemons' : 'machine'}-${mode}`);
+          await shotOf(
+            tab,
+            `phone-drawer-${viewport.name}-${path === '/' ? 'daemons' : path.split('/').at(-1)}-${mode}`,
+          );
           expect(seen.slot, 'the list slot is drawn').toBe(true);
           expect(seen.rows.map(row => row.id).sort(), 'every ferret is a row').toEqual([...ACTIVE, ...ENDED].sort());
           expect(seen.folders.sort(), 'one group per project').toEqual(

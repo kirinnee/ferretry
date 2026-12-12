@@ -20,7 +20,12 @@ export type LatestReleaseAnswer =
 
 /** Asking the release source what the latest version is. Never throws. */
 export interface ILatestReleasePort {
-  latest(): Promise<LatestReleaseAnswer>;
+  /**
+   * The latest release. A pre-release `current` (a test build) is answered from the release list in its own major,
+   * pre-releases included, because `releases/latest` never names one and would name v4; any other `current` (or none)
+   * reads the stable `releases/latest`.
+   */
+  latest(current?: string): Promise<LatestReleaseAnswer>;
   /** The newest stable tag, which a source-built install gets before the release is published. */
   newestTag(): Promise<LatestReleaseAnswer>;
 }

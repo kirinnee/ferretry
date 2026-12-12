@@ -17,6 +17,7 @@
 import { useSyncExternalStore } from 'react';
 import type { StreamState } from '../../../contract/index.ts';
 import type { ReplyPlayer } from '../stream/voice-stream.ts';
+import type { LiveDraft } from './draft.ts';
 import type { LiveSink } from './live-lines.ts';
 import type { SettingsTarget } from './phone-listener.ts';
 
@@ -76,6 +77,8 @@ export interface VoiceModeState {
    * with the voice on.
    */
   readonly replyMuted: boolean;
+  /** The grey bubbles of what the machine hears while the person talks (`draft.ts`); screen-only, drawn above the composer. Absent when none. */
+  readonly drafts?: readonly LiveDraft[];
   /** The loop is on the phone because the LINK could not carry the machine's stream (not by choice, not because the machine was lost): only then may it go back. */
   readonly viaLink?: boolean;
 }
@@ -115,6 +118,8 @@ export interface VoiceModeStore {
   level(ferretId: string): number;
   /** The runner says what it is doing; the Talk button shows it. A change only: the same status again re-renders nothing. */
   setStatus(ferretId: string, status: VoiceModeStatus): void;
+  /** The runner says which live drafts to draw now (none: `[]`). The same list again re-renders nothing. */
+  setDrafts(ferretId: string, drafts: readonly LiveDraft[]): void;
   /** Ends voice mode for the ferret. `notice` is shown above the composer until it is dismissed. */
   end(ferretId: string, notice?: string, offer?: SpeechOffer, toSettings?: SettingsTarget): void;
   dismiss(ferretId: string): void;
@@ -190,6 +195,14 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
       const was = current.status;
       if (was.state === status.state && was.voice === status.voice && was.sentence === status.sentence) return;
       set(ferretId, { ...current, status });
+    },
+    setDrafts: (ferretId, drafts) => {
+      const current = states.get(ferretId);
+      if (current === undefined || !current.active) return;
+      const was = current.drafts ?? [];
+      if (was === drafts || (was.length === 0 && drafts.length === 0)) return;
+      const { drafts: _old, ...rest } = current;
+      set(ferretId, drafts.length === 0 ? rest : { ...rest, drafts });
     },
     end: (ferretId, notice, offer, toSettings) => {
       const current = states.get(ferretId);
