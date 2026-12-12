@@ -36,6 +36,11 @@ export interface ScanDeps {
    * nickname per scan. Without one, a remote reads by the host as written, so a nickname is not recognised as GitHub.
    */
   readonly hostOf?: HostOf;
+  /**
+   * Told how far the walk has got after every folder it opens and every checkout it takes in: the folders opened so far and
+   * the repositories found so far (checkouts of one repository count once). The walk's own counts, never an estimate.
+   */
+  readonly progress?: (counts: { readonly foldersChecked: number; readonly reposFound: number }) => void;
 }
 
 export interface ScanResult {
@@ -158,6 +163,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     group.remote ??= remote;
     first(group, rel);
     for (const name of mine) names.set(name, group);
+    deps.progress?.({ foldersChecked: opened, reposFound: groups.size });
   };
   /** The group is listed at its first checkout by path. */
   const first = (group: Group, rel: string): void => {
@@ -183,6 +189,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
         break;
       }
       opened++;
+      deps.progress?.({ foldersChecked: opened, reposFound: groups.size });
       const held = await browser.open(item.abs, verdict);
       if (!held.ok) {
         // A child refused on principle (outside, private) is a decision; any other refusal is a folder that could not be

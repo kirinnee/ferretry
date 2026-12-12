@@ -125,8 +125,14 @@ const client: ProjectsClient = {
       const path = init?.query?.path ?? HOME;
       return { path, crumbs: crumbsFor(path), entries: TREE[path] ?? [], truncated: false } as Answer;
     }
-    if (route === 'GET /v1/projects/:id/repos')
-      return stage === 'repos-scanning' ? new Promise<Answer>(() => {}) : (REPOS as Answer);
+    if (route === 'POST /v1/projects/:id/repos/scan') {
+      const job = { id: '77777777-7777-4777-8777-777777777777', kind: 'scan', startedAt: at };
+      // Still walking: the live counts, and the job never ends.
+      if (stage === 'repos-scanning')
+        return { ...job, phase: 'scanning', foldersChecked: 312, reposFound: 3 } as Answer;
+      return { ...job, phase: 'done', repos: REPOS } as Answer;
+    }
+    if (route === 'GET /v1/projects/jobs/:id') return new Promise<Answer>(() => {});
     if (route === 'GET /v1/git-accounts') return ACCOUNTS as Answer;
     if (route === 'PUT /v1/projects/:id/accounts')
       return { ...project, accounts: (init?.body as { accounts: string[] } | undefined)?.accounts ?? [] } as Answer;

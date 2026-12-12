@@ -15,7 +15,16 @@ const ACCOUNTS = 'GET /v1/git-accounts';
 const SET_ACCOUNTS = 'PUT /v1/projects/:id/accounts';
 const KEYS = 'POST /v1/git-accounts/:id/keys';
 const PROJECT_ID = '33333333-3333-4333-8333-333333333333';
-const REPOS = 'GET /v1/projects/:id/repos';
+const REPOS = 'POST /v1/projects/:id/repos/scan';
+const JOB = 'GET /v1/projects/jobs/:id';
+/** The scan job the daemon answers: already done, carrying what it found. */
+const scanned = (answer: unknown) => ({
+  id: '77777777-7777-4777-8777-777777777777',
+  kind: 'scan',
+  phase: 'done',
+  repos: answer,
+  startedAt: '2026-12-12T09:00:00.000Z',
+});
 /** B3's own sentence for a 422 from GitHub (`git-accounts/daemon/features/ssh-keys/service.ts`): shown as the daemon worded it. */
 const KEY_REFUSED = 'GitHub refused the key (it may already be used by another account)';
 
@@ -69,7 +78,7 @@ const base = (calls: Call[], extra: Record<string, unknown> = {}) =>
       [FERRETS]: [],
       [FOLDERS]: listing('/home/k/scratch'),
       [REGISTER]: ANSWERED,
-      [REPOS]: { repos: [], truncated: false },
+      [REPOS]: scanned({ repos: [], truncated: false }),
       [ACCOUNTS]: [account('gha_1', 'octocat'), account('gha_2', 'hubot', KEYED)],
       ...extra,
     },
@@ -138,6 +147,40 @@ describe('Create a project', () => {
     expect(calls.some(call => call.route === SET_ACCOUNTS)).toBe(false);
     expect(mounted.container.querySelector('[data-project-accounts="none"]')).not.toBeNull();
     await mounted.unmount();
+  });
+
+  it('writes "setup finished" to the project’s settings file once it reaches Done, and a refusal of that changes nothing the person sees', async () => {
+    const calls: Call[] = [];
+    const mounted = await mount(
+      page(
+        base(calls, {
+          'GET /v1/config/file': { exists: false, text: '', etag: 'absent' },
+          'PUT /v1/config/file': { outcome: 'applied' },
+        }),
+      ),
+    );
+    await createAt(mounted);
+    await press(button(mounted, 'Skip for now'));
+    await step(mounted, 'defaults');
+    await press(button(mounted, 'Next'));
+    await step(mounted, 'done');
+    await settled(mounted, () => calls.some(call => call.route === 'PUT /v1/config/file'), 'the settings write');
+    const puts = calls.filter(call => call.route === 'PUT /v1/config/file');
+    expect(puts).toHaveLength(1);
+    const body = puts[0]?.body as { path: string; text: string; etag: string };
+    expect(body.path).toBe(`projects/${ANSWERED.id}.yaml`);
+    expect(body.etag).toBe('absent');
+    expect(body.text).toMatch(/^setup:\n {2}completedAt: "\d{4}-\d{2}-\d{2}T[\d:.]+Z"\n$/u);
+    await mounted.unmount();
+
+    const refused = await mount(page(base([], { 'GET /v1/config/file': refusal(403, 'this needs a passkey first') })));
+    await createAt(refused);
+    await press(button(refused, 'Skip for now'));
+    await step(refused, 'defaults');
+    await press(button(refused, 'Next'));
+    await step(refused, 'done');
+    expect(must(refused.container.querySelector('h1'), 'the page title').textContent).toBe('scratch is ready');
+    await refused.unmount();
   });
 
   it("states the daemon's refusal of the link and of a key as worded, and keeps the step", async () => {
@@ -466,11 +509,11 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
 
   it('lists one row per repo with its checkouts, says what was cut, and writes nothing', async () => {
     const calls: Call[] = [];
-    const mounted = await mount(page(base(calls, { [REPOS]: REPO_ANSWER })));
+    const mounted = await mount(page(base(calls, { [REPOS]: scanned(REPO_ANSWER) })));
     await createAt(mounted);
     expect(calls.filter(call => call.route === REPOS)).toHaveLength(1);
     await mounted.unmount();
-    const again = await mount(page(base([], { [REPOS]: REPO_ANSWER })));
+    const again = await mount(page(base([], { [REPOS]: scanned(REPO_ANSWER) })));
     await press(must(again.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await settled(again, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
     await press(button(again, 'Next'));
@@ -495,7 +538,7 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
           [REPOS]: () => {
             attempt += 1;
             if (attempt === 1) throw refusal(500, 'the folder could not be read');
-            return REPO_ANSWER;
+            return scanned(REPO_ANSWER);
           },
         }),
       ),
@@ -511,6 +554,30 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
     await press(button(mounted, 'Try again'));
     await settled(mounted, c => c.querySelector('[data-repos="ready"]') !== null, 'the second read');
     expect(attempt).toBe(2);
+    await mounted.unmount();
+  });
+
+  it('says how many folders are checked and repos found while the scan walks', async () => {
+    const running = {
+      id: '77777777-7777-4777-8777-777777777777',
+      kind: 'scan',
+      phase: 'scanning',
+      foldersChecked: 312,
+      reposFound: 3,
+      startedAt: '2026-12-12T09:00:00.000Z',
+    };
+    const mounted = await mount(page(base([], { [REPOS]: running, [JOB]: () => new Promise(() => {}) })));
+    await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
+    await settled(mounted, c => c.querySelector('[data-explorer-state="ready"]') !== null, 'the explorer');
+    await press(button(mounted, 'Next'));
+    await step(mounted, 'name');
+    await press(button(mounted, 'Create project'));
+    await settled(
+      mounted,
+      c => (c.textContent ?? '').includes('312 folders checked · 3 repos found'),
+      'the live count',
+    );
+    expect((button(mounted, 'Next') as HTMLButtonElement).disabled).toBe(true);
     await mounted.unmount();
   });
 
@@ -563,7 +630,7 @@ describe('the Repos step and the waits around it (B5-19 S8)', () => {
 
   it('starts at Repos for a project that already exists, naming the older projects inside it', async () => {
     const calls: Call[] = [];
-    const client = base(calls, { [REPOS]: { repos: [], truncated: false } });
+    const client = base(calls, { [REPOS]: scanned({ repos: [], truncated: false }) });
     const mounted = await mount(
       <RouterProvider>
         <CreateProjectFlow

@@ -1,16 +1,17 @@
 /**
- * The Repos step's one read: what is inside the project's folder. Today the plain route answers once at the end (so the wait
- * shows no counts); the scan job (B5-19 S4) reports `foldersChecked` and `reposFound` through `onProgress` as it walks.
+ * The Repos step's one read: a scan job in the daemon (B5-19 S4), followed about once a second, so the wait can say
+ * "312 folders checked · 3 repos found" while it walks and the tab may close without stopping it.
  */
-import { type ProjectReposAnswer, ProjectReposAnswerSchema } from '../../../contract/index.ts';
+import type { ProjectReposAnswer } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
+import { scanProjectRepos } from '../../lib/projects-api.ts';
 import type { ScanProgress } from './repos-model.ts';
 
-const REPOS_ROUTE = 'GET /v1/projects/:id/repos';
-
-export const readRepos = async (
+export const readRepos = (
   client: ProjectsClient,
   projectId: string,
-  _onProgress: (progress: ScanProgress) => void,
+  onProgress: (progress: ScanProgress) => void,
 ): Promise<ProjectReposAnswer> =>
-  ProjectReposAnswerSchema.parse(await client.call(REPOS_ROUTE, { params: { id: projectId } }));
+  scanProjectRepos(client, projectId, {
+    onProgress: job => onProgress({ foldersChecked: job.foldersChecked ?? 0, reposFound: job.reposFound ?? 0 }),
+  });

@@ -198,6 +198,7 @@ describe('create a project', () => {
           await tab.waitForSelector('[data-step-wait]');
           await tab.waitForTimeout(700);
           expect(await tab.innerText('[data-step-wait]')).toContain('Looking for repos');
+          expect(await tab.innerText('[data-step-wait]')).toContain('312 folders checked · 3 repos found');
           await shot('repos-scanning');
           // A clone running: git's phase and percent, never a made-up number.
           await open('stage=clone-progress');

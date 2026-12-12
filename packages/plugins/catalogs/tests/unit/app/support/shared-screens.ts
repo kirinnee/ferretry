@@ -76,10 +76,12 @@ export const failedAttempt = <T>(kind: ProblemKind, sentence: string): Attempt<T
 /** A promise settled by the test, to look at a screen while a call is in flight. */
 export function deferred<T>() {
   let resolve: (value: T) => void = () => undefined;
-  const promise = new Promise<T>(done => {
+  let reject: (reason: unknown) => void = () => undefined;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 export interface SharedItemFixture {
