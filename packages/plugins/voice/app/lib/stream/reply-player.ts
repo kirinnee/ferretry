@@ -44,16 +44,28 @@ export const PLAYBACK_LEAD_S = 0.15;
 export function createReplyPlayer(
   given?: PlayerContext,
   openDecoder: OpenDecoder = () => createPacketDecoder(),
+  onFailed: () => void = () => undefined,
 ): ReplyPlayer {
   // With no context given it makes its own and closes it; the voice-mode panel gives it the page's one output (`createVoiceModePlayer`).
   const context: PlayerContext = given ?? browserContext();
-  /** The decoder opens once, on the first sound; sound that arrives while it opens waits for it, in order. */
-  let decoder: Promise<PacketDecoder> | undefined;
+  /**
+   * The decoder opens NOW, inside the tap, not on the first sound: the first sound never waits for it, and a decoder this device cannot
+   * open is known (`failed`, `onFailed`) before any reply, so the caller can say so and use the device's own voice instead of
+   * playing nothing. Sound that arrives while it opens waits for it, in order.
+   */
+  let broken = false;
+  const decoder: Promise<PacketDecoder> = openDecoder();
+  decoder.catch(() => {
+    broken = true;
+    onFailed();
+  });
   /** Bumped by every stop: sound still being decoded when it changed belongs to a reply that was cut off, and is never scheduled. */
   let generation = 0;
   /** Decoding is one at a time, in arrival order, so a later unit never plays before an earlier one. */
   let decoding: Promise<void> = Promise.resolve();
   let nextAt = 0;
+  /** Pieces of sound that really reached the output: a decoder that opens but fails on every packet leaves this at 0. */
+  let scheduledPieces = 0;
   const playing = new Set<{ stop(): void }>();
   /** Sound scheduled and not yet wholly heard, in order, and the sound already heard of the line that came before them. */
   const queue: { readonly id: number; readonly at: number; readonly samples: number }[] = [];
@@ -85,16 +97,16 @@ export function createReplyPlayer(
     playing.add(source);
     source.start(at);
     queue.push({ id, at, samples: samples.length });
+    scheduledPieces += 1;
     nextAt = at + samples.length / STREAM_SAMPLE_RATE;
   };
   return {
     play(packets, soundSamples, id) {
       if (packets.length === 0) return;
       const wanted = generation;
-      decoder ??= openDecoder();
       decoding = decoding
         .then(async () => {
-          const open = await (decoder as Promise<PacketDecoder>);
+          const open = await decoder;
           const frames: Float32Array[] = [];
           for (const packet of packets) frames.push(await open.decode(packet));
           if (wanted !== generation) return;
@@ -131,9 +143,11 @@ export function createReplyPlayer(
       nextAt = 0;
     },
     remainingMs: () => Math.max(0, nextAt - context.currentTime) * 1000,
+    failed: () => broken,
+    scheduled: () => scheduledPieces,
     close() {
       this.stop();
-      void decoder?.then(
+      void decoder.then(
         open => open.close(),
         () => undefined,
       );
