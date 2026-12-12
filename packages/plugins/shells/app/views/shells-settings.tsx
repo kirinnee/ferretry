@@ -133,13 +133,31 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
                   )}
                 </span>
                 <span className="fy-sh-acts">
-                  <Button size="sm" disabled={busy !== undefined} onClick={() => void built(shell.name)}>
+                  <Button
+                    size="sm"
+                    busy={busy === `build:${shell.name}`}
+                    busyLabel="Building…"
+                    disabled={busy !== undefined}
+                    onClick={() => void built(shell.name)}
+                  >
                     Build
                   </Button>
-                  <Button size="sm" disabled={busy !== undefined} onClick={() => void lookedAgain(shell.name)}>
+                  <Button
+                    size="sm"
+                    busy={busy === `look:${shell.name}`}
+                    busyLabel="Resolving…"
+                    disabled={busy !== undefined}
+                    onClick={() => void lookedAgain(shell.name)}
+                  >
                     Resolve again
                   </Button>
-                  <Button size="sm" disabled={busy !== undefined} onClick={() => void removed(shell.name)}>
+                  <Button
+                    size="sm"
+                    busy={busy === `remove:${shell.name}`}
+                    busyLabel="Removing…"
+                    disabled={busy !== undefined}
+                    onClick={() => void removed(shell.name)}
+                  >
                     Remove
                   </Button>
                 </span>
@@ -205,7 +223,13 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
           )}
           <FieldRow name="Look before adding" hint="Resolves it and shows what it locks to.">
             {() => (
-              <Button type="submit" variant="primary" disabled={busy !== undefined}>
+              <Button
+                type="submit"
+                variant="primary"
+                busy={busy === 'preview'}
+                busyLabel="Resolving…"
+                disabled={busy !== undefined}
+              >
                 Resolve and look
               </Button>
             )}
@@ -233,6 +257,8 @@ function ShellsTab({ shells }: { readonly shells: ShellsClient }) {
           <div>
             <Button
               variant="primary"
+              busy={busy === 'relock' || busy === 'add'}
+              busyLabel={relocking ? 'Re-locking…' : 'Adding…'}
               disabled={busy !== undefined}
               onClick={() => void (relocking ? relocked() : added())}
             >
