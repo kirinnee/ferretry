@@ -244,12 +244,14 @@ function MachineHost() {
     segment: {},
     remember: () => undefined,
     ready: () => undefined,
-    skip: () => undefined,
+    // The real host's moves (setup-flow `use-setup-flow.ts`): `skip` records `skipped` and leaves the page, `next` records `done` and
+    // leaves it, and `done` only records an answer and stays.
+    skip: () => setLeft('skipped'),
     notNeeded: () => undefined,
     commit: () => undefined,
-    done: () => setLeft('done'),
+    done: () => undefined,
     busy: () => undefined,
-    next: () => setLeft('skipped'),
+    next: () => setLeft('done'),
     back: () => undefined,
     act: next => setAct(next),
   };

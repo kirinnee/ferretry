@@ -78,7 +78,6 @@ export default definePlugin({
       side: 'daemon',
       group: 'Voice',
       stepHost: true,
-      asked: false,
     },
   ],
 

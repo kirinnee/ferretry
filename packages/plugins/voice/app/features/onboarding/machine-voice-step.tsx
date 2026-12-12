@@ -43,8 +43,9 @@ export function MachineVoiceStep({ connection, step, createClient, talk, hear }:
   useEffect(() => {
     step?.act?.({
       label: 'Done',
-      onClick: () => step.done(),
-      quiet: { label: 'Skip', onClick: () => step.next() },
+      // The host's own moves: Next records `done` and goes on; skip records `skipped` and goes on (neither waits for an install).
+      onClick: () => step.next(),
+      quiet: { label: 'Skip', onClick: () => step.skip('not-needed') },
     });
     return () => step?.act?.(null);
   }, [step]);

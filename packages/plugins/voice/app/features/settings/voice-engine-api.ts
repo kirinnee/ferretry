@@ -20,6 +20,9 @@ export const readVoiceEngine = async (client: VoiceEngineClient): Promise<VoiceE
 export const installVoiceEngine = async (client: VoiceEngineClient): Promise<VoiceEngineView> =>
   await client.request(`${ENGINE_PATH}/install`, VoiceEngineViewSchema, { method: 'POST' });
 
+export const cancelVoiceEngine = async (client: VoiceEngineClient): Promise<VoiceEngineView> =>
+  await client.request(`${ENGINE_PATH}/cancel`, VoiceEngineViewSchema, { method: 'POST' });
+
 export const removeVoiceEngine = async (client: VoiceEngineClient): Promise<VoiceEngineView> =>
   await client.request(ENGINE_PATH, VoiceEngineViewSchema, { method: 'DELETE' });
 
@@ -31,6 +34,9 @@ export const readReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVo
 
 export const installReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVoiceView> =>
   await client.request(`${REPLY_PATH}/install`, ReplyVoiceViewSchema, { method: 'POST' });
+
+export const cancelReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVoiceView> =>
+  await client.request(`${REPLY_PATH}/cancel`, ReplyVoiceViewSchema, { method: 'POST' });
 
 export const removeReplyVoice = async (client: VoiceEngineClient): Promise<ReplyVoiceView> =>
   await client.request(REPLY_PATH, ReplyVoiceViewSchema, { method: 'DELETE' });

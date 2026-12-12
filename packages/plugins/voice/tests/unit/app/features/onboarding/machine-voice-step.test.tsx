@@ -83,7 +83,7 @@ const view = async (engine: 'not_installed' | 'installing' | 'ready', h = host()
 };
 
 describe('the machine voice step', () => {
-  it('is declared as a daemon step of the Voice group, asked once per machine and never required', () => {
+  it('is declared as a daemon step of the Voice group that IS asked (an `asked: false` step is never drawn)', () => {
     expect(manifest.onboarding).toContainEqual({
       id: 'machine',
       title: 'Voice on this machine',
@@ -91,7 +91,6 @@ describe('the machine voice step', () => {
       side: 'daemon',
       group: 'Voice',
       stepHost: true,
-      asked: false,
     });
   });
 
@@ -118,11 +117,13 @@ describe('the machine voice step', () => {
     const act = h.act();
     expect(act?.label).toBe('Done');
     expect(act?.quiet?.label).toBe('Skip');
+    // The host's real moves: Skip is `skip('not-needed')` (record `skipped`, drop the page), Done is `next()` (record `done`, go on).
     act?.quiet?.onClick();
-    expect(h.calls).toContain('next');
+    expect(h.calls).toContain('skip:not-needed');
+    expect(h.calls).not.toContain('next');
     expect(h.calls).not.toContain('done');
     act?.onClick();
-    expect(h.calls).toContain('done');
+    expect(h.calls).toContain('next');
     await mounted?.unmount();
     mounted = null;
     expect(h.act()).toBeNull();

@@ -299,8 +299,22 @@ It is not a second implementation: it is Settings › Voice › Voice mode drawn
 own public route (`POST /v1/voice/engine/install`), and a machine whose engine is fetched natively or falls back to WebAssembly
 needs nothing different here.
 
-It is **optional and skippable**: the footer's primary is **Done** and its quiet action is **Skip**, which moves on leaving
-everything as it is (the frame's own Back and Later stay).
+It is **optional and skippable**, and the step is **asked** (it is not `asked: false`: such a step is settled offscreen and never drawn).
+The footer's primary is **Done** (the host's `next()`: it records `done` and goes on) and its quiet action is **Skip** (the host's
+`skip('not-needed')`: it records `skipped`, drops the page and goes on, and asks the machine for nothing). The frame's own Back and
+Later stay. `machine-voice-step-flow.test.tsx` proves all three through Onboarding's real setup flow.
+
+**An install keeps its progress honest and can be stopped.** While the machine says "installing" the page reads its state once a
+second; one failed read is tried again, and three in a row clear the bar, say "Lost touch with <machine>" and offer **Check again**.
+**Cancel install** (`POST /v1/voice/engine/cancel`, `POST /v1/voice/reply-voice/cancel`, a person's `voice.configure`) ends the
+download even while the server is quiet, answers only once the install has really stopped, deletes every file that install saved
+(never a working engine's files), and says so in one plain sentence (`cancelled`: shown as "Cancelled" with Try again; a working
+engine stays Ready and says it was kept).
+
+**What hears the person is said apart from the reply voice.** Choosing the phone's own reply voice only plays sound. When the
+browser's own speech listens, or would (nothing on-device can), the step says the browser sends what is said to its vendor, and
+"Keep audio on this phone" promises that the voice never leaves the phone only while an installed on-device transcriber is the one
+listening.
 
 Nothing here is saved by Next, and the step never waits for an install (the machine downloads on its own). Each press is the
 machine's own install or setting; choosing the phone's own reply voice is the one thing written to this device, in the browser's
