@@ -27,6 +27,7 @@ import { App } from '../../../src/shell/app.tsx';
 import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
 import { SidePaneToggle } from '../../../src/shell/side-pane-toggle.tsx';
+import { TryBannerHost } from '../../../src/shell/try-banner.tsx';
 import { PanelSlot } from '../../../src/shell/views.tsx';
 import { useFerretWorkspace } from '../../../src/shell/ferret-workspace-actions.tsx';
 import { memoryStore } from '../../../src/storage/records.ts';
@@ -726,11 +727,15 @@ if (params.get('phonenav') === 'bottom') deviceLayouts.set(DEFAULT_LAYOUT, 'phon
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
-    <App
-      runtime={runtime}
-      themes={new ThemePreferenceStore(storage)}
-      layouts={deviceLayouts}
-      browser={window}
-      scroll={new ScrollMemory(null)}
-    />,
+    <>
+      {/* `?try=1`: the red test-instance strip the owner's 5.0 preview draws, so a shot can show what sits under it. */}
+      {params.get('try') === '1' ? <TryBannerHost banner={{ text: 'TEST INSTANCE · PREVIEW · no passkey' }} /> : null}
+      <App
+        runtime={runtime}
+        themes={new ThemePreferenceStore(storage)}
+        layouts={deviceLayouts}
+        browser={window}
+        scroll={new ScrollMemory(null)}
+      />
+    </>,
   );
