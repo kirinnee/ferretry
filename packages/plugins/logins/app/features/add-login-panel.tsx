@@ -31,7 +31,7 @@ import { Button, ChangeApplyPanel } from '../ui.ts';
 import { HarnessChoice } from './harness-choice.tsx';
 import { HarnessSignInEmbed } from './harness-sign-in-embed.tsx';
 import type { ActSink } from './step-act.ts';
-import { OtherTools, providersOfTool } from './other-tools.tsx';
+import { MachineSignIns, OtherTools, providersOfTool } from './other-tools.tsx';
 import { PasteVariables } from './paste-variables.tsx';
 import { ProviderGrid, usableHarnesses } from './provider-grid.tsx';
 import { QuickKeyForm, quickKeyVariable } from './quick-key-form.tsx';
@@ -485,7 +485,7 @@ function AddAnyLogin({
     );
   }
 
-  // Other tools and the provider list: shown straight away inside a tool's own panel, and behind one fold on the full page,
+  // The other tools (those that sign in with a login) and the provider list: shown straight away inside a tool's own panel, and behind one fold on the full page,
   // so the two big buttons are not followed by a wall of 25 providers.
   const providers = (
     <>
@@ -525,6 +525,8 @@ function AddAnyLogin({
         </p>
       ) : null}
       {lock === undefined ? <SignInForm client={client} onAdded={done} /> : null}
+      {/* Google Antigravity is a first-class tool: its own Sign in with Google sits here with Claude Code and Codex, not behind the fold. */}
+      {lock === undefined && catalog !== null ? <MachineSignIns catalog={catalog} /> : null}
       {failure === null ? null : (
         <p role="alert" className="m-0 text-cell leading-base text-warn">
           {failure}

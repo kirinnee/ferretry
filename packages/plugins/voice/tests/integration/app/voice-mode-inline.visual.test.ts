@@ -467,6 +467,38 @@ describe('Voice mode inline: no overlay', () => {
           await context.close();
         }
       });
+
+      it(`the "Talk to this ferret" bubble is the person's hover or Tab, never there at load nor from a script's focus (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('hearing');
+        try {
+          const hint = tab.locator('[data-voice-hint]');
+          await shot(tab, 'hint-at-load');
+          expect(await hint.count(), 'nothing is drawn at load').toBe(0);
+          // An autofocus, or any script, puts the focus on the button: that is not a person reaching it.
+          await tab.evaluate(() => (document.querySelector('[data-voice-mode-start]') as HTMLElement).focus());
+          expect(await hint.count(), 'a script focus draws nothing').toBe(0);
+          await tab.evaluate(() => (document.activeElement as HTMLElement).blur());
+          // A mouse over the icon draws it (the narrow phone row is the only place it is drawn); leaving takes it away.
+          await tab.locator('[data-voice-mode-start]').hover();
+          if (viewport.phone) {
+            await hint.waitFor({ state: 'visible' });
+            expect(await hint.innerText()).toBe('Talk to this ferret');
+            await shot(tab, 'hint-on-hover');
+          }
+          await tab.mouse.move(2, 2);
+          expect(await hint.count(), 'leaving takes it away').toBe(0);
+          // The keyboard: Tab until the button has the focus.
+          for (let presses = 0; presses < 12; presses += 1) {
+            await tab.keyboard.press('Tab');
+            if (await tab.evaluate(() => document.activeElement?.hasAttribute('data-voice-mode-start'))) break;
+          }
+          expect(await tab.evaluate(() => document.activeElement?.hasAttribute('data-voice-mode-start'))).toBe(true);
+          if (viewport.phone) await hint.waitFor({ state: 'visible' });
+          else expect(await hint.count(), 'the bubble is a narrow-row cue: the tooltip is the wide one').toBe(1);
+        } finally {
+          await context.close();
+        }
+      });
     }
   }
 });

@@ -82,7 +82,8 @@ describe('Add a login: the Antigravity tile with its sign-in panel, in a browser
           const tab = await context.newPage();
           try {
             await tab.goto(`${origin}/?theme=${theme}&case=${item.name}`);
-            await tab.locator('[data-add-login-more] summary').click();
+            // Antigravity is first-class: it is drawn on the page itself, with the "Other tools and API keys" fold left shut.
+            expect(await tab.locator('[data-add-login-more]').getAttribute('open'), 'the fold is shut').toBeNull();
             const inside = tab.locator(`[data-other-tool="antigravity"] [data-other-tool-sign-in] ${item.shows}`);
             await inside.first().waitFor({ state: 'visible' });
             const overflow = await tab.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -108,7 +109,6 @@ describe('Add a login: the Antigravity tile with its sign-in panel, in a browser
     const tab = await context.newPage();
     try {
       await tab.goto(`${origin}/?case=none`);
-      await tab.locator('[data-add-login-more] summary').click();
       await tab.locator('[data-other-tool-action="antigravity"]').waitFor({ state: 'visible' });
       expect(await tab.locator('[data-antigravity-sign-in]').count()).toBe(0);
     } finally {

@@ -758,6 +758,9 @@ const NAV_FORMS: Readonly<Record<string, readonly (readonly [string, string])[]>
 };
 for (const [path, value] of NAV_FORMS[params.get('nav') ?? ''] ?? []) deviceLayouts.set(DEFAULT_LAYOUT, path, value);
 if (params.get('phonenav') === 'bottom') deviceLayouts.set(DEFAULT_LAYOUT, 'phone.nav.side', 'bottom');
+// `?hide=<place>,<place>` leaves places out of the nav (a machine with some plugins off draws fewer): `projects.projects,usage.insights` is the five-place dock of the 5.0 preview.
+const HIDE = params.get('hide') ?? '';
+if (HIDE !== '') deviceLayouts.set(DEFAULT_LAYOUT, 'nav.hidden', HIDE);
 
 const root = document.getElementById('root');
 if (root !== null)

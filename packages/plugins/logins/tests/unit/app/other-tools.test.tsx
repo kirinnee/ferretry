@@ -46,7 +46,7 @@ describe('Add a login: the other tools on this machine', () => {
     const tools = [...view.container.querySelectorAll('[data-other-tool]')].map(node =>
       node.getAttribute('data-other-tool'),
     );
-    expect(tools).toEqual(['copilot', 'antigravity', 'opencode']);
+    expect(tools.sort()).toEqual(['antigravity', 'copilot', 'opencode']);
     const note = must(view.container.querySelector('[data-other-tool-note="antigravity"]'), 'the Antigravity note');
     expect(note.textContent).toContain('Signs in on this machine, with its own program');
     expect(note.textContent).toContain('no login to add here');
@@ -92,6 +92,41 @@ describe('Add a login: the other tools on this machine', () => {
     const preset = { harness: 'codex' } as const;
     expect(loginKindOf('copilot', preset)).toBe('codex');
     expect(loginKindOf('claude-code', preset)).toBe('claude-code');
+  });
+});
+
+describe('Add a login: Antigravity is first-class, drawn outside the "Other tools and API keys" fold', () => {
+  it('sits on the page beside Claude Code and Codex, while the tools that take a login stay behind the fold', async () => {
+    const client = scripted({
+      'GET /v1/logins/presets': catalog(),
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const view = await mount(<AddLoginPanel client={client} />);
+    await settle();
+    const fold = must(
+      view.container.querySelector('details[data-add-login-more]'),
+      'the Other tools and API keys fold',
+    );
+    const agy = must(view.container.querySelector('[data-other-tool="antigravity"]'), 'the Antigravity tile');
+    expect(fold.contains(agy), 'Antigravity is not inside the fold').toBe(false);
+    expect(view.container.querySelector('[data-add-login-machine-tools] [data-other-tool="antigravity"]')).toBe(agy);
+    // Beside the two tools this page signs in to itself: the same section, after the Claude Code / Codex choice.
+    const section = must(view.container.querySelector('[data-add-login]'), 'the add-login section');
+    expect(section.contains(agy)).toBe(true);
+    expect(
+      must(
+        section.querySelector('[role="radiogroup"], [data-choice-cards]'),
+        'the tool choice',
+      ).compareDocumentPosition(agy) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).not.toBe(0);
+    // The tools that sign in with a login are still the fold's.
+    for (const key of ['copilot', 'opencode'])
+      expect(
+        fold.contains(must(view.container.querySelector(`[data-other-tool="${key}"]`), key)),
+        `${key} stays in the fold`,
+      ).toBe(true);
+    await view.unmount();
   });
 });
 

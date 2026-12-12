@@ -272,11 +272,11 @@ describe('the Voice mode button', () => {
   });
 });
 
-describe('the first-time hint over the icon', () => {
+describe("the hint over the icon: the person's hover or Tab, never the page's own doing", () => {
   const KEY = 'fy:voice:voice-mode-hint';
   afterEach(() => localStorage.removeItem(KEY));
 
-  test('shown on a fresh device, aria-hidden, and gone for good after the first tap', async () => {
+  test('gone for good after the first tap (remembered on this device, so a later load draws none)', async () => {
     localStorage.removeItem(KEY);
     const { button } = await press(async () => view({ state: 'not_installed', doneBytes: 0 }));
     // the press ran inside `press`; the hint is already dismissed and remembered
@@ -293,7 +293,7 @@ describe('the first-time hint over the icon', () => {
     expect(mounted.container.querySelector('[data-voice-hint]')).toBeNull();
   });
 
-  test('before any tap the bubble is drawn, hidden from screen readers, and the accessible name is unchanged', async () => {
+  const mountFresh = async () => {
     localStorage.removeItem(KEY);
     mounted = await mount(
       <VoiceModeButton
@@ -302,12 +302,52 @@ describe('the first-time hint over the icon', () => {
         store={createVoiceModeStore()}
       />,
     );
-    const hint = mounted.container.querySelector('[data-voice-hint]');
-    expect(hint?.textContent?.trim()).toBe('Talk to this ferret');
-    expect(hint?.getAttribute('aria-hidden')).toBe('true');
-    expect(mounted.container.querySelector('[data-voice-mode-start]')?.getAttribute('aria-label')).toBe(
-      'Start voice mode',
-    );
+    const button = mounted.container.querySelector('[data-voice-mode-start]') as HTMLButtonElement;
+    const hint = () => mounted?.container.querySelector('[data-voice-hint]') ?? null;
+    return { button, hint };
+  };
+  const pointer = (type: 'pointerover' | 'pointerout', target: HTMLElement, pointerType: string) =>
+    interact(() => {
+      const event = new Event(type, { bubbles: true }) as Event & { pointerType: string };
+      Object.defineProperty(event, 'pointerType', { value: pointerType });
+      target.dispatchEvent(event);
+    });
+
+  test('NOT drawn at load, and not by a focus a script gave the button (an autofocus)', async () => {
+    const { button, hint } = await mountFresh();
+    expect(hint(), 'nothing is drawn at load').toBeNull();
+    await interact(() => button.focus());
+    expect(document.activeElement, 'the button holds the focus').toBe(button);
+    expect(hint(), 'a programmatic focus is not a person arriving').toBeNull();
+  });
+
+  test('drawn while a mouse hovers the icon, hidden from screen readers (the accessible name is unchanged), gone when it leaves', async () => {
+    const { button, hint } = await mountFresh();
+    await pointer('pointerover', button, 'mouse');
+    expect(hint()?.textContent?.trim()).toBe('Talk to this ferret');
+    expect(hint()?.getAttribute('aria-hidden')).toBe('true');
+    expect(button.getAttribute('aria-label')).toBe('Start voice mode');
+    await pointer('pointerout', button, 'mouse');
+    expect(hint()).toBeNull();
+  });
+
+  test('a touch does not draw it, and a Tab arrival does until the focus leaves', async () => {
+    const { button, hint } = await mountFresh();
+    await pointer('pointerover', button, 'touch');
+    expect(hint(), 'a finger is a press, not a hover').toBeNull();
+    await interact(() => {
+      button.focus();
+      button.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab', bubbles: true }));
+    });
+    expect(hint()?.textContent?.trim(), 'a keyboard arrival shows it').toBe('Talk to this ferret');
+    await interact(() => button.blur());
+    expect(hint()).toBeNull();
+  });
+
+  test('once dismissed by a tap it is never drawn again, hover or not', async () => {
+    const { button } = await press(async () => view({ state: 'not_installed', doneBytes: 0 }));
+    await pointer('pointerover', button, 'mouse');
+    expect(mounted?.container.querySelector('[data-voice-hint]')).toBeNull();
   });
 });
 
