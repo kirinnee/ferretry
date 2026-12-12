@@ -36,6 +36,8 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
       'helpers',
       'skills',
       'instructions',
+      'ferret-info',
+      'ferret-runtime',
       'usage',
       'insights',
     ],

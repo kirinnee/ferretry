@@ -3,24 +3,18 @@ import {
   endCauseWord,
   harnessLabel,
   INFO_HINT,
-  INFO_TAB_LABEL,
-  INFO_TABS,
   lineage,
   loginScope,
   projectFact,
   readableReason,
   relativeTime,
-  scrollToShow,
   worktreeFact,
 } from '../../../../app/features/info/info-model.ts';
 import type { ManagedWorktree } from '../../../../app/features/info/info-wire.ts';
 import { ferretOf, NOW } from './fixtures.ts';
 
-describe('INFO_TABS', () => {
-  it('orders the tabs Ferrets owns and names each one', () => {
-    expect(INFO_TABS).toEqual(['overview', 'runtime']);
-    expect(INFO_TAB_LABEL.overview).toBe('Overview');
-    expect(INFO_TAB_LABEL.runtime).toBe('Runtime');
+describe('INFO_HINT', () => {
+  it('explains the worktree row', () => {
     expect(Object.keys(INFO_HINT)).toContain('worktree');
   });
 });
@@ -102,14 +96,6 @@ describe('relativeTime', () => {
     expect(relativeTime('2026-11-05T12:00:00.000Z', NOW)).toBe('2d ago');
     expect(relativeTime(undefined, NOW)).toBe('—');
     expect(relativeTime('not a date', NOW)).toBe('—');
-  });
-});
-
-describe('scrollToShow', () => {
-  it('moves a tab row only as far as needed', () => {
-    expect(scrollToShow(100, 50, 40, 200)).toBe(50);
-    expect(scrollToShow(0, 180, 60, 200)).toBe(40);
-    expect(scrollToShow(10, 50, 40, 200)).toBe(10);
   });
 });
 

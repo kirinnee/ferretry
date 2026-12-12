@@ -1,12 +1,13 @@
 /**
- * Info as a header panel: the ⓘ opens it, every read goes through the client by route key and starts when its tab is
- * first shown, and a refusal or an unreadable body says so rather than drawing a claim about the ferret.
+ * Info as two tabs of the side panel (Setup › Info and Setup › Runtime) and one row of the header menu: each tab reads
+ * through the client by route key and draws a refusal or an unreadable body as words rather than a claim about the ferret;
+ * the menu row brings the tab on screen through the workspace.
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
-import { createInfoPanel } from '../../../../app/views/info.tsx';
+import { createInfoOverviewPanel, createInfoPanel, createInfoRuntimePanel } from '../../../../app/views/info.tsx';
 import { interact, type Mounted, mount, must } from '../support/dom.ts';
 import { type Call, scripted } from '../support/client.ts';
 import { ferretOf } from './fixtures.ts';
@@ -36,31 +37,41 @@ const ANSWERS = {
   'POST /v1/ferrets/:ferretId/move': ferretOf('f1', { name: 'hadi', runtime: 'nero' }),
 };
 
-const open = async (routes: Record<string, unknown> = ANSWERS, calls: Call[] = []) => {
-  const Panel = createInfoPanel(scripted(routes, calls)) as ComponentType<PanelProps>;
+const open = async (
+  routes: Record<string, unknown> = ANSWERS,
+  calls: Call[] = [],
+  which: 'overview' | 'runtime' = 'overview',
+) => {
+  const create = which === 'overview' ? createInfoOverviewPanel : createInfoRuntimePanel;
+  const Panel = create(scripted(routes, calls)) as ComponentType<PanelProps>;
   mounted = await mount(<Panel {...({ subject: 'f1' } satisfies PanelProps)} />);
-  const root = mounted.container;
-  await interact(() => must(root.querySelector<HTMLButtonElement>('[data-info-toggle]'), 'the ⓘ').click());
   await settle();
-  return { root, calls };
+  return { root: mounted.container, calls };
 };
 
-describe('the info panel', () => {
-  it('draws nothing without a ferret, and reads nothing until opened', async () => {
-    const calls: Call[] = [];
-    const Panel = createInfoPanel(scripted(ANSWERS, calls)) as ComponentType<PanelProps>;
-    mounted = await mount(<Panel />);
-    expect(mounted.container.textContent).toBe('');
-    await mounted.unmount();
-    mounted = await mount(<Panel subject="f1" />);
-    expect(mounted.container.querySelector('[data-info-toggle]')).not.toBeNull();
-    expect(mounted.container.querySelector('[data-info-panel]')).toBeNull();
-    expect(calls).toEqual([]);
+describe('the info tabs', () => {
+  it('draw nothing without a ferret, and read nothing', async () => {
+    for (const create of [createInfoOverviewPanel, createInfoRuntimePanel]) {
+      const calls: Call[] = [];
+      const Panel = create(scripted(ANSWERS, calls)) as ComponentType<PanelProps>;
+      mounted = await mount(<Panel />);
+      expect(mounted.container.textContent).toBe('');
+      expect(calls).toEqual([]);
+      await mounted.unmount();
+    }
+    mounted = undefined;
   });
 
-  it('opens on Overview with the ferret, its sub-ferrets and the worktree read by route key', async () => {
+  it('the menu row draws nothing where the layout places no Info tab (outside a shell, none); the browser test clicks it', async () => {
+    const Row = createInfoPanel(scripted(ANSWERS, [])) as ComponentType<PanelProps>;
+    mounted = await mount(<Row {...({ subject: 'f1' } satisfies PanelProps)} />);
+    expect(mounted.container.querySelector('[data-info-toggle]')).toBeNull();
+    expect(mounted.container.querySelector('[data-info-panel]'), 'and it is never an overlay').toBeNull();
+  });
+
+  it('Info reads the ferret, its sub-ferrets and the worktree by route key, and not the relaunch dial', async () => {
     const { root, calls } = await open();
-    expect(root.querySelector('.fy-info__name')?.textContent).toBe('Hadi');
+    expect(root.querySelector('[data-info-row="Name"]')?.textContent).toContain('Hadi');
     expect(root.querySelector('[data-info-row="Task"] dd')?.textContent).toBe('Fix the login bug');
     expect(root.querySelector('[data-info-row="Worktree"] dd')?.textContent).toBe('Main checkout');
     expect(root.querySelectorAll('[data-sub-ferret]').length).toBe(1);
@@ -71,15 +82,10 @@ describe('the info panel', () => {
     ]);
   });
 
-  it('reads the relaunch dial only when Runtime is shown, and restarts through the same move as Actions', async () => {
-    const { root, calls } = await open();
-    expect(calls.some(call => call.route.endsWith('relaunch-settings'))).toBe(false);
-    const runtime = must(
-      [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Runtime'),
-      'the Runtime tab',
-    );
-    await interact(() => runtime.click());
-    await settle();
+  it('Runtime reads the relaunch dial, and restarts through the same move as Actions', async () => {
+    const { root, calls } = await open(ANSWERS, [], 'runtime');
+    expect(calls.some(call => call.route.endsWith('relaunch-settings'))).toBe(true);
+    expect(calls.some(call => call.route === 'GET /v1/worktrees')).toBe(false);
     expect(root.querySelector('[data-info-row="Model"] dd')?.textContent).toBe('opus');
     expect(root.querySelector('[data-info-settings="stale"]')).not.toBeNull();
 
@@ -97,13 +103,7 @@ describe('the info panel', () => {
       status: 409,
       code: 'conversation_unresumable',
     });
-    const { root, calls } = await open({ ...ANSWERS, 'POST /v1/ferrets/:ferretId/move': paused });
-    const runtime = must(
-      [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Runtime'),
-      'the Runtime tab',
-    );
-    await interact(() => runtime.click());
-    await settle();
+    const { root, calls } = await open({ ...ANSWERS, 'POST /v1/ferrets/:ferretId/move': paused }, [], 'runtime');
     await interact(() => must(root.querySelector<HTMLButtonElement>('[data-info-restart]'), 'restart').click());
     await settle();
     expect(root.querySelector('[data-info-settings="restarted"]')).toBeNull();
@@ -117,13 +117,7 @@ describe('the info panel', () => {
 
   it('says a failed restart in words and does not claim it', async () => {
     const down = new Error('the pane is gone');
-    const { root } = await open({ ...ANSWERS, 'POST /v1/ferrets/:ferretId/move': down });
-    const runtime = must(
-      [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Runtime'),
-      'the Runtime tab',
-    );
-    await interact(() => runtime.click());
-    await settle();
+    const { root } = await open({ ...ANSWERS, 'POST /v1/ferrets/:ferretId/move': down }, [], 'runtime');
     await interact(() => must(root.querySelector<HTMLButtonElement>('[data-info-restart]'), 'restart').click());
     await settle();
     expect(root.textContent).toContain('Couldn’t restart: the pane is gone');
@@ -155,12 +149,6 @@ describe('the info panel', () => {
     });
     expect(refused.root.querySelector('[data-info-last-lines]')).toBeNull();
     expect(refused.root.querySelector('[data-info-cause]')?.textContent).toContain('exited with code 1');
-  });
-
-  it('closes through its ×', async () => {
-    const { root } = await open();
-    await interact(() => must(root.querySelector<HTMLButtonElement>('[data-info-close]'), 'close').click());
-    expect(root.querySelector('[data-info-panel]')).toBeNull();
   });
 
   it('says a refused read in the daemon’s words and draws no ferret', async () => {
