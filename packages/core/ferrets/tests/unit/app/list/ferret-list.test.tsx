@@ -5,7 +5,7 @@
  * marks, machine switcher, finder and foot places (not Ferrets'), and the ⋯ options menu's other rows (Show stopped is the menu's toggle here).
  */
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { RouterProvider } from '@ferretry/app/testing';
+import { RouterProvider, WithViewPlace } from '@ferretry/app/testing';
 import { deviceControls, type ModeFilter, type ScreenRef } from '@ferretry/app';
 import { FerretList } from '../../../../app/features/list/ferret-list.tsx';
 import type { FerretSummary } from '../../../../contract/index.ts';
@@ -424,5 +424,37 @@ describe('sub-ferrets, the pin button and density', () => {
     deviceControls().setDeviceControls({ density: 'compact' });
     const compact = await draw(listDaemon([lead]), '/d/alpha/ferrets', 'keep');
     expect(compact.querySelector('[data-ferret-list]')?.getAttribute('data-sbar-density')).toBe('compact');
+  });
+});
+
+describe('the ferret list on a page that belongs to no machine', () => {
+  // The phone's drawer draws the list for the selected machine on the Daemons page and on device Settings, which have no
+  // `/d/<daemon>/` in their address. The list belongs to the machine it is drawn FOR, not to the address bar.
+  it('lists the ferrets of the machine it is drawn for, whatever the address says', async () => {
+    deviceControls().setDeviceControls({ sessionsMode: 'all' });
+    window.history.pushState(null, '', '/');
+    mounted = await mount(
+      <RouterProvider screens={SCREENS}>
+        <WithViewPlace place={{ daemon: 'alpha', machine: 'Alpha' } as never}>
+          <FerretList client={listDaemon(FERRETS).client} />
+        </WithViewPlace>
+      </RouterProvider>,
+    );
+    await settle();
+    expect(ids(mounted.container).sort()).toEqual(['hadi-1', 'maryah-1', 'nameless']);
+    // A row opens the ferret on that machine.
+    const link = must(mounted.container.querySelector('[data-sbar-session="hadi-1"]'), 'a row');
+    expect(link.getAttribute('href') ?? link.querySelector('a')?.getAttribute('href')).toContain('/d/alpha/');
+  });
+
+  it('draws nothing when it is drawn for no machine and the address names none', async () => {
+    window.history.pushState(null, '', '/');
+    mounted = await mount(
+      <RouterProvider screens={SCREENS}>
+        <FerretList client={listDaemon(FERRETS).client} />
+      </RouterProvider>,
+    );
+    await settle();
+    expect(mounted.container.querySelector('[data-ferret-list]')).toBeNull();
   });
 });

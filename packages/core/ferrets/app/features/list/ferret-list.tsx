@@ -32,7 +32,8 @@ import { setFerretPinned } from '../header/ferret-operations.ts';
 import { folderBaseName } from '../new-ferret/recent-folders.ts';
 import { useListScope } from './use-list-scope.ts';
 import { useNeedsYou } from './use-needs-you.ts';
-import { daemonOfRoute, ferretOfRoute } from '../header/header-paths.ts';
+import { ferretOfRoute } from '../header/header-paths.ts';
+import { useListDaemon } from './use-list-daemon.ts';
 import { NewFerretButton } from '../new-ferret/new-machine-menu.tsx';
 import { ListOptions } from '../restart-outdated/restart-outdated-menu.tsx';
 import { restartFerrets } from '../restart-outdated/restart-outdated-api.ts';
@@ -53,8 +54,7 @@ import {
 import { STALE_LIST, useFerretList } from './use-ferret-list.ts';
 
 export function FerretList({ client }: { readonly client: LiveFerretsClient }): ReactNode {
-  const router = useOptionalRouter();
-  const daemon = router === null ? undefined : daemonOfRoute(router.route);
+  const daemon = useListDaemon();
   const provided = useAppHook(daemon, FERRETS_NEEDS_YOU_HOOK);
   const needing = useNeedsYou(isFerretsNeedsYou(provided) ? provided : undefined);
   const scopeHook = useAppHook(daemon, FERRETS_LIST_SCOPE_HOOK);
@@ -86,7 +86,7 @@ export function FerretListBody({
   readonly scope?: ListScopeRead;
 }): ReactNode {
   const router = useOptionalRouter();
-  const daemon = router === null ? undefined : daemonOfRoute(router.route);
+  const daemon = useListDaemon();
   const openFerret = router === null ? undefined : ferretOfRoute(router.route);
   const { read, retry, press } = useFerretList(client);
   const { device, set } = useDeviceControls();
