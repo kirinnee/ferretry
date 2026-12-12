@@ -23,14 +23,17 @@ import { NameThisMachine } from './name-machine.tsx';
 import { PasskeyMount } from './passkey-mount.tsx';
 import { MachineStopPage } from './machine-stop-page.tsx';
 import { stopOf } from './machine-stop.ts';
-import { ScreenView } from './views.tsx';
+import { useDrawerHoldsPage } from './side-column.tsx';
+import { ScreenView, ShellLine } from './views.tsx';
 
 /**
  * THE FRAME (§5.2): the shell's slots, placed by the layout: the left drawer (find, destinations, the list slot; an overlay on a phone) and, on a phone, the `bottom` bar; `main` (one screen at a time, by the router), `side` (wide screens, when the layout asks). Nothing
  * in the frame is a feature: every entry is a plugin's screen, or one of the shell's own items.
  */
 
-function Main({ route }: { readonly route: Route }) {
+function Main({ route, navDaemon }: { readonly route: Route; readonly navDaemon: string | undefined }) {
+  // The wide drawer already lists the ferrets: this page (the Ferrets page) points at it instead of drawing a second list.
+  const inTheDrawer = useDrawerHoldsPage(route, navDaemon);
   switch (route.kind) {
     case 'home':
       return <DaemonListPage />;
@@ -47,6 +50,7 @@ function Main({ route }: { readonly route: Route }) {
         />
       );
     case 'screen':
+      if (inTheDrawer) return <ShellLine>Your ferrets are in the side bar. Pick one to open it.</ShellLine>;
       return <ScreenView daemon={route.daemon} screen={route.screen} params={route.params} />;
     case 'not-found':
       return <NotFoundPage />;
@@ -188,7 +192,11 @@ export function Frame() {
             <main className="fy-main" data-slot="main">
               {chat ? <ChatMenu /> : null}
               <PageScrollRegion entryKey={entryKey} memory={scroll}>
-                {stop === undefined ? <Main route={route} /> : <MachineStopPage daemon={daemon} facts={stop} />}
+                {stop === undefined ? (
+                  <Main route={route} navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
+                ) : (
+                  <MachineStopPage daemon={daemon} facts={stop} />
+                )}
               </PageScrollRegion>
             </main>
             {!bare ? <RightSide daemon={daemon} route={route} /> : null}

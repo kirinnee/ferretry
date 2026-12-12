@@ -1,4 +1,5 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { z } from 'zod';
 import {
   type AccountChange,
   type AccountChangeOutcome,
@@ -6,6 +7,8 @@ import {
   AccountChangeRequestSchema,
   type AccountChangeView,
   AccountChangeViewSchema,
+  type AgentControl,
+  agentControlOf,
   type CloneBundle,
   CloneBundleSchema,
   CloneForgetRequestSchema,
@@ -14,16 +17,22 @@ import {
   type CloneReviewRequest,
   CloneReviewRequestSchema,
   CloneReviewSchema,
+  LIMITS_FILE,
   type MachineView,
   MachineViewSchema,
   ProposalApplyRequestSchema,
   type SetupScan,
   SetupScanSchema,
+  withAgentControl,
   type ToolInstallResult,
   ToolInstallRequestSchema,
   ToolInstallResultSchema,
 } from '@ferretry/plugin-runtimes/contract';
-import type { IMachineGateway, MachineHarness, ToolShown } from './ports.ts';
+import { type IMachineGateway, type MachineHarness, MachineCommandError, type ToolShown } from './ports.ts';
+
+/** One file as the kernel's config route answers it, and what a write of it did (the parts this verb reads). */
+const ConfigFileSchema = z.looseObject({ text: z.string(), etag: z.string().min(1) });
+const ConfigWrittenSchema = z.looseObject({ outcome: z.enum(['applied', 'pending']) });
 
 /**
  * How long the CLI waits for a tool install: the daemon answers only when the installer is done, and its own limits run longer than the
@@ -49,7 +58,11 @@ export const MACHINE_ROUTES = {
  * it arrived, and a write is confirmed by the daemon's own preview-then-apply, never by anything carried here.
  */
 export class ClientMachineGateway implements IMachineGateway {
-  constructor(private readonly client: Pick<PluginClient, 'call'>) {}
+  /** `client` speaks the Runtimes routes; `kernel` the kernel's config-file routes (`limits.yaml` is not Runtimes' file). */
+  constructor(
+    private readonly client: Pick<PluginClient, 'call'>,
+    private readonly kernel: Pick<PluginClient, 'call'>,
+  ) {}
 
   async machine(): Promise<MachineView> {
     return MachineViewSchema.parse(await this.client.call(MACHINE_ROUTES.machine));
@@ -85,6 +98,21 @@ export class ClientMachineGateway implements IMachineGateway {
   async reviewClone(request: CloneReviewRequest): Promise<CloneReview> {
     const body = CloneReviewRequestSchema.parse(request);
     return CloneReviewSchema.parse(await this.client.call(MACHINE_ROUTES.reviewClone, { body }));
+  }
+
+  async setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'> {
+    const file = ConfigFileSchema.parse(
+      await this.kernel.call('GET /v1/config/file', { query: { path: LIMITS_FILE } }),
+    );
+    const current = agentControlOf(file.text);
+    const edited = current === null ? null : withAgentControl(file.text, { ...current, [field]: on });
+    if (edited === null)
+      throw new MachineCommandError(`${LIMITS_FILE} has a problem; fix it first (see \`config show ${LIMITS_FILE}\`).`);
+    if (edited === file.text) return 'applied';
+    const written = ConfigWrittenSchema.parse(
+      await this.kernel.call('PUT /v1/config/file', { body: { path: LIMITS_FILE, text: edited, etag: file.etag } }),
+    );
+    return written.outcome === 'pending' ? 'held' : 'applied';
   }
 
   async forgetCloneSource(source: string): Promise<boolean> {

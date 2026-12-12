@@ -58,7 +58,6 @@ const VIEW: AccountChangeView = {
   change: {
     kind: 'machine.settings',
     defaultRuntime: null,
-    agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
     browserMode: 'headless',
     browserProxy: null,
     browserPorts: 'random',

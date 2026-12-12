@@ -63,6 +63,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
       - name: Cross-compile standalone binaries
+        env:
+          # A vX.Y.Z-rc.N tag is a REAL 5.0 build for the preview app: scripts/ci/hosted-app-origin.sh reads the tag and compiles that
+          # app's origin and release key, never the test-instance switch (passkey and two-minute codes stay on). Any other tag changes nothing.
+          FY_RELEASE_TAG: ${{ github.ref_name }}
         run: ./scripts/ci/in-devshell.sh ./scripts/release/compile.sh
       # The manifest every consumer holds its download to (.github/actions/download-binaries).
       - name: List the binaries
@@ -122,6 +126,9 @@ jobs:
       - name: Compile, package, and publish the GitHub release and the cask
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # publish.sh compiles the binaries GoReleaser archives (goreleaser-shim.sh swaps them in), so this is where the
+          # shipped rc archives get the preview origin (and no test switch); the same tag rule as the `compile` job above, which feeds the darwin smoke.
+          FY_RELEASE_TAG: ${{ github.ref_name }}
         run: nix develop .#releaser -c ./scripts/release/publish.sh
       # A pre-release must never be GitHub's "latest": every v4 updater reads `releases/latest`. GoReleaser sets the flag
       # from the tag; this proves it, and turns the run red if it ever did not.

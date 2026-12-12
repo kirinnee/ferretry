@@ -15,7 +15,6 @@ import { APPLIED, type Call, CHANGE_ID, machine, machineWith, scripted, stagedFr
 const CHANGE = {
   kind: 'machine.settings',
   defaultRuntime: 'claude-default',
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',
   browserProxy: null,
   browserPorts: 'random',

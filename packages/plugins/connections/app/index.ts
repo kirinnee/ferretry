@@ -18,6 +18,7 @@ import { ActiveCarrierCard } from './features/carrier/active-carrier-card.tsx';
 import { CarrierInUse } from './features/carrier/carrier-in-use.tsx';
 import { DeviceConnectionPanel } from './features/carrier/device-connection-panel.tsx';
 import { CarrierDropLog, browserCarrierDropEnvironment } from './lib/carrier-drops.ts';
+import { ConnectionStatsLog } from './lib/connection-stats.ts';
 import { browserLinkModeStore } from './features/link-quality/browser-link-mode.ts';
 import { linkIndicatorView } from './features/link-quality/link-indicator.tsx';
 import { carrierEscapeView } from './features/carrier/carrier-escape.tsx';
@@ -145,10 +146,13 @@ export function buildConnect(
   const drops = new CarrierDropLog(browserCarrierDropEnvironment(ports.now));
   // The device's link mode: the round trip of every answered ping and the drops above, under the person's own switch.
   const linkMode = browserLinkModeStore(ports.now, drops);
+  // The live figures the Connection card and the slow-connection panel read: only what the sessions already measure.
+  const stats = new ConnectionStatsLog({ now: ports.now, drops });
   const router = new CarrierRouter({
     health,
     drops,
     rtt: linkMode.rtt,
+    stats,
     // The last round trip to each machine: how long a direct leg is given, and what a new keepalive assumes.
     machineRtt: browserMachineRtt(),
     openSocket: ports.openSocket,
@@ -194,6 +198,7 @@ export function buildConnect(
     clearDaemon: daemonId => {
       router.clearDaemon(daemonId);
       health.clearDaemon(daemonId);
+      stats.clearDaemon(daemonId);
     },
   });
   const pairing = pairingWalk({ openSocket: ports.openSocket, after: ports.after, hostedRelay: discovery.hostedRelay });
@@ -201,6 +206,7 @@ export function buildConnect(
     router,
     drops,
     linkMode,
+    stats,
     preferences,
     discovery,
     pairing,
@@ -222,7 +228,7 @@ export function buildConnectionsApp(
   /** The machine's tunnel switch and the WebRTC dialer: what the preference screen and the panel read (R635, R677). */
   live:
     | (Pick<Connect, 'tunnelSwitch' | 'webrtc'> &
-        Partial<Pick<Connect, 'health' | 'now'>> & {
+        Partial<Pick<Connect, 'health' | 'now' | 'stats'>> & {
           /** The stored pairings: whether a machine is paired over a relay alone decides if "Pair again" is ever offered. */
           readonly daemons?: Pick<Connect['daemons'], 'get'>;
         })
@@ -232,6 +238,7 @@ export function buildConnectionsApp(
   const tunnelSwitch = live?.tunnelSwitch;
   const webrtc = live?.webrtc;
   const health = live?.health;
+  const stats = live?.stats;
   const clock = live?.now ?? Date.now;
   const stored = live?.daemons;
   /**
@@ -344,6 +351,11 @@ export function buildConnectionsApp(
       [],
     );
     const choice = useCarrierRtt(measured, webrtc === undefined ? undefined : measureRtt);
+    // The WebRTC path's own loss counters, read only while the live block is open on a WebRTC carrier.
+    const measureLoss = useMemo(
+      () => (webrtc === undefined || daemonId === undefined ? undefined : () => webrtc.lossPercent(daemonId)),
+      [],
+    );
     const relayFallback =
       daemonId === undefined ? undefined : relayLineSaid(measurements.relayFallback?.(daemonId), offReason);
     // One machine's outage: its lost-for time, the automatic attempt count and the cause (S-0145).
@@ -374,6 +386,9 @@ export function buildConnectionsApp(
         ? {}
         : { onPairAgain: () => router.navigate(pairAgainHref(daemonId, 'unreachable')) }),
       relayAdvertised: carriers.some(c => c.kind === 'relay'),
+      ...(stats === undefined
+        ? {}
+        : { stats: { source: stats, ...(measureLoss === undefined ? {} : { loss: measureLoss }) } }),
       ...(daemonId === undefined ? {} : { daemon: daemonId }),
       ...(relayFallback === undefined ? {} : { relayFallback }),
     });
@@ -452,7 +467,9 @@ export default provideToShell(implementApp(manifest, { build: ctx => buildConnec
   },
   // A small icon in the top chrome while the link mode is on; a tap says why.
   indicators: {
-    'slow-link': linkIndicatorView(() => (connect === undefined ? undefined : { mode: connect.linkMode })),
+    'slow-link': linkIndicatorView(() =>
+      connect === undefined ? undefined : { mode: connect.linkMode, stats: connect.stats },
+    ),
   },
   background: {
     'relay-fallback': relayFallbackView(() => connect?.router),

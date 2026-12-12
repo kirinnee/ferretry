@@ -80,12 +80,14 @@ import {
   testClassOf,
 } from '../lib/voice-mode/link-switch.ts';
 import { createDeviceLiveLines, deviceLineOptions } from '../lib/voice-mode/device-live-lines.ts';
+import { type DraftState, draftOnSnapshot, draftOnWords, type LiveDraft, NO_DRAFTS } from '../lib/voice-mode/draft.ts';
 import { createLiveLines } from '../lib/voice-mode/live-lines.ts';
 import { browserSpeaker } from '../lib/voice-chat/speech-synthesis.ts';
 import type { SpeakerPort } from '../lib/voice-chat/ports.ts';
 import { createMachineSpeaker } from '../lib/voice-mode/machine-speaker.ts';
 import './kept-words.tsx'; // fills the `notices` slot (V-5)
 import { SlotOutlet, voiceModeSlots } from '../lib/voice-mode/slots.tsx';
+import { sendFilesAtOnce } from '../lib/voice-mode/send-files-at-once.ts';
 import { shareStream } from '../lib/voice-mode/shared-stream.ts';
 import {
   HANDOFF_WAIT_MS,
@@ -189,6 +191,8 @@ export function VoiceModeSlot({
   useBackgroundVoice(store, ferretId, displayCallsign(ferretId));
   // Leaving the chat (or a question taking the composer's place) ends voice mode: it never resumes by itself on return.
   useEffect(() => () => store.end(ferretId), [store, ferretId]);
+  // No Send is drawn while voice mode is on, so a file attached to the composer is sent at once (`send-files-at-once.ts`).
+  useEffect(() => (state.active ? sendFilesAtOnce() : undefined), [state.active]);
   // A loop that went to the phone because the LINK was bad comes back when the link has been better for 60 s, on the same 10 s
   // timer the class switches on (never when a turn ends, so open and close times say nothing of when anyone stopped talking).
   const awayForLink = state.active && state.engine === 'phone' && state.viaLink === true;
@@ -288,6 +292,8 @@ function VoiceModeSession({
   const { muted: userMuted, replyMuted } = useVoiceMode(store, ferretId);
   /** Whether the machine has a turn in flight (the person talking, or their words being finished), from its last snapshot. */
   const [inFlight, setInFlight] = useState(false);
+  /** The words the machine hears while the person talks, drawn as grey bubbles above the composer (`draft.ts`). */
+  const [drafts, setDrafts] = useState<readonly LiveDraft[]>([]);
   /** How many of this stream's uplink units the machine says it has looked at (`scanned`), until it says. */
   const [scanned, setScanned] = useState<number | undefined>(undefined);
   /** How the machine says the newest turn ended, kept until the next turn: a handoff that follows a failed turn must say so. */
@@ -345,6 +351,11 @@ function VoiceModeSession({
   /** The phone's own voice is speaking: the microphone is heard by this page only (zeros go upstream) until talking over it fires (V3). */
   const deviceVoice = (reading && !machineVoice) || deviceLines;
   const muted = userMuted || micPaused;
+  // Muted: nothing is heard, so no bubble. The store's list is what the page draws above the composer.
+  useEffect(() => {
+    store.setDrafts(ferretId, muted ? [] : drafts);
+  }, [store, ferretId, muted, drafts]);
+  useEffect(() => () => store.setDrafts(ferretId, []), [store, ferretId]);
   /** The echo check of this stream: barge-in over the phone's voice is on only once it has passed. */
   const [echo, setEcho] = useState<'checking' | 'passed' | 'failed'>('checking');
   const live = useRef({ reading, machineVoice, deviceVoice });
@@ -465,6 +476,12 @@ function VoiceModeSession({
     if (leaveForPhone) return undefined;
     let disposed = false;
     let turnNumber = 0;
+    let draftState: DraftState = NO_DRAFTS;
+    const showDrafts = (next: DraftState): void => {
+      if (next === draftState) return;
+      draftState = next;
+      if (!disposed) setDrafts(next.drafts);
+    };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;
     const detector = createBargeInDetector();
@@ -532,6 +549,7 @@ function VoiceModeSession({
     setMicState({ paused: false });
     setScanned(undefined);
     setInFlight(false);
+    setDrafts([]);
     const mic = createMic();
     micRef.current = mic;
     const opened = openVoiceStream(
@@ -558,6 +576,7 @@ function VoiceModeSession({
         },
         onSnapshot: (snapshot: StreamSnapshot) => {
           if (disposed) return;
+          showDrafts(draftOnSnapshot(draftState, snapshot));
           setState(snapshot.state);
           turnOpen = turnInFlight(snapshot);
           setInFlight(turnOpen);
@@ -578,8 +597,8 @@ function VoiceModeSession({
           }
           if (snapshot.last !== undefined) setOutcome(OUTCOME_SENTENCE[snapshot.last.outcome] ?? null);
         },
-        // What is heard is the person's message in the chat once the machine sends it: no live words are drawn.
-        onWords: () => undefined,
+        // The live words fill the grey draft bubble (above the composer) until the chat has the real message.
+        onWords: words => showDrafts(draftOnWords(draftState, words)),
         onEnded: ended => {
           if (disposed) return;
           handle.current = null;

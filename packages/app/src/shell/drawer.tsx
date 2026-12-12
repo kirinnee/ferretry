@@ -69,7 +69,9 @@ export function Drawer({
   const [collapsed, setCollapsed] = useDrawerCollapsed(plan.nav.style === 'rail');
   const [open, setOpen] = useDrawerOpen();
   // The list is for the machine the places are for: the page's, else the selected one (the Daemons page and device Settings have none).
-  const holds = useSideHolds(navDaemon, route, phone);
+  // The drawer is where the list lives at EVERY width and on EVERY page, the Ferrets page included: a wide drawer (an unfolded
+  // Fold, a tablet) drew none there ("the ferrets still dont appear on the <== bar").
+  const holds = useSideHolds(navDaemon, route, true);
   const panel = useRef<HTMLElement | null>(null);
   const shown = !phone || open;
   const { onKeyDown } = useDialogFocus(phone && open, panel, () => setOpen(false));

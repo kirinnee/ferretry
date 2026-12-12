@@ -43,7 +43,6 @@ import { slugName } from '../account/document.ts';
 import { holdsControlCharacter, INSTRUCTIONS_TEXT_LIMIT } from '../../../contract/index.ts';
 import type {
   AccountChange as WireAccountChange,
-  AgentControl,
   ComponentInput as WireComponentInput,
   EnvInput,
   KeptWord,
@@ -640,15 +639,6 @@ function removeCredential(
   return parts.length === 0 ? `Remove login ${change.id}` : `Remove login ${change.id}, ${listed(parts)}`;
 }
 
-/** The five things "What agents may control" names, in the order a summary lists them. */
-const AGENT_CONTROL_KINDS: readonly (keyof AgentControl)[] = [
-  'terminals',
-  'browsers',
-  'files',
-  'ferretrySettings',
-  'pageScripts',
-];
-
 /**
  * `machine.settings` (T): a caller always sends all three machine settings together, so this writes
  * only the ones that actually moved and says exactly those in the summary and consequences — a save
@@ -675,21 +665,6 @@ function putMachineSettings(
         ? 'the default runtime for new agents back to automatic'
         : `the default runtime for new agents to ${change.defaultRuntime}`,
     );
-  }
-
-  // A client that predates Ferretry settings or Page scripts leaves them out, and leaves them as they are.
-  const agentControl: AgentControl = {
-    ...change.agentControl,
-    ferretrySettings: change.agentControl.ferretrySettings ?? model.machine.agentControl.ferretrySettings,
-    pageScripts: change.agentControl.pageScripts ?? model.machine.agentControl.pageScripts,
-  };
-  const movedControls = AGENT_CONTROL_KINDS.filter(kind => agentControl[kind] !== model.machine.agentControl[kind]);
-  if (movedControls.length > 0) {
-    draft.machine.agentControl = agentControl;
-    parts.push(
-      `what agents may control (${movedControls.map(kind => `${kind} ${agentControl[kind] ? 'on' : 'off'}`).join(', ')})`,
-    );
-    consequences.push('Applies to an agent’s next action; nothing already running is interrupted.');
   }
 
   // A client that predates Browser mode leaves it out, and leaves it as it is.

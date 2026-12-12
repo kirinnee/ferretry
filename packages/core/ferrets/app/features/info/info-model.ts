@@ -14,15 +14,6 @@
 import { type FerretSummary, harnessProductName, harnessShortName } from '../../../contract/index.ts';
 import type { ManagedWorktree } from './info-wire.ts';
 
-export type InfoTab = 'overview' | 'runtime';
-
-export const INFO_TABS: readonly InfoTab[] = ['overview', 'runtime'];
-
-export const INFO_TAB_LABEL: Readonly<Record<InfoTab, string>> = {
-  overview: 'Overview',
-  runtime: 'Runtime',
-};
-
 /** The one-line explainers behind each `?`. Kept together so the words are reviewed as one glossary. */
 export const INFO_HINT = {
   folder: 'The working directory the CLI was started in (its cwd).',
@@ -103,13 +94,6 @@ export const lineage = (
 /** The project row's value: the board project's id, or nothing for a ferret on no project. */
 export const projectFact = (ferret: FerretSummary): string | null =>
   ferret.projectId === undefined || ferret.projectId === 'unfiled' ? null : ferret.projectId;
-
-/** Where a sideways-scrolling tab row should sit so the tab at `[left, left + width)` is fully shown. */
-export const scrollToShow = (scrollLeft: number, left: number, width: number, view: number): number => {
-  if (left < scrollLeft) return left;
-  if (left + width > scrollLeft + view) return left + width - view;
-  return scrollLeft;
-};
 
 /** A failure in words a person can read: a raw parse dump says nothing to them. */
 export const readableReason = (reason: string): string =>
