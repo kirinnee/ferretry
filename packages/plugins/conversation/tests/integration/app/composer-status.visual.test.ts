@@ -216,6 +216,35 @@ for (const mode of ['light', 'dark'] as const)
   });
 
 // The loud families give a button a hard offset shadow; the row's quiet controls stay flat in all of them, resting and focused.
+// B5-6: a folded Fold's cover (344px) stacks each side so the field keeps its room; a 390px phone keeps its ONE row. The Fold rule reads the
+// row's CONTENT width (the screen less 32px of padding), so a threshold of 360 caught a 390px phone (358) and broke the one-row promise.
+describe('the buttons stack on a folded cover and stay one row on a phone', () => {
+  for (const [width, direction] of [
+    [344, 'column'],
+    [390, 'row'],
+    [412, 'row'],
+  ] as const)
+    it(`at ${width}px each side is a ${direction}`, async () => {
+      const context = await browser.newContext({ viewport: { width, height: 800 }, isMobile: true, hasTouch: true });
+      const origin = server?.url.origin ?? '';
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+      );
+      try {
+        const tab = await context.newPage();
+        await tab.goto(`${origin}/?theme=studio-light&usage=unknown&compact=1`);
+        await tab.waitForSelector('[data-composer-send]');
+        const seen = await tab.evaluate(() =>
+          [...document.querySelectorAll('.fy-composer-dock')].map(dock => getComputedStyle(dock).flexDirection),
+        );
+        expect(seen.length).toBeGreaterThan(0);
+        expect(seen.every(each => each === direction)).toBe(true);
+      } finally {
+        await context.close();
+      }
+    });
+});
+
 describe('the mic carries no heavy shadow in the loud theme families', () => {
   for (const [style, mode] of [
     ['genz', 'light'],
