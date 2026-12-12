@@ -15,7 +15,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import type { StepHost } from '@ferretry/kernel/contract';
 import type { SpeedupsView } from '../../lib/speedups.ts';
 import type { WardenClient } from '../../lib/warden-client.ts';
-import { Button } from '../../ui.ts';
+import { ActionButton, Button } from '../../ui.ts';
 import { isStepUpRefusal } from '@ferretry/app/ui';
 import { jevKeyStatus } from '../warden/warden-config-card.tsx';
 import { WardenDemo } from './warden-demo.tsx';
@@ -192,7 +192,9 @@ export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
           {failed}
         </p>
         <div className="wd-step__note">
-          <Button onClick={() => void load()}>Try again</Button>
+          <ActionButton onAction={load} busyLabel="Reading…">
+            Try again
+          </ActionButton>
         </div>
       </div>
     );
@@ -232,7 +234,7 @@ export function WardenStepPage({ deps, step, keyRow }: WardenStepPageProps) {
         <div className="wd-step__note" data-warden-unlock="">
           {/* The sentence is the footer's (the commit's error); this is its one action: the person's own press of Next, which
               runs the registered save again (and so the machine asks for the passkey) and goes on only once it is written. */}
-          <Button variant="primary" disabled={saving} onClick={() => void confirm()}>
+          <Button variant="primary" busy={saving} busyLabel="Saving…" onClick={() => void confirm()}>
             {STEP_UP_PRESS}
           </Button>
           {confirmError === null ? null : (
