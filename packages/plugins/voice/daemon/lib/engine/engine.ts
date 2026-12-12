@@ -814,9 +814,11 @@ export class SpeechEngine implements VoiceEngineApi {
    * given up). On today's engines it is the take so far, decoded when it ends. Either way `cancel` frees the engine at once.
    */
   async openTurn(): Promise<VoiceTurn> {
-    const { thread, google } = await this.ensureLoaded();
+    const { thread, google, kind } = await this.ensureLoaded();
     if (google !== undefined) return await this.guard(google.turns, await google.turns.open());
     return new OfflineTurn({
+      // Native decodes fast enough to show words the whole turn; WebAssembly only for a short one.
+      runtime: kind === 'native' ? 'native' : 'wasm',
       transcribe: async samples => await this.transcribe(samples),
       // A decode that does not come back cannot be interrupted: its thread is ended, and the next use starts a new one.
       abandon: () => {
