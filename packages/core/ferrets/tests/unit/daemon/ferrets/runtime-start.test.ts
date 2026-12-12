@@ -822,6 +822,7 @@ describe('a start whose model the runtime does not serve is refused', () => {
   const minimax = {
     harness: 'claude-code',
     source: 'wrapper-inventory',
+    catalog: { id: 'minimax', label: 'MiniMax', customIds: false },
     choices: [
       { value: 'MiniMax-M4', label: 'MiniMax M4', isDefault: true },
       { value: 'MiniMax-M3', label: 'MiniMax M3' },
@@ -873,9 +874,18 @@ describe('a start whose model the runtime does not serve is refused', () => {
     startedId(await f.service.start({ folder: '/work', by: 'owner', runtime: 'rt' }, PERSON_ORIGIN));
   });
 
-  test('a runtime that names no models of its own refuses a named model in its own words', async () => {
-    const f = fixture(rt, undefined, undefined, async () => ({ ...minimax, choices: [] }));
-    const started = await f.service.start(withModel('glm-5.3'), PERSON_ORIGIN);
-    expect(started.ok ? '' : started.error.reason).toContain('names no models of its own');
+  test('a runtime with no login catalogue starts with any named model', async () => {
+    const f = fixture(rt, undefined, undefined, async () => ({ ...minimax, catalog: undefined, choices: [] }));
+    startedId(await f.service.start(withModel('glm-5.3'), PERSON_ORIGIN));
+  });
+
+  test('a runtime with no login catalogue starts a model outside its profile-model suggestions', async () => {
+    const suggested = {
+      ...minimax,
+      catalog: undefined,
+      choices: [{ value: 'MiniMax-M3', label: 'MiniMax M3', isDefault: true }],
+    };
+    const f = fixture(rt, undefined, undefined, async () => suggested as RuntimeModelCatalog);
+    startedId(await f.service.start(withModel('glm-5.3'), PERSON_ORIGIN));
   });
 });

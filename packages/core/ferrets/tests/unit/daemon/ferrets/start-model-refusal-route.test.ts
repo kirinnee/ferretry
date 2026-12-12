@@ -13,6 +13,7 @@ import { fakeLogins, host } from './route-fixture.ts';
 const MINIMAX: RuntimeModelCatalog = {
   harness: 'claude-code',
   source: 'wrapper-inventory',
+  catalog: { id: 'minimax', label: 'MiniMax', customIds: false },
   choices: [
     { value: 'MiniMax-M4', label: 'MiniMax M4', isDefault: true },
     { value: 'MiniMax-M3', label: 'MiniMax M3' },
@@ -20,13 +21,30 @@ const MINIMAX: RuntimeModelCatalog = {
   ],
 } as RuntimeModelCatalog;
 
+/** A login made by hand (no preset, so no login catalogue): it names no models, and its list is suggestions at most. */
+const BYHAND: RuntimeModelCatalog = {
+  harness: 'claude-code',
+  source: 'wrapper-inventory',
+  choices: [],
+} as RuntimeModelCatalog;
+const BYHAND_WITH_PROFILE_MODEL: RuntimeModelCatalog = {
+  harness: 'claude-code',
+  source: 'wrapper-inventory',
+  choices: [{ value: 'my-model', label: 'My model', isDefault: true }],
+} as RuntimeModelCatalog;
+const CATALOGS: Record<string, RuntimeModelCatalog | undefined> = {
+  'claude-minimax': MINIMAX,
+  byhand: BYHAND,
+  'byhand-profile': BYHAND_WITH_PROFILE_MODEL,
+};
+
 const source: RuntimeStartSource = {
   login: async () => ({ ok: true }),
   resolve: async runtime =>
-    runtime === 'claude-minimax'
-      ? { ok: true, harness: 'claude-code', login: 'claude-minimax' }
+    runtime in CATALOGS
+      ? { ok: true, harness: 'claude-code', login: runtime }
       : { ok: false, sentence: `there is no runtime named ${runtime}` },
-  catalog: async runtime => (runtime === 'claude-minimax' ? MINIMAX : undefined),
+  catalog: async runtime => CATALOGS[runtime],
 };
 
 const runtimesPlugin = implementDaemon(
@@ -43,11 +61,11 @@ const runtimesPlugin = implementDaemon(
 );
 
 let sequence = 0;
-const start = async (h: Awaited<ReturnType<typeof boot>>, model: string) => {
+const start = async (h: Awaited<ReturnType<typeof boot>>, model: string, runtime = 'claude-minimax') => {
   sequence += 1;
   return await h.request('POST', '/v1/ferrets', {
     headers: { 'x-fy-request-id': `model-refusal-${sequence}` },
-    body: { folder: '/work/a', runtime: 'claude-minimax', model },
+    body: { folder: '/work/a', runtime, model },
   });
 };
 const boot = async (runner = new FakeRunner()) =>
@@ -72,5 +90,16 @@ describe('POST /v1/ferrets with a model the runtime does not serve', () => {
   test('starts on a model it serves', async () => {
     const h = await boot();
     expect((await start(h, 'MiniMax-M3')).status).toBe(201);
+  });
+
+  test('a runtime whose login has no catalogue (made by hand) starts with any named model', async () => {
+    const h = await boot();
+    expect((await start(h, 'my-model', 'byhand')).status).toBe(201);
+    expect((await start(h, 'claude-opus-5-5', 'byhand')).status).toBe(201);
+  });
+
+  test('a runtime with no login catalogue but a profile model starts a model outside that set', async () => {
+    const h = await boot();
+    expect((await start(h, 'something-else', 'byhand-profile')).status).toBe(201);
   });
 });
