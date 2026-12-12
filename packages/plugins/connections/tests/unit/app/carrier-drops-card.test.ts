@@ -197,6 +197,8 @@ test('Copy report waits on the clipboard, says Copied after, and shows a refusal
   await interact(() => finish());
   await wait(20);
   expect(button.textContent).toContain('Copied');
+  // A screen reader hears it too.
+  expect(slow.container.querySelector('[role="status"]')?.textContent).toBe('Copied.');
   await slow.unmount();
 
   const refused = await mount(
