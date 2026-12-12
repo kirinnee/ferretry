@@ -57,6 +57,9 @@ const HOME_PARENTS: readonly string[] = ['/home', '/Users'];
 export const isAtOrUnder = (real: string, root: string): boolean =>
   real === root || real.startsWith(root.endsWith('/') ? root : `${root}/`);
 
+/** Whether `root` is the home folder or a folder above it: too broad to be a project, and never one that holds others. */
+export const isHomeOrAbove = (root: string, home: string): boolean => isAtOrUnder(home, root);
+
 /** Whether the real path is in a tree a project is never read from (never the owner's own home, wherever it sits). */
 export const isSkippedTree = (real: string, home: string): boolean =>
   !isAtOrUnder(real, home) && SKIPPED_TREES.some(tree => isAtOrUnder(real, tree));

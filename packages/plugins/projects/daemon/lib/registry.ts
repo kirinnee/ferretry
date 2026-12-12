@@ -1,5 +1,5 @@
 import { basename, resolve } from 'node:path';
-import { isAtOrUnder } from '../features/folders/fence.ts';
+import { isAtOrUnder, isHomeOrAbove } from '../features/folders/fence.ts';
 import { err, ok, type Result } from '@ferretry/std';
 import {
   INSIDE_PROJECT_CODE,
@@ -27,10 +27,14 @@ class RegistrationRefused extends Error {
   }
 }
 
-/** The deepest registered project that holds `root` strictly inside its folder (not the same folder), if any. */
-const projectHolding = (projects: readonly ProjectInfo[], root: string): ProjectInfo | undefined =>
+/**
+ * The deepest registered project that holds `root` strictly inside its folder (not the same folder), if any. A project at the
+ * home folder or above it holds nothing: it is a broad place, not a board, so a folder under it can still be added (an
+ * older registry may carry one).
+ */
+const projectHolding = (projects: readonly ProjectInfo[], root: string, home: string): ProjectInfo | undefined =>
   projects
-    .filter(project => project.path !== root && isAtOrUnder(root, project.path))
+    .filter(project => project.path !== root && isAtOrUnder(root, project.path) && !isHomeOrAbove(project.path, home))
     .sort((a, b) => b.path.length - a.path.length)[0];
 
 /** The registered projects that sit strictly inside `root`, as references (at most {@link MAX_CONTAINED_PROJECTS}). */
@@ -44,6 +48,11 @@ const insideRefusal = (root: string, holder: ProjectInfo): ProjectRefusal => ({
   code: INSIDE_PROJECT_CODE,
   message: `${basename(root)} is inside ${holder.name}, which is already a project.`,
   project: { id: holder.id, name: holder.name },
+});
+
+const homeRefusal = (root: string): ProjectRefusal => ({
+  code: 'registration_failed',
+  message: `${basename(root) || root} is your home folder or a folder above it, so it cannot be a project. Pick a folder inside your home.`,
 });
 
 export interface RegistryDeps {
@@ -93,12 +102,17 @@ export class ProjectRegistry {
   ): Promise<Result<ProjectRegistration, ProjectRefusal>> {
     const insideAlready = await this.refuseInside(request);
     if (insideAlready !== undefined) return err(insideAlready);
+    const home = await this.deps.folders.home();
+    // The named folder is judged before anything is made, and the resolved one after (a link into the home is the home).
+    const named = ProjectPathSchema.safeParse(request.path);
+    if (named.success && isHomeOrAbove(resolve(named.data), home)) return err(homeRefusal(resolve(named.data)));
     let root: string;
     let git: ProjectInfo['git'] | undefined;
     try {
       root = await this.materialize(request, progress);
       const commonDirectory = await this.deps.folders.gitCommonDirectory(root);
       git = commonDirectory === undefined ? undefined : { commonDirectory };
+      if (isHomeOrAbove(root, home)) return err(homeRefusal(root));
     } catch (error) {
       return err(refusal(error));
     }
@@ -116,7 +130,7 @@ export class ProjectRegistry {
         answer = duplicate;
         return current;
       }
-      const holder = projectHolding(current.projects, root);
+      const holder = projectHolding(current.projects, root, home);
       if (holder !== undefined) {
         refused = insideRefusal(root, holder);
         return current;
@@ -148,7 +162,7 @@ export class ProjectRegistry {
     const named = ProjectPathSchema.safeParse(request.path);
     if (!named.success) return undefined;
     const root = resolve(named.data);
-    const holder = projectHolding(await this.list(), root);
+    const holder = projectHolding(await this.list(), root, await this.deps.folders.home());
     return holder === undefined ? undefined : insideRefusal(root, holder);
   }
 
