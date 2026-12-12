@@ -1,0 +1,369 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { interact, must, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
+import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
+import { ProjectSettings } from '../../../app/features/project-setup/settings-screen.tsx';
+import { useProjectsSlice } from '../../../app/hooks/use-projects.ts';
+import { projectsStoreFor } from '../../../app/views/context.ts';
+import { type Call, clickEvent, PROJECT, refusal, scripted, typeInto } from './support/client.ts';
+
+const FILE = 'GET /v1/config/file';
+const PUT = 'PUT /v1/config/file';
+const PATCH = 'PATCH /v1/projects/:id';
+const DELETE = 'DELETE /v1/projects/:id';
+const LIST = 'GET /v1/projects';
+
+const runtime = (name: string) => ({
+  id: `rt-${name}`,
+  name,
+  wrapper: name,
+  harness: 'claude-code' as const,
+  credential: { id: `login-${name}`, store: 'host', status: 'ready' },
+  profile: 'Default',
+  stack: {
+    harness: 'claude-code',
+    available: { available: true },
+    applied: [],
+    skipped: [],
+    conflicts: [],
+    partial: [],
+  },
+  modelSet: { source: 'harness-default' },
+  launch: { available: true },
+  sameAs: [],
+});
+const catalog = RuntimeCatalogSchema.parse({
+  format: 'present',
+  runtimes: [runtime('claude-opus'), runtime('codex-default')],
+});
+
+/** A daemon with one project, its settings file in memory, and the routes the screen's sections use. */
+const daemon = (extra: Record<string, unknown> = {}, calls: Call[] = []) => {
+  const state = { project: PROJECT, text: '', exists: false };
+  const client = scripted(
+    {
+      [LIST]: () => [state.project],
+      [PATCH]: (call: Call) => {
+        state.project = { ...state.project, name: (call.body as { name: string }).name };
+        return state.project;
+      },
+      [DELETE]: () => state.project,
+      [FILE]: (call: Call) =>
+        (call.query?.path ?? '').startsWith('projects/')
+          ? { path: call.query?.path, exists: state.exists, text: state.text, etag: 'e1' }
+          : { path: call.query?.path, exists: false, text: '', etag: 'absent' },
+      [PUT]: (call: Call) => {
+        state.text = (call.body as { text: string }).text;
+        state.exists = true;
+        return { path: (call.body as { path: string }).path, etag: 'e2', outcome: 'applied' };
+      },
+      'GET /v1/runtimes': catalog,
+      'GET /v1/runtimes/machine': { defaultRuntime: 'claude-opus' },
+      'GET /v1/worktrees': { worktrees: [], managedRoot: '/home/k/.ferretry-worktrees' },
+      ...extra,
+    },
+    calls,
+  );
+  return { client, state, calls };
+};
+
+/** The screen over the registry the page reads, so a rename the daemon answered comes back as the project's new name. */
+function Live({ client, onNavigate }: { client: ReturnType<typeof scripted>; onNavigate: (to: string) => void }) {
+  const slice = useProjectsSlice(projectsStoreFor(client));
+  const project = slice.projects?.find(each => each.id === PROJECT.id);
+  return project === undefined ? null : (
+    <ProjectSettings client={client} daemon="workstation" project={project} onNavigate={onNavigate} />
+  );
+}
+
+const screen = (client: ReturnType<typeof scripted>, onNavigate: (to: string) => void = () => {}) => (
+  <RouterProvider>
+    <Live client={client} onNavigate={onNavigate} />
+  </RouterProvider>
+);
+
+const press = (element: Element) => interact(() => element.dispatchEvent(clickEvent()));
+const byLabel = (container: HTMLElement, label: string): HTMLButtonElement =>
+  must(container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`), label);
+const sent = (calls: Call[], route: string): Call[] => calls.filter(call => call.route === route);
+
+// A phone is a narrow window; the window exists once a test has mounted, so the width is set and put back by these.
+let restoreWidth: (() => void) | undefined;
+const phone = (): void => {
+  const was = window.innerWidth;
+  window.innerWidth = 390;
+  restoreWidth = () => {
+    window.innerWidth = was;
+  };
+};
+afterEach(() => {
+  restoreWidth?.();
+  restoreWidth = undefined;
+});
+
+describe('ProjectSettings (B5-19 S11)', () => {
+  it('draws every section on a desktop, and each Save writes only its own section', async () => {
+    const { client, calls } = daemon();
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    expect(
+      [...c.querySelectorAll('[data-settings-section]')].map(node => node.getAttribute('data-settings-section')),
+    ).toEqual(['name', 'repos', 'github', 'defaults', 'remove']);
+    await settleUntil(() => c.querySelector('[data-defaults-runtime] button') !== null, 'the defaults read', interact);
+
+    // Nothing to save yet: both Saves wait.
+    expect(byLabel(c, 'Save name').disabled).toBe(true);
+    expect(byLabel(c, 'Save defaults').disabled).toBe(true);
+
+    // The name: typed, saved once, the project's id in the path and only the name in the body.
+    await interact(() => typeInto(must(c.querySelector('[data-settings-name] input'), 'the name field'), 'Ferretry 5'));
+    await press(byLabel(c, 'Save name'));
+    await settleUntil(() => c.querySelector('[data-saved="name"]') !== null, 'the rename', interact);
+    expect(sent(calls, PATCH)).toHaveLength(1);
+    expect(sent(calls, PATCH)[0]?.params).toEqual({ id: PROJECT.id });
+    expect(sent(calls, PATCH)[0]?.body).toEqual({ name: 'Ferretry 5' });
+    // Renaming wrote no settings file and no defaults.
+    expect(sent(calls, PUT)).toHaveLength(0);
+
+    // The defaults: one runtime picked, one file write, and no second rename.
+    await press(must(c.querySelector('[data-defaults-runtime] button'), 'the runtime dropdown'));
+    await press(
+      must(
+        [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').includes('codex')),
+        'the codex row',
+      ),
+    );
+    await press(byLabel(c, 'Save defaults'));
+    await settleUntil(() => c.querySelector('[data-saved="defaults"]') !== null, 'the defaults save', interact);
+    expect(sent(calls, PUT)).toHaveLength(1);
+    expect(JSON.stringify(sent(calls, PUT)[0]?.body)).toContain('codex-default');
+    expect(sent(calls, PATCH)).toHaveLength(1);
+    await mounted.unmount();
+  });
+
+  it('a refused rename shows the daemon’s sentence, keeps what was typed and can be sent again', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon({ [PATCH]: refusal(403, 'This device may not rename projects.') }, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    const field = must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'the name field');
+    await interact(() => typeInto(field, 'Renamed'));
+    await press(byLabel(c, 'Save name'));
+    await settleUntil(() => c.querySelector('[data-save-error="name"]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-save-error="name"]')?.textContent).toContain('This device may not rename projects.');
+    expect(field.value).toBe('Renamed');
+    expect(byLabel(c, 'Save name').disabled).toBe(false);
+    expect(byLabel(c, 'Save name').getAttribute('aria-disabled')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('a busy Save is aria-disabled and keeps focus, a second press sends nothing, and the label says what is happening', async () => {
+    let release: () => void = () => {};
+    const calls: Call[] = [];
+    const { client } = daemon(
+      {
+        [PATCH]: () =>
+          new Promise(resolve => {
+            release = () => resolve({ ...PROJECT, name: 'Slow' });
+          }),
+      },
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await interact(() => typeInto(must(c.querySelector('[data-settings-name] input'), 'the name field'), 'Slow'));
+    const save = byLabel(c, 'Save name');
+    await interact(() => save.focus());
+    await press(save);
+    await settleUntil(() => save.getAttribute('aria-busy') === 'true', 'the busy button', interact);
+    expect(save.getAttribute('aria-disabled')).toBe('true');
+    expect(save.disabled).toBe(false);
+    expect(save.textContent).toContain('Saving…');
+    expect(document.activeElement).toBe(save);
+    await press(save);
+    expect(sent(calls, PATCH)).toHaveLength(1);
+    await interact(async () => release());
+    await settleUntil(() => c.querySelector('[data-saved="name"]') !== null, 'the answer', interact);
+    await mounted.unmount();
+  });
+
+  it('a blank name cannot be saved and says why', async () => {
+    const { client, calls } = daemon();
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await interact(() => typeInto(must(c.querySelector('[data-settings-name] input'), 'the name field'), '   '));
+    expect(c.querySelector('[data-settings-name-problem]')?.textContent).toBe('A project needs a name.');
+    expect(byLabel(c, 'Save name').disabled).toBe(true);
+    expect(sent(calls, PATCH)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('on a phone each section is a one-line summary, and opening one closes the one before', async () => {
+    phone();
+    const { client } = daemon();
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    const summary = (id: string) => c.querySelector(`[data-settings-summary="${id}"]`)?.textContent;
+    expect(summary('name')).toBe('ferretry');
+    expect(summary('repos')).toBe('No repos found yet');
+    expect(summary('github')).toBe('No account linked');
+    expect(c.querySelector('[data-settings-name]')).toBeNull();
+
+    await press(must(c.querySelector('[data-settings-toggle="name"]'), 'the Name toggle'));
+    expect(c.querySelector('[data-settings-name]')).not.toBeNull();
+    expect(c.querySelector('[data-settings-toggle="name"]')?.getAttribute('aria-expanded')).toBe('true');
+
+    await press(must(c.querySelector('[data-settings-toggle="remove"]'), 'the Remove toggle'));
+    expect(c.querySelector('[data-settings-name]')).toBeNull();
+    expect(c.querySelector('[data-settings-remove]')).not.toBeNull();
+    await mounted.unmount();
+  });
+
+  it('what was typed in a section survives folding it on a phone', async () => {
+    phone();
+    const { client } = daemon();
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await press(must(c.querySelector('[data-settings-toggle="name"]'), 'the Name toggle'));
+    await interact(() => typeInto(must(c.querySelector('[data-settings-name] input'), 'the name field'), 'Draft'));
+    await press(must(c.querySelector('[data-settings-toggle="remove"]'), 'the Remove toggle'));
+    await press(must(c.querySelector('[data-settings-toggle="name"]'), 'the Name toggle'));
+    expect(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'the name field').value).toBe('Draft');
+    await mounted.unmount();
+  });
+
+  it('Remove asks first, then forgets the project once and goes back to the list', async () => {
+    const calls: Call[] = [];
+    const { client } = daemon({}, calls);
+    const went: string[] = [];
+    const mounted = await mount(screen(client, to => went.push(to)));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    expect(sent(calls, DELETE)).toHaveLength(0);
+    await press(must(c.querySelector('[data-remove-ask]'), 'the ask'));
+    expect(sent(calls, DELETE)).toHaveLength(0);
+    expect(c.querySelector('[data-settings-remove]')?.textContent).toContain('The folder and everything in it stay');
+    await press(must(c.querySelector('[data-remove-confirm]'), 'the confirm'));
+    await settleUntil(() => went.length > 0, 'the way back', interact);
+    expect(sent(calls, DELETE)).toHaveLength(1);
+    expect(sent(calls, DELETE)[0]?.params).toEqual({ id: PROJECT.id });
+    expect(went).toEqual(['/d/workstation/projects']);
+    await mounted.unmount();
+  });
+
+  it('a refused Remove stays on the screen with the daemon’s sentence', async () => {
+    const { client } = daemon({ [DELETE]: refusal(403, 'Removing needs the passkey.') });
+    const went: string[] = [];
+    const mounted = await mount(screen(client, to => went.push(to)));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await press(must(c.querySelector('[data-remove-ask]'), 'the ask'));
+    await press(must(c.querySelector('[data-remove-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-remove-error]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-remove-error]')?.textContent).toContain('Removing needs the passkey.');
+    expect(went).toEqual([]);
+    await mounted.unmount();
+  });
+
+  it('Scan again walks the folder and Back goes to the project page', async () => {
+    const calls: Call[] = [];
+    const job = {
+      id: '33333333-3333-4333-8333-333333333333',
+      kind: 'scan',
+      phase: 'done',
+      startedAt: '2026-12-12T10:00:00.000Z',
+      endedAt: '2026-12-12T10:00:01.000Z',
+      repos: { repos: [{ path: 'zinc', remote: 'https://github.com/o/zinc', provider: 'github' }], truncated: false },
+    };
+    const { client } = daemon({ 'POST /v1/projects/:id/repos/scan': job }, calls);
+    const went: string[] = [];
+    const mounted = await mount(screen(client, to => went.push(to)));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
+    await settleUntil(() => c.querySelector('[data-repos="ready"]') !== null, 'the saved list', interact);
+    expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(0);
+    await press(must(c.querySelector('[data-repos-rescan]'), 'Scan again'));
+    await settleUntil(() => (c.textContent ?? '').includes('o/zinc'), 'the scan answer', interact);
+    expect(sent(calls, 'POST /v1/projects/:id/repos/scan')).toHaveLength(1);
+    await press(
+      must(
+        [...c.querySelectorAll('button')].find(node => (node.textContent ?? '').includes('Back to ferretry')),
+        'Back',
+      ),
+    );
+    expect(went).toEqual([`/d/workstation/projects/${PROJECT.id}`]);
+    await mounted.unmount();
+  });
+
+  it('the GitHub section is the wizard’s own: Use these writes the owner map once and links the accounts once, and nothing else', async () => {
+    const calls: Call[] = [];
+    const withRepos = {
+      ...PROJECT,
+      repos: [
+        { path: 'a', remote: 'https://github.com/AtomiCloud/one', provider: 'github' },
+        { path: 'b', remote: 'https://github.com/AtomiCloud/two', provider: 'github' },
+      ],
+    };
+    const { client } = daemon(
+      {
+        [LIST]: () => [withRepos],
+        'GET /v1/git-accounts': [{ id: 'gha_1', login: 'octocat', keys: { ssh: { id: 1 } } }],
+        'POST /v1/git-accounts/owner-map/proposals': {
+          id: 'proposal-0000000001',
+          status: 'done',
+          checks: [],
+          rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'gha_1', repos: 2, via: 'github-atomi' }],
+        },
+        'PUT /v1/projects/:id/accounts': { ...withRepos, accounts: ['gha_1'] },
+      },
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-github-owner="AtomiCloud"]') !== null, 'the proposal', interact);
+    expect(c.querySelector('[data-github-owner="AtomiCloud"]')?.textContent).toContain('@octocat');
+    // Nothing was written by looking.
+    expect(sent(calls, 'PUT /v1/projects/:id/accounts')).toHaveLength(0);
+    expect(sent(calls, PUT)).toHaveLength(0);
+    await press(byLabel(c, 'Use these github'));
+    await settleUntil(() => c.querySelector('[data-saved="github"]') !== null, 'the link', interact);
+    expect(sent(calls, 'PUT /v1/projects/:id/accounts')).toHaveLength(1);
+    expect(sent(calls, 'PUT /v1/projects/:id/accounts')[0]?.body).toEqual({ accounts: ['gha_1'] });
+    // One write of the owner map; the project's own settings file and the name were not touched.
+    expect(sent(calls, PUT).map(call => (call.body as { path: string }).path)).not.toContain(
+      `projects/${PROJECT.id}.yaml`,
+    );
+    expect(sent(calls, PATCH)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('a refused link shows the daemon’s sentence beside the button', async () => {
+    const withRepos = {
+      ...PROJECT,
+      repos: [{ path: 'a', remote: 'https://github.com/AtomiCloud/one', provider: 'github' }],
+    };
+    const { client } = daemon({
+      [LIST]: () => [withRepos],
+      'GET /v1/git-accounts': [{ id: 'gha_1', login: 'octocat', keys: { ssh: { id: 1 } } }],
+      'POST /v1/git-accounts/owner-map/proposals': {
+        id: 'proposal-0000000001',
+        status: 'done',
+        checks: [],
+        rows: [{ owner: 'AtomiCloud', login: 'octocat', accountId: 'gha_1', repos: 1, via: 'github.com' }],
+      },
+      'PUT /v1/projects/:id/accounts': refusal(403, 'Linking needs the passkey.'),
+    });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-github-owner="AtomiCloud"]') !== null, 'the proposal', interact);
+    await press(byLabel(c, 'Use these github'));
+    await settleUntil(() => c.querySelector('[data-save-error="github"]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-save-error="github"]')?.textContent).toContain('Linking needs the passkey.');
+    await mounted.unmount();
+  });
+});

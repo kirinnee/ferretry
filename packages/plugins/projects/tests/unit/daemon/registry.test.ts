@@ -172,3 +172,51 @@ describe('ProjectRegistry lookup', () => {
     expect((await projects.list()).map(project => project.path)).toEqual(['/w/p', '/w/q']);
   });
 });
+
+describe('ProjectRegistry rename (B5-19 S11)', () => {
+  const ID = '00000000-0000-4000-8000-0000000000ff';
+
+  test('changes the name and nothing else: the id, the folder, the accounts and the repos stay', async () => {
+    const { registry: projects, store } = registry(fakeMachine(['/work/alpha'], { '/work/alpha': '/work/alpha/.git' }));
+    const added = await projects.register({ kind: 'existing-folder', path: '/work/alpha' });
+    if (!added.ok) throw new Error('setup');
+    await projects.setAccounts(added.value.id, ['acct-1']);
+    await projects.recordRepos(
+      added.value.id,
+      [{ path: '.', remote: 'https://github.com/o/r', provider: 'github' }],
+      true,
+    );
+    const before = await projects.find(added.value.id);
+    if (before === undefined) throw new Error('setup');
+
+    const renamed = await projects.rename(added.value.id, 'Beta');
+
+    expect(renamed.ok && renamed.value).toEqual({ ...before, name: 'Beta' });
+    expect(store.file.projects).toHaveLength(1);
+    expect(await projects.find(added.value.id)).toMatchObject({
+      id: added.value.id,
+      path: '/work/alpha',
+      accounts: ['acct-1'],
+      name: 'Beta',
+    });
+  });
+
+  test('the same name is answered and not written', async () => {
+    const { registry: projects, store } = registry(fakeMachine(['/work/alpha']));
+    const added = await projects.register({ kind: 'existing-folder', path: '/work/alpha' });
+    if (!added.ok) throw new Error('setup');
+    const file = store.file;
+
+    const renamed = await projects.rename(added.value.id, 'alpha');
+
+    expect(renamed.ok && renamed.value.name).toBe('alpha');
+    expect(store.file).toBe(file);
+  });
+
+  test('a project nobody holds is not_found', async () => {
+    const { registry: projects } = registry();
+    const renamed = await projects.rename(ID as never, 'x');
+    expect(renamed.ok).toBe(false);
+    if (!renamed.ok) expect(renamed.error).toEqual({ code: 'not_found', message: `no project ${ID}` });
+  });
+});

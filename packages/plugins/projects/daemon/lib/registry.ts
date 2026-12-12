@@ -166,6 +166,14 @@ export class ProjectRegistry {
   }
 
   /**
+   * Renames a project (B5-19 S11): the name, and nothing else. The id, the folder, the board and the history are the
+   * project's and stay. A name that is the same is not a write.
+   */
+  async rename(id: ProjectId, name: string): Promise<Result<ProjectInfo, ProjectRefusal>> {
+    return await this.change(id, project => ({ ...project, name }));
+  }
+
+  /**
    * Replaces the git accounts a project uses (ids, in order; the first is the default). Repeats are dropped, the first
    * kept. An empty list takes the field away, so a project that never had accounts stays as it was written. The ids are
    * links only: nothing here asks whether an account exists, and a link outlives the account it names.

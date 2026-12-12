@@ -492,3 +492,83 @@ describe('linking accounts to a project (review fixes for PR 2288)', () => {
     await mounted.unmount();
   });
 });
+
+describe('ProjectDetailPage setup (B5-19 S11)', () => {
+  const FILE = 'GET /v1/config/file';
+  /** The project's settings file as the daemon answers it; a harness file is absent. */
+  const settingsFile = (text: string | null) => (call: Call) =>
+    (call.query?.path ?? '').startsWith('projects/')
+      ? { path: call.query?.path, exists: text !== null, text: text ?? '', etag: 'e1' }
+      : { path: call.query?.path, exists: false, text: '', etag: 'absent' };
+
+  /** The page has asked for the settings file and drawn what it answered. */
+  const afterRead = async (calls: Call[]): Promise<void> => {
+    await settleUntil(() => calls.some(call => call.route === FILE), 'the settings read', interact);
+    await interact(async () => {
+      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    });
+  };
+
+  it('offers to finish setting up a project whose file does not say it was, with the steps and the settings', async () => {
+    const mounted = await mount(detail(client([], { [FILE]: settingsFile(null) })));
+    await shown(mounted);
+    await settled(mounted, c => c.querySelector('[data-setup-banner]') !== null, 'the banner');
+    expect(mounted.container.querySelector('[data-setup-banner]')?.textContent).toContain('Finish setting up ferretry');
+
+    await press(must(mounted.container.querySelector('[data-setup-settings]'), 'Open settings'));
+    expect(window.location.pathname).toBe(`/d/workstation/projects/${PROJECT.id}/settings`);
+    await mounted.unmount();
+  });
+
+  it('opens the steps at Repos from the banner (not at Where: the project exists)', async () => {
+    const mounted = await mount(detail(client([], { [FILE]: settingsFile(null) })));
+    await shown(mounted);
+    await settled(mounted, c => c.querySelector('[data-setup-banner]') !== null, 'the banner');
+    await press(must(mounted.container.querySelector('[data-setup-steps]'), 'Open the steps'));
+    expect(mounted.container.querySelector('[data-create-project="repos"]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-create-project="where"]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('draws no banner once the file says the setup was finished, and says nothing while the file is unread or unreadable', async () => {
+    const finishedCalls: Call[] = [];
+    const finished = await mount(
+      detail(
+        client([], { [FILE]: settingsFile('setup:\n  completedAt: "2026-12-12T10:00:00.000Z"\n') }, finishedCalls),
+      ),
+    );
+    await shown(finished);
+    await afterRead(finishedCalls);
+    expect(finished.container.querySelector('[data-setup-banner]')).toBeNull();
+    await finished.unmount();
+
+    const brokenCalls: Call[] = [];
+    const broken = await mount(detail(client([], { [FILE]: new Error('the config is unreadable') }, brokenCalls)));
+    await shown(broken);
+    await afterRead(brokenCalls);
+    expect(broken.container.querySelector('[data-setup-banner]')).toBeNull();
+    await broken.unmount();
+  });
+
+  it('starts a ferret on the runtime the project names, and on none when it names none', async () => {
+    const namedCalls: Call[] = [];
+    const named = await mount(
+      detail(client([], { [FILE]: settingsFile('defaults:\n  runtime: "codex-default"\n') }, namedCalls)),
+    );
+    await shown(named);
+    await afterRead(namedCalls);
+    await press(buttonSaying(named, 'Start a ferret here'));
+    expect(`${window.location.pathname}${window.location.search}`).toBe(
+      `/d/workstation/new?folder=${encodeURIComponent('/work/ferretry')}&agent=codex-default`,
+    );
+    await named.unmount();
+  });
+
+  it('has a Settings button that opens the project’s settings screen', async () => {
+    const mounted = await mount(detail(client()));
+    await shown(mounted);
+    await press(must(mounted.container.querySelector(`[data-project-settings-link="${PROJECT.id}"]`), 'Settings'));
+    expect(window.location.pathname).toBe(`/d/workstation/projects/${PROJECT.id}/settings`);
+    await mounted.unmount();
+  });
+});

@@ -12,6 +12,7 @@ import {
   ProjectPathMustBeAbsoluteMessage,
   ProjectsFileSchema,
   RegisterProjectRequestSchema,
+  RenameProjectRequestSchema,
 } from '../../contract/index.ts';
 
 projectsConformance('fakeProjects', () => fakeProjects());
@@ -65,5 +66,20 @@ describe('projects wire schemas', () => {
     expect(isProjectsInsights({ title: 'PRs & CI', panel: () => null })).toBe(true);
     for (const bad of [undefined, null, {}, { panel: () => null }, { title: 1, panel: () => null }, { title: 'x' }])
       expect(isProjectsInsights(bad)).toBe(false);
+  });
+});
+
+describe('project settings (B5-19 S11)', () => {
+  test('a rename is a trimmed, non-blank name and nothing else', () => {
+    expect(RenameProjectRequestSchema.parse({ name: '  Beta ' })).toEqual({ name: 'Beta' });
+    for (const bad of [
+      {},
+      { name: '' },
+      { name: '  ' },
+      { name: 3 },
+      { name: 'ok', path: '/x' },
+      { name: 'ok', id: 'y' },
+    ])
+      expect(RenameProjectRequestSchema.safeParse(bad).success).toBe(false);
   });
 });

@@ -25,10 +25,10 @@
  * refusal, and that is the whole protocol between this component and its caller.
  */
 
-import type { ProjectsConnectAccount, RegisterProjectRequest } from '../../contract/index.ts';
+import type { ProjectRegistration, ProjectsConnectAccount, RegisterProjectRequest } from '../../contract/index.ts';
 import { ChoiceCards } from '@ferretry/app';
 import { FolderOpen, GitBranch, Plus, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { RecentProjectOption } from '../lib/discoveries.ts';
 import type { ProjectsSlice } from '../lib/projects-store.ts';
 import { CreateProjectFlow } from '../features/create-project/create-project-flow.tsx';
@@ -157,6 +157,16 @@ export function ProjectsHub({
   const [draft, setDraft] = useState<ProjectRegistrationDraft>(emptyProjectRegistrationDraft);
   const [open, setOpen] = useState(initiallyOpen);
   const [source, setSource] = useState<CreateDraft['source']>('folder');
+  // A confirmed discovery is a project that already exists but has not been through its steps: once the daemon accepts it,
+  // the steps open at Repos for it (B5-19 S11). `confirmed` is the folder just sent; the registered status names the record.
+  const [confirmed, setConfirmed] = useState<string | null>(null);
+  const [finishing, setFinishing] = useState<ProjectRegistration | null>(null);
+  useEffect(() => {
+    if (confirmed === null || status?.phase !== 'registered') return;
+    if (status.request.kind !== 'confirmed-discovery' || status.request.path !== confirmed) return;
+    setConfirmed(null);
+    if (!status.alreadyRegistered) setFinishing(status.project);
+  }, [confirmed, status]);
   const projects = slice.projects;
   const unread = projects === null;
   const loading = slice.status === 'idle' || slice.status === 'loading';
@@ -228,6 +238,20 @@ export function ProjectsHub({
           </div>
         )}
 
+        {finishing !== null && client !== undefined && (
+          <CreateProjectFlow
+            client={client}
+            existing={finishing}
+            status={status}
+            onRegister={onRegister}
+            onClose={() => setFinishing(null)}
+            {...(daemon === undefined ? {} : { daemon })}
+            {...(connectAccount === undefined ? {} : { connectAccount })}
+            {...(projectHref === undefined ? {} : { projectHref })}
+            {...(onNavigate === undefined ? {} : { onNavigate })}
+          />
+        )}
+
         <RegisteredNotice status={status} onDismiss={onDismiss} />
 
         {slice.status === 'error' && (
@@ -294,7 +318,11 @@ export function ProjectsHub({
           discoveries={discoveries}
           ferretsError={ferretsError}
           status={status}
-          onConfirm={path => submit(confirmDiscoveryRequest(path))}
+          onConfirm={path => {
+            void onRegister(confirmDiscoveryRequest(path)).then(accepted => {
+              if (accepted) setConfirmed(path);
+            });
+          }}
           now={now}
         />
       </div>{' '}
