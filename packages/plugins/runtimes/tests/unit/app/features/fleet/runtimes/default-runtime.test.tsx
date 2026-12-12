@@ -127,7 +127,6 @@ const open = async (options: Options = {}) => {
 const UNCHANGED_SETTINGS = {
   kind: 'machine.settings',
   defaultRuntime: 'claude-default',
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',
   browserProxy: null,
   browserPorts: 'random',
@@ -231,6 +230,8 @@ describe('Default for new agents on the Runtimes tab', () => {
 
     // The wire carries every machine setting together, so a change of the default can never clobber the rest.
     expect(machineChanges(calls)).toEqual([{ ...UNCHANGED_SETTINGS, defaultRuntime: 'codex-kirin' }]);
+    // limits.yaml owns agentControl: this save must never carry it (the daemon refused the whole change).
+    expect(machineChanges(calls)[0]).not.toHaveProperty('agentControl');
     expect(refreshes).toEqual(['refresh']);
     expect(view.container.querySelector('[data-default-runtime-undo]')).toBeNull();
   });

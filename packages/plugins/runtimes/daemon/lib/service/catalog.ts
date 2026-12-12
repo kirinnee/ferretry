@@ -199,6 +199,8 @@ export interface CatalogFacts {
   readonly modelCatalogs?: ModelCatalogSources;
   /** What the last auto-resume pass did, or `null`/absent when none has run. */
   readonly lastAutoResume?: AutoResumeSummary | null;
+  /** What agents may control, as `limits.yaml` (Ferrets' file) says now; absent, the defaults the model carries. */
+  readonly agentControl?: AccountModel['machine']['agentControl'];
   /** The instant (ms) a `disabled.until` is read against; absent, no switch has expired. */
   readonly now?: number;
   /** The logins their spend budget holds now (docs/budgets.md); absent, none. */
@@ -220,7 +222,7 @@ export function machineView(model: AccountModel, facts: CatalogFacts, authority:
     format: facts.format,
     setUp: runtimeCount > 0,
     defaultRuntime: resolveDefaultRuntime(model) ?? null,
-    agentControl: { ...model.machine.agentControl },
+    agentControl: { ...(facts.agentControl ?? model.machine.agentControl) },
     browserMode: model.machine.browserMode,
     browserProxy: model.machine.browserProxy ?? null,
     browserPorts: model.machine.browserPorts,

@@ -970,16 +970,11 @@ describe('machine.settings', () => {
   const settings = (over: object = {}) => ({
     kind: 'machine.settings',
     defaultRuntime: 'claude-default',
-    agentControl: { terminals: true, browsers: true, files: true },
     ...over,
   });
 
   it('should say nothing moved when nothing did', () => {
-    const edit = derive(
-      settings({
-        agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-      }),
-    );
+    const edit = derive(settings());
     should(edit.summary).equal('Keep machine settings the same');
     should(edit.consequences).eql([]);
   });
@@ -991,15 +986,6 @@ describe('machine.settings', () => {
     const automatic = derive(settings({ defaultRuntime: null }));
     should(automatic.model.machine.defaultRuntime).be.undefined();
     should(automatic.summary).equal('Set the default runtime for new agents back to automatic');
-  });
-
-  it('should change what agents may control and say which', () => {
-    const edit = derive(
-      settings({ agentControl: { terminals: false, browsers: true, files: true, ferretrySettings: true } }),
-    );
-    should(edit.summary).equal('Set what agents may control (terminals off, ferretrySettings on)');
-    should(edit.consequences).eql(['Applies to an agent’s next action; nothing already running is interrupted.']);
-    should(edit.model.machine.agentControl).containEql({ terminals: false, ferretrySettings: true });
   });
 
   it('should change the browser mode', () => {
@@ -1081,7 +1067,6 @@ describe('the schema and scope checks after a change', () => {
       refusalOf({
         kind: 'machine.settings',
         defaultRuntime: 'ghost',
-        agentControl: { terminals: true, browsers: true, files: true },
       }),
     ).match(/^this change would leave the setup invalid: .*ghost/u);
   });
