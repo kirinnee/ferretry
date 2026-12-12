@@ -198,6 +198,28 @@ describe('a clone is followed to its end (B5-19 S3)', () => {
     expect(waits).toEqual([JOB_POLL_MS]);
     expect(JOB_POLL_MS).toBe(1000);
   });
+  test('with no clock of its own it waits for real, and leaving ends the wait at once', async () => {
+    const { fake } = client(route => (route === REGISTER_ROUTE ? JOB : { ...JOB, phase: 'done', project: PROJECT }));
+    expect((await registerProject(fake, POST, { pollMs: 1 })).id as string).toBe(record.id as string);
+
+    // Left while the wait is running: the abort cuts the 60-second wait short.
+    const during = new AbortController();
+    const { fake: running, calls } = client(route => {
+      if (route !== REGISTER_ROUTE) return { ...JOB, phase: 'receiving' };
+      setTimeout(() => during.abort(), 5);
+      return JOB;
+    });
+    await expect(registerProject(running, POST, { pollMs: 60_000, signal: during.signal })).rejects.toThrow(
+      CLONE_STOPPED,
+    );
+    expect(calls.map(call => call.route)).toEqual([REGISTER_ROUTE]);
+
+    // Already left before the wait began: it does not wait at all.
+    const before = new AbortController();
+    const { fake: gone } = client(route => (route === REGISTER_ROUTE ? JOB : { ...JOB, phase: 'receiving' }));
+    before.abort();
+    await expect(registerProject(gone, POST, { pollMs: 60_000, signal: before.signal })).rejects.toThrow(CLONE_STOPPED);
+  });
   test('a failed clone throws git’s sentence, as the daemon wrote it', async () => {
     const { fake } = client(route =>
       route === REGISTER_ROUTE ? JOB : { ...JOB, phase: 'failed', message: 'fatal: repository not found' },
