@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
 import {
   alreadyRegistered,
+  CLONE_FORGOTTEN,
+  CLONE_STOPPED,
+  fetchJob,
   fetchProjects,
+  JOB_POLL_MS,
+  JOB_ROUTE,
+  startClone,
   LIST_ROUTE,
   REGISTER_ROUTE,
   REMOVE_ROUTE,
@@ -20,13 +26,21 @@ const record: Record<string, unknown> = {
   git: { commonDirectory: '/work/ferretry/.git' },
 };
 
+/** A clone job as the daemon answers it. */
+const JOB: Record<string, unknown> = {
+  id: '55555555-5555-4555-8555-555555555555',
+  kind: 'clone',
+  phase: 'connecting',
+  startedAt: '2026-12-12T09:00:00.000Z',
+};
+
 /** A client that records every call and answers with `answer(route)`. */
-function client(answer: (route: string) => unknown) {
+function client(answer: (route: string, init?: unknown) => unknown) {
   const calls: { route: string; init?: unknown }[] = [];
   const fake: ProjectsClient = {
     call: (async (route: string, init?: unknown) => {
       calls.push({ route, init });
-      const out = answer(route);
+      const out = answer(route, init);
       if (out instanceof Error) throw out;
       return out;
     }) as ProjectsClient['call'],
@@ -48,7 +62,12 @@ describe('registerProject', () => {
   });
 
   test('sends the new-folder arm with its git flag, the clone arm with its URL, and the confirmation with a path only', async () => {
-    const { fake, calls } = client(() => ({ ...record, source: 'new-folder' }));
+    // a clone is a job: the daemon answers the job, here already done
+    const { fake, calls } = client((_route, init) =>
+      (init as { body?: { kind?: string } } | undefined)?.body?.kind === 'clone'
+        ? { ...JOB, phase: 'done', project: { ...record, source: 'clone' } }
+        : { ...record, source: 'new-folder' },
+    );
 
     await registerProject(fake, { kind: 'new-folder', path: '/work/fresh', initializeGit: true });
     await registerProject(fake, { kind: 'clone', url: 'https://github.com/you/p.git', path: '/work/p', name: 'p' });
@@ -138,5 +157,69 @@ describe('alreadyRegistered', () => {
     const known = [{ ...record, id: '33333333-3333-4333-8333-333333333333' } as unknown as ProjectInfo];
 
     expect(alreadyRegistered(known, record as unknown as ProjectInfo)).toBe(false);
+  });
+});
+
+describe('a clone is followed to its end (B5-19 S3)', () => {
+  const POST = { kind: 'clone', url: 'https://github.com/you/p.git', path: '/work/p' } as const;
+  const PROJECT = { ...record, source: 'clone' };
+  const noWait = async () => undefined;
+
+  test('POSTs once, then reads the job until it is done, telling onProgress every reading, and answers the project', async () => {
+    const readings = [
+      { ...JOB, phase: 'receiving', percent: 20, message: 'Receiving objects' },
+      { ...JOB, phase: 'receiving', percent: 80, message: 'Receiving objects' },
+      { ...JOB, phase: 'done', project: PROJECT },
+    ];
+    const { fake, calls } = client(route => (route === REGISTER_ROUTE ? JOB : readings.shift()));
+    const heard: unknown[] = [];
+
+    const project = await registerProject(fake, POST, {
+      onProgress: job => heard.push([job.phase, job.percent]),
+      wait: noWait,
+    });
+
+    expect(project.id as string).toBe(record.id as string);
+    expect(calls.map(call => call.route)).toEqual([REGISTER_ROUTE, JOB_ROUTE, JOB_ROUTE, JOB_ROUTE]);
+    expect(calls[1]?.init).toEqual({ params: { id: JOB.id } });
+    expect(heard).toEqual([
+      ['connecting', undefined],
+      ['receiving', 20],
+      ['receiving', 80],
+      ['done', undefined],
+    ]);
+  });
+  test('reads about once a second by default', async () => {
+    const waits: number[] = [];
+    const { fake } = client(route => (route === REGISTER_ROUTE ? JOB : { ...JOB, phase: 'done', project: PROJECT }));
+    await registerProject(fake, POST, { wait: async ms => void waits.push(ms) });
+    expect(waits).toEqual([JOB_POLL_MS]);
+    expect(JOB_POLL_MS).toBe(1000);
+  });
+  test('a failed clone throws git’s sentence, as the daemon wrote it', async () => {
+    const { fake } = client(route =>
+      route === REGISTER_ROUTE ? JOB : { ...JOB, phase: 'failed', message: 'fatal: repository not found' },
+    );
+    await expect(registerProject(fake, POST, { wait: noWait })).rejects.toThrow('fatal: repository not found');
+  });
+  test('leaving stops the reading and not the clone: an aborted signal ends the loop with no more reads', async () => {
+    const controller = new AbortController();
+    const { fake, calls } = client(route => (route === REGISTER_ROUTE ? JOB : { ...JOB, phase: 'receiving' }));
+    const wait = async () => controller.abort();
+    await expect(registerProject(fake, POST, { signal: controller.signal, wait })).rejects.toThrow(CLONE_STOPPED);
+    expect(calls.map(call => call.route)).toEqual([REGISTER_ROUTE]);
+  });
+  test('a job the daemon forgot (404) says so; any other failure of a reading goes through as it is', async () => {
+    const gone = Object.assign(new Error('no such clone is running'), { status: 404 });
+    const { fake } = client(route => (route === REGISTER_ROUTE ? JOB : gone));
+    await expect(registerProject(fake, POST, { wait: noWait })).rejects.toThrow(CLONE_FORGOTTEN);
+    const down = Object.assign(new Error('carrier down'), { status: 503 });
+    const { fake: flaky } = client(route => (route === REGISTER_ROUTE ? JOB : down));
+    await expect(registerProject(flaky, POST, { wait: noWait })).rejects.toThrow('carrier down');
+  });
+  test('startClone and fetchJob are the two halves, for a screen that draws the progress itself', async () => {
+    const { fake } = client(route => (route === REGISTER_ROUTE ? JOB : { ...JOB, phase: 'resolving', percent: 5 }));
+    expect((await startClone(fake, POST)).phase).toBe('connecting');
+    expect(await fetchJob(fake, String(JOB.id))).toMatchObject({ phase: 'resolving', percent: 5 });
   });
 });

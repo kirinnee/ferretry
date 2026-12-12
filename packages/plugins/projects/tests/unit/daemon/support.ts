@@ -2,6 +2,7 @@ import type { Instant } from '@ferretry/std';
 import type { ProjectInfo, ProjectsFile } from '../../../contract/index.ts';
 import { ProjectRegistry } from '../../../daemon/lib/registry.ts';
 import type { ProjectFolders, RegistryStore } from '../../../daemon/lib/ports.ts';
+import { ProjectJobs } from '../../../daemon/features/jobs/index.ts';
 import type { FolderBrowser } from '../../../daemon/features/folders/port.ts';
 
 /** A machine of folders in a map: what exists, what git says about it, and every call made. */
@@ -16,7 +17,12 @@ export function fakeMachine(
   directories: readonly string[] = [],
   repositories: Record<string, string> = {},
   fenced: readonly string[] = [],
-  { home = '/home/owner', notCheckouts = [] as readonly string[] } = {},
+  {
+    home = '/home/owner',
+    notCheckouts = [] as readonly string[],
+    /** A clone that fails with this sentence, as git's own would. */
+    cloneFails = undefined as string | undefined,
+  } = {},
 ): FakeMachine {
   const dirs = new Set(directories);
   const repos = new Map(Object.entries(repositories));
@@ -46,8 +52,11 @@ export function fakeMachine(
       calls.push(`git init ${path}`);
       repos.set(path, `${path}/.git`);
     },
-    gitClone: async (url, path) => {
+    gitClone: async (url, path, progress) => {
       calls.push(`git clone ${url} ${path}`);
+      progress?.({ phase: 'receiving', percent: 50, message: 'Receiving objects' });
+      if (cloneFails !== undefined) throw new Error(cloneFails);
+      progress?.({ phase: 'checkout', percent: 100, message: 'Updating files' });
       dirs.add(path);
       repos.set(path, `${path}/.git`);
     },
@@ -133,3 +142,18 @@ export const listingBrowser = (root: string, names: () => readonly string[]): Fo
     };
   },
 });
+
+/** The clone jobs table over a clock the test holds: `now` moves only when the test says so. */
+export function testJobs(start = '2026-12-12T09:00:00.000Z') {
+  let at = Date.parse(start);
+  let counter = 0;
+  const jobs = new ProjectJobs({
+    clock: { now: () => new Date(at).toISOString() as Instant },
+    newId: () => `00000000-0000-4000-8000-${(++counter).toString(16).padStart(12, '0')}`,
+  });
+  return Object.assign(jobs, {
+    advance: (ms: number) => {
+      at += ms;
+    },
+  });
+}

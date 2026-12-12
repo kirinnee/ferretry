@@ -11,6 +11,7 @@ import {
   type ProjectRefusal,
   type RegisterProjectRequest,
 } from '../../contract/index.ts';
+import type { ReportProgress } from '../features/jobs/index.ts';
 import type { ProjectFolders, RegistryClock, RegistryStore } from './ports.ts';
 
 /** A registration that did not become a record: the sentence is the daemon's own and goes back as a 422. */
@@ -57,16 +58,20 @@ export class ProjectRegistry {
    * there, so the call is idempotent. The read-dedupe-write is one serial step in the store, so two registrations at
    * once (an owner's `fy project add` and a ferret's first card in the same repository) make one record.
    */
-  async register(request: RegisterProjectRequest): Promise<Result<ProjectInfo, ProjectRefusal>> {
+  async register(
+    request: RegisterProjectRequest,
+    progress?: ReportProgress,
+  ): Promise<Result<ProjectInfo, ProjectRefusal>> {
     let root: string;
     let git: ProjectInfo['git'] | undefined;
     try {
-      root = await this.materialize(request);
+      root = await this.materialize(request, progress);
       const commonDirectory = await this.deps.folders.gitCommonDirectory(root);
       git = commonDirectory === undefined ? undefined : { commonDirectory };
     } catch (error) {
       return err(refusal(error));
     }
+    progress?.({ phase: 'registering' });
     let created: ProjectInfo | undefined;
     let answer: ProjectInfo | undefined;
     await this.deps.store.update(current => {
@@ -177,7 +182,7 @@ export class ProjectRegistry {
     return answer === undefined ? err({ code: 'not_found', message: `no project ${id}` }) : ok(answer);
   }
 
-  private async materialize(request: RegisterProjectRequest): Promise<string> {
+  private async materialize(request: RegisterProjectRequest, progress?: ReportProgress): Promise<string> {
     // The contract schema owns the absolute-path decision; enforce that same schema here, before resolve(), so a
     // direct caller cannot bypass the trust boundary the route's parse forms. resolve() is total, so checking its
     // output would be a dead guard — a relative input would become absolute against this daemon's cwd.
@@ -195,7 +200,7 @@ export class ProjectRegistry {
       // The same re-parse as the path, for the same reason: a direct caller skips the route's parse.
       const url = ProjectCloneUrlSchema.safeParse(request.url);
       if (!url.success) throw new RegistrationRefused(ProjectCloneUrlUnsupportedMessage);
-      await folders.gitClone(url.data, requested);
+      await folders.gitClone(url.data, requested, progress);
     }
     if (!(await folders.isDirectory(requested)))
       throw new RegistrationRefused('project path is not an existing directory');
