@@ -210,7 +210,8 @@ export const machineSignInLogins = (
       status: { word: 'checking' as const },
       machine: {
         label: tool.label,
-        signedIn: `Signed in on this machine through ${(tool.command ?? tool.harness).split('/').at(-1)}`,
+        // Ferretry cannot read whether the tool is signed in, so these words never say it is.
+        signedIn: `Signs in on this machine through ${(tool.command ?? tool.harness).split('/').at(-1)}`,
       },
     }));
 
