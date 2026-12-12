@@ -44,6 +44,7 @@ import { useScreenAwake } from '../lib/voice-mode/wake.ts';
 import { BROWSER_ACTIVE_NOTE } from '../features/settings/voice-engine-choice.tsx';
 import type { DaemonConnection, VoicePluginClient } from '../shell-voice.ts';
 import { displayLevel, inputRms, waveformAnalyser } from './input-waveform.tsx';
+import { PhoneNotice } from './phone-notice.tsx';
 
 type Turn = ConversationComposerProps['turn'];
 
@@ -264,22 +265,5 @@ export function PhoneSession({
 
   // Whichever way voice mode came to the phone (kept on it, a slow link, a lost machine, no speech on the machine), the person
   // is told so, and the browser's own speech sends what is said to its vendor: said every time it listens.
-  return (
-    <>
-      <p
-        className="fy-voice-mode__banner"
-        data-engine="phone"
-        data-machine={machine}
-        data-voice-mode-banner=""
-        role="status"
-      >
-        {banner}
-      </p>
-      {vendor === null ? null : (
-        <p className="fy-voice-mode__banner" data-voice-mode-browser-note="" role="status">
-          {vendor}
-        </p>
-      )}
-    </>
-  );
+  return <PhoneNotice banner={banner} engine={settings.engine} machine={machine} vendor={vendor} />;
 }

@@ -24,16 +24,58 @@
   margin: 0 0 var(--gap-sm);
   padding: var(--gap-sm) var(--gap-md);
 }
-/* The phone-engine banner (voice-mode-phone.tsx): why this panel is on the phone's own speech and not the machine's. A
-   sentence, never colour alone, with the same warn pair the notice above the composer uses. */
-.fy-voice-mode__banner {
+/* THE PHONE-ENGINE NOTICE (phone-notice.tsx): ONE small line above the composer, an icon and a few words, with an (i) that opens the
+   full sentences and a × that dismisses it. Words, never colour alone, with the warn pair the notice above the composer uses. The
+   words truncate on one line (the full text is the (i)); the two 36 px buttons keep their place at the end. */
+.fy-voice-line {
+  align-items: center;
+  background: var(--warn-bg);
+  border-radius: var(--radius-control);
+  color: var(--warn);
+  display: flex;
+  font-size: var(--text-sm, 0.875rem);
+  font-style: normal;
+  gap: var(--gap-sm);
+  margin: 0 0 var(--gap-sm);
+  min-height: 36px;
+  padding: 0 2px 0 var(--gap-md);
+}
+.fy-voice-line__icon {
+  flex: none;
+}
+.fy-voice-line__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-voice-line .fy-voice-line__button {
+  color: inherit;
+  flex: none;
+  height: 36px;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0;
+  width: 36px;
+}
+.fy-voice-line__note {
   background: var(--warn-bg);
   border-radius: var(--radius-control);
   color: var(--warn);
   font-size: var(--text-sm, 0.875rem);
-  margin: 0;
+  margin: 0 0 var(--gap-sm);
   overflow-wrap: anywhere;
   padding: var(--gap-sm) var(--gap-md);
+}
+.fy-voice-line__note[hidden] {
+  display: none;
+}
+.fy-voice-line__note > p {
+  margin: 0;
+}
+.fy-voice-line__note > p + p {
+  margin-top: var(--gap-sm);
 }
 /* The notice with a way out (speech-install-offer.tsx): the sentence, a progress bar while installing, and the buttons, stacked so
    a phone's width never clips the long "Install speech (699 MB) on <machine>" label. */
@@ -100,15 +142,31 @@
     width: 8px;
   }
 }
-/* THE CONTROLS WHILE VOICE MODE IS ON (voice-mode-button.tsx): the waveform, then Mute microphone, Mute reply voice and Stop, each a
+/* THE CONTROLS WHILE VOICE MODE IS ON (voice-mode-button.tsx): the waveform, then Mute mic, Mute reply voice and Stop, each a
    44 px square. A toggle that is ON (muted) shows it with a different icon, a filled warn ring and aria-pressed: never colour alone.
-   The row never moves: the group is as wide as its four parts and no wider. */
+   They are the WHOLE of the composer's right side: Send, Interrupt & send (and the empty place held for it) are not drawn (nothing
+   needs pressing: Enter sends typed words, a file attached is sent at once, and the machine sends what is said) and the dictation
+   mic is not drawn (voice's own panel returns nothing while the mode is on). The group never shrinks below its four parts: a group
+   that could was squeezed by a narrow row, and its buttons then overflowed it and painted over the Send button beside it
+   (owner, round 7: the Stop square over the Send arrow). If the row cannot hold the field and the group, the group takes its own line. */
 .fy-voice-talk-group {
   align-items: center;
   display: inline-flex;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   gap: 2px;
-  min-width: 0;
+  margin-inline-start: auto;
+}
+.fy-composer:has(.fy-voice-talk-group) :is([data-composer-send], [data-composer-interrupt], .fy-composer-slot) {
+  display: none;
+}
+.fy-composer-row:has(.fy-voice-talk-group) {
+  flex-wrap: wrap;
+}
+/* The field's cell is `width: 100%`, which would be its flex-basis once the row may wrap and put it on a line of its own: give it a
+   basis that is a room, so line 1 stays [start buttons][field][controls] whenever they fit. */
+.fy-composer-row:has(.fy-voice-talk-group) .fy-composer-input-layer {
+  flex: 1 1 160px;
+  width: auto;
 }
 .fy-voice-wave {
   color: var(--ok);
@@ -128,24 +186,13 @@
   border: var(--stroke-control) solid var(--warn);
   color: var(--warn);
 }
-/* ON THE DRAWER-WIDTH (PHONE) COMPOSER the four controls would leave the field about 40 px, so while voice mode is on they take
-   their own line inside the same box, under the field: the row wraps, the end dock stops being a column (its Send stays where it
-   is, in the first line) and the group fills the second line. Idle (the one Talk icon) changes nothing. A desktop's wide row holds
-   them inline and needs none of this. */
-.fy-composer[data-composer-layout='phone'] .fy-composer-row:has(.fy-voice-talk-group) {
-  flex-wrap: wrap;
-}
+/* ON THE DRAWER-WIDTH (PHONE) COMPOSER the four controls would leave the field about 40 px, so they always take their own line inside
+   the same box, under the field: line 1 is [start buttons][field], line 2 the group, full width. The end dock stops being a column. */
 .fy-composer[data-composer-layout='phone'] .fy-composer-dock:has(.fy-voice-talk-group) {
   display: contents;
 }
-/* The real field's cell is `width: 100%`, which would be its flex-basis once the row may wrap and put it on a line of its own,
-   orphaning Send: give it back to the row's free room, so line 1 stays [start buttons][field][Send]. */
 .fy-composer[data-composer-layout='phone'] .fy-composer-row:has(.fy-voice-talk-group) .fy-composer-input-layer {
   flex: 1 1 0;
-  width: auto;
-}
-.fy-composer[data-composer-layout='phone'] .fy-composer-row:has(.fy-voice-talk-group) .fy-composer-slot {
-  display: none;
 }
 .fy-composer[data-composer-layout='phone'] .fy-voice-talk-group {
   flex: 1 1 100%;
