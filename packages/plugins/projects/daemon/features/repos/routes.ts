@@ -35,7 +35,12 @@ const projectId = (raw: string | undefined) => {
  * whole list), with no I/O and nothing written. A call with no standing at all is refused, never read on a guess.
  */
 export const reposRoute =
-  (registry: ProjectRegistry, scan: ScanDeps, listChanged: (id: ProjectId) => void = () => undefined): RouteHandler =>
+  (
+    registry: ProjectRegistry,
+    scan: ScanDeps,
+    listChanged: (id: ProjectId) => void = () => undefined,
+    now: () => number = () => performance.now(),
+  ): RouteHandler =>
   async call => {
     const id = projectId(call.params.get('id'));
     const project = await registry.find(id);
@@ -47,8 +52,15 @@ export const reposRoute =
       decided ??= outsideHomeGate(call)();
       return decided;
     };
-    return jsonResponse(await keepScan(registry, scan, listChanged, project, gate));
+    // The plain answer is bounded by time: a server cuts a request that idles for 10 s, so the walk stops at
+    // {@link PLAIN_SCAN_MS} and says it did not see everything. The job route (the wizard) has no such bound.
+    const started = now();
+    const bounded: ScanDeps = { ...scan, expired: () => now() - started >= PLAIN_SCAN_MS };
+    return jsonResponse(await keepScan(registry, bounded, listChanged, project, gate));
   };
+
+/** How long the plain `GET .../repos` walks before it answers what it has: inside the 10 s a request may idle. */
+export const PLAIN_SCAN_MS = 8000;
 
 /**
  * `POST /v1/projects/:id/repos/scan` (B5-19 S4): the same scan as `GET .../repos`, run in the daemon as a job, so the wizard

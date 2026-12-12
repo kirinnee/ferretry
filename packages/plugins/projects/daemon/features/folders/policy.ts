@@ -54,6 +54,19 @@ export interface FolderPolicy {
   readonly enterOutside: () => Promise<void>;
 }
 
+/** How one policy treats a folder it has already looked at. */
+export interface FolderPolicyOptions {
+  /**
+   * Remember each look for the life of this policy (one request, never across requests or callers): a folder is looked at
+   * once and every later verdict that needs it (an ancestor of every child, a child judged again when it is opened) is
+   * answered from that look. Off by default: a reader that re-judges a HELD folder (the build's pins re-judge it after the
+   * pin, to catch a swap) wants a fresh look each time. The repository scan turns it on, because it judges a wide folder
+   * as an ancestor of every one of its children and, without this, paid that folder's whole listing once per child.
+   * What a remembered look can miss is a sign-in file made in a folder AFTER it was looked at in the same request.
+   */
+  readonly remember?: boolean;
+}
+
 /**
  * The ONE privacy policy every folder reader shares (the explorer and the repository scan): the real path (never the
  * spelling alone) is not in a skipped tree, is not a private folder (by name, and by where each private folder REALLY is:
@@ -69,6 +82,7 @@ export async function folderPolicy(
   browser: FolderBrowser,
   home: string,
   outsideHome?: () => Promise<void>,
+  options: FolderPolicyOptions = {},
 ): Promise<FolderPolicy> {
   const roots = await browser.realPaths(privateSpellings(home));
   const isPrivateReal = (real: string): boolean =>
@@ -98,21 +112,49 @@ export async function folderPolicy(
       ? { verdict: 'private', complete: true }
       : { verdict: undefined, complete: signIn !== 'partial' };
   };
-  const look = (real: string): Promise<ChildLook> =>
+  // With `remember`: ONE disk look per folder per request. A folder is looked at (every marker, then every name) the first time any verdict
+  // needs it and never again: a wide parent is an ancestor of every one of its children, and a walk that asked again for
+  // each would pay the parent's whole listing once per child (the repo scan did, ~1 folder/s). The answer is kept as the
+  // PROMISE, so two verdicts racing for one folder share the one look. What it keeps is the same answer the look gave, so
+  // no rule moves and nothing a caller may see widens; the only thing a request no longer notices is a sign-in file made
+  // in a folder AFTER that folder was looked at in this same request (the same path-snapshot GAP `adapter.ts` states).
+  const lookedAt = new Map<string, Promise<boolean | 'partial'>>();
+  const signInAt = (path: string): Promise<boolean | 'partial'> => {
+    if (options.remember !== true) return browser.holdsSignIn(path);
+    const known = lookedAt.get(path);
+    if (known !== undefined) return known;
+    const fresh = browser.holdsSignIn(path);
+    lookedAt.set(path, fresh);
+    return fresh;
+  };
+  // The same for a whole judgment: the real path's verdict is one fact per request, so a walk that re-judges a folder it
+  // already judged (once as a child, again when it is opened, twice more when it is held) does no work at all.
+  const memo = (kind: (real: string) => Promise<ChildLook>): ((real: string) => Promise<ChildLook>) => {
+    if (options.remember !== true) return kind;
+    const kept = new Map<string, Promise<ChildLook>>();
+    return real => {
+      const known = kept.get(real);
+      if (known !== undefined) return known;
+      const fresh = kind(real);
+      kept.set(real, fresh);
+      return fresh;
+    };
+  };
+  const look = memo(real =>
     judge(real, async (segments, anchor) => {
       let path = anchor;
       let partial = false;
       for (const segment of segments) {
         path = `${path}/${segment}`;
-        const seen = await browser.holdsSignIn(path);
+        const seen = await signInAt(path);
         if (seen === true) return true;
         if (seen === 'partial') partial = true;
       }
       return partial ? 'partial' : false;
-    });
+    }),
+  );
   const verdict: FolderVerdict = async real => (await look(real)).verdict;
-  const childLook = (real: string): Promise<ChildLook> =>
-    judge(real, async segments => (segments.length > 0 ? await browser.holdsSignIn(real) : false));
+  const childLook = memo(real => judge(real, async segments => (segments.length > 0 ? await signInAt(real) : false)));
   const child: FolderVerdict = async real => (await childLook(real)).verdict;
   const confined: FolderVerdict = async real => (belowHome(real, home) === undefined ? 'outside' : verdict(real));
   return { verdict, look, child, childLook, confined, isPrivateReal, isSkippedReal, enterOutside };
