@@ -1,6 +1,7 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import {
+  isPrereleaseVersion,
   type DaemonUpdateView,
   knownLatestRelease,
   UPDATE_CHECK_INTERVAL_MS,
@@ -50,8 +51,12 @@ export default implementDaemon(manifest, {
       product: names.product,
       clientName: names.client,
       install: new HostInstallFacts(host, factCommand(kernel.spawn)),
+      // A test build (`5.0.0-rc.N`) follows pre-releases; `releases/latest` would never name its next rc.
       releases: new GitHubLatestRelease(kernel.fetch, {
         userAgent: `${names.daemon}/${port.release}`,
+        ...(isPrereleaseVersion(port.release)
+          ? { channel: 'preview' as const, current: port.release }
+          : { channel: 'stable' as const }),
       }),
       documents: new StateUpdateDocuments(kernel.state, kernel.log),
       autoInstall: { current: autoInstall },

@@ -103,3 +103,46 @@ describe('the GitHub latest-release read', () => {
     should(await source(port).latest()).deepEqual({ kind: 'failed', reason: 'could not read the GitHub answer' });
   });
 });
+
+describe('the preview channel read', () => {
+  const list = [
+    { ...RELEASE, tag_name: 'v4.296.2' },
+    {
+      ...RELEASE,
+      tag_name: 'v5.0.0-rc.2',
+      prerelease: true,
+      html_url: 'https://github.com/kirinnee/ferretry/releases/tag/v5.0.0-rc.2',
+    },
+  ];
+  const preview = (port: FetchPort) =>
+    new GitHubLatestRelease(port, {
+      userAgent: 'fyd/5.0.0-rc.1',
+      timeoutMs: 1_000,
+      channel: 'preview',
+      current: '5.0.0-rc.1',
+    });
+
+  it('asks the release list, not `latest`, and finds the newest rc', async () => {
+    const { calls, port } = answering(() => Response.json(list));
+    const answer = await preview(port).latest();
+    should(answer.kind === 'ok' && answer.release.version).equal('5.0.0-rc.2');
+    should(calls[0]?.input).equal('https://api.github.com/repos/kirinnee/ferretry/releases?per_page=10');
+  });
+
+  it('reads a list bigger than the single-release cap', async () => {
+    const padded = list.map(item => ({
+      ...item,
+      assets: Array.from({ length: 40 }, (_, i) => ({ name: `asset-${i}`, pad: 'x'.repeat(400) })),
+    }));
+    const { port } = answering(() => Response.json(padded));
+    should((await preview(port).latest()).kind).equal('ok');
+  });
+
+  it('says so when the list names nothing of this major', async () => {
+    const { port } = answering(() => Response.json([list[0]]));
+    should(await preview(port).latest()).deepEqual({
+      kind: 'failed',
+      reason: 'GitHub did not name a published release',
+    });
+  });
+});

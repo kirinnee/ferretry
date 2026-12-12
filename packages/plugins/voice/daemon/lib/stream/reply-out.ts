@@ -6,6 +6,9 @@ import {
   TICK_MS,
   UNIT_SAMPLES,
   type ReplyAudio,
+  LINE_CAPTION_MAX_CHARS,
+  LINE_CAPTION_WORDS_MAX,
+  type LineCaption,
   type ReplySpeakerApi,
   type ReplyState,
   type SpeechCut,
@@ -16,6 +19,7 @@ import { splitForSpeech } from '../reply/chunks.ts';
 import { createSaid, type Said } from './said.ts';
 import { SECOND } from './samples.ts';
 import { toInt16 } from './units.ts';
+import { wordStartsMs, wordsOf } from './word-timings.ts';
 
 /**
  * THE REPLY VOICE OF A STREAM, moved out of the dispatcher unchanged (V-0): the lines the device sent to be spoken, the machine
@@ -48,6 +52,17 @@ interface Outgoing {
   at: number;
   readonly last: boolean;
   readonly failed?: string;
+  /** What this piece says and where its words start (an estimate), sent with its first sound so the device can follow the words. */
+  readonly caption?: LineCaption;
+}
+
+/** The caption of a piece, or of two joined when the first made no whole frame: `undefined` when it would not fit one unit. */
+function captionOf(held: LineCaption | undefined, next: LineCaption): LineCaption | undefined {
+  if (held === undefined) return next;
+  const text = `${held.text} ${next.text}`;
+  const wordsMs = [...(held.wordsMs ?? []), ...(next.wordsMs ?? [])];
+  if (text.length > LINE_CAPTION_MAX_CHARS || wordsMs.length > LINE_CAPTION_WORDS_MAX) return undefined;
+  return { ...held, text, wordsMs };
 }
 
 /** A piece with nothing to say: a line's end or its failure. */
@@ -336,6 +351,11 @@ export class ReplyOut {
     }
     // Sound short of a whole 40 ms frame waits for the line's next piece, so a frame never straddles a gap; the last piece pads its own.
     let carry = new Int16Array(0);
+    // Where this piece sits in the line: the sound before it, and the characters before it (pieces read back with one space).
+    let lineSamples = 0;
+    let lineChars = 0;
+    const lineTotal = pieces.join(' ').length;
+    let held: LineCaption | undefined;
     for (const [index, piece] of pieces.entries()) {
       if (index > 0 && this.congested()) await this.room(hushes);
       let made: Awaited<ReturnType<typeof reply.speak>>;
@@ -371,7 +391,25 @@ export class ReplyOut {
       }
       if (this.host.ended() || hushes !== this.hushes || this.dropped.has(id)) return;
       this.said.made(id, samples.length);
-      if (whole > 0 || last) this.queueSound({ id, packets, samples: whole, at: 0, last });
+      const words = wordsOf(piece);
+      const caption: LineCaption | undefined =
+        piece.length > LINE_CAPTION_MAX_CHARS || words.length > LINE_CAPTION_WORDS_MAX
+          ? undefined
+          : {
+              id,
+              offset: lineChars,
+              total: lineTotal,
+              text: piece,
+              wordsMs: wordStartsMs(piece, samples, lineSamples),
+            };
+      lineSamples += samples.length;
+      lineChars += piece.length + 1;
+      // A piece too short to make a whole frame has no packet to carry its caption: it goes with the next piece's.
+      if (caption !== undefined) held = captionOf(held, caption);
+      if (whole > 0 || last) {
+        this.queueSound({ id, packets, samples: whole, at: 0, last, ...(held === undefined ? {} : { caption: held }) });
+        held = undefined;
+      }
       if (last) this.made += 1;
     }
   }
@@ -393,7 +431,9 @@ export class ReplyOut {
   }
 
   /** The next 200 ms of sound for the downlink: one line's, up to five 40 ms packets from as many of its pieces as fill the unit. */
-  nextSound(): { readonly audio: ReplyAudio; readonly packets: readonly Uint8Array[] } | undefined {
+  nextSound():
+    | { readonly audio: ReplyAudio; readonly packets: readonly Uint8Array[]; readonly line?: LineCaption }
+    | undefined {
     const head = this.outgoing[0];
     if (head === undefined) return undefined;
     const packets: Uint8Array[] = [];
@@ -402,6 +442,7 @@ export class ReplyOut {
     let samples = 0;
     let last = false;
     let failed: string | undefined;
+    let line: LineCaption | undefined;
     while (this.outgoing[0]?.id === head.id && packets.length < FRAMES_PER_TICK) {
       const piece = this.outgoing[0];
       if (piece === undefined) break;
@@ -409,6 +450,10 @@ export class ReplyOut {
       if (packet !== undefined) {
         // A packet never makes a unit bigger than its area: it waits for the next unit.
         if (bytes + packet.length > area) break;
+        // One caption rides a unit: a second piece's first sound waits for the next one.
+        const opens = piece.at === 0 && piece.caption !== undefined;
+        if (opens && line !== undefined) break;
+        if (opens) line = piece.caption;
         packets.push(packet);
         this.markBegan(head.id);
         bytes += packet.length;
@@ -426,7 +471,11 @@ export class ReplyOut {
       }
     }
     if (last) this.dropped.delete(head.id);
-    return { audio: { id: head.id, samples, last, ...(failed === undefined ? {} : { failed }) }, packets };
+    return {
+      audio: { id: head.id, samples, last, ...(failed === undefined ? {} : { failed }) },
+      packets,
+      ...(line === undefined ? {} : { line }),
+    };
   }
 }
 

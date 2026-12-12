@@ -11,6 +11,7 @@ import type {
   ConversationRowProps,
 } from '@ferretry/plugin-conversation/contract';
 import { AutoReadChip } from './components/auto-read-chip.tsx';
+import { LiveDraftBubbles } from './components/live-draft.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
 import { registerAck } from './lib/voice-mode/ack-listener.tsx';
@@ -239,9 +240,15 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     </Boundary>
   );
 
+  /** While voice mode is on with this ferret the dictation mic is not drawn: the whole composer is voice's (the Talk controls say what is left). */
+  function DictationGate(props: { readonly subject?: string }) {
+    const voiceModeOn = useVoiceMode(voiceMode, props.subject ?? '').active;
+    return voiceModeOn ? null : <DictationPanelBody {...props} />;
+  }
+
   const DictationPanel = (props: { readonly subject?: string }) => (
     <Boundary>
-      <DictationPanelBody {...props} />
+      <DictationGate {...props} />
     </Boundary>
   );
 
@@ -274,7 +281,8 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     needsInput,
     sends,
   }: { readonly subject: string } & ConversationAboveComposerProps) {
-    const voiceModeOn = useVoiceMode(voiceMode, subject).active;
+    const voiceModeState = useVoiceMode(voiceMode, subject);
+    const voiceModeOn = voiceModeState.active;
     // Voice mode speaks each `<voice>` line as the ferret finishes it; the reading at the end of the turn skips what was said.
     const lines = useLiveVoiceLines({
       active: voiceModeOn,
@@ -295,7 +303,13 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       question: needsInputOf(needsInput),
       sends,
     });
-    return <AutoReadChip onStop={handle.stop} reading={handle.reading} />;
+    return (
+      <>
+        <AutoReadChip onStop={handle.stop} reading={handle.reading} />
+        {/* What the machine hears while the person talks: grey, at the bottom of the chat, until the real message lands. */}
+        <LiveDraftBubbles drafts={voiceModeState.drafts ?? []} rows={rows} />
+      </>
+    );
   }
 
   const AutoReadPanel = ({

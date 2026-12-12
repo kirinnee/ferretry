@@ -13,6 +13,7 @@ import type {
   CloneBundle,
   CloneReview,
   CloneReviewRequest,
+  AgentControl,
   MachineView,
   SetupScan,
   ToolInstallResult,
@@ -38,6 +39,11 @@ export interface IMachineGateway {
   reviewClone(request: CloneReviewRequest): Promise<CloneReview>;
   /** Whether a record of that source existed. */
   forgetCloneSource(source: string): Promise<boolean>;
+  /**
+   * Sets one "What agents may control" switch where it lives, `agentControl` in `limits.yaml` (Ferrets' file: Runtimes
+   * holds no copy, so a `machine.settings` change would be refused). `held`: saved, but a widening waits for the owner.
+   */
+  setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'>;
 }
 
 /** The slice of the terminal these verbs print through. */

@@ -841,7 +841,6 @@ export const AccountChangeSchema = z.discriminatedUnion('kind', [
      * unsets the explicit "Default runtime" override and falls back to the machine's own resolution.
      */
     defaultRuntime: NonEmptyStringSchema.nullable(),
-    agentControl: AgentControlSchema,
     browserMode: BrowserModeSchema,
     /** `null` turns the proxy off. */
     browserProxy: BrowserProxySettingSchema.nullable(),

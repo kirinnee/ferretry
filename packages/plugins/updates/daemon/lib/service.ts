@@ -5,6 +5,7 @@ import {
   type DaemonUpdateStartRequest,
   type DaemonUpdateView,
   type InstallMethod,
+  isPrereleaseVersion,
   isUpdateAvailable,
   knownLatestRelease,
   planUpdate,
@@ -171,7 +172,7 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
     const latest = knownLatestRelease(check);
     if (!this.#autoInstall() || latest === undefined) return undefined;
     if (!isUpdateAvailable(this.#options.current, latest)) return undefined;
-    if ((await this.#plan()).kind !== 'self') return undefined;
+    if (this.#planFor(await this.#installMethod(), latest.version).kind !== 'self') return undefined;
     // Never retry the release the last automatic attempt already failed or rolled back.
     if (job?.state === 'finished' && job.report.target === latest.version) return undefined;
     return latest.version;
@@ -188,7 +189,7 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
     return {
       current: this.#options.current,
       method,
-      plan: this.#planFor(method),
+      plan: this.#planFor(method, knownLatestRelease(check)?.version),
       check,
       available: isUpdateAvailable(this.#options.current, knownLatestRelease(check)),
       midTurn,
@@ -205,14 +206,16 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
         `an update to ${job.target} is already ${job.state === 'running' ? 'running' : 'waiting for the ferrets to finish their turns'}`,
       );
     }
-    const plan = await this.#plan();
+    const latest = knownLatestRelease(await this.#loadedCheck());
+    const plan = this.#planFor(await this.#installMethod(), latest?.version);
     if (plan.kind !== 'self') {
       throw new DaemonUpdateRefusal(
         DAEMON_UPDATE_CODES.notSelfUpdatable,
-        'this daemon cannot update itself; follow the steps shown for how it was installed',
+        plan.kind === 'manual' && latest !== undefined && isPrereleaseVersion(latest.version)
+          ? plan.explanation
+          : 'this daemon cannot update itself; follow the steps shown for how it was installed',
       );
     }
-    const latest = knownLatestRelease(await this.#loadedCheck());
     if (latest === undefined || !isUpdateAvailable(this.#options.current, latest)) {
       throw new DaemonUpdateRefusal(
         DAEMON_UPDATE_CODES.notAvailable,
@@ -296,12 +299,8 @@ export class DaemonUpdateService implements DaemonUpdateSubsystem {
     return await this.#method;
   }
 
-  async #plan(): Promise<UpdatePlan> {
-    return this.#planFor(await this.#installMethod());
-  }
-
-  #planFor(method: InstallMethod): UpdatePlan {
-    return planUpdate(method, { product: this.#options.product, clientName: this.#options.clientName });
+  #planFor(method: InstallMethod, target?: string): UpdatePlan {
+    return planUpdate(method, { product: this.#options.product, clientName: this.#options.clientName, target });
   }
 
   async #loadedCheck(): Promise<UpdateCheck> {

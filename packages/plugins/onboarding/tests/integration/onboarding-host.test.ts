@@ -6,6 +6,7 @@ import {
   ONBOARDING_PROGRESS,
   OnboardingChanged,
   OnboardingPort,
+  HostToolsViewSchema,
   OnboardingViewSchema,
   StepViewSchema,
 } from '../../contract/index.ts';
@@ -46,12 +47,22 @@ describe('onboarding daemon half', () => {
       'onboarding:sign-in',
       'onboarding:name',
       'onboarding:permissions',
+      'onboarding:host-tools',
       'claude-code:harness',
       'logins:login',
       'shells:nix',
     ]);
     expect(view.steps.every(step => step.state === 'pending')).toBe(true);
     expect(view.complete).toBe(false);
+  });
+
+  test('GET /v1/onboarding/host-tools answers every tool that applies, in the card order, in the wire shape', async () => {
+    const host = await boot();
+    const response = await host.request('GET', '/v1/onboarding/host-tools');
+    expect(response.status).toBe(200);
+    const view = HostToolsViewSchema.parse(response.json());
+    expect(view.tools.slice(0, 3).map(row => row.id)).toEqual(['tmux', 'git', 'chrome']);
+    expect(view.tools.at(-1)?.id).toBe('cloudflared');
   });
 
   test('n2 the composed daemon answers setUp true when Runtimes lists a runtime, false when it lists none', async () => {

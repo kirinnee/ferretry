@@ -111,11 +111,23 @@ export interface SpeechLineEvent {
   readonly firstSoundMs?: number;
 }
 
+/** One piece of a line the machine speaks: what it says, where it starts in the line's text, and where each word starts in the line's sound. */
+export interface LineWordsEvent {
+  readonly id: number;
+  /** Characters into the line's spoken text where `text` starts. */
+  readonly offset: number;
+  readonly text: string;
+  /** Milliseconds from the line's first sound to the start of each word of `text`. */
+  readonly wordsMs: readonly number[];
+}
+
 export interface VoiceStreamEvents {
   /** Where the machine's reply voice is, whenever it changes. Only a stream that asked for it. */
   readonly onReply?: (state: ReplyState) => void;
   /** One line's progress. Only a stream that asked for the reply voice. */
   readonly onSpeech?: (line: SpeechLineEvent) => void;
+  /** The estimated start of each word of a piece of a line the machine is speaking, with the piece's sound. Only a stream that asked for the reply voice. */
+  readonly onLineWords?: (words: LineWordsEvent) => void;
   /** Every snapshot, as it arrives. */
   readonly onSnapshot: (snapshot: StreamSnapshot) => void;
   /** A whole revision of the turn's words, once its last fragment is in. */
@@ -356,6 +368,14 @@ export function openVoiceStream(
               events.onReply?.(snapshot.reply);
             }
             if (snapshot.audio !== undefined) hear(snapshot.audio, decoded.packets);
+            const caption = snapshot.line;
+            if (caption?.wordsMs !== undefined)
+              events.onLineWords?.({
+                id: caption.id,
+                offset: caption.offset,
+                text: caption.text,
+                wordsMs: caption.wordsMs,
+              });
             if (snapshot.error !== undefined) sentence = snapshot.error.message;
             if (lastTurnState?.turn !== snapshot.turn || lastTurnState.state !== snapshot.state) {
               lastTurnState = { turn: snapshot.turn, state: snapshot.state };
