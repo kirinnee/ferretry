@@ -523,7 +523,7 @@ describe('a standalone test build, which cannot verify an unsigned pre-release',
     const view = await w.service.view();
     should(view.available).be.true();
     should(view.plan.kind).equal('manual');
-    should(view.plan.steps[0]?.command).match(/install\.sh \| VERSION=v5\.0\.0-rc\.2 bash$/u);
+    should(view.plan.steps[0]?.command).match(/install\.sh \| VERSION=v5\.0\.0-rc\.2 BIN_DIR=\/opt\/fy bash$/u);
   });
 
   it('refuses to start the update, saying why, and never launches it', async () => {

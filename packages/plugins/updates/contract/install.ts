@@ -268,17 +268,24 @@ export interface UpdatePlanContext {
   readonly target?: string | undefined;
 }
 
+/** A value as a shell word: bare when nothing in it is special, otherwise single-quoted so nothing inside expands. */
+function shellWord(value: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/u.test(value) ? value : `'${value.split("'").join(`'\\''`)}'`;
+}
+
 /**
- * What a standalone install does about a pre-release it cannot verify: the installer, pinned to that tag, which
- * checks the archive's checksum and leaves the choice to run it with the person.
+ * What a standalone install does about a pre-release it cannot verify: the installer, pinned to that tag (the same
+ * channel the daemon is following) and to the directory this install already lives in, which checks the archive's
+ * checksum and leaves the choice to run it with the person. Without `BIN_DIR` the installer writes to
+ * `~/.local/bin` and points the service there, leaving the original binaries stale.
  */
-function unsignedStandaloneUpdate(target: string): Extract<UpdatePlan, { kind: 'manual' }> {
+function unsignedStandaloneUpdate(target: string, directory: string): Extract<UpdatePlan, { kind: 'manual' }> {
   return {
     kind: 'manual',
     explanation: `${target} is a test build, and test builds are not signed, so this daemon will not update itself to one. Updates stay off for test builds; run the installer to move to it yourself.`,
     steps: [
       {
-        command: `curl -fsSL ${releaseDownloadBase(target)}/install.sh | VERSION=v${target} bash`,
+        command: `curl -fsSL ${releaseDownloadBase(target)}/install.sh | VERSION=v${target} BIN_DIR=${shellWord(directory)} bash`,
         note: 'checks the download against its checksum list only; no signature exists for a test build',
       },
     ],
@@ -339,7 +346,7 @@ export function planUpdate(method: InstallMethod, context: UpdatePlanContext): U
       };
     case 'standalone':
       if (context.target !== undefined && isPrereleaseVersion(context.target)) {
-        return unsignedStandaloneUpdate(context.target);
+        return unsignedStandaloneUpdate(context.target, method.directory);
       }
       return {
         kind: 'self',

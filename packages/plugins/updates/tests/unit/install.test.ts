@@ -641,10 +641,20 @@ describe('a test build is unsigned, so a standalone install is never promised a 
       .deepEqual([
         {
           command:
-            'curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5.0.0-rc.2/install.sh | VERSION=v5.0.0-rc.2 bash',
+            'curl -fsSL https://github.com/kirinnee/ferretry/releases/download/v5.0.0-rc.2/install.sh | VERSION=v5.0.0-rc.2 BIN_DIR=/opt/fy bash',
           note: 'checks the download against its checksum list only; no signature exists for a test build',
         },
       ]);
+  });
+
+  it('carries the real install directory, so binaries are replaced where they are and not in ~/.local/bin', () => {
+    const command = (directory: string) =>
+      (planUpdate({ kind: 'standalone', directory }, { ...context, target: '5.0.0-rc.2' }).steps[0] ?? { command: '' })
+        .command;
+    should(command('/opt/fy')).match(/ VERSION=v5\.0\.0-rc\.2 BIN_DIR=\/opt\/fy bash$/u);
+    should(command("/home/a b/it's $HOME/bin")).match(
+      / VERSION=v5\.0\.0-rc\.2 BIN_DIR='\/home\/a b\/it'\\''s \$HOME\/bin' bash$/u,
+    );
   });
 
   it('keeps the self-update for a signed final release, an unknown target, and every other method', () => {
