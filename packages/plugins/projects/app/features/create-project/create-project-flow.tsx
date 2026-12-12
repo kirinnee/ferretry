@@ -49,6 +49,8 @@ export interface CreateProjectFlowProps {
   /** Sends the registration; `false` is a refusal (the status says why). */
   readonly onRegister: (request: RegisterProjectRequest) => Promise<boolean>;
   readonly onClose: () => void;
+  /** The daemon the project is on: "Start a ferret here" and the machine-settings link need it. */
+  readonly daemon?: string;
   readonly projectHref?: (projectId: string) => string;
   readonly onNavigate?: (to: string) => void;
   /** Which way the first page starts: an existing folder, or a repository to clone. */
@@ -63,6 +65,7 @@ export function CreateProjectFlow({
   status,
   onRegister,
   onClose,
+  daemon,
   projectHref,
   onNavigate,
   initialSource = 'folder',
@@ -74,6 +77,10 @@ export function CreateProjectFlow({
   const [project, setProject] = useState<ProjectRegistration | null>(existing ?? null);
   // What the Repos step found: the GitHub step proposes its owners from it.
   const [found, setFound] = useState<readonly ProjectRepo[]>([]);
+  // Defaults: the runtime picked ('' is the machine's), the one the project's file names, and the worktrees adopted.
+  const [runtime, setRuntime] = useState('');
+  const [savedRuntime, setSavedRuntime] = useState('');
+  const [adopted, setAdopted] = useState(0);
   const [linked, setLinked] = useState<readonly string[]>([]);
   const accounts = useGitAccounts(client);
   const progress = createProgress(step, CREATE_STEPS);
@@ -168,12 +175,28 @@ export function CreateProjectFlow({
             onNext={() => setStep('defaults')}
           />
         )}
-        {step === 'defaults' && <DefaultsStep progress={progress} onNext={() => setStep('done')} />}
+        {step === 'defaults' && project !== null && (
+          <DefaultsStep
+            client={client}
+            project={project}
+            {...(daemon === undefined ? {} : { daemon })}
+            progress={progress}
+            runtime={runtime}
+            onRuntimeChange={setRuntime}
+            saved={savedRuntime}
+            onLoaded={setSavedRuntime}
+            onAdopted={setAdopted}
+            onNext={() => setStep('done')}
+          />
+        )}
         {step === 'done' && project !== null && (
           <DoneStep
             project={{ ...project, accounts: linked.length > 0 ? [...linked] : project.accounts }}
             progress={progress}
             accounts={accounts}
+            {...(daemon === undefined ? {} : { daemon })}
+            runtime={runtime}
+            adopted={adopted}
             {...(projectHref === undefined ? {} : { projectHref })}
             {...(onNavigate === undefined ? {} : { onNavigate })}
             onClose={onClose}

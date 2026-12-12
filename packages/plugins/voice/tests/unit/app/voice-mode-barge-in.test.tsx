@@ -119,6 +119,10 @@ function rig() {
   };
 }
 
+const said = (r: {
+  readonly store: { get(id: string): { status: { sentence: string; voice: string; state: string } } };
+}) => r.store.get('ferret-1').status;
+
 const tree = (r: ReturnType<typeof rig>): ReactElement => (
   <ReadAloudProvider controller={r.controller}>
     <VoiceModeSlot
@@ -136,7 +140,6 @@ const tree = (r: ReturnType<typeof rig>): ReactElement => (
 const settle = async (): Promise<void> => {
   await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
 };
-const q = (selector: string): Element | null => mounted?.container.querySelector(selector) ?? null;
 
 /** `count` units of the microphone, in one act. */
 const talk = async (r: ReturnType<typeof rig>, pcm: Int16Array, count: number): Promise<void> => {
@@ -170,8 +173,8 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     expect(r.deviceSaid).toEqual([]);
     await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
     expect(r.played).toHaveLength(1);
-    expect(q('[data-voice-mode]')?.getAttribute('data-reply-voice')).toBe('machine');
-    expect(q('[data-voice-mode-status]')?.textContent).toContain('Talk any time to interrupt');
+    expect(said(r).voice).toBe('machine');
+    expect(said(r).sentence).toContain('Talk any time to interrupt');
   });
 
   test('the microphone stays open under the machine voice, and speech over it stops the sound at 300 ms and hushes the machine', async () => {
@@ -196,7 +199,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     const heard = r.uplinks().slice(unitsBefore);
     expect(heard).toHaveLength(needed);
     expect(heard.every(entry => !isSilence(entry.packet))).toBe(true);
-    expect(q('[data-voice-mode-status]')?.textContent).toContain('Stopped');
+    expect(said(r).sentence).toContain('Stopped');
     // Sound of the line that was hushed that still arrives is not played.
     const playedBefore = r.played.length;
     await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: true } })));
@@ -215,7 +218,8 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     const r = rig();
     await begin(r);
     await interact(() => r.controller.read('k', REPLY));
-    await interact(() => (q('[data-voice-mode-mute]') as HTMLButtonElement).click());
+    // Muted from the lock screen (there is no Mute button any more).
+    await interact(() => r.store.setMuted('ferret-1', true));
     await talk(r, SPEECH, 30);
     expect(r.controller.getState().status).toBe('reading');
     expect(
@@ -233,7 +237,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     expect(r.deviceSaid).toHaveLength(1);
     expect(r.deviceSaid[0]?.segments).toEqual(['Let me check.']);
     expect(r.lineFrames()).toEqual([]);
-    expect(q('[data-voice-mode]')?.getAttribute('data-reply-voice')).toBe('device');
+    expect(said(r).voice).toBe('device');
     await talk(r, SPEECH, 20);
     // Zero samples on the wire, and the device's reading is not talked over.
     expect(
@@ -243,7 +247,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
         .every(entry => isSilence(entry.packet)),
     ).toBe(true);
     expect(r.controller.getState().status).toBe('reading');
-    expect(q('[data-voice-mode-status]')?.textContent).toContain('microphone is off');
+    expect(said(r).sentence).toContain('microphone is off');
   });
 
   test('ending voice mode stops a reply that is being spoken and gives the device voice back', async () => {

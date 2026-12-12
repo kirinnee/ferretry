@@ -81,6 +81,54 @@ describe('Settings › Lessons', () => {
     await view.unmount();
   });
 
+  it('B5-24 shows the default switch and a ferret’s Turn on/off as working while the daemon answers', async () => {
+    const daemon = fakeLessonsDaemon();
+    daemon.state.ferrets = [{ ferretId: 'ferret-hadi', passive: true, since: AT, setBy: 'default' }];
+    const view = await mount(<LessonsSettingsSurface connection={daemon.connection} ferrets={FERRETS} />);
+    await waitForText(view.container, 'Hadi');
+    const toggle = must(view.container.querySelector<HTMLButtonElement>('[role="switch"]'), 'switch');
+
+    let release: () => void = () => undefined;
+    daemon.once(
+      'PATCH /v1/lessons/config',
+      () =>
+        new Promise(resolve => {
+          release = () => resolve({ body: { ...daemon.state.config, passiveDefault: false } });
+        }),
+    );
+    await click(toggle);
+    expect(toggle.getAttribute('aria-busy')).toBe('true');
+    expect(toggle.disabled).toBe(true);
+    release();
+    await waitForText(toggle, 'Off');
+    expect(toggle.getAttribute('aria-busy')).toBeNull();
+
+    let releaseFerret: () => void = () => undefined;
+    daemon.once(
+      'PATCH /v1/ferrets/:ferretId/lessons',
+      () =>
+        new Promise(resolve => {
+          releaseFerret = () =>
+            resolve({
+              body: {
+                lessons: { ferretId: 'ferret-hadi', passive: false, since: AT, setBy: 'owner' },
+                reinstructed: true,
+                sendId: 'send-1',
+                note: 'Re-instructed; it costs one turn.',
+              },
+            });
+        }),
+    );
+    const row = must(view.container.querySelector('[data-lessons-ferret="ferret-hadi"]'), 'row');
+    const turn = byText(row, 'button', 'Turn off') as HTMLButtonElement;
+    await click(turn);
+    expect(turn.getAttribute('aria-busy')).toBe('true');
+    expect(turn.disabled).toBe(true);
+    releaseFerret();
+    await waitForText(view.container, 'Re-instructed; it costs one turn.');
+    await view.unmount();
+  });
+
   it('shows what waits for the owner when the save is held, and the refusal while another edit is held', async () => {
     const daemon = fakeLessonsDaemon();
     const view = await mount(<LessonsSettingsSurface connection={daemon.connection} />);

@@ -25,7 +25,15 @@ import { NATIVE_ADDON_ROLE, type NativeParts } from '../native/catalog.ts';
 import { asUnavailable, installNativeFirst, NativeUnavailable, reasonOf, type RuntimeKind } from '../native/install.ts';
 import { MAX_CONSECUTIVE_STOPS, StopLedger, wasStopped } from '../native/stopped.ts';
 import { ENGINE_FILES, ENGINE_LABEL, type EngineFile } from './catalog.ts';
-import { ensureRoom, installFiles, missingOf } from './installer.ts';
+import {
+  CANCELLED_SENTENCE,
+  ensureRoom,
+  installFiles,
+  missingOf,
+  removeAdded,
+  throwIfCancelled,
+  wholeRoles,
+} from './installer.ts';
 import type { EnginePathsPort, HttpPort, SpeechThread } from './ports.ts';
 import {
   LOAD_ROLES,
@@ -91,6 +99,7 @@ const SENTENCES: Record<VoiceEngineFailureCode, string> = {
   no_disk: 'This machine does not have enough free disk space for the speech files.',
   no_memory: 'This machine does not have enough free memory to load speech right now.',
   load_failed: 'The speech files are saved but the engine could not start with them.',
+  cancelled: CANCELLED_SENTENCE,
 };
 
 interface Loaded {
@@ -136,6 +145,8 @@ function failureOf(error: unknown): { code: VoiceEngineFailureCode; sentence: st
  */
 export class SpeechEngine implements VoiceEngineApi {
   private installing: Promise<void> | undefined;
+  /** Stops the running Install (the person's Cancel): its downloads end, and what it added is deleted. */
+  private installAbort: AbortController | undefined;
   private doneBytes = 0;
   private failure: { code: VoiceEngineFailureCode; sentence: string } | undefined;
   private selfTest: VoiceEngineSelfTest | undefined;
@@ -444,9 +455,16 @@ export class SpeechEngine implements VoiceEngineApi {
       this.proofError = undefined;
       this.doneBytes = 0;
       this.installKind = this.googleWanted ? 'google' : this.nativeSet.length === 0 ? 'wasm' : 'native';
-      const run = this.runInstall(wasReady)
+      const abort = new AbortController();
+      this.installAbort = abort;
+      const before: { whole?: ReadonlySet<string> } = {};
+      const run = this.runInstall(wasReady, abort.signal, before)
         .catch(async (error: unknown) => {
           const failed = failureOf(error);
+          if (failed.code === 'cancelled') {
+            await this.settleCancelled(before.whole);
+            return;
+          }
           this.parts.log.warn('voice.engine.install_failed', { code: failed.code });
           // ONE RULE for every step of an Install (Google's fetch, verify or probe; the native disk check, download, verify or probe; the
           // memory check): an engine that was ready and still loads keeps carrying speech, so it stays READY and the reason is said beside
@@ -458,10 +476,42 @@ export class SpeechEngine implements VoiceEngineApi {
         .finally(() => {
           this.installing = undefined;
           this.installKind = undefined;
+          this.installAbort = undefined;
         });
       this.installing = run;
     }
     return await this.view();
+  }
+
+  /**
+   * The person's Cancel: stops the download where it is, WAITS until the Install has really ended (the file being written is
+   * dropped, not left half saved), and answers the machine's state then. With no Install running it changes nothing.
+   */
+  async cancelInstall(): Promise<VoiceEngineView> {
+    this.installAbort?.abort();
+    await this.installing;
+    return await this.view();
+  }
+
+  /** Every file an Install of this machine may save: what Remove deletes. */
+  private get everyFile(): readonly EngineFile[] {
+    const { google } = this.parts;
+    const models =
+      google === undefined ? [] : [google.model, ...(google.small === undefined ? [] : [google.small.model])];
+    return [...new Set([...this.catalog, ...this.nativeAddonFiles, ...this.googleSet, ...models])];
+  }
+
+  /**
+   * Ends an Install the person cancelled. The files it saved are deleted (only those: what was whole before it began, a working
+   * engine's files, stays exactly as it was). A working engine stays READY and says so beside it; with none, the Install ends
+   * as the one sentence that says it was cancelled, which Try again clears.
+   */
+  private async settleCancelled(before: ReadonlySet<string> | undefined): Promise<void> {
+    this.parts.log.info('voice.engine.install_cancelled', {});
+    await this.unloadIfFree();
+    await removeAdded(this.parts.files, this.everyFile, before ?? new Set());
+    if (await this.carries()) this.installFailure = 'You cancelled it. The speech engine you already had was kept.';
+    else this.failure = { code: 'cancelled', sentence: CANCELLED_SENTENCE };
   }
 
   /**
@@ -487,13 +537,20 @@ export class SpeechEngine implements VoiceEngineApi {
     }
   }
 
-  private async runInstall(wasReady: boolean): Promise<void> {
+  private async runInstall(
+    wasReady: boolean,
+    signal: AbortSignal,
+    before: { whole?: ReadonlySet<string> },
+  ): Promise<void> {
+    before.whole = await wholeRoles(this.parts.files, this.everyFile);
     this.carrying = wasReady && (await this.installedKind()) !== undefined;
+    throwIfCancelled(signal);
     const { files, http } = this.parts;
     const count = (received: number): void => {
       this.doneBytes += received;
     };
-    const fetchSet = async (set: readonly EngineFile[]): Promise<void> => await installFiles(http, files, count, set);
+    const fetchSet = async (set: readonly EngineFile[]): Promise<void> =>
+      await installFiles(http, files, count, set, signal);
     // Google's engine is tried again by an Install when another engine is installed to carry speech if it fails again, or when its
     // files are gone (they are fetched anew). With neither, its saved files are the ones that just stopped it: Install fetches today's
     // engine instead (Google's stays given up, and the sentence keeps saying why) rather than loop on them.
@@ -514,12 +571,18 @@ export class SpeechEngine implements VoiceEngineApi {
     }
     // The choice is captured ONCE here: the download, the proof and the cleanup of this Install all stay on it, whatever the pick does meanwhile.
     const kit = this.googleKit;
-    if (kit !== undefined && this.googleFailure === undefined && (await this.installGoogle(kit, count, fetchSet)))
+    if (
+      kit !== undefined &&
+      this.googleFailure === undefined &&
+      (await this.installGoogle(kit, count, fetchSet, signal))
+    )
       return;
     this.installKind = this.nativeSet.length === 0 ? 'wasm' : 'native';
     this.doneBytes = 0;
+    throwIfCancelled(signal);
     if (this.nativeSet.length === 0) {
       await fetchSet(this.catalog);
+      throwIfCancelled(signal);
       await this.proveItLoads('wasm');
       return;
     }
@@ -534,8 +597,12 @@ export class SpeechEngine implements VoiceEngineApi {
       fetchAddon: async () => {
         await fetchSet(this.nativeAddonFiles);
       },
-      probe: async () => await this.probeNative(),
+      probe: async () => {
+        throwIfCancelled(signal);
+        await this.probeNative();
+      },
       fetchRest: async kind => {
+        throwIfCancelled(signal);
         this.installKind = kind;
         if (kind === 'native') await fetchSet(this.nativeSet);
         else {
@@ -544,7 +611,10 @@ export class SpeechEngine implements VoiceEngineApi {
           await fetchSet(this.catalog);
         }
       },
-      prove: async kind => await this.proveItLoads(kind),
+      prove: async kind => {
+        throwIfCancelled(signal);
+        await this.proveItLoads(kind);
+      },
       dropNative: async () => {
         await this.unloadIfFree();
         for (const file of this.nativeAddonFiles) await files.remove(file);
@@ -573,6 +643,7 @@ export class SpeechEngine implements VoiceEngineApi {
     kit: GoogleKit,
     count: (received: number) => void,
     fetchSet: (set: readonly EngineFile[]) => Promise<void>,
+    signal: AbortSignal,
   ): Promise<boolean> {
     const { files, http } = this.parts;
     const { library } = kit;
@@ -583,13 +654,17 @@ export class SpeechEngine implements VoiceEngineApi {
     let libraryProved = false;
     try {
       await ensureRoom(files, await missingOf(files, set));
-      await installLibrary(http, files, count, library);
+      await installLibrary(http, files, count, library, signal);
+      throwIfCancelled(signal);
       await this.probeGoogle(kit);
       libraryProved = true;
       await fetchSet(set.filter(file => file.role !== GOOGLE_LIB_ROLE));
+      throwIfCancelled(signal);
       await this.proveItLoads('google', kit);
       return true;
     } catch (error) {
+      // The person's Cancel is not Google failing: it ends the whole Install.
+      if (error instanceof VoiceEngineError && error.code === 'cancelled') throw error;
       if (!(error instanceof NativeUnavailable)) {
         // An engine was ready and carries speech: a Google file that would not download, verify or save is Google's failure, said as
         // that, and that engine stays ready. Otherwise it is the person's to see (the Install's own handler proves what is saved).
@@ -693,11 +768,7 @@ export class SpeechEngine implements VoiceEngineApi {
   async remove(): Promise<VoiceEngineView> {
     if (this.installing !== undefined) throw new VoiceEngineError('not_ready', 'Wait for the install to finish first.');
     await this.unload();
-    const { google } = this.parts;
-    const models =
-      google === undefined ? [] : [google.model, ...(google.small === undefined ? [] : [google.small.model])];
-    for (const file of new Set([...this.catalog, ...this.nativeAddonFiles, ...this.googleSet, ...models]))
-      await this.parts.files.remove(file);
+    for (const file of this.everyFile) await this.parts.files.remove(file);
     this.selfTest = undefined;
     this.failure = undefined;
     this.installFailure = undefined;

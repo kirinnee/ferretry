@@ -344,13 +344,13 @@ export async function runPage(options: {
     await tab.goto(`http://127.0.0.1:${String(options.bridgePort)}/`);
     await tab.locator('[data-fake-composer]').waitFor({ state: 'visible' });
     await tab.locator('[data-voice-mode-start]').click();
-    await tab.locator('[data-voice-mode="on"]').waitFor({ state: 'visible', timeout: 180_000 });
+    await tab.locator('[data-voice-mode-controls]').waitFor({ state: 'visible', timeout: 180_000 });
     options.onMicOpen();
     await Bun.sleep(options.seconds * 1000);
     await options.beforeEnd?.();
     const log = (await tab.evaluate(() => (globalThis as unknown as { __rig: unknown }).__rig)) as RigLog;
     await tab
-      .locator('[data-voice-mode-end]')
+      .locator('[data-voice-mode-start]')
       .click({ timeout: 5_000 })
       .catch(() => undefined);
     return log;

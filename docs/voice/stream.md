@@ -92,8 +92,7 @@ you work, speak the result.`, with the stable id `voice-on:<session>`; every oth
     worse than a lost one. The machine offers the entry back in the snapshot's `kept` field, **a piece at a time like `words`**
     (never whole in one slot, and only in a unit that carries no piece of the words), once per stream, to the same device and
     ferret. A restart loses it (declared). It is never sent by the machine.
-  - **Send / Drop.** The phone shows "Not sent: “…” · Send · Drop" (`app/components/kept-words.tsx`, in the panel's
-    `belowStatus` slot). `POST /v1/voice/kept/:turn/send` and `…/drop` take `{ferretId, streamId}` (the stream that offered the words: turn numbers restart on every stream, so a `(streamId, turn)` that is not the held entry answers 409 `kept_changed` and sends nothing); they are a person's, behind `voice.use`,
+  - **Send / Drop.** The phone shows "Not sent: “…” · Send · Drop" (`app/components/kept-words.tsx`, in the `notices` slot beside the composer). `POST /v1/voice/kept/:turn/send` and `…/drop` take `{ferretId, streamId}` (the stream that offered the words: turn numbers restart on every stream, so a `(streamId, turn)` that is not the held entry answers 409 `kept_changed` and sends nothing); they are a person's, behind `voice.use`,
     and Send asks `fleet.use` again at that moment. Send delivers `(voice) <words>` under the turn's **original** id
     `<streamId>:<turn>`, so a double tap or a retry is one message (the Mailbox ledger); the second tap answers `sent` (the entry
     stays, marked sent, until it expires) and does not send or audit again. A refusal (`send_refused`, 502) keeps the words kept.

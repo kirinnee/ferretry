@@ -13,6 +13,7 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-claude-code',
   '@ferretry/plugin-codex',
   '@ferretry/plugin-warden',
+  '@ferretry/plugin-voice',
 ]);
 const CONTRACT_EXTERNALS = new Set(['zod']);
 const MANIFEST_EXTERNALS = new Set(['zod']);

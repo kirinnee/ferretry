@@ -63,7 +63,7 @@ function SlotItem<P>({ render, props }: { readonly render: (props: P) => ReactNo
   return <>{render(props)}</>;
 }
 
-/** What a voice-mode panel slot is handed: which ferret, which machine, what the machine is doing, the open stream (`null` before it opens), and the call that ends voice mode (what the panel's own End button does). */
+/** What a voice-mode slot is handed: which ferret, which machine, what the machine is doing, the open stream (`null` before it opens), and the call that ends voice mode (what the panel's own End button does). */
 export interface PanelSlotProps {
   readonly ferretId: string;
   readonly machine: string;
@@ -72,9 +72,9 @@ export interface PanelSlotProps {
   readonly end: () => void;
 }
 
-/** The voice-mode panel's slots: `belowStatus` (under the status line: kept words, data used) and `banner` (above everything: a notice). */
+/** The voice-mode runner's slots, drawn beside the composer (there is no panel): `banner` (a notice, drawn first) and `notices` (after it: the words the machine kept). Each draws nothing until something registers. */
 export const voiceModeSlots = {
-  belowStatus: createSlotRegistry<PanelSlotProps>(),
+  notices: createSlotRegistry<PanelSlotProps>(),
   banner: createSlotRegistry<PanelSlotProps>(),
 } as const;
 

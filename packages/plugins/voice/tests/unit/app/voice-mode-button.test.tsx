@@ -2,6 +2,8 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { VoiceEngineView } from '../../../contract/index.ts';
 import { VoiceModeButton } from '../../../app/components/voice-mode-button.tsx';
 import { forgetVoiceOutput, sharedOutputContext } from '../../../app/lib/stream/media-output.ts';
+import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
+import type { ReadAloudController } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
@@ -12,6 +14,8 @@ afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
 });
+
+const STARTING = { state: 'loading', voice: 'none', sentence: 'Starting voice mode…' } as const;
 
 const view = (patch: Partial<VoiceEngineView> = {}): VoiceEngineView => ({
   state: 'ready',
@@ -55,7 +59,7 @@ const press = async (
 
 describe('the Voice mode button', () => {
   test('a machine whose speech is ready: one read of its state, then voice mode starts naming the machine', async () => {
-    const { calls, store, button } = await press(async () => view());
+    const { calls, store } = await press(async () => view());
     expect(calls).toEqual(['GET /v1/voice/engine']);
     expect(store.get('ferret-1')).toEqual({
       active: true,
@@ -65,12 +69,24 @@ describe('the Voice mode button', () => {
       notice: null,
       session: expect.stringMatching(/^vm-/u),
       muted: false,
+      status: STARTING,
+      replyMuted: false,
     });
-    expect(button.disabled).toBe(true);
+    // While it is on, the Talk icon becomes the controls: the waveform, two toggles and Stop (never disabled).
+    const stop = mounted?.container.querySelector('[data-voice-mode-start]') as HTMLButtonElement;
+    expect(stop.disabled).toBe(false);
+    expect(stop.getAttribute('aria-label')).toBe('Stop voice mode');
   });
 
   test('the button is an icon alone (no "Talk" word taking the box), and keeps its name and a 44 px target', async () => {
-    const { button } = await press(async () => view({ state: 'not_installed', doneBytes: 0 }));
+    mounted = await mount(
+      <VoiceModeButton
+        client={{ call: async () => view(), socket: undefined } as never}
+        ferretId="ferret-1"
+        store={createVoiceModeStore()}
+      />,
+    );
+    const button = mounted.container.querySelector('[data-voice-mode-start]') as HTMLButtonElement;
     expect(button.querySelector('.fy-voice-talk-word')).toBeNull();
     expect(button.textContent?.includes('Talk')).toBe(false);
     expect(button.getAttribute('aria-label')).toBe('Start voice mode');
@@ -164,6 +180,8 @@ describe('the Voice mode button', () => {
       notice: null,
       session: expect.stringMatching(/^vm-/u),
       muted: false,
+      status: STARTING,
+      replyMuted: false,
     });
   });
 
@@ -178,6 +196,8 @@ describe('the Voice mode button', () => {
       notice: null,
       session: expect.stringMatching(/^vm-/u),
       muted: false,
+      status: STARTING,
+      replyMuted: false,
     });
   });
 
@@ -288,5 +308,135 @@ describe('the first-time hint over the icon', () => {
     expect(mounted.container.querySelector('[data-voice-mode-start]')?.getAttribute('aria-label')).toBe(
       'Start voice mode',
     );
+  });
+});
+
+describe('while voice mode is on: the waveform, two mutes and Stop (no words about listening or speaking)', () => {
+  const stops: (string | undefined)[] = [];
+  const silent: boolean[] = [];
+  const reader = {
+    supported: true,
+    stop: (reason?: string) => void stops.push(reason),
+    setSilent: (on: boolean) => void silent.push(on),
+  } as unknown as ReadAloudController;
+  const mountOn = async (store = createVoiceModeStore()) => {
+    store.start('ferret-1', 'desk');
+    mounted = await mount(
+      <ReadAloudProvider controller={reader}>
+        <VoiceModeButton
+          client={{ call: async () => view(), socket: undefined } as never}
+          ferretId="ferret-1"
+          store={store}
+        />
+      </ReadAloudProvider>,
+    );
+    const q = <T extends Element = HTMLButtonElement>(selector: string) =>
+      mounted?.container.querySelector(selector) as T;
+    return { store, q };
+  };
+  afterEach(() => {
+    stops.length = 0;
+    silent.length = 0;
+  });
+
+  test('the controls are a group of a waveform, Mute microphone, Mute reply voice and Stop, each a 44 px target with its own name', async () => {
+    const { q } = await mountOn();
+    expect(q('[data-voice-mode-controls]').getAttribute('role')).toBe('group');
+    expect(q('[data-voice-wave]').tagName).toBe('CANVAS');
+    expect(q('[data-voice-wave]').parentElement?.getAttribute('aria-hidden')).toBe('true');
+    for (const [selector, name] of [
+      ['[data-voice-mode-mic-mute]', 'Mute microphone'],
+      ['[data-voice-mode-reply-mute]', 'Mute reply voice'],
+      ['[data-voice-mode-start]', 'Stop voice mode'],
+    ] as const) {
+      expect(q(selector).getAttribute('aria-label')).toBe(name);
+      expect(q(selector).className).toContain('min-h-[44px]');
+      expect(q(selector).className).toContain('min-w-[44px]');
+    }
+    // Nothing visible says "Listening" or "Speaking": the only words are for a screen reader.
+    const visible = [...(mounted?.container.querySelectorAll('button') ?? [])]
+      .map(button =>
+        [...button.childNodes]
+          .filter(node => node.nodeType === 3)
+          .map(node => node.textContent)
+          .join(''),
+      )
+      .join('');
+    expect(visible).toBe('');
+    expect(mounted?.container.querySelector('[data-voice-mode-status]')?.className).toBe('sr-only');
+  });
+
+  test('Mute microphone: pressed state, a different icon, and the store (which makes every unit that leaves silence)', async () => {
+    const { store, q } = await mountOn();
+    const toggle = q('[data-voice-mode-mic-mute]');
+    const before = toggle.querySelector('svg')?.getAttribute('class');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    await interact(() => toggle.click());
+    expect(store.get('ferret-1').muted).toBe(true);
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(toggle.getAttribute('data-on')).toBe('true');
+    expect(toggle.title).toBe('Microphone is off. Tap to turn it on.');
+    expect(toggle.querySelector('svg')?.getAttribute('class')).not.toBe(before);
+    expect(q('[data-voice-mode-status]').textContent).toBe('Microphone is off.');
+    await interact(() => toggle.click());
+    expect(store.get('ferret-1').muted).toBe(false);
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  test('Mute reply voice: pressed state, a different icon, and the store; the microphone is untouched', async () => {
+    const { store, q } = await mountOn();
+    const toggle = q('[data-voice-mode-reply-mute]');
+    const before = toggle.querySelector('svg')?.getAttribute('class');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    await interact(() => toggle.click());
+    expect(store.get('ferret-1').replyMuted).toBe(true);
+    expect(store.get('ferret-1').muted).toBe(false);
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(toggle.getAttribute('data-on')).toBe('true');
+    expect(toggle.querySelector('svg')?.getAttribute('class')).not.toBe(before);
+    await interact(() => toggle.click());
+    expect(store.get('ferret-1').replyMuted).toBe(false);
+  });
+
+  test('both mutes are the person’s and are cleared by a new voice mode', async () => {
+    const { store } = await mountOn();
+    store.setMuted('ferret-1', true);
+    store.setReplyMuted('ferret-1', true);
+    store.end('ferret-1');
+    store.start('ferret-1', 'desk');
+    expect(store.get('ferret-1')).toMatchObject({ muted: false, replyMuted: false });
+  });
+
+  test('Stop ends the listening AND the speaking, from one press, and the Talk icon comes back', async () => {
+    const { store, q } = await mountOn();
+    store.setStatus('ferret-1', { state: 'listening', voice: 'device', sentence: 'Reading the reply.' });
+    await interact(() => q('[data-voice-mode-start]').click());
+    expect(stops).toEqual(['person']);
+    expect(store.get('ferret-1').active).toBe(false);
+    expect(q('[data-voice-mode-controls]')).toBeNull();
+    expect(q('[data-voice-mode-start]').getAttribute('aria-label')).toBe('Start voice mode');
+  });
+
+  test('a screen reader hears the state change in a short word (and the tooltip has the whole sentence)', async () => {
+    const { store, q } = await mountOn();
+    await interact(() =>
+      store.setStatus('ferret-1', { state: 'listening', voice: 'none', sentence: 'Listening. Just talk.' }),
+    );
+    expect(q('[data-voice-mode-start]').title).toBe('Listening. Just talk. Tap to stop.');
+    expect(q('[data-voice-mode-status]').textContent).toBe('Listening.');
+    await interact(() => store.setStatus('ferret-1', { state: 'listening', voice: 'machine', sentence: 'Speaking.' }));
+    expect(q('[data-voice-mode-status]').textContent).toBe('Speaking.');
+  });
+
+  test('the same status again re-renders nothing', async () => {
+    const { store } = await mountOn();
+    const status = { state: 'listening', voice: 'none', sentence: 'Listening. Just talk.' } as const;
+    await interact(() => store.setStatus('ferret-1', status));
+    let woken = 0;
+    store.subscribe(() => {
+      woken += 1;
+    });
+    store.setStatus('ferret-1', { ...status });
+    expect(woken).toBe(0);
   });
 });
