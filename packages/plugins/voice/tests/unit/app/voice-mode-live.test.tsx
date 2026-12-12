@@ -109,6 +109,10 @@ function rig() {
   };
 }
 
+const said = (r: {
+  readonly store: { get(id: string): { status: { sentence: string; voice: string; state: string } } };
+}) => r.store.get('ferret-1').status;
+
 const tree = (r: ReturnType<typeof rig>, client = r.client): ReactElement => (
   <ReadAloudProvider controller={r.controller}>
     <VoiceModeSlot
@@ -126,7 +130,6 @@ const tree = (r: ReturnType<typeof rig>, client = r.client): ReactElement => (
 const settle = async (): Promise<void> => {
   await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
 };
-const q = (selector: string): Element | null => mounted?.container.querySelector(selector) ?? null;
 const talk = async (r: ReturnType<typeof rig>, pcm: Int16Array, count: number): Promise<void> => {
   await interact(() => {
     for (let index = 0; index < count; index += 1) r.pcm(pcm);
@@ -156,8 +159,22 @@ describe('V4: voice mode speaks while the ferret works', () => {
     expect(r.controller.getState().status).not.toBe('reading');
     await interact(() => r.listeners().onFrame?.(unit({ audio: { id: 0, samples: 100, last: false } })));
     expect(r.played).toHaveLength(1);
-    expect(q('[data-voice-mode]')?.getAttribute('data-reply-voice')).toBe('machine');
-    expect(q('[data-voice-mode-status]')?.textContent).toContain('Talk any time to interrupt');
+    expect(said(r).voice).toBe('machine');
+    expect(said(r).sentence).toContain('Talk any time to interrupt');
+  });
+
+  test('Mute reply voice: a line is refused at the door and not one is sent to the machine; nothing is read at the end of the turn either; Unmute gives it back', async () => {
+    const r = rig();
+    await begin(r);
+    await interact(() => r.store.setReplyMuted('ferret-1', true));
+    const none = (): void => undefined;
+    expect(r.store.live('ferret-1')?.say({ id: 'Muted.', text: 'Muted.', kind: 'first' }, none)).toBe(false);
+    await interact(() => r.controller.read('k', '<voice>Done.</voice>'));
+    expect(r.lineFrames()).toEqual([]);
+    expect(r.controller.getState().status).toBe('finished');
+    await interact(() => r.store.setReplyMuted('ferret-1', false));
+    expect(r.store.live('ferret-1')?.say({ id: 'Back.', text: 'Back.', kind: 'first' }, none)).toBe(true);
+    expect(r.lineFrames()).toEqual([{ t: 'speak', id: 0, text: 'Back.' }]);
   });
 
   test('a waiting line the ferret is KNOWN to have worked past is taken back when a newer one is behind it; the first line and the rest are not', async () => {
@@ -212,7 +229,7 @@ describe('V4: voice mode speaks while the ferret works', () => {
     await talk(r, SPEECH, 1);
     expect(r.stops()).toBeGreaterThan(stopsBefore);
     expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 } });
-    expect(q('[data-voice-mode-status]')?.textContent).toContain('Stopped');
+    expect(said(r).sentence).toContain('Stopped');
   });
 
   test('a machine without the reply voice takes no live line, so the reading at the end of the turn keeps it', async () => {
@@ -242,9 +259,7 @@ describe('V4: voice mode speaks while the ferret works', () => {
         ?.say({ id: 'Heard on the phone.', text: 'Heard on the phone.', kind: 'first' }, () => undefined),
     ).toBe(false);
     expect(r.lineFrames()).toEqual([]);
-    expect(q('[data-voice-mode-player-note]')?.textContent).toBe(
-      "This device cannot play desk's voice, so its own voice reads the replies.",
-    );
+    expect(said(r).sentence).toContain("This device cannot play desk's voice, so its own voice reads the replies.");
   });
 
   test("B5-12 RED→GREEN (before: no way to choose this phone's own voice): when the person chose it, the machine is sent no line and no failure is said", async () => {
@@ -262,7 +277,7 @@ describe('V4: voice mode speaks while the ferret works', () => {
         ?.say({ id: 'Read on the phone.', text: 'Read on the phone.', kind: 'first' }, () => undefined),
     ).toBe(false);
     expect(r.lineFrames()).toEqual([]);
-    expect(q('[data-voice-mode-player-note]')).toBeNull();
+    expect(said(r).sentence).not.toContain('cannot play');
   });
 
   test('turning the choice on mid-chat moves the next line to the phone without a new stream', async () => {
@@ -282,7 +297,7 @@ describe('V4: voice mode speaks while the ferret works', () => {
   test('a device whose decoder opened shows no such note and gives the machine its lines', async () => {
     const r = rig();
     await begin(r);
-    expect(q('[data-voice-mode-player-note]')).toBeNull();
+    expect(said(r).sentence).not.toContain('cannot play');
     expect(
       r.store.live('ferret-1')?.say({ id: 'Said by desk.', text: 'Said by desk.', kind: 'first' }, () => undefined),
     ).toBe(true);

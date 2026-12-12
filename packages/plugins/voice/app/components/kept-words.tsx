@@ -6,7 +6,7 @@
  * together. Send reuses the turn's own send id on the machine, so a double tap, or a tap the answer to which was lost, is ONE
  * message. A refusal says why and leaves the words kept, so the person can try again or Drop them.
  *
- * It fills V-0's `belowStatus` slot of the voice-mode panel: registering is all it does to the panel.
+ * It fills V-0's `notices` slot beside the composer: registering is all it does to the runner.
  */
 import { useEffect, useRef, useState } from 'react';
 import { KeptAssembler } from '../../contract/index.ts';
@@ -104,8 +104,8 @@ export function KeptWords({ ferretId, stream }: PanelSlotProps) {
   );
 }
 
-/** Puts the line in the panel's `belowStatus` slot; idempotent (a second call replaces the first, by id). */
+/** Puts the line in the `notices` slot; idempotent (a second call replaces the first, by id). */
 const registerKeptWords = (): (() => void) =>
-  voiceModeSlots.belowStatus.register('kept-words', props => <KeptWords {...props} />, 10);
+  voiceModeSlots.notices.register('kept-words', props => <KeptWords {...props} />, 10);
 
 registerKeptWords();
