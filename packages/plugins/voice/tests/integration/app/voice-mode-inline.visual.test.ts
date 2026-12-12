@@ -247,8 +247,6 @@ describe('Voice mode inline: no overlay', () => {
             session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),
             style: 'quick',
             reply: 'machine',
-            // the person's pause choice (Settings › Voice mode), quick unless they picked another
-            style: 'quick',
           });
           await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.units > 0);
           for (const [selector, name] of [

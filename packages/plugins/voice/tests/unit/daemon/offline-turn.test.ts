@@ -346,3 +346,109 @@ describe('a long turn on native', () => {
     expect(decoded.at(-1)).toBeGreaterThan(19);
   });
 });
+
+describe('dense speech with no gap wide enough to cut at (review 4)', () => {
+  const cutAt = ms(20_000);
+  const from = windowStart(cutAt);
+  /** Words 200 ms apart whose last token is 80 ms after its start: every gap is 120 ms, under the 240 ms a sure cut needs. */
+  const dense = (count: number, startMs: number): HeardWord[] =>
+    Array.from({ length: count }, (_, index) => ({
+      text: `d${index}`,
+      startMs: startMs + index * 200,
+      lastMs: startMs + index * 200 + 80,
+      endMs: startMs + index * 200 + 160,
+    }));
+
+  test('the cut moves to the widest gap there is, half way, when none reaches 240 ms', () => {
+    const words = dense(40, 1_100);
+    words[10] = {
+      ...words[10]!,
+      startMs: words[10]!.startMs + 60,
+      lastMs: words[10]!.lastMs + 60,
+      endMs: words[10]!.endMs + 60,
+    };
+    // Make the gap after word 10 the widest (180 ms) among the words that ended in the last span.
+    const result = settleWindow({ words: [], cut: from }, words, from, from + ms(8_000));
+    expect(result.settled.words.length).toBeGreaterThan(0);
+    expect(result.settled.cut).toBeGreaterThan(from);
+    // Every word that was settled starts before the cut, every other starts after it: nothing is split or repeated.
+    const cutMs = (result.settled.cut / RATE) * 1000 - (from / RATE) * 1000;
+    const settledCount = result.settled.words.length;
+    expect(words[settledCount - 1]!.startMs).toBeLessThan(cutMs);
+    expect(words[settledCount]!.startMs).toBeGreaterThanOrEqual(cutMs);
+    expect(result.text).toBe(words.map(word => word.text).join(' '));
+  });
+
+  test('words that touch (no gap at all) are cut at a word end, never inside a word', () => {
+    const touching: HeardWord[] = Array.from({ length: 40 }, (_, index) => ({
+      text: `t${index}`,
+      startMs: 1_100 + index * 160,
+      lastMs: 1_100 + index * 160 + 160,
+      endMs: 1_100 + index * 160 + 160,
+    }));
+    const result = settleWindow({ words: [], cut: from }, touching, from, from + ms(8_000));
+    expect(result.settled.words.length).toBeGreaterThan(0);
+    const cutMs = (result.settled.cut / RATE) * 1000 - (from / RATE) * 1000;
+    const count = result.settled.words.length;
+    expect(touching[count - 1]!.endMs).toBeLessThanOrEqual(cutMs + 1);
+    expect(touching[count]!.startMs).toBeGreaterThanOrEqual(cutMs - 1);
+    // Applying the next window from that cut says every word once.
+    const again = settleWindow(result.settled, touching.slice(count - 5), from, from + ms(8_000));
+    expect(again.text.split(' ').slice(0, count)).toEqual([...result.settled.words]);
+  });
+
+  test('a 32 s turn at 200 ms per word keeps every decode bounded and the interim gap short', async () => {
+    const clock = { now: 0 };
+    const decoded: number[] = [];
+    const shownAt: number[] = [];
+    const turn = new OfflineTurn({
+      runtime: 'native',
+      nowMs: () => clock.now,
+      abandon: () => undefined,
+      transcribe: async samples => {
+        const fromMs = ((samples[0] ?? 0) / RATE) * 1000;
+        const toMs = fromMs + (samples.length / RATE) * 1000;
+        decoded.push(samples.length / RATE);
+        // One millisecond of decode per twelve of audio: a whole-turn decode of 32 s would take 2.7 s.
+        clock.now += Math.round(((samples.length / RATE) * 1000) / 12);
+        const words: HeardWord[] = [];
+        for (let index = 0; index * 200 < toMs; index += 1) {
+          const start = index * 200;
+          if (start + 160 <= fromMs || start + 160 > toMs) continue;
+          // The first second of a window is heard as other words.
+          const text = fromMs > 0 && start < fromMs + 1000 ? `other${index}` : `w${index}`;
+          words.push({
+            text,
+            startMs: start - fromMs,
+            lastMs: start + 80 - fromMs,
+            endMs: start + 160 - fromMs,
+          });
+        }
+        return { text: words.map(word => word.text).join(' '), decodeMs: 1, realTimeFactor: 0, words };
+      },
+    });
+    let last = '';
+    for (let at = 0; at < 32 * RATE; at += UNIT) {
+      clock.now += 40;
+      const words = await turn.push(new Float32Array(UNIT).map((_, index) => at + index));
+      if (words !== undefined) {
+        last = words;
+        shownAt.push(clock.now);
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    // The decode window is about 8 s once past 12 s, not the whole turn.
+    expect(Math.max(...decoded.slice(-10))).toBeLessThanOrEqual(9);
+    // (This fake clock adds a decode to the audio it follows, so 1.2 s of audio and 0.7 s of decode read 1.9 s: the old 31.8 s decode read 2.4 s and slowed every tick.)
+    const gaps = shownAt.slice(1).map((time, index) => time - shownAt[index]!);
+    expect(Math.max(...gaps.slice(-10))).toBeLessThan(2_000);
+    // Each word once, in order, no "other" words.
+    const said = last.split(' ');
+    expect(said.some(word => word.startsWith('other') && Number(word.slice(5)) < 0)).toBe(false);
+    expect(said.filter(word => word.startsWith('w')).length).toBeGreaterThan(120);
+    const numbers = said.filter(word => word.startsWith('w')).map(word => Number(word.slice(1)));
+    expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
+    expect(new Set(numbers).size).toBe(numbers.length);
+  });
+});

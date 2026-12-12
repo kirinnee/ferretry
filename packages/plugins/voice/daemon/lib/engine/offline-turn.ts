@@ -62,6 +62,41 @@ export interface Settled {
 }
 
 /**
+ * Where to cut when no gap reaches `MIN_CUT_GAP_MS`: among the words ready to settle that ended in the last `CUT_SPAN_MS` (all of
+ * them if none did), the widest gap between two words, a later one when equal, half way between them. Where the words touch (no
+ * gap at all) the cut is where the earlier word ENDS, or where the next one starts if that is sooner: a boundary between two
+ * words, never inside one. Nothing is cut when there is no word with a successor to cut after.
+ */
+function denseCut(
+  fresh: readonly HeardWord[],
+  ripe: number,
+): { readonly index: number; readonly cutMs: number } | undefined {
+  const pick = (recentOnly: boolean): number => {
+    let best = -1;
+    let widest = Number.NEGATIVE_INFINITY;
+    for (let index = 0; index + 1 < fresh.length; index += 1) {
+      const word = fresh[index];
+      const next = fresh[index + 1];
+      if (word === undefined || next === undefined || word.endMs > ripe) break;
+      if (recentOnly && word.endMs <= ripe - CUT_SPAN_MS) continue;
+      const gap = next.startMs - word.lastMs;
+      if (gap >= widest) {
+        best = index;
+        widest = gap;
+      }
+    }
+    return best;
+  };
+  const index = pick(true) >= 0 ? pick(true) : pick(false);
+  const word = fresh[index];
+  const next = fresh[index + 1];
+  if (word === undefined || next === undefined) return undefined;
+  if (next.startMs > word.lastMs) return { index, cutMs: (word.lastMs + next.startMs) / 2 };
+  const boundary = Math.min(word.endMs, next.startMs);
+  return boundary > word.startMs ? { index, cutMs: boundary } : undefined;
+}
+
+/**
  * Takes one decode of the audio from `from` to `to` (samples into the turn) and the words settled before it, and says what
  * is shown and what is settled now. WORDS ARE CUT BY TIME, NEVER MATCHED BY TEXT: of the decode only the words that START at or
  * after the cut are new (the window began a second earlier, and those words are already shown); of those, every word that ended
@@ -98,6 +133,14 @@ export function settleWindow(
     upTo = index;
     widest = gap;
     cutMs = next === undefined ? word.endMs : (word.lastMs + next.startMs) / 2;
+  }
+  if (upTo < 0) {
+    // No gap is wide enough to be sure of (fast, dense speech): a cut must still move, or every decode would grow to the whole turn.
+    const fallback = denseCut(fresh, ripe);
+    if (fallback !== undefined) {
+      upTo = fallback.index;
+      cutMs = fallback.cutMs;
+    }
   }
   const words = [...settled.words, ...fresh.slice(0, upTo + 1).map(word => word.text)];
   const next = upTo < 0 ? settled : { words, cut: Math.max(settled.cut, samplesOf(cutMs)) };
