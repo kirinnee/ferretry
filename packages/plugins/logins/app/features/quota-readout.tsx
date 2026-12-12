@@ -7,6 +7,7 @@
  * Every chip stays in the DOM, so its width can be measured; the ones that do not fit are visually hidden, and the "+N" list draws them.
  */
 
+import { daemonOfClient, daemonSettingsHref, useOptionalRouter } from '@ferretry/app';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { LoginList, LoginView } from '../../contract/index.ts';
 import { AccountStatus } from '../components/account-status.tsx';
@@ -40,7 +41,27 @@ const entriesOf = (logins: readonly LoginView[], now: number): readonly Entry[] 
     .map(({ entry }) => entry);
 };
 
-function Chip({ entry, hidden }: { readonly entry: Entry; readonly hidden: boolean }) {
+/** A login that needs the person to sign it in: its chip leads to that machine's Settings › Logins (a title tooltip never shows on a phone). */
+const needsSignIn = (entry: Entry): boolean => entry.login.status.word === 'needs_sign_in';
+
+function Chip({
+  entry,
+  hidden,
+  daemon,
+}: {
+  readonly entry: Entry;
+  readonly hidden: boolean;
+  readonly daemon: string | undefined;
+}) {
+  const router = useOptionalRouter();
+  const to = needsSignIn(entry) && daemon !== undefined ? daemonSettingsHref(daemon, 'logins', 'logins') : undefined;
+  const body = (
+    <>
+      <AccountStatus word={entry.login.status.word} />
+      <span className="fy-login-chip__name">{entry.name}</span>
+      <span className="fy-login-chip__text">{entry.text}</span>
+    </>
+  );
   return (
     <li
       className="fy-login-chip"
@@ -49,15 +70,30 @@ function Chip({ entry, hidden }: { readonly entry: Entry; readonly hidden: boole
       data-tone={entry.tone}
       title={`${entry.name}: ${entry.text}${entry.detail === '' ? '' : `\n${entry.detail}`}`}
     >
-      <AccountStatus word={entry.login.status.word} />
-      <span className="fy-login-chip__name">{entry.name}</span>
-      <span className="fy-login-chip__text">{entry.text}</span>
+      {to === undefined ? (
+        body
+      ) : (
+        <a
+          aria-label={`${entry.name} needs sign-in — open Logins to sign in`}
+          className="fy-login-chip__link"
+          data-quota-sign-in=""
+          href={to}
+          onClick={event => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            if (router === null) return;
+            event.preventDefault();
+            router.navigate(to);
+          }}
+        >
+          {body}
+        </a>
+      )}
     </li>
   );
 }
 
 /** "+N": the chips that did not fit, one per line, opening upward (the strip sits at the bottom of the screen). */
-function More({ entries }: { readonly entries: readonly Entry[] }) {
+function More({ entries, daemon }: { readonly entries: readonly Entry[]; readonly daemon: string | undefined }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
@@ -77,7 +113,6 @@ function More({ entries }: { readonly entries: readonly Entry[] }) {
     <span className="fy-login-more" ref={root}>
       <button
         aria-expanded={open}
-        aria-haspopup="true"
         className="fy-login-chip fy-login-more__button"
         data-quota-more=""
         onClick={() => setOpen(current => !current)}
@@ -89,7 +124,7 @@ function More({ entries }: { readonly entries: readonly Entry[] }) {
       {open ? (
         <ul className="fy-login-more__list" data-quota-more-list="">
           {entries.map(entry => (
-            <Chip entry={entry} hidden={false} key={entry.login.id} />
+            <Chip daemon={daemon} entry={entry} hidden={false} key={entry.login.id} />
           ))}
         </ul>
       ) : null}
@@ -100,9 +135,11 @@ function More({ entries }: { readonly entries: readonly Entry[] }) {
 /** The strip for a list of logins already read. `now` is injected, so the reset times are output a test can pin. */
 export function LoginStrip({
   logins,
+  daemon,
   now = Date.now(),
 }: {
   readonly logins: readonly LoginView[];
+  readonly daemon?: string | undefined;
   readonly now?: number;
 }) {
   const entries = useMemo(() => entriesOf(logins, now), [logins, now]);
@@ -131,10 +168,10 @@ export function LoginStrip({
     <div className={cn('fy-login-strip')} data-quota-readout="">
       <ul aria-label="Logins" className="fy-login-strip__row" ref={row}>
         {entries.map((entry, index) => (
-          <Chip entry={entry} hidden={index >= count} key={entry.login.id} />
+          <Chip daemon={daemon} entry={entry} hidden={index >= count} key={entry.login.id} />
         ))}
       </ul>
-      {count < entries.length ? <More entries={entries.slice(count)} /> : null}
+      {count < entries.length ? <More daemon={daemon} entries={entries.slice(count)} /> : null}
     </div>
   );
 }
@@ -160,5 +197,5 @@ export function QuotaReadout({ client, now }: { readonly client: LoginsClient; r
         No logins
       </span>
     );
-  return <LoginStrip logins={list.logins} {...(now === undefined ? {} : { now })} />;
+  return <LoginStrip daemon={daemonOfClient(client)} logins={list.logins} {...(now === undefined ? {} : { now })} />;
 }

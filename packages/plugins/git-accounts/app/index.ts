@@ -29,10 +29,18 @@ export default provideToShell(
         panel: ({
           connected,
           onConnected,
+          expectedLogin,
         }: {
           readonly connected: number;
           readonly onConnected: (id: string) => void;
-        }) => createElement(ConnectPanel, { client, connected, onConnected }),
+          readonly expectedLogin?: string;
+        }) =>
+          createElement(ConnectPanel, {
+            client,
+            connected,
+            onConnected,
+            ...(expectedLogin === undefined ? {} : { expectedLogin }),
+          }),
       }),
     },
   },

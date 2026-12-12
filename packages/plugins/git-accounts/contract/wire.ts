@@ -108,12 +108,17 @@ export const GitDeviceFlowSchema = z.strictObject({
 });
 export type GitDeviceFlow = z.infer<typeof GitDeviceFlowSchema>;
 
+/** A GitHub login as GitHub writes it: letters, digits and hyphens, 1 to 39. */
+export const GitLoginSchema = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/u, 'a GitHub login');
+
 export const GitDeviceFlowStatusSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('pending'), interval: z.number().int().min(1).max(3600) }),
   z.strictObject({ status: z.literal('slow_down'), interval: z.number().int().min(1).max(3600) }),
   z.strictObject({ status: z.literal('done'), accountId: GitAccountIdSchema, login: z.string().min(1).max(100) }),
   z.strictObject({ status: z.literal('expired') }),
   z.strictObject({ status: z.literal('denied') }),
+  /** The flow named the login it expected and GitHub approved someone else: nothing was stored (B5-19 S7). */
+  z.strictObject({ status: z.literal('wrong_login'), expectedLogin: GitLoginSchema, signedInAs: GitLoginSchema }),
 ]);
 export type GitDeviceFlowStatus = z.infer<typeof GitDeviceFlowStatusSchema>;
 
@@ -143,6 +148,8 @@ export const GIT_ACCOUNT_CODES = {
   keyCleanupManual: 'key_cleanup_manual',
   /** The daemon's scratch folder sits where `git` cannot be fenced into it (a `:` in its parent's path). */
   scratchUnusable: 'scratch_unusable',
+  unknownProposal: 'unknown_proposal',
+  tooManyProposals: 'too_many_proposals',
 } as const;
 
 /** Where a person ends an OAuth app's access to their account. Shown, never opened for them. */
@@ -162,7 +169,11 @@ export const GitKeyKindSchema = z.enum(['auth', 'signing']);
 /** `ssh`: an ed25519 key held by a per-account ssh-agent. `gpg`: an OpenPGP key held by an in-memory signer. */
 export const GitKeyFormatSchema = z.enum(['ssh', 'gpg']);
 export type GitKeyFormat = z.infer<typeof GitKeyFormatSchema>;
-export const GitConnectRequestSchema = z.strictObject({ signingFormat: GitKeyFormatSchema.default('ssh') });
+export const GitConnectRequestSchema = z.strictObject({
+  signingFormat: GitKeyFormatSchema.default('ssh'),
+  /** The login this sign-in is for (a project step needs one account). A different login is refused and nothing is stored. */
+  expectedLogin: GitLoginSchema.optional(),
+});
 /** The most an armored secret key may be (a 4096-bit RSA key with a few subkeys is about 10 KiB). */
 export const GPG_KEY_BLOCK_MAX = 24 * 1024;
 export type GitKeyKind = z.infer<typeof GitKeyKindSchema>;

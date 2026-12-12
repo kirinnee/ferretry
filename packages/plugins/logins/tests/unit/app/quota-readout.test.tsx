@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { noteClientDaemon } from '@ferretry/app/testing';
 import { QuotaReadout } from '../../../app/features/quota-readout.tsx';
 import { attentionRank, chipNames, fitCount, loginGlance, quotaOf } from '../../../app/lib/login-glance.ts';
 import { login, loginList } from '../cli/fakes.ts';
@@ -148,6 +149,29 @@ describe('the status-area strip', () => {
     // The old script is gone.
     expect(root.textContent).not.toContain('quota');
     expect(root.textContent).not.toContain('@');
+    await view.unmount();
+  });
+
+  it('makes the needs-sign-in chip a link to Settings › Logins, with a name that says what to do', async () => {
+    const client = scripted({
+      'GET /v1/logins': loginList(
+        word('needs_sign_in'),
+        login({ id: 'ok', usage: { fiveHour: { usedPercent: 38 }, weekly: {} } }),
+      ),
+    });
+    noteClientDaemon(client, 'alpha');
+    const view = await mount(<QuotaReadout client={client} now={NOW} />);
+    await settle();
+    const links = view.container.querySelectorAll('a[data-quota-sign-in]');
+    expect(links).toHaveLength(1);
+    const link = links[0] as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toEndWith('/settings/logins/logins');
+    expect(link.getAttribute('href')).toContain('alpha');
+    expect(link.getAttribute('aria-label')).toContain('needs sign-in');
+    expect(link.getAttribute('aria-label')).toContain('open Logins to sign in');
+    expect(link.closest('[data-quota-login="needs-sign-in"]')).not.toBeNull();
+    // A login that is fine stays a plain chip.
+    expect(view.container.querySelector('[data-quota-login="ok"] a')).toBeNull();
     await view.unmount();
   });
 

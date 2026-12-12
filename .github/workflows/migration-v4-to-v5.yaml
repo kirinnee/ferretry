@@ -50,7 +50,7 @@ jobs:
           run=true
           if [ "${EVENT}" = push ] && [ "${REF}" != refs/heads/main ] && [[ ${BEFORE} =~ [1-9a-f] ]]; then
             if files="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${GITHUB_SHA}" --paginate --jq '.files[].filename' 2>/dev/null)"; then
-              if ! grep -qE '^(migration/|packages/|scripts/ci/|nix/|flake\.(nix|lock)$|package\.json$|bun\.lock$|\.github/(actions/|workflows/migration-v4-to-v5\.yaml$))' <<<"${files}"; then run=false; fi
+              if ! grep -qE '^(migration/|packages/|scripts/ci/|nix/|flake\.(nix|lock)$|package\.json$|bun\.lock$|tsconfig\.json$|\.github/(actions/|workflows/migration-v4-to-v5\.yaml$))' <<<"${files}"; then run=false; fi
             fi
           fi
           echo "run=${run}" >>"${GITHUB_OUTPUT}"

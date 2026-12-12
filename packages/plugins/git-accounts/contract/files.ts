@@ -1,6 +1,7 @@
 import { type ConfigDef, defineConfig, defineState } from '@ferretry/kernel/contract';
 import { defineSealedDocument } from '@ferretry/core-vault/contract';
 import { GitAccountsConfigSchema, gitAccountsLoosens } from './config.ts';
+import { GitOwnersSchema, gitOwnersLoosens } from './owner-map.ts';
 import { GitAccountsFileSchema } from './wire.ts';
 
 /** `state/git-accounts/accounts.json`: who is connected, in the clear (no token, no key material). */
@@ -37,3 +38,17 @@ export const GitAccountsConfigDef = GitAccountsConfigFile as ConfigDef;
  * `<account id>:gpg`, unsealed only in the daemon’s in-memory signer.
  */
 export const GIT_ACCOUNT_KEYS = defineSealedDocument({ name: 'keys', path: 'keys.json' });
+
+/**
+ * `config/git-owners.yaml`: which connected account acts for which GitHub owner (B5-19). Any change decides whose token and key
+ * a ferret pushes with, so every one is a loosening: held for the owner unless the owner wrote it. No agent may name the file
+ * (`personOnly`, and it is not in the agent reach table).
+ */
+export const GitOwnersConfigFile = defineConfig({
+  file: 'git-owners.yaml',
+  schema: GitOwnersSchema,
+  axis: 'configure',
+  loosens: gitOwnersLoosens,
+  personOnly: true,
+});
+export const GitOwnersConfigDef = GitOwnersConfigFile as ConfigDef;

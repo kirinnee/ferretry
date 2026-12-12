@@ -189,6 +189,13 @@
 .fy-login-chip__name {
   color: var(--fg);
 }
+.fy-login-chip__link {
+  align-items: center;
+  color: inherit;
+  display: inline-flex;
+  gap: 6px;
+  text-decoration: none;
+}
 .fy-login-chip[data-tone='warn'] .fy-login-chip__text {
   color: var(--warn);
 }

@@ -1,16 +1,19 @@
 import type { GitProvider } from '../../../contract/index.ts';
+import type { HostOf } from './ssh-alias.ts';
 
 /**
  * Which host and `owner/name` a git remote URL names, in every spelling git accepts: `https://host/o/r(.git)`,
  * `ssh://git@host/o/r(.git)` and `git@host:o/r(.git)`.
  *
  * COPIED from Board's `daemon/lib/github/remote.ts` `parseGitRemote` (r9 B5 decision): Board's contract does not export
- * it, and a plugin may not import another plugin's daemon code. Board's also resolves SSH host aliases; this one reads the
- * host as written. Keep the two patterns in step.
+ * it, and a plugin may not import another plugin's daemon code. It reads the host as written; an SSH alias is resolved
+ * by `describeRemoteVia` below. Keep the two patterns in step.
  */
 interface GitRemote {
   readonly host: string;
   readonly repo: string;
+  /** Reached over SSH (`ssh://` or `git@host:o/r`), so its host may be an alias in the ssh config, not a real host. */
+  readonly ssh: boolean;
 }
 
 const PATH = String.raw`([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?`;
@@ -20,10 +23,14 @@ const SCP = new RegExp(String.raw`^(?:[^@/:]+@)?([A-Za-z0-9][A-Za-z0-9._-]*):(?!
 
 export const parseGitRemote = (url: string): GitRemote | null => {
   const trimmed = url.trim();
-  for (const pattern of [HTTPS, SSH_URL, SCP]) {
+  for (const [pattern, ssh] of [
+    [HTTPS, false],
+    [SSH_URL, true],
+    [SCP, true],
+  ] as const) {
     const match = pattern.exec(trimmed);
     if (match?.[1] !== undefined && match[2] !== undefined && match[3] !== undefined)
-      return { host: match[1].toLowerCase(), repo: `${match[2]}/${match[3]}` };
+      return { host: match[1].toLowerCase(), ssh, repo: `${match[2]}/${match[3]}` };
   }
   return null;
 };
@@ -34,12 +41,31 @@ const GITHUB_HOSTS: ReadonlySet<string> = new Set(['github.com', 'ssh.github.com
  * What a project shows of a remote: `https://<host>/<owner>/<name>` and the provider. The text as written is NEVER
  * kept: an `https://user:token@host/...` remote carries a credential, and this record is listed to every caller.
  */
-export const describeRemote = (url: string): { remote: string; provider?: GitProvider } | undefined => {
+export const describeRemote = (
+  url: string,
+  resolvedHost?: string,
+): { remote: string; provider?: GitProvider } | undefined => {
   const parsed = parseGitRemote(url);
   if (parsed === null) return undefined;
-  const github = GITHUB_HOSTS.has(parsed.host);
+  const github = GITHUB_HOSTS.has(resolvedHost ?? parsed.host);
   const host = github ? 'github.com' : parsed.host;
   return { remote: `https://${host}/${parsed.repo}`, ...(github ? { provider: 'github' as const } : {}) };
+};
+
+/**
+ * {@link describeRemote} for a remote whose SSH host may be a nickname (`github-atomi:Org/repo.git`): when the host as
+ * written is not GitHub's, `hostOf` says where the alias really goes, and a GitHub answer reads as GitHub. A host that
+ * cannot be told (or is another host) stays as written.
+ */
+export const describeRemoteVia = async (
+  url: string,
+  hostOf: HostOf,
+): Promise<{ remote: string; provider?: GitProvider } | undefined> => {
+  const parsed = parseGitRemote(url);
+  if (parsed === null) return undefined;
+  if (!parsed.ssh || GITHUB_HOSTS.has(parsed.host)) return describeRemote(url);
+  const resolved = await hostOf(parsed.host);
+  return describeRemote(url, resolved !== null && GITHUB_HOSTS.has(resolved) ? resolved : undefined);
 };
 
 /**

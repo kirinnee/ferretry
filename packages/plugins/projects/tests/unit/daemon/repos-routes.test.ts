@@ -102,6 +102,7 @@ describe('GET /v1/projects/:id/repos', () => {
     expect(got.json).toEqual({
       repos: [{ path: 'gone', remote: 'https://github.com/o/gone', provider: 'github', account: 'work' }],
       truncated: true,
+      truncatedBy: 'refused',
     });
     expect(store.file.projects[0]?.repos?.[0]?.account).toBe('work');
   });
@@ -125,7 +126,11 @@ describe('GET /v1/projects/:id/repos', () => {
       },
     };
     const got = answer(await reposRoute(registry, { browser: wide })(callWith(undefined, { id })));
-    expect(got.json).toEqual({ repos: [{ path: 'wide-one', account: 'work' }], truncated: true });
+    expect(got.json).toEqual({
+      repos: [{ path: 'wide-one', account: 'work' }],
+      truncated: true,
+      truncatedBy: 'refused',
+    });
     expect(store.file.projects[0]?.repos).toEqual([{ path: 'wide-one', account: 'work' }]);
   });
   test('a child whose names the sign-in look could not read to the end (R3) is not indexed and truncates the answer: what was stored, and its account link, stay', async () => {
@@ -144,7 +149,7 @@ describe('GET /v1/projects/:id/repos', () => {
       holdsSignIn: async path => (path.endsWith('/app') ? 'partial' : false),
     };
     const got = answer(await reposRoute(registry, { browser: unseen })(callWith(undefined, { id })));
-    expect(got.json).toEqual({ repos: [{ path: 'stored', account: 'work' }], truncated: true });
+    expect(got.json).toEqual({ repos: [{ path: 'stored', account: 'work' }], truncated: true, truncatedBy: 'refused' });
     expect(store.file.projects[0]?.repos).toEqual([{ path: 'stored', account: 'work' }]);
   });
   test('a project folder outside the home folder is scanned, and the answer has no field about the home', async () => {
@@ -176,7 +181,11 @@ describe('GET /v1/projects/:id/repos', () => {
       };
       return { ...world, scan, opened };
     };
-    const SAVED = { repos: [{ path: 'saved', remote: 'https://github.com/o/saved' }], truncated: true };
+    const SAVED = {
+      repos: [{ path: 'saved', remote: 'https://github.com/o/saved' }],
+      truncated: true,
+      truncatedBy: 'refused',
+    };
 
     test('a use-only device reads what was saved, starts no scan and touches nothing outside the home', async () => {
       const { registry, id, scan, opened, store } = await outside();
@@ -330,7 +339,7 @@ describe('GET /v1/projects/:id/repos', () => {
     // the owner's home is somewhere else and this project sits in ANOTHER user's home: refused on principle
     const other: FolderBrowser = { ...browser, home: async () => '/home/someone' };
     const got = answer(await reposRoute(registry, { browser: other })(callWith(undefined, { id }, OWNER)));
-    expect(got.json).toEqual({ repos: [{ path: 'kept', account: 'work' }], truncated: true });
+    expect(got.json).toEqual({ repos: [{ path: 'kept', account: 'work' }], truncated: true, truncatedBy: 'refused' });
     expect(store.file.projects[0]?.repos).toEqual([{ path: 'kept', account: 'work' }]);
   });
   test('an unknown project is 404 and a bad id is 400', async () => {

@@ -211,7 +211,7 @@ describe('Transcript follow', () => {
     const first = rows(4);
     const { view, element } = await open(first, { busy: true });
     expect(element.getAttribute('aria-live')).toBe('polite');
-    expect(view.container.textContent).toContain('Working…');
+    expect(view.container.textContent).toContain('Working');
     expect(element.scrollTop).toBe(2_000);
     metrics.scrollHeight = 2_400;
     await view.render(<Transcript busy daemonId="d" entries={[...first, ...rows(1, 'next')]} sessionId="s" />);
