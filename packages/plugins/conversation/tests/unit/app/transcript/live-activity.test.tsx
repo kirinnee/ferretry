@@ -135,18 +135,18 @@ describe('LiveActivityLine', () => {
     );
     const status = view.root.findByProps({ role: 'status' });
     expect(status.props['data-activity-harness']).toBe('claude');
-    expect(textOf(view.toJSON())).toBe('Pontificating… 42s · ↓ 3.1k tokens');
+    expect(textOf(view.toJSON())).toBe('Pontificating · 42 s · 3.1k tokens out');
   });
 
-  test('falls back to the daemon’s sentence, then to Working…', () => {
+  test('falls back to the daemon’s sentence, then to Working', () => {
     expect(textOf(render(<LiveActivityLine activity={null} fallback="Editing app.tsx (3s)" />).toJSON())).toBe(
       'Editing app.tsx',
     );
     const bare = render(<LiveActivityLine activity={{ harness: 'codex', verb: 'Working…' }} />);
-    expect(textOf(bare.toJSON())).toBe('Working…');
+    expect(textOf(bare.toJSON())).toBe('Working');
     const none = render(<LiveActivityLine activity={null} />);
     expect(none.root.findByProps({ role: 'status' }).props['data-activity-harness']).toBe('unknown');
-    expect(textOf(none.toJSON())).toBe('Working…');
+    expect(textOf(none.toJSON())).toBe('Working');
   });
 });
 
@@ -174,7 +174,7 @@ describe('LiveActivityLine with the turn’s own clock', () => {
         turnStartedAt={TURN}
       />,
     );
-    expect(textOf(view.toJSON())).toBe('Pontificating… 41s · ↓ 3.1k · ↑ 48k');
+    expect(textOf(view.toJSON())).toBe('Pontificating · 41 s · 48k tokens in · 3.1k tokens out');
     expect(detailOf(view).props['data-live-elapsed']).toBe('41');
     expect(detailOf(view).props['data-live-output']).toBe('3100');
     expect(detailOf(view).props['data-live-input']).toBe('48000');
@@ -182,7 +182,7 @@ describe('LiveActivityLine with the turn’s own clock', () => {
     scheduler.advance(599);
     expect(detailOf(view).props['data-live-elapsed']).toBe('41');
     scheduler.advance(1);
-    expect(textOf(view.toJSON())).toBe('Pontificating… 42s · ↓ 3.1k · ↑ 48k');
+    expect(textOf(view.toJSON())).toBe('Pontificating · 42 s · 48k tokens in · 3.1k tokens out');
     run(() => view.unmount());
   });
 
@@ -196,7 +196,7 @@ describe('LiveActivityLine with the turn’s own clock', () => {
         turnStartedAt={TURN}
       />,
     );
-    expect(textOf(view.toJSON())).toBe('Editing app.tsx 5s · ↓ — · ↑ —');
+    expect(textOf(view.toJSON())).toBe('Editing app.tsx · 5 s');
     expect(detailOf(view).props['data-live-output']).toBeUndefined();
     expect(detailOf(view).props['data-live-input']).toBeUndefined();
     run(() => view.unmount());
@@ -231,7 +231,7 @@ describe('LiveActivityLine with the turn’s own clock', () => {
         turnStartedAt={TURN}
       />,
     );
-    expect(textOf(view.toJSON())).toBe('Working… 0s · ↓ 1.2k · ↑ —');
+    expect(textOf(view.toJSON())).toBe('Working · 0 s · 1.2k tokens out');
     run(() => view.unmount());
   });
 
@@ -250,7 +250,7 @@ describe('LiveActivityLine with the turn’s own clock', () => {
         live={liveSample({ outputTokens: 5 })}
       />,
     );
-    expect(textOf(view.toJSON())).toBe('Pontificating… 42s · ↓ 3.1k tokens');
+    expect(textOf(view.toJSON())).toBe('Pontificating · 42 s · 3.1k tokens out');
     expect(detailOf(view).props['data-live-elapsed']).toBeUndefined();
     expect(detailOf(view).props['data-live-output']).toBeUndefined();
     run(() => view.unmount());

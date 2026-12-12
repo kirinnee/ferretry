@@ -23,6 +23,7 @@ import { CarrierRouter } from '../../../app/carriers/router.ts';
 import { connector, fakeDeviceClaims } from '@ferretry/app/testing';
 import { waitFor } from '../support/wait-for.ts';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
+import { testDaemon } from '../../../../../core/kernel/testing/test-daemon.ts';
 
 const ROOT = join(import.meta.dir, '../../../../../..');
 /** Two loopback ports the system picks (port 0); both are held while they are read so they differ, then released for the daemon and the relay. */
@@ -168,8 +169,9 @@ test('C-80c real daemon: forged relay stops back off; revoked devices and shutdo
       },
     },
   });
+  const launch = testDaemon(join(ROOT, 'packages/core/kernel/host/fyd.ts'), [preload]);
   const child = Bun.spawn({
-    cmd: [process.execPath, '--preload', preload, join(ROOT, 'packages/core/kernel/host/fyd.ts')],
+    cmd: [...launch.cmd],
     cwd: ROOT,
     env: {
       PATH: process.env.PATH,
@@ -181,6 +183,7 @@ test('C-80c real daemon: forged relay stops back off; revoked devices and shutdo
       FY_RELAY_DIRECTORY_ORIGIN: 'off',
       FY_UPDATE_CHECK: 'off',
       FYD_BACKGROUND_DELAY_SECONDS: '3600',
+      ...launch.env,
     },
     stdin: 'ignore',
     stdout: 'ignore',
