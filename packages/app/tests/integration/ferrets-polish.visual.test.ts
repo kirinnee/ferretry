@@ -187,7 +187,8 @@ describe('Info › Project', () => {
         tab.setDefaultTimeout(30_000);
         try {
           await tab.goto(`${origin}/d/ws/ferrets/zoe/chat?project=1&theme=studio-${mode}`);
-          await tab.getByRole('button', { name: 'Options' }).click();
+          // The header's Options menu, not the drawer's separate "Ferret list options" button.
+          await tab.getByRole('button', { name: 'Options', exact: true }).click();
           await tab.locator('[data-info-toggle]').click();
           const row = tab.locator('[data-info-row="Project"] dd');
           await row.waitFor();
