@@ -146,6 +146,40 @@ const STATES: readonly {
     },
   },
   {
+    name: 'unscanned-settings',
+    query: 'view=settings&setup=done&repos=unscanned',
+    act: async (page, phone) => {
+      await page.waitForSelector(phone ? '[data-settings-toggle="repos"]' : '[data-settings-section]');
+      await open(page, phone, 'repos');
+    },
+    waitFor: () => '[data-repo-row]',
+    check: async page => {
+      expect(await page.locator('[data-repo-row]').count()).toBe(3);
+    },
+  },
+  {
+    name: 'unscanned-detail',
+    query: 'view=detail&setup=done&repos=unscanned',
+    waitFor: () => '[data-project-repo]',
+    check: async page => {
+      expect(await page.locator('[data-project-repo]').count()).toBe(3);
+    },
+  },
+  {
+    name: 'scanning-settings',
+    query: 'view=settings&setup=done&repos=scanning',
+    act: async (page, phone) => {
+      await page.waitForSelector(phone ? '[data-settings-toggle="repos"]' : '[data-settings-section]');
+      await open(page, phone, 'repos');
+    },
+    waitFor: () => '[data-step-wait-detail]',
+    check: async page => {
+      expect(await page.locator('[data-step-wait-detail]').first().innerText()).toBe(
+        '312 folders checked · 3 repos found',
+      );
+    },
+  },
+  {
     name: 'banner',
     query: 'view=detail&setup=none',
     waitFor: () => '[data-setup-banner]',

@@ -8,7 +8,7 @@
  */
 import { Spinner } from '@ferretry/app/ui';
 import { TriangleAlert } from 'lucide-react';
-import { type FormEvent, useId, useState } from 'react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
   cloneAddressHasCredentials,
   CloneRepoCredentialsMessage,
@@ -18,6 +18,9 @@ import {
 import type { ProjectsClient } from '../../lib/client.ts';
 import { reasonOf } from '../../lib/client.ts';
 import { CLONE_ADDRESS_UNUSABLE, CLONE_PATIENCE } from '../../lib/registration-model.ts';
+import { readRepos } from '../project-setup/read-repos.ts';
+import { type ScanProgress, scanLine } from '../project-setup/repos-model.ts';
+import { StepWait } from '../project-setup/step-wait.tsx';
 import { cloneRepo } from './clone-repo-api.ts';
 
 export function ProjectRepos({
@@ -27,7 +30,7 @@ export function ProjectRepos({
 }: {
   readonly client: ProjectsClient;
   readonly project: ProjectInfo;
-  /** Called after the daemon cloned and kept the repository: the page reads the registry again. */
+  /** Called after the daemon cloned or scanned and kept the repositories: the page reads the registry again. */
   readonly onCloned: () => void;
 }) {
   const urlId = useId();
@@ -36,6 +39,33 @@ export function ProjectRepos({
     { readonly kind: 'idle' } | { readonly kind: 'busy' } | { readonly kind: 'refused'; readonly message: string }
   >({ kind: 'idle' });
   const repos = project.repos ?? [];
+  // A record with no repos was never scanned (registering a folder does not scan; only the create wizard does), so the page
+  // scans once on open, with the scan's own live counts. Decided on open: a folder with no repos must not scan in a loop.
+  const [look, setLook] = useState<
+    | { readonly kind: 'idle' }
+    | { readonly kind: 'scanning'; readonly progress: ScanProgress }
+    | { readonly kind: 'failed'; readonly message: string }
+  >(() =>
+    repos.length === 0 ? { kind: 'scanning', progress: { foldersChecked: 0, reposFound: 0 } } : { kind: 'idle' },
+  );
+  const [scanOnOpen] = useState(look.kind === 'scanning');
+  const kept = useRef(onCloned);
+  kept.current = onCloned;
+  useEffect(() => {
+    if (!scanOnOpen) return undefined;
+    let live = true;
+    readRepos(client, project.id, progress => live && setLook({ kind: 'scanning', progress })).then(
+      () => {
+        if (!live) return;
+        setLook({ kind: 'idle' });
+        kept.current();
+      },
+      (cause: unknown) => live && setLook({ kind: 'failed', message: reasonOf(cause) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [client, project.id, scanOnOpen]);
   const typed = url.trim();
   const parsed = CloneRepoRequestSchema.safeParse({ url: typed });
   const usable = parsed.success;
@@ -58,7 +88,17 @@ export function ProjectRepos({
   return (
     <div className="grid gap-sm" data-project-repos={repos.length === 0 ? 'none' : 'some'}>
       {repos.length === 0 ? (
-        <p className="m-0 text-meta text-faint">No repository has been found in this project’s folder yet.</p>
+        look.kind === 'scanning' ? (
+          <div data-project-repos-scan="scanning">
+            <StepWait active label="Looking for repos…" detail={scanLine(look.progress)} />
+          </div>
+        ) : look.kind === 'failed' ? (
+          <p className="m-0 text-meta text-err" role="alert" data-project-repos-scan="failed">
+            Could not look for repos: {look.message}
+          </p>
+        ) : (
+          <p className="m-0 text-meta text-faint">No repository has been found in this project’s folder yet.</p>
+        )
       ) : (
         <ul className="m-0 grid list-none gap-xs p-0">
           {repos.map(repo => (

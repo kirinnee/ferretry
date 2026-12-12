@@ -79,7 +79,10 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
     });
   };
 
-  // REPOS. What the registry already holds is drawn at once; "Scan again" walks the folder (a job, with live counts).
+  // REPOS. What the registry already holds is drawn at once; "Scan again" walks the folder (a job, with live counts). A
+  // project whose record holds no repos was never scanned (only the create wizard scans, registering does not), so it
+  // opens with a scan instead of drawing an empty record. Decided once, on open: a scan that finds nothing must not loop.
+  const [scanOnOpen] = useState(() => (project.repos ?? []).length === 0);
   const [scans, setScans] = useState(0);
   const [reposState, setReposState] = useState<ReposState>('ready');
   const held = useRef(project.repos ?? []);
@@ -95,9 +98,9 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   const onReposState = useCallback(
     (state: ReposState) => {
       setReposState(state);
-      if (state === 'ready' && scans > 0) void refresh();
+      if (state === 'ready' && (scans > 0 || scanOnOpen)) void refresh();
     },
-    [refresh, scans],
+    [refresh, scans, scanOnOpen],
   );
 
   // DEFAULTS. The runtime picked ('' is the machine's) against the one the file names.
@@ -171,7 +174,11 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
             SECTION_TITLES.repos,
             reposLine(project.repos?.length),
             <>
-              <ReposSection key={scans} read={scans === 0 ? readSaved : readScan} onState={onReposState} />
+              <ReposSection
+                key={scans}
+                read={scans === 0 && !scanOnOpen ? readSaved : readScan}
+                onState={onReposState}
+              />
               <Button
                 variant="outline"
                 className="min-h-control justify-self-start"
