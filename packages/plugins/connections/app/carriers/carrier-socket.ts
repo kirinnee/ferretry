@@ -39,6 +39,7 @@ import { RELAY_SESSION_CONCLUDED_CLOSE_CODE } from '@ferretry/kernel/wire';
 import type { RelayCarrierSocket } from '../adapters/browser-relay-dial.ts';
 import type { CarrierSessionEnd } from '../lib/carrier-drops.ts';
 import { type ConnectionMethod, describeConnectionMethod } from '../lib/connection.ts';
+import { utf8Length } from '../lib/connection-stats.ts';
 import { RELAY_KEEPALIVE_DEADLINE_MS, RELAY_KEEPALIVE_INTERVAL_MS } from '../../contract/index.ts';
 import { BUSY_RETRIES_MAX, busyRetryDelayMs, keepaliveDeadlineMs, RTT_WINDOW } from '../lib/keepalive-timing.ts';
 import { rendezvousRefusal } from '../lib/rendezvous-refusal.ts';
@@ -160,6 +161,10 @@ export interface WalkObserver {
    * is never answered reports nothing here — that is a drop (`dropped`), not a long round trip.
    */
   rtt?(method: ConnectionMethod, ms: number): void;
+  /** This side sent a `fy-ping` (answered or not): the count the "missed pings" share is taken against. */
+  pinged?(method: ConnectionMethod): void;
+  /** The session carried `bytes` in or out on this carrier: what the live throughput figure is counted from. */
+  carried?(method: ConnectionMethod, direction: 'in' | 'out', bytes: number): void;
   /** The last round trip known to this machine, in ms: what a session's keepalive assumes before it has measured one. */
   knownRtt?(): number | undefined;
   /**
@@ -383,8 +388,18 @@ class WalkingSocket implements ScopedSocket {
       keyed: () => {
         this.#keyed = true;
       },
-      send: bytes => this.#carryOnSend()?.send(bytes),
-      sendText: text => this.#carryOnSend()?.sendText(text),
+      send: bytes => {
+        const socket = this.#carryOnSend();
+        if (socket === undefined) return;
+        socket.send(bytes);
+        this.#carried('out', bytes.byteLength);
+      },
+      sendText: text => {
+        const socket = this.#carryOnSend();
+        if (socket === undefined) return;
+        socket.sendText(text);
+        this.#carried('out', utf8Length(text));
+      },
       close: (code, reason) => this.#closeFromSession(code ?? 1000, reason ?? 'the browser closed this session'),
       accepted: () => this.#accept(),
       onward: () => this.#onward(),
@@ -700,6 +715,7 @@ class WalkingSocket implements ScopedSocket {
       };
       socket.onText = text => {
         if (!inbound()) return;
+        this.#carried('in', utf8Length(text));
         // The round trip is worked out first (it reads `#forgiven`, which `#alive` clears) but reported last: the
         // observer is a reader of the link, so a failure in it must never come before, or into, the receive path.
         const sample = text === HEARTBEAT_RESPONSE ? this.#ponged() : undefined;
@@ -719,6 +735,7 @@ class WalkingSocket implements ScopedSocket {
           }
         }
         if (!inbound()) return;
+        this.#carried('in', bytes.byteLength);
         this.#alive();
         this.events.onBinary(bytes);
       };
@@ -894,6 +911,9 @@ class WalkingSocket implements ScopedSocket {
 
   #ping(withinMs: number): void {
     this.#socket?.sendText(HEARTBEAT_REQUEST);
+    // Counted only once the daemon accepted the session: a pong is only ever measured from then on.
+    if (this.#phase === 'accepted') this.#observed(() => this.walk.observer.pinged?.(this.#method));
+    this.#carried('out', HEARTBEAT_REQUEST.length);
     if (this.#pingSentAts.length >= PINGS_IN_FLIGHT_MAX) {
       // Never reached while the deadline closes a silent socket; if it is, the oldest ping is given up and its pong,
       // should one still come, is skipped so the queue stays aligned with the pongs.
@@ -952,8 +972,19 @@ class WalkingSocket implements ScopedSocket {
   /** Tells the observer one round trip; whatever it does, it never reaches this socket. */
   #report(ms: number): void {
     if (this.#ended) return;
+    this.#observed(() => this.walk.observer.rtt?.(this.#method, ms));
+  }
+
+  /** Tells the observer the session carried `bytes` (only on a session that is serving). */
+  #carried(direction: 'in' | 'out', bytes: number): void {
+    if (this.#ended || this.#phase !== 'accepted') return;
+    this.#observed(() => this.walk.observer.carried?.(this.#method, direction, bytes));
+  }
+
+  /** Whatever an observer does, it never reaches this socket: a failed reader loses its sample and nothing else. */
+  #observed(tell: () => void): void {
     try {
-      this.walk.observer.rtt?.(this.#method, ms);
+      tell();
     } catch {
       // The link-quality reader failed: the carrier is unaffected, and the sample is simply lost.
     }
