@@ -13,6 +13,14 @@ import { parseSync } from 'oxc-parser';
 const REPO = resolve(import.meta.dir, '../../../../..');
 
 const MOVED: readonly string[] = [
+  'packages/plugins/conversation/app/chat/ledger-message.tsx',
+  'packages/plugins/conversation/app/chat/transcript-unbound-notice.tsx',
+  'packages/plugins/conversation/app/compact-at/compact-at-form.tsx',
+  'packages/plugins/conversation/app/composer/composer.tsx',
+  'packages/plugins/conversation/app/fork/fork-form.tsx',
+  'packages/plugins/conversation/app/questions/question-form.tsx',
+  'packages/plugins/conversation/app/queue/queue-page.tsx',
+  'packages/plugins/conversation/app/toolbar/hypermedia-panel.tsx',
   'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
   'packages/plugins/catalogs/app/features/catalogs/share-sheet.tsx',
   'packages/plugins/git-accounts/app/features/connect/code-card.tsx',
