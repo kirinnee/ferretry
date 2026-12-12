@@ -323,7 +323,15 @@ describe('Create a project', () => {
 
   it('clones into the picked folder, in a new folder named after the repository', async () => {
     const calls: Call[] = [];
-    const mounted = await mount(page(base(calls, { [REGISTER]: ANSWERED })));
+    // a clone is a job in the daemon: the registration answers it, here already done
+    const job = {
+      id: '66666666-6666-4666-8666-666666666666',
+      kind: 'clone',
+      phase: 'done',
+      project: ANSWERED,
+      startedAt: '2026-12-12T09:00:00.000Z',
+    };
+    const mounted = await mount(page(base(calls, { [REGISTER]: job })));
     await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await press(must(mounted.container.querySelector('[data-choice="clone"] input'), 'the clone source'));
     const url = must(

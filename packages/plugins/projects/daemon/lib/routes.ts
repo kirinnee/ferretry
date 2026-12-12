@@ -6,6 +6,7 @@ import {
   type RegisterProjectRequest,
   RegisterProjectRequestSchema,
 } from '../../contract/index.ts';
+import type { ProjectJobs } from '../features/jobs/index.ts';
 import { parseBody } from './body.ts';
 import type { ProjectRegistry } from './registry.ts';
 
@@ -16,12 +17,14 @@ export const listRoute =
     jsonResponse(await registry.list());
 
 /**
- * `POST /v1/projects`. A sole `path` policy failure is a parseable request the daemon refuses (422), unlike a
+ * `POST /v1/projects`. A clone is a job (B5-19 S3): it answers 202 at once with the job in its first phase, the clone runs
+ * in the daemon whether or not the tab stays, and `GET /v1/projects/jobs/:id` says where it is. Every other kind answers the
+ * record, as it always did. A sole `path` policy failure is a parseable request the daemon refuses (422), unlike a
  * malformed registration body (400): parseBody's structured issues are kept long enough to tell them apart without
  * treating every schema-invalid value as policy-refused.
  */
 export const registerRoute =
-  (registry: ProjectRegistry): RouteHandler =>
+  (registry: ProjectRegistry, jobs: ProjectJobs): RouteHandler =>
   async call => {
     let request: RegisterProjectRequest;
     try {
@@ -36,6 +39,15 @@ export const registerRoute =
         error.validationIssues[0].message === ProjectPathMustBeAbsoluteMessage;
       if (relativePathOnly) throw new ApiError(422, (error as ApiError).message, 'project_registration_failed');
       throw error;
+    }
+    if (request.kind === 'clone') {
+      // Refused BEFORE a job starts, the same 422 as any other kind: a clone must never make a second project inside one.
+      const inside = await registry.refuseInside(request);
+      if (inside !== undefined)
+        throw new ApiError(422, inside.message, INSIDE_PROJECT_CODE, undefined, { project: inside.project });
+      const started = jobs.startClone(report => registry.register(request, report));
+      if (!started.ok) throw new ApiError(429, started.error.message, started.error.code);
+      return jsonResponse(started.value, 202);
     }
     const registered = await registry.register(request);
     if (!registered.ok) {

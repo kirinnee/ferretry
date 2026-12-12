@@ -234,4 +234,37 @@ describe('RuntimeSelect words (O12 S2)', () => {
     expect(row).not.toContain('ready');
     await view.unmount();
   });
+
+  it('does not offer a runtime that cannot start: it is greyed, never chosen, and one plain reason says why with a way to fix it', async () => {
+    window.history.pushState({}, '', '/d/box/new');
+    const state: Harness = { value: 'codex-b', chosen: null };
+    const store = new AccountPickerStore({
+      catalog: async () => ({
+        accounts: [
+          pickerAccount({ wrapper: 'codex-b', available: false, unavailableReason: 'Codex is not installed' }),
+          pickerAccount({ wrapper: 'claude-a' }),
+        ],
+      }),
+      health: async () => ({ health: new Map(), error: null }),
+      checkHealth: async () => ({ health: new Map(), error: null }),
+    });
+    const view = await mount(host(store, state));
+    await settle();
+    await view.render(host(store, state));
+    await settle();
+
+    // The draft named the runtime that cannot start: the box moves to one that can.
+    expect(state.value).toBe('claude-a');
+    await openBox(view.container);
+    const grey = must(
+      optionsOpen().find(row => row.textContent?.includes('codex-b')),
+      'codex-b',
+    );
+    expect(grey.getAttribute('aria-disabled')).toBe('true');
+    const note = must(view.container.querySelector('[data-runtime-blocked]'), 'the reason');
+    expect(note.textContent).toContain('codex-b: Codex is not installed');
+    expect(note.querySelector('a')?.getAttribute('href')).toBe('/d/box/settings/runtimes/runtimes');
+    window.history.pushState({}, '', '/');
+    await view.unmount();
+  });
 });

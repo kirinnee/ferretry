@@ -8,6 +8,29 @@ function machine(answer: (call: Call) => Partial<SpawnResult> | 'throw', directo
   const calls: Call[] = [];
   const kernel = {
     spawn: {
+      start: (program: string, args: readonly string[], options?: { env?: unknown }) => {
+        const call = { program, args, env: options?.env };
+        calls.push(call);
+        const out = answer(call);
+        if (out === 'throw') throw new Error('Executable not found in $PATH');
+        const encoder = new TextEncoder();
+        const empty = () => new ReadableStream<Uint8Array>({ start: stream => stream.close() });
+        return {
+          pid: 1,
+          stdout: empty(),
+          stderr: new ReadableStream<Uint8Array>({
+            start: stream => {
+              if (out.stderr !== undefined) stream.enqueue(encoder.encode(out.stderr));
+              stream.close();
+            },
+          }),
+          write: () => undefined,
+          kill: () => undefined,
+          exited: Promise.resolve(out.exitCode ?? 0),
+          pipes: [],
+          closePipes: () => undefined,
+        };
+      },
       run: async (program: string, args: readonly string[], options?: { env?: unknown }) => {
         const call = { program, args, env: options?.env };
         calls.push(call);
@@ -16,6 +39,8 @@ function machine(answer: (call: Call) => Partial<SpawnResult> | 'throw', directo
         return { exitCode: 0, signal: null, stdout: '', stderr: '', ...out } as SpawnResult;
       },
     },
+    // `start` streams a child's stderr (git's progress); the same scripted answer, its `stderr` as the stream.
+    // (the `start` below is only reached by `gitClone`)
     roots: {
       root: (_name: string, scope?: { subfolder?: string }) =>
         ({
@@ -23,7 +48,8 @@ function machine(answer: (call: Call) => Partial<SpawnResult> | 'throw', directo
           stat: async (path: string) => (directories.includes(path) ? { kind: 'directory' } : undefined),
         }) as unknown as RootHandle,
     },
-  } as unknown as Pick<KernelPorts, 'roots' | 'spawn' | 'paths'>;
+    clock: { after: () => () => undefined },
+  } as unknown as Pick<KernelPorts, 'roots' | 'spawn' | 'paths' | 'clock'>;
   return { folders: kernelFolders(kernel), calls };
 }
 
@@ -62,13 +88,39 @@ describe('kernelFolders', () => {
     await ok.folders.gitClone('https://host/r.git', '/work/r');
     expect(ok.calls[0]).toEqual({
       program: 'git',
-      args: ['clone', '--', 'https://host/r.git', '/work/r'],
+      args: ['clone', '--progress', '--', 'https://host/r.git', '/work/r'],
       env: { GIT_ALLOW_PROTOCOL: 'https:ssh:file' },
     });
     await expect(machine(() => ({ exitCode: 1 })).folders.gitClone('https://h/r', '/w/r')).rejects.toThrow(
       'git clone failed',
     );
     await expect(machine(() => 'throw').folders.gitInit('/w/n')).rejects.toThrow('git init failed');
+  });
+
+  test('a clone tells git’s progress as it prints it, and a failure says git’s own sentence with the address left out', async () => {
+    const heard: unknown[] = [];
+    const progress = machine(() => ({
+      stderr:
+        "Cloning into 'r'...\rReceiving objects:  45% (45/100)\rReceiving objects: 100% (100/100), done.\nResolving deltas: 100% (5/5), done.\n",
+    }));
+    await progress.folders.gitClone('https://host/r.git', '/work/r', report => heard.push(report));
+    expect(heard).toEqual([
+      { phase: 'connecting', message: 'Connecting' },
+      { phase: 'receiving', percent: 45, message: 'Receiving objects' },
+      { phase: 'receiving', percent: 100, message: 'Receiving objects' },
+      { phase: 'resolving', percent: 100, message: 'Resolving deltas' },
+    ]);
+    const address = 'https://me:ghp_TOKEN@host/o/r.git';
+    const refused = machine(() => ({ exitCode: 128, stderr: `fatal: repository '${address}/' not found\n` }));
+    const failure = (await refused.folders.gitClone(address, '/work/r').then(
+      () => new Error('no failure'),
+      (error: unknown) => error,
+    )) as Error;
+    expect(failure.message).toContain('not found');
+    expect(failure.message).not.toContain('ghp_TOKEN');
+    await expect(machine(() => 'throw').folders.gitClone('https://h/r', '/w/r')).rejects.toThrow(
+      'git could not be started',
+    );
   });
 
   test('a new folder is made owner-only without creating parents, and a refusal is one plain sentence', async () => {
