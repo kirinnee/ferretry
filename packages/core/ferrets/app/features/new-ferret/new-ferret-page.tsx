@@ -666,6 +666,7 @@ export function NewFerretPage({
               </Button>
               <Button
                 aria-describedby={blocker === null ? undefined : CREATE_BLOCKER_ID}
+                busy={submitting}
                 disabled={!canSubmit}
                 onClick={() => void submit()}
                 type="button"

@@ -147,7 +147,7 @@ describe('the outbound file projection, base64 (R-0151)', () => {
 
   it('R-0151 a prefix of a value is not matched', async () => {
     const out = await new FakeRedaction(new Map([['V' as never, SINGLE]])).read(scope =>
-      redactedFile(`KEY=${SINGLE.slice(0, -2)}\r\n`, scope),
+      redactedFile(`ROW=${SINGLE.slice(0, -2)}\r\n`, scope),
     );
     should(out.covered).be.false();
   });
@@ -544,4 +544,35 @@ describe('a word passphrase assigned to a credential name stays masked (round 3 
         should(text.text === line).be.true();
       });
     });
+});
+
+describe('the file body net in an fs/file read (fix1 of the live Files masking)', () => {
+  const LAST = 'QyNTUxOQAAACDx';
+  const BODY = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW';
+  const read = async (text: string): Promise<string> =>
+    await new FakeRedaction(new Map()).read(async scope => (await redactedFile(text, scope)).text);
+
+  it('masks a PEM private key whole, short last line included, with BEGIN and END kept', async () => {
+    const pem = `-----BEGIN OPENSSH PRIVATE KEY-----\n${BODY}\n${LAST}\n-----END OPENSSH PRIVATE KEY-----\n`;
+    const out = await read(pem);
+    should(out.includes(LAST)).be.false();
+    should(out.includes(BODY)).be.false();
+    should(out.startsWith('-----BEGIN OPENSSH PRIVATE KEY-----\n')).be.true();
+    should(out.endsWith('-----END OPENSSH PRIVATE KEY-----\n')).be.true();
+    should(out.length === pem.length).be.true();
+  });
+
+  it('does not cut a stretch inside a PEM private key that spans a stretch boundary', async () => {
+    const filler = `${'x '.repeat(60 * 1024)}\n`;
+    const pem = `-----BEGIN PRIVATE KEY-----\n${`${BODY}\n`.repeat(800)}${LAST}\n-----END PRIVATE KEY-----\n`;
+    const out = await read(filler + pem);
+    should(out.includes(LAST)).be.false();
+    should(out.includes(BODY)).be.false();
+  });
+
+  it('masks a .netrc password and a DB_PASS value', async () => {
+    const out = await read('machine github.com login kirin password s3cretPassw0rd99\nDB_PASS=s3cretPassw0rd98\n');
+    should(out.includes('s3cretPassw0rd99')).be.false();
+    should(out.includes('s3cretPassw0rd98')).be.false();
+  });
 });

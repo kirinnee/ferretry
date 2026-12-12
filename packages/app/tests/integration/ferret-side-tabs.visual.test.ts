@@ -160,7 +160,19 @@ const clippedText = async (tab: Page, scope: string): Promise<string[]> =>
   }, scope);
 
 /** Shows a tab by its label: every tab is in the one row, which scrolls sideways, so a press brings it into view. */
+/** The group a tab is filed under (`groupTabs`): the first row's button a person taps before the tab itself. */
+const GROUP_OF: Readonly<Record<string, string>> = {
+  Console: 'Live',
+  Processes: 'Live',
+  Terminals: 'Live',
+  Browser: 'Live',
+  Files: 'Live',
+  Usage: 'Stats',
+  Insights: 'Stats',
+};
 const pickTab = async (tab: Page, label: string): Promise<void> => {
+  const group = GROUP_OF[label];
+  if (group !== undefined) await tab.locator(`${ASIDE} [data-tab-group="${group}"]`).click();
   await tab.locator(TABS, { hasText: label }).first().click();
 };
 
@@ -204,29 +216,31 @@ describe('the ferret page’s side panel at a desk', () => {
         await openColumn(tab);
         const labels = await tab.locator(TABS).allInnerTexts();
         expect(labels[0], 'the Console is the first tab, so it is easy to find').toBe('Console');
-        // ONE row, never wrapped, filed under named groups, and no tab hides behind a menu.
-        const rowHeight = await tab.evaluate(
-          aside => (document.querySelector(`${aside} [role="tablist"]`) as HTMLElement).getBoundingClientRect().height,
-          ASIDE,
-        );
-        expect(rowHeight, 'the tab row is one line').toBeLessThanOrEqual(40);
+        // TWO short rows: the groups first, then the open group's tabs under them. No long scroller, no menu.
         expect(await tab.locator(`${ASIDE} [data-phone-more]`).count(), 'no More menu').toBe(0);
-        expect(await tab.locator(`${ASIDE} [data-tab-group-label]`).allTextContents()).toEqual([
+        expect(await tab.locator(`${ASIDE} [data-tab-groups] [data-tab-group]`).allTextContents()).toEqual([
           'Live',
           'Work',
           'Setup',
           'Stats',
         ]);
-        expect(labels).toEqual(
-          expect.arrayContaining(['Processes', 'Terminals', 'Browser', 'Files', 'Usage', 'Insights']),
+        expect(labels, 'the open group draws only its own tabs').toEqual(
+          expect.arrayContaining(['Processes', 'Terminals', 'Browser', 'Files']),
         );
+        expect(labels).not.toContain('Usage');
         expect(
           await tab.evaluate(aside => {
-            const row = document.querySelector(`${aside} [role="tablist"]`) as HTMLElement;
-            return row.scrollWidth > row.clientWidth && row.hasAttribute('data-edge-end');
+            return [...document.querySelectorAll<HTMLElement>(`${aside} [data-side-tab-row] *`)].filter(
+              node => node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).overflowX !== 'visible',
+            ).length;
           }, ASIDE),
-          'the row scrolls sideways and fades its far edge',
-        ).toBe(true);
+          'nothing in the tab rows scrolls sideways',
+        ).toBe(0);
+        await tab.locator(`${ASIDE} [data-tab-group="Stats"]`).click();
+        expect(await tab.locator(TABS).allInnerTexts(), 'Stats shows its own tabs').toEqual(
+          expect.arrayContaining(['Usage', 'Insights']),
+        );
+        await tab.locator(`${ASIDE} [data-tab-group="Live"]`).click();
         expect(await shownPanels(tab)).toEqual(['terminals.console']);
         expect(await tab.locator(TOGGLE_SHOWN).count(), 'one toggle, in the top bar').toBe(1);
         expect(await tab.locator(`${ASIDE} ${TOGGLE_SHOWN}`).count(), 'and not in the tab row').toBe(0);
@@ -325,7 +339,7 @@ describe('the ferret page’s side panel at a desk', () => {
             )
             .map(chip => chip.textContent);
         }, TABS);
-        expect(cut, 'every tab shows its whole label (the row scrolls instead)').toEqual([]);
+        expect(cut, 'every tab shows its whole label (the tabs wrap instead)').toEqual([]);
         expect(await clippedText(tab, ASIDE)).toEqual([]);
         await pickTab(tab, 'Terminals');
         await shot(tab, DESK, mode, 'narrowest-terminal');

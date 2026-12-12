@@ -17,6 +17,7 @@ import {
   ProjectRegistered,
   ProjectRemoved,
   ProjectsFileSchema,
+  PROJECT_SETTINGS_CONFIG,
   ProjectsPort,
 } from './contract/index.ts';
 import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
@@ -74,6 +75,17 @@ export default definePlugin({
         audit: { record: PROJECT_REGISTERED_AUDIT },
         guard: { none: 'answers the registered record; no pane, page or vault text' },
       }),
+      // NEW in B5-19 S3, S4: where a clone or a repo scan stands (phase, git's own percent or the scan's own counts, and the
+      // project or the repositories when done).
+      route('GET /v1/projects/jobs/:id', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read of how far a clone or a scan has got' },
+        guard: {
+          none: "a phase, a percent, counts and the registered record or the repositories found (folder names and remote addresses, never with a password); the job id is the caller's own unguessable handle",
+        },
+      }),
       // NEW in 5.0 (`fy project remove`, §2.3): a person's act, never a ferret's.
       route('DELETE /v1/projects/:id', {
         minimum: 'operator',
@@ -119,6 +131,21 @@ export default definePlugin({
         audit: { skip: 'a read of repository folder names and remote addresses inside a registered project' },
         guard: {
           none: 'folder names and remote addresses (never with a password); no file content, no pane, page or vault text',
+        },
+      }),
+      // NEW in B5-19 S4: the same scan as the route above, run as a job so the wizard can show live counts; the answer is the job.
+      route('POST /v1/projects/:id/repos/scan', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemUse,
+        noStore: true,
+        naturallyIdempotent:
+          'a scan only reads the folder and replaces what it found with what it finds again, so a repeat after a lost answer is another job with the same result',
+        audit: {
+          skip: 'starts the same read of repository folder names and remote addresses the plain scan route does',
+        },
+        guard: {
+          none: 'a job in its first phase; folder names and remote addresses (never with a password) arrive through the job read',
         },
       }),
       // NEW in F-101: clone another repository into a project that already exists. A person's act that writes the disk.
@@ -216,6 +243,8 @@ export default definePlugin({
 
   data: {
     state: [PROJECTS_STATE],
+    // `config/projects/<project-id>.yaml`: a project's own settings (B5-19 S5). Removed with the project.
+    config: [PROJECT_SETTINGS_CONFIG],
     readModels: ['projects'],
     publishes: [ProjectRegistered, ProjectRemoved],
     // The file finder's index is refreshed when a ferret stops working in a project, or a project is registered or removed.

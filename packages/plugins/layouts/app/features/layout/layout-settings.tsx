@@ -79,7 +79,9 @@ export interface LayoutSettingsProps {
 
 export function LayoutSettings({ client, device, navCatalog, absentPanels }: LayoutSettingsProps) {
   const { state, refresh } = useLayouts(client);
-  const [busy, setBusy] = useState(false);
+  // Which write is running (a key), so only the button pressed shows the spinner while every control stays off.
+  const [working, setWorking] = useState<string | null>(null);
+  const busy = working !== null;
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [saveAs, setSaveAs] = useState('');
@@ -88,8 +90,8 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
 
   /** Runs one write on the daemon, then reads again; the refusal becomes the sentence the page shows. */
   const run = useCallback(
-    async (write: () => Promise<void>): Promise<string | undefined> => {
-      setBusy(true);
+    async (write: () => Promise<void>, key = 'write'): Promise<string | undefined> => {
+      setWorking(key);
       setNotice(undefined);
       try {
         await write();
@@ -100,7 +102,7 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
         setNotice(sentence);
         return sentence;
       } finally {
-        setBusy(false);
+        setWorking(null);
       }
     },
     [refresh],
@@ -182,12 +184,18 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
                 type="button"
                 size="sm"
                 variant="danger"
+                busy={working === 'reset'}
+                busyLabel="Resetting…"
                 disabled={busy}
                 onClick={() => {
-                  setConfirmingReset(false);
                   // On the device page "start over" is this device's own: the machine's layout, and every other device, stay as they are.
-                  if (device === undefined) void run(() => client.reset());
-                  else device.reset();
+                  if (device === undefined) {
+                    // The question stays up while the machine answers, so the spinner shows where it was pressed.
+                    void run(() => client.reset(), 'reset').then(() => setConfirmingReset(false));
+                  } else {
+                    setConfirmingReset(false);
+                    device.reset();
+                  }
                 }}
               >
                 Confirm reset
@@ -226,9 +234,11 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
             <Button
               type="button"
               size="sm"
+              busy={working === 'save'}
+              busyLabel="Saving…"
               disabled={busy || !LAYOUT_ID.test(saveAs)}
               onClick={() => {
-                void run(() => client.save(saveAs)).then(refusal => {
+                void run(() => client.save(saveAs), 'save').then(refusal => {
                   if (refusal === undefined) setSaveAs('');
                 });
               }}
@@ -249,8 +259,10 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
               type="button"
               size="sm"
               aria-label={`Remove ${layout.id}`}
+              busy={working === `remove:${layout.id}`}
+              busyLabel="Removing…"
               disabled={busy}
-              onClick={() => void run(() => client.remove(layout.id))}
+              onClick={() => void run(() => client.remove(layout.id), `remove:${layout.id}`)}
             >
               Remove
             </Button>
@@ -322,8 +334,10 @@ export function LayoutSettings({ client, device, navCatalog, absentPanels }: Lay
             <Button
               type="button"
               size="sm"
+              busy={working === 'share'}
+              busyLabel="Saving…"
               disabled={busy || changes === 0}
-              onClick={() => void run(() => shareWith(client, device.overrides))}
+              onClick={() => void run(() => shareWith(client, device.overrides), 'share')}
             >
               Use on all my devices
             </Button>
