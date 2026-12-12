@@ -32,7 +32,7 @@ import { credentialHarnesses, HARNESSES, type HarnessKind, harnessesName } from 
 import { AccountStatus } from '../shell/account-status.tsx';
 import { type AccountChanges, ChangeApplyPanel } from '../shell/apply-change-panel.tsx';
 import { currentDaemon, followInApp, tabHref } from '../shell/machine-route.ts';
-import { AddLoginSlot, SignInSlot } from './add-runtime-login-slots.tsx';
+import { AddLoginSlot, MachineSignInSlot, SignInSlot } from './add-runtime-login-slots.tsx';
 import type { MachineData } from './machine-data.ts';
 import {
   harnessInstalled,
@@ -167,7 +167,7 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
   const loginName = (item: PickableLogin): string =>
     item.machine === undefined
       ? loginDisplayName(item, data.credentials.logins, accounts)
-      : `${item.machine.label} · signed in on this machine`;
+      : `${item.machine.label} · signs in on this machine`;
   const set = (patch: Partial<AddRuntimeDraft>): void => setDraft(current => ({ ...current, ...patch }));
   const pickLogin = (id: string): void =>
     setDraft(current => ({
@@ -238,11 +238,14 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
             {signInFirst ? '. Sign in to its login before you launch it.' : ''}
           </p>
           {machineTool === undefined ? null : (
-            <p className="m-0 text-cell leading-base text-muted" data-add-runtime-machine-sign-in="">
-              {machineTool.label} signs in once for the whole machine, through its own program
-              {machineTool.command === undefined ? '' : ` (${machineTool.command.split('/').at(-1) ?? ''})`}: run it on{' '}
-              {machineName} to sign in, then launch.
-            </p>
+            <>
+              <p className="m-0 text-cell leading-base text-muted" data-add-runtime-machine-sign-in="">
+                {machineTool.label} signs in once for the whole machine, through its own program
+                {machineTool.command === undefined ? '' : ` (${machineTool.command.split('/').at(-1) ?? ''})`}: sign in
+                below, or run it on {machineName}, then launch.
+              </p>
+              <MachineSignInSlot tool={machineTool.harness} />
+            </>
           )}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -406,6 +409,7 @@ export function AddRuntime({ data, reload, changes, machine, machineName, online
           </>
         )}
         {noLogins ? addLogin : null}
+        {credential?.machine === undefined ? null : <MachineSignInSlot tool={credential.harness} />}
       </Field>
 
       {needsPlainProfile ? (
