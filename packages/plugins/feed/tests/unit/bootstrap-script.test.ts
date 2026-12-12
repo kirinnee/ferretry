@@ -386,7 +386,12 @@ describe('scripts/local/bootstrap-model-feed.sh against a fake gh', () => {
     const w = world({ liveKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' });
     const run = bootstrap(w);
     expect(run.status).toBe(1);
-    expect(run.err).toContain('GitHub rotated its secrets key; update the pin in model-feed-key.yaml in a PR');
+    expect(run.err).toContain(
+      "the pin in model-feed-key.yaml is not the model-feed environment's current secrets key; pin it in a reviewed PR",
+    );
+    expect(run.err).toContain('model-feed ENVIRONMENT itself');
+    expect(run.err).toContain('gh api repos/owner/name/environments/model-feed/secrets/public-key');
+    expect(run.err).toContain('script never updates it');
     expect(run.argv).not.toContain('workflow run');
   });
 });
