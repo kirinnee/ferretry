@@ -61,13 +61,9 @@ const importRoutes = (): Record<string, unknown> => ({
     setUp: true,
     defaultRuntime: 'claude-default',
     agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-    browserMode: 'headless',
-    browserProxy: null,
     browserPorts: 'random',
     browserFirewallFailure: 'warn',
     autoResume: true,
-    agendaMode: false,
-    publicUsageFeed: false,
     lastAutoResume: null,
     tools: [
       { harness: 'claude-code', label: 'Claude Code', installed: true, command: '/fake/bin/claude' },

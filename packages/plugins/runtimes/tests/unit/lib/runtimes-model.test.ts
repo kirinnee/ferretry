@@ -277,18 +277,14 @@ describe('C1 the parts of the model no file of Runtimes holds', () => {
 
   it('names every machine setting a change moves except the four runtimes.yaml holds', () => {
     const next = withMachine({
-      publicUsageFeed: true,
-      browserMode: 'window',
+      timeZone: 'Pacific/Auckland',
       defaultRuntime: 'claude-default',
       autoResume: false,
       browserPorts: 'per-user',
       browserFirewallFailure: 'refuse',
     });
 
-    expect(unownedChanges(before, next as never)).toEqual([
-      'the machine setting browserMode',
-      'the machine setting publicUsageFeed',
-    ]);
+    expect(unownedChanges(before, next as never)).toEqual(['the machine setting timeZone']);
   });
 
   it('names a change of the advanced settings', () => {

@@ -127,13 +127,9 @@ const open = async (options: Options = {}) => {
 const UNCHANGED_SETTINGS = {
   kind: 'machine.settings',
   defaultRuntime: 'claude-default',
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
 };
 
 const select = (container: ParentNode): HTMLElement =>

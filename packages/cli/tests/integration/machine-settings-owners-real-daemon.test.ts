@@ -1,0 +1,175 @@
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import should from 'should';
+import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
+
+/**
+ * The Machine settings whose file another building block owns (c58 batch-1, after "What agents may control"): agenda mode
+ * (`agenda.yaml`), the browser's mode and proxy (`browsers.yaml`), the public usage feed (`usage.yaml`). Each was a field of the
+ * Runtimes `machine.settings` change, which Runtimes refuses ("no file of Runtimes holds ...") once the owner's file differs,
+ * and which it would have reported as saved while saving nothing. Through the REAL routes of a REAL 5.0 daemon: the setting is
+ * set where it lives, read back, and an unrelated machine setting still saves.
+ */
+
+setDefaultTimeout(240_000);
+
+let daemon: RealDaemon;
+beforeAll(async () => {
+  daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }]);
+});
+afterAll(async () => await daemon?.dispose());
+
+const onDisk = async (file: string): Promise<string | undefined> =>
+  await readFile(join(daemon.home, 'config', file), 'utf8').catch(() => undefined);
+
+/** The page's own write of one owner's file: read it, write it back with the etag (what `PUT /v1/config/file` takes). */
+const writeFile = async (path: string, text: string): Promise<{ status: number; outcome?: string }> => {
+  const read = await daemon.call('GET', `/v1/config/file?path=${path}`);
+  expect(read.status).toBe(200);
+  const file = JSON.parse(read.text) as { etag: string };
+  const wrote = await daemon.call('PUT', '/v1/config/file', { path, text, etag: file.etag });
+  return {
+    status: wrote.status,
+    ...(wrote.status === 200 ? { outcome: (JSON.parse(wrote.text) as { outcome: string }).outcome } : {}),
+  };
+};
+
+const machineJson = async (): Promise<Record<string, unknown>> => {
+  const ran = await daemon.fy('owner', ['machine', '--json']);
+  expect(ran.code, ran.err).toBe(0);
+  return ran.json as Record<string, unknown>;
+};
+
+/** What `fy machine` says about agenda mode, as the person reads it. */
+const agendaLine = async (): Promise<string | undefined> => {
+  const ran = await daemon.fy('owner', ['machine']);
+  expect(ran.code, ran.err).toBe(0);
+  return ran.out
+    .split('\n')
+    .find(line => line.includes('Agenda mode for new ferrets'))
+    ?.trim();
+};
+
+/** The regression: an unrelated machine setting still saves, whatever the owners' files hold. */
+const unrelatedSaveStillWorks = async (): Promise<void> => {
+  for (const state of ['off', 'on']) {
+    const ran = await daemon.fy('owner', ['machine', 'set', 'auto-resume', state, '--yes']);
+    expect(ran.code, ran.err + ran.out).toBe(0);
+    should(ran.err + ran.out).not.containEql('no file of Runtimes holds');
+    should((await machineJson()).autoResume).equal(state === 'on');
+  }
+};
+
+describe('agenda mode, saved to agenda.yaml and read back through the real daemon', () => {
+  it('starts on, with no agenda.yaml', async () => {
+    should(await onDisk('agenda.yaml')).equal(undefined);
+    should(await agendaLine()).equal('Agenda mode for new ferrets: on');
+  });
+
+  it('`fy machine set agenda-mode off` writes agendaMode into agenda.yaml (it was refused: "no file of Runtimes holds")', async () => {
+    const ran = await daemon.fy('owner', ['machine', 'set', 'agenda-mode', 'off']);
+    expect(ran.code, ran.err + ran.out).toBe(0);
+    should(ran.err + ran.out).not.containEql('no file of Runtimes holds');
+    should(await onDisk('agenda.yaml')).containEql('agendaMode: false');
+    should(await agendaLine()).equal('Agenda mode for new ferrets: off');
+  });
+
+  it('with it off, saving an unrelated machine setting still applies and agenda mode stays off', async () => {
+    await unrelatedSaveStillWorks();
+    const runtime = await daemon.fy('owner', ['machine', 'set', 'default-runtime', 'automatic', '--yes']);
+    expect(runtime.code, runtime.err + runtime.out).toBe(0);
+    should(await agendaLine()).equal('Agenda mode for new ferrets: off');
+  });
+
+  it('the page’s own write (PUT /v1/config/file with the etag it read) is accepted and keeps the owner’s other keys', async () => {
+    const wrote = await writeFile('agenda.yaml', `# mine\n${(await onDisk('agenda.yaml')) ?? ''}agendaNudge: false\n`);
+    should(wrote).deepEqual({ status: 200, outcome: 'applied' });
+    should(await onDisk('agenda.yaml'))
+      .containEql('# mine')
+      .and.containEql('agendaMode: false');
+    should(await agendaLine()).equal('Agenda mode for new ferrets: off');
+  });
+
+  it('`fy machine set agenda-mode on` puts it back and leaves the rest', async () => {
+    const ran = await daemon.fy('owner', ['machine', 'set', 'agenda-mode', 'on']);
+    expect(ran.code, ran.err + ran.out).toBe(0);
+    should(await onDisk('agenda.yaml'))
+      .containEql('agendaNudge: false')
+      .and.containEql('agendaMode: true');
+    should(await agendaLine()).equal('Agenda mode for new ferrets: on');
+  });
+
+  it('a dry run writes nothing', async () => {
+    const before = await onDisk('agenda.yaml');
+    const ran = await daemon.fy('owner', ['machine', 'set', 'agenda-mode', 'off', '--dry-run']);
+    expect(ran.code, ran.err + ran.out).toBe(0);
+    should(await onDisk('agenda.yaml')).equal(before);
+  });
+});
+
+describe('the browser’s mode and proxy (browsers.yaml) and the public usage feed (usage.yaml)', () => {
+  it('are set in their owners’ files, and the Machine view no longer carries a copy of any of them', async () => {
+    const browsers = await writeFile('browsers.yaml', 'mode: window\n');
+    should(browsers.status).equal(200);
+    const usage = await writeFile('usage.yaml', 'publicFeed: true\n');
+    // The host's admin token at the machine: a loosening takes effect, as `docs/config-files.md` says.
+    should(usage).deepEqual({ status: 200, outcome: 'applied' });
+    should(await onDisk('browsers.yaml')).containEql('mode: window');
+    should(await onDisk('usage.yaml')).containEql('publicFeed: true');
+    const view = await machineJson();
+    for (const key of ['browserMode', 'browserProxy', 'agendaMode', 'publicUsageFeed'])
+      should(view).not.have.property(key);
+  });
+
+  it('with them changed in their own files, saving the settings Runtimes holds still applies (it was refused)', async () => {
+    await unrelatedSaveStillWorks();
+    const runtime = await daemon.fy('owner', ['machine', 'set', 'default-runtime', 'automatic', '--yes']);
+    expect(runtime.code, runtime.err + runtime.out).toBe(0);
+    should(await onDisk('browsers.yaml')).containEql('mode: window');
+    should(await onDisk('usage.yaml')).containEql('publicFeed: true');
+  });
+
+  it('a machine.settings change that still names one of them is refused as a shape, and saves nothing', async () => {
+    const staged = await daemon.call('POST', '/v1/runtimes/proposals', {
+      change: {
+        kind: 'machine.settings',
+        defaultRuntime: null,
+        browserPorts: 'random',
+        browserFirewallFailure: 'warn',
+        autoResume: true,
+        publicUsageFeed: false,
+      },
+    });
+    should(staged.status).be.aboveOrEqual(400);
+    should(await onDisk('usage.yaml')).containEql('publicFeed: true');
+  });
+});
+
+describe('a copy that takes "what agents may control" never leaves a copy of it in Runtimes', () => {
+  // A copy needs a machine that is set up: one login, one profile, one runtime (synthetic, no credential).
+  let setUp: RealDaemon;
+  beforeAll(async () => {
+    setUp = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], {
+      'config/logins/test.yaml': 'harness: claude-code\nstore: ferretry\n',
+      'config/profiles/plain.yaml': 'contents: []\n',
+      'config/runtimes/play.yaml': 'login: test\nprofile: plain\n',
+    });
+  });
+  afterAll(async () => await setUp?.dispose());
+
+  it('is refused in words where this daemon cannot write limits.yaml for a copy yet (the settings merge is the declared kernel GAP), and changes nothing', async () => {
+    const exported = await setUp.call('GET', '/v1/runtimes/export');
+    expect(exported.status, exported.text).toBe(200);
+    // This machine's own export, as another machine's (a copy from itself is refused).
+    const bundle = { ...(JSON.parse(exported.text) as object), machine: 'desktop', daemon: 'daemon-other' };
+    const settings = [{ path: 'controls', text: JSON.stringify({ agentControl: { files: false } }) }];
+    const review = await setUp.call('POST', '/v1/runtimes/clone/review', { bundle, settings });
+    should(review.status).equal(409);
+    should(review.text).containEql('cannot read limits.yaml yet').and.not.containEql('no file of Runtimes holds');
+    should(await readFile(join(setUp.home, 'config/limits.yaml'), 'utf8').catch(() => undefined)).equal(undefined);
+    // Machine settings Runtimes does hold still save.
+    const resume = await setUp.fy('owner', ['machine', 'set', 'auto-resume', 'off', '--yes']);
+    expect(resume.code, resume.err + resume.out).toBe(0);
+  });
+});

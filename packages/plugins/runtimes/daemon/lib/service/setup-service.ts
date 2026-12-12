@@ -41,7 +41,6 @@ import {
   type CloneSettingsAnalysis,
   type CloneSettingsInput,
   type CloneSettingsPlan,
-  controlsDocument,
   EMPTY_CLONE_SETTINGS_PLAN,
   planCloneSettings,
   reviewCloneSettings,
@@ -108,6 +107,7 @@ import { skillFrontmatterKeys, skillSourceReference } from '../account/adapt.ts'
 import {
   CLONE_BUNDLE_KEYS_LIMIT,
   CLONE_REVIEW_STALE,
+  LIMITS_FILE,
   type CloneSettingsDoc,
   type CloneSettingsText,
   type AccountChange,
@@ -132,12 +132,12 @@ import { CREDENTIALS_DIRECTORY, harnessKey, harnessKind } from './foreign.ts';
 import { type ModelCatalogSources, starterModelsOf } from '../models/catalog.ts';
 import { expandAssetPath } from '../paths.ts';
 import { configFileWriteRefusal } from './ports.ts';
+import { type LimitsReading, limitsWriteOf, readControls } from './clone-limits.ts';
 import {
   type AccountChangeExecutor,
   type AccountDocumentReading,
   budgetHoldsOf,
   type ExecutorCaller,
-  FleetCatalogFreshStepUpRequired,
   FleetCatalogRefusal,
   type FleetCatalogServiceDeps,
 } from './catalog-service.ts';
@@ -163,6 +163,8 @@ interface UpdateAnalysis {
     readonly analysis: CloneSettingsAnalysis;
     /** The version of each file the comparison read: what the write is made against. */
     readonly etags: ReadonlyMap<CloneSettingsDoc, string>;
+    /** `limits.yaml` as the comparison read it, when the controls were sent: where the switches taken are written. */
+    readonly limits?: LimitsReading;
   };
 }
 
@@ -1081,18 +1083,16 @@ export class FleetSetupService {
   ): Promise<NonNullable<UpdateAnalysis['settings']>> {
     const inputs: CloneSettingsInput[] = [];
     const etags = new Map<CloneSettingsDoc, string>();
+    let limits: LimitsReading | undefined;
     let effective: Awaited<ReturnType<CloneConfigFiles['effective']>> | undefined;
     for (const document of sent) {
+      const files = this.deps.configFiles;
       if (document.path === 'controls') {
-        inputs.push({
-          path: 'controls',
-          theirs: document.text,
-          mine: controlsDocument(model.machine),
-          mineExists: true,
-        });
+        const read = await readControls(files, model.machine);
+        limits = read.limits;
+        inputs.push({ path: 'controls', theirs: document.text, mine: read.mine, mineExists: true });
         continue;
       }
-      const files = this.deps.configFiles;
       if (files === undefined) {
         throw new CloneRefusal(`This machine cannot merge ${document.path} yet. Leave it out and copy the rest.`);
       }
@@ -1108,7 +1108,7 @@ export class FleetSetupService {
       });
     }
     const config = this.deps.configText;
-    return { analysis: analyseCloneSettings(inputs, base, config), etags };
+    return { analysis: analyseCloneSettings(inputs, base, config), etags, ...(limits === undefined ? {} : { limits }) };
   }
 
   /** Why this caller may not write a settings file, in words; none when it may (or, staging, only needs a passkey). */
@@ -1117,8 +1117,8 @@ export class FleetSetupService {
     path: CloneSettingsDoc,
     stage: 'describe' | 'apply',
   ): string | undefined {
-    // The controls are the machine's own settings: `fleet.configure`, which the change already demanded.
-    return path === 'controls' ? undefined : configFileWriteRefusal(governance, path, stage);
+    // The controls are the default runtime (`runtimes.yaml`) and `limits.yaml`'s switches: both the fleet's.
+    return configFileWriteRefusal(governance, path === 'controls' ? LIMITS_FILE : path, stage);
   }
 
   /** The documents this machine's own items own, as the export would carry them: what an update compares against. */
@@ -1179,7 +1179,7 @@ export class FleetSetupService {
       }
       throw error;
     }
-    // The controls taken are a smaller `machine.settings` change: only those fields, in the same batch.
+    // The default runtime taken is a smaller `machine.settings` change: only that field, in the same batch.
     let nextModel = plan.model;
     const controls = settingsPlan.controls;
     if (controls !== undefined) {
@@ -1193,31 +1193,27 @@ export class FleetSetupService {
           `Taking those controls would leave ${found.machine} with a setup it cannot read: ${first}. Nothing was changed.`,
         );
       }
-      // Turning what agents may control back ON needs a passkey proved for it from a remote device, and never
-      // a ferret: the rule `machine.settings` applies (docs/grants.md). Describing writes nothing, so it only says so.
-      if (stage === 'apply' && controls.widensAgentControl) {
-        if (caller?.agent === true) {
-          throw new ApiError(
-            403,
-            'a ferret cannot widen what ferrets may drive on this machine; the owner does',
-            'owner_only',
-          );
-        }
-        if (caller?.governance === undefined) {
-          throw new FleetCatalogRefusal(
-            'fleet_change_refused',
-            'this daemon cannot say whether this caller may widen what agents may control, so nothing was changed',
-          );
-        }
-        // CLAIMED before any file or the model is written, never read off the snapshot and spent after.
-        if (caller.governance.governed && !caller.claim()) throw new FleetCatalogFreshStepUpRequired();
+      // Turning what agents may control back ON is never a ferret's act: the rule `limits.yaml` applies (docs/grants.md).
+      if (stage === 'apply' && controls.widensAgentControl && caller?.agent === true) {
+        throw new ApiError(
+          403,
+          'a ferret cannot widen what ferrets may drive on this machine; the owner does',
+          'owner_only',
+        );
       }
     }
     const configWrites: ConfigWrite[] = [];
     const settingsFiles = this.deps.configFiles;
-    for (const file of settingsPlan.files) {
-      const etag = found.settings?.etags.get(file.path);
-      // A file with an etag was read through the port, so the port is there; the controls have neither.
+    // The switches taken are `limits.yaml`'s: edited as text (its comments and other keys stay) and written through the
+    // config door like any settings file, so a widening is held for the owner by that file's own rule.
+    const limitsWrite = limitsWriteOf(found.settings?.limits, controls?.taken.agentControl, found.machine);
+    const writes = [
+      ...settingsPlan.files.map(file => ({ ...file, etag: found.settings?.etags.get(file.path) })),
+      ...(limitsWrite === undefined ? [] : [limitsWrite]),
+    ];
+    for (const file of writes) {
+      const { etag } = file;
+      // A file with an etag was read through the port, so the port is there.
       if (etag === undefined || settingsFiles === undefined) continue;
       const issues = await settingsFiles.validate(file.path, file.text);
       const broken = issues.filter(issue => issue.severity === 'error');
@@ -1448,7 +1444,9 @@ export class FleetSetupService {
     }
     if (plan.controls?.widensAgentControl === true) {
       lines.push(
-        `It turns on something agents may control on ${machine}, which asks for a passkey from another device.`,
+        `It turns on something agents may control on ${machine}; ${LIMITS_FILE} is written but ${
+          heldHere ? 'held until you confirm it' : 'takes effect now, as you are at the machine'
+        }.`,
       );
     }
     return lines;
