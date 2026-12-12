@@ -239,7 +239,9 @@ on `main` until 4.x retires. So every run's `clock` job waits on the environment
 holds it with no runner and no billed minutes (wait timers are free on a public repository), and then dispatches the next run
 on the same branch with the run's own token (`packages/plugins/feed/scripts/clock.sh`). A push to the branch registers the
 workflow and restarts a stopped clock. Nothing runs by itself before set-up has published once, so there are no red runs in
-between. Two clocks become one: a clock that finds another run still waiting stops.
+between. Two clocks become one: a clock that finds another run still waiting, or another dispatched run created in the last
+5 minutes, stops. A floor stops a runaway: a clock whose run started under 50 minutes ago (the wait timer was lost) fails red
+instead of dispatching.
 
 Four jobs, so no secret meets code it should not:
 
@@ -570,7 +572,7 @@ when a stored list differs from the one before it.
 - **The feed is only as good as models.dev and OpenRouter.** A provider whose ids neither lists (a sign-in only provider, Antigravity,
   Kiro) stays curated, and an id a source lists wrongly shows as "New, not reviewed" until it is dropped from the source.
 - **The feed's clock is a chain of runs.** If GitHub cannot take a dispatch three times in a row, the clock stops and that run is
-  red; the next push to `rebuild/5.0-after` (several a day) or a run by hand starts it again. Until then daemons keep the last
+  red. A cancelled run, or a clock job that dies before it dispatches, stops it with no red run. Either way the next push to `rebuild/5.0-after` (several a day) or a run by hand starts it again. Until then daemons keep the last
   feed, which reads as old after 7 days. The cadence drifts by about a minute an hour; it is "hourly", not ":23 past".
 
 - **The picker's "New from" rows carry no description yet.** The U5 `suggestions` (context, price, reasoning) stay in

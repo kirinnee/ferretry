@@ -21,12 +21,22 @@ set -euo pipefail
 #     other one carries on. (A manual run, or a revive racing a re-arm, briefly makes two.)
 #   - A clock that cannot re-arm fails its run, so the stop is red and visible; the next push to the branch revives it
 #     (`start` on a push: a live feed and no waiting clock).
+#   - A FLOOR, so a lost wait timer cannot become a run a minute (~1,400 a day): the 60 minutes live only in the
+#     environment's setting, which can be edited away, lost when the environment is re-made, or switched off when a Free
+#     plan repository goes private. A clock whose run started under MIN_WAIT_MINUTES ago fails red instead of dispatching.
+#   - Two chains cannot lock in step: a clock also stops when another dispatched run of this workflow was CREATED in the last
+#     DEDUPE_MINUTES (two clocks that end within seconds of each other would otherwise each see no other one waiting).
 
 mode="${1:-}"
 : "${GH_REPO:?GH_REPO is required (owner/name)}"
 : "${RUN_ID:?RUN_ID is required (the id of this run)}"
 : "${WORKFLOW:?WORKFLOW is required (the workflow file name)}"
 : "${FEED_ORIGIN:?FEED_ORIGIN is required}"
+
+# The clock's wait timer is 60 minutes; under this many since the run started means it is gone.
+MIN_WAIT_MINUTES=50
+# A dispatched run created this recently is another chain's next link.
+DEDUPE_MINUTES=5
 
 # Whether a signed feed is live at the origin: the sign that set-up has published at least once.
 feed_is_live() {
@@ -61,12 +71,29 @@ start)
   ;;
 rearm)
   : "${REF_NAME:?REF_NAME is required (the branch to dispatch on)}"
+  started="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}" --jq .run_started_at)"
+  started_s="$(date -u -d "${started}" +%s 2>/dev/null)" || {
+    echo "❌ could not read when this run started ('${started}'); not dispatching without the floor" >&2
+    exit 1
+  }
+  waited=$(($(date -u +%s) - started_s))
+  if ((waited < MIN_WAIT_MINUTES * 60)); then
+    echo "❌ the wait timer is missing: this run started $((waited / 60)) min ago, under the ${MIN_WAIT_MINUTES}-minute floor, so the clock refuses to dispatch (a run a minute otherwise). Restore the 60-minute wait timer on the model-feed-clock environment (scripts/local/setup-model-feed.sh), then run the workflow by hand." >&2
+    exit 1
+  fi
   if ! feed_is_live; then
     echo "::warning::no feed is live at ${FEED_ORIGIN}, so the clock stops here; this run's sign or deploy job says why. A push to ${REF_NAME} or a run by hand starts it again once a feed is live."
     exit 0
   fi
   if [[ "$(other_waiting_clocks)" != 0 ]]; then
     echo "ℹ️  another run's clock is already waiting; this clock stops so only one keeps time" >&2
+    exit 0
+  fi
+  since="$(date -u -d "-${DEDUPE_MINUTES} minutes" +%Y-%m-%dT%H:%M:%SZ)"
+  recent="$(gh api "repos/${GH_REPO}/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&created=%3E%3D${since}&per_page=50" \
+    --jq "[.workflow_runs[] | select(.id != ${RUN_ID})] | length")"
+  if [[ ${recent} != 0 ]]; then
+    echo "ℹ️  another dispatched run was created in the last ${DEDUPE_MINUTES} minutes (another chain's next link, or a run by hand); this clock stops so only one keeps time" >&2
     exit 0
   fi
   for attempt in 1 2 3; do

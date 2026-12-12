@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 // packages/plugins/feed/scripts/clock.sh: the feed's own hourly clock. `gh` and `curl` are fakes on PATH, so nothing here
-// reaches GitHub or the feed: `curl` answers FAKE_STATUS, `gh api` answers FAKE_WAITING, and `gh workflow run` is logged
-// (and fails FAKE_DISPATCH_FAILS times).
+// reaches GitHub or the feed: `curl` answers FAKE_STATUS; `gh api` answers this run's start (FAKE_STARTED), the waiting runs
+// (FAKE_WAITING) and the recently created dispatched runs (FAKE_RECENT); `gh workflow run` is logged (and fails
+// FAKE_DISPATCH_FAILS times).
 const SCRIPT = resolve(import.meta.dir, '../../scripts/clock.sh');
 const dirs: string[] = [];
 afterAll(() => {
@@ -21,7 +22,9 @@ function fakes(): string {
     [
       '#!/usr/bin/env bash',
       'echo "gh $*" >>"${FAKE_LOG}"',
-      'if [[ $1 == api ]]; then echo "${FAKE_WAITING}"; exit 0; fi',
+      'if [[ $1 == api && $2 == */actions/runs/* ]]; then echo "${FAKE_STARTED}"; exit 0; fi',
+      'if [[ $1 == api && $2 == *status=waiting* ]]; then echo "${FAKE_WAITING}"; exit 0; fi',
+      'if [[ $1 == api && $2 == *created=* ]]; then echo "${FAKE_RECENT}"; exit 0; fi',
       'if [[ $1 == workflow ]]; then',
       '  n="$(cat "${FAKE_LOG}.fails" 2>/dev/null || echo 0)"',
       '  if (( n < ${FAKE_DISPATCH_FAILS:-0} )); then echo $((n + 1)) >"${FAKE_LOG}.fails"; exit 1; fi',
@@ -35,7 +38,20 @@ function fakes(): string {
   return dir;
 }
 
-function run(args: string[], fake: { status: string; waiting: string; dispatchFails?: number }) {
+const minutesAgo = (minutes: number): string =>
+  new Date(Date.now() - minutes * 60_000).toISOString().replace(/\.\d+Z$/u, 'Z');
+
+function run(
+  args: string[],
+  fake: {
+    status: string;
+    waiting: string;
+    recent?: string;
+    startedMinutesAgo?: number;
+    started?: string;
+    dispatchFails?: number;
+  },
+) {
   const dir = fakes();
   const log = join(dir, 'log');
   writeFileSync(log, '');
@@ -49,6 +65,9 @@ function run(args: string[], fake: { status: string; waiting: string; dispatchFa
       FEED_ORIGIN: 'https://feed.invalid',
       FAKE_STATUS: fake.status,
       FAKE_WAITING: fake.waiting,
+      FAKE_RECENT: fake.recent ?? '0',
+      // A clock elapses after its 60-minute wait timer, so a run normally started an hour ago.
+      FAKE_STARTED: fake.started ?? minutesAgo(fake.startedMinutesAgo ?? 61),
       FAKE_DISPATCH_FAILS: String(fake.dispatchFails ?? 0),
       FAKE_LOG: log,
     },
@@ -111,6 +130,30 @@ describe('clock.sh rearm', () => {
     const r = run(['rearm'], { status: '200', waiting: '0', dispatchFails: 3 });
     expect(r.code).toBe(1);
     expect(r.err).toContain('the hourly feed has stopped');
+  });
+
+  test('FLOOR: a run that started under 50 minutes ago means the wait timer is gone, so it fails red and dispatches nothing', () => {
+    const r = run(['rearm'], { status: '200', waiting: '0', startedMinutesAgo: 2 });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('the wait timer is missing');
+    expect(r.calls).not.toContain('workflow run');
+    // At the floor's edge it still dispatches.
+    expect(run(['rearm'], { status: '200', waiting: '0', startedMinutesAgo: 51 }).calls).toContain('workflow run');
+  });
+
+  test('FLOOR: a start time it cannot read fails red rather than dispatching without the floor', () => {
+    const r = run(['rearm'], { status: '200', waiting: '0', started: 'null' });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('not dispatching without the floor');
+    expect(r.calls).not.toContain('workflow run');
+  });
+
+  test('DEDUPE: another dispatched run created in the last few minutes means this clock stops, so two chains cannot lock in step', () => {
+    const r = run(['rearm'], { status: '200', waiting: '0', recent: '1' });
+    expect(r.code).toBe(0);
+    expect(r.err).toContain('created in the last 5 minutes');
+    expect(r.calls).toContain('event=workflow_dispatch&created=%3E%3D');
+    expect(r.calls).not.toContain('workflow run');
   });
 
   test('an unknown mode is refused', () => {
