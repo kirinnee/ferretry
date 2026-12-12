@@ -112,6 +112,7 @@ export function AddMcpForm({
   const [draft, setDraft] = useState<McpDraft>({ ...EMPTY_MCP_DRAFT, scope: initialScope ?? 'machine' });
   const [listing, setListing] = useState<SessionMcpListing | null>(null);
   const [preview, setPreview] = useState<Preview>({ kind: 'idle' });
+  const submittingHeld = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [added, setAdded] = useState<SessionMcpAdded | SessionMcpMachineAdded | null>(null);
@@ -202,7 +203,8 @@ export function AddMcpForm({
 
   const submit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    if (result.kind !== 'ready' || fresh === null || submitting) return;
+    if (result.kind !== 'ready' || fresh === null || submittingHeld.current) return;
+    submittingHeld.current = true;
     setSubmitting(true);
     setFailure(null);
     try {
@@ -217,6 +219,7 @@ export function AddMcpForm({
     } catch (reason) {
       setFailure(changeRefusalSentence(reason));
     } finally {
+      submittingHeld.current = false;
       setSubmitting(false);
     }
   };
@@ -243,7 +246,13 @@ export function AddMcpForm({
     listing?.project == null ? null : (listing.project.name ?? projectFolderName(listing.project.path));
 
   return (
-    <form className="fy-action-form__body" data-add-mcp="" noValidate onSubmit={event => void submit(event)}>
+    <form
+      aria-busy={submitting ? true : undefined}
+      className="fy-action-form__body"
+      data-add-mcp=""
+      noValidate
+      onSubmit={event => void submit(event)}
+    >
       {ferretId === undefined ? null : (
         <fieldset className="fy-action-form__fieldset">
           <legend className="fy-action-form__label">Scope</legend>
@@ -536,6 +545,7 @@ function AddedStep({
   readonly host: AddMcpHost;
 }) {
   const id = useId();
+  const actionHeld = useRef(false);
   const [busy, setBusy] = useState<'reload' | 'sign-in' | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [flow, setFlow] = useState<McpOAuthFlow | null>(null);
@@ -564,10 +574,10 @@ function AddedStep({
   }, [client, ferretId, loginFerrets, runtime]);
 
   const reload = async (): Promise<void> => {
-    if (ferretId === undefined) return;
+    if (ferretId === undefined || actionHeld.current) return;
+    actionHeld.current = true;
     setBusy('reload');
     setFailure(null);
-    setConfirming(false);
     try {
       const otherIds = reloadAll ? others.map(other => other.id) : [];
       const result = await restartFerrets(client, [ferretId, ...otherIds], when);
@@ -585,11 +595,15 @@ function AddedStep({
     } catch (reason) {
       setFailure(changeRefusalSentence(reason));
     } finally {
+      setConfirming(false);
+      actionHeld.current = false;
       setBusy(null);
     }
   };
 
   const startSignIn = async (): Promise<void> => {
+    if (actionHeld.current) return;
+    actionHeld.current = true;
     setBusy('sign-in');
     setFailure(null);
     try {
@@ -597,6 +611,7 @@ function AddedStep({
     } catch (reason) {
       setFailure(changeRefusalSentence(reason));
     } finally {
+      actionHeld.current = false;
       setBusy(null);
     }
   };
@@ -653,13 +668,15 @@ function AddedStep({
           </span>
           {signedIn ? null : (
             <Button
+              busy={busy === 'sign-in'}
+              busyLabel="Opening sign-in…"
               data-add-mcp-sign-in=""
               disabled={busy !== null}
               onClick={() => void startSignIn()}
               size="sm"
               type="button"
             >
-              {busy === 'sign-in' ? 'Opening sign-in…' : 'Sign in'}
+              Sign in
             </Button>
           )}
         </div>
@@ -725,6 +742,9 @@ function AddedStep({
               Back
             </Button>
             <Button
+              busy={busy === 'reload'}
+              busyLabel="Reloading…"
+              icon={<RotateCw aria-hidden="true" size={14} />}
               data-add-mcp-reload-confirm=""
               disabled={busy !== null}
               onClick={() => void reload()}
@@ -732,7 +752,6 @@ function AddedStep({
               type="button"
               variant="primary"
             >
-              <RotateCw aria-hidden="true" size={14} />
               Restart now
             </Button>
           </>
@@ -743,6 +762,9 @@ function AddedStep({
             </Button>
             {queued === null && reloadReady ? (
               <Button
+                busy={busy === 'reload'}
+                busyLabel="Reloading…"
+                icon={<RotateCw aria-hidden="true" size={14} />}
                 data-add-mcp-reload=""
                 disabled={busy !== null}
                 onClick={() => (when === 'now' ? setConfirming(true) : void reload())}
@@ -750,8 +772,7 @@ function AddedStep({
                 type="button"
                 variant="primary"
               >
-                <RotateCw aria-hidden="true" size={14} />
-                {busy === 'reload' ? 'Reloading…' : 'Reload this ferret'}
+                Reload this ferret
               </Button>
             ) : null}
           </>

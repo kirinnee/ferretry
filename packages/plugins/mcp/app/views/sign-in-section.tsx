@@ -8,7 +8,7 @@
  * when the daemon wants it.
  */
 
-import { Button, type ChangeAuthority, ChangeApplyPanel, cn, Loading } from '@ferretry/app/ui';
+import { ActionButton, Button, type ChangeAuthority, ChangeApplyPanel, cn, Loading } from '@ferretry/app/ui';
 import { Lock } from 'lucide-react';
 import { useState } from 'react';
 import type { McpOAuthFlow } from '../../contract/index.ts';
@@ -108,9 +108,9 @@ export function McpSignInSection({
           role="status"
           title={`Couldn’t read whether ${name} is signed in`}
           actions={
-            <Button type="button" size="sm" onClick={() => void press()} data-mcp-sign-in-retry="">
+            <ActionButton type="button" size="sm" onAction={press} busyLabel="Reading…" data-mcp-sign-in-retry="">
               Try again
-            </Button>
+            </ActionButton>
           }
         >
           {read.reason}

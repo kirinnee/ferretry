@@ -116,6 +116,7 @@ export function ForkForm({
 
   return (
     <form
+      aria-busy={submitting ? true : undefined}
       className="fy-action-form__body fy-fork-form"
       data-fork-form=""
       noValidate

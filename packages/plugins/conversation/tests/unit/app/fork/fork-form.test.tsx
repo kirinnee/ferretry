@@ -131,3 +131,29 @@ describe('the Fork form', () => {
     expect(root.textContent).toContain('Older messages are not listed here.');
   });
 });
+
+for (const fail of [false, true]) {
+  it(`marks the fork busy, submits once, and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    const h = await open({}, async () => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      if (fail) throw new Error('Fork refused');
+      return RESULT;
+    });
+    await interact(() => {
+      const form = must(h.root.querySelector('form'), 'form');
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(h.sent).toHaveLength(1);
+    expect(h.root.querySelector('form')?.getAttribute('aria-busy')).toBe('true');
+    expect(submitButton(h.root).querySelector('[data-spinner]')).not.toBeNull();
+    await interact(() => release());
+    expect(h.root.querySelector('form')?.hasAttribute('aria-busy')).toBe(false);
+    expect(submitButton(h.root).querySelector('[data-spinner]')).toBeNull();
+    expect(h.forked).toHaveLength(fail ? 0 : 1);
+    if (fail) expect(h.root.querySelector('[role="alert"]')?.textContent).toBe('Fork refused');
+  });
+}

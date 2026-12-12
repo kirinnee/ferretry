@@ -49,6 +49,7 @@ describe('TranscriptUnboundNotice', () => {
 
     expect(restarts).toEqual(['restart', 'restart']);
     expect(textOf(notice.root.findByProps({ role: 'alert' }))).toContain('did not go through');
+    expect(textOf(notice.root.findByProps({ role: 'alert' }))).toContain('the daemon refused');
   });
 
   test('turns a second tap during a restart into nothing', async () => {
@@ -69,6 +70,8 @@ describe('TranscriptUnboundNotice', () => {
     await runAsync(async () => button(notice, 'Restart').props.onClick());
     const busy = button(notice, 'restarting…');
     expect(busy.props.disabled).toBe(true);
+    expect(busy.props['aria-busy']).toBe(true);
+    expect(busy.findAllByProps({ 'data-spinner': '' })).toHaveLength(1);
     await runAsync(async () => busy.props.onClick());
     await runAsync(async () => release());
 

@@ -46,6 +46,7 @@ describe('Composer Send while sending', () => {
     });
 
     expect(send().props['data-sending']).toBe('');
+    expect(view.root.findByType('form').props['aria-busy']).toBe(true);
     expect(send().props['aria-label']).toBe('Sending…');
     const marks = send().findAllByProps({ 'data-spinner': '' });
     expect(marks).toHaveLength(1);
@@ -53,6 +54,7 @@ describe('Composer Send while sending', () => {
 
     await runAsync(async () => finish());
     expect(send().props['data-sending']).toBeUndefined();
+    expect(view.root.findByType('form').props['aria-busy']).toBeUndefined();
     expect(view.root.findAllByProps({ 'data-spinner': '' })).toHaveLength(0);
     run(() => view.unmount());
   });

@@ -1,9 +1,28 @@
-import { useState } from 'react';
+import { Button } from '@ferretry/app/ui';
+import { useRef, useState } from 'react';
 import { isGpgKey, type GitAccount, type GitKeyFormat } from '../../../contract/index.ts';
 import { createSigningKey, removeSigningKey } from '../../lib/accounts-api.ts';
 import { explainFailure } from '../../lib/connect-state.ts';
 import type { GitAccountsClient } from '../../shell.tsx';
 import { SigningChoice } from '../connect/signing-choice.tsx';
+
+/** A small key, drawn here: it holds the icon slot so the button keeps its width when the spinner takes its place. */
+const KeyMark = () => (
+  <svg
+    aria-hidden="true"
+    fill="none"
+    height="16"
+    stroke="currentColor"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    strokeWidth="2"
+    viewBox="0 0 24 24"
+    width="16"
+  >
+    <circle cx="8" cy="15" r="4" />
+    <path d="M11 12l9-9M16 7l3 3" />
+  </svg>
+);
 
 export function SigningControls({
   account,
@@ -20,7 +39,11 @@ export function SigningControls({
   const [failure, setFailure] = useState<string | null>(null);
   const needsGpg = format === 'gpg' && !account.scopes.includes('admin:gpg_key');
   const held = account.keys.signing;
+  /** Set the moment a press starts, so a second press in the same frame (before the screen redraws) sends nothing. */
+  const running = useRef(false);
   const change = async (remove: boolean) => {
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setFailure(null);
     try {
@@ -32,6 +55,7 @@ export function SigningControls({
       setFailure(explainFailure(cause));
       onChanged();
     } finally {
+      running.current = false;
       setBusy(false);
     }
   };
@@ -45,14 +69,16 @@ export function SigningControls({
               Connect @{account.login} again below and choose GPG to allow adding and removing its signing key.
             </p>
           ) : null}
-          <button
+          <Button
             type="button"
-            className="kt-btn min-h-[44px]"
-            disabled={busy || needsGpg}
+            className="min-h-[44px]"
+            busy={busy}
+            icon={<KeyMark />}
+            disabled={needsGpg}
             onClick={() => void change(false)}
           >
             Create {format === 'gpg' ? 'GPG' : 'SSH'} signing key
-          </button>
+          </Button>
         </>
       ) : (
         <>
@@ -67,15 +93,16 @@ export function SigningControls({
                 Stop using this signing key and remove its registration from GitHub? You can then choose another format.
               </p>
               <div className="flex flex-wrap gap-2">
-                <button
+                <Button
                   type="button"
-                  className="kt-btn min-h-[44px]"
-                  data-variant="danger"
-                  disabled={busy}
+                  className="min-h-[44px]"
+                  variant="danger"
+                  busy={busy}
+                  icon={<KeyMark />}
                   onClick={() => void change(true)}
                 >
                   Remove signing key
-                </button>
+                </Button>
                 <button type="button" className="kt-btn min-h-[44px]" disabled={busy} onClick={() => setAsking(false)}>
                   Keep signing key
                 </button>

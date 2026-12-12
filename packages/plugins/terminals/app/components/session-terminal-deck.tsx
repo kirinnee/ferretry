@@ -37,7 +37,6 @@ import type { TerminalListView, TerminalView } from '../../contract/index.ts';
 import './web-terminals.css';
 import { Check, Clipboard, Pencil, Plus, RefreshCw, SquareTerminal, Trash2, X } from 'lucide-react';
 import {
-  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useCallback,
@@ -54,7 +53,14 @@ import {
   usePanelIntent,
 } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
-import { Button, FullscreenToggle, KEYBOARD_CAPTURE_ATTRIBUTE, useLinkBehaviour } from '@ferretry/app/ui';
+import {
+  Button,
+  FullscreenToggle,
+  KEYBOARD_CAPTURE_ATTRIBUTE,
+  Spinner,
+  useBusyAction,
+  useLinkBehaviour,
+} from '@ferretry/app/ui';
 import { type DaemonConnection, type DaemonSessionScope, grantRefusalText } from '../shell.ts';
 import {
   describeCoControl,
@@ -817,8 +823,6 @@ export function SessionTerminalDeck({
     }
   };
 
-  usePanelIntent(intent, 'new-terminal', () => void createTerminal());
-
   const createTerminal = async (): Promise<void> => {
     if (busy || atSessionCap || atGlobalCap) return;
     setBusy(true);
@@ -848,8 +852,7 @@ export function SessionTerminalDeck({
     setRenaming(true);
   };
 
-  const saveRename = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
+  const saveRename = async (): Promise<void> => {
     if (active === null || renameValue.trim() === '' || busy) return;
     setBusy(true);
     try {
@@ -906,6 +909,14 @@ export function SessionTerminalDeck({
     }
   };
 
+  const creating = useBusyAction(createTerminal);
+  const refreshing = useBusyAction(() => refresh(true));
+  const savingName = useBusyAction(saveRename);
+  const copying = useBusyAction(copySelection);
+  const closing = useBusyAction(closeTerminal);
+  const endingQuarantine = useBusyAction(endQuarantine);
+  usePanelIntent(intent, 'new-terminal', () => void creating.run());
+
   return (
     <section
       aria-label="Shell terminals"
@@ -941,12 +952,13 @@ export function SessionTerminalDeck({
             <button
               aria-label="Create terminal"
               className="kt-webterm__new"
-              disabled={busy || atSessionCap || atGlobalCap}
-              onClick={() => void createTerminal()}
+              disabled={busy || creating.pending || atSessionCap || atGlobalCap}
+              aria-busy={creating.pending || undefined}
+              onClick={creating.run}
               title={atSessionCap || atGlobalCap ? 'Terminal capacity reached' : 'Create terminal'}
               type="button"
             >
-              <Plus aria-hidden="true" size={15} />
+              {creating.spinner ? <Spinner size={15} /> : <Plus aria-hidden="true" size={15} />}
             </button>
           </div>
 
@@ -968,8 +980,14 @@ export function SessionTerminalDeck({
       {error === null ? null : (
         <div className="kt-webterm__error" role="alert">
           <span>{error}</span>
-          <button aria-label="Retry loading terminals" onClick={() => void refresh(true)} type="button">
-            <RefreshCw aria-hidden="true" size={14} />
+          <button
+            aria-label="Retry loading terminals"
+            disabled={refreshing.pending}
+            aria-busy={refreshing.pending || undefined}
+            onClick={refreshing.run}
+            type="button"
+          >
+            {refreshing.spinner ? <Spinner size={14} /> : <RefreshCw aria-hidden="true" size={14} />}
           </button>
         </div>
       )}
@@ -1011,12 +1029,15 @@ export function SessionTerminalDeck({
             )}
           </div>
           <Button
-            disabled={busy || atSessionCap || atGlobalCap}
-            onClick={() => void createTerminal()}
+            disabled={busy || creating.pending || atSessionCap || atGlobalCap}
+            busy={creating.spinner}
+            busyLabel="Opening…"
+            aria-busy={creating.pending || undefined}
+            onClick={() => void creating.run()}
+            icon={<Plus aria-hidden="true" size={15} />}
             type="button"
             variant="primary"
           >
-            <Plus aria-hidden="true" size={15} />
             New terminal
           </Button>
         </div>
@@ -1024,7 +1045,13 @@ export function SessionTerminalDeck({
         <>
           <div className="kt-webterm__toolbar">
             {renaming ? (
-              <form className="kt-webterm__rename" onSubmit={event => void saveRename(event)}>
+              <form
+                className="kt-webterm__rename"
+                onSubmit={event => {
+                  event.preventDefault();
+                  void savingName.run();
+                }}
+              >
                 <input
                   aria-label="Terminal name"
                   maxLength={64}
@@ -1034,14 +1061,16 @@ export function SessionTerminalDeck({
                 <Button
                   aria-label="Save name"
                   disabled={busy || renameValue.trim() === ''}
+                  busy={savingName.spinner}
+                  aria-busy={savingName.pending || undefined}
+                  icon={<Check aria-hidden="true" size={14} />}
                   size="sm"
                   type="submit"
                   variant="ghost"
-                >
-                  <Check aria-hidden="true" size={14} />
-                </Button>
+                />
                 <Button
                   aria-label="Cancel rename"
+                  disabled={savingName.pending}
                   onClick={() => setRenaming(false)}
                   size="sm"
                   type="button"
@@ -1063,15 +1092,16 @@ export function SessionTerminalDeck({
             <div aria-label="Terminal actions" className="kt-webterm__actions" role="toolbar">
               <Button
                 aria-label="Copy selection"
-                disabled={(selection[active.id] ?? '') === ''}
-                onClick={() => void copySelection()}
+                disabled={(selection[active.id] ?? '') === '' || copying.pending}
+                busy={copying.spinner}
+                aria-busy={copying.pending || undefined}
+                icon={<Clipboard aria-hidden="true" size={14} />}
+                onClick={() => void copying.run()}
                 size="sm"
                 title="Copy selection"
                 type="button"
                 variant="ghost"
-              >
-                <Clipboard aria-hidden="true" size={14} />
-              </Button>
+              />
               <FullscreenToggle active={fullscreen.active} onToggle={fullscreen.toggle} />
               <Button
                 aria-label="Rename terminal"
@@ -1087,14 +1117,15 @@ export function SessionTerminalDeck({
               <Button
                 aria-label="Close terminal process"
                 disabled={busy}
-                onClick={() => void closeTerminal()}
+                busy={closing.spinner}
+                aria-busy={closing.pending || undefined}
+                icon={<Trash2 aria-hidden="true" size={14} />}
+                onClick={() => void closing.run()}
                 size="sm"
                 title="Close terminal process"
                 type="button"
                 variant="ghost"
-              >
-                <Trash2 aria-hidden="true" size={14} />
-              </Button>
+              />
             </div>
           </div>
 
@@ -1125,7 +1156,10 @@ export function SessionTerminalDeck({
               <Button
                 aria-describedby={`web-terminal-quarantine-${activeQuarantine.key}`}
                 disabled={busy}
-                onClick={() => void endQuarantine()}
+                busy={endingQuarantine.spinner}
+                busyLabel="Ending…"
+                aria-busy={endingQuarantine.pending || undefined}
+                onClick={() => void endingQuarantine.run()}
                 size="sm"
                 type="button"
                 variant="ghost"

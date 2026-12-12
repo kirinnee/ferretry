@@ -72,6 +72,8 @@ interface Scene {
   readonly refuse?: string | Error;
   /** The refusal is given once: the next write goes through (the person confirmed the passkey). */
   readonly stepUpOnce?: boolean;
+  /** The write that follows a refusal waits for this (a slow machine), so a test can look at the button meanwhile. */
+  readonly hold?: Promise<void>;
   /** What the slot under the cards holds; `null` = no key row is placed (Voice off). */
   readonly keyRow?: null;
 }
@@ -98,6 +100,7 @@ const open = async (scene: Scene = {}) => {
           refusals += 1;
           throw typeof scene.refuse === 'string' ? new Error(scene.refuse) : scene.refuse;
         }
+        if (scene.hold !== undefined && refusals > 0) await scene.hold;
         patches.push(patch);
         writes += 1;
         // Naming rides the same write as the answer: it is counted, and the key is then named.
@@ -305,6 +308,29 @@ describe('the Warden step page', () => {
     await settle();
     expect(patches).toEqual([{ enabled: true, layers: { jev: true, llm: false } }]);
     expect(run.events.slice(-4)).toEqual(['busy:Saving…', 'busy:null', 'done', 'next']);
+    expect(page.container.querySelector('[data-warden-unlock]')).toBeNull();
+  });
+
+  it('Confirm it’s you spins while the save is on its way, and a second press writes once (B5-24)', async () => {
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>(resolve => (release = resolve));
+    const { page, run, patches } = await open({ key: 'off', refuse: stepUpRefusal(), stepUpOnce: true, hold });
+    await pick(page, 'jev');
+    await expect(interact(() => run.runCommit())).rejects.toThrow('confirm it’s you');
+    await settle();
+    const unlock = () => must(page.container.querySelector<HTMLButtonElement>('[data-warden-unlock] button'), 'unlock');
+    expect(unlock().getAttribute('aria-busy')).toBeNull();
+    await interact(() => {
+      unlock().click();
+      unlock().click();
+    });
+    await settle();
+    expect(unlock().getAttribute('aria-busy')).toBe('true');
+    expect(unlock().disabled).toBe(true);
+    expect(unlock().textContent).toBe('Saving…');
+    release();
+    await settle();
+    expect(patches).toEqual([{ enabled: true, layers: { jev: true, llm: false } }]);
     expect(page.container.querySelector('[data-warden-unlock]')).toBeNull();
   });
 

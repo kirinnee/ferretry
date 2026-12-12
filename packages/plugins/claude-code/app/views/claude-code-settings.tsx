@@ -4,7 +4,7 @@
  */
 
 import { Badge, Button, SettingGroup, SettingRow, viewerTime } from '@ferretry/app';
-import { Dialog, Loading } from '@ferretry/app/ui';
+import { Dialog, Loading, useBusyAction } from '@ferretry/app/ui';
 import type { AppComponent, PluginClient, SettingsProps } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useState } from 'react';
 import type { HarnessCliView, HarnessUpdateStartRequest } from '../../contract/index.ts';
@@ -50,6 +50,7 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
     const [view, setView] = useState<HarnessCliView | null>(null);
     const [note, setNote] = useState<string | null>(null);
     const [confirming, setConfirming] = useState(false);
+    const [updatingUnverified, setUpdatingUnverified] = useState(false);
     const read = useCallback(async () => {
       try {
         setView(await client.call<HarnessCliView>('GET /v1/claude-code/update'));
@@ -68,6 +69,11 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
         setNote(cause instanceof Error ? cause.message : 'The update could not be started.');
       }
     };
+    const updating = useBusyAction(async (body: HarnessUpdateStartRequest, unverified: boolean) => {
+      setUpdatingUnverified(unverified);
+      await update(body);
+      if (unverified) setConfirming(false);
+    });
     if (view === null)
       return note === null ? <Loading kind="page" label="Reading Claude Code…" /> : <p role="status">{note}</p>;
     const running = view.job?.state === 'running';
@@ -141,7 +147,14 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
               name="Update"
               wide
               control={() => (
-                <Button variant="primary" disabled={running} onClick={() => void update(safeBody)}>
+                <Button
+                  variant="primary"
+                  disabled={running || updating.pending}
+                  busy={updating.spinner && !updatingUnverified}
+                  busyLabel="Starting update…"
+                  aria-busy={(updating.pending && !updatingUnverified) || undefined}
+                  onClick={() => void updating.run(safeBody, false)}
+                >
                   {running ? 'Updating…' : 'Update Claude Code'}
                 </Button>
               )}
@@ -160,7 +173,7 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
                 <Button
                   variant="danger"
                   className="h-auto min-h-[44px] w-full max-w-full whitespace-normal py-2 text-left md:w-auto"
-                  disabled={running}
+                  disabled={running || updating.pending}
                   data-unverified-update=""
                   onClick={() => setConfirming(true)}
                 >
@@ -172,19 +185,32 @@ export const createSettings = (client: PluginClient): AppComponent<SettingsProps
         ) : null}
         <Dialog
           open={confirming}
-          onClose={() => setConfirming(false)}
+          onClose={() => {
+            if (!updating.pending) setConfirming(false);
+          }}
           title="Update to a version Ferretry has not verified?"
           footer={
             <>
-              <Button variant="ghost" data-unverified-cancel="" onClick={() => setConfirming(false)}>
+              <Button
+                variant="ghost"
+                disabled={updating.pending}
+                data-unverified-cancel=""
+                onClick={() => setConfirming(false)}
+              >
                 Cancel
               </Button>
               <Button
                 variant="danger"
                 data-unverified-confirm=""
+                busy={updating.spinner && updatingUnverified}
+                busyLabel="Starting update…"
+                disabled={updating.pending}
+                aria-busy={(updating.pending && updatingUnverified) || undefined}
                 onClick={() => {
-                  setConfirming(false);
-                  void update({ confirmUnverified: true, ...(pins && latest !== undefined ? { target: latest } : {}) });
+                  void updating.run(
+                    { confirmUnverified: true, ...(pins && latest !== undefined ? { target: latest } : {}) },
+                    true,
+                  );
                 }}
               >
                 Update anyway

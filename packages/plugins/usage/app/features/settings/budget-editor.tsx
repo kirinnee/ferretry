@@ -14,7 +14,7 @@
 import { SettingGroup, SettingRow, SettingSaveBar } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import type { LoginBudget } from '@ferretry/plugin-logins/contract';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   type BudgetDraft,
   budgetChip,
@@ -223,9 +223,19 @@ export function BudgetEditor({
     }
   };
 
+  /** Set the moment Confirm is pressed, so a second press in the same frame (before the screen redraws) confirms nothing twice. */
+  const confirmRunning = useRef(false);
   const confirmPending = async (): Promise<void> => {
     const waiting = heldOf(save);
-    if (waiting.length === 0) return;
+    if (waiting.length === 0 || confirmRunning.current) return;
+    confirmRunning.current = true;
+    try {
+      await confirmAll(waiting);
+    } finally {
+      confirmRunning.current = false;
+    }
+  };
+  const confirmAll = async (waiting: ReturnType<typeof heldOf>): Promise<void> => {
     setConfirming('busy');
     // One confirmation per held file, in the order they were written; the first that fails stops it.
     for (const edit of waiting) {
@@ -350,10 +360,11 @@ export function BudgetEditor({
                 variant="primary"
                 className="min-h-[44px]"
                 data-budget-confirm=""
-                disabled={confirming === 'busy'}
+                busy={confirming === 'busy'}
+                busyLabel="Confirming…"
                 onClick={() => void confirmPending()}
               >
-                {confirming === 'busy' ? 'Confirming…' : 'Confirm'}
+                Confirm
               </Button>
               {typeof confirming === 'object' ? (
                 <span

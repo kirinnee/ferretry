@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
-import type { Mounted } from '@ferretry/app/testing';
+import { interact, type Mounted, must } from '@ferretry/app/testing';
 import { useChangeAuthority } from '@ferretry/app/ui';
 import { useMcpSignIns } from '../../../app/lib/use-sign-ins.ts';
 import { McpSignInSection, type McpSignInSectionProps } from '../../../app/views/sign-in-section.tsx';
@@ -173,3 +173,34 @@ describe('McpSignInSection — signing in and out', () => {
     expect(text(root, '[data-change-refusal]')).toBe('Unlock this machine first.');
   });
 });
+
+for (const fail of [false, true]) {
+  it(`retry spins, sends once and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    const answers: Answers = { [LIST]: new Error('Read refused') };
+    const { root, calls } = await open(answers);
+    answers[LIST] = async () => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      if (fail) throw new Error('Read refused again');
+      return listing();
+    };
+    const button = must(root.querySelector<HTMLButtonElement>('[data-mcp-sign-in-retry]'), 'retry');
+    await interact(() => {
+      button.click();
+      button.click();
+    });
+    await interact(async () => {
+      await new Promise(resolve => setTimeout(resolve, 170));
+    });
+    expect(calls.filter(call => call.route === LIST)).toHaveLength(2);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.querySelector('[data-spinner]')).not.toBeNull();
+    await interact(() => release());
+    await settle();
+    expect(root.querySelector('[data-spinner]')).toBeNull();
+    if (fail) expect(text(root, '[data-mcp-note="mcp-sign-in-failed"]')).toContain('Read refused again');
+    else expect(text(root, '[data-mcp-sign-in-status]')).toBe('Needs sign-in');
+  });
+}

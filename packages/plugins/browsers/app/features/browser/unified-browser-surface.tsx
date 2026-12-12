@@ -50,6 +50,7 @@ import {
   Expand,
   Globe2,
   Hand,
+  LogIn,
   Maximize2,
   Minimize2,
   Monitor,
@@ -456,6 +457,8 @@ export function UnifiedBrowserSurface({
     dispatchRemote(target === null ? { action: 'open' } : { action: 'open', url: target.href });
   };
 
+  /** The epoch a login request is in flight for: a second press in the same frame (before the screen redraws) sends nothing. */
+  const loginInFlight = useRef<number | null>(null);
   const openLoginWindow = async (open: () => Promise<BrowserLoginSnapshot>): Promise<void> => {
     // The login window belongs to ONE paired daemon. Capture which surface and
     // which scope asked, so a slow or failing request cannot report itself into
@@ -463,6 +466,8 @@ export function UnifiedBrowserSurface({
     // the same fence `useRemoteBrowser` puts around its own in-flight actions.
     const epochAtLaunch = livenessEpochRef.current;
     const stillOurs = (): boolean => mountedRef.current && epochAtLaunch === livenessEpochRef.current;
+    if (loginInFlight.current === epochAtLaunch) return;
+    loginInFlight.current = epochAtLaunch;
     setLoginBusy(true);
     setError(null);
     try {
@@ -473,6 +478,7 @@ export function UnifiedBrowserSurface({
     } catch (caught) {
       if (stillOurs()) setError(loginFailure(caught));
     } finally {
+      if (loginInFlight.current === epochAtLaunch) loginInFlight.current = null;
       if (stillOurs()) setLoginBusy(false);
     }
   };
@@ -924,11 +930,13 @@ export function UnifiedBrowserSurface({
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={loginBusy}
+                  busy={loginBusy}
+                  busyLabel="Opening login window…"
+                  icon={<LogIn size={16} aria-hidden="true" />}
                   onClick={() => void openLoginWindow(onOpenLoginWindow)}
                   className="mt-2 min-h-[44px] w-full justify-center"
                 >
-                  {loginBusy ? 'Opening login window…' : 'Open browser login window'}
+                  Open browser login window
                 </Button>
               </div>
             )}
