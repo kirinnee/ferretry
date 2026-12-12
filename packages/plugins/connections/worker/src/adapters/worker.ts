@@ -52,6 +52,7 @@ import {
   reconcileRendezvous,
   reduceRendezvous,
   requestedRelayFeatures,
+  requiredDaemonFeatures,
   SESSION_ID_BYTES,
   servesDaemon,
   sessionIdFromBytes,
@@ -123,6 +124,11 @@ export interface RelayEnvironment {
   readonly RELAY_DAEMON_IDS?: string;
   /** Present only in the centrally operated deployment. Missing keeps the BYO path byte-for-byte. */
   readonly RELAY_MODE?: string;
+  /**
+   * Whitespace or comma separated features every daemon must announce (§5), e.g. `hibernate-v1`. A daemon that does
+   * not is refused `4434` before anything is reserved or woken. Unset or empty — the default — refuses nobody.
+   */
+  readonly REQUIRE_DAEMON_CAPS?: string;
   /** The singleton runtime configuration, global meter and admission controller. */
   readonly RELAY_CONTROL?: HostedRelayControlNamespace;
   /** Secret binding provisioned by the hosted deployment workflow; never committed or bundled. */
@@ -250,6 +256,20 @@ export async function relayFetch(
   if (route === null) return new Response(NOT_FOUND, { status: 404 });
   if ((request.headers.get('Upgrade') ?? '').toLowerCase() !== 'websocket') {
     return new Response('expected a websocket upgrade', { status: 426 });
+  }
+  // BEFORE ANYTHING IS RESERVED OR WOKEN: a refusal here touches neither the control object nor the rendezvous, so
+  // an old daemon that keeps redialling costs one stateless Worker request each time and keeps no object awake.
+  // Only a daemon is ever refused for this; a phone or any other client never announces features.
+  if (route.role === 'daemon') {
+    const required = requiredDaemonFeatures(environment.REQUIRE_DAEMON_CAPS);
+    const announced = requestedRelayFeatures(url.searchParams);
+    if (required.some(feature => !announced.includes(feature))) {
+      return refusalUpgrade(runtime, {
+        ok: false,
+        code: SESSION_CLOSE_CODES.upgradeRequired,
+        reason: 'this relay requires a newer Ferretry: update the daemon',
+      });
+    }
   }
   if (mode === 'hosted') {
     const control = environment.RELAY_CONTROL;

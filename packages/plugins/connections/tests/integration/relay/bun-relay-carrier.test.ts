@@ -350,7 +350,7 @@ describe('the relay carrier over real sockets', () => {
     await h.carrying();
 
     // Assert — the dial asks for the features in the query, never the path, and the claim was accepted once.
-    should(peer.url.searchParams.get('features')).equal('claim-probe,claim-handover');
+    should(peer.url.searchParams.get('features')).equal('claim-probe,claim-handover,hibernate-v1');
     should(peer.url.pathname).match(/^\/v1\/rendezvous\/fy_daemon_[A-Za-z0-9_-]{43}\/daemon$/u);
     should(peer.claims).have.length(1);
     should(peer.claims[0]?.replaces).equal(undefined);

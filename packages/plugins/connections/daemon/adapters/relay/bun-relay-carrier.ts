@@ -45,6 +45,8 @@ import {
   RELAY_CONNECT_DEADLINE_MS,
   RELAY_KEEPALIVE_MS,
   RELAY_PONG_DEADLINE_MS,
+  RELAY_UPGRADE_RECHECK_MS,
+  RELAY_UPGRADE_SENTENCE,
   RELAY_SILENCE_LIMIT_MS,
   type RelayCarrierDecision,
   relayBandwidthRedialDelayMs,
@@ -433,14 +435,24 @@ export class BunRelayCarrier {
       closed.startsWith(`${SESSION_CLOSE_CODES.hostedCapacity} `) ||
       said?.startsWith(`error ${SESSION_CLOSE_CODES.hostedCapacity} `) === true;
     this.#capacityRefusals = capacity ? this.#capacityRefusals + 1 : 0;
-    const bandwidth = capacity ? null : bandwidthRefusal(closed, said, this.#now());
-    const delay = capacity
-      ? relayCapacityRedialDelayMs(this.#capacityRefusals, this.#random())
-      : bandwidth !== null
-        ? relayBandwidthRedialDelayMs(bandwidth.resetsAt - this.#now(), this.#random())
-        : relayRedialDelayMs(this.#attempts, this.#random(), this.#decision.reconnectMs);
+    const tooOld =
+      closed.startsWith(`${SESSION_CLOSE_CODES.upgradeRequired} `) ||
+      said?.startsWith(`error ${SESSION_CLOSE_CODES.upgradeRequired} `) === true;
+    const bandwidth = capacity || tooOld ? null : bandwidthRefusal(closed, said, this.#now());
+    const delay = tooOld
+      ? RELAY_UPGRADE_RECHECK_MS
+      : capacity
+        ? relayCapacityRedialDelayMs(this.#capacityRefusals, this.#random())
+        : bandwidth !== null
+          ? relayBandwidthRedialDelayMs(bandwidth.resetsAt - this.#now(), this.#random())
+          : relayRedialDelayMs(this.#attempts, this.#random(), this.#decision.reconnectMs);
     this.#attempts += 1;
-    if (bandwidth !== null) {
+    if (tooOld) {
+      // The relay's answer will be the same until this build changes, so there is no loop: one line, the sentence a
+      // person reads in `fy daemon status` and the Connection panel, and one question an hour.
+      this.#detail = `${RELAY_UPGRADE_SENTENCE} (${how})`;
+      this.#say(`refused: ${RELAY_UPGRADE_SENTENCE} (${how}) — asking again in ${formatDelay(delay)}`);
+    } else if (bandwidth !== null) {
       // An allowance is spent until a known instant, so the next try waits for it (or for the recheck
       // interval, in case the operator raises the ceiling first) instead of asking every few seconds.
       const whose = bandwidth.scope === 'daemon' ? 'this machine' : 'the whole relay';

@@ -276,7 +276,7 @@ Every control message is a strict shape (an unknown `t` or key is refused, and t
 nothing beyond the messages above is ever **assumed** of a peer. A feature is asked for and echoed:
 
 1. The daemon names the features it speaks in its route's query string:
-   `…/v1/rendezvous/<daemonId>/daemon?features=claim-probe,claim-handover`. A rendezvous that does not
+   `…/v1/rendezvous/<daemonId>/daemon?features=claim-probe,claim-handover,hibernate-v1`. A rendezvous that does not
    know the parameter ignores it — the route is the path, and only the path.
 2. A rendezvous that speaks one echoes it in `claimed`, and adds the key **only** for a daemon that asked:
    `{ "t":"claimed", "protocol":"ferretry-relay/1", "limits":{ … }, "features":["claim-probe"] }`.
@@ -288,7 +288,20 @@ nothing beyond the messages above is ever **assumed** of a peer. A feature is as
 None of this changes `ferretry-relay/1`: an endpoint that never asks sees byte-for-byte the protocol it
 always saw, which is why it is a feature and not a version.
 
-There are two features so far, `claim-probe` and `claim-handover`.
+There are three features so far, `claim-probe`, `claim-handover` and `hibernate-v1`.
+
+**`hibernate-v1`** announces a daemon that lets its rendezvous sleep: it probes the claim only after five
+minutes without a `held`, and a current rendezvous sends `held` unasked on every sweep (below), so it never
+asks at all. It changes no frame. It exists so an operator can **require** it: a Worker whose
+`REQUIRE_DAEMON_CAPS` names it refuses a daemon route that did not announce it, with `4434`, **before**
+anything is reserved or woken — no control request, no Durable Object — so a refused daemon that redials
+costs one stateless Worker request and keeps nothing awake. The setting is **off by default**, takes
+spaces or commas, and counts only names this version knows (an unknown name would otherwise refuse every
+daemon). Clients never announce features and are never refused for it. A daemon refused `4434` does not
+retry on the ordinary schedule — redialling cannot change what its build announces — but asks again once
+an hour, in case the operator turned the requirement off, and says "This Ferretry is too old for the hosted
+relay: update it" in `fy daemon status` and its Connection panel until it connects. A new daemon on a
+Worker that has never heard of the feature just ignores it.
 
 **`claim-probe`**:
 
@@ -784,6 +797,7 @@ post-handshake daemon decision.
 | `4431` | the hosted relay is disabled by its runtime kill switch                                         |
 | `4432` | a per-daemon or global hosted connection ceiling was reached                                    |
 | `4433` | a per-daemon or global hosted bandwidth ceiling was reached                                     |
+| `4434` | the relay requires a feature (`REQUIRE_DAEMON_CAPS`) this daemon does not announce: update it   |
 | `4440` | the session concluded; code and public reason are constant, while the outcome was sealed first  |
 | `4441` | the access lease ended (§14): open a new session — this is never a revocation                   |
 | `4500` | the rendezvous itself failed                                                                    |

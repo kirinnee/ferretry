@@ -652,6 +652,7 @@ describe('hosted rendezvous enforcement', () => {
         hostedDisabled: 4431,
         hostedCapacity: 4432,
         hostedBandwidth: 4433,
+        upgradeRequired: 4434,
         relayInternal: 4500,
       });
 

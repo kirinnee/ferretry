@@ -19,7 +19,11 @@ import {
   DaemonRelayConfigSchema,
   DISCOVERED_RELAY_CARRIER,
 } from '../../../daemon/lib/runtime/relay-config.ts';
-import { RELAY_CONNECT_DEADLINE_MS, RELAY_KEEPALIVE_MS } from '../../../daemon/lib/relay/carrier.ts';
+import {
+  RELAY_CONNECT_DEADLINE_MS,
+  RELAY_KEEPALIVE_MS,
+  RELAY_UPGRADE_RECHECK_MS,
+} from '../../../daemon/lib/relay/carrier.ts';
 import { RELAY_CLAIM_PROBE_INTERVAL_MS } from '../../../contract/index.ts';
 import { chooseRelayCarrierSources } from '../../../daemon/lib/relay/discovery.ts';
 import { FakeSessions } from '../../support/sessions.ts';
@@ -608,7 +612,7 @@ describe('a carrier that asks the rendezvous itself whether it still holds the c
     const { carrier, socketAt, lines } = redialingCarrier({ url: 'wss://relay.example/hosted/path' });
     carrier.start();
     const url = new URL(socketAt(0).url);
-    should(url.searchParams.get('features')).equal('claim-probe,claim-handover');
+    should(url.searchParams.get('features')).equal('claim-probe,claim-handover,hibernate-v1');
     should(url.pathname).match(/^\/hosted\/path\/v1\/rendezvous\/fy_daemon_[A-Za-z0-9_-]{43}\/daemon$/u);
     should(carrier.status().relayUrl).not.match(/features/u);
     should(lines.join('\n')).not.match(/features/u);
@@ -696,6 +700,28 @@ describe('a carrier that asks the rendezvous itself whether it still holds the c
       'relay https://relay.example: liveness: the edge answered but the rendezvous did not confirm the claim within 10.0s — dropping the socket to claim again',
     );
     clock.advance(0);
+    should(fake.sockets).have.length(2);
+    carrier.stop();
+  });
+
+  it('should say it is too old, and ask again only once an hour, when the relay requires a feature it does not announce', async () => {
+    // `4434`: REQUIRE_DAEMON_CAPS names a feature this build never announces. Redialling cannot change that, so no loop.
+    const { carrier, fake, clock, lines, socketAt } = redialingCarrier();
+    carrier.start();
+    const socket = socketAt(0);
+    socket.onopen?.(undefined);
+    const reason = 'this relay requires a newer Ferretry: update the daemon';
+
+    socket.onmessage?.({ data: controlFrame({ t: 'error', code: 4434, reason }) });
+    socket.onclose?.({ code: 4434, reason });
+
+    should(carrier.status().detail).match(/^This Ferretry is too old for the hosted relay: update it/u);
+    should(lines.at(-1)).match(
+      /refused: This Ferretry is too old for the hosted relay: update it .* asking again in 3600\.0s$/u,
+    );
+    clock.advance(RELAY_UPGRADE_RECHECK_MS - 1);
+    should(fake.sockets).have.length(1);
+    clock.advance(1);
     should(fake.sockets).have.length(2);
     carrier.stop();
   });
