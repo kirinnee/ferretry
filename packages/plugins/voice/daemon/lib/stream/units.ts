@@ -3,6 +3,7 @@ import { milliseconds } from '@ferretry/std';
 import {
   type LinkClass,
   PROOF_WINDOW_MS,
+  type LineCaption,
   type ReplyAudio,
   type ReplyState,
   type StreamSnapshot,
@@ -176,7 +177,9 @@ export interface UnitParts {
     | {
         readonly state: ReplyState | undefined;
         /** The audio of this unit: its description and its Opus packets (one per 40 ms frame). */
-        readonly sound: { readonly audio: ReplyAudio; readonly packets: readonly Uint8Array[] } | undefined;
+        readonly sound:
+          | { readonly audio: ReplyAudio; readonly packets: readonly Uint8Array[]; readonly line?: LineCaption }
+          | undefined;
       }
     | undefined;
 }
@@ -202,6 +205,7 @@ export function packUnit(parts: UnitParts): Uint8Array {
         ...parts.base,
         ...(state === undefined ? {} : { reply: state }),
         ...(sound === undefined ? {} : { audio: sound.audio }),
+        ...(sound?.line === undefined ? {} : { line: sound.line }),
         // The packets' own description rides the same slot, so the words are sized with it in.
         ...(sound === undefined || sound.packets.length === 0
           ? {}
