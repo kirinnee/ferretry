@@ -314,6 +314,8 @@ export interface DeviceScopedState {
  */
 export interface PublishedCarrierView {
   current(): readonly DaemonCarrier[];
+  /** Why a relay refuses this daemon right now, as a sentence a person reads; absent when none does (§13). */
+  relayRefusal?(): string | undefined;
 }
 
 interface PairingServiceOptions {

@@ -11,7 +11,7 @@
  * compiles one in on either end.
  */
 
-import { connectionSocketUrl, HEARTBEAT_GRACE_SECONDS, RELAY_FEATURES_PARAM } from '@ferretry/relay';
+import { connectionSocketUrl, HEARTBEAT_GRACE_SECONDS, RELAY_FEATURES, RELAY_FEATURES_PARAM } from '@ferretry/relay';
 import type { DaemonRelayConfig } from '../runtime/config.ts';
 
 /**
@@ -46,14 +46,14 @@ export const RELAY_KEEPALIVE_MS = 20_000;
 export const RELAY_CLAIM_PROBE_MS = 300_000;
 
 /**
- * The address actually dialled: the rendezvous route, asking for `claim-probe` and `claim-handover` (§5).
+ * The address actually dialled: the rendezvous route, asking for every feature this daemon speaks (§5): `claim-probe`, `claim-handover` and `hibernate-v1`.
  *
  * In the query, not the path, because a rendezvous that does not speak it must not notice it was asked:
  * an older one ignores the query and answers a plain `claimed`, and this daemon then never probes.
  */
 export const relayDialUrl = (socketUrl: string): string => {
   const url = new URL(socketUrl);
-  url.searchParams.set(RELAY_FEATURES_PARAM, 'claim-probe,claim-handover');
+  url.searchParams.set(RELAY_FEATURES_PARAM, RELAY_FEATURES.join(','));
   return url.toString();
 };
 
@@ -205,3 +205,18 @@ export function relayBandwidthRedialDelayMs(untilResetMs: number, random: number
   const jitter = Number.isFinite(random) ? Math.min(1, Math.max(0, random)) : 0;
   return Math.round(wait + RELAY_BANDWIDTH_REDIAL_SPREAD_MS * jitter);
 }
+
+/** What a person reads when a relay refuses this daemon for lacking a capability it requires (`4434`, §5). */
+export const RELAY_UPGRADE_SENTENCE = 'This Ferretry is too old for the hosted relay: update it';
+
+/**
+ * How long a daemon the relay refused `4434` waits before asking once more.
+ *
+ * A REFUSAL FOR AGE IS NOT A STORM TO RIDE OUT. Nothing changes until this daemon is updated, which
+ * restarts it and dials fresh, so a redial on the ordinary schedule would only spend the relay's
+ * requests re-learning the answer. An hour is slow enough to cost nothing and fast enough that an
+ * operator who lowers the requirement is noticed without a restart. (An older daemon that predates the
+ * code is refused too, and redials on its own ordinary schedule: the Worker answers each in one cheap
+ * request and never wakes a rendezvous.)
+ */
+export const RELAY_UPGRADE_RECHECK_MS = 3_600_000;

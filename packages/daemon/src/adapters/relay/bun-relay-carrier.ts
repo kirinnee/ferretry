@@ -59,6 +59,8 @@ import {
   RELAY_KEEPALIVE_MS,
   RELAY_PONG_DEADLINE_MS,
   RELAY_SILENCE_LIMIT_MS,
+  RELAY_UPGRADE_RECHECK_MS,
+  RELAY_UPGRADE_SENTENCE,
   type RelayCarrierDecision,
   RelayLink,
   type RelayLinkTimer,
@@ -107,9 +109,16 @@ export interface BunRelayCarrierDependencies {
   readonly log?: (line: string) => void;
   /** The lease and its cap; absent means the protocol's own. */
   readonly lease?: AccessLeasePolicy;
+  /**
+   * Told the sentence a person reads while the relay refuses this daemon for being too old (`4434`), and
+   * told `undefined` once a claim is accepted again — so the app and `fy daemon status` can say why there is
+   * no relay carrier. Absent where nobody listens.
+   */
+  readonly onRefused?: (sentence: string | undefined) => void;
 }
 
-export type RelayCarrierPhase = 'idle' | 'none' | 'dialling' | 'carrying' | 'stopped';
+/** `refused`: the relay said this daemon is too old for it (`4434`), so it waits an hour rather than redialling. */
+export type RelayCarrierPhase = 'idle' | 'none' | 'dialling' | 'refused' | 'carrying' | 'stopped';
 
 export interface RelayCarrierStatus {
   readonly phase: RelayCarrierPhase;
@@ -190,6 +199,8 @@ export class BunRelayCarrier {
   #attempts = 0;
   /** `4432` refusals in a row since the rendezvous last accepted a claim. */
   #capacityRefusals = 0;
+  /** The relay refused this daemon `4434` and no claim has been accepted since. */
+  #refusedForAge = false;
   #offlineSince: number | undefined;
   #dialledAt = 0;
   /** The last `error`/`closed` the rendezvous sent in-band on this socket: it explains a refusal and
@@ -439,6 +450,10 @@ export class BunRelayCarrier {
     this.#attempts = 0;
     this.#offlineSince = undefined;
     this.#capacityRefusals = 0;
+    if (this.#refusedForAge) {
+      this.#refusedForAge = false;
+      this.deps.onRefused?.(undefined);
+    }
   }
 
   /** Remember what the rendezvous said in-band about this socket, for the disconnect line. */
@@ -478,6 +493,14 @@ export class BunRelayCarrier {
       // the one disconnect that means "phones were being told this machine is gone".
       this.#say('liveness: the rendezvous no longer held this daemon’s claim — claiming again');
     }
+    const tooOld =
+      code === RELAY_CLOSE_CODES.upgradeRequired ||
+      closed.startsWith(`${RELAY_CLOSE_CODES.upgradeRequired} `) ||
+      said?.startsWith(`error ${RELAY_CLOSE_CODES.upgradeRequired} `) === true;
+    if (tooOld) {
+      this.#refusedTooOld(how);
+      return;
+    }
     const capacity =
       closed.startsWith(`${RELAY_CLOSE_CODES.hostedCapacity} `) ||
       said?.startsWith(`error ${RELAY_CLOSE_CODES.hostedCapacity} `) === true;
@@ -511,6 +534,23 @@ export class BunRelayCarrier {
       this.#say(`disconnected (${how}) — redial attempt ${this.#attempts} in ${formatDelay(delay)}`);
     }
     this.#redial = this.#scheduler.after(delay, () => this.#dial());
+  }
+
+  /**
+   * The relay refused this daemon `4434`: it requires a capability this build does not announce. No redial
+   * schedule — a daemon does not become newer by asking again — only one slow re-check, and the reason said
+   * where a person looks (`status().detail`, the log and `onRefused`) until a claim is accepted.
+   */
+  #refusedTooOld(how: string): void {
+    this.#phase = 'refused';
+    this.#refusedForAge = true;
+    this.#capacityRefusals = 0;
+    this.#detail = `${RELAY_UPGRADE_SENTENCE} (${how}); asking again in ${formatDelay(RELAY_UPGRADE_RECHECK_MS)}`;
+    this.#say(
+      `refused: ${RELAY_UPGRADE_SENTENCE} (${how}) — not redialling; one more try in ${formatDelay(RELAY_UPGRADE_RECHECK_MS)}`,
+    );
+    this.deps.onRefused?.(RELAY_UPGRADE_SENTENCE);
+    this.#redial = this.#scheduler.after(RELAY_UPGRADE_RECHECK_MS, () => this.#dial());
   }
 
   /**

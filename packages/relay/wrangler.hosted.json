@@ -5,7 +5,8 @@
   "compatibility_date": "2026-07-01",
   "workers_dev": true,
   "vars": {
-    "RELAY_MODE": "hosted"
+    "RELAY_MODE": "hosted",
+    "REQUIRE_DAEMON_CAPS": ""
   },
   "durable_objects": {
     "bindings": [

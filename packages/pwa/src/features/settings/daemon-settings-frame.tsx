@@ -323,13 +323,16 @@ function SecurityPanel({ connection }: DaemonSettingsTabProps) {
   );
 }
 
-function CarrierPanel() {
+function CarrierPanel({ connection }: DaemonSettingsTabProps) {
   const { carrier, relayAdvertised, carrierPreference, connectionHealth, measureCarrierRtt, name } = useFrameLive();
   const measured = useCarrierRtt(carrier, measureCarrierRtt);
+  const health = useDaemonHealth(connection);
+  const relayRefusal = health.kind === 'read' ? health.health.relayRefusal : undefined;
   return (
     <ActiveCarrierCard
       choice={measured}
       relayAdvertised={relayAdvertised}
+      {...(relayRefusal === undefined ? {} : { relayRefusal })}
       {...(carrierPreference === undefined ? {} : { preference: carrierPreference })}
       {...(connectionHealth === undefined ? {} : { health: connectionHealth })}
       machine={name}

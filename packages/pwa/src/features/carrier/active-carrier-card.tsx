@@ -59,6 +59,12 @@ export interface ActiveCarrierCardProps {
   readonly machine?: string;
   /** The connection preference selector; absent where nothing can change it. */
   readonly preference?: CarrierPreferenceControl;
+  /**
+   * Why the daemon says the hosted relay refuses it — it is too old for the relay (`4434`, §5). The daemon
+   * reports it, so it is shown beside the measurement: a phone that reaches the machine another way can still
+   * read why the relay is not an option. Absent while no relay refuses it.
+   */
+  readonly relayRefusal?: string;
 }
 
 /** The status the card leads with, as one machine-readable word. */
@@ -147,6 +153,7 @@ export function ActiveCarrierCard({
   health,
   machine = 'this machine',
   preference,
+  relayRefusal,
 }: ActiveCarrierCardProps) {
   const method = choice?.ok === true ? choice.method : undefined;
   const disclosure = method === undefined ? undefined : describeConnectionMethod(method);
@@ -213,6 +220,13 @@ export function ActiveCarrierCard({
           updating, or a daemon that stops answering from a café. `text-warn` because
           it is a limit on what works, not decoration. */}
       {caveat === undefined ? null : <p className="mb-0 mt-2 text-meta leading-base text-warn">{caveat}</p>}
+      {/* The daemon's own account of why a relay is not carrying it: too old, update it. `text-warn` because it is
+          a limit on what works, and the fix is on the machine. */}
+      {relayRefusal === undefined ? null : (
+        <p className="mb-0 mt-2 text-meta leading-base text-warn" data-relay-refusal="">
+          {relayRefusal}
+        </p>
+      )}
       {/* What a carrier measured about itself, when it measures anything (WebRTC does). */}
       {measured?.rttMs === undefined ? null : (
         <p className="mb-0 mt-2 text-meta leading-base text-muted" data-carrier-rtt="">

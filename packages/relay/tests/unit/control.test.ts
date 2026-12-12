@@ -7,6 +7,7 @@ import {
   RELAY_PROTOCOL_ID,
   RelayLimitsSchema,
   requestedRelayFeatures,
+  requiredDaemonFeatures,
   toBase64Url,
   utf8Bytes,
 } from '@ferretry/relay';
@@ -94,9 +95,22 @@ describe('relay features', () => {
       'claim-probe',
       'claim-handover',
     ]);
+    should(requestedRelayFeatures(new URLSearchParams('features=claim-probe,claim-handover,hibernate-v1'))).deepEqual([
+      'claim-probe',
+      'claim-handover',
+      'hibernate-v1',
+    ]);
     should(requestedRelayFeatures(new URLSearchParams('features=claim-probe'))).deepEqual(['claim-probe']);
     should(requestedRelayFeatures(new URLSearchParams('features=time-travel,claim-probe'))).deepEqual(['claim-probe']);
     should(requestedRelayFeatures(new URLSearchParams('features=time-travel'))).deepEqual([]);
     should(requestedRelayFeatures(new URLSearchParams(''))).deepEqual([]);
+  });
+
+  it('should read the features an operator requires, ignoring blanks and names this version does not speak', () => {
+    should(requiredDaemonFeatures(undefined)).deepEqual([]);
+    should(requiredDaemonFeatures('')).deepEqual([]);
+    should(requiredDaemonFeatures('hibernate-v1')).deepEqual(['hibernate-v1']);
+    should(requiredDaemonFeatures(' hibernate-v1 , claim-probe\n')).deepEqual(['claim-probe', 'hibernate-v1']);
+    should(requiredDaemonFeatures('hibernate-v9')).deepEqual([]);
   });
 });

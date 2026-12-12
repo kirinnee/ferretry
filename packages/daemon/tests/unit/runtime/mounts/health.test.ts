@@ -456,3 +456,18 @@ describe('the archived sessions on the health route', () => {
     should(view.archivedSessions).be.undefined();
   });
 });
+
+describe('the relay refusal on the health route', () => {
+  it('should say why a relay refuses this daemon, so the app and `fy daemon status` can name the fix', async () => {
+    const sentence = 'This Ferretry is too old for the hosted relay: update it';
+    const view = HealthViewSchema.parse(JSON.parse((await ask(healthSubsystem({ relayRefusal: sentence }))).body));
+
+    should(view.relayRefusal).equal(sentence);
+  });
+
+  it('should say nothing while no relay refuses it', async () => {
+    const body = JSON.parse((await ask(healthSubsystem())).body) as Record<string, unknown>;
+
+    should(body).not.have.property('relayRefusal');
+  });
+});
