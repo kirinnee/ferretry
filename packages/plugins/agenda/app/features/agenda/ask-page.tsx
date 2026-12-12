@@ -7,7 +7,7 @@
  * by its RAISER (`ask-renderers.tsx`).
  */
 
-import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAsk } from '../../hooks/use-ask.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { type AskAnswer, askAnswers, skipBody, snoozeBody } from '../../lib/ask-answer.ts';
@@ -16,6 +16,7 @@ import { askAge, pacificMoment } from '../../lib/ask-time.ts';
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
 import { agendaReferenceSurface } from '../../lib/agenda-references.ts';
 import {
+  Button,
   ProseView,
   ReferenceSurfaceProvider,
   useFerretWorkspace,
@@ -86,11 +87,17 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
   }, [runtime]);
   const [text, setText] = useState('');
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
+  /** Which button was pressed, so only that one spins while the answer is on its way. */
+  const [pressed, setPressed] = useState<string | null>(null);
   const daemon = runtime.connection.daemonId;
   const shown = read.kind === 'ready' ? read.ask : undefined;
   const subject = shown ?? row;
-  const give = async (body: ReturnType<AskAnswer['body']>): Promise<void> => {
-    if (subject === undefined) return;
+  /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
+  const giving = useRef(false);
+  const give = async (key: string, body: ReturnType<AskAnswer['body']>): Promise<void> => {
+    if (subject === undefined || giving.current) return;
+    giving.current = true;
+    setPressed(key);
     setPhase({ kind: 'sending' });
     try {
       const outcome = await runtime.answers.give(daemon, subject, body);
@@ -98,6 +105,8 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       reload();
     } catch (failure) {
       setPhase({ kind: 'refused', message: wordsOf(failure) });
+    } finally {
+      giving.current = false;
     }
   };
   if (subject === undefined) {
@@ -121,6 +130,7 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
   const from = shown === undefined ? undefined : askFromOf(shown, names);
   const forms = shown === undefined || from === undefined ? {} : askFormFor(daemon, shown, from);
   const sendable = phase.kind !== 'sending' && phase.kind !== 'sent';
+  const spinning = (key: string): boolean => phase.kind === 'sending' && pressed === key;
   return (
     <main className="fy-ask-page" data-ask-page="" data-ask={subject.id}>
       <button onClick={onBack} type="button">
@@ -155,30 +165,42 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
           ) : null}
           <div className="fy-ask-page__answers">
             {answers.map(answer => (
-              <button
+              <Button
+                busy={spinning(answer.key)}
+                busyLabel="Sending…"
                 data-primary={answer.primary ? '' : undefined}
                 disabled={!sendable || (answer.needsText && text.trim() === '')}
                 key={answer.key}
-                onClick={() => void give(answer.body(text))}
+                onClick={() => void give(answer.key, answer.body(text))}
                 type="button"
               >
                 {answer.label}
-              </button>
+              </Button>
             ))}
           </div>
           <div className="fy-ask-page__tools">
-            <button disabled={!sendable} onClick={() => void give(skipBody(shown, text))} type="button">
+            <Button
+              busy={spinning('skip')}
+              busyLabel="Sending…"
+              disabled={!sendable}
+              onClick={() => void give('skip', skipBody(shown, text))}
+              type="button"
+            >
               Skip
-            </button>
+            </Button>
             {SNOOZES.map(snooze => (
-              <button
+              <Button
+                busy={spinning(snooze.label)}
+                busyLabel="Sending…"
                 disabled={!sendable}
                 key={snooze.label}
-                onClick={() => void give(snoozeBody(shown, new Date(Date.now() + snooze.ms).toISOString()))}
+                onClick={() =>
+                  void give(snooze.label, snoozeBody(shown, new Date(Date.now() + snooze.ms).toISOString()))
+                }
                 type="button"
               >
                 {snooze.label}
-              </button>
+              </Button>
             ))}
           </div>
         </section>

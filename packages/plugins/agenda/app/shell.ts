@@ -12,6 +12,7 @@
  */
 
 export {
+  Button,
   cn,
   RouteLink,
   useDialogFocus,

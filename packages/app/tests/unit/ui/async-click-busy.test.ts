@@ -15,6 +15,7 @@ const REPO = resolve(import.meta.dir, '../../../../..');
 const MOVED: readonly string[] = [
   'packages/plugins/claude-code/app/features/onboarding/installed-page.tsx',
   'packages/plugins/codex/app/features/onboarding/installed-page.tsx',
+  'packages/plugins/agenda/app/features/agenda/ask-page.tsx',
   'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
   'packages/plugins/catalogs/app/features/catalogs/share-sheet.tsx',
   'packages/plugins/git-accounts/app/features/connect/code-card.tsx',

@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, ShellContext } from '@ferretry/app/testing';
 import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
@@ -237,6 +237,37 @@ describe('answering an ask', () => {
     const root = await open(table);
     await click(root, { text: 'Done' });
     expect(root.textContent).toContain('Sending…');
+  });
+
+  it('spins only the pressed button while the answer is on its way, sends once, and stops spinning on a refusal', async () => {
+    const table = setup({ from: 'ferret-1' });
+    const gives: { reject: (failure: unknown) => void }[] = [];
+    (table.runtime.answers as { give: unknown }).give = () =>
+      new Promise((_resolve, reject) => void gives.push({ reject }));
+    const root = await open(table);
+    const buttons = () => [
+      ...root.querySelectorAll<HTMLButtonElement>('.fy-ask-page__answers button, .fy-ask-page__tools button'),
+    ];
+    expect(buttons().some(b => b.getAttribute('aria-busy') === 'true')).toBe(false);
+    await click(root, { text: 'Done' });
+    const busy = buttons().filter(b => b.getAttribute('aria-busy') === 'true');
+    expect(busy.map(b => b.textContent)).toEqual(['Sending…']);
+    expect(busy[0]?.querySelector('.kt-btn__lead')).not.toBeNull();
+    // A second press on the working button, or on a neighbour, sends nothing more.
+    await click(root, { text: 'Skip' });
+    expect(gives).toHaveLength(1);
+    // Two presses in the same frame, before the page redraws, send nothing extra either.
+    await interact(() => {
+      const again = buttons().find(b => b.textContent === 'Sending…');
+      again?.click();
+      again?.click();
+    });
+    expect(gives).toHaveLength(1);
+    await interact(() => gives[0]?.reject(new Error('That ask has changed.')));
+    await spin();
+    expect(buttons().some(b => b.getAttribute('aria-busy') === 'true')).toBe(false);
+    expect(buttons().every(b => !b.disabled)).toBe(true);
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('That ask has changed.');
   });
 
   it('holds an answer that needs the owner’s words until there are some', async () => {
