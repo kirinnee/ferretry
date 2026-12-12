@@ -337,6 +337,33 @@ describe('the install-as-app banner on a ferret’s chat covers none of its chro
       });
 });
 
+describe('the test-instance banner covers nothing in the phone drawer (B5-2)', () => {
+  // 344 is the Galaxy Fold's folded cover screen, where the owner saw the banner over the drawer's search bar.
+  for (const viewport of [
+    { name: '344', width: 344, height: 760, phone: true },
+    { name: '390', width: 390, height: 844, phone: true },
+  ] as const)
+    it(`at ${viewport.name}: the drawer's search starts below the red strip`, async () => {
+      const { tab, close } = await open(viewport, '/d/ws/agenda', '.fy-try-banner', '&relay=0&try=1');
+      try {
+        await tab.click('button[aria-label="Menu"]');
+        await tab.waitForSelector('.fy-drawer--overlay .fy-search');
+        await shotOf(tab, `${viewport.name}-try-banner-drawer`);
+        const boxes = await tab.evaluate(() => {
+          const box = (query: string) => document.querySelector(query)?.getBoundingClientRect();
+          return {
+            banner: box('.fy-try-banner')?.bottom ?? -1,
+            search: box('.fy-drawer--overlay .fy-search')?.top ?? -1,
+          };
+        });
+        expect(boxes.banner, 'the banner is drawn').toBeGreaterThan(0);
+        expect(boxes.search, 'the search bar is not under the banner').toBeGreaterThanOrEqual(boxes.banner);
+      } finally {
+        await close();
+      }
+    });
+});
+
 describe('the ferrets page (the screen the side column holds)', () => {
   for (const viewport of VIEWPORTS)
     for (const mode of ['light', 'dark'] as const)
