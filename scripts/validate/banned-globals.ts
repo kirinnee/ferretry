@@ -344,7 +344,7 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       pkg: 'voice',
       folder: 'daemon/worker/reply-lexicon.ts',
       reason:
-        'the reply voice worker (a thread of the voice host child) reads the pinned lexicon file it was told the path of (refused above 16 MiB) and writes the small second lexicon beside it, whole and in place, at every load: sherpa-onnx reads lexicons by path only, and the daemon never holds either',
+        'the reply voice worker (a thread of the voice host child) reads the pinned lexicon and the model sounds file it was told the paths of (refused above 16 MiB and 1 MiB) and writes the small second lexicon beside it, whole and in place, at every load: sherpa-onnx reads lexicons by path only, and the daemon never holds either',
     },
     {
       pkg: 'voice',

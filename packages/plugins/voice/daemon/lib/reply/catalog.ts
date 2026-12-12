@@ -14,7 +14,7 @@ export function replyNativeThreads(cores: number): number {
 /**
  * THE REPLY VOICE'S FILES, pinned by size and SHA-256 exactly as the speech engine's are. The voice is Kokoro-82M (Apache
  * 2.0), the multi-language 1.0 build the sherpa-onnx project publishes; its English text front end is a lexicon
- * (sherpa-onnx 2.x no longer uses espeak-ng, so a word it lacks is skipped; the worker adds a second lexicon of inflected words, `lexicon-extra.ts`). Two engines can run it, and each has its own model file:
+ * (sherpa-onnx 2.x no longer uses espeak-ng, so a word it lacks is skipped; the worker rewrites every such word as sounds it can say, `lexicon-extra.ts`). Two engines can run it, and each has its own model file:
  *
  *  - NATIVE (the one that runs wherever it loads): sherpa-onnx's compiled library for this machine (`../native/catalog.ts`)
  *    and the fp32 model, 326 MB. fp32 is not a luxury: on the measured CPU the int8 file is 1.7–3.3 times SLOWER natively

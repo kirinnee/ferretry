@@ -16,7 +16,8 @@ import { createOfflineTts, type OfflineTts } from 'sherpa-onnx/sherpa-onnx-tts.j
 import { resample24to16 } from '../lib/reply/resample.ts';
 import type { ReplyReply, ReplyRequest } from '../lib/reply/protocol.ts';
 import { readPinned } from './pinned.ts';
-import { lexiconWithExtras } from './reply-lexicon.ts';
+import { speakableText } from '../lib/reply/lexicon-extra.ts';
+import { type ReplyLexicon, replyLexicon } from './reply-lexicon.ts';
 import { collectNative, type Handle, loadAddon, type NativeAddon, track } from './native-addon.ts';
 
 const MEMORY_UNIT = 1_048_576;
@@ -29,11 +30,14 @@ declare const self: {
 type Generate = (text: string, speaker: number) => { samples: Float32Array; sampleRate: number };
 
 let generate: Generate | undefined;
+/** The lexicon each line is rewritten against, held while the voice is loaded (`lexicon-extra.ts`). */
+let words: ReplyLexicon | undefined;
 let heapBytes = 0;
 
 async function loadWasm(request: Extract<ReplyRequest, { kind: 'load'; engine: 'wasm' }>): Promise<number> {
   const started = performance.now();
-  const lexicon = await lexiconWithExtras(request.paths.lexicon);
+  words = await replyLexicon(request.paths.lexicon, request.paths.tokens);
+  const lexicon = words.setting;
   const module = (await initSherpa({
     wasmBinary: await readPinned(request.runtime),
     // The loader asks where its file is even when it was handed the bytes: any name will do, nothing is opened.
@@ -67,7 +71,8 @@ async function loadWasm(request: Extract<ReplyRequest, { kind: 'load'; engine: '
 
 async function loadNative(request: Extract<ReplyRequest, { kind: 'load'; engine: 'native' }>): Promise<number> {
   const started = performance.now();
-  const lexicon = await lexiconWithExtras(request.paths.lexicon);
+  words = await replyLexicon(request.paths.lexicon, request.paths.tokens);
+  const lexicon = words.setting;
   const before = process.memoryUsage().rss;
   const addon: NativeAddon = loadAddon(request.addon);
   const tts: Handle = track(
@@ -94,13 +99,18 @@ async function loadNative(request: Extract<ReplyRequest, { kind: 'load'; engine:
   return performance.now() - started;
 }
 
-function speak(text: string, speaker: number): { samples: Float32Array; speakMs: number } {
-  if (generate === undefined) throw new Error('the reply voice is not loaded');
+function speak(text: string, speaker: number): { samples: Float32Array; speakMs: number; unspoken: number } {
+  if (generate === undefined || words === undefined) throw new Error('the reply voice is not loaded');
   const started = performance.now();
-  const made = generate(text, speaker);
+  // Every word sherpa is given has sounds, or it would be skipped; and a line with no word at all is never handed to it,
+  // because the native addon crashes the whole host on one (measured: "Kubernetes" alone, and an empty line).
+  const line = speakableText(text, words.lexicon, words.channel);
+  if (line.words === 0)
+    return { samples: new Float32Array(0), speakMs: performance.now() - started, unspoken: line.unspoken };
+  const made = generate(line.text, speaker);
   // The model's own rate is 24 kHz; anything else would be resampled wrongly, so it is refused rather than guessed at.
   if (made.sampleRate !== 24_000) throw new Error('the reply voice answered at an unexpected sample rate');
-  return { samples: resample24to16(made.samples), speakMs: performance.now() - started };
+  return { samples: resample24to16(made.samples), speakMs: performance.now() - started, unspoken: line.unspoken };
 }
 
 async function answer(request: ReplyRequest): Promise<{ reply: ReplyReply; transfer: ArrayBuffer[] }> {
@@ -119,6 +129,7 @@ async function answer(request: ReplyRequest): Promise<{ reply: ReplyReply; trans
       };
     case 'release':
       generate = undefined;
+      words = undefined;
       await collectNative();
       return { reply: { id: request.id, ok: true, kind: 'release' }, transfer: [] };
     case 'speak': {

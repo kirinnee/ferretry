@@ -69,13 +69,21 @@ Without it voice mode still listens, and the device's own voice reads the reply,
   Every outcome is logged, counts and codes only, never words: `voice.reply.warm {stream, ms, outcome: ready|absent|timeout,
 code}`, `voice.stream.speak_failed {stream, line, piece, code}` and `voice.stream.end {stream, purpose, code, ms, unitsIn,
 linesSpoken}`.
-- **Declared gaps.** The reply voice's English front end is sherpa-onnx's lexicon (sherpa-onnx 2.x dropped espeak-ng, so there is no
-  `dataDir` to give it). The lexicon lacks many plain inflections ("opened", "requests", "repos"), so the worker writes a
-  second lexicon beside it at every load, `lexicon-extra`, with the ~780 inflected words an agent says (`extra-words.ts`),
-  each spoken as its stem's sounds plus the ending, and a few names made of two words (`github` is "git hub"); the full set
-  of every missing inflection measured +1.5 s of load and +400 MB, so it is not built. A word that is in neither (a product name
-  such as Kubernetes) is still skipped, not spelled out; numbers are written out first
-  (`spokenNumbers`: "1,204" is "one thousand two hundred four") because the lexicon has no digits. Voices other than `af_heart` and speed are not here. The
+- **Kokoro never skips a word.** Its English front end is sherpa-onnx's lexicon: sherpa-onnx 2.x dropped espeak-ng (there is
+  no `dataDir` to give it), its native addon ignores sounds passed at generate time, and it splits words at spaces only, so a
+  word the lexicon lacks ("opened", "Kubernetes", `(x)`, `it’s`) was skipped, and a line of one such word crashed the voice
+  host (`SIGSEGV`). Now the worker writes a second lexicon at every load, `lexicon-extra`, of one made-up word per Kokoro
+  sound, and rewrites each line before sherpa sees it: a missing word becomes its sounds as those words joined by hyphens
+  (sherpa joins hyphenated parts with no pause). The sounds come from its stem plus the ending ("opened"), then words it is
+  made of ("github", "kubectl"), then a letter-to-sound rule set (`letter-sounds.ts`); acronyms ("API") and words with no
+  vowel ("npm") are spelled; digits inside a word are said one by one. Measured on 35 tool names the lexicon lacks, Kokoro
+  then Parakeet: skipped before 35 of 35; now heard as the exact word 15, close 31, something 35 (spelled letters instead:
+  31 exact as letters, slower and unnatural, so they are the fallback when the second file cannot be written). The rules
+  match the lexicon's own sounds exactly for 22% of 9,616 plain words, 21% of sounds wrong. Only a word with no letter or
+  digit Kokoro can say (日本, an emoji) is left out, logged as `voice.reply.unspoken {words, reason}` (a count, never the
+  words), and a line of nothing else is never handed to sherpa. The lexicon is held while the voice is loaded (28 MB,
+  100 ms). Numbers are written out first (`spokenNumbers`: "1,204" is "one thousand two hundred four") because the lexicon
+  has no digits. Voices other than `af_heart` and speed are not here. The
   browser tells the machine to stop with a **`hush`** frame ([Barge-in](voice-mode.md#barge-in-talking-over-a-reply)); a line already being made is made to its end and thrown away.
 
 **Measured 2026-11-26, Xeon Platinum 8488C, 32 available CPUs, Bun 1.4.4, `nice -n 10`:** a scratch daemon on port 7486,
