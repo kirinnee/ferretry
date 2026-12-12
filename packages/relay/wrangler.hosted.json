@@ -6,7 +6,7 @@
   "workers_dev": true,
   "vars": {
     "RELAY_MODE": "hosted",
-    "REQUIRE_DAEMON_CAPS": ""
+    "REQUIRE_DAEMON_CAPS": "hibernate-v1"
   },
   "durable_objects": {
     "bindings": [
