@@ -74,7 +74,7 @@ const NOTHING: ScanResult = { repos: [], checkoutPaths: [], truncated: true, tru
 interface Group {
   /** The first checkout by path: where the repository is listed. */
   rel: string;
-  remote: { remote: string; provider?: ProjectRepo['provider'] } | undefined;
+  remote: { remote: string; provider?: ProjectRepo['provider']; via?: string } | undefined;
   checkouts: number;
 }
 

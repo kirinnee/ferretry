@@ -88,10 +88,12 @@ describe('a nickname host reads as GitHub', () => {
     expect(await describeRemoteVia('git@github-atomi:AtomiCloud/nitroso.git', hostOf)).toEqual({
       remote: 'https://github.com/AtomiCloud/nitroso',
       provider: 'github',
+      via: 'github-atomi',
     });
     expect(await describeRemoteVia('ssh://git@github-durian/ProtoDurian/app', hostOf)).toEqual({
       remote: 'https://github.com/ProtoDurian/app',
       provider: 'github',
+      via: 'github-durian',
     });
     expect(await describeRemoteVia('git@work-git:team/app.git', async () => 'git.example.com')).toEqual({
       remote: 'https://work-git/team/app',
@@ -160,10 +162,28 @@ describe('checkouts of one repository are one repository', () => {
     expect(found.truncated).toBe(false);
     expect(found.truncatedBy).toBeUndefined();
     expect(found.repos).toEqual([
-      { path: 'durian', remote: 'https://github.com/ProtoDurian/app', provider: 'github' },
-      { path: 'helium', remote: 'https://github.com/AtomiCloud/nitroso.helium', provider: 'github', checkouts: 2 },
-      { path: 'tin', remote: 'https://github.com/AtomiCloud/nitroso.tin', provider: 'github', checkouts: 3 },
-      { path: 'zinc', remote: 'https://github.com/AtomiCloud/nitroso.zinc', provider: 'github', checkouts: 3 },
+      { path: 'durian', remote: 'https://github.com/ProtoDurian/app', provider: 'github', via: 'github-durian' },
+      {
+        path: 'helium',
+        remote: 'https://github.com/AtomiCloud/nitroso.helium',
+        provider: 'github',
+        via: 'github-atomi',
+        checkouts: 2,
+      },
+      {
+        path: 'tin',
+        remote: 'https://github.com/AtomiCloud/nitroso.tin',
+        provider: 'github',
+        via: 'github-atomi',
+        checkouts: 3,
+      },
+      {
+        path: 'zinc',
+        remote: 'https://github.com/AtomiCloud/nitroso.zinc',
+        provider: 'github',
+        via: 'github-atomi',
+        checkouts: 3,
+      },
     ]);
     expect(found.checkoutPaths).toHaveLength(9);
   });
