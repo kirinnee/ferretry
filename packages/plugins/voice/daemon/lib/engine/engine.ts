@@ -803,6 +803,7 @@ export class SpeechEngine implements VoiceEngineApi {
         text: reply.text,
         decodeMs: reply.decodeMs,
         realTimeFactor: audioSeconds === 0 ? 0 : reply.decodeMs / 1000 / audioSeconds,
+        ...(reply.words === undefined ? {} : { words: reply.words }),
       };
     } finally {
       this.touch();
