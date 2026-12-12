@@ -8,22 +8,27 @@
  * It names what leaves the browser (nothing now: Install only asks the machine to download public files) and what it
  * costs the machine (disk while installed, memory only while in use), because the person decides that.
  */
-import { AlertTriangle, Check, Download, Trash2, Zap } from 'lucide-react';
+import { AlertTriangle, Check, Download, Trash2, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { VoiceEngineView, VoiceGoogleChoice } from '../../../contract/index.ts';
-import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
-import { type DaemonConnection, SettingGroup, SettingRow, SettingSwitch } from '../../shell-voice.ts';
+import { type DaemonConnection, SettingGroup, SettingRow } from '../../shell-voice.ts';
 import { useDaemonClient } from '../../lib/voice-store.tsx';
+import { KeepOnPhoneRow } from './keep-on-phone-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
 import { ReplyVoiceSourceRow, type ReplyVoiceSourceState, useReplyVoiceSource } from './elevenlabs-voice.tsx';
 import { type HearItProps, ReplyVoiceRow, type ReplyVoiceState, useReplyVoice } from './reply-voice.tsx';
 import type { SpeedupClientFactory } from '../speedups/key-row.tsx';
 import { TalkToTest, type TalkToTestProps } from './talk-to-test.tsx';
-import { installVoiceEngine, readVoiceEngine, removeVoiceEngine, type VoiceEngineClient } from './voice-engine-api.ts';
+import {
+  cancelVoiceEngine,
+  installVoiceEngine,
+  readVoiceEngine,
+  removeVoiceEngine,
+  type VoiceEngineClient,
+} from './voice-engine-api.ts';
+import { useInstallPoll } from './use-install-poll.ts';
 import './voice-settings.css';
-
-const POLL_MS = 1_000;
 
 /** Megabytes as people count them (1,000,000 bytes), the way the download size is quoted. */
 const megabytes = (bytes: number): string => `${Math.round(bytes / 1_000_000).toLocaleString('en-US')} MB`;
@@ -46,7 +51,7 @@ function StateChip({ view }: { readonly view: VoiceEngineView }) {
         className="rounded-control bg-warn-bg px-2 py-0.5 text-meta font-medium text-warn"
         data-voice-engine-state="failed"
       >
-        Needs attention
+        {view.failure?.code === 'cancelled' ? 'Cancelled' : 'Needs attention'}
       </span>
     );
   return (
@@ -67,35 +72,15 @@ interface VoiceModePanelProps {
   readonly error: string | null;
   readonly onInstall: () => void;
   readonly onRemove: () => void;
+  readonly onCancel: () => void;
+  /** The machine could not be reached while it was installing: the progress below would be stale. */
+  readonly lost: boolean;
+  readonly onRecheck: () => void;
   readonly onChoose: (pick: VoiceGoogleChoice) => void;
   readonly reply: ReplyVoiceState;
   readonly source: ReplyVoiceSourceState;
   readonly connection: DaemonConnection;
   readonly createClient: SpeedupClientFactory;
-}
-
-/**
- * "Keep voice mode's audio on this phone": this device's choice, so it lives in this browser and nowhere else. On, voice
- * mode runs on this device's own speech engine and voice and never asks the machine (the machine is the default, and the
- * phone is otherwise only the fallback when it cannot be reached).
- */
-function KeepOnPhoneRow() {
-  const { settings, update } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
-  return (
-    <SettingRow
-      settingId="voice-mode-on-phone"
-      name="Keep audio on this phone"
-      hint="Voice mode uses this phone's own speech"
-      explanation="Off, voice mode listens and speaks on your machine, which is faster and uses bigger models. On, your voice never leaves this phone: it is turned into words by the engine you chose for dictation (Settings › Voice), and replies are read by this phone's voice. Either way the words you say are sent to the ferret as messages."
-      control={labelId => (
-        <SettingSwitch
-          checked={settings.voiceModeOnPhone}
-          labelledBy={labelId}
-          onChange={voiceModeOnPhone => update({ voiceModeOnPhone })}
-        />
-      )}
-    />
-  );
 }
 
 /** The one pointer to where voice mode starts: the Talk button under any chat's message box. */
@@ -121,6 +106,9 @@ function VoiceModePanel({
   error,
   onInstall,
   onRemove,
+  onCancel,
+  lost,
+  onRecheck,
   onChoose,
 }: VoiceModePanelProps) {
   const percent = view.sizeBytes === 0 ? 0 : Math.min(100, Math.round((view.doneBytes / view.sizeBytes) * 100));
@@ -157,7 +145,13 @@ function VoiceModePanel({
           {view.choice !== undefined && view.state !== 'installing' && (
             <MachineEngineChoice choice={view.choice} busy={busy} onChoose={onChoose} />
           )}
-          {view.state === 'installing' && (
+          {view.state === 'installing' && lost && (
+            <p role="alert" className="fy-vs-note" data-tone="warn" data-voice-engine-lost="">
+              <AlertTriangle size={14} aria-hidden="true" className="mr-1 inline align-text-bottom" />
+              Lost touch with {view.machine}. The download may still be going there.
+            </p>
+          )}
+          {view.state === 'installing' && !lost && (
             <>
               <div
                 role="progressbar"
@@ -201,6 +195,16 @@ function VoiceModePanel({
             </p>
           )}
           <div className="fy-vs-field">
+            {view.state === 'installing' && lost && (
+              <button type="button" className="kt-btn" data-voice-engine-recheck="" onClick={onRecheck}>
+                Check again
+              </button>
+            )}
+            {view.state === 'installing' && (
+              <button type="button" className="kt-btn" data-voice-engine-cancel="" disabled={busy} onClick={onCancel}>
+                <X size={14} aria-hidden="true" /> {busy ? 'Stopping…' : 'Cancel install'}
+              </button>
+            )}
             {(view.state === 'not_installed' || view.state === 'failed') && (
               <button type="button" className="kt-btn" data-variant="primary" disabled={busy} onClick={onInstall}>
                 <Download size={14} aria-hidden="true" />{' '}
@@ -308,31 +312,12 @@ export function VoiceModeSettings({
     document.getElementById(wanted)?.focus();
   }, [drawn]);
 
-  const installing = view?.state === 'installing';
-  useEffect(() => {
-    if (!installing || client === null) return undefined;
-    let current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // One read a second until the machine stops saying "installing" (the effect ends then, with the state it set).
-    const poll = (): void => {
-      timer = setTimeout(() => {
-        void readVoiceEngine(client)
-          .then(read => {
-            if (!current) return;
-            setView(read);
-            if (read.state === 'installing') poll();
-          })
-          .catch(cause => {
-            if (current) setError(reason(cause));
-          });
-      }, POLL_MS);
-    };
-    poll();
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [installing, client]);
+  const { lost, recheck } = useInstallPoll({
+    client,
+    installing: view?.state === 'installing',
+    read: readVoiceEngine,
+    apply: setView,
+  });
 
   const act = useCallback(
     async (work: (active: VoiceEngineClient) => Promise<VoiceEngineView>) => {
@@ -376,6 +361,9 @@ export function VoiceModeSettings({
       error={error}
       onInstall={() => void act(installVoiceEngine)}
       onRemove={() => void act(removeVoiceEngine)}
+      onCancel={() => void act(cancelVoiceEngine)}
+      lost={lost}
+      onRecheck={recheck}
       onChoose={pick =>
         void act(async active => {
           await saveMachineEngine(active, pick);
