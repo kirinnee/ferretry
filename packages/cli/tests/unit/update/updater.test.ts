@@ -728,7 +728,7 @@ describe('DaemonUpdater — a standalone test build', () => {
     should(h.report().outcome).equal('failed');
     should(h.report().message)
       .match(/not signed/u)
-      .and.match(/VERSION=v5\.0\.0-rc\.2 bash/u);
+      .and.match(/VERSION=v5\.0\.0-rc\.2 BIN_DIR='?\/opt\/fy'? bash/u);
   });
 
   it('reports the installer as the plan on --check', async () => {
@@ -736,7 +736,7 @@ describe('DaemonUpdater — a standalone test build', () => {
     await h.run({ check: true });
     should(h.out.lines.join('\n'))
       .match(/update available: 5\.0\.0-rc\.1 → 5\.0\.0-rc\.2/u)
-      .and.match(/VERSION=v5\.0\.0-rc\.2 bash/u);
+      .and.match(/VERSION=v5\.0\.0-rc\.2 BIN_DIR='?\/opt\/fy'? bash/u);
   });
 });
 
