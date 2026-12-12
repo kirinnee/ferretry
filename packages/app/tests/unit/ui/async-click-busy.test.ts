@@ -17,6 +17,13 @@ const MOVED: readonly string[] = [
   'packages/plugins/catalogs/app/features/catalogs/share-sheet.tsx',
   'packages/plugins/git-accounts/app/features/connect/code-card.tsx',
   'packages/plugins/lessons/app/src/global-lessons.tsx',
+  'packages/plugins/runtimes/app/components/runtime-controls.tsx',
+  'packages/plugins/runtimes/app/features/fleet/runtimes/install-harness.tsx',
+  'packages/plugins/runtimes/app/features/fleet/setup/copy-settings.tsx',
+  'packages/plugins/runtimes/app/features/fleet/shell/disable-switch.tsx',
+  'packages/plugins/runtimes/app/features/import-kit/your-setup-page.tsx',
+  'packages/plugins/runtimes/app/features/import-wizard/import-step.tsx',
+  'packages/plugins/runtimes/app/features/import-wizard/tool-page.tsx',
   'packages/plugins/usage/app/features/settings/pricing-settings.tsx',
 ];
 
