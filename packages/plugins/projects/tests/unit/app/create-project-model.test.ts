@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { cloneFolderName } from '../../../contract/index.ts';
 import {
+  CREATE_STEPS,
+  createProgress,
   createVerdict,
   defaultProjectName,
   emptyCreateDraft,
+  firstStep,
+  nextLine,
   projectFolder,
 } from '../../../app/features/create-project/create-project-model.ts';
 
@@ -69,5 +73,20 @@ describe('create-project model', () => {
     const draft = { ...emptyCreateDraft, source: 'clone' as const, folder: '/home/k', url: 'https://github.com/' };
     expect(createVerdict(draft).request).toBeNull();
     expect(createVerdict(draft).problem).toContain('repository');
+  });
+
+  it('has six steps in order, and a project that already exists starts at Repos as 3 of 6', () => {
+    expect(CREATE_STEPS).toEqual(['where', 'name', 'repos', 'github', 'defaults', 'done']);
+    expect(firstStep(false)).toBe('where');
+    expect(firstStep(true)).toBe('repos');
+    const progress = createProgress(firstStep(true), CREATE_STEPS);
+    expect([progress.step, progress.of]).toEqual([3, 6]);
+    expect(progress.segments.map(each => each.label)).toEqual(['Where', 'Name', 'Repos', 'GitHub', 'Defaults', 'Done']);
+  });
+
+  it('gives every step a Next line, and the name step says what registering or cloning does', () => {
+    for (const step of CREATE_STEPS) expect(nextLine(step, 'folder').length).toBeGreaterThan(10);
+    expect(nextLine('name', 'folder')).toContain('Nothing in the folder changes');
+    expect(nextLine('name', 'clone', '/work/p')).toContain('clones the repo into /work/p');
   });
 });

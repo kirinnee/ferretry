@@ -1,20 +1,27 @@
 /**
- * CREATE A PROJECT: Folder → Name → GitHub accounts → Push and signing → Done, as a real stepper (`StepPageFrame`, one
- * page per step) in a sheet on a desktop and a full page on a phone.
+ * CREATE A PROJECT: Where → Name → Repos → GitHub → Defaults → Done, as a real stepper (`StepPageFrame`, one page per step) in
+ * a sheet on a desktop and a full page on a phone. A project that already exists joins at Repos (`existing`).
  *
- * The folder is registered when the name step is confirmed; everything after that links accounts and sets up keys on a
- * project that already exists, so leaving at any step leaves a real, usable project and never half of one. Accounts and
- * keys are both skippable, and there is no Back past the registration.
+ * The folder is registered when the name step is confirmed; everything after that works on a project that already exists,
+ * so leaving at any step leaves a real, usable project and never half of one. There is no Back past the registration.
+ * GitHub is one step with two pages (accounts, then push keys); both are skippable.
  *
  * The registration itself is the page's (`onRegister`, with its status): the page fences a write to the daemon it was
  * issued against, and this flow does not reimplement that. The flow advances when the page reports the project registered.
  */
 import { InstantSchema } from '@ferretry/std';
-import { useEffect, useState } from 'react';
-import type { ProjectInfo, ProjectsConnectAccount, RegisterProjectRequest } from '../../../contract/index.ts';
+import { useCallback, useEffect, useState } from 'react';
+import type {
+  ProjectRef,
+  ProjectRegistration,
+  ProjectsConnectAccount,
+  RegisterProjectRequest,
+} from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
 import { saveProjectSettings } from '../../lib/settings-api.ts';
 import type { ProjectRegistrationStatus } from '../../lib/registration-model.ts';
+import type { ScanProgress } from '../project-setup/repos-model.ts';
+import { readRepos } from '../project-setup/read-repos.ts';
 import { AccountsStep } from './accounts-step.tsx';
 import { CreateSheet } from './create-sheet.tsx';
 import {
@@ -24,11 +31,14 @@ import {
   createProgress,
   createVerdict,
   emptyCreateDraft,
+  firstStep,
 } from './create-project-model.ts';
+import { DefaultsStep } from './defaults-step.tsx';
 import { DoneStep } from './done-step.tsx';
 import { FolderStep } from './folder-step.tsx';
 import { KeysStep } from './keys-step.tsx';
 import { NameStep } from './name-step.tsx';
+import { ReposStep } from './repos-step.tsx';
 import { useGitAccounts } from './use-git-accounts.ts';
 
 export interface CreateProjectFlowProps {
@@ -43,6 +53,8 @@ export interface CreateProjectFlowProps {
   readonly onNavigate?: (to: string) => void;
   /** Which way the first page starts: an existing folder, or a repository to clone. */
   readonly initialSource?: CreateDraft['source'];
+  /** A project that already exists (made without the wizard): the steps start at Repos for it. */
+  readonly existing?: ProjectRegistration;
 }
 
 export function CreateProjectFlow({
@@ -54,11 +66,14 @@ export function CreateProjectFlow({
   projectHref,
   onNavigate,
   initialSource = 'folder',
+  existing,
 }: CreateProjectFlowProps) {
-  const [step, setStep] = useState<CreateStep>('folder');
+  const [step, setStep] = useState<CreateStep>(firstStep(existing !== undefined));
+  // GitHub is one step with two pages: who the project pushes as, then the keys that need.
+  const [github, setGithub] = useState<'accounts' | 'keys'>('accounts');
   const [draft, setDraft] = useState<CreateDraft>({ ...emptyCreateDraft, source: initialSource });
   const [registering, setRegistering] = useState<RegisterProjectRequest | null>(null);
-  const [project, setProject] = useState<ProjectInfo | null>(null);
+  const [project, setProject] = useState<ProjectRegistration | null>(existing ?? null);
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [linked, setLinked] = useState<readonly string[]>([]);
   const accounts = useGitAccounts(client);
@@ -69,8 +84,18 @@ export function CreateProjectFlow({
     if (registering === null || status?.phase !== 'registered' || status.request !== registering) return;
     setProject(status.project);
     setRegistering(null);
-    setStep('accounts');
+    setStep('repos');
   }, [registering, status]);
+
+  const read = useCallback(
+    (onProgress: (progress: ScanProgress) => void) => readRepos(client, project?.id ?? '', onProgress),
+    [client, project?.id],
+  );
+  const openInstead = (other: ProjectRef): void => {
+    const href = projectHref?.(other.id);
+    if (href !== undefined) onNavigate?.(href);
+    onClose();
+  };
 
   // Reaching Done is the setup being finished: the project's settings file says so, which is what takes the "finish setting up"
   // banner away. Bookkeeping, not part of the person's work: a daemon that refuses it leaves the banner, and the project is as usable.
@@ -96,7 +121,7 @@ export function CreateProjectFlow({
   return (
     <CreateSheet onClose={onClose}>
       <div data-create-project={step} className="flex min-h-0 flex-1 flex-col [&>.fy-spf]:flex-1">
-        {step === 'folder' && (
+        {step === 'where' && (
           <FolderStep
             client={client}
             draft={draft}
@@ -111,11 +136,21 @@ export function CreateProjectFlow({
             progress={progress}
             onDraftChange={setDraft}
             status={status}
-            onBack={() => setStep('folder')}
+            onBack={() => setStep('where')}
             onCreate={create}
+            onOpenInstead={openInstead}
           />
         )}
-        {step === 'accounts' && project !== null && (
+        {step === 'repos' && project !== null && (
+          <ReposStep
+            name={project.name}
+            progress={progress}
+            read={read}
+            {...(project.contains === undefined ? {} : { contains: project.contains })}
+            onNext={() => setStep('github')}
+          />
+        )}
+        {step === 'github' && project !== null && github === 'accounts' && (
           <AccountsStep
             client={client}
             connectAccount={connectAccount}
@@ -127,20 +162,21 @@ export function CreateProjectFlow({
             onLinked={ids => {
               setLinked(ids);
               accounts.reload();
-              setStep('keys');
+              setGithub('keys');
             }}
-            onSkip={() => setStep('done')}
+            onSkip={() => setStep('defaults')}
           />
         )}
-        {step === 'keys' && (
+        {step === 'github' && github === 'keys' && (
           <KeysStep
             client={client}
             progress={progress}
             accounts={accounts}
             linked={linked}
-            onNext={() => setStep('done')}
+            onNext={() => setStep('defaults')}
           />
         )}
+        {step === 'defaults' && <DefaultsStep progress={progress} onNext={() => setStep('done')} />}
         {step === 'done' && project !== null && (
           <DoneStep
             project={{ ...project, accounts: linked.length > 0 ? [...linked] : project.accounts }}

@@ -2,12 +2,18 @@
  * The browser entry for "Create a project" over FAKE data (no daemon, no account, no real folder): the REAL folder
  * explorer, the REAL create flow and the REAL account links, driven by a client that answers from a tiny fake home.
  *
- *   ?theme=<family>-<mode>&stage=<before|explorer|links|flow|hub-empty|hub-list>[&view=card|list][&at=<folder>][&source=clone]
+ *   ?theme=<family>-<mode>&stage=<before|explorer|links|flow|repos|repos-scanning|clone-progress|hub-empty|hub-list>[&view=card|list][&at=<folder>][&source=clone]
  */
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AccountLinksView } from '../../../../app/features/create-project/account-links.tsx';
 import { CreateProjectFlow } from '../../../../app/features/create-project/create-project-flow.tsx';
+import { NameStep } from '../../../../app/features/create-project/name-step.tsx';
+import {
+  CREATE_STEPS,
+  createProgress,
+  emptyCreateDraft,
+} from '../../../../app/features/create-project/create-project-model.ts';
 import { FolderExplorer } from '../../../../app/features/folder-explorer/folder-explorer.tsx';
 import { FolderPicker } from '../../../../app/features/folder-explorer/folder-picker.tsx';
 import { explorerViewPreference } from '../../../../app/features/folder-explorer/explorer-view-preference.ts';
@@ -21,6 +27,8 @@ import { ProjectsHub } from '../../../../app/views/projects-hub.tsx';
 import {
   type ProjectsConnectAccountProps,
   ProjectInfoSchema,
+  ProjectJobSchema,
+  ProjectRefSchema,
   type RegisterProjectRequest,
 } from '../../../../contract/index.ts';
 
@@ -94,12 +102,37 @@ const connectProvider = {
   ),
 };
 
+/** nitroso-shaped: repos checked out many times, a long address that must wrap, one off GitHub, one local only. */
+const REPOS = {
+  repos: [
+    { path: 'zinc', remote: 'https://github.com/AtomiCloud/nitroso.zinc', provider: 'github', checkouts: 4 },
+    {
+      path: 'helium',
+      remote: 'https://github.com/AtomiCloud/nitroso.helium.with-a-very-long-name-that-has-to-wrap',
+      provider: 'github',
+      checkouts: 2,
+    },
+    { path: 'docs', remote: 'https://gitlab.com/atomi/docs' },
+    { path: 'scratch' },
+  ],
+  truncated: true,
+  truncatedBy: 'folders',
+};
+
 const client: ProjectsClient = {
   call: async <Answer,>(route: string, init?: { query?: Record<string, string>; body?: unknown }): Promise<Answer> => {
     if (route === 'GET /v1/projects/folders') {
       const path = init?.query?.path ?? HOME;
       return { path, crumbs: crumbsFor(path), entries: TREE[path] ?? [], truncated: false } as Answer;
     }
+    if (route === 'POST /v1/projects/:id/repos/scan') {
+      const job = { id: '77777777-7777-4777-8777-777777777777', kind: 'scan', startedAt: at };
+      // Still walking: the live counts, and the job never ends.
+      if (stage === 'repos-scanning')
+        return { ...job, phase: 'scanning', foldersChecked: 312, reposFound: 3 } as Answer;
+      return { ...job, phase: 'done', repos: REPOS } as Answer;
+    }
+    if (route === 'GET /v1/projects/jobs/:id') return new Promise<Answer>(() => {});
     if (route === 'GET /v1/git-accounts') return ACCOUNTS as Answer;
     if (route === 'PUT /v1/projects/:id/accounts')
       return { ...project, accounts: (init?.body as { accounts: string[] } | undefined)?.accounts ?? [] } as Answer;
@@ -123,6 +156,15 @@ function Flow() {
       client={client}
       connectAccount={connectProvider}
       initialSource={source}
+      {...(stage === 'repos' || stage === 'repos-scanning'
+        ? {
+            existing: {
+              ...project,
+              name: 'nitroso',
+              contains: [ProjectRefSchema.parse({ id: '99999999-9999-4999-8999-999999999999', name: 'zinc' })],
+            },
+          }
+        : {})}
       status={status}
       onRegister={onRegister}
       onClose={() => {}}
@@ -159,7 +201,36 @@ function Hub({ projects, open }: { readonly projects: readonly (typeof project)[
   );
 }
 
+/** The Name step with a clone running: git's own phase and percent, the time, and that leaving does not stop it. */
+function CloneProgressScene() {
+  const draft = {
+    ...emptyCreateDraft,
+    source: 'clone' as const,
+    folder: `${HOME}/work`,
+    url: 'https://github.com/AtomiCloud/nitroso.zinc.git',
+  };
+  const request = { kind: 'clone' as const, url: draft.url, path: `${HOME}/work/nitroso.zinc` };
+  const job = ProjectJobSchema.parse({
+    id: '66666666-6666-4666-8666-666666666666',
+    kind: 'clone',
+    phase: 'receiving',
+    percent: 45,
+    startedAt: at,
+  });
+  return (
+    <NameStep
+      draft={draft}
+      progress={createProgress('name', CREATE_STEPS)}
+      onDraftChange={() => {}}
+      status={{ phase: 'submitting', request, job }}
+      onBack={() => {}}
+      onCreate={() => {}}
+    />
+  );
+}
+
 function Scene() {
+  if (stage === 'clone-progress') return <CloneProgressScene />;
   if (stage === 'hub-empty') return <Hub projects={[]} open={false} />;
   if (stage === 'hub-list') return <Hub projects={[project]} open={false} />;
   if (stage === 'hub-open') return <Hub projects={[project]} open />;
