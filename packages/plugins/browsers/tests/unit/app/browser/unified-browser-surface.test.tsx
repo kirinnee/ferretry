@@ -934,7 +934,7 @@ describe('the unified browser surface', () => {
     // The button itself says it is working: a spinner in its icon slot, and it cannot be pressed again (B5-24).
     const working = named(view.container, 'Opening login window…');
     expect(working.getAttribute('aria-busy')).toBe('true');
-    expect(working.disabled).toBe(true);
+    expect(working.getAttribute('aria-disabled')).toBe('true');
     expect(working.querySelector('.kt-btn__lead')).not.toBeNull();
 
     await interact(async () => {

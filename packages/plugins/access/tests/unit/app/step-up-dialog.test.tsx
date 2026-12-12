@@ -181,7 +181,7 @@ describe('the passkey prompt', () => {
 
       // Assert
       expect(confirmButton(container).textContent).toContain('Waiting for your passkey…');
-      expect(confirmButton(container).disabled).toBe(true);
+      expect(confirmButton(container).getAttribute('aria-disabled')).toBe('true');
       expect(named(container, 'Cancel').disabled).toBe(true);
       expect(backdrop(container).disabled).toBe(true);
 
