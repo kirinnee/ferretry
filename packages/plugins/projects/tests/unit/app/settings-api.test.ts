@@ -106,6 +106,21 @@ describe('writing the settings text', () => {
       'defaults:\n  runtime: a # same\n',
     );
   });
+  test('a key missing from a section that is already there goes under that section, notes kept', () => {
+    const input =
+      '# top\ndefaults: # section\n  # about the runtime\nsetup:\n  completedAt: "2026-12-12T09:00:00.000Z"\n';
+    expect(
+      renderSettingsText(
+        ProjectSettingsSchema.parse({
+          defaults: { runtime: 'a' },
+          setup: { completedAt: '2026-12-12T09:00:00.000Z' },
+        }),
+        input,
+      ),
+    ).toBe(
+      '# top\ndefaults: # section\n  runtime: "a"\n  # about the runtime\nsetup:\n  completedAt: "2026-12-12T09:00:00.000Z"\n',
+    );
+  });
   test('a missing key goes at the end of its section, a missing section at the end; a removed key goes alone', () => {
     const input = '# top\ndefaults:\n  # keep\n  runtime: a\n\n# after\n';
     expect(
