@@ -148,3 +148,13 @@
 .fy-modes__popover[hidden] {
   display: none;
 }
+
+/* THE BUTTON STAYS CLICKABLE WHILE ITS MENU IS OPEN. The popover's scrim covers the whole page, so without this the button
+   sits under it: a click on the open "Options" button lands on the scrim, a pointer-events interception no test or tool can
+   click through, and the button that says `aria-expanded` is not the thing that closes it. Lifting the open button one step
+   above the scrim (not the popover, which hangs below it) makes it the toggle its `aria-expanded` says it is. On a phone the
+   sheet is a modal that owns the whole screen, so there the sheet's own backdrop is the way out and this changes nothing. */
+.fy-modes [data-modes-trigger][aria-expanded='true'] {
+  position: relative;
+  z-index: 36;
+}
