@@ -30,6 +30,15 @@ set -euo pipefail
 # `FY_TRY_INSTANCE`; `scripts/validate/try-instance.sh` fails when anything else can. Unset, or any other value, is an ordinary
 # build and NO define is passed. The same two shapes live in TypeScript as `testInstanceKind` (packages/core/kernel/contract/try-instance.ts).
 
+# THE RELEASE-CANDIDATE SWITCH. `FY_RELEASE_TAG` is the git tag a release build is cut from (cd.yaml passes `github.ref_name`; nothing else
+# sets it). Exactly `vX.Y.Z-rc.N` (the one pre-release spelling cd.yaml's `main-only` admits, only from `rebuild/5.0-after`) makes the build the
+# 5.0 build for the preview's hosted app (`https://ferretry-v5.pages.dev`): the origin and its release key, and NOTHING ELSE. It is a REAL build
+# (owner decision, 2026-12-12: "just give installation instructions for fresh (latest), which can include passkey and all that"): passkey and
+# the two-minute pairing code stay on, so a release candidate never sets the test switch, and `FY_TRY_INSTANCE=1` beside an rc tag is refused.
+# An explicit `FY_HOSTED_APP_ORIGIN` naming any other origin is refused too. Any other tag, or none, changes nothing, so every v4 release compiles byte for byte as
+# before. It lives HERE, not in cd.yaml or goreleaser, because this script is the one place allowed to decide the origin or the test switch
+# (scripts/validate/hosted-app-origin.sh and try-instance.sh refuse both names anywhere else).
+#
 # Path/origin queries need only shell tools (the Pages sign job uses them).
 # --defines also uses Bun, already required by every daemon build, to validate keys.
 
@@ -45,7 +54,17 @@ fail() {
 default_origin="$(sed -n "s/^export const DEFAULT_HOSTED_APP_ORIGIN = '\(https:\/\/[^']*\)';$/\1/p" "${source_module}")"
 [[ -n ${default_origin} ]] || fail "${source_module} must export DEFAULT_HOSTED_APP_ORIGIN as an https origin"
 
+preview_origin='https://ferretry-v5.pages.dev'
 requested="$(printf '%s' "${FY_HOSTED_APP_ORIGIN:-}" | tr -d '[:space:]')"
+# A `vX.Y.Z-rc.N` release tag builds for the 5.0 preview's app, as a real (non-test) build (see THE RELEASE-CANDIDATE SWITCH above);
+# --default ignores it like every switch.
+if [[ ${FY_RELEASE_TAG:-} =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ && ${1:-} != --default ]]; then
+  [[ -z ${requested} || ${requested} == "${preview_origin}" ]] ||
+    fail "FY_RELEASE_TAG=${FY_RELEASE_TAG} is a release candidate and builds for ${preview_origin}, not FY_HOSTED_APP_ORIGIN='${requested}'"
+  [[ ${FY_TRY_INSTANCE:-} != 1 ]] ||
+    fail "FY_RELEASE_TAG=${FY_RELEASE_TAG} is a release candidate, which is never a test build (it keeps its passkey); unset FY_TRY_INSTANCE"
+  requested="${preview_origin}"
+fi
 origin="${default_origin}"
 if [[ -n ${requested} ]]; then
   [[ ${requested} =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$ ]] ||
@@ -63,7 +82,6 @@ json_string() {
 #   the production origin                        -> release-signing-key.pub
 #   https://ferretry-v5.pages.dev (the preview)  -> release-signing-key.preview.pub
 #   https://try-pr-<n>.ferretry-try.pages.dev    -> release-signing-key.try.pub   (n: 1 to 7 digits, no leading zero)
-preview_origin='https://ferretry-v5.pages.dev'
 try_origin_re='^https://try-pr-[1-9][0-9]{0,6}\.ferretry-try\.pages\.dev$'
 key_file() {
   if [[ ${origin} == "${default_origin}" ]]; then

@@ -156,7 +156,6 @@ describe('the remedy after a rolled-back change is true whether the landed file 
     const { landed, text } = await rolledBack({
       kind: 'machine.settings',
       defaultRuntime: 'claude-work',
-      agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
       browserMode: 'headless',
       browserProxy: null,
       browserPorts: 'random',

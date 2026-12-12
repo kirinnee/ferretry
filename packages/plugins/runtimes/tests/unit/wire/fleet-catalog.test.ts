@@ -97,10 +97,17 @@ const runtime = {
   sameAs: [],
 } satisfies RuntimeView;
 
+const MACHINE_VIEW_CONTROL = {
+  terminals: true,
+  browsers: true,
+  files: true,
+  ferretrySettings: false,
+  pageScripts: false,
+};
+
 const MACHINE_SETTINGS = {
   kind: 'machine.settings',
   defaultRuntime: null,
-  agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',
   browserProxy: null,
   browserPorts: 'random',
@@ -554,16 +561,16 @@ describe('the account-model catalogue wire contract', () => {
   it('should require every machine setting in what a caller sends, so one change never clobbers a field it was not shown', () => {
     // Arrange
     const { browserPorts: _ports, ...withoutPorts } = MACHINE_SETTINGS;
-    const { ferretrySettings: _setting, ...control } = MACHINE_SETTINGS.agentControl;
+    const { ferretrySettings: _setting, ...control } = MACHINE_VIEW_CONTROL;
 
     // Assert
     should(catalog.AccountChangeSchema.safeParse(MACHINE_SETTINGS).success).be.true();
     assertRejects([
       rejects('a send that omits browserPorts', catalog.AccountChangeSchema, withoutPorts),
       rejects('a machine report that omits ferretrySettings', catalog.AgentControlSchema, control),
-      rejects('a send that makes ferretrySettings a string', catalog.AccountChangeSchema, {
+      rejects('a send that names agentControl, which limits.yaml owns', catalog.AccountChangeSchema, {
         ...MACHINE_SETTINGS,
-        agentControl: { ...MACHINE_SETTINGS.agentControl, ferretrySettings: 'yes' },
+        agentControl: MACHINE_VIEW_CONTROL,
       }),
     ]);
   });

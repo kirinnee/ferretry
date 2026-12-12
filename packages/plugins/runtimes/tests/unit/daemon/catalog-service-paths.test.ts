@@ -16,7 +16,6 @@ import { parseAccountModel } from '../../../daemon/lib/account/schema.ts';
 import type { RuntimeIds } from '../../../daemon/lib/account/ids.ts';
 import { unavailableCatalogDeps } from '../../../daemon/lib/service/assembly.ts';
 import {
-  FleetCatalogFreshStepUpRequired,
   FleetCatalogRefusal,
   FleetCatalogService,
   type FleetCatalogServiceDeps,
@@ -633,29 +632,6 @@ describe('how an apply ends', () => {
     should(failure).match({ code: 'fleet_change_failed' });
     should((failure as Error).message).startWith('the kernel went away; the change to the configuration ');
     should((failure as Error).message).endWith('was made first and is NOT rolled back with the fleet');
-  });
-
-  it('should refuse a ferret that widens what ferrets may drive, and keep the change to try again', async () => {
-    const { service } = world();
-    const staged = await service.propose({
-      kind: 'machine.settings',
-      defaultRuntime: null,
-      agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: true, pageScripts: true },
-      browserMode: 'headless',
-      browserProxy: null,
-      browserPorts: 'random',
-      browserFirewallFailure: 'warn',
-      autoResume: true,
-      agendaMode: false,
-      publicUsageFeed: false,
-    });
-    const failure = await rejection(service.apply(staged.id, OWNER, { agent: true, claim: () => true }));
-    should(failure).be.instanceOf(ApiError);
-    should(failure).match({ status: 403, code: 'owner_only' });
-    const retry = await rejection(
-      service.apply(staged.id, { ...OWNER, governed: true }, { agent: false, claim: () => false }),
-    );
-    should(retry).be.instanceOf(FleetCatalogFreshStepUpRequired);
   });
 });
 

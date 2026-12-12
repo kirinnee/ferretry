@@ -163,20 +163,6 @@ export class FleetCatalogFreshStepUpRequired extends Error {
   }
 }
 
-const AGENT_CONTROL_KINDS: readonly (keyof AgentControl)[] = [
-  'terminals',
-  'browsers',
-  'files',
-  'ferretrySettings',
-  'pageScripts',
-];
-
-/** Whether `next` turns ON a kind `current` did not already allow — the half of a write that ever
- *  needs a fresh passkey. Unchanged values, a narrowed kind and a kind left out never count. */
-function agentControlWidened(current: AgentControl, next: Partial<AgentControl>): boolean {
-  return AGENT_CONTROL_KINDS.some(kind => !current[kind] && next[kind] === true);
-}
-
 /** What `apply` needs to enforce the fresh-passkey rule above. Absent reads as "no proof to take" — never as
  *  "trust it", so a boundary that forgot to wire this fails closed. `claim` TAKES the caller's fresh proof in one step
  *  (Gate's `claimFreshStepUp`) before the widening it allows, never reading the admission snapshot and spending after:
@@ -335,6 +321,8 @@ export interface FleetCatalogServiceDeps {
   publishedManifest?(): Promise<unknown>;
   /** The last auto-resume pass after a restart, for the Machine view; `null` when none has run. */
   lastAutoResume?(): Promise<AutoResumeSummary | null>;
+  /** What agents may control now: `limits.yaml` is Ferrets' file, and the Machine view shows what it says, never a copy. */
+  agentControl?(): Promise<AgentControl>;
   /**
    * The logins their spend budget holds now (docs/budgets.md), published unavailable exactly as a disabled
    * login is. Absent: no budget holds anything.
@@ -688,12 +676,10 @@ export class FleetCatalogService {
    * Spend, then await: two applies arriving together must not both find it pending. If it never reaches
    * the host — the configuration moved — it is put back, because nothing about the host changed.
    *
-   * `freshStepUp` is the one extra rule on top of the ordinary `fleet.configure` step-up: a
-   * `machine.settings` change that turns "what agents may control" back ON, for a caller this host
-   * does not govern, needs a passkey proved for THIS act — mirroring minting a pairing code and
-   * widening a device (`docs/grants.md`). Turning one off, and every act at the machine itself, never
-   * asks for it; `agentControlWidened` is the one test, run against the model as it is RIGHT NOW,
-   * never the one a stale preview was shown against.
+   * `freshStepUp` is the one extra rule on top of the ordinary `fleet.configure` step-up: a clone that
+   * takes "what agents may control" and turns one back ON, for a caller this host does not govern, needs a
+   * passkey proved for THIS act (`docs/grants.md`). `machine.settings` no longer carries that fact: it
+   * is `limits.yaml`'s, written through the kernel's config route.
    */
   async apply(
     id: string,
@@ -743,29 +729,14 @@ export class FleetCatalogService {
     const record = this.#proposals(() => this.#changes.consume(id));
     const kind = record.mutation.kind;
     let act: ApplyAct | undefined;
-    let widensAgentControl = false;
     try {
       // The act opens HERE, in the serialised section, on the change as it is now: before any work, and before the
       // current-model check, so no path runs an import outside it.
       // Logins holds the exact derived edit; checking the submitted credential shape misses preset metadata.
       const addsSecretReference = record.payload.kind === 'login' && record.payload.addsSecretReferences;
       act = bracket?.open?.(kind, addsSecretReference);
-      const model = await this.#assertCurrent(record);
+      await this.#assertCurrent(record);
       assertRequestLive(bracket);
-      if (record.mutation.kind === 'machine.settings') {
-        widensAgentControl = agentControlWidened(model.machine.agentControl, record.mutation.agentControl);
-        if (widensAgentControl && freshStepUp?.agent === true)
-          throw new ApiError(
-            403,
-            'a ferret cannot widen what ferrets may drive on this machine; the owner does',
-            'owner_only',
-          );
-        // CLAIMED here, before anything is written: of two requests admitted on one proof exactly one widens. The
-        // refusal restores the PROPOSAL (below), never the proof: a claimed proof is used up even if the act fails.
-        if (widensAgentControl && governance.governed && freshStepUp?.claim() !== true) {
-          throw new FleetCatalogFreshStepUpRequired();
-        }
-      }
     } catch (error) {
       act?.end();
       this.#changes.restore(record);
@@ -914,6 +885,7 @@ export class FleetCatalogService {
       acceptsAutoPermissionMode: this.deps.acceptsAutoPermissionMode,
       ...(this.deps.kits === undefined ? {} : { kits: this.deps.kits() }),
       lastAutoResume: (await this.deps.lastAutoResume?.()) ?? null,
+      ...(this.deps.agentControl === undefined ? {} : { agentControl: await this.deps.agentControl() }),
       now: this.deps.now(),
       ...this.#budgetHolds(),
       ...(await this.#modelCatalogs()),
