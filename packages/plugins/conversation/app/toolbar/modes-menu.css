@@ -30,6 +30,14 @@
 .fy-modes__sheet {
   padding: 4px 16px calc(12px + var(--safe-bottom, 0px));
 }
+.fy-modes__heading {
+  margin: 8px 0 2px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
 .fy-modes__hint {
   margin: 0 0 8px;
   color: var(--muted);
