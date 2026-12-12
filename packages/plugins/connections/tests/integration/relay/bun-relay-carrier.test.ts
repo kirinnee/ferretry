@@ -390,6 +390,28 @@ describe('the relay carrier over real sockets', () => {
     should(h.taps).have.length(1);
   });
 
+  it('should count a held the rendezvous sent unasked as the claim confirmed, and probe nothing', async () => {
+    // Arrange — a current rendezvous says `held` on every sweep without being asked.
+    const h = harness({ claimed: PROBING });
+    h.carrier.start();
+    const peer = await h.peerAt(0);
+    await h.carrying();
+    let seen = h.tapAt(0).messages;
+    peer.ws.send(controlFrame({ t: 'held' }));
+    await h.delivered(0, seen + 1);
+    seen += 1;
+
+    // Act — the next keepalive tick reads it.
+    h.clock.advance(5_000);
+    await waitFor(() => peer.pings === 1, 'the keepalive ping');
+    await h.delivered(0, seen + 1);
+
+    // Assert
+    should(peer.probes).equal(0);
+    should(peer.closed).equal(undefined);
+    should(h.carrier.status().phase).equal('carrying');
+  });
+
   it('should report a relay it was never given, and dial nothing', () => {
     // Arrange
     const h = harness();
