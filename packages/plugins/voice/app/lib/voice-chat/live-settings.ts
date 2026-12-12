@@ -18,6 +18,7 @@
  */
 
 import { z } from 'zod';
+import { type PauseStyle, PauseStyleSchema } from '../../../contract/index.ts';
 import { clampSpeechRate, DEFAULT_SPEECH_RATE } from './voice-choice.ts';
 import { LIVE_VOICE_STORAGE_KEY } from '../storage-names.ts';
 
@@ -83,6 +84,8 @@ export interface LiveVoiceSettings {
    * or ElevenLabs. OFF by default: the machine's voice reads when it has one, and this device's voice is the fallback.
    */
   readonly replyOnPhone: boolean;
+  /** How long a silence ends your turn in voice mode (`PAUSE_STYLES`); sent as the stream's `style`. Quick (1 s) by default. */
+  readonly pauseStyle: PauseStyle;
 }
 
 export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
@@ -96,6 +99,7 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
   voiceModeOnPhone: false,
   voiceModeSounds: true,
   replyOnPhone: false,
+  pauseStyle: 'quick',
 });
 
 const fieldsSchema = z.object({
@@ -119,6 +123,7 @@ const fieldsSchema = z.object({
   voiceModeOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeOnPhone),
   voiceModeSounds: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.voiceModeSounds),
   replyOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.replyOnPhone),
+  pauseStyle: PauseStyleSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.pauseStyle),
 });
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
