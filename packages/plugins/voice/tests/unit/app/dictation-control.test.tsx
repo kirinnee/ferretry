@@ -131,6 +131,12 @@ describe('<DictationControl>', () => {
     await view.unmount();
   });
 
+  it('draws the mic icon at the size of Send and attach (18 px), not smaller', async () => {
+    const view = await mount(<DictationControl {...controlProps({ recognition: promptRecognition() })} />);
+    expect(micButton(view.container).querySelector('svg')?.getAttribute('width')).toBe('18');
+    await view.unmount();
+  });
+
   it('shows the word as well as the icon in the desktop layout', async () => {
     const view = await mount(
       <DictationControl {...controlProps({ recognition: promptRecognition(), layout: 'full' })} />,
