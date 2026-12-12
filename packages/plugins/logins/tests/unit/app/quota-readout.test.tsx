@@ -106,8 +106,9 @@ describe('chipNames', () => {
       login({ label: 'studio', email: 'a@b.c' }),
       login({ store: 'environment', environment: { preset: { label: 'DeepSeek' } } }),
       login({ store: 'host', email: undefined }),
+      login({ store: 'environment', label: 'work key', environment: { preset: { label: 'DeepSeek' } } }),
     ]);
-    expect(names).toEqual(['Claude', 'Claude · studio', 'DeepSeek', 'Claude 2']);
+    expect(names).toEqual(['Claude', 'Claude · studio', 'DeepSeek', 'Claude 2', 'work key']);
     expect(names.join(' ')).not.toContain('@');
   });
 });
