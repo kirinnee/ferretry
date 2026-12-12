@@ -1,5 +1,4 @@
-import type { VoiceTranscription, VoiceTurn } from '../../../contract/index.ts';
-import { joinSlice } from '../google/seams.ts';
+import type { HeardWord, VoiceTranscription, VoiceTurn } from '../../../contract/index.ts';
 import { SPEECH_SAMPLE_RATE } from './protocol.ts';
 
 const seconds = (value: number): number => Math.round(value * SPEECH_SAMPLE_RATE);
@@ -12,20 +11,28 @@ const INTERIM_EVERY = seconds(1.2);
 const WASM_INTERIM_MAX = seconds(5);
 /** Native decodes 14 s in about one second: its interim words last the whole turn, but past this the decode is of the end only… */
 const NATIVE_WHOLE_MAX = seconds(12);
-/** …the last this many seconds, stitched onto the words already heard. */
+/** …about the last this many seconds: the words from where the settled ones end (`settleWindow`). */
 const NATIVE_WINDOW = seconds(8);
 /** An interim decode that took longer than this (ms) makes the next tick wait: the engine is busy and must not be kept so. */
 const SLOW_DECODE_MS = 1000;
-/** The words of a window searched for in the words so far: how many are compared at the seam, and how many a seam must agree on. */
-const SEAM_WORDS = 4;
-/** How many words at the window's opening may be a revised or new wording before the words that repeat what was heard. */
-const MAX_LEAD = 14;
+/** Parakeet hears in 80 ms frames: a window starts on that grid, so its token times fall on the same frames as before. */
+const FRAME = seconds(0.08);
+/** How much already-settled audio a window decodes in front of the cut, so the first new word is heard with what came before it. */
+const CONTEXT = seconds(1);
 /**
- * A seam behind more than one leading word is only believed when this many words agree, however few words remain after it (a short
- * chance match must never cut the text), and when the agreeing words reach the end of what was heard: a window runs on past that end,
- * so a match left in the middle of the old words is a coincidence, not the overlap.
+ * A word is settled (shown from then on as it is, never decoded again) once it ended this long before the end of the audio its
+ * decode was given: by then the decoder has heard plenty after it. Sized so a window is about `NATIVE_WINDOW`: the context, this,
+ * and one tick of new audio.
  */
-const FAR_SEAM_WORDS = 3;
+const SETTLED = NATIVE_WINDOW - CONTEXT - INTERIM_EVERY;
+/**
+ * A cut goes only between two words this far apart (the last token of one to the first of the next, ms), half way: a token's time
+ * can move by a frame (80 ms) between two decodes of the same audio, so each side keeps more than a frame of room. Measured: with
+ * 160 ms a settled "the" moved onto the cut and was said twice.
+ */
+const MIN_CUT_GAP_MS = 240;
+/** Of the words ready to settle, the cut goes in the widest gap (a pause, if there is one) among those that ended in this last span. */
+const CUT_SPAN_MS = 2400;
 
 /** Which engine decodes: native keeps live words the whole turn, WebAssembly only for a short one. */
 export type OfflineRuntime = 'native' | 'wasm';
@@ -41,50 +48,70 @@ export interface OfflineTurnParts {
   readonly nowMs?: () => number;
 }
 
-const wordsOf = (text: string): string[] => text.split(/\s+/u).filter(word => word !== '');
-const key = (word: string): string => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const ms = (samples: number): number => (samples / SPEECH_SAMPLE_RATE) * 1000;
+const samplesOf = (milliseconds: number): number => Math.round((milliseconds / 1000) * SPEECH_SAMPLE_RATE);
+
+/** Where the words a window decoded begin: the cut, less some settled audio for context, on the decoder's frame grid. */
+export const windowStart = (cut: number): number => Math.max(0, Math.floor((cut - CONTEXT) / FRAME) * FRAME);
+
+/** The words settled so far and the audio time they end at: every word heard later starts after `cut`. */
+export interface Settled {
+  readonly words: readonly string[];
+  /** In samples from the start of the turn. */
+  readonly cut: number;
+}
 
 /**
- * Puts the words of a decoded WINDOW (the end of the turn) onto the words heard so far (`before`, which reach past where the window
- * begins). The window's first words are looked for among the last words of `before`; at the best agreement the old words from there
- * on are replaced by the window's. A window whose opening was cut at its edge, or heard differently the second time, may skip up to `MAX_LEAD` words before the
- * seam (the further it skips, the more words must agree). With no seam found
- * (the window starts after everything heard) it is joined like a Google slice, which drops a short repeat.
+ * Takes one decode of the audio from `from` to `to` (samples into the turn) and the words settled before it, and says what
+ * is shown and what is settled now. WORDS ARE CUT BY TIME, NEVER MATCHED BY TEXT: of the decode only the words that START at or
+ * after the cut are new (the window began a second earlier, and those words are already shown); of those, every word that ended
+ * `SETTLED` before `to` is settled, up to a gap between two words wide enough to cut at, and the cut moves to the middle of that
+ * gap. A word settled is never changed or removed, so what was shown can only grow at its end.
  */
-export function stitchWindow(before: string, window: string): string {
-  const old = wordsOf(before);
-  const next = wordsOf(window);
-  if (old.length === 0 || next.length === 0) return [...old, ...next].join(' ');
-  const keys = old.map(key);
-  let best: { at: number; lead: number; run: number } | undefined;
-  const from = Math.max(0, old.length - next.length - SEAM_WORDS - 4);
-  for (let lead = 0; lead <= MAX_LEAD && lead < next.length; lead += 1)
-    for (let at = from; at < old.length; at += 1) {
-      let run = 0;
-      while (
-        at + run < old.length &&
-        lead + run < next.length &&
-        keys[at + run] !== '' &&
-        keys[at + run] === key(next[lead + run] ?? '')
-      )
-        run += 1;
-      // A seam needs two agreeing words (one when the window is a single word); behind a longer lead it needs all of
-      // `FAR_SEAM_WORDS` and must end at the end of the old words (one may have been heard differently). The longest wins, the
-      // earliest on a tie.
-      const near = lead <= 1;
-      const ok = near ? run >= Math.min(2, next.length - lead) : run >= FAR_SEAM_WORDS && old.length - (at + run) <= 1;
-      if (run > 0 && ok && (best === undefined || run > best.run)) best = { at, lead, run };
-    }
-  if (best === undefined) return joinSlice(before, window);
-  return [...old.slice(0, best.at), ...next.slice(best.lead)].join(' ');
+export function settleWindow(
+  settled: Settled,
+  heard: readonly HeardWord[],
+  from: number,
+  to: number,
+): { readonly settled: Settled; readonly text: string } {
+  const at = (word: HeardWord): HeardWord => ({
+    text: word.text,
+    startMs: word.startMs + ms(from),
+    lastMs: word.lastMs + ms(from),
+    endMs: word.endMs + ms(from),
+  });
+  const fresh = heard.map(at).filter(word => word.startMs >= ms(settled.cut));
+  const ripe = ms(to - SETTLED);
+  let upTo = -1;
+  let cutMs = 0;
+  let widest = 0;
+  for (let index = 0; index < fresh.length; index += 1) {
+    const word = fresh[index];
+    if (word === undefined || word.endMs > ripe) break;
+    const next = fresh[index + 1];
+    // The last word heard, with nothing after it for as long as `SETTLED`, has the widest gap there is: it is cut at its own end.
+    const gap = next === undefined ? Number.POSITIVE_INFINITY : next.startMs - word.lastMs;
+    if (gap < MIN_CUT_GAP_MS) continue;
+    // A later gap wins when it is as wide, or when the one so far ended before the last span (so a window never stops settling).
+    const recent = word.endMs > ripe - CUT_SPAN_MS;
+    if (upTo >= 0 && gap < widest && recent && (fresh[upTo]?.endMs ?? 0) > ripe - CUT_SPAN_MS) continue;
+    upTo = index;
+    widest = gap;
+    cutMs = next === undefined ? word.endMs : (word.lastMs + next.startMs) / 2;
+  }
+  const words = [...settled.words, ...fresh.slice(0, upTo + 1).map(word => word.text)];
+  const next = upTo < 0 ? settled : { words, cut: Math.max(settled.cut, samplesOf(cutMs)) };
+  return { settled: next, text: [...settled.words, ...fresh.map(word => word.text)].join(' ') };
 }
 
 /**
  * A TURN ON AN ENGINE THAT CANNOT STREAM (today's sherpa-onnx, native or WebAssembly: the fallback when Google's engine cannot
  * run here). It keeps the audio and shows interim words by decoding what has arrived: the first at 0.6 s of speech, then every
  * 1.2 s, never waiting for one (a decode already running is not queued behind, and one that was slow makes the next tick wait).
- * Native keeps this up for the whole turn: past 12 s only the last 8 s is decoded and stitched onto the words already heard, so the
- * cost of a tick stays flat and the words never freeze. WebAssembly stops at 5 s. The whole turn is decoded at `finish`.
+ * Native keeps this up for the whole turn: past 12 s the words that ended long enough ago are settled by their audio TIME, and each
+ * later decode is of about the last 8 s, from just before where the settled words end, keeping only the words that start after
+ * that point (`settleWindow`), so the cost of a tick stays flat, the words never freeze, and nothing is matched by its text. An
+ * engine that reports no word times decodes the whole turn instead. WebAssembly stops at 5 s. The whole turn is decoded at `finish`.
  */
 export class OfflineTurn implements VoiceTurn {
   private chunks: Float32Array[] = [];
@@ -94,6 +121,10 @@ export class OfflineTurn implements VoiceTurn {
   private slow = false;
   private interim: Promise<void> | undefined;
   private latest: string | undefined;
+  /** The words settled by time, and where in the turn they end. */
+  private settled: Settled = { words: [], cut: 0 };
+  /** Whether the engine reports word times: without them a window cannot be cut, so the whole turn is decoded. */
+  private timed = true;
   private shown: string | undefined;
   private finishing = false;
   private over = false;
@@ -127,15 +158,27 @@ export class OfflineTurn implements VoiceTurn {
     this.started = true;
     this.decodedAt = this.length;
     const all = this.take();
-    const windowed = this.native && this.length > NATIVE_WHOLE_MAX;
-    const samples = windowed ? all.slice(this.length - NATIVE_WINDOW) : all.slice();
+    const to = this.length;
+    const windowed = this.native && this.timed && to > NATIVE_WHOLE_MAX;
+    const from = windowed ? windowStart(this.settled.cut) : 0;
+    const samples = all.slice(from, to);
     const began = this.nowMs();
     this.interim = this.parts
       .transcribe(samples)
       .then(
         heard => {
           this.slow = this.nowMs() - began > SLOW_DECODE_MS;
-          this.latest = windowed && this.latest !== undefined ? stitchWindow(this.latest, heard.text) : heard.text;
+          if (!windowed) this.latest = heard.text;
+          else if (heard.words === undefined) {
+            // No word times: nothing can be cut, so from now on the whole turn is decoded (a window's text alone is not kept).
+            this.timed = false;
+            this.settled = { words: [], cut: 0 };
+            if (from === 0) this.latest = heard.text;
+          } else {
+            const next = settleWindow(this.settled, heard.words, from, to);
+            this.settled = next.settled;
+            this.latest = next.text;
+          }
         },
         () => {
           this.slow = true;
