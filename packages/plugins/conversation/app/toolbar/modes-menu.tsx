@@ -1,8 +1,9 @@
 /**
- * THE FERRET'S ONE MENU: a single "Modes" button at the end of the header's main line (the name and the status), and
+ * THE FERRET'S ONE MENU: a single "Options" button at the end of the header's main line (the name and the status), and
  * everything else one click behind it — what a person can do to or learn about this ferret (Ferrets' Actions rows and
  * Info, mounted from {@link FERRET_MENU_SLOT}) and what changes what it is told or may do (Agenda mode, Hypermedia,
- * Passive lessons, Compact memory at, the lessons scan: {@link CONVERSATION_MODES_SLOT}).
+ * Passive lessons, Compact memory at, the lessons scan: {@link CONVERSATION_MODES_SLOT}), under a visible "Settings"
+ * heading. ("Options", not "Modes": the menu holds actions such as Stop and Rename as well as switches.)
  *
  * Each row is a panel another plugin (or Conversation) contributes; this menu only mounts the two slots. It is a popover
  * under the button on a desktop and the app's bottom sheet on a phone, and drawn only where some usable panel is
@@ -66,8 +67,9 @@ export function ModesMenu({ daemon, ferret }: { readonly daemon: string; readonl
         </section>
       ) : null}
       {hasModes ? (
-        <section aria-label="Modes" className="fy-modes__section" data-modes-section="modes">
-          <p className="fy-modes__hint">Switches that change what this ferret is told or may do.</p>
+        <section aria-label="Settings" className="fy-modes__section" data-modes-section="modes">
+          <h3 className="fy-modes__heading">Settings</h3>
+          <p className="fy-modes__hint">Change what this ferret is told or may do.</p>
           <PanelSlot daemon={daemon} slot={CONVERSATION_MODES_SLOT} subject={ferret} />
         </section>
       ) : null}
@@ -81,7 +83,7 @@ export function ModesMenu({ daemon, ferret }: { readonly daemon: string; readonl
         aria-controls={open ? id : undefined}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={phone ? 'Modes' : undefined}
+        aria-label={phone ? 'Options' : undefined}
         className="kt-btn kt-btn--sm"
         data-modes-trigger=""
         onClick={() => {
@@ -93,13 +95,13 @@ export function ModesMenu({ daemon, ferret }: { readonly daemon: string; readonl
         type="button"
       >
         <SlidersHorizontal aria-hidden="true" size={14} />
-        {phone ? null : <span>Modes</span>}
+        {phone ? null : <span>Options</span>}
         <ChevronDown aria-hidden="true" size={14} />
       </button>
       {open && !phone ? <div aria-hidden="true" className="fy-modes__scrim" {...scrim} /> : null}
       {opened && !phone ? (
         <div
-          aria-label="Modes"
+          aria-label="Options"
           aria-modal="false"
           className="fy-modes__popover kt-panel"
           data-modes-body=""
@@ -116,11 +118,11 @@ export function ModesMenu({ daemon, ferret }: { readonly daemon: string; readonl
       ) : null}
       {phone ? (
         <BottomSheet
-          closeLabel="Close Modes"
+          closeLabel="Close options"
           id={id}
           onClose={close}
           open={open}
-          ariaLabel="Modes"
+          ariaLabel="Options"
           panelClassName="bg-surface"
         >
           <div className="fy-modes__sheet min-h-0 flex-1 overflow-y-auto" data-modes-body="">

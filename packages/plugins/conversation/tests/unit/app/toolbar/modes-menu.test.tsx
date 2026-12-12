@@ -38,7 +38,8 @@ describe('the ferret header’s Modes menu', () => {
   it('is one button on the main line, with no mode drawn until it is opened', async () => {
     const root = await draw([mode('agenda', 'Agenda mode On'), mode('hypermedia', 'Hypermedia On')]);
 
-    expect(trigger(root)?.textContent).toContain('Modes');
+    expect(trigger(root)?.textContent).toContain('Options');
+    expect(trigger(root)?.textContent).not.toContain('Modes');
     expect(trigger(root)?.getAttribute('aria-expanded')).toBe('false');
     expect(root.querySelector('[data-mode]')).toBeNull();
     expect(root.textContent).not.toContain('Agenda mode');
@@ -51,7 +52,10 @@ describe('the ferret header’s Modes menu', () => {
 
     expect(trigger(root)?.getAttribute('aria-expanded')).toBe('true');
     const dialog = must(root.querySelector('[data-modes-body]'), 'the open menu');
-    expect(dialog.getAttribute('aria-label')).toBe('Modes');
+    expect(dialog.getAttribute('aria-label')).toBe('Options');
+    // The switches sit under a visible heading and a plain hint, apart from the ferret's own actions.
+    expect(dialog.querySelector('[data-modes-section="modes"] h3')?.textContent).toBe('Settings');
+    expect(dialog.textContent).toContain('Change what this ferret is told or may do.');
     expect([...dialog.querySelectorAll('[data-mode]')].map(node => node.getAttribute('data-mode'))).toEqual([
       'agenda',
       'hypermedia',
