@@ -144,7 +144,7 @@ describe('Add MCP server: the login preview speaks in names (L231a)', () => {
         await tab.waitForTimeout(300);
         const preview = (await tab.locator('[data-add-mcp-preview="login"]').innerText()).replaceAll('\n', ' ');
         expect(preview).toContain('Your Claude setup');
-        expect(preview).toContain('Claude · your terminal sign-in');
+        expect(preview).toContain('Claude · signed in on this machine');
         expect(preview).not.toContain('claude-default');
         expect(preview).not.toContain('claude-you');
         await insideTheScreen(tab, '[data-add-mcp-preview="login"]', viewport.width);

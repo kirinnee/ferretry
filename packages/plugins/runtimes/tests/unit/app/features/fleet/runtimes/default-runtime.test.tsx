@@ -78,11 +78,11 @@ const AGENTS: RuntimeCatalog = {
 
 /** The words the select shows for each runtime above: the three on one terminal sign-in tell themselves apart by their stored name. */
 const SHOWN = {
-  default: 'Claude · your terminal sign-in (personal) — claude-default',
+  default: 'Claude · signed in on this machine (personal) — claude-default',
   work: 'Claude · Claude.ai sign-in (work)',
-  atomi: 'Claude · your terminal sign-in (personal) — claude-atomi',
-  kirin: 'Codex · your terminal sign-in',
-  plain: 'Claude · your terminal sign-in (personal) — claude-plain',
+  atomi: 'Claude · signed in on this machine (personal) — claude-atomi',
+  kirin: 'Codex · signed in on this machine',
+  plain: 'Claude · signed in on this machine (personal) — claude-plain',
 } as const;
 
 interface Options {

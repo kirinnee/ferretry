@@ -26,7 +26,7 @@ describe('runtimeStateWords', () => {
   });
 
   it('never calls a terminal sign-in Ferretry cannot see ready', () => {
-    expect(runtimeStateWords(runtime({ name: 'a' }), machine())).toBe('uses your terminal sign-in');
+    expect(runtimeStateWords(runtime({ name: 'a' }), machine())).toBe('uses the sign-in on this machine');
     expect(
       runtimeStateWords(
         runtime({ name: 'a', credential: { id: 'x', store: 'host', status: 'needs_sign_in' } }),
@@ -46,7 +46,7 @@ describe('runtimeStateWords', () => {
     const codex = runtime({ name: 'a', harness: 'codex' });
     const noCodex = machine({ tools: [{ harness: 'codex', label: 'Codex', installed: false }] });
     expect(runtimeStateWords(codex, noCodex)).toBe('Codex not installed');
-    expect(runtimeStateWords(codex, null)).toBe('uses your terminal sign-in');
+    expect(runtimeStateWords(codex, null)).toBe('uses the sign-in on this machine');
   });
 });
 

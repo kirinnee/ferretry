@@ -109,7 +109,7 @@ export function DefaultRuntimeControl({
                     ? 'ok'
                     : stateWords === 'checking' ||
                         stateWords === 'refresh due' ||
-                        stateWords === 'uses your terminal sign-in'
+                        stateWords === 'uses the sign-in on this machine'
                       ? 'pend'
                       : 'warn'
                 }
