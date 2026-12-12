@@ -17,6 +17,7 @@ import {
   ProjectRegistered,
   ProjectRemoved,
   ProjectsFileSchema,
+  PROJECT_SETTINGS_CONFIG,
   ProjectsPort,
 } from './contract/index.ts';
 import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
@@ -73,6 +74,14 @@ export default definePlugin({
         noStore: true,
         audit: { record: PROJECT_REGISTERED_AUDIT },
         guard: { none: 'answers the registered record; no pane, page or vault text' },
+      }),
+      // NEW in B5-19 S3: where a clone started by `POST /v1/projects` stands (phase, git's own percent, the project when done).
+      route('GET /v1/projects/jobs/:id', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: { skip: 'a read of how far a clone has got' },
+        guard: { none: 'a phase, a percent and the registered record; never an address or a credential' },
       }),
       // NEW in 5.0 (`fy project remove`, §2.3): a person's act, never a ferret's.
       route('DELETE /v1/projects/:id', {
@@ -216,6 +225,8 @@ export default definePlugin({
 
   data: {
     state: [PROJECTS_STATE],
+    // `config/projects/<project-id>.yaml`: a project's own settings (B5-19 S5). Removed with the project.
+    config: [PROJECT_SETTINGS_CONFIG],
     readModels: ['projects'],
     publishes: [ProjectRegistered, ProjectRemoved],
     // The file finder's index is refreshed when a ferret stops working in a project, or a project is registered or removed.

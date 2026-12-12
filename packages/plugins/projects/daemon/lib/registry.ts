@@ -16,6 +16,7 @@ import {
   type ProjectRefusal,
   type RegisterProjectRequest,
 } from '../../contract/index.ts';
+import type { ReportProgress } from '../features/jobs/index.ts';
 import type { ProjectFolders, RegistryClock, RegistryStore } from './ports.ts';
 
 /** A registration that did not become a record: the sentence is the daemon's own and goes back as a 422. */
@@ -52,7 +53,8 @@ export interface RegistryDeps {
   readonly newId: () => string;
   /** Said after the write landed (§7.4). */
   readonly registered: (id: ProjectId) => void;
-  readonly removed: (id: ProjectId) => void;
+  /** Said after the record is gone; awaited, so what is kept about the project (its settings file) goes with it before `remove` answers. */
+  readonly removed: (id: ProjectId) => void | Promise<void>;
   /**
    * Said when a registration answered a record that was already there. It is NOT a `registered` event (that stays one per
    * record, so an idempotent repeat announces nothing new); it only lets what is held about the folder know it was named again.
@@ -85,21 +87,22 @@ export class ProjectRegistry {
    * what is inside, and a second project there would split its board. A new or cloned folder is refused BEFORE it is made.
    * A folder that CONTAINS registered projects is registered, and the answer lists them in `contains`.
    */
-  async register(request: RegisterProjectRequest): Promise<Result<ProjectRegistration, ProjectRefusal>> {
-    if (request.kind === 'new-folder' || request.kind === 'clone') {
-      const named = ProjectPathSchema.safeParse(request.path);
-      const holder = named.success ? projectHolding(await this.list(), resolve(named.data)) : undefined;
-      if (holder !== undefined && named.success) return err(insideRefusal(resolve(named.data), holder));
-    }
+  async register(
+    request: RegisterProjectRequest,
+    progress?: ReportProgress,
+  ): Promise<Result<ProjectRegistration, ProjectRefusal>> {
+    const insideAlready = await this.refuseInside(request);
+    if (insideAlready !== undefined) return err(insideAlready);
     let root: string;
     let git: ProjectInfo['git'] | undefined;
     try {
-      root = await this.materialize(request);
+      root = await this.materialize(request, progress);
       const commonDirectory = await this.deps.folders.gitCommonDirectory(root);
       git = commonDirectory === undefined ? undefined : { commonDirectory };
     } catch (error) {
       return err(refusal(error));
     }
+    progress?.({ phase: 'registering' });
     let created: ProjectInfo | undefined;
     let answer: ProjectInfo | undefined;
     let refused: ProjectRefusal | undefined;
@@ -136,6 +139,19 @@ export class ProjectRegistry {
     return ok({ ...(answer as ProjectInfo), ...(contains.length === 0 ? {} : { contains }) });
   }
 
+  /**
+   * The `inside_project` refusal for a NEW folder or a CLONE whose named folder is inside a registered project, or
+   * `undefined`. It reads only the registry (nothing is made), so a clone can be refused before its job starts.
+   */
+  async refuseInside(request: RegisterProjectRequest): Promise<ProjectRefusal | undefined> {
+    if (request.kind !== 'new-folder' && request.kind !== 'clone') return undefined;
+    const named = ProjectPathSchema.safeParse(request.path);
+    if (!named.success) return undefined;
+    const root = resolve(named.data);
+    const holder = projectHolding(await this.list(), root);
+    return holder === undefined ? undefined : insideRefusal(root, holder);
+  }
+
   /** Forgets a registered project; the folder itself is left alone. */
   async remove(id: ProjectId): Promise<Result<ProjectInfo, ProjectRefusal>> {
     let gone: ProjectInfo | undefined;
@@ -145,7 +161,7 @@ export class ProjectRegistry {
       return { ...current, projects: current.projects.filter(project => project.id !== id) };
     });
     if (gone === undefined) return err({ code: 'not_found', message: `no project ${id}` });
-    this.deps.removed(id);
+    await this.deps.removed(id);
     return ok(gone);
   }
 
@@ -219,7 +235,7 @@ export class ProjectRegistry {
     return answer === undefined ? err({ code: 'not_found', message: `no project ${id}` }) : ok(answer);
   }
 
-  private async materialize(request: RegisterProjectRequest): Promise<string> {
+  private async materialize(request: RegisterProjectRequest, progress?: ReportProgress): Promise<string> {
     // The contract schema owns the absolute-path decision; enforce that same schema here, before resolve(), so a
     // direct caller cannot bypass the trust boundary the route's parse forms. resolve() is total, so checking its
     // output would be a dead guard — a relative input would become absolute against this daemon's cwd.
@@ -237,7 +253,7 @@ export class ProjectRegistry {
       // The same re-parse as the path, for the same reason: a direct caller skips the route's parse.
       const url = ProjectCloneUrlSchema.safeParse(request.url);
       if (!url.success) throw new RegistrationRefused(ProjectCloneUrlUnsupportedMessage);
-      await folders.gitClone(url.data, requested);
+      await folders.gitClone(url.data, requested, progress);
     }
     if (!(await folders.isDirectory(requested)))
       throw new RegistrationRefused('project path is not an existing directory');

@@ -1,7 +1,7 @@
 import { type FerretId, projectGroup } from '@ferretry/core-ferrets/contract';
 import path from 'node:path';
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { type ProjectId, ProjectRegistered, ProjectRemoved } from '../contract/index.ts';
+import { PROJECT_SETTINGS_CONFIG, type ProjectId, ProjectRegistered, ProjectRemoved } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { kernelFolders } from './adapters/folders.ts';
 import { kernelStore } from './adapters/store.ts';
@@ -9,6 +9,8 @@ import { type FileIndexDeps, filesRoutes } from './features/files/index.ts';
 import type { FerretChange } from './features/files/refresh.ts';
 import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
+import { ProjectJobs } from './features/jobs/index.ts';
+import { jobRoute } from './features/jobs/routes.ts';
 import { reposRoutes } from './features/repos/index.ts';
 import type { ScanDeps } from './features/repos/scan.ts';
 import type { ProjectFolders } from './lib/ports.ts';
@@ -33,11 +35,17 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
         clock: kernel.clock,
         newId: () => crypto.randomUUID(),
         registered: id => kernel.events.publish(ProjectRegistered, { id }),
-        removed: id => kernel.events.publish(ProjectRemoved, { id }),
+        removed: async id => {
+          kernel.events.publish(ProjectRemoved, { id });
+          // The project's settings file goes with it. An absent file is already removed, and a file that cannot be removed now
+          // (a held write, a changed disk) must not undo the removal the owner asked for: it is left for them to see.
+          await kernel.config.remove(PROJECT_SETTINGS_CONFIG, id).catch(() => undefined);
+        },
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
       });
       const ferretsPort = absentWhileUnbound(() => uses.ferrets.current());
+      const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
       const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
         // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
         // is still building, when `current()` throws instead of answering `undefined` (see ./features/files/unbound.ts).
@@ -47,7 +55,8 @@ export const implementProjects = (folders?: ProjectFolders, repoScan?: ScanDeps,
       return {
         routes: {
           'GET /v1/projects': listRoute(registry),
-          'POST /v1/projects': registerRoute(registry),
+          'POST /v1/projects': registerRoute(registry, jobs),
+          'GET /v1/projects/jobs/:id': jobRoute(jobs),
           'DELETE /v1/projects/:id': removeRoute(registry),
           ...foldersRoutes(kernel, machine),
           ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id)),

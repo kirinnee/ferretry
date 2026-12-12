@@ -125,6 +125,36 @@ describe('Create a project', () => {
     await mounted.unmount();
   });
 
+  it('writes "setup finished" to the project’s settings file once it reaches Done, and a refusal of that changes nothing the person sees', async () => {
+    const calls: Call[] = [];
+    const mounted = await mount(
+      page(
+        base(calls, {
+          'GET /v1/config/file': { exists: false, text: '', etag: 'absent' },
+          'PUT /v1/config/file': { outcome: 'applied' },
+        }),
+      ),
+    );
+    await createAt(mounted);
+    await press(button(mounted, 'Skip for now'));
+    await step(mounted, 'done');
+    await settled(mounted, () => calls.some(call => call.route === 'PUT /v1/config/file'), 'the settings write');
+    const puts = calls.filter(call => call.route === 'PUT /v1/config/file');
+    expect(puts).toHaveLength(1);
+    const body = puts[0]?.body as { path: string; text: string; etag: string };
+    expect(body.path).toBe(`projects/${ANSWERED.id}.yaml`);
+    expect(body.etag).toBe('absent');
+    expect(body.text).toMatch(/^setup:\n {2}completedAt: "\d{4}-\d{2}-\d{2}T[\d:.]+Z"\n$/u);
+    await mounted.unmount();
+
+    const refused = await mount(page(base([], { 'GET /v1/config/file': refusal(403, 'this needs a passkey first') })));
+    await createAt(refused);
+    await press(button(refused, 'Skip for now'));
+    await step(refused, 'done');
+    expect(must(refused.container.querySelector('h1'), 'the page title').textContent).toBe('scratch is ready');
+    await refused.unmount();
+  });
+
   it("states the daemon's refusal of the link and of a key as worded, and keeps the step", async () => {
     const client = base([], {
       [SET_ACCOUNTS]: refusal(403, 'this needs a passkey first'),
@@ -323,7 +353,15 @@ describe('Create a project', () => {
 
   it('clones into the picked folder, in a new folder named after the repository', async () => {
     const calls: Call[] = [];
-    const mounted = await mount(page(base(calls, { [REGISTER]: ANSWERED })));
+    // a clone is a job in the daemon: the registration answers it, here already done
+    const job = {
+      id: '66666666-6666-4666-8666-666666666666',
+      kind: 'clone',
+      phase: 'done',
+      project: ANSWERED,
+      startedAt: '2026-12-12T09:00:00.000Z',
+    };
+    const mounted = await mount(page(base(calls, { [REGISTER]: job })));
     await press(must(mounted.container.querySelector('[aria-controls="add-project-form"]'), 'the disclosure'));
     await press(must(mounted.container.querySelector('[data-choice="clone"] input'), 'the clone source'));
     const url = must(
