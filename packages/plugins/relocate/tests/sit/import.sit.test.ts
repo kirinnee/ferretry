@@ -15,6 +15,7 @@ import { verifiedOfferKey } from '../../daemon/lib/seal.ts';
 import { normalizeRemote } from '../../daemon/lib/remote.ts';
 import { crypto, newIdentity, openOffer } from '../support/identity.ts';
 import { git, makeRepository, REMOTE_URL } from '../support/real-git.ts';
+import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 /**
  * Two REAL fyd daemons, each with its own FY_HOME and its own port the system picks, and the app's part played by this test:
@@ -94,20 +95,15 @@ async function machine(name: string): Promise<Machine> {
 }
 
 async function boot(m: Machine): Promise<void> {
-  m.child = Bun.spawn(
-    [
-      process.execPath,
-      '--preload',
-      path.join(ROOT, 'packages/plugins/relocate/tests/support/loopback-only.ts'),
-      path.join(ROOT, 'packages/core/kernel/host/fyd.ts'),
-    ],
-    {
-      cwd: ROOT,
-      env: m.environment,
-      stdout: 'pipe',
-      stderr: 'pipe',
-    },
-  );
+  const launch = testDaemon(path.join(ROOT, 'packages/core/kernel/host/fyd.ts'), [
+    path.join(ROOT, 'packages/plugins/relocate/tests/support/loopback-only.ts'),
+  ]);
+  m.child = Bun.spawn([...launch.cmd], {
+    cwd: ROOT,
+    env: { ...m.environment, ...launch.env },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
   let logs = '';
   let ready = false;
   const pump = async (stream: ReadableStream<Uint8Array>) => {

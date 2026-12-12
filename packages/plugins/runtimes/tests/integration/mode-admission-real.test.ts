@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { buildFleetManifest } from '../../daemon/lib/manifest.ts';
+import { testDaemon } from '../../../../core/kernel/testing/test-daemon.ts';
 
 // Production fyd, synthetic executables only. No model, network, real home or real tmux server is used.
 const ROOT = join(import.meta.dir, '../../../../..');
@@ -148,7 +149,8 @@ esac
   const port = probe.port;
   await probe.stop(true);
   url = `http://127.0.0.1:${port}`;
-  child = Bun.spawn([process.execPath, join(ROOT, 'packages/core/kernel/host/fyd.ts')], {
+  const launch = testDaemon(join(ROOT, 'packages/core/kernel/host/fyd.ts'));
+  child = Bun.spawn([...launch.cmd], {
     cwd: ROOT,
     env: {
       PATH: `${root}/bin:${process.env.PATH ?? ''}`,
@@ -161,6 +163,7 @@ esac
       FY_UPDATE_CHECK: 'off',
       FYD_BACKGROUND_DELAY_SECONDS: '0',
       LANG: 'C.UTF-8',
+      ...launch.env,
     },
     stdin: 'ignore',
     stdout: 'pipe',

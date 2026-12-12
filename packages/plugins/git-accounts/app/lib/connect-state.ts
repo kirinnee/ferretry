@@ -24,6 +24,11 @@ export function explainFailure(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+/** What the card says when GitHub approved someone else than the step needs. Plain words, one fix. */
+export function wrongLoginWords(expectedLogin: string, signedInAs: string): string {
+  return `You signed in as ${signedInAs}; this step needs ${expectedLogin}. Sign out of GitHub in the browser, then try again.`;
+}
+
 /** Milliseconds left until `expiresAt` (never negative); an unreadable instant counts as no time left. */
 export function remainingMs(expiresAt: string, now: number): number {
   const at = Date.parse(expiresAt);

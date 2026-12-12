@@ -148,15 +148,17 @@ describe('git-accounts manifest', () => {
   const byKey = new Map<string, (typeof manifest.actions.routes)[number]>(
     manifest.actions.routes.map(route => [route.key, route]),
   );
-  test('declares the seven routes, each governed by an existing capability (no new one)', () => {
+  test('declares the nine routes, each governed by an existing capability (no new one)', () => {
     expect([...byKey.keys()].sort()).toEqual([
       'DELETE /v1/git-accounts/:id',
       'DELETE /v1/git-accounts/:id/keys/:purpose',
       'GET /v1/git-accounts',
       'GET /v1/git-accounts/github/device/:flowId',
+      'GET /v1/git-accounts/owner-map/proposals/:id',
       'POST /v1/git-accounts/:id/keys',
       'POST /v1/git-accounts/gh/run',
       'POST /v1/git-accounts/github/device',
+      'POST /v1/git-accounts/owner-map/proposals',
     ]);
     for (const route of byKey.values()) expect(route.capability?.axis).toBeDefined();
     // Ferretry's gh (B9): a ferret calls it on its own credential; a paired device needs secrets.use.
@@ -171,8 +173,14 @@ describe('git-accounts manifest', () => {
       'POST /v1/git-accounts/:id/keys',
       'POST /v1/git-accounts/github/device',
       'GET /v1/git-accounts/github/device/:flowId',
+      'POST /v1/git-accounts/owner-map/proposals',
     ])
       expect([byKey.get(key)?.capability?.axis, byKey.get(key)?.caller]).toEqual(['configure', 'person']);
+    // Reading a proposal is a read of logins: `use`, and only a person.
+    expect([
+      byKey.get('GET /v1/git-accounts/owner-map/proposals/:id')?.capability?.axis,
+      byKey.get('GET /v1/git-accounts/owner-map/proposals/:id')?.caller,
+    ]).toEqual(['use', 'person']);
   });
   test('the CLI verbs are `fy git account add|ls|rm`, and Ferretry’s `fy gh` with its pane check (B10)', () => {
     expect(manifest.actions.cli.map(verb => verb.verb)).toEqual([

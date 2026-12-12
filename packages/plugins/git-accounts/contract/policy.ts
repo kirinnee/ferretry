@@ -16,6 +16,8 @@ export const GIT_ACCOUNT_AUDIT = {
   removed: 'git-account.removed',
   keyAdded: 'git-account.key-added',
   keyRemoved: 'git-account.key-removed',
+  /** A proposal read who each SSH host signs in as (B5-19): the proposal id, how many hosts. No login, no key. */
+  ownerProposal: 'git-account.owner-proposal',
   /** Ferretry's gh ran (or was refused) as an account (B9): the account id, the command and repository, the exit code. No other argument, no body. */
   ghRun: 'git-account.gh.run',
 } as const;
@@ -26,6 +28,9 @@ export const GIT_ACCOUNT_AUDIT_SKIP = {
     skip: 'a poll; the service records git-account.added once, with the account id, when the flow connects it',
   },
   list: { skip: 'a read of logins and key titles; no token' },
+  proposalRead: {
+    skip: 'a read of a proposal\u2019s progress: logins and host names; the proposal was recorded when it started',
+  },
   ghRun: {
     skip: 'the service records git-account.gh.run itself, once per run, with the exit code the route cannot know first',
   },
