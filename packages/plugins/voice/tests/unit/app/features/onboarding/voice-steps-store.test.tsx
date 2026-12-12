@@ -168,7 +168,8 @@ describe('<VoiceStep> over the real voice store', () => {
     await settle();
     const setup = must(view.container.querySelector('[data-voice-mode-setup]'), 'the set-up');
     expect(setup.textContent).toContain('Optional');
-    expect(setup.textContent).toContain('Keep audio on this phone');
+    // Voice mode listens on the machine only: there is no "Keep audio on this phone" row any more.
+    expect(setup.textContent).not.toContain('Keep audio on this phone');
     expect(view.container.querySelectorAll('.fy-engine-card').length).toBeGreaterThan(0);
     // The shown default registers nothing: only a person's own press does.
     expect(save()).toBeNull();

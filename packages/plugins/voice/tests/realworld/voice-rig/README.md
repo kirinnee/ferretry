@@ -72,24 +72,14 @@ written after every finished part and again in a `finally`, so a throw later nev
 - **The phone's reader is modelled, not run**: today's chat feed (transcript sampled at 500 ms, a page fetch) is stood in for by
   the scene polling the rig's transcript every 500 ms over a shaped link and handing each finished `<voice>` line to the panel's
   live sink, which sends the real `speak` frame. The poll's answer is a few hundred bytes, not the chat page.
-- **Profile A/B and the handoff**: the stream needs about 70 KB/s and A gives 32 KB/s, so the stream saturates. The page CAN hand
-  off here, and what it needs to do so is declared:
-  - `VoiceModeSlot` gets a `renderPhone` stub (it only records that the panel LEFT for the phone's engine; no engine runs), so
-    the panel's `canFallBack` is true for both the slow-link handoff and the lost-machine fallback.
-  - The panel hands off ONLY on the link mode (`useLinkMode() === 'saver'`), never on bytes. The rig has no Connections, so
-    `scene.tsx` publishes a STAND-IN detector: the transcript poll's round trip over the shaped link, over 600 ms for 30 s (or a
-    failed poll counted as bad) = `saver` (the shape of `connections/app/features/link-quality/detector.ts`, D). The detector's
-    other triggers (2 drops in 5 min, browser hints) are not modelled (G). Each edge is in `raw/*.json` as `link`, and a row that
-    never saw a handoff says whether the link mode ever went `saver`.
-  - After `saver` the panel waits up to 30 s for the turn in flight to settle (`HANDOFF_WAIT_MS`, D) before it leaves.
+- **Profile A/B and the link mode**: the stream needs about 70 KB/s and A gives 32 KB/s, so the stream saturates. There is no longer
+  a hand-off to this phone's own speech (r11 S3, owner 2026-12-12): voice mode listens on the machine only, and a slow link keeps
+  the stream in class A. `scene.tsx` still publishes a STAND-IN link-quality detector (the transcript poll's round trip over the
+  shaped link, over 600 ms for 30 s = `saver`; each edge is in `raw/*.json` as `link`) so a row can say whether the link would have
+  read as slow, but nothing on the page leaves the machine's stream because of it.
   - The daemon's 64 KB overload close reads the bridge socket's buffered amount (`getBufferedAmount`, passed through), but the shaper
     reads its upstream eagerly, so it stays near 0 behind the shaper and that close **cannot fire in this rig** (declared; it is not
     a product result).
-  - So "no handoff" now means the stand-in detector did not trip in the time given, not that handoff is impossible. A low-RTT,
-    low-bandwidth link (throughput-bound, RTT under 600 ms) never trips an RTT detector at all: that is a product gap the rig can now
-    show (it needs a throughput trigger, D), not a rig fault. If a handoff happens the rows say `handed to the phone's engine … at +Xs`
-    or `stream closed …`. The phone engine's voice-1 is **not measurable here**: it needs the on-device model installed in the rig's
-    browser profile (the rig installs none), so on a handoff the rig records the handoff and the machine rows stop.
 - Chrome's fake microphone is not a person: no echo, no room. Row 4 times the detector, not an echo-cancelled speaker.
 - One AudioContext in a headless Chrome: "scheduled to be heard" adds the context's `outputLatency` (0 in headless), not a real speaker's.
 

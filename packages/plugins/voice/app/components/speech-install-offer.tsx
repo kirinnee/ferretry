@@ -1,10 +1,11 @@
 /**
  * The sentence above the composer when the machine has no speech yet, with the way out: one button that installs it, the
  * same install Settings › Voice › Voice mode uses (`voice-engine-api.ts`), and the progress the machine reports. When it is
- * ready the next press of Talk starts voice mode. It never installs by itself: the person presses the button.
+ * ready, `onReady` starts voice mode by itself (Talk started the install, r11 D2). A person who got here from a lost stream presses
+ * the install button; Talk's own press starts the install without one.
  */
 import { Download } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { VoiceEngineView } from '../../contract/index.ts';
 import { installVoiceEngine, readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import type { SpeechOffer } from '../lib/voice-mode/voice-mode-store.ts';
@@ -22,11 +23,13 @@ export interface SpeechInstallNoticeProps {
   /** Why voice mode did not start: the sentence the person reads first. */
   readonly sentence: string;
   readonly onDismiss: () => void;
+  /** Speech is ready on the machine: start listening (called once). */
+  readonly onReady?: () => void;
   /** A control beside Install and Dismiss (the jump to Settings, when nothing can run voice mode as it is). */
   readonly extra?: ReactNode;
 }
 
-export function SpeechInstallNotice({ client, offer, sentence, onDismiss, extra }: SpeechInstallNoticeProps) {
+export function SpeechInstallNotice({ client, offer, sentence, onDismiss, onReady, extra }: SpeechInstallNoticeProps) {
   const api = useMemo(() => apiClientOver(client), [client]);
   const [phase, setPhase] = useState<Phase>(offer.installing ? 'installing' : 'offer');
   const [bytes, setBytes] = useState({ done: 0, size: offer.sizeBytes });
@@ -43,6 +46,13 @@ export function SpeechInstallNotice({ client, offer, sentence, onDismiss, extra 
     },
     [offer.machine],
   );
+  // Ready: voice mode starts by itself, once.
+  const started = useRef(false);
+  useEffect(() => {
+    if (phase !== 'ready' || started.current) return;
+    started.current = true;
+    onReady?.();
+  }, [phase, onReady]);
   const install = async (): Promise<void> => {
     setError(null);
     setPhase('installing');
@@ -85,7 +95,7 @@ export function SpeechInstallNotice({ client, offer, sentence, onDismiss, extra 
     <div className="fy-voice-mode-notice fy-voice-mode-notice--offer" data-voice-mode-notice="" role="alert">
       <span>
         {phase === 'ready'
-          ? `Speech is ready on ${offer.machine}. Press Talk to start.`
+          ? `Speech is ready on ${offer.machine}. Starting voice mode…`
           : phase === 'installing'
             ? `Installing speech on ${offer.machine}: ${megabytes(bytes.done)} of ${megabytes(bytes.size)}.`
             : sentence}

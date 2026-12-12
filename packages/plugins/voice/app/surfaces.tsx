@@ -15,8 +15,7 @@ import { LiveDraftBubbles } from './components/live-draft.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
 import { registerAck } from './lib/voice-mode/ack-listener.tsx';
-import { type PhoneSlotProps, VoiceModeSlot } from './components/voice-mode-panel.tsx';
-import { PhoneSession } from './components/voice-mode-phone.tsx';
+import { VoiceModeSlot } from './components/voice-mode-panel.tsx';
 import { DictationControl } from './components/dictation-control.tsx';
 import { ReadAloudControl } from './components/read-aloud.tsx';
 import { DictationDebugSettings } from './features/settings/dictation-debug-settings.tsx';
@@ -38,15 +37,7 @@ import { useSttSettings } from './hooks/use-stt-settings.ts';
 import { needsInputOf } from './lib/voice-chat/reply-picker.ts';
 import type { SpeechAssets } from './lib/stt/on-device-voices.ts';
 import { createVoiceModeStore, useVoiceMode } from './lib/voice-mode/voice-mode-store.ts';
-import {
-  createVoiceStore,
-  StoreProvider,
-  useOnDeviceVoices,
-  useSttSettingsStore,
-  type VoiceStore,
-} from './lib/voice-store.tsx';
-import { browserRecognitionProvider } from './lib/stt/browser-recognition.ts';
-import { phoneListenerSettings, usesBrowserDefault } from './lib/voice-mode/phone-listener.ts';
+import { createVoiceStore, StoreProvider, useSttSettingsStore, type VoiceStore } from './lib/voice-store.tsx';
 import { useComposerDraft } from '@ferretry/app';
 import { daemonConnection, SettingGroup, useDocumentVisible, VoiceClientProvider } from './shell-voice.ts';
 
@@ -330,28 +321,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     );
 
   function VoiceModeButtonBody({ subject }: { readonly subject: string }) {
-    const { settings } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
-    const sttStore = useSttSettingsStore();
-    const voices = useOnDeviceVoices();
-    /** What this phone can listen with, read when Talk is pressed. */
-    const phoneListens = (): 'none' | 'browser' | 'own' => {
-      const own = sttStore?.get();
-      if (own === undefined) return 'own';
-      const used = phoneListenerSettings(own, {
-        browserAvailable: browserRecognitionProvider().support.available,
-        onDeviceReady: engine => voices?.get(engine)?.getSnapshot().phase === 'installed',
-      });
-      return used === null ? 'none' : usesBrowserDefault(own, used) ? 'browser' : 'own';
-    };
-    return (
-      <VoiceModeButton
-        client={client}
-        ferretId={subject}
-        keepOnPhone={settings.voiceModeOnPhone}
-        phoneListens={phoneListens}
-        store={voiceMode}
-      />
-    );
+    return <VoiceModeButton client={client} ferretId={subject} store={voiceMode} />;
   }
 
   /** The Voice mode button in the composer's tools (`composer.tools`), for this ferret only. */
@@ -361,32 +331,6 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
         <VoiceModeButtonBody subject={subject} />
       </Boundary>
     );
-
-  /** Voice mode on this phone's own engine (the fallback), inside the voice stores the dictation engine needs. */
-  function PhoneModePanelBody(props: PhoneSlotProps) {
-    const sttStore = useSttSettingsStore();
-    if (sttStore === null) return null;
-    return <PhoneModePanelRun {...props} sttStore={sttStore} />;
-  }
-  function PhoneModePanelRun({
-    sttStore,
-    ...props
-  }: PhoneSlotProps & { readonly sttStore: NonNullable<ReturnType<typeof useSttSettingsStore>> }) {
-    const { settings } = useSttSettings(sttStore);
-    const voices = useOnDeviceVoices();
-    // The person's own engine when it can run here; else the browser's own speech, which needs no download (B5-26).
-    const listening =
-      phoneListenerSettings(settings, {
-        browserAvailable: browserRecognitionProvider().support.available,
-        onDeviceReady: engine => voices?.get(engine)?.getSnapshot().phase === 'installed',
-      }) ?? settings;
-    return <PhoneSession {...props} client={client} daemon={THIS_DAEMON} settings={listening} />;
-  }
-  const renderPhone = (props: PhoneSlotProps): ReactNode => (
-    <Boundary>
-      <PhoneModePanelBody {...props} />
-    </Boundary>
-  );
 
   /**
    * Voice mode's panel in front of the composer (`conversation.composer`): the composer as it was while voice mode is off, hidden
@@ -404,7 +348,6 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
         client={client}
         fallback={fallback as ReactNode}
         ferretId={subject}
-        renderPhone={renderPhone}
         store={voiceMode}
         turn={turn}
       />

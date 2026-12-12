@@ -13,7 +13,7 @@ import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { replyUnit, unitOf } from '../../support/app/stream-wire.ts';
 
 /**
- * A class switch (clean ↔ A) at the 10 s boundary drains like the hand-off to the phone: the stream is closed and reopened only
+ * A class switch (clean ↔ A) at the 10 s boundary drains first: the stream is closed and reopened only
  * once the machine has looked at every unit sent by the boundary and no line of its voice is playing. Ending it sooner drops the
  * person's unscanned audio (the daemon ends on `end`) and cuts the machine's voice mid-word. A switch that waits too long is
  * deferred to the next boundary, never forced.
@@ -90,8 +90,7 @@ function rig() {
         createPlayer={() => fakePlayer}
         fallback={<textarea data-composer="" />}
         ferretId="ferret-1"
-        handoffWaitMs={WAIT_MS}
-        renderPhone={() => <p data-phone="" />}
+        switchWaitMs={WAIT_MS}
         store={store}
         turn={{ state: 'your-turn', live: true }}
       />
@@ -197,54 +196,18 @@ describe('a class switch drains the stream before it closes it', () => {
   });
 });
 
-describe('a class switch and the hand-off to the phone at once', () => {
-  test('RED→GREEN (before: the switch drained first and reopened the stream only to leave): the hand-off cancels a pending switch', async () => {
+describe('a class switch never leaves the machine', () => {
+  test('a link that reads worse than A (B) keeps the stream in class A on the machine: no phone engine to go to', async () => {
     const r = rig();
     await begin(r);
-    r.linkReads('a');
-    await pass(BOUNDARY_MS * 2); // the switch is decided: it owes the 50 units sent so far
-    await r.sendUnits(20);
-    r.linkReads('phone'); // the stale switcher now says phone: the hand-off owes 70
-    await pass(BOUNDARY_MS * 2);
-    await r.frame({ scanned: SENT }); // the old switch's debt is paid, the hand-off's is not
-    await pass(BOUNDARY_MS * 3);
-    expect(r.closes).toEqual([]);
-    expect(r.starts).toHaveLength(1);
-    await r.frame({ scanned: SENT + 20 });
-    await until(() => r.closes.length === 1, 'the hand-off to leave the stream');
-    expect(r.starts).toHaveLength(1);
-    expect(r.store.get('ferret-1').engine).toBe('phone');
-  });
-});
-
-describe('a reopened stream starts with nothing the old one said', () => {
-  test("RED→GREEN (before: the old stream's scanned count stood in for the new one): a hand-off after a switch waits for the NEW stream to look at its units", async () => {
-    const r = rig();
-    await begin(r);
-    r.linkReads('a');
+    r.linkReads('a'); // B reads as A: the smallest unit, still on the machine
     await r.frame({ scanned: SENT });
-    await until(() => r.closes.length === 1, 'the switch to close the old stream');
+    await until(() => r.closes.length === 1, 'the switch to class A');
     await wait(BOUNDARY_MS);
     await r.open();
-    await wait(BOUNDARY_MS);
-    await r.sendUnits(5); // the new stream has sent five units and been told nothing yet
-    r.linkReads('phone');
-    await pass(BOUNDARY_MS * 4);
-    expect(r.closes).toEqual([1000]); // still only the old one: the new stream has not looked at its five
-    await r.frame({ scanned: 5 });
-    await until(() => r.closes.length === 2, 'the new stream to be left once it has looked at its units');
-    expect(r.store.get('ferret-1').engine).toBe('phone');
-  });
-});
-
-describe('a loop that went to the phone because of the link', () => {
-  test('asks on the same timer whether to come back, and stays on the phone while the link has not been better for a minute', async () => {
-    const r = rig();
-    await begin(r);
-    r.linkReads('a');
-    await interact(() => r.store.fallBack('ferret-1', 'Slow connection', true));
-    await pass(BOUNDARY_MS * 4);
-    expect(r.store.get('ferret-1').engine).toBe('phone');
-    expect(mounted?.container.querySelector('[data-phone]')).not.toBeNull();
+    await pass(BOUNDARY_MS * 6);
+    expect(r.starts).toHaveLength(2);
+    expect(r.starts[1]).toMatchObject({ class: 'a' });
+    expect(r.store.get('ferret-1')).toMatchObject({ active: true, notice: null });
   });
 });
