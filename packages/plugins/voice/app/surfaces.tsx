@@ -32,7 +32,15 @@ import { useSttSettings } from './hooks/use-stt-settings.ts';
 import { needsInputOf } from './lib/voice-chat/reply-picker.ts';
 import type { SpeechAssets } from './lib/stt/on-device-voices.ts';
 import { createVoiceModeStore, useVoiceMode } from './lib/voice-mode/voice-mode-store.ts';
-import { createVoiceStore, StoreProvider, useSttSettingsStore, type VoiceStore } from './lib/voice-store.tsx';
+import {
+  createVoiceStore,
+  StoreProvider,
+  useOnDeviceVoices,
+  useSttSettingsStore,
+  type VoiceStore,
+} from './lib/voice-store.tsx';
+import { browserRecognitionProvider } from './lib/stt/browser-recognition.ts';
+import { phoneListenerSettings, usesBrowserDefault } from './lib/voice-mode/phone-listener.ts';
 import { useComposerDraft } from '@ferretry/app';
 import { daemonConnection, SettingGroup, useDocumentVisible, VoiceClientProvider } from './shell-voice.ts';
 
@@ -297,8 +305,26 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
 
   function VoiceModeButtonBody({ subject }: { readonly subject: string }) {
     const { settings } = useLiveVoiceSettings(useDeviceVoiceSettingsStore());
+    const sttStore = useSttSettingsStore();
+    const voices = useOnDeviceVoices();
+    /** What this phone can listen with, read when Talk is pressed. */
+    const phoneListens = (): 'none' | 'browser' | 'own' => {
+      const own = sttStore?.get();
+      if (own === undefined) return 'own';
+      const used = phoneListenerSettings(own, {
+        browserAvailable: browserRecognitionProvider().support.available,
+        onDeviceReady: engine => voices?.get(engine)?.getSnapshot().phase === 'installed',
+      });
+      return used === null ? 'none' : usesBrowserDefault(own, used) ? 'browser' : 'own';
+    };
     return (
-      <VoiceModeButton client={client} ferretId={subject} keepOnPhone={settings.voiceModeOnPhone} store={voiceMode} />
+      <VoiceModeButton
+        client={client}
+        ferretId={subject}
+        keepOnPhone={settings.voiceModeOnPhone}
+        phoneListens={phoneListens}
+        store={voiceMode}
+      />
     );
   }
 
@@ -321,7 +347,14 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
     ...props
   }: PhoneSlotProps & { readonly sttStore: NonNullable<ReturnType<typeof useSttSettingsStore>> }) {
     const { settings } = useSttSettings(sttStore);
-    return <PhoneSession {...props} client={client} daemon={THIS_DAEMON} settings={settings} />;
+    const voices = useOnDeviceVoices();
+    // The person's own engine when it can run here; else the browser's own speech, which needs no download (B5-26).
+    const listening =
+      phoneListenerSettings(settings, {
+        browserAvailable: browserRecognitionProvider().support.available,
+        onDeviceReady: engine => voices?.get(engine)?.getSnapshot().phase === 'installed',
+      }) ?? settings;
+    return <PhoneSession {...props} client={client} daemon={THIS_DAEMON} settings={listening} />;
   }
   const renderPhone = (props: PhoneSlotProps): ReactNode => (
     <Boundary>

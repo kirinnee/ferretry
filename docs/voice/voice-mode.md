@@ -59,7 +59,7 @@ under an agenda item's reply box). Voice's own code is `app/components/voice-mod
 
 **Built (voice mode unit 8).** Voice mode runs on the machine; the phone's own engine is only ever the fallback (owner
 decision 2026-11-23). The same panel, the same two buttons and the same hidden composer carry on, with a banner at the top
-of the panel (`data-voice-mode-banner`, `data-engine="phone"`) that says why for as long as it is there. There are three ways in, and
+of the panel (`data-voice-mode-banner`, `data-engine="phone"`) that says why for as long as it is there. There are four ways in, and
 nothing else starts it:
 
 1. **The machine cannot be reached when Voice mode is pressed** (`GET /v1/voice/engine` fails): "Your machine cannot be
@@ -71,6 +71,17 @@ nothing else starts it:
    anyway.
 3. **The person chose "Keep audio on this phone"** (Settings › Voice › Voice mode; `voiceModeOnPhone` in this browser's
    live-voice settings, off by default). The machine is then not asked at all, and the banner says that is why.
+4. **The machine has no speech installed** (B5-26, owner 2026-12-12: "when users click talk, have a default that works"). Talk
+   never dead-ends and never makes the person download first: it starts on this phone and the banner says the machine has no
+   speech and where to install it (Settings › Voice mode). The person's own dictation engine listens when it can run here
+   (its model installed); otherwise the **browser's own speech** listens, which needs no download, and the banner then says
+   the browser's speech may send what is said to its maker (`lib/voice-mode/phone-listener.ts`, `phoneListenerSettings`).
+   The phone speaks replies in its own voice ([reply-voice.md](reply-voice.md#the-phones-own-voice-b5-12)).
+
+**When nothing can listen** (no dictation engine that runs here, no browser speech, and no speech on the machine, or a phone
+told to keep audio but with nothing to listen with) Talk starts nothing. The notice above the composer says so and carries
+**Open voice settings**, which opens Settings › Voice mode for **that machine** and focuses the **Speech on this machine**
+row (`#settings-voice-mode-speech`), with the install button beside it when the machine's speech can be installed.
 
 What the phone's engine is: the dictation engine the person already chose (Settings › Voice: Parakeet on this device, the
 browser's voice, the others), driven by `useDictation` as a person would drive it, into an empty draft that is never shown
@@ -274,6 +285,9 @@ stops by itself after 10 seconds**. It is not a second implementation: it is Set
 step (`features/onboarding/voice-mode-setup.tsx`, handed to the step as its `voiceMode` slot), so what Install calls is the
 engine's own public route (`POST /v1/voice/engine/install`), and a machine whose engine is fetched natively or falls back to
 WebAssembly needs nothing different here.
+
+The same Voice mode section also offers the **reply voice**, including **Phone's own voice** (nothing to download), and a
+**Hear it** for it, so the person hears each choice before leaving the step.
 
 It is **optional and skippable**. The section says so ("Finish later in Settings › Voice"); the step's Next never waits for
 it (the machine downloads on its own, and the step is not held busy), and the frame's **Later** leaves the whole step for

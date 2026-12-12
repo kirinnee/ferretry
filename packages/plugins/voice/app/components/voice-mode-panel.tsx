@@ -39,11 +39,13 @@ import { refusalSentence } from '../lib/stream/end-sentence.ts';
 import { Mic, MicOff, Square } from 'lucide-react';
 import './voice-mode.css';
 import { SpeechInstallNotice } from './speech-install-offer.tsx';
+import { VoiceSettingsJump } from './voice-settings-jump.tsx';
 import { type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
 import type { ReplyState, StreamSnapshot, StreamState, TurnOutcome } from '../../contract/index.ts';
 import type { LinkClass } from '../../contract/index.ts';
+import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
 import { useLinkMode } from '../hooks/use-link-mode.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { browserMic } from '../lib/stream/mic-source.ts';
@@ -199,10 +201,12 @@ export function VoiceModeSlot({
           offer={state.offer}
           onDismiss={() => store.dismiss(ferretId)}
           sentence={state.notice}
+          {...(state.toSettings === true ? { extra: <VoiceSettingsJump /> } : {})}
         />
       ) : state.notice === null ? null : (
         <p className="fy-voice-mode-notice" data-voice-mode-notice="" role="alert">
           <span>{state.notice}</span>
+          {state.toSettings === true ? <VoiceSettingsJump /> : null}
           <button className="kt-btn kt-btn--sm" onClick={() => store.dismiss(ferretId)} type="button">
             Dismiss
           </button>
@@ -331,6 +335,11 @@ function VoiceModeSession({
   });
   useEffect(() => () => player?.close(), [player]);
   const replyState = useRef<ReplyState | undefined>(undefined);
+  // This device's own voice reads the replies when the person chose it (Settings › Voice mode › Reply voice source): the machine's
+  // voice is then never asked, exactly as for a device that cannot play it, and nothing is said about a failure.
+  const replyOnPhone = useLiveVoiceSettings(useDeviceVoiceSettingsStore()).settings.replyOnPhone;
+  const phoneVoice = useRef(replyOnPhone);
+  phoneVoice.current = replyOnPhone;
 
   // A slow link (high performance mode) mid-call: the machine's stream is not worth its rate, so the loop moves to this phone
   // the way a lost machine does, and nothing is routed round a person who has no phone engine to go to (`canFallBack`). But
@@ -427,7 +436,8 @@ function VoiceModeSession({
     // The reading and the live lines say through one stream view, so a stop both make together is one hush.
     const stream = shareStream(() => handle.current ?? undefined);
     // A device that cannot decode the machine's sound hears none of it: every line goes to its own voice instead (B5-7).
-    const machineReply = (): ReplyState | undefined => (player?.failed?.() === true ? 'absent' : replyState.current);
+    const machineReply = (): ReplyState | undefined =>
+      phoneVoice.current || player?.failed?.() === true ? 'absent' : replyState.current;
     const speaker =
       player === undefined
         ? undefined
@@ -624,7 +634,7 @@ function VoiceModeSession({
           <Mic aria-hidden="true" size={16} /> Resume
         </Button>
       ) : null}
-      {player?.failed?.() === true ? (
+      {player?.failed?.() === true && !replyOnPhone ? (
         <p className="fy-voice-mode__note" data-voice-mode-player-note="" role="status">
           This device cannot play {machine}&apos;s voice, so its own voice reads the replies.
         </p>

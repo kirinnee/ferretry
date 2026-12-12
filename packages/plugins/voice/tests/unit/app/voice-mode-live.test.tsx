@@ -9,7 +9,9 @@ import {
   decodeLineFrame,
 } from '../../../contract/index.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
+import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
+import { LiveVoiceSettingsStore } from '../../../app/lib/voice-chat/live-settings.ts';
 import type { MicSource, MicUnit, ReplyPlayer } from '../../../app/lib/stream/voice-stream.ts';
 import { BARGE_IN_MS } from '../../../app/lib/voice-mode/barge-in.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
@@ -243,6 +245,38 @@ describe('V4: voice mode speaks while the ferret works', () => {
     expect(q('[data-voice-mode-player-note]')?.textContent).toBe(
       "This device cannot play desk's voice, so its own voice reads the replies.",
     );
+  });
+
+  test("B5-12 RED→GREEN (before: no way to choose this phone's own voice): when the person chose it, the machine is sent no line and no failure is said", async () => {
+    const r = rig();
+    const settings = new LiveVoiceSettingsStore(null);
+    settings.update({ replyOnPhone: true });
+    mounted = await mount(<LiveVoiceSettingsProvider store={settings}>{tree(r)}</LiveVoiceSettingsProvider>);
+    await interact(() => r.store.start('ferret-1', 'desk'));
+    await interact(() => r.listeners().onOpen?.());
+    await interact(() => r.listeners().onFrame?.(unit({ reply: 'ready' })));
+    // The machine's voice is ready, yet the line is the phone's: it is refused so the device's own voice reads it.
+    expect(
+      r.store
+        .live('ferret-1')
+        ?.say({ id: 'Read on the phone.', text: 'Read on the phone.', kind: 'first' }, () => undefined),
+    ).toBe(false);
+    expect(r.lineFrames()).toEqual([]);
+    expect(q('[data-voice-mode-player-note]')).toBeNull();
+  });
+
+  test('turning the choice on mid-chat moves the next line to the phone without a new stream', async () => {
+    const r = rig();
+    const settings = new LiveVoiceSettingsStore(null);
+    mounted = await mount(<LiveVoiceSettingsProvider store={settings}>{tree(r)}</LiveVoiceSettingsProvider>);
+    await interact(() => r.store.start('ferret-1', 'desk'));
+    await interact(() => r.listeners().onOpen?.());
+    await interact(() => r.listeners().onFrame?.(unit({ reply: 'ready' })));
+    const none = (): void => undefined;
+    expect(r.store.live('ferret-1')?.say({ id: 'One.', text: 'One.', kind: 'first' }, none)).toBe(true);
+    await interact(() => void settings.update({ replyOnPhone: true }));
+    expect(r.store.live('ferret-1')?.say({ id: 'Two.', text: 'Two.', kind: 'line' }, none)).toBe(false);
+    expect(r.starts).toHaveLength(1);
   });
 
   test('a device whose decoder opened shows no such note and gives the machine its lines', async () => {
