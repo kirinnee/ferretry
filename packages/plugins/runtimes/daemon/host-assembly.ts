@@ -17,7 +17,7 @@
  * while one does), the tool installer, the secret store's list and put; each is a declared
  * GAP in `ports-pending.json`. The machine's name and id are the kernel's `identity`.
  */
-import type { FerretsApi, FerretState } from '@ferretry/core-ferrets/contract';
+import { effectiveAgentControl, type FerretsApi, type FerretState } from '@ferretry/core-ferrets/contract';
 import type { ConfigPort, KernelPorts, RootHandle, RootsPort } from '@ferretry/kernel/contract';
 import { type SecretName, SecretNameSchema, type VaultApi } from '@ferretry/core-vault/contract';
 import type { HookInvoker } from '@ferretry/kernel/manifest';
@@ -389,7 +389,7 @@ export function fileAssembly(
        * unavailable and says so (a store that cannot be read refuses).
        */
       readonly vault?: Pick<VaultApi, 'names' | 'putNew' | 'filedSame'>;
-      readonly ferrets: Pick<FerretsApi, 'lastAutoResume' | 'runtimeRecords' | 'repointRuntime'> & {
+      readonly ferrets: Pick<FerretsApi, 'lastAutoResume' | 'runtimeRecords' | 'repointRuntime' | 'effectiveLimits'> & {
         list(): Promise<readonly { readonly state: FerretState }[]>;
       };
     };
@@ -481,6 +481,8 @@ export function fileAssembly(
       const report = await ctx.needs.ferrets.lastAutoResume?.();
       return report === undefined || report === null ? null : { ...report, at: InstantSchema.parse(report.at) };
     },
+    // What agents may control is `limits.yaml`'s `agentControl`, Ferrets' file: read fresh, never a copy of it here.
+    agentControl: async () => effectiveAgentControl(await ctx.needs.ferrets.effectiveLimits?.()),
     // Usage's pauses in force now, synchronously (they are memory-only): a login its budget holds is published
     // unavailable, exactly as a disabled one is. Usage off (it is an optional need) holds nothing.
     budgetHolds: () =>

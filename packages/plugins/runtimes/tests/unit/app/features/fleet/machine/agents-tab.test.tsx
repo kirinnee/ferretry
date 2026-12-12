@@ -24,6 +24,7 @@ const COMMITTED = {
 };
 const FILE = 'GET /v1/config/file';
 const WRITE = 'PUT /v1/config/file';
+const LIMITS = 'limits.yaml';
 
 const mounted: Mounted[] = [];
 afterEach(async () => {
@@ -104,6 +105,9 @@ const fileWrites = (calls: readonly Call[]): unknown[] =>
   calls
     .filter(call => call.route === WRITE && String((call.body as { path: string }).path).startsWith('harness-'))
     .map(call => call.body);
+
+const limitsWrites = (calls: readonly Call[]): unknown[] =>
+  calls.filter(call => call.route === WRITE && (call.body as { path: string }).path === LIMITS).map(call => call.body);
 
 const changes = (calls: readonly Call[]): unknown[] =>
   calls.filter(call => call.route === PROPOSE).map(call => (call.body as { change: unknown }).change);
@@ -230,9 +234,12 @@ describe('the Agents tab', () => {
     expect(fileWrites(calls)).toEqual([]);
   });
 
-  it('turning a control on saves the whole agentControl set; the i button opens the full explanation', async () => {
+  it('turning a control on writes ONLY agentControl in limits.yaml, never a machine.settings change; the i button opens the full explanation', async () => {
     const calls: Call[] = [];
-    const view = await open({ calls });
+    const view = await open({
+      calls,
+      routes: { [FILE]: harnessFiles({ [LIMITS]: '# mine\nenabled: true\n' }) },
+    });
 
     await click(view.container, '[data-setting-row="Page scripts"] [data-setting-info]');
     expect(must(view.container.querySelector('[data-setting-explanation]'), 'explanation').textContent).toContain(
@@ -244,7 +251,68 @@ describe('the Agents tab', () => {
     );
     await click(view.container, '[data-change-submit]');
 
-    expect(changes(calls)).toEqual([{ ...UNCHANGED, agentControl: { ...UNCHANGED.agentControl, pageScripts: true } }]);
+    expect(limitsWrites(calls)).toEqual([
+      { path: LIMITS, text: '# mine\nenabled: true\nagentControl:\n  pageScripts: true\n', etag: `e-${LIMITS}` },
+    ]);
+    expect(changes(calls)).toEqual([]);
+    expect(view.container.querySelector('[data-change-submit]')).toBeNull();
+    expect(view.container.querySelector('[data-change-refusal]')).toBeNull();
+  });
+
+  it('reads the switches from limits.yaml: a stated one wins, an unstated one keeps its default', async () => {
+    const view = await open({
+      routes: { [FILE]: harnessFiles({ [LIMITS]: 'agentControl:\n  terminals: false\n  pageScripts: true\n' }) },
+    });
+    const on = (row: string): string | null =>
+      must(view.container.querySelector<HTMLElement>(`[data-setting-row="${row}"] [role="switch"]`), row).getAttribute(
+        'aria-checked',
+      );
+    expect(['Terminals', 'Browsers', 'Files', 'Ferretry settings', 'Page scripts'].map(on)).toEqual([
+      'false',
+      'true',
+      'true',
+      'false',
+      'true',
+    ]);
+  });
+
+  it('a tightening applies at once, keeps the owner’s other keys and comments, and states the switch as off', async () => {
+    const calls: Call[] = [];
+    const view = await open({
+      calls,
+      routes: { [FILE]: harnessFiles({ [LIMITS]: '# mine\nagentControl:\n  pageScripts: true\n' }) },
+    });
+    await flip(view.container, 'Page scripts');
+    await click(view.container, '[data-change-submit]');
+    expect(limitsWrites(calls)).toEqual([
+      { path: LIMITS, text: '# mine\nagentControl:\n  pageScripts: false\n', etag: `e-${LIMITS}` },
+    ]);
+  });
+
+  it('says so when the daemon holds the widening for the owner, and shows a refusal as it is', async () => {
+    const held = await open({ routes: { [WRITE]: { path: LIMITS, etag: 'e', outcome: 'pending' } } });
+    await flip(held.container, 'Ferretry settings');
+    await click(held.container, '[data-change-submit]');
+    expect(must(held.container.querySelector('[data-agent-control-note]'), 'note').textContent).toBe(
+      'Saved, but not in effect until you confirm it.',
+    );
+
+    const refused = await open({ routes: { [WRITE]: new Error('Not allowed.') } });
+    await flip(refused.container, 'Page scripts');
+    await click(refused.container, '[data-change-submit]');
+    const alerts = refused.container.querySelectorAll('[data-change-refusal]');
+    expect(alerts[alerts.length - 1]?.textContent).toContain('Not allowed.');
+  });
+
+  it('offers no switch while limits.yaml cannot be read, and writes nothing', async () => {
+    const calls: Call[] = [];
+    const view = await open({
+      calls,
+      routes: { [FILE]: harnessFiles({ [LIMITS]: 'agentControl:\n  terminals: maybe\n' }) },
+    });
+    const switches = view.container.querySelectorAll<HTMLElement>('[data-setting-row="Terminals"] [role="switch"]');
+    expect(switches[switches.length - 1]?.hasAttribute('disabled')).toBe(true);
+    expect(limitsWrites(calls)).toEqual([]);
   });
 
   it('auto-resume saves, and shows the last pass with what it could not resume', async () => {

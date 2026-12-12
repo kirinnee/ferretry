@@ -335,6 +335,8 @@ export interface FleetCatalogServiceDeps {
   publishedManifest?(): Promise<unknown>;
   /** The last auto-resume pass after a restart, for the Machine view; `null` when none has run. */
   lastAutoResume?(): Promise<AutoResumeSummary | null>;
+  /** What agents may control now: `limits.yaml` is Ferrets' file, and the Machine view shows what it says, never a copy. */
+  agentControl?(): Promise<AgentControl>;
   /**
    * The logins their spend budget holds now (docs/budgets.md), published unavailable exactly as a disabled
    * login is. Absent: no budget holds anything.
@@ -914,6 +916,7 @@ export class FleetCatalogService {
       acceptsAutoPermissionMode: this.deps.acceptsAutoPermissionMode,
       ...(this.deps.kits === undefined ? {} : { kits: this.deps.kits() }),
       lastAutoResume: (await this.deps.lastAutoResume?.()) ?? null,
+      ...(this.deps.agentControl === undefined ? {} : { agentControl: await this.deps.agentControl() }),
       now: this.deps.now(),
       ...this.#budgetHolds(),
       ...(await this.#modelCatalogs()),

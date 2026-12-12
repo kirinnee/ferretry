@@ -17,7 +17,13 @@ import {
 import should from 'should';
 import { parseArgs } from '../../src/lib/argv.ts';
 import { optionList, resolveTools } from '../../src/lib/machine/flags.ts';
-import { renderMachine, installTools, machineSettingsEdit, parseCloneBundle } from '../../src/lib/commands/machine.ts';
+import {
+  agentControlEdit,
+  renderMachine,
+  installTools,
+  machineSettingsEdit,
+  parseCloneBundle,
+} from '../../src/lib/commands/machine.ts';
 import { HttpTransport } from '../../src/adapters/daemon/http-transport.ts';
 import { ClientMachineGateway, INSTALL_TIMEOUT_MS, MACHINE_ROUTES } from '../../src/lib/machine/gateway.ts';
 import { runClone } from '../../src/lib/machine/clone-command.ts';
@@ -125,6 +131,7 @@ function fakeGateway(
       calls.forgotten.push(source);
       return source === 'known';
     },
+    setAgentControl: async () => 'applied',
   };
   return { gateway, calls };
 }
@@ -284,17 +291,15 @@ describe('fy machine set (V-0316)', () => {
     should(() => machineSettingsEdit('default-runtime', [], machineView(), 'fy')).throw(/Name a runtime/u);
   });
 
-  it('V-0316 turns one agent-control kind on or off by the word the verb takes', () => {
-    const edit = machineSettingsEdit('agent-control', ['settings', 'on'], machineView(), 'fy');
-    should(edit.agentControl).deepEqual({
-      terminals: true,
-      browsers: true,
-      files: true,
-      ferretrySettings: true,
-      pageScripts: false,
-    });
-    should(() => machineSettingsEdit('agent-control', ['nothing', 'on'], machineView(), 'fy')).throw(/is not one of/u);
-    should(() => machineSettingsEdit('agent-control', ['files', 'maybe'], machineView(), 'fy')).throw(/Say on or off/u);
+  it('V-0316 names one agent-control kind by the word the verb takes; it is no machine.settings change', () => {
+    should(agentControlEdit(['settings', 'on'], 'fy')).deepEqual({ field: 'ferretrySettings', on: true });
+    should(agentControlEdit(['terminals', 'off'], 'fy')).deepEqual({ field: 'terminals', on: false });
+    should(() => agentControlEdit(['nothing', 'on'], 'fy')).throw(/is not one of/u);
+    should(() => agentControlEdit(['files', 'maybe'], 'fy')).throw(/Say on or off/u);
+    // Runtimes holds no copy of the fact, so this setting is not one of the ones a settings change carries.
+    should(() => machineSettingsEdit('agent-control', ['files', 'off'], machineView(), 'fy')).throw(
+      /is not a machine setting/u,
+    );
   });
 
   it('V-0316 sets auto-resume and agenda-mode, and refuses anything that is not a machine setting', () => {
@@ -1166,15 +1171,68 @@ describe('fy machine change confirmations (V-0316)', () => {
   });
 });
 
+/** A kernel client that must never be asked: the routes under test are Runtimes' own. */
+const NO_KERNEL = {
+  call: async (route: string) => {
+    throw new Error(`unexpected kernel call: ${route}`);
+  },
+} as never;
+
+describe('the machine gateway sets "What agents may control" in limits.yaml, not through machine.settings', () => {
+  const kernelOver = (text: string, outcome: 'applied' | 'pending' = 'applied') => {
+    const sent: { route: string; init: unknown }[] = [];
+    const kernel = {
+      call: async (route: string, init?: unknown) => {
+        sent.push({ route, init });
+        return route.startsWith('GET') ? { text, etag: 'e-1' } : { outcome };
+      },
+    } as never;
+    return { sent, gateway: new ClientMachineGateway(NO_KERNEL, kernel) };
+  };
+
+  it('writes only agentControl into the file the owner has, against the etag it read, and sends nothing to Runtimes', async () => {
+    const { gateway, sent } = kernelOver('# mine\nenabled: true\n');
+    should(await gateway.setAgentControl('pageScripts', true)).equal('applied');
+    should(sent).deepEqual([
+      { route: 'GET /v1/config/file', init: { query: { path: 'limits.yaml' } } },
+      {
+        route: 'PUT /v1/config/file',
+        init: {
+          body: {
+            path: 'limits.yaml',
+            text: '# mine\nenabled: true\nagentControl:\n  pageScripts: true\n',
+            etag: 'e-1',
+          },
+        },
+      },
+    ]);
+  });
+
+  it('writes nothing when the switch already reads that way, says held when the daemon holds a widening, and refuses a broken file', async () => {
+    const same = kernelOver('agentControl:\n  terminals: false\n');
+    should(await same.gateway.setAgentControl('terminals', false)).equal('applied');
+    should(same.sent.map(call => call.route)).deepEqual(['GET /v1/config/file']);
+    should(await kernelOver('', 'pending').gateway.setAgentControl('ferretrySettings', true)).equal('held');
+    let refused: unknown;
+    await kernelOver('agentControl: nope\n')
+      .gateway.setAgentControl('files', false)
+      .catch(error => (refused = error));
+    should(String(refused)).containEql('limits.yaml has a problem');
+  });
+});
+
 describe('the machine gateway speaks the Runtimes routes', () => {
   it('V-0316 applies a staged change by its id, to the apply route, and reads the daemon’s outcome', async () => {
     const calls: { route: string; init: unknown }[] = [];
-    const gateway = new ClientMachineGateway({
-      call: async (route: string, init?: unknown) => {
-        calls.push({ route, init });
-        return { outcome: 'executed', executor: 'clone', summary: 'Copied.' };
-      },
-    } as never);
+    const gateway = new ClientMachineGateway(
+      {
+        call: async (route: string, init?: unknown) => {
+          calls.push({ route, init });
+          return { outcome: 'executed', executor: 'clone', summary: 'Copied.' };
+        },
+      } as never,
+      NO_KERNEL,
+    );
 
     const outcome = await gateway.apply('fy_fprop_aaaaaaaaaaaaaaaaaaaaaa');
 
@@ -1209,16 +1267,19 @@ describe('the machine gateway speaks the Runtimes routes', () => {
           );
         },
       });
-      const gateway = new ClientMachineGateway({
-        call: async (route: string, init?: { body?: unknown; timeoutMs?: number }) => {
-          const [method, path] = route.split(' ') as [string, string];
-          const reply = await transport.send({ method, path, body: init?.body } as never, {
-            repeatable: false,
-            ...(init?.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs }),
-          });
-          return reply.body;
-        },
-      } as never);
+      const gateway = new ClientMachineGateway(
+        {
+          call: async (route: string, init?: { body?: unknown; timeoutMs?: number }) => {
+            const [method, path] = route.split(' ') as [string, string];
+            const reply = await transport.send({ method, path, body: init?.body } as never, {
+              repeatable: false,
+              ...(init?.timeoutMs === undefined ? {} : { timeoutMs: init.timeoutMs }),
+            });
+            return reply.body;
+          },
+        } as never,
+        NO_KERNEL,
+      );
 
       const result = await gateway.installTools(['dsh'], [{ harness: 'dsh', command: 'npm ci' }]);
 
