@@ -44,6 +44,16 @@ export default definePlugin({
         audit: { skip: 'a read' },
         guard: { none: 'step titles, states and step ids and states only' },
       }),
+      route('GET /v1/onboarding/host-tools', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a read' },
+        guard: {
+          none: 'tool names, whether each is on this machine and the command that gets it; no path outside the tool locations',
+        },
+      }),
       route('POST /v1/onboarding/steps/:plugin/:stepId', {
         minimum: 'operator',
         caller: 'person',
@@ -119,6 +129,8 @@ export default definePlugin({
       panel('onboarding.step', { id: 'name-step', order: 5 }),
       // One Permissions page for every harness the person picked (Claude Code and Codex together).
       panel('onboarding.step', { id: 'permissions-step', order: 6 }),
+      // The tools this machine lacks (tmux, git, Chrome, ...): shown only when one is missing.
+      panel('onboarding.step', { id: 'host-tools-step', order: 7 }),
       panel('onboarding.step', { id: 'appearance-step', order: 1 }),
     ],
   },
@@ -128,6 +140,15 @@ export default definePlugin({
     { id: 'sign-in', title: 'Sign in to your AI tools', order: 3, group: 'Sign in', stepHost: true },
     { id: 'name', title: 'Name this machine', order: 5, group: 'This machine', stepHost: true, asked: false },
     { id: 'permissions', title: 'Permissions', order: 6, group: 'This machine', stepHost: true, asked: false },
+    // Only SHOWS what is missing, so a finished setup is never reopened by it (`informational`).
+    {
+      id: 'host-tools',
+      title: 'Tools on this machine',
+      order: 7,
+      group: 'This machine',
+      stepHost: true,
+      informational: true,
+    },
     {
       id: 'appearance',
       title: 'Appearance',
@@ -145,5 +166,19 @@ export default definePlugin({
     publishes: [OnboardingChanged],
   },
 
-  permissions: { roots: [], network: [], spawn: [], secrets: [] },
+  // tmux has Terminals' own doctor row; these are the rest of the tools Ferretry runs on.
+  doctor: ['git', 'chrome', 'x11', 'cloudflared'],
+
+  permissions: {
+    roots: [],
+    network: [],
+    // `xcode-select -p`: whether a Mac has the Command Line Tools, asked BEFORE `git` (whose stub opens an install dialog).
+    spawn: ['xcode-select'],
+    secrets: [],
+    // A command's place on the daemon's search path (nothing is run), the Mac app folders Chrome lives in, the platform name.
+    which: true,
+    whichOverrides: ['FY_CLOUDFLARED'],
+    checkDirectory: true,
+    selfCounters: true,
+  },
 });

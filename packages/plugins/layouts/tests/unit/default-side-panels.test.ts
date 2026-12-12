@@ -47,6 +47,15 @@ describe('the default layout and the ferret side pane', () => {
     expect([...listed].sort()).toEqual([...declared].sort());
   });
 
+  test('every built-in layout places Info and Runtime, so Options › Info and both tabs are reachable (Compact included)', () => {
+    expect(BUILT_IN_LAYOUTS.map(layout => layout.id).sort()).toEqual(['compact', 'default']);
+    for (const layout of BUILT_IN_LAYOUTS) {
+      const listed = layout.panels['ferret.side'] ?? [];
+      expect(listed).toContain('ferret-info');
+      expect(listed).toContain('ferret-runtime');
+    }
+  });
+
   test('the terminals, console, processes and browser panels (v4’s Console, Processes and side pane) are among them', async () => {
     const listed = BUILT_IN_LAYOUTS.find(layout => layout.id === 'default')?.panels['ferret.side'] ?? [];
     for (const id of ['terminals', 'console', 'processes', 'browser']) expect(listed).toContain(id);

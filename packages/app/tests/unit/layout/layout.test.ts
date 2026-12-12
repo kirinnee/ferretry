@@ -66,6 +66,12 @@ const surfaces = [
   plugin('packs', { panels: [{ id: 'helpers', slot: 'ferret.side', order: 40 }] }),
   plugin('skills', { panels: [{ id: 'skills', slot: 'ferret.side', order: 50 }] }),
   plugin('ferrets-instructions', { panels: [{ id: 'instructions', slot: 'ferret.side', order: 41 }] }),
+  plugin('ferrets-info', {
+    panels: [
+      { id: 'ferret-info', slot: 'ferret.side', order: 42 },
+      { id: 'ferret-runtime', slot: 'ferret.side', order: 43 },
+    ],
+  }),
   // The ids and orders the real manifests declare for `composer.tools` (voice, conversation, runtimes, usage).
   plugin('voice', {
     panels: [
@@ -256,6 +262,18 @@ describe('the frame plan', () => {
     }
   });
 
+  test('every built-in layout places the Info and Runtime tabs, which the Options › Info row also needs (Compact included)', () => {
+    for (const layout of [DEFAULT_LAYOUT, COMPACT_LAYOUT]) {
+      for (const viewport of ['wide', 'phone'] as const) {
+        const ids = planFrame(resolveLayout(layout, viewport), views)
+          .panels('ferret.side')
+          .map(panel => panel.id);
+        expect(ids).toContain('ferret-info');
+        expect(ids).toContain('ferret-runtime');
+      }
+    }
+  });
+
   test('places nav entries, the side column and panels in layout order', () => {
     const plan = planFrame(resolveLayout(DEFAULT_LAYOUT, 'wide'), views);
     expect(plan.nav.entries.map(e => (e.kind === 'screen' ? `${e.screen.plugin}.${e.screen.id}` : e.item))).toEqual([
@@ -289,6 +307,8 @@ describe('the frame plan', () => {
       'helpers',
       'skills',
       'instructions',
+      'ferret-info',
+      'ferret-runtime',
       'usage',
       'insights',
     ]);
@@ -320,6 +340,8 @@ describe('the frame plan', () => {
       'mcp-servers',
       'helpers',
       'instructions',
+      'ferret-info',
+      'ferret-runtime',
       'skills',
       'usage',
       'insights',

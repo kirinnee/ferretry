@@ -76,6 +76,9 @@ export default definePlugin({
       panel(FERRET_MENU_SLOT, { id: 'info', order: 10 }),
       panel(FERRET_MENU_SLOT, { id: 'actions', order: 20 }),
       panel('ferret.side', { id: 'files', order: 40 }),
+      // Setup › Info and Setup › Runtime: what the Info panel over the page used to say, now two tabs of the side column.
+      panel('ferret.side', { id: 'ferret-info', order: 42 }),
+      panel('ferret.side', { id: 'ferret-runtime', order: 43 }),
       // Settings › This device (S4): "Group Needs you at the top", before the conversation width.
       panel('device.settings', { id: 'needs-you', order: 15 }),
       panel('ferret.side', { id: 'instructions', order: 41 }),
