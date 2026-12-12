@@ -1,6 +1,6 @@
 import { basename, dirname } from 'node:path';
 import type { FerretStartedPayload } from '@ferretry/core-ferrets/contract';
-import { isAtOrUnder, isPrivateBelowHome } from '../features/folders/fence.ts';
+import { isAtOrUnder, isHomeOrAbove, isPrivateBelowHome } from '../features/folders/fence.ts';
 import type { ProjectFolders } from './ports.ts';
 import type { ProjectRegistry } from './registry.ts';
 
@@ -47,11 +47,20 @@ export async function discoverProject(
   const common = await folders.gitCommonDirectory(started.folder);
   if (common === undefined || basename(common) !== '.git') return;
   const root = dirname(common);
-  if (isAmbientRoot(root, await folders.home())) return;
+  const home = await folders.home();
+  if (isAmbientRoot(root, home)) return;
   if (!(await folders.mayName(root))) return;
   if (!(await folders.isCheckout(root, common))) return;
   const known = await registry.list();
   // A repository INSIDE a registered project stays in it (the project's repos step lists it); only one outside every project becomes its own.
-  if (known.some(project => isAtOrUnder(root, project.path) || project.git?.commonDirectory === common)) return;
+  // A project at the home folder or above it holds nothing (see the registry), so it does not hide the repositories under it.
+  if (
+    known.some(
+      project =>
+        (isAtOrUnder(root, project.path) && !isHomeOrAbove(project.path, home)) ||
+        project.git?.commonDirectory === common,
+    )
+  )
+    return;
   await registry.register({ kind: 'existing-folder', path: root });
 }

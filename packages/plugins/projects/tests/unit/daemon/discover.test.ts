@@ -38,6 +38,28 @@ describe('discoverProject (W-42)', () => {
   });
 });
 
+describe('discoverProject with a project at the home folder', () => {
+  test('a ferret starting in a repository under the home still registers it', async () => {
+    const over = registryOver(
+      fakeMachine(['/home/owner', '/home/owner/repo'], { '/home/owner/repo': '/home/owner/repo/.git' }),
+    );
+    over.store.file = {
+      ...over.store.file,
+      projects: [
+        {
+          id: '00000000-0000-4000-8000-0000000000aa' as never,
+          name: 'owner',
+          path: '/home/owner',
+          source: 'existing-folder',
+          createdAt: '2026-11-07T09:00:00.000Z' as never,
+        },
+      ],
+    };
+    await discoverProject({ folder: '/home/owner/repo' }, over.machine, over.registry);
+    expect(over.store.file.projects.map(project => project.path)).toEqual(['/home/owner', '/home/owner/repo']);
+  });
+});
+
 describe('isAmbientRoot (V-B1 MUST 1)', () => {
   const home = '/home/owner';
   test.each([

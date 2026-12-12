@@ -1,5 +1,5 @@
 import { basename, resolve } from 'node:path';
-import { isAtOrUnder } from '../features/folders/fence.ts';
+import { isAtOrUnder, isHomeOrAbove } from '../features/folders/fence.ts';
 import { err, ok, type Result } from '@ferretry/std';
 import {
   INSIDE_PROJECT_CODE,
@@ -49,9 +49,6 @@ const insideRefusal = (root: string, holder: ProjectInfo): ProjectRefusal => ({
   message: `${basename(root)} is inside ${holder.name}, which is already a project.`,
   project: { id: holder.id, name: holder.name },
 });
-
-/** Whether `root` is the home folder or one above it: too broad to be a project (a board, a repos list), and never one that holds others. */
-const isHomeOrAbove = (root: string, home: string): boolean => isAtOrUnder(home, root);
 
 const homeRefusal = (root: string): ProjectRefusal => ({
   code: 'registration_failed',
