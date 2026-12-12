@@ -68,3 +68,81 @@ describe('the file body net leaves code and config that holds no value readable'
       expect(shown(line) === line).toBe(true);
     });
 });
+
+describe('the file body net masks a .netrc, which has no `=` or `:`', () => {
+  const NETRC_PASSWORD = 's3cretPassw0rd99';
+  for (const [shape, text] of [
+    ['one line', `machine github.com login kirin password ${NETRC_PASSWORD}`],
+    ['several lines', `machine github.com\n  login kirin\n  password ${NETRC_PASSWORD}\n`],
+    ['a default entry', `default login kirin password ${NETRC_PASSWORD}`],
+    ['an account', `machine ftp.example.com login kirin account ${NETRC_PASSWORD}`],
+  ] as const)
+    it(`masks ${shape}`, () => {
+      const out = shown(text);
+      expect(out.includes(NETRC_PASSWORD)).toBe(false);
+      expect(out.length).toBe(text.length);
+      expect(out.includes('login kirin')).toBe(true);
+    });
+
+  it('leaves prose about a password readable when no .netrc word is there', () => {
+    const text = 'the password rotation policy applies to everyone';
+    expect(shown(text)).toBe(text);
+  });
+});
+
+describe('the file body net masks the short password key names', () => {
+  const VALUE = 's3cretPassw0rd99';
+  for (const key of [
+    'DB_PASS',
+    'PASS',
+    'MYSQL_PASS',
+    'SMTP_PASS',
+    'pwd',
+    'DB_PWD',
+    'dbPass',
+    'REDIS_PASSCODE',
+    'KEY_PASSPHRASE',
+  ])
+    it(`masks the value of ${key}`, () => {
+      const line = `${key}=${VALUE}`;
+      const out = shown(line);
+      expect(out.includes(VALUE)).toBe(false);
+      expect(out.startsWith(`${key}=`)).toBe(true);
+    });
+
+  it('keeps `pwd=/home/user` (a path) and `pass = true` readable', () => {
+    for (const line of ['pwd=/home/user/project', 'pass = true', 'DB_PASS=${DB_PASS}']) expect(shown(line)).toBe(line);
+  });
+});
+
+describe('the file body net masks a PEM private key whole, short last line included', () => {
+  const LAST = 'QyNTUxOQAAACDx';
+  const BODY = [
+    'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW',
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    LAST,
+  ];
+  const PEM = ['-----BEGIN OPENSSH PRIVATE KEY-----', ...BODY, '-----END OPENSSH PRIVATE KEY-----'].join('\n');
+
+  it('masks every body line, the short last one and the low-entropy one', () => {
+    const out = shown(PEM);
+    for (const line of BODY) expect(out.includes(line)).toBe(false);
+    expect(out.length).toBe(PEM.length);
+  });
+
+  it('keeps the BEGIN and END lines visible', () => {
+    const out = shown(`before\n${PEM}\nafter`);
+    expect(out.startsWith('before\n-----BEGIN OPENSSH PRIVATE KEY-----')).toBe(true);
+    expect(out.endsWith('-----END OPENSSH PRIVATE KEY-----\nafter')).toBe(true);
+  });
+
+  it('masks a block whose END never comes, to the bound and no further', () => {
+    const open = `-----BEGIN RSA PRIVATE KEY-----\n${LAST}\n`;
+    expect(shown(open).includes(LAST)).toBe(false);
+  });
+
+  it('leaves a certificate (a public block) readable', () => {
+    const cert = '-----BEGIN CERTIFICATE-----\nMIIBshort\n-----END CERTIFICATE-----';
+    expect(shown(cert)).toBe(cert);
+  });
+});

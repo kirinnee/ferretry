@@ -9,3 +9,4 @@ export * from './words.ts';
 export * from './write-rule.ts';
 export * from './unnamed.ts';
 export * from './file-body.ts';
+export * from './pem.ts';

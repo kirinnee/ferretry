@@ -1,6 +1,6 @@
 import type { RedactionScope } from '@ferretry/kernel/contract';
 import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/std/secret-reference';
-import { fileSecretRanges } from '@ferretry/std/credential-words';
+import { fileSecretRanges, pemReach } from '@ferretry/std/credential-words';
 import { scopeLines, sliced, turn, withoutBreak, type Pace } from './scope-lines.ts';
 
 /**
@@ -167,7 +167,11 @@ function inRun(code: number): boolean {
  * URL password: what the file body shows starred whatever the vault holds), scanned in stretches that end where no run of its alphabet (or its `=` padding)
  * can cross, so every run is seen whole and the ranges are the very ones the whole text gives. `first` stops at the first.
  */
-async function unnamedRanges(text: string, pace: Pace, first = false): Promise<{ start: number; end: number }[]> {
+export async function unnamedRanges(
+  text: string,
+  pace: Pace,
+  first = false,
+): Promise<{ start: number; end: number }[]> {
   const found: { start: number; end: number }[] = [];
   for (let start = 0; start < text.length; ) {
     let end = Math.min(text.length, start + SCAN_CHARS);
@@ -176,6 +180,8 @@ async function unnamedRanges(text: string, pace: Pace, first = false): Promise<{
     // it is near, so a key is never cut from its value. A line longer than that is cut where no run crosses, as before.
     const line = text.indexOf('\n', end);
     if (end < text.length && line !== -1 && line - end <= LINE_REACH) end = line;
+    // A PEM private key is read whole: a stretch never ends between its BEGIN and its END (its short last line is no run).
+    end = pemReach(text, start, end);
     for (const range of fileSecretRanges(text.slice(start, end)))
       found.push({ start: start + range.start, end: start + range.end });
     if (first && found.length > 0) return found;

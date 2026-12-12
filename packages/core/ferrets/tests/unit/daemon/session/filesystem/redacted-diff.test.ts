@@ -442,3 +442,40 @@ describe('a value over one hunk, the next hunk heading and its leading context i
     should(covered).be.false();
   });
 });
+
+describe('the file body net inside a diff (fix1 of the live Files masking)', () => {
+  const none = async (diff: string): Promise<string> =>
+    await new FakeRedaction(new Map()).read(scope => redactedDiffText(diff, scope));
+  const LAST = 'QyNTUxOQAAACDx';
+  const BODY = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW';
+
+  it('masks a PEM private key whole in a diff, short last line included, and keeps BEGIN and END', async () => {
+    const raw = `@@ -0,0 +1,4 @@\n+-----BEGIN OPENSSH PRIVATE KEY-----\n+${BODY}\n+${LAST}\n+-----END OPENSSH PRIVATE KEY-----\n`;
+    const out = await none(raw);
+    should(out.includes(BODY)).be.false();
+    should(out.includes(LAST)).be.false();
+    should(out.includes('+-----BEGIN OPENSSH PRIVATE KEY-----\n')).be.true();
+    should(out.endsWith('+-----END OPENSSH PRIVATE KEY-----\n')).be.true();
+  });
+
+  it('masks the base64 lines before a private key END line when the hunk opens in the middle of the key', async () => {
+    const raw = `@@ -10,3 +10,3 @@\n ${BODY}\n ${LAST}\n -----END RSA PRIVATE KEY-----\n`;
+    const out = await none(raw);
+    should(out.includes(LAST)).be.false();
+    should(out.includes(BODY)).be.false();
+    should(out.startsWith('@@ -10,3 +10,3 @@\n')).be.true();
+  });
+
+  it('leaves a certificate block in a diff readable', async () => {
+    const raw = '@@ -0,0 +1,3 @@\n+-----BEGIN CERTIFICATE-----\n+MIIBshort\n+-----END CERTIFICATE-----\n';
+    should((await none(raw)) === raw).be.true();
+  });
+
+  it('masks a .netrc password and a DB_PASS value in a diff', async () => {
+    const raw =
+      '@@ -0,0 +1,2 @@\n+machine github.com login kirin password s3cretPassw0rd99\n+DB_PASS=s3cretPassw0rd98\n';
+    const out = await none(raw);
+    should(out.includes('s3cretPassw0rd99')).be.false();
+    should(out.includes('s3cretPassw0rd98')).be.false();
+  });
+});

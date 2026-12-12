@@ -39,7 +39,29 @@ const PASSWORD = 'q7Rk2Lm9Xw4Tz8Bn3Vc6Hy1P';
 const DB_PASSWORD = 'bCb0gAexaAGUlQw5fMh9cJ8I';
 const SECRET_KEY = 'Zt5yWq8Lr3Np6Xk1Mv4Bh7Gd';
 
-const PROBES = { AKIA_SIMPLE, AKIA_RANDOM, PASSWORD, DB_PASSWORD, SECRET_KEY } as const;
+// The second round: a .netrc, the short `PASS` key names and a PEM private key whose last line is short.
+const NETRC_PASSWORD = 's3cretPassw0rd99';
+const DB_PASS = 'm4Hq8Zx2Nc7Vb5Lk';
+const PEM_BODY = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW';
+const PEM_LAST = 'QyNTUxOQAAACDx';
+
+const PROBES = {
+  AKIA_SIMPLE,
+  AKIA_RANDOM,
+  PASSWORD,
+  DB_PASSWORD,
+  SECRET_KEY,
+  NETRC_PASSWORD,
+  DB_PASS,
+  PEM_BODY,
+  PEM_LAST,
+} as const;
+
+const NETRC = `machine github.com login kirin password ${NETRC_PASSWORD}\n`;
+const PASS_ENV = `DB_PASS=${DB_PASS}\nPORT=8080\n`;
+const PEM = `-----BEGIN OPENSSH PRIVATE KEY-----\n${PEM_BODY}\n${PEM_LAST}\n-----END OPENSSH PRIVATE KEY-----\n`;
+// Nearly a mebibyte on one line (a diff side may hold at most one): the worst case for the net (it once held the daemon for ~14 s).
+const HOSTILE = 'password='.repeat(Math.ceil((900 * 1024) / 9)).slice(0, 900 * 1024);
 
 const INI = `[default]\naws_access_key_id = ${AKIA_RANDOM}\npassword = ${PASSWORD}\nregion = us-east-1\n`;
 const ENV = `AWS_ACCESS_KEY_ID=${AKIA_SIMPLE}\nDB_PASSWORD="${DB_PASSWORD}"\nexport SECRET_KEY=${SECRET_KEY}\nPORT=8080\n`;
@@ -177,6 +199,13 @@ beforeAll(async () => {
   git('add', '.');
   git('commit', '-q', '-m', 'fake');
   await writeFile(`${work}/tracked.conf`, `region = us-east-1\n${ENV}`);
+  await writeFile(`${work}/hostile.conf`, 'region = us-east-1\n');
+  git('add', 'hostile.conf');
+  git('commit', '-q', '-m', 'fake hostile');
+  await writeFile(`${work}/hostile.conf`, `region = us-east-1\n${HOSTILE}\n`);
+  await writeFile(`${work}/fy-mask-probe.netrc`, NETRC);
+  await writeFile(`${work}/fy-mask-probe.pass.env`, PASS_ENV);
+  await writeFile(`${work}/fy-mask-probe-key-backup.txt`, PEM);
   await writeFile(`${work}/fy-mask-probe.ini`, INI);
   await writeFile(`${work}/fy-mask-probe.env`, ENV);
   await writeFile(`${work}/control.txt`, 'FAKE-files-mask-control\n');
@@ -273,4 +302,31 @@ test('the listing and the change list carry names, never a probe value', async (
     expect(answer.status).toBe(200);
     expect(leaked(answer.whole)).toEqual([]);
   }
+});
+
+for (const [label, path] of [
+  ['a .netrc', 'fy-mask-probe.netrc'],
+  ['a .env with DB_PASS', 'fy-mask-probe.pass.env'],
+  ['a PEM private key', 'fy-mask-probe-key-backup.txt'],
+] as const)
+  for (const [form, suffix] of [
+    ['text', ''],
+    ['base64', '&format=base64'],
+  ] as const)
+    test(`fs/file shows ${label} (${form}) masked`, async () => {
+      const answer = await get(`${base}/fs/file?path=${q(path)}${suffix}`);
+      expect(leaked(answer.whole)).toEqual([]);
+      expect(answer.status, answer.body.slice(0, 200)).toBe(200);
+      expect((JSON.parse(answer.body) as { redacted?: boolean }).redacted).toBe(true);
+    });
+
+test('fs/diff of a 900 KiB `password=` line answers and holds no value', async () => {
+  const answer = await get(`${base}/fs/diff?path=hostile.conf`);
+  expect(leaked(answer.whole)).toEqual([]);
+  expect(answer.status).toBe(200);
+});
+
+test('fs/file of a 900 KiB `password=` line answers', async () => {
+  const answer = await get(`${base}/fs/file?path=hostile.conf`);
+  expect(answer.status).toBe(200);
 });
