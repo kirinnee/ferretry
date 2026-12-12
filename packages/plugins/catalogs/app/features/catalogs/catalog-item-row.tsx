@@ -368,11 +368,12 @@ export function CatalogItemRow({
                 type="button"
                 size="sm"
                 variant="danger"
-                disabled={busy}
+                busy={busy}
+                busyLabel="Uninstalling…"
                 onClick={() => void remove(install)}
                 data-catalog-remove-yes=""
               >
-                {busy ? 'Uninstalling…' : 'Uninstall it'}
+                Uninstall it
               </Button>
               <Button
                 type="button"

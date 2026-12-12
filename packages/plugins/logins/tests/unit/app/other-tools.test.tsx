@@ -9,7 +9,7 @@ import { loginKindOf } from '../../../app/lib/logins-view.ts';
 import { REAL_PROVIDER_PRESET_CATALOG } from '../../../contract/testing/index.ts';
 import type { ProviderPresetCatalog } from '../../../contract/index.ts';
 import { login, loginList } from '../cli/fakes.ts';
-import { RouterProvider } from '@ferretry/app/testing';
+import { RouterProvider, WithSlotPanels } from '@ferretry/app/testing';
 import { interact, mount, must } from '../support/dom.ts';
 import { scripted } from './support/client.ts';
 
@@ -50,6 +50,7 @@ describe('Add a login: the other tools on this machine', () => {
     const note = must(view.container.querySelector('[data-other-tool-note="antigravity"]'), 'the Antigravity note');
     expect(note.textContent).toContain('Signs in on this machine, with its own program');
     expect(note.textContent).toContain('no login to add here');
+    expect(note.textContent).not.toContain('then sign in with its program');
     expect(view.container.querySelector('[data-other-tool-note="opencode"]')?.textContent).toContain(
       'add one from the providers below',
     );
@@ -109,17 +110,68 @@ describe('Add a login: a tool that signs in once for the machine', () => {
     );
     await settle();
     const tile = must(
-      view.container.querySelector<HTMLAnchorElement>('a[data-other-tool-button="antigravity"]'),
-      'the Antigravity tile as a link',
+      view.container.querySelector<HTMLAnchorElement>('a[data-other-tool-action="antigravity"]'),
+      'the Antigravity runtime link',
     );
     expect(tile.getAttribute('href')).toBe('/d/box/settings/runtimes/runtimes#machines/box/runtimes/add%3Aantigravity');
     expect(tile.getAttribute('aria-disabled')).toBeNull();
-    expect(must(tile.querySelector('[data-other-tool-action]'), 'the action').textContent).toBe(
-      'Set up the Google Antigravity runtime',
-    );
+    expect(tile.textContent).toBe('Set up the Google Antigravity runtime');
     await interact(() => tile.click());
     expect(window.location.pathname).toBe('/d/box/settings/runtimes/runtimes');
     expect(window.location.hash).toBe('#machines/box/runtimes/add%3Aantigravity');
+    await view.unmount();
+  });
+});
+
+/** Antigravity's own sign-in panel as its plugin places it in the settings slot: a stand-in that reports what it was handed. */
+const agyPanel = (state: string) => ({
+  plugin: 'antigravity',
+  id: 'sign-in',
+  view: () => (
+    <p data-fake-agy-panel={state}>{state === 'signed-in' ? 'Signed in with Google.' : 'Sign in with Google'}</p>
+  ),
+});
+
+describe('Add a login: the Antigravity tile draws the tool’s own sign-in panel', () => {
+  const mountTile = async (panels: readonly ReturnType<typeof agyPanel>[]) => {
+    window.history.pushState({}, '', '/d/box/settings/logins');
+    const client = scripted({
+      'GET /v1/logins/presets': catalog(),
+      'GET /v1/logins': loginList(login()),
+      'GET /v1/grants': OPEN,
+    });
+    const view = await mount(
+      <WithSlotPanels slots={{ settings: panels }}>
+        <RouterProvider>
+          <AddLoginPanel client={client} />
+        </RouterProvider>
+      </WithSlotPanels>,
+    );
+    await settle();
+    return view;
+  };
+
+  it('shows the panel inside the tile, never in another tool’s', async () => {
+    const view = await mountTile([agyPanel('idle')]);
+    const slot = must(view.container.querySelector('[data-other-tool-sign-in="antigravity"]'), 'the panel place');
+    expect(slot.querySelector('[data-fake-agy-panel="idle"]')?.textContent).toBe('Sign in with Google');
+    expect(view.container.querySelector('[data-other-tool="copilot"] [data-fake-agy-panel]')).toBeNull();
+    expect(view.container.querySelector('[data-other-tool="opencode"] [data-fake-agy-panel]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('shows what the panel says when it is signed in', async () => {
+    const view = await mountTile([agyPanel('signed-in')]);
+    expect(view.container.querySelector('[data-other-tool-sign-in="antigravity"]')?.textContent).toBe(
+      'Signed in with Google.',
+    );
+    await view.unmount();
+  });
+
+  it('draws nothing extra when no plugin places the panel, and keeps the runtime link', async () => {
+    const view = await mountTile([]);
+    expect(view.container.querySelector('[data-fake-agy-panel]')).toBeNull();
+    expect(view.container.querySelector('a[data-other-tool-action="antigravity"]')).not.toBeNull();
     await view.unmount();
   });
 });
