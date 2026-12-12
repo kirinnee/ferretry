@@ -61,6 +61,12 @@ const popoverPlacement = (
   };
 };
 
+type RunsOn = { readonly kind: 'found'; readonly name: string } | { readonly kind: 'gone'; readonly runtime: string };
+
+/** What the popover says when the roster was read and no longer has the runtime this ferret was started on. */
+export const goneRuntimeSentence = (runtime: string): string =>
+  `Runtime ${runtime} is not on this machine any more. This ferret keeps running; a restart will ask you to pick a runtime.`;
+
 export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<PanelProps> => {
   const api = runtimeControlApi(client);
   const store = new DaemonRuntimeModelCatalogStore();
@@ -68,8 +74,10 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
   return function RuntimePicker({ subject }: PanelProps): ReactNode {
     const [view, setView] = useState<RuntimeSessionView | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
-    // The words for the runtime this ferret runs on ("Claude · signed in on this machine"); absent until the roster is read, and never guessed.
-    const [runsOn, setRunsOn] = useState<string | null>(null);
+    // The runtime this ferret runs on, as the roster read it: its words ("Claude · signed in on this machine"), or "gone" when
+    // the roster was read and has no row for it (a login removed, renamed or needing sign-in). Null until the roster is read,
+    // and when it cannot be: an unread roster is never taken for a missing runtime, and nothing is guessed.
+    const [runsOn, setRunsOn] = useState<RunsOn | null>(null);
     // The catalog's labels, read quietly once the ferret is: they name the model on the chip. A catalog that cannot be read
     // is not an error here (the popover says so when it is opened): the chip then draws the id.
     const [labels, setLabels] = useState<RuntimeModelCatalog | null>(null);
@@ -111,7 +119,11 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
           if (wrapper === undefined) return;
           readAccountPickerCatalog(client).then(
             roster => {
-              if (live) setRunsOn(roster.accounts.find(account => account.wrapper === wrapper)?.displayName ?? null);
+              if (!live) return;
+              const found = roster.accounts.find(account => account.wrapper === wrapper);
+              setRunsOn(
+                found === undefined ? { kind: 'gone', runtime: wrapper } : { kind: 'found', name: found.displayName },
+              );
             },
             () => undefined,
           );
@@ -301,9 +313,13 @@ export const createRuntimePicker = (client: LiveRuntimesClient): AppComponent<Pa
     // The same three lists in both shells: the popover above the composer, or on a phone the app's bottom sheet.
     const choices = (
       <>
-        {runsOn === null ? null : (
+        {runsOn === null ? null : runsOn.kind === 'gone' ? (
+          <p className="m-0 px-cell-x pb-2 text-meta leading-base text-warn" data-runtime-runs-on="gone">
+            {goneRuntimeSentence(runsOn.runtime)}
+          </p>
+        ) : (
           <p className="m-0 px-cell-x pb-2 text-meta leading-base text-muted" data-runtime-runs-on="">
-            Runs on <span className="font-semibold text-fg">{runsOn}</span>
+            Runs on <span className="font-semibold text-fg">{runsOn.name}</span>
           </p>
         )}
         <div data-runtime-list="model" ref={lists.model}>
