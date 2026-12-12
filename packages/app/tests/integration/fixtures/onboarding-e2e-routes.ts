@@ -59,7 +59,6 @@ const importRoutes = (): Record<string, unknown> => ({
     name: 'studio-mac',
     format: 'present',
     setUp: true,
-    agentPermissions: 'auto',
     defaultRuntime: 'claude-default',
     agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
     browserMode: 'headless',

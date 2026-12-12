@@ -179,7 +179,6 @@ const put = (name: string, extra: Record<string, unknown> = {}) => ({
 /** A `machine.settings` change as a client sends it: every machine setting together, with the ones named here moved. */
 const MACHINE_SETTINGS = (moved: Record<string, unknown>) => ({
   kind: 'machine.settings',
-  agentPermissions: 'skip',
   defaultRuntime: null,
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',
@@ -606,24 +605,24 @@ describe('a real apply through the composed daemon', () => {
     const { host, world } = await compose();
 
     const staged = await host.request('POST', '/v1/runtimes/proposals', {
-      body: { change: MACHINE_SETTINGS({ agentPermissions: 'auto', publicUsageFeed: true }) },
+      body: { change: MACHINE_SETTINGS({ browserMode: 'window', publicUsageFeed: true }) },
     });
 
     expect(staged.status).toBeGreaterThanOrEqual(400);
     const sentence = JSON.stringify(staged.json());
-    expect(sentence).toContain('agentPermissions');
+    expect(sentence).toContain('browserMode');
     expect(sentence).toContain('publicUsageFeed');
     expect(sentence).toContain('nothing was changed');
     // Nothing was reported applied, nothing saved, and no home or wrapper was published at all.
     expect(await readdir(world.fleet)).not.toContain('manifest.json');
     const machine = (await host.request('GET', '/v1/runtimes/machine')).json<{
-      agentPermissions: string;
+      browserMode: string;
       publicUsageFeed: boolean;
     }>();
-    expect(machine).toMatchObject({ agentPermissions: 'skip', publicUsageFeed: false });
+    expect(machine).toMatchObject({ browserMode: 'headless', publicUsageFeed: false });
   });
 
-  it('C1 refuses an agent-permissions change for the owner as for anyone, and a later apply publishes the Skip default, never Auto', async () => {
+  it('C1 refuses a stale agentPermissions field for the owner as for anyone (the machine no longer has one), and a later apply publishes the Skip default, never Auto', async () => {
     const { host, world } = await compose();
     await host.request('POST', '/v1/runtimes/proposals', {
       body: { change: MACHINE_SETTINGS({ agentPermissions: 'auto' }) },

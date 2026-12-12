@@ -1,5 +1,6 @@
 import { ApiError, decodeParameter, jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import {
+  INSIDE_PROJECT_CODE,
   ProjectIdSchema,
   ProjectPathMustBeAbsoluteMessage,
   type RegisterProjectRequest,
@@ -37,7 +38,11 @@ export const registerRoute =
       throw error;
     }
     const registered = await registry.register(request);
-    if (!registered.ok) throw new ApiError(422, registered.error.message, 'project_registration_failed');
+    if (!registered.ok) {
+      const { code, message, project } = registered.error;
+      if (code === INSIDE_PROJECT_CODE) throw new ApiError(422, message, INSIDE_PROJECT_CODE, undefined, { project });
+      throw new ApiError(422, message, 'project_registration_failed');
+    }
     return jsonResponse(registered.value);
   };
 

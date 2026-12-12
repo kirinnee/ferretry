@@ -16,6 +16,8 @@ import { COLD_LINK_CLASS, downUnit, replyUnit, unitOf } from '../../../support/a
 import type { MicSource, ReplyPlayer } from '../../../../app/lib/stream/voice-stream.ts';
 import type { SpeakerPort } from '../../../../app/lib/voice-chat/ports.ts';
 import { VoiceModeSettings } from '../../../../app/features/settings/voice-mode-settings.tsx';
+import { LiveVoiceSettingsProvider } from '../../../../app/hooks/use-live-voice-settings.ts';
+import { LiveVoiceSettingsStore } from '../../../../app/lib/voice-chat/live-settings.ts';
 import { daemonConnection } from '../../../../app/shell-voice.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -432,20 +434,25 @@ const fakePlayer: ReplyPlayer = {
   },
 };
 
+// This device's voice settings, kept in this page's own storage as the app keeps them (the choice of the phone's own reply voice).
+const deviceSettings = new LiveVoiceSettingsStore(window.localStorage);
+
 const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
-    <main className="fy-vs" style={{ boxSizing: 'border-box', padding: 16 }}>
-      <VoiceModeSettings
-        connection={daemonConnection({ daemonId: 'a', baseUrl: 'https://a.example.test', deviceId: 'd' })}
-        createClient={async () => client as never}
-        talk={{ client: talkClient as never, createMic: () => fakeMic }}
-        hear={{
-          client: hearClient as never,
-          createMic: () => fakeMic,
-          createPlayer: () => fakePlayer,
-          device: fakeDevice,
-        }}
-      />
-    </main>,
+    <LiveVoiceSettingsProvider store={deviceSettings}>
+      <main className="fy-vs" style={{ boxSizing: 'border-box', padding: 16 }}>
+        <VoiceModeSettings
+          connection={daemonConnection({ daemonId: 'a', baseUrl: 'https://a.example.test', deviceId: 'd' })}
+          createClient={async () => client as never}
+          talk={{ client: talkClient as never, createMic: () => fakeMic }}
+          hear={{
+            client: hearClient as never,
+            createMic: () => fakeMic,
+            createPlayer: () => fakePlayer,
+            device: fakeDevice,
+          }}
+        />
+      </main>
+    </LiveVoiceSettingsProvider>,
   );

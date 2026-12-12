@@ -128,6 +128,7 @@ function VoiceModePanel({
     <SettingGroup label="Voice mode">
       <TalkPointer />
       <SettingRow
+        settingId="voice-mode-speech"
         name="Speech on this machine"
         hint={<StateChip view={view} />}
         wide
@@ -297,6 +298,15 @@ export function VoiceModeSettings({
       current = false;
     };
   }, [connection, createClient]);
+
+  // Talk's "Open voice settings" lands here with the row's id in the address: the row is drawn once the machine answered, then focused.
+  const drawn = view !== null || error !== null;
+  useEffect(() => {
+    if (!drawn) return;
+    const wanted = globalThis.location?.hash.slice(1) ?? '';
+    if (wanted === '') return;
+    document.getElementById(wanted)?.focus();
+  }, [drawn]);
 
   const installing = view?.state === 'installing';
   useEffect(() => {

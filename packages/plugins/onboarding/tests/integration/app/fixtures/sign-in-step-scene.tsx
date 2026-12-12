@@ -75,7 +75,6 @@ const MACHINE = {
   name: 'studio-mac',
   format: 'none',
   setUp: true,
-  agentPermissions: 'auto',
   defaultRuntime: null,
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',

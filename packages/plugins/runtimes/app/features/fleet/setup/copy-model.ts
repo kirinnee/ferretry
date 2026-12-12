@@ -47,12 +47,9 @@ export interface LeftOutSettings {
   readonly why: 'gap' | 'unread';
 }
 
-/** The source's machine controls as the document a copy compares (`agentPermissions`, `defaultRuntime`, `agentControl`). */
-export const controlsText = (
-  machine: Pick<MachineView, 'agentPermissions' | 'defaultRuntime' | 'agentControl'>,
-): string =>
+/** The source's machine controls as the document a copy compares (`defaultRuntime`, `agentControl`). */
+export const controlsText = (machine: Pick<MachineView, 'defaultRuntime' | 'agentControl'>): string =>
   JSON.stringify({
-    agentPermissions: machine.agentPermissions,
     ...(machine.defaultRuntime === null ? {} : { defaultRuntime: machine.defaultRuntime }),
     agentControl: machine.agentControl,
   });
@@ -64,7 +61,7 @@ export const controlsText = (
  */
 export const settingsTexts = (
   files: readonly SourceSettingsRead[],
-  machine: Pick<MachineView, 'agentPermissions' | 'defaultRuntime' | 'agentControl'>,
+  machine: Pick<MachineView, 'defaultRuntime' | 'agentControl'>,
 ): { readonly settings: readonly CloneSettingsText[]; readonly leftOut: readonly LeftOutSettings[] } => ({
   settings: [
     ...files

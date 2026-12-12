@@ -487,6 +487,8 @@ gh workflow run pwa-pages-try.yaml --ref rebuild/5.0-after -f pr=<n>
   (`release-guards.sh` holds it, and `token-jobs.sh` pins the three jobs that hold a secret). The workflow also lists a
   push to that branch **only so GitHub registers the file** for `gh workflow run`; every job is skipped on a push, so a
   push run is green and reads no secret.
+- **The same token also publishes the model feed.** The `pwa-deploy-try` Pages token is read by one more job: the model feed's
+  `deploy` (`model-feed.yaml`, docs/model-catalog.md), on the same branch and with no checkout.
 - **A fork's PR never gets one.** `resolve` requires the PR's head repository to be this repository (a deleted fork has
   none and is refused too), and `deploy` repeats the check right before the upload: the test-merge commit exists for a
   fork PR as well, and a try app is signed code on an origin where the owner's paired device key works. The refusal says

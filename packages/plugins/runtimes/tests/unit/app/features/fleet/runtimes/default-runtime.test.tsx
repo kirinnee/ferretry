@@ -78,11 +78,11 @@ const AGENTS: RuntimeCatalog = {
 
 /** The words the select shows for each runtime above: the three on one terminal sign-in tell themselves apart by their stored name. */
 const SHOWN = {
-  default: 'Claude · your terminal sign-in (personal) — claude-default',
+  default: 'Claude · signed in on this machine (personal) — claude-default',
   work: 'Claude · Claude.ai sign-in (work)',
-  atomi: 'Claude · your terminal sign-in (personal) — claude-atomi',
-  kirin: 'Codex · your terminal sign-in',
-  plain: 'Claude · your terminal sign-in (personal) — claude-plain',
+  atomi: 'Claude · signed in on this machine (personal) — claude-atomi',
+  kirin: 'Codex · signed in on this machine',
+  plain: 'Claude · signed in on this machine (personal) — claude-plain',
 } as const;
 
 interface Options {
@@ -126,7 +126,6 @@ const open = async (options: Options = {}) => {
 /** Every machine setting as the fixture machine holds it: what a save of the default carries beside the default. */
 const UNCHANGED_SETTINGS = {
   kind: 'machine.settings',
-  agentPermissions: 'auto',
   defaultRuntime: 'claude-default',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',

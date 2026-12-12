@@ -6,7 +6,7 @@
  * two screens cannot word one login two ways.
  *
  * - **A login is named by who it is** ("you@example.com (studio laptop)"): its email, else its plan, else where its sign-in comes
- *   from, in the words its runtime uses ("Claude · your terminal sign-in", "Claude · Anthropic") — never by an id or a
+ *   from, in the words its runtime uses ("Claude · signed in on this machine", "Claude · Anthropic") — never by an id or a
  *   folder. The id shows only on an "id" line.
  * - **Unknown is never zero.** A usage window nobody measured is "Not measured yet", not an empty bar.
  * - **Signing in says how many runtimes it changes.**
@@ -57,7 +57,7 @@ const harnessWord = (harness: HarnessKind): string => harnessWords(harness)?.sho
 const signInSource = (login: LoginView): string => {
   switch (login.store) {
     case 'host':
-      return 'your terminal sign-in';
+      return 'signed in on this machine';
     case 'ferretry':
       return harnessWords(login.harness)?.signIn ?? 'sign-in';
     case 'environment':
@@ -65,7 +65,7 @@ const signInSource = (login: LoginView): string => {
   }
 };
 
-/** "Claude · your terminal sign-in", "Claude · Anthropic": what kind of login it is, with no id in it. */
+/** "Claude · signed in on this machine", "Claude · Anthropic": what kind of login it is, with no id in it. */
 const loginKind = (login: LoginView): string => `${harnessWord(login.harness)} · ${signInSource(login)}`;
 
 /** "you@example.com (studio laptop)": how a login is named everywhere — its email, else its plan, else its kind; then the owner's label. */
@@ -105,9 +105,9 @@ export const loginUse = (login: LoginView): string => {
   return names.length === 0 ? lead : `${lead} ${names.map(entry => `${entry.name}${entry.note ?? ''}`).join(', ')}`;
 };
 
-/** "Shared with claude in your terminal" for a login kept in the person's own store. */
+/** "Shared with the claude command" for a login kept in the person's own store. */
 export const terminalBadge = (login: LoginView): string | null =>
-  login.sharedWithTerminal ? `Shared with ${harnessCommandWord(login.harness)} in your terminal` : null;
+  login.sharedWithTerminal ? `Shared with the ${harnessCommandWord(login.harness)} command` : null;
 
 /** "Copied slot from studio-mac" for an empty slot a clone made. */
 export const slotBadge = (login: LoginView): string | null =>

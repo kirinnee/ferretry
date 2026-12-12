@@ -4,7 +4,7 @@
  * ready the next press of Talk starts voice mode. It never installs by itself: the person presses the button.
  */
 import { Download } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import type { VoiceEngineView } from '../../contract/index.ts';
 import { installVoiceEngine, readVoiceEngine } from '../features/settings/voice-engine-api.ts';
 import type { SpeechOffer } from '../lib/voice-mode/voice-mode-store.ts';
@@ -22,9 +22,11 @@ export interface SpeechInstallNoticeProps {
   /** Why voice mode did not start: the sentence the person reads first. */
   readonly sentence: string;
   readonly onDismiss: () => void;
+  /** A control beside Install and Dismiss (the jump to Settings, when nothing can run voice mode as it is). */
+  readonly extra?: ReactNode;
 }
 
-export function SpeechInstallNotice({ client, offer, sentence, onDismiss }: SpeechInstallNoticeProps) {
+export function SpeechInstallNotice({ client, offer, sentence, onDismiss, extra }: SpeechInstallNoticeProps) {
   const api = useMemo(() => apiClientOver(client), [client]);
   const [phase, setPhase] = useState<Phase>(offer.installing ? 'installing' : 'offer');
   const [bytes, setBytes] = useState({ done: 0, size: offer.sizeBytes });
@@ -115,6 +117,7 @@ export function SpeechInstallNotice({ client, offer, sentence, onDismiss }: Spee
             {phase === 'failed' ? 'Try again' : `Install speech (${megabytes(offer.sizeBytes)}) on ${offer.machine}`}
           </button>
         )}
+        {extra}
         <button className="kt-btn kt-btn--sm" onClick={onDismiss} type="button">
           Dismiss
         </button>

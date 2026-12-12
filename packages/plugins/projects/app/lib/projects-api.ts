@@ -12,9 +12,14 @@
  * made against the rows the app already has.
  */
 import {
+  INSIDE_PROJECT_CODE,
   type ProjectInfo,
   ProjectInfoSchema,
   ProjectListSchema,
+  type ProjectRef,
+  ProjectRefSchema,
+  type ProjectRegistration,
+  ProjectRegistrationSchema,
   type RegisterProjectRequest,
   RegisterProjectRequestSchema,
 } from '../../contract/index.ts';
@@ -34,8 +39,25 @@ export const fetchProjects = async (client: ProjectsClient): Promise<readonly Pr
  * used is the same deliberate write as adding one by hand, and a second entry point would be the first step towards a
  * scan that enrols without being asked.
  */
-export const registerProject = async (client: ProjectsClient, request: RegisterProjectRequest): Promise<ProjectInfo> =>
-  ProjectInfoSchema.parse(await client.call(REGISTER_ROUTE, { body: RegisterProjectRequestSchema.parse(request) }));
+export const registerProject = async (
+  client: ProjectsClient,
+  request: RegisterProjectRequest,
+): Promise<ProjectRegistration> =>
+  ProjectRegistrationSchema.parse(
+    await client.call(REGISTER_ROUTE, { body: RegisterProjectRequestSchema.parse(request) }),
+  );
+
+/**
+ * The project a refused registration says its folder is INSIDE, or `undefined` when the failure was anything else. The
+ * daemon's 422 `inside_project` carries `project: { id, name }` beside its sentence; a screen offers "Open <name> instead".
+ */
+export const insideProjectOf = (cause: unknown): ProjectRef | undefined => {
+  if (typeof cause !== 'object' || cause === null) return undefined;
+  const { code, body } = cause as { code?: unknown; body?: unknown };
+  if (code !== INSIDE_PROJECT_CODE || typeof body !== 'object' || body === null) return undefined;
+  const parsed = ProjectRefSchema.safeParse((body as { project?: unknown }).project);
+  return parsed.success ? parsed.data : undefined;
+};
 
 /** Forgets one project (the folder is left alone) and answers the record removed. */
 export const removeProject = async (client: ProjectsClient, id: string): Promise<ProjectInfo> =>

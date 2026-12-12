@@ -385,7 +385,7 @@ function useDictationBundle(props: DictationControlProps): DictationBundle {
       }
       onClick={openAndRecord}
     >
-      <Mic size={15} aria-hidden="true" />
+      <Mic size={18} aria-hidden="true" />
       {layout === 'full' ? <span className="ml-1 text-ui">Dictate</span> : null}
     </Button>
   ) : null;

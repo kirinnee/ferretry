@@ -1,11 +1,16 @@
 import { basename, resolve } from 'node:path';
+import { isAtOrUnder } from '../features/folders/fence.ts';
 import { err, ok, type Result } from '@ferretry/std';
 import {
+  INSIDE_PROJECT_CODE,
+  MAX_CONTAINED_PROJECTS,
   MAX_PROJECT_REPOS,
   ProjectCloneUrlSchema,
   ProjectCloneUrlUnsupportedMessage,
   type ProjectId,
   type ProjectInfo,
+  type ProjectRef,
+  type ProjectRegistration,
   type ProjectRepo,
   ProjectPathSchema,
   type ProjectRefusal,
@@ -20,6 +25,25 @@ class RegistrationRefused extends Error {
     this.name = 'RegistrationRefused';
   }
 }
+
+/** The deepest registered project that holds `root` strictly inside its folder (not the same folder), if any. */
+const projectHolding = (projects: readonly ProjectInfo[], root: string): ProjectInfo | undefined =>
+  projects
+    .filter(project => project.path !== root && isAtOrUnder(root, project.path))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+
+/** The registered projects that sit strictly inside `root`, as references (at most {@link MAX_CONTAINED_PROJECTS}). */
+const projectsInside = (projects: readonly ProjectInfo[], root: string): ProjectRef[] =>
+  projects
+    .filter(project => project.path !== root && isAtOrUnder(project.path, root))
+    .slice(0, MAX_CONTAINED_PROJECTS)
+    .map(({ id, name }) => ({ id, name }));
+
+const insideRefusal = (root: string, holder: ProjectInfo): ProjectRefusal => ({
+  code: INSIDE_PROJECT_CODE,
+  message: `${basename(root)} is inside ${holder.name}, which is already a project.`,
+  project: { id: holder.id, name: holder.name },
+});
 
 export interface RegistryDeps {
   readonly store: RegistryStore;
@@ -57,8 +81,17 @@ export class ProjectRegistry {
    * Registers a folder. A folder (or git repository) already registered answers with the record that is already
    * there, so the call is idempotent. The read-dedupe-write is one serial step in the store, so two registrations at
    * once (an owner's `fy project add` and a ferret's first card in the same repository) make one record.
+   *
+   * A folder INSIDE a registered project is refused (`inside_project`, naming that project): the project's repos step lists
+   * what is inside, and a second project there would split its board. A new or cloned folder is refused BEFORE it is made.
+   * A folder that CONTAINS registered projects is registered, and the answer lists them in `contains`.
    */
-  async register(request: RegisterProjectRequest): Promise<Result<ProjectInfo, ProjectRefusal>> {
+  async register(request: RegisterProjectRequest): Promise<Result<ProjectRegistration, ProjectRefusal>> {
+    if (request.kind === 'new-folder' || request.kind === 'clone') {
+      const named = ProjectPathSchema.safeParse(request.path);
+      const holder = named.success ? projectHolding(await this.list(), resolve(named.data)) : undefined;
+      if (holder !== undefined && named.success) return err(insideRefusal(resolve(named.data), holder));
+    }
     let root: string;
     let git: ProjectInfo['git'] | undefined;
     try {
@@ -70,12 +103,20 @@ export class ProjectRegistry {
     }
     let created: ProjectInfo | undefined;
     let answer: ProjectInfo | undefined;
+    let refused: ProjectRefusal | undefined;
+    let contains: ProjectRef[] = [];
     await this.deps.store.update(current => {
+      contains = projectsInside(current.projects, root);
       const duplicate = current.projects.find(
         project => project.path === root || (git !== undefined && project.git?.commonDirectory === git.commonDirectory),
       );
       if (duplicate !== undefined) {
         answer = duplicate;
+        return current;
+      }
+      const holder = projectHolding(current.projects, root);
+      if (holder !== undefined) {
+        refused = insideRefusal(root, holder);
         return current;
       }
       const record: ProjectInfo = {
@@ -90,9 +131,10 @@ export class ProjectRegistry {
       answer = record;
       return { ...current, projects: [...current.projects, record] };
     });
+    if (refused !== undefined) return err(refused);
     if (created !== undefined) this.deps.registered(created.id);
     else if (answer !== undefined) this.deps.reregistered?.(answer.id);
-    return ok(answer as ProjectInfo);
+    return ok({ ...(answer as ProjectInfo), ...(contains.length === 0 ? {} : { contains }) });
   }
 
   /** Forgets a registered project; the folder itself is left alone. */

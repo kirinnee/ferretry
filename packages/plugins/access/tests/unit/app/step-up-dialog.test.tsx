@@ -325,6 +325,8 @@ describe('the unlock prompt', () => {
       expect(must(dialog.querySelector('[id$="-purpose"]'), 'the sentence').textContent).toContain(
         'no passkey for Name of daemon-studio yet, and it can add one now',
       );
+      // The unlock names no act, so it gives no "needed to" line.
+      expect(dialog.querySelector('[data-step-up-why]')).toBeNull();
       expect(dialog.textContent).not.toContain('fy passkey window');
       expect(confirmButton(mounted.container).textContent).toContain('Add a passkey');
       expect(confirmButton(mounted.container).hasAttribute('data-step-up-first-passkey')).toBe(true);
@@ -597,6 +599,8 @@ describe('the step-up prompt for a device with no passkey (A555)', () => {
       expect(must(dialog.querySelector('h2'), 'the title').textContent).toBe(FIRST_PASSKEY_TITLE);
       expect(dialog.textContent).toContain('no passkey for Name of daemon-studio yet, and it can add one now');
       expect(dialog.textContent).toContain('Then it confirms.');
+      // It says why a passkey is asked for at all: the act that is waiting.
+      expect(dialog.querySelector('[data-step-up-why]')?.textContent).toBe(' It is needed to open a terminal.');
       expect(dialog.textContent).not.toContain('passkey window');
       expect(confirmButton(mounted.container).textContent).toContain('Add a passkey');
       expect(confirmButton(mounted.container).hasAttribute('data-step-up-first-passkey')).toBe(true);

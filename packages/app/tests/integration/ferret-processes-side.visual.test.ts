@@ -107,6 +107,7 @@ const reachProcesses = async (tab: Page, viewport: Viewport): Promise<void> => {
   if (viewport.phone) await tab.locator('[data-phone-chip]', { hasText: 'Processes' }).tap();
   else {
     await tab.getByRole('button', { name: 'Show side panels' }).click();
+    await tab.locator('[data-ferret-side] [data-tab-group="Live"]').click();
     await tab.locator('[data-ferret-side] [role="tab"]', { hasText: 'Processes' }).click();
   }
   await tab.waitForSelector(FIRST_ROW);

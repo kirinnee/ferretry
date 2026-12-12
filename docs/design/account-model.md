@@ -601,7 +601,6 @@ that shape is **refused, never converted** (§10).
 version: 2
 
 machine:
-  agentPermissions: auto # auto | skip
   defaultRuntime: claude-default # optional; must name an agent runtime (T); unset falls back to claude-default if it is one
   agentControl: { terminals: true, browsers: true, files: true } # "What agents may control" (T), default all on
   # Turning one of the three OFF asks nothing beyond the ordinary fleet.configure step-up; turning one
@@ -667,7 +666,6 @@ runtimes:
 ```yaml
 version: 2
 machine:
-  agentPermissions: auto | skip # default auto
   defaultRuntime: <name> # optional; "Default runtime for new agents" (T) — must be an agent runtime; the daemon resolves `claude-default` when unset and that name is one
   agentControl: { terminals: bool, browsers: bool, files: bool } # "What agents may control" (T), each default true
 credentials:
@@ -745,7 +743,7 @@ takes `--dry-run` and `--yes`.
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fy daemon setup`                                                                                                                                                                                                     | the first run (§4.3) in a terminal, one question at a time; Import again on a machine already set up                                                                                                                                        |
 | `fy daemon import claude\|codex [--name <runtime>]`                                                                                                                                                                   | one tool's own login and setup, no questions (for scripts); refuses a tool that is not installed                                                                                                                                            |
-| `fy machine` / `fy machine set agent-permissions auto\|skip`                                                                                                                                                          | machine facts, tools, Agent permissions                                                                                                                                                                                                     |
+| `fy machine` / `fy machine set default-runtime\|agent-control\|auto-resume\|agenda-mode …`                                                                                                                            | machine facts, tools                                                                                                                                                                                                                        |
 | `fy machine install <tool…>\|all`                                                                                                                                                                                     | install any harness tool the daemon lists (§8.6); shows the command first; `all` is every missing tool except opt-in ones (dsh: name it), and skips, with the daemon's reason, one that has no install step; naming such a tool is an error |
 | `fy machine export > setup.json` / `fy machine clone setup.json [--dry-run] [--theirs\|--mine\|--remove\|--skip <item...>] [--login <id>=<id>\|slot] [--replace\|--alongside]` / `fy machine clone --forget <source>` | Clone without a browser: export from the source, import on the target                                                                                                                                                                       |
 | `fy runtimes`                                                                                                                                                                                                         | the Runtimes tab                                                                                                                                                                                                                            |

@@ -475,4 +475,4 @@
     }
   ]
 "description": "Login claude-you: shared with claude in your terminal — signing out in one signs out both. Adds 7 parts of your setup. Profile claude-default. Runtimes: claude-default. Login · claude@example.test. Ferretry and your own `claude` share this login: signing out in one signs out both. 1 secret value went to Ferretry's secret store and is never shown: mcp.files.env.FILES_TOKEN. Filed in the secret store: FILES_TOKEN."
-"summary": "1 runtime created on studio: Claude · your terminal sign-in. Filed in the secret store: FILES_TOKEN."
+"summary": "1 runtime created on studio: Claude · signed in on this machine. Filed in the secret store: FILES_TOKEN."

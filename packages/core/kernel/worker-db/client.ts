@@ -16,6 +16,11 @@
  *     answers in order, so it is stuck), it is terminated and opened again with a backoff; the file is WAL, so killing
  *     it mid-transaction loses nothing that was committed. Calls it held answer `timeout` (the outcome is unknown: retry
  *     with the same request id). A call made while the worker is being reopened waits, bounded by its own deadline.
+ *   - `close()` MEANS the file is released (CORE-80): the worker is asked to close its database and answer `closed`
+ *     (bounded by the call deadline), then terminated, and `close()` resolves when the thread has really ended
+ *     (bounded, 2 s). A restart waits for the old thread's exit the same way before it opens a new worker, and a new
+ *     worker's open that finds the file still held is retried with the normal backoff, never marked damaged. A
+ *     statement already inside sqlite cannot be interrupted: past the bounds the thread may still hold the file.
  */
 import { type Result, err, milliseconds, ok } from '@ferretry/std';
 import type { Cancel, Clock, StateFileDef, WorkerHandle, WorkersPort } from '../contract/index.ts';
@@ -33,6 +38,7 @@ import {
   type SweepAnswer,
   type TailAnswer,
   type UpgradeAnswer,
+  type WireClose,
   type WireReply,
   sharedClockMs,
   type WorkerHealth,
@@ -130,7 +136,13 @@ interface Waiting {
 interface Running {
   readonly handle: WorkerHandle;
   readonly cancels: Cancel[];
-  torn: boolean;
+  /** Settles when the thread has really ended (its exit event), whoever ended it. */
+  readonly exit: Promise<void>;
+  exited: boolean;
+  /** The worker said `ready` with an open file: only such a worker is asked to close its database. */
+  ready: boolean;
+  /** The one teardown of this worker: a second asker (a close during a restart) waits on the same one. */
+  tearing?: Promise<void>;
 }
 
 const failed = (message: string): DbFailure => ({ kind: 'failed', message });
@@ -150,6 +162,8 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
   const queueMax = options.queueMax ?? DB_LIMITS.queueMax;
   const maxAttempts = options.maxAttempts ?? DB_LIMITS.maxAttempts;
   const watchdogDeadlines = options.watchdogDeadlines ?? DB_LIMITS.watchdogDeadlines;
+  const closeDeadlineMs = options.deadlineMs ?? DB_LIMITS.closeDeadlineMs;
+  const exitDeadlineMs = DB_LIMITS.exitDeadlineMs;
   const waiting = new Map<number, Waiting>();
   const parked: Waiting[] = [];
   let sequence = 0;
@@ -166,11 +180,46 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
   let upgradePercent = 0;
   let driving = 0;
 
-  const teardown = async (running: Running | undefined): Promise<void> => {
-    if (running === undefined || running.torn) return;
-    running.torn = true;
-    for (const cancel of running.cancels) cancel();
-    await running.handle.terminate().catch(() => undefined);
+  /** Resolves when `promise` does or after `ms`, whichever is first: a wait on a worker is never unbounded. */
+  const bounded = (promise: Promise<unknown>, ms: number): Promise<void> =>
+    new Promise<void>(resolve => {
+      const stop = clock.after(milliseconds(ms), resolve);
+      void promise.then(() => {
+        stop();
+        resolve();
+      });
+    });
+
+  /** Asks a healthy worker to close its database and waits (bounded) for `closed`, or for the thread to end. */
+  const askClosed = async (running: Running): Promise<void> => {
+    let off: Cancel | undefined;
+    const closed = new Promise<void>(resolve => {
+      off = running.handle.onMessage(message => {
+        if ((message as WireReply).kind === 'closed') resolve();
+      });
+    });
+    running.handle.post({ op: 'close' } satisfies WireClose);
+    await bounded(Promise.race([closed, running.exit]), closeDeadlineMs);
+    off?.();
+  };
+
+  /**
+   * Stops a worker and resolves only when its thread has really ended (CORE-80), both waits bounded: `terminate()`
+   * answers before the thread has stopped, and a file a stopped-but-not-gone thread holds is "database is locked" for
+   * whoever opens it next, a new worker included. `ask` first has the worker close its database itself (a close, not a
+   * restart: a stuck worker would not answer). A statement already inside sqlite cannot be interrupted, so past the
+   * bound the thread may still hold the file (declared GAP). Idempotent: every caller gets the one teardown.
+   */
+  const teardown = (running: Running | undefined, ask = false): Promise<void> => {
+    if (running === undefined) return Promise.resolve();
+    running.tearing ??= (async () => {
+      for (const cancel of running.cancels) cancel();
+      if (ask && running.ready && !running.exited) await askClosed(running);
+      if (running.exited) return;
+      await running.handle.terminate().catch(() => undefined);
+      await bounded(running.exit, exitDeadlineMs);
+    })();
+    return running.tearing;
   };
 
   const disarm = (): void => {
@@ -191,7 +240,20 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
     const handle = options.workers.start(options.url, {
       state: [options.name === undefined ? options.def : { def: options.def, name: options.name }],
     });
-    const running: Running = { handle, cancels: [], torn: false };
+    let gone: () => void = () => undefined;
+    const running: Running = {
+      handle,
+      cancels: [],
+      exit: new Promise<void>(resolve => {
+        gone = resolve;
+      }),
+      exited: false,
+      ready: false,
+    };
+    handle.onExit(() => {
+      running.exited = true;
+      gone();
+    });
     current = running;
     let onReady: ((reply: Extract<WireReply, { kind: 'ready' }>) => void) | undefined;
     const opened = new Promise<Extract<WireReply, { kind: 'ready' }> | undefined>(resolve => {
@@ -214,7 +276,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
         const started = performance.now();
         const reply = message as WireReply;
         if (reply.kind === 'ready') onReady?.(reply);
-        else {
+        else if (reply.kind === 'answer') {
           const wait = waiting.get(reply.id);
           if (wait !== undefined) {
             waiting.delete(reply.id);
@@ -246,6 +308,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
         ? new StoreDamagedError(ready.failure.damage)
         : new Error(ready.failure.kind === 'failed' ? ready.failure.message : ready.failure.kind);
     }
+    running.ready = true;
     return undefined;
   }
 
@@ -458,7 +521,7 @@ export async function openWorkerDb(options: OpenWorkerDbOptions): Promise<Settli
       backoff?.();
       settleAll([...waiting.values(), ...parked.splice(0)], failed('the database is closed'));
       waiting.clear();
-      await teardown(current);
+      await teardown(current, true);
     },
   };
 }
