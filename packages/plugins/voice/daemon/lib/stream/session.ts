@@ -689,6 +689,7 @@ export class VoiceStream implements SocketHandler {
     this.releaseFerret = undefined;
     this.codec?.close();
     this.codec = undefined;
+    this.replyOut.end();
     this.parts.onEnd();
   }
 }

@@ -294,15 +294,12 @@ export function StepUpDialog({ gate, machineName, copy = STEP_UP_COPY }: StepUpD
               variant="primary"
               data-step-up-confirm=""
               {...(setup ? { 'data-step-up-first-passkey': '' } : {})}
-              disabled={prompt.busy}
+              busy={prompt.busy}
+              busyLabel="Waiting for your passkey…"
+              icon={<Fingerprint size={15} aria-hidden="true" />}
               onClick={() => void gate.confirm()}
             >
-              <Fingerprint size={15} aria-hidden="true" />
-              {prompt.busy
-                ? 'Waiting for your passkey…'
-                : setup || ownerCommand !== undefined
-                  ? FIRST_PASSKEY_CONFIRM
-                  : copy.confirm}
+              {setup || ownerCommand !== undefined ? FIRST_PASSKEY_CONFIRM : copy.confirm}
             </Button>
           }
           secondary={

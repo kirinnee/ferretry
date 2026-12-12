@@ -1,0 +1,225 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import type { ComponentType } from 'react';
+import { InstalledPage } from '../../../app/features/onboarding/installed-page.tsx';
+import { createSettings } from '../../../app/views/claude-code-settings.tsx';
+import { DialogCard, PermissionCard } from '../../../app/views/prompt-cards.tsx';
+import { HarnessCliViewSchema, type HarnessDialog, type PermissionRequest } from '../../../contract/index.ts';
+import { type Call, scripted, stepHarness } from '../../fixtures/onboarding/harness.ts';
+
+const mounted: Mounted[] = [];
+afterEach(async () => {
+  for (const view of mounted.splice(0)) await view.unmount();
+});
+const open: typeof mount = async node => {
+  const view = await mount(node);
+  mounted.push(view);
+  return view;
+};
+const settle = async (): Promise<void> => {
+  await interact(async () => {
+    for (let turn = 0; turn < 10; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  });
+};
+const button = (root: ParentNode, selector: string): HTMLButtonElement =>
+  must(root.querySelector<HTMLButtonElement>(selector), selector);
+const named = (root: ParentNode, text: string): HTMLButtonElement =>
+  must(
+    [...root.querySelectorAll('button')].find(item => item.textContent === text),
+    text,
+  );
+const press = async (target: HTMLButtonElement): Promise<void> => {
+  await interact(() => {
+    target.click();
+    target.click();
+  });
+  expect(target.disabled).toBe(true);
+  expect(target.getAttribute('aria-busy')).toBe('true');
+  await interact(() => new Promise(resolve => setTimeout(resolve, 175)));
+  expect(target.querySelector('[data-spinner]') !== null).toBe(true);
+};
+const REFUSED = 'This machine refused the request.';
+const MANUAL = {
+  tools: [
+    {
+      harness: 'claude-code',
+      label: 'Claude Code',
+      installed: false,
+      install: { kind: 'no-package-manager', reason: 'Install it by hand.', manualCommand: 'fake-install' },
+    },
+  ],
+};
+const PLAN = {
+  tools: [
+    {
+      harness: 'claude-code',
+      label: 'Claude Code',
+      installed: false,
+      install: { kind: 'runnable', command: 'fake-install' },
+    },
+  ],
+};
+const ABSENT = { location: { state: 'absent', searched: ['/fake/bin'] } };
+const VIEW = HarnessCliViewSchema.parse({
+  harness: 'claude-code',
+  location: { state: 'located', path: '/fake/bin/claude', rule: 'PATH', declaredBy: 'PATH' },
+  installed: { state: 'ok', version: '2.0.0' },
+  method: null,
+  plan: { kind: 'self', steps: [{ command: 'fake-update' }], rollback: 'none', pinsVersion: true },
+  check: {
+    state: 'ok',
+    checkedAt: '2026-12-01T12:00:00.000Z',
+    latest: { version: '3.0.0', url: 'https://example.invalid/latest' },
+  },
+  verified: { version: '2.1.0', url: 'https://example.invalid/verified' },
+  verification: 'older',
+  available: true,
+  job: null,
+});
+const ID = '0123456789abcdef';
+const REQUEST: PermissionRequest = {
+  id: ID,
+  harness: 'claude-code',
+  tool: 'Read',
+  action: 'read',
+  what: '/work/example',
+  question: 'Allow?',
+  options: [
+    { number: 1, label: 'Yes', kind: 'allow' },
+    { number: 2, label: 'No', kind: 'deny' },
+  ],
+  selected: 1,
+};
+const DIALOG: HarnessDialog = {
+  id: ID,
+  harness: 'claude-code',
+  kind: 'directory-trust',
+  title: 'Trust this folder?',
+  options: [
+    { number: 1, label: 'Trust', grantsTrust: true },
+    { number: 2, label: 'Exit', grantsTrust: false },
+  ],
+  selected: 2,
+  escape: 'cancel',
+};
+
+describe('Claude Code actions show the wait (B5-24)', () => {
+  for (const fails of [false, true]) {
+    const outcome = fails ? 'failure' : 'success';
+
+    it(`installed-page: install sends once and stops on ${outcome}`, async () => {
+      const held = Promise.withResolvers<unknown>();
+      const calls: Call[] = [];
+      const run = stepHarness();
+      const client = scripted(
+        {
+          'GET /v1/claude-code/update': ABSENT,
+          'GET /v1/runtimes/setup/scan': PLAN,
+          'POST /v1/runtimes/machine/tools/install': () => held.promise,
+        },
+        calls,
+      );
+      const view = await open(<InstalledPage client={client} step={run.step} />);
+      await settle();
+      await press(button(view.container, '[data-install-run]'));
+      expect(calls.filter(call => call.route.includes('/install'))).toHaveLength(1);
+      await interact(() =>
+        fails
+          ? held.reject(new Error(REFUSED))
+          : held.resolve({
+              outcomes: [{ harness: 'claude-code', outcome: 'installed', command: 'fake-install', output: [] }],
+            }),
+      );
+      await settle();
+      expect(view.container.querySelector('[data-spinner]') === null).toBe(true);
+      expect(run.events.includes('done')).toBe(!fails);
+      expect(view.container.textContent).toContain(fails ? REFUSED : 'Claude Code is installed.');
+      if (fails) expect(button(view.container, '[data-install-run]').disabled).toBe(false);
+    });
+
+    it(`installed-page: check again sends once and stops on ${outcome}`, async () => {
+      const held = Promise.withResolvers<unknown>();
+      let scans = 0;
+      const client = scripted({
+        'GET /v1/claude-code/update': ABSENT,
+        'GET /v1/runtimes/setup/scan': () => (scans++ === 0 ? MANUAL : held.promise),
+      });
+      const run = stepHarness();
+      const view = await open(<InstalledPage client={client} step={run.step} />);
+      await settle();
+      await press(named(view.container, 'Check again'));
+      expect(scans).toBe(2);
+      await interact(() => (fails ? held.reject(new Error(REFUSED)) : held.resolve(MANUAL)));
+      await settle();
+      expect(view.container.querySelector('[data-spinner]') === null).toBe(true);
+      expect(run.events.includes('done')).toBe(false);
+      expect(view.container.textContent).toContain(fails ? REFUSED : 'still not on this machine');
+    });
+
+    for (const unverified of [false, true]) {
+      it(`claude-code-settings: ${unverified ? 'unverified' : 'safe'} update sends once and stops on ${outcome}`, async () => {
+        const held = Promise.withResolvers<unknown>();
+        const calls: Call[] = [];
+        const client = scripted(
+          { 'GET /v1/claude-code/update': VIEW, 'POST /v1/claude-code/update': () => held.promise },
+          calls,
+        );
+        const Settings = createSettings(client as PluginClient) as ComponentType;
+        const view = await open(<Settings />);
+        await settle();
+        if (unverified) await interact(() => button(view.container, '[data-unverified-update]').click());
+        const target = unverified
+          ? button(document, '[data-unverified-confirm]')
+          : named(view.container, 'Update Claude Code');
+        await press(target);
+        expect(calls.filter(call => call.route.startsWith('POST'))).toHaveLength(1);
+        if (unverified) expect(button(document, '[data-unverified-cancel]').disabled).toBe(true);
+        await interact(() => (fails ? held.reject(new Error(REFUSED)) : held.resolve(VIEW)));
+        await settle();
+        expect(view.container.querySelector('[data-spinner]') === null).toBe(true);
+        if (fails) expect(view.container.textContent).toContain(REFUSED);
+        if (!unverified) expect(target.disabled).toBe(false);
+        else expect(document.querySelector('[data-unverified-confirm]') === null).toBe(true);
+      });
+    }
+
+    for (const kind of ['permission', 'choice', 'escape'] as const) {
+      it(`prompt-cards: ${kind} spins only the pressed choice and stops on ${outcome}`, async () => {
+        const held = Promise.withResolvers<unknown>();
+        const calls: Call[] = [];
+        const route =
+          kind === 'permission' ? 'POST /v1/ferrets/:ferretId/permission' : 'POST /v1/ferrets/:ferretId/dialog';
+        const client = scripted({ [route]: () => held.promise }, calls);
+        const props = { client, ferret: 'f1', agentName: 'Sam' };
+        const view = await open(
+          kind === 'permission' ? (
+            <PermissionCard {...props} request={REQUEST} />
+          ) : (
+            <DialogCard {...props} dialog={DIALOG} />
+          ),
+        );
+        const target = button(
+          view.container,
+          kind === 'permission'
+            ? '[data-permission-option="1"]'
+            : kind === 'choice'
+              ? '[data-dialog-option="1"]'
+              : '[data-dialog-escape]',
+        );
+        await press(target);
+        expect(calls).toHaveLength(1);
+        expect(view.container.querySelectorAll('[data-spinner]')).toHaveLength(1);
+        await interact(() =>
+          fails
+            ? held.reject(new Error(REFUSED))
+            : held.resolve({ [kind === 'permission' ? 'requestId' : 'dialogId']: ID, cleared: true }),
+        );
+        await settle();
+        expect(view.container.querySelector('[data-spinner]') === null).toBe(true);
+        expect(target.disabled).toBe(!fails);
+        expect(view.container.textContent).toContain(fails ? REFUSED : 'Answered');
+      });
+    }
+  }
+});

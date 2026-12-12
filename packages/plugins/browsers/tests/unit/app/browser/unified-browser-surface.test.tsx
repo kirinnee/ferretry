@@ -911,18 +911,31 @@ describe('the unified browser surface', () => {
   it('says the login window is opening while the daemon is still answering', async () => {
     const { dependencies } = engines();
     let release: (() => void) | null = null;
+    let asked = 0;
     const view = await mount(
       surface({
         dependencies,
-        onOpenLoginWindow: () =>
-          new Promise(resolve => {
+        onOpenLoginWindow: () => {
+          asked += 1;
+          return new Promise(resolve => {
             release = () => resolve({ state: 'opening', profilePrimed: false });
-          }),
+          });
+        },
       }),
     );
 
-    await click(named(view.container, 'Open browser login window'));
+    await interact(() => {
+      const first = named(view.container, 'Open browser login window');
+      first.click();
+      first.click();
+    });
+    expect(asked).toBe(1);
     expect(view.container.textContent).toContain('Opening login window…');
+    // The button itself says it is working: a spinner in its icon slot, and it cannot be pressed again (B5-24).
+    const working = named(view.container, 'Opening login window…');
+    expect(working.getAttribute('aria-busy')).toBe('true');
+    expect(working.disabled).toBe(true);
+    expect(working.querySelector('.kt-btn__lead')).not.toBeNull();
 
     await interact(async () => {
       must(release, 'the pending login request')();

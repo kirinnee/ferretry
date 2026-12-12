@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import { QuestionForm } from '../../../../app/questions/question-form.tsx';
 import { QuestionDraftStore } from '../../../../app/questions/question-form-model.ts';
-import type { ReactTestRenderer } from 'react-test-renderer';
+import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { render, run, runUntil } from '@ferretry/app/testing';
 
 /**
@@ -17,8 +17,10 @@ const daemonB = 'daemon-b';
 
 const eyebrow = (form: ReactTestRenderer): string =>
   form.root.findByProps({ className: 'fy-eyebrow' }).children.join('');
+const textOf = (node: ReactTestInstance): string =>
+  node.children.map(child => (typeof child === 'string' ? child : textOf(child))).join('');
 const button = (form: ReactTestRenderer, label: string) => {
-  const found = form.root.findAllByType('button').filter(item => item.children.join('') === label);
+  const found = form.root.findAllByType('button').filter(item => textOf(item) === label);
   if (found.length !== 1) throw new Error(`expected one "${label}" button, found ${found.length}`);
   return found[0] as (typeof found)[number];
 };
@@ -536,3 +538,49 @@ describe('QuestionForm', () => {
     expect(form.root.findByType('textarea').props.value).toBe('typed');
   });
 });
+
+for (const fail of [false, true]) {
+  test(`answer spins, sends once and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    let calls = 0;
+    const form = render(
+      <QuestionForm
+        daemon={daemonA}
+        ferretId="busy-test"
+        drafts={new QuestionDraftStore()}
+        question={{ toolUseId: 'busy', questions: [{ question: 'Continue?', options: [{ label: 'Yes' }] }] }}
+        api={{
+          answer: async () => {
+            calls += 1;
+            await new Promise<void>(resolve => {
+              release = resolve;
+            });
+            if (fail) throw new Error('Answer refused');
+          },
+        }}
+      />,
+    );
+    run(() => form.root.findAllByType('input')[0]?.props.onChange());
+    await runUntil(
+      () => {
+        const submit = button(form, 'Submit answer');
+        submit.props.onClick();
+        submit.props.onClick();
+      },
+      () => calls === 1,
+      'one answer request',
+    );
+    const busy = button(form, 'Submitting…');
+    expect(busy.props.disabled).toBe(true);
+    expect(busy.props['aria-busy']).toBe(true);
+    expect(busy.findAllByProps({ 'data-spinner': '' })).toHaveLength(1);
+    await runUntil(
+      () => release(),
+      () => form.root.findAllByProps({ 'data-spinner': '' }).length === 0,
+      'answer settled',
+    );
+    expect(calls).toBe(1);
+    if (fail) expect(JSON.stringify(form.toJSON())).toContain('Answer refused');
+    run(() => form.unmount());
+  });
+}

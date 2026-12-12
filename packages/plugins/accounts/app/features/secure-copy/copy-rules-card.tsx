@@ -22,8 +22,8 @@ import {
 } from '../../../contract/routes/index.ts';
 import './secure-copy.css';
 import { Plus, ShieldCheck, Trash2, TriangleAlert } from '../../shell.tsx';
-import { SelectBox } from '@ferretry/app/ui';
-import { type FormEvent, type ReactNode, useId, useState } from 'react';
+import { ActionButton, Button, SelectBox, useBusyAction } from '@ferretry/app/ui';
+import { type ReactNode, useId, useState } from 'react';
 import { localizeUtcStamps } from '../../lib/local-time.ts';
 import { WrapAtUrlSeparators } from './url-wrap.tsx';
 import { fromWords, ruleFromForm, ruleLimits, toWords } from '../../lib/secure-copy.ts';
@@ -124,8 +124,7 @@ function AddRuleForm({
   const [hours, setHours] = useState('24');
   const [problem, setProblem] = useState<string | undefined>(undefined);
 
-  const submit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
+  const submit = async (): Promise<void> => {
     const built = ruleFromForm({ fromKind, from, toKind, to, count, hours });
     if (!built.ok) {
       setProblem(built.problem);
@@ -134,12 +133,16 @@ function AddRuleForm({
     setProblem(undefined);
     if (await onAdd(built.rule)) onClose();
   };
+  const adding = useBusyAction(submit);
 
   return (
     <form
       className="fy-sc-form flex flex-col gap-3 border-t border-border pt-4"
       data-copy-rule-form=""
-      onSubmit={event => void submit(event)}
+      onSubmit={event => {
+        event.preventDefault();
+        void adding.run();
+      }}
     >
       <div className="fy-sc-pair">
         <Field label="From">
@@ -247,9 +250,17 @@ function AddRuleForm({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className="kt-btn min-h-[44px]" data-variant="primary" disabled={busy}>
-          <Plus size={14} aria-hidden="true" /> {busy ? 'Saving…' : 'Approve this route'}
-        </button>
+        <Button
+          type="submit"
+          className="min-h-[44px]"
+          variant="primary"
+          busy={adding.spinner || busy}
+          busyLabel="Saving…"
+          disabled={busy || adding.pending}
+          icon={<Plus size={14} aria-hidden="true" />}
+        >
+          Approve this route
+        </Button>
         <button type="button" className="kt-btn min-h-[44px]" onClick={onClose}>
           Cancel
         </button>
@@ -306,15 +317,16 @@ function RuleRow({
           </p>
         )}
       </div>
-      <button
-        type="button"
-        className="kt-btn min-h-[44px]"
+      <ActionButton
+        className="min-h-[44px]"
         disabled={busy}
         aria-label={`Remove the rule ${fromWords(rule.from)} into ${toWords(rule.to)}`}
-        onClick={() => void onRemove(rule.id)}
+        busyLabel="Removing…"
+        icon={<Trash2 size={14} aria-hidden="true" />}
+        onAction={() => onRemove(rule.id)}
       >
-        <Trash2 size={14} aria-hidden="true" /> Remove
-      </button>
+        Remove
+      </ActionButton>
     </li>
   );
 }
@@ -356,24 +368,25 @@ function WaitingRule({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="kt-btn min-h-[44px]"
+        <ActionButton
+          className="min-h-[44px]"
           disabled={busy}
           data-copy-rule-waiting-approve=""
-          onClick={() => void onApprove(staged)}
+          busyLabel="Approving…"
+          icon={<ShieldCheck size={14} aria-hidden="true" />}
+          onAction={() => onApprove(staged)}
         >
-          <ShieldCheck size={14} aria-hidden="true" /> Approve with passkey…
-        </button>
-        <button
-          type="button"
-          className="kt-btn min-h-[44px]"
+          Approve with passkey…
+        </ActionButton>
+        <ActionButton
+          className="min-h-[44px]"
           disabled={busy}
           data-copy-rule-waiting-deny=""
-          onClick={() => void onDeny(staged)}
+          busyLabel="Denying…"
+          onAction={() => onDeny(staged)}
         >
           Deny
-        </button>
+        </ActionButton>
       </div>
     </li>
   );
