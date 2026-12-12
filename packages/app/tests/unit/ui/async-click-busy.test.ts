@@ -34,6 +34,7 @@ const MOVED: readonly string[] = [
   'packages/plugins/catalogs/app/features/shared/shared-item-sheet.tsx',
   'packages/plugins/catalogs/app/features/shared/shared-with-me.tsx',
   'packages/plugins/git-accounts/app/features/connect/code-card.tsx',
+  'packages/plugins/layouts/app/features/layout/layout-settings.tsx',
   'packages/plugins/lessons/app/src/global-lessons.tsx',
   'packages/plugins/runtimes/app/components/runtime-controls.tsx',
   'packages/plugins/runtimes/app/features/fleet/runtimes/install-harness.tsx',
