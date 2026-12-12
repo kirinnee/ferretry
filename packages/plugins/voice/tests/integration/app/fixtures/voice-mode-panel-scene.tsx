@@ -327,7 +327,8 @@ interface Chip {
  * is `[data-composer-send]` (disabled while there is nothing to send, or a file is still uploading), the interrupt button
  * `[data-composer-interrupt]` while the ferret works with its empty held place `.fy-composer-slot` on a phone, an attach control
  * over a hidden file input, a paste and a drop that attach, a tray whose chip names its file in a `title`, and a dictation mic.
- * Enter sends the typed words. A send records what it was handed in `window.__fake.composed`.
+ * Enter is the real composer's default per device (`composerEnterAction`): it sends on a desktop keyboard and is a NEW LINE on a
+ * touch phone, so a phone sends only through Send, or through the voice plugin's own Enter while voice mode is on. A send records what it was handed in `window.__fake.composed`.
  */
 function StandInComposer({ working }: { readonly working: boolean }) {
   const [draft, setDraft] = useState('half a thought');
@@ -412,7 +413,7 @@ function StandInComposer({ working }: { readonly working: boolean }) {
             aria-label="Message"
             onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {
-              if (event.key !== 'Enter' || event.shiftKey) return;
+              if (event.key !== 'Enter' || event.shiftKey || phone) return;
               event.preventDefault();
               event.currentTarget.form?.requestSubmit();
             }}

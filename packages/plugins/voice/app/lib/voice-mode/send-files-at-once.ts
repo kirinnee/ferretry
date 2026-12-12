@@ -10,6 +10,10 @@
  * sent by the machine after its pause and arrives beside it (the machine's send of an utterance has no attachment to ride on, so a picture added half way through speaking goes
  * ahead as its own message, not merged into the utterance).
  *
+ * THE SAME GOES FOR TYPED WORDS (review of the round-7 PR): on a touch phone a bare Enter is a new line (`composerEnterAction`), and
+ * voice mode draws no Send, so words typed on a phone could never go. In voice mode a bare Enter in the composer's text field
+ * therefore submits the form on every device; Shift+Enter is still a new line, and outside voice mode nothing here runs.
+ *
  * It only reads the composer from outside (the form's `data-composer-send` button and the tray's file names): the composer is not
  * edited, and a composer that is not in voice mode (no Talk controls in it) is never touched.
  */
@@ -92,9 +96,27 @@ export function sendFilesAtOnce(page: Document = document): () => void {
     if (form !== null && files.length > 0) wait(form, files);
   };
 
+  /** Voice mode draws no Send, so a bare Enter in the text field sends on every device (touch included). */
+  const onEnter = (event: Event): void => {
+    const key = event as KeyboardEvent;
+    const field = key.target;
+    const form = composerOf(field);
+    if (form === null || !(field instanceof HTMLTextAreaElement) || key.key !== 'Enter') return;
+    // Shift (a line break), Alt, a composition in progress, or an open completion list (Enter picks a row) keep Enter's own meaning.
+    if (key.shiftKey || key.altKey || key.isComposing || field.getAttribute('aria-expanded') === 'true') return;
+    const send = form.querySelector('[data-composer-send]');
+    if (!(send instanceof HTMLButtonElement) || send.disabled) return;
+    // Taken here, so the composer's own Enter handler (which would send again on a desktop keyboard) never sees it.
+    key.preventDefault();
+    key.stopPropagation();
+    form.requestSubmit();
+  };
+
   const events = ['paste', 'drop', 'change'] as const;
   for (const name of events) page.addEventListener(name, onFiles, true);
+  page.addEventListener('keydown', onEnter, true);
   return () => {
+    page.removeEventListener('keydown', onEnter, true);
     for (const name of events) page.removeEventListener(name, onFiles, true);
     for (const form of [...waiting.keys()]) release(form);
   };

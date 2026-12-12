@@ -148,3 +148,69 @@ describe('a file attached while voice mode is on is sent at once', () => {
     expect(submits).toEqual([]);
   });
 });
+
+/**
+ * TYPED WORDS GO WITH ENTER, ON A PHONE TOO (review of round 7). Voice mode draws no Send, and on a touch phone the composer's own
+ * bare Enter is a new line, so the watcher takes Enter itself. The "composer's own Enter" below is a bubble-phase listener that
+ * inserts a new line, as the phone default does; it must never run in voice mode, and must keep running outside it.
+ */
+describe('a bare Enter sends the typed words while voice mode is on (touch phone included)', () => {
+  const press = (target: Element, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    return event;
+  };
+  /** A phone: coarse pointer, so the composer's own Enter would add a new line. */
+  const phone = () => {
+    const parts = composer();
+    const field = parts.form.querySelector('textarea') as HTMLTextAreaElement;
+    const ownEnter: string[] = [];
+    document.addEventListener('keydown', event => void ownEnter.push(`${event.key}:${event.defaultPrevented}`));
+    return { ...parts, field, ownEnter };
+  };
+
+  test('Enter submits the composer’s own form, takes the key from its handler, and Shift+Enter is still a new line', async () => {
+    const { send, field, submits, ownEnter } = phone();
+    stop = sendFilesAtOnce(document);
+    send.disabled = false;
+    const sent = press(field);
+    expect(sent.defaultPrevented).toBe(true);
+    expect(submits).toEqual([1]);
+    expect(ownEnter).toEqual([]);
+    const line = press(field, { shiftKey: true });
+    expect(line.defaultPrevented).toBe(false);
+    press(field, { altKey: true });
+    expect(submits).toEqual([1]);
+  });
+
+  test('nothing is sent with nothing to send, mid-composition, while a completion list is open, or by another key or element', () => {
+    const { form, send, field, submits } = phone();
+    stop = sendFilesAtOnce(document);
+    // Send is disabled: nothing typed, or an upload is still holding it.
+    expect(press(field).defaultPrevented).toBe(false);
+    send.disabled = false;
+    press(field, { isComposing: true });
+    field.setAttribute('aria-expanded', 'true');
+    press(field);
+    field.removeAttribute('aria-expanded');
+    press(field, { key: 'a' });
+    press(send);
+    form.querySelector('[data-composer-send]')?.remove();
+    press(field);
+    expect(submits).toEqual([]);
+  });
+
+  test('outside voice mode, and once the watch has stopped, Enter stays the composer’s own (a new line on a phone)', () => {
+    const { form, send, field, submits, ownEnter } = phone();
+    send.disabled = false;
+    form.querySelector('[data-voice-mode-controls]')?.remove();
+    stop = sendFilesAtOnce(document);
+    press(field);
+    expect(submits).toEqual([]);
+    expect(ownEnter).toEqual(['Enter:false']);
+    stop();
+    stop = null;
+    press(document.body);
+    expect(submits).toEqual([]);
+  });
+});

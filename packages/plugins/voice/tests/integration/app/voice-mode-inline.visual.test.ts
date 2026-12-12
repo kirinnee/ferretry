@@ -562,6 +562,23 @@ describe('Voice mode inline: no overlay', () => {
         }
       });
 
+      it(`voice mode OFF: Enter is the composer's own (a new line on a phone, a send on a desktop) (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('speaking');
+        try {
+          const box = tab.getByLabel('Message');
+          await box.fill('typed words');
+          await box.press('Enter');
+          if (viewport.phone) {
+            await tab.waitForFunction(
+              () => document.querySelector<HTMLTextAreaElement>('textarea')?.value === 'typed words\n',
+            );
+            expect((await fakeOf(tab)).composed).toEqual([]);
+          } else await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.composed.length === 1);
+        } finally {
+          await context.close();
+        }
+      });
+
       for (const [when, talk] of [
         ['with nothing being said', 'speaking'],
         ['while the person is speaking', 'hearing'],
