@@ -5,7 +5,8 @@
  * `ProjectSettingsSchema`, so a document this app wrote wrongly is refused there, never half kept. The file is two small
  * sections of plain values, so it is read and written here as exactly that and no more: a file the reader below does not
  * understand (a flow-style mapping, an anchor, a list) is NEVER rewritten, because rewriting it would lose what the
- * person put there. Comment lines at the top are kept.
+ * person put there. A save edits the text line by line, so every comment and the order of the lines stay; only the
+ * values that changed are touched.
  */
 import { z } from 'zod';
 import { type ProjectSettings, ProjectSettingsSchema, projectSettingsPath } from '../../contract/index.ts';
@@ -49,22 +50,16 @@ const scalar = (raw: string): string | undefined => {
  * empty file are the empty settings. Throws {@link SETTINGS_FILE_NOT_UNDERSTOOD} for anything else (and for text the
  * schema refuses), so the caller never rewrites a file it could not read whole.
  */
-export function parseSettingsText(text: string): { settings: ProjectSettings; header: readonly string[] } {
-  const header: string[] = [];
+export function parseSettingsText(text: string): { settings: ProjectSettings } {
   const sections: Record<string, Record<string, string | undefined>> = {};
   let current: Record<string, string | undefined> | undefined;
-  let started = false;
   try {
     for (const line of text.split(/\r?\n/u)) {
       if (line.trim() === '') continue;
-      if (line.trim().startsWith('#')) {
-        if (!started) header.push(line.trim());
-        continue;
-      }
+      if (line.trim().startsWith('#')) continue;
       if (line.trim() === '{}') continue;
       const top = TOP.exec(line);
       if (top?.[1] !== undefined) {
-        started = true;
         if ((top[2] ?? '').trim() !== '' && !(top[2] ?? '').trim().startsWith('#')) throw new Error('inline');
         current = {};
         sections[top[1]] = current;
@@ -82,36 +77,124 @@ export function parseSettingsText(text: string): { settings: ProjectSettings; he
     );
     const parsed = ProjectSettingsSchema.safeParse(clean);
     if (!parsed.success) throw new Error('schema');
-    return { settings: parsed.data, header };
+    return { settings: parsed.data };
   } catch {
     throw new Error(SETTINGS_FILE_NOT_UNDERSTOOD);
   }
 }
 
-/** The file's text for these settings: header comments kept, only the keys that hold a value, strings double-quoted. */
-export function renderSettingsText(settings: ProjectSettings, header: readonly string[] = []): string {
-  const lines = [...header];
-  const section = (name: string, pairs: readonly (readonly [string, string | undefined])[]) => {
-    const present = pairs.filter((pair): pair is readonly [string, string] => pair[1] !== undefined);
-    if (present.length === 0) return;
-    lines.push(`${name}:`, ...present.map(([key, value]) => `  ${key}: ${JSON.stringify(value)}`));
-  };
-  section('defaults', [['runtime', settings.defaults?.runtime]]);
-  section('setup', [['completedAt', settings.setup?.completedAt]]);
-  return lines.length === header.length ? `${[...header, '{}'].join('\n')}\n` : `${lines.join('\n')}\n`;
+/** The value of one key as written: a double-quoted string. */
+const quoted = (value: string): string => JSON.stringify(value);
+
+/** The keys this screen writes: each section, then its key, and the value the settings hold for it. */
+const wanted = (settings: ProjectSettings): readonly { section: string; key: string; value: string | undefined }[] => [
+  { section: 'defaults', key: 'runtime', value: settings.defaults?.runtime },
+  { section: 'setup', key: 'completedAt', value: settings.setup?.completedAt },
+];
+
+/** Where a line's value ends and its trailing `# …` comment begins (the whole text when there is none). */
+const commentStart = (rest: string): number => {
+  let inDouble = false;
+  let inSingle = false;
+  for (let index = 0; index < rest.length; index++) {
+    const char = rest[index];
+    if (inDouble) {
+      if (char === '\\') index++;
+      else if (char === '"') inDouble = false;
+    } else if (inSingle) {
+      if (char === "'") inSingle = false;
+    } else if (char === '"') inDouble = true;
+    else if (char === "'") inSingle = true;
+    else if (char === '#' && (index === 0 || /\s/u.test(rest[index - 1] ?? ''))) return index;
+  }
+  return rest.length;
+};
+
+/**
+ * The file's text with these settings, edited line by line: every line the person wrote stays where it is, comments
+ * included. Only a key whose value changed has its value part replaced (a trailing `# …` stays); a missing key is added
+ * at the end of its section (or the section at the end of the file); a key that holds no value any more is dropped.
+ * `text` must be a file {@link parseSettingsText} understood.
+ */
+export function renderSettingsText(settings: ProjectSettings, text = ''): string {
+  const lines = text.split(/\r?\n/u);
+  if (lines.at(-1) === '') lines.pop();
+  // `{}` stands for "nothing here"; it goes as soon as a section is written.
+  const empty = lines.findIndex(line => line.trim() === '{}');
+  const sections = new Map<string, { start: number; keys: Map<string, number> }>();
+  let current: { start: number; keys: Map<string, number> } | undefined;
+  lines.forEach((line, index) => {
+    if (line.trim() === '' || line.trim().startsWith('#') || line.trim() === '{}') return;
+    const top = TOP.exec(line);
+    if (top?.[1] !== undefined) {
+      current = { start: index, keys: new Map() };
+      sections.set(top[1], current);
+      return;
+    }
+    const nested = NESTED.exec(line);
+    if (nested?.[2] !== undefined && current !== undefined) current.keys.set(nested[2], index);
+  });
+
+  const drop = new Set<number>();
+  const replace = new Map<number, string>();
+  const insert = new Map<number, string[]>();
+  const append: string[] = [];
+  for (const { section, key, value } of wanted(settings)) {
+    const found = sections.get(section);
+    const at = found?.keys.get(key);
+    if (at !== undefined) {
+      if (value === undefined) {
+        drop.add(at);
+        continue;
+      }
+      const line = lines[at] ?? '';
+      const nested = NESTED.exec(line);
+      const rest = nested?.[3] ?? '';
+      const head = line.slice(0, line.length - rest.length);
+      const before = /[ \t]$/u.test(head) ? head : `${head} `;
+      const comment = rest.slice(commentStart(rest));
+      const existing = scalar(rest);
+      if (existing === value) continue;
+      const gap = comment === '' ? '' : ` ${comment}`;
+      replace.set(at, `${before}${quoted(value)}${gap}`);
+    } else if (value !== undefined && found !== undefined) {
+      const last = Math.max(found.start, ...found.keys.values());
+      insert.set(last, [...(insert.get(last) ?? []), `  ${key}: ${quoted(value)}`]);
+    } else if (value !== undefined) {
+      append.push(`${section}:`, `  ${key}: ${quoted(value)}`);
+    }
+  }
+  // A section whose every key was dropped goes too, with no empty `defaults:` left behind.
+  for (const [, found] of sections) {
+    const all = [...found.keys.values()];
+    if (all.length > 0 && all.every(index => drop.has(index))) drop.add(found.start);
+  }
+
+  const out: string[] = [];
+  lines.forEach((line, index) => {
+    if (index === empty && (append.length > 0 || insert.size > 0)) return;
+    if (!drop.has(index)) out.push(replace.get(index) ?? line);
+    out.push(...(insert.get(index) ?? []));
+  });
+  out.push(...append);
+  if (!out.some(line => line.trim() !== '' && !line.trim().startsWith('#') && line.trim() !== '{}')) {
+    return `${[...out.filter(line => line.trim() !== '{}'), '{}'].join('\n')}\n`;
+  }
+  return `${out.join('\n')}\n`;
 }
 
 /** A project's settings as they are on disk now, and the etag to write against. A project with no file has none: `{}`. */
 export interface ProjectSettingsView {
   readonly settings: ProjectSettings;
   readonly etag: string;
-  readonly header: readonly string[];
+  /** The file as it is now: a save edits this text and never rebuilds it. */
+  readonly text: string;
 }
 
 export const readProjectSettings = async (client: ProjectsClient, projectId: string): Promise<ProjectSettingsView> => {
   const view = FileViewSchema.parse(await client.call(READ, { query: { path: projectSettingsPath(projectId) } }));
-  const { settings, header } = view.exists ? parseSettingsText(view.text) : { settings: {}, header: [] };
-  return { settings, etag: view.etag, header };
+  const text = view.exists ? view.text : '';
+  return { settings: view.exists ? parseSettingsText(text).settings : {}, etag: view.etag, text };
 };
 
 /** `applied`, or `held` (written, waiting for the owner: never the case for these settings, but a daemon may say so). */
@@ -131,7 +214,7 @@ export const saveProjectSettings = async (
   const next = ProjectSettingsSchema.parse(change(before.settings));
   const result = PutResultSchema.parse(
     await client.call(WRITE, {
-      body: { path: projectSettingsPath(projectId), text: renderSettingsText(next, before.header), etag: before.etag },
+      body: { path: projectSettingsPath(projectId), text: renderSettingsText(next, before.text), etag: before.etag },
     }),
   );
   return result.outcome === 'pending' ? 'held' : 'applied';

@@ -46,7 +46,6 @@ describe('reading the settings text', () => {
         setup: { completedAt: '2026-12-12T09:00:00.000Z' },
       }),
     );
-    expect(read.header).toEqual(['# my project']);
     expect(parseSettingsText("defaults:\n  runtime: 'a b'\n").settings).toEqual({ defaults: { runtime: 'a b' } });
     for (const empty of ['', '\n', '{}\n', '# only a note\n']) expect(parseSettingsText(empty).settings).toEqual({});
     expect(parseSettingsText('defaults:\n  runtime:\n').settings).toEqual({ defaults: {} });
@@ -67,7 +66,7 @@ describe('reading the settings text', () => {
 });
 
 describe('writing the settings text', () => {
-  test('renders only the keys that hold a value, strings double-quoted, header kept; no settings is `{}`', () => {
+  test('writes only the keys that hold a value, strings double-quoted; no settings is `{}`, notes kept', () => {
     expect(
       renderSettingsText({
         defaults: { runtime: 'claude-opus' },
@@ -75,10 +74,12 @@ describe('writing the settings text', () => {
       }),
     ).toBe('defaults:\n  runtime: "claude-opus"\nsetup:\n  completedAt: "2026-12-12T09:00:00.000Z"\n');
     expect(renderSettingsText({ defaults: {} })).toBe('{}\n');
-    expect(renderSettingsText({}, ['# note'])).toBe('# note\n{}\n');
-    expect(renderSettingsText({ defaults: { runtime: 'a' } }, ['# note'])).toBe('# note\ndefaults:\n  runtime: "a"\n');
+    expect(renderSettingsText({}, '# note\n')).toBe('# note\n{}\n');
+    expect(renderSettingsText({ defaults: { runtime: 'a' } }, '# note\n{}\n')).toBe(
+      '# note\ndefaults:\n  runtime: "a"\n',
+    );
   });
-  test('what it renders it reads back, and the schema accepts it, including awkward characters', () => {
+  test('what it writes it reads back, and the schema accepts it, including awkward characters', () => {
     for (const runtime of ['claude-opus', 'with "quotes"', 'colon: and #hash', 'ünï']) {
       const settings = ProjectSettingsSchema.parse({
         defaults: { runtime },
@@ -86,6 +87,39 @@ describe('writing the settings text', () => {
       });
       expect(parseSettingsText(renderSettingsText(settings)).settings).toEqual(settings);
     }
+  });
+  test('every comment and line the person wrote stays; only the changed key moves', () => {
+    const input =
+      '# top\ndefaults:\n  # my favourite runtime, do not change\n  runtime: "claude-opus" # pinned\nsetup:\n  completedAt: "2026-01-01T00:00:00.000Z"\n';
+    const settings = ProjectSettingsSchema.parse({
+      defaults: { runtime: 'claude-opus' },
+      setup: { completedAt: '2026-12-12T09:00:00.000Z' },
+    });
+    expect(renderSettingsText(settings, input)).toBe(
+      '# top\ndefaults:\n  # my favourite runtime, do not change\n  runtime: "claude-opus" # pinned\nsetup:\n  completedAt: "2026-12-12T09:00:00.000Z"\n',
+    );
+    // a changed value keeps its trailing note; a bare or single-quoted value that did not change is left as written
+    expect(renderSettingsText({ defaults: { runtime: 'codex' } }, "defaults:\n  runtime: 'a #b' # why\n")).toBe(
+      'defaults:\n  runtime: "codex" # why\n',
+    );
+    expect(renderSettingsText({ defaults: { runtime: 'a' } }, 'defaults:\n  runtime: a # same\n')).toBe(
+      'defaults:\n  runtime: a # same\n',
+    );
+  });
+  test('a missing key goes at the end of its section, a missing section at the end; a removed key goes alone', () => {
+    const input = '# top\ndefaults:\n  # keep\n  runtime: a\n\n# after\n';
+    expect(
+      renderSettingsText(
+        ProjectSettingsSchema.parse({ defaults: { runtime: 'a' }, setup: { completedAt: '2026-12-12T09:00:00.000Z' } }),
+        input,
+      ),
+    ).toBe('# top\ndefaults:\n  # keep\n  runtime: a\n\n# after\nsetup:\n  completedAt: "2026-12-12T09:00:00.000Z"\n');
+    expect(
+      renderSettingsText(
+        { setup: { completedAt: '2026-12-12T09:00:00.000Z' } as never },
+        'defaults:\n  # keep\n  runtime: a\nsetup:\n  completedAt: "2026-12-12T09:00:00.000Z"\n',
+      ),
+    ).toBe('  # keep\nsetup:\n  completedAt: "2026-12-12T09:00:00.000Z"\n');
   });
 });
 
@@ -110,8 +144,30 @@ describe('the settings file through the config routes', () => {
       setup: { completedAt: '2026-12-12T09:00:00.000Z' as never },
     }));
     expect(state.text).toBe(
-      '# kept\ndefaults:\n  runtime: "claude-opus"\nsetup:\n  completedAt: "2026-12-12T09:00:00.000Z"\n',
+      '# kept\ndefaults:\n  runtime: claude-opus\nsetup:\n  completedAt: "2026-12-12T09:00:00.000Z"\n',
     );
+  });
+  test('saving twice keeps every comment in place and touches only the changed key', async () => {
+    const text =
+      '# top\ndefaults:\n  # my favourite runtime, do not change\n  runtime: "claude-opus" # pinned\nsetup:\n  # when setup finished\n  completedAt: "2026-01-01T00:00:00.000Z" # first\n# bottom\n';
+    const { client, state } = fileClient({ exists: true, text });
+    await saveProjectSettings(client, ID, settings => ({
+      ...settings,
+      setup: { completedAt: '2026-12-12T09:00:00.000Z' as never },
+    }));
+    const once = text.replace('2026-01-01T00:00:00.000Z', '2026-12-12T09:00:00.000Z');
+    expect(state.text).toBe(once);
+    await saveProjectSettings(client, ID, settings => ({ ...settings, defaults: { runtime: 'codex' } }));
+    expect(state.text).toBe(once.replace('"claude-opus"', '"codex"'));
+    for (const note of [
+      '# top',
+      '# my favourite runtime, do not change',
+      '# pinned',
+      '# when setup finished',
+      '# first',
+      '# bottom',
+    ])
+      expect(state.text).toContain(note);
   });
   test('a file that moved between the read and the write is a refusal, not an overwrite', async () => {
     const { client, state } = fileClient({ exists: true, text: 'defaults:\n  runtime: a\n' });
