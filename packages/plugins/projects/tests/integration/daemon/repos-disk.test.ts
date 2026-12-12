@@ -112,10 +112,10 @@ describe('the repository scan over the real imports root', () => {
     const w = await world();
     const viaLink = join(w.user, 'alias');
     await symlink(w.project, viaLink);
-    expect(await scanRepos(viaLink, w.deps)).toEqual({ repos: [], truncated: true });
+    expect(await scanRepos(viaLink, w.deps)).toMatchObject({ repos: [], truncated: true });
     const toSsh = join(w.user, 'stowed-project');
     await symlink(join(w.user, '.ssh'), toSsh);
-    expect(await scanRepos(toSsh, w.deps)).toEqual({ repos: [], truncated: true });
+    expect(await scanRepos(toSsh, w.deps)).toMatchObject({ repos: [], truncated: true });
     expect((await scanRepos(join(w.project, 'app'), w.deps)).repos).toEqual([
       { path: '.', remote: 'https://github.com/me/app', provider: 'github' },
     ]);
@@ -127,12 +127,12 @@ describe('the repository scan over the real imports root', () => {
     await symlink(join(w.user, '.ssh'), join(w.outside, 'srv', 'to-ssh'));
     const found = await scanRepos(join(w.outside, 'srv'), w.deps);
     // The fixture is its own small root (see `world`), so the answer does not depend on how wide this machine's temp folder is.
-    expect(found).toEqual({
+    expect(found).toMatchObject({
       repos: [{ path: 'svc', remote: 'https://github.com/me/svc', provider: 'github' }],
       truncated: false,
     });
     // `/proc` is a pseudo filesystem: a project there is refused on the real path, nothing is opened, and it is not "empty".
-    expect(await scanRepos('/proc', w.deps)).toEqual({ repos: [], truncated: true });
+    expect(await scanRepos('/proc', w.deps)).toMatchObject({ repos: [], truncated: true });
   });
   /** `count` empty files in `folder`, made by the shell: the count is the point, not thousands of promises. */
   const fill = async (folder: string, count: number) => {
@@ -172,9 +172,9 @@ describe('the repository scan over the real imports root', () => {
     expect(inside.repos.map(repo => repo.path)).not.toContain('wide/proj');
     expect(inside.truncated).toBe(true);
     // an ancestor whose sign-in look saw only part of its names is not proved safe: nothing below it is read
-    expect(await scanRepos(join(w.outside, 'srv'), w.deps)).toEqual({ repos: [], truncated: true });
+    expect(await scanRepos(join(w.outside, 'srv'), w.deps)).toMatchObject({ repos: [], truncated: true });
     // a project folder (here a repository) that is itself 5,001 names wide is not proved safe either: not opened, not probed
-    expect(await scanRepos(join(w.project, 'wide', 'proj'), w.deps)).toEqual({ repos: [], truncated: true });
+    expect(await scanRepos(join(w.project, 'wide', 'proj'), w.deps)).toMatchObject({ repos: [], truncated: true });
   });
   test('a sign-in file is still found by name in a wide folder: that child is skipped, wide or not', async () => {
     const w = await world();

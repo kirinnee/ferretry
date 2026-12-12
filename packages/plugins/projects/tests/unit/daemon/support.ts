@@ -124,7 +124,11 @@ export const listingBrowser = (root: string, names: () => readonly string[]): Fo
           more: false,
         }),
         lookup: async () => 'missing',
-        readText: async () => '[remote "origin"]\n\turl = https://github.com/o/cloned.git\n',
+        // Each repository has its own remote, named after its folder: checkouts of ONE remote are one repository.
+        readText: async rel => {
+          const name = /^(.+)\/\.git\/config$/u.exec(rel)?.[1];
+          return name === undefined ? undefined : `[remote "origin"]\n\turl = https://github.com/o/${name}.git\n`;
+        },
         hasGit: async name => names().includes(name),
         device: async () => 'd1',
         makeLeaf: async () => ({ kind: 'failed' }),
