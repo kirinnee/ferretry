@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { ReplyVoiceViewSchema, VoiceEngineViewSchema } from '../../../contract/index.ts';
+import { ReplyVoiceViewSchema, VoiceEngineError, VoiceEngineViewSchema } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
 import type { EnginePathsPort, ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts, type NativeTarget } from '../../../daemon/lib/native/catalog.ts';
+import { asUnavailable, NativeUnavailable } from '../../../daemon/lib/native/install.ts';
 import { REPLY_ROLES, type ReplyFile } from '../../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import type { ReplyCall } from '../../../daemon/lib/reply/protocol.ts';
@@ -306,5 +307,14 @@ describe('Cancel: the routes', () => {
       expect(route?.caller).toBe('person');
       expect(route?.noStore).toBe(true);
     }
+  });
+});
+
+describe('Cancel: a native step', () => {
+  test('a cancel raised inside one is passed on as the cancel, never turned into "the library is unavailable"', () => {
+    const cancelled = new VoiceEngineError('cancelled', 'Cancelled.');
+    expect(() => asUnavailable(cancelled)).toThrow(cancelled);
+    // Any other failure still says the native library could not run, so the install falls back to the WebAssembly engine.
+    expect(() => asUnavailable(new Error('the addon would not load'))).toThrow(NativeUnavailable);
   });
 });
