@@ -36,6 +36,9 @@ interface Fake {
   /** The voice never finishes loading. */
   warmHangs?: boolean;
   spoken: string[];
+  /** How many times the stream asked the voice to stay loaded, and how many times it let go. */
+  held: number;
+  released: number;
   /** While set, `speak` waits for it. */
   gate?: Promise<void>;
   failOn?: string;
@@ -58,6 +61,8 @@ async function rig(
     state: options.ready === false ? 'not_installed' : 'ready',
     warmFails: false,
     spoken: [],
+    held: 0,
+    released: 0,
     ...options.fake,
   };
   /** What the socket still holds: a suite raises it to say the phone is not keeping up. */
@@ -81,6 +86,12 @@ async function rig(
           warm: async () => {
             if (fake.warmHangs === true) await new Promise<never>(() => undefined);
             if (fake.warmFails) throw new VoiceEngineError('no_memory', 'no memory');
+          },
+          hold: () => {
+            fake.held += 1;
+            return () => {
+              fake.released += 1;
+            };
           },
           speak: async text => {
             fake.spoken.push(text);
@@ -171,6 +182,24 @@ describe('the voice stream: the reply voice', () => {
     expect(r.units().at(-1)?.snapshot.reply).toBe('ready');
     // Nothing is being said, so every audio slot is empty and no unit names a line.
     expect(r.units().every(unit => unit.samples === 0 && unit.snapshot.audio === undefined)).toBe(true);
+  });
+
+  test('a stream that asks keeps the voice loaded for as long as it is open, and lets go once when it ends', async () => {
+    const r = await rig();
+    await r.run(600);
+    expect(r.fake.held).toBe(1);
+    expect(r.fake.released).toBe(0);
+    r.stream.close();
+    r.stream.close();
+    expect(r.fake.released).toBe(1);
+  });
+
+  test('a stream that does not ask for the voice holds nothing', async () => {
+    const r = await rig({ start: { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test' } });
+    await r.run(200);
+    r.stream.close();
+    expect(r.fake.held).toBe(0);
+    expect(r.fake.released).toBe(0);
   });
 
   test('a stream that does not ask keeps the small unit, says nothing of a voice, and may not send a line', async () => {

@@ -164,3 +164,34 @@ describe('Hypermedia in the ferret toolbar', () => {
     expect(client.calls[0]?.headers['x-fy-request-id']).toMatch(/^[0-9a-f-]{36}$/u);
   });
 });
+
+for (const fail of [false, true]) {
+  it(`spins on the switch, sends once and clears on ${fail ? 'refusal' : 'success'}`, async () => {
+    let release!: () => void;
+    const client = fakeClient({
+      [READ_ROUTE]: () => SUMMARY,
+      [PATCH_ROUTE]: async () => {
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+        if (fail) throw new Error('Switch refused');
+        return { restartRequired: true, note: 'Saved' };
+      },
+    });
+    mounted = await mount(withClient(client, <HypermediaPanel subject="f" />));
+    const root = mounted.container;
+    await settle(() => switchOf(root)?.getAttribute('data-hypermedia-switch') === 'on', 'read switch');
+    await interact(() => {
+      const button = must(switchOf(root), 'switch');
+      button.click();
+      button.click();
+    });
+    expect(client.callsTo(PATCH_ROUTE)).toHaveLength(1);
+    expect(switchOf(root)?.getAttribute('aria-busy')).toBe('true');
+    expect(switchOf(root)?.querySelector('[data-spinner]')).not.toBeNull();
+    await interact(() => release());
+    expect(switchOf(root)?.hasAttribute('aria-busy')).toBe(false);
+    expect(switchOf(root)?.querySelector('[data-spinner]')).toBeNull();
+    expect(root.textContent).toContain(fail ? 'Switch refused' : 'Saved');
+  });
+}

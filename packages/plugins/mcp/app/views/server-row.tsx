@@ -10,7 +10,7 @@
  */
 import { Button, cn, type PlainFailure, plainFailure } from '@ferretry/app/ui';
 import { harnessWord } from '@ferretry/plugin-runtimes/contract';
-import { type ReactNode, useCallback, useState } from 'react';
+import { type ReactNode, useCallback, useRef, useState } from 'react';
 import type { McpApprovePreview, McpInventoryServer, McpOAuthFlow } from '../../contract/index.ts';
 import { approveMcpServer, checkMcpServer, type McpClient, previewMcpApproval, startMcpSignIn } from '../lib/client.ts';
 import {
@@ -78,6 +78,9 @@ const rawReason = (error: unknown): string =>
  * nothing and no row offers them.
  */
 export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn: () => void): McpServerActions {
+  const checkingHeld = useRef(new Set<string>());
+  const approvalHeld = useRef(new Set<string>());
+  const signInHeld = useRef(false);
   const [checks, setChecks] = useState<ReadonlyMap<string, McpCheckState>>(new Map());
   const [refusals, setRefusals] = useState<ReadonlyMap<string, PlainFailure>>(new Map());
   const [starting, setStarting] = useState<string | null>(null);
@@ -90,7 +93,8 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
 
   const check = useCallback(
     async (server: McpInventoryServer): Promise<void> => {
-      if (client === undefined) return;
+      if (client === undefined || checkingHeld.current.has(server.id)) return;
+      checkingHeld.current.add(server.id);
       setChecks(previous => new Map(previous).set(server.id, { kind: 'checking' }));
       let next: McpCheckState;
       try {
@@ -99,6 +103,7 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
         next = { kind: 'failed', failure: plainFailure(rawReason(error), machineName, `check ${server.name}`) };
       }
       setChecks(previous => new Map(previous).set(server.id, next));
+      checkingHeld.current.delete(server.id);
     },
     [client, machineName, ferretId],
   );
@@ -122,7 +127,8 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
   );
   const askApprove = useCallback(
     async (server: McpInventoryServer): Promise<void> => {
-      if (client === undefined || ferretId === undefined) return;
+      if (client === undefined || ferretId === undefined || approvalHeld.current.has(server.id)) return;
+      approvalHeld.current.add(server.id);
       settle(server.id, { kind: 'looking' });
       setRefusals(previous => {
         const next = new Map(previous);
@@ -133,6 +139,8 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
         settle(server.id, { kind: 'confirm', preview: await previewMcpApproval(client, ferretId, server.id) });
       } catch (error) {
         fail(server, error, 'look at');
+      } finally {
+        approvalHeld.current.delete(server.id);
       }
     },
     [client, ferretId, settle, fail],
@@ -140,7 +148,14 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
   const approve = useCallback(
     async (server: McpInventoryServer): Promise<void> => {
       const held = approvals.get(server.id);
-      if (client === undefined || ferretId === undefined || held?.kind !== 'confirm') return;
+      if (
+        client === undefined ||
+        ferretId === undefined ||
+        held?.kind !== 'confirm' ||
+        approvalHeld.current.has(server.id)
+      )
+        return;
+      approvalHeld.current.add(server.id);
       settle(server.id, { kind: 'writing', preview: held.preview });
       try {
         await approveMcpServer(client, ferretId, server.id, held.preview.digest);
@@ -150,6 +165,8 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
         onSignedIn();
       } catch (error) {
         fail(server, error, 'approve');
+      } finally {
+        approvalHeld.current.delete(server.id);
       }
     },
     [client, ferretId, approvals, settle, fail, onSignedIn],
@@ -158,7 +175,8 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
 
   const signIn = useCallback(
     async (server: McpInventoryServer): Promise<void> => {
-      if (server.signIn === undefined || client === undefined) return;
+      if (server.signIn === undefined || client === undefined || signInHeld.current) return;
+      signInHeld.current = true;
       setStarting(server.id);
       setRefusals(previous => {
         const next = new Map(previous);
@@ -176,6 +194,7 @@ export function useMcpServerActions(host: McpActionsHost | undefined, onSignedIn
         );
         setRefusals(previous => new Map(previous).set(server.id, failure));
       } finally {
+        signInHeld.current = false;
         setStarting(null);
       }
     },
@@ -297,8 +316,17 @@ function ApproveConfirm({
         Approval is for the name; later edits to .mcp.json are not asked again.
       </p>
       <div className="flex flex-wrap gap-xs">
-        <Button type="button" size="sm" variant="primary" disabled={writing} onClick={onApprove} data-mcp-approve-go="">
-          {writing ? 'Approving…' : `Approve ${preview.name}`}
+        <Button
+          busy={writing}
+          busyLabel="Approving…"
+          type="button"
+          size="sm"
+          variant="primary"
+          disabled={writing}
+          onClick={onApprove}
+          data-mcp-approve-go=""
+        >
+          {`Approve ${preview.name}`}
         </Button>
         <Button type="button" size="sm" disabled={writing} onClick={onCancel} data-mcp-approve-cancel="">
           Cancel
@@ -372,9 +400,11 @@ export function McpServerRow({
             size="sm"
             disabled={!online || checking}
             onClick={() => void actions.check(server)}
+            busy={checking}
+            busyLabel="Checking…"
             data-mcp-check={server.name}
           >
-            {checking ? 'Checking…' : 'Check'}
+            Check
           </Button>
         ) : null}
         {status.signIn === undefined || !offerSignIn ? null : (
@@ -384,18 +414,24 @@ export function McpServerRow({
             variant="primary"
             disabled={!online || actions.starting !== null}
             onClick={() => void actions.signIn(server)}
+            busy={actions.starting === server.id}
+            busyLabel="Opening sign-in…"
             data-mcp-sign-in={server.name}
           >
-            {actions.starting === server.id ? 'Opening sign-in…' : status.signIn}
+            {status.signIn}
           </Button>
         )}
-        {status.approve !== true || !actions.canApprove || approving !== undefined ? null : (
+        {status.approve !== true ||
+        !actions.canApprove ||
+        (approving !== undefined && approving.kind !== 'looking') ? null : (
           <Button
             type="button"
             size="sm"
             variant="primary"
             disabled={!online}
             onClick={() => void actions.askApprove(server)}
+            busy={approving?.kind === 'looking'}
+            busyLabel="Reading…"
             data-mcp-approve={server.name}
           >
             Approve

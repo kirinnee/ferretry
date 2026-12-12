@@ -85,5 +85,10 @@ export interface ReplySpeakerApi {
   /** Only the state is read: `ready` means a line can be spoken now, `absent` that it cannot, so the device reads it. */
   view(): Promise<{ readonly state: ReplyVoiceView['state'] | 'absent' }>;
   warm(): Promise<void>;
+  /**
+   * Keeps the voice in memory until the returned function is called (a voice stream that asked for it is open). Absent: the voice
+   * is a service with nothing to keep. Calling the release twice is the same as once.
+   */
+  hold?(): () => void;
   speak(text: string): Promise<{ readonly samples: Float32Array; readonly speakMs: number }>;
 }

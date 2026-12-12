@@ -266,6 +266,35 @@ describe('the comment box', () => {
     await mounted.unmount();
   });
 
+  it('the post button spins while GitHub has the comment, and is free again after a refusal (B5-24)', async () => {
+    let fail: (reason: Error) => void = () => undefined;
+    const { client, calls } = scripted(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    const mounted = await open(client);
+    await press(mounted, '[data-compose-open]');
+    await ready(mounted);
+    await type(mounted, 'wait for it');
+    const button = postButton(mounted);
+    expect(button.getAttribute('aria-busy')).toBeNull();
+    await tap(mounted);
+    expect(calls).toHaveLength(1);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.disabled).toBe(true);
+    expect(button.querySelector('.kt-btn__lead')).not.toBeNull();
+    // The words on the button still name the account while it works.
+    expect(button.textContent).toBe('Post as @octo-fake');
+    await interact(() => fail(refusal('forbidden', 'GitHub said no.')));
+    await settled(mounted, '[data-compose-failed]');
+    expect(postButton(mounted).getAttribute('aria-busy')).toBeNull();
+    expect(postButton(mounted).disabled).toBe(false);
+    expect(mounted.container.querySelector('[data-compose-failed]')?.textContent).toContain('GitHub said no.');
+    await mounted.unmount();
+  });
+
   it('the same words typed again after a post are a new comment with a new id', async () => {
     const { client, calls } = scripted(() => POSTED);
     const mounted = await open(client);

@@ -7,6 +7,7 @@
  */
 
 import { useId, useRef, useState } from 'react';
+import { Button } from '@ferretry/app/ui';
 import './prompt-cards.css';
 import type { HarnessDialog, PermissionRequest } from '../../contract/index.ts';
 import type { ClaudeCodeClient } from '../lib/client.ts';
@@ -38,12 +39,18 @@ const phaseText = (phase: Phase, agent: string, what: 'prompt' | 'dialog'): stri
 function useAnswer(
   gone: (error: unknown) => boolean,
   onSettled: (() => void) | undefined,
-): { phase: Phase; run: (go: () => Promise<{ readonly cleared: boolean }>) => Promise<void> } {
+): {
+  phase: Phase;
+  active: number | 'escape' | null;
+  run: (choice: number | 'escape', go: () => Promise<{ readonly cleared: boolean }>) => Promise<void>;
+} {
   const [phase, setPhase] = useState<Phase>('idle');
+  const [active, setActive] = useState<number | 'escape' | null>(null);
   const lock = useRef(false);
-  const run = async (go: () => Promise<{ readonly cleared: boolean }>): Promise<void> => {
+  const run = async (choice: number | 'escape', go: () => Promise<{ readonly cleared: boolean }>): Promise<void> => {
     if (lock.current) return;
     lock.current = true;
+    setActive(choice);
     setPhase('sending');
     try {
       const result = await go();
@@ -56,9 +63,10 @@ function useAnswer(
       } else setPhase({ refused: cause instanceof Error ? cause.message : 'The answer could not be sent.' });
     } finally {
       lock.current = false;
+      setActive(null);
     }
   };
-  return { phase, run };
+  return { phase, active, run };
 }
 
 export interface CardProps {
@@ -76,7 +84,7 @@ export function PermissionCard({
   onSettled,
 }: CardProps & { readonly request: PermissionRequest }) {
   const headingId = useId();
-  const { phase, run } = useAnswer(cause => cause instanceof PermissionPromptGone, onSettled);
+  const { phase, active, run } = useAnswer(cause => cause instanceof PermissionPromptGone, onSettled);
   const busy = phase === 'sending' || phase === 'answered' || phase === 'gone';
   const words = permissionWords(agentName, request);
   const text = phaseText(phase, agentName, 'prompt');
@@ -95,13 +103,15 @@ export function PermissionCard({
         {request.options.map(option => {
           const label = permissionOptionWords(option);
           return (
-            <button
+            <Button
+              className="!inline-block !h-auto max-w-full !whitespace-normal [&>span]:mr-2"
               data-kind={option.kind}
               data-permission-option={option.number}
               disabled={busy}
+              busy={phase === 'sending' && active === option.number}
               key={option.number}
               onClick={() =>
-                void run(() =>
+                void run(option.number, () =>
                   answerPermissionRequest(client, ferret, {
                     kind: 'choice',
                     requestId: request.id,
@@ -114,7 +124,7 @@ export function PermissionCard({
             >
               {label.label}
               {label.secondary === undefined ? null : <small> {label.secondary}</small>}
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -131,7 +141,7 @@ export function DialogCard({
   onSettled,
 }: CardProps & { readonly dialog: HarnessDialog }) {
   const headingId = useId();
-  const { phase, run } = useAnswer(cause => cause instanceof HarnessDialogGone, onSettled);
+  const { phase, active, run } = useAnswer(cause => cause instanceof HarnessDialogGone, onSettled);
   const busy = phase === 'sending' || phase === 'answered' || phase === 'gone';
   const text = phaseText(phase, agentName, 'dialog');
   return (
@@ -145,13 +155,15 @@ export function DialogCard({
       {dialog.body === undefined ? null : <p>{dialog.body}</p>}
       <div className="fy-prompt-card__options">
         {dialog.options.map(option => (
-          <button
+          <Button
+            className="!inline-block !h-auto max-w-full !whitespace-normal [&>span]:mr-2"
             data-dialog-option={option.number}
             data-trust={option.grantsTrust ? 'true' : undefined}
             disabled={busy}
+            busy={phase === 'sending' && active === option.number}
             key={option.number}
             onClick={() =>
-              void run(() =>
+              void run(option.number, () =>
                 answerHarnessDialog(client, ferret, { kind: 'choice', dialogId: dialog.id, number: option.number }),
               )
             }
@@ -161,19 +173,23 @@ export function DialogCard({
             {option.label}
             {option.number === dialog.selected ? ' · default' : ''}
             {option.grantsTrust ? <small> {harnessTrustNote(dialog)}</small> : null}
-          </button>
+          </Button>
         ))}
         {dialog.escape === undefined ? null : (
-          <button
+          <Button
+            className="!inline-block !h-auto max-w-full !whitespace-normal [&>span]:mr-2"
             data-dialog-escape=""
             disabled={busy}
-            onClick={() => void run(() => answerHarnessDialog(client, ferret, { kind: 'escape', dialogId: dialog.id }))}
+            busy={phase === 'sending' && active === 'escape'}
+            onClick={() =>
+              void run('escape', () => answerHarnessDialog(client, ferret, { kind: 'escape', dialogId: dialog.id }))
+            }
             title="Esc"
             type="button"
           >
             {dialog.escape.charAt(0).toUpperCase()}
             {dialog.escape.slice(1)}
-          </button>
+          </Button>
         )}
       </div>
       {text === null ? null : <p role="status">{text}</p>}
