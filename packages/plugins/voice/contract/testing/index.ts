@@ -31,6 +31,7 @@ function fakeEngine(): VoiceEngineApi {
       installed = true;
       return view();
     },
+    cancelInstall: async () => view(),
     remove: async () => {
       installed = false;
       return view();

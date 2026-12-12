@@ -8,11 +8,12 @@ import {
 
 /** The reply voice (Kokoro): its install state, install and removal; and ElevenLabs as the optional reply voice. */
 export function replyVoiceRoutes(
-  reply: Pick<ReplyVoiceApi, 'view' | 'install' | 'remove'>,
+  reply: Pick<ReplyVoiceApi, 'view' | 'install' | 'cancelInstall' | 'remove'>,
   elevenlabs: { status(): Promise<ElevenLabsStatus>; voices(): Promise<ElevenLabsVoices> },
 ): {
   readonly 'GET /v1/voice/reply-voice': RouteHandler;
   readonly 'POST /v1/voice/reply-voice/install': RouteHandler;
+  readonly 'POST /v1/voice/reply-voice/cancel': RouteHandler;
   readonly 'DELETE /v1/voice/reply-voice': RouteHandler;
   readonly 'GET /v1/voice/reply-voice/elevenlabs': RouteHandler;
   readonly 'GET /v1/voice/reply-voice/elevenlabs/voices': RouteHandler;
@@ -20,6 +21,8 @@ export function replyVoiceRoutes(
   return {
     'GET /v1/voice/reply-voice': async () => jsonResponse(await reply.view()),
     'POST /v1/voice/reply-voice/install': async () => jsonResponse(await reply.install(), 202),
+    // The person's Cancel: answers once the install has really stopped and what it saved is gone (a working voice is kept).
+    'POST /v1/voice/reply-voice/cancel': async () => jsonResponse(await reply.cancelInstall()),
     'DELETE /v1/voice/reply-voice': async () => {
       try {
         return jsonResponse(await reply.remove());
