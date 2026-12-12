@@ -47,6 +47,11 @@ export const ProjectRepoSchema = z.strictObject({
   /** Where `origin` points, as `https://<host>/<owner>/<name>`. Never the remote as written: it may carry a token. */
   remote: z.string().min(1).max(2048).optional(),
   provider: z.enum(GIT_PROVIDERS).optional(),
+  /** The SSH nickname (a host in `~/.ssh/config`, such as `github-atomi`) this repository's remote is written with, when it resolves to GitHub. */
+  via: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u, 'an SSH host is letters, digits, dots, hyphens and underscores')
+    .optional(),
   /**
    * How many checkouts of this repository the project folder holds (clones of one GitHub address, or a repository and its
    * linked work trees). `path` is the first of them. Absent means one; it is only ever written as 2 or more.
