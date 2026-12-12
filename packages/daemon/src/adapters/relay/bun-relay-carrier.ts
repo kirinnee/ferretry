@@ -54,6 +54,7 @@ import type {
 } from '../../lib/relay/index.ts';
 import {
   decideRelayCarrier,
+  RELAY_CLAIM_PROBE_MS,
   RELAY_CONNECT_DEADLINE_MS,
   RELAY_KEEPALIVE_MS,
   RELAY_PONG_DEADLINE_MS,
@@ -181,6 +182,10 @@ export class BunRelayCarrier {
   #lastSeen = 0;
   /** Messages received on this socket, so "anything since the ping" is a comparison and not a clock. */
   #received = 0;
+  /** When this socket last had the claim confirmed — dialled, `held` heard, or a probe sent. */
+  #confirmedAt = 0;
+  /** The link's `held` count when it was last read, so a new one is noticed at the next tick. */
+  #heldSeen = 0;
   /** Redials scheduled since the rendezvous last accepted a claim. */
   #attempts = 0;
   /** `4432` refusals in a row since the rendezvous last accepted a claim. */
@@ -259,6 +264,8 @@ export class BunRelayCarrier {
     this.#socket = socket;
     this.#lastSeen = this.#now();
     this.#received = 0;
+    this.#confirmedAt = this.#now();
+    this.#heldSeen = 0;
     this.#dialledAt = this.#now();
     this.#inBand = undefined;
     const link = new RelayLink({
@@ -367,10 +374,19 @@ export class BunRelayCarrier {
     }
     link.heartbeat();
     // `fy-pong` proves the edge still holds the socket and nothing more: the auto-responder answers it
-    // without consulting the rendezvous. So where the rendezvous speaks it, the same tick also asks the
-    // rendezvous ITSELF whether this socket still holds the claim, and only `held` answers that.
-    const probing = link.report().claimProbe;
-    if (probing) link.probeClaim();
+    // without consulting the rendezvous. So where the rendezvous speaks it, a tick also asks the
+    // rendezvous ITSELF whether this socket still holds the claim, and only `held` answers that — but
+    // only when no `held` has arrived for RELAY_CLAIM_PROBE_MS, because a probe wakes the object a ping
+    // does not, and a current rendezvous says `held` unasked on every sweep.
+    if (link.report().held !== this.#heldSeen) {
+      this.#heldSeen = link.report().held;
+      this.#confirmedAt = this.#now();
+    }
+    const probing = link.report().claimProbe && this.#now() - this.#confirmedAt >= RELAY_CLAIM_PROBE_MS;
+    if (probing) {
+      this.#confirmedAt = this.#now();
+      link.probeClaim();
+    }
     const heard = this.#received;
     const held = link.report().held;
     this.#pongDeadline = this.#scheduler.after(RELAY_PONG_DEADLINE_MS, () => {

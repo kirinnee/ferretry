@@ -40,6 +40,8 @@ export { type HostedTunnelEnvironment, TUNNEL_REQUEST_MAX_BYTES } from './hosted
 export { RelayKeyHandleError, WebCryptoRelayCrypto } from './webcrypto-relay-crypto.ts';
 export {
   HOSTED_CONTROL_OUTAGE_GRACE_MS,
+  HOSTED_METER_INTERVAL_MS,
+  HOSTED_METER_RETRY_MS,
   HOSTED_RESERVATION_RENEW_MS,
   type RelayEnvironment,
   type RelayObjectState,

@@ -31,6 +31,21 @@ export const RELAY_SILENCE_LIMIT_MS = HEARTBEAT_GRACE_SECONDS * 1_000;
 export const RELAY_KEEPALIVE_MS = 20_000;
 
 /**
+ * How long this side goes without hearing `held` before it asks the rendezvous ITSELF whether it still
+ * holds the claim (`probe`, §5).
+ *
+ * NOT ON EVERY KEEPALIVE. `fy-ping` is answered by the edge and costs nothing; a `probe` is a binary
+ * frame, and every binary frame wakes the Durable Object. Sent with every ping it woke an idle
+ * rendezvous three times a minute — with the rendezvous's own sweep, often enough that it never
+ * hibernated, so every connected daemon kept one object billed around the clock. A current rendezvous
+ * sends `held` unasked on each of its sweeps (every four minutes), so against one this side never needs
+ * to probe; against an older one it probes once per this interval. Five minutes, because the
+ * rendezvous also repairs a lost claim on its own whenever anything arrives (it reconciles before every
+ * handler and restores the claim from this socket's marker, §9): the probe is only the backstop.
+ */
+export const RELAY_CLAIM_PROBE_MS = 300_000;
+
+/**
  * The address actually dialled: the rendezvous route, asking for `claim-probe` and `claim-handover` (§5).
  *
  * In the query, not the path, because a rendezvous that does not speak it must not notice it was asked:

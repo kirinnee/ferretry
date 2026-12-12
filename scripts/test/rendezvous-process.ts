@@ -384,6 +384,7 @@ class BunRelaySocket implements RelaySocket {
 class MemoryStorage implements RelayStorage {
   readonly #values = new Map<string, unknown>();
   #alarm: ReturnType<typeof setTimeout> | undefined;
+  #alarmAt: number | null = null;
 
   constructor(private readonly fire: () => void) {}
 
@@ -399,13 +400,22 @@ class MemoryStorage implements RelayStorage {
   async setAlarm(scheduledTime: number): Promise<void> {
     if (this.#alarm !== undefined) clearTimeout(this.#alarm);
     const delay = Math.max(0, scheduledTime - Date.now());
-    this.#alarm = setTimeout(() => this.fire(), delay);
+    this.#alarmAt = scheduledTime;
+    this.#alarm = setTimeout(() => {
+      this.#alarmAt = null;
+      this.fire();
+    }, delay);
     this.#alarm.unref?.();
+  }
+
+  async getAlarm(): Promise<number | null> {
+    return this.#alarmAt;
   }
 
   cancelAlarm(): void {
     if (this.#alarm !== undefined) clearTimeout(this.#alarm);
     this.#alarm = undefined;
+    this.#alarmAt = null;
   }
 }
 
