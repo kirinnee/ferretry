@@ -798,6 +798,25 @@ describe('the WebRTC dialer', () => {
       should(await subject.rttMs('never-dialled')).be.undefined();
     },
   );
+
+  it('should report the dialled daemon’s path loss, and none for a daemon it never dialled', async () => {
+    // Arrange
+    const { subject, peers, attempt, connectNewest } = dialer();
+    const dialled = subject.dial(attempt('daemon-a'));
+    await connectNewest();
+    await dialled;
+    peers[0]?.stats.push([
+      'p',
+      { type: 'candidate-pair', state: 'succeeded', nominated: true, requestsSent: 41, responsesReceived: 36 },
+    ]);
+
+    // Act
+    const loss = await subject.lossPercent('daemon-a');
+    const unknown = await subject.lossPercent('never-dialled');
+
+    // Assert
+    should([loss, unknown]).deepEqual([10, undefined]);
+  });
 });
 
 describe('the browser’s own WebRTC dialer', () => {
