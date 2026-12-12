@@ -22,15 +22,8 @@ import { CHIP_CLASS, ICON_BUTTON_CLASS, phoneChipId } from './phone-tab-row.tsx'
 /** The tab last chosen in each group, kept for the visit (not saved), so a group opens where the person left it. */
 const lastInGroup = new Map<string, string>();
 
-/** The tab last chosen anywhere in the column, kept for the visit: a ferret opened next opens its column on it. */
-let lastTab: string | undefined;
-export const rememberedSideTab = (): string | undefined => lastTab;
-export const rememberSideTab = (key: string): void => {
-  lastTab = key;
-};
-/** Forgets every remembered tab (a test starts clean). */
+/** Forgets every group's remembered tab (a test starts clean). */
 export const forgetSideTabs = (): void => {
-  lastTab = undefined;
   lastInGroup.clear();
 };
 

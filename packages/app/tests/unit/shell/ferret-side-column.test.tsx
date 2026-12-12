@@ -327,7 +327,7 @@ describe('the open side column is a row of tabs over ONE panel, with a draggable
     expect(page.querySelector('[data-tab-groups] [data-phone-new-tab]'), '"+" ends the first row').not.toBeNull();
   });
 
-  test('a group remembers the tab last chosen in it, and the column reopens on that tab', async () => {
+  test('a group remembers the tab last chosen in it', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
@@ -335,14 +335,6 @@ describe('the open side column is a row of tabs over ONE panel, with a draggable
     await interact(() => group(page, 'Live').click());
     await interact(() => group(page, 'Other').click());
     expect(onShow(page), 'back in Other, on the tab chosen there').toEqual(['ferretpage.note']);
-    // A column mounted again (another ferret) opens on the tab chosen last, not on the first.
-    await view?.unmount();
-    view = null;
-    sidePaneOpen.set(false);
-    const again = await open();
-    await interact(() => toggle(again).click());
-    await settle();
-    expect(onShow(again)).toEqual(['ferretpage.note']);
   });
 
   test('the toggle is in the chat’s top bar, open or closed: a closed column draws no rail and takes no room', async () => {
