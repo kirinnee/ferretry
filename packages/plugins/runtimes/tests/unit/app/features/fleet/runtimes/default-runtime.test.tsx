@@ -126,7 +126,6 @@ const open = async (options: Options = {}) => {
 /** Every machine setting as the fixture machine holds it: what a save of the default carries beside the default. */
 const UNCHANGED_SETTINGS = {
   kind: 'machine.settings',
-  agentPermissions: 'auto',
   defaultRuntime: 'claude-default',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',

@@ -3311,7 +3311,7 @@ intervalMinutes: 5
     const controls = (patch: object) => [
       {
         path: 'controls' as const,
-        text: JSON.stringify({ agentPermissions: 'skip', agentControl: { files: true }, ...patch }),
+        text: JSON.stringify({ agentControl: { files: true }, ...patch }),
       },
     ];
 
@@ -3319,11 +3319,10 @@ intervalMinutes: 5
       const own = files({});
       const w = await copied(own);
       const bundle = await sourceAt();
-      const settings = controls({ agentPermissions: 'auto', agentControl: { files: false, browsers: false } });
+      const settings = controls({ agentControl: { files: false, browsers: false } });
       const review = await w.service.reviewClone({ bundle: bundle as never, settings }, REMOTE);
       const keys = Object.fromEntries(review.settings[0]?.keys.map(key => [key.key, key.outcome]) ?? []);
       should(keys).deepEqual({
-        agentPermissions: 'both',
         'agentControl.browsers': 'both',
         'agentControl.files': 'both',
       });
@@ -3331,13 +3330,12 @@ intervalMinutes: 5
         w,
         bundle,
         settings,
-        { controls: { 'agentControl.files': 'take', 'agentControl.browsers': 'keep', agentPermissions: 'keep' } },
+        { controls: { 'agentControl.files': 'take', 'agentControl.browsers': 'keep' } },
         callerFor(REMOTE),
       );
       const machine = machineOf(w.applied[0]?.documents ?? []);
       should(machine.agentControl.files).equal(false);
       should(machine.agentControl.browsers).equal(true);
-      should(machine.agentPermissions).equal('skip');
       should(own.writes).deepEqual([]);
       should(Object.keys(settingsOf(w, 'controls')).toSorted()).containEql('agentControl.files');
     });

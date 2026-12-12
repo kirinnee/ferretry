@@ -36,7 +36,6 @@ const MACHINE: MachineView = {
   name: 'studio',
   format: 'present',
   setUp: true,
-  agentPermissions: 'auto',
   defaultRuntime: 'claude-default',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
   browserMode: 'headless',
@@ -58,7 +57,6 @@ const VIEW: AccountChangeView = {
   revision: 'absent',
   change: {
     kind: 'machine.settings',
-    agentPermissions: 'skip',
     defaultRuntime: null,
     agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
     browserMode: 'headless',

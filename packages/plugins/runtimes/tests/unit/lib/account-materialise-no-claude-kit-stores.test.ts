@@ -50,8 +50,12 @@ const BASE_MODEL = {
   },
 };
 const MODEL = parseAccountModel(BASE_MODEL);
-/** The same fleet where agents run in auto permission mode, which the harness build here cannot honour. */
-const AUTO_MODEL = parseAccountModel({ ...BASE_MODEL, machine: { agentPermissions: 'auto' } });
+/** Agents run in auto permission mode (each harness's own file says so), which the harness build here cannot honour. */
+/** The same kits as they are when each harness's own file says `permissionMode: auto`. */
+const asking = (
+  kits: ReadonlyMap<'claude' | 'codex', RuntimesHarnessKit>,
+): ReadonlyMap<'claude' | 'codex', RuntimesHarnessKit> =>
+  new Map([...kits].map(([harness, kit]) => [harness, { ...kit, permissionMode: () => 'auto' as const }]));
 
 const CLAUDE_RUNTIMES = ['claude-env', 'claude-host', 'claude-kept'] as const;
 /** The ids the plan mints, in runtime-name order. */
@@ -65,7 +69,7 @@ const CODEX_ID = '00000000-0000-4000-8000-000000000004';
 const plan = (kits: ReadonlyMap<'claude' | 'codex', RuntimesHarnessKit>, autoUnsupported = false) => {
   const ids = [1, 2, 3, 4].map(n => `00000000-0000-4000-8000-00000000000${n}`);
   return materialiseFleet({
-    model: autoUnsupported ? AUTO_MODEL : MODEL,
+    model: MODEL,
     layout: LAYOUT,
     ids: EMPTY_RUNTIME_IDS,
     mint: () => ids.shift() ?? 'exhausted',
@@ -75,7 +79,7 @@ const plan = (kits: ReadonlyMap<'claude' | 'codex', RuntimesHarnessKit>, autoUns
     acceptsAutoPermissionMode: !autoUnsupported,
     // A Ferretry-kept login Logins knows, with no sign-in file.
     loginStores: [{ id: 'claude-kept', variables: {} }],
-    kits,
+    kits: autoUnsupported ? asking(kits) : kits,
   });
 };
 

@@ -10,7 +10,7 @@ import {
   resolveDefaultRuntime,
   wouldIncludeItself,
 } from '../account/schema.ts';
-import { applyFixedLayer, type FixedEntry, fixedLayerOf } from '../account/fixed-layer.ts';
+import { applyFixedLayer, type FixedEntry, fixedLayerOf, permissionModeOf } from '../account/fixed-layer.ts';
 import type { RuntimesHarnessKit } from '../../../contract/harness-kit.ts';
 import {
   COMPONENT_KIND_WORDS,
@@ -219,7 +219,6 @@ export function machineView(model: AccountModel, facts: CatalogFacts, authority:
     name: facts.machineName,
     format: facts.format,
     setUp: runtimeCount > 0,
-    agentPermissions: model.machine.agentPermissions,
     defaultRuntime: resolveDefaultRuntime(model) ?? null,
     agentControl: { ...model.machine.agentControl },
     browserMode: model.machine.browserMode,
@@ -1335,17 +1334,13 @@ function overriddenFlag(tokens: readonly string[]): { readonly key: string; read
 }
 
 function fixedLayerView(
-  model: AccountModel,
   harness: HarnessKind,
   resolved: ResolvedProfile | undefined,
   facts: CatalogFacts,
 ): { readonly view?: FixedLayerView; readonly refusal?: string } {
-  const shared = { agentPermissions: model.machine.agentPermissions, cwd: VIEW_FOLDER, fyCommand: VIEW_FY_COMMAND };
-  const result = fixedLayerOf(
-    harness,
-    { ...shared, acceptsAutoPermissionMode: facts.acceptsAutoPermissionMode },
-    facts.kits?.get(harness),
-  );
+  const kit = facts.kits?.get(harness);
+  const shared = { agentPermissions: permissionModeOf(kit), cwd: VIEW_FOLDER, fyCommand: VIEW_FY_COMMAND };
+  const result = fixedLayerOf(harness, { ...shared, acceptsAutoPermissionMode: facts.acceptsAutoPermissionMode }, kit);
   if (!result.ok) return { refusal: result.refusal.message };
   const fixed = result.layer;
   const overridden =
@@ -1392,7 +1387,7 @@ export function runtimeCatalog(model: AccountModel, facts: CatalogFacts): Runtim
         const harness = runtimeHarness(model, runtime) as HarnessKind;
         const resolved = resolvedFor(model, runtime.profile, harness, facts, partial);
         const stack = stackView(resolved, harness);
-        const fixed = fixedLayerView(model, harness, resolved, facts);
+        const fixed = fixedLayerView(harness, resolved, facts);
         const status = facts.credentialStatus?.[runtime.credential];
         const off = runtimeDisable(model, name, facts.now ?? 0, VIEW_FY_COMMAND, facts.budgetHolds);
         // The runtime-wide kit refusal the account plan makes (one decision), read before the install, Auto and login checks.

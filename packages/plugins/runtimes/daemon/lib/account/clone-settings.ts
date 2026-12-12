@@ -11,7 +11,7 @@
  *   `gone`, `removed-here`. A key both sides agree on is not listed.
  * - **The merged text is built from THIS machine's file** with only the taken keys changed, through
  *   {@link editConfigText}, so its comments and key order survive. A key nobody took is never touched.
- * - **Controls** (`agentPermissions`, `agentControl.*`, `defaultRuntime`) are one keyed document too; taking
+ * - **Controls** (`agentControl.*`, `defaultRuntime`) are one keyed document too; taking
  *   some of them is a smaller `machine.settings` change with only those fields.
  *
  * Pure: texts and digests in, a review and a plan out. Writing the files — validated, and HELD when a write
@@ -30,7 +30,7 @@ import { sha256Hex } from '../foreign.ts';
 import { z } from 'zod';
 import type { ConfigText } from '../ports.ts';
 import { CloneRefusal } from './clone-parts.ts';
-import { AgentPermissionsSchema, type Machine, RuntimeNameSchema } from './schema.ts';
+import { type Machine, RuntimeNameSchema } from './schema.ts';
 
 // ── Documents ────────────────────────────────────────────────────────────────────────────────────
 
@@ -42,7 +42,6 @@ const isFileDoc = (path: CloneSettingsDoc): path is FileDoc => path in FILE_KIND
 
 /** The controls the source reports: every field optional, because a source may predate one. */
 const ControlsSchema = z.strictObject({
-  agentPermissions: AgentPermissionsSchema.optional(),
   defaultRuntime: RuntimeNameSchema.nullable().optional(),
   agentControl: z
     .strictObject({
@@ -57,11 +56,8 @@ const ControlsSchema = z.strictObject({
 export type CloneControls = z.infer<typeof ControlsSchema>;
 
 /** This machine's controls as the document a copy compares: every field, so nothing reads as "unset". */
-export function controlsDocument(
-  machine: Pick<Machine, 'agentPermissions' | 'defaultRuntime' | 'agentControl'>,
-): string {
+export function controlsDocument(machine: Pick<Machine, 'defaultRuntime' | 'agentControl'>): string {
   return JSON.stringify({
-    agentPermissions: machine.agentPermissions,
     ...(machine.defaultRuntime === undefined ? {} : { defaultRuntime: machine.defaultRuntime }),
     agentControl: {
       terminals: machine.agentControl.terminals,
@@ -80,7 +76,6 @@ export function applyControls(machine: Machine, taken: CloneControls): Machine {
     taken.defaultRuntime === undefined ? machine.defaultRuntime : (taken.defaultRuntime ?? undefined);
   return {
     ...rest,
-    ...(taken.agentPermissions === undefined ? {} : { agentPermissions: taken.agentPermissions }),
     ...(defaultRuntime === undefined ? {} : { defaultRuntime }),
     agentControl: {
       ...machine.agentControl,
@@ -319,7 +314,6 @@ function looseningOf(
 
 /** What taking this controls key would loosen, in the words `machine.yaml`'s rules use. */
 function controlsLoosen(key: string, mine: unknown, theirs: unknown): boolean {
-  if (key === 'agentPermissions') return mine === 'auto' && theirs === 'skip';
   if (key.startsWith('agentControl.')) return mine !== true && theirs === true;
   return false;
 }

@@ -14,7 +14,6 @@ import { REAL_KITS } from '../../support/real-kits.ts';
 
 const MODEL = parseAccountModel({
   version: 1,
-  machine: { agentPermissions: 'auto' },
   credentials: {
     'claude-env': { harness: 'claude', store: 'environment', env: { ANTHROPIC_API_KEY: '${secret:SYNTH_KEY}' } },
     'codex-env': { harness: 'codex', store: 'environment', env: { OPENAI_API_KEY: '${secret:SYNTH_OTHER}' } },
@@ -42,7 +41,8 @@ const facts = (kits: ReadonlyMap<HarnessKind, RuntimesHarnessKit>, more: Partial
   runningSessions: 0,
   userHome: '/home/person',
   acceptsAutoPermissionMode: true,
-  kits,
+  // Each harness's own file says `permissionMode: auto`, so an installed Claude that cannot do Auto mode is refused.
+  kits: new Map([...kits].map(([harness, kit]) => [harness, { ...kit, permissionMode: () => 'auto' as const }])),
   ...more,
 });
 

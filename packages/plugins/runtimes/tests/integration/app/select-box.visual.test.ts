@@ -294,7 +294,6 @@ describe('the runtimes plugin picks from lists with the app’s select box', () 
               body: {
                 change: {
                   kind: 'machine.settings',
-                  agentPermissions: 'auto',
                   defaultRuntime: 'codex-team',
                   agentControl: {
                     terminals: true,

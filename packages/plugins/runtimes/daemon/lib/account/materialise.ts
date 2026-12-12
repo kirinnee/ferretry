@@ -82,7 +82,13 @@ import {
   resolveCredentialStore,
 } from './credentials.ts';
 import { type BudgetHolds, binaryNameOf, runtimeDisable } from './disabled-runtime.ts';
-import { applyFixedLayer, CODEX_KILL_RULES_FILE, type FixedLayer, fixedLayerOf } from './fixed-layer.ts';
+import {
+  applyFixedLayer,
+  CODEX_KILL_RULES_FILE,
+  type FixedLayer,
+  fixedLayerOf,
+  permissionModeOf,
+} from './fixed-layer.ts';
 import { assignRuntimeIds, type RuntimeIds, runtimeIdsPath, serializeRuntimeIds } from './ids.ts';
 import { resolveProfile } from './layering.ts';
 import type { AccountModel } from './schema.ts';
@@ -394,7 +400,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
     const result = fixedLayerOf(
       harness,
       {
-        agentPermissions: model.machine.agentPermissions,
+        agentPermissions: permissionModeOf(kit),
         cwd: LAUNCH_FOLDER_PLACEHOLDER,
         acceptsAutoPermissionMode: input.acceptsAutoPermissionMode,
         fyCommand: input.fyCommand,

@@ -15,11 +15,10 @@ import {
 import { GOLDEN_CATALOGS } from './support/catalogs.ts';
 import { expectGolden } from './support/golden.ts';
 import { RUNTIME_ID } from './support/world.ts';
-import { REAL_KITS } from '../../support/real-kits.ts';
+import { realKitsAt } from '../../support/real-kits.ts';
 
-const document = (agentPermissions: 'auto' | 'skip') => ({
+const document = () => ({
   version: 1,
-  machine: { agentPermissions },
   credentials: {
     'claude-host': { harness: 'claude', store: 'host' },
     'claude-kept': { harness: 'claude', store: 'ferretry', label: 'Work' },
@@ -95,20 +94,21 @@ const document = (agentPermissions: 'auto' | 'skip') => ({
   },
 });
 
-const facts = (accepts: boolean, catalogs: boolean): CatalogFacts => ({
+const facts = (permissions: 'auto' | 'skip', accepts: boolean, catalogs: boolean): CatalogFacts => ({
   format: 'present',
   machineName: 'golden-machine',
   tools: { claude: '/opt/harness/bin/claude', codex: '/opt/harness/bin/codex' },
   runningSessions: 0,
   runtimeIds: Object.fromEntries(
-    Object.keys(document('auto').runtimes).map((name, index) => [
+    Object.keys(document().runtimes).map((name, index) => [
       name,
       `${RUNTIME_ID.slice(0, -2)}${String(index).padStart(2, '0')}`,
     ]),
   ),
   userHome: '/home/person',
   acceptsAutoPermissionMode: accepts,
-  kits: REAL_KITS,
+  // Each harness's own file says the mode: that is what a launch reads.
+  kits: realKitsAt(permissions),
   settingsBodies: { claudeSettings: { model: 'claude-opus-5-5' }, codexSettings: { model: 'gpt-6' } },
   instructionBodies: { main: 'Be kind.\n', imports: 'See\n@docs/guide.md\n' },
   skillFrontmatter: { review: ['name', 'allowed-tools', 'model'] },
@@ -123,8 +123,8 @@ describe('catalogue projection goldens', () => {
   ] as const) {
     for (const catalogs of [false, true]) {
       it(`should project a machine on ${permissions} (Claude accepts auto: ${accepts}, catalogs: ${catalogs}) exactly as the base does`, () => {
-        const model = parseAccountModel(document(permissions));
-        const read = facts(accepts, catalogs);
+        const model = parseAccountModel(document());
+        const read = facts(permissions, accepts, catalogs);
         expectGolden(
           `catalog/${permissions}-${accepts ? 'accepted' : 'refused'}-${catalogs ? 'catalogs' : 'no-catalogs'}`,
           {
