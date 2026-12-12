@@ -7,6 +7,8 @@ import {
   AccountChangeRequestSchema,
   type AccountChangeView,
   AccountChangeViewSchema,
+  AGENDA_FILE,
+  agendaModeOf,
   type AgentControl,
   agentControlOf,
   type CloneBundle,
@@ -23,6 +25,7 @@ import {
   ProposalApplyRequestSchema,
   type SetupScan,
   SetupScanSchema,
+  withAgendaMode,
   withAgentControl,
   type ToolInstallResult,
   ToolInstallRequestSchema,
@@ -58,7 +61,7 @@ export const MACHINE_ROUTES = {
  * it arrived, and a write is confirmed by the daemon's own preview-then-apply, never by anything carried here.
  */
 export class ClientMachineGateway implements IMachineGateway {
-  /** `client` speaks the Runtimes routes; `kernel` the kernel's config-file routes (`limits.yaml` is not Runtimes' file). */
+  /** `client` speaks the Runtimes routes; `kernel` the kernel's config-file routes (`limits.yaml` and `agenda.yaml` are not Runtimes' files). */
   constructor(
     private readonly client: Pick<PluginClient, 'call'>,
     private readonly kernel: Pick<PluginClient, 'call'>,
@@ -101,16 +104,33 @@ export class ClientMachineGateway implements IMachineGateway {
   }
 
   async setAgentControl(field: keyof AgentControl, on: boolean): Promise<'applied' | 'held'> {
-    const file = ConfigFileSchema.parse(
-      await this.kernel.call('GET /v1/config/file', { query: { path: LIMITS_FILE } }),
-    );
-    const current = agentControlOf(file.text);
-    const edited = current === null ? null : withAgentControl(file.text, { ...current, [field]: on });
+    return await this.editFile(LIMITS_FILE, text => {
+      const current = agentControlOf(text);
+      return current === null ? null : withAgentControl(text, { ...current, [field]: on });
+    });
+  }
+
+  async agendaMode(): Promise<boolean | null> {
+    return agendaModeOf(await this.readFile(AGENDA_FILE).then(file => file.text));
+  }
+
+  async setAgendaMode(on: boolean): Promise<'applied' | 'held'> {
+    return await this.editFile(AGENDA_FILE, text => withAgendaMode(text, on));
+  }
+
+  private async readFile(path: string): Promise<z.infer<typeof ConfigFileSchema>> {
+    return ConfigFileSchema.parse(await this.kernel.call('GET /v1/config/file', { query: { path } }));
+  }
+
+  /** One owner's file edited as text (its comments and other keys stay) and written against the etag it was read at. */
+  private async editFile(path: string, edit: (text: string) => string | null): Promise<'applied' | 'held'> {
+    const file = await this.readFile(path);
+    const edited = edit(file.text);
     if (edited === null)
-      throw new MachineCommandError(`${LIMITS_FILE} has a problem; fix it first (see \`config show ${LIMITS_FILE}\`).`);
+      throw new MachineCommandError(`${path} has a problem; fix it first (see \`config show ${path}\`).`);
     if (edited === file.text) return 'applied';
     const written = ConfigWrittenSchema.parse(
-      await this.kernel.call('PUT /v1/config/file', { body: { path: LIMITS_FILE, text: edited, etag: file.etag } }),
+      await this.kernel.call('PUT /v1/config/file', { body: { path, text: edited, etag: file.etag } }),
     );
     return written.outcome === 'pending' ? 'held' : 'applied';
   }

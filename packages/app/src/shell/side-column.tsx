@@ -1,6 +1,7 @@
 import { needsSubject, type Route } from '../router/routes.ts';
 import type { SideHolds } from '../layout/engine.ts';
 import { useShell } from './context.tsx';
+import { useDrawerCollapsed } from './drawer-state.ts';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
 import { PanelSlot, ScreenView } from './views.tsx';
 
@@ -11,8 +12,9 @@ import { PanelSlot, ScreenView } from './views.tsx';
 
 /**
  * What the side column holds on this page, or `undefined` when the layout, the width or the page says it is not drawn. The
- * phone's overlay drawer (`overlay`) holds it too, whatever `wide-only` says of a column BESIDE the page: it is the list
- * the person opened the drawer for, and the page it covers is not shown beside it.
+ * left drawer (`overlay`: the phone's overlay and the wide drawer alike) holds it whatever `wide-only` says of a column BESIDE
+ * the page and even on the page that IS the held screen: it is the list the person looks for in the drawer. Only a column
+ * beside the page leaves the page's own copy to the page.
  */
 export function useSideHolds(daemon: string | undefined, route: Route, overlay = false): SideHolds | undefined {
   const { plan, viewport, offeredOn } = useShell();
@@ -33,6 +35,26 @@ export function useSideHolds(daemon: string | undefined, route: Route, overlay =
   )
     return undefined;
   return holds;
+}
+
+/**
+ * Whether the page is the screen the left drawer holds AND the wide drawer is drawing it right now (expanded, not the slim
+ * rail, not the phone's overlay, which covers the page). Then the list is the drawer's alone: the page says where it is
+ * instead of drawing a second copy beside it (a wide Fold, a tablet, a laptop). Everywhere else the page keeps its own.
+ */
+export function useDrawerHoldsPage(route: Route, daemon: string | undefined): boolean {
+  const { plan, viewport } = useShell();
+  const [collapsed] = useDrawerCollapsed(plan.nav.style === 'rail');
+  const holds = useSideHolds(daemon, route, true);
+  return (
+    viewport !== 'phone' &&
+    !collapsed &&
+    plan.side.at === 'left' &&
+    holds?.kind === 'screen' &&
+    route.kind === 'screen' &&
+    route.screen.plugin === holds.screen.plugin &&
+    route.screen.id === holds.screen.id
+  );
 }
 
 export function SideBody({ daemon, holds }: { readonly daemon: string; readonly holds: SideHolds }) {

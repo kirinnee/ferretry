@@ -18,13 +18,9 @@ const machine = {
   setUp: true,
   defaultRuntime: 'claude-default',
   agentControl: { terminals: true, browsers: true, files: true, ferretrySettings: false, pageScripts: false },
-  browserMode: 'headless',
-  browserProxy: null,
   browserPorts: 'random',
   browserFirewallFailure: 'warn',
   autoResume: true,
-  agendaMode: false,
-  publicUsageFeed: false,
   lastAutoResume: {
     at: '2026-10-13T07:00:00.000Z',
     resumed: 3,

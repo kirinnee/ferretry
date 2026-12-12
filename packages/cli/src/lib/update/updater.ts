@@ -142,14 +142,17 @@ export class DaemonUpdater {
       const daemon = this.deps.lifecycle.installed();
       this.progress.start('Checking for an update');
       const method = classifyInstallMethod(await this.deps.facts.facts(daemon));
-      const plan = planUpdate(method, this.deps);
+      let plan = planUpdate(method, this.deps);
       const health = await this.deps.lifecycle.probe();
       const current = health?.version ?? daemon.version;
       if (current === undefined) {
         throw new DaemonUpdateRefusedError(`cannot tell which version ${daemon.path} is; it did not answer --version`);
       }
       from = current;
-      const latest = await this.#latest(options.to);
+      const latest = await this.#latest(options.to, current);
+      // What the update would install decides whether this install can verify it (a test build is unsigned).
+      const planned = 'release' in latest ? latest.release.version : undefined;
+      plan = planUpdate(method, { ...this.deps, target: planned });
       this.progress.succeed();
       if (options.check === true) {
         this.#reportCheck(daemon, method, plan, current, latest, options.json === true);
@@ -189,14 +192,17 @@ export class DaemonUpdater {
     }
   }
 
-  async #latest(to: string | undefined): Promise<{ readonly release: LatestRelease } | { readonly failure: string }> {
+  async #latest(
+    to: string | undefined,
+    current: string,
+  ): Promise<{ readonly release: LatestRelease } | { readonly failure: string }> {
     if (to !== undefined) {
       if (!VersionSchema.safeParse(to).success) return { failure: `${to} is not a version` };
       return {
         release: { version: to, url: `https://github.com/${RELEASE_SLUG}/releases/tag/v${to}` },
       };
     }
-    const answer = await this.deps.latest.latest();
+    const answer = await this.deps.latest.latest(current);
     if (answer.kind === 'failed') return { failure: `could not learn the latest release: ${answer.reason}` };
     return { release: answer.release };
   }

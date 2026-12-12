@@ -737,13 +737,9 @@ describe('Runtime actions: Remove', () => {
       {
         kind: 'machine.settings',
         defaultRuntime: 'claude-agent',
-        browserMode: 'headless',
-        browserProxy: null,
         browserPorts: 'random',
         browserFirewallFailure: 'warn',
         autoResume: true,
-        agendaMode: false,
-        publicUsageFeed: false,
       },
       { kind: 'runtime.remove', name: 'claude-default' },
     ]);

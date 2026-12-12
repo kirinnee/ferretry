@@ -43,7 +43,6 @@ import { mcpOAuthSecretNames, sha256Hex } from '../../../daemon/lib/foreign.ts';
 import {
   type AccountDocumentReading,
   type ExecutorCaller,
-  FleetCatalogFreshStepUpRequired,
   FleetCatalogRefusal,
 } from '../../../daemon/lib/service/catalog-service.ts';
 import { assertRequestLiveBetweenWrites } from '../../../daemon/lib/service/apply-bracket.ts';
@@ -3315,8 +3314,8 @@ intervalMinutes: 5
       },
     ];
 
-    it('should apply only the fields taken, in the copy’s own batch', async () => {
-      const own = files({});
+    it('should write the switches taken to limits.yaml, the file that holds them, and keep the rest of it', async () => {
+      const own = files({ 'limits.yaml': '# mine\nagentControl:\n  terminals: false\n' });
       const w = await copied(own);
       const bundle = await sourceAt();
       const settings = controls({ agentControl: { files: false, browsers: false } });
@@ -3333,27 +3332,68 @@ intervalMinutes: 5
         { controls: { 'agentControl.files': 'take', 'agentControl.browsers': 'keep' } },
         callerFor(REMOTE),
       );
-      const machine = machineOf(w.applied[0]?.documents ?? []);
-      should(machine.agentControl.files).equal(false);
-      should(machine.agentControl.browsers).equal(true);
-      should(own.writes).deepEqual([]);
+      // Runtimes holds no copy of the switches: the model carries none, and the file the owner keeps them in says it.
+      should(machineOf(w.applied[0]?.documents ?? [])).not.have.property('agentControl');
+      should(own.writes.map(write => write.path)).deepEqual(['limits.yaml']);
+      should(own.held.get('limits.yaml')).equal('# mine\nagentControl:\n  terminals: false\n  files: false\n');
       should(Object.keys(settingsOf(w, 'controls')).toSorted()).containEql('agentControl.files');
     });
 
-    it('should need a passkey to turn what agents may control back on from a remote device, and keep the change to retry', async () => {
+    it('should write nothing to limits.yaml when every switch is kept as it is here', async () => {
       const own = files({});
       const w = await copied(own);
-      const bundle = await sourceAt();
+      await apply(
+        w,
+        await sourceAt(),
+        controls({ agentControl: { files: false } }),
+        { controls: { 'agentControl.files': 'keep' } },
+        callerFor(REMOTE),
+      );
+      should(own.writes).deepEqual([]);
+    });
+
+    it('should hold a widening from a remote device for the owner, and write it at once at the machine', async () => {
       const settings = controls({ agentControl: { pageScripts: true } });
       const decisions = { controls: { 'agentControl.pageScripts': 'take' as const } };
-      const spent: Spent = { count: 0 };
-      const thrownError = await thrown(apply(w, bundle, settings, decisions, callerFor(REMOTE, {}, spent)));
-      should(thrownError).be.instanceOf(FleetCatalogFreshStepUpRequired);
+      const remote = files({});
+      remote.state.pending = true;
+      const held = await copied(remote);
+      const outcome = await apply(held, await sourceAt(), settings, decisions, callerFor(REMOTE));
+      should(remote.writes.map(write => [write.path, write.mayLoosen])).deepEqual([['limits.yaml', false]]);
+      should(remote.writes[0]?.text).containEql('pageScripts: true');
+      should(outcome).containEql('held until you confirm');
+      const here = files({});
+      const local = await copied(here);
+      await apply(local, await sourceAt(), settings, decisions, callerFor(AT_THE_MACHINE));
+      should(here.writes.map(write => [write.path, write.mayLoosen])).deepEqual([['limits.yaml', true]]);
+    });
+
+    it('should never let a ferret widen what agents may control by copying', async () => {
+      const own = files({});
+      const w = await copied(own);
+      const settings = controls({ agentControl: { pageScripts: true } });
+      const thrownError = await thrown(
+        apply(
+          w,
+          await sourceAt(),
+          settings,
+          { controls: { 'agentControl.pageScripts': 'take' } },
+          callerFor(AT_THE_MACHINE, { agent: true }),
+        ),
+      );
+      should(String((thrownError as { code?: unknown }).code)).equal('owner_only');
+      should(own.writes).deepEqual([]);
       should(w.applied).deepEqual([]);
-      // With a passkey proved for the act it goes through, and the proof is spent once.
-      await apply(w, bundle, settings, decisions, callerFor(REMOTE, { freshStepUp: true }, spent));
-      should(spent.count).equal(1);
-      should(machineOf(w.applied[0]?.documents ?? []).agentControl.pageScripts).equal(true);
+    });
+
+    it('should refuse the controls when limits.yaml cannot be read, and write nothing', async () => {
+      const own = files({ 'limits.yaml': 'agentControl: nope\n' });
+      const w = await copied(own);
+      const refusal = await w.service
+        .reviewClone({ bundle: (await sourceAt()) as never, settings: controls({}) }, REMOTE)
+        .catch((error: unknown) => error);
+      should(String((refusal as Error).message)).containEql('limits.yaml on this machine has a problem');
+      should(own.writes).deepEqual([]);
     });
 
     it('should refuse to widen what agents may control when the daemon cannot say what the caller may do', async () => {
@@ -3369,7 +3409,7 @@ intervalMinutes: 5
         ),
         'fleet_change_refused',
       );
-      should(refusal.message).containEql('cannot say whether this caller may widen what agents may control');
+      should(refusal.message).containEql('could not check whether this caller may change limits.yaml');
       should(w.applied).deepEqual([]);
     });
 
@@ -3489,7 +3529,9 @@ intervalMinutes: 5
       should(JSON.stringify(w.state.reading.model.credentials)).equal(loginsBefore);
       should(written.map(document => document.path).filter(path => /credential|\/logins\//u.test(path))).deepEqual([]);
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a secret reference is the literal text `${secret:NAME}`
-      for (const write of own.writes) should(write.text).containEql('${secret:JEV_API_KEY}');
+      // (limits.yaml, where the controls taken go, names no secret.)
+      for (const write of own.writes.filter(write => write.path === 'warden.yaml'))
+        should(write.text).containEql('${secret:JEV_API_KEY}');
       should(configTextOf(written)).not.containEql('sk-do-not-touch');
     }
   });

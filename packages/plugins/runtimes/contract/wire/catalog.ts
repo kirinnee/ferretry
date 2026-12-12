@@ -29,9 +29,7 @@ import { ImportItemIdSchema } from './import-items.ts';
 import {
   AutoResumeSummarySchema,
   BrowserFirewallFailureSchema,
-  BrowserModeSchema,
   BrowserPortsSettingSchema,
-  BrowserProxySettingSchema,
   CatalogProvenanceSchema,
   CredentialStatusWordSchema,
   CredentialStoreSchema,
@@ -167,16 +165,6 @@ export const MachineViewSchema = z.strictObject({
   notices: z.array(NonEmptyStringSchema).optional(),
   agentControl: AgentControlSchema,
   /**
-   * "Browser mode": how this machine runs its agent browser — `headless`, or a real `window` an owner
-   * browses through themselves (docs/browser-mode.md).
-   */
-  browserMode: BrowserModeSchema,
-  /**
-   * "Browser proxy": where the agent browser sends its traffic (docs/browser-proxy.md), or `null` for direct.
-   * Credentials are only ever `${secret:NAME}` references here.
-   */
-  browserProxy: BrowserProxySettingSchema.nullable(),
-  /**
    * "Browser ports": `random`, `per-user` or explicit loopback ports for the agent browser, its sign-in relay and
    * the login window.
    */
@@ -190,15 +178,6 @@ export const MachineViewSchema = z.strictObject({
    * went down, it resumes them with their conversation intact.
    */
   autoResume: z.boolean(),
-  /**
-   * "Agenda mode for new ferrets" (docs/agenda.md): whether a ferret started from now on is told to keep an agenda.
-   */
-  agendaMode: z.boolean(),
-  /**
-   * "Public usage feed" (docs/multi-user-host.md): whether `GET /usage` and `GET /metrics` answer a caller with no
-   * credential.
-   */
-  publicUsageFeed: z.boolean(),
   /** What the last auto-resume pass did, or `null` when none has run. */
   lastAutoResume: AutoResumeSummarySchema.nullable(),
   tools: z.array(MachineToolSchema).readonly(),
@@ -836,19 +815,14 @@ export const AccountChangeSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('machine.settings'),
     /**
-     * A caller always sends all three machine settings together — never only the one it means to
+     * A caller always sends every machine setting Runtimes holds (`runtimes.yaml`) together — never only the one it means to
      * change — so one `machine.settings` change can never clobber a field it was not shown. `null`
      * unsets the explicit "Default runtime" override and falls back to the machine's own resolution.
      */
     defaultRuntime: NonEmptyStringSchema.nullable(),
-    browserMode: BrowserModeSchema,
-    /** `null` turns the proxy off. */
-    browserProxy: BrowserProxySettingSchema.nullable(),
     browserPorts: BrowserPortsSettingSchema,
     browserFirewallFailure: BrowserFirewallFailureSchema,
     autoResume: z.boolean(),
-    agendaMode: z.boolean(),
-    publicUsageFeed: z.boolean(),
   }),
   z.strictObject({
     kind: z.literal('setup.import'),

@@ -204,3 +204,33 @@
   margin-inline-end: 8px;
   width: auto;
 }
+/* THE LIVE DRAFT (live-draft.tsx): the person's words as the machine hears them, a grey bubble at the bottom of the chat where
+   their message will land. Grey on purpose: it is not a message yet. */
+.fy-voice-draft {
+  align-self: flex-end;
+  animation: fy-voice-draft-in 120ms ease-out;
+  background: var(--surface-2);
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: var(--text-sm, 0.875rem);
+  margin: 0 0 var(--gap-sm);
+  max-width: 85%;
+  overflow-wrap: anywhere;
+  padding: var(--gap-sm) var(--gap-md);
+}
+.fy-voice-draft[data-live-draft-final='true'] {
+  color: var(--fg);
+}
+@keyframes fy-voice-draft-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fy-voice-draft {
+    animation: none;
+  }
+}

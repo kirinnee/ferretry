@@ -7,6 +7,7 @@ import {
   questionDocumentPatch,
   questionReceipts,
 } from '../../../lib/session/observer/question.ts';
+import { observedModelStatePatch, type RuntimePatch } from '../../../lib/session/observer/observed-runtime.ts';
 import type { TurnStateChange } from '../../../lib/session/observer/turn.ts';
 import type { AnswerLedger } from '../../../lib/session/peers/question.ts';
 import { isTurnStatus, limitPatch } from '../../../lib/session/peers/turn.ts';
@@ -124,11 +125,41 @@ export class SessionObservationApplier {
 
   /** Applies one patch; answers whether the state document was written. */
   async apply(id: SessionId, patch: ObserverPatch, at: string): Promise<boolean> {
-    return await this.serial.run(id, async () =>
-      patch.kind === 'turn'
-        ? await recordTurnChange(this.storage, id, patch.change, at, this.keepsLastTurnDate(id), this.loginEndedHint)
-        : await this.question(id, patch),
-    );
+    return await this.serial.run(id, async () => {
+      if (patch.kind === 'turn')
+        return await recordTurnChange(
+          this.storage,
+          id,
+          patch.change,
+          at,
+          this.keepsLastTurnDate(id),
+          this.loginEndedHint,
+        );
+      if (patch.kind === 'runtime') return await this.runtime(id, patch);
+      return await this.question(id, patch);
+    });
+  }
+
+  /**
+   * The model the harness reported, merged into the document under the lock and only when something changed:
+   * it is decided against the document as it is NOW, so a worker's copy one write behind cannot undo a newer one.
+   */
+  private async runtime(id: SessionId, patch: RuntimePatch): Promise<boolean> {
+    let written = false;
+    try {
+      await this.storage.updateState(id, raw => {
+        const verified = SessionStateSchema.safeParse(raw);
+        if (!verified.success) return raw;
+        const decided = observedModelStatePatch(verified.data, patch.observed);
+        if (Object.keys(decided).length === 0) return raw;
+        written = true;
+        return { ...(raw as Record<string, unknown>), ...decided } as typeof raw;
+      });
+    } catch (error) {
+      if (error instanceof InvalidStateDocumentError) return false;
+      throw error;
+    }
+    return written;
   }
 
   /**

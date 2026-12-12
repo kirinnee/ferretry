@@ -106,12 +106,25 @@ export const VoiceEngineViewSchema = z.strictObject({
 });
 export type VoiceEngineView = z.infer<typeof VoiceEngineViewSchema>;
 
+/** One word a decode heard and when, in ms from the start of the audio it was given (the engine's own token times). */
+export interface HeardWord {
+  readonly text: string;
+  /** Where its first token starts. */
+  readonly startMs: number;
+  /** Where its last token starts (a word's tokens are told apart by their starts). */
+  readonly lastMs: number;
+  /** Where its last token ends. */
+  readonly endMs: number;
+}
+
 /** What one decode answers. Never stored: the text goes to whoever asked. */
 export interface VoiceTranscription {
   readonly text: string;
   readonly decodeMs: number;
   /** `decodeMs` divided by the audio's length: below 1 is faster than real time. */
   readonly realTimeFactor: number;
+  /** The words with their times, when the engine reports them (sherpa's native engine does); absent means text only. */
+  readonly words?: readonly HeardWord[];
 }
 
 /** Voice found in 16 kHz audio, as `[start, end)` sample offsets. */

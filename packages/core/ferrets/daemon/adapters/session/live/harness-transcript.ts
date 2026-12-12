@@ -55,6 +55,18 @@ export function eventOfRecord(harness: TranscriptHarness, record: HarnessTailRec
             ? {}
             : { cacheCreationInputTokens: record.cacheCreationInputTokens }),
           ...(record.contextTokens === undefined ? {} : { contextTokens: record.contextTokens }),
+          ...(record.model === undefined ? {} : { model: record.model }),
+        },
+      };
+    case 'settings':
+      return {
+        ...base,
+        kind: 'settings',
+        role: 'system',
+        settings: {
+          ...(record.model === undefined ? {} : { model: record.model }),
+          ...(record.reasoningEffort === undefined ? {} : { reasoningEffort: record.reasoningEffort }),
+          ...(record.serviceTier === undefined ? {} : { serviceTier: record.serviceTier }),
         },
       };
     case 'compaction':
