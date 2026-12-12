@@ -158,6 +158,12 @@ text never leaves the device.
 - While it is on, voice mode never asks the machine to speak: its reply state is read as absent, exactly as for a device that
   cannot play the machine's sound, so Auto-read, live lines and the end-of-turn reading all go to the device's voice, and no
   "cannot play" note is shown (nothing failed). Turning it on mid-chat moves the next line, with no new stream.
+- **Each `<voice>` line is said as it lands (V1).** `app/lib/voice-mode/device-live-lines.ts` hands every closed line to
+  `speechSynthesis` at once, one at a time behind the line being said, with the machine voice's queue rule (the first line, a line
+  being said and the newest are never dropped; a waiting line known to be progress is dropped when a newer one arrives). The
+  end-of-turn reading says only what was not played; a line that failed or was cancelled by another reading is read then. The
+  microphone is muted (zero samples) while a line is said, and **Mute reply voice** stops it and refuses the next. Not built:
+  talking over it (V3) and telling the ferret where it was cut (V4).
 - **Hear it** speaks one sentence in that voice inside the tap (a browser allows speech only from one). A device with no voice
   says so instead of staying silent. Which device voice is used is the Read aloud voice picker's.
 - Without the choice, the device's voice is still the **fallback** whenever the machine has no reply voice, fails to start, or
