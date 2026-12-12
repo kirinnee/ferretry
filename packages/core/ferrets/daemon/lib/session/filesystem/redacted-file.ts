@@ -1,6 +1,6 @@
 import type { RedactionScope } from '@ferretry/kernel/contract';
 import { MIN_SECRET_VALUE_LENGTH } from '@ferretry/std/secret-reference';
-import { unnamedSecretRanges } from '@ferretry/std/credential-words';
+import { fileSecretRanges, pemReach } from '@ferretry/std/credential-words';
 import { scopeLines, sliced, turn, withoutBreak, type Pace } from './scope-lines.ts';
 
 /**
@@ -142,6 +142,9 @@ async function withBreak(contents: readonly string[], ending: string, pace: Pace
   return out;
 }
 
+/** How far past a stretch's end the scan reaches for the end of the line, so a key and its value are seen together. */
+const LINE_REACH = 4096;
+
 /** The longest stretch of text one unnamed-secret scan is given. A single token longer than this is not cut (its entropy is of the whole run). */
 const SCAN_CHARS = 128 * 1024;
 
@@ -160,15 +163,26 @@ function inRun(code: number): boolean {
 }
 
 /**
- * `unnamedSecretRanges` of the text, scanned in stretches that end where no run of its alphabet (or its `=` padding)
+ * `fileSecretRanges` of the text (a long high-entropy run, a key shape such as `AKIA…`, a credential-named key's value, a
+ * URL password: what the file body shows starred whatever the vault holds), scanned in stretches that end where no run of its alphabet (or its `=` padding)
  * can cross, so every run is seen whole and the ranges are the very ones the whole text gives. `first` stops at the first.
  */
-async function unnamedRanges(text: string, pace: Pace, first = false): Promise<{ start: number; end: number }[]> {
+export async function unnamedRanges(
+  text: string,
+  pace: Pace,
+  first = false,
+): Promise<{ start: number; end: number }[]> {
   const found: { start: number; end: number }[] = [];
   for (let start = 0; start < text.length; ) {
     let end = Math.min(text.length, start + SCAN_CHARS);
     while (end < text.length && inRun(text.charCodeAt(end))) end++;
-    for (const range of unnamedSecretRanges(text.slice(start, end)))
+    // A key and its value (`password = …`, a URL's `user:PASS@`) are not one run: end the stretch at the line's end when
+    // it is near, so a key is never cut from its value. A line longer than that is cut where no run crosses, as before.
+    const line = text.indexOf('\n', end);
+    if (end < text.length && line !== -1 && line - end <= LINE_REACH) end = line;
+    // A PEM private key is read whole: a stretch never ends between its BEGIN and its END (its short last line is no run).
+    end = pemReach(text, start, end);
+    for (const range of fileSecretRanges(text.slice(start, end)))
       found.push({ start: start + range.start, end: start + range.end });
     if (first && found.length > 0) return found;
     start = end;
