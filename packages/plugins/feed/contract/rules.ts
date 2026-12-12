@@ -39,7 +39,7 @@ export const FEED_SIGNATURE_CONTEXT = 'ferretry-model-feed-v1\n';
  * and it never accepts an unsigned feed.
  */
 export const FEED_KEYS: { readonly current: string; readonly next: string } = {
-  current: '',
+  current: 'MCowBQYDK2VwAyEAiO8D69uFFf1eTuMzWghKc3zGuSbcNYeKsahnNLmVy6A',
   next: '',
 };
 
