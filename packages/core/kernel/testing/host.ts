@@ -84,7 +84,8 @@ import {
 import { undeclaredUpdateHost } from '../host/adapters/update-host.ts';
 import { PRODUCT_BINARIES } from '../host/binaries.ts';
 import { NO_HOST_FACTS } from '../host/no-host-facts.ts';
-import type { DaemonTimings, LoopPort } from '../contract/ports.ts';
+import type { DaemonTimings, LoopPort, RelayDirectoryChoice } from '../contract/ports.ts';
+import { HOSTED_RELAY_DIRECTORY } from '../host/relay-directory.ts';
 import { DEFAULT_DAEMON_TIMINGS } from '../host/session/timings.ts';
 import {
   addedSecretReferenceSentences,
@@ -367,6 +368,8 @@ export interface TestHostOptions {
   readonly updateHost?: UpdateHostPort;
   /** What `kernel.timings` answers. Default: the shipped numbers (`DEFAULT_DAEMON_TIMINGS`). */
   readonly timings?: DaemonTimings;
+  /** What `kernel.relayDirectory` answers. Default: the build's hosted directory. */
+  readonly relayDirectory?: RelayDirectoryChoice;
   /** What `kernel.loop.blockedMs()` answers. Default: 0 (the loop never blocked). */
   readonly loopBlockedMs?: () => number;
   /** What `kernel.loop.observe` does with an observer. Default: nothing is ever heard (the test host runs no tick). */
@@ -1689,7 +1692,7 @@ async function start(world: World): Promise<TestHost> {
         const rootFolders = pool?.folders ?? testMadeFolders;
         const rootFolderExists = (path: string): boolean =>
           rootFolders.has(path) ||
-          [...rootFiles.keys(), ...rootLinks.keys(), ...rootFolders].some(key => key.startsWith(path + '/'));
+          [...rootFiles.keys(), ...rootLinks.keys(), ...rootFolders].some(key => key.startsWith(`${path}/`));
         if (!(manifest.permissions?.roots ?? []).includes(name) || !mayHoldRoot(manifest.id, name)) {
           // The real host's refusal for the one root whose twin is the real rules (`testing/project-files.ts`).
           if (name === 'project-files') throw new RootError('not_declared');
@@ -2478,7 +2481,7 @@ async function start(world: World): Promise<TestHost> {
                   let at = pool.base;
                   pool.folders.add(at);
                   for (const segment of segments) {
-                    at += '/' + segment;
+                    at += `/${segment}`;
                     if (pool.files.has(at))
                       throw new RootError(method === 'ensurePrivateDirectory' ? 'outside' : 'link_escape');
                     pool.folders.add(at);
@@ -2829,6 +2832,7 @@ async function start(world: World): Promise<TestHost> {
         options.processes ?? NO_PROCESS_TABLE,
       ),
       timings: options.timings ?? DEFAULT_DAEMON_TIMINGS,
+      relayDirectory: options.relayDirectory ?? HOSTED_RELAY_DIRECTORY,
       loop: {
         blockedMs: options.loopBlockedMs ?? (() => 0),
         observe: options.loopObserve ?? ((): (() => void) => () => {}),

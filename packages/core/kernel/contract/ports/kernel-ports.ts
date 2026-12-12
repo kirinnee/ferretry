@@ -21,6 +21,7 @@ import type { LoopPort } from './loop.ts';
 import type { PathsPort } from './paths.ts';
 import type { ProcessesPort } from './processes.ts';
 import type { PublicDoorPort } from './public-door.ts';
+import type { RelayDirectoryChoice } from './relay-directory.ts';
 import type { RetentionPort } from './retention.ts';
 import type { RootsPort } from './roots.ts';
 import type { ScratchPort } from './scratch.ts';
@@ -88,6 +89,11 @@ export interface KernelPorts {
    * (R247). Read-only; Access's idle expiry counts in `idleDayMs`.
    */
   readonly timings: DaemonTimings;
+  /**
+   * Which relay directory this daemon discovers from: the host read `FY_RELAY_DIRECTORY_ORIGIN` once at boot, so no
+   * plugin reads the environment and `off` really keeps the daemon off the hosted service (Connections).
+   */
+  readonly relayDirectory: RelayDirectoryChoice;
   /** How blocked this daemon's event loop has been, read-only and open to every plugin ({@link LoopPort}). */
   readonly loop: LoopPort;
   /** This plugin's OWN secrets, for its own daemon-side use: declared, named by its own config, known to the Vault. */

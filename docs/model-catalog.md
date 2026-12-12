@@ -212,8 +212,10 @@ reads.
 
 **Switches.** `FY_MODEL_CATALOG=off` follows no published catalog; `FY_MODEL_CATALOG_ORIGIN=<origin>`
 reads it from another origin (a self-hosted app built from this repository). Every test tier runs with
-`FY_MODEL_CATALOG=off`, `FY_LOCAL_MODELS=off`, `FY_RELAY_DIRECTORY_ORIGIN=off` and `FY_UPDATE_CHECK=off` (`packages/daemon/tests/support/offline-environment.ts`,
-preloaded by each `bunfig.*.toml`), and refuses any in-process fetch to a Ferretry-hosted origin or GitHub's release API.
+`FY_MODEL_CATALOG=off`, `FY_LOCAL_MODELS=off`, `FY_RELAY_DIRECTORY_ORIGIN=off` and `FY_UPDATE_CHECK=off` (`packages/core/kernel/tests/support/offline-guard.ts`,
+preloaded by each `bunfig.*.toml`), and refuses any in-process fetch or socket to the hosted relay. A test that boots a real
+`fyd` starts it through `testDaemon` (`packages/core/kernel/testing/test-daemon.ts`), which preloads the same guard in the
+daemon and makes it exit once the test process is gone, even if that process was killed.
 
 ### How to update the model list
 
