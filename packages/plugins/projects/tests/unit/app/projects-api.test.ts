@@ -15,6 +15,8 @@ import {
   REMOVE_ROUTE,
   registerProject,
   removeProject,
+  SCAN_ROUTE,
+  scanProjectRepos,
 } from '../../../app/lib/projects-api.ts';
 import type { ProjectId, ProjectInfo } from '../../../contract/index.ts';
 
@@ -319,5 +321,60 @@ describe('what a registration says about the folders around it (B5-19 S2)', () =
     expect(insideProjectOf(Object.assign(new Error('x'), { code: 'inside_project' }))).toBeUndefined();
     expect(insideProjectOf('boom')).toBeUndefined();
     expect(insideProjectOf(undefined)).toBeUndefined();
+  });
+});
+
+describe('a repo scan is followed to its end (B5-19 S4)', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+  const SCAN_JOB = { ...JOB, kind: 'scan', phase: 'scanning' };
+  const ANSWER = { repos: [{ path: 'app' }], truncated: false };
+  const noWait = async () => undefined;
+
+  test('POSTs the project’s scan once, reads the job telling onProgress the live counts, and answers what the plain route answers', async () => {
+    const readings = [
+      { ...SCAN_JOB, foldersChecked: 40, reposFound: 1 },
+      { ...SCAN_JOB, foldersChecked: 312, reposFound: 3 },
+      { ...SCAN_JOB, phase: 'done', foldersChecked: 312, reposFound: 3, repos: ANSWER },
+    ];
+    const { fake, calls } = client(route => (route === SCAN_ROUTE ? SCAN_JOB : readings.shift()));
+    const heard: unknown[] = [];
+
+    const answer = await scanProjectRepos(fake, ID, {
+      onProgress: job => heard.push([job.phase, job.foldersChecked, job.reposFound]),
+      wait: noWait,
+    });
+
+    expect(answer).toEqual(ANSWER);
+    expect(calls.map(call => call.route)).toEqual([SCAN_ROUTE, JOB_ROUTE, JOB_ROUTE, JOB_ROUTE]);
+    expect(calls[0]?.init).toEqual({ params: { id: ID } });
+    expect(heard).toEqual([
+      ['scanning', undefined, undefined],
+      ['scanning', 40, 1],
+      ['scanning', 312, 3],
+      ['done', 312, 3],
+    ]);
+  });
+  test('a failed scan throws the daemon’s sentence; leaving stops the reading; a forgotten job says so', async () => {
+    const { fake } = client(route =>
+      route === SCAN_ROUTE ? SCAN_JOB : { ...SCAN_JOB, phase: 'failed', message: 'no project 1' },
+    );
+    await expect(scanProjectRepos(fake, ID, { wait: noWait })).rejects.toThrow('no project 1');
+
+    const controller = new AbortController();
+    const { fake: running, calls } = client(route => (route === SCAN_ROUTE ? SCAN_JOB : SCAN_JOB));
+    await expect(
+      scanProjectRepos(running, ID, { signal: controller.signal, wait: async () => controller.abort() }),
+    ).rejects.toThrow(CLONE_STOPPED);
+    expect(calls.map(call => call.route)).toEqual([SCAN_ROUTE]);
+
+    const gone = Object.assign(new Error('no such job'), { status: 404 });
+    const { fake: forgot } = client(route => (route === SCAN_ROUTE ? SCAN_JOB : gone));
+    await expect(scanProjectRepos(forgot, ID, { wait: noWait })).rejects.toThrow(CLONE_FORGOTTEN);
+  });
+  test('a refusal of the start itself (a 403 for a folder outside the home) goes through as it is, with no job read', async () => {
+    const refusal = Object.assign(new Error('this needs a passkey first'), { status: 403 });
+    const { fake, calls } = client(() => refusal);
+    await expect(scanProjectRepos(fake, ID, { wait: noWait })).rejects.toThrow('this needs a passkey first');
+    expect(calls.map(call => call.route)).toEqual([SCAN_ROUTE]);
   });
 });

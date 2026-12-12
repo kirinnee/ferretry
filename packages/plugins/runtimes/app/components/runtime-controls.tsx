@@ -48,7 +48,7 @@ import {
   requireRuntimeModelCatalogHarness,
   runtimeModelCatalogErrorMessage,
 } from '../lib/runtime-models.ts';
-import { contextWords, CUSTOM_MODEL_ID, groupByTier, Loading, Spinner } from '@ferretry/app/ui';
+import { ActionButton, contextWords, CUSTOM_MODEL_ID, groupByTier, Loading, Spinner } from '@ferretry/app/ui';
 import { harnessWords, unsupportedHarnessSentence } from '../../contract/harness-words.ts';
 import { callFailure } from '../lib/client.ts';
 import type { RuntimeControlApi, RuntimeControlCommand } from '../lib/runtime-switch.ts';
@@ -411,7 +411,7 @@ export function RuntimeModelControls({
       {codexPickerFallback ? (
         <NativePickerButton
           disabled={submitting || promptRefused}
-          onClick={() => void runModelCommand()}
+          onAction={() => runModelCommand()}
           submitting={submitting}
         />
       ) : null}
@@ -436,27 +436,24 @@ function UnusableHarness({ harness, title }: { readonly harness: string; readonl
 /** The shared Codex escape hatch, so both sheets offer it identically. */
 function NativePickerButton({
   disabled,
-  onClick,
+  onAction,
   submitting,
 }: {
   readonly disabled: boolean;
-  readonly onClick: () => void;
+  readonly onAction: () => Promise<void>;
   readonly submitting: boolean;
 }) {
   return (
-    <button
+    <ActionButton
       className="kt-btn !h-auto !justify-between !whitespace-normal !text-left mt-3 flex min-h-[44px] w-full min-w-[44px] items-center gap-sm py-2"
-      disabled={disabled}
-      onClick={onClick}
+      disabled={disabled || submitting}
+      onAction={onAction}
+      busyLabel="Opening native picker…"
+      icon={<Terminal aria-hidden="true" className="shrink-0" size={15} />}
       type="button"
     >
-      <span>{submitting ? 'Opening native picker…' : 'Use native picker in Terminal'}</span>
-      {submitting ? (
-        <Spinner className="shrink-0" size={15} wait />
-      ) : (
-        <Terminal aria-hidden="true" className="shrink-0" size={15} />
-      )}
-    </button>
+      Use native picker in Terminal
+    </ActionButton>
   );
 }
 
@@ -1180,7 +1177,7 @@ export function RuntimeEffortControls({
           {codexPickerFallback ? (
             <NativePickerButton
               disabled={submitting || promptRefused}
-              onClick={() => void openCodexPickerFallback()}
+              onAction={openCodexPickerFallback}
               submitting={submitting}
             />
           ) : null}

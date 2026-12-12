@@ -13,7 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@ferretry/app/ui';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
-import { Button, Loading } from '@ferretry/app/ui';
+import { Button, Loading, Spinner } from '@ferretry/app/ui';
 import { CatalogSheet, FailureLine, SharingOffPanel } from './catalog-parts.tsx';
 import { MarkedText } from './catalog-review-view.tsx';
 import { listMembers } from './catalog-shares-api.ts';
@@ -148,6 +148,11 @@ export function VersionsSheet({
     }
   };
 
+  /** The press is instant: it opens the comparison and starts the read (the spinner on the button), or closes it. */
+  const toggleChanges = (line: VersionLine): void => {
+    void showChanges(line);
+  };
+
   const run = async (chosen: Ask, current: number): Promise<void> => {
     setBusy(true);
     setFailure(null);
@@ -229,7 +234,13 @@ export function VersionsSheet({
                         size="sm"
                         variant="ghost"
                         aria-expanded={compare?.version === line.version}
-                        onClick={() => void showChanges(line)}
+                        // Not `busy`: a busy button is disabled, and pressing this one again cancels a slow read.
+                        icon={
+                          compare?.version === line.version && compare.kind === 'loading' ? (
+                            <Spinner size={16} />
+                          ) : undefined
+                        }
+                        onClick={() => toggleChanges(line)}
                         data-version-changes={line.version}
                       >
                         {compare?.version === line.version
@@ -298,11 +309,12 @@ export function VersionsSheet({
                           type="button"
                           size="sm"
                           variant={asked.act === 'retire' ? 'danger' : 'primary'}
-                          disabled={busy}
+                          busy={busy}
+                          busyLabel="Saving…"
                           onClick={() => void run(asked, read.item.current)}
                           data-version-confirm-yes=""
                         >
-                          {busy ? 'Saving…' : ASK_BUTTON[asked.act](asked.version)}
+                          {ASK_BUTTON[asked.act](asked.version)}
                         </Button>
                         <Button
                           type="button"

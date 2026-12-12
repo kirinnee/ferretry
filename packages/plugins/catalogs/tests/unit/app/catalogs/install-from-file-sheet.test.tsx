@@ -13,6 +13,7 @@ import { choose as chooseOption, labelsOf, shownBy } from '../support/select-box
 import { runAsync } from '@ferretry/app/testing';
 import { settleUntil } from '@ferretry/app/testing';
 import { watchedCrypto } from '../support/watched-crypto.ts';
+import { deferred } from '../support/shared-screens.ts';
 
 /** Earlier files in the same run can leave screens behind, and the queries here read the whole document. */
 beforeEach(() => {
@@ -251,6 +252,40 @@ describe('the review and the install', () => {
         replaces: { installId: INSTALL_ID, version: 2 },
       }),
   };
+
+  it('Review and Install spin while they wait, send once, and stop on a refusal', async () => {
+    const reviewing = deferred<ReturnType<typeof agreeingPreview>>();
+    const installing = deferred<unknown>();
+    installing.promise.catch(() => undefined);
+    const { fake, view } = await open({
+      ...secretsReady,
+      [RUNTIME_PREVIEW]: () => reviewing.promise,
+      [RUNTIME_APPLY]: () => installing.promise,
+    });
+    await giveText(fileText);
+    await pickItem(MCP_ID);
+    await pickRuntime();
+    await tap('[data-catalog-preview]');
+    await tap('[data-catalog-preview]');
+    expect(q('[data-catalog-preview]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-catalog-preview]')?.textContent).toContain('Reading…');
+    expect(fake.calls.filter(call => call.path === '/v1/catalog-installs/runtime/preview')).toHaveLength(1);
+    reviewing.resolve(agreeingPreview());
+    await settleUntil(idle, 'the review', runAsync);
+    expect(q('[data-catalog-preview]')?.getAttribute('aria-busy')).toBeNull();
+    await choose('[data-catalog-secret="ACME_TOKEN"]', 'ACME_TOKEN');
+    await choose('[data-catalog-secret="ACME_REGION"]', 'Leave unbound');
+    await tap('[data-catalog-install]');
+    await tap('[data-catalog-install]');
+    expect(q('[data-catalog-install]')?.getAttribute('aria-busy')).toBe('true');
+    expect(q('[data-catalog-install]')?.textContent).toContain('Installing…');
+    expect(fake.calls.filter(call => call.path === '/v1/catalog-installs/runtime')).toHaveLength(1);
+    installing.reject(new DaemonCallError(500, 'x', 'boom'));
+    await settleUntil(idle, 'the refusal', runAsync);
+    expect(q('[data-catalog-install]')?.getAttribute('aria-busy')).toBeNull();
+    expect(q('[data-catalog-failure]')).not.toBeNull();
+    await view.unmount();
+  });
 
   it('previews, makes every secret an explicit choice, and installs once confirmed', async () => {
     const installed = { install: installRecord('mcp', 'acme-mcp'), notes: ['Added it to the profile.'] };
