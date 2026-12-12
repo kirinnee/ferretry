@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { generateKeyPairSync, createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
@@ -156,20 +156,43 @@ describe('signing', () => {
 });
 
 describe('the command line, run by plain node (the sign job installs nothing)', () => {
-  const run = (args: string[], stdin: string) =>
-    Bun.spawnSync(
-      ['node', '--experimental-strip-types', '--no-warnings', join(import.meta.dir, '../../scripts/sign.ts'), ...args],
-      {
-        stdin: new TextEncoder().encode(stdin),
-      },
-    );
+  const feedDir = join(import.meta.dir, '../..');
+  const stdSource = join(feedDir, '../../std/src/canonical-json.ts');
+
+  /**
+   * A private copy of the signer and its rules, at the same relative layout, whose `FEED_KEYS.current` is `current`: the
+   * shipped CLI trusts only what is compiled into `contract/rules.ts`, so a test that signs with its own key must compile
+   * that key into its OWN copy. The production script gets no switch, flag or variable; and the result does not depend on
+   * what the real `rules.ts` holds (empty before the key pull request, the real key after it).
+   */
+  function cliCopy(root: string, current: string): string {
+    const copyFeed = join(root, 'packages/plugins/feed');
+    mkdirSync(join(copyFeed, 'scripts'), { recursive: true });
+    mkdirSync(join(copyFeed, 'contract'), { recursive: true });
+    mkdirSync(join(root, 'packages/std/src'), { recursive: true });
+    copyFileSync(stdSource, join(root, 'packages/std/src/canonical-json.ts'));
+    copyFileSync(join(feedDir, 'scripts/sign.ts'), join(copyFeed, 'scripts/sign.ts'));
+    const rules = readFileSync(join(feedDir, 'contract/rules.ts'), 'utf8');
+    const set = rules.replace(/^(\s*current:\s*)'[^']*',$/mu, `$1'${current}',`);
+    if (set === rules && !rules.includes(`current: '${current}'`))
+      throw new Error('rules.ts has no current slot to set');
+    writeFileSync(join(copyFeed, 'contract/rules.ts'), set);
+    return join(copyFeed, 'scripts/sign.ts');
+  }
+
+  const run = (script: string, args: string[], stdin: string) =>
+    Bun.spawnSync(['node', '--experimental-strip-types', '--no-warnings', script, ...args], {
+      stdin: new TextEncoder().encode(stdin),
+    });
 
   test('writes feed.json and _headers and says deploy=true; with nothing changed it writes nothing', () => {
     const dir = mkdtempSync(join(tmpdir(), 'feed-sign-'));
     try {
       const key = testKey();
+      const script = cliCopy(join(dir, 'copy'), key.spki);
       writeFileSync(join(dir, 'unsigned.json'), JSON.stringify(good()));
       const first = run(
+        script,
         ['--unsigned', join(dir, 'unsigned.json'), '--out-dir', join(dir, 'a'), '--now', new Date(NOW).toISOString()],
         key.pem,
       );
@@ -179,6 +202,7 @@ describe('the command line, run by plain node (the sign job installs nothing)', 
       expect(SignedFeedSchema.safeParse(JSON.parse(text)).success).toBe(true);
       expect(readFileSync(join(dir, 'a/_headers'), 'utf8')).toContain('Cache-Control');
       const again = run(
+        script,
         [
           '--unsigned',
           join(dir, 'unsigned.json'),
@@ -198,12 +222,33 @@ describe('the command line, run by plain node (the sign job installs nothing)', 
     }
   });
 
+  test('refuses, exit 1 with the reason and nothing written, a stored key that is not the compiled one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'feed-sign-'));
+    try {
+      const [stored, compiled] = [testKey(), testKey()];
+      const script = cliCopy(join(dir, 'copy'), compiled.spki);
+      writeFileSync(join(dir, 'unsigned.json'), JSON.stringify(good()));
+      const result = run(script, ['--unsigned', join(dir, 'unsigned.json'), '--out-dir', join(dir, 'a')], stored.pem);
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout.toString()).toBe('');
+      expect(result.stderr.toString()).toContain('neither FEED_KEYS.current nor FEED_KEYS.next');
+      expect(result.stdout.toString() + result.stderr.toString()).not.toContain('PRIVATE');
+      expect(existsSync(join(dir, 'a'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('a bad feed exits 1 with a sentence, before the key is read, and never prints the key', () => {
     const dir = mkdtempSync(join(tmpdir(), 'feed-sign-'));
     try {
       const key = testKey();
       writeFileSync(join(dir, 'unsigned.json'), JSON.stringify({ models: { anthropic: ['bad id'] } }));
-      const result = run(['--unsigned', join(dir, 'unsigned.json'), '--out-dir', join(dir, 'a')], key.pem);
+      const result = run(
+        join(feedDir, 'scripts/sign.ts'),
+        ['--unsigned', join(dir, 'unsigned.json'), '--out-dir', join(dir, 'a')],
+        key.pem,
+      );
       expect(result.exitCode).toBe(1);
       expect(result.stderr.toString()).toContain('grammar refuses');
       expect(result.stdout.toString() + result.stderr.toString()).not.toContain('PRIVATE');
