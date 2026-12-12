@@ -51,11 +51,13 @@ export const reposSummary = (repos: readonly ProjectRepo[]): string => {
 export const truncationNote = (by: RepoTruncation | undefined): string | undefined =>
   by === 'folders'
     ? `Stopped after ${SCAN_FOLDER_LIMIT.toLocaleString('en-US')} folders. Repos deeper in may be missing.`
-    : by === 'repos'
-      ? `Showing the first ${MAX_PROJECT_REPOS} repos. There may be more.`
-      : by === 'refused'
-        ? 'Some folders could not be read, so repos in them may be missing.'
-        : undefined;
+    : by === 'time'
+      ? 'Stopped early because the scan ran out of time. Repos in folders not reached may be missing.'
+      : by === 'repos'
+        ? `Showing the first ${MAX_PROJECT_REPOS} repos. There may be more.`
+        : by === 'refused'
+          ? 'Some folders could not be read, so repos in them may be missing.'
+          : undefined;
 
 /** An older project that sits inside this one: said, never acted on. */
 export const containedNote = (project: ProjectRef): string =>

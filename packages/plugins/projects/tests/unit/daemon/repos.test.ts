@@ -223,11 +223,76 @@ describe('scanning a project folder for repositories', () => {
   test('a spent clock stops the walk where it stands, keeps what it found and says it did not see everything', async () => {
     const tree: Record<string, readonly string[]> = { [P]: ['a', 'b', 'c', 'd'] };
     for (const name of ['a', 'b', 'c', 'd']) tree[`${P}/${name}`] = ['x'];
-    let left = 2;
     const { browser, opened } = browserOf(tree, [`${P}/a`]);
-    const found = await scanRepos(P, { browser, expired: () => left-- <= 0 });
+    const found = await scanRepos(P, { browser, expired: () => opened.length >= 2 });
     expect(opened.length).toBe(2);
-    expect(found).toMatchObject({ repos: [{ path: 'a' }], truncated: true, truncatedBy: 'folders' });
+    expect(found).toMatchObject({ repos: [{ path: 'a' }], truncated: true, truncatedBy: 'time' });
+  });
+  test('a spent clock inside one wide folder stops its children where they stand and keeps the partial list', async () => {
+    const names = Array.from({ length: 40 }, (_, i) => `r${String(i).padStart(2, '0')}`);
+    const tree: Record<string, readonly string[]> = { [P]: names };
+    for (const name of names) tree[`${P}/${name}`] = ['x'];
+    const { browser } = browserOf(
+      tree,
+      names.map(name => `${P}/${name}`),
+    );
+    let looks = 0;
+    const found = await scanRepos(P, { browser, expired: () => ++looks > 20 });
+    expect(found.truncated).toBe(true);
+    expect(found.truncatedBy).toBe('time');
+    expect(found.repos.length).toBeGreaterThan(0);
+    expect(found.repos.length).toBeLessThan(40);
+    expect(found.repos.map(repo => repo.path)).toEqual(names.slice(0, found.repos.length));
+  });
+  test('a clock spent before the first batch of a wide folder reads none of its children', async () => {
+    const names = Array.from({ length: 20 }, (_, i) => `r${i}`);
+    const tree: Record<string, readonly string[]> = { [P]: names };
+    for (const name of names) tree[`${P}/${name}`] = ['x'];
+    const { browser, probed } = browserOf(
+      tree,
+      names.map(name => `${P}/${name}`),
+    );
+    let looks = 0;
+    const found = await scanRepos(P, { browser, expired: () => ++looks > 1 });
+    expect(found).toMatchObject({ repos: [], truncated: true, truncatedBy: 'time' });
+    expect(probed.filter(path => path.startsWith(`${P}/r`))).toEqual([]);
+  });
+  test('every accepted child is read in the batched pass: taking a checkout in does no disk read of its own', async () => {
+    const names = ['a', 'b', 'c', 'd', 'e'];
+    const tree: Record<string, readonly string[]> = { [P]: names };
+    for (const name of names) tree[`${P}/${name}`] = ['x'];
+    const { browser, probed } = browserOf(
+      tree,
+      names.map(name => `${P}/${name}`),
+      {},
+      { configs: { [`${P}/a`]: '[remote "origin"]\n\turl = git@github.com:o/a.git\n' } },
+    );
+    let readsAtFirstRepo: number | undefined;
+    const found = await scanRepos(P, {
+      browser,
+      progress: ({ reposFound }) => {
+        if (reposFound > 0) readsAtFirstRepo ??= probed.length;
+      },
+    });
+    expect(found.repos.map(repo => repo.path)).toEqual(names);
+    // hasGit + the config + the .git file, for each of the five (and the project folder's own .git look): all of them were
+    // read before the first one was taken in, so taking one in reads nothing.
+    expect(readsAtFirstRepo).toBe(probed.length);
+    expect(probed.length).toBe(names.length * 3 + 1);
+    expect(found.repos[0]).toMatchObject({ provider: 'github', remote: 'https://github.com/o/a' });
+  });
+  test('a child on another disk, or one the sign-in look rejects, is still never read for a .git', async () => {
+    const tree: Record<string, readonly string[]> = { [P]: ['mnt', 'auth', 'ok'] };
+    for (const name of ['mnt', 'auth', 'ok']) tree[`${P}/${name}`] = ['x'];
+    const { browser, probed } = browserOf(
+      tree,
+      [`${P}/mnt`, `${P}/auth`, `${P}/ok`],
+      {},
+      { signIn: [`${P}/auth`], devices: { [`${P}/mnt`]: 'd2' } },
+    );
+    const found = await scanRepos(P, { browser });
+    expect(found.repos.map(repo => repo.path)).toEqual(['ok']);
+    expect(probed.filter(path => path.includes('/mnt') || path.includes('/auth'))).toEqual([]);
   });
   test('a project folder that is not there answers nothing, and says the scan did not see everything', async () => {
     const found = await scanRepos('/nowhere', { browser: browserOf({}, []).browser });

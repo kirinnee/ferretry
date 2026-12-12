@@ -96,7 +96,7 @@ describe('GET /v1/projects/:id/repos', () => {
       return now;
     });
     const got = answer(await slow(callWith(undefined, { id })));
-    expect(got.json).toMatchObject({ repos: [], truncated: true, truncatedBy: 'folders' });
+    expect(got.json).toMatchObject({ repos: [], truncated: true, truncatedBy: 'time' });
   });
   test('a scan that could not see everything keeps a stored repository and its account link', async () => {
     const { registry, id, store } = await setup();
