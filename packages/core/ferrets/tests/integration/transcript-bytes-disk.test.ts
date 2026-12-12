@@ -227,7 +227,6 @@ describe('G162 the byte handle is bound to ONE opened object', () => {
   test('a host that reports NO birth time still gives every replacement generation another token, even under a reused inode (rv2 P2a)', async () => {
     const w = await world();
     await writeFile(w.target, 'PROVED');
-    const before = await lstat(w.target, { bigint: true });
     // The real root, with the one host answer the contract allows: no creation time.
     const noBirth: TranscriptBytesRoot = {
       openBytes: async file => {
@@ -237,17 +236,23 @@ describe('G162 the byte handle is bound to ONE opened object', () => {
     };
     const first = (await openTranscriptBytes(noBirth, w.file, 'codex', digest))!;
     const firstToken = first.file;
+    const firstIdentity = await lstat(w.target, { bigint: true });
     await first.close();
-    let reused = false;
-    for (let n = 0; n < 2048 && !reused; n++) {
-      await rm(w.target);
-      await writeFile(w.target, `RECREATED-${n}`);
-      const now = await lstat(w.target, { bigint: true });
-      reused = now.dev === before.dev && now.ino === before.ino;
-    }
-    // The filesystem must have handed the number out again, or this proves nothing.
-    expect(reused).toBe(true);
-    const second = (await openTranscriptBytes(noBirth, w.file, 'codex', digest))!;
+    // Reuse is SIMULATED, so it happens every time: a real filesystem decides whether a freed inode number comes back, and on
+    // a busy runner another process takes it. The replacement is a really recreated file, opened through the real root, and
+    // its (dev, ino) is reported as the first generation's, with no creation time: exactly what a reused number looks like.
+    const reusing: TranscriptBytesRoot = {
+      openBytes: async file => {
+        const opened = await noBirth.openBytes!(file);
+        return opened === undefined
+          ? undefined
+          : { ...opened, identity: { device: firstIdentity.dev, inode: firstIdentity.ino } };
+      },
+    };
+    await rm(w.target);
+    await writeFile(w.target, 'RECREATED-FIRST');
+    const second = (await openTranscriptBytes(reusing, w.file, 'codex', digest))!;
+    // The same identity and no birth time, so only the open's own nonce can tell this open from the first.
     expect(second.file).not.toBe(firstToken);
     // One handle's token never changes under it, whatever it does.
     const token = second.file;
@@ -255,6 +260,16 @@ describe('G162 the byte handle is bound to ONE opened object', () => {
     await second.stat();
     expect(second.file).toBe(token);
     await second.close();
+    // And every further generation under that one reused identity is another token again.
+    const tokens = new Set<string>([firstToken, token]);
+    for (let n = 0; n < 8; n++) {
+      await rm(w.target);
+      await writeFile(w.target, `RECREATED-${n}`);
+      const next = (await openTranscriptBytes(reusing, w.file, 'codex', digest))!;
+      tokens.add(next.file);
+      await next.close();
+    }
+    expect(tokens.size).toBe(10);
   });
 
   test('a token is a digest of the path and the object’s identity: the same identity and birth give the same token, another birth another', async () => {
