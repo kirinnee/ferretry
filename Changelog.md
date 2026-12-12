@@ -1,3 +1,9 @@
+## [4.297.0](https://github.com/kirinnee/ferretry/compare/v4.296.4...v4.297.0) (2026-12-12)
+
+### Features
+
+* **relay:** the hosted relay can refuse a daemon too old to hibernate ([1d2e6e1](https://github.com/kirinnee/ferretry/commit/1d2e6e1bab1a22a7133d2fe80117dfe434f994af))
+
 ## [4.296.4](https://github.com/kirinnee/ferretry/compare/v4.296.3...v4.296.4) (2026-12-12)
 
 ### Fixes

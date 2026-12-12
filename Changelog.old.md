@@ -1,3 +1,11 @@
+## [4.296.4](https://github.com/kirinnee/ferretry/compare/v4.296.3...v4.296.4) (2026-12-12)
+
+### Fixes
+
+* **relay:** an orphaned rendezvous stops waking itself ([613553d](https://github.com/kirinnee/ferretry/commit/613553d72f94e40f4dc91b9e13803aad9f8bc9a2))
+* **relay:** let an idle rendezvous hibernate and batch the hosted meter ([f79f158](https://github.com/kirinnee/ferretry/commit/f79f158dc3d10cd220a30b72e28fa971832dc827))
+* **relay:** never move a pending alarm later, and retry a meter batch the control object could not take ([50d9f22](https://github.com/kirinnee/ferretry/commit/50d9f220a2fa80eac720642407317cc9324fcf0b))
+
 ## [4.296.3](https://github.com/kirinnee/ferretry/compare/v4.296.2...v4.296.3) (2026-12-11)
 
 ### Fixes
