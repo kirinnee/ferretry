@@ -8,13 +8,17 @@ import { z } from 'zod';
  * point at an account that is gone.
  */
 
-/** The most accounts one project links, and the most repositories one scan answers. */
+/** The most accounts one project links, and the most REPOSITORIES one scan answers (checkouts of one repository count once). */
 export const MAX_PROJECT_ACCOUNTS = 32;
 export const MAX_PROJECT_REPOS = 50;
 
 /** The code hosts a repository can be recognised on. A closed union so another host is one more member. */
 export const GIT_PROVIDERS = ['github'] as const;
 export type GitProvider = (typeof GIT_PROVIDERS)[number];
+
+/** Why a scan did not see everything: it hit its folder limit, it found more repositories than it keeps, or something was refused or unreadable. */
+export const REPO_TRUNCATIONS = ['folders', 'repos', 'refused'] as const;
+export type RepoTruncation = (typeof REPO_TRUNCATIONS)[number];
 
 /** One account id: text, no control characters, no padding. It is an identity of someone else's plugin, never a secret. */
 export const ProjectAccountIdSchema = z
@@ -43,6 +47,11 @@ export const ProjectRepoSchema = z.strictObject({
   /** Where `origin` points, as `https://<host>/<owner>/<name>`. Never the remote as written: it may carry a token. */
   remote: z.string().min(1).max(2048).optional(),
   provider: z.enum(GIT_PROVIDERS).optional(),
+  /**
+   * How many checkouts of this repository the project folder holds (clones of one GitHub address, or a repository and its
+   * linked work trees). `path` is the first of them. Absent means one; it is only ever written as 2 or more.
+   */
+  checkouts: z.number().int().min(1).max(100_000).optional(),
   /** The account this repository uses instead of the project's first one. Kept across scans, by path. */
   account: ProjectAccountIdSchema.optional(),
 });
@@ -59,6 +68,8 @@ export const ProjectReposAnswerSchema = z.strictObject({
   repos: z.array(ProjectRepoSchema).max(MAX_PROJECT_REPOS),
   /** The scan stopped at a bound (too many repositories or folders): there may be more. */
   truncated: z.boolean(),
+  /** Why, when `truncated`: the most useful reason when several apply (`folders`, then `repos`, then `refused`). */
+  truncatedBy: z.enum(REPO_TRUNCATIONS).optional(),
 });
 export type ProjectReposAnswer = z.infer<typeof ProjectReposAnswerSchema>;
 

@@ -3,6 +3,7 @@ import { BoardFileSchema, CardSchema, SweepFileSchema } from '@ferretry/plugin-b
 import { Database } from 'bun:sqlite';
 import { readdir, readFile, stat, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { requireLicence } from '../../../../packages/plugins/board/daemon/lib/board/licence.ts';
 import { joinTask } from '../../../../packages/plugins/board/daemon/adapters/store/card-rows.ts';
 import { boardStep } from '../../src/steps/board.ts';
 import { STEPS } from '../../src/steps/index.ts';
@@ -184,7 +185,7 @@ test('keeps the card id, the ask with its source and every mapped field; renames
   for (const v4Only of ['v', 'status', 'legacyRef', 'createdByVia']) expect(raw[v4Only]).toBeUndefined();
 });
 
-test('keeps parent, dependency and PR links, and the approval link to the ferret’s ask', async () => {
+test('keeps parent, dependency and PR links, and records the approval as a history note (no approval link)', async () => {
   const links = {
     prs: [
       {
@@ -229,8 +230,40 @@ test('keeps parent, dependency and PR links, and the approval link to the ferret
   ]);
   expect(plain(kept.links)).toEqual(links);
   expect(plain(kept.blocked)).toEqual({ on: 'external', reason: 'fake wait', since: AT });
-  expect(plain(kept.approval)).toEqual({ ferret: 'lead', id: 'A41' });
-  expect(report.kept).toContainEqual({ what: 'task approvals linked to their ferret’s ask', count: 1 });
+  // Asks are not carried and v5 numbers them from A1 again, so no approval link is written; the record is a note.
+  expect(kept.approval).toBeUndefined();
+  expect(plain(kept.history.at(-1))).toEqual({
+    seq: 2,
+    at: AT,
+    actor: { kind: 'daemon' },
+    type: 'note',
+    text: "approved on v4 by lead's ask A41 (asks not carried)",
+  });
+  expect(report.kept).toContainEqual({
+    what: 'v4 task approvals kept as history notes (the ask is not carried)',
+    count: 1,
+  });
+});
+
+test('a converted card does not use up the ferret’s ask id: a fresh v5 --approval A41 from that ferret is not refused', async () => {
+  await f.put('state/board/tasks/B3.json', v4Task('B3', { approval: { sessionId: 'lead', id: 'A41' } }));
+  await boardStep.run(f.ctx());
+  const converted = await task('B3');
+  const yes = {
+    raisedBy: 'ferret' as const,
+    raisedByFerret: 'lead',
+    subject: 'Track this on the board?',
+    options: ['Yes', 'No'],
+    answer: { by: 'owner' as const, choice: 'Yes' },
+  };
+  const optIn = { isOn: async () => false, nameOf: async () => 'Fake', answered: async () => yes };
+  await expect(
+    requireLicence(optIn, async () => false, { kind: 'ferret', ferret: 'lead' }, PROJECT, {
+      parent: undefined,
+      named: 'A41',
+      cards: async () => [converted],
+    }),
+  ).resolves.toEqual({ ferret: 'lead', id: 'A41' });
 });
 
 test('dropped cards and cards in a closed lane are kept', async () => {

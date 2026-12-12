@@ -407,13 +407,24 @@ button.fy-receipt {
 }
 /* THE LIVE ACTIVITY LINE: the harness's own verb beside the theme's busy mark (spinner.css), its live clock and tokens. */
 .fy-live-activity {
-  align-items: center;
+  /* The mark sits on the text's first baseline (B5-25: "the spinner is aligned with the text"), not on the line's middle. */
+  align-items: baseline;
   color: var(--fy-muted);
   display: flex;
   font-size: 13px;
-  gap: 10px;
+  gap: 8px;
   line-height: 1.35;
   min-width: 0;
+}
+/* A 14px mark on a 13px line: a flex item sits its bottom edge on the baseline, so dropping it 0.27em centres it on the lower-case letters. */
+.fy-live-activity-mark {
+  flex: 0 0 auto;
+  transform: translateY(0.27em);
+}
+/* Long readings wrap whole (a phone shows "1.2k tokens in" on the second line) rather than being cut off with an ellipsis. */
+.fy-live-activity-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .fy-live-activity b {
   color: var(--fy-fg);

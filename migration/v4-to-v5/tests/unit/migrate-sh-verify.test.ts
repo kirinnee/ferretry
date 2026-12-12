@@ -571,7 +571,7 @@ describe('verify: compares each field with its own v5 destination', () => {
     expect(result.out).toMatch(/panes +OK .*1 restarted by v5/);
   });
 
-  test('a different ask count is shown to the owner (REVIEW), not hidden', async () => {
+  test('asks listed in v5 are shown to the owner (REVIEW), not hidden (Asks start empty, so any are new)', async () => {
     await sb.fake('fy', [
       { match: 'ps -a --json', run: 'cat "$D/ps.v5.json"' },
       { match: 'board *', run: 'echo \'{"cards":[],"nextCursor":null}\'' },
@@ -587,7 +587,7 @@ describe('verify: compares each field with its own v5 destination', () => {
         .filter(l => /FAIL|REVIEW/.test(l))
         .join('\n'),
     );
-    expect(result.out).toMatch(/asks .* REVIEW .*v5 lists 2, the owner counted 0/);
+    expect(result.out).toMatch(/asks .* REVIEW .*v5 lists 2 open/);
   });
 });
 
@@ -835,52 +835,50 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
     await writeFile(join(sb.v4home, 'state', 'asks', 'ferrets', 'f1', 'agenda.json'), ledger(options.v5Items));
   };
 
-  test('exit 69 from fy board is not a FAIL: the carried cards and agenda items are counted and the owner is told plainly', async () => {
+  test('exit 69 from fy board is not a FAIL: the cards are counted, the agenda is said plainly to be not carried', async () => {
     await boardOff();
-    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: ['A1', 'A2', 'A9'] });
+    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: [] });
     const result = await sb.run('verify');
     expect(result.code, result.all).toBe(0);
     expect(result.out).toMatch(
       /cards \(Board is off in 5\.0\)\s+OK\s+1 cards carried, same ids \(id-list hash [0-9a-f]{12}\)/,
     );
-    expect(result.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+OK\s+2 items carried/);
+    expect(result.out).toMatch(
+      /agenda items \(Agenda is off in 5\.0\)\s+OK\s+not carried: Asks start empty in 5\.0 \(2 items stay in v4's home\)/,
+    );
     expect(result.out).toContain(
-      'Your 1 cards and 2 agenda items were kept. Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you.',
+      "Your 1 cards were kept. Your 2 agenda items were not: Asks start empty in 5.0 (they stay in v4's home). Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you.",
     );
     expect(result.out).not.toMatch(/board open .* FAIL/);
   });
 
-  test('a card or an agenda item that did not arrive is still a FAIL', async () => {
+  test('a card that did not arrive is still a FAIL, and so is a v4 agenda item that DID land in the v5 home', async () => {
     await boardOff();
     await carry({ cards: [], v4Items: ['A1', 'A2'], v5Items: ['A1'] });
     const result = await sb.run('verify');
     expect(result.code).toBe(1);
     expect(result.out).toMatch(/cards \(Board is off in 5\.0\)\s+FAIL/);
-    expect(result.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 of 2/);
+    expect(result.out).toMatch(
+      /agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 v4 agenda items are in the v5 home, but 5\.0 carries none/,
+    );
   });
 
   test('the closing by-eye list does not ask to open a card when Board is off', async () => {
     await boardOff();
-    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: ['A1'] });
+    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: [] });
     const off = await sb.run('verify');
     expect(off.out).toContain('resume one stopped ferret, reload the app on a phone');
     expect(off.out).not.toContain('open one task');
   });
 
-  test('MUST 1: a v4 ledger still named attention.json is read, so an item missing from the carried ledgers is a FAIL and a carried one is counted', async () => {
+  test('a v4 ledger still named attention.json, and the machine agenda, are counted as left in v4', async () => {
     await boardOff();
-    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: ['A1', 'A2'], v4Name: 'attention.json' });
-    const kept = await sb.run('verify');
-    expect(kept.code, kept.all).toBe(0);
-    expect(kept.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+OK\s+2 items carried/);
-    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: ['A1'], v4Name: 'attention.json' });
-    const lost = await sb.run('verify');
-    expect(lost.code).toBe(1);
-    expect(lost.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 of 2/);
-  });
-
-  test('MUST 1: the machine agenda falls back to attention.json too, and agenda.json wins when a folder has both', async () => {
-    await boardOff();
+    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: [], v4Name: 'attention.json' });
+    const old = await sb.run('verify');
+    expect(old.code, old.all).toBe(0);
+    expect(old.out).toMatch(
+      /agenda items \(Agenda is off in 5\.0\)\s+OK\s+not carried: .*\(2 items stay in v4's home\)/,
+    );
     await carry({
       cards: ['C1'],
       v4Items: ['M1'],
@@ -888,21 +886,22 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
       v4Name: 'attention.json',
       v4Dir: ['state', 'machine-agenda'],
     });
-    const lost = await sb.run('verify');
-    expect(lost.code).toBe(1);
-    expect(lost.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 of 1/);
+    const machine = await sb.run('verify');
+    expect(machine.code, machine.all).toBe(0);
+    // the two session items and the machine agenda's one
+    expect(machine.out).toMatch(/\(3 items stay in v4's home\)/);
   });
 
-  test('MUST 1: with both names in one folder only agenda.json counts (v4 and the converter never read both)', async () => {
+  test('with both names in one folder only agenda.json counts (v4 never read both)', async () => {
     await boardOff();
-    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: ['A1'] });
+    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: [] });
     await writeFile(
       join(await backup(), 'state', 'sessions', 'f1', 'attention.json'),
       JSON.stringify({ entries: [{ item: { id: 'STALE' } }] }),
     );
     const both = await sb.run('verify');
     expect(both.code, both.all).toBe(0);
-    expect(both.out).toMatch(/agenda items \(Agenda is off in 5\.0\)\s+OK\s+1 items carried/);
+    expect(both.out).toMatch(/\(1 items stay in v4's home\)/);
   });
 
   test('MUST 2: a carried card that is only {"id": ...} is a FAIL naming the file, never "kept"', async () => {

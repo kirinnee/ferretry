@@ -9,8 +9,10 @@
  *    summary, the ask (its text AND its source), premise, context, terms, brief, howToTest, owner, assignee, parent,
  *    dependencies (with the owner's override), blocked, dropped, workflow, links with the PR cache, files, order,
  *    snoozed, askedBy, visibility, visibilitySource and every instant. v5 kept v4's field names for all of them.
- *  - Renamed: `v` → `format`, `status` → `progress` (also as a `field-edited` event's `field`), `approval {sessionId,
- *    id}` → `{ferret, id}` (the same ask `A<n>` on the same ferret's ledger: Asks keeps per-ferret ask ids).
+ *  - Renamed: `v` → `format`, `status` → `progress` (also as a `field-edited` event's `field`).
+ *  - Approval: v4's `approval {sessionId, id}` names an ask, but asks are not carried (Asks start empty in 5.0) and v5
+ *    numbers asks from A1 again, so `A<n>` could name a different ask and block a fresh `--approval A<n>`. It becomes a
+ *    history `note` ("approved on v4 by <ferret>'s ask A<n> (asks not carried)") and no `approval` is written.
  *  - Actors (`createdBy`, every history `actor`/`reportedBy`, every clarification `by`) take v5's strict shape (lead
  *    decision 2026-11-07): owner `{via?}`, ferret `{name, ferret}`, daemon `{}`. The `…Via` beside an actor folds into
  *    the owner's `via`. A ferret's name is its v4 callsign (`v5FerretName`: `teammate`, else a valid `name`, else id).
@@ -134,6 +136,7 @@ interface Planned {
 interface Facts {
   namedById: number;
   migratedNotes: number;
+  approvalNotes: number;
   readonly eventFields: Set<string>;
   readonly clarificationFields: Set<string>;
 }
@@ -263,6 +266,22 @@ async function mapTask(names: FerretNames, task: V4TaskValue, facts: Facts): Pro
   );
   const events: Record<string, unknown>[] = [];
   for (const event of history) events.push(await eventOf(names, task.id, event, facts));
+  // The approval is not carried as a link: v5 numbers asks from A1 again, so `A<n>` could name a different ask and
+  // v5's licence check would refuse a fresh `--approval A<n>` from that ferret. The record stays as a history note.
+  if (approval !== undefined) {
+    const by = await names.of(approval.sessionId);
+    events.push({
+      seq: events.reduce((top, event) => Math.max(top, typeof event['seq'] === 'number' ? event['seq'] : 0), 0) + 1,
+      at: events.reduce(
+        (last, event) => (typeof event['at'] === 'string' && event['at'] > last ? event['at'] : last),
+        task.createdAt,
+      ),
+      actor: { kind: 'daemon' },
+      type: 'note',
+      text: `approved on v4 by ${by ?? approval.sessionId}'s ask ${approval.id} (asks not carried)`,
+    });
+    facts.approvalNotes++;
+  }
   const clarified: Record<string, unknown>[] = [];
   for (const item of clarifications) {
     const mapped = await withV5Actors(names, item, facts);
@@ -280,7 +299,6 @@ async function mapTask(names: FerretNames, task: V4TaskValue, facts: Facts): Pro
     createdBy: await actorOf(names, createdBy, createdByVia, facts),
     history: events,
     clarifications: clarified,
-    ...(approval === undefined ? {} : { approval: { ferret: approval.sessionId, id: approval.id } }),
   });
 }
 
@@ -406,14 +424,19 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
   const kept: KeptItem[] = [];
   const notCarried: NotCarried[] = [];
   const names = new FerretNames(ctx);
-  const facts: Facts = { namedById: 0, migratedNotes: 0, eventFields: new Set(), clarificationFields: new Set() };
+  const facts: Facts = {
+    namedById: 0,
+    migratedNotes: 0,
+    approvalNotes: 0,
+    eventFields: new Set(),
+    clarificationFields: new Set(),
+  };
 
   // ── tasks ───────────────────────────────────────────────────────────────────────────────────────────────────────
   const highest: Record<string, number> = { B: 0, F: 0, I: 0, C: 0 };
   const unknownFields = new Set<string>();
   let tasks = 0;
   let dropped = 0;
-  let approvals = 0;
   let events = 0;
   let ignored = 0;
   for (const file of await boardFiles(paths.tasks, 'state/board/tasks')) {
@@ -443,18 +466,18 @@ async function convert(ctx: StepContext): Promise<{ kept: KeptItem[]; notCarried
     }
     tasks++;
     if (task.dropped !== null) dropped++;
-    if (task.approval !== undefined) approvals++;
     events += task.history.length;
     converted.push(task);
   }
   kept.push(
     { what: 'tasks (ids unchanged; dropped and closed tasks included)', count: tasks },
     { what: 'dropped tasks', count: dropped },
-    { what: 'task approvals linked to their ferret’s ask', count: approvals },
     { what: 'task history events (actors in v5 shape)', count: events },
   );
   if (facts.migratedNotes > 0)
     kept.push({ what: 'v4 `migrated` history events kept as notes naming the legacy ref', count: facts.migratedNotes });
+  if (facts.approvalNotes > 0)
+    kept.push({ what: 'v4 task approvals kept as history notes (the ask is not carried)', count: facts.approvalNotes });
   if (facts.namedById > 0) kept.push({ what: 'ferret actors named by id (no v4 config left)', count: facts.namedById });
   if (ignored > 0) kept.push({ what: 'non-task files in state/board/tasks ignored (as v4 does)', count: ignored });
   if (unknownFields.size > 0)

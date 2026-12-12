@@ -46,3 +46,64 @@ describe('the connect card given to Projects', () => {
     expect(q(mounted.container, '[data-testid="git-done"]').textContent).toContain('Connected @hubot-fake');
   });
 });
+
+describe('the connect card for one login (B5-19 S7)', () => {
+  type Props = { connected: number; expectedLogin?: string; onConnected: (id: string) => void };
+  const panelOf = (client: unknown): ((props: Props) => never) => {
+    const provide = appHalf.shell?.hooks?.[HOOK];
+    if (provide === undefined) throw new Error('no connect hook');
+    return (provide({ client: client as never, daemon: 'workstation' }) as { panel: (props: Props) => never }).panel;
+  };
+
+  it('names the login it needs, and sends it with the start', async () => {
+    const { client, calls } = scriptedGithub({ connects: hubot });
+    const Panel = panelOf(client);
+    setSystemTime(new Date(NOW));
+    const mounted = await mount(<Panel connected={0} expectedLogin="adelphi-liong" onConnected={() => undefined} />);
+    mounts.push(mounted);
+    await settle();
+    expect(q(mounted.container, '[data-testid="git-needs-login"]').textContent).toBe(
+      'Sign in to GitHub as @adelphi-liong.',
+    );
+    await click(buttonNamed(mounted.container, 'Connect a GitHub account'));
+    await click(buttonNamed(mounted.container, 'Continue to GitHub'));
+    await settleUntil(() => calls.some(call => call.route === 'POST /v1/git-accounts/github/device'), 400);
+    const start = calls.find(call => call.route === 'POST /v1/git-accounts/github/device');
+    expect(start?.init?.body).toEqual({ signingFormat: 'ssh', expectedLogin: 'adelphi-liong' });
+    // The code card says it too, while the person signs in.
+    expect(q(mounted.container, '[data-testid="git-needs-login"]').textContent).toContain('@adelphi-liong');
+  });
+
+  it('a wrong login is said in plain words, connects nothing, and offers another try', async () => {
+    const { client } = scriptedGithub({
+      polls: [{ status: 'wrong_login', expectedLogin: 'adelphi-liong', signedInAs: 'kirinnee' }],
+      connects: hubot,
+    });
+    const Panel = panelOf(client);
+    setSystemTime(new Date(NOW));
+    const told: string[] = [];
+    const mounted = await mount(
+      <Panel connected={0} expectedLogin="adelphi-liong" onConnected={id => told.push(id)} />,
+    );
+    mounts.push(mounted);
+    await settle();
+    await click(buttonNamed(mounted.container, 'Connect a GitHub account'));
+    await click(buttonNamed(mounted.container, 'Continue to GitHub'));
+    await settleUntil(() => mounted.container.querySelector('[data-testid="git-wrong-login"]') !== null, 400);
+    expect(q(mounted.container, '[data-testid="git-wrong-login"]').textContent).toBe(
+      'You signed in as kirinnee; this step needs adelphi-liong. Sign out of GitHub in the browser, then try again.',
+    );
+    expect(told).toEqual([]);
+    expect(mounted.container.querySelector('[data-testid="git-done"]')).toBeNull();
+    expect(buttonNamed(mounted.container, 'Try again')).toBeDefined();
+  });
+
+  it('with no expected login the card is the card it was', async () => {
+    const { client } = scriptedGithub();
+    const Panel = panelOf(client);
+    const mounted = await mount(<Panel connected={0} onConnected={() => undefined} />);
+    mounts.push(mounted);
+    await settle();
+    expect(mounted.container.querySelector('[data-testid="git-needs-login"]')).toBeNull();
+  });
+});
