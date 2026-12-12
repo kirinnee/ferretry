@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
-import { type ProjectInfo, ProjectPathMustBeAbsoluteMessage } from '../../../contract/index.ts';
+import { MAX_PROJECT_JOBS, type ProjectInfo, ProjectPathMustBeAbsoluteMessage } from '../../../contract/index.ts';
 import { listRoute, registerRoute, removeRoute } from '../../../daemon/lib/routes.ts';
 import { fakeMachine, registryOver, testJobs } from './support.ts';
 
@@ -90,6 +90,29 @@ describe('POST /v1/projects', () => {
       message: 'project path is not an existing directory',
     });
     expect(store.file.projects).toEqual([]);
+  });
+});
+
+describe('POST /v1/projects with kind clone', () => {
+  const CLONE = { kind: 'clone', url: 'https://github.com/o/nitroso.git', path: '/work/nitroso' };
+
+  test('answers 202 at once with the job in its first phase, and starts the registration in the background', async () => {
+    const { registry } = over(['/work']);
+    const jobs = testJobs();
+    const response = answer(await registerRoute(registry, jobs)(callWith(CLONE)));
+    expect(response.status).toBe(202);
+    expect(response.json).toMatchObject({ kind: 'clone', phase: 'connecting' });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const id = (response.json as { id: string }).id;
+    expect(jobs.get(id)).toMatchObject({ phase: 'done', project: { path: '/work/nitroso', source: 'clone' } });
+  });
+  test('a full table of running jobs is a 429 in the table’s own words, and nothing is started', async () => {
+    const { registry, machine } = over(['/work']);
+    const jobs = testJobs();
+    for (let index = 0; index < MAX_PROJECT_JOBS; index++) jobs.startClone(() => new Promise<never>(() => undefined));
+    const refused = await failure(() => registerRoute(registry, jobs)(callWith(CLONE)));
+    expect(refused).toMatchObject({ status: 429, code: 'too_many_jobs' });
+    expect(machine.calls.some(call => call.startsWith('git clone'))).toBe(false);
   });
 });
 

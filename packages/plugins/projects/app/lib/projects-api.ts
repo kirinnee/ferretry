@@ -77,6 +77,7 @@ export const CLONE_FORGOTTEN =
 
 const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise(resolve => {
+    if (signal?.aborted === true) return resolve();
     const timer = setTimeout(resolve, ms);
     signal?.addEventListener(
       'abort',
