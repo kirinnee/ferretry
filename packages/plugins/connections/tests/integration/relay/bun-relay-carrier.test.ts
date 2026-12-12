@@ -3,7 +3,7 @@
  *
  * What is real: the socket (Bun's WebSocket, redialled by the carrier's own factory), the server on `127.0.0.1:0`,
  * the relay link and every wire frame in both directions. What is a stand-in: the rendezvous's decisions (a scripted
- * server says what each connection is told), the signer, and the CLOCK — the carrier's keepalive is five seconds (its claim probe twenty) and
+ * server says what each connection is told), the signer, and the CLOCK — the carrier's keepalive is five seconds (its claim probe five minutes) and
  * its connect deadline fifteen, so time is a fake the test advances while the sockets run on the real event loop.
  * Nothing here waits for time to pass: a test waits for an observable event, bounded by `waitFor`'s safety net.
  */
@@ -340,7 +340,7 @@ function harness(options: HarnessOptions = {}) {
 }
 
 describe('the relay carrier over real sockets', () => {
-  it('should claim the rendezvous, carry, answer a keepalive with a probe, and close its socket on stop', async () => {
+  it('should claim the rendezvous, carry, answer keepalives without waking it with a probe, and close its socket on stop', async () => {
     // Arrange
     const h = harness({ claimed: PROBING });
 
@@ -363,16 +363,15 @@ describe('the relay carrier over real sockets', () => {
     );
     should(h.carrier.status().detail).equal(undefined);
 
-    // Act — four five-second keepalive rounds, each answered before the next: a ping every round, the claim probe only on
-    // the fourth (20 s), because the probe wakes the rendezvous and the ping does not.
+    // Act — four five-second keepalive rounds, each answered before the next: a ping every round and no claim probe,
+    // because the probe wakes the rendezvous and the ping does not (the probe waits five minutes for a `held`).
     let seen = h.tapAt(0).messages;
     for (let round = 1; round <= 4; round += 1) {
       h.clock.advance(5_000);
       await waitFor(() => peer.pings === round, `keepalive ping ${String(round)}`);
-      const answers = round === 4 ? 2 : 1;
-      await h.delivered(0, seen + answers);
-      seen += answers;
-      should(peer.probes).equal(round === 4 ? 1 : 0);
+      await h.delivered(0, seen + 1);
+      seen += 1;
+      should(peer.probes).equal(0);
     }
     h.clock.advance(4_000);
 
@@ -465,7 +464,7 @@ describe('the relay carrier over real sockets', () => {
 
     // Act
     let seen = h.tapAt(0).messages;
-    for (let round = 1; round <= 4; round += 1) {
+    for (let round = 1; peer.probes === 0 && round <= 100; round += 1) {
       h.clock.advance(5_000);
       await waitFor(() => peer.pings === round, `keepalive ping ${String(round)}`);
       await h.delivered(0, seen + 1);

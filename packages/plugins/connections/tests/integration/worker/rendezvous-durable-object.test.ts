@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   HOSTED_CONTROL_OUTAGE_GRACE_MS,
+  HOSTED_METER_INTERVAL_MS,
   HOSTED_RESERVATION_RENEW_MS,
   HostedRelayControlDurableObject,
   RendezvousDurableObject,
@@ -28,6 +29,7 @@ import {
   SESSION_CLOSE_CODES,
   RELAY_PROTOCOL_ID,
   RENDEZVOUS_SESSION_ID,
+  RENDEZVOUS_SWEEP_SECONDS,
   type SessionFrame,
   type RendezvousState,
   type SessionId,
@@ -338,6 +340,49 @@ describe('rendezvous durable object', () => {
   });
 });
 
+describe('rendezvous durable object: an idle rendezvous sleeps', () => {
+  it('should arm the claim deadline, then only the slow sweep — never a heartbeat-cadence alarm', async () => {
+    const harness = makeObject();
+    await claimRendezvous(harness);
+    const [deadline, sweep] = harness.objectState.storage.alarms;
+    should(deadline).equal(harness.runtime.clock + 10_000);
+    should(sweep).equal(harness.runtime.clock + RENDEZVOUS_SWEEP_SECONDS * 1_000);
+    should(harness.objectState.storage.alarms).have.length(2);
+  });
+
+  it('should evict a dead incumbent when a fresh daemon socket arrives, rather than refuse it until a sweep', async () => {
+    // The fast sweep existed so a daemon whose network dropped was refused `4409` for at most the grace
+    // window. With the sweep slowed down so an idle rendezvous can hibernate, the arrival does it.
+    const harness = makeObject();
+    const { identity, daemonSocket } = await claimRendezvous(harness);
+    daemonSocket.drain();
+    harness.runtime.clock += HEARTBEAT_GRACE_SECONDS * 1_000 + 1;
+
+    const { daemonSocket: fresh } = await claimRendezvous(harness, undefined, '', { identity });
+
+    should(daemonSocket.closed?.code).equal(SESSION_CLOSE_CODES.heartbeatTimeout);
+    should(controlOf(fresh.drain()[0])).match({ t: 'claimed' });
+  });
+
+  it('should leave a live incumbent alone when a second daemon socket arrives', async () => {
+    const harness = makeObject();
+    const { identity, daemonSocket } = await claimRendezvous(harness);
+    harness.runtime.clock += HEARTBEAT_GRACE_SECONDS * 1_000 + 1;
+    harness.objectState.lastSeen.set(daemonSocket, new Date(harness.runtime.clock - 1_000));
+    const writes = harness.objectState.storage.writes.length;
+
+    await harness.object.fetch(socketRequest(identity.daemonId, 'daemon'));
+
+    should(daemonSocket.closed).be.null();
+    should(controlOf(harness.objectState.sockets.at(-1)?.frames()[0])).match({
+      t: 'error',
+      code: SESSION_CLOSE_CODES.rendezvousClaimed,
+    });
+    // Nothing was stale, so the sweep before the arrival wrote nothing of its own.
+    should(harness.objectState.storage.writes.length - writes).be.belowOrEqual(1);
+  });
+});
+
 describe('hosted rendezvous enforcement', () => {
   /** Which reservations were actually handed back, in the order the rendezvous gave them up. */
   function releasedBy(calls: readonly { path: string; input: unknown }[]): readonly string[] {
@@ -422,6 +467,8 @@ describe('hosted rendezvous enforcement', () => {
       payload: new Uint8Array([1, 2, 3]),
     };
     const encoded = bytesOf(frame);
+    await harness.object.metered();
+    harness.runtime.clock += HOSTED_METER_INTERVAL_MS;
     await harness.object.webSocketMessage(clientSocket, encoded);
     // Forwarded BEFORE it is metered: the meter is never on a frame's path (§13).
     should(daemonSocket.drain()).deepEqual([frame]);
@@ -470,6 +517,7 @@ describe('hosted rendezvous enforcement', () => {
       hosted.calls.length = 0;
       meterCalls = 0;
       armed = true;
+      harness.runtime.clock += HOSTED_METER_INTERVAL_MS;
       const frames = [1, 2, 3].map(sequence =>
         bytesOf({ kind: FRAME_KINDS.data, sessionId, sequence, payload: new Uint8Array(sequence) }),
       );
@@ -479,15 +527,107 @@ describe('hosted rendezvous enforcement', () => {
       const forwardedBeforeAnyAnswer = daemonSocket.drain().length;
       releaseFirst();
       await harness.object.metered();
+      // The batch that gathered behind the first report waits out the interval, with an alarm to flush it.
+      const reportsBeforeTheFlush = hosted.calls.filter(call => call.path === '/internal/meter').length;
+      const flushAlarm = harness.objectState.storage.alarms.at(-1);
+      harness.runtime.clock += HOSTED_METER_INTERVAL_MS;
+      await harness.object.alarm();
+      await harness.object.metered();
 
       // Assert
       should(forwardedBeforeAnyAnswer).equal(3);
+      should(reportsBeforeTheFlush).equal(1);
+      should(flushAlarm).equal(harness.runtime.clock);
       should(hosted.calls.filter(call => call.path === '/internal/meter').map(call => call.input)).deepEqual([
         { daemonId: identity.daemonId, bytes: frames[0]?.byteLength },
         { daemonId: identity.daemonId, bytes: (frames[1]?.byteLength ?? 0) + (frames[2]?.byteLength ?? 0), events: 2 },
       ]);
     },
   );
+
+  it('should space reports out, flush a held batch by alarm, and never let a sweep push the flush later', async () => {
+    // Every report is a billed request on the one global control object; one per round trip was most of
+    // the hosted relay's request bill.
+    const hosted = hostedEnvironment();
+    const harness = makeObject({}, hosted.environment);
+    const { identity, daemonSocket } = await claimRendezvous(harness, 'daemon_reservation');
+    const { clientSocket, sessionId } = await joinClient(harness, identity.daemonId, 'client_reservation');
+    await harness.object.metered();
+    hosted.calls.length = 0;
+    harness.runtime.clock += HOSTED_METER_INTERVAL_MS;
+    const reportedAt = harness.runtime.clock;
+    const meterInputs = () => hosted.calls.filter(call => call.path === '/internal/meter').map(call => call.input);
+    const frames = [1, 2, 3].map(sequence =>
+      bytesOf({ kind: FRAME_KINDS.data, sessionId, sequence, payload: new Uint8Array(sequence) }),
+    );
+
+    // The first frame reports at once; the next two, inside the interval, are held as one batch.
+    for (const frame of frames) {
+      await harness.object.webSocketMessage(clientSocket, frame);
+      await harness.object.metered();
+    }
+    should(daemonSocket.drain().filter(frame => frame.kind === FRAME_KINDS.data)).have.length(3);
+    should(meterInputs()).have.length(1);
+    should(harness.objectState.storage.alarms.at(-1)).equal(reportedAt + HOSTED_METER_INTERVAL_MS);
+
+    // A second phone arrives: its step schedules the slow sweep, which must not replace the earlier flush.
+    harness.runtime.clock += 1;
+    await joinClient(harness, identity.daemonId, 'second_reservation');
+    should(harness.objectState.storage.alarms.at(-1)).equal(reportedAt + HOSTED_METER_INTERVAL_MS);
+
+    harness.runtime.clock = reportedAt + HOSTED_METER_INTERVAL_MS;
+    await harness.object.alarm();
+    await harness.object.metered();
+    should(meterInputs()).deepEqual([
+      { daemonId: identity.daemonId, bytes: frames[0]?.byteLength },
+      { daemonId: identity.daemonId, bytes: (frames[1]?.byteLength ?? 0) + (frames[2]?.byteLength ?? 0), events: 2 },
+    ]);
+    // Nothing is held any more, so the alarm left behind is the slow sweep again.
+    should(harness.objectState.storage.alarms.at(-1)).equal(harness.runtime.clock + RENDEZVOUS_SWEEP_SECONDS * 1_000);
+  });
+
+  it('should keep a held batch for the next frame when its flush alarm cannot be written', async () => {
+    const hosted = hostedEnvironment();
+    const harness = makeObject({}, hosted.environment);
+    const client = new FakeSocket();
+    client.serializeAttachment({ socketId: 'client', reservationId: 'client_reservation' });
+    harness.objectState.sockets.push(client);
+    const first = liveSessionFrame(harness, 'client');
+    await harness.object.webSocketMessage(client, first);
+    await harness.object.metered();
+    harness.objectState.storage.setAlarm = async () => {
+      throw new Error('alarm storage is down');
+    };
+    const warned: unknown[] = [];
+    const quiet = console.warn;
+    console.warn = (...line: unknown[]) => warned.push(line);
+    const sessionId = (await harness.objectState.storage.get<RendezvousState>('rendezvous'))?.sessions[0]
+      ?.sessionId as SessionId;
+    try {
+      // A credit frame from the daemon: forwarded and counted, inside the interval, so held.
+      const credit = bytesOf({
+        kind: FRAME_KINDS.credit,
+        sessionId,
+        sequence: 0,
+        payload: encodeCreditPayload(1),
+      });
+      const daemon = harness.objectState.sockets.find(socket => socket !== client) as FakeSocket;
+      await harness.object.webSocketMessage(daemon, credit);
+      await harness.object.metered();
+    } finally {
+      console.warn = quiet;
+    }
+    should(String(warned.flat().join(' '))).match(/could not arm its meter flush/u);
+    should(hosted.calls.filter(call => call.path === '/internal/meter')).have.length(1);
+
+    harness.runtime.clock += HOSTED_METER_INTERVAL_MS;
+    await harness.object.webSocketMessage(
+      client,
+      bytesOf({ kind: FRAME_KINDS.data, sessionId, sequence: 2, payload: new Uint8Array([2]) }),
+    );
+    await harness.object.metered();
+    should(hosted.calls.filter(call => call.path === '/internal/meter').at(-1)?.input).match({ events: 2 });
+  });
 
   guarantee(
     ['R116'],
@@ -650,6 +790,8 @@ describe('hosted rendezvous enforcement', () => {
       });
       let sequence = 0;
       const send = async (): Promise<number> => {
+        // Each send is its own report: the interval between reports is not what this test is about.
+        harness.runtime.clock += HOSTED_METER_INTERVAL_MS;
         sequence += 1;
         const frame = bytesOf({ kind: FRAME_KINDS.data, sessionId, sequence, payload: new Uint8Array([1]) });
         await harness.object.webSocketMessage(client, frame);
@@ -663,7 +805,7 @@ describe('hosted rendezvous enforcement', () => {
       // Asked twice — once more when the answer is unusable, as §13 does — and then not again in a loop.
       should(meterCalls()).have.length(2);
 
-      harness.runtime.clock += HOSTED_CONTROL_OUTAGE_GRACE_MS - 1;
+      harness.runtime.clock += HOSTED_CONTROL_OUTAGE_GRACE_MS - 1 - HOSTED_METER_INTERVAL_MS;
       const second = await send();
       should(client.closed).be.null();
 

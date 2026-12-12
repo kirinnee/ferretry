@@ -138,8 +138,10 @@ export class BunRelayCarrier {
   #pongDeadline: RelayLinkTimer | undefined;
   #redial: RelayLinkTimer | undefined;
   #lastSeen = 0;
-  /** When this socket last asked the rendezvous about its claim: that ask wakes the object, so it keeps its own, slower cadence. */
-  #lastProbe = 0;
+  /** When this socket last had the claim confirmed — dialled, `held` heard, or a probe sent. A probe wakes the object, so it is asked only after a long silence. */
+  #confirmedAt = 0;
+  /** The link's `held` count when it was last read, so a new one is noticed at the next tick. */
+  #heldSeen = 0;
   /** Messages received on this socket, so "anything since the ping" is a comparison and not a clock. */
   #received = 0;
   /** Redials scheduled since the rendezvous last accepted a claim. */
@@ -219,7 +221,8 @@ export class BunRelayCarrier {
     socket.binaryType = 'arraybuffer';
     this.#socket = socket;
     this.#lastSeen = this.#now();
-    this.#lastProbe = this.#now();
+    this.#confirmedAt = this.#now();
+    this.#heldSeen = 0;
     this.#received = 0;
     this.#dialledAt = this.#now();
     this.#inBand = undefined;
@@ -321,11 +324,17 @@ export class BunRelayCarrier {
     }
     link.heartbeat();
     // `fy-pong` proves the edge still holds the socket and nothing more: the auto-responder answers it
-    // without consulting the rendezvous. So where the rendezvous speaks it, the same tick also asks the
-    // rendezvous ITSELF whether this socket still holds the claim, and only `held` answers that.
-    const probing = link.report().claimProbe && this.#now() - this.#lastProbe >= RELAY_CLAIM_PROBE_INTERVAL_MS;
+    // without consulting the rendezvous. So where the rendezvous speaks it, a tick also asks the
+    // rendezvous ITSELF whether this socket still holds the claim, and only `held` answers that — but
+    // only when no `held` has arrived for RELAY_CLAIM_PROBE_INTERVAL_MS, because a probe wakes the object
+    // a ping does not, and a current rendezvous says `held` unasked on every sweep.
+    if (link.report().held !== this.#heldSeen) {
+      this.#heldSeen = link.report().held;
+      this.#confirmedAt = this.#now();
+    }
+    const probing = link.report().claimProbe && this.#now() - this.#confirmedAt >= RELAY_CLAIM_PROBE_INTERVAL_MS;
     if (probing) {
-      this.#lastProbe = this.#now();
+      this.#confirmedAt = this.#now();
       link.probeClaim();
     }
     const deadlineMs = probing ? RELAY_CLAIM_PROBE_DEADLINE_MS : RELAY_PONG_DEADLINE_MS;

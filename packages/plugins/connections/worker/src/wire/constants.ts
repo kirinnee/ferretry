@@ -59,6 +59,25 @@ export const HEARTBEAT_SECONDS = 30 as const;
 export const HEARTBEAT_GRACE_SECONDS = 45 as const;
 
 /**
+ * How often a live rendezvous wakes ITSELF to sweep, when nothing else wakes it.
+ *
+ * NOT the heartbeat. The heartbeat is answered by the edge and never wakes the object; this is the
+ * object's own alarm. It used to be `HEARTBEAT_SECONDS`, which woke every idle rendezvous twice a
+ * minute, every minute, for as long as a daemon held it — and an object woken that often never
+ * hibernates, so an idle rendezvous was billed wall-clock duration around the clock (§12). Nothing the
+ * sweep does needs that cadence any more:
+ *
+ * - a dead socket that blocks someone is evicted when that someone ARRIVES — every arrival sweeps
+ *   first (`worker.ts`), so a daemon redialling past its own dead socket is not locked out for longer
+ *   than the grace window, exactly as before;
+ * - an unclaimed daemon socket's deadline gets an alarm of its own, at the deadline;
+ * - what is left is housekeeping — a dead socket nobody is waiting behind, the hosted kill switch for
+ *   a socket that carries nothing, and the hosted reservation lease (10 minutes, renewed here) — and a
+ *   few minutes is plenty for all of it.
+ */
+export const RENDEZVOUS_SWEEP_SECONDS = 240 as const;
+
+/**
  * The heartbeat, and the one exception to "everything on this wire is a binary frame".
  *
  * These two are text, matched byte for byte, because that is what Cloudflare's WebSocket
